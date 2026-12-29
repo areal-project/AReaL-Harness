@@ -1,4 +1,4 @@
-import { Scroll, Text, View, colorScheme } from "nsh";
+import { Text, View, colorScheme, signal } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {
@@ -75,6 +75,7 @@ export type RightWorkbenchTabBarProps = {
   swarmOpenAskCount: () => number;
   expanded: () => boolean;
   swarmPatchVisible: () => boolean;
+  panelWidth?: () => number;
   onSelectMode: (mode: RightWorkbenchMode) => void;
   onToggleExpand: () => void;
   onClose: () => void;
@@ -116,9 +117,31 @@ const CORE_TABS: readonly TabSpec[] = [
 
 /**
  * 右侧统一工作台顶部单行标签栏（46pt，与主工作区 TitleBar 底线对齐）：
- * 承载 Explorer / Changes / Browser / Side Chat（及协商启用时的 Swarm）切换、加宽与关闭操作。
+ * 承载 Explorer / Changes / Browser / Side Chat（及协商启用时的 Swarm）切换、加宽与关闭操作；
+ * 窄宽时自动退化为“当前页签带文字 + 其余紧凑图标”或全紧凑图标胶囊，确保所有页签零截断可达。
  */
 export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
+  const measuredWidth = signal(0);
+  const availableWidth = () => {
+    const measured = measuredWidth();
+    return measured > 0 ? measured : (props.panelWidth?.() ?? RIGHT_WORKBENCH_WIDTHS.browser);
+  };
+  const layoutDensity = (): "full" | "compact-full" | "active-only" | "icons-only" => {
+    const width = availableWidth();
+    const hasSwarm = props.swarmAvailable();
+    const hasBadge = hasSwarm && props.swarmOpenAskCount() > 0;
+    if (hasSwarm) {
+      if (width >= 520) return "full";
+      if (width >= (hasBadge ? 440 : 415)) return "compact-full";
+      if (width >= 295) return "active-only";
+      return "icons-only";
+    }
+    if (width >= 400) return "full";
+    if (width >= 340) return "compact-full";
+    if (width >= 240) return "active-only";
+    return "icons-only";
+  };
+
   const renderTab = (
     id: RightWorkbenchMode,
     icon: string,
@@ -127,29 +150,50 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
     badge?: () => number,
   ) => {
     const selected = () => props.activeMode() === id;
+    const density = () => layoutDensity();
+    const showLabel = () => {
+      const mode = density();
+      return mode === "full" || mode === "compact-full" || (mode === "active-only" && selected());
+    };
+    const isTight = () => density() === "compact-full";
     return (
       <Tab
         testID={"workbench.tab." + id}
         selected={selected()}
         disabled={disabled()}
         accessibilityLabel={label()}
-        class="flex-row items-center h-7 px-1.5 gap-1 rounded-(--radius-nav) hover:bg-nav-hover selected:hover:bg-nav-selected-hover disabled:opacity-45 focus-visible:border focus-visible:border-foreground"
+        tooltip={showLabel() ? undefined : <Tooltip>{label()}</Tooltip>}
+        class={
+          showLabel()
+            ? isTight()
+              ? "flex-row items-center h-7 px-1 gap-1 shrink-0 rounded-(--radius-nav) hover:bg-nav-hover selected:hover:bg-nav-selected-hover disabled:opacity-45 focus-visible:border focus-visible:border-foreground"
+              : "flex-row items-center h-7 px-1.5 gap-1 shrink-0 rounded-(--radius-nav) hover:bg-nav-hover selected:hover:bg-nav-selected-hover disabled:opacity-45 focus-visible:border focus-visible:border-foreground"
+            : "flex-row items-center justify-center h-7 w-7 shrink-0 rounded-(--radius-nav) hover:bg-nav-hover selected:hover:bg-nav-selected-hover disabled:opacity-45 focus-visible:border focus-visible:border-foreground"
+        }
         onPress={() => props.onSelectMode(id)}
       >
         <Icon
           icon={icon}
-          size={13}
+          size={isTight() ? 12 : 13}
           class={iconClassFor(colorScheme(), selected() ? "default" : "muted")}
         />
-        <Text
-          class={
-            selected()
-              ? "text-xs font-semibold text-foreground"
-              : "text-xs font-medium text-muted-foreground"
-          }
-        >
-          {label()}
-        </Text>
+        {() =>
+          showLabel() ? (
+            <Text
+              class={
+                selected()
+                  ? isTight()
+                    ? "text-[11px] font-semibold text-foreground"
+                    : "text-xs font-semibold text-foreground"
+                  : isTight()
+                    ? "text-[11px] font-medium text-muted-foreground"
+                    : "text-xs font-medium text-muted-foreground"
+              }
+            >
+              {label()}
+            </Text>
+          ) : null
+        }
         {badge
           ? () => {
               const count = badge();
@@ -157,9 +201,9 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
               return (
                 <View
                   testID={"workbench.tab." + id + ".badge"}
-                  class="px-1.5 rounded-full bg-surface-elevated"
+                  class="px-1 rounded-full bg-surface-elevated"
                 >
-                  <Text class="text-[11px] font-semibold text-warning">{String(count)}</Text>
+                  <Text class="text-[10px] font-semibold text-warning">{String(count)}</Text>
                 </View>
               );
             }
@@ -171,14 +215,13 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
   return (
     <View
       testID="workbench.tabbar"
-      class="h-[46px] flex-row items-center px-2 gap-1.5 border-b border-border bg-surface"
+      onLayout={(e) => {
+        const next = Math.round(e.bounds.size.width);
+        if (next > 0 && next !== measuredWidth()) measuredWidth.set(next);
+      }}
+      class="h-[46px] flex-row items-center px-1.5 gap-1 border-b border-border bg-surface"
     >
-      <Scroll
-        horizontal
-        scrollbar={false}
-        class="flex-1 min-w-0"
-        contentClass="flex-row items-center"
-      >
+      <View class="flex-1 min-w-0 flex-row items-center">
         <Tabs
           orientation="horizontal"
           accessibilityLabel={tr("Right workbench")}
@@ -200,14 +243,14 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
               : null
           }
         </Tabs>
-      </Scroll>
-      <View class="flex-row items-center gap-0.5">
+      </View>
+      <View class="flex-row items-center gap-0.5 shrink-0">
         {() => props.swarmPatchVisible() ? null : (
           <Button
             variant="ghost"
             size="xs"
             iconOnly
-            class="w-7 h-7"
+            class="w-6 h-6"
             testID="workbench.expand"
             selected={props.expanded()}
             accessibilityLabel={
@@ -231,7 +274,7 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
           variant="ghost"
           size="xs"
           iconOnly
-          class="w-7 h-7"
+          class="w-6 h-6"
           testID="workbench.close"
           accessibilityLabel={tr("Close workbench")}
           tooltip={<Tooltip>{tr("Close workbench")}</Tooltip>}

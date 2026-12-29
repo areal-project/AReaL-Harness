@@ -149,23 +149,11 @@ export function WorktreeStarterPanel(props: {
               borderRadius: tokens.radius.md,
             }}
           >
-            <CardContent style={{ padding: tokens.spacing.sm, gap: tokens.spacing.sm }}>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                }}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <Icon icon={GitFork} size={14} class={iconClassFor(scheme, "default")} />
-                  <Text
-                    style={{
-                      fontSize: tokens.typography.meta,
-                      fontWeight: "600",
-                      color: palette.text,
-                    }}
-                  >
+            <CardContent class="p-2 gap-1">
+              <View class="flex-row items-center justify-between">
+                <View class="flex-row items-center gap-1.5">
+                  <Icon icon={GitFork} size={13} class={iconClassFor(scheme, "default")} />
+                  <Text class="text-xs font-semibold text-foreground">
                     {tr("Local Worktree")}
                   </Text>
                   {loading ? <Spinner size="sm" /> : null}
@@ -174,6 +162,7 @@ export function WorktreeStarterPanel(props: {
                   variant="ghost"
                   size="xs"
                   iconOnly
+                  class="w-6 h-6"
                   testID="draft.worktreePopover.close"
                   accessibilityLabel={tr("Close worktree starter")}
                   onPress={props.actions.onClose}
@@ -198,65 +187,50 @@ export function WorktreeStarterPanel(props: {
                 <Text testID="draft.worktreeNonGit" class="text-sm text-muted-foreground">
                   {uiLocale() === "zh-CN" ? "此文件夹不是 Git 仓库，无法创建工作树。" : "This folder is not a Git repository. Worktrees are unavailable."}
                 </Text>
-              ) : <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: tokens.spacing.sm,
-                }}
-              >
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text
-                    style={{
-                      fontSize: tokens.typography.meta,
-                      fontWeight: "500",
-                      color: palette.text,
-                    }}
-                  >
+              ) : (
+                <View class="flex-row items-center justify-between gap-2">
+                  <Text class="flex-1 text-xs font-medium text-foreground">
                     {tr("Work in a new worktree")}
                   </Text>
-                  <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
-                    {tr("Isolate changes on a new branch before starting the conversation.")}
-                  </Text>
+                  <Switch
+                    testID="draft.worktreeSwitch"
+                    checked={enabled}
+                    disabled={locked || loading || !options}
+                    onChange={(e) => {
+                      if (e.checked) {
+                        props.actions.onChoose(selectedRef, selectedEnvId, customBranch().trim());
+                      } else {
+                        props.actions.onDisableWorktree();
+                      }
+                    }}
+                  />
                 </View>
-                <Switch
-                  testID="draft.worktreeSwitch"
-                  checked={enabled}
-                  disabled={locked || loading || !options}
-                  onChange={(e) => {
-                    if (e.checked) {
-                      props.actions.onChoose(selectedRef, selectedEnvId, customBranch().trim());
-                    } else {
-                      props.actions.onDisableWorktree();
-                    }
-                  }}
-                />
-              </View>}
+              )}
 
-              {/* 分支搜索与选择 */}
+              {/* 分支搜索与选择（紧凑高度 + 独立搜索行，确保长分支名不挤出输入框且不遮挡居中欢迎标题） */}
               {options ? (
-                <View style={{ gap: 6 }}>
+                <View class="gap-1">
                   <Separator />
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                    <Icon icon={GitBranch} size={13} class={iconClassFor(scheme, "muted")} />
-                    <Text
-                      style={{
-                        fontSize: tokens.typography.micro,
-                        fontWeight: "600",
-                        color: palette.muted,
-                      }}
+                  <View class="flex-row items-center justify-between gap-1.5">
+                    <View class="flex-row items-center gap-1.5 shrink-0">
+                      <Icon icon={GitBranch} size={12} class={iconClassFor(scheme, "muted")} />
+                      <Text class="text-[11px] font-semibold text-muted-foreground shrink-0">
+                        {tr("Start branch")}
+                      </Text>
+                    </View>
+                    <Badge
+                      variant="outline"
+                      testID="draft.worktreeSelectedBranch"
+                      class="max-w-[210px] min-w-0 shrink"
+                      labelClass="truncate"
                     >
-                      {tr("Start branch")}
-                    </Text>
-                    <Badge variant="outline" testID="draft.worktreeSelectedBranch">
                       {selectedRef}
                     </Badge>
                   </View>
 
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                    <Icon icon={Search} size={12} class={iconClassFor(scheme, "muted")} />
-                    <View style={{ flex: 1 }}>
+                  <View class="w-full flex-row items-center gap-1.5">
+                    <Icon icon={Search} size={11} class={iconClassFor(scheme, "muted")} />
+                    <View class="flex-1 min-w-0">
                       <Input
                         testID="draft.worktreeBranchSearch"
                         size="sm"
@@ -268,16 +242,10 @@ export function WorktreeStarterPanel(props: {
                     </View>
                   </View>
 
-                  <ScrollArea style={{ maxHeight: 132 }}>
-                    <View style={{ gap: 2 }}>
+                  <ScrollArea class="max-h-[56px]">
+                    <View class="gap-0.5">
                       {filteredBranches.length === 0 ? (
-                        <Text
-                          style={{
-                            fontSize: tokens.typography.micro,
-                            color: palette.muted,
-                            padding: 6,
-                          }}
-                        >
+                        <Text class="text-[11px] text-muted-foreground p-1.5">
                           {tr("No matching branches.")}
                         </Text>
                       ) : (
@@ -292,14 +260,14 @@ export function WorktreeStarterPanel(props: {
                               onPress={() =>
                                 props.actions.onChoose(branch, selectedEnvId, customBranch().trim())
                               }
-                              style={{ width: "100%", justifyContent: "space-between" }}
+                              class="w-full justify-between"
                             >
                               <Text
-                                style={{
-                                  fontSize: tokens.typography.meta,
-                                  fontWeight: isSelected ? "600" : "400",
-                                  color: palette.text,
-                                }}
+                                class={
+                                  isSelected
+                                    ? "flex-1 min-w-0 truncate text-xs font-semibold text-foreground"
+                                    : "flex-1 min-w-0 truncate text-xs font-normal text-foreground"
+                                }
                               >
                                 {branch}
                               </Text>
@@ -334,22 +302,10 @@ export function WorktreeStarterPanel(props: {
 
                   {/* Environment 选择 */}
                   <Separator />
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                    }}
-                  >
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                      <Icon icon={Settings} size={13} class={iconClassFor(scheme, "muted")} />
-                      <Text
-                        style={{
-                          fontSize: tokens.typography.micro,
-                          fontWeight: "600",
-                          color: palette.muted,
-                        }}
-                      >
+                  <View class="flex-row items-center justify-between">
+                    <View class="flex-row items-center gap-1.5">
+                      <Icon icon={Settings} size={12} class={iconClassFor(scheme, "muted")} />
+                      <Text class="text-[11px] font-semibold text-muted-foreground">
                         {tr("Environment")}
                       </Text>
                     </View>
@@ -365,7 +321,7 @@ export function WorktreeStarterPanel(props: {
                     ) : null}
                   </View>
 
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+                  <View class="flex-row flex-wrap gap-1">
                     <Button
                       variant={enabled && !selectedEnvId ? "default" : "outline"}
                       size="xs"
@@ -529,10 +485,10 @@ export function WorktreeStarterPanel(props: {
         const anchor = props.anchor?.();
         if (!anchor) return props.anchor ? null : content;
         return (
-          <Overlay anchor={anchor} placement="top" align="end" offset={40} margin={12}
+          <Overlay anchor={anchor} placement="top" align="end" offset={36} margin={12}
             onPressOutside={() => props.onDismiss?.("outside-press")}
             onCancel={() => props.onDismiss?.("escape-key")}>
-            <View class="w-[384px]">{content}</View>
+            <View class="w-[368px]">{content}</View>
           </Overlay>
         );
       }}

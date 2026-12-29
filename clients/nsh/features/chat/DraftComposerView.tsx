@@ -669,8 +669,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             </View>
           );
           return (
-            <View class="w-full items-center">
-              <Text class="text-[26px] font-medium text-foreground">
+            <View class="w-full items-center pb-28">
+              <Text testID="draft.heroHeading" class="text-[26px] font-medium text-foreground">
                 {tr("What should we build in {0}?", props.projectName)}
               </Text>
             </View>

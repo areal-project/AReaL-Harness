@@ -2946,7 +2946,7 @@ export function AppShell(props: AppShellProps) {
           <Sidebar
             demo={props.demo}
             groups={groups()}
-            active={active()}
+            active={draftTarget() ? null : active()}
             select={select}
             actions={actions}
             newConversation={newConversation}
@@ -3934,6 +3934,7 @@ export function AppShell(props: AppShellProps) {
                 swarmOpenAskCount={() => swarm.current()?.openAsks.length ?? 0}
                 expanded={inspectorExpanded}
                 swarmPatchVisible={swarmPatchVisible}
+                panelWidth={() => Math.min(inspectorDefaultWidth(), inspectorMaxWidth())}
                 onSelectMode={selectWorkbenchMode}
                 onToggleExpand={() => inspectorExpanded.set(!inspectorExpanded())}
                 onClose={closeWorkbenchWithFocusReturn}
