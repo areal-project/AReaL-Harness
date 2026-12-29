@@ -1,3 +1,4 @@
+import { rememberImage } from "./composer/thumbnails";
 import { RichComposer, type ComposerRef } from "./RichComposer";
 import { prepareFiles, type ComposerFiles } from "./composer/fileInput";
 import { coldConfiguration, type ColdProject } from "./composer/coldConfiguration";
@@ -806,6 +807,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         if (disposed) return;
         if (!pendingUploads().includes(file)) continue;
         const attachment = await actions.upload(file);
+        rememberImage(file, attachment);
         if (disposed) return;
         await commitDraftMutation({ kind: "finish_upload", file, attachment }, composer.snapshot().draft);
       }
@@ -1975,6 +1977,7 @@ export function ChatFeature(props: ChatFeatureProps) {
       for (const file of files) {
         if (disposed) return;
         const attachment = await actions.upload(file);
+        rememberImage(file, attachment);
         if (!disposed) saveFiles([...attachments(), attachment]);
       }
     } catch (e) {
@@ -2899,7 +2902,6 @@ export function ChatFeature(props: ChatFeatureProps) {
         {/* 圆角 20pt 融合输入卡（#424 队列栏直接内嵌顶部 + Stage 2 0.5pt 细线与阴影） */}
         <View
           testID="composer.card"
-          classList={{ "border-primary": dragging() }}
           onFileDragEnter={event => dragging.set(Boolean(event.uris.length || event.mimeTypes.length))}
           onFileDragLeave={() => dragging.set(false)}
           onFileDrop={event => { dragging.set(false); void pick(event); }}
@@ -2910,9 +2912,11 @@ export function ChatFeature(props: ChatFeatureProps) {
           style={composerCardStyle(colorScheme(), {
             composing: composerState().isComposing,
             focused: composerFocused(),
-            dragging: dragging(),
           })}
         >
+          {() => dragging() ? (
+            <View testID="composer.dropHighlight" class="pointer-events-none absolute inset-0 rounded-[20px] border-2 border-primary" />
+          ) : null}
           {/* #424 融合非阻塞 FIFO 排队管理栏 */}
           <ComposerQueueBar
             fused

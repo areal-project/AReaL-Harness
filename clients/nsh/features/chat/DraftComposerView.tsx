@@ -1150,7 +1150,6 @@ export function DraftComposerView(props: DraftComposerViewProps) {
         {/* 圆角 20pt 草稿输入卡 */}
         <View
           testID="draft.composer.card"
-          classList={{ "border-primary": dragging() }}
           onFileDragEnter={event => dragging.set(Boolean(event.uris.length || event.mimeTypes.length))}
           onFileDragLeave={() => dragging.set(false)}
           onFileDrop={event => { dragging.set(false); void handlePickFiles(event); }}
@@ -1159,7 +1158,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
           style={{
             borderRadius: 20,
             borderWidth: 1,
-            borderColor: dragging() ? undefined : isComposing()
+            borderColor: isComposing()
               ? surfacePalette(colorScheme()).warningText
               : composerSurfaceColors(colorScheme()).border,
             backgroundColor: composerSurfaceColors(colorScheme()).bg,
@@ -1170,6 +1169,9 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             gap: 0,
           }}
         >
+          {() => dragging() ? (
+            <View testID="composer.dropHighlight" class="pointer-events-none absolute inset-0 rounded-[20px] border-2 border-primary" />
+          ) : null}
           <ComposerChipStrip
             chips={chips}
             pastedBlocks={pastedBlocks}

@@ -17,7 +17,7 @@ export const ACTION_HYSTERESIS_MS = 250;
 /** 按 Stage 2 语义 Token 与 0.5pt 细线构建主输入卡片外框样式（零硬编码色值）。 */
 export function composerCardStyle(
   scheme: "light" | "dark",
-  options: { composing?: boolean; focused?: boolean; hasQueue?: boolean; dragging?: boolean } = {},
+  options: { composing?: boolean; focused?: boolean; hasQueue?: boolean } = {},
 ): ViewStyle {
   const palette = surfacePalette(scheme);
   const surface = composerSurfaceColors(scheme);
@@ -31,7 +31,7 @@ export function composerCardStyle(
     borderRadius: 20,
     borderCurve: "continuous",
     borderWidth: options.composing ? 1 : line.width,
-    borderColor: options.dragging ? undefined : borderColor,
+    borderColor,
     backgroundColor: surface.bg,
     boxShadow: [...surfaceShadows(scheme).composer],
     overflow: "hidden",
