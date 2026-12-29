@@ -2,7 +2,7 @@ import { DEFAULT_THEME_INPUTS } from "../../../../../packages/ui-tokens/src/gene
 import type {
   WorkbenchSnapShotSettings,
   WorkbenchSnapShotShortcut,
-} from "../../../../gui/packages/client/generated/host-protocol";
+} from "../../../../client-ts/generated/host-protocol";
 import { requireValue, safeObject, text } from "../crud/session";
 import { copy, integer, object, page, type SettingsContext } from "./state";
 import type { Fields } from "./wire";

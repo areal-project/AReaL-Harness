@@ -14,7 +14,7 @@ import type {
   RemoteSessionSendParams,
   RemoteSessionControlParams,
   WorkbenchExecutionCoreModelParameters,
-} from "../../../gui/packages/client/generated/host-protocol";
+} from "../../../client-ts/generated/host-protocol";
 import type { Catalog, Project } from "./composer/catalog";
 import type { Queue } from "./composer/controller";
 

@@ -1,4 +1,4 @@
-import type { RemoteSessionSendDeferredParams as Params } from "../../../../gui/packages/client/generated/host-protocol";
+import type { RemoteSessionSendDeferredParams as Params } from "../../../../client-ts/generated/host-protocol";
 import type {
   ChatHostAdapter,
   DeferredCommands,

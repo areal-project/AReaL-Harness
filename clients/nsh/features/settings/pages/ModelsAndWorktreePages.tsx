@@ -17,7 +17,7 @@ import {
 import type {
   WorkbenchEnvironment,
   WorkbenchWorktreeSettings,
-} from "../../../../gui/packages/client/generated/host-protocol";
+} from "../../../../client-ts/generated/host-protocol";
 import {
   InlinePathField,
   SettingsGroup,

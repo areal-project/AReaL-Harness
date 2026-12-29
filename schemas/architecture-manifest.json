@@ -107,7 +107,6 @@
         "node:"
       ],
       "allowedTypeOnlyResolvedImportPrefixes": [
-        "clients/gui/packages/client/generated/host-protocol",
         "clients/gui/packages/workbench/client/desktop-contract/generated/",
         "clients/gui/packages/runtime-client/core"
       ],
@@ -149,7 +148,6 @@
       "forbiddenImportSubstrings": ["clients/gui", "../gui"],
       "forbiddenPackages": ["@areal/ui-web", "@areal/harness-ui", "@areal/client", "@areal/workbench"],
       "allowedTypeOnlyResolvedImportPrefixes": [
-        "clients/gui/packages/client/generated/host-protocol",
         "clients/gui/packages/workbench/client/desktop-contract/generated/",
         "clients/gui/packages/runtime-client/core"
       ],

@@ -1,6 +1,6 @@
 import { mount, signal } from "nsh";
 import { Window } from "nsh/desktop";
-import type { WorkbenchAnalyticsSummary } from "../../../gui/packages/client/generated/host-protocol";
+import type { WorkbenchAnalyticsSummary } from "../../../client-ts/generated/host-protocol";
 import type { ShellHostAdapter } from "../../features/chat/types";
 import { NativeSettingsView } from "../../features/settings";
 import type {

@@ -116,6 +116,7 @@ test("Oxlint bans imports from clients/gui, ../gui and GUI packages", (t) => {
       import { catalog } from "../../gui/packages/client/src/model-catalog";
       import type { RendererState } from "../../gui/renderer/src/state";
       import { runtimeValue } from "../../gui/packages/client/generated/host-protocol";
+      import type { GatewayControl } from "../../gui/packages/client/generated/host-protocol";
       export { foo } from "../gui/foo";
       export * from "../../gui/renderer/src/bar";
       export const lazy = () => import("../gui/scripts/ux-checks.mjs");
@@ -125,7 +126,7 @@ test("Oxlint bans imports from clients/gui, ../gui and GUI packages", (t) => {
     "features/AllowedImports.ts": `
       import { readModelCatalog } from "../../client-ts/src/model-catalog/index";
       import { DEFAULT_THEME_INPUTS } from "../../../packages/ui-tokens/src/generated/theme-defaults";
-      import type { GatewayControl } from "../../gui/packages/client/generated/host-protocol";
+      import type { GatewayControl } from "../../client-ts/generated/host-protocol";
       import type { TaskChannelResponse } from "../../../gui/packages/workbench/client/desktop-contract/generated/management-tasks-protocol";
       import type { ContextUsageResponse } from "../../../gui/packages/runtime-client/core";
       export type { GatewayControl, TaskChannelResponse, ContextUsageResponse };
@@ -140,7 +141,7 @@ test("Oxlint bans imports from clients/gui, ../gui and GUI packages", (t) => {
   const codes = (name) => results.filter((d) => d.filename === name).map((d) => d.code);
   assert.deepEqual(
     codes("features/ForbiddenGuiImports.ts"),
-    Array(15).fill("areal-nsh(no-gui-imports)"),
+    Array(16).fill("areal-nsh(no-gui-imports)"),
   );
   assert.deepEqual(codes("features/AllowedImports.ts"), []);
 });

@@ -1,7 +1,7 @@
 import type {
   RemoteDeferredReceipt,
   RemoteSessionSendDeferredParams,
-} from "../../../../gui/packages/client/generated/host-protocol";
+} from "../../../../client-ts/generated/host-protocol";
 import type { DeferredCommands } from "../types";
 
 export type DeferredIdentity = {

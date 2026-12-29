@@ -27,7 +27,7 @@ import type {
   BrowserState,
   BrowserTarget,
   SessionCapabilities,
-} from "../../gui/packages/client/generated/host-protocol";
+} from "../../client-ts/generated/host-protocol";
 import { validateDesktopCommandReceipt, validateSideCreateReceipt } from "../../client-ts/generated/host-protocol.ts";
 import { SessionBridge } from "areal-nsh-native";
 import { sessionActions } from "../features/chat/actions";

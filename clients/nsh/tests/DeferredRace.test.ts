@@ -7,7 +7,7 @@ import { trackDeferred, type Preparation } from "../features/chat/composer/defer
 import type {
   RemoteCommandReadResult,
   RemoteDeferredReceipt,
-} from "../../gui/packages/client/generated/host-protocol";
+} from "../../client-ts/generated/host-protocol";
 
 const commandId = "11111111-1111-4111-8111-111111111111";
 const target = { threadId: "A", executionProjectId: "checkout" };

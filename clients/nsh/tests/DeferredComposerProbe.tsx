@@ -8,7 +8,7 @@ import {
     makeComposerCatalog,
     COMPOSER_PROJECT,
 } from "./visual/composerFixtures";
-import type { RemoteDeferredReceipt } from "../../gui/packages/client/generated/host-protocol";
+import type { RemoteDeferredReceipt } from "../../client-ts/generated/host-protocol";
 
 const disk = new Map<string, string>();
 const createStore = () =>

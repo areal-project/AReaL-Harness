@@ -60,7 +60,7 @@ import {
   TabsTrigger,
   Tooltip,
 } from "nsh-longbridge";
-import type { WorkbenchManagedChannelMessage } from "../../../gui/packages/client/generated/host-protocol";
+import type { WorkbenchManagedChannelMessage } from "../../../client-ts/generated/host-protocol";
 import {
   RunStatusBadge,
   SettingsNotice,

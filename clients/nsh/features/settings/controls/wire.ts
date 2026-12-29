@@ -1,4 +1,4 @@
-import type { GatewayControl } from "../../../../gui/packages/client/generated/host-protocol";
+import type { GatewayControl } from "../../../../client-ts/generated/host-protocol";
 
 export type Fields = Record<string, unknown>;
 export type SettingsTarget = {

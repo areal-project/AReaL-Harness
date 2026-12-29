@@ -5,7 +5,7 @@ import type {
   WorkbenchManageInputModelParameters,
   WorkbenchEnvironment,
   WorkbenchWorktreeSettings,
-} from "../../../../gui/packages/client/generated/host-protocol";
+} from "../../../../client-ts/generated/host-protocol";
 import { record, requireValue, text } from "../crud/session";
 import { copy, integer, list, object, page, type SettingsContext } from "./state";
 import type { Fields } from "./wire";

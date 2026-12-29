@@ -4,7 +4,7 @@ import type {
   RemoteCommandCancelParams,
   RemoteCommandCancelResult,
   RemoteSessionSendDeferredParams,
-} from "../../gui/packages/client/generated/host-protocol";
+} from "../../client-ts/generated/host-protocol";
 import type { DeferredCommands } from "../features/chat/types";
 import { LOWERCASE_UUID_PATTERN } from "../shared/commandIdentity";
 import { isPlainRecord as record, preDispatchError } from "../shared/hostRpcError";

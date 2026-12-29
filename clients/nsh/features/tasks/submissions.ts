@@ -4,7 +4,7 @@ import type {
   RemoteTaskQuestionReadParams,
   RemoteTaskQuestionReadResult,
   WorkbenchManageCommandParams,
-} from "../../../gui/packages/client/generated/host-protocol";
+} from "../../../client-ts/generated/host-protocol";
 import type { ShellHostAdapter } from "../chat/types";
 import {
   resolvePendingTaskCreateHostKey,

@@ -27,7 +27,7 @@ import type {
   WorkbenchManagedChannelMessage,
   WorkbenchManagedGoalUsage,
   WorkbenchManagedTaskWorker,
-} from "../../../gui/packages/client/generated/host-protocol";
+} from "../../../client-ts/generated/host-protocol";
 import { RunStatusBadge, SettingsNotice, type SettingsLocale } from "../../components/settings-kit";
 import { iconClassFor, markdownViewStyles } from "../../ui-kit/design";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";

@@ -401,7 +401,7 @@ const url = "https://example.invalid"; export * from "./allowed";
         self.write(
             "clients/nsh/features/settings/controls/preferences.ts",
             'import { DEFAULT_THEME_INPUTS } from "../../../../../packages/ui-tokens/src/generated/theme-defaults";\n'
-            'import type { JsonValue } from "../../../../gui/packages/client/generated/host-protocol";\n',
+            'import type { JsonValue } from "../../../../client-ts/generated/host-protocol";\n',
         )
         self.write(
             "clients/nsh/verification/browser-provider.mjs",
@@ -527,7 +527,7 @@ const url = "https://example.invalid"; export * from "./allowed";
         )
         self.write(
             "clients/nsh/app-shell/Clean.tsx",
-            'import type { BrowserProviderEffective } from "../../gui/packages/client/generated/host-protocol";\n'
+            'import type { BrowserProviderEffective } from "../../client-ts/generated/host-protocol";\n'
             "export type P = BrowserProviderEffective;\n",
         )
         self.assertEqual(architecture.check_sources(self.root, self.manifest["rules"]), [])
@@ -539,6 +539,7 @@ const url = "https://example.invalid"; export * from "./allowed";
             'import { Shell } from "@areal/harness-ui";\n'
             'import type { HostClient } from "@areal/client/node";\n'
             'import type { View } from "../../gui/renderer/src/App";\n'
+            'import type { GatewayControl } from "../../gui/packages/client/generated/host-protocol";\n'
             'import { leak } from "../../../gui/outside";\n',
         )
         self.write(
@@ -584,6 +585,11 @@ const url = "https://example.invalid"; export * from "./allowed";
                     "clients/nsh/app-shell/BadPkg.tsx",
                     "nsh-no-new-gui-runtime-imports",
                     "../../gui/renderer/src/App",
+                ),
+                (
+                    "clients/nsh/app-shell/BadPkg.tsx",
+                    "nsh-no-new-gui-runtime-imports",
+                    "../../gui/packages/client/generated/host-protocol",
                 ),
                 (
                     "clients/nsh/app-shell/BadPkg.tsx",

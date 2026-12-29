@@ -5,7 +5,7 @@ import type {
   RemoteConfiguration,
   WorkbenchManagedPluginsResult,
   WorkbenchManagedSkillsResult,
-} from "../../../../gui/packages/client/generated/host-protocol";
+} from "../../../../client-ts/generated/host-protocol";
 import type { Permission, ShellHostAdapter, Model, Attachment } from "../types";
 import type { ChatTurn } from "../advancedProjection";
 import type { ContextUsageResponse } from "../../../../gui/packages/runtime-client/core";

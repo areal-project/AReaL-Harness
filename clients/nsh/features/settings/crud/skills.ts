@@ -6,7 +6,7 @@ import type {
   WorkbenchManagedSkillsResult,
   WorkbenchManagedPluginsResult,
   WorkbenchManageReadParams,
-} from "../../../../gui/packages/client/generated/host-protocol";
+} from "../../../../client-ts/generated/host-protocol";
 import { decodeBase64Chunks, encodeBase64Bytes } from "../../chat/chatFormat";
 import {
   CrudSession,

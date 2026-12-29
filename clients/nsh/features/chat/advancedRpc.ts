@@ -3,7 +3,7 @@ import type {
   WorkbenchFeedbackDraft,
   WorkbenchFeedbackStatus,
   WorkbenchTrajectoryStatus,
-} from "../../../gui/packages/client/generated/host-protocol";
+} from "../../../client-ts/generated/host-protocol";
 import type { ContextUsageResponse } from "../../../gui/packages/runtime-client/core";
 import type {
   ShellHostAdapter,

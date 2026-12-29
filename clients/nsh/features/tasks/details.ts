@@ -3,7 +3,7 @@ import type {
   WorkbenchManagedTask,
   WorkbenchManagedTaskRunsResult,
   WorkbenchManagedChannelMessage,
-} from "../../../gui/packages/client/generated/host-protocol";
+} from "../../../client-ts/generated/host-protocol";
 import type { TaskChannelResponse } from "../../../gui/packages/workbench/client/desktop-contract/generated/management-tasks-protocol";
 import type { ShellHostAdapter } from "../chat/types";
 import { taskReader, taskTarget } from "./schedule";

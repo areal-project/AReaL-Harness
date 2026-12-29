@@ -15,7 +15,7 @@ import type {
   BrowserUpdated,
   BrowserViewport,
   RemoteAttachmentReadResult,
-} from "../../../gui/packages/client/generated/host-protocol";
+} from "../../../client-ts/generated/host-protocol";
 
 const pagePrefix = "areal:nsh:browser:page:";
 type PageStorage = Pick<typeof import("nsh").Storage, "getItem" | "setItem" | "removeItem" | "keys">;

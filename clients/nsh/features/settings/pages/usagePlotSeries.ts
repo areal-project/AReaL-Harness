@@ -1,4 +1,4 @@
-import type { WorkbenchAnalyticsSummary } from "../../../../gui/packages/client/generated/host-protocol";
+import type { WorkbenchAnalyticsSummary } from "../../../../client-ts/generated/host-protocol";
 
 type UsageDays = Pick<WorkbenchAnalyticsSummary, "days"> & { today?: string };
 

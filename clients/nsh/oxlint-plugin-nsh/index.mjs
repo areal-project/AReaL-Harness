@@ -129,7 +129,7 @@ const forbiddenGuiPackages = [
 const forbiddenGuiPath = /(?:^|\/)(?:clients\/gui|(?:\.\.\/)+gui)(?:\/|$)/;
 // 仅豁免既有的纯类型生成协议路径；禁止运行期导入、GUI 组件/应用路径或任何 @areal/* GUI 包。
 const allowedGeneratedTypeOnly =
-  /^(?:\.\.\/)+gui\/packages\/(?:client\/generated\/host-protocol|workbench\/client\/desktop-contract\/generated\/[^/]+|runtime-client\/core)(?:\.[cm]?[jt]s)?$/;
+  /^(?:\.\.\/)+gui\/packages\/(?:workbench\/client\/desktop-contract\/generated\/[^/]+|runtime-client\/core)(?:\.[cm]?[jt]s)?$/;
 
 function extractStaticString(node) {
   if (!node) return null;

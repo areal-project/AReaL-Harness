@@ -1,7 +1,7 @@
 import { Text, View, mount, signal } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "nsh-longbridge";
-import type { WorkbenchProviderStatus } from "../../gui/packages/client/generated/host-protocol";
+import type { WorkbenchProviderStatus } from "../../client-ts/generated/host-protocol";
 import { NativeSettingsView } from "../features/settings";
 import { createSettingsWorkbenchFixture } from "./visual/settingsWorkbenchFixtures";
 

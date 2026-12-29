@@ -4,7 +4,7 @@ import { Badge, Button, Input, Select, Textarea } from "nsh-longbridge";
 import type {
   LocalDesktopResourceHook as Hook,
   WorkbenchAnalyticsSummary,
-} from "../../../../gui/packages/client/generated/host-protocol";
+} from "../../../../client-ts/generated/host-protocol";
 import { SettingsGroup, SettingsNotice, SettingsRow } from "../../../components/settings-kit";
 import { tokens } from "../../../ui-kit/desktopTokens";
 import { createHooksController, createUsageController, validateHooks } from "../controls";

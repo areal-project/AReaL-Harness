@@ -8,7 +8,7 @@ import type {
   WorkbenchManagedTaskScheduleContextResult,
   WorkbenchManagedTaskSchedulePreviewResult,
   WorkbenchTasksReadResult,
-} from "../../../gui/packages/client/generated/host-protocol";
+} from "../../../client-ts/generated/host-protocol";
 import type { TaskChannelResponse } from "../../../gui/packages/workbench/client/desktop-contract/generated/management-tasks-protocol";
 import { sessionActions } from "../../features/chat/actions";
 import type { ShellHostAdapter } from "../../features/chat/types";

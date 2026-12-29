@@ -3,7 +3,7 @@ import { Activity, Clock3, Flame, Sparkles, Zap } from "nsh-icon-lucide";
 import { Text, View, colorScheme, computed, signal } from "nsh";
 import { Bar, Grid, Plot, PlotAxis } from "nsh/base/plot";
 import { Button, ToggleGroup, ToggleGroupItem } from "nsh-longbridge";
-import type { WorkbenchAnalyticsSummary } from "../../../../gui/packages/client/generated/host-protocol";
+import type { WorkbenchAnalyticsSummary } from "../../../../client-ts/generated/host-protocol";
 import { SettingsGroup, segmentedItemStyle } from "../../../components/settings-kit";
 import { tr } from "../../../shared/i18n";
 import { iconClassFor } from "../../../ui-kit/design";

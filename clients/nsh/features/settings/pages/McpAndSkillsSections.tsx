@@ -52,7 +52,7 @@ import type {
   WorkbenchManagedPluginMcpResult,
   WorkbenchManagedPluginsResult,
   WorkbenchManagedSkillsResult,
-} from "../../../../gui/packages/client/generated/host-protocol";
+} from "../../../../client-ts/generated/host-protocol";
 import {
   SettingsGroup,
   SettingsNotice,

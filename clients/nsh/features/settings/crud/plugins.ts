@@ -9,7 +9,7 @@ import type {
   WorkbenchManagedPluginComponentsResult as Components,
   WorkbenchPluginsCommandParams,
   WorkbenchLocalMcpList as Direct,
-} from "../../../../gui/packages/client/generated/host-protocol";
+} from "../../../../client-ts/generated/host-protocol";
 import type {
   RequestMap,
   ResponseMap,

@@ -6,7 +6,7 @@ import {
   type ChatTurn,
 } from "./advancedProjection";
 import type { AdvancedSnapshot, AdvancedTranscript } from "./advancedController";
-import type { WorkbenchFeedbackDraft } from "../../../gui/packages/client/generated/host-protocol";
+import type { WorkbenchFeedbackDraft } from "../../../client-ts/generated/host-protocol";
 
 export const fixtureFeedback: WorkbenchFeedbackDraft = {
   id: "11111111-1111-4111-8111-111111111111",

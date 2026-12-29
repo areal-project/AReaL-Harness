@@ -8,7 +8,7 @@ import { applyThreadDraftMutation, receiveCreatedDraft } from "../features/chat/
 import type { DeferredMessage, PendingSend, ThreadDraftMutation } from "../features/chat/types";
 import { LOWERCASE_UUID_PATTERN } from "../shared/commandIdentity";
 import { isPlainRecord } from "../shared/hostRpcError";
-import type { BrowserProviderEffective } from "../../gui/packages/client/generated/host-protocol";
+import type { BrowserProviderEffective } from "../../client-ts/generated/host-protocol";
 import { Application, FileDialog, Window, titleBar, windowState } from "nsh/desktop";
 import { SessionBridge } from "areal-nsh-native";
 import {

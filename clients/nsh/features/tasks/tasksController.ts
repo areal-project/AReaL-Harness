@@ -6,7 +6,7 @@ import { taskRunsPage } from "./details";
 import type {
   WorkbenchManagedTask,
   WorkbenchManagedTaskRun,
-} from "../../../gui/packages/client/generated/host-protocol";
+} from "../../../client-ts/generated/host-protocol";
 import {
   buildScheduleV2FromForm,
   taskBinding,
