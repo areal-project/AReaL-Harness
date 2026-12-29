@@ -322,7 +322,7 @@ export function resolveBrowserLocationDisplay(options: {
 
 /**
  * 右侧 Host Chromium 浏览器面板（R6a / R6b）：
- * - 已依据 ADR-0017 修订彻底移除原生 `<WebView>`、模式切换菜单与 `Untrusted citation`；
+ * - 选区引用仅来自 Host 冻结帧，按不可信网页内容加入当前草稿；
  * - 严格按 Host 权威 `recoveryAction` 渲染四环境恢复卡片，并分离展示 5 维 `BrowserProvider` 状态；
  * - 协商 `browserInteractiveV1` 时接入 hybrid 60fps/4K 帧流与 View + 隐藏 `<Input>` 交互适配器，否则退化为 JPEG 预览与命令控制。
  */
