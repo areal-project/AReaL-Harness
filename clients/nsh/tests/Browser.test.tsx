@@ -215,7 +215,11 @@ for (const late of ["frame", "stale"] as const) {
     const state = { ...agentState, revision: 3, fence: { ...fence, page: next, controlEpoch: 3 } };
     const request: Request = async <T,>(method: string, params: Record<string, unknown>, id?: string) => {
       const response = await rpc<T>(method, params, id);
-      return params.op === "selectPage" || (params.page as typeof page | undefined)?.pageId === next.pageId
+      // 切页本身不转移控制权。新订阅再报告 Agent 接管，迟到的旧帧不得恢复人工输入。
+      if (params.op === "selectPage") return {
+        ...response, state: { ...humanState, fence: { ...humanState.fence, page: next } }, pages: [page, next],
+      };
+      return (params.page as typeof page | undefined)?.pageId === next.pageId
         ? { ...response, state, pages: [page, next] } : response;
     };
     let finish!: (raw: string) => void;
@@ -1757,6 +1761,7 @@ test("pane recovery: switching conversations drops the URL queued during activat
   await app.waitFor("Connecting…");
   await app.type("id:browser.url", "google.com");
   await app.submit("id:browser.url");
+  await app.setViewport(1320, 760);
   await app.press("id:sidebar.thread/proj-a/thread-b");
   await app.waitFor("id:chat.turn/turn-thread-b/item-thread-b");
   await app.press("id:probe.activate");
@@ -2191,8 +2196,8 @@ for (const [operation, code] of [
   });
 }
 
-async function openAgentPage(storage: Record<string, string>) {
-  const app = await open("./BrowserR1FixesProbe.tsx", { platform: "macos", width: 1200, height: 860, storage });
+async function openAgentPage(storage: Record<string, string>, manualClock = false) {
+  const app = await open("./BrowserR1FixesProbe.tsx", { platform: "macos", width: 1200, height: 860, storage, clock: manualClock ? {} : undefined });
   await app.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
   await app.press("id:workbench.toggle");
   await app.press("id:workbench.tab.browser");
@@ -2544,4 +2549,54 @@ test("after restart a failed lease survives unconfirmed cleanup and closes befor
   await restarted.open("https://example.org");
   expect(order).toEqual(["browser.session.open", "browser.close", "browser.close", "forget", "browser.session.open"]);
   expect(restarted.hasActiveSubscription).toBe(true);
+});
+
+test("retained Browser leaves Escape to Explorer and preserves the frozen capture", async () => {
+  const app = await openAgentPage({});
+  const calls = (name: string) => app.texts("id:probe.log").join("").split(",").filter(x => x === name).length;
+  await app.waitFor("id:browser.freeze");
+  await app.press("id:browser.picker");
+  await app.waitFor("id:browser.frame");
+  await app.press("id:workbench.tab.files");
+  await app.keyboard.press("escape");
+  expect(calls("shell:browser.annotation.command")).toBe(0);
+  await app.press("id:workbench.tab.browser");
+  await app.waitFor("id:browser.endSelection");
+  expect(calls("pane.mount")).toBe(1);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:browser.freeze");
+  expect(calls("shell:browser.annotation.command")).toBe(1);
+  expect(calls("ended-C1")).toBe(1);
+});
+
+test("retained Browser cancels pending resize in Explorer and measures again on return", async () => {
+  const app = await openAgentPage({}, true);
+  const calls = (name: string) => app.texts("id:probe.log").join("").split(",").filter(x => x === name).length;
+  await app.wait(120);
+  const before = calls("resize");
+  const closed = calls("shell:subscription.close");
+  await app.press("id:workbench.expand");
+  await app.press("id:workbench.tab.files");
+  await app.wait(120);
+  expect(calls("resize")).toBe(before);
+  expect(calls("shell:subscription.close")).toBe(closed + 1);
+  await app.press("id:workbench.tab.browser");
+  await app.wait(120);
+  expect(calls("resize")).toBe(before + 1);
+  expect(calls("pane.mount")).toBe(1);
+});
+
+test("retained Browser settles a capture started before hiding without replay", async () => {
+  const app = await openAgentPage({ blocked: "1" }, true);
+  const log = () => app.texts("id:probe.log").join("").split(",");
+  await app.waitFor("id:browser.freeze");
+  await app.press("id:browser.picker");
+  expect(log()).toContain("capture-viewport");
+  expect(log()).not.toContain("shell:attachment.read");
+  await app.press("id:workbench.tab.files");
+  await app.waitUntil(() => log().includes("shell:attachment.read"));
+  await app.press("id:workbench.tab.browser");
+  await app.waitFor("id:browser.endSelection");
+  expect(log().filter(event => event === "shell:browser.capture")).toHaveLength(1);
+  expect(log()).not.toContain("shell:subscription.close");
 });

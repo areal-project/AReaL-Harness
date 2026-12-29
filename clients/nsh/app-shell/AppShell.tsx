@@ -90,7 +90,6 @@ import {
   createSideParentOwner,
   type SideChatStore,
   type SideParentOwner,
-  type SideSelectionState,
 } from "../features/side/sideController";
 import {
   type BoundSession,
@@ -294,7 +293,7 @@ export function canFitSidebarWithInspector(options: {
   if (options.demo) return options.windowWidth >= BREAKPOINTS.compactWidth;
   return (
     options.windowWidth >=
-    options.sidebarWidth + options.inspectorWidth + BREAKPOINTS.minMainWidth
+    options.sidebarWidth + options.inspectorWidth + RIGHT_WORKBENCH_WIDTHS.minChat
   );
 }
 
@@ -937,7 +936,6 @@ export function AppShell(props: AppShellProps) {
       }
     }
   };
-  const sideSelections = new Map<string, SideSelectionState>();
   // 按钮已有明确的主窗目标。全局菜单和快捷键仍由 shellActions 检查当前 key window。
   const newConversation = () => openProjectDraft();
   const openProjectDraft = (targetProjectId?: string) => {
@@ -2568,10 +2566,16 @@ export function AppShell(props: AppShellProps) {
     const target = active();
     return target ? keyOf(target) : "__no_thread__";
   });
-  const hasActiveProject = computed(() => {
+  // 工作区请求绑定执行项目和服务代际。重命名等元数据变化不重建编辑器。
+  const workspaceProject = computed(() => {
     const target = active();
-    return Boolean(target && projects().some((p) => p.projectId === target.projectId));
+    return target ? projects().find(p => p.projectId === target.projectId) : undefined;
+  }, {
+    equals: (a, b) => a?.projectId === b?.projectId &&
+      a?.serviceGeneration === b?.serviceGeneration &&
+      a?.alias?.sourceId === b?.alias?.sourceId && a?.alias?.projectId === b?.alias?.projectId,
   });
+  const hasActiveProject = computed(() => Boolean(workspaceProject()));
   const retainedOwner = signal("");
   const mountedFiles = signal(false);
   const mountedChanges = signal(false);
@@ -2608,13 +2612,13 @@ export function AppShell(props: AppShellProps) {
     });
   });
 
+  const swarmPatchVisible = () => swarmVisible() && swarm.wide();
   const inspectorDefaultWidth = () =>
     computeRightWorkbenchDefaultWidth({
       mode: inspectorMode(),
       expanded: inspectorExpanded(),
       windowWidth: windowState()?.contentBounds.size.width ?? 1120,
-      minMainWidth: BREAKPOINTS.minMainWidth,
-      swarmWide: swarmVisible() && swarm.wide(),
+      swarmWide: swarmPatchVisible(),
       demo: props.demo,
     });
 
@@ -2639,7 +2643,6 @@ export function AppShell(props: AppShellProps) {
           windowWidth: windowState()?.contentBounds.size.width ?? 1120,
           sidebarWidth: sidebarWidth(),
           sidebarVisible: sidebarVisible(),
-          minMainWidth: BREAKPOINTS.minMainWidth,
         });
 
   const activeRowInfo = () => {
@@ -3502,8 +3505,9 @@ export function AppShell(props: AppShellProps) {
               }}
               onOpenSideThread={({ threadId }) => {
                 const key = keyOf(target);
-                const prev = sideSelections.get(key);
-                sideSelections.set(key, {
+                const parent = getSideParentOwner(key);
+                const prev = parent.getSelection();
+                parent.setSelection({
                   mode: "thread",
                   sideId: threadId,
                 });
@@ -3927,6 +3931,7 @@ export function AppShell(props: AppShellProps) {
                 swarmAvailable={swarmAvailable}
                 swarmOpenAskCount={() => swarm.current()?.openAsks.length ?? 0}
                 expanded={inspectorExpanded}
+                swarmPatchVisible={swarmPatchVisible}
                 onSelectMode={selectWorkbenchMode}
                 onToggleExpand={() => inspectorExpanded.set(!inspectorExpanded())}
                 onClose={closeWorkbenchWithFocusReturn}
@@ -3939,12 +3944,9 @@ export function AppShell(props: AppShellProps) {
                 >
                   {() => {
                     const scope = retainedOwner();
-                    const hasProject = hasActiveProject();
                     if (!scope || !mountedFiles()) return null;
                     const target = untracked(active);
-                    const project = hasProject
-                      ? untracked(() => projects().find((p) => p.projectId === target?.projectId))
-                      : undefined;
+                    const project = workspaceProject();
                     return target && project ? (
                       <FilesPane
                         host={host}
@@ -3970,12 +3972,9 @@ export function AppShell(props: AppShellProps) {
                 >
                   {() => {
                     const scope = retainedOwner();
-                    const hasProject = hasActiveProject();
                     if (!scope || !mountedChanges()) return null;
                     const target = untracked(active);
-                    const project = hasProject
-                      ? untracked(() => projects().find((p) => p.projectId === target?.projectId))
-                      : undefined;
+                    const project = workspaceProject();
                     return target && project ? (
                       <ReviewPane
                         host={host}
@@ -4009,6 +4008,7 @@ export function AppShell(props: AppShellProps) {
                     // 仅从冻结选区取得引用位置，捕获后视口会清空选区。
                     return (
                       <BrowserPane
+                        active={() => inspectorOpen() && browserOpen() && retainedOwner() === scope}
                         browser={activeRouteABrowser()}
                         prepareCitation={(vp) => {
                           const owner = activeComposer;
@@ -4103,8 +4103,6 @@ export function AppShell(props: AppShellProps) {
                         }
                         store={sideStore}
                         owner={parentOwner}
-                        initialSelection={sideSelections.get(parentKey)}
-                        onSelectionChange={(sel) => sideSelections.set(parentKey, sel)}
                         observer={props.sideObserver}
                         close={closeWorkbench}
                         onFocusAreaChange={(area) => focusGuard.setFirstResponder(area)}

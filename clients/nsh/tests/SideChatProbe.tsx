@@ -129,6 +129,7 @@ function SideChatProbeApp() {
   };
 
   const adapter: WorkbenchHost = {
+    composerLive: owner => owner.subscriptionId === "sub-main-" + connSeq,
     authority: () => ({
       hostId: "host-probe",
       principal: "principal-probe",

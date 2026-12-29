@@ -186,3 +186,20 @@ test("Direct send displays the message without an Error prefix and keeps the dra
     expect(app.texts()).toContain("Member send failed");
     expect(app.value("id:composer.input")).toBe("keep this");
 });
+
+test("Swarm patch owns its width without changing the next tab's expand state", async () => {
+    const app = await sidecar("worktree");
+    await app.press("id:swarm.tab.Members");
+    await app.press("id:swarm.changes.reader");
+    await app.waitFor("id:swarm.patch");
+    expect(app.count("id:workbench.expand")).toBe(0);
+    await app.press("id:workbench.tab.files");
+    expect(app.layout("id:inspector.root")!.width).toBe(620);
+    await app.press("id:workbench.expand");
+    expect(app.layout("id:inspector.root")!.width).toBe(820);
+    await app.press("id:workbench.tab.swarm");
+    expect(app.count("id:workbench.expand")).toBe(0);
+    await app.press("id:workbench.tab.files");
+    await app.press("id:workbench.expand");
+    expect(app.layout("id:inspector.root")!.width).toBe(620);
+});

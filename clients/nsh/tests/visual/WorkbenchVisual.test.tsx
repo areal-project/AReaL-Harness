@@ -27,3 +27,40 @@ for (const colorScheme of ["light", "dark"] as const) {
     await terminal.screenshot(".nsh/visual/tabs-" + colorScheme + ".png");
   });
 }
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test("840pt inspector preserves Composer hit targets · " + colorScheme, async () => {
+    const app = await open("./ProdChatApp.tsx", { width: 840, height: 800, colorScheme });
+    await app.waitFor("id:chat.turn/turn-1/a1");
+    await app.press("id:workbench.toggle");
+    for (const mode of ["files", "side"]) {
+      await app.press("id:workbench.tab." + mode);
+      await app.waitFor("id:" + mode + ".pane");
+      for (const expanded of [false, true]) {
+        if (expanded) await app.press("id:workbench.expand");
+        const permission = app.layout("id:composer.permissionMenu")!;
+        const model = app.layout("id:composer.modelMenu")!;
+        if (!expanded) await app.screenshot(".nsh/visual/840-" + mode + "-" + colorScheme + ".png");
+        expect(app.layout("id:inspector.root")!.width).toBe(260);
+        expect(permission.hidden || permission.clipped || model.hidden || model.clipped).toBe(false);
+        expect(permission.x + permission.width + 6).toBeLessThanOrEqual(model.x);
+        expect(permission.width).toBeGreaterThanOrEqual(120);
+        expect(model.width).toBeGreaterThanOrEqual(125);
+        expect(Math.min(permission.height, model.height)).toBeGreaterThanOrEqual(28);
+      }
+      await app.press("id:workbench.expand");
+    }
+  });
+}
+
+test("desktop Explorer keeps the default and expanded widths", async () => {
+  const app = await open("./ProdChatApp.tsx", { width: 1280, height: 900 });
+  await app.waitFor("id:chat.turn/turn-1/a1");
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:files.pane");
+  expect(app.layout("id:inspector.root")!.width).toBe(620);
+  await app.setViewport(1440, 900);
+  expect(app.layout("id:inspector.root")!.width).toBe(620);
+  await app.press("id:workbench.expand");
+  expect(app.layout("id:inspector.root")!.width).toBe(820);
+});

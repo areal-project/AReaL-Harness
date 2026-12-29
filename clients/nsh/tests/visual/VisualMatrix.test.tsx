@@ -407,11 +407,14 @@ test("production prod-inspector-side-light", async () => {
   expect(intersectArea(sidebar, inspector)).toBe(0);
   expect(intersectArea(terminal, inspector)).toBe(0);
   await app.screenshot(".nsh/visual/capture/" + name + ".png");
-  // 窄窗 < 840pt 打开 Inspector 时侧栏自动让位。
+  // 主栏保留工具栏宽度后，消息列表仍有内边距。用无内缩的标题栏边界核对侧栏让位与恢复。
   await app.setViewport(839, 900);
-  await app.waitUntil(() => app.layout("id:chat.list")!.x === 0);
+  await app.waitFor("id:sidebar.expand");
+  expect(app.layout("id:workspace.titlebar")!.x).toBe(0);
   await app.setViewport(1440, 900);
-  await app.waitUntil(() => app.layout("id:chat.list")!.x > 0);
+  await app.waitFor("id:sidebar.footer");
+  expect(app.layout("id:workspace.titlebar")!.x).toBe(titleBar.x);
+  expect(app.layout("id:chat.list")!.x).toBeGreaterThan(0);
 });
 
 // ─── 6. 生产全局 Toast 顶部居中态（严禁与侧栏/Footer 相交） ───

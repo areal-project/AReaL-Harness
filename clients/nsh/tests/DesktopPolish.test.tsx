@@ -688,15 +688,15 @@ test("openExternalUrl rejects control chars and empty host, layout tokens match 
   ).toBe(12);
   expect(workspaceHeaderPaddingLeft({ sidebarVisible: false, currentPlatform: "linux" })).toBe(12);
 
-  // [R1 P2-1] 可容纳判定：840–1059pt 开 Browser、840–999pt 开 Side、840–979pt 开 Changes 均不能并排。
+  // [R1 P2-1] 可容纳判定：主对话保留 580pt 后，再判断侧栏和右侧面板能否并排。
   expect(
     canFitSidebarWithInspector({ windowWidth: 840, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
   ).toBe(false);
   expect(
-    canFitSidebarWithInspector({ windowWidth: 1059, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
+    canFitSidebarWithInspector({ windowWidth: 1259, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
   ).toBe(false);
   expect(
-    canFitSidebarWithInspector({ windowWidth: 1060, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
+    canFitSidebarWithInspector({ windowWidth: 1260, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
   ).toBe(true);
   expect(
     canFitSidebarWithInspector({ windowWidth: 999, sidebarWidth: 260, inspectorWidth: 360, demo: false }),

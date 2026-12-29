@@ -18,6 +18,8 @@ import { iconClassFor } from "../ui-kit/design";
 export type RightWorkbenchMode = "files" | "changes" | "browser" | "side" | "swarm";
 
 export const RIGHT_WORKBENCH_WIDTHS = {
+  // 主对话达到 520pt 后两侧各留 40pt，工具栏的权限与模型控件仍需约 496pt。
+  minChat: 580,
   files: 620,
   changes: 460,
   browser: 460,
@@ -32,7 +34,6 @@ export function computeRightWorkbenchDefaultWidth(options: {
   mode: RightWorkbenchMode;
   expanded: boolean;
   windowWidth: number;
-  minMainWidth: number;
   swarmWide?: boolean;
   demo?: boolean;
 }): number {
@@ -43,7 +44,7 @@ export function computeRightWorkbenchDefaultWidth(options: {
   if (options.expanded) {
     return Math.max(
       RIGHT_WORKBENCH_WIDTHS.min,
-      Math.min(RIGHT_WORKBENCH_WIDTHS.expanded, options.windowWidth - options.minMainWidth),
+      Math.min(RIGHT_WORKBENCH_WIDTHS.expanded, options.windowWidth - RIGHT_WORKBENCH_WIDTHS.minChat),
     );
   }
   return RIGHT_WORKBENCH_WIDTHS[options.mode];
@@ -53,7 +54,6 @@ export function computeRightWorkbenchMaxWidth(options: {
   windowWidth: number;
   sidebarWidth: number;
   sidebarVisible: boolean;
-  minMainWidth: number;
 }): number {
   return Math.max(
     RIGHT_WORKBENCH_WIDTHS.min,
@@ -61,7 +61,7 @@ export function computeRightWorkbenchMaxWidth(options: {
       RIGHT_WORKBENCH_WIDTHS.max,
       options.windowWidth -
         (options.sidebarVisible ? options.sidebarWidth : 0) -
-        options.minMainWidth,
+        RIGHT_WORKBENCH_WIDTHS.minChat,
     ),
   );
 }
@@ -74,6 +74,7 @@ export type RightWorkbenchTabBarProps = {
   swarmAvailable: () => boolean;
   swarmOpenAskCount: () => number;
   expanded: () => boolean;
+  swarmPatchVisible: () => boolean;
   onSelectMode: (mode: RightWorkbenchMode) => void;
   onToggleExpand: () => void;
   onClose: () => void;
@@ -201,29 +202,31 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
         </Tabs>
       </Scroll>
       <View class="flex-row items-center gap-0.5">
-        <Button
-          variant="ghost"
-          size="xs"
-          iconOnly
-          class="w-7 h-7"
-          testID="workbench.expand"
-          selected={props.expanded()}
-          accessibilityLabel={
-            props.expanded() ? tr("Restore workbench width") : tr("Expand workbench")
-          }
-          tooltip={
-            <Tooltip>
-              {props.expanded() ? tr("Restore workbench width") : tr("Expand workbench")}
-            </Tooltip>
-          }
-          onPress={props.onToggleExpand}
-        >
-          <Icon
-            icon={props.expanded() ? Minimize2 : Maximize2}
-            size={13}
-            class={iconClassFor(colorScheme(), props.expanded() ? "default" : "muted")}
-          />
-        </Button>
+        {() => props.swarmPatchVisible() ? null : (
+          <Button
+            variant="ghost"
+            size="xs"
+            iconOnly
+            class="w-7 h-7"
+            testID="workbench.expand"
+            selected={props.expanded()}
+            accessibilityLabel={
+              props.expanded() ? tr("Restore workbench width") : tr("Expand workbench")
+            }
+            tooltip={
+              <Tooltip>
+                {props.expanded() ? tr("Restore workbench width") : tr("Expand workbench")}
+              </Tooltip>
+            }
+            onPress={props.onToggleExpand}
+          >
+            <Icon
+              icon={props.expanded() ? Minimize2 : Maximize2}
+              size={13}
+              class={iconClassFor(colorScheme(), props.expanded() ? "default" : "muted")}
+            />
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="xs"

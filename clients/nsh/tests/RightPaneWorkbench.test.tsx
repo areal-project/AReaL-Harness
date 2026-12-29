@@ -13,7 +13,6 @@ test("right workbench width helpers default files to ~620px and allow resizing u
       mode: "files",
       expanded: false,
       windowWidth: 1440,
-      minMainWidth: 380,
     }),
   ).toBe(620);
   expect(
@@ -21,7 +20,6 @@ test("right workbench width helpers default files to ~620px and allow resizing u
       mode: "files",
       expanded: true,
       windowWidth: 1440,
-      minMainWidth: 380,
     }),
   ).toBe(820);
   expect(
@@ -29,7 +27,13 @@ test("right workbench width helpers default files to ~620px and allow resizing u
       windowWidth: 1440,
       sidebarWidth: 260,
       sidebarVisible: false,
-      minMainWidth: 380,
+    }),
+  ).toBe(860);
+  expect(
+    computeRightWorkbenchMaxWidth({
+      windowWidth: 1540,
+      sidebarWidth: 260,
+      sidebarVisible: false,
     }),
   ).toBe(960);
   expect(
@@ -37,9 +41,8 @@ test("right workbench width helpers default files to ~620px and allow resizing u
       windowWidth: 840,
       sidebarWidth: 260,
       sidebarVisible: false,
-      minMainWidth: 380,
     }),
-  ).toBe(460);
+  ).toBe(260);
 });
 
 test("unified right-pane tab bar switches modes, opens files at ~620px, expands, and shows Swarm only when enabled", async () => {
@@ -71,12 +74,11 @@ test("unified right-pane tab bar switches modes, opens files at ~620px, expands,
   expect(app.count("id:workbench.tab.swarm")).toBe(0);
   expect(app.accessibility("id:workbench.tab.files")?.selected).toBe(true);
   const initialWidth = app.layout("id:inspector.root")!.width;
-  expect(initialWidth).toBeGreaterThanOrEqual(615);
-  expect(initialWidth).toBeLessThanOrEqual(625);
+  expect(initialWidth).toBe(620);
 
   // Expand toggle widens the workbench and restores back to default width.
   await app.press("id:workbench.expand");
-  await app.waitUntil(() => (app.layout("id:inspector.root")?.width ?? 0) >= 800);
+  expect(app.layout("id:inspector.root")!.width).toBe(820);
   await app.press("id:workbench.expand");
   await app.waitUntil(() => {
     const w = app.layout("id:inspector.root")?.width ?? 0;
@@ -181,6 +183,7 @@ test("switching Explorer -> Side Chat -> Browser -> Changes -> Explorer retains 
 
   // 6. Switch to Explorer and then switch active thread to thread-bench: all previous thread panes MUST reset cleanly!
   await app.press("id:workbench.tab.files");
+  await app.setViewport(1480, 900);
   await app.press("id:sidebar.thread/proj-areal/thread-bench");
   await app.waitFor("beta.ts");
   expect(app.count("alpha.ts")).toBe(0);
@@ -200,4 +203,31 @@ test("switching Explorer -> Side Chat -> Browser -> Changes -> Explorer retains 
   await app.waitFor("id:browser.url");
   expect(app.value("id:browser.url")).toBe("");
   expect(app.count("id:browser.viewport")).toBe(0);
+});
+
+test("retained Files and Changes preserve rename but refresh for the new service generation", async () => {
+  const app = await open("./RightPaneWorkbenchProbe.tsx", { platform: "macos", width: 1440, height: 900 });
+  const requests = () => app.texts("id:probe.events").join(",").split(",");
+  await app.waitFor("id:chat.turn/turn-1/a1");
+  await app.press("id:workbench.toggle");
+  await app.press("src");
+  await app.press("alpha.ts");
+  await app.waitFor("id:files.editor");
+  await app.press("id:workbench.tab.changes");
+  await app.waitFor("id:review.stats");
+  const before = requests();
+  expect(before).toContain("workspace:review:svc-1");
+  await app.press("id:probe.rename");
+  await app.waitFor("Renamed project");
+  await app.press("id:workbench.tab.files");
+  expect(app.layout("id:files.editor")?.hidden).toBe(false);
+  expect(requests()).toEqual(before);
+  await app.press("id:workbench.tab.changes");
+  await app.press("id:probe.rotate");
+  await app.press("id:workbench.tab.files");
+  await app.waitFor("src");
+  const refreshed = requests().slice(before.length);
+  expect(refreshed).toContain("workspace:list:svc-3");
+  expect(refreshed).toContain("workspace:review:svc-3");
+  expect(refreshed.some(entry => entry.endsWith(":svc-1"))).toBe(false);
 });

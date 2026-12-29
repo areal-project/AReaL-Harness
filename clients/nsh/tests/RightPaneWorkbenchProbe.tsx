@@ -1,4 +1,5 @@
 import { mount, signal, Storage, Text } from "nsh";
+import { SurfaceButton } from "../ui-kit/SurfacePrimitives";
 import { Window } from "nsh/desktop";
 import { AppShell } from "../app-shell/AppShell";
 import { createProductionAdapter } from "./visual/ProductionMatrixApp";
@@ -19,6 +20,7 @@ host.request = async <T,>(method: string, params?: Record<string, unknown>): Pro
       threadId?: string;
     };
     const threadId = String(req.threadId ?? params.threadId ?? "");
+    record(`workspace:${req.operation}:${params.serviceGeneration}`);
     if (req.operation === "list") {
       const path = String(req.path ?? "");
       record(`files.list:${threadId}:${path}`);
@@ -98,12 +100,37 @@ const swarmTransport: SwarmTransport = {
   },
 };
 
+let updateProject: (generation: string) => void;
+let serviceGeneration = "svc-1";
+const openThread = host.openThread.bind(host);
+host.openThread = async (...args) => {
+  const result = await openThread(...args);
+  result.identity.serviceGeneration = serviceGeneration;
+  return result;
+};
 const baseSubscribeShell = host.subscribeShell.bind(host);
 host.subscribeShell = async (listener) => {
   if ((await swarmOn) === "on") {
     host.swarm = () => swarmTransport;
   }
-  return baseSubscribeShell(listener);
+  return baseSubscribeShell((frame) => {
+    let sequence = frame.sequence;
+    updateProject = (generation) => {
+      serviceGeneration = generation;
+      const projects = frame.snapshot?.projects as { projectId: string }[];
+      listener({
+        ...frame,
+        sequence: ++sequence,
+        snapshot: {
+          ...frame.snapshot,
+          projects: projects.map(project => project.projectId === "proj-areal"
+            ? { ...project, name: "Renamed project", serviceGeneration }
+            : project),
+        },
+      });
+    };
+    listener(frame);
+  });
 };
 
 mount(() => (
@@ -111,6 +138,8 @@ mount(() => (
     <Text testID="probe.events" class="text-[1px] text-background">
       {() => events().join(",")}
     </Text>
+    <SurfaceButton testID="probe.rename" label="Rename" onPress={() => updateProject("svc-1")} />
+    <SurfaceButton testID="probe.rotate" label="Restart" onPress={() => updateProject("svc-3")} />
     <AppShell
       adapter={host}
       demo={false}

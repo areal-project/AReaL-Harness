@@ -4168,3 +4168,39 @@ test("a replacement close in storage prevents removal by an earlier cleanup rece
   expect(owner.getExecutableThreads()[0].threadId).toBe("child");
   await ctrl.dispose();
 });
+
+for (const prior of ["discussion", "new"]) {
+  test("confirmed /side replaces the parent selection after " + prior, async () => {
+    const app = await open("./SideChatProbe.tsx", { platform: "macos", width: 1440, height: 900 });
+    await app.waitFor("Main baseline loaded");
+    await app.press("id:probe.seed.two");
+    await app.press("id:workbench.toggle");
+    await app.press("id:workbench.tab.side");
+    await app.waitFor("Explain derived context");
+    await app.press("id:side.context.toggle");
+    await app.press("id:side.discussion.thread-side-2");
+    await app.waitFor("Second side answer");
+    if (prior === "new") {
+      await app.press("id:side.new");
+      await app.press("id:probe.arm.drop");
+    }
+    await app.press("id:workbench.tab.files");
+    await app.type("id:composer.input", "/side explain context");
+    await app.press("id:composer.send");
+    if (prior === "new") {
+      await app.waitFor("id:composer.sideRecover");
+      await app.press("id:composer.sideRecover");
+    }
+    await app.waitUntil(() => app.accessibility("id:workbench.tab.side")?.selected === true);
+    await app.press("id:probe.report.counts");
+    expect(app.texts("id:probe.status").join("")).toContain("lastWatch=thread-side-1");
+    await app.waitFor("Side answer baseline");
+    await app.press("id:probe.disconnect");
+    await app.waitFor("disconnected-conn-2");
+    await app.waitFor("Side answer baseline");
+    await app.press("id:probe.report.counts");
+    expect(app.texts("id:probe.status").join("")).toContain(
+      "start=1 recover=" + (prior === "new" ? "1" : "0") + " lastWatch=thread-side-1",
+    );
+  });
+}

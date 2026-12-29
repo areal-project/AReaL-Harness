@@ -74,6 +74,7 @@ test("switching to a different project draft unmounts the previous workspace and
   await app.press("src");
   await app.press("hello.ts");
   await app.waitFor("id:files.editor");
+  await app.setViewport(1480, 820);
   await app.press("id:sidebar.projectNew/B");
   await app.waitFor("id:draft.composer.input");
   expect(app.count("id:files.editor")).toBe(0);
