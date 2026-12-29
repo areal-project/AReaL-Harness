@@ -1,5 +1,5 @@
 import { canDefer, deferredCommands, notSent, parseReceipt } from "./deferred";
-import { declaredCommandIds, LOWERCASE_UUID_PATTERN, requireLowerUuid, requireNonEmptyId } from "../shared/commandIdentity";
+import { LOWERCASE_UUID_PATTERN, requireLowerUuid, requireNonEmptyId } from "../shared/commandIdentity";
 import { validateSideDesktopCommand } from "../features/side/command";
 import { terminalWindow } from "./windowTerminal";
 import { nativeGateway, desktopEvents, type ShellSettings } from "./nativeDesktop";
@@ -28,7 +28,7 @@ import type {
   BrowserTarget,
   SessionCapabilities,
 } from "../../gui/packages/client/generated/host-protocol";
-import { validateSideCreateReceipt } from "../../client-ts/generated/host-protocol.ts";
+import { validateDesktopCommandReceipt, validateSideCreateReceipt } from "../../client-ts/generated/host-protocol.ts";
 import { SessionBridge } from "areal-nsh-native";
 import { sessionActions } from "../features/chat/actions";
 import { connect } from "websocket";
@@ -84,105 +84,14 @@ export function prepareDesktopCommandWriteParams(
   };
 }
 
-/**
- * 判断值是否为 Core `summary(task)` 返回的真实任务摘要（`core/engine/src/task_mode/mod.rs:319-331`）：
- * 真实 `taskCreate` 返回不含 `requestId`/`commandId` 的任务摘要，绝不能靠回显空 ID 判成功。
- */
-function isRealTaskSummary(value: unknown): value is Record<string, unknown> {
-  if (!isPlainRecord(value)) return false;
-  return (
-    typeof value.id === "string" &&
-    value.id.trim().length > 0 &&
-    typeof value.revision === "number" &&
-    Number.isFinite(value.revision) &&
-    value.revision >= 0 &&
-    typeof value.objective === "string" &&
-    value.objective.trim().length > 0 &&
-    typeof value.mode === "string" &&
-    value.mode.length > 0 &&
-    typeof value.paused === "boolean" &&
-    typeof value.cancelled === "boolean" &&
-    Array.isArray(value.runs)
-  );
-}
-
-/**
- * 校验 desktop.command 写响应是否携带权威结果：
- * - `command="manage" && request.operation="taskCreate"`：按 Core 真实 `summary(task)` 形状校验，
- *   允许无回显 requestId/commandId 的真实摘要通过，拒绝仅回显 `{ requestId }` 的空壳对象；
- * - 其余 desktop.command 写响应：必须携带与 commandId 一致的确认 ID 且包含实质回执内容（拒绝空壳 `{ requestId }`）；
- * - 任何非对象、显式 submissionUnknown、accepted===false 或冲突的 requestId/commandId 一律抛出 submissionUnknown=true（UNKNOWN）。
- */
 export function interpretDesktopCommandWriteResponse<T = Record<string, unknown>>(
   raw: unknown,
   commandId: string,
   method: WorkbenchWriteMethod,
   preparedParams?: Record<string, unknown>,
 ): WorkbenchWriteResult<T> {
-  const unknownError = (message: string) =>
-    Object.assign(new Error(message), {
-      submissionUnknown: true as const,
-      commandId,
-      method,
-    });
-
-  if (!isPlainRecord(raw)) {
-    throw unknownError("Desktop write command returned non-object response; outcome unknown.");
-  }
-  if (raw.submissionUnknown === true || raw.accepted === false) {
-    throw unknownError("Desktop write command outcome unknown; verify receipt before retrying.");
-  }
-  const receiptRecord = isPlainRecord(raw.receipt) ? raw.receipt : undefined;
-  const declaredIds = declaredCommandIds(raw, receiptRecord);
-
-  if (declaredIds.some((value) => value !== commandId)) {
-    throw unknownError("Desktop write command acknowledgement does not match commandId.");
-  }
-
-  const command = isPlainRecord(preparedParams) ? preparedParams.command : undefined;
-  const operation = isPlainRecord(preparedParams?.request)
-    ? preparedParams.request.operation
-    : undefined;
-
-  if (command === "manage" && operation === "taskCreate") {
-    const candidate = receiptRecord ?? raw;
-    if (!isRealTaskSummary(candidate)) {
-      throw unknownError(
-        "Desktop taskCreate response lacks valid task summary; verify receipt via tasks.read before retrying.",
-      );
-    }
-    return {
-      commandId,
-      method,
-      admissionState: "accepted",
-      submissionUnknown: false,
-      receipt: candidate as T,
-    };
-  }
-
-  if (declaredIds.length === 0) {
-    throw unknownError(
-      "Desktop write command response lacks authoritative commandId/requestId acknowledgement.",
-    );
-  }
-  const hasSubstantiveBody =
-    raw.accepted === true ||
-    (receiptRecord !== undefined && Object.keys(receiptRecord).length > 0) ||
-    Object.keys(raw).some(
-      (key) => key !== "requestId" && key !== "commandId" && key !== "submissionUnknown",
-    );
-  if (!hasSubstantiveBody) {
-    throw unknownError(
-      "Desktop write command echoed id without authoritative receipt body; outcome unknown.",
-    );
-  }
-  return {
-    commandId,
-    method,
-    admissionState: "accepted",
-    submissionUnknown: false,
-    receipt: (receiptRecord ?? raw) as T,
-  };
+  const verified = validateDesktopCommandReceipt<T>(raw, commandId, method, preparedParams);
+  return { ...verified, method };
 }
 
 function normalizeReconcileTurnStartOutcome(
