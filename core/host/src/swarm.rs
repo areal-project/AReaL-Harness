@@ -105,6 +105,7 @@ type Key = (String, String);
 pub(super) struct Live {
     cores: RefCell<BTreeMap<String, Rc<CoreSession>>>,
     connecting: Mutex<()>,
+    deliveries: RefCell<BTreeMap<Key, Rc<Mutex<()>>>>,
     refreshing: RefCell<BTreeMap<Key, Rc<Mutex<()>>>>,
     active: RefCell<BTreeMap<String, usize>>,
     closing: RefCell<BTreeSet<String>>,

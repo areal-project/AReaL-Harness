@@ -29,6 +29,23 @@ impl MemberRuntimeAdapter for CoreSession {
 }
 
 impl Bus {
+    fn delivery_lock(&self, id: &str, name: &str) -> Rc<Mutex<()>> {
+        self.deliveries
+            .borrow_mut()
+            .entry((id.into(), name.into()))
+            .or_default()
+            .clone()
+    }
+    fn check_target(&self, host: &Host, id: &str, name: &str, project: &str) -> Result<()> {
+        let stored: String = self.store.0.query_row(
+            "SELECT store_binding FROM swarm_members WHERE swarm_id=? AND member_id=?",
+            [id, name],
+            |r| r.get(0),
+        )?;
+        ensure!(binding_key(host, project)? == stored, err("TARGET_CHANGED"));
+        Ok(())
+    }
+
     pub fn connection(&self, host: &Host, project: &str) -> Result<Rc<CoreSession>> {
         self.cores
             .borrow()
@@ -56,7 +73,9 @@ impl Bus {
     pub fn binding(&self, host: &Host, id: &str, name: &str) -> Result<(Rc<CoreSession>, String)> {
         let m = self.store.active(id, name)?;
         let t = &m["target"];
-        let c = self.connection(host, text(t, "executionProjectId")?)?;
+        let project = text(t, "executionProjectId")?;
+        self.check_target(host, id, name, project)?;
+        let c = self.connection(host, project)?;
         ensure!(
             t["bound"] == true && t["serviceGeneration"] == c.swarm_identity().2,
             err(UNAVAILABLE)
@@ -67,6 +86,7 @@ impl Bus {
         let m = self.store.active(id, name)?;
         let t = &m["target"];
         let project = text(t, "executionProjectId")?;
+        self.check_target(host, id, name, project)?;
         let thread = text(t, "threadId")?;
         let c = self.connect(host, project).await?;
         let view = c
@@ -76,10 +96,33 @@ impl Bus {
                 json!({"threadId":thread,"mode":"bounded"}),
             )
             .await?;
-        ensure!(
-            view["thread"]["id"] == thread && view["thread"]["desktop"]["archived"] != true,
-            err("THREAD_UNAVAILABLE")
-        );
+        ensure!(view["thread"]["id"] == thread, err("THREAD_UNAVAILABLE"));
+        if view["thread"]["desktop"]["archived"] == true {
+            if name == COORD {
+                self.close(host, id, Some("parent archived"))?;
+            }
+            return Err(err("THREAD_UNAVAILABLE"));
+        }
+        if name == COORD {
+            let mut owner = self.parent_owner(id)?;
+            if !owner["taskId"].is_string() && view["ownership"]["taskId"].is_string() {
+                owner = view["ownership"].clone();
+                self.store.0.execute(
+                    "UPDATE swarm_members SET capabilities_json=? WHERE swarm_id=? AND member_id=?",
+                    params![owner.to_string(), id, name],
+                )?;
+            }
+            if let Some(task_id) = owner["taskId"].as_str() {
+                let task = c
+                    .call(host, "areal/task/subscribe", json!({"taskId": task_id}))
+                    .await?;
+                if lifecycle::parent_finished(&owner, &task) {
+                    self.close(host, id, Some("parent completed"))?;
+                    return Err(err("SWARM_CLOSING"));
+                }
+            }
+        }
+        self.store.require_open(id)?;
         let s = c.inspect(host, thread).await?;
         let ro = t["readOnly"] == true || s["configuration"]["options"]["readOnly"] == true;
         if ro && s["configuration"]["options"]["readOnly"] != true {
@@ -94,8 +137,10 @@ impl Bus {
             )
             .await?;
         let (_, service, generation) = c.swarm_identity();
-        ensure!(self.store.0.execute("UPDATE swarm_members SET service_id=?,service_generation=?,capabilities_json=?,read_only=?,state='working',blocked_reason=NULL WHERE swarm_id=? AND member_id=? AND state!='retired'",params![service,generation,json!({"hostGeneration":result["hostGeneration"]}).to_string(),ro,id,name])?==1,err(UNAVAILABLE));
-        self.refresh(host, id, name).await?;
+        ensure!(self.store.0.execute("UPDATE swarm_members SET service_id=?,service_generation=?,capabilities_json=json_set(capabilities_json,'$.hostGeneration',?),read_only=?,state='working',blocked_reason=NULL WHERE swarm_id=? AND member_id=? AND state!='retired'",params![service,generation,text(&result,"hostGeneration")?,ro,id,name])?==1,err(UNAVAILABLE));
+        if name == COORD || m["state"] != "starting" {
+            self.refresh(host, id, name).await?;
+        }
         self.member_changed(id, name)
     }
     pub async fn spawn(&self, host: &Rc<Host>, id: &str, p: &Value) -> Result<Value> {
@@ -146,6 +191,9 @@ impl Bus {
         bell: bool,
     ) -> Result<Value> {
         let _guard = self.enter(id)?;
+        let lock = self.delivery_lock(id, name);
+        let _delivery = lock.lock().await;
+        self.store.require_open(id)?;
         let (core, thread) = self.binding(host, id, name)?;
         let request = uid();
         for attempt in 0..2 {
@@ -158,21 +206,35 @@ impl Bus {
                     .insert((id.into(), name.into()), "pending".into());
                 return Ok(json!({"memberId":name}));
             }
+            // 先取消旧等待。新轮可能在提交回执到达之前就登记下一次等待。
+            if !bell && attempt == 0 {
+                self.cancel_wait(id, name)?;
+            }
             let config = &s["configuration"];
             let result=core.call(host,"areal/turn/submit",json!({"threadId":thread,"requestId":request,"expectedConfigRevision":config["revision"],"intent":{"type":"message","input":[areal_protocol::Input::text(body)]}})).await;
             match result {
                 Ok(r) => {
-                    self.cancel_wait(id, name)?;
+                    let mut turn = r["turn"]["id"].clone();
                     if let Some(item) = r["queueItemId"].as_str() {
                         self.queued
                             .borrow_mut()
                             .entry((id.into(), name.into()))
                             .or_default()
                             .insert(item.into());
+                        // 只移动刚受理的队列项。争用或响应丢失时保留原回执，不重复投递。
+                        if s["activeTurnId"].is_string() && self.store.require_open(id).is_ok()
+                            && let Ok(receipt)=core.call(host,"areal/queue/steer",json!({
+                                "threadId":thread,"requestId":uid(),"queueItemId":item,
+                                "expectedRevision":r["queueRevision"],"expectedTurnId":s["activeTurnId"]
+                            })).await {
+                            turn=receipt["turnId"].clone();
+                        }
                     }
-                    self.refresh(host, id, name).await?;
+                    if self.refresh(host, id, name).await.is_err() {
+                        self.block(id, name, UNAVAILABLE)?;
+                    }
                     return Ok(compact(
-                        json!({"memberId":name,"turnId":r["turn"]["id"],"queueItemId":r["queueItemId"]}),
+                        json!({"memberId":name,"turnId":turn,"queueItemId":r["queueItemId"]}),
                     ));
                 }
                 Err(e)
@@ -245,11 +307,18 @@ impl Bus {
         name: &str,
         retire: bool,
     ) -> Result<()> {
+        let lock = self.delivery_lock(id, name);
+        let _delivery = lock.lock().await;
         self.cancel_wait(id, name)?;
         let member = self.store.active(id, name)?;
+        ensure!(
+            member["state"] != "starting" || self.store.require_open(id).is_err(),
+            err("MEMBER_STARTING")
+        );
         let t = &member["target"];
         if let Some(thread) = t["threadId"].as_str() {
             let project = text(t, "executionProjectId")?;
+            self.check_target(host, id, name, project)?;
             let c = self.connect(host, project).await?;
             let q = json!({"threadId":thread});
             let owned = self
@@ -304,10 +373,19 @@ impl Bus {
                 if t["serviceGeneration"] == c.swarm_identity().2 {
                     c.call(host, "areal/thread/swarm/detach", q).await?;
                 }
+                c.call(
+                    host,
+                    "areal/subscription/remove",
+                    json!({"threadIds":[thread]}),
+                )
+                .await?;
             }
         }
         if retire {
             self.retire(id, name)?;
+            self.deliveries
+                .borrow_mut()
+                .remove(&(id.into(), name.into()));
         }
         Ok(())
     }

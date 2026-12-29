@@ -13,7 +13,27 @@ impl Drop for Delivery<'_> {
         }
     }
 }
+pub(super) fn parent_finished(owner: &Value, task: &Value) -> bool {
+    owner["taskId"].is_string()
+        && task["id"] == owner["taskId"]
+        && (task["cancelled"] == true
+            || task["runs"].as_array().is_some_and(|runs| {
+                runs.iter().any(|run| {
+                    run["id"].is_string()
+                        && run["id"] == owner["runId"]
+                        && matches!(run["status"].as_str(), Some("completed" | "cancelled"))
+                })
+            }))
+}
 impl Bus {
+    pub fn parent_owner(&self, id: &str) -> Result<Value> {
+        let raw: String = self.store.0.query_row(
+            "SELECT capabilities_json FROM swarm_members WHERE swarm_id=? AND member_id=?",
+            [id, COORD],
+            |r| r.get(0),
+        )?;
+        Ok(serde_json::from_str(&raw)?)
+    }
     pub(super) fn enter(&self, id: &str) -> Result<Delivery<'_>> {
         self.store.require_open(id)?;
         *self.active.borrow_mut().entry(id.into()).or_default() += 1;
@@ -100,6 +120,17 @@ impl Bus {
         Ok(self.store.0.prepare("SELECT swarm_id,member_id,status FROM swarm_members JOIN swarms USING(swarm_id) WHERE state!='retired' AND (?1 IS NULL OR execution_project_id=?1) AND (?2 IS NULL OR thread_id=?2)")?.query_map(params![project,thread],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
     }
     pub async fn recover(&self, host: &Rc<Host>, project: Option<&str>) -> Result<()> {
+        if project.is_none() {
+            let closing = self
+                .store
+                .0
+                .prepare("SELECT swarm_id FROM swarms WHERE status='closing'")?
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for id in closing {
+                self.close(host, &id, None)?;
+            }
+        }
         for (id, name, status) in self.tasks(project, None)? {
             if status == "closing" {
                 self.close(host, &id, None)?;
@@ -109,7 +140,10 @@ impl Bus {
                 continue;
             }
             let _guard = self.enter(&id)?;
-            if self.bind(host, &id, &name).await.is_err() {
+            let starting = self.store.member(&id, &name)?["state"] == "starting";
+            if starting && name != COORD {
+                self.block(&id, &name, "START_UNCONFIRMED")?;
+            } else if self.bind(host, &id, &name).await.is_err() {
                 self.block(&id, &name, "CORE_UNAVAILABLE")?;
             }
         }
@@ -207,15 +241,18 @@ pub(in crate::server) fn invalidate(host: &Rc<Host>, c: &Rc<CoreSession>, event:
         if status != "open" {
             continue;
         }
-        if name == COORD
-            && (method == "areal/thread/archived"
-                || (method == "areal/task/updated"
-                    && matches!(
-                        p["task"]["status"].as_str(),
-                        Some("completed" | "cancelled")
-                    )))
-        {
-            let _ = bus.close(host, &id, Some("parent completed"));
+        if method == "areal/task/updated" {
+            if name == COORD
+                && bus
+                    .parent_owner(&id)
+                    .is_ok_and(|owner| parent_finished(&owner, &p["task"]))
+            {
+                let _ = bus.close(host, &id, Some("parent completed"));
+            }
+            continue;
+        }
+        if method == "areal/thread/archived" && name == COORD && p["threadId"].is_string() {
+            let _ = bus.close(host, &id, Some("parent archived"));
             continue;
         }
         if method == "turn/started" {

@@ -239,3 +239,15 @@ fn whole_diff_excludes_sensitive_paths_and_scrubs_before_pagination() {
     assert!(!filtered.contains("hidden"));
     assert!(!filtered.contains(".env"));
 }
+
+#[test]
+fn close_only_for_the_bound_task_and_run() {
+    let owner = json!({"taskId":"parent","runId":"mine"});
+    let mut task = json!({"id":"parent","runs":[{"id":"other","status":"completed"}]});
+    assert!(!lifecycle::parent_finished(&owner, &task));
+    task["runs"][0]["id"] = json!("mine");
+    assert!(lifecycle::parent_finished(&owner, &task));
+    task["id"] = json!("other");
+    task["cancelled"] = json!(true);
+    assert!(!lifecycle::parent_finished(&owner, &task));
+}
