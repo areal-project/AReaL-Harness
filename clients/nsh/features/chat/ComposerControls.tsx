@@ -105,7 +105,7 @@ function findActiveModelOption(
  * 生产模型触发器与紧凑锚定弹层：
  * - 按 Provider 分组、实时搜索过滤、`available=false` 明确展示不可用原因；
  * - 无可用模型时提供一键跳转 Models 设置页；
- * - 弹层通过原生 `<Overlay>` 锚定在输入卡上方，绝不挤压上方对话流。
+ * - 弹层通过原生 `<Overlay>` 锚定在模型选择按钮上方，绝不挤压上方对话流。
  */
 export function ComposerModelTrigger(props: {
   catalog: () => Catalog | null;
@@ -113,10 +113,11 @@ export function ComposerModelTrigger(props: {
   open: () => boolean;
   disabled?: () => boolean;
   pending?: () => boolean;
+  anchorRef: (node: ViewRef | undefined) => void;
   onToggle: () => void;
 }) {
   return (
-    <View>
+    <View ref={props.anchorRef}>
       {() => {
         const scheme = colorScheme();
         const palette = surfacePalette(scheme);

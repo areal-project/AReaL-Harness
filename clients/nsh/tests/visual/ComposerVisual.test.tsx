@@ -13,6 +13,10 @@ for (const theme of ["light", "dark"] as const) {
     // 模型弹层只负责模型选择，推理强度和 Fast 共用独立入口。
     await app.waitFor("id:composer.modelPopover");
     await app.waitFor("id:composer.planApproveBar");
+    const button = app.layout("id:composer.modelMenu")!;
+    const menu = app.layout("id:composer.modelPopover")!;
+    expect(Math.abs(button.y - menu.y - menu.height - 8)).toBeLessThanOrEqual(1);
+    expect(Math.abs(button.x + button.width - menu.x - menu.width)).toBeLessThanOrEqual(1);
     expect(app.count("id:composer.effortGroup")).toBe(0);
     expect(app.count("id:composer.fastSwitch")).toBe(0);
     await app.waitFor("id:composer.permissionMenu");
@@ -23,6 +27,7 @@ for (const theme of ["light", "dark"] as const) {
     expect(app.texts().some((t) => t.includes("quota_exceeded"))).toBe(false);
     await app.screenshot(`${OUT}/composer-active-controls-${theme}.png`);
     await app.keyboard.press("escape");
+    await app.waitFor("id:composer.modelPopover", { state: "gone" });
     await app.press("id:composer.effortMenu");
     await app.waitFor("id:composer.effortPopover");
     await app.waitFor("id:composer.fastSwitch");
@@ -37,6 +42,7 @@ for (const theme of ["light", "dark"] as const) {
     await app.waitUntil(() => app.accessibility("id:composer.fastSwitch")?.selected === true);
     await app.screenshot(`${OUT}/composer-fast-${theme}.png`);
     await app.keyboard.press("escape");
+    await app.waitFor("id:composer.effortPopover", { state: "gone" });
 
     // 场景 (a2)：展开 ContextMeter 弹层展示分段进度条、已用/窗口/输出预留与分类 Token 占比
     await app.press("id:composer.contextMeter");

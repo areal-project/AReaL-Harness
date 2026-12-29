@@ -426,6 +426,10 @@ test("A draft without available models explains why Send is blocked", async () =
   await app.type("id:draft.composer.input", "must stay here");
   await app.press("id:composer.modelMenu");
   await app.waitFor("id:composer.retryCatalog");
+  const button = app.layout("id:composer.modelMenu")!;
+  const panel = app.layout("id:composer.modelPopover")!;
+  expect(Math.abs(button.y - panel.y - panel.height - 8)).toBeLessThanOrEqual(1);
+  expect(Math.abs(button.x + button.width - panel.x - panel.width)).toBeLessThanOrEqual(1);
   await app.press("id:composer.retryCatalog");
   await app.waitFor("id:composer.retryCatalog");
   await app.press("id:composer.openModelsSettings");
@@ -519,7 +523,7 @@ test("Feedback retry wraps within a narrow turn footer", async () => {
   }
 });
 
-test("composer panels clear the card and completion keyboard commands stay inside the editor", async () => {
+test("composer panels follow their anchors and completion keyboard commands stay inside the editor", async () => {
   const app = await open("./ComposerUIProbe.tsx", { platform: "macos", width: 1120, height: 860 });
   await app.waitFor("id:composer.planApprove.exit");
   await app.press("id:composer.planApprove.exit");
@@ -538,7 +542,11 @@ test("composer panels clear the card and completion keyboard commands stay insid
   for (const name of ["mode", "model", "permission"]) {
     await app.press("id:composer." + name + "Menu");
     await app.waitFor("id:composer." + name + "Popover");
-    assertAbove(name + "Popover");
+    if (name === "model") {
+      const button = app.layout("id:composer.modelMenu")!;
+      const panel = app.layout("id:composer.modelPopover")!;
+      expect(Math.abs(button.y - panel.y - panel.height - 8)).toBeLessThanOrEqual(1);
+    } else assertAbove(name + "Popover");
     await app.keyboard.press("escape");
   }
   const input = "id:composer.input";
