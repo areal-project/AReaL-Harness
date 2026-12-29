@@ -1,5 +1,6 @@
 """通过真实 CLI 边界验证构建身份、诊断与固定槽保护。"""
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.util
 import json
@@ -8,6 +9,7 @@ import shutil
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -87,6 +89,154 @@ class ReleasePythonTests(unittest.TestCase):
                     config.write_text(invalid)
                     with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                         verification.build_recipe(root, "release", env)
+
+
+class NshPatchCacheTests(unittest.TestCase):
+    crate = "nsh-platform-macos-0.11.1"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.cache = self.root / "shared patches"
+        self.env = {
+            "HOME": str(self.root / "home"),
+            "PATH": f"{self.root / 'bin'}:{Path(sys.executable).parent}:/usr/bin:/bin",
+            "AREAL_NSH_PATCH_CACHE_DIR": str(self.cache),
+            "XDG_CACHE_HOME": str(self.root / "xdg"),
+        }
+        tools = self.root / "bin"
+        tools.mkdir()
+        (tools / "uname").write_text("#!/bin/sh\necho Darwin\n")
+        (tools / "cargo").write_text(
+            '#!/bin/sh\nif [ "$1" = --version ]; then echo "cargo 1.100.0"; exit; fi\n'
+            'printf "%s\\n" "$@"\n'
+        )
+        (tools / "curl").write_text("#!/bin/sh\nexit 1\n")
+        for tool in tools.iterdir():
+            tool.chmod(0o755)
+        self.first = self.root / "checkout one"
+        prepare_nsh_patch(self.first, self.root / "home/.cargo")
+        self.second = self.root / "checkout two"
+        shutil.copytree(self.first, self.second)
+
+    def run_backend(self, checkout):
+        return subprocess.run(
+            ["bash", "scripts/nsh.sh", "build-macos-backend"],
+            cwd=checkout,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+
+    def backend_path(self, checkout):
+        proc = self.run_backend(checkout)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        prefix = "patch.crates-io.nsh-platform-macos.path="
+        (path,) = [arg[len(prefix) :] for arg in proc.stdout.splitlines() if arg.startswith(prefix)]
+        return Path(json.loads(path))
+
+    def test_shared_path_tracks_patch_and_local_dependency_bytes(self):
+        first = self.backend_path(self.first)
+        self.assertEqual(first, self.backend_path(self.second))
+        self.assertEqual(first.parent, self.cache)
+        self.assertRegex(first.name, rf"^{self.crate}-[0-9a-f]{{64}}$")
+        patch_file = self.second / "patches" / f"{self.crate}.patch"
+        patch_file.write_bytes(patch_file.read_bytes().replace(b"+one", b"+on2"))
+        second = self.backend_path(self.second)
+        self.assertNotEqual(first.name, second.name)
+        self.assertEqual((first / "src/lib.rs").read_text(), "one\n")
+        self.assertEqual((second / "src/lib.rs").read_text(), "on2\n")
+        (self.second / "ext/areal-nsh-native/mode-a/src/lib.rs").write_text("changed")
+        self.assertNotEqual(second, self.backend_path(self.second))
+
+    def test_generated_manifests_share_upstream_paths_and_mode_a_registry(self):
+        def generated(checkout):
+            workspace = checkout / ".nsh/rust"
+            app = workspace / "app-crates"
+            native = app / "areal-nsh-native/Cargo.toml"
+            native.parent.mkdir(parents=True)
+            native.write_text('"areal-mode-a" = { path = "local" }\n')
+            wrapper = app / "nsh-longbridge/Cargo.toml"
+            wrapper.parent.mkdir()
+            wrapper.write_text('[lib]\npath = "/shared/upstream/src/lib.rs"\n')
+            patch = workspace / "Cargo.toml"
+            patch.write_text(f'nsh-longbridge = {{ path = "{wrapper.parent}" }}\n')
+            host = workspace / "test/Cargo.toml"
+            host.parent.mkdir()
+            host.write_text(
+                f'app_nsh_longbridge = {{ package = "nsh-longbridge", path = "{wrapper.parent}" }}\n'
+                f'app_areal_nsh_native = {{ package = "areal-nsh-native", path = "{native.parent}" }}\n'
+            )
+            backend = self.backend_path(checkout)
+            self.assertIn('path = "mode-a"', (backend / "Cargo.toml").read_text())
+            self.assertIn(str(backend / "mode-a"), native.read_text())
+            self.assertEqual((backend / "mode-a/src/lib.rs").read_text(), "fixture")
+            (shared,) = self.cache.glob("nsh-longbridge-*")
+            self.assertIn(str(shared), patch.read_text())
+            self.assertIn(str(shared), host.read_text())
+            self.assertIn(str(native.parent), host.read_text())
+            self.assertEqual(wrapper.read_bytes(), (shared / "Cargo.toml").read_bytes())
+            return shared
+
+        self.assertEqual(generated(self.first), generated(self.second))
+
+    def test_concurrent_publish_and_warm_reuse(self):
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            paths = list(pool.map(self.backend_path, [self.first, self.second] * 3))
+        self.assertEqual(len(set(paths)), 1)
+        dest = paths[0]
+        self.assertEqual((dest / "src/lib.rs").read_text(), "one\n")
+        self.assertEqual([p for p in self.cache.iterdir() if p.is_dir()], [dest])
+        before = (dest / "src/lib.rs").stat()
+        shutil.rmtree(self.root / "home/.cargo/registry")
+        self.assertEqual(dest, self.backend_path(self.second))
+        self.assertEqual(before, (dest / "src/lib.rs").stat())
+
+    def test_failed_patch_is_not_published_and_cache_root_is_isolated(self):
+        patch_file = self.first / "patches" / f"{self.crate}.patch"
+        patch_file.write_bytes(patch_file.read_bytes().replace(b"-old", b"-bad"))
+        self.assertNotEqual(self.run_backend(self.first).returncode, 0)
+        self.assertFalse(list(self.cache.glob(f"{self.crate}-*")))
+        self.env.pop("AREAL_NSH_PATCH_CACHE_DIR")
+        self.assertEqual(self.backend_path(self.second).parent, self.root / "xdg/areal-nsh/patches")
+        self.env.pop("XDG_CACHE_HOME")
+        self.assertEqual(
+            self.backend_path(self.second).parent, self.root / "home/.cache/areal-nsh/patches"
+        )
+
+
+def prepare_nsh_patch(checkout, cargo_home):
+    crate = NshPatchCacheTests.crate
+    for rel in ("scripts", "patches", "ext/areal-nsh-native/mode-a/src"):
+        (checkout / rel).mkdir(exist_ok=True, parents=True)
+    scripts = ROOT / "clients/nsh/scripts"
+    for script in ("nsh.sh", "nsh-cargo", "nsh_patch.py"):
+        shutil.copy2(scripts / script, checkout / "scripts")
+    mode = checkout / "ext/areal-nsh-native/mode-a"
+    (mode / "Cargo.toml").write_text('[package]\nname = "areal-mode-a"\nversion = "0.1.0"\n')
+    (mode / "src/lib.rs").write_text("fixture")
+    source = checkout / crate
+    (source / "src").mkdir(parents=True)
+    (source / "src/lib.rs").write_text("old\n")
+    (source / "Cargo.toml").write_text("[package]\n")
+    (checkout / "patches" / f"{crate}.patch").write_text(
+        "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+one\n"
+        "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1,3 @@\n [package]\n"
+        '+[dependencies.areal-mode-a]\n+path = "../../ext/areal-nsh-native/mode-a"\n'
+    )
+    archive = cargo_home / "registry/cache/index.crates.io-1949cf8c6b5b557f" / f"{crate}.crate"
+    archive.parent.mkdir(parents=True)
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(source, arcname=crate)
+    script = checkout / "scripts/nsh.sh"
+    script.write_text(
+        script.read_text().replace(
+            "0a0336c791ce8c021382a6bebb69ff37c6d2aa427c8112e8faf0a3bcb1e80b03",
+            hashlib.sha256(archive.read_bytes()).hexdigest(),
+        )
+    )
 
 
 class VerificationTests(unittest.TestCase):
@@ -916,13 +1066,7 @@ class VerificationTests(unittest.TestCase):
         self.assertIn(f"CARGO={rustup_cargo} TARGET={explicit_target}", recorded)
 
         # 3) 直接调用真实 scripts/nsh.sh 同样优先 rustup-cargo 并按需隔离 CARGO_TARGET_DIR。
-        shutil.copy2(ROOT / "clients/nsh/scripts/nsh.sh", fake / "scripts/nsh.sh")
-        (fake / "patches").mkdir()
-        patch_src = ROOT / "clients/nsh/patches/nsh-platform-macos-0.11.1.patch"
-        patch_dst = fake / "patches/nsh-platform-macos-0.11.1.patch"
-        shutil.copy2(patch_src, patch_dst)
-        patch_digest = hashlib.sha256(patch_dst.read_bytes()).hexdigest()
-        (fake / f".nsh/nsh-platform-macos-0.11.1-{patch_digest}").mkdir(parents=True)
+        prepare_nsh_patch(fake, fake / "cargo-home")
         for extra_env, want_target in (
             ({}, expected_target),
             ({"CARGO_TARGET_DIR": explicit_target}, explicit_target),
@@ -957,11 +1101,7 @@ class VerificationTests(unittest.TestCase):
             (fake / sub).mkdir(parents=True)
         for rel in ("scripts/smoke.sh", "scripts/nsh.sh", "nsh.json"):
             shutil.copy2(ROOT / "clients/nsh" / rel, fake / rel)
-        patch_src = ROOT / "clients/nsh/patches/nsh-platform-macos-0.11.1.patch"
-        patch_dst = fake / "patches/nsh-platform-macos-0.11.1.patch"
-        shutil.copy2(patch_src, patch_dst)
-        patch_digest = hashlib.sha256(patch_dst.read_bytes()).hexdigest()
-        (fake / f".nsh/nsh-platform-macos-0.11.1-{patch_digest}").mkdir(parents=True)
+        prepare_nsh_patch(fake, fake / "cargo-home")
         common_path = self._prepare_nsh_smoke_fixture(fake)
         log = fake / "calls.log"
 
@@ -1103,12 +1243,7 @@ class VerificationTests(unittest.TestCase):
         fake = Path(self.temp.name) / "nsh-readonly-home-fixture"
         for sub in ("scripts", "patches", "bin", "ro-cargo-home"):
             (fake / sub).mkdir(parents=True)
-        shutil.copy2(ROOT / "clients/nsh/scripts/nsh.sh", fake / "scripts/nsh.sh")
-        patch_src = ROOT / "clients/nsh/patches/nsh-platform-macos-0.11.1.patch"
-        patch_dst = fake / "patches/nsh-platform-macos-0.11.1.patch"
-        shutil.copy2(patch_src, patch_dst)
-        patch_digest = hashlib.sha256(patch_dst.read_bytes()).hexdigest()
-        (fake / f".nsh/nsh-platform-macos-0.11.1-{patch_digest}").mkdir(parents=True)
+        prepare_nsh_patch(fake, fake / "ro-cargo-home")
 
         stock_cargo = fake / "bin/cargo"
         stock_cargo.write_text('#!/bin/sh\necho "cargo 1.100.0 (stock)"\n')

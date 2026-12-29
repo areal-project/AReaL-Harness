@@ -9,6 +9,8 @@ import subprocess as sp
 import sys
 import time
 
+from nsh_patch import retarget_generated
+
 root = Path(__file__).resolve().parents[1]
 args = sys.argv[1:]
 source = json.dumps(os.environ["NSH_MACOS_SOURCE"], ensure_ascii=False)
@@ -32,6 +34,7 @@ if package.endswith("-test"):
 manifest = Path(option("--manifest-path", ".")).resolve()
 if manifest not in [root / ".nsh" / ws / "Cargo.toml" for ws in ("rust", "rust-describe")]:
     os.execvp("cargo", ["cargo", *args])
+retarget_generated(manifest.parent, Path(os.environ["NSH_MACOS_SOURCE"]))
 if not ((identity or record) and args[:1] == ["build"]
         and re.fullmatch(r"nsh-app-[\w-]+-(describe|test|macos-host)", package)):
     os.execvp("cargo", cargo + args)
