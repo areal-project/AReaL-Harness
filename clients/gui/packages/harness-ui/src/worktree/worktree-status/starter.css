@@ -2,7 +2,9 @@
   border-radius: var(--radius-control);
 }
 .worktree-picker {
-  width: calc(var(--spacing-field) * 20);
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   gap: 0;
   padding: var(--spacing-inline);
 }

@@ -38,6 +38,7 @@ const READ_ONLY_WORKSPACE_OPS = new Set([
   "gitState",
   "reviewCommits",
   "reviewBranches",
+  "worktreeOptions",
   "turnReview",
   "localDirectoryReference",
 ]);
@@ -209,6 +210,9 @@ export function classifyWorkbenchRead(
         : undefined;
   const threadId = typeof params.threadId === "string" ? params.threadId : undefined;
   const operation = typeof params.operation === "string" ? params.operation : "";
+  if (method === "worktree.read" && operation === "worktreeOptions") {
+    return { domain: "workspace", ttlMs: 3000, projectId };
+  }
   if (method === "plugins.read" && operation === "plugins") {
     return { domain: "plugins", ttlMs: 5000, projectId, threadId };
   }

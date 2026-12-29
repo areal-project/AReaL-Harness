@@ -1170,6 +1170,14 @@ async fn settings_project_reads_are_bound_and_redacted() {
                     store.list().unwrap().revision,
                 )
                 .unwrap();
+            let mut ws = scoped(&mut main, &target("settings")).await;
+            let cold = settings_ok(
+                &mut ws,
+                "worktree.read",
+                json!({"sourceId":source,"projectId":alias,"operation":"worktreeOptions"}),
+            )
+            .await;
+            assert!(cold["settings"].is_object() && cold.get("defaultRoot").is_none());
             let service = f.host.slots.borrow()["project"].service.clone().unwrap();
             let close = f
                 .host
@@ -1178,7 +1186,6 @@ async fn settings_project_reads_are_bound_and_redacted() {
                 .connect_test_core(f.host.clone(), "project", service)
                 .await
                 .unwrap();
-            let mut ws = scoped(&mut main, &target("settings")).await;
             for (method, mut query, field) in [
                 ("plugins.read", json!({"operation":"plugins"}), "data"),
                 (

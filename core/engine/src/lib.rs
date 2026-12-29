@@ -48,6 +48,7 @@ mod watchdog;
 pub mod workgroup;
 mod workspace;
 mod worktrees;
+pub use worktrees::parse_worktree_list;
 
 use areal_protocol::{Input, Item, Modality, Thread, ThreadStatus, Turn, TurnStatus, notification};
 use futures_util::{FutureExt, StreamExt};
