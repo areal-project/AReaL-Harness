@@ -1997,7 +1997,8 @@ for (const code of ["FORBIDDEN", "STALE_GENERATION", "NOT_FOUND", "HOST_TIMEOUT"
 }
 
 for (const [operation, code] of [
-  ["browser.control.take", "PROVIDER_LOST"], ["browser.close", "SESSION_NOT_FOUND"],
+  ["browser.close", "FORBIDDEN"], ["browser.session.subscribe", "FORBIDDEN"],
+  ["browser.control.take", "FORBIDDEN"], ["browser.close", "SESSION_NOT_FOUND"],
   ["browser.session.subscribe", "STALE_GENERATION"], ["browser.close", "Browser unavailable"],
   ["browser.control.take", "CONTROL_BUSY"],
 ]) {
@@ -2032,26 +2033,70 @@ for (const [operation, code] of [
   });
 }
 
-test("picker samples the current DOM at click time even after a 200ms page update", async () => {
-  const app = await open("./BrowserR1FixesProbe.tsx", {
-    platform: "macos", width: 1200, height: 860, storage: { dynamic: "1" },
-  });
+async function openAgentPage(storage: Record<string, string>) {
+  const app = await open("./BrowserR1FixesProbe.tsx", { platform: "macos", width: 1200, height: 860, storage });
   await app.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
   await app.press("id:browser.toggle");
   await app.press("id:probe.agent.triggerA");
   await app.waitFor("id:browser.viewport");
   await app.press("id:browser.control.toggle");
-  await app.waitFor("id:browser.freeze");
-  await app.press("id:browser.picker");
-  await app.waitFor("id:browser.frame");
-  await app.waitUntil(() => app.texts("id:probe.dynamic").join("").includes("DOM revision"));
-  await app.press("id:browser.viewport");
-  await app.waitUntil(() => app.count("id:browser.cite") === 1 || app.texts("id:probe.log").join("").includes("stale DOM"));
-  expect(app.count("id:browser.cite")).toBe(1);
-  await app.press("id:browser.cite");
-  await app.waitFor("id:composer.attachment.0");
-  expect(app.texts("id:probe.log").join("").includes("sent-turn")).toBe(false);
+  return app;
+}
+
+test("crashed Take over and failed event unlock Go without replay or a receipt loop", async () => {
+  const app = await openAgentPage({ crash: "1" });
+  await app.waitFor("id:browser.empty");
+  expect(app.count("id:browser.unknown.check")).toBe(0);
+  await app.type("id:browser.url", "https://example.org");
+  await app.press("id:browser.go");
+  await app.waitFor("id:browser.viewport");
+  const log = app.texts("id:probe.log").join("");
+  expect(log.split("shell:browser.control.take").length).toBe(2);
+  expect(log.split("shell:browser.session.open").length).toBe(3);
+  expect(log.indexOf("shell:browser.close")).toBeGreaterThan(0);
 });
+
+for (const entry of ["picker", "freeze"]) {
+  test(entry + " resamples after a DOM tick during a delayed capture and attaches without sending", async () => {
+    const app = await openAgentPage({ dynamic: "1" });
+    await app.waitFor("id:browser.freeze");
+    await app.press("id:browser." + entry);
+    await app.waitFor("id:browser.frame");
+    await app.waitUntil(() => app.texts("id:probe.dynamic").join("").includes("DOM revision"));
+    await app.press("id:browser.viewport");
+    await app.waitUntil(() => app.count("id:browser.cite") === 1 || app.count("id:browser.error") === 1);
+    const log = app.texts("id:probe.log").join("");
+    expect(log).toContain("stale DOM");
+    expect(log.includes("stale preview")).toBe(false);
+    expect(app.count("id:browser.cite")).toBe(1);
+    await app.press("id:browser.cite");
+    await app.waitFor("id:composer.attachment.0");
+    expect(app.texts("id:probe.log").join("").includes("sent-turn")).toBe(false);
+  });
+}
+
+for (const exit of ["endSelection", "escape", "picker"]) {
+  test("blocked pick keeps the latest Host capture for " + exit, async () => {
+    const app = await openAgentPage({ blocked: "1" });
+    await app.waitFor("id:browser.freeze");
+    await app.press("id:browser.picker");
+    await app.waitFor("id:browser.frame");
+    await app.press("id:browser.viewport");
+    await app.waitFor("id:browser.error");
+    expect(app.count("id:browser.cite")).toBe(0);
+    const log = () => app.texts("id:probe.log").join("");
+    const captures = log().split("capture-viewport").length - 1;
+    expect(captures).toBeGreaterThanOrEqual(2);
+    expect(captures).toBeLessThanOrEqual(4);
+    if (exit === "escape") await app.keyboard.press("escape");
+    else await app.press("id:browser." + exit);
+    await app.waitUntil(() => log().includes("endRegion") || log().includes("ended-C"));
+    expect(log()).toContain("ended-C2");
+    expect(log().includes("stale preview")).toBe(false);
+    await app.waitFor("id:browser.freeze");
+    expect(app.count("id:browser.unknown.check")).toBe(0);
+  });
+}
 
 test("failed stream detaches immediately and next Go settles only the failed lease", async () => {
   const { rpc } = fixture();
@@ -2074,4 +2119,109 @@ test("failed stream detaches immediately and next Go settles only the failed lea
   expect(writes).toEqual(["browser.session.open", "browser.close", "browser.session.open"]);
   vp.event({ event: "browser.invalidated", subscriptionId: "1", sequence: 2, reason: "crash" });
   expect(vp.hasActiveSubscription).toBe(true);
+});
+
+const failedTakeover = { ...humanState, revision: 3, phase: "failed", owner: "closed" } as const;
+
+for (const outcome of ["ack", "receipt", "crash"]) {
+  test("only the failed page releases the pending takeover via " + outcome, async () => {
+    const { rpc } = fixture();
+    const writes: string[] = [];
+    let original = "";
+    const vp = new Viewport(target, async <T,>(method: string, params: Record<string, unknown>, commandId?: string) => {
+      if (commandId) writes.push(method);
+      const lost = (id: string) => ({ commandId: id, admissionState: "unknown", submissionUnknown: true,
+        error: { code: "PROVIDER_LOST" } });
+      if (method === "browser.control.take") {
+        original = commandId!;
+        if (outcome === "ack") return lost(original) as T;
+        throw Error("Disconnected");
+      }
+      if (method === "command.read") {
+        expect(params.commandId).toBe(original);
+        return { commandId: original, method: "browser.control.take", browserResult: lost(original) } as T;
+      }
+      if (method === "browser.session.subscribe" && original && params.frames === false)
+        return { subscriptionId: "lookup", sequence: 0, state: failedTakeover } as T;
+      if (method === "browser.close") {
+        expect(params.fence).toEqual(failedTakeover.fence);
+        return { commandId, admissionState: "accepted", submissionUnknown: false,
+          state: { ...failedTakeover, phase: "closed", cleanupConfirmed: true } } as T;
+      }
+      return rpc<T>(method, params, commandId);
+    });
+    await vp.open("");
+    await expect(vp.command("browser.control.take", { userIntent: true })).rejects.toThrow(
+      outcome === "ack" ? "PROVIDER_LOST" : "Disconnected");
+    if (outcome !== "ack") {
+      expect(vp.view.pendingCommand?.commandId).toBe(original);
+      await expect(vp.open("")).rejects.toThrow("Previous browser command");
+      if (outcome === "receipt") await vp.checkPendingCommand();
+      else vp.event({ event: "browser.invalidated", subscriptionId: "1", sequence: 1, reason: "crash" });
+    }
+    expect([vp.view.pendingCommand, vp.view.state]).toEqual([undefined, undefined]);
+    await vp.open("https://example.org");
+    expect(writes).toEqual(["browser.session.open", "browser.control.take", "browser.close", "browser.session.open"]);
+  });
+}
+
+test("unknown open with PROVIDER_LOST still requires proof of its outcome", async () => {
+  const vp = new Viewport(target, async <T,>(method: string, params: Record<string, unknown>, id?: string) => {
+    const commandId = id ?? params.commandId;
+    const lost = { commandId, admissionState: "unknown", submissionUnknown: true, error: { code: "PROVIDER_LOST" } };
+    return (method === "command.read" ? { commandId, method: "browser.session.open", browserResult: lost } : lost) as T;
+  });
+  await expect(vp.open("")).rejects.toThrow("PROVIDER_LOST");
+  const id = vp.view.pendingCommand!.commandId;
+  await vp.checkPendingCommand();
+  expect(vp.view.pendingCommand?.commandId).toBe(id);
+  await expect(vp.open("")).rejects.toThrow("Previous browser command");
+});
+
+test("after restart a failed lease survives unconfirmed cleanup and closes before Go", async () => {
+  const entries = new Map<string, string>();
+  const order: string[] = [];
+  const storage = {
+    async keys() { return [...entries.keys()]; },
+    async getItem(key: string) { return entries.get(key) ?? null; },
+    async setItem(key: string, value: string) { entries.set(key, value); },
+    async removeItem(key: string) { order.push("forget"); entries.delete(key); },
+  };
+  let failed = false;
+  let cleaned = false;
+  const launch = async () => {
+    const { rpc } = fixture({ interactive: true });
+    const vp = new Viewport(target, async <T,>(method: string, params: Record<string, unknown>, commandId?: string) => {
+      if (commandId) order.push(method);
+      if (method === "browser.session.subscribe" && failed) {
+        const result = await rpc<object>(method, params, commandId);
+        return { ...result, state: failedTakeover } as T;
+      }
+      if (method === "browser.close") {
+        expect(params.fence).toEqual(failedTakeover.fence);
+        expect(entries.size).toBe(1);
+        if (!cleaned) throw Object.assign(Error("CONTROL_BUSY"), { code: "CONTROL_BUSY", rpcError: true });
+        failed = false;
+        return { commandId, admissionState: "accepted", submissionUnknown: false,
+          state: { ...failedTakeover, phase: "closed", cleanupConfirmed: true } } as T;
+      }
+      if (method === "browser.session.open" && failed) throw Error("CONTROL_BUSY");
+      return rpc<T>(method, params, commandId);
+    }, undefined, undefined, true, true, { principal: "desktop", gatewayGeneration: "gw" });
+    await vp.showExisting(storage);
+    return vp;
+  };
+  const first = await launch();
+  await first.open("");
+  failed = true;
+  first.event({ event: "browser.updated", subscriptionId: "1", sequence: 1, cause: "crash", state: failedTakeover });
+  await flush();
+  expect(entries.size).toBe(1);
+  const restarted = await launch();
+  await expect(restarted.open("https://example.org")).rejects.toThrow("CONTROL_BUSY");
+  expect(entries.size).toBe(1);
+  cleaned = true;
+  await restarted.open("https://example.org");
+  expect(order).toEqual(["browser.session.open", "browser.close", "browser.close", "forget", "browser.session.open"]);
+  expect(restarted.hasActiveSubscription).toBe(true);
 });

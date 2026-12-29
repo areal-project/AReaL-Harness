@@ -26,11 +26,11 @@ mount(() => {
             record("forbidden");
             throw Error("FORBIDDEN");
           }
-          if (await Storage.getItem("unknown") && !await Storage.getItem("closed")) {
+          if ((await Storage.getItem("unknown") || await Storage.getItem("exit")) && !await Storage.getItem("closed")) {
             record("unconfirmed");
             return '{"confirmed":false}';
           }
-          if (++checks === 1 && !await Storage.getItem("unknown")) {
+          if (++checks === 1 && !await Storage.getItem("unknown") && !await Storage.getItem("exit")) {
             record("reaping");
             return '{"confirmed":false}';
           }
@@ -48,6 +48,8 @@ mount(() => {
           }
           return JSON.stringify({ leaseId: String(id), streamGeneration: "g" });
         }
+        if (operation === "processRead" && id === 1 && await Storage.getItem("exit"))
+          return JSON.stringify({ streamGeneration: "g", seq: 1, byteCursor: 0, closed: true, dataBase64: "", exitCode: 0 });
         if (operation === "processRead") await new Promise<void>(done => { end = done; });
         if (operation === "processTerminate") {
           record("stop" + id);

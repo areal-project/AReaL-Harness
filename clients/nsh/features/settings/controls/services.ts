@@ -307,7 +307,7 @@ export function createMobileController(ctx: SettingsContext) {
             : p.desktop("remoteControl", { ...request, requestId }),
         ),
       result,
-      !unix && request.operation === "pair" ? "pair" : "none",
+      unix ? "none" : "remoteControl",
     );
   }
   const refresh = () => control({ operation: "status" });
