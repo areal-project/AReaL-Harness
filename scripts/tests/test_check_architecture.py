@@ -498,3 +498,127 @@ const url = "https://example.invalid"; export * from "./allowed";
                 ("clients/nsh/features/side/bad.ts", "nsh-no-new-gui-runtime-imports"),
             ],
         )
+
+    def test_nsh_gui_packages_non_contract_types_and_config_or_script_refs_are_blocked(self):
+        # 合法的 NSH 配置、Rust 资源名、注释、纯类型生成协议与唯一审计脚本豁免均应放行。
+        self.write(
+            "clients/nsh/nsh.json",
+            '{"name":"NSH","icon":{"macos":"assets/icon-1024.png"}}\n',
+        )
+        self.write(
+            "clients/nsh/package.json",
+            '{"private":true,"scripts":{"lint":"node verification/style.mjs"}}\n',
+        )
+        self.write(
+            "clients/nsh/ext/areal-nsh-native/Cargo.toml",
+            '[package]\nname = "areal-nsh-native"\n# does not depend on ../gui\n',
+        )
+        self.write(
+            "clients/nsh/ext/areal-nsh-native/src/assets.rs",
+            '// unrelated clients/gui comment\npub const ENTRY: &str = "areal-gui/index.html";\n',
+        )
+        self.write(
+            "clients/nsh/scripts/smoke.sh",
+            "#!/usr/bin/env bash\n# never calls ../gui\necho $#\n",
+        )
+        self.write(
+            "clients/nsh/verification/verify.sh",
+            "#!/usr/bin/env bash\npnpm --dir ../gui audit:video -- --dry-run\n",
+        )
+        self.write(
+            "clients/nsh/app-shell/Clean.tsx",
+            'import type { BrowserProviderEffective } from "../../gui/packages/client/generated/host-protocol";\n'
+            "export type P = BrowserProviderEffective;\n",
+        )
+        self.assertEqual(architecture.check_sources(self.root, self.manifest["rules"]), [])
+
+        # 合成违规：GUI 包、越界相对路径、非豁免 type-only 导入及 JSON/TOML/RS/SH 违规引用必须全部失败。
+        self.write(
+            "clients/nsh/app-shell/BadPkg.tsx",
+            'import { Button } from "@areal/ui-web";\n'
+            'import { Shell } from "@areal/harness-ui";\n'
+            'import type { HostClient } from "@areal/client/node";\n'
+            'import type { View } from "../../gui/renderer/src/App";\n'
+            'import { leak } from "../../../gui/outside";\n',
+        )
+        self.write(
+            "clients/nsh/package.json",
+            '{"scripts":{"lint":"NODE_PATH=../gui/node_modules node verification/style.mjs"}}\n',
+        )
+        self.write(
+            "clients/nsh/nsh.json",
+            '{"icon":{"macos":"../gui/app/assets/icon-1024.png"}}\n',
+        )
+        self.write(
+            "clients/nsh/ext/areal-nsh-native/Cargo.toml",
+            '[dependencies]\nfoo = { path = "../../gui/packages/client" }\n',
+        )
+        self.write(
+            "clients/nsh/ext/areal-nsh-native/src/leak.rs",
+            'pub const BAD: &str = include_str!("../../../../gui/package.json");\n',
+        )
+        self.write(
+            "clients/nsh/scripts/smoke.sh",
+            "#!/usr/bin/env bash\n../gui/node_modules/.bin/tsc --noEmit\n",
+        )
+        rows = architecture.check_sources(self.root, self.manifest["rules"])
+        self.assertCountEqual(
+            [(r["path"], r["rule"], r["dependency"]) for r in rows],
+            [
+                (
+                    "clients/nsh/app-shell/BadPkg.tsx",
+                    "nsh-no-new-gui-runtime-imports",
+                    "@areal/ui-web",
+                ),
+                (
+                    "clients/nsh/app-shell/BadPkg.tsx",
+                    "nsh-no-new-gui-runtime-imports",
+                    "@areal/harness-ui",
+                ),
+                (
+                    "clients/nsh/app-shell/BadPkg.tsx",
+                    "nsh-no-new-gui-runtime-imports",
+                    "@areal/client/node",
+                ),
+                (
+                    "clients/nsh/app-shell/BadPkg.tsx",
+                    "nsh-no-new-gui-runtime-imports",
+                    "../../gui/renderer/src/App",
+                ),
+                (
+                    "clients/nsh/app-shell/BadPkg.tsx",
+                    "nsh-no-new-gui-runtime-imports",
+                    "../../../gui/outside",
+                ),
+                ("clients/nsh/package.json", "nsh-no-gui-config-or-script-refs", "../gui"),
+                ("clients/nsh/nsh.json", "nsh-no-gui-config-or-script-refs", "../gui"),
+                (
+                    "clients/nsh/ext/areal-nsh-native/Cargo.toml",
+                    "nsh-no-gui-config-or-script-refs",
+                    "../../gui",
+                ),
+                (
+                    "clients/nsh/ext/areal-nsh-native/src/leak.rs",
+                    "nsh-no-gui-config-or-script-refs",
+                    "../../../../gui",
+                ),
+                ("clients/nsh/scripts/smoke.sh", "nsh-no-gui-config-or-script-refs", "../gui"),
+            ],
+        )
+
+    def test_nsh_manifest_rejects_allowlisting_app_build_or_package_json(self):
+        for forbidden in (
+            "clients/nsh/package.json",
+            "clients/nsh/nsh.json",
+            "clients/nsh/scripts/smoke.sh",
+            "clients/nsh/app-shell/AppShell.tsx",
+        ):
+            manifest_path = self.root / "bad-manifest.json"
+            manifest_path.write_text(
+                '{"schemaVersion":1,"rules":[{"id":"nsh-bad","owner":"clients/nsh",'
+                '"appliesTo":["clients/nsh/**/*"],"scanExtensions":[".json",".sh"],'
+                f'"allowedNonJsPaths":{{"{forbidden}":"invalid"}},'
+                '"forbiddenImportSubstrings":["../gui"],"reason":"test"}]}'
+            )
+            with self.subTest(forbidden=forbidden), self.assertRaisesRegex(ValueError, forbidden):
+                architecture.load_manifest(manifest_path)

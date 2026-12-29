@@ -1,4 +1,4 @@
-"""需要 GUI 依赖里 TypeScript 编译器的零 .nsh/ 验证与非空洞反例测试，由 make nsh-typecheck 运行。"""
+"""使用 NSH/PATH/工作区 TypeScript 编译器的零 .nsh/ 验证与非空洞反例测试，由 make nsh-typecheck 运行。"""
 
 import importlib.util
 from pathlib import Path
@@ -9,7 +9,6 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-TSC = ROOT / "clients/gui/node_modules/.bin/tsc"
 SPEC = importlib.util.spec_from_file_location("sync_nsh_types", ROOT / "scripts/sync-nsh-types.py")
 sync_nsh = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(sync_nsh)
@@ -29,13 +28,19 @@ def _prepare_zero_nsh_workspace(stage: Path) -> None:
 
 class NshZeroDotNshAndNegativeTests(unittest.TestCase):
     def test_zero_dot_nsh_passes_and_rejects_broken_native_and_protocol_usage(self):
-        self.assertTrue(TSC.is_file(), f"Install GUI dependencies first ({TSC})")
+        tsc = sync_nsh.resolve_tsc(ROOT)
+        self.assertIsNotNone(
+            tsc,
+            "tsc not found in clients/nsh/node_modules/.bin/tsc, PATH, or fallback node_modules",
+        )
+        assert tsc is not None
+        self.assertTrue(tsc.is_file(), f"tsc binary missing ({tsc})")
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / "workspace"
             _prepare_zero_nsh_workspace(stage)
             self.assertFalse((stage / "clients/nsh/.nsh").exists())
             self.assertEqual(
-                sync_nsh.main(["--check", "--typecheck", "--root", str(stage), "--tsc", str(TSC)]),
+                sync_nsh.main(["--check", "--typecheck", "--root", str(stage), "--tsc", str(tsc)]),
                 0,
             )
 
@@ -60,7 +65,7 @@ class NshZeroDotNshAndNegativeTests(unittest.TestCase):
                 probe = stage / "clients/nsh" / name
                 probe.write_text(code, encoding="utf-8")
                 res = subprocess.run(
-                    [str(TSC), "--noEmit", "-p", str(cfg)],
+                    [str(tsc), "--noEmit", "-p", str(cfg)],
                     cwd=stage,
                     text=True,
                     capture_output=True,

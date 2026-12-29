@@ -2,6 +2,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "lint": "export NODE_PATH=../gui/node_modules && node --test oxlint-plugin-nsh/rules.test.mjs && node verification/style.mjs"
+    "lint": "node --test oxlint-plugin-nsh/rules.test.mjs && node verification/style.mjs"
   }
 }
