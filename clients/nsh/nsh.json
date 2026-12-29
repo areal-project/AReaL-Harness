@@ -3,6 +3,7 @@
   "id": "org.areal.harness.nsh",
   "version": "0.1.0",
   "build": 1,
+  "icon": { "macos": "../gui/app/assets/icon-1024.png" },
   "singleInstance": true,
   "theme": "theme.json",
   "features": ["plot"],
