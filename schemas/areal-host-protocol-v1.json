@@ -1636,7 +1636,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Offer lifecycleV2 for live phase, operation outcome and lifecycle blocking scope. Offer runtimeMetadataV1 for runtimeVersion, stagedRuntime and optional bundleDigest. Offer browserServiceV1 for the isolated Host browser candidate. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeV1 is restricted to authenticated same-user Unix connections. Offer nativeDesktopV2 for a local parent and connection-bound ownerNonce. Offer providerSetupV1 for authenticated local setup.commit and setup.receipt. No setup capability or fields are sent without the offer."
+          "description": "Offer lifecycleV2 for live phase, operation outcome and lifecycle blocking scope. Offer runtimeMetadataV1 for runtimeVersion, stagedRuntime and optional bundleDigest. Offer browserServiceV1 for the isolated Host browser candidate. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeV1 is restricted to authenticated same-user Unix connections. Offer nativeDesktopV2 for a local parent and connection-bound ownerNonce. Offer providerSetupV1 for authenticated local setup.commit and setup.receipt. No setup capability or fields are sent without the offer. Offer swarmV1 for task-scoped Swarm methods. Only an explicit negotiated response enables them."
         },
         "authToken": {
           "type": "string"
@@ -1684,7 +1684,8 @@
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Offer swarmV1 for task-scoped Swarm methods. Only an explicit negotiated response enables them."
         },
         "appRunId": {
           "type": "string"
@@ -7445,6 +7446,117 @@
           },
           "maxItems": 14,
           "uniqueItems": true
+        },
+        "authorityHostId": {
+          "type": "string"
+        },
+        "hostGeneration": {
+          "type": "string"
+        },
+        "negotiatedCapabilities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "gui-read-v1",
+              "gui-write-v1",
+              "sessionOpenAutoV1",
+              "activationErrorV1",
+              "conversationTextAppendV1",
+              "browserServiceV1",
+              "browserPageV1",
+              "browserAnnotationV1",
+              "browserTransferV1",
+              "browserProfileV1",
+              "sessionCapabilitiesV1",
+              "modelsCatalogV1",
+              "deferredSendV1",
+              "swarmV1"
+            ]
+          }
+        },
+        "readMethods": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "readLimits": {
+          "type": "object",
+          "properties": {
+            "historyPageBytes": {
+              "type": "integer",
+              "const": 131072
+            },
+            "mediaChunkBytes": {
+              "type": "integer",
+              "const": 65536
+            }
+          },
+          "required": [
+            "historyPageBytes",
+            "mediaChunkBytes"
+          ],
+          "additionalProperties": false
+        },
+        "writeLimits": {
+          "type": "object",
+          "description": "Present only after gui-write-v1 negotiation. Input limits match the desktop composer; released clients keep limits.commandTextBytes and text-only sends.",
+          "properties": {
+            "commandTextBytes": {
+              "type": "integer",
+              "const": 65536
+            },
+            "commandPendingBytes": {
+              "type": "integer",
+              "const": 720896
+            },
+            "attachments": {
+              "type": "integer",
+              "const": 16
+            },
+            "quotes": {
+              "type": "integer",
+              "const": 8
+            },
+            "quoteUnits": {
+              "type": "integer",
+              "const": 16000
+            },
+            "mcpBlocks": {
+              "type": "integer",
+              "const": 32
+            },
+            "mcpBlockBytes": {
+              "type": "integer",
+              "const": 65536
+            },
+            "mcpContentBytes": {
+              "type": "integer",
+              "const": 524288
+            },
+            "uploadChunkBytes": {
+              "type": "integer",
+              "const": 262144
+            },
+            "uploadBytes": {
+              "type": "integer",
+              "const": 16777216
+            }
+          },
+          "required": [
+            "commandTextBytes",
+            "commandPendingBytes",
+            "attachments",
+            "quotes",
+            "quoteUnits",
+            "mcpBlocks",
+            "mcpBlockBytes",
+            "mcpContentBytes",
+            "uploadChunkBytes",
+            "uploadBytes"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -12323,7 +12435,7 @@
             "minLength": 1,
             "maxLength": 80
           },
-          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. Offer sessionCapabilitiesV1 and modelsCatalogV1 independently. Offer deferredSendV1 with gui-read-v1 and gui-write-v1. Disabled unless explicitly negotiated."
+          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. Offer sessionCapabilitiesV1 and modelsCatalogV1 independently. Offer deferredSendV1 with gui-read-v1 and gui-write-v1. Disabled unless explicitly negotiated. Offer swarmV1 for task-scoped Swarm methods. Only an explicit negotiated response enables them."
         }
       },
       "required": [
@@ -12437,7 +12549,8 @@
               "browserProfileV1",
               "sessionCapabilitiesV1",
               "modelsCatalogV1",
-              "deferredSendV1"
+              "deferredSendV1",
+              "swarmV1"
             ]
           }
         },
@@ -13075,6 +13188,42 @@
         },
         {
           "$ref": "#/$defs/NativeNativeReceiptRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmOpenRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmUpdateRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmCloseRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberSpawnRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberControlRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberSendRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmBoardPostRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmReadRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmBoardListRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberDiffRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmSubscribeRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmUnsubscribeRequest"
         }
       ]
     },
@@ -13319,6 +13468,33 @@
         },
         {
           "$ref": "#/$defs/NativeSideCreateResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmSnapshot"
+        },
+        {
+          "$ref": "#/$defs/SwarmCloseResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmMember"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberSendResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmBoardPostResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmBoardListResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberDiffResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmSubscribeResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmUnsubscribeResult"
         }
       ]
     },
@@ -13504,6 +13680,42 @@
         },
         {
           "$ref": "#/$defs/RemoteCommandCancelRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoteSwarmOpenRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoteSwarmUpdateRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoteSwarmCloseRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoteSwarmMemberSpawnRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoteSwarmMemberControlRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoteSwarmMemberSendRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoteSwarmBoardPostRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoteSwarmReadRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoteSwarmBoardListRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoteSwarmMemberDiffRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoteSwarmSubscribeRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoteSwarmUnsubscribeRequest"
         }
       ]
     },
@@ -13625,6 +13837,33 @@
         },
         {
           "$ref": "#/$defs/RemoteCommandCancelResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmSnapshot"
+        },
+        {
+          "$ref": "#/$defs/SwarmCloseResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmMember"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberSendResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmBoardPostResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmBoardListResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberDiffResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmSubscribeResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmUnsubscribeResult"
         }
       ]
     },
@@ -13686,6 +13925,15 @@
         },
         {
           "$ref": "#/$defs/NativeNotice"
+        },
+        {
+          "$ref": "#/$defs/SwarmUpdatedNotification"
+        },
+        {
+          "$ref": "#/$defs/SwarmBoardPostedNotification"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberStateChangedNotification"
         }
       ]
     },
@@ -13717,6 +13965,15 @@
         },
         {
           "$ref": "#/$defs/RemoteCommandUpdated"
+        },
+        {
+          "$ref": "#/$defs/SwarmUpdated"
+        },
+        {
+          "$ref": "#/$defs/SwarmBoardPosted"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberStateChanged"
         }
       ]
     },
@@ -14447,7 +14704,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Offer browserFramesV1 with it for bounded binary frames. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeParentV1 marks an eligible local ticket parent only. Registration requires the separate authenticated control socket. Native NSH parents may offer surfaceV2. Scoped children use surface-v1 or surface-v2. Offer sessionCapabilitiesV1 and modelsCatalogV1 independently. Writable native desktop clients may offer sideCreateWatchV1 for side.create. Offer deferredSendV1 with gui-read-v1 and gui-write-v1. Disabled unless explicitly negotiated."
+          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Offer browserFramesV1 with it for bounded binary frames. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeParentV1 marks an eligible local ticket parent only. Registration requires the separate authenticated control socket. Native NSH parents may offer surfaceV2. Scoped children use surface-v1 or surface-v2. Offer sessionCapabilitiesV1 and modelsCatalogV1 independently. Writable native desktop clients may offer sideCreateWatchV1 for side.create. Offer deferredSendV1 with gui-read-v1 and gui-write-v1. Disabled unless explicitly negotiated. Offer swarmV1 for task-scoped Swarm methods. Only an explicit negotiated response enables them."
         },
         "ticket": {
           "type": "string"
@@ -14602,13 +14859,14 @@
               "sessionCapabilitiesV1",
               "modelsCatalogV1",
               "sideCreateWatchV1",
-              "deferredSendV1"
+              "deferredSendV1",
+              "swarmV1"
             ]
           }
         },
         "writeMethods": {
           "type": "array",
-          "description": "Present only for a local-ticket or explicitly authorized browser connection that negotiated gui-write-v1. Requests use the Remote envelope fields context (projectId, serviceGeneration, gatewayGeneration, grantRevision 0) and commandId.",
+          "description": "Present only for a local-ticket or explicitly authorized browser connection that negotiated gui-write-v1. Requests use the Remote envelope fields context (projectId, serviceGeneration, gatewayGeneration, grantRevision 0) and commandId. Swarm writes use task-scoped params and require swarmV1 and submit permission.",
           "items": {
             "type": "string",
             "enum": [
@@ -14681,7 +14939,14 @@
               "schedules.delete",
               "schedules.receipt",
               "session.sendDeferred",
-              "command.cancel"
+              "command.cancel",
+              "swarm.open",
+              "swarm.update",
+              "swarm.close",
+              "swarm.member.spawn",
+              "swarm.member.control",
+              "swarm.member.send",
+              "swarm.board.post"
             ]
           }
         },
@@ -14898,6 +15163,42 @@
         },
         {
           "$ref": "#/$defs/NativeNativeReceiptRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmOpenRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmUpdateRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmCloseRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberSpawnRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberControlRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberSendRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmBoardPostRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmReadRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmBoardListRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberDiffRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmSubscribeRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmUnsubscribeRequest"
         }
       ]
     },
@@ -14992,6 +15293,33 @@
         },
         {
           "$ref": "#/$defs/RemoteCommandCancelResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmSnapshot"
+        },
+        {
+          "$ref": "#/$defs/SwarmCloseResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmMember"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberSendResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmBoardPostResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmBoardListResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberDiffResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmSubscribeResult"
+        },
+        {
+          "$ref": "#/$defs/SwarmUnsubscribeResult"
         }
       ]
     },
@@ -16529,6 +16857,21 @@
         },
         {
           "$ref": "#/$defs/LoopbackSurfaceSessionRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmReadRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmBoardListRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberDiffRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmSubscribeRequest"
+        },
+        {
+          "$ref": "#/$defs/SwarmUnsubscribeRequest"
         }
       ]
     },
@@ -16671,6 +17014,15 @@
             "params"
           ],
           "additionalProperties": false
+        },
+        {
+          "$ref": "#/$defs/SwarmUpdatedNotification"
+        },
+        {
+          "$ref": "#/$defs/SwarmBoardPostedNotification"
+        },
+        {
+          "$ref": "#/$defs/SwarmMemberStateChangedNotification"
         }
       ]
     },
@@ -68270,6 +68622,3185 @@
         "message"
       ],
       "additionalProperties": false
+    },
+    "SwarmBrief": {
+      "type": "string",
+      "minLength": 0,
+      "maxLength": 8192,
+      "x-maxUtf8Bytes": 8192
+    },
+    "SwarmPlan": {
+      "type": "string",
+      "minLength": 0,
+      "maxLength": 32768,
+      "x-maxUtf8Bytes": 32768
+    },
+    "SwarmTopic": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "x-maxUtf8Bytes": 64
+    },
+    "SwarmText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8192,
+      "x-maxUtf8Bytes": 8192,
+      "pattern": "\\S"
+    },
+    "SwarmModel": {
+      "type": "object",
+      "properties": {
+        "providerId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "modelId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "providerId",
+        "modelId"
+      ],
+      "additionalProperties": false
+    },
+    "SwarmStatus": {
+      "type": "string",
+      "enum": [
+        "open",
+        "closing",
+        "closed"
+      ]
+    },
+    "SwarmMemberState": {
+      "type": "string",
+      "enum": [
+        "starting",
+        "working",
+        "waiting",
+        "blocked",
+        "retired"
+      ]
+    },
+    "SwarmAttachments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "fileRef": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?![/~]|[a-zA-Z][a-zA-Z0-9+.\\-]*:)(?!.*(?:^|/)(?:\\.{1,2}|\\.[eE][nN][vV](?:\\.[^/]*)?|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS](?:\\.(?:[jJ][sS][oO][nN]|[yY][mM][lL]|[yY][aA][mM][lL]|[tT][oO][mM][lL]|[iI][nN][iI]|[tT][xX][tT]|[xX][mM][lL]|[pP][lL][iI][sS][tT]|[pP][eE][mM]|[kK][eE][yY]|[eE][nN][vV]))?|[iI][dD]_(?:[rR][sS][aA]|[eE][dD]25519)(?:\\.[^/]*)?)(?:/|$))[^/\\\\\\u0000]+(?:/[^/\\\\\\u0000]+)*$"
+          }
+        },
+        "required": [
+          "fileRef"
+        ],
+        "additionalProperties": false
+      },
+      "x-maxJsonBytes": 4096
+    },
+    "SwarmAsk": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "human_decision",
+            "clarification"
+          ]
+        },
+        "targetMemberId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 280,
+          "x-maxUtf8Bytes": 280
+        }
+      },
+      "required": [
+        "kind",
+        "targetMemberId",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    "SwarmBoardAsk": {
+      "type": "object",
+      "properties": {
+        "askId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "human_decision",
+            "clarification"
+          ]
+        },
+        "targetMemberId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 280,
+          "x-maxUtf8Bytes": 280
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "resolved",
+            "cancelled"
+          ]
+        }
+      },
+      "required": [
+        "askId",
+        "kind",
+        "targetMemberId",
+        "summary",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "SwarmOpenAsksDelta": {
+      "type": "object",
+      "properties": {
+        "added": {
+          "$ref": "#/$defs/SwarmOpenAsks"
+        },
+        "removedAskIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "removedInteractionIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "SwarmOpenAsks": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "const": "board_ask"
+              },
+              "askId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "human_decision",
+                  "clarification"
+                ]
+              },
+              "targetMemberId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "summary": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 280,
+                "x-maxUtf8Bytes": 280
+              }
+            },
+            "required": [
+              "source",
+              "askId",
+              "kind",
+              "targetMemberId",
+              "summary"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "const": "core_interaction"
+              },
+              "interactionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "memberId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "summary": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 280,
+                "x-maxUtf8Bytes": 280
+              }
+            },
+            "required": [
+              "source",
+              "interactionId",
+              "memberId",
+              "summary"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "SwarmMessage": {
+      "type": "object",
+      "properties": {
+        "boardSeq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "senderKind": {
+          "type": "string",
+          "enum": [
+            "user",
+            "member",
+            "system"
+          ]
+        },
+        "senderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "topic": {
+          "$ref": "#/$defs/SwarmTopic"
+        },
+        "text": {
+          "$ref": "#/$defs/SwarmText"
+        },
+        "mentions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "attachments": {
+          "$ref": "#/$defs/SwarmAttachments"
+        },
+        "ask": {
+          "$ref": "#/$defs/SwarmBoardAsk"
+        },
+        "createdAtMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "boardSeq",
+        "senderKind",
+        "senderId",
+        "topic",
+        "text",
+        "createdAtMs"
+      ],
+      "additionalProperties": false
+    },
+    "SwarmTarget": {
+      "type": "object",
+      "properties": {
+        "bound": {
+          "type": "boolean"
+        },
+        "logicalProjectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "executionProjectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "serviceGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "writable": {
+          "type": "boolean"
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "capabilities": {
+          "type": "object",
+          "properties": {
+            "supportsLoadSession": {
+              "type": "boolean"
+            },
+            "supportsResume": {
+              "type": "boolean"
+            },
+            "supportsFork": {
+              "type": "boolean"
+            },
+            "supportsConfigOptions": {
+              "type": "boolean"
+            },
+            "supportsMcpHttp": {
+              "type": "boolean"
+            },
+            "telemetryNullable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "supportsLoadSession",
+            "supportsResume",
+            "supportsFork",
+            "supportsConfigOptions",
+            "supportsMcpHttp",
+            "telemetryNullable"
+          ],
+          "additionalProperties": false
+        },
+        "worktreeRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "retiredReadable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "bound",
+        "logicalProjectId",
+        "writable",
+        "readOnly",
+        "capabilities",
+        "retiredReadable"
+      ],
+      "additionalProperties": false
+    },
+    "SwarmMember": {
+      "type": "object",
+      "properties": {
+        "memberId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "$ref": "#/$defs/SwarmMemberState"
+        },
+        "blockedReason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target": {
+          "$ref": "#/$defs/SwarmTarget"
+        },
+        "effectiveModel": {
+          "$ref": "#/$defs/SwarmModel"
+        },
+        "desiredModel": {
+          "$ref": "#/$defs/SwarmModel"
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "runtimeKind": {
+          "type": "string",
+          "const": "areal-native"
+        }
+      },
+      "required": [
+        "memberId",
+        "state",
+        "target",
+        "role",
+        "runtimeKind"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "memberId": "reviewer",
+          "state": "starting",
+          "target": {
+            "bound": false,
+            "logicalProjectId": "p",
+            "writable": false,
+            "readOnly": true,
+            "capabilities": {
+              "supportsLoadSession": true,
+              "supportsResume": true,
+              "supportsFork": true,
+              "supportsConfigOptions": true,
+              "supportsMcpHttp": false,
+              "telemetryNullable": true
+            },
+            "retiredReadable": true
+          },
+          "role": "review",
+          "runtimeKind": "areal-native"
+        }
+      ]
+    },
+    "SwarmSnapshot": {
+      "type": "object",
+      "properties": {
+        "swarmId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "swarmGeneration": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "logicalProjectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parentThreadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "$ref": "#/$defs/SwarmStatus"
+        },
+        "brief": {
+          "$ref": "#/$defs/SwarmBrief"
+        },
+        "plan": {
+          "$ref": "#/$defs/SwarmPlan"
+        },
+        "eventSeq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "boardSeq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "metaRevision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SwarmMember"
+          }
+        },
+        "openAsks": {
+          "$ref": "#/$defs/SwarmOpenAsks"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "swarmId",
+        "swarmGeneration",
+        "logicalProjectId",
+        "parentThreadId",
+        "title",
+        "status",
+        "eventSeq",
+        "boardSeq",
+        "metaRevision",
+        "members",
+        "openAsks",
+        "truncated"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "swarmId": "s",
+          "swarmGeneration": 1,
+          "logicalProjectId": "p",
+          "parentThreadId": "t",
+          "title": "Review",
+          "status": "open",
+          "eventSeq": 1,
+          "boardSeq": 0,
+          "metaRevision": 1,
+          "members": [],
+          "openAsks": [],
+          "truncated": false
+        }
+      ]
+    },
+    "SwarmOpenParams": {
+      "type": "object",
+      "properties": {
+        "logicalProjectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parentThreadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "brief": {
+          "$ref": "#/$defs/SwarmBrief"
+        },
+        "plan": {
+          "$ref": "#/$defs/SwarmPlan"
+        },
+        "reopenNewGeneration": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "logicalProjectId",
+        "parentThreadId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "logicalProjectId": "p",
+          "parentThreadId": "t"
+        }
+      ]
+    },
+    "SwarmOpenRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.open"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmOpenParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "r",
+          "method": "swarm.open",
+          "params": {
+            "logicalProjectId": "p",
+            "parentThreadId": "t"
+          }
+        }
+      ]
+    },
+    "RemoteSwarmOpenRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.open"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmOpenParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "r",
+          "method": "swarm.open",
+          "params": {
+            "logicalProjectId": "p",
+            "parentThreadId": "t"
+          }
+        }
+      ]
+    },
+    "SwarmUpdateParams": {
+      "type": "object",
+      "properties": {
+        "swarmId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "brief": {
+          "$ref": "#/$defs/SwarmBrief"
+        },
+        "plan": {
+          "$ref": "#/$defs/SwarmPlan"
+        },
+        "expectedMetaRevision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "swarmId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "swarmId": "s",
+          "plan": "Review"
+        }
+      ]
+    },
+    "SwarmUpdateRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.update"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmUpdateParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "r",
+          "method": "swarm.update",
+          "params": {
+            "swarmId": "s",
+            "plan": "Review"
+          }
+        }
+      ]
+    },
+    "RemoteSwarmUpdateRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.update"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmUpdateParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "r",
+          "method": "swarm.update",
+          "params": {
+            "swarmId": "s",
+            "plan": "Review"
+          }
+        }
+      ]
+    },
+    "SwarmCloseParams": {
+      "type": "object",
+      "properties": {
+        "swarmId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "swarmId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "swarmId": "s"
+        }
+      ]
+    },
+    "SwarmCloseResult": {
+      "type": "object",
+      "properties": {
+        "swarmId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "closing",
+            "closed"
+          ]
+        }
+      },
+      "required": [
+        "swarmId",
+        "status"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "swarmId": "s",
+          "status": "closing"
+        }
+      ]
+    },
+    "SwarmCloseRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.close"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmCloseParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "r",
+          "method": "swarm.close",
+          "params": {
+            "swarmId": "s"
+          }
+        }
+      ]
+    },
+    "RemoteSwarmCloseRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.close"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmCloseParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "r",
+          "method": "swarm.close",
+          "params": {
+            "swarmId": "s"
+          }
+        }
+      ]
+    },
+    "SwarmMemberSpawnParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "swarmId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "role": {
+              "type": "string",
+              "minLength": 1
+            },
+            "brief": {
+              "$ref": "#/$defs/SwarmBrief"
+            },
+            "readOnly": {
+              "type": "boolean"
+            },
+            "model": {
+              "$ref": "#/$defs/SwarmModel"
+            },
+            "runtimeKind": {
+              "type": "string",
+              "const": "areal-native"
+            },
+            "workspaceMode": {
+              "type": "string",
+              "enum": [
+                "inherit",
+                "worktree"
+              ]
+            },
+            "contextMode": {
+              "type": "string",
+              "const": "fresh"
+            }
+          },
+          "required": [
+            "swarmId",
+            "name",
+            "role",
+            "brief",
+            "readOnly",
+            "workspaceMode",
+            "contextMode"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "swarmId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "role": {
+              "type": "string",
+              "minLength": 1
+            },
+            "brief": {
+              "$ref": "#/$defs/SwarmBrief"
+            },
+            "readOnly": {
+              "type": "boolean"
+            },
+            "model": {
+              "$ref": "#/$defs/SwarmModel"
+            },
+            "runtimeKind": {
+              "type": "string",
+              "const": "areal-native"
+            },
+            "workspaceMode": {
+              "type": "string",
+              "const": "inherit"
+            },
+            "contextMode": {
+              "type": "string",
+              "const": "fork"
+            },
+            "forkAnchorTurnId": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "swarmId",
+            "name",
+            "role",
+            "brief",
+            "readOnly",
+            "workspaceMode",
+            "contextMode",
+            "forkAnchorTurnId"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "examples": [
+        {
+          "swarmId": "s",
+          "name": "reviewer",
+          "role": "review",
+          "brief": "Review the change",
+          "readOnly": true,
+          "workspaceMode": "inherit",
+          "contextMode": "fork",
+          "forkAnchorTurnId": "t1"
+        }
+      ]
+    },
+    "SwarmMemberSpawnRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.member.spawn"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmMemberSpawnParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "r",
+          "method": "swarm.member.spawn",
+          "params": {
+            "swarmId": "s",
+            "name": "reviewer",
+            "role": "review",
+            "brief": "Review the change",
+            "readOnly": true,
+            "workspaceMode": "inherit",
+            "contextMode": "fork",
+            "forkAnchorTurnId": "t1"
+          }
+        }
+      ]
+    },
+    "RemoteSwarmMemberSpawnRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.member.spawn"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmMemberSpawnParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "r",
+          "method": "swarm.member.spawn",
+          "params": {
+            "swarmId": "s",
+            "name": "reviewer",
+            "role": "review",
+            "brief": "Review the change",
+            "readOnly": true,
+            "workspaceMode": "inherit",
+            "contextMode": "fork",
+            "forkAnchorTurnId": "t1"
+          }
+        }
+      ]
+    },
+    "SwarmMemberControlParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "swarmId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "memberId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "interrupt",
+                "retire",
+                "wake"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "swarmId",
+            "memberId",
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "swarmId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "memberId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "action": {
+              "type": "string",
+              "const": "setModel"
+            },
+            "model": {
+              "$ref": "#/$defs/SwarmModel"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "swarmId",
+            "memberId",
+            "action",
+            "model"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "examples": [
+        {
+          "swarmId": "s",
+          "memberId": "reviewer",
+          "action": "retire"
+        }
+      ]
+    },
+    "SwarmMemberControlRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.member.control"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmMemberControlParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "r",
+          "method": "swarm.member.control",
+          "params": {
+            "swarmId": "s",
+            "memberId": "reviewer",
+            "action": "retire"
+          }
+        }
+      ]
+    },
+    "RemoteSwarmMemberControlRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.member.control"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmMemberControlParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "r",
+          "method": "swarm.member.control",
+          "params": {
+            "swarmId": "s",
+            "memberId": "reviewer",
+            "action": "retire"
+          }
+        }
+      ]
+    },
+    "SwarmMemberSendParams": {
+      "type": "object",
+      "properties": {
+        "swarmId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "$ref": "#/$defs/SwarmText"
+        },
+        "attachments": {
+          "$ref": "#/$defs/SwarmAttachments"
+        },
+        "resolveAskId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "swarmId",
+        "memberId",
+        "text"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "swarmId": "s",
+          "memberId": "reviewer",
+          "text": "Proceed",
+          "resolveAskId": "a"
+        }
+      ]
+    },
+    "SwarmMemberSendResult": {
+      "type": "object",
+      "properties": {
+        "memberId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "turnId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "queueItemId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "memberId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "memberId": "reviewer",
+          "turnId": "t2"
+        }
+      ]
+    },
+    "SwarmMemberSendRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.member.send"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmMemberSendParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "r",
+          "method": "swarm.member.send",
+          "params": {
+            "swarmId": "s",
+            "memberId": "reviewer",
+            "text": "Proceed",
+            "resolveAskId": "a"
+          }
+        }
+      ]
+    },
+    "RemoteSwarmMemberSendRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.member.send"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmMemberSendParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "r",
+          "method": "swarm.member.send",
+          "params": {
+            "swarmId": "s",
+            "memberId": "reviewer",
+            "text": "Proceed",
+            "resolveAskId": "a"
+          }
+        }
+      ]
+    },
+    "SwarmBoardPostParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "swarmId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "text": {
+              "$ref": "#/$defs/SwarmText"
+            },
+            "topic": {
+              "$ref": "#/$defs/SwarmTopic"
+            },
+            "mentions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "attachments": {
+              "$ref": "#/$defs/SwarmAttachments"
+            },
+            "ask": {
+              "$ref": "#/$defs/SwarmAsk"
+            },
+            "resolveAskId": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "swarmId",
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "swarmId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "resolveAskId": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "swarmId",
+            "resolveAskId"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "examples": [
+        {
+          "swarmId": "s",
+          "text": "Review",
+          "attachments": [
+            {
+              "fileRef": "src/lib.rs"
+            }
+          ]
+        }
+      ]
+    },
+    "SwarmBoardPostResult": {
+      "type": "object",
+      "properties": {
+        "boardSeq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "eventSeq": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "boardSeq",
+        "eventSeq"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "boardSeq": 1,
+          "eventSeq": 2
+        }
+      ]
+    },
+    "SwarmBoardPostRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.board.post"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmBoardPostParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "r",
+          "method": "swarm.board.post",
+          "params": {
+            "swarmId": "s",
+            "text": "Review",
+            "attachments": [
+              {
+                "fileRef": "src/lib.rs"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "RemoteSwarmBoardPostRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.board.post"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmBoardPostParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "r",
+          "method": "swarm.board.post",
+          "params": {
+            "swarmId": "s",
+            "text": "Review",
+            "attachments": [
+              {
+                "fileRef": "src/lib.rs"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "SwarmReadParams": {
+      "type": "object",
+      "properties": {
+        "swarmId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "includeRetired": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "swarmId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "swarmId": "s"
+        }
+      ]
+    },
+    "SwarmReadRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.read"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmReadParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "r",
+          "method": "swarm.read",
+          "params": {
+            "swarmId": "s"
+          }
+        }
+      ]
+    },
+    "RemoteSwarmReadRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.read"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmReadParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "r",
+          "method": "swarm.read",
+          "params": {
+            "swarmId": "s"
+          }
+        }
+      ]
+    },
+    "SwarmBoardListParams": {
+      "type": "object",
+      "properties": {
+        "swarmId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "topic": {
+          "$ref": "#/$defs/SwarmTopic"
+        },
+        "sinceSeq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "swarmId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "swarmId": "s",
+          "sinceSeq": 0
+        }
+      ]
+    },
+    "SwarmBoardListResult": {
+      "type": "object",
+      "properties": {
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SwarmMessage"
+          }
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "messages",
+        "truncated"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "messages": [
+            {
+              "boardSeq": 1,
+              "senderKind": "user",
+              "senderId": "user",
+              "topic": "main",
+              "text": "Review",
+              "createdAtMs": 123
+            }
+          ],
+          "truncated": false
+        }
+      ]
+    },
+    "SwarmBoardListRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.board.list"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmBoardListParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "r",
+          "method": "swarm.board.list",
+          "params": {
+            "swarmId": "s",
+            "sinceSeq": 0
+          }
+        }
+      ]
+    },
+    "RemoteSwarmBoardListRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.board.list"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmBoardListParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "r",
+          "method": "swarm.board.list",
+          "params": {
+            "swarmId": "s",
+            "sinceSeq": 0
+          }
+        }
+      ]
+    },
+    "SwarmMemberDiffParams": {
+      "type": "object",
+      "properties": {
+        "swarmId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?![/~]|[a-zA-Z][a-zA-Z0-9+.\\-]*:)(?!.*(?:^|/)(?:\\.{1,2}|\\.[eE][nN][vV](?:\\.[^/]*)?|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS](?:\\.(?:[jJ][sS][oO][nN]|[yY][mM][lL]|[yY][aA][mM][lL]|[tT][oO][mM][lL]|[iI][nN][iI]|[tT][xX][tT]|[xX][mM][lL]|[pP][lL][iI][sS][tT]|[pP][eE][mM]|[kK][eE][yY]|[eE][nN][vV]))?|[iI][dD]_(?:[rR][sS][aA]|[eE][dD]25519)(?:\\.[^/]*)?)(?:/|$))[^/\\\\\\u0000]+(?:/[^/\\\\\\u0000]+)*$"
+        },
+        "byteOffset": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "swarmId",
+        "memberId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "swarmId": "s",
+          "memberId": "reviewer"
+        }
+      ]
+    },
+    "SwarmMemberDiffResult": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 1
+        },
+        "diff": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "token",
+        "diff",
+        "truncated"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "token": "v1",
+          "diff": "",
+          "truncated": false
+        }
+      ]
+    },
+    "SwarmMemberDiffRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.member.diff"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmMemberDiffParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "r",
+          "method": "swarm.member.diff",
+          "params": {
+            "swarmId": "s",
+            "memberId": "reviewer"
+          }
+        }
+      ]
+    },
+    "RemoteSwarmMemberDiffRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.member.diff"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmMemberDiffParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "r",
+          "method": "swarm.member.diff",
+          "params": {
+            "swarmId": "s",
+            "memberId": "reviewer"
+          }
+        }
+      ]
+    },
+    "SwarmSubscribeParams": {
+      "type": "object",
+      "properties": {
+        "swarmId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "swarmId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "swarmId": "s"
+        }
+      ]
+    },
+    "SwarmSubscribeResult": {
+      "type": "object",
+      "properties": {
+        "subscriptionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hostGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "baselineEventSeq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "snapshot": {
+          "$ref": "#/$defs/SwarmSnapshot"
+        }
+      },
+      "required": [
+        "subscriptionId",
+        "hostGeneration",
+        "baselineEventSeq",
+        "snapshot"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "subscriptionId": "sub",
+          "hostGeneration": "h",
+          "baselineEventSeq": 1,
+          "snapshot": {
+            "swarmId": "s",
+            "swarmGeneration": 1,
+            "logicalProjectId": "p",
+            "parentThreadId": "t",
+            "title": "Review",
+            "status": "open",
+            "eventSeq": 1,
+            "boardSeq": 0,
+            "metaRevision": 1,
+            "members": [],
+            "openAsks": [],
+            "truncated": false
+          }
+        }
+      ]
+    },
+    "SwarmSubscribeRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.subscribe"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmSubscribeParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "r",
+          "method": "swarm.subscribe",
+          "params": {
+            "swarmId": "s"
+          }
+        }
+      ]
+    },
+    "RemoteSwarmSubscribeRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.subscribe"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmSubscribeParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "r",
+          "method": "swarm.subscribe",
+          "params": {
+            "swarmId": "s"
+          }
+        }
+      ]
+    },
+    "SwarmUnsubscribeParams": {
+      "type": "object",
+      "properties": {
+        "subscriptionId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "subscriptionId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "subscriptionId": "sub"
+        }
+      ]
+    },
+    "SwarmUnsubscribeResult": {
+      "type": "object",
+      "properties": {
+        "closed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "closed"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "closed": true
+        }
+      ]
+    },
+    "SwarmUnsubscribeRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.unsubscribe"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmUnsubscribeParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "r",
+          "method": "swarm.unsubscribe",
+          "params": {
+            "subscriptionId": "sub"
+          }
+        }
+      ]
+    },
+    "RemoteSwarmUnsubscribeRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.unsubscribe"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmUnsubscribeParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "r",
+          "method": "swarm.unsubscribe",
+          "params": {
+            "subscriptionId": "sub"
+          }
+        }
+      ]
+    },
+    "SwarmUpdated": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "swarm.updated"
+            },
+            "subscriptionId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "hostGeneration": {
+              "type": "string",
+              "minLength": 1
+            },
+            "swarmId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "eventSeq": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "metaRevision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "status": {
+              "$ref": "#/$defs/SwarmStatus"
+            },
+            "plan": {
+              "$ref": "#/$defs/SwarmPlan"
+            },
+            "openAsks": {
+              "$ref": "#/$defs/SwarmOpenAsks"
+            },
+            "resyncRequired": {
+              "type": "boolean"
+            },
+            "latestEventSeq": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "event",
+            "subscriptionId",
+            "hostGeneration",
+            "swarmId",
+            "eventSeq",
+            "metaRevision",
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "swarm.updated"
+            },
+            "subscriptionId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "hostGeneration": {
+              "type": "string",
+              "minLength": 1
+            },
+            "swarmId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "eventSeq": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "resyncRequired": {
+              "type": "boolean",
+              "const": true
+            },
+            "latestEventSeq": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "event",
+            "subscriptionId",
+            "hostGeneration",
+            "swarmId",
+            "eventSeq",
+            "resyncRequired"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "examples": [
+        {
+          "event": "swarm.updated",
+          "subscriptionId": "sub",
+          "hostGeneration": "h",
+          "swarmId": "s",
+          "eventSeq": 2,
+          "metaRevision": 1,
+          "status": "open"
+        },
+        {
+          "event": "swarm.updated",
+          "subscriptionId": "sub",
+          "hostGeneration": "h",
+          "swarmId": "s",
+          "eventSeq": 2,
+          "resyncRequired": true,
+          "latestEventSeq": 4
+        }
+      ]
+    },
+    "SwarmUpdatedNotification": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.updated"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmUpdated"
+        }
+      },
+      "required": [
+        "version",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "method": "swarm.updated",
+          "params": {
+            "event": "swarm.updated",
+            "subscriptionId": "sub",
+            "hostGeneration": "h",
+            "swarmId": "s",
+            "eventSeq": 2,
+            "metaRevision": 1,
+            "status": "open"
+          }
+        },
+        {
+          "version": 1,
+          "method": "swarm.updated",
+          "params": {
+            "event": "swarm.updated",
+            "subscriptionId": "sub",
+            "hostGeneration": "h",
+            "swarmId": "s",
+            "eventSeq": 2,
+            "resyncRequired": true,
+            "latestEventSeq": 4
+          }
+        }
+      ]
+    },
+    "SwarmBoardPosted": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "swarm.board.posted"
+            },
+            "subscriptionId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "hostGeneration": {
+              "type": "string",
+              "minLength": 1
+            },
+            "swarmId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "eventSeq": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "boardSeq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "message": {
+              "$ref": "#/$defs/SwarmMessage"
+            },
+            "openAsksDelta": {
+              "$ref": "#/$defs/SwarmOpenAsksDelta"
+            },
+            "resyncRequired": {
+              "type": "boolean"
+            },
+            "latestEventSeq": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "event",
+            "subscriptionId",
+            "hostGeneration",
+            "swarmId",
+            "eventSeq",
+            "boardSeq",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "swarm.board.posted"
+            },
+            "subscriptionId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "hostGeneration": {
+              "type": "string",
+              "minLength": 1
+            },
+            "swarmId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "eventSeq": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "resyncRequired": {
+              "type": "boolean",
+              "const": true
+            },
+            "latestEventSeq": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "event",
+            "subscriptionId",
+            "hostGeneration",
+            "swarmId",
+            "eventSeq",
+            "resyncRequired"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "examples": [
+        {
+          "event": "swarm.board.posted",
+          "subscriptionId": "sub",
+          "hostGeneration": "h",
+          "swarmId": "s",
+          "eventSeq": 2,
+          "boardSeq": 1,
+          "message": {
+            "boardSeq": 1,
+            "senderKind": "user",
+            "senderId": "user",
+            "topic": "main",
+            "text": "Review",
+            "createdAtMs": 123
+          },
+          "openAsksDelta": {
+            "added": [
+              {
+                "source": "board_ask",
+                "askId": "next",
+                "kind": "clarification",
+                "targetMemberId": "reviewer",
+                "summary": "Which file?"
+              }
+            ],
+            "removedAskIds": [
+              "previous"
+            ]
+          }
+        },
+        {
+          "event": "swarm.board.posted",
+          "subscriptionId": "sub",
+          "hostGeneration": "h",
+          "swarmId": "s",
+          "eventSeq": 2,
+          "resyncRequired": true,
+          "latestEventSeq": 4
+        }
+      ]
+    },
+    "SwarmBoardPostedNotification": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.board.posted"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmBoardPosted"
+        }
+      },
+      "required": [
+        "version",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "method": "swarm.board.posted",
+          "params": {
+            "event": "swarm.board.posted",
+            "subscriptionId": "sub",
+            "hostGeneration": "h",
+            "swarmId": "s",
+            "eventSeq": 2,
+            "boardSeq": 1,
+            "message": {
+              "boardSeq": 1,
+              "senderKind": "user",
+              "senderId": "user",
+              "topic": "main",
+              "text": "Review",
+              "createdAtMs": 123
+            },
+            "openAsksDelta": {
+              "added": [
+                {
+                  "source": "board_ask",
+                  "askId": "next",
+                  "kind": "clarification",
+                  "targetMemberId": "reviewer",
+                  "summary": "Which file?"
+                }
+              ],
+              "removedAskIds": [
+                "previous"
+              ]
+            }
+          }
+        },
+        {
+          "version": 1,
+          "method": "swarm.board.posted",
+          "params": {
+            "event": "swarm.board.posted",
+            "subscriptionId": "sub",
+            "hostGeneration": "h",
+            "swarmId": "s",
+            "eventSeq": 2,
+            "resyncRequired": true,
+            "latestEventSeq": 4
+          }
+        }
+      ]
+    },
+    "SwarmMemberStateChanged": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "swarm.member.stateChanged"
+            },
+            "subscriptionId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "hostGeneration": {
+              "type": "string",
+              "minLength": 1
+            },
+            "swarmId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "eventSeq": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "memberId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "state": {
+              "$ref": "#/$defs/SwarmMemberState"
+            },
+            "blockedReason": {
+              "type": "string",
+              "minLength": 1
+            },
+            "target": {
+              "$ref": "#/$defs/SwarmTarget"
+            },
+            "effectiveModel": {
+              "$ref": "#/$defs/SwarmModel"
+            },
+            "desiredModel": {
+              "$ref": "#/$defs/SwarmModel"
+            },
+            "resyncRequired": {
+              "type": "boolean"
+            },
+            "latestEventSeq": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "event",
+            "subscriptionId",
+            "hostGeneration",
+            "swarmId",
+            "eventSeq",
+            "memberId",
+            "state",
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "swarm.member.stateChanged"
+            },
+            "subscriptionId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "hostGeneration": {
+              "type": "string",
+              "minLength": 1
+            },
+            "swarmId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "eventSeq": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "resyncRequired": {
+              "type": "boolean",
+              "const": true
+            },
+            "latestEventSeq": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "event",
+            "subscriptionId",
+            "hostGeneration",
+            "swarmId",
+            "eventSeq",
+            "resyncRequired"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "examples": [
+        {
+          "event": "swarm.member.stateChanged",
+          "subscriptionId": "sub",
+          "hostGeneration": "h",
+          "swarmId": "s",
+          "eventSeq": 2,
+          "memberId": "reviewer",
+          "state": "starting",
+          "target": {
+            "bound": false,
+            "logicalProjectId": "p",
+            "writable": false,
+            "readOnly": true,
+            "capabilities": {
+              "supportsLoadSession": true,
+              "supportsResume": true,
+              "supportsFork": true,
+              "supportsConfigOptions": true,
+              "supportsMcpHttp": false,
+              "telemetryNullable": true
+            },
+            "retiredReadable": true
+          }
+        },
+        {
+          "event": "swarm.member.stateChanged",
+          "subscriptionId": "sub",
+          "hostGeneration": "h",
+          "swarmId": "s",
+          "eventSeq": 2,
+          "resyncRequired": true,
+          "latestEventSeq": 4
+        }
+      ]
+    },
+    "SwarmMemberStateChangedNotification": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "swarm.member.stateChanged"
+        },
+        "params": {
+          "$ref": "#/$defs/SwarmMemberStateChanged"
+        }
+      },
+      "required": [
+        "version",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "method": "swarm.member.stateChanged",
+          "params": {
+            "event": "swarm.member.stateChanged",
+            "subscriptionId": "sub",
+            "hostGeneration": "h",
+            "swarmId": "s",
+            "eventSeq": 2,
+            "memberId": "reviewer",
+            "state": "starting",
+            "target": {
+              "bound": false,
+              "logicalProjectId": "p",
+              "writable": false,
+              "readOnly": true,
+              "capabilities": {
+                "supportsLoadSession": true,
+                "supportsResume": true,
+                "supportsFork": true,
+                "supportsConfigOptions": true,
+                "supportsMcpHttp": false,
+                "telemetryNullable": true
+              },
+              "retiredReadable": true
+            }
+          }
+        },
+        {
+          "version": 1,
+          "method": "swarm.member.stateChanged",
+          "params": {
+            "event": "swarm.member.stateChanged",
+            "subscriptionId": "sub",
+            "hostGeneration": "h",
+            "swarmId": "s",
+            "eventSeq": 2,
+            "resyncRequired": true,
+            "latestEventSeq": 4
+          }
+        }
+      ]
+    },
+    "SwarmManageArgs": {
+      "oneOf": [
+        {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "const": "spawn"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "role": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "brief": {
+                  "$ref": "#/$defs/SwarmBrief"
+                },
+                "readOnly": {
+                  "type": "boolean"
+                },
+                "model": {
+                  "$ref": "#/$defs/SwarmModel"
+                },
+                "runtimeKind": {
+                  "type": "string",
+                  "const": "areal-native"
+                },
+                "workspaceMode": {
+                  "type": "string",
+                  "enum": [
+                    "inherit",
+                    "worktree"
+                  ]
+                },
+                "contextMode": {
+                  "type": "string",
+                  "const": "fresh"
+                }
+              },
+              "required": [
+                "action",
+                "name",
+                "role",
+                "brief",
+                "readOnly",
+                "workspaceMode",
+                "contextMode"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "const": "spawn"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "role": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "brief": {
+                  "$ref": "#/$defs/SwarmBrief"
+                },
+                "readOnly": {
+                  "type": "boolean"
+                },
+                "model": {
+                  "$ref": "#/$defs/SwarmModel"
+                },
+                "runtimeKind": {
+                  "type": "string",
+                  "const": "areal-native"
+                },
+                "workspaceMode": {
+                  "type": "string",
+                  "const": "inherit"
+                },
+                "contextMode": {
+                  "type": "string",
+                  "const": "fork"
+                },
+                "forkAnchorTurnId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "action",
+                "name",
+                "role",
+                "brief",
+                "readOnly",
+                "workspaceMode",
+                "contextMode",
+                "forkAnchorTurnId"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "update_plan"
+            },
+            "plan": {
+              "$ref": "#/$defs/SwarmPlan"
+            }
+          },
+          "required": [
+            "action",
+            "plan"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "interrupt",
+                "retire"
+              ]
+            },
+            "memberId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "action",
+            "memberId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "set_model"
+            },
+            "memberId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "model": {
+              "$ref": "#/$defs/SwarmModel"
+            }
+          },
+          "required": [
+            "action",
+            "memberId",
+            "model"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "close"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SwarmToolsV1": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "const": "swarm_manage"
+            },
+            "arguments": {
+              "$ref": "#/$defs/SwarmManageArgs"
+            }
+          },
+          "required": [
+            "name",
+            "arguments"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "const": "board_post"
+            },
+            "arguments": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "$ref": "#/$defs/SwarmText"
+                    },
+                    "topic": {
+                      "$ref": "#/$defs/SwarmTopic"
+                    },
+                    "mentions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "attachments": {
+                      "$ref": "#/$defs/SwarmAttachments"
+                    },
+                    "ask": {
+                      "$ref": "#/$defs/SwarmAsk"
+                    },
+                    "resolveAskId": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "resolveAskId": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "resolveAskId"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "arguments"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "const": "board_read"
+            },
+            "arguments": {
+              "type": "object",
+              "properties": {
+                "topic": {
+                  "$ref": "#/$defs/SwarmTopic"
+                },
+                "sinceSeq": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "sender": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "name",
+            "arguments"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "const": "swarm_wait"
+            },
+            "arguments": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "condition": {
+                      "type": "string",
+                      "enum": [
+                        "all_done",
+                        "any_blocked",
+                        "mentions"
+                      ]
+                    },
+                    "targets": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "timeoutMs": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "condition"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "condition": {
+                      "type": "string",
+                      "const": "window_ms"
+                    },
+                    "targets": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "timeoutMs": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "condition",
+                    "timeoutMs"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "arguments"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "examples": [
+        {
+          "name": "swarm_manage",
+          "arguments": {
+            "action": "spawn",
+            "name": "reviewer",
+            "role": "review",
+            "brief": "Review the change",
+            "readOnly": true,
+            "workspaceMode": "inherit",
+            "contextMode": "fork",
+            "forkAnchorTurnId": "t1"
+          }
+        },
+        {
+          "name": "board_post",
+          "arguments": {
+            "text": "Review"
+          }
+        },
+        {
+          "name": "board_read",
+          "arguments": {
+            "sinceSeq": 0
+          }
+        },
+        {
+          "name": "swarm_wait",
+          "arguments": {
+            "condition": "all_done"
+          }
+        }
+      ]
     }
   },
   "x-current": {
@@ -69016,6 +72547,90 @@
           "result": "#/$defs/NativeOriginalReceipt",
           "source": "core/host/src/native_desktop.rs",
           "capability": "nativeDesktopV2"
+        },
+        "swarm.open": {
+          "request": "#/$defs/SwarmOpenRequest",
+          "result": "#/$defs/SwarmSnapshot",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.update": {
+          "request": "#/$defs/SwarmUpdateRequest",
+          "result": "#/$defs/SwarmSnapshot",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.close": {
+          "request": "#/$defs/SwarmCloseRequest",
+          "result": "#/$defs/SwarmCloseResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.member.spawn": {
+          "request": "#/$defs/SwarmMemberSpawnRequest",
+          "result": "#/$defs/SwarmMember",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.member.control": {
+          "request": "#/$defs/SwarmMemberControlRequest",
+          "result": "#/$defs/SwarmMember",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.member.send": {
+          "request": "#/$defs/SwarmMemberSendRequest",
+          "result": "#/$defs/SwarmMemberSendResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.board.post": {
+          "request": "#/$defs/SwarmBoardPostRequest",
+          "result": "#/$defs/SwarmBoardPostResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.read": {
+          "request": "#/$defs/SwarmReadRequest",
+          "result": "#/$defs/SwarmSnapshot",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "query"
+        },
+        "swarm.board.list": {
+          "request": "#/$defs/SwarmBoardListRequest",
+          "result": "#/$defs/SwarmBoardListResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "query"
+        },
+        "swarm.member.diff": {
+          "request": "#/$defs/SwarmMemberDiffRequest",
+          "result": "#/$defs/SwarmMemberDiffResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "query"
+        },
+        "swarm.subscribe": {
+          "request": "#/$defs/SwarmSubscribeRequest",
+          "result": "#/$defs/SwarmSubscribeResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "control"
+        },
+        "swarm.unsubscribe": {
+          "request": "#/$defs/SwarmUnsubscribeRequest",
+          "result": "#/$defs/SwarmUnsubscribeResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "control"
         }
       },
       "framing": {
@@ -69061,6 +72676,21 @@
         },
         "host.notice": {
           "schema": "#/$defs/NativeNotice",
+          "direction": "hostToClient",
+          "x-owner": "host"
+        },
+        "swarm.updated": {
+          "schema": "#/$defs/SwarmUpdatedNotification",
+          "direction": "hostToClient",
+          "x-owner": "host"
+        },
+        "swarm.board.posted": {
+          "schema": "#/$defs/SwarmBoardPostedNotification",
+          "direction": "hostToClient",
+          "x-owner": "host"
+        },
+        "swarm.member.stateChanged": {
+          "schema": "#/$defs/SwarmMemberStateChangedNotification",
           "direction": "hostToClient",
           "x-owner": "host"
         }
@@ -69658,6 +73288,90 @@
           "capability": "gui-write-v1",
           "x-owner": "workbench",
           "x-lane": "query"
+        },
+        "swarm.open": {
+          "request": "#/$defs/RemoteSwarmOpenRequest",
+          "result": "#/$defs/SwarmSnapshot",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.update": {
+          "request": "#/$defs/RemoteSwarmUpdateRequest",
+          "result": "#/$defs/SwarmSnapshot",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.close": {
+          "request": "#/$defs/RemoteSwarmCloseRequest",
+          "result": "#/$defs/SwarmCloseResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.member.spawn": {
+          "request": "#/$defs/RemoteSwarmMemberSpawnRequest",
+          "result": "#/$defs/SwarmMember",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.member.control": {
+          "request": "#/$defs/RemoteSwarmMemberControlRequest",
+          "result": "#/$defs/SwarmMember",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.member.send": {
+          "request": "#/$defs/RemoteSwarmMemberSendRequest",
+          "result": "#/$defs/SwarmMemberSendResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.board.post": {
+          "request": "#/$defs/RemoteSwarmBoardPostRequest",
+          "result": "#/$defs/SwarmBoardPostResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.read": {
+          "request": "#/$defs/RemoteSwarmReadRequest",
+          "result": "#/$defs/SwarmSnapshot",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "query"
+        },
+        "swarm.board.list": {
+          "request": "#/$defs/RemoteSwarmBoardListRequest",
+          "result": "#/$defs/SwarmBoardListResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "query"
+        },
+        "swarm.member.diff": {
+          "request": "#/$defs/RemoteSwarmMemberDiffRequest",
+          "result": "#/$defs/SwarmMemberDiffResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "query"
+        },
+        "swarm.subscribe": {
+          "request": "#/$defs/RemoteSwarmSubscribeRequest",
+          "result": "#/$defs/SwarmSubscribeResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "control"
+        },
+        "swarm.unsubscribe": {
+          "request": "#/$defs/RemoteSwarmUnsubscribeRequest",
+          "result": "#/$defs/SwarmUnsubscribeResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "control"
         }
       },
       "hello": "#/$defs/RemoteHello",
@@ -69671,7 +73385,10 @@
         "shell.invalidated": "#/$defs/ShellInvalidated",
         "browser.updated": "#/$defs/BrowserUpdated",
         "browser.invalidated": "#/$defs/BrowserInvalidated",
-        "command.updated": "#/$defs/RemoteCommandUpdated"
+        "command.updated": "#/$defs/RemoteCommandUpdated",
+        "swarm.updated": "#/$defs/SwarmUpdated",
+        "swarm.board.posted": "#/$defs/SwarmBoardPosted",
+        "swarm.member.stateChanged": "#/$defs/SwarmMemberStateChanged"
       },
       "limits": {
         "applicationMessageBytes": 8388608,
@@ -70104,6 +73821,90 @@
           "result": "#/$defs/NativeOriginalReceipt",
           "source": "core/host/src/native_desktop.rs",
           "capability": "nativeDesktopV2"
+        },
+        "swarm.open": {
+          "request": "#/$defs/SwarmOpenRequest",
+          "result": "#/$defs/SwarmSnapshot",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.update": {
+          "request": "#/$defs/SwarmUpdateRequest",
+          "result": "#/$defs/SwarmSnapshot",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.close": {
+          "request": "#/$defs/SwarmCloseRequest",
+          "result": "#/$defs/SwarmCloseResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.member.spawn": {
+          "request": "#/$defs/SwarmMemberSpawnRequest",
+          "result": "#/$defs/SwarmMember",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.member.control": {
+          "request": "#/$defs/SwarmMemberControlRequest",
+          "result": "#/$defs/SwarmMember",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.member.send": {
+          "request": "#/$defs/SwarmMemberSendRequest",
+          "result": "#/$defs/SwarmMemberSendResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.board.post": {
+          "request": "#/$defs/SwarmBoardPostRequest",
+          "result": "#/$defs/SwarmBoardPostResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "mutation"
+        },
+        "swarm.read": {
+          "request": "#/$defs/SwarmReadRequest",
+          "result": "#/$defs/SwarmSnapshot",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "query"
+        },
+        "swarm.board.list": {
+          "request": "#/$defs/SwarmBoardListRequest",
+          "result": "#/$defs/SwarmBoardListResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "query"
+        },
+        "swarm.member.diff": {
+          "request": "#/$defs/SwarmMemberDiffRequest",
+          "result": "#/$defs/SwarmMemberDiffResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "query"
+        },
+        "swarm.subscribe": {
+          "request": "#/$defs/SwarmSubscribeRequest",
+          "result": "#/$defs/SwarmSubscribeResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "control"
+        },
+        "swarm.unsubscribe": {
+          "request": "#/$defs/SwarmUnsubscribeRequest",
+          "result": "#/$defs/SwarmUnsubscribeResult",
+          "source": "core/host/src/swarm.rs",
+          "capability": "swarmV1",
+          "x-lane": "control"
         }
       },
       "framing": {
@@ -70151,7 +73952,10 @@
         "browser.updated": "#/$defs/BrowserUpdatedNotification",
         "browser.invalidated": "#/$defs/BrowserInvalidatedNotification",
         "schedules.changed": "#/$defs/LocalSchedulesChanged",
-        "command.updated": "#/$defs/LoopbackNotification"
+        "command.updated": "#/$defs/LoopbackNotification",
+        "swarm.updated": "#/$defs/SwarmUpdatedNotification",
+        "swarm.board.posted": "#/$defs/SwarmBoardPostedNotification",
+        "swarm.member.stateChanged": "#/$defs/SwarmMemberStateChangedNotification"
       }
     }
   },

@@ -56,7 +56,7 @@ pub(super) mod tasks;
 #[path = "uploads.rs"]
 mod uploads;
 use super::wire;
-use crate::server::{Host, gateway_owner, workbench_route};
+use crate::server::{Host, gateway_owner, swarm, workbench_route};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 pub(crate) use create::parse_first_message;
@@ -406,6 +406,7 @@ pub(crate) struct Session {
     viewer: Option<observer::Viewer>,
     shell: Option<crate::server::shell_subscription::Subscription>,
     gui_read: bool,
+    swarm_v1: bool,
     gui_write: bool,
     pub(super) capabilities_v1: bool,
     pub(super) catalog_v1: bool,
@@ -732,6 +733,9 @@ impl Session {
             viewer: None,
             shell: None,
             gui_read: offered("gui-read-v1"),
+            swarm_v1: host_browser
+                .gateway
+                .negotiate_swarm(offered("gui-read-v1") && offered("swarmV1")),
             capabilities_v1: offered("gui-read-v1") && offered("sessionCapabilitiesV1"),
             deferred_send: host_browser.gateway.deferred_enabled()
                 && offered("gui-read-v1")
@@ -978,7 +982,8 @@ impl Session {
     }
 
     fn known_method(method: &str) -> bool {
-        BROWSER_METHODS.contains(&method)
+        swarm::registered(method)
+            || BROWSER_METHODS.contains(&method)
             || CATALOG_METHODS.contains(&method)
             || DEFERRED_METHODS.contains(&method)
             || METHODS.contains(&method)
@@ -1247,6 +1252,9 @@ impl Session {
             if self.catalog_v1 {
                 negotiated.push("modelsCatalogV1");
             }
+            if self.swarm_v1 {
+                negotiated.push("swarmV1");
+            }
             value["negotiatedCapabilities"] = json!(negotiated);
             value["authorityHostId"] = json!(self.host.identity.host_id);
             value["hostGeneration"] = json!(self.host.identity.generation);
@@ -1263,6 +1271,12 @@ impl Session {
                     .as_array_mut()
                     .unwrap()
                     .push(json!("project.models.page"));
+            }
+            if self.swarm_v1 {
+                value["readMethods"]
+                    .as_array_mut()
+                    .unwrap()
+                    .extend(swarm::reads().map(Value::from));
             }
             value["readLimits"] = json!({"historyPageBytes":131072,"mediaChunkBytes":65536});
         }
@@ -1302,6 +1316,7 @@ impl Session {
             viewer: None,
             shell: None,
             gui_read: true,
+            swarm_v1: false,
             gui_write: true,
             capabilities_v1: false,
             catalog_v1: false,
@@ -1669,6 +1684,9 @@ impl Session {
         let params = &request["params"];
         ensure!(params.is_object(), "INVALID_PARAMS");
         self.authorize(None, "observe")?;
+        if let Some(error) = swarm::route(method, self.swarm_v1, false) {
+            return Err(error);
+        }
         ensure!(
             self.deferred_send || !DEFERRED_METHODS.contains(&method),
             "CAPABILITY_UNAVAILABLE"

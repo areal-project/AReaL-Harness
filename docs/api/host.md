@@ -89,7 +89,9 @@ WS 只接受 `/host/socket`，拒绝 query，精确校验 Host authority 与单�
 
 `providers.revealKey` 仅供本机认证 Unix 连接显式查看单个供应商的 API Key。Main 绑定可信桌面 profile，传入供应商 ID、配置 revision 和 Host generation；Host 解析已提交来源，读取前后核对配置 revision。该接口不走 journal，不向网页或远程公布，也不启动 Node 或 Core。
 
-Remote 的新读方法和原生会话格式只在 hello 协商 `gui-read-v1` 后提供，仍受现有设备项目授权约束；基础方法表为 25 项（含 `project.activate`）。共享客户端通过 Noise 或本机 WS 使用同一读模型。具体消息、字段与边界见 `schemas/areal-host-protocol-v1.json`。
+Remote 的新读方法和原生会话格式只在 hello 协商 `gui-read-v1` 后提供，仍受现有设备项目授权约束；基础方法表为 26 项（含 `project.activate`）。共享客户端通过 Noise 或本机 WS 使用同一读模型。具体消息、字段与边界见 `schemas/areal-host-protocol-v1.json`。
+
+**Swarm V1（尚未启用）**　三个传输均登记 12 个任务级方法。生产 Host 不回送 `swarmV1`。启用后，Unix 连接在 `hello` 提出该能力即可协商全部方法。回环和 Remote 还需 `gui-read-v1`，分别在 `methods` 和 `readMethods` 公告 `swarm.read`、`swarm.board.list`、`swarm.member.diff`、`swarm.subscribe`、`swarm.unsubscribe`。回环仅向协商了 `gui-write-v1` 且有提交权限的连接在 `writeMethods` 公告 7 个写方法。Remote 始终拒绝写入，原有 26 项 `methods` 不变。无写权限时返回 `FORBIDDEN`，其余 Swarm 请求在服务可用前返回 `CAPABILITY_UNAVAILABLE`。客户端读取 `error.code`。
 
 `desktop.command` 的 `connect` 由 Host 按逻辑项目和 Thread 解析执行工作区。显式 `resumeScheduling:true` 复用原 `project.ensure` 受理记录清除调度停止意图；遇到未决启动时只核对原回执，返回原 `activationId`，不会重发启动。结果使用原生激活状态，客户端重读共享投影并校验 Core 代际。
 
