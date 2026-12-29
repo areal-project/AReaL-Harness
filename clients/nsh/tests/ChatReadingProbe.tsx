@@ -1,4 +1,4 @@
-import { mount, signal, View } from "nsh";
+import { Clipboard, mount, signal, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "nsh-longbridge";
 import { Transcript } from "../features/chat/Transcript";
@@ -38,7 +38,13 @@ mount(() => {
         </View>
         <Transcript snapshot={snapshot} publish={snapshot.set} fail={(s) => { throw Error(s); }}
           workflow={new ExistingThreadWorkflow(adapter, "p", "thread")}
-          chat={{ adapter, projectId: "p", threadId: "thread", capabilities: {
+          chat={{ adapter, projectId: "p", threadId: "thread",
+            // 无头剪贴板只返回 requested，断言仍读取实际写入的内容。
+            clipboardWriter: async text => {
+              const result = await Clipboard.writeText(text);
+              return result === "requested" ? "written" : result;
+            },
+            capabilities: {
             canSend: true, canInterrupt: true, canApprove: true, canCheckReceipt: true, canLoadHistory: false,
           } }} />
       </View>

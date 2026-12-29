@@ -185,4 +185,5 @@ test("user bubble copies only the dragged selection, while Copy keeps the litera
   expect(selection.length > 0 && selection.length < prompt.length && prompt.includes(selection)).toBe(true);
   await app.press("id:copy.chat.turn/18/u");
   await app.waitUntil(() => app.clipboard() === prompt);
+  await app.waitFor("Copied");
 });
