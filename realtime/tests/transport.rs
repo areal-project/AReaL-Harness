@@ -39,14 +39,20 @@ impl Client {
             }
             None => Command::new(binary),
         };
-        let mut process = cli
-            .env_clear()
+        cli.env_clear()
             .arg("--loopback-test")
             .kill_on_drop(true)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+            .stdout(Stdio::piped());
+        let mut process = {
+            // macOS 上并发 spawn 可能在另一条管道设置 close-on-exec 前继承其写端，
+            // 导致父端关闭后收不到 EOF。仅保护创建管道的过程，连接和收发仍然并发。
+            #[cfg(target_os = "macos")]
+            static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            #[cfg(target_os = "macos")]
+            let _guard = SPAWN.lock().unwrap();
+            cli.spawn().unwrap()
+        };
         let lines = BufReader::new(process.stdout.take().unwrap()).lines();
         let writer = process.stdin.take().unwrap();
         let mut client = Self {
