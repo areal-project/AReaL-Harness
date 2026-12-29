@@ -26,6 +26,7 @@ export interface Slice5AHostOptions {
   readOnly?: boolean;
   localAvailable?: boolean;
   networkPolicy?: Record<string, unknown>;
+  swarmReadOnly?: ShellHostAdapter["swarmReadOnly"];
   sessionConflictOnReload?: boolean;
   sessionDropNextConfigure?: boolean;
   sessionReconcileCompleted?: boolean;
@@ -160,6 +161,7 @@ export function createSettingsSlice5AHost(options: Slice5AHostOptions = {}) {
   });
 
   const host: ShellHostAdapter & SettingsTransport = {
+    swarmReadOnly: options.swarmReadOnly,
     settingsLocalAvailable: options.localAvailable !== false,
     authority: () => ({
       hostId,

@@ -765,7 +765,11 @@ export function SessionConfigPage(props: {
     const st = snapshot().operation?.state;
     return st === "pending" || st === "unknown";
   };
-  const profileReadOnly = () => latest()?.profile?.readOnly === true;
+  const swarmLocked = () => {
+    const target = activeEntry();
+    return !!target && props.ctx.host.swarmReadOnly?.(target.projectId, target.threadId) === true;
+  };
+  const profileReadOnly = () => swarmLocked() || latest()?.profile?.readOnly === true;
   const canEdit = () =>
     transportAvailable() &&
     !props.ctx.caps().readOnly &&
@@ -912,7 +916,7 @@ export function SessionConfigPage(props: {
               testID="settings.session.restoreDefaults"
               variant="ghost"
               size="xs"
-              disabled={!canEdit()}
+              disabled={!canEdit() || swarmLocked()}
               onPress={() => void runSessionWrite("restoreDefaults")}
             >
               {props.ctx.copy().session.restoreDefaults}
@@ -1054,13 +1058,13 @@ export function SessionConfigPage(props: {
                       testID="settings.session.readOnlyMode"
                       divider
                       title={props.ctx.copy().session.readOnlyModeTitle}
-                      description={props.ctx.copy().session.readOnlyModeDesc}
+                      description={swarmLocked() ? tr("This Swarm member is read only until retirement.") : props.ctx.copy().session.readOnlyModeDesc}
                       disabled={!canEdit() || profileReadOnly()}
                       control={
                         <SettingsSwitch
                           testID="settings.session.readOnly.switch"
                           size="sm"
-                          checked={d.options.readOnly}
+                          checked={swarmLocked() || d.options.readOnly}
                           disabled={!canEdit() || profileReadOnly()}
                           accessibilityLabel={props.ctx.copy().session.readOnlyModeTitle}
                           onChange={(e) => applyEdit({ options: { readOnly: e.checked } })}

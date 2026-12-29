@@ -1,0 +1,158 @@
+import { mount } from "nsh";
+import { Window } from "nsh/desktop";
+import { AppShell } from "../../app-shell/AppShell";
+import { createProductionAdapter } from "./ProductionMatrixApp";
+import type { OpenSessionResult } from "../../features/chat/types";
+import type { SwarmSnapshot, SwarmTarget } from "../../../client-ts/generated/host-protocol.ts";
+import type {
+    SwarmTransport,
+    Method,
+    Params,
+    Result,
+    Push,
+} from "../../../client-ts/src/swarm/index.ts";
+
+const host = createProductionAdapter("chat");
+const target: SwarmTarget = {
+    bound: true,
+    logicalProjectId: "proj-areal",
+    executionProjectId: "proj-areal",
+    threadId: "thread-chrome",
+    serviceGeneration: "svc-1",
+    writable: true,
+    readOnly: false,
+    retiredReadable: true,
+    capabilities: {
+        supportsLoadSession: false,
+        supportsResume: true,
+        supportsFork: true,
+        supportsConfigOptions: true,
+        supportsMcpHttp: false,
+        telemetryNullable: true,
+    },
+};
+const snapshot: SwarmSnapshot = {
+    swarmId: "audit",
+    logicalProjectId: "proj-areal",
+    parentThreadId: "thread-chrome",
+    title: "Desktop review",
+    brief: "Check API boundaries before release.",
+    plan: "Verify the updated client and review the patch.",
+    status: "open",
+    metaRevision: 3,
+    eventSeq: 0,
+    boardSeq: 1,
+    swarmGeneration: 1,
+    truncated: false,
+    members: [
+        {
+            memberId: "coordinator",
+            role: "Lead",
+            runtimeKind: "areal-native",
+            state: "working",
+            target,
+        },
+        {
+            memberId: "reader",
+            role: "Review",
+            runtimeKind: "areal-native",
+            state: "waiting",
+            target: { ...target, threadId: "thread-review", readOnly: true, writable: false },
+            effectiveModel: { providerId: "local", modelId: "small" },
+            desiredModel: { providerId: "local", modelId: "large" },
+        },
+    ],
+    openAsks: [
+        {
+            source: "board_ask",
+            askId: "question",
+            kind: "clarification",
+            summary: "Ship the patch?",
+            targetMemberId: "reader",
+        },
+    ],
+};
+let push: (event: Push) => void;
+let live: OpenSessionResult["identity"] | undefined;
+const open = host.openThread;
+host.openThread = async (...args) => {
+    const result = await open(...args);
+    live = result.identity;
+    return result;
+};
+host.composerLive = (id) => id === live;
+const transport: SwarmTransport = {
+    generation: "gen-prod-1",
+    allows: () => true,
+    listen(cb) {
+        push = cb;
+        return () => {};
+    },
+    async call<M extends Method>(method: M, params: Params<M>): Promise<Result<M>> {
+        switch (method) {
+            case "swarm.open":
+            case "swarm.read":
+                return snapshot as Result<M>;
+            case "swarm.subscribe":
+                return {
+                    subscriptionId: "test",
+                    hostGeneration: "gen-prod-1",
+                    baselineEventSeq: 0,
+                    snapshot,
+                } as Result<M>;
+            case "swarm.board.list":
+                return {
+                    messages: [
+                        {
+                            senderKind: "member",
+                            senderId: "reader",
+                            boardSeq: 1,
+                            topic: "api",
+                            text: "Checked both routes.",
+                            createdAtMs: 1,
+                        },
+                    ],
+                    truncated: false,
+                } as Result<M>;
+            case "swarm.member.send": {
+                if (
+                    live?.threadId !== "thread-review" ||
+                    !("memberId" in params) ||
+                    params.memberId !== "reader" ||
+                    !("resolveAskId" in params) ||
+                    params.resolveAskId !== "question" ||
+                    !("text" in params) ||
+                    params.text !== "Ship it"
+                )
+                    throw Error("wrong reply");
+                push({
+                    event: "swarm.updated",
+                    subscriptionId: "test",
+                    hostGeneration: "gen-prod-1",
+                    swarmId: "audit",
+                    eventSeq: 1,
+                    status: "open",
+                    metaRevision: 3,
+                    openAsks: [],
+                });
+                return { memberId: "reader", turnId: "accepted" } as Result<M>;
+            }
+            case "swarm.member.diff":
+                return {
+                    token: "test",
+                    truncated: true,
+                    diff: "diff --git a/note.txt b/note.txt\n--- a/note.txt\n+++ b/note.txt\n@@ -1 +1 @@\n-before\n+after\n",
+                } as Result<M>;
+            case "swarm.unsubscribe":
+                return { closed: true } as Result<M>;
+            default:
+                throw Error(method);
+        }
+    },
+};
+host.swarm = () => transport;
+mount(() => (
+    <Window id="main" title="Swarm" defaultSize={{ width: 1440, height: 900 }}>
+        <AppShell adapter={host} demo={false} />
+    </Window>
+));

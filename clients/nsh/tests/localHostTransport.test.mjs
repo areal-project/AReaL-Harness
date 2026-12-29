@@ -807,3 +807,43 @@ test("cold catalogs expose permission capabilities only with a service generatio
   live = true;
   assert.deepEqual((await host.composerModels(context.projectId, "")).features, features);
 });
+
+test("Swarm checks every serialized task request, response and push against the loopback schema",async t=>{
+  const {checkSwarmFrame}=await import("./swarm-wire.mjs");
+  const {methods,events}=protocol["x-current"].loopback;
+  const all=Object.keys(methods).filter(m=>m.startsWith("swarm."));
+  const controls=all.filter(m=>methods[m]["x-lane"]!=="mutation");
+  const writes=all.filter(m=>!controls.includes(m));
+  assert.equal(controls.length,5);assert.equal(writes.length,7);
+  const handshake={...hello,methods:[...hello.methods,...controls],writeMethods:[...hello.writeMethods,...writes],negotiatedCapabilities:[...hello.negotiatedCapabilities,"swarmV1"]};
+  const sample=ref=>protocol.$defs[ref.split("/").at(-1)].examples[0];
+  const frames=[];
+  const {host,push}=await transport(t,{},undefined,handshake,undefined,undefined,frame=>{
+    if(frame.method==="hello")assert(frame.params.capabilities.includes("swarmV1"));
+    if(!all.includes(frame.method))return;
+    frames.push(frame);
+    return sample(methods[frame.method].result);
+  });
+  const api=host.swarm();
+  for(const method of all){
+    const result=await api.call(method,sample(methods[method].request).params);
+    const frame=frames.at(-1);
+    checkSwarmFrame(frame);
+    assert.throws(()=>checkSwarmFrame({...frame,commandId:"invalid"}));
+    checkSwarmFrame({version:1,id:frame.id,result},method);
+  }
+  const received=[];
+  api.listen(e=>received.push(e.event));
+  for(const [method,ref] of Object.entries(events).filter(([name])=>name.startsWith("swarm."))){
+    const frame=sample(ref);
+    checkSwarmFrame(frame);
+    push({...frame,method:"swarm.foreign"});await new Promise(setImmediate);
+    push(frame);await new Promise(setImmediate);
+    assert.equal(received.at(-1),method);
+  }
+  assert.equal(received.length,3);
+  const reader=await transport(t,{},undefined,{...handshake,writeMethods:hello.writeMethods});
+  assert(reader.host.swarm().allows("swarm.subscribe"));
+  await assert.rejects(reader.host.swarm().call("swarm.open",{}),{code:"FORBIDDEN"});
+  assert.equal((await transport(t)).host.swarm(),undefined);
+});

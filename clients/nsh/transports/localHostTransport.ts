@@ -8,6 +8,7 @@ export { hostRpcError, isNotDispatchedError, preDispatchError, type PreDispatchR
 import { hostStopMonitor } from "./hostStopMonitor";
 import { isOlderManagementHost } from "../shared/managementHost";
 import { settingsRoute, type SettingsTransport, type LocalSettingsCall } from "../features/settings/controls/wire";
+import { swarmAccess, switchGeneration, type Push, type SwarmTransport } from "../../client-ts/src/swarm/index.ts";
 import { readModelCatalog } from "../../client-ts/src/model-catalog/index.ts";
 import {
   Viewport,
@@ -492,7 +493,8 @@ export function createOrdinaryHostWsAdapter(
   let live: (OpenSessionResult["identity"] & { sessionCapabilities?: SessionCapabilities }) | undefined;
   let selected: typeof live;
   let origin: string | null = null;
-  let selection = 0;
+  const selectSession = switchGeneration();
+  let swarm: SwarmTransport | undefined;
   let shell: ShellFrame | undefined;
   function receipt(
     value: unknown,
@@ -542,6 +544,7 @@ export function createOrdinaryHostWsAdapter(
       throw transportError("HOST_CONNECTION_CLOSED", "Host connection closed", "beforeSend");
     }
     socket = ws;
+    const swarmListeners = new Set<(push: Push) => void>();
     let established = false;
     let sequence = 0;
     let connId = "";
@@ -770,6 +773,11 @@ export function createOrdinaryHostWsAdapter(
             else waiter?.resolve(frame.result);
           } else if (frame.params?.event === frame.method) {
             const event = frame.params;
+            if (frame.method === "swarm.updated" || frame.method === "swarm.board.posted" ||
+                frame.method === "swarm.member.stateChanged") {
+              for (const listener of swarmListeners) listener(event);
+              continue;
+            }
             if (frame.method === "schedules.changed") {
               for (const listener of scheduleListeners) listener(event);
               continue;
@@ -872,7 +880,8 @@ export function createOrdinaryHostWsAdapter(
           latestSideGenerationByProject.clear();
           sideExecutableV2ByProject.clear();
           origin = null;
-          selection++;
+          selectSession();
+          swarm = undefined;
           if (established) for (const notify of disconnectListeners) notify();
         }
         await ws.close().catch(() => {});
@@ -882,7 +891,7 @@ export function createOrdinaryHostWsAdapter(
     try {
       const capabilities = [
         "gui-read-v1",
-        "gui-write-v1", "sideCreateWatchV1", "deferredSendV1",
+        "gui-write-v1", "sideCreateWatchV1", "deferredSendV1", "swarmV1",
         "persistedHistoryV1",
         "sessionOpenAutoV1",
         "activationErrorV1",
@@ -1114,6 +1123,23 @@ export function createOrdinaryHostWsAdapter(
           }
         };
         void poll();
+      }
+      const access = swarmAccess({ ...hello, writeMethods: !blocked && submit &&
+        hello.negotiatedCapabilities.includes("gui-write-v1") ? hello.writeMethods : [] });
+      if (access("swarm.subscribe") && access("swarm.unsubscribe") && access("swarm.read")) {
+        swarm = {
+          generation: hello.generation,
+          allows: method => socket === ws && !closed && access(method),
+          async call(method, params) {
+            if (closed || socket !== ws) throw preDispatchError("Host changed");
+            if (!access(method)) throw hostRpcError(method, { code: "FORBIDDEN" });
+            return rpc(method, params);
+          },
+          listen(listener) {
+            swarmListeners.add(listener);
+            return () => swarmListeners.delete(listener);
+          },
+        };
       }
       shellListener?.(first);
       return {
@@ -2288,12 +2314,13 @@ export function createOrdinaryHostWsAdapter(
       ),
     deferred: () => closed ? undefined : deferred?.commands,
     authority: () => authority,
+    swarm: () => swarm,
     async subscribeShell(listener) {
       shellListener = listener;
       await ready();
     },
     async openThread(projectId, threadId, expectedServiceGeneration) {
-      const token = ++selection;
+      const selectedSession = selectSession();
       const {
         rpc,
         writable,
@@ -2304,7 +2331,7 @@ export function createOrdinaryHostWsAdapter(
         methods,
         negotiatedCapabilities,
       } = await ready();
-      if (token !== selection) throw Error("Session changed");
+      if (!selectedSession()) throw Error("Session changed");
       const closeOpenedSubscription = (subId: string | undefined, svcGen: string | undefined) => {
         if (!closed && ws === socket && subId && svcGen) {
           void rpc(
@@ -2334,7 +2361,7 @@ export function createOrdinaryHostWsAdapter(
             },
           },
         );
-        if (token !== selection || ws !== socket) throw Error("Session changed");
+        if (!selectedSession() || ws !== socket) throw Error("Session changed");
         if (expectedServiceGeneration !== undefined) {
           const currentLiveGen = authoritativeShellGenerations.get(projectId);
           if (!currentLiveGen || currentLiveGen !== expectedServiceGeneration) {
@@ -2380,7 +2407,7 @@ export function createOrdinaryHostWsAdapter(
       if (
         closed ||
         ws !== socket ||
-        token !== selection ||
+        !selectedSession() ||
         !identity.serviceGeneration ||
         !identity.subscriptionId ||
         (snapshot.thread as { id?: string })?.id !== threadId ||
@@ -2832,6 +2859,7 @@ export function createOrdinaryHostWsAdapter(
       closed = true;
       origin = null;
       selected = undefined;
+      swarm = undefined;
       live = shell = authority = shellListener = undefined;
       staged.clear();
       watched.clear();

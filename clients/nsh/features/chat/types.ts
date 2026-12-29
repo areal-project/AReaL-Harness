@@ -513,6 +513,8 @@ export type ScheduleApi = {
 };
 
 export type ShellHostAdapter = ChatHostAdapter & {
+  swarm?: () => import("../../../client-ts/src/swarm/index.ts").SwarmTransport | undefined;
+  swarmReadOnly?: (projectId:string,threadId:string)=>boolean;
   schedules?: ScheduleApi;
   readNativeReceipt?(commandId:string, method:string, connectionId:string): Promise<WorkbenchCommandReceipt>;
   openTerminalWindow?(projectId: string): {
