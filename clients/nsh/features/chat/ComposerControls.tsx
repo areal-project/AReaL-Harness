@@ -42,7 +42,6 @@ import {
   AlertAction,
   AlertDescription,
   AlertTitle,
-  Badge,
   Button,
   Card,
   CardContent,
@@ -411,6 +410,8 @@ export function ComposerModelPopoverPanel(props: {
         const isPending = Boolean(sel.pending);
         const groups = catalog ? modelGroups(catalog, query()) : new Map<string, ModelOption[]>();
         const groupEntries = Array.from(groups.entries());
+        const providerWidth = 112;
+        const columnGap = tokens.spacing.sm;
         const totalCatalogModels = catalog?.models.length ?? 0;
 
         const panel = (
@@ -427,13 +428,20 @@ export function ComposerModelPopoverPanel(props: {
           >
             <View style={{ padding: 6, gap: 4 }}>
               {groupEntries.length > 1 || query().trim().length > 0 ? (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 28, paddingHorizontal: 10 }}>
                   <Icon icon={Search} size={13} class={iconClassFor(scheme, "muted")} />
-                  <Input testID="composer.modelSearch" size="sm" style={{ flex: 1 }}
+                  <Input
+                    testID="composer.modelSearch"
+                    variant="unstyled"
+                    size="sm"
+                    style={{ flex: 1 }}
+                    inputStyle={{ fontSize: tokens.typography.meta, color: palette.text, placeholderColor: palette.muted }}
                     role="search"
                     accessibilityLabel={tr("Filter models or providers…")}
-                    placeholder={tr("Filter models or providers…")} value={query()}
-                    onChange={(e) => query.set(e.value)} />
+                    placeholder={tr("Search")}
+                    value={query()}
+                    onChange={(e) => query.set(e.value)}
+                  />
                 </View>
               ) : null}
               {/* 目录状态 */}
@@ -504,7 +512,17 @@ export function ComposerModelPopoverPanel(props: {
 
               {state.kind === "ready" && totalCatalogModels > 0 ? (
                 <ScrollArea style={{ maxHeight: 320 }}>
-                  <View style={{ gap: tokens.spacing.xs }}>
+                  <View style={{ gap: tokens.spacing.sm }}>
+                    {groupEntries.length > 0 ? (
+                      <View
+                        testID="composer.modelColumnDivider"
+                        style={{
+                          position: "absolute", top: 0, bottom: 0, left: providerWidth + columnGap,
+                          width: tokens.border.hairline, backgroundColor: palette.borderStrong,
+                          pointerEvents: "none",
+                        }}
+                      />
+                    ) : null}
                     {groupEntries.length === 0 ? (
                       <Text
                         style={{
@@ -516,87 +534,83 @@ export function ComposerModelPopoverPanel(props: {
                         {query().trim() ? tr("No models match “{0}”.", query()) : tr("No models available.")}
                       </Text>
                     ) : (
-                      groupEntries.map(([providerId, options], groupIdx) => (
+                      groupEntries.map(([providerId, options]) => (
                         <View
                           testID={`composer.modelGroup.${providerId}`}
-                          style={{ gap: 2 }}
+                          style={{ flexDirection: "row", alignItems: "flex-start", gap: columnGap * 2 }}
                         >
-                          {groupIdx > 0 ? <Separator style={{ marginBottom: 4 }} /> : null}
-                          <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
-                            <View testID={`composer.provider.${providerId}`} accessibilityState={{ selected: selected?.providerId === providerId }}
-                              style={{ width: 120, minHeight: 32, justifyContent: "center", paddingLeft: 10,
-                                borderRadius: tokens.radius.sm, backgroundColor: selected?.providerId === providerId ? navSelectedFill(scheme) : "transparent" }}>
-                              <Text style={{ fontSize: 13, fontWeight: selected?.providerId === providerId ? "600" : "400", numberOfLines: 1, textOverflow: "ellipsis",
-                                color: selected?.providerId === providerId ? palette.text : palette.muted }}>
-                                {providerDisplayName(providerId, options)}
-                              </Text>
-                            </View>
-                            <View style={{ flex: 1, minWidth: 0, paddingLeft: 6, borderLeftWidth: 1, borderColor: palette.border }}>
-                              {options.map((opt) => {
-                                const isSelected =
-                                  selected?.providerId === opt.providerId &&
-                                  selected?.modelId === opt.modelId;
-                                return (
-                                  <Button
-                                    variant="ghost"
-                                    accessibilityState={{ selected: isSelected }}
-                                    size="sm"
-                                    testID={`composer.modelOption.${opt.providerId}.${opt.modelId}`}
-                                    disabled={!opt.available || isPending}
-                                    onPress={() => {
-                                      const nextEffort =
-                                        currentEffort !== "default" &&
-                                        opt.efforts.includes(currentEffort as Effort)
-                                          ? currentEffort
-                                          : undefined;
-                                      const nextTier =
-                                        currentTier === "fast" && opt.fast ? "fast" : undefined;
-                                      if (props.cold?.()) props.onSelect(opt);
-                                      else props.onSelect(opt, nextEffort, nextTier);
-                                    }}
-                                    style={{
-                                      width: "100%", height: 32,
-                                      justifyContent: "space-between",
-                                      backgroundColor: isSelected
-                                        ? navSelectedFill(scheme)
-                                        : "transparent",
-                                    }}
-                                  >
+                          <View testID={`composer.provider.${providerId}`} accessibilityState={{ selected: selected?.providerId === providerId }}
+                            style={{ width: providerWidth, minHeight: 32, justifyContent: "center", paddingLeft: 10,
+                              borderRadius: tokens.radius.sm, backgroundColor: selected?.providerId === providerId ? navSelectedFill(scheme) : "transparent" }}>
+                            <Text style={{ fontSize: 13, fontWeight: selected?.providerId === providerId ? "600" : "400", numberOfLines: 1, textOverflow: "ellipsis",
+                              color: selected?.providerId === providerId ? palette.text : palette.muted }}>
+                              {providerDisplayName(providerId, options)}
+                            </Text>
+                          </View>
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            {options.map((opt) => {
+                              const isSelected =
+                                selected?.providerId === opt.providerId &&
+                                selected?.modelId === opt.modelId;
+                              return (
+                                <Button
+                                  variant="ghost"
+                                  accessibilityState={{ selected: isSelected }}
+                                  size="sm"
+                                  testID={`composer.modelOption.${opt.providerId}.${opt.modelId}`}
+                                  disabled={!opt.available || isPending}
+                                  onPress={() => {
+                                    const nextEffort =
+                                      currentEffort !== "default" &&
+                                      opt.efforts.includes(currentEffort as Effort)
+                                        ? currentEffort
+                                        : undefined;
+                                    const nextTier =
+                                      currentTier === "fast" && opt.fast ? "fast" : undefined;
+                                    if (props.cold?.()) props.onSelect(opt);
+                                    else props.onSelect(opt, nextEffort, nextTier);
+                                  }}
+                                  style={{
+                                    width: "100%", height: opt.available ? 32 : 42,
+                                    justifyContent: "space-between",
+                                    backgroundColor: isSelected
+                                      ? navSelectedFill(scheme)
+                                      : "transparent",
+                                  }}
+                                >
+                                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                                     <Text
                                       style={{
-                                        flex: 1, minWidth: 0,
                                         fontSize: tokens.typography.meta,
                                         fontWeight: isSelected ? "600" : "400",
-                                        color: opt.available ? palette.text : palette.muted,
+                                        color: palette.text,
                                         numberOfLines: 1,
                                         textOverflow: "ellipsis",
                                       }}
                                     >
                                       {opt.label}
                                     </Text>
-                                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                                      {!opt.available ? (
-                                        <Badge
-                                          variant="warning"
-                                          testID={`composer.modelUnavailable.${opt.providerId}.${opt.modelId}`}
-                                        >
-                                          {modelUnavailableLabel(opt.reason)}
-                                        </Badge>
-                                      ) : null}
-                                      {isSelected ? (
-                                        <View testID={`composer.modelSelected.${opt.providerId}.${opt.modelId}`}>
-                                          <Icon
-                                            icon={Check}
-                                            size={14}
-                                            class={iconClassFor(scheme, "default")}
-                                          />
-                                        </View>
-                                      ) : null}
+                                    {!opt.available ? (
+                                      <Text
+                                        testID={`composer.modelUnavailable.${opt.providerId}.${opt.modelId}`}
+                                        style={{ fontSize: tokens.typography.micro, color: palette.muted, numberOfLines: 1, textOverflow: "ellipsis" }}
+                                      >
+                                        {modelUnavailableLabel(opt.reason)}
+                                      </Text>
+                                    ) : null}
+                                  </View>
+                                  {isSelected ? (
+                                    <View testID={`composer.modelSelected.${opt.providerId}.${opt.modelId}`}>
+                                      <Icon
+                                        icon={Check}
+                                        size={14}
+                                        class={iconClassFor(scheme, "default")}
+                                      />
                                     </View>
-                                  </Button>
-                                );
-                              })}
-                            </View>
+                                  ) : null}
+                                </Button>
+                              );
+                            })}
                           </View>
                         </View>
                       ))

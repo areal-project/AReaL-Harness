@@ -82,6 +82,12 @@ test("Composer active controls: model/effort/fast, empty-models jump, permission
   expect(app.texts().some((t) => t === "OpenAI")).toBe(true);
   expect(app.texts().some((t) => t === "Anthropic")).toBe(true);
   await app.waitFor("id:composer.modelUnavailable.anthropic.claude-legacy-3");
+  const unavailable = app.layout("id:composer.modelOption.anthropic.claude-legacy-3")!;
+  const reason = app.layout("id:composer.modelUnavailable.anthropic.claude-legacy-3")!;
+  expect(reason.y >= unavailable.y + unavailable.height / 2).toBe(true);
+  expect(reason.y + reason.height <= unavailable.y + unavailable.height).toBe(true);
+  expect(app.viewStyle("id:composer.modelSearch")?.borderWidths?.some(width => width > 0) ?? false).toBe(false);
+  expect(app.viewStyle("id:composer.modelSearch")?.boxShadow?.length ?? 0).toBe(0);
   expect(app.texts().some((t) => t.includes("Quota exceeded"))).toBe(true);
   expect(app.texts().some((t) => t.includes("quota_exceeded"))).toBe(false);
   expect(app.accessibility("id:composer.modelOption.anthropic.claude-legacy-3")?.disabled).toBe(

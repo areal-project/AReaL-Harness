@@ -111,6 +111,17 @@ test("compact anchored model & effort popovers float without shifting transcript
   expect(Math.abs(popover.x + popover.width - (modelBtn.x + modelBtn.width))).toBeLessThanOrEqual(1);
   expect(app.accessibility("id:composer.provider.openai")?.selected).toBe(true);
   expect(app.accessibility("id:composer.provider.anthropic")?.selected).toBe(false);
+  const first = app.layout("id:composer.modelGroup.openai")!;
+  const last = app.layout("id:composer.modelGroup.anthropic")!;
+  expect(app.count("id:composer.modelColumnDivider")).toBe(1);
+  const divider = app.layout("id:composer.modelColumnDivider")!;
+  expect(divider.y).toBe(first.y);
+  expect(divider.y + divider.height).toBe(last.y + last.height);
+  expect(divider.width).toBeLessThanOrEqual(1);
+  const provider = app.layout("id:composer.provider.openai")!;
+  const model = app.layout("id:composer.modelOption.openai.gpt-5.4")!;
+  expect(divider.x - provider.x - provider.width).toBeGreaterThanOrEqual(6);
+  expect(model.x - divider.x - divider.width).toBeGreaterThanOrEqual(6);
   expect(listAfterModel.y).toBe(listBefore.y);
   expect(listAfterModel.height).toBe(listBefore.height);
   expect(cardAfterModel.y).toBe(cardBefore.y);
