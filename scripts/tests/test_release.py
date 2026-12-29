@@ -476,7 +476,17 @@ class ReleaseTests(unittest.TestCase):
             target.write_bytes((ROOT / rel).read_bytes())
         current, _ = versions.current(self.root)
         next_version = f"{versions.order(current)[0] + 1}.0.0"
-        members = {name for name, _ in versions._local_lock_packages(ROOT / "Cargo.lock")}
+        # 由 Cargo 解析工作区清单，避免用待测的锁文件解析器生成期望值。
+        metadata = json.loads(
+            subprocess.check_output(
+                ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"], cwd=ROOT
+            )
+        )
+        members = {
+            pkg["name"]
+            for pkg in metadata["packages"]
+            if pkg["id"] in metadata["workspace_members"]
+        }
         expected = {}
         for rel in locks:
             path = self.root / rel
@@ -498,7 +508,21 @@ class ReleaseTests(unittest.TestCase):
 
         with patch.dict(sys.modules, {"tomllib": None}):
             fallback = load("release_fallback", "set-version.py")
+            self.assertEqual(fallback._workspace_members(self.root), members)
             self.assertEqual(fallback.check_versions(self.root), [])
+            rel = "clients/nsh/verification/Cargo.lock"
+            lock = self.root / rel
+            lock.write_text(
+                lock.read_text().replace(
+                    f'name = "areal-client-core"\nversion = "{current}"',
+                    'name = "areal-client-core"\nversion = "0.0.0"',
+                    1,
+                )
+            )
+            self.assertEqual(
+                fallback.check_versions(self.root),
+                [f"{rel}: areal-client-core is 0.0.0 (expected {current})"],
+            )
             fallback.set_version(self.root, next_version)
             self.assertEqual(fallback.current(self.root), (next_version, [next_version] * 2))
             self.assertEqual(fallback.check_versions(self.root), [])

@@ -893,8 +893,8 @@ test("production build and packaging entrypoints have registered closure checks"
     "dist:browser-runtime": ["scripts/browser-runtime.mts", "browser-runtime.test.mjs"],
     "sign:mac": ["scripts/notarize-macos.mjs", "macos-signing-paths.test.mjs"],
   };
-  const entries = Object.keys(scripts).filter((name) =>
-    /(^|:)(build|dist|package|sign)(:|$)/.test(name),
+  const entries = Object.keys(scripts).filter(
+    (name) => !name.startsWith("test:") && /(^|:)(build|dist|package|sign)(:|$)/.test(name),
   );
   assert.deepEqual(
     entries.sort(),

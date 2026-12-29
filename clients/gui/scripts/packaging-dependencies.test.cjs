@@ -376,6 +376,8 @@ test("staged desktop runtime closure declares every @areal/* and bare import wit
     "packages/workbench/dist/desktop-contract.js",
     "packages/workbench/dist/desktop-contract/shared.js",
     "packages/client/dist/node/host-client.cjs",
+    "../../packages/browser-automation/dist/host-tool.cjs",
+    "../../packages/browser-automation/dist/index.cjs",
     "app/src/core/generated/native-parent.cjs",
     "app/src/core/generated/shell-prefs.cjs",
     "app/src/core/snapshots/build/DesktopSnapShots.cjs",
@@ -493,7 +495,11 @@ test("isolated staged desktop workspace resolves every @areal/* runtime export w
     delete staged.scripts;
     if (validation) {
       for (const file of validation.files) {
-        assert.ok((await stat(join(target, file))).isFile(), name + " missing staged file " + file);
+        const path = join(target, file);
+        assert.ok(
+          existsSync(path) && (await stat(path)).isFile(),
+          `${name} missing staged file ${file}`,
+        );
       }
       delete staged.desktopValidation;
       delete staged.files;
