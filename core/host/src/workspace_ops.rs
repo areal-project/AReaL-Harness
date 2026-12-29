@@ -870,7 +870,7 @@ async fn run_git_raw(root: &Path, args: &[&str], timeout: Duration) -> Result<Gi
 }
 
 /// 读取有界 Git diff 输出；超出 `limit` 时按行边界截断并提前结束子进程，不再以错误中断整页审查。
-async fn run_git_diff_bounded(
+pub(super) async fn run_git_diff_bounded(
     root: &Path,
     args: &[&str],
     extra_env: &[(&str, &OsStr)],
