@@ -84,7 +84,7 @@ vi.mock("./host-browser/BrowserToolbar.js", () => ({
   },
 }));
 
-async function pickerPanel(initialControl = "human", web = false) {
+async function pickerPanel(initialControl = "human", web = false, firstShow?: Promise<void>) {
   const keyboard = new EventTarget();
   vi.stubGlobal("window", keyboard);
   const image = { width: 800, height: 600 } as ImageBitmap;
@@ -121,6 +121,7 @@ async function pickerPanel(initialControl = "human", web = false) {
     },
     async preview(request: PreviewRequest) {
       operations.push(request.operation);
+      if (firstShow && request.operation === "show" && operations.length === 1) await firstShow;
       if (request.operation === "captureRegion") return capture;
       if (request.operation === "takeover") {
         controlEpoch++;
@@ -183,6 +184,7 @@ async function pickerPanel(initialControl = "human", web = false) {
   render();
   return {
     keyboard,
+    canvas,
     visibility: (visible: boolean) => visibility(visible),
     frame,
     image,
@@ -427,6 +429,31 @@ test.each(["dismiss", "timeout"])(
     const html = panel.render();
     expect(html).toContain(currentTranslate("errors.PROVIDER_LOST"));
     expect(html).not.toContain(currentTranslate("errors.CAPTURE_BLOCKED"));
+  },
+);
+
+test.each(["frame", "rejection"])(
+  "a hidden panel ignores its old %s after reveal",
+  async (late) => {
+    vi.useFakeTimers();
+    let reject!: (cause: Error) => void;
+    const first = new Promise<void>((_, fail) => {
+      reject = fail;
+    });
+    const panel = await pickerPanel("human", false, late === "rejection" ? first : undefined);
+    panel.visibility(false);
+    panel.render();
+    panel.visibility(true);
+    panel.render();
+    await Promise.resolve();
+    panel.render();
+    if (late === "frame") {
+      panel.frame();
+    } else reject(Error("stale"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(panel.render()).not.toContain('role="alert"');
+    expect(panel.canvas.width).toBe(800);
+    expect(panel.operations).toEqual(["show", "hide", "show"]);
   },
 );
 

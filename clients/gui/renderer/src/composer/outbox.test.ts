@@ -5,6 +5,7 @@ import {
   forgetPendingDraft,
   listPipelinedPendingDrafts,
   markPipelinedStop,
+  markPendingDraftStopOnAcceptance,
   savePendingDraft,
   nextUnknownDraftRequestId,
   popLastWaitingDraft,
@@ -269,6 +270,56 @@ it("retains pipelined follow-up recovery records without wiping them or letting 
     });
     updateDraft("retain-draft", "follow-2");
   } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([0, 1])("rehydrates only the stopped request across transfer, seed %i", (seed) => {
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => store.set(k, v),
+    removeItem: (k: string) => store.delete(k),
+  });
+  const from = "draft-" + seed;
+  const to = "thread-" + seed;
+  let key = from;
+  try {
+    for (const id of ["A", "B"]) {
+      add(key, id, "create");
+      const row = takeDraft(key)!;
+      savePipelinedPendingDraft(key, "request-" + id, row);
+      updateDraft(key, id);
+    }
+    const trace = seed
+      ? (["transfer", "stop", "reload"] as const)
+      : (["stop", "transfer", "reload"] as const);
+    for (const event of trace) {
+      switch (event) {
+        case "stop":
+          markPendingDraftStopOnAcceptance(key, "stale");
+          expect(listPipelinedPendingDrafts(key).some((row) => row.stopOnAcceptance)).toBe(false);
+          markPendingDraftStopOnAcceptance(key, "request-A");
+          break;
+        case "transfer":
+          transferPipelinedPendingDrafts(from, to, "create");
+          key = to;
+          break;
+        case "reload":
+          expect(recoverPendingDraft(key, "request-A")?.stopOnAcceptance).toBe(true);
+          expect(recoverPendingDraft(key, "request-B")?.stopOnAcceptance).toBeUndefined();
+          expect(readOutbox(key).map((row) => row.text)).toEqual(["A", "B"]);
+          expect(takeDraft(key)).toBeUndefined();
+          break;
+        default:
+          event satisfies never;
+      }
+    }
+  } finally {
+    for (const id of ["A", "B"]) {
+      updateDraft(key, id);
+      forgetPendingDraft(key, "request-" + id);
+    }
     vi.unstubAllGlobals();
   }
 });

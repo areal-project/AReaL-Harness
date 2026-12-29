@@ -27,6 +27,7 @@ import {
   savePendingDraft,
   savePipelinedPendingDraft,
   readOutbox,
+  updateDraft,
 } from "./outbox.js";
 import { LazyBugReportDialog } from "../views/LazyWorkbenchSettings.js";
 import type { PlatformServices } from "../services.js";
@@ -1574,6 +1575,108 @@ test.each(["accepted", "rejected", "empty", "unknown", "new context", "new conte
     }
   },
 );
+
+type RecoveryEvent =
+  | { kind: "submit"; double: boolean }
+  | { kind: "stop" | "edit" | "unknown" | "reload" | "sendNext" }
+  | { kind: "snapshot"; request: "stale" | "original" };
+
+test.each([0, 1])("stopped UNKNOWN keeps the next draft across reload, seed %i", async (seed) => {
+  const { root, render, action, input, send, stop, draftKey } = mount();
+  const gate = deferredReceipt();
+  action.mockImplementationOnce(() => gate.promise);
+  const trace: RecoveryEvent[] = [
+    { kind: "submit", double: seed === 1 },
+    { kind: "stop" },
+    { kind: seed ? "unknown" : "edit" },
+    { kind: seed ? "edit" : "unknown" },
+    { kind: "reload" },
+    { kind: "snapshot", request: "stale" },
+    { kind: "snapshot", request: "original" },
+    { kind: "sendNext" },
+  ];
+  const writes = () => action.mock.calls.map(([op, params]) => [op, params.text ?? params.turnId]);
+  let requestId = "";
+  for (const event of trace) {
+    switch (event.kind) {
+      case "submit":
+        render("previous", "completed");
+        await userEvent.click(input());
+        await userEvent.keyboard("message A");
+        if (event.double) await userEvent.dblClick(send());
+        else await userEvent.keyboard("{Enter}");
+        await vi.waitFor(() => expect(writes()).toEqual([["send", "message A"]]));
+        requestId = action.mock.calls[0][1].requestId;
+        expect(getPendingMessage(draftKey)?.stopRequested).toBeFalsy();
+        break;
+      case "stop":
+        stop().click();
+        await vi.waitFor(() => expect(getPendingMessage(draftKey)?.stopRequested).toBe(true));
+        break;
+      case "edit":
+        await userEvent.click(input());
+        await userEvent.keyboard("draft B");
+        await vi.waitFor(() => expect(composerDraftStorage.getItem(draftKey)).toBe("draft B"));
+        break;
+      case "unknown":
+        gate.reject(Object.assign(Error(), { submissionUnknown: true, requestId }));
+        await vi.waitFor(() => expect(readOutbox(draftKey)[0]?.status).toBe("unknown"));
+        break;
+      case "reload":
+        flushSync(() => root.render(null));
+        updateDraft(draftKey, readOutbox(draftKey)[0].id);
+        render("next", "inProgress");
+        await vi.waitFor(() => expect(readOutbox(draftKey)[0]?.requestId).toBe(requestId));
+        await vi.waitFor(() => expect(input().textContent).toBe("draft B"));
+        break;
+      case "snapshot": {
+        const stale = event.request === "stale";
+        const operation = {
+          method: "turn/start",
+          requestId: stale ? "old" : requestId,
+          target: { kind: "thread", threadId: "thread" },
+        };
+        render("next", "inProgress", [], false, {
+          outcomes: {
+            [requestId]: {
+              operation,
+              accepted: true,
+              threadId: "thread",
+              turnId: stale ? "stale-A" : "A",
+            },
+          },
+        });
+        if (stale) {
+          // 先让恢复 effect 处理旧快照，再检查它没有结算当前请求。
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          expect(readOutbox(draftKey)[0]?.status).toBe("unknown");
+          expect(writes()).toEqual([["send", "message A"]]);
+        } else {
+          await vi.waitFor(() =>
+            expect(writes()).toEqual([
+              ["send", "message A"],
+              ["stop", "A"],
+            ]),
+          );
+        }
+        expect(input().textContent).toBe("draft B");
+        break;
+      }
+      case "sendNext":
+        await userEvent.click(send());
+        await vi.waitFor(() =>
+          expect(writes()).toEqual([
+            ["send", "message A"],
+            ["stop", "A"],
+            ["send", "draft B"],
+          ]),
+        );
+        break;
+      default:
+        event satisfies never;
+    }
+  }
+});
 
 test("rapid sends keep focus, a stable dock and one action while receipts serialize", async () => {
   const { host, action, render, input, send, stop } = mount();

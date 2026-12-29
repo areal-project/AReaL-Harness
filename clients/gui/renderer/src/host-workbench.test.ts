@@ -849,6 +849,87 @@ describe("trajectory and feedback Host routing", () => {
   });
 });
 
+type SettingsWrite =
+  | { scope: "user"; target: "marketplace" }
+  | { scope: "project"; projectId: string; pluginId: string }
+  | { scope: "provider"; providerId: string };
+
+const settingsWrites: SettingsWrite[] = [
+  { scope: "user", target: "marketplace" },
+  { scope: "project", projectId: "A", pluginId: "sample@official" },
+  { scope: "project", projectId: "B", pluginId: "sample@official" },
+  { scope: "provider", providerId: "local" },
+];
+
+it("keeps each settings write scoped to its target without an active project", async () => {
+  const workbench = vi.fn(async (method: string, _params: unknown, commandId: string) => ({
+    method,
+    commandId,
+    admissionState: "accepted",
+    submissionUnknown: false,
+    receipt: { revision: 4 },
+  }));
+  const client = { writable: () => true, workbench } as unknown as HostClient;
+  let source: string | undefined;
+  const routes = createWorkbenchRoutes(client, undefined, undefined, undefined, () => source)!;
+  for (const entry of settingsWrites) {
+    switch (entry.scope) {
+      case "user":
+        await routes.call("manage", { operation: "marketplaceUpdate", expectedRevision: 3 });
+        break;
+      case "project":
+        await routes.call("manage", {
+          operation: "pluginConfigure",
+          scope: entry.scope,
+          projectId: entry.projectId,
+          id: entry.pluginId,
+          enabled: true,
+          expectedRevision: 3,
+        });
+        break;
+      case "provider":
+        source = "workbench";
+        await routes.call("providers", {
+          operation: "save",
+          provider: {
+            id: entry.providerId,
+            name: "Local",
+            protocol: "responses",
+            baseUrl: "https://example.org",
+            models: [],
+            enabled: true,
+            parameters: {},
+          },
+          authentication: "none",
+          expectedRevision: "r1",
+        });
+        break;
+      default:
+        entry satisfies never;
+    }
+  }
+  expect(workbench.mock.calls.map(([method, params]) => [method, params])).toEqual([
+    ["plugins.command", { operation: "marketplaceUpdate", expectedRevision: 3 }],
+    ...["A", "B"].map((projectId) => [
+      "plugins.command",
+      {
+        operation: "pluginConfigure",
+        projectId,
+        id: "sample@official",
+        enabled: true,
+        expectedRevision: 3,
+      },
+    ]),
+    [
+      "providers.command",
+      expect.objectContaining({
+        expectedRevision: "r1",
+        provider: expect.objectContaining({ id: "local" }),
+      }),
+    ],
+  ]);
+});
+
 describe("plugin store Host routing", () => {
   it("keeps an uncertain plugin write visible and never submits it twice", async () => {
     const workbench = vi.fn().mockRejectedValue(

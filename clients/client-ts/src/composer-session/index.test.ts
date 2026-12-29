@@ -120,3 +120,60 @@ test("non-Git options exclude HEAD, valid options preserve ref, environment and 
   equal(selected?.environmentRevision, 4);
   equal(selected?.branch, "feature");
 });
+
+type ReceiptEvent =
+  | { kind: "stop" }
+  | { kind: "ack"; commandId: string; projectId: string; unknown?: boolean }
+  | { kind: "retry" };
+
+for (const seed of [0, 1]) {
+  test(`stopped A settles only on its own refusal before retry, seed ${seed}`, () => {
+    const submission = { commandId: "A", method: "session.send", projectId: "p", threadId: "t", revision: 2 };
+    const waiting = { ...b, id: "B", text: "draft B", status: "waiting" } as const;
+    let rows: OutgoingDraft[] = [{ ...a, id: "A", text: "message A" }, waiting];
+    const stale = [
+      { kind: "ack", commandId: "B", projectId: "p" },
+      { kind: "ack", commandId: "A", projectId: "other" },
+    ] as const;
+    const trace: ReceiptEvent[] = [
+      { kind: "stop" }, stale[seed],
+      { kind: "ack", commandId: "A", projectId: "p", unknown: true },
+      { kind: "retry" }, stale[1 - seed],
+      { kind: "ack", commandId: "A", projectId: "p" }, { kind: "retry" },
+    ];
+    for (const event of trace) {
+      switch (event.kind) {
+        case "stop":
+          rows = activeDraftStop(rows, "A")!;
+          equal(rows[0].stopOnAcceptance, true);
+          break;
+        case "ack": {
+          const result = composerReceipt(submission, {
+            ...submission, commandId: event.commandId, admissionState: "rejected",
+            submissionUnknown: !!event.unknown,
+            target: { projectId: event.projectId, threadId: "t", expectedConfigRevision: 2 },
+          });
+          if (result === "rejected") rows[0] = { ...rows[0], status: "failed" };
+          else if (event.unknown) rows[0] = { ...rows[0], status: "unknown" };
+          if (event.unknown || event.commandId !== "A" || event.projectId !== "p")
+            equal(nextDraft(rows), undefined);
+          break;
+        }
+        case "retry": {
+          const wasUnknown = rows[0].status === "unknown";
+          const retried = retryFailedDraft(rows, "A");
+          if (wasUnknown) {
+            equal(retried, undefined);
+            equal(nextDraft(rows), undefined);
+          } else if (retried) rows = retried;
+          break;
+        }
+        default: event satisfies never;
+      }
+    }
+    equal(nextDraft(rows), waiting);
+    equal(rows[1].id, "A");
+    equal(rows[1].requestId, undefined);
+    equal(rows[1].stopOnAcceptance, undefined);
+  });
+}

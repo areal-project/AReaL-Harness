@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import { HostBrowser, decodeBrowserFrame, viewportPoint, type ReadTransport } from "@areal/client";
 import type { BrowserSessionSubscribeResult } from "@areal/client/protocol";
+import { profile } from "./host-browser/profile.js";
 import { candidatePreview } from "./host-browser-preview.js";
 import { buttonOrder } from "../../../../packages/browser-automation/src/modeBAx.ts";
 
@@ -627,6 +628,126 @@ test.each(["capture", "annotation"] as const)(
     ]);
   },
 );
+
+test.each(["hide", "disconnect"] as const)(
+  "coalesces the replacement frame subscription after %s while the first is pending",
+  async (transition) => {
+    const browser = new HostBrowser({ target });
+    const delayed = gate();
+    const calls: string[] = [];
+    const connection = (owner: string): ReadTransport => ({
+      close() {},
+      async request(method, params) {
+        if (method === "subscription.close") {
+          calls.push(owner + ":close:" + params.subscriptionId);
+          return {};
+        }
+        calls.push(owner + ":subscribe");
+        const first = calls.length === 1;
+        if (first) await delayed.promise;
+        return { ...sub, subscriptionId: first ? "old" : "new" };
+      },
+    });
+    browser.connect(connection("first"));
+    const pending = browser.show(fence);
+    const owner = transition === "hide" ? "first" : "second";
+    if (transition === "hide") await browser.suspendFrames();
+    else browser.connect(connection(owner));
+    await Promise.all([browser.show(fence), browser.show(fence)]);
+    delayed.resolve();
+    if (transition === "disconnect") await expect(pending).rejects.toThrow("Browser disconnected");
+    else await pending;
+    await browser.hide();
+    expect(calls).toEqual([
+      "first:subscribe",
+      owner + ":subscribe",
+      ...(transition === "hide" ? ["first:close:old"] : []),
+      owner + ":close:new",
+    ]);
+  },
+);
+
+test.each([
+  ["navigate", "switch"],
+  ["captureRegion", "switch"],
+  ["clearCache", "switch"],
+  ["navigate", "revoke"],
+  ["clearCache", "revoke"],
+] as const)("a pending %s cannot undo %s on late refusal", async (operation, transition) => {
+  const browser = new HostBrowser({ target });
+  const { preview } = candidatePreview(browser);
+  const started = gate();
+  const release = gate();
+  const writes: string[] = [];
+  const state = { ...sub.state, owner: "human" as const };
+  const selected = transition === "switch" ? { ...page, pageId: "new" } : page;
+  const current = {
+    ...state,
+    revision: 2,
+    owner: transition === "switch" ? ("human" as const) : ("agent" as const),
+    fence: { ...fence, page: selected, controlEpoch: 2, documentGeneration: 2 },
+  };
+  browser.connect(
+    {
+      close() {},
+      async request(method) {
+        if (method === "browser.profile.query")
+          return {
+            op: "status",
+            profileGeneration: 4,
+            busy: false,
+            target: {
+              projectId: target.projectId,
+              serviceGeneration: target.serviceGeneration,
+              workspaceId: "workspace",
+              profileId: crypto.randomUUID(),
+              providerGeneration: crypto.randomUUID(),
+            },
+          };
+        return { ...sub, state };
+      },
+      async write(method, params, _, commandId) {
+        writes.push(String(params.op ?? method));
+        started.resolve();
+        await release.promise;
+        return {
+          commandId,
+          admissionState: "rejected",
+          submissionUnknown: false,
+          error: { code: "CONTROL_BUSY" },
+          state: { ...state, revision: 3 },
+        };
+      },
+    },
+    undefined,
+    true,
+  );
+  browser.pages = [page];
+  await browser.show(fence);
+  const pending =
+    operation === "clearCache"
+      ? profile.data(browser, { operation })
+      : operation === "navigate"
+        ? preview({ ...target, operation, url: "https://example.org/" })
+        : preview({ ...target, operation, userIntent: true });
+  await started.promise;
+  browser.event({
+    event: "browser.updated",
+    subscriptionId: sub.subscriptionId,
+    cause: "control",
+    sequence: 1,
+    state: current,
+    pages: transition === "switch" ? [page, selected] : [page],
+  });
+  release.resolve();
+  await expect(pending).rejects.toMatchObject({ code: "CONTROL_BUSY" });
+  expect(await preview({ ...target, operation: "state" })).toMatchObject({
+    browser: { pageId: selected.pageId, control: current.owner },
+    controlEpoch: 2,
+    documentGeneration: 2,
+  });
+  expect(writes).toEqual([operation === "captureRegion" ? "browser.capture" : operation]);
+});
 
 test("a late rejected capture cannot restore the previous document or control owner", async () => {
   const started = gate();
