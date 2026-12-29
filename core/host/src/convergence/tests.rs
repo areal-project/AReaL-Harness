@@ -249,8 +249,18 @@ fn publish_abandoned(
 
 #[test]
 fn abandoned_binding_rejects_replaced_lock_and_conflicting_generation() -> Result<()> {
-    let (_temp, _, home) = fixture()?;
+    let (_temp, roots, home) = fixture()?;
     let (mut id, _) = publish_abandoned(&home, i32::MAX as u32, false, true)?;
+    let pointer = home.join("host/stop.json");
+    let mut stop: Value = storage::read(&pointer)?;
+    stop["generation"] = json!(Uuid::new_v4());
+    storage::write(&pointer, &stop)?;
+    assert!(offline::candidate(&home)?);
+    assert!(offline::verify(&home, &roots.default).is_err());
+    assert_eq!(storage::read::<Value>(&pointer)?, stop);
+    stop["generation"] = json!(id.generation);
+    storage::write(&pointer, &stop)?;
+    offline::verify(&home, &roots.default)?;
     let named = home.join("host.lock");
     let saved = home.join("original.lock");
     fs::rename(&named, &saved)?;
