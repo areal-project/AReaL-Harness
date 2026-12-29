@@ -65,6 +65,7 @@ struct FakeCoreState {
     fail_history_on_page: Arc<AtomicU64>,
     fork_freezes_anchor_config: Arc<AtomicBool>,
     turn_frozen_configs: Arc<Mutex<HashMap<String, Value>>>,
+    turn_start_calls: Arc<AtomicU64>,
     request_receipts: Arc<Mutex<HashMap<String, Value>>>,
     next_behavior: Arc<Mutex<TurnBehavior>>,
     reject_archive: Arc<AtomicBool>,
@@ -122,6 +123,7 @@ impl FakeCoreState {
             fail_history_on_page: Arc::new(AtomicU64::new(0)),
             fork_freezes_anchor_config: Arc::new(AtomicBool::new(false)),
             turn_frozen_configs: Arc::new(Mutex::new(HashMap::new())),
+            turn_start_calls: Arc::new(AtomicU64::new(0)),
             request_receipts: Arc::new(Mutex::new(HashMap::new())),
             next_behavior: Arc::new(Mutex::new(TurnBehavior::FullTurnWithTools)),
             reject_archive: Arc::new(AtomicBool::new(false)),
@@ -746,6 +748,7 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                     }
                                 }
                                 "areal/turn/start" => {
+                                    server_state.turn_start_calls.fetch_add(1, Ordering::Relaxed);
                                     let tid = params["threadId"].as_str().unwrap_or("").to_owned();
                                     let req_id = params["requestId"].as_str().unwrap_or("").to_owned();
                                     let n = server_state.seq.fetch_add(1, Ordering::Relaxed);
@@ -3805,6 +3808,138 @@ async fn acp_policy_refuses_broader_stored_modes_and_external_revisions() {
     assert_eq!(state.threads.lock().await.len(), 1);
     assert_eq!(state.recorded_configures.lock().await.len(), 1);
     client.close().await;
+}
+
+#[tokio::test]
+async fn acp_policy_matrix_preserves_ceiling_and_write_counts_across_cold_routes() {
+    use super::ApprovalMode::{Allow, Ask};
+    let defaults = serde_json::to_value(areal_protocol::desktop::ClientOptions::default()).unwrap();
+    for (method, initial_options) in [
+        ("session/new", None),
+        ("session/resume", Some(json!({}))),
+        ("session/resume", Some(defaults)),
+        ("session/fork", None),
+    ] {
+        for mode in [Ask, Allow] {
+            let dir = tempfile::tempdir().unwrap();
+            let cwd = dir.path().canonicalize().unwrap();
+            let mut state = FakeCoreState::new(FakeCoreState::default_catalog());
+            state.approval_arguments =
+                Some(json!({"command":"run","permissionRequest":{"network":true}}));
+            *state.next_behavior.lock().await = TurnBehavior::ApprovalThenComplete {
+                tool: "run_command".into(),
+                remember_allowed: false,
+            };
+            let options = Options {
+                approval_mode: mode,
+                data_dir: Some(cwd.clone()),
+                ..Default::default()
+            };
+            let (mut client, mut sid) = start_test_session(options.clone(), &state, &cwd).await;
+            let fork = method == "session/fork";
+            if method != "session/new" {
+                client.close().await;
+                if let Some(raw) = &initial_options {
+                    seed_old_route(&cwd, &cwd, &sid);
+                    state.perm_caps = CorePermissionCapabilities {
+                        permission_presets: false,
+                        permission_full_access: false,
+                    };
+                    state.threads.lock().await.get_mut(&sid).unwrap()["desktop"]["configuration"]
+                        ["options"] = raw.clone();
+                } else {
+                    // 提供真实分叉锚点，避免走空线程克隆路径。
+                    state.threads.lock().await.get_mut(&sid).unwrap()["turns"] =
+                        json!([{"id":"anchor","status":"completed","items":[]}]);
+                }
+                client = AcpTestHarness::start(options, state.clone());
+                client
+                    .call_collecting(1, "initialize", json!({"protocolVersion":1}))
+                    .await;
+                let foreign = tempfile::tempdir().unwrap();
+                for (id, path, code) in [
+                    (sid.as_str(), foreign.path(), "session_in_other_folder"),
+                    ("unregistered", cwd.as_path(), "session_not_found"),
+                ] {
+                    let (reply, _) = client
+                        .call_collecting(2, method, json!({"sessionId":id,"cwd":path}))
+                        .await;
+                    assert_eq!(
+                        reply["error"]["data"]["code"], code,
+                        "{method} {mode:?} {reply}"
+                    );
+                }
+                assert_eq!(state.recorded_routes.lock().await.len(), 1);
+                assert_eq!(state.recorded_configures.lock().await.len(), 1);
+                assert!(state.recorded_forks.lock().await.is_empty());
+                let (reply, _) = client
+                    .call_collecting(3, method, json!({"sessionId":sid,"cwd":cwd}))
+                    .await;
+                assert!(reply["error"].is_null(), "{method} {reply}");
+                let opened = reply["result"]["sessionId"].as_str().unwrap();
+                assert_eq!(opened != sid, fork);
+                sid = opened.to_owned();
+                client.recv().await;
+            }
+            let prompt = json!({"sessionId":sid,"prompt":[{"type":"text","text":"run"}]});
+            for (id, option) in [(4, "allow_once"), (5, "reject_once")] {
+                client
+                    .send(
+                        json!({"jsonrpc":"2.0","id":id,"method":"session/prompt","params":prompt}),
+                    )
+                    .await;
+                if mode == Ask {
+                    let req = client.recv().await;
+                    assert_eq!(
+                        req["method"], "session/request_permission",
+                        "{method} {req}"
+                    );
+                    client.send(json!({"jsonrpc":"2.0","id":req["id"],"result":{"outcome":{"outcome":"selected","optionId":option}}})).await;
+                }
+                loop {
+                    let frame = client.recv().await;
+                    assert_ne!(frame["method"], "session/request_permission");
+                    if frame["id"] == id {
+                        assert_eq!(
+                            frame["result"]["stopReason"], "end_turn",
+                            "{method} {frame}"
+                        );
+                        break;
+                    }
+                }
+            }
+            let cfg = json!({"revision":99,"options":{"permissionPreset":"fullAccess"}});
+            state.threads.lock().await.get_mut(&sid).unwrap()["desktop"]["configuration"] =
+                cfg.clone();
+            state.broadcast_tx.send(json!({"method":"areal/thread/configured","params":{"threadId":sid,"configuration":cfg}})).unwrap();
+            client
+                .flush_event_stream_barrier(&state, &sid, "policy")
+                .await;
+            let (blocked, _) = client.call_collecting(6, "session/prompt", prompt).await;
+            assert_eq!(blocked["error"]["code"], protocol::ERR_SESSION_ERROR);
+            assert_eq!(
+                blocked["error"]["message"],
+                "Thread permissions exceed ACP policy"
+            );
+            assert_eq!(state.threads.lock().await.len(), 1 + usize::from(fork));
+            assert_eq!(state.recorded_forks.lock().await.len(), usize::from(fork));
+            assert_eq!(
+                state.recorded_configures.lock().await.len(),
+                1 + usize::from(initial_options.is_some())
+            );
+            assert_eq!(state.turn_start_calls.load(Ordering::Relaxed), 2);
+            assert_eq!(state.request_receipts.lock().await.len(), 2);
+            let sent = state.recorded_interactions.lock().await.clone();
+            assert_eq!(sent.len(), 2);
+            assert_eq!(
+                sent[0]["decision"],
+                if mode == Ask { "allowOnce" } else { "deny" }
+            );
+            assert_eq!(sent[1]["decision"], "deny");
+            assert_ne!(sent[0]["requestId"], sent[1]["requestId"]);
+            client.close().await;
+        }
+    }
 }
 
 #[tokio::test]
