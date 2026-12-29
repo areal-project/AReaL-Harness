@@ -147,11 +147,12 @@ function normalizePosixAbsolute(absPath: string): string {
 export function normalizeWorkspacePath(
   rawPath: string,
   workspaceRoot?: string,
+  encoded = false,
 ): { ok: true; path: string } | { ok: false; reason: string } {
   if (!rawPath || CONTROL_CHAR_RE.test(rawPath)) {
     return { ok: false, reason: "Invalid file path" };
   }
-  let candidate = rawPath.trim();
+  let candidate = rawPath;
   if (!candidate) return { ok: false, reason: "Empty file path" };
 
   if (candidate.startsWith("workspace://")) {
@@ -161,6 +162,7 @@ export function normalizeWorkspacePath(
       return { ok: false, reason: "Invalid workspace URI" };
     }
     candidate = stripped;
+    encoded = true;
   } else if (/^file:\/\//i.test(candidate)) {
     let parsedFileUrl: URL;
     try {
@@ -172,17 +174,18 @@ export function normalizeWorkspacePath(
       return { ok: false, reason: "Remote file URLs are not allowed" };
     }
     candidate = parsedFileUrl.pathname;
+    encoded = true;
   } else if (SCHEME_RE.test(candidate)) {
     return { ok: false, reason: "Unsupported link scheme" };
   }
 
   let decoded: string;
   try {
-    decoded = decodeURIComponent(candidate);
+    decoded = encoded ? decodeURIComponent(candidate) : candidate;
   } catch {
     return { ok: false, reason: "Malformed percent encoding in path" };
   }
-  if (!decoded || CONTROL_CHAR_RE.test(decoded) || decoded.includes("\0")) {
+  if (!decoded || SCHEME_RE.test(decoded) || CONTROL_CHAR_RE.test(decoded) || decoded.includes("\0")) {
     return { ok: false, reason: "Invalid control characters in path" };
   }
 
@@ -234,12 +237,13 @@ export function resolveStreamLink(rawUrl: string, workspaceRoot?: string): Resol
   if (rawUrl.startsWith("#")) {
     return { kind: "anchor", anchor: rawUrl.slice(1) };
   }
-  if (SCHEME_RE.test(rawUrl) && !/^(?:file|workspace):\/\//i.test(rawUrl)) {
+  const { path: rawPath, line } = parseLineAnchor(rawUrl);
+  // 根目录文件的行号与 URI 方案有歧义，仅允许带扩展名的文件使用此缩写。
+  if (SCHEME_RE.test(rawUrl) && !/^(?:file|workspace):\/\//i.test(rawUrl) &&
+      !(line && /^[^:/]+\.[a-z0-9]+$/i.test(rawPath))) {
     return { kind: "blocked", reason: "Unsupported link scheme" };
   }
-
-  const { path: rawPath, line } = parseLineAnchor(rawUrl);
-  const normalized = normalizeWorkspacePath(rawPath, workspaceRoot);
+  const normalized = normalizeWorkspacePath(rawPath, workspaceRoot, true);
   if (!normalized.ok) {
     return { kind: "blocked", reason: normalized.reason };
   }

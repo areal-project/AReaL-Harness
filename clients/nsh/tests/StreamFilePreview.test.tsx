@@ -1,3 +1,4 @@
+import { matchReviewFile } from "../features/diff/Review";
 import { expect, open, test } from "nsh/test";
 import {
   buildPdfPreviewHtml,
@@ -216,4 +217,29 @@ test("Stage 3: stream Markdown links, workspace images, tool cards, file summary
   await app.press("id:tool.diff.file.tool-edit-1.0");
   await app.waitFor("id:files.pane");
   await app.waitFor("id:files.editor");
+});
+
+test("root line links preserve literal percent names through pane and native routing", () => {
+  for (const link of ["app.ts:42", "app.ts:42:9", "app.ts#L42"]) {
+    expect(resolveStreamLink(link)).toEqual({kind:"workspaceFile", path:"app.ts", line:42, previewKind:"code"});
+  }
+  for (const link of ["javascript:42", "data:42", "tel:123", "javascript:alert(1):42", "javascript%3Aalert(1)"]) {
+    expect(resolveStreamLink(link).kind).toBe("blocked");
+  }
+  for (const [link, expected] of [["docs/a%2520b.md", "docs/a%20b.md"], ["docs/a%20b.md", "docs/a b.md"], ["file:///repo/a%2520b.md", "a%20b.md"]]) {
+    const target = resolveStreamLink(link, "/repo");
+    if (target.kind !== "workspaceFile") throw Error(link);
+    expect(normalizeWorkspacePath(target.path)).toEqual({ok:true, path:expected});
+    expect(resolveAbsoluteWorkspacePath(target.path, "/repo")).toBe("/repo/" + expected);
+  }
+});
+
+test("review prefers a normalized exact path and never guesses ambiguous or absent files", () => {
+  const exact = {path:"src/index.ts"}, other = {path:"packages/src/index.ts"};
+  for (const files of [[exact, other], [other, exact]]) {
+    expect(matchReviewFile(files, "/repo/./src/index.ts", "/repo")).toBe(exact);
+    expect(matchReviewFile(files, "index.ts")).toBe(undefined);
+    expect(matchReviewFile(files, "missing.ts")).toBe(undefined);
+  }
+  expect(matchReviewFile([other], "src/index.ts")).toBe(other);
 });

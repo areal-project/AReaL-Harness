@@ -262,7 +262,7 @@ export function Transcript(props: {
         </View>
       );
     }
-    const normalized = normalizeWorkspacePath(value.src, chat.workspaceRoot);
+    const normalized = normalizeWorkspacePath(value.src, chat.workspaceRoot, true);
     if (!normalized.ok || inferHostMediaOperation(normalized.path) !== "readImage") {
       return (
         <View

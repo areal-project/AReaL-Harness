@@ -51,8 +51,21 @@ import {
   type ReviewCommentDraft,
   type ReviewBatch,
 } from "./reviewComments";
-import type { StreamReviewTarget } from "../files/fileRouting";
+import { normalizeWorkspacePath, type StreamReviewTarget } from "../files/fileRouting";
 export { filePatch, readReview } from "./workspace";
+
+export function matchReviewFile<T extends { path: string }>(files: T[], path: string, root?: string) {
+  const target = normalizeWorkspacePath(path, root);
+  if (!target.ok) return undefined;
+  const suffix: T[] = [];
+  for (const file of files) {
+    const candidate = normalizeWorkspacePath(file.path, root);
+    if (!candidate.ok) continue;
+    if (candidate.path === target.path) return file;
+    if (candidate.path.endsWith("/" + target.path)) suffix.push(file);
+  }
+  return suffix.length === 1 ? suffix[0] : undefined;
+}
 
 export function ReviewPane(
   props: Scope & {
@@ -192,12 +205,13 @@ export function ReviewPane(
         );
       }
       loading.set(false);
-      const matched = preferredPath
-        ? review.files.find(
-            (f) => f.path === preferredPath || f.path.endsWith("/" + preferredPath),
-          )
-        : undefined;
-      const first = matched ?? review.files[0];
+      const first = preferredPath
+        ? matchReviewFile(review.files, preferredPath, review.root ?? props.project.workspace)
+        : review.files[0];
+      if (preferredPath && !first) {
+        status.set(tr("File unavailable in this review"));
+        return;
+      }
       if (first) {
         selected.set(first.path);
         patch.set(first.binary ? "" : filePatch(review, review, first.path));
