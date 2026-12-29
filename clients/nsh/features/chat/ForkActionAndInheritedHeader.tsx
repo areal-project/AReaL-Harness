@@ -1,10 +1,8 @@
 import { tr } from "../../shared/i18n";
 import { MarkdownDocument } from "areal-nsh-native";
-import { Clipboard, Text, View, colorScheme, signal } from "nsh";
+import { Text, View, colorScheme, signal } from "nsh";
 import {
   TextView,
-  type TextViewCodeAction,
-  type TextViewCodeActionEvent,
   type TextViewCodeBlock,
   type TextViewDocument,
   type TextViewProps,
@@ -147,7 +145,10 @@ function resolveInheritedOriginLabel(
     const firstPrompt = promptText(userItem).replace(/\s+/g, " ").trim();
     if (firstPrompt) return firstPrompt;
   }
-  const sourceId = turns.find((turn) => turn.inheritedFrom)?.inheritedFrom?.trim();
+  const sourceId = [...turns]
+    .reverse()
+    .find((turn) => turn.inheritedFrom?.trim())
+    ?.inheritedFrom?.trim();
   if (!sourceId) return null;
   if (OPAQUE_HEX_ID_PATTERN.test(sourceId)) return tr("Parent");
   return sourceId;
@@ -161,12 +162,6 @@ function resolveInheritedOriginLabel(
 export function InheritedTurnsHeader(props: InheritedTurnsHeaderProps) {
   const expanded = signal(Boolean(props.defaultExpanded));
   const markdownCache = new Map<string, { text: string; doc: TextViewDocument }>();
-  const codeBlockActions = (): TextViewCodeAction[] => [{ id: "copy", label: tr("Copy") }];
-  const handleCodeBlockAction = (event: TextViewCodeActionEvent) => {
-    if (event.id === "copy" && event.code.code) {
-      void Clipboard.writeText(event.code.code).catch(() => {});
-    }
-  };
   const markdownDocumentFor = (key: string, text: string): TextViewDocument => {
     const cached = markdownCache.get(key);
     if (cached && cached.text === text) return cached.doc;
@@ -408,8 +403,6 @@ export function InheritedTurnsHeader(props: InheritedTurnsHeaderProps) {
                                           )
                                       : undefined
                                   }
-                                  codeBlockActions={props.renderCodeBlock ? undefined : codeBlockActions()}
-                                  onCodeBlockAction={props.renderCodeBlock ? undefined : handleCodeBlockAction}
                                   onLinkPress={
                                     props.onLinkPress
                                       ? (event) => props.onLinkPress!(event.url)

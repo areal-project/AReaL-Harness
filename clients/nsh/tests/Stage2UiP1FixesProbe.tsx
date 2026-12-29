@@ -1,27 +1,71 @@
 import { Text, View, host, mount, signal } from "nsh";
 import { Window } from "nsh/desktop";
 import { AppShell } from "../app-shell/AppShell";
-import { DraftComposerView } from "../features/chat/DraftComposerView";
-import { InheritedTurnsHeader } from "../features/chat/ForkActionAndInheritedHeader";
-import type { ChatTurn } from "../features/chat/advancedProjection";
+import { ChatFeature } from "../features/chat/ChatFeature";
 import { SidePane } from "../features/side/SidePane";
 import {
   SIDE_LEDGER_NEW_START,
   createSideChatStore,
 } from "../features/side/sideController";
-import type { ShellHostAdapter } from "../features/chat/types";
+import type { ShellHostAdapter, WorkbenchReadMethod } from "../features/chat/types";
 import { createProductionAdapter } from "./visual/ProductionMatrixApp";
 import { COMPOSER_PROJECT, createDraftWorktreeFixture } from "./visual/composerFixtures";
 import type { SwarmSnapshot } from "../../client-ts/generated/host-protocol.ts";
 import type { SwarmTransport } from "../../client-ts/src/swarm/index.ts";
 
 const scene = String(host.params?.scene ?? "workbench-swarm");
+const LONG_BRANCH_NAME = "fix/nsh-stage2-dogfood-ui-p1s-and-branch-search";
 
-function buildMultiProjectAdapter(): ShellHostAdapter {
+function buildMultiProjectAdapter(extraBranches: string[] = []): ShellHostAdapter {
   const adapter = createProductionAdapter("chat");
   const { host: draftHost } = createDraftWorktreeFixture({});
   adapter.command = async <T,>() => ({ admissionState: "accepted" }) as T;
   adapter.composerModels = draftHost.composerModels;
+  const baseAuthority = adapter.authority?.();
+  const draftAuthority = draftHost.authority?.();
+  adapter.authority = () => {
+    if (!baseAuthority) return draftAuthority;
+    if (!draftAuthority) return baseAuthority;
+    return {
+      ...baseAuthority,
+      capabilities: {
+        ...baseAuthority.capabilities,
+        readMethods: Array.from(
+          new Set([
+            ...(baseAuthority.capabilities.readMethods ?? []),
+            ...(draftAuthority.capabilities.readMethods ?? []),
+          ]),
+        ),
+        writeMethods: Array.from(
+          new Set([
+            ...(baseAuthority.capabilities.writeMethods ?? []),
+            ...(draftAuthority.capabilities.writeMethods ?? []),
+          ]),
+        ),
+      },
+    };
+  };
+  adapter.workbenchRead = async <T,>(
+    method: WorkbenchReadMethod,
+    params?: Record<string, unknown>,
+  ) => {
+    const res = await draftHost.workbenchRead!<T>(method, params);
+    if (
+      method === "worktree.read" &&
+      params?.operation === "worktreeOptions" &&
+      extraBranches.length > 0 &&
+      res &&
+      typeof res === "object" &&
+      "branches" in res
+    ) {
+      const current = (res as { branches: string[] }).branches;
+      return {
+        ...(res as Record<string, unknown>),
+        branches: [...current, ...extraBranches],
+      } as T;
+    }
+    return res;
+  };
   const baseSubscribe = adapter.subscribeShell.bind(adapter);
   adapter.subscribeShell = async (listener) => {
     return baseSubscribe((frame) => {
@@ -143,45 +187,101 @@ if (scene === "workbench-swarm") {
       />
     </Window>
   ));
-} else if (scene === "fork-inherited-markdown") {
+} else if (scene === "fork-inherited-markdown" || scene === "fork-inherited-fallback") {
   const openedLink = signal("");
-  const inheritedTurns: ChatTurn[] = [
-    {
-      id: "turn-origin-1",
-      status: "completed",
-      inheritedFrom: "019b8a12-3456-7890-abcd-ef0123456789",
-      items: [
-        {
-          id: "u1",
-          type: "userMessage",
-          text: "Review the Orbit workspace",
-          content: [{ type: "text", text: "Review the Orbit workspace" }],
+  const isFallback = scene === "fork-inherited-fallback";
+  const sourceThreadId = isFallback ? "019b8a12-3456-7890-abcd-ef0123456789" : "parent-orbit";
+  const firstPrompt = isFallback ? "Review the Orbit workspace" : "Hi";
+  const { host: forkHost } = createDraftWorktreeFixture({});
+  const baseOpenThread = forkHost.openThread.bind(forkHost);
+  forkHost.workbenchRead = async <T,>(
+    method: WorkbenchReadMethod,
+    params?: Record<string, unknown>,
+  ) => {
+    if (method === "desktop.command") return { configuration: { revision: 1 } } as T;
+    return createDraftWorktreeFixture({}).host.workbenchRead!<T>(method, params);
+  };
+  forkHost.openThread = async (...args) => {
+    const opened = await baseOpenThread(...args);
+    Object.assign(opened.snapshot.thread as Record<string, unknown>, {
+      conversation: { kind: "fork", historySeed: { snapshotId: "seed-p1" } },
+    });
+    forkHost.request = async <T,>(method: string, params?: Record<string, unknown>) => {
+      if (method !== "session.history" || params?.view !== "inherited") {
+        throw new Error(`Unexpected read ${method}`);
+      }
+      return {
+        ...opened.identity,
+        view: "conversation",
+        page: {
+          snapshotId: "seed-p1",
+          complete: true,
+          nextCursor: null,
+          data: [
+            {
+              sourceThreadId,
+              sourceTurnId: "turn-origin-1",
+              sourceItemId: "u1",
+              sourceTurnStatus: "completed",
+              turn: { status: "completed" },
+              item: {
+                id: "u1",
+                type: "userMessage",
+                text: firstPrompt,
+                content: [{ type: "text", text: firstPrompt }],
+              },
+            },
+            {
+              sourceThreadId,
+              sourceTurnId: "turn-origin-1",
+              sourceItemId: "a1",
+              sourceTurnStatus: "completed",
+              turn: { status: "completed" },
+              item: {
+                id: "a1",
+                type: "agentMessage",
+                text: [
+                  "### Workspace overview",
+                  "",
+                  "The release checklist lives in [README.md](README.md). The sample in [orbit.ts](src/orbit.ts) computes the next waypoint.",
+                  "",
+                  "- Review the updated orbit radius.",
+                  "- Check the preview before publishing.",
+                ].join("\n"),
+              },
+            },
+          ],
         },
-        {
-          id: "a1",
-          type: "agentMessage",
-          text: [
-            "### Workspace overview",
-            "",
-            "The release checklist lives in [README.md](README.md). The sample in [orbit.ts](src/orbit.ts) computes the next waypoint.",
-            "",
-            "- Review the updated orbit radius.",
-            "- Check the preview before publishing.",
-          ].join("\n"),
-        },
-      ],
-    },
-  ];
+      } as T;
+    };
+    return opened;
+  };
   mount(() => (
     <Window id="main" title="P1 Fork Inherited Markdown" defaultSize={{ width: 960, height: 720 }}>
-      <View class="flex-1 bg-background p-6">
+      <View class="flex-1 bg-background">
         <Text testID="probe.link" class="h-0 overflow-hidden">
           {() => openedLink()}
         </Text>
-        <InheritedTurnsHeader
-          turns={() => inheritedTurns}
-          defaultExpanded
-          onLinkPress={(url) => openedLink.set(url)}
+        <ChatFeature
+          adapter={forkHost}
+          host={forkHost}
+          projectId={COMPOSER_PROJECT.projectId}
+          projectAlias={COMPOSER_PROJECT.alias}
+          threadId="thread-fork-child"
+          workspaceRoot="/workspace/Orbit"
+          projectThreads={
+            isFallback
+              ? [{ threadId: "other-thread", title: "Unrelated thread" }]
+              : [{ threadId: "parent-orbit", title: "Orbit parent" }]
+          }
+          onOpenFile={(filePath) => openedLink.set(filePath)}
+          capabilities={{
+            canSend: true,
+            canInterrupt: true,
+            canApprove: true,
+            canLoadHistory: true,
+            canCheckReceipt: true,
+          }}
         />
       </View>
     </Window>
@@ -194,19 +294,10 @@ if (scene === "workbench-swarm") {
     </Window>
   ));
 } else if (scene === "worktree-welcome") {
-  const { host: wtHost } = createDraftWorktreeFixture({});
+  const adapter = buildMultiProjectAdapter([LONG_BRANCH_NAME]);
   mount(() => (
     <Window id="main" title="P1 Worktree Welcome" defaultSize={{ width: 1440, height: 900 }}>
-      <DraftComposerView
-        host={wtHost}
-        project={COMPOSER_PROJECT}
-        projectName="Orbit"
-        sourceRoot="/workspace/Orbit"
-        initialWorktreeOpen={false}
-        onCreated={() => {}}
-        onOpenModelsSettings={() => {}}
-        onOpenWorktreeSettings={() => {}}
-      />
+      <AppShell adapter={adapter} demo={false} />
     </Window>
   ));
 }

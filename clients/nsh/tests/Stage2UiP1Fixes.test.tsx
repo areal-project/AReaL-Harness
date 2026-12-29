@@ -63,7 +63,7 @@ test("P1-1b: narrow SidePane recovery banner stacks cleanly without squishing te
   expect(banner.clipped).toBe(false);
 });
 
-test("P1-2: inherited history renders rich Markdown (not raw ### / [file](file)) and readable From <title>", async () => {
+test("P1-2: inherited history renders rich Markdown and resolves known parent title before prompt fallback", async () => {
   const app = await open("./Stage2UiP1FixesProbe.tsx", {
     platform: "macos",
     width: 960,
@@ -85,11 +85,23 @@ test("P1-2: inherited history renders rich Markdown (not raw ### / [file](file))
   // Markdown TextView node MUST exist for the inherited assistant turn
   expect(app.count("id:chat.inherited.markdown.turn-origin-1.0")).toBe(1);
 
-  // Origin badge MUST show readable parent title, NEVER collapsed "From …"
+  // Known parent title in projectThreads MUST win over first prompt ("Hi")
   const sourceText = app.texts("id:chat.inherited.source").join(" ").trim();
-  expect(sourceText).not.toBe("From …");
-  expect(sourceText).not.toBe("From ...");
-  expect(sourceText).toContain("Review the Orbit workspace");
+  expect(sourceText).toBe("From Orbit parent");
+  expect(sourceText).not.toContain("From Hi");
+
+  // Missing parent title metadata falls back gracefully to first prompt (never "From …")
+  const fallback = await open("./Stage2UiP1FixesProbe.tsx", {
+    platform: "macos",
+    width: 960,
+    height: 720,
+    host: { params: { scene: "fork-inherited-fallback" } },
+  });
+  await fallback.waitFor("id:chat.inherited.source");
+  const fallbackText = fallback.texts("id:chat.inherited.source").join(" ").trim();
+  expect(fallbackText).not.toBe("From …");
+  expect(fallbackText).not.toBe("From ...");
+  expect(fallbackText).toContain("Review the Orbit workspace");
 });
 
 test("P1-3: sidebar keeps at most 1 selected thread across projects and 0 selected threads on New conversation", async () => {
@@ -136,33 +148,82 @@ test("P1-3: sidebar keeps at most 1 selected thread across projects and 0 select
   expect(actionMenuIds()).toEqual([]);
 });
 
-test("P1-4: Local Worktree popover has zero overlap with centered welcome hero heading at 1440×900 and 1080×760", async () => {
+test("P1-4 & P2-1: Local Worktree popover clears hero heading in real AppShell (open + selected) at 1440×900 & 1080×760 and keeps search inside bounds on 50-char branch", async () => {
+  const longBranch = "fix/nsh-stage2-dogfood-ui-p1s-and-branch-search";
   const app = await open("./Stage2UiP1FixesProbe.tsx", {
     platform: "macos",
     width: 1440,
     height: 900,
     host: { params: { scene: "worktree-welcome" } },
   });
+  await app.waitFor("id:workspace.titlebar");
+  await app.waitFor("id:sidebar.newConversation");
+  await app.press("id:sidebar.newConversation");
   await app.waitFor("id:draft.composer.view");
   await app.waitFor("id:draft.worktreeTrigger");
 
-  // Ensure popover opens cleanly via trigger if not already open
-  if (app.count("id:draft.worktreePopover") === 0) {
-    await app.press("id:draft.worktreeTrigger");
-  }
+  await app.press("id:draft.worktreeTrigger");
   await app.waitFor("id:draft.worktreePopover");
+  await app.waitFor("id:draft.worktreeBranch.main");
   await app.waitFor("id:draft.heroHeading");
 
+  const assertClearsHero = () => {
+    const titleBar = app.layout("id:workspace.titlebar")!;
+    const hero = app.layout("id:draft.heroHeading")!;
+    const popover = app.layout("id:draft.worktreePopover")!;
+    expect(titleBar.height).toBeGreaterThanOrEqual(40);
+    expect(popover.hidden).toBe(false);
+    expect(popover.clipped).toBe(false);
+    expect(popover.y).toBeGreaterThanOrEqual(hero.y + hero.height + 8);
+  };
+
+  // 1. Initial open (options loaded, before branch selection) at 1440×900 and 1080×760
   for (const [w, h] of [
     [1440, 900],
     [1080, 760],
   ] as const) {
     await app.setViewport(w, h);
     await app.waitFor("id:draft.worktreePopover");
-    const hero = app.layout("id:draft.heroHeading")!;
-    const popover = app.layout("id:draft.worktreePopover")!;
-    expect(popover.hidden).toBe(false);
-    expect(popover.clipped).toBe(false);
-    expect(popover.y).toBeGreaterThanOrEqual(hero.y + hero.height);
+    assertClearsHero();
   }
+
+  // 2. After selecting a branch (reveals optional branch-name input) at 1080×760 and 1440×900
+  await app.press("id:draft.worktreeBranch.main");
+  await app.waitFor("id:draft.worktreeBranchName");
+  for (const [w, h] of [
+    [1080, 760],
+    [1440, 900],
+  ] as const) {
+    await app.setViewport(w, h);
+    await app.waitFor("id:draft.worktreeBranchName");
+    assertClearsHero();
+  }
+
+  // 3. P2-1: Selecting a 50-char branch keeps search input & selected badge strictly inside popover bounds and usable for filtering
+  await app.type("id:draft.worktreeBranchSearch", "dogfood-ui");
+  await app.waitFor(`id:draft.worktreeBranch.${longBranch}`);
+  await app.press(`id:draft.worktreeBranch.${longBranch}`);
+  await app.waitUntil(() =>
+    app.texts("id:draft.worktreeSelectedBranch").join("").includes(longBranch),
+  );
+
+  const popover = app.layout("id:draft.worktreePopover")!;
+  const badge = app.layout("id:draft.worktreeSelectedBranch")!;
+  const search = app.layout("id:draft.worktreeBranchSearch")!;
+  expect(search.hidden).toBe(false);
+  expect(search.clipped).toBe(false);
+  expect(search.width).toBeGreaterThanOrEqual(100);
+  expect(search.x).toBeGreaterThanOrEqual(popover.x);
+  expect(search.x + search.width).toBeLessThanOrEqual(popover.x + popover.width);
+  expect(badge.x + badge.width).toBeLessThanOrEqual(popover.x + popover.width);
+
+  // Still clears hero heading at 1080×760 with long branch selected
+  await app.setViewport(1080, 760);
+  await app.waitFor("id:draft.worktreePopover");
+  assertClearsHero();
+
+  // Filter again after selecting the 50-char branch to prove search remains interactive
+  await app.clear("id:draft.worktreeBranchSearch");
+  await app.type("id:draft.worktreeBranchSearch", "release");
+  await app.waitFor("id:draft.worktreeBranch.release/0.1");
 });

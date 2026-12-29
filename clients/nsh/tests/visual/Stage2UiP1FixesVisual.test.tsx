@@ -57,7 +57,7 @@ for (const theme of ["dark", "light"] as const) {
       host: { params: { scene: "fork-inherited-markdown" } },
     });
     await app.waitFor("id:chat.inherited.markdown.turn-origin-1.0");
-    expect(app.texts("id:chat.inherited.source").join(" ")).toContain("Review the Orbit workspace");
+    expect(app.texts("id:chat.inherited.source").join(" ").trim()).toBe("From Orbit parent");
     await app.screenshot(`${OUT}/p1-2-fork-inherited-${theme}.png`);
   });
 
@@ -89,7 +89,8 @@ for (const theme of ["dark", "light"] as const) {
     await app.screenshot(`${OUT}/p1-3-sidebar-new-conv-${theme}.png`);
   });
 
-  test(`P1 visual capture: Worktree popover clears welcome hero heading (${theme})`, async () => {
+  test(`P1 visual capture: Worktree popover clears welcome hero heading in real AppShell at 1440×900 and 1080×760 (${theme})`, async () => {
+    const longBranch = "fix/nsh-stage2-dogfood-ui-p1s-and-branch-search";
     const app = await open("../Stage2UiP1FixesProbe.tsx", {
       platform: "macos",
       width: 1440,
@@ -97,13 +98,28 @@ for (const theme of ["dark", "light"] as const) {
       colorScheme: theme,
       host: { params: { scene: "worktree-welcome" } },
     });
+    await app.waitFor("id:workspace.titlebar");
+    await app.waitFor("id:sidebar.newConversation");
+    await app.press("id:sidebar.newConversation");
     await app.waitFor("id:draft.worktreeTrigger");
     await app.press("id:draft.worktreeTrigger");
     await app.waitFor("id:draft.worktreePopover");
+    await app.waitFor("id:draft.worktreeBranch.main");
     await app.waitFor("id:draft.heroHeading");
-    const hero = app.layout("id:draft.heroHeading")!;
-    const popover = app.layout("id:draft.worktreePopover")!;
-    expect(popover.y).toBeGreaterThanOrEqual(hero.y + hero.height);
+    await app.press(`id:draft.worktreeBranch.${longBranch}`);
+    await app.waitFor("id:draft.worktreeBranchName");
+    const hero1440 = app.layout("id:draft.heroHeading")!;
+    const popover1440 = app.layout("id:draft.worktreePopover")!;
+    expect(popover1440.y).toBeGreaterThanOrEqual(hero1440.y + hero1440.height);
     await app.screenshot(`${OUT}/p1-4-worktree-1440-${theme}.png`);
+
+    await app.setViewport(1080, 760);
+    await app.waitFor("id:draft.worktreeBranchName");
+    const hero1080 = app.layout("id:draft.heroHeading")!;
+    const popover1080 = app.layout("id:draft.worktreePopover")!;
+    const search1080 = app.layout("id:draft.worktreeBranchSearch")!;
+    expect(popover1080.y).toBeGreaterThanOrEqual(hero1080.y + hero1080.height);
+    expect(search1080.x + search1080.width).toBeLessThanOrEqual(popover1080.x + popover1080.width);
+    await app.screenshot(`${OUT}/p1-4-worktree-1080-${theme}.png`);
   });
 }

@@ -839,6 +839,18 @@ export function Transcript(props: {
           defaultExpanded={expandInherited(props.snapshot().turns.length)}
           turns={() => adv.snapshot()?.history?.turns ?? []}
           readState={() => adv.snapshot()?.reads.history}
+          sourceTitle={() => {
+            const turns = adv.snapshot()?.history?.turns ?? [];
+            const sourceThreadId = [...turns]
+              .reverse()
+              .find((turn) => turn.inheritedFrom?.trim())
+              ?.inheritedFrom?.trim();
+            if (!sourceThreadId) return undefined;
+            const title = chat.projectThreads
+              ?.find((thread) => thread.threadId === sourceThreadId)
+              ?.title?.trim();
+            return title || undefined;
+          }}
           onRetry={adv.onRetryInherited}
           onLinkPress={handleStreamLinkPress}
           renderImage={renderMarkdownImage}

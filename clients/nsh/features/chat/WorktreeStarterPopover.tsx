@@ -149,7 +149,7 @@ export function WorktreeStarterPanel(props: {
               borderRadius: tokens.radius.md,
             }}
           >
-            <CardContent class="p-2.5 gap-1.5">
+            <CardContent class="p-2 gap-1">
               <View class="flex-row items-center justify-between">
                 <View class="flex-row items-center gap-1.5">
                   <Icon icon={GitFork} size={13} class={iconClassFor(scheme, "default")} />
@@ -207,34 +207,42 @@ export function WorktreeStarterPanel(props: {
                 </View>
               )}
 
-              {/* 分支搜索与选择（紧凑高度，确保不遮挡居中欢迎标题） */}
+              {/* 分支搜索与选择（紧凑高度 + 独立搜索行，确保长分支名不挤出输入框且不遮挡居中欢迎标题） */}
               {options ? (
-                <View class="gap-1.5">
+                <View class="gap-1">
                   <Separator />
-                  <View class="flex-row items-center gap-1.5">
-                    <Icon icon={GitBranch} size={12} class={iconClassFor(scheme, "muted")} />
-                    <Text class="text-[11px] font-semibold text-muted-foreground shrink-0">
-                      {tr("Start branch")}
-                    </Text>
-                    <Badge variant="outline" testID="draft.worktreeSelectedBranch">
+                  <View class="flex-row items-center justify-between gap-1.5">
+                    <View class="flex-row items-center gap-1.5 shrink-0">
+                      <Icon icon={GitBranch} size={12} class={iconClassFor(scheme, "muted")} />
+                      <Text class="text-[11px] font-semibold text-muted-foreground shrink-0">
+                        {tr("Start branch")}
+                      </Text>
+                    </View>
+                    <Badge
+                      variant="outline"
+                      testID="draft.worktreeSelectedBranch"
+                      class="max-w-[210px] min-w-0 shrink"
+                      labelClass="truncate"
+                    >
                       {selectedRef}
                     </Badge>
-                    <View class="flex-1 min-w-0 flex-row items-center gap-1">
-                      <Icon icon={Search} size={11} class={iconClassFor(scheme, "muted")} />
-                      <View class="flex-1 min-w-0">
-                        <Input
-                          testID="draft.worktreeBranchSearch"
-                          size="sm"
-                          placeholder={tr("Search branches…")}
-                          disabled={locked}
-                          value={branchQuery()}
-                          onChange={(e) => branchQuery.set(e.value)}
-                        />
-                      </View>
+                  </View>
+
+                  <View class="w-full flex-row items-center gap-1.5">
+                    <Icon icon={Search} size={11} class={iconClassFor(scheme, "muted")} />
+                    <View class="flex-1 min-w-0">
+                      <Input
+                        testID="draft.worktreeBranchSearch"
+                        size="sm"
+                        placeholder={tr("Search branches…")}
+                        disabled={locked}
+                        value={branchQuery()}
+                        onChange={(e) => branchQuery.set(e.value)}
+                      />
                     </View>
                   </View>
 
-                  <ScrollArea class="max-h-[76px]">
+                  <ScrollArea class="max-h-[56px]">
                     <View class="gap-0.5">
                       {filteredBranches.length === 0 ? (
                         <Text class="text-[11px] text-muted-foreground p-1.5">
@@ -257,8 +265,8 @@ export function WorktreeStarterPanel(props: {
                               <Text
                                 class={
                                   isSelected
-                                    ? "text-xs font-semibold text-foreground"
-                                    : "text-xs font-normal text-foreground"
+                                    ? "flex-1 min-w-0 truncate text-xs font-semibold text-foreground"
+                                    : "flex-1 min-w-0 truncate text-xs font-normal text-foreground"
                                 }
                               >
                                 {branch}
