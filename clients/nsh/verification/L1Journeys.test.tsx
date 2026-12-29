@@ -72,7 +72,7 @@ export function journeys(cfg: Config) {
             return target;
         };
         const openMenu = async (menu: string) => {
-            const id = "composer." + menu + "Menu";
+            const id = menu === "context" ? "composer.contextMeter" : "composer." + menu + "Menu";
             // Escape 会把焦点还给输入框。先点短会话的空白区域，避免按钮按下时才因失焦重绘。
             // 列表没有 onPress，零位移拖动在列表中点发送原生按下和松开。
             await app.drag("id:chat.list", { x: 0, y: 0 });
@@ -154,6 +154,7 @@ export function journeys(cfg: Config) {
                 "composer.effortMenu",
                 "composer.contextRing",
                 "composer.card",
+                "composer.trailingCluster",
             ].map(frame);
         try {
             await shown(cold);
@@ -200,7 +201,7 @@ export function journeys(cfg: Config) {
             stage = "G5.popovers";
             await shown("composer.contextRing");
             // 下一步要点击模式按钮切换 Goal。将模式测量排在首位，避免 AppKit 合并同点连击。
-            for (const menu of ["mode", "model", "effort", "permission"]) {
+            for (const menu of ["mode", "model", "effort", "permission", "context"]) {
                 const f = frame("chat.list");
                 await openMenu(menu);
                 const g = frame("chat.list");
@@ -211,6 +212,7 @@ export function journeys(cfg: Config) {
                     dy: g.y - f.y,
                     dh: g.height - f.height,
                 });
+                check(g.height === f.height && g.y === f.y, "G5 list moved for " + menu);
                 await app.screenshot(cfg.out + "/G5-" + menu + ".png");
                 await app.keyboard.press("Escape");
                 await gone("composer." + menu + "Popover");
@@ -233,7 +235,7 @@ export function journeys(cfg: Config) {
             await send("draft.composer", "[slow-stream] J1 first");
             await text("tick2");
             stage = "G4.interrupt";
-            await shown("composer.busyMode");
+            await shown("composer.send");
 
             const streaming = positions();
             const buttons = () => {
@@ -263,14 +265,9 @@ export function journeys(cfg: Config) {
             check(Math.abs(frame(streamAnchor).y - anchorY) <= 2, "G6 streaming anchor");
             buttons();
             stage = "J1.queue";
-            const label = () => app.texts().includes("Queue");
+            // 运行时行为由设置决定。验证实际发送按钮的语义和下方的队列回执。
             await text("tick11");
-            const queue = label();
-            check(queue, "initial Queue state missing");
-            await app.press("id:composer.busyMode", { position: { x: 4, y: 10 } });
-            await app.waitUntil(() => !label() && app.texts().includes("Steer"));
-            await app.press("id:composer.busyMode", { position: { x: 4, y: 10 } });
-            await app.waitUntil(() => label() === queue);
+            check(app.accessibility("id:composer.send")?.name === "Queue message", "initial Queue state missing");
             await send("composer", "[queued-followup]");
             await shown("composer.queueBar");
             await press("composer.interrupt");
@@ -300,12 +297,8 @@ export function journeys(cfg: Config) {
                     Math.abs(shift[4].dx) <= 1,
                 "G3 stable controls " + JSON.stringify(shift),
             );
-            emit({
-                id: "M9",
-                killer: stage,
-                detected: shift.some((s) => Math.abs(s.dx) > 1),
-                shift,
-            });
+            emit({ name: stage, shift });
+            check(shift.every(s => s.dx === 0), "G3 toolbar shift " + JSON.stringify(shift));
             stage = "G1.geometry";
             geometry();
             await mark("J1");

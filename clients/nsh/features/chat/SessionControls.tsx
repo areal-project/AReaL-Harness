@@ -38,6 +38,8 @@ export function SessionControls(props: {
   fail: (message: string) => void;
   pending: (pending: boolean) => void;
   demo?: boolean;
+  sendShortcut?: () => "enter" | "modifier";
+  restoreFocus?: () => void;
 }) {
   const { workflow, caps } = props;
   const busy = signal(false),
@@ -195,6 +197,8 @@ export function SessionControls(props: {
         workflow={workflow}
         caps={caps}
         fail={props.fail}
+        sendShortcut={props.sendShortcut}
+        restoreFocus={props.restoreFocus}
       />
     </View>
   );

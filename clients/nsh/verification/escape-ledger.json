@@ -110,11 +110,11 @@
     "pr": null,
     "summary": "The model and context controls shift as running actions mount",
     "defectClass": "BROKEN_RENDER",
-    "rootCause": "clients/nsh/features/chat/ChatFeature.tsx:3099",
+    "rootCause": "clients/nsh/features/chat/ChatFeature.tsx:3408",
     "whyEscaped": "Geometry tests sampled a single toolbar state.",
     "mutationId": "M9",
     "regressionGate": "clients/nsh/verification/L1Journeys.test.tsx#G3.shift",
-    "status": "baseline_open"
+    "status": "ratcheted"
   },
   {
     "id": "ESC-2026-010",
@@ -123,7 +123,7 @@
     "pr": 373,
     "summary": "Stop vanished while streaming text was arriving",
     "defectClass": "DEAD_END_OR_NO_OP",
-    "rootCause": "clients/nsh/features/chat/ChatFeature.tsx:3129",
+    "rootCause": "clients/nsh/features/chat/ChatFeature.tsx:3410",
     "whyEscaped": "The completed transcript concealed transient loss of Stop.",
     "mutationId": "M10",
     "regressionGate": "clients/nsh/verification/L1Journeys.test.tsx#G4.interrupt",
@@ -136,11 +136,11 @@
     "pr": null,
     "summary": "A single streaming append causes excessive mount work in a 12-turn chat",
     "defectClass": "BROKEN_RENDER",
-    "rootCause": "clients/nsh/features/chat/ChatFeature.tsx:513",
+    "rootCause": "clients/nsh/features/chat/ChatFeature.tsx:246",
     "whyEscaped": "The macOS target cannot report workCounts and node totals hide remounts.",
     "mutationId": "M11",
     "regressionGate": "clients/nsh/verification/L1Mounts.test.tsx#G4.mounts",
-    "status": "baseline_open"
+    "status": "ratcheted"
   },
   {
     "id": "ESC-2026-012",
@@ -149,11 +149,11 @@
     "pr": null,
     "summary": "Opening composer popovers changes the height of the chat list",
     "defectClass": "BROKEN_RENDER",
-    "rootCause": "clients/nsh/features/chat/ChatFeature.tsx:3099",
+    "rootCause": "clients/nsh/features/chat/ChatFeature.tsx:2893",
     "whyEscaped": "Existing checks asserted dismissal without comparing list frames.",
     "mutationId": "M12",
     "regressionGate": "clients/nsh/verification/L1Journeys.test.tsx#G5.popovers",
-    "status": "baseline_open"
+    "status": "ratcheted"
   },
   {
     "id": "ESC-2026-013",

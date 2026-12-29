@@ -388,3 +388,54 @@ test("reading to either edge keeps active rail, footer clearance and jump action
   await app.press("id:chat.rail.item.turn-2");
   await app.waitUntil(() => selected(2) && app.count("id:chat.jumpToBottom") === 0);
 });
+
+test("question shortcuts select, collapse, resume and submit without consuming custom digits", async () => {
+  const app = await open("./visual/ProdDecisionCardsApp.tsx", { platform: "macos", width: 960, height: 720 });
+  await app.waitFor("id:decision.approval");
+  await app.press("id:decision.queue.next");
+  await app.waitFor("id:decision.question.options");
+  const option = (index: number) => "id:decision.question.option." + index;
+  expect(app.layout(option(1))!.y > app.layout(option(0))!.y).toBe(true);
+  expect(app.layout("id:decision.question.body")!.height <= 240).toBe(true);
+  await app.keyboard.press("3");
+  expect(app.accessibility(option(2))?.selected).toBe(true);
+  await app.keyboard.press("down");
+  expect(app.accessibility(option(0))?.selected).toBe(true);
+  await app.keyboard.press("up");
+  expect(app.accessibility(option(2))?.selected).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:decision.question.expand");
+  expect(app.count(option(2))).toBe(0);
+  expect(app.count("id:decision.queue")).toBe(0);
+  expect(app.texts()).toContain("Question waiting · 2 pending · Expand");
+  await app.type("id:composer.input", "draft 1");
+  await app.press("id:decision.question.expand");
+  await app.keyboard.press("enter");
+  const input = "id:decision.question.customInput";
+  await app.waitFor(input);
+  await app.type(input, "note 2");
+  await app.keyboard.press("1");
+  expect(app.value(input)).toBe("note 21");
+  await app.keyboard.press("mod+enter");
+  await app.waitFor("id:decision.accepted");
+  expect(app.value("id:composer.input")).toBe("draft 1");
+});
+
+test("composer popover suspends question selection and submission shortcuts", async () => {
+  const app = await open("./visual/ProdDecisionCardsApp.tsx", { platform: "macos", width: 960, height: 720 });
+  await app.waitFor("id:decision.approval");
+  await app.press("id:decision.queue.next");
+  await app.waitFor("id:decision.question.options");
+  await app.press("id:decision.question.option.0");
+  await app.press("id:decision.question.next");
+  await app.waitFor("id:decision.question.submit");
+  const chosen = "id:decision.question.option.1";
+  await app.press(chosen);
+  await app.press("id:composer.permissionMenu");
+  for (const key of ["1", "down", "enter"]) {
+    await app.waitFor("id:composer.permissionPopover");
+    await app.keyboard.press(key);
+    expect(app.accessibility(chosen)?.selected).toBe(true);
+    expect(app.count("id:decision.accepted")).toBe(0);
+  }
+});

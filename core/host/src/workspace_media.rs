@@ -27,23 +27,24 @@ pub(super) async fn request(
     if req.uri().query().is_some()
         || headers.contains_key("cookie")
         || headers.get_all("origin").iter().count() != 1
-        || headers["origin"] != ELECTRON_ORIGIN
     {
         return reject(DENIED);
     }
+    let origin = match headers["origin"].to_str() {
+        Ok(ELECTRON_ORIGIN) => ELECTRON_ORIGIN,
+        Ok(NSH_ORIGIN) => NSH_ORIGIN,
+        _ => return reject(DENIED),
+    };
     let mut reply = if req.method() == Method::OPTIONS {
         reject(StatusCode::NO_CONTENT)
     } else {
-        match read(host, endpoint, req).await {
+        match read(host, endpoint, req, origin).await {
             Ok((bytes, mime)) => media_response(StatusCode::OK, bytes.into(), mime),
             Err(status) => reject(status),
         }
     };
     let headers = reply.headers_mut();
-    headers.insert(
-        "access-control-allow-origin",
-        ELECTRON_ORIGIN.parse().unwrap(),
-    );
+    headers.insert("access-control-allow-origin", origin.parse().unwrap());
     headers.insert("access-control-allow-methods", "POST".parse().unwrap());
     headers.insert(
         "access-control-allow-headers",
@@ -54,7 +55,12 @@ pub(super) async fn request(
 
 type Media = std::result::Result<(Vec<u8>, &'static str), StatusCode>;
 
-async fn read(host: &Rc<Host>, endpoint: &LoopbackEndpoint, req: Request<Incoming>) -> Media {
+async fn read(
+    host: &Rc<Host>,
+    endpoint: &LoopbackEndpoint,
+    req: Request<Incoming>,
+    origin: &str,
+) -> Media {
     let headers = req.headers();
     if req.method() != Method::POST
         || headers.get_all("authorization").iter().count() != 1
@@ -71,7 +77,7 @@ async fn read(host: &Rc<Host>, endpoint: &LoopbackEndpoint, req: Request<Incomin
         .ok_or(DENIED)?;
     let ticket = host
         .loopback
-        .consume(token, ELECTRON_ORIGIN, &endpoint.generation)
+        .consume(token, origin, &endpoint.generation)
         .map_err(|_| DENIED)?;
     let Some(DesktopTicketKind::Native {
         desktop: true,

@@ -718,33 +718,24 @@ spool_dir="${root}/spool"
     await suite(["verification/L1Mounts.test.tsx"]);
     assert(report.steps.some((s) => s.name === "G6.scroll"));
     const mounts = report.steps.find((e) => e.name === "G4.mounts");
-    assert(mounts?.mountItems > 0);
-    report.baselines.push({
-      id: "M11",
-      killer: "G4.mounts",
-      detected: mounts.mountItems > 20,
-      actual: mounts.mountItems,
-      maximum: 20,
-    });
+    assert(mounts?.mountItems > 0 && mounts.after.commits > mounts.before.commits, "missing stream commit");
+    if (mounts.mountItems > 20) {
+      report.killer = "G4.mounts";
+      throw Error("G4 excess mounts " + mounts.mountItems);
+    }
+    assert(report.steps.some(e => e.name === "G3.shift"));
     const menus = report.steps.filter((e) => e.name.startsWith("G5."));
-    assert.equal(menus.length, 4);
-    assert(menus.every((e) => e.dy === 0));
-    report.baselines.push({
-      id: "M12",
-      killer: "G5.popovers",
-      detected: menus.some((e) => e.dh !== 0),
-      menus,
-      maximum: 0,
-    });
+    assert.equal(menus.length, 5);
+    assert(menus.every((e) => e.dy === 0 && e.dh === 0));
     await contrast(out, report);
-    assert.equal(report.baselines.length, 5);
+    assert.equal(report.baselines.length, 2);
     if (values["check-open-baselines"])
       assert.deepEqual(
         report.baselines
           .filter((b) => b.detected)
           .map((b) => b.id)
           .sort(),
-        ["M11", "M12", "M13", "M7", "M9"],
+        ["M13", "M7"],
       );
   } catch (error) {
     report.error = error.message.slice(0, 500);

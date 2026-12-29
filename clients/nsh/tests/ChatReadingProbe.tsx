@@ -1,4 +1,4 @@
-import { mount, signal, View } from "nsh";
+import { Clipboard, mount, signal, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "nsh-longbridge";
 import { Transcript } from "../features/chat/Transcript";
@@ -20,13 +20,16 @@ mount(() => {
     const turns = s.turns.slice();
     const turn = turns.at(-1)!;
     const suffix = action === "burst" ? "\n\nStreaming a long line of Markdown".repeat(15) + "\n\nBurst complete" : " hello";
-    if (action === "review") {
+    if (action === "attachment") {
+      turns.push({ id: "20", status: "completed", items: [{ id: "u", type: "userMessage", text: "",
+        content: [{ type: "file", name: "outline.pdf" }] }] });
+    } else if (action === "review") {
       const content = [{ type: "text", text: "", contextParts: [{ type: "reviewComment", comment: {
         id: "c", path: "hello.ts", side: "additions", start: 7, end: 8, body: "Check the greeting suffix",
         root: "root", scope: "unstaged", ref: "", token: "patch", head: "", base: "", snippet: "hello",
       } }] }];
       turns.push({ id: "19", status: "completed", items: [{ id: "u", type: "userMessage", text: "", content }] });
-    } else if (action === "send") turns.push({ id: "18", status: "inProgress", items: [{ id: "u", type: "userMessage", text: "Next" }] });
+    } else if (action === "send") turns.push({ id: "18", status: "inProgress", items: [{ id: "u", type: "userMessage", text: "Next **literal** prompt" }] });
     else turns[turns.length - 1] = { ...turn, items: [{ ...turn.items[0], id: "host", text: turn.items[0].text + suffix }] };
     snapshot.set({ ...s, threadId: action === "switch" ? "other" : s.threadId, turns });
   }
@@ -34,11 +37,17 @@ mount(() => {
     <Window id="main" title="Reading">
       <View style={{ flex: 1 }}>
         <View style={{ flexDirection: "row" }}>
-          {["append", "burst", "send", "switch", "review"].map(action => <Button testID={action} onPress={() => update(action)}>{action}</Button>)}
+          {["append", "burst", "send", "switch", "review", "attachment"].map(action => <Button testID={action} onPress={() => update(action)}>{action}</Button>)}
         </View>
         <Transcript snapshot={snapshot} publish={snapshot.set} fail={(s) => { throw Error(s); }}
           workflow={new ExistingThreadWorkflow(adapter, "p", "thread")}
-          chat={{ adapter, projectId: "p", threadId: "thread", capabilities: {
+          chat={{ get findOpen() { return snapshot().turns.at(-1)?.id === "20"; }, adapter, projectId: "p", threadId: "thread",
+            // 无头剪贴板只返回 requested，断言仍读取实际写入的内容。
+            clipboardWriter: async text => {
+              const result = await Clipboard.writeText(text);
+              return result === "requested" ? "written" : result;
+            },
+            capabilities: {
             canSend: true, canInterrupt: true, canApprove: true, canCheckReceipt: true, canLoadHistory: false,
           } }} />
       </View>

@@ -2209,7 +2209,7 @@ async fn check_workspace_media() {
     let url = format!("{}/host/media", endpoint.origin);
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
     fixture.host.gateway.workbench.desktop.connect("media");
-    let ticket = || {
+    let issue = |origin: &str| {
         fixture
             .host
             .loopback
@@ -2218,13 +2218,14 @@ async fn check_workspace_media() {
                 LocalWebTicketParams {
                     client_instance_id: None,
                     window_epoch: None,
-                    origin: ELECTRON_ORIGIN.into(),
+                    origin: origin.into(),
                     expected_generation: endpoint.generation.clone(),
                 },
             )
             .unwrap()
             .ticket
     };
+    let ticket = || issue(ELECTRON_ORIGIN);
     let request = |name: &str| {
         http.post(&url).header("origin",ELECTRON_ORIGIN).json(&json!({"projectId":alias,"operation":if name.ends_with("png"){"readImage"}else{"readPdf"},"path":name}))
     };
@@ -2262,6 +2263,32 @@ async fn check_workspace_media() {
         .unwrap();
     assert_eq!(preflight.status(), 204);
     secure(&preflight);
+    for (origin, issued_for, status) in [
+        ("https://evil.example", NSH_ORIGIN, 403),
+        (NSH_ORIGIN, ELECTRON_ORIGIN, 403),
+        (ELECTRON_ORIGIN, NSH_ORIGIN, 403),
+        (NSH_ORIGIN, NSH_ORIGIN, 200),
+    ] {
+        let preview = || {
+            http.post(&url)
+                .header("origin", origin)
+                .json(&json!({"projectId":alias, "operation":"readImage", "path":"sample.png"}))
+        };
+        let secret = issue(issued_for);
+        let reply = preview().bearer_auth(&secret).send().await.unwrap();
+        assert_eq!(reply.status(), status, "{origin} with {issued_for}");
+        secure(&reply);
+        if status == 200 {
+            assert_eq!(reply.headers()["access-control-allow-origin"], NSH_ORIGIN);
+            assert!(reply.bytes().await.unwrap() == png);
+            assert_eq!(
+                preview().bearer_auth(secret).send().await.unwrap().status(),
+                403
+            );
+        } else if origin == "https://evil.example" {
+            assert!(!reply.headers().contains_key("access-control-allow-origin"));
+        }
+    }
     for (name, expected, mime) in [
         ("sample.pdf", pdf, "application/pdf"),
         ("./sample.png", png, "image/png"),

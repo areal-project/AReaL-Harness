@@ -154,7 +154,24 @@ export function Transcript(props: {
   const deferredItems = new KeyedStore<LoadState<TimelineItem>>();
   const deferredMarkdownCache = new Map<string, { text: string; doc: TextViewDocument }>();
   const selectionOwner = {};
-  takeShownCopies(selectionOwner);
+  takeShownCopies(selectionOwner, chat.clipboardWriter);
+
+  function promptText(text: string, matches: TextViewRange[] = [], currentIndex: number | null = null) {
+    const palette = surfacePalette(colorScheme());
+    return (
+      <TextView
+        testID={currentIndex === null ? "chat.user.text" : "chat.match"}
+        selectable
+        document={{ blocks: [{ type: "paragraph", content: [{ type: "text", text }] }] }}
+        styles={{ paragraph: { fontSize: tokens.typography.body, lineHeight: 21, color: palette.text } }}
+        searchMatches={matches}
+        currentSearchMatch={currentIndex}
+        onSelectionChange={({ text: selected }) => {
+          selectShown(selectionOwner, selected ?? "", () => selected ?? "");
+        }}
+      />
+    );
+  }
 
   const tail = () => props.snapshot().turns.at(-1);
   const streamingTurn = computed(() => tail()?.status === "inProgress" ? tail()?.id : undefined);
@@ -206,10 +223,14 @@ export function Transcript(props: {
 
   function deferredDocumentFor(rowKey: string, text: string): TextViewDocument {
     const cached = deferredMarkdownCache.get(rowKey);
-    if (cached && cached.text === text) return cached.doc;
-    const doc = new MarkdownDocument().update(text);
-    deferredMarkdownCache.set(rowKey, { text, doc });
-    return doc;
+    if (cached) deferredMarkdownCache.delete(rowKey);
+    const entry = cached?.text === text ? cached : { text, doc: new MarkdownDocument().update(text) };
+    deferredMarkdownCache.set(rowKey, entry);
+    if (deferredMarkdownCache.size > 256) {
+      const oldest = deferredMarkdownCache.keys().next();
+      if (!oldest.done) deferredMarkdownCache.delete(oldest.value);
+    }
+    return entry.doc;
   }
   // 激活历史会话时用量和权限会连续刷新，页脚内部订阅即可，正文无需反复卸载。
   const hasAdvanced = computed(() => Boolean(props.advanced?.snapshot()));
@@ -241,6 +262,7 @@ export function Transcript(props: {
     expandedReasoning.clear();
     expandedFailures.clear();
     deferredItems.clear();
+    deferredMarkdownCache.clear();
   });
 
   function runProgrammaticScroll(action: () => void) {
@@ -513,7 +535,8 @@ export function Transcript(props: {
     const snapshot = props.snapshot();
     untracked(() => {
       const nextGen = snapshot.generation ?? 0;
-      if (nextGen !== lastGeneration) {
+      if (nextGen !== lastGeneration || snapshot.threadId !== source().threadId) {
+        deferredMarkdownCache.clear();
         lastGeneration = nextGen;
         toolStores.toolDetails.clear();
         toolStores.toolDiffs.clear();
@@ -527,7 +550,9 @@ export function Transcript(props: {
         unread.set(false);
       else if (rows.newReply) unread.set(true);
       source.set(rows);
-      props.advanced?.onRowsChange(rows.rows.map((row) => ({ turnId: row.turnId, key: row.key })));
+      if (!restored || rows.length !== prevRows.length ||
+          rows.rows.some((row, i) => row.key !== prevRows.at(i).key))
+        props.advanced?.onRowsChange(rows.rows.map((row) => ({ turnId: row.turnId, key: row.key })));
       search();
       if (!rows.length || restoring) return;
       const saved = chat.restoreAnchor;
@@ -903,6 +928,7 @@ export function Transcript(props: {
           list = node;
         }}
         each={source()}
+        estimatedItemSize={64}
         keyExtractor={Rows.renderKey}
         {...(props.advanced ? { header: inheritedHeader } : {})}
         initialScrollAtEnd
@@ -957,6 +983,10 @@ export function Transcript(props: {
         }}
       >
         {(row) => {
+          // 同一条流式回复只更新正文绑定，保留选区、页脚与控件。回收改绑仍按实际行切换。
+          const cell = computed(() => row(), {
+            equals: (a, b) => a === b || (a.live && b.live && a.rowKey === b.rowKey),
+          });
           let cellView: ViewRef | undefined;
           let textView: TextViewRef | undefined;
           let boundCellKey: string | undefined;
@@ -1165,7 +1195,7 @@ export function Transcript(props: {
               }}
             >
               {() => {
-                const r = row();
+                const r = cell();
                 const view = r.view;
                 const scheme = colorScheme();
                 const palette = surfacePalette(scheme);
@@ -1265,17 +1295,7 @@ export function Transcript(props: {
                               gap: 8,
                             }}
                           >
-                            {hasText ? (
-                              <Text
-                                style={{
-                                  fontSize: tokens.typography.body,
-                                  lineHeight: 21,
-                                  color: palette.text,
-                                }}
-                              >
-                                {loadedView.copyText}
-                              </Text>
-                            ) : null}
+                            {hasText ? promptText(loadedView.copyText) : null}
                             {loadedView.attachments.length > 0 ? (
                               <AttachmentPreviewList
                                 rowKey={r.key}
@@ -1463,6 +1483,8 @@ export function Transcript(props: {
                   const isThis = feedback?.key === r.key;
                   const copied = isThis && feedback.ok;
                   const hasText = view.copyText.trim().length > 0;
+                  const attachmentMatch = currentIndex !== null && (!hasText || matches[currentIndex].end > view.copyText.length);
+                  const textMatches = matches.filter(match => match.end <= view.copyText.length);
                   const adv = props.advanced;
                   const advSnap = adv?.snapshot();
                   const isEditingThis = Boolean(
@@ -1492,6 +1514,7 @@ export function Transcript(props: {
                   return (
                     <View style={{ alignItems: "flex-end", width: "100%", gap: 4 }}>
                       <View
+                        testID={attachmentMatch ? "chat.match" : undefined}
                         style={{
                           maxWidth: "76%",
                           borderRadius: 18,
@@ -1499,41 +1522,11 @@ export function Transcript(props: {
                           paddingRight: 14,
                           paddingTop: 10,
                           paddingBottom: 10,
-                          backgroundColor: palette.userBubble,
+                          backgroundColor: attachmentMatch ? palette.accent : palette.userBubble,
                           gap: 8,
                         }}
                       >
-                        {currentIndex !== null ? (
-                          <Text
-                            testID="chat.match"
-                            style={{
-                              fontSize: tokens.typography.body,
-                              lineHeight: 21,
-                              color: palette.text,
-                            }}
-                          >
-                            {r.text.slice(0, matches[currentIndex].start)}
-                            <Text
-                              style={{
-                                backgroundColor: palette.accent,
-                                color: palette.bg,
-                              }}
-                            >
-                              {r.text.slice(matches[currentIndex].start, matches[currentIndex].end)}
-                            </Text>
-                            {r.text.slice(matches[currentIndex].end)}
-                          </Text>
-                        ) : hasText ? (
-                          <Text
-                            style={{
-                              fontSize: tokens.typography.body,
-                              lineHeight: 21,
-                              color: palette.text,
-                            }}
-                          >
-                            {view.copyText}
-                          </Text>
-                        ) : null}
+                        {hasText ? promptText(view.copyText, textMatches, attachmentMatch ? null : currentIndex) : null}
 
                         {view.attachments.length > 0 ? (
                           <AttachmentPreviewList
@@ -1594,6 +1587,8 @@ export function Transcript(props: {
                           previewCache={previewCache}
                           expandedPreviews={expandedPreviews}
                           variant="agentMedia"
+                          projectId={chat.projectId}
+                          threadId={chat.threadId}
                         />
                       ) : (
                         <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
@@ -1620,11 +1615,11 @@ export function Transcript(props: {
                           textView = node;
                           bindText(untracked(() => row().key));
                         }}
-                        testID={rowMatchesFor(r).currentIndex !== null ? "chat.match" : undefined}
-                        document={r.document()}
+                        testID={rowMatchesFor(row()).currentIndex !== null ? "chat.match" : undefined}
+                        document={row().document()}
                         selectable
-                        searchMatches={rowMatchesFor(r).matches}
-                        currentSearchMatch={rowMatchesFor(r).currentIndex}
+                        searchMatches={rowMatchesFor(row()).matches}
+                        currentSearchMatch={rowMatchesFor(row()).currentIndex}
                         style={{ width: "100%" }}
                         styles={markdownViewStyles(scheme)}
                         links="report"
@@ -1638,7 +1633,7 @@ export function Transcript(props: {
                           }
                           if (!adv || event.dragging) return;
                           if (!selected.trim()) return;
-                          const fullText = r.searchableText();
+                          const fullText = row().searchableText();
                           const start =
                             typeof event.start === "number" && event.start >= 0
                               ? event.start
@@ -1677,7 +1672,7 @@ export function Transcript(props: {
                           paddingTop: 2,
                         }}
                       >
-                        {() => messageCopyButton(r.key, () => void handleCopyRow(r))}
+                        {() => messageCopyButton(r.key, () => void handleCopyRow(row()))}
                         {durationLabel ? (
                           <Text
                             style={{
