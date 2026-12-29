@@ -191,7 +191,10 @@ export function Sidebar(props: {
           visible.map((row) => {
             if (editing() === row.id) return editor(row);
             const selected =
-              props.active?.projectId === id && props.active.threadId === row.summary.id;
+              (!props.activeSurface || props.activeSurface === "chat") &&
+              Boolean(props.active) &&
+              props.active?.projectId === id &&
+              props.active.threadId === row.summary.id;
             const prefix = row.attention
               ? tr("Needs you · ")
               : row.running
@@ -229,7 +232,8 @@ export function Sidebar(props: {
   }
   function prodGroup(g: Group) {
     const scheme = colorScheme();
-    const palette = materialPalette(scheme, windowState()?.focused ?? true);
+    const windowFocused = windowState()?.focused ?? true;
+    const palette = materialPalette(scheme, windowFocused);
     const dots = statusDotColors(scheme);
     const id = g.project.projectId;
     const limit = limits().get(id) ?? 5;
@@ -284,6 +288,7 @@ export function Sidebar(props: {
             if (editing() === row.id) return editor(row);
             const selected =
               (!props.activeSurface || props.activeSurface === "chat") &&
+              Boolean(props.active) &&
               props.active?.projectId === id &&
               props.active.threadId === row.summary.id;
             const sameTitle = visible.filter(other => other.title === row.title);
@@ -303,10 +308,14 @@ export function Sidebar(props: {
                   "/" +
                   encodeURIComponent(row.summary.id)
                 }
+                selected={selected}
                 accessibilityLabel={row.title.replace(/\s+/g, " ") + marker}
                 onPress={() => props.select(row.target)}
-                class="flex-row items-center gap-2 h-[30px] ml-2.5 px-2 rounded-(--radius-sm) corner-squircle hover:bg-nav-hover"
-                classList={{ "bg-nav-selected hover:bg-nav-selected-hover": selected }}
+                class={
+                  windowFocused
+                    ? "flex-row items-center gap-2 h-[30px] ml-2.5 px-2 rounded-(--radius-sm) corner-squircle hover:bg-nav-hover selected:bg-nav-selected selected:hover:bg-nav-selected-hover"
+                    : "flex-row items-center gap-2 h-[30px] ml-2.5 px-2 rounded-(--radius-sm) corner-squircle selected:bg-nav-selected"
+                }
               >
                 {dotColor ? (
                   <View
@@ -648,11 +657,11 @@ export function Sidebar(props: {
         {props.onOpenSurface ? (
           <BaseButton
             testID="surface.tasks"
+            selected={props.activeSurface === "tasks"}
             accessibilityLabel={tr("Tasks")}
             onPress={() => props.onOpenSurface?.("tasks")}
-            class="flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-[30px] hover:bg-nav-hover"
+            class="flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-[30px] hover:bg-nav-hover selected:bg-nav-selected selected:hover:bg-nav-selected-hover"
             classList={{
-              "bg-nav-selected hover:bg-nav-selected-hover": props.activeSurface === "tasks",
               "opacity-65": props.tasksUnavailable,
             }}
           >
@@ -703,11 +712,11 @@ export function Sidebar(props: {
         {() => props.onOpenSurface && props.botsEnabled?.() === true ? (
           <BaseButton
             testID="surface.bots"
+            selected={props.activeSurface === "bots"}
             accessibilityLabel="Bots"
             onPress={() => props.onOpenSurface?.("bots")}
-            class="flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-[30px] hover:bg-nav-hover"
+            class="flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-[30px] hover:bg-nav-hover selected:bg-nav-selected selected:hover:bg-nav-selected-hover"
             classList={{
-              "bg-nav-selected hover:bg-nav-selected-hover": props.activeSurface === "bots",
               "opacity-65": props.managementUnavailable,
             }}
           >

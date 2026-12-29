@@ -1,0 +1,109 @@
+import { expect, open, test } from "nsh/test";
+
+const OUT = ".nsh/visual";
+
+for (const theme of ["dark", "light"] as const) {
+  test(`P1 visual capture: right tab bar 1440pt 5-tabs + 840pt Side Chat + narrow recovery (${theme})`, async () => {
+    const app = await open("../Stage2UiP1FixesProbe.tsx", {
+      platform: "macos",
+      width: 1440,
+      height: 900,
+      colorScheme: theme,
+      host: { params: { scene: "workbench-swarm" } },
+    });
+    await app.waitFor("id:chat.turn/turn-1/a1");
+    await app.press("id:workbench.toggle");
+    await app.waitFor("id:workbench.tab.swarm");
+    await app.press("id:workbench.tab.browser");
+    await app.waitFor("id:browser.pane");
+    const swarmTab = app.layout("id:workbench.tab.swarm")!;
+    const expand1440 = app.layout("id:workbench.expand")!;
+    expect(swarmTab.clipped).toBe(false);
+    expect(swarmTab.x + swarmTab.width).toBeLessThanOrEqual(expand1440.x + 1);
+    await app.screenshot(`${OUT}/p1-1-tabs-1440-${theme}.png`);
+
+    await app.press("id:workbench.tab.side");
+    await app.waitFor("id:side.pane");
+    await app.setViewport(840, 900);
+    await app.waitUntil(() => (app.layout("id:inspector.root")?.width ?? 0) <= 270);
+    const expand840 = app.layout("id:workbench.expand")!;
+    for (const id of ["files", "changes", "browser", "side", "swarm"]) {
+      const tab = app.layout(`id:workbench.tab.${id}`)!;
+      expect(tab.hidden).toBe(false);
+      expect(tab.clipped).toBe(false);
+      expect(tab.x + tab.width).toBeLessThanOrEqual(expand840.x + 1);
+    }
+    await app.screenshot(`${OUT}/p1-1-tabs-840-${theme}.png`);
+
+    const recovery = await open("../Stage2UiP1FixesProbe.tsx", {
+      platform: "macos",
+      width: 260,
+      height: 760,
+      colorScheme: theme,
+      host: { params: { scene: "narrow-side-recovery" } },
+    });
+    await recovery.waitFor("id:side.recovery.banner");
+    await recovery.waitFor("id:side.recovery.status");
+    expect(recovery.layout("id:side.recovery.status")!.width).toBeGreaterThanOrEqual(180);
+    await recovery.screenshot(`${OUT}/p1-1b-narrow-recovery-${theme}.png`);
+  });
+
+  test(`P1 visual capture: fork inherited Markdown & origin badge (${theme})`, async () => {
+    const app = await open("../Stage2UiP1FixesProbe.tsx", {
+      platform: "macos",
+      width: 960,
+      height: 720,
+      colorScheme: theme,
+      host: { params: { scene: "fork-inherited-markdown" } },
+    });
+    await app.waitFor("id:chat.inherited.markdown.turn-origin-1.0");
+    expect(app.texts("id:chat.inherited.source").join(" ")).toContain("Review the Orbit workspace");
+    await app.screenshot(`${OUT}/p1-2-fork-inherited-${theme}.png`);
+  });
+
+  test(`P1 visual capture: sidebar single selection & zero on New conversation (${theme})`, async () => {
+    const app = await open("../Stage2UiP1FixesProbe.tsx", {
+      platform: "macos",
+      width: 1440,
+      height: 900,
+      colorScheme: theme,
+      host: { params: { scene: "sidebar-selection" } },
+    });
+    await app.waitFor("id:sidebar.thread/proj-harness-demo/thread-demo-1");
+    await app.press("id:sidebar.thread/proj-harness-demo/thread-demo-1");
+    await app.waitUntil(
+      () => app.accessibility("id:sidebar.thread/proj-harness-demo/thread-demo-1")?.selected === true,
+    );
+    await app.press("id:sidebar.thread/proj-areal/thread-bench");
+    await app.waitUntil(
+      () => app.accessibility("id:sidebar.thread/proj-areal/thread-bench")?.selected === true,
+    );
+    await app.screenshot(`${OUT}/p1-3-sidebar-selected-${theme}.png`);
+
+    await app.press("id:sidebar.newConversation");
+    await app.waitFor("id:draft.composer.view");
+    expect(app.accessibility("id:sidebar.thread/proj-areal/thread-bench")?.selected).toBe(false);
+    expect(app.accessibility("id:sidebar.thread/proj-harness-demo/thread-demo-1")?.selected).toBe(
+      false,
+    );
+    await app.screenshot(`${OUT}/p1-3-sidebar-new-conv-${theme}.png`);
+  });
+
+  test(`P1 visual capture: Worktree popover clears welcome hero heading (${theme})`, async () => {
+    const app = await open("../Stage2UiP1FixesProbe.tsx", {
+      platform: "macos",
+      width: 1440,
+      height: 900,
+      colorScheme: theme,
+      host: { params: { scene: "worktree-welcome" } },
+    });
+    await app.waitFor("id:draft.worktreeTrigger");
+    await app.press("id:draft.worktreeTrigger");
+    await app.waitFor("id:draft.worktreePopover");
+    await app.waitFor("id:draft.heroHeading");
+    const hero = app.layout("id:draft.heroHeading")!;
+    const popover = app.layout("id:draft.worktreePopover")!;
+    expect(popover.y).toBeGreaterThanOrEqual(hero.y + hero.height);
+    await app.screenshot(`${OUT}/p1-4-worktree-1440-${theme}.png`);
+  });
+}

@@ -1,5 +1,14 @@
-import { statusText, tr } from "../../shared/i18n";
-import { Text, View, colorScheme, signal } from "nsh";
+import { tr } from "../../shared/i18n";
+import { MarkdownDocument } from "areal-nsh-native";
+import { Clipboard, Text, View, colorScheme, signal } from "nsh";
+import {
+  TextView,
+  type TextViewCodeAction,
+  type TextViewCodeActionEvent,
+  type TextViewCodeBlock,
+  type TextViewDocument,
+  type TextViewProps,
+} from "nsh/base";
 import { Icon } from "nsh-icon";
 import { ChevronDown, ChevronRight, GitBranch, GitFork, History, RefreshCw } from "nsh-icon-lucide";
 import {
@@ -15,7 +24,7 @@ import {
   Spinner,
   Tooltip,
 } from "nsh-longbridge";
-import { iconClassFor } from "../../ui-kit/design";
+import { iconClassFor, markdownViewStyles } from "../../ui-kit/design";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import type { AdvancedSnapshot } from "./advancedController";
 import { promptText, type ChatTurn } from "./advancedProjection";
@@ -118,16 +127,57 @@ export type InheritedTurnsHeaderProps = {
   turns: () => readonly ChatTurn[];
   readState?: () => "loading" | "failed" | undefined;
   defaultExpanded?: boolean;
+  sourceTitle?: () => string | undefined;
   onRetry?: () => void;
+  onLinkPress?: (url: string) => void;
+  renderImage?: TextViewProps["renderImage"];
+  renderCodeBlock?: (block: TextViewCodeBlock, key: string) => ReturnType<typeof View>;
 };
+
+const OPAQUE_HEX_ID_PATTERN = /^[a-f0-9]{8,}(?:-[a-f0-9]+)*$/i;
+
+function resolveInheritedOriginLabel(
+  turns: readonly ChatTurn[],
+  explicitTitle?: string,
+): string | null {
+  const cleanedExplicit = explicitTitle?.replace(/\s+/g, " ").trim();
+  if (cleanedExplicit) return cleanedExplicit;
+  for (const turn of turns) {
+    const userItem = turn.items.find((item) => item.type === "userMessage");
+    const firstPrompt = promptText(userItem).replace(/\s+/g, " ").trim();
+    if (firstPrompt) return firstPrompt;
+  }
+  const sourceId = turns.find((turn) => turn.inheritedFrom)?.inheritedFrom?.trim();
+  if (!sourceId) return null;
+  if (OPAQUE_HEX_ID_PATTERN.test(sourceId)) return tr("Parent");
+  return sourceId;
+}
 
 /**
  * 分叉子会话顶部冻结继承轮次前缀：
  * - 置顶展示来源会话的冻结快照，可折叠/展开；
- * - 清晰标注 Read-only 来源并严格禁止编辑、反馈与分叉。
+ * - 复用与主对话一致的 Markdown 渲染与链接回调，清晰标注 Read-only 来源并禁止编辑、反馈与分叉。
  */
 export function InheritedTurnsHeader(props: InheritedTurnsHeaderProps) {
   const expanded = signal(Boolean(props.defaultExpanded));
+  const markdownCache = new Map<string, { text: string; doc: TextViewDocument }>();
+  const codeBlockActions = (): TextViewCodeAction[] => [{ id: "copy", label: tr("Copy") }];
+  const handleCodeBlockAction = (event: TextViewCodeActionEvent) => {
+    if (event.id === "copy" && event.code.code) {
+      void Clipboard.writeText(event.code.code).catch(() => {});
+    }
+  };
+  const markdownDocumentFor = (key: string, text: string): TextViewDocument => {
+    const cached = markdownCache.get(key);
+    if (cached && cached.text === text) return cached.doc;
+    const doc = new MarkdownDocument().update(text);
+    markdownCache.set(key, { text, doc });
+    if (markdownCache.size > 128) {
+      const oldest = markdownCache.keys().next();
+      if (!oldest.done) markdownCache.delete(oldest.value);
+    }
+    return doc;
+  };
 
   return (
     <View style={{ width: "100%" }}>
@@ -138,7 +188,7 @@ export function InheritedTurnsHeader(props: InheritedTurnsHeaderProps) {
 
         const scheme = colorScheme();
         const palette = surfacePalette(scheme);
-        const sourceId = turns.find((turn) => turn.inheritedFrom)?.inheritedFrom;
+        const originLabel = resolveInheritedOriginLabel(turns, props.sourceTitle?.());
         const isExpanded = expanded();
 
         return (
@@ -232,10 +282,15 @@ export function InheritedTurnsHeader(props: InheritedTurnsHeaderProps) {
                     </Button>
 
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                      {sourceId ? (
-                        <Badge variant="outline" testID="chat.inherited.source">
+                      {originLabel ? (
+                        <Badge
+                          variant="outline"
+                          testID="chat.inherited.source"
+                          class="max-w-[220px]"
+                          labelClass="truncate"
+                        >
                           <Icon icon={GitBranch} size={11} class={iconClassFor(scheme, "muted")} />
-                          {tr("From {0}", statusText(sourceId))}
+                          {tr("From {0}", originLabel)}
                         </Badge>
                       ) : null}
                       <Badge variant="secondary" testID="chat.inherited.readonlyBadge">
@@ -332,17 +387,37 @@ export function InheritedTurnsHeader(props: InheritedTurnsHeaderProps) {
                               </Text>
                             ) : null}
 
-                            {assistantItems.map((msg) => (
-                              <Text
-                                style={{
-                                  fontSize: tokens.typography.meta,
-                                  lineHeight: 19,
-                                  color: palette.text,
-                                }}
-                              >
-                                {msg.text}
-                              </Text>
-                            ))}
+                            {assistantItems.map((msg, msgIndex) => {
+                              const docKey = `${turn.id}/${msg.id ?? msgIndex}`;
+                              let blockIndex = 0;
+                              return (
+                                <TextView
+                                  testID={`chat.inherited.markdown.${turn.id}.${msgIndex}`}
+                                  document={markdownDocumentFor(docKey, msg.text)}
+                                  selectable
+                                  class="w-full"
+                                  styles={markdownViewStyles(scheme)}
+                                  links="report"
+                                  renderImage={props.renderImage}
+                                  renderCodeBlock={
+                                    props.renderCodeBlock
+                                      ? (block) =>
+                                          props.renderCodeBlock!(
+                                            block,
+                                            JSON.stringify([docKey, block.id ?? blockIndex++]),
+                                          )
+                                      : undefined
+                                  }
+                                  codeBlockActions={props.renderCodeBlock ? undefined : codeBlockActions()}
+                                  onCodeBlockAction={props.renderCodeBlock ? undefined : handleCodeBlockAction}
+                                  onLinkPress={
+                                    props.onLinkPress
+                                      ? (event) => props.onLinkPress!(event.url)
+                                      : undefined
+                                  }
+                                />
+                              );
+                            })}
                           </View>
                         );
                       })}

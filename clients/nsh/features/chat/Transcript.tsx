@@ -840,6 +840,13 @@ export function Transcript(props: {
           turns={() => adv.snapshot()?.history?.turns ?? []}
           readState={() => adv.snapshot()?.reads.history}
           onRetry={adv.onRetryInherited}
+          onLinkPress={handleStreamLinkPress}
+          renderImage={renderMarkdownImage}
+          renderCodeBlock={(block, key) =>
+            block.language?.toLowerCase() === "mermaid"
+              ? <MermaidBlock source={block.code} streaming={false} writer={chat.clipboardWriter} />
+              : renderCode(block, key)
+          }
         />
       </View>
     );

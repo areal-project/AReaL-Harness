@@ -22,10 +22,6 @@ import {
   X,
 } from "nsh-icon-lucide";
 import {
-  Alert,
-  AlertAction,
-  AlertDescription,
-  AlertTitle,
   Button,
   Empty,
   EmptyContent,
@@ -529,54 +525,64 @@ export function SidePane(props: SidePaneProps) {
         );
       }}
 
-      {/* 未决日志恢复横幅（仅在存在待恢复项时显示） */}
+      {/* 未决日志恢复横幅（纵向堆叠，避免窄宽下被挤成单字列） */}
       {() => {
         const s = view();
         if ((s.recoveryPhase === "idle" || s.recoveryPhase === "recovered") &&
             (s.sending || !s.pendingEntries.length)) return null;
         const dismissible = s.dismissibleRequestId;
+        const isRecovered = s.recoveryPhase === "recovered";
         return (
-          <View style={{ paddingLeft: 12, paddingRight: 12, paddingTop: 10 }}>
-            <Alert
-              variant={s.recoveryPhase === "recovered" ? "default" : "warning"}
-              icon="triangle-alert"
+          <View class="px-3 pt-2.5">
+            <View
               testID="side.recovery.banner"
+              role="alert"
+              class="flex-col gap-2 rounded-lg border border-border bg-surface px-3 py-2.5"
             >
-              <AlertTitle>{tr("Side chat recovery")}</AlertTitle>
-              <AlertDescription>
-                <Text testID="side.recovery.status">
-                  {statusText(s.recoveryMessage || "") || tr("Pending side-chat submission requires confirmation.")}
+              <View class="flex-row items-center gap-1.5">
+                <Icon
+                  icon={TriangleAlert}
+                  size={14}
+                  class={isRecovered ? "text-muted-foreground shrink-0" : "text-warning shrink-0"}
+                />
+                <Text class="flex-1 text-xs font-semibold text-foreground">
+                  {tr("Side chat recovery")}
                 </Text>
-              </AlertDescription>
-              {dismissible ? (
-                <Button variant="outline" size="xs" testID="side.recovery.dismiss"
-                  onPress={() => void controller.dismissPending(dismissible)}>
-                  {tr("Dismiss")}
-                </Button>
-              ) : null}
-              {s.pendingEntry ? (
-                <AlertAction>
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    testID="side.recovery.check"
-                    disabled={s.recoveryPhase === "recovering"}
-                    onPress={() => void controller.recoverPending(s.pendingEntry!.ledgerKey)}
-                  >
-                    {s.recoveryPhase === "recovering" ? tr("Recovering…") : tr("Check recovery")}
-                  </Button>
-                </AlertAction>
-              ) : null}
-            </Alert>
-            {s.pendingEntry && s.pendingEntries.length > 1 ? (
-              <View
-                style={{
-                  flexDirection: "row",
-                  flexWrap: "wrap",
-                  gap: 4,
-                  marginTop: 6,
-                }}
+              </View>
+              <Text
+                testID="side.recovery.status"
+                class="w-full text-xs text-muted-foreground"
               >
+                {statusText(s.recoveryMessage || "") || tr("Pending side-chat submission requires confirmation.")}
+              </Text>
+              {s.pendingEntry || dismissible ? (
+                <View class="flex-row flex-wrap items-center gap-1.5 pt-0.5">
+                  {s.pendingEntry ? (
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      testID="side.recovery.check"
+                      disabled={s.recoveryPhase === "recovering"}
+                      onPress={() => void controller.recoverPending(s.pendingEntry!.ledgerKey)}
+                    >
+                      {s.recoveryPhase === "recovering" ? tr("Recovering…") : tr("Check recovery")}
+                    </Button>
+                  ) : null}
+                  {dismissible ? (
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      testID="side.recovery.dismiss"
+                      onPress={() => void controller.dismissPending(dismissible)}
+                    >
+                      {tr("Dismiss")}
+                    </Button>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+            {s.pendingEntry && s.pendingEntries.length > 1 ? (
+              <View class="flex-row flex-wrap gap-1 mt-1.5">
                 {s.pendingEntries
                   .filter((entry) => entry.ledgerKey !== s.pendingEntry!.ledgerKey)
                   .map((entry) => (
