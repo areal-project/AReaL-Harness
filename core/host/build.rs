@@ -39,8 +39,8 @@ fn main() {
         }
     }
     std::fs::write(
-        std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("swarm.json"),
-        schemas.to_string(),
+        std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("swarm.rs"),
+        format!("{:?}", schemas.to_string()),
     )
     .unwrap();
 }

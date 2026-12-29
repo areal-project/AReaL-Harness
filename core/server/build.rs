@@ -18,6 +18,7 @@ fn is_source_input_path(path: &str) -> bool {
         || path == "rust-toolchain.toml"
         || path == "Makefile"
         || path == "core/host/src/schedule_store/schema.sql"
+        || path == "skills/native-swarm/SKILL.md"
         || matches!(path, ".cargo/config" | ".cargo/config.toml")
         || (path.starts_with("schemas/") && path.ends_with(".json"))
         || (path.starts_with("upstream/schemas/") && path.ends_with(".json"))

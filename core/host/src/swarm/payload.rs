@@ -1,7 +1,7 @@
 use super::*;
 use std::{path::Path, sync::LazyLock};
 static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/swarm.json"))).unwrap()
+    serde_json::from_str(include!(concat!(env!("OUT_DIR"), "/swarm.rs"))).unwrap()
 });
 static VALIDATORS: LazyLock<BTreeMap<String, jsonschema::Validator>> = LazyLock::new(|| {
     SCHEMA
