@@ -10,6 +10,7 @@ import {
   Bot,
   ChevronDown,
   ChevronRight,
+  Ellipsis,
   Folder,
   ListFilter,
   ListTodo,
@@ -25,6 +26,7 @@ import {
   Input,
   DropdownMenu,
   DropdownMenuCheckboxItem,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -124,7 +126,7 @@ export function Sidebar(props: {
       </View>
     );
   }
-  function menu(row: Row, rows: Row[], limit: number, manual: boolean, canRename: boolean) {
+  function menu(row: Row, rows: Row[], limit: number, manual: boolean, canRename: boolean): Parameters<typeof RowMenu>[0]["items"] {
     const item = (direction: "up" | "down") => {
       const adjacent = rows[rows.indexOf(row) + (direction === "up" ? -1 : 1)];
       return {
@@ -339,10 +341,27 @@ export function Sidebar(props: {
                 </Text>
               </BaseButton>
             );
-            return props.manage && !props.busy ? (
-              <RowMenu trigger={trigger} items={menu(row, rows, limit, mode === "manual", !!g.project.alias)} />
-            ) : (
-              trigger
+            if (!props.manage || props.busy) return trigger;
+            const actions = menu(row, rows, limit, mode === "manual", !!g.project.alias);
+            const context = <RowMenu trigger={trigger} items={actions} />;
+            if (!selected) return context;
+            return (
+              <View style={{ flexDirection: "row", alignItems: "center" }}>
+                <View style={{ flex: 1, minWidth: 0 }}>{context}</View>
+                <DropdownMenu placement="bottom" align="end" trigger={
+                  <Button variant="ghost" size="xs" iconOnly
+                    testID={"sidebar.actions/" + encodeURIComponent(id) + "/" + encodeURIComponent(row.summary.id)}
+                    accessibilityLabel={tr("More options") + " · " + row.title}>
+                    <Icon icon={Ellipsis} size={14} class={iconClassFor(scheme, "muted")} />
+                  </Button>
+                }>
+                  {actions.map(action => (
+                    <DropdownMenuItem disabled={action.disabled} onSelect={action.onSelect}>
+                      {action.label}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenu>
+              </View>
             );
           })}
         {!closed && rows.length > visible.length && (

@@ -68,3 +68,25 @@ test("rename editor cancels with Escape and submits a trimmed title with Enter",
   await app.submit("id:sidebar.rename.input");
   await app.waitFor("Submitted After");
 });
+
+test("production row actions open rename by keyboard and offer reversible archive", async () => {
+  const app = await open("./ThreadRenameProbe.tsx", { platform: "macos", width: 460, height: 600 });
+  await app.waitFor("id:sidebar.thread/p/t");
+  await app.press("id:sidebar.actions/p/t");
+  await app.press("Rename");
+  await app.waitFor("id:sidebar.rename.input");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:sidebar.rename.input", { state: "gone" });
+  await app.press("id:sidebar.actions/p/t");
+  await app.press("Archive");
+  await app.waitFor("Submitted archive");
+});
+
+test("right click Rename gives the editor focus without clicking the input", async () => {
+  const app = await open("./ThreadRenameProbe.tsx", { platform: "macos", width: 460, height: 600 });
+  await app.rightClick("id:sidebar.thread/p/t");
+  await app.press("Rename");
+  await app.waitFor("id:sidebar.rename.input");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:sidebar.rename.input", { state: "gone" });
+});
