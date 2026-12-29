@@ -553,45 +553,74 @@ async fn session_send_on_settled_goals_uses_ordinary_admission() {
         .await;
 }
 
-// 发送在入队前异步读取日志。只有本次请求真正占据 FIFO 槽位，才可放行下一条发送或建会回包。
-async fn dispatch_queued(
-    mut session: Session,
-    request: Value,
-) -> tokio::task::JoinHandle<(Session, Result<Value>)> {
-    let project = unique_project_alias(
-        session.bindings().unwrap(),
-        request["context"]["projectId"].as_str().unwrap(),
-    )
-    .unwrap();
-    let entry = session
-        .host
-        .gateway
-        .get_pending_creation(
-            &session.host_peer,
-            &session.peer,
-            &project,
-            request["params"]["creationCommandId"].as_str().unwrap(),
+use admission::dispatch_queued;
+
+mod admission {
+    use super::*;
+    use futures_util::FutureExt;
+
+    // 暂扣回包的所有权跟随观察结果。单次让步不能解锁回包或下一条追发。
+    struct Admission(CoreCall);
+
+    impl Admission {
+        fn release(self) -> CoreCall {
+            self.0
+        }
+    }
+
+    pub(super) async fn after_join(
+        held: CoreCall,
+        waiter: tokio::sync::futures::Notified<'_>,
+    ) -> CoreCall {
+        let joined = waiter.map(move |()| Admission(held));
+        let admitted = tokio::time::timeout(Duration::from_secs(5), joined)
+            .await
+            .expect("second send did not join the capabilities flight");
+        admitted.release()
+    }
+
+    // 发送在入队前异步读取日志。只有本次请求真正占据 FIFO 槽位，才可放行下一条发送或建会回包。
+    pub(super) async fn dispatch_queued(
+        held: CoreCall,
+        mut session: Session,
+        request: Value,
+    ) -> (CoreCall, tokio::task::JoinHandle<(Session, Result<Value>)>) {
+        let project = unique_project_alias(
+            session.bindings().unwrap(),
+            request["context"]["projectId"].as_str().unwrap(),
         )
         .unwrap();
-    let command = request["commandId"].as_str().unwrap().to_owned();
-    let mut sending = Box::pin(async move {
-        let result = session.request(&request).await;
-        (session, result)
-    });
-    let queued = std::future::poll_fn(|cx| {
-        if let std::task::Poll::Ready((_, result)) = sending.as_mut().poll(cx) {
-            panic!("send completed before enqueue: {result:?}");
-        }
-        if entry.fifo.borrow().iter().any(|(id, _)| id == &command) {
-            std::task::Poll::Ready(())
-        } else {
-            std::task::Poll::Pending
-        }
-    });
-    tokio::time::timeout(Duration::from_secs(5), queued)
-        .await
-        .expect("send never entered creation FIFO");
-    tokio::task::spawn_local(sending)
+        let entry = session
+            .host
+            .gateway
+            .get_pending_creation(
+                &session.host_peer,
+                &session.peer,
+                &project,
+                request["params"]["creationCommandId"].as_str().unwrap(),
+            )
+            .unwrap();
+        let command = request["commandId"].as_str().unwrap().to_owned();
+        let mut sending = Box::pin(async move {
+            let result = session.request(&request).await;
+            (session, result)
+        });
+        let mut held = Some(held);
+        let queued = std::future::poll_fn(|cx| {
+            if let std::task::Poll::Ready((_, result)) = sending.as_mut().poll(cx) {
+                panic!("send completed before enqueue: {result:?}");
+            }
+            if entry.fifo.borrow().iter().any(|(id, _)| id == &command) {
+                std::task::Poll::Ready(Admission(held.take().unwrap()))
+            } else {
+                std::task::Poll::Pending
+            }
+        });
+        let admitted = tokio::time::timeout(Duration::from_secs(5), queued)
+            .await
+            .expect("send never entered creation FIFO");
+        (admitted.release(), tokio::task::spawn_local(sending))
+    }
 }
 
 fn creation_queue_caps() -> Value {
@@ -684,8 +713,8 @@ async fn pending_creation_fifo_binding_admits_in_strict_order_with_real_engine()
             let start_call = f.call("areal/thread/start").await;
 
             // 2. 在 C0 尚未返回 threadId 时，并发派发 C1 和 C2 绑定到 creationCommandId = C0。
-            let mut sending1 = dispatch_queued(f.session("a"), send1_req.clone()).await;
-            let mut sending2 = dispatch_queued(f.session("a"), send2_req.clone()).await;
+            let (start_call, mut sending1) = dispatch_queued(start_call, f.session("a"), send1_req.clone()).await;
+            let (start_call, mut sending2) = dispatch_queued(start_call, f.session("a"), send2_req.clone()).await;
 
             // 3. C0 在真实 Engine 中建会并回包。
             let created_thread = engine
@@ -792,7 +821,8 @@ async fn pending_creation_failure_propagates_cleanly_to_bound_sends() {
             f.call("areal/capabilities").await.reply(caps);
             let start_call = f.call("areal/thread/start").await;
 
-            let sending1 = dispatch_queued(f.session("a"), send1_req.clone()).await;
+            let (start_call, sending1) =
+                dispatch_queued(start_call, f.session("a"), send1_req.clone()).await;
 
             // 模拟 Core 明确拒绝建会（noMutation）。
             start_call
@@ -862,8 +892,8 @@ async fn pending_creation_cross_device_same_command_id_never_collides() {
             let start_b = f.call("areal/thread/start").await;
 
             // 两个设备的追发消息都在各自建会未完成前挂起。
-            let mut sending_a = dispatch_queued(f.session("a"), send_a_req).await;
-            let mut sending_b = dispatch_queued(f.session("b"), send_b_req).await;
+            let (start_a, mut sending_a) = dispatch_queued(start_a, f.session("a"), send_a_req).await;
+            let (start_b, mut sending_b) = dispatch_queued(start_b, f.session("b"), send_b_req).await;
 
             // 先结算 A，再结算 B（复现旧实现中 B 后结算覆写 A 的 threadId 的跨设备路由漏洞）。
             let thread_a = engine
@@ -967,8 +997,10 @@ async fn pending_creation_generation_drift_rejects_waiting_send() {
             let start_call = f.call("areal/thread/start").await;
 
             // send1 和 send2 都在代际 G1("core-generation") 下挂起等待 C0。
-            let sending1 = dispatch_queued(f.session("a"), send1_req).await;
-            let sending2 = dispatch_queued(f.session("a"), send2_req).await;
+            let (start_call, sending1) =
+                dispatch_queued(start_call, f.session("a"), send1_req).await;
+            let (start_call, sending2) =
+                dispatch_queued(start_call, f.session("a"), send2_req).await;
 
             // C0 建会完成；send1 进入队首并命中能力缓存后向 Core 发 observe，同时 send2 仍在 FIFO 队内等待。
             start_call.reply(json!({"thread": {"id": "thread-g1"}}));
@@ -1712,9 +1744,7 @@ async fn capabilities_cache_collapses_sends_never_caches_error_and_refreshes_on_
             let mut fut_b = Fixture::dispatch(f.session("b"), send_b);
             let held_caps = f.call("areal/capabilities").await;
             caps_fetches += 1;
-            tokio::time::timeout(Duration::from_secs(5), joined)
-                .await
-                .expect("second send did not join the capabilities flight");
+            let held_caps = admission::after_join(held_caps, joined).await;
             assert!(f.calls.try_recv().is_err());
             held_caps.reply(caps.clone());
 
@@ -2050,11 +2080,11 @@ async fn pending_creation_fifo_binding_with_one_rtt_first_message_and_real_engin
             let start_call = f.call("areal/thread/start").await;
 
             // 2. C0 尚未返回 threadId 时，并发追发 "2" 与 "3" 绑定到 creationCommandId = C0。
-            let mut sending2 = dispatch_queued(
+            let (start_call, mut sending2) = dispatch_queued(start_call,
                 Session::local(f.host.clone(), "local-fifo-1".into()).unwrap(),
                 send2_req,
             ).await;
-            let mut sending3 = dispatch_queued(
+            let (start_call, mut sending3) = dispatch_queued(start_call,
                 Session::local(f.host.clone(), "local-fifo-2".into()).unwrap(),
                 send3_req,
             ).await;
@@ -2389,7 +2419,7 @@ async fn conflicting_retry_does_not_poison_in_flight_pending_creation_or_queued_
                 create_req,
             );
             let status_call = f.call("areal/server/status").await;
-            let mut sending2 = dispatch_queued(
+            let (status_call, mut sending2) = dispatch_queued(status_call,
                 Session::local(f.host.clone(), "local-c0-followup".into()).unwrap(),
                 send2_req,
             ).await;
