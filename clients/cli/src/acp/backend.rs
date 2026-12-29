@@ -5,6 +5,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use areal_config::{ConfigInputs, ConfigOverrides, ConfigSource};
+use areal_local_service::storage;
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -12,7 +13,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     ffi::OsString,
-    fs::{File, OpenOptions},
+    fs::File,
     future::Future,
     io::Write,
     path::{Path, PathBuf},
@@ -20,7 +21,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::Mutex;
+use tokio::{sync::Mutex, time::Instant};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -38,7 +39,7 @@ pub trait WorkspaceConnector: Send + Sync {
         Box::pin(async {})
     }
 
-    fn shutdown<'a>(&'a self) -> BoxFuture<'a, Result<()>>;
+    fn shutdown<'a>(&'a self, deadline: Instant) -> BoxFuture<'a, Result<()>>;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -169,12 +170,24 @@ impl UnresolvedShutdownMarker {
         connected_generation: &str,
         data_dir: &Path,
     ) -> Result<bool> {
-        if connected_generation != self.generation {
+        let current = connected_generation == self.generation;
+        // taskActive 只记录所有权；一旦写入停止意图，即使传输丢失也只能读原回执。
+        if self.state == "taskActive" && !current {
+            api.wait_released(&self.generation, &self.request_id)
+                .await?;
             std::fs::remove_file(data_dir.join("acp-host-unresolved.json"))?;
-            return Ok(false);
+        } else {
+            settle_stop(
+                api,
+                &self.request_id,
+                &self.generation,
+                data_dir,
+                Instant::now() + Duration::from_secs(5),
+                self.state == "taskActive",
+            )
+            .await?;
         }
-        stop_owned_host_and_verify(api, &self.request_id, &self.generation, data_dir).await?;
-        Ok(true)
+        Ok(current)
     }
 }
 
@@ -351,8 +364,16 @@ impl Backend {
         }
     }
 
-    pub async fn shutdown(&self) -> Result<()> {
-        self.connector.shutdown().await
+    pub fn record_unresolved(&self, records: &[Value]) -> Result<()> {
+        let path = self
+            .sessions_dir()?
+            .with_file_name("unresolved")
+            .join(format!("{}.json", uuid::Uuid::new_v4()));
+        write_json_atomic(&path, &records)
+    }
+
+    pub async fn shutdown(&self, deadline: Instant) -> Result<()> {
+        self.connector.shutdown(deadline).await
     }
 
     pub async fn connect_workspace(
@@ -521,7 +542,11 @@ trait HostStopApi: Send + Sync {
 
     fn operation_offline(&self, request_id: &str) -> Result<Option<Value>>;
 
-    fn wait_released<'a>(&'a self, generation: &'a str) -> BoxFuture<'a, Result<()>>;
+    fn wait_released<'a>(
+        &'a self,
+        generation: &'a str,
+        request_id: &'a str,
+    ) -> BoxFuture<'a, Result<()>>;
 }
 
 struct LiveHostStopApi {
@@ -529,6 +554,19 @@ struct LiveHostStopApi {
     host_home: PathBuf,
 }
 
+impl LiveHostStopApi {
+    fn verify(&self, receipt: Value, id: &str) -> Result<Value> {
+        ensure!(
+            receipt["requestId"] == id && receipt["hostId"] == self.client.identity().host_id,
+            "isolated Host stop receipt identity mismatch"
+        );
+        ensure!(
+            receipt["generation"].is_string(),
+            "missing Host receipt generation"
+        );
+        Ok(receipt)
+    }
+}
 impl HostStopApi for LiveHostStopApi {
     fn stop<'a>(
         &'a self,
@@ -536,171 +574,133 @@ impl HostStopApi for LiveHostStopApi {
         expected_generation: &'a str,
     ) -> BoxFuture<'a, Result<Value>> {
         Box::pin(async move {
-            self.client
+            let receipt = self
+                .client
                 .stop(
                     request_id,
                     expected_generation,
                     areal_host::StopStrategy::Cancel,
                 )
-                .await
+                .await?;
+            self.verify(receipt, request_id)
         })
     }
 
     fn operation<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<Option<Value>>> {
-        Box::pin(async move { self.client.operation(request_id).await })
+        Box::pin(async move {
+            self.client
+                .operation(request_id)
+                .await?
+                .map(|r| self.verify(r, request_id))
+                .transpose()
+        })
     }
 
     fn operation_offline(&self, request_id: &str) -> Result<Option<Value>> {
-        self.client.operation_offline(request_id)
+        self.client
+            .operation_offline(request_id)?
+            .map(|r| self.verify(r, request_id))
+            .transpose()
     }
 
-    fn wait_released<'a>(&'a self, generation: &'a str) -> BoxFuture<'a, Result<()>> {
+    fn wait_released<'a>(
+        &'a self,
+        generation: &'a str,
+        request_id: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
         let host_home = self.host_home.clone();
         let gen_str = generation.to_owned();
         Box::pin(async move {
             let uuid = uuid::Uuid::parse_str(&gen_str)
                 .with_context(|| format!("invalid Host generation UUID: {gen_str}"))?;
-            areal_host::wait_released(&host_home, uuid).await
+            areal_host::wait_released_for_stop(
+                &host_home,
+                uuid,
+                &self.client.identity().host_id,
+                Some(request_id),
+            )
+            .await
         })
     }
 }
 
-/// 在持有独占租约锁期间执行隔离 Host 停止、在统一总截止时间内对账原始 `requestId` 回执，
-/// 并通过 `areal_host::wait_released` 核实原代 `host.lock` 已彻底释放后才放锁。
-async fn stop_owned_host_and_verify(
+// 首次停止须先持久化意图，恢复只能按原请求读回执，两个阶段共享调用者的截止时间。
+async fn settle_stop(
     api: &dyn HostStopApi,
     request_id: &str,
     owned_generation: &str,
     data_dir: &Path,
+    deadline: Instant,
+    dispatch: bool,
 ) -> Result<()> {
-    stop_owned_host_and_verify_with_timeout(
-        api,
-        request_id,
-        owned_generation,
-        data_dir,
-        Duration::from_secs(5),
-    )
-    .await
-}
+    use tokio::time::{Instant, timeout_at};
+    let path = data_dir.join("acp-host-unresolved.json");
 
-async fn stop_owned_host_and_verify_with_timeout(
-    api: &dyn HostStopApi,
-    request_id: &str,
-    owned_generation: &str,
-    data_dir: &Path,
-    reconcile_timeout: Duration,
-) -> Result<()> {
-    let marker_path = data_dir.join("acp-host-unresolved.json");
-    let deadline = tokio::time::Instant::now() + reconcile_timeout;
-    let remaining = || deadline.saturating_duration_since(tokio::time::Instant::now());
-
-    let mut receipt = match tokio::time::timeout(
-        remaining().max(Duration::from_millis(1)),
-        api.stop(request_id, owned_generation),
-    )
-    .await
-    {
-        Ok(Ok(value)) => Some(value),
-        Ok(Err(error)) => {
-            eprintln!(
-                "AReaL ACP: isolated Host stop transport error (requestId={request_id}, generation={owned_generation}): {error:#}"
-            );
-            None
-        }
-        Err(_) => {
-            eprintln!(
-                "AReaL ACP: isolated Host stop call timed out (requestId={request_id}, generation={owned_generation})"
-            );
-            None
-        }
+    let mut marker = UnresolvedShutdownMarker {
+        request_id: request_id.into(),
+        generation: owned_generation.into(),
+        state: "admissionUnknown".into(),
+        message: String::new(),
     };
-
-    // 若返回丢失或处于未决状态（含持续返回 Some(admissionUnknown)），统一受总 deadline 约束并退避重试，绝不死循环。
+    let mut receipt = if dispatch {
+        ensure!(
+            Instant::now() < deadline,
+            "private Host shutdown deadline reached"
+        );
+        write_json_atomic(&path, &marker)?;
+        timeout_at(deadline, api.stop(request_id, owned_generation))
+            .await
+            .ok()
+            .and_then(Result::ok)
+    } else {
+        None
+    };
     loop {
-        let state = receipt
-            .as_ref()
-            .and_then(|r| r["state"].as_str())
-            .unwrap_or("unknown");
-        if matches!(
-            state,
-            "completed" | "blocked" | "settlementIncomplete" | "rejected"
-        ) {
-            break;
-        }
-        let rem = remaining();
-        if rem.is_zero() {
-            break;
-        }
-        if let Ok(Ok(Some(op))) = tokio::time::timeout(rem, api.operation(request_id)).await {
-            receipt = Some(op);
-            let op_state = receipt
-                .as_ref()
-                .and_then(|r| r["state"].as_str())
-                .unwrap_or("unknown");
-            if matches!(
-                op_state,
-                "completed" | "blocked" | "settlementIncomplete" | "rejected"
-            ) {
-                break;
-            }
-        } else if let Ok(Some(op)) = api.operation_offline(request_id) {
-            receipt = Some(op);
-            let op_state = receipt
-                .as_ref()
-                .and_then(|r| r["state"].as_str())
-                .unwrap_or("unknown");
-            if matches!(
-                op_state,
-                "completed" | "blocked" | "settlementIncomplete" | "rejected"
-            ) {
-                break;
-            }
-        }
-        let rem_after = remaining();
-        if rem_after.is_zero() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50).min(rem_after)).await;
-    }
-
-    let state = receipt
-        .as_ref()
-        .and_then(|r| r["state"].as_str())
-        .unwrap_or("admissionUnknown")
-        .to_owned();
-    let message = receipt
-        .as_ref()
-        .and_then(|r| r["message"].as_str())
-        .unwrap_or("isolated Host stop did not reach completed state")
-        .to_owned();
-
-    if state == "completed" {
-        // 使用 Host 官方 `wait_released` 核实原代 `host.lock` 已释放且干净退出代际已落盘，不以套接字失败误判释放。
-        if let Err(error) = api.wait_released(owned_generation).await {
-            let marker = UnresolvedShutdownMarker {
-                request_id: request_id.to_owned(),
-                generation: owned_generation.to_owned(),
-                state: "releaseUnconfirmed".into(),
-                message: format!("{error:#}"),
-            };
-            let _ = write_json_atomic(&marker_path, &marker);
-            bail!(
-                "isolated Host release unconfirmed (requestId={request_id}, generation={owned_generation}, state=releaseUnconfirmed): {error:#}"
+        if let Some(r) = receipt.take() {
+            ensure!(
+                r.get("generation").is_none_or(|g| g == owned_generation),
+                "isolated Host stop generation mismatch"
             );
+            match r["state"].as_str() {
+                Some("completed") => {
+                    marker.state = "releaseUnconfirmed".into();
+                    write_json_atomic(&path, &marker)?;
+                    timeout_at(deadline, api.wait_released(owned_generation, request_id))
+                        .await
+                        .context("isolated Host release unconfirmed")??;
+                    std::fs::remove_file(path)?;
+                    return Ok(());
+                }
+                Some(state @ ("blocked" | "settlementIncomplete" | "rejected")) => {
+                    marker.state = state.into();
+                    break;
+                }
+                _ => (),
+            }
         }
-        let _ = std::fs::remove_file(&marker_path);
-        return Ok(());
+        if Instant::now() >= deadline {
+            break;
+        }
+        receipt = timeout_at(deadline, api.operation(request_id))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .flatten()
+            .or_else(|| api.operation_offline(request_id).ok().flatten());
+        if receipt.as_ref().is_none_or(|r| {
+            !matches!(
+                r["state"].as_str(),
+                Some("completed" | "blocked" | "settlementIncomplete" | "rejected")
+            )
+        }) {
+            tokio::time::sleep_until(deadline.min(Instant::now() + Duration::from_millis(50)))
+                .await;
+        }
     }
-
-    let marker = UnresolvedShutdownMarker {
-        request_id: request_id.to_owned(),
-        generation: owned_generation.to_owned(),
-        state: state.clone(),
-        message: message.clone(),
-    };
-    let _ = write_json_atomic(&marker_path, &marker);
+    write_json_atomic(&path, &marker)?;
     bail!(
-        "isolated Host shutdown unresolved (requestId={request_id}, generation={owned_generation}, state={state}): {message}"
+        "isolated Host shutdown unresolved (requestId={request_id}, generation={owned_generation}, state={})",
+        marker.state
     )
 }
 
@@ -774,6 +774,39 @@ fn write_deterministic_mcp_extensions(
     }
 }
 
+fn private_home(data: &Path) -> Result<PathBuf> {
+    let home = data.join("host-home");
+    ensure!(
+        storage::canonical_pending(&home)? == home
+            && storage::canonical_pending(&data.join("state"))? == data.join("state"),
+        "private ACP directories cannot be aliases"
+    );
+    for shared in [
+        Some(areal_local_service::raw_home()?),
+        std::env::var_os("AREAL_HARNESS_HOME").map(PathBuf::from),
+        std::env::home_dir().map(|d| d.join(".areal")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        ensure!(
+            home != storage::canonical_pending(&shared)?,
+            "private ACP home aliases shared Host"
+        );
+    }
+    Ok(home)
+}
+async fn check_private_host(client: &areal_host::Client, data: &Path, lease: &File) -> Result<()> {
+    ensure!(
+        private_home(data)? == client.home(),
+        "private ACP Host identity changed"
+    );
+    let projects = client.list().await?;
+    ensure!(projects.iter().all(|r| r.source==areal_host::ProjectSource::Cli && r.data_dir==data.join("state")),
+        "private Host has foreign registrations");
+    storage::check_lock_identity(lease, &data.join("acp-host.lock"))
+}
+
 impl HostConnector {
     fn effective_config_path(&self, cwd: &Path) -> Option<PathBuf> {
         let env: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
@@ -807,25 +840,75 @@ impl HostConnector {
             }
             // 在激活隔离 Host 前获取独占目录租约，避免第二个进程复用并强停第一个进程的隔离 Host。
             std::fs::create_dir_all(data_dir)?;
+            let canonical = data_dir.canonicalize()?;
+            let data_dir = &canonical;
+            let host_home = private_home(data_dir)?;
             let lease_path = data_dir.join("acp-host.lock");
-            let lease = OpenOptions::new()
-                .read(true)
-                .write(true)
+            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+            let lease = std::fs::OpenOptions::new()
                 .create(true)
                 .truncate(false)
+                .read(true)
+                .write(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
                 .open(&lease_path)?;
+            let meta = lease.metadata()?;
+            ensure!(
+                meta.is_file() && meta.uid() == unsafe { libc::geteuid() },
+                "invalid ACP lease owner"
+            );
             lease.try_lock_exclusive().with_context(|| {
                 format!(
                     "data-dir is already owned by another active areal-harness acp process: {}",
                     data_dir.display()
                 )
             })?;
-            let host_home = data_dir.join("host-home");
+            storage::check_lock_identity(&lease, &lease_path)?;
             // 若上次隔离停止未确认完成且同代 Host 仍在运行，在接管前先核实并清理残留代际。
             let marker_path = data_dir.join("acp-host-unresolved.json");
             let marker = UnresolvedShutdownMarker::read(data_dir)?;
             // 以最终连接的代际为准，瞬时连接失败不能清除旧任务的停止记录。
-            let mut client = areal_host::Client::connect_or_start_at(host_home.clone()).await?;
+            let running = host_home.join("host.lock").exists()
+                && !storage::available(&host_home.join("host.lock"))?;
+            let mut marker = marker;
+            if !running && let Some(previous) = marker.take() {
+                // 先在离线原代上核实回执，不能为了读取未知停止结果而启动后继。
+                let identity: String = storage::read(&host_home.join("host/identity.json"))?;
+                if previous.state != "taskActive" {
+                    let receipt = areal_host::operation_offline(&host_home, &previous.request_id)?
+                        .context("previous ACP Host stop remains unresolved")?;
+                    ensure!(
+                        receipt["state"] == "completed"
+                            && receipt["generation"] == previous.generation
+                            && receipt["hostId"] == identity
+                            && receipt["requestId"] == previous.request_id,
+                        "previous ACP Host stop is unconfirmed"
+                    );
+                }
+                areal_host::wait_released_for_stop(
+                    &host_home,
+                    previous.generation.parse()?,
+                    &identity,
+                    Some(&previous.request_id),
+                )
+                .await?;
+                std::fs::remove_file(&marker_path)?;
+            }
+            let mut client = if running {
+                let prior = marker
+                    .as_ref()
+                    .context("refusing to adopt a running Host without ACP ownership")?;
+                let client = areal_host::Client::connect_at(host_home.clone()).await?;
+                ensure!(
+                    prior.generation == client.identity().generation,
+                    "refusing to adopt a successor Host"
+                );
+                client
+            } else {
+                areal_host::Client::connect_or_start_at(host_home.clone()).await?
+            };
+            check_private_host(&client, data_dir, &lease).await?;
             if let Some(marker) = marker {
                 let api = LiveHostStopApi {
                     client: client.clone(),
@@ -836,12 +919,13 @@ impl HostConnector {
                     .await?
                 {
                     client = areal_host::Client::connect_or_start_at(host_home.clone()).await?;
+                    check_private_host(&client, data_dir, &lease).await?;
                 }
             }
             let owned_generation = client.identity().generation.clone();
             let stop_request_id = uuid::Uuid::new_v4().to_string();
-            if !self.options.task_credential_command.is_empty() {
-                // 在交付凭据前记录本代退出请求。进程意外终止后，下个租约持有者先清理旧代。
+            {
+                // 在项目激活前记录私有代际，异常退出后也须先对账。
                 write_json_atomic(
                     &marker_path,
                     &UnresolvedShutdownMarker {
@@ -867,20 +951,23 @@ impl HostConnector {
 }
 
 impl WorkspaceConnector for HostConnector {
-    fn shutdown<'a>(&'a self) -> BoxFuture<'a, Result<()>> {
+    fn shutdown<'a>(&'a self, deadline: Instant) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let owned = self.isolated_host.lock().await.take();
             if let Some(owned) = owned {
+                check_private_host(&owned.client, &owned.data_dir, &owned._lease).await?;
                 let api = LiveHostStopApi {
                     client: owned.client,
                     host_home: owned.host_home,
                 };
                 // 租约锁在停止回执核实与目标代际进程退出后才释放。
-                let result = stop_owned_host_and_verify(
+                let result = settle_stop(
                     &api,
                     &owned.stop_request_id,
                     &owned.owned_generation,
                     &owned.data_dir,
+                    deadline,
+                    true,
                 )
                 .await;
                 drop(owned._lease);
@@ -1224,6 +1311,7 @@ pub struct ThreadConfigPatch<'a> {
     pub no_session_name: Option<bool>,
     pub mode: &'a str,
     pub perm_caps: CorePermissionCapabilities,
+    pub reset_model: bool,
     pub model_ref: Option<&'a Value>,
     pub reasoning_effort: Option<&'a str>,
 }
@@ -1284,6 +1372,8 @@ pub async fn configure_thread(rpc: &RpcClient, patch: ThreadConfigPatch<'_>) -> 
     });
     if let Some(model) = patch.model_ref {
         payload["model"] = model.clone();
+    } else if patch.reset_model {
+        payload["resetModel"] = json!(true);
     }
     if let Some(effort) = patch.reasoning_effort {
         let value = if effort == "default" {
@@ -1919,7 +2009,11 @@ models = [{ id = "beta" }]
             Ok(self.offline_result.try_lock().ok().and_then(|g| g.clone()))
         }
 
-        fn wait_released<'a>(&'a self, _generation: &'a str) -> BoxFuture<'a, Result<()>> {
+        fn wait_released<'a>(
+            &'a self,
+            _generation: &'a str,
+            _request_id: &'a str,
+        ) -> BoxFuture<'a, Result<()>> {
             let ok = self.release_ok.load(std::sync::atomic::Ordering::SeqCst);
             Box::pin(async move {
                 if ok {
@@ -1961,6 +2055,23 @@ models = [{ id = "beta" }]
         assert_eq!(*api.reconciled_ids.lock().await, ["original-stop"]);
         assert!(!path.exists());
 
+        let pending = UnresolvedShutdownMarker {
+            state: "admissionUnknown".into(),
+            ..marker.clone()
+        };
+        write_json_atomic(&path, &pending).unwrap();
+        *api.stop_result.lock().await = Some(Err(anyhow::anyhow!("must not dispatch again")));
+        api.release_ok
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(pending.recover(&api, "old", data).await.is_err());
+        assert!(api.stop_result.lock().await.is_some());
+        assert_eq!(
+            UnresolvedShutdownMarker::read(data).unwrap().unwrap().state,
+            "releaseUnconfirmed"
+        );
+        assert!(marker.recover(&api, "successor", data).await.is_err());
+        assert!(path.exists());
+
         std::fs::write(&path, b"{").unwrap();
         assert!(UnresolvedShutdownMarker::read(data).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"{");
@@ -1980,9 +2091,16 @@ models = [{ id = "beta" }]
             release_ok: std::sync::atomic::AtomicBool::new(false),
             reconciled_ids: Mutex::new(Vec::new()),
         };
-        let err = stop_owned_host_and_verify(&incomplete_api, "req-stop-1", "gen-1", dir.path())
-            .await
-            .unwrap_err();
+        let err = settle_stop(
+            &incomplete_api,
+            "req-stop-1",
+            "gen-1",
+            dir.path(),
+            Instant::now() + Duration::from_secs(5),
+            true,
+        )
+        .await
+        .unwrap_err();
         let msg = format!("{err:#}");
         assert!(
             msg.contains("req-stop-1")
@@ -2006,12 +2124,13 @@ models = [{ id = "beta" }]
             reconciled_ids: Mutex::new(Vec::new()),
         };
         let t0 = std::time::Instant::now();
-        let err2 = stop_owned_host_and_verify_with_timeout(
+        let err2 = settle_stop(
             &stuck_unknown_api,
             "req-stop-loop",
             "gen-loop",
             dir.path(),
-            Duration::from_millis(200),
+            Instant::now() + Duration::from_millis(200),
+            true,
         )
         .await
         .unwrap_err();
@@ -2031,9 +2150,16 @@ models = [{ id = "beta" }]
             release_ok: std::sync::atomic::AtomicBool::new(true),
             reconciled_ids: Mutex::new(Vec::new()),
         };
-        stop_owned_host_and_verify(&reconciled_api, "req-stop-2", "gen-2", dir.path())
-            .await
-            .unwrap();
+        settle_stop(
+            &reconciled_api,
+            "req-stop-2",
+            "gen-2",
+            dir.path(),
+            Instant::now() + Duration::from_secs(5),
+            true,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             *reconciled_api.reconciled_ids.lock().await,
             vec!["req-stop-2"]
@@ -2042,7 +2168,7 @@ models = [{ id = "beta" }]
 
         // Case 4: Real `areal_host::wait_released` with NO socket while `host.lock` is still held waits for lock release!
         #[cfg(unix)]
-        use std::os::unix::fs::OpenOptionsExt as _;
+        use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt as _};
         let lock_dir = dir.path().join("host-home");
         std::fs::create_dir_all(lock_dir.join("host")).unwrap();
         let gen_uuid = uuid::Uuid::new_v4();

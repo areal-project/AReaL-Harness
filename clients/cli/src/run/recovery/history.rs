@@ -1,19 +1,11 @@
 use super::*;
+use crate::acp::history::{continuation, fragment_end};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, io};
 
 async fn page(rpc: &Rpc, session: &str, cursor: Option<&str>) -> Result<Value> {
     rpc.call("areal/conversation/history", json!({"threadId":session,"view":"own","cursor":cursor,"maxBytes":areal_protocol::desktop::MAX_HISTORY_PAGE_BYTES})).await
-}
-
-fn continuation(window: &Value, snapshot: &str) -> Result<Option<String>> {
-    ensure!(window["snapshotId"] == snapshot, "history snapshot changed");
-    match (window.get("nextCursor"), window["complete"].as_bool()) {
-        (Some(Value::Null), Some(true)) => Ok(None),
-        (Some(Value::String(s)), Some(false)) if !s.is_empty() => Ok(Some(s.clone())),
-        _ => bail!("invalid history continuation"),
-    }
 }
 
 #[derive(Deserialize)]
@@ -139,17 +131,9 @@ async fn fragment(
         let Value::String(bytes) = f["text"].take() else {
             bail!("missing history fragment text")
         };
-        let end = offset
-            .checked_add(bytes.len() as u64)
-            .context("fragment length overflow")?;
+        let end = fragment_end(f, offset, total, bytes.len())?;
         ensure!(
-            !bytes.is_empty()
-                && f["version"] == version
-                && f["totalBytes"].as_u64() == Some(total)
-                && f["offsetUtf8"].as_u64() == Some(offset)
-                && f["nextOffsetUtf8"].as_u64() == Some(end)
-                && end <= total
-                && (end == total) == next.is_none(),
+            f["version"] == version && (end == total) == next.is_none(),
             "invalid history fragment bounds"
         );
         hash.update(bytes.as_bytes());

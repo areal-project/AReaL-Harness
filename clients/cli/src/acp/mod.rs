@@ -1,5 +1,6 @@
 //! ACP v1（Agent Client Protocol）stdio JSON-RPC 2.0 服务端入口。
 mod backend;
+pub(crate) mod history;
 pub mod protocol;
 mod server;
 mod session_ops;
