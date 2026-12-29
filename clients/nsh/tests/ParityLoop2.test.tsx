@@ -293,9 +293,12 @@ async function expectReceipt(app: Awaited<ReturnType<typeof open>>) {
 test("Projectless catalog rejection is retryable and matches provider and model", async () => {
   const app = await emptyApp("catalogFail");
   await app.waitFor("id:projectless.catalog.error");
+  expect(app.viewStyle("id:projectless.catalog.retry")?.backgroundColor?.slice(0, 7)).toBe(surfacePalette("light").accent);
   await app.press("id:projectless.catalog.retry");
   await app.waitFor("Provider two");
   expect(app.texts()).not.toContain("Provider one");
+  expect(app.count("id:projectless.catalog.notice")).toBe(0);
+  expect(app.count("id:projectless.modelLabel")).toBe(1);
 });
 
 for (const scenario of ["empty", "unavailable"]) {
@@ -304,7 +307,45 @@ for (const scenario of ["empty", "unavailable"]) {
     await app.waitFor("id:projectless.catalog." + scenario);
     await app.type("id:projectless.composer.input", "wait");
     expect(app.accessibility("id:projectless.composer.send")?.disabled).toBe(true);
+    await app.press("id:projectless.catalog.settings");
+    await app.waitFor("id:settings.models.workbench");
+    await app.waitFor("id:settings.models.provider.anthropic");
+    expect(app.texts()).toContain("No project selected");
   });
+}
+
+for (const locale of ["en", "zh-CN"]) {
+  for (const scenario of ["empty", "unavailable", "catalogFail"]) {
+    test("Narrow projectless notice and menu stay separate " + locale + " " + scenario, async () => {
+      const app = await open("./ParityLoop2Probe.tsx", {
+        ...desktop, width: 380, height: 650,
+        storage: { scene: "empty", scenario, "areal:nsh:settings-locale": locale },
+      });
+      await app.waitFor("id:sidebar.collapse");
+      await app.press("id:sidebar.collapse");
+      await app.waitUntil(() => app.layout("id:workspace.empty")?.x === 0);
+      const phase = scenario === "catalogFail" ? "error" : scenario;
+      await app.waitFor("id:projectless.catalog." + phase);
+      expect(app.texts()).toContain(locale === "en" ? "Work outside a project" : "不在项目中工作");
+      expect(app.count("id:workspace.offline")).toBe(0);
+      const strip = app.layout("id:projectless.envStrip")!;
+      const actions = [phase, "settings", "retry"].map(id => app.layout("id:projectless.catalog." + id)!);
+      for (const [i, box] of actions.entries()) {
+        expect(!box.clipped && box.width > 0 && box.x >= 0 && box.x + box.width <= 380).toBe(true);
+        expect(box.y + box.height + 8 <= strip.y).toBe(true);
+        for (const other of actions.slice(i + 1)) {
+          expect(box.x + box.width <= other.x || other.x + other.width <= box.x ||
+            box.y + box.height <= other.y || other.y + other.height <= box.y).toBe(true);
+        }
+      }
+      const primary = phase === "error" ? "retry" : "settings";
+      expect(app.viewStyle("id:projectless.catalog." + primary)?.backgroundColor?.slice(0, 7)).toBe(surfacePalette("light").accent);
+      const secondary = phase === "error" ? "settings" : "retry";
+      expect(app.viewStyle("id:projectless.catalog." + secondary)?.backgroundColor?.slice(0, 7)).not.toBe(surfacePalette("light").accent);
+      await app.press("id:projectless.envTrigger");
+      await app.waitFor("id:projectless.stayProjectless");
+    });
+  }
 }
 
 test("Projectless Send prepares once and submits the first turn once", async () => {
@@ -392,6 +433,8 @@ test("Projectless last accepted model uses both provider and model IDs", async (
   const app = await emptyApp("duplicateModel");
   expect(app.texts()).toContain("Provider two");
   expect(app.texts()).not.toContain("Provider one");
+  expect(app.count("id:projectless.catalog.notice")).toBe(0);
+  expect(app.count("id:projectless.modelLabel")).toBe(1);
 });
 
 test("Projectless model, permission and upload survive navigation and reach the submitted turn", async () => {

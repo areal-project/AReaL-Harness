@@ -1,3 +1,4 @@
+import { chatWriteCapabilities } from "../../transports/localHostTransport";
 import { host, mount } from "nsh";
 import { Window } from "nsh/desktop";
 import { AppShell, createThreadPersistenceStore } from "../../app-shell/AppShell";
@@ -15,6 +16,7 @@ export type ProdScenario =
   | "chinese"
   | "side-active"
   | "side-diagnostic"
+  | "blocked-chat"
   | "changes-diff"
   | "terminal-running";
 
@@ -89,12 +91,19 @@ function createMemoryStorage() {
 }
 
 export function createProductionAdapter(scenario: ProdScenario): WorkbenchHost {
-  const isDiagnostic = scenario === "side-diagnostic";
+  const blocked = scenario === "blocked-chat";
+  const isDiagnostic = scenario === "side-diagnostic" || blocked;
+  const ticket = {
+    principal: blocked || scenario === "chat" ? "local-desktop" : "prod-visual-user",
+    executableVersion: "0.1.42",
+    executableDigest: "desktop-build", packagedDigest: "preview-build",
+  };
+  const chat = chatWriteCapabilities(ticket, true, method => !blocked || method !== "session.send");
   const baseAuthority = {
     hostId: "prod-visual-host",
-    principal: "prod-visual-user",
+    principal: ticket.principal,
     capabilities: {
-      canSend: true,
+      ...chat,
       canInterrupt: true,
       canApprove: true,
       canLoadHistory: false,
@@ -106,12 +115,11 @@ export function createProductionAdapter(scenario: ProdScenario): WorkbenchHost {
       canSideSubmit: !isDiagnostic,
       canWatchSide: !isDiagnostic,
       canTerminal: true,
-      canRestartHostWhenIdle: isDiagnostic,
-      hostRestartRequired: isDiagnostic,
-      diagnostic: isDiagnostic
-        ? "Older Host. Restart Host with the latest version when idle."
+      canRestartHostWhenIdle: ticket.principal === "local-desktop",
+      diagnostic: chat.hostRestartRequired
+        ? "Restart Host when idle"
         : undefined,
-      unavailableFeatures: [],
+      unavailableFeatures: isDiagnostic ? ["Management windows"] : [],
     },
   };
 
