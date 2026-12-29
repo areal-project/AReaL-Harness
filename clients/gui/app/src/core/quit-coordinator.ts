@@ -70,6 +70,8 @@ export interface QuitCoordinatorOptions {
   getBackend: () =>
     | InstanceType<typeof import("./service-client.cjs").SharedCoreBackend>
     | undefined;
+  beforePackageRelease?: () => Promise<void> | undefined;
+  afterPackageReleaseCanceled?: () => void;
   releasePackageForInstall?: (params: {
     backend: unknown;
     offline: boolean;
@@ -400,6 +402,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       return budget ? budget.confirm(ask) : ask();
     };
 
+    let releasingPackage = false;
     const runQuit = async (): Promise<QuitResult> => {
       const backend = options.getBackend();
       if (!backend) {
@@ -520,6 +523,8 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       }
       let recheckPackage;
       if (intent === "install") {
+        releasingPackage = true;
+        await options.beforePackageRelease?.();
         const release =
           options.releasePackageForInstall ??
           (require("../../update/package-users.cjs").releasePackageForInstall as NonNullable<
@@ -567,6 +572,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       resolveForce = undefined;
       deadline = undefined;
       if (!exitReady && quitAttempt === attempt) {
+        if (releasingPackage) resumePackageUsers();
         options.announceWindowOpened();
         if (attempt.approved) quitting = false;
         setQuitProgress(attempt, null);
@@ -593,6 +599,14 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     return promise;
   }
 
+  function resumePackageUsers() {
+    try {
+      options.afterPackageReleaseCanceled?.();
+    } catch {
+      console.warn("Unable to resume package users after canceled install");
+    }
+  }
+
   /**
    * 仅当安装前准备已完成（exitReady 且 intent === "install"）但原生安装准备失败时，
    * 显式撤销退出覆盖页与退出门闩，允许上层执行后台恢复或重拉应用。
@@ -603,6 +617,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     quitting = false;
     lastQuitIntent = null;
     quitAttempt = null;
+    resumePackageUsers();
     const window = options.getWindow();
     if (window && !window.isDestroyed()) {
       options.sendDesktopEvent(window.webContents, "areal-core:quit-progress", { state: "idle" });

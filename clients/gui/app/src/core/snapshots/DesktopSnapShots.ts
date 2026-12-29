@@ -78,13 +78,7 @@ export class DesktopSnapShots {
         JSON.stringify(settings.snapShotShortcut) !==
           JSON.stringify(this.settings.snapShotShortcut);
       this.settings = settings;
-      if (
-        settings.snapShotEnabled &&
-        settings.snapShotIncludeAccessibility &&
-        process.platform === "darwin"
-      )
-        this.accessibility.warm();
-      else this.accessibility.cool();
+      this.syncAccessibility();
       if (!settings.snapShotEnabled || !settings.snapShotAnimations) this.transition.dispose();
       if (!registrationChanged) return;
       this.registration?.stop();
@@ -130,6 +124,26 @@ export class DesktopSnapShots {
       }
     });
     return this.configuration;
+  }
+
+  private syncAccessibility(): void {
+    if (
+      this.settings.snapShotEnabled &&
+      this.settings.snapShotIncludeAccessibility &&
+      process.platform === "darwin"
+    )
+      this.accessibility.warm();
+    else this.accessibility.cool();
+  }
+
+  suspendForInstall(): Promise<void> {
+    return this.accessibility.suspendForInstall();
+  }
+
+  resumeAfterInstall(): void {
+    if (this.closed) return;
+    this.accessibility.resumeAfterInstall();
+    this.syncAccessibility();
   }
 
   private changed(): void {

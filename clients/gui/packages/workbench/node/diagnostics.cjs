@@ -28,7 +28,7 @@ const OPERATION_NAMES = new Set([
  * @typedef {{file:string,line?:number,column?:number,fn?:string}} ProductStackFrame
  * @typedef {{boundary:'main-desktop'|'desktop-core',projectId?:string,coreGeneration?:string,connectionGeneration?:number,hostPid?:number,corePid?:number,serviceId?:string}} SocketTarget
  * @typedef {({type:'socket-open'} & SocketTarget) | ({type:'socket-error',code:unknown} & SocketTarget) | ({type:'socket-close',closeCode:unknown} & SocketTarget)
- * | {type:'operation',name:string,outcome:'started'|'ok'|'failed'|'unknown',durationMs?:number,projectId?:string,coreGeneration?:string,requestId?:string,incidentId?:string,code?:unknown,reason?:unknown}
+ * | {type:'operation',name:string,blockers?:unknown,outcome:'started'|'ok'|'failed'|'unknown',durationMs?:number,projectId?:string,coreGeneration?:string,requestId?:string,incidentId?:string,code?:unknown,reason?:unknown}
  * | {type:'command-complete',command:unknown,outcome:'ok'|'failed',durationMs:number}
  * | {type:'model-configuration',phase:'read-proof'|'apply'|'refresh-catalog',outcome:'started'|'ok'|'failed',durationMs:number,projectId:string,coreGeneration?:string,requestId?:string,code?:unknown,reason?:unknown}
  * | {type:'window-ready',windows:number}
@@ -263,6 +263,27 @@ function alias(map, value, prefix) {
   }
   return map.get(value);
 }
+/** @param {unknown} blockers */
+function packageBlockers(blockers) {
+  if (!Array.isArray(blockers)) return;
+  const names = new Set(["areal", "areal-runtime", "ShipIt", "AReaL Harness GUI"]);
+  // 为操作和故障 ID 留出空间，避免十位数的进程信息使整条事件超过 LINE_BYTES。
+  return blockers.slice(0, 6).flatMap((child) => {
+    const pid = object(child) && integer(child.pid, 1, 0x7fffffff);
+    if (!pid) return [];
+    const parent = integer(child.parent, 0, 0x7fffffff);
+    const uid = integer(child.uid, 0, 0xffffffff);
+    return [
+      {
+        pid,
+        name: choose(names, child.name, "other"),
+        ...(parent !== undefined ? { parent } : {}),
+        ...(uid !== undefined ? { uid } : {}),
+      },
+    ];
+  });
+}
+
 /** @param {unknown} event @param {AliasMaps} [maps] */
 function projectIncident(event, maps) {
   if (!object(event)) return null;
@@ -305,6 +326,8 @@ function projectIncident(event, maps) {
       if (event.outcome === "failed") {
         value.code = choose(CODES, event.code, "OTHER");
         value.reason = choose(CONFIGURATION_REASONS, event.reason, "OTHER");
+        if (event.name === "updater" && event.code === "LIFECYCLE_BLOCKED")
+          value.blockers = packageBlockers(event.blockers);
       }
       break;
     case "model-configuration":
@@ -490,13 +513,7 @@ function projectIncident(event, maps) {
       value.stage = event.stage;
       if (event.stage === "failed") {
         value.code = choose(CODES, event.code, "OTHER");
-        if (Array.isArray(event.blockers)) {
-          const names = new Set(["areal", "areal-runtime", "ShipIt", "AReaL Harness GUI"]);
-          value.blockers = event.blockers.slice(0, 10).flatMap((child) => {
-            const pid = object(child) && integer(child.pid, 1, 0x7fffffff);
-            return pid ? [{ pid, name: choose(names, child.name, "other") }] : [];
-          });
-        }
+        value.blockers = packageBlockers(event.blockers);
       }
       break;
     case "crash-reporter":

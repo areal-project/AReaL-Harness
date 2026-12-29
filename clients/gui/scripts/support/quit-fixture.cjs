@@ -46,6 +46,8 @@ function quitFixture(overrides = {}) {
     : null;
   const coordinator = createQuitCoordinator({
     now: overrides.now,
+    beforePackageRelease: overrides.beforePackageRelease,
+    afterPackageReleaseCanceled: overrides.afterPackageReleaseCanceled,
     releasePackageForInstall: overrides.releasePackageForInstall,
     app: {
       isPackaged: false,

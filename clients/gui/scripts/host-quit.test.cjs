@@ -1188,3 +1188,103 @@ test("failed install records only safe package blocker identities on disk", asyn
   assert.equal(failed.code, code);
   assert.deepEqual(failed.blockers, [blockers[0], { pid: 44, name: "other" }]);
 });
+
+test(
+  "install waits for active and standby SnapShot exits and resumes only on cancellation",
+  { timeout: 10000 },
+  async (t) => {
+    const { mkdtemp, writeFile, rm } = require("node:fs/promises");
+    const { join } = require("node:path");
+    const { once } = require("node:events");
+    const { channel } = require("node:diagnostics_channel");
+    const root = await mkdtemp(join(require("node:os").tmpdir(), "quit-snapshot-"));
+    const path = join(root, "worker.cjs");
+    await writeFile(
+      path,
+      `
+    process.on("message", () => {
+      process.on("SIGTERM", () => {});
+      process.send("started");
+    });
+    process.send("ready");
+  `,
+    );
+    const children = [];
+    const spawns = channel("tracing:child_process.spawn:start");
+    const track = ({ process: child }) => {
+      if (child.spawnargs.includes(path)) children.push(child);
+    };
+    spawns.subscribe(track);
+    t.after(async () => {
+      spawns.unsubscribe(track);
+      for (const child of children) {
+        if (child.exitCode === null && child.signalCode === null) {
+          const exited = once(child, "exit");
+          child.kill("SIGKILL");
+          await exited;
+        }
+      }
+      await rm(root, { recursive: true, force: true });
+    });
+    const {
+      makeSnapShotAccessibilityProcessPool,
+    } = require("../app/src/core/snapshots/SnapShotAccessibilityProcess.ts");
+    const pool = makeSnapShotAccessibilityProcessPool(path);
+    pool.warm();
+    const active = pool.read({});
+    assert.equal(children.length, 2);
+    await Promise.all([active.started, once(children[1], "message")]);
+    const resume = t.mock.fn(() => {
+      pool.resumeAfterInstall();
+      pool.warm();
+    });
+    const f = quitFixture({
+      immediateReady: true,
+      beforePackageRelease: async () => {
+        const draining = pool.suspendForInstall();
+        pool.warm();
+        assert.equal(await pool.read({}).result, undefined);
+        await draining;
+      },
+      afterPackageReleaseCanceled: resume,
+      releasePackageForInstall: async () => {
+        pool.warm();
+        assert.equal(children.length, 2);
+        assert.equal(children[0].signalCode, "SIGKILL");
+        assert.equal(children[1].signalCode, "SIGTERM");
+        throw new Error("other profile");
+      },
+    });
+    await assert.rejects(f.coordinator.requestQuit("install"), /other profile/);
+    assert.equal(await active.result, undefined);
+    assert.equal(resume.mock.callCount(), 1);
+    assert.equal(children.length, 3);
+    const next = quitFixture({
+      immediateReady: true,
+      beforePackageRelease: () => pool.suspendForInstall(),
+      afterPackageReleaseCanceled: resume,
+      releasePackageForInstall: async () => assert.ok(children[2].signalCode),
+    });
+    assert.equal((await next.coordinator.requestQuit("install")).clientQuitPrepared, true);
+    pool.warm();
+    assert.equal(children.length, 3);
+    assert.equal(resume.mock.callCount(), 1);
+  },
+);
+
+test("failed suspension skips package scan and preserves the original rejection if resume throws", async (t) => {
+  const resume = t.mock.fn(() => {
+    throw new Error("resume failed");
+  });
+  const f = quitFixture({
+    immediateReady: true,
+    beforePackageRelease: async () => {
+      throw new Error("suspend failed");
+    },
+    afterPackageReleaseCanceled: resume,
+    releasePackageForInstall: assert.fail,
+  });
+  await assert.rejects(f.coordinator.requestQuit("install"), /suspend failed/);
+  assert.equal(resume.mock.callCount(), 1);
+  assert.equal(f.coordinator.isBusy(), false);
+});
