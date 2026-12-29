@@ -748,14 +748,49 @@ pub(super) async fn submit_desktop_turn(
 #[derive(Debug)]
 pub(super) struct CoreRejection {
     pub request_id: String,
-    pub reason: &'static str,
-    code: &'static str,
+    pub reason: Option<&'static str>,
+    display: String,
 }
 
 impl std::fmt::Display for CoreRejection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.code)
+        f.write_str(&self.display)
     }
+}
+
+fn public_rejection_reason(reason: &str, message: &str) -> Option<&'static str> {
+    // Core 对已归档线程只返回通用拒绝。仅识别完整标识，冒号后的细节不公开。
+    let reason = if reason == "REQUEST_REJECTED" {
+        message.split(':').next()?
+    } else {
+        reason
+    };
+    [
+        "THREAD_ARCHIVED",
+        "MODEL_CONTEXT_INCOMPATIBLE",
+        "MODEL_MODALITY_INCOMPATIBLE",
+        "SOURCE_KIND_UNSUPPORTED",
+        "ANCHOR_NOT_FOUND",
+        "TURN_NOT_TERMINAL",
+        "HISTORY_UNRESOLVED",
+        "HISTORY_INTEGRITY",
+        "PROFILE_NOT_SUPPORTED",
+        "WORKSPACE_READ_UNAVAILABLE",
+        "STALE_SELECTION",
+        "SELECTION_TOO_LARGE",
+        "SIDE_POLICY_VIOLATION",
+        "MODEL_REASONING_EFFORT_UNSUPPORTED",
+        "INPUT_LIMIT_EXCEEDED",
+        "EXECUTION_CONFIGURATION_UNAVAILABLE",
+        "CREDENTIAL_UNAVAILABLE",
+        "MODEL_CREDENTIAL_UNAVAILABLE",
+        "UNSUPPORTED_PROFILE",
+        "TOOL_HOST_UNAVAILABLE",
+        "SERVICE_BUSY",
+        "PERMISSION_DENIED",
+    ]
+    .into_iter()
+    .find(|public| *public == reason)
 }
 
 async fn submit_result(
@@ -810,28 +845,16 @@ async fn submit_result(
             };
             // 同键重提被 Host 拒绝不能证明原操作未执行。仅传递与本次 RPC 绑定的 Core 拒绝。
             let data = &error["data"];
-            if data["reason"].is_string()
-                && data["reason"] != "REQUEST_CONFLICT"
+            if let Some(reason) = data["reason"].as_str()
+                && reason != "REQUEST_CONFLICT"
                 && data["recovery"]["kind"] == "none"
             {
-                let reason = [
-                    "MODEL_CONTEXT_INCOMPATIBLE",
-                    "MODEL_MODALITY_INCOMPATIBLE",
-                    "SOURCE_KIND_UNSUPPORTED",
-                    "ANCHOR_NOT_FOUND",
-                    "TURN_NOT_TERMINAL",
-                    "HISTORY_UNRESOLVED",
-                    "HISTORY_INTEGRITY",
-                    "PROFILE_NOT_SUPPORTED",
-                ]
-                .into_iter()
-                .find(|reason| data["reason"] == *reason)
-                .unwrap_or(code);
-                return Err(failure.context(CoreRejection {
+                let rejection = CoreRejection {
                     request_id: id,
-                    reason,
-                    code,
-                }));
+                    reason: public_rejection_reason(reason, message),
+                    display: failure.to_string(),
+                };
+                return Err(failure.context(rejection));
             }
             return Err(failure);
         }

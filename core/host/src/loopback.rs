@@ -2346,8 +2346,13 @@ fn loopback_error_with_host(host: Option<&Host>, request: &Value, error: &anyhow
     {
         mark_rejected(&mut value, request["params"]["request"].get("requestId"));
         value["admissionState"] = json!("rejected");
-        value["reason"] = json!(rejection.reason);
-        value["message"] = json!(rejection.reason);
+        if let Some(reason) = rejection.reason {
+            value["reason"] = json!(reason);
+            value["message"] = json!(reason);
+        } else {
+            // 未识别的 Core 拒绝可能含私有细节，不能把原文当成公开原因。
+            value["message"] = json!(code);
+        }
     }
     if request["method"] == "manage.command"
         && request["params"]["operation"] == "processStart"

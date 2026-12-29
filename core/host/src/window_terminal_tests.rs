@@ -26,7 +26,10 @@ impl Core {
                 if q["method"] == "areal/process/start" {
                     assert_eq!(q["params"]["lifetime"], "connection");
                 } else {
-                    assert_eq!(q["method"], "areal/thread/fork");
+                    assert!(matches!(
+                        q["method"].as_str(),
+                        Some("areal/thread/fork" | "areal/side/close")
+                    ));
                 }
                 socket
                     .send(Message::Text(
@@ -39,7 +42,10 @@ impl Core {
             let result = match q["method"].as_str().unwrap() {
                 "initialize" => json!({}),
                 "areal/capabilities" => {
-                    json!({"apiVersion":"areal.core.v1","methods":["areal/thread/fork","areal/process/start","areal/process/terminate","areal/process/list","areal/process/get","areal/request/read"],"features":{"connectionProcesses":true,"threadCreationJournal":{"binding":{"identity":"terminal-store","journalEpoch":"epoch","coreInstanceId":"terminal-core"}}},"methodSemantics":{"areal/thread/fork":{"effect":"mutation","receipt":"thread"},"areal/process/terminate":{"effect":"mutation","receipt":"thread"},"areal/process/start":{"effect":"mutation","receipt":"thread"}}})
+                    json!({"apiVersion":"areal.core.v1","methods":["areal/side/close","areal/thread/fork","areal/process/start","areal/process/terminate","areal/process/list","areal/process/get","areal/request/read"],"features":{"connectionProcesses":true,"threadCreationJournal":{"binding":{"identity":"terminal-store","journalEpoch":"epoch","coreInstanceId":"terminal-core"}}},"methodSemantics":{"areal/side/close":{"effect":"mutation","receipt":"thread"},"areal/thread/fork":{"effect":"mutation","receipt":"thread"},"areal/process/terminate":{"effect":"mutation","receipt":"thread"},"areal/process/start":{"effect":"mutation","receipt":"thread"}}})
+                }
+                "areal/side/close" => {
+                    json!({"threadId":q["params"]["threadId"], "requestId":q["params"]["requestId"], "cleanupConfirmed":true})
                 }
                 "thread/read" => {
                     json!({"thread":{"id":"t","sessionId":"t","cwd":workspace,"conversation":{"kind":"ordinary","policy":{"kind":"ordinaryV1"}},"desktop":{"archived":false}}})
@@ -236,6 +242,50 @@ async fn connected_core() -> ConnectedCore {
         core,
         close,
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn side_close_preserves_public_errors_without_confirming_conflicts_or_duplicates() {
+    use crate::server::workbench_submissions::{CoreRejection, submit_shared};
+
+    Box::pin(tokio::task::LocalSet::new().run_until(async {
+        let ConnectedCore { fixture: f, project, alias, core, close, .. } = connected_core().await;
+        for (reason, message, public) in [
+            ("REQUEST_REJECTED", "THREAD_ARCHIVED", Some("THREAD_ARCHIVED")),
+            ("REQUEST_REJECTED", "THREAD_ARCHIVED: private detail", Some("THREAD_ARCHIVED")),
+            ("SIDE_POLICY_VIOLATION", "private detail", Some("SIDE_POLICY_VIOLATION")),
+            ("REQUEST_CONFLICT", "conflict", None),
+            ("duplicate", "请求标识已使用", None),
+        ] {
+            let id = uuid::Uuid::new_v4().to_string();
+            let params = json!({"threadId":"t","requestId":id});
+            let request = json!({"method":"desktop.command","params":{"command":"side",
+                "request":{"operation":"close","projectId":alias,"threadId":"t","requestId":id}}});
+            let submit = || submit_shared(&f.host, &project, "areal/side/close", params.clone(), true);
+            if reason == "duplicate" {
+                assert_eq!(submit().await.unwrap()["cleanupConfirmed"], true);
+            } else {
+                core.failures.borrow_mut().insert(id.clone(), json!({"code":-32602,"message":message,
+                    "data":{"reason":reason,"outcome":{"kind":"rejected"},"recovery":{"kind":"none"}}}));
+            }
+            let error = submit().await.unwrap_err();
+            assert!(core.failures.borrow().is_empty());
+            let value = loopback_error(&request, &error);
+            assert_eq!(value["code"], "COMMAND_FAILED", "{value}");
+            if let Some(public) = public {
+                assert_eq!(value["message"], public, "{value}");
+                assert_eq!(error.to_string(), format!("COMMAND_FAILED: {message}"));
+                assert_eq!(value["reason"], public);
+                assert_eq!(value["submissionUnknown"], false);
+                assert_eq!(value["commandId"], id);
+            } else {
+                assert!(value["message"].as_str().unwrap().contains(message), "{value}");
+                assert!(error.downcast_ref::<CoreRejection>().is_none());
+                assert!(value.get("submissionUnknown").is_none());
+            }
+        }
+        close();
+    })).await;
 }
 
 #[tokio::test(flavor = "current_thread")]
