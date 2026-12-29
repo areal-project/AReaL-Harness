@@ -4092,9 +4092,9 @@ async fn stale_tool_media_watermark_auto_compacts_without_waiting_for_token_wind
 
     async fn run_vision_loop(
         payload_lens: &[usize],
-    ) -> (areal_protocol::Thread, usize, Vec<String>) {
+    ) -> (areal_protocol::Thread, usize, Vec<axum::body::Bytes>) {
         let shot_rounds = payload_lens.len();
-        let solve_bodies = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let solve_bodies = Arc::new(std::sync::Mutex::new(Vec::<axum::body::Bytes>::new()));
         let summary_count = Arc::new(AtomicUsize::new(0));
         let solve_clone = solve_bodies.clone();
         let summary_clone = summary_count.clone();
@@ -4109,8 +4109,8 @@ async fn stale_tool_media_watermark_auto_compacts_without_waiting_for_token_wind
                     let summary_clone = summary_clone.clone();
                     let step_clone = step_clone.clone();
                     async move {
-                        let raw = String::from_utf8(body.to_vec()).unwrap();
-                        let parsed: Value = serde_json::from_str(&raw).unwrap();
+                        // 保留原始请求用于线协议断言，计时窗口内不再复制多轮完整的 base64 前缀。
+                        let parsed: Value = serde_json::from_slice(&body).unwrap();
                         let is_naming =
                             parsed["input"].as_array().into_iter().flatten().any(|m| {
                                 m["role"] == "system"
@@ -4147,7 +4147,7 @@ async fn stale_tool_media_watermark_auto_compacts_without_waiting_for_token_wind
                                 json!({"type":"response.completed","response":{"id":"resp_sum","status":"completed","usage":{"input_tokens":80,"output_tokens":16,"total_tokens":96}}}),
                             )
                         } else {
-                            solve_clone.lock().unwrap().push(raw);
+                            solve_clone.lock().unwrap().push(body);
                             let round = step_clone.fetch_add(1, Ordering::SeqCst) + 1;
                             if round <= shot_rounds {
                                 let args = json!({"index":round}).to_string();
@@ -4242,7 +4242,7 @@ async fn stale_tool_media_watermark_auto_compacts_without_waiting_for_token_wind
         );
         engine.shutdown().await;
         server.abort();
-        let solves = solve_bodies.lock().unwrap().clone();
+        let solves = std::mem::take(&mut *solve_bodies.lock().unwrap());
         (finished, summary_count.load(Ordering::SeqCst), solves)
     }
 
@@ -4256,7 +4256,7 @@ async fn stale_tool_media_watermark_auto_compacts_without_waiting_for_token_wind
     assert_eq!(low_solves.len(), 10);
     let parsed_low: Vec<Value> = low_solves
         .iter()
-        .map(|raw| serde_json::from_str(raw).unwrap())
+        .map(|raw| serde_json::from_slice(raw).unwrap())
         .collect();
     for pair in parsed_low.windows(2) {
         assert_eq!(pair[0]["instructions"], pair[1]["instructions"]);
@@ -4293,11 +4293,25 @@ async fn stale_tool_media_watermark_auto_compacts_without_waiting_for_token_wind
     assert_eq!(solves.len(), 9);
     let marker_b64 =
         |idx: usize| STANDARD.encode(valid_png_with_tag(b'A' + (idx as u8), hi_payloads[idx - 1]));
-    let final_wire = solves.last().unwrap();
+    // 大图只随第 6、7 次求解发送。逐轮核对，避免夹具再次在等待窗口内反复传输大前缀。
+    assert_eq!(
+        solves
+            .iter()
+            .enumerate()
+            .filter_map(|(i, body)| (body.len() >= 8 * 1024 * 1024).then_some(i + 1))
+            .collect::<Vec<_>>(),
+        [6, 7]
+    );
+    assert!(
+        solves.iter().map(|body| body.len()).sum::<usize>() < 3 * solves[6].len(),
+        "the entire loop must cost less than three full pre-compaction requests"
+    );
+    let before_compaction = std::str::from_utf8(&solves[6]).unwrap();
+    let final_wire = std::str::from_utf8(solves.last().unwrap()).unwrap();
     for stale_idx in 1..=5 {
         let marker = marker_b64(stale_idx);
         assert!(
-            solves[6].contains(&marker),
+            before_compaction.contains(&marker),
             "screenshot {stale_idx} must be present before compaction"
         );
         assert!(
