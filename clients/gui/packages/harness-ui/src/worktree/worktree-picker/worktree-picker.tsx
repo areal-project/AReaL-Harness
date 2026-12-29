@@ -22,7 +22,7 @@ function Row({
   const content = (
     <>
       {icon}
-      <span>{label}</span>
+      <span className="shrink-0">{label}</span>
       {control ?? (
         <>
           <span className="worktree-picker-value">{value}</span>

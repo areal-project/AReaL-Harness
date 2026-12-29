@@ -247,6 +247,11 @@ async fn identity(root: &Path) -> Result<(PathBuf, PathBuf)> {
 }
 async fn list(root: &Path) -> Result<Vec<Value>> {
     let output = git(root, &["worktree", "list", "--porcelain", "-z"], false).await?;
+    Ok(parse_worktree_list(&output))
+}
+
+/// Host 目录读取和 Core 工作树操作共用 porcelain -z 的字段语义。
+pub fn parse_worktree_list(output: &str) -> Vec<Value> {
     let mut rows = Vec::new();
     let mut current = json!({});
     for field in output.split('\0') {
@@ -274,7 +279,7 @@ async fn list(root: &Path) -> Result<Vec<Value>> {
     if current.get("root").is_some() {
         rows.push(current);
     }
-    Ok(rows)
+    rows
 }
 fn transition(value: &mut Value, state: &str, message: Option<String>) {
     value["state"] = json!(state);
