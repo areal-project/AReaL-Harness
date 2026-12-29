@@ -12,6 +12,7 @@ mod rpc;
 mod run;
 mod schedules;
 mod service;
+mod swarm;
 mod tasks;
 mod trajectory;
 mod upgrade;
@@ -51,6 +52,8 @@ enum Command {
     Schedule(schedules::Options),
     /// 经 Host 读取任务和收件箱。
     Tasks(tasks::Options),
+    /// 经 Host 管理任务级 Swarm 和共享黑板。
+    Swarm(swarm::Options),
     /// 经 Host 管理 Git 工作树，无需 GUI。
     Worktree(worktree::WorktreeArgs),
     /// 在通用 Cloud 后端提交和读取无状态任务。
@@ -338,6 +341,7 @@ async fn run_cli() {
             return;
         }
         Some(Command::Browser(options)) => browser::execute(options).await,
+        Some(Command::Swarm(options)) => swarm::run(options).await,
         Some(Command::Tasks(options)) => tasks::execute(options).await,
         Some(Command::Schedule(options)) => schedules::execute(options).await,
         Some(Command::Worktree(options)) => worktree::run(options).await,

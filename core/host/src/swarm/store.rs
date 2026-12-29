@@ -155,7 +155,7 @@ impl Store {
             None
         };
         let seq=tx.query_row("UPDATE swarms SET board_seq=board_seq+1,updated_at_ms=? WHERE swarm_id=? RETURNING board_seq",params![now(),id],|r|r.get::<_,i64>(0))?;
-        tx.execute("INSERT INTO swarm_messages(swarm_id,board_seq,topic,sender_kind,sender_id,text_utf8,attachments_json,mentions_json,ask_id,ask_kind,ask_status,ask_target_member_id,ask_summary,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", params![id,seq,p["topic"].as_str().unwrap_or("main"),if caller.is_some(){"member"}else{"user"},sender,body,array(p,"attachments").to_string(),array(p,"mentions").to_string(),ask_id,a["kind"].as_str(),ask_id.map(|_|"open"),a["targetMemberId"].as_str(),a["summary"].as_str(),now(),now()])?;
+        tx.execute("INSERT INTO swarm_messages(swarm_id,board_seq,topic,sender_kind,sender_id,text_utf8,attachments_json,mentions_json,ask_id,ask_kind,ask_status,ask_target_member_id,ask_summary,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", params![id,seq,p["topic"].as_str().unwrap_or("main"),if caller.is_some(){"member"}else{"user"},sender,body,array(p,"attachments").to_string(),array(p,"mentions").to_string(),ask_id,a["kind"].as_str(),ask_id.as_ref().map(|_|"open"),a["targetMemberId"].as_str(),a["summary"].as_str(),now(),now()])?;
         let msg = tx.query_row(
             "SELECT * FROM swarm_messages WHERE swarm_id=? AND board_seq=?",
             params![id, seq],
@@ -180,7 +180,7 @@ impl Store {
                 since,
                 p["topic"].as_str(),
                 p["sender"].as_str(),
-                limit + 1
+                limit as i64 + 1
             ],
             message,
         )? {
