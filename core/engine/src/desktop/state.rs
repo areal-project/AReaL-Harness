@@ -1407,7 +1407,12 @@ impl Engine {
             crate::permissions::can_request_permissions(Some(config), thread, cell.research);
         let mut definitions = bindings.registry.definitions(can_request);
         if let Some(swarm) = bindings.swarm() {
-            definitions.extend(swarm.registry.definitions(false));
+            // 延迟发布的工具可能与既有绑定同名，菜单和 Bindings::tool 保持同一优先级。
+            definitions.extend(swarm.registry.definitions(false).into_iter().filter(|d| {
+                d["function"]["name"]
+                    .as_str()
+                    .is_some_and(|name| bindings.registry.get(name).is_err())
+            }));
         }
         let core_names: Vec<_> = crate::desktop::definitions()
             .into_iter()

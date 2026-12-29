@@ -548,6 +548,12 @@ pub(crate) fn snapshot_turn(
     Ok(value)
 }
 
+pub(crate) enum ChildJoin {
+    NextResult,
+    AllResults,
+    Park,
+}
+
 impl Engine {
     async fn owned_child(
         &self,
@@ -828,18 +834,25 @@ impl Engine {
         &self,
         parent: &Cell,
         observed: &mut HashSet<String>,
-        wait_all: bool,
+        mode: ChildJoin,
         wait_trace: &mut Option<crate::execution_trace::TraceTimer>,
     ) -> anyhow::Result<Value> {
-        let ids = parent
-            .state
-            .lock()
-            .await
-            .active
-            .as_ref()
-            .unwrap()
-            .model_children
-            .clone();
+        let (ids, model_count) = {
+            let state = parent.state.lock().await;
+            let active = state.active.as_ref().unwrap();
+            let mut ids = active.model_children.clone();
+            if matches!(mode, ChildJoin::Park) {
+                // 客户端创建的子任务也随父回合取消，停泊须等它们结束，但不向模型暴露其结果。
+                ids.extend(
+                    active
+                        .children
+                        .iter()
+                        .filter(|id| !active.model_children.contains(id))
+                        .cloned(),
+                );
+            }
+            (ids, active.model_children.len())
+        };
         if ids.is_empty() {
             return Ok(Value::Null);
         }
@@ -857,7 +870,7 @@ impl Engine {
                     pending.push(child.clone());
                 }
             }
-            if pending.is_empty() || (!wait_all && unseen) {
+            if pending.is_empty() || (matches!(mode, ChildJoin::NextResult) && unseen) {
                 break;
             }
             // 不按派发顺序等待：较快子任务结束后即可让父任务消费其成果。
@@ -879,7 +892,7 @@ impl Engine {
             }
         }
         self.trace_finish(parent, wait_trace, None).await?;
-        let (result, settled) = summaries(&children).await?;
+        let (result, settled) = summaries(&children[..model_count]).await?;
         // 只确认本次快照中的终态，避免漏掉快照完成后才结束的子任务。
         observed.extend(settled);
         Ok(result)

@@ -1,6 +1,7 @@
 //! 模型流、工具轮次与事件提交。
 
 use super::*;
+use areal_runtime_protocol as rt;
 
 const ROUND_WARNING_WINDOW: usize = 8;
 const ROUND_LIMIT: &str = "The model round limit for this Turn is ";
@@ -467,18 +468,30 @@ impl Engine {
         let mut model_rounds = 0;
         'restart: loop {
             self.yield_settled_workspace_lease(cell).await;
-            self.drain_hook_results(cell, true).await?;
-            if self.task_wait_requested(cell).await? {
-                return Ok(());
-            }
-            if let Some(max) = max_rounds.filter(|max| model_rounds >= *max) {
-                return Err(crate::outcome::model_round_limit(model_rounds, max, false).into());
+            let parking_children = {
+                let mut state = cell.state.lock().await;
+                let active = state.active.as_mut().unwrap();
+                std::mem::take(&mut active.swarm_wait_armed).then_some(active.children.len())
+            };
+            if parking_children.is_none() {
+                self.drain_hook_results(cell, true).await?;
+                if self.task_wait_requested(cell).await? {
+                    return Ok(());
+                }
+                if let Some(max) = max_rounds.filter(|max| model_rounds >= *max) {
+                    return Err(crate::outcome::model_round_limit(model_rounds, max, false).into());
+                }
             }
             let final_round = max_rounds.is_some_and(|max| model_rounds + 1 == max);
             output_handoff |= self.limits.remaining_output_bytes(text_output_bytes)
                 < tools::MIN_TOOL_OUTPUT_BUDGET + tools::HANDOFF_OUTPUT_RESERVE;
-            if final_round {
-                // 最后一轮留给交接：先回收子结果，再请求模型，不能占用子任务需要的许可。
+            if final_round || parking_children.is_some() {
+                // 最后一轮交接与停泊都须先回收子结果，等待期间不占模型许可。
+                let mode = if parking_children.is_some() {
+                    agents::ChildJoin::Park
+                } else {
+                    agents::ChildJoin::AllResults
+                };
                 let mut wait_trace = None;
                 child_results = tokio::select! { biased;
                     _ = cancel.cancelled() => {
@@ -489,7 +502,7 @@ impl Engine {
                         self.trace_finish(cell, &mut wait_trace, Some("cancelled")).await?;
                         continue 'restart;
                     },
-                    reports = self.join_model_children(cell, &mut observed_children, true, &mut wait_trace) => reports?,
+                    reports = self.join_model_children(cell, &mut observed_children, mode, &mut wait_trace) => reports?,
                 };
                 if self.workgroups.get().is_some() || self.automatic_workgroups.get().is_some() {
                     group_results = tokio::select! { biased;
@@ -504,6 +517,33 @@ impl Engine {
                         reports = self.settle_generation_groups(cell, &mut wait_trace) => reports?,
                     };
                 }
+            }
+            if let Some(child_count) = parking_children {
+                if group_results.iter().any(|result| {
+                    result["settled"] == false
+                        || result["cleanupConfirmed"] == false
+                        || result["status"] == "awaitingDelivery"
+                        || result["status"] == "unknown"
+                }) || self.plugin_hooks_stop(cell, cancel).await?
+                {
+                    continue 'restart;
+                }
+                // 与 stop/steer 共用准入锁，等待子任务或 Hook 时收到的新输入仍须消费。
+                let mut state = cell.state.lock().await;
+                if cancel.is_cancelled() {
+                    anyhow::bail!(crate::outcome::TurnCancelled);
+                }
+                if !steer.is_empty() {
+                    continue 'restart;
+                }
+                let active = state.active.as_mut().unwrap();
+                if active.children.len() != child_count {
+                    active.swarm_wait_armed = true;
+                    continue 'restart;
+                }
+                active.sealed = true;
+                active.final_answer_accepted = true;
+                return Ok(());
             }
             model_rounds += 1;
             // 只在模型请求期间持有许可；等待与停止不占其他会话的模型名额。
@@ -1468,7 +1508,7 @@ impl Engine {
                                     complete_item(cell, &thread_id, &turn_id, &item_id, Some(stream_completed_ms)).await;
                                     continue 'restart;
                                 },
-                                reports = self.join_model_children(cell, &mut observed_children, false, &mut wait_trace) => reports?,
+                                reports = self.join_model_children(cell, &mut observed_children, agents::ChildJoin::NextResult, &mut wait_trace) => reports?,
                             };
                             if reports != child_results {
                                 let already_observed = child_observations.covers(&reports);
@@ -1682,10 +1722,11 @@ impl Engine {
                                     && cell.bindings.read().await.tool(&call.name).is_ok_and(
                                         |tool| matches!(tool.backend, tools::Backend::Swarm),
                                     );
-                            // 中途的等待不派发，否则同批后续操作可能在停泊之后执行。
-                            if swarm_wait && calls.peek().is_some() {
-                                continue;
-                            }
+                            // 拒绝也走工具结算，保留失败回执并向模型说明未派发原因。
+                            let rejection = (swarm_wait && calls.peek().is_some()).then(|| rt::Error::new(
+                                rt::ErrorCode::InvalidArgument,
+                                "SWARM_WAIT_MUST_BE_LAST: swarm_wait must be the last tool call in a batch. This call was NOT executed.",
+                            ));
                             let mut batch = vec![call];
                             if width > 1 {
                                 let registry = cell.bindings.read().await.registry.clone();
@@ -1750,6 +1791,7 @@ impl Engine {
                                         steer,
                                         limit: tool_limit,
                                         response: &mut response,
+                                        rejection,
                                     },
                                 )
                                 .await
@@ -1761,19 +1803,6 @@ impl Engine {
                                 result => result?,
                             };
                             text_output_bytes += tool.await??;
-                            if swarm_wait {
-                                // 先等工具结果持久结算，再与 stop/steer 共用准入锁封轮。
-                                let mut state = cell.state.lock().await;
-                                let active = state.active.as_mut().unwrap();
-                                if std::mem::take(&mut active.swarm_wait_armed)
-                                    && !cancel.is_cancelled()
-                                    && steer.is_empty()
-                                {
-                                    active.sealed = true;
-                                    active.final_answer_accepted = true;
-                                    return Ok(());
-                                }
-                            }
                         }
                         continue 'restart;
                     };

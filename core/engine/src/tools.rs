@@ -1035,6 +1035,7 @@ pub(super) enum ToolOrigin<'a> {
         steer: &'a mpsc::Receiver<bool>,
         limit: usize,
         response: &'a mut trajectory::PendingResponse,
+        rejection: Option<rt::Error>,
     },
 }
 
@@ -1105,13 +1106,14 @@ impl Engine {
                 };
             }
             let version_baseline = active.handles.snapshot_version_seq();
-            let (nested, model_response) = match origin {
-                ToolOrigin::Direct => (None, None),
-                ToolOrigin::Nested(nested) => (Some(nested), None),
+            let (nested, model_response, rejection) = match origin {
+                ToolOrigin::Direct => (None, None, None),
+                ToolOrigin::Nested(nested) => (Some(nested), None, None),
                 ToolOrigin::Model {
                     steer,
                     limit,
                     response,
+                    rejection,
                 } => {
                     // 与 steer 入队共用 Thread 锁；已被替代的调用不能派发或占用额度。
                     anyhow::ensure!(steer.is_empty(), ResponseSteered);
@@ -1121,7 +1123,7 @@ impl Engine {
                     );
                     self.reserve_agent_tool_call(cell)?;
                     active.tool_calls += 1;
-                    (None, Some(response))
+                    (None, Some(response), rejection)
                 }
             };
             active.tools.spawn(
@@ -1134,6 +1136,7 @@ impl Engine {
                         remaining,
                         nested,
                         version_baseline,
+                        rejection,
                     ))
                     .catch_unwind()
                     .await
@@ -1163,6 +1166,7 @@ impl Engine {
         remaining_output: usize,
         nested: Option<NestedCall>,
         version_baseline: u64,
+        rejection: Option<rt::Error>,
     ) -> anyhow::Result<usize> {
         let (session_id, turn_id, turn_number) = {
             let state = cell.state.lock().await;
@@ -1225,6 +1229,7 @@ impl Engine {
                 remaining_output,
                 nested,
                 version_baseline,
+                rejection,
             ))
             .await
         }
@@ -1250,6 +1255,7 @@ impl Engine {
         remaining_output: usize,
         nested: Option<NestedCall>,
         version_baseline: u64,
+        rejection: Option<rt::Error>,
     ) -> anyhow::Result<usize> {
         let (parent_call_id, program_budget) = match nested {
             Some(n) => (Some(n.parent_call_id), n.program_budget),
@@ -1267,6 +1273,8 @@ impl Engine {
                 rt::ErrorCode::Conflict,
                 "WORKSPACE_CHANGED_BEFORE_EXECUTION: this call was NOT executed. A previous call from this response observed a shared workspace conflict. Inspect that receipt and current inputs before a new decision; no mutation was replayed.",
             ))
+        } else if rejection.is_some() {
+            rejection
         } else {
             self.goal_tool_guard(cell, &call.name).await?
         };

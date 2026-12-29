@@ -10,6 +10,7 @@ impl Engine {
         tools: Option<Vec<areal_protocol::ToolDefinition>>,
     ) -> Result<Value> {
         use crate::tools::{Backend, Registry, SwarmHost};
+        self.wait_for_deployment_mcp().await?;
         let cell = self.cell(thread_id).await?;
         let mut state = cell.state.lock().await;
         let thread = &state.thread;

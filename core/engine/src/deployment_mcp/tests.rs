@@ -166,6 +166,20 @@ async fn deployment_mcp_timeout_rejects_execution_but_keeps_history() {
             .contains("EXECUTION_CONFIGURATION_UNAVAILABLE")
     );
     assert!(task.await.unwrap().unwrap().is_none());
+    let error = engine
+        .bind_swarm_host(
+            &thread.id,
+            Arc::new(Host("desktop-owner")),
+            1,
+            Some(vec![swarm_tool()]),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("EXECUTION_CONFIGURATION_UNAVAILABLE")
+    );
     let status = engine.server_status().await;
     assert_eq!(status["executionReady"], false);
     assert_eq!(status["configuration"]["restartRequired"], true);
@@ -215,11 +229,14 @@ async fn shutdown_cancels_in_flight_deployment_mcp() {
     );
 }
 
-struct Host;
+struct Host(&'static str);
 #[async_trait::async_trait]
 impl crate::tools::DynamicToolHost for Host {
     fn id(&self) -> &str {
         "owner"
+    }
+    fn identity(&self) -> &str {
+        self.0
     }
     fn is_closed(&self) -> bool {
         false
@@ -246,7 +263,7 @@ async fn startup_failure_precedes_creation_admission() {
         engine.create_configured(
             "owner".into(),
             serde_json::from_value(request).unwrap(),
-            Arc::new(Host),
+            Arc::new(Host("owner")),
         )
     };
     let (first, dynamic) = tokio::join!(
@@ -332,7 +349,8 @@ async fn delayed_plugin_profile_is_published_with_deployment_tools() {
     }))
     .unwrap();
     let mut fork = Box::pin(engine.fork_thread("owner".into(), fork_request));
-    let mut creation = Box::pin(engine.create_configured("owner".into(), request, Arc::new(Host)));
+    let mut creation =
+        Box::pin(engine.create_configured("owner".into(), request, Arc::new(Host("owner"))));
     tokio::select! {
         result=&mut fork => panic!("fork resolved before MCP discovery: {result:?}"),
         result=&mut creation => panic!("profile resolved before MCP discovery: {result:?}"),
@@ -499,7 +517,7 @@ async fn restored_created_and_forked_threads_gain_deployment_tools() {
                 bundle_id: areal_protocol::desktop::BROWSER_V1_BUNDLE.into(),
             };
             engine
-                .attach_browser_tools("owner".into(), request, Arc::new(Host))
+                .attach_browser_tools("owner".into(), request, Arc::new(Host("owner")))
                 .await
                 .unwrap();
             let cell = engine.cell(&thread.id).await.unwrap();
@@ -528,4 +546,70 @@ async fn restored_created_and_forked_threads_gain_deployment_tools() {
             .await
             .unwrap();
     }
+}
+
+fn swarm_tool() -> areal_protocol::ToolDefinition {
+    serde_json::from_value(
+        json!({"name":"swarm_manage","description":"manage","inputSchema":{"type":"object"}}),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn swarm_permission_tracks_bound_generation_even_with_nested_tool_argument() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path(), "normal");
+    let thread = engine.create("/fixture".into()).await.unwrap();
+    engine
+        .bind_swarm_host(
+            &thread.id,
+            Arc::new(Host("desktop-owner")),
+            1,
+            Some(vec![swarm_tool()]),
+        )
+        .await
+        .unwrap();
+    let cell = engine.cell(&thread.id).await.unwrap();
+    assert_eq!(
+        engine
+            .permission_identity(&cell, "swarm_manage", &json!({"tool":"read_file"}))
+            .await,
+        (Some("owner".into()), true)
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn swarm_menu_follows_registry_precedence_after_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path(), "normal");
+    let thread = engine.create("/fixture".into()).await.unwrap();
+    engine
+        .bind_swarm_host(
+            &thread.id,
+            Arc::new(Host("desktop-owner")),
+            1,
+            Some(vec![swarm_tool()]),
+        )
+        .await
+        .unwrap();
+    let cell = engine.cell(&thread.id).await.unwrap();
+    let mut replacement = swarm_tool();
+    replacement.description = "replacement".into();
+    cell.bindings
+        .write()
+        .await
+        .registry
+        .insert(replacement, crate::tools::Backend::Client)
+        .unwrap();
+    let view = engine.inspect(&thread.id).await.unwrap();
+    let descriptions: Vec<_> = view["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|tool| tool["function"]["name"] == "swarm_manage")
+        .map(|tool| &tool["function"]["description"])
+        .collect();
+    assert_eq!(descriptions, ["replacement"]);
+    engine.shutdown().await;
 }

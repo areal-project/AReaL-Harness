@@ -247,7 +247,9 @@ impl Engine {
                 let is_tty = request.tty;
                 let process=runtime.client.start(rt::StartProcess{required_read_path:None,operation_id:record.operation_id.clone(),scope_id:scope.scope_id,argv:request.argv,cwd,env:BTreeMap::new(),tty:is_tty,pipe_stdin:!is_tty,detach:false,limits:rt::LimitRequest{wall_time_ms:request.timeout_ms,..Default::default()}}).await.map_err(invalid)?;
                 engine.edit_process(&cell,&record.id,|p|{p.process_id=Some(process.process_id.clone());p.state="running".into();}).await?;
-                engine.watch_process_exit(cell.clone(),runtime.client.clone(),process.process_id.clone());
+                if request.lifetime != "turn" {
+                    engine.watch_process_exit(cell.clone(),runtime.client.clone(),process.process_id.clone());
+                }
                 if is_tty {
                     engine.desktop.mark_tty_process(&record.id);
                 }

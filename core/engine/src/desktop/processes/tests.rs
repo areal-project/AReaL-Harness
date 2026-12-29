@@ -349,6 +349,15 @@ async fn deferred_writer_leaves_resource_gate_free_and_hands_off_to_a_managed_st
         .unwrap()
         .unwrap();
     assert!(desktop(&finished).processes[0].cleanup_confirmed);
+    assert!(
+        !fixture
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|rpc| rpc["method"] == "process.wait"
+                && rpc["params"]["processId"] == json!(record.process_id))
+    );
     engine.interrupt(&parent.id, &parent_turn.id).await.unwrap();
     fixture.close().await;
 }

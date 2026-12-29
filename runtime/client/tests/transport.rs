@@ -192,6 +192,14 @@ async fn cancelled_rpc_waiters_keep_correlation_and_reserved_control_capacity() 
             .code,
         ErrorCode::ResourceExhausted
     );
+    let mut execution = Box::pin(client.call::<_, Value>("fs.execute", json!({})));
+    assert!(futures_util::poll!(&mut execution).is_pending());
+    let request = requests.recv().await.unwrap();
+    assert_eq!(request["method"], "fs.execute");
+    replies
+        .send(json!({"id":request["id"],"result":{}}))
+        .unwrap();
+    execution.await.unwrap();
     let control = {
         let client = client.clone();
         tokio::spawn(async move { client.call::<_, Value>("scope.revoke", json!({})).await })

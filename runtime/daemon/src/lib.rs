@@ -207,11 +207,24 @@ where
     let mut cleanup_report = claim_cleanup_report().await?;
     let runtime = host.supervisor();
     let (responses, mut outgoing) = mpsc::channel::<Value>(64);
+    // 多个等待可能随同一进程退出同时完成。单独缓冲回执，避免挤占执行与撤销的输出队列。
+    const MAX_WAITS: usize = 112;
+    let (wait_responses, mut exits) = mpsc::channel::<Value>(MAX_WAITS);
+    let (close_response, mut closing) = tokio::sync::oneshot::channel::<Value>();
     let transport_abort = CancellationToken::new();
     let writer_abort = transport_abort.clone();
     let mut writer = tokio::spawn(async move {
         let mut write = write;
-        while let Some(response) = outgoing.recv().await {
+        loop {
+            let response = tokio::select! {
+                Some(response) = outgoing.recv() => response,
+                Some(response) = exits.recv() => response,
+                // 客户端收到关闭确认即停止读管道，必须先写完两个队列中的所有已受理回执。
+                else => match closing.try_recv() {
+                    Ok(ack) => ack,
+                    Err(_) => break,
+                },
+            };
             let mut bytes = serde_json::to_vec(&response).expect("serializable response");
             bytes.push(b'\n');
             if write.write_all(&bytes).await.is_err() || write.flush().await.is_err() {
@@ -227,6 +240,7 @@ where
     let requests = TaskTracker::new();
     let in_flight = Arc::new(Mutex::new(HashSet::new()));
     let permits = Arc::new(Semaphore::new(32));
+    let wait_permits = Arc::new(Semaphore::new(MAX_WAITS));
     let mut frames = FramedRead::new(read, LinesCodec::new_with_max_length(MAX_FRAME_BYTES));
     let mut initialized = false;
     let mut close_id = None;
@@ -390,7 +404,12 @@ where
             send(&responses, response(request.id, result), &transport_abort);
             continue;
         }
-        let permit = match permits.clone().try_acquire_owned() {
+        let (pool, replies) = if request.method == "process.wait" {
+            (&wait_permits, &wait_responses)
+        } else {
+            (&permits, &responses)
+        };
+        let permit = match pool.clone().try_acquire_owned() {
             Ok(permit) => permit,
             Err(_) => {
                 send(
@@ -410,7 +429,7 @@ where
         in_flight.lock().unwrap().insert(key.clone());
         let pending = in_flight.clone();
         let runtime = runtime.clone();
-        let responses = responses.clone();
+        let responses = replies.clone();
         let transport_abort = transport_abort.clone();
         requests.spawn(async move {
             let _permit = permit;
@@ -426,12 +445,12 @@ where
         persist_cleanup_report(&mut cleanup_report)?;
     }
     if let Some(id) = close_id {
-        send(
-            &responses,
-            response(id, cleanup.clone().map(|_| json!({"closed":true}))),
-            &transport_abort,
-        );
+        let _ = close_response.send(response(
+            id,
+            cleanup.clone().map(|_| json!({"closed":true})),
+        ));
     }
+    drop(wait_responses);
     drop(responses);
     let output = match tokio::time::timeout(Duration::from_secs(2), &mut writer).await {
         Ok(Ok(result)) => result,

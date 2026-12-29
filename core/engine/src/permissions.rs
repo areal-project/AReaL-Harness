@@ -256,17 +256,12 @@ impl Engine {
         args: &Value,
     ) -> (Option<String>, bool) {
         let bindings = cell.bindings.read().await;
-        let name = if bindings.registry.get(tool).is_ok() {
+        let name = if bindings.tool(tool).is_ok() {
             tool
         } else {
             args.get("tool").and_then(Value::as_str).unwrap_or(tool)
         };
-        match bindings
-            .registry
-            .get(name)
-            .ok()
-            .map(|entry| entry.backend.clone())
-        {
+        match bindings.tool(name).ok().map(|entry| entry.backend.clone()) {
             Some(
                 tools::Backend::Builtin
                 | tools::Backend::Core
@@ -274,6 +269,9 @@ impl Engine {
                 | tools::Backend::Agent,
             ) => (None, true),
             Some(tools::Backend::Plugin(p)) => (Some(p.host.generation.clone()), true),
+            Some(tools::Backend::Swarm) => bindings.swarm().map_or((None, false), |binding| {
+                (Some(binding.host.id().to_owned()), true)
+            }),
             Some(tools::Backend::Command(command)) => (
                 Some(format!(
                     "{:x}",

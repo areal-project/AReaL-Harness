@@ -25,7 +25,11 @@ use tokio_util::{
 };
 
 const TIMEOUT: Duration = Duration::from_secs(90);
+const MAX_PENDING: usize = 128;
+const MAX_WORK: usize = MAX_PENDING - 16;
+const MAX_WAITS: usize = 112;
 struct Pending {
+    process_wait: bool,
     reply: oneshot::Sender<Result<Value>>,
     deadline: Instant,
 }
@@ -189,7 +193,7 @@ impl Client {
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
     {
-        let (writer, outgoing) = mpsc::channel(128);
+        let (writer, outgoing) = mpsc::channel(MAX_PENDING + MAX_WAITS);
         let transport = Arc::new(Transport {
             writer,
             pending: Mutex::new(HashMap::new()),
@@ -525,7 +529,11 @@ async fn rpc_timed(
         if transport.stop.is_cancelled() {
             return Err(unavailable("Runtime is closed"));
         }
-        let capacity = if matches!(
+        // 等待方取消后仍须保留请求关联。被动等待独立计数，不能耗尽执行或控制额度。
+        let process_wait = method == "process.wait";
+        let capacity = if process_wait {
+            MAX_WAITS
+        } else if matches!(
             method,
             "connection.open"
                 | "connection.close"
@@ -536,17 +544,29 @@ async fn rpc_timed(
                 | "owner.revoke"
                 | "process.terminate"
         ) {
-            128
+            MAX_PENDING
         } else {
-            112
+            MAX_WORK
         };
-        if pending.len() >= capacity {
+        if pending
+            .values()
+            .filter(|p| p.process_wait == process_wait)
+            .count()
+            >= capacity
+        {
             return Err(Error::new(
                 ErrorCode::ResourceExhausted,
                 "Runtime client RPC capacity reached",
             ));
         }
-        pending.insert(id, Pending { reply, deadline });
+        pending.insert(
+            id,
+            Pending {
+                process_wait,
+                reply,
+                deadline,
+            },
+        );
         if transport.writer.try_send(bytes).is_err() {
             pending.remove(&id);
             return Err(unavailable("Runtime request was not queued"));

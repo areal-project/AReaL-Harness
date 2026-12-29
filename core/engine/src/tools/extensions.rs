@@ -278,24 +278,6 @@ impl Invocation<'_> {
             // Core 编排负责收齐已准入叶子；取消不能在外层丢弃解释器与结算 future。
             let _owner = self.admit_execution(admission::Stage::Tool).await?;
             let (success, value) = self.invoke(&arguments, None, false).await?;
-            // 只认受信宿主的结构化回执，展示文本和后置 Hook 均不能伪造停泊。
-            if matches!(self.entry.backend, Backend::Swarm)
-                && self.call.name == "swarm_wait"
-                && success
-                && value["structuredContent"]["status"] == "armed"
-                && value["structuredContent"]["waitId"]
-                    .as_str()
-                    .is_some_and(|id| !id.is_empty())
-            {
-                self.cell
-                    .state
-                    .lock()
-                    .await
-                    .active
-                    .as_mut()
-                    .unwrap()
-                    .swarm_wait_armed = true;
-            }
             return self
                 .codex_post(&arguments, success, value, post_hook_failure)
                 .await;
@@ -689,6 +671,24 @@ impl Invocation<'_> {
         })
         .await?;
 
+        // 持久化后只认受信宿主的原始结构化回执，后置 Hook 不能伪造或抹去停泊。
+        if matches!(self.entry.backend, Backend::Swarm)
+            && self.call.name == "swarm_wait"
+            && success
+            && value["structuredContent"]["status"] == "armed"
+            && value["structuredContent"]["waitId"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty())
+        {
+            self.cell
+                .state
+                .lock()
+                .await
+                .active
+                .as_mut()
+                .unwrap()
+                .swarm_wait_armed = true;
+        }
         let (name, input) = crate::plugin_hooks::tool_input(&self.call.name, args);
         let effects = match self.engine.plugin_hook_event(self.cell,areal_plugins::hooks::HookEvent::PostToolUse,
             json!({"tool_name":name,"tool_input":input,"tool_response":value,"tool_use_id":self.call.id}),self.cancel).await {

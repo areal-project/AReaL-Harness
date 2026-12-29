@@ -54,6 +54,13 @@ async fn swarm_binding_is_independent_trusted_revocable_and_fork_safe() {
     .await;
     assert_eq!(attached["result"]["threadId"], id, "{attached}");
     menu(&engine, &id, &[]).await;
+    let caps = call(&mut host, "areal/capabilities", json!({})).await;
+    let methods = caps["result"]["methods"].as_array().unwrap();
+    assert!(methods.contains(&json!("areal/thread/tools/attach")));
+    for private in [ATTACH, DETACH] {
+        assert!(!methods.contains(&json!(private)));
+        assert!(caps["result"]["methodSemantics"].get(private).is_none());
+    }
     let old = bind(&mut host, &id).await;
     assert_eq!(
         call(&mut other, ATTACH, binding(&id)).await["error"]["code"],
@@ -145,7 +152,7 @@ impl Model for WaitModel {
     async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
         unreachable!()
     }
-    async fn chat(&self, _: Vec<Message>, tools: Vec<Value>) -> anyhow::Result<AgentStream> {
+    async fn chat(&self, messages: Vec<Message>, tools: Vec<Value>) -> anyhow::Result<AgentStream> {
         let mut events = vec![];
         if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
             for name in NAMES {
@@ -167,6 +174,20 @@ impl Model for WaitModel {
                 })));
             }
         } else {
+            if self.1 {
+                let feedback = messages
+                    .iter()
+                    .find(|m| m.role == "tool" && m.tool_call_id.as_deref() == Some("swarm_wait"))
+                    .expect("missing model feedback");
+                let result: Value = serde_json::from_str(&feedback.text_content())?;
+                assert_eq!(result["error"]["code"], "INVALID_ARGUMENT");
+                assert!(
+                    result["error"]["message"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("SWARM_WAIT_MUST_BE_LAST:")
+                );
+            }
             events.push(Ok(ModelEvent::text("immediate")));
         }
         Ok(Box::pin(futures_util::stream::iter(events)))
@@ -197,7 +218,7 @@ async fn wait_thread(
     (engine, id, count)
 }
 
-async fn run_wait(status: &str, mid_batch: bool, expected: usize) {
+async fn run_wait(status: &str, mid_batch: bool, steer: bool, expected: usize) {
     let dir = tempfile::tempdir().unwrap();
     let (engine, id, count) = wait_thread(dir.path(), mid_batch).await;
     let (url, stop, task) = server(engine.clone()).await;
@@ -219,6 +240,12 @@ async fn run_wait(status: &str, mid_batch: bool, expected: usize) {
     assert_eq!(p["threadId"], id);
     assert_eq!(p["turnId"], turn.id);
     assert_eq!(p["hostGeneration"], generation);
+    if steer {
+        engine
+            .steer(&id, &turn.id, vec![Input::text("change of plan")])
+            .await
+            .unwrap();
+    }
     host.send(Wire::Text(json!({"id":request["id"],"result":{"success":true,"contentItems":[{"type":"inputText","text":"armed"}],"structuredContent":{"status":status,"waitId":"w1"}}}).to_string().into())).await.unwrap();
     let saved = tokio::time::timeout(Duration::from_secs(5), engine.wait(&id))
         .await
@@ -231,6 +258,13 @@ async fn run_wait(status: &str, mid_batch: bool, expected: usize) {
         saved.turns[0].error
     );
     assert_eq!(count.load(Ordering::SeqCst), expected);
+    if mid_batch {
+        assert!(saved.turns[0].items.iter().any(|item| matches!(item,
+            areal_protocol::Item::DynamicToolCall { tool, success: Some(false), execution, content_items, .. }
+                if tool == "swarm_wait" && execution.outcome == areal_protocol::ToolOutcome::Failed
+                    && json!(content_items).to_string().contains("SWARM_WAIT_MUST_BE_LAST")
+        )), "missing persisted rejection for mid-batch swarm_wait");
+    }
     assert!(saved.turns[0].items.iter().any(|item|matches!(item,areal_protocol::Item::DynamicToolCall {tool,success:Some(true),execution,..} if *tool==p["tool"] && execution.backend.as_deref()==Some("swarm"))));
     stop.cancel();
     task.await.unwrap().unwrap();
@@ -238,15 +272,19 @@ async fn run_wait(status: &str, mid_batch: bool, expected: usize) {
 }
 #[tokio::test]
 async fn swarm_armed_exits_with_no_extra_model_request() {
-    run_wait("armed", false, 1).await;
+    run_wait("armed", false, false, 1).await;
+}
+#[tokio::test]
+async fn swarm_steer_during_armed_wait_continues_generation() {
+    run_wait("armed", false, true, 2).await;
 }
 #[tokio::test]
 async fn swarm_satisfied_continues_generation() {
-    run_wait("satisfied", false, 2).await;
+    run_wait("satisfied", false, false, 2).await;
 }
 #[tokio::test]
 async fn swarm_mid_batch_wait_is_not_sent() {
-    run_wait("armed", true, 2).await;
+    run_wait("armed", true, false, 2).await;
 }
 
 #[tokio::test]
@@ -270,6 +308,123 @@ async fn swarm_revoked_callback_cannot_park_a_turn() {
     assert!(saved.turns[0].items.iter().any(|item| matches!(item,areal_protocol::Item::DynamicToolCall {tool,execution,..} if tool == "swarm_wait" && execution.outcome == areal_protocol::ToolOutcome::Unknown)));
     assert_eq!(count.load(Ordering::SeqCst), 1);
     menu(&engine, &id, &[]).await;
+    stop.cancel();
+    task.await.unwrap().unwrap();
+    engine.shutdown().await;
+}
+
+struct ChildWaitModel {
+    release: CancellationToken,
+    client_child: bool,
+}
+#[async_trait]
+impl Model for ChildWaitModel {
+    fn name(&self) -> &str {
+        "swarm-child-fixture"
+    }
+    async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+        unreachable!()
+    }
+    async fn chat(&self, messages: Vec<Message>, _: Vec<Value>) -> anyhow::Result<AgentStream> {
+        if messages
+            .iter()
+            .any(|m| m.role == "user" && m.text_content() == "child")
+        {
+            self.release.cancelled().await;
+            return Ok(Box::pin(futures_util::stream::once(async {
+                Ok(ModelEvent::text("child done"))
+            })));
+        }
+        assert!(
+            !messages.iter().any(|m| m.role == "tool"),
+            "armed wait must not request another round"
+        );
+        let mut calls = vec![];
+        if !self.client_child {
+            calls.push((
+                "agent_spawn",
+                json!({"prompt":"child","intent":"inspect","delivery":"report"}),
+            ));
+        }
+        calls.push(("swarm_wait", json!({})));
+        Ok(Box::pin(futures_util::stream::iter(calls.into_iter().map(
+            |(name, args)| {
+                Ok(ModelEvent::ToolCall(ToolCall {
+                    id: name.into(),
+                    name: name.into(),
+                    arguments: args.to_string(),
+                }))
+            },
+        ))))
+    }
+}
+
+#[tokio::test]
+async fn swarm_armed_wait_settles_native_child_before_sealing() {
+    run_child_wait(false).await;
+    run_child_wait(true).await;
+}
+
+async fn run_child_wait(client_child: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let release = CancellationToken::new();
+    let engine = Engine::open(
+        dir.path(),
+        Arc::new(ChildWaitModel {
+            release: release.clone(),
+            client_child,
+        }),
+        Limits::default(),
+    )
+    .unwrap();
+    let id = engine.create("/workspace".into()).await.unwrap().id;
+    let (url, stop, task) = server(engine.clone()).await;
+    let mut host = connected(&url).await;
+    bind(&mut host, &id).await;
+    engine
+        .start(&id, vec![Input::text("parent")])
+        .await
+        .unwrap();
+    let request = next(&mut host).await;
+    assert_eq!(request["params"]["tool"], "swarm_wait");
+    if client_child {
+        engine
+            .spawn_child(&id, vec![Input::text("child")])
+            .await
+            .unwrap();
+    }
+    let children = engine.list(None, 10, Some(&id)).await.unwrap().0;
+    assert_eq!(children.len(), 1);
+    host.send(Wire::Text(json!({"id":request["id"],"result":{"success":true,"contentItems":[],"structuredContent":{"status":"armed","waitId":"w1"}}}).to_string().into())).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let parent = engine.read(&id, true).await.unwrap();
+            let turn = &parent.turns[0];
+            assert_eq!(
+                turn.status,
+                areal_protocol::TurnStatus::InProgress,
+                "sealed before child completed"
+            );
+            if turn
+                .trace
+                .activities
+                .iter()
+                .any(|a| a.kind == "subagentWait" && a.status == "running")
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        release.cancel();
+        for thread in [&id, &children[0].id] {
+            assert_eq!(
+                engine.wait(thread).await.unwrap().turns[0].status,
+                areal_protocol::TurnStatus::Completed
+            );
+        }
+    })
+    .await
+    .unwrap();
     stop.cancel();
     task.await.unwrap().unwrap();
     engine.shutdown().await;
