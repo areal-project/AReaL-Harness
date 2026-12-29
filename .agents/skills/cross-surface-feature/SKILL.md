@@ -1,6 +1,6 @@
 ---
 name: cross-surface-feature
-description: 加一个用户能用的功能时，让它在 GUI、网页、手机、Agent 工具与定时任务里都成立，而不是只在测的那条路径上能用。
+description: 新增或修改跨端共享功能时，按实际支持的入口核对 GUI、网页、手机、Agent 工具与定时任务。
 ---
 
 # 加跨端功能
