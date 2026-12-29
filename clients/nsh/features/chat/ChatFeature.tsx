@@ -2890,6 +2890,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         />
 
         {/* 模型 / 推理强度 / 权限 / 上下文用量锚定浮层（不占文档流，绝不挤压上方对话流） */}
+        <View class="absolute h-0 w-0">
         <ComposerModelPopoverPanel
           open={() => openOverlay() === "model"}
           cold={local}
@@ -2966,6 +2967,8 @@ export function ChatFeature(props: ChatFeatureProps) {
           onToggleGoal={(next) => goalMode.set(next)}
           onClose={() => openOverlay.set("none")}
         />
+
+        </View>
 
         <SessionControls
           sendShortcut={sendShortcut}
@@ -3402,14 +3405,8 @@ export function ChatFeature(props: ChatFeatureProps) {
                   );
                   const sendVisuallyMuted = sendDisabled || !hasDraft;
                   return (
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: COMPOSER_CLUSTER_GAPS.ringToActionGap,
-                      }}
-                    >
-                      {/* 运行中同时保留 Stop 与 Send 双按钮，绝不用 Stop 替换掉 Send！ */}
+                    <View class="w-[62px] flex-row items-center justify-end gap-1.5">
+                      {/* 预留两个 28pt 操作位和 6pt 间距。迟滞只影响视觉强调，停止始终立即可用。 */}
                       {turn && props.capabilities.canInterrupt ? (
                         <BaseButton
                           testID="composer.interrupt"
@@ -3423,7 +3420,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                             alignItems: "center",
                             justifyContent: "center",
                             borderWidth: 1,
-                            borderColor: palette.borderStrong,
+                            borderColor: actionHysteresis.visualRunning() ? palette.borderStrong : palette.border,
                             backgroundColor: palette.surfaceElevated,
                             opacity: !workflow.actions() || stoppingTurn() ? 0.45 : 1,
                           }}

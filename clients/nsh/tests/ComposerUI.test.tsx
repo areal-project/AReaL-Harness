@@ -131,10 +131,12 @@ test("Composer active controls: model/effort/fast, empty-models jump, permission
   await app.waitUntil(() => app.texts().some((t) => t.includes("Unlimited")));
   await app.press("id:composer.contextPopover.close");
 
-  // 3. Plan 模式批准条：输入草稿时立即隐藏（严格对齐 Electron 门控），清空后点击 Approve & Execute 退出只读并执行
+  // 3. Plan 模式批准条：输入草稿时保留并禁用批准操作，清空后点击 Approve & Execute 退出只读并执行
   await app.waitFor("id:composer.planApproveBar");
   await app.type("id:composer.input", "revise plan");
-  await app.waitUntil(() => app.count("id:composer.planApproveBar") === 0);
+  await app.waitFor("Clear the draft to approve this plan.");
+  expect(app.enabled("id:composer.planApprove")).toBe(false);
+  expect(app.enabled("id:composer.planApprove.exit")).toBe(true);
   await app.clear("id:composer.input");
   await app.waitFor("id:composer.planApproveBar");
   await app.press("id:composer.planApprove");
@@ -545,9 +547,11 @@ test("composer panels follow their anchors and completion keyboard commands stay
     expect(bounds.height > 0 && bounds.y + bounds.height <= card.y).toBe(true);
     expect(app.count("id:chat.jumpToBottom")).toBe(0);
   };
-  for (const name of ["mode", "model", "permission"]) {
-    await app.press("id:composer." + name + "Menu");
+  for (const name of ["mode", "model", "permission", "effort", "context"]) {
+    const height = app.layout("id:chat.list")!.height;
+    await app.press(name === "context" ? "id:composer.contextMeter" : "id:composer." + name + "Menu");
     await app.waitFor("id:composer." + name + "Popover");
+    expect(app.layout("id:chat.list")!.height).toBe(height);
     if (name === "model") {
       const button = app.layout("id:composer.modelMenu")!;
       const panel = app.layout("id:composer.modelPopover")!;
