@@ -1,3 +1,5 @@
+import { RichComposer, type ComposerRef } from "./RichComposer";
+import { prepareFiles, type ComposerFiles } from "./composer/fileInput";
 import { coldConfiguration, type ColdProject } from "./composer/coldConfiguration";
 import { deferredDraft, type Selection as ConfigDelta } from "./composer/deferredDraft";
 import type { ReviewBatch } from "../diff/reviewComments";
@@ -12,7 +14,6 @@ import {
   ComposerModeChips,
   ComposerModeMenuPanel,
   ComposerModeMenuTrigger,
-  composerSubmitKeys,
   ComposerModelPopoverPanel,
   ComposerModelTrigger,
   ComposerPermissionPanel,
@@ -48,7 +49,6 @@ import {
   Submissions,
   scopeKey,
   type SubmissionEvent,
-  enterAction,
   promptHistory,
   type Config,
   type Edit,
@@ -57,8 +57,6 @@ import {
   MAX_ATTACHMENTS,
   canApprovePlan,
   catalogSupportsGoals,
-  MAX_ATTACHMENT_BYTES,
-  pastedImageToUpload,
   composeFinalMessageText,
   computeModeRestrictions,
   createPastedBlockId,
@@ -80,7 +78,6 @@ import { Transcript, type TranscriptAdvancedCallbacks } from "./Transcript";
 import { TurnNavigationRail } from "./TurnNavigationRail";
 import type { DesktopSwarm } from "../swarm/desktop";
 import { Strip } from "../swarm/Sidecar";
-import { RichComposer } from "./RichComposer";
 import {
   COMPOSER_CLUSTER_GAPS,
   composerCardStyle,
@@ -93,9 +90,9 @@ import type { Attachment, Permission, ShellHostAdapter, Upload } from "./types";
 import type { FirstResponderKind, FocusRequest, WindowFocusGuard } from "../../shared/focusGuard";
 import { Icon } from "nsh-icon";
 import { ArrowUp, Send, Square, X } from "nsh-icon-lucide";
-import { batch, computed, effect, type InputRef, Text, View, type ViewRef, cleanup, colorScheme, signal } from "nsh";
+import { batch, computed, effect, Text, View, type ViewRef, cleanup, colorScheme, signal } from "nsh";
 import { windowState } from "nsh/desktop";
-import { Button as BaseButton, Input } from "nsh/base";
+import { Button as BaseButton } from "nsh/base";
 import {
   Alert,
   AlertAction,
@@ -169,7 +166,6 @@ export type ChatFeatureProps = {
   threadId: string;
   capabilities: SessionCapabilities;
   demo?: boolean;
-  richEditorProbe?: boolean;
   findOpen?: boolean;
   onFindOpen?: () => void;
   onFindClose?: () => void;
@@ -246,7 +242,7 @@ export function ChatFeature(props: ChatFeatureProps) {
   const snapshot = computed(() => reading(), { equals: props.demo ? undefined : onlyReplyText });
   const composerState = signal(composer.snapshot());
   const error = signal("");
-  let input: InputRef | undefined;
+  let input: ComposerRef | undefined;
   let lastConsumedFocusId = 0;
   effect(() => {
     const request = props.focusComposerRequest;
@@ -309,6 +305,7 @@ export function ChatFeature(props: ChatFeatureProps) {
   const openOverlay = signal<"none" | "model" | "effort" | "permission" | "context" | "mode">(
     props.initialComposerOverlay ?? "none",
   );
+  const dragging = signal(false);
   const composerFocused = signal(false);
 
   // 将输入区所有弹出浮层（model / effort / permission / context / mode）接入全局无头 layerStack，
@@ -1161,7 +1158,6 @@ export function ChatFeature(props: ChatFeatureProps) {
       } : undefined;
     },
     threads: () => props.projectThreads ?? [],
-    focused: () => !props.richEditorProbe && composerFocused(),
     accept: item => handleSelectCandidate(item),
     dismiss: dismissSuggestions,
   });
@@ -1508,31 +1504,6 @@ export function ChatFeature(props: ChatFeatureProps) {
     const pos = Math.min(cursorPos(), cur.length);
     const next = cur.slice(0, pos) + parsed.text + cur.slice(pos);
     handleDraftChange(next, pos + parsed.text.length, true);
-  };
-
-  const handlePasteClipboardImage = async (img: File) => {
-    if (picking() || sending() || composer.snapshot().isComposing) return;
-    const actions = workflow.actions();
-    error.set("");
-    picking.set(true);
-    try {
-      if (fileCount() >= MAX_ATTACHMENTS) {
-        error.set(tr("Select up to 16 files"));
-        return;
-      }
-      if (!actions) {
-        error.set(tr("Session unavailable: cannot upload clipboard image."));
-        return;
-      }
-      const upload = await pastedImageToUpload(img);
-      if (disposed) return;
-      const attachment = await actions.upload(upload);
-      if (!disposed) saveFiles([...attachments(), attachment]);
-    } catch (e) {
-      if (!disposed) error.set(e instanceof Error ? e.message : String(e));
-    } finally {
-      if (!disposed) picking.set(false);
-    }
   };
 
   const currentModeRestrictions = () => {
@@ -1983,15 +1954,19 @@ export function ChatFeature(props: ChatFeatureProps) {
     attachments.set(next);
     commitDraftMutation({ kind: "set_attachments", attachments: next }, composer.snapshot().draft);
   }
-  async function pick() {
+  async function pick(event?: ComposerFiles) {
     if (picking() || sending() || composer.snapshot().isComposing) return;
     const actions = workflow.actions();
     picking.set(true);
     error.set("");
     try {
-      const raw = await SessionBridge.pickUploads();
-      if (!raw || disposed) return;
-      const files: Upload[] = JSON.parse(raw);
+      const existingCount = fileCount();
+      const { files, warning } = event
+        ? await prepareFiles(event, existingCount)
+        : { files: JSON.parse(await SessionBridge.pickUploads() ?? "[]") as Upload[], warning: "" };
+      if (disposed) return;
+      if (warning) error.set(warning);
+      if (!files.length) return;
       if (files.length + fileCount() > MAX_ATTACHMENTS) throw Error(tr("Select up to 16 files"));
       if (!actions) {
         error.set(tr("Offline selection: ") + files.map((f) => f.name).join(", ") + tr(" · not uploaded"));
@@ -2132,19 +2107,15 @@ export function ChatFeature(props: ChatFeatureProps) {
     ? transcriptHorizontalPadding(windowState()?.contentBounds.size.width ?? 1120)
     : tightPane() ? BREAKPOINTS.compactHorizontalPadding : BREAKPOINTS.turnGutter;
 
-  const submitKeys = composerSubmitKeys((modified) => {
-    if (suggestions.press("Enter")) return;
-    const action = enterAction(
-      { key: "Enter", metaKey: modified, isComposing: composer.snapshot().isComposing },
-      sendShortcut(),
-      runningTurn() ? busyMode() : undefined,
-    );
-    if (action === "send") {
-      handleSend();
-    } else if (action === "queue" || action === "steer") {
-      handleSend(action);
-    }
-  });
+  const onFocusChange = (focused: boolean) => {
+    composerFocused.set(focused);
+    props.onFocusAreaChange?.(focused ? "composer" : "other");
+    props.onComposerFocusState?.({ focused, projectId: props.projectId, threadId: props.threadId });
+  };
+  const composing = (active: boolean) => {
+    props.onComposingChange?.(active, "composer");
+    composerState.set(active ? composer.compositionStart() : composer.compositionEnd(""));
+  };
 
   const selectText = (selection: Selection) => {
     lastSelection.set(selection);
@@ -2333,81 +2304,24 @@ export function ChatFeature(props: ChatFeatureProps) {
               padding: tokens.spacing.xs,
             }}
           >
-            {props.richEditorProbe ? (
-              <RichComposer
-                value={() => composerState().draft}
-                change={handleDraftChange}
-                composing={(active) => {
-                  props.onComposingChange?.(active, "composer");
-                  composerState.set(
-                    active ? composer.compositionStart() : composer.compositionEnd(""),
-                  );
-                }}
-                focus={props.focusComposerSignal}
-                submit={handleSend}
-                pick={() => void pick()}
-              />
-            ) : (
-              <Input
-                ref={(node) => {
-                  input = node;
-                }}
-                testID="composer.input"
-                role="textbox"
-                accessibilityLabel={tr("Message")}
-                multiline
-                submitBehavior="submit"
-                placeholder={tr("Ask anything...")}
-                value={composerState().draft}
-                onFocus={() => {
-                  props.onFocusAreaChange?.("composer");
-                  props.onComposerFocusState?.({
-                    focused: true,
-                    projectId: props.projectId,
-                    threadId: props.threadId,
-                  });
-                }}
-                onBlur={() => {
-                  props.onFocusAreaChange?.("other");
-                  props.onComposerFocusState?.({
-                    focused: false,
-                    projectId: props.projectId,
-                    threadId: props.threadId,
-                  });
-                }}
-                onChange={(event) => handleDraftChange(event.value)}
-                onCompositionChange={(event) => {
-                  props.onComposingChange?.(event.composing, "composer");
-                  if (event.composing) {
-                    composerState.set(composer.compositionUpdate(event.text));
-                  } else {
-                    composerState.set(composer.compositionEnd(""));
-                  }
-                }}
-                onSubmit={() => handleSend()}
-                style={{
-                  minHeight: 52,
-                  padding: tokens.spacing.sm,
-                  color: surfacePalette(colorScheme()).text,
-                }}
-              />
-            )}
+            <RichComposer
+              ref={node => { input = node; }}
+              value={() => composerState().draft}
+              change={handleDraftChange}
+              composing={composing}
+              onFocusChange={onFocusChange}
+              onFiles={event => void pick(event)}
+              placeholder={tr("Ask anything...")}
+              submit={handleSend}
+            />
           </View>
           <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-            {() =>
-              !props.richEditorProbe
-                ? composerState().tokens.map((token) => (
-                    <SurfaceButton
-                      label={token.label}
-                      disabled={composerState().isComposing}
-                      onPress={() => {
-                        input?.focus();
-                        input?.setSelection(token.start, token.end);
-                      }}
-                    />
-                  ))
-                : null
-            }
+            {() => composerState().tokens.map(token => (
+              <SurfaceButton label={token.label} disabled={composerState().isComposing} onPress={() => {
+                input?.focus();
+                input?.setSelection(token.start, token.end);
+              }} />
+            ))}
             {() =>
               attachments().map((file, i) => (
                 <SurfaceButton
@@ -2985,6 +2899,10 @@ export function ChatFeature(props: ChatFeatureProps) {
         {/* 圆角 20pt 融合输入卡（#424 队列栏直接内嵌顶部 + Stage 2 0.5pt 细线与阴影） */}
         <View
           testID="composer.card"
+          classList={{ "border-primary": dragging() }}
+          onFileDragEnter={event => dragging.set(Boolean(event.uris.length || event.mimeTypes.length))}
+          onFileDragLeave={() => dragging.set(false)}
+          onFileDrop={event => { dragging.set(false); void pick(event); }}
           role="group"
           accessibilityLabel={tr("Message")}
           ref={bindCard}
@@ -2992,6 +2910,7 @@ export function ChatFeature(props: ChatFeatureProps) {
           style={composerCardStyle(colorScheme(), {
             composing: composerState().isComposing,
             focused: composerFocused(),
+            dragging: dragging(),
           })}
         >
           {/* #424 融合非阻塞 FIFO 排队管理栏 */}
@@ -3066,160 +2985,34 @@ export function ChatFeature(props: ChatFeatureProps) {
             }}
           />
 
-          {props.richEditorProbe ? (
-            <RichComposer
-              value={() => composerState().draft}
-              change={handleDraftChange}
-              onSelection={selectionChanged}
-              suggestions={{ open: () => Boolean(activeTrigger()), press: suggestions.press, cursor: cursorPos }}
-              composing={(active) => {
-                props.onComposingChange?.(active, "composer");
-                composerState.set(
-                  active ? composer.compositionStart() : composer.compositionEnd(""),
-                );
-              }}
-              placeholder={
-                goalMode()
-                  ? tr("Describe the autonomous goal (text only)…")
-                  : tr("Describe the task, @ to reference files, / for commands")
-              }
-              onFocusChange={(focused) => {
-                composerFocused.set(focused);
-                if (focused) {
-                  submitKeys.focus();
-                  props.onFocusAreaChange?.("composer");
-                } else {
-                  submitKeys.blur();
-                  props.onFocusAreaChange?.("other");
-                }
-                props.onComposerFocusState?.({
-                  focused,
-                  projectId: props.projectId,
-                  threadId: props.threadId,
-                });
-              }}
-              onFoldPaste={(text) => {
-                const nextBlocks: PastedBlock[] = [
-                  ...pastedBlocks(),
-                  { kind: "pasted-text", text, id: createPastedBlockId() },
-                ];
-                pastedBlocks.set(nextBlocks);
-                commitDraftMutation(
-                  { kind: "set_pasted_blocks", pastedBlocks: nextBlocks },
-                  composer.snapshot().draft,
-                );
-                return true;
-              }}
-              showTokenBar
-              focus={props.focusComposerSignal}
-              submit={() => handleSend()}
-              pick={() => void pick()}
-            />
-          ) : (
-            <Input
-              ref={(node) => {
-                input = node;
-              }}
-              pasteMaxSize={MAX_ATTACHMENT_BYTES}
-              onPaste={event => {
-                if (event.tooLarge.length) error.set(tr("Clipboard image exceeds 16 MiB limit"));
-                const image = event.files.find(file => file.type.startsWith("image/"));
-                if (image) void handlePasteClipboardImage(image);
-              }}
-              testID="composer.input"
-              role="textbox"
-              accessibilityLabel={tr("Message")}
-              multiline
-              submitBehavior={sendShortcut() === "enter" ? "submit" : "newline"}
-              placeholder={
-                goalMode()
-                  ? tr("Describe the autonomous goal (text only)…")
-                  : tr("Describe the task, @ to reference files, / for commands")
-              }
-              value={composerState().draft}
-              onFocus={() => {
-                composerFocused.set(true);
-                submitKeys.focus();
-                props.onFocusAreaChange?.("composer");
-                props.onComposerFocusState?.({
-                  focused: true,
-                  projectId: props.projectId,
-                  threadId: props.threadId,
-                });
-              }}
-              onBlur={() => {
-                composerFocused.set(false);
-                submitKeys.blur();
-                props.onFocusAreaChange?.("other");
-                props.onComposerFocusState?.({
-                  focused: false,
-                  projectId: props.projectId,
-                  threadId: props.threadId,
-                });
-              }}
-              onSelectionChange={selectionChanged}
-              onChange={(event) => handleDraftChange(event.value)}
-              onCompositionChange={(event) => {
-                props.onComposingChange?.(event.composing, "composer");
-                if (event.composing) {
-                  composerState.set(composer.compositionUpdate(event.text));
-                } else {
-                  composerState.set(composer.compositionEnd(""));
-                }
-              }}
-              onKeyDown={(event) => {
-                if (composer.snapshot().isComposing) return;
-                if (suggestions.press(event.key)) return;
-                if (event.key === "Escape") {
-                  if (openOverlay() !== "none") {
-                    openOverlay.set("none");
-                    return;
-                  }
-                  if (runningTurn() && props.capabilities.canInterrupt) {
-                    handleInterrupt();
-                    return;
-                  }
-                }
-                if (
-                  (event.key === "ArrowUp" || event.key === "ArrowDown") &&
-                  !composer.snapshot().draft.includes("\n")
-                ) {
-                  const moved = getPromptHistory().move(
-                    event.key === "ArrowUp" ? "up" : "down",
-                    composer.snapshot().draft,
-                  );
-                  if (moved !== composer.snapshot().draft) {
-                    handleDraftChange(moved, moved.length, true);
-                  }
-                  return;
-                }
-                const action = enterAction(
-                  {
-                    key: event.key,
-                    isComposing: composer.snapshot().isComposing,
-                    shiftKey: event.modifiers?.shift,
-                    metaKey: event.modifiers?.platform,
-                    ctrlKey: event.modifiers?.control,
-                  },
-                  sendShortcut(),
-                  runningTurn() ? busyMode() : undefined,
-                );
-                if (action === "send") {
-                  handleSend();
-                } else if (action === "queue" || action === "steer") {
-                  handleSend(action);
-                }
-              }}
-              onSubmit={submitKeys.submit}
-              style={{
-                minHeight: 40,
-                paddingTop: 4,
-                paddingBottom: 4,
-                fontSize: tokens.typography.body,
-                color: surfacePalette(colorScheme()).text,
-              }}
-            />
-          )}
+          <RichComposer
+            ref={node => { input = node; }}
+            testID="composer.input"
+            accessibilityLabel={tr("Message")}
+            value={() => composerState().draft}
+            change={(text, cursor) => handleDraftChange(text, cursor, true)}
+            onSelection={selectionChanged}
+            suggestions={{ open: () => Boolean(activeTrigger()), press: suggestions.press, cursor: cursorPos }}
+            composing={composing}
+            placeholder={goalMode() ? tr("Describe the autonomous goal (text only)…")
+              : tr("Describe the task, @ to reference files, / for commands")}
+            onFocusChange={onFocusChange}
+            writeClipboard={props.clipboardWriter}
+            onFoldPaste={text => { handlePasteText(text); return true; }}
+            onFiles={event => void pick(event)}
+            onEscape={() => {
+              if (openOverlay() !== "none") openOverlay.set("none");
+              else handleInterrupt();
+            }}
+            onHistory={direction => {
+              const draft = composer.snapshot().draft;
+              const moved = getPromptHistory().move(direction, draft);
+              if (moved !== draft) handleDraftChange(moved, moved.length, true);
+            }}
+            sendShortcut={sendShortcut()}
+            busy={runningTurn() ? busyMode() : undefined}
+            submit={handleSend}
+          />
 
           <View style={{ height: 4 }} />
           {/* 底部工具栏：左侧功能与权限，右侧 Context 圆环 + 模型 + 独立推理强度 + Busy/Send（对齐 Electron） */}
