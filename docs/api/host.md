@@ -91,7 +91,9 @@ WS 只接受 `/host/socket`，拒绝 query，精确校验 Host authority 与单�
 
 Remote 的新读方法和原生会话格式只在 hello 协商 `gui-read-v1` 后提供，仍受现有设备项目授权约束；基础方法表为 26 项（含 `project.activate`）。共享客户端通过 Noise 或本机 WS 使用同一读模型。具体消息、字段与边界见 `schemas/areal-host-protocol-v1.json`。
 
-**Swarm V1（尚未启用）**　三个传输均登记 12 个任务级方法。生产 Host 不回送 `swarmV1`。启用后，Unix 连接在 `hello` 提出该能力即可协商全部方法。回环和 Remote 还需 `gui-read-v1`，分别在 `methods` 和 `readMethods` 公告 `swarm.read`、`swarm.board.list`、`swarm.member.diff`、`swarm.subscribe`、`swarm.unsubscribe`。回环仅向协商了 `gui-write-v1` 且有提交权限的连接在 `writeMethods` 公告 7 个写方法。Remote 始终拒绝写入，原有 26 项 `methods` 不变。无写权限时返回 `FORBIDDEN`，其余 Swarm 请求在服务可用前返回 `CAPABILITY_UNAVAILABLE`。客户端读取 `error.code`。
+**Swarm V1（默认关闭）**　在启动隔离 Host 前设置 `AREAL_SWARM_V1=1`。Unix 客户端在 `hello` 提出 `swarmV1` 后可协商全部 12 个方法。回环和 Remote 还需 `gui-read-v1`，分别在 `methods` 和 `readMethods` 公告 `swarm.read`、`swarm.board.list`、`swarm.member.diff`、`swarm.subscribe`、`swarm.unsubscribe`。回环仅向协商了 `gui-write-v1` 且有提交权限的连接在 `writeMethods` 公告 7 个写方法。Remote 始终拒绝写入，原有 26 项 `methods` 不变。客户端读取 `error.code` 区分写入被拒的 `FORBIDDEN` 和未协商能力的 `CAPABILITY_UNAVAILABLE`。
+
+使用 `areal swarm open` 从标准输入或 `--params` 传入含 `logicalProjectId` 和 `parentThreadId` 的 JSON 对象。其余子命令为 `update`、`close`、`read`、`spawn`、`send`、`control`、`diff`、`post`、`list`、`subscribe` 和 `unsubscribe`。订阅先返回快照，再逐行输出当前连接的事件。换代或事件序号跳跃时重新订阅。Host 持久化任务黑板与等待，只有显式的 `resolveAskId` 才能回答黑板问题。审批仍走 `interaction.respond`。关群返回 `closing` 后继续观察，直到 `closed`。工作树保留供审阅。
 
 `desktop.command` 的 `connect` 由 Host 按逻辑项目和 Thread 解析执行工作区。显式 `resumeScheduling:true` 复用原 `project.ensure` 受理记录清除调度停止意图；遇到未决启动时只核对原回执，返回原 `activationId`，不会重发启动。结果使用原生激活状态，客户端重读共享投影并校验 Core 代际。
 
