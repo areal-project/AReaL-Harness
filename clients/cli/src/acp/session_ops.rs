@@ -9,6 +9,8 @@ use crate::{
     },
     rpc::{EventReceiver, RpcClient},
 };
+use areal_protocol::desktop::ClientOptions;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 use tokio::sync::mpsc;
@@ -387,7 +389,8 @@ pub(super) fn spawn_session_resume(
             // 旧版无预设部署的未配置线程，只有在验证本地旧索引后才可 CAS 安装审批规则。
             let needs_ask_install = entry.version == 1
                 && !connected.perm_caps.permission_presets
-                && options_val == json!({});
+                && ClientOptions::deserialize(&options_val)
+                    .is_ok_and(|opts| opts == ClientOptions::default());
             let current_mode = if needs_ask_install {
                 "ask".to_owned()
             } else {

@@ -2616,6 +2616,10 @@ fn handle_core_event(
                 let decision = if valid
                     && state.approval_mode == super::ApprovalMode::Allow
                     && state.current_mode != "plan"
+                    && (state.mode_caps.supports_mode("full-access")
+                        || interaction["effectiveArguments"]
+                            .get("permissionRequest")
+                            .is_none())
                 {
                     "allowOnce"
                 } else {
