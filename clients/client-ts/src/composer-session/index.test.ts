@@ -112,10 +112,15 @@ for (const seed of [0, 1]) {
             equal(nextDraft(rows), undefined);
           break;
         }
-        case "retry":
-          rows = retryFailedDraft(rows, "A") ?? rows;
-          if (rows[0].status === "unknown") equal(nextDraft(rows), undefined);
+        case "retry": {
+          const wasUnknown = rows[0].status === "unknown";
+          const retried = retryFailedDraft(rows, "A");
+          if (wasUnknown) {
+            equal(retried, undefined);
+            equal(nextDraft(rows), undefined);
+          } else if (retried) rows = retried;
           break;
+        }
         default: event satisfies never;
       }
     }

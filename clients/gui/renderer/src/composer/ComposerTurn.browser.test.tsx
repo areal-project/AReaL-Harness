@@ -1637,9 +1637,18 @@ test.each([0, 1])("stopped UNKNOWN keeps the next draft across reload, seed %i",
           target: { kind: "thread", threadId: "thread" },
         };
         render("next", "inProgress", [], false, {
-          outcomes: { [requestId]: { operation, accepted: true, threadId: "thread", turnId: "A" } },
+          outcomes: {
+            [requestId]: {
+              operation,
+              accepted: true,
+              threadId: "thread",
+              turnId: stale ? "stale-A" : "A",
+            },
+          },
         });
         if (stale) {
+          // 先让恢复 effect 处理旧快照，再检查它没有结算当前请求。
+          await new Promise((resolve) => setTimeout(resolve, 0));
           expect(readOutbox(draftKey)[0]?.status).toBe("unknown");
           expect(writes()).toEqual([["send", "message A"]]);
         } else {

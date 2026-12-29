@@ -577,6 +577,8 @@ test("switching dormant projects fences stale skill reads and preserves failed s
     await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(4));
     show(<Inventory id="B" visible={false} />);
     await vi.waitFor(() => expect(host.querySelector('[data-project="B"]')).toBeTruthy());
+    // 等项目 A 的 effect 清理完毕，再放行旧读取。
+    await new Promise((resolve) => setTimeout(resolve, 0));
     release();
     await previous;
     phase = "partial";
