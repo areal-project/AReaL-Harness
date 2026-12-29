@@ -153,6 +153,15 @@ export function useComposerSession({
   const onComposerFocus = useCallback(() => {
     if (hibernatedRef.current) setFocusSignal((value) => value + 1);
   }, []);
+  const silentWarming = useSilentHibernatePrewarm({
+    project,
+    threadId: thread.id,
+    text: draft.text,
+    action: readAction,
+    focusSignal,
+    enabled:
+      !readOnly && !conversationSubmitReadOnly && !archived && !thread.cloud && !deliveryNotice,
+  });
   const authoritativeConfig = project.configurations?.[thread.id];
   const live = resolveComposerConfig(project.id, thread.id, authoritativeConfig);
   const summary =
@@ -170,21 +179,6 @@ export function useComposerSession({
     !draft.creatingGoal &&
     isOrdinaryConversation(thread, base) &&
     !compacting;
-  const silentWarming = useSilentHibernatePrewarm({
-    project,
-    threadId: thread.id,
-    text: draft.text,
-    action: readAction,
-    focusSignal,
-    // 预热和待发送共享串行写队列。已有配置版本时由 Host 在落盘后唤醒，避免先等 Core 启动。
-    enabled:
-      !(deferred && canDefer && !running && Number.isSafeInteger(base?.revision)) &&
-      !readOnly &&
-      !conversationSubmitReadOnly &&
-      !archived &&
-      !thread.cloud &&
-      !deliveryNotice,
-  });
   const cold = useColdConfiguration(
     canDefer ? deferred : undefined,
     thread.id,

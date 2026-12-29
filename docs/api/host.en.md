@@ -400,6 +400,8 @@ A local `gui-write-v1` connection bound to the GUI source accepts the original d
 
 **Deferred sends.** Remote and writable loopback WebSocket clients negotiate `deferredSendV1` by offering it with `gui-read-v1` and `gui-write-v1`. Without negotiation, calls to `session.sendDeferred` and `command.cancel` return `CAPABILITY_UNAVAILABLE` before admission, without journaling, dispatch or push. The refusal echoes a valid `commandId` with `submissionUnknown: false`. Existing clients continue to use `session.send`.
 
+On loopback WebSocket connections, a `session.sendDeferred` at the front of the queue can be stored while `project.activate` waits for startup on that connection. Activation still counts against write capacity. Deferred sends cannot overtake other queued writes. Cancellation continues to use the independent control lane.
+
 Once negotiated, freeze the UUID `commandId`, logical `context.projectId`, and the following `params` at click time — `executionProjectId`, `threadId`, `draftRevision`, text and immutable uploaded attachment references. The client may omit `serviceGeneration`. Explicit changes use `model`, `parameters.reasoningEffort` and `options.permissionPreset`. Omitting `expectedConfigRevision` requires a verifiable Host baseline or complete selections. Never infer permissions.
 
 `attachments` accepts up to 16 references. Each requires `type` (`image`, `audio` or `file`) and a blob `url` matching `^areal://blob/[A-Za-z0-9_-]+$` (up to 256 characters). Only `name` (up to 255 characters) and `mimeType` (1–128 printable ASCII characters) are optional.

@@ -400,6 +400,8 @@ Direct 现为纯传输监听器，仅提供 `/remote/socket`（保留原 Host、
 
 **待发送协议**　Remote 和可写本机 WebSocket 客户端同时声明 `gui-read-v1`、`gui-write-v1` 和 `deferredSendV1` 后可协商待发送能力。未协商时，Host 对 `session.sendDeferred` 和 `command.cancel` 返回 `CAPABILITY_UNAVAILABLE`，在准入前拒绝，不写入命令记录、不派发、不推送。拒绝响应原样返回有效的 `commandId` 和 `submissionUnknown: false`。旧端继续使用 `session.send`。
 
+在本机 WebSocket 上，队首的 `session.sendDeferred` 可以在同连接的 `project.activate` 等待启动期间先落盘。激活仍占用写入额度，待发送不能越过排在前面的其他写入。取消继续使用独立的控制通道。
+
 协商启用后，客户端在点击时冻结 UUID `commandId`、逻辑项目 `context.projectId`、`params` 中的 `executionProjectId`、`threadId`、`draftRevision`、正文和已上传的不可变附件引用。可省略 `serviceGeneration`。显式改动使用 `model`、`parameters.reasoningEffort` 和 `options.permissionPreset`。缺少 `expectedConfigRevision` 时须有可核验的 Host 基线或完整选择，不能推断权限。
 
 `attachments` 最多包含 16 个引用。每项必填 `type`（`image`、`audio` 或 `file`）和符合 `^areal://blob/[A-Za-z0-9_-]+$` 的 `url`（最多 256 个字符）。可选字段仅有 `name`（最多 255 个字符）和 `mimeType`（1–128 个可打印 ASCII 字符）。

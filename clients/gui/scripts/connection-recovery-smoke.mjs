@@ -159,6 +159,18 @@ async function scheduleContext(projectId) {
     });
   return Number.isFinite(result?.coreNow) && { coreNow: result.coreNow };
 }
+function isSend({ method }) {
+  return method === "session.send" || method === "session.sendDeferred";
+}
+function acceptedSubmission(entry, result) {
+  if (entry.method !== "session.sendDeferred") return entry.admissionState === "accepted";
+  return (
+    entry.preparationPhase === "stored" &&
+    entry.receiptCommandId === entry.commandId &&
+    entry.accepted?.threadId === result.threadId &&
+    entry.accepted?.turnId === result.turnId
+  );
+}
 function traceSocket(socket) {
   const server = socket.connectToServer();
   const pair = { socket, server, identity: null, closed: false };
@@ -184,10 +196,13 @@ function traceSocket(socket) {
         "project.activate",
         "session.create",
         "session.send",
+        "session.sendDeferred",
         "command.read",
         "desktop.command",
       ].includes(frame.method)
     ) {
+      if (frame.method === "project.activate" || frame.method === "session.sendDeferred")
+        entry.sentAt = performance.now();
       requests.set(frame.id, entry);
       wire.push(entry);
       if (explorationMode) events.push({ sequence: events.length, event: "request", ...entry });
@@ -202,6 +217,19 @@ function traceSocket(socket) {
   });
   server.onMessage((bytes) => {
     const frame = JSON.parse(bytes.toString());
+    if (
+      frame.method === "command.updated" &&
+      frame.params.receipt.preparationPhase === "accepted"
+    ) {
+      const { commandId, threadId, turnId } = frame.params.receipt;
+      const send = wire.findLast(
+        (item) =>
+          item.method === "session.sendDeferred" &&
+          item.connectionId === pair.identity?.connectionId &&
+          item.commandId === commandId,
+      );
+      if (send) send.accepted = { threadId, turnId, receivedAt: performance.now() };
+    }
     if (frame.params?.event === "shell.updated") {
       const event = frame.params;
       wire.push({
@@ -228,6 +256,11 @@ function traceSocket(socket) {
     }
     const entry = requests.get(frame.id);
     if (entry) {
+      if (entry.sentAt !== undefined) entry.receivedAt = performance.now();
+      if (entry.method === "session.sendDeferred" && !frame.error) {
+        entry.preparationPhase = frame.result.preparationPhase;
+        entry.receiptCommandId = frame.result.commandId;
+      }
       entry.admissionState = frame.result?.admissionState ?? null;
       entry.errorCode = frame.error?.code ?? frame.result?.error?.code ?? null;
       if (entry.method === "session.create" && !frame.error) {
@@ -378,7 +411,7 @@ async function visibleState() {
 function firstSubmissionSince(start, projectId, result) {
   const commands = wire
     .slice(start)
-    .filter((entry) => entry.method === "session.create" || entry.method === "session.send");
+    .filter((entry) => entry.method === "session.create" || isSend(entry));
   targetAssertion(
     explorationMode ? "exploration-no-replay" : "submission-no-replay",
     commands.length === 1,
@@ -627,11 +660,11 @@ async function exploreRecovery({ projectId, uiProjectId, modelSelection }) {
         );
         expectedDraft = "";
         const sends = submissions.length
-          ? wire.slice(wireStart).filter((entry) => entry.method === "session.send")
+          ? wire.slice(wireStart).filter(isSend)
           : [firstSubmissionSince(wireStart, projectId, result)];
         targetAssertion(
           "exploration-no-replay",
-          sends.length === 1 && sends[0].admissionState === "accepted",
+          sends.length === 1 && acceptedSubmission(sends[0], result),
           "one user action must cause exactly one accepted send",
         );
         if (action.op === "unknown-submit")
@@ -714,7 +747,7 @@ async function exploreRecovery({ projectId, uiProjectId, modelSelection }) {
         observation.lastCoreVerification = lastCoreVerification;
         targetAssertion(
           "exploration-no-replay",
-          !wire.slice(stepWireStart).some((entry) => entry.method === "session.send"),
+          !wire.slice(stepWireStart).some(isSend),
           "a stopped history observation cannot submit another turn",
         );
         for (const submission of submissions)
@@ -1246,9 +1279,7 @@ try {
       nextDraft,
       "Reconciliation leaves the composer editable with the new draft intact",
     );
-    const sendAttempts = wire
-      .slice(beforeUnknown)
-      .filter((entry) => entry.method === "session.send");
+    const sendAttempts = wire.slice(beforeUnknown).filter(isSend);
     assert.equal(
       sendAttempts.length,
       1,
@@ -1310,10 +1341,13 @@ try {
       );
     }, "interactive wake keeps schedules paused");
     const settledWake = await settleTurn(threadId, wakeText);
-    assert.equal(
-      wire.slice(beforeWake).filter((entry) => entry.method === "session.send").length,
-      1,
-    );
+    // 预热可能在按下回车前就绪。跨两种发送路径合计一次，待发送还须核对落盘和原命令的最终回合。
+    const wakeSends = wire.slice(beforeWake).filter(isSend);
+    assert.equal(wakeSends.length, 1);
+    const [wakeSend] = wakeSends;
+    assert.equal(wakeSend.projectId, projectId);
+    assert.ok(wakeSend.commandId);
+    assert.ok(acceptedSubmission(wakeSend, settledWake), "Wake submission must be accepted");
     assert.equal((await projectStatus(projectId)).scheduleActivationSuppressed, true);
     assert.equal(await page.getByTestId("feedback-notice").count(), 0);
     assert.equal(await page.getByText("重新连接项目", { exact: true }).count(), 0);
@@ -1327,6 +1361,7 @@ try {
         stopReplacement,
         stopProjection,
         wake,
+        wakeSend,
         settledWake,
       },
       ["explicit-stop.png"],

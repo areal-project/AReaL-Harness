@@ -360,13 +360,13 @@ impl PreparedLaunch {
     }
 }
 
-pub(crate) fn prepare_activation(
+pub(crate) fn prepare_activation_task(
     home: &Path,
     bin: &Path,
     registration: &ProjectRegistration,
     inputs: &LaunchInputs,
     credentials: &BTreeMap<String, String>,
-) -> Result<PreparedLaunch> {
+) -> Result<impl FnOnce() -> Result<PreparedLaunch> + Send + use<>> {
     crate::staged_runtime::verify_group("areal-core")?;
     validate(inputs, registration)?;
     // 撤销仅准备证明必须先落盘，不能在启动受理后因Host重启重新宣称从未尝试启动。
@@ -488,14 +488,18 @@ pub(crate) fn prepare_activation(
     if !deployment_ready {
         args.history_only = true;
     }
-    let spec = LaunchSpec::in_context(&args, bin.to_path_buf(), &context)?;
+    // 仅把读取配置和逐文件计算启动指纹交给阻塞线程。启动标记、部署快照与最终提交仍由原请求控制。
+    let bin = bin.to_path_buf();
     let inputs_path = directory.join("inputs.json");
-    let degraded = !deployment_ready || (!saved.options.history_only && spec.args.history_only);
-    Ok(PreparedLaunch {
-        spec,
-        saved,
-        inputs_path,
-        degraded,
+    Ok(move || {
+        let spec = LaunchSpec::in_context(&args, bin, &context)?;
+        let degraded = !deployment_ready || (!saved.options.history_only && spec.args.history_only);
+        Ok(PreparedLaunch {
+            spec,
+            saved,
+            inputs_path,
+            degraded,
+        })
     })
 }
 
@@ -507,7 +511,8 @@ pub(crate) fn prepare(
     inputs: &LaunchInputs,
     credentials: &BTreeMap<String, String>,
 ) -> Result<(LaunchSpec, LaunchInputs)> {
-    let prepared = prepare_activation(home, bin, registration, inputs, credentials)?;
+    let task = prepare_activation_task(home, bin, registration, inputs, credentials)?;
+    let prepared = task()?;
     prepared.commit_inputs()?;
     Ok((prepared.spec, prepared.saved))
 }
