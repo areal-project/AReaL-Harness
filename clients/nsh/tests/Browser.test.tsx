@@ -1940,7 +1940,7 @@ test("native input emits only the suffix when AppKit drops a stale clear, then c
   expect(sent).toEqual(["a", "b", "你好"].map(text => ({ kind: "insertText", text })));
 });
 
-test("two threads resume independently and confirmed cleanup only removes its own page", async () => {
+function pageStorageFixture() {
   const entries = new Map<string, string>();
   const storage = {
     getItem: async (key: string) => entries.get(key) ?? null,
@@ -1948,6 +1948,11 @@ test("two threads resume independently and confirmed cleanup only removes its ow
     removeItem: async (key: string) => { entries.delete(key); },
     keys: async () => [...entries.keys()],
   };
+  return { entries, storage };
+}
+
+test("two threads resume independently and confirmed cleanup only removes its own page", async () => {
+  const { entries, storage } = pageStorageFixture();
   const launch = async (threadId: string, principal = "desktop", gatewayGeneration = "gw-1") => {
     const { rpc } = fixture({ interactive: true, threadId });
     const vp = new Viewport({ ...target, threadId }, rpc, undefined, undefined, true, true,
@@ -1996,6 +2001,31 @@ for (const code of ["FORBIDDEN", "STALE_GENERATION", "NOT_FOUND", "HOST_TIMEOUT"
   });
 }
 
+for (const [op, code] of [
+  ["navigate", "FORBIDDEN"], ["selectPage", "STALE_GENERATION"], ["closeTab", "STALE_GENERATION"],
+]) {
+  test("rejected " + op + " keeps the live page, subscription and stored handle", async () => {
+    const { entries, storage } = pageStorageFixture();
+    const { rpc, calls } = fixture({ interactive: true, owner: "human" });
+    const vp = new Viewport(target, async <T,>(method: string, params: Record<string, unknown>, commandId?: string) => {
+      if (method === "browser.page.command" && params.op === op)
+        return { commandId, admissionState: "rejected", submissionUnknown: false, error: { code } } as T;
+      return rpc<T>(method, params, commandId);
+    }, undefined, undefined, true, true, { principal: "desktop", gatewayGeneration: "gw" });
+    await vp.showExisting(storage);
+    await vp.open("");
+    const saved = [...entries];
+    expect(saved.length).toBe(1);
+    const params = op === "navigate" ? { op, url: "http://127.0.0.1:1234/" } : { op, pageId: "missing" };
+    await expect(vp.command("browser.page.command", params)).rejects.toThrow(code);
+    expect(vp.view.pendingCommand).toBe(undefined);
+    expect(vp.view.state).toEqual(humanState);
+    expect(vp.hasActiveSubscription).toBe(true);
+    expect(calls.some(call => call.method === "subscription.close")).toBe(false);
+    expect([...entries]).toEqual(saved);
+  });
+}
+
 for (const [operation, code] of [
   ["browser.close", "FORBIDDEN"], ["browser.session.subscribe", "FORBIDDEN"],
   ["browser.control.take", "FORBIDDEN"], ["browser.close", "SESSION_NOT_FOUND"],
@@ -2003,13 +2033,7 @@ for (const [operation, code] of [
   ["browser.control.take", "CONTROL_BUSY"],
 ]) {
   test("same-window browser recovery after " + operation + " " + code, async () => {
-    const entries = new Map<string, string>();
-    const storage = {
-      async keys() { return [...entries.keys()]; },
-      async getItem(key: string) { return entries.get(key) ?? null; },
-      async setItem(key: string, value: string) { entries.set(key, value); },
-      async removeItem(key: string) { entries.delete(key); },
-    };
+    const { entries, storage } = pageStorageFixture();
     const { rpc } = fixture({ interactive: true });
     let fail = false;
     const vp = new Viewport(target, async <T,>(method: string, params: Record<string, unknown>, id?: string) => {
@@ -2067,6 +2091,7 @@ for (const entry of ["picker", "freeze"]) {
     await app.waitUntil(() => app.count("id:browser.cite") === 1 || app.count("id:browser.error") === 1);
     const log = app.texts("id:probe.log").join("");
     expect(log).toContain("stale DOM");
+    expect(log).toContain("capture-viewport,shell:browser.select,shell:attachment.read");
     expect(log.includes("stale preview")).toBe(false);
     expect(app.count("id:browser.cite")).toBe(1);
     await app.press("id:browser.cite");
@@ -2088,6 +2113,8 @@ for (const exit of ["endSelection", "escape", "picker"]) {
     const captures = log().split("capture-viewport").length - 1;
     expect(captures).toBeGreaterThanOrEqual(2);
     expect(captures).toBeLessThanOrEqual(4);
+    expect(log()).toContain("capture-viewport,shell:browser.select,stale DOM,shell:attachment.read");
+    expect(log()).toContain("displayed-C2");
     if (exit === "escape") await app.keyboard.press("escape");
     else await app.press("id:browser." + exit);
     await app.waitUntil(() => log().includes("endRegion") || log().includes("ended-C"));
@@ -2176,6 +2203,33 @@ test("unknown open with PROVIDER_LOST still requires proof of its outcome", asyn
   await vp.checkPendingCommand();
   expect(vp.view.pendingCommand?.commandId).toBe(id);
   await expect(vp.open("")).rejects.toThrow("Previous browser command");
+});
+
+test("after restart a failed page already closed on Host is forgotten before Go", async () => {
+  const { entries, storage } = pageStorageFixture();
+  const identity = { principal: "desktop", gatewayGeneration: "gw" };
+  const { rpc } = fixture({ interactive: true });
+  const first = new Viewport(target, rpc, undefined, undefined, true, true, identity);
+  await first.showExisting(storage);
+  await first.open("");
+  first.event({ event: "browser.updated", subscriptionId: "1", sequence: 1, cause: "crash", state: failedTakeover });
+  await flush();
+  expect(JSON.parse([...entries.values()][0]).failed).toBe(true);
+  const calls: string[] = [];
+  const restarted = new Viewport(target, async <T,>(method: string, params: Record<string, unknown>, commandId?: string) => {
+    calls.push(method);
+    if (method === "browser.session.subscribe" && params.frames === false) {
+      expect(params.page).toEqual(page);
+      throw Object.assign(Error("STALE_GENERATION"), { code: "STALE_GENERATION", rpcError: true });
+    }
+    if (method === "browser.session.open") expect(entries.size).toBe(0);
+    return rpc<T>(method, params, commandId);
+  }, undefined, undefined, true, true, identity);
+  await restarted.showExisting(storage);
+  await restarted.open("https://example.org");
+  expect(calls).toEqual(["browser.session.subscribe", "browser.session.open", "browser.session.subscribe"]);
+  expect(restarted.hasActiveSubscription).toBe(true);
+  expect(JSON.parse([...entries.values()][0])).toEqual({ identity, page });
 });
 
 test("after restart a failed lease survives unconfirmed cleanup and closes before Go", async () => {

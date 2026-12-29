@@ -188,14 +188,9 @@ function pageCode(error: unknown) {
   return (error as { code?: string } | null)?.code ?? (error instanceof Error ? error.message : error);
 }
 
-function pageGone(error: unknown) {
-  const code = pageCode(error);
-  return code === "FORBIDDEN" || code === "PAGE_CLOSED";
-}
-
 export function deadPage(error: unknown) {
   const code = pageCode(error);
-  return pageGone(error) || code === "PROVIDER_LOST" || code === "SESSION_NOT_FOUND" || code === "STALE_GENERATION" ||
+  return code === "FORBIDDEN" || code === "PROVIDER_LOST" || code === "SESSION_NOT_FOUND" || code === "STALE_GENERATION" ||
     code === "BROWSER_UNAVAILABLE" || code === "Browser unavailable" || code === "NOT_FOUND";
 }
 
@@ -843,12 +838,8 @@ export class Viewport {
     if (ack.admissionState === "pending" || ack.error?.code === "CONTROL_BUSY" ||
         (ack.method && ack.method !== pending.method) || (ack.op && ack.op !== pending.op)) return false;
     const failed = ack.error?.code === "PROVIDER_LOST" || ack.state?.phase === "failed";
-    if (!failed && !ack.state?.cleanupConfirmed && !pageGone(ack.error) &&
-        (this.failedPage || ack.admissionState !== "rejected" || !deadPage(ack.error))) return false;
-    if (pending.method === "browser.close" && this.failedPage && this.changing && pageGone(ack.error)) {
-      this.set({ pendingCommand: undefined });
-      return true;
-    }
+    // 准入后的拒绝可能只针对导航策略或目标标签，不能据此丢掉仍存活的页面。
+    if (!failed && !ack.state?.cleanupConfirmed) return false;
     await this.discardPage(page, failed && !ack.state?.cleanupConfirmed);
     return true;
   }
@@ -1273,7 +1264,9 @@ export class Viewport {
     if (!fence) {
       const sub = await this.request<Subscription>("browser.session.subscribe", { page, frames: false })
         .catch(error => {
-          if (!pageGone(error)) throw error;
+          // Host 在下一次打开时才移除已关闭页面，此前订阅会返回 STALE_GENERATION。
+          const code = pageCode(error);
+          if (code !== "FORBIDDEN" && code !== "STALE_GENERATION") throw error;
           return undefined;
         });
       if (sub) {
@@ -1295,7 +1288,8 @@ export class Viewport {
         if (!equal(closed.state.fence.page, page) || !closed.state.cleanupConfirmed)
           throw Error("Browser cleanup unconfirmed");
       } catch (error) {
-        if (this.view.pendingCommand || !pageGone(error)) throw error;
+        if (this.view.pendingCommand || pageCode(error) !== "FORBIDDEN" ||
+            (error as { rpcError?: boolean }).rpcError !== true) throw error;
       }
     }
     if (rev !== this.revision || this.failedPage !== failed) throw Error("Browser changed");
@@ -1463,19 +1457,31 @@ export class Viewport {
         this.clear();
       } else if (method === "browser.capture") {
         if (pickAt) {
-          // Host 已替换截图。先更新冻结画面，命中被拒后退出选区仍使用当前截图。
+          // Host 已替换截图。先同步选区身份，等命中判定结束再下载分块 PNG，避免跨过 DOM 更新。
           if (!ack.captureId || state.owner !== "human" || !equal(state.fence, effectiveFence) ||
               !frozen?.captureId || frozen !== this.view.picture ||
               !ack.width || !ack.height || !equal(frozen.viewport, this.resolveFreezeViewport(ack, ack.width, ack.height)))
             throw Error("Capture changed");
-          await this.freeze(ack, rev);
-          const pick = await this.write("browser.select", {
-            fence: effectiveFence, op: "pick", captureId: ack.captureId, point: pickAt,
-          }, { expectedFence: effectiveFence });
-          if (rev !== this.revision || !equal(pick.state.fence, effectiveFence) ||
-              pick.state.owner !== "human" || pick.state.phase !== "ready" ||
-              pick.state.revision < (this.view.state?.revision ?? 0)) throw Error("Capture changed");
-          this.publish(pick.state);
+          const current = { ...frozen, captureId: ack.captureId };
+          this.set({ picture: current });
+          let pick;
+          try {
+            pick = await this.write("browser.select", {
+              fence: effectiveFence, op: "pick", captureId: ack.captureId, point: pickAt,
+            }, { expectedFence: effectiveFence });
+            if (rev !== this.revision || !equal(pick.state.fence, effectiveFence) ||
+                pick.state.owner !== "human" || pick.state.phase !== "ready" ||
+                pick.state.revision < (this.view.state?.revision ?? 0)) throw Error("Capture changed");
+            this.publish(pick.state);
+          } finally {
+            // 即使命中被拒，退出选区也必须对应新截图。换页或断连后不再下载。
+            if (rev === this.revision && this.view.picture === current) {
+              await this.freeze(ack, rev).catch(error => {
+                if (this.view.picture === current) this.clear();
+                throw error;
+              });
+            }
+          }
           this.selectElement(pick, this.view.picture, ack.captureId, effectiveFence);
         } else await this.freeze(ack, rev);
       }
@@ -1532,7 +1538,7 @@ export class Viewport {
       throw Error("Capture blocked");
     const frozenViewport = this.resolveFreezeViewport(ack, width, height);
     // 下载失败也不能让用户用旧截图结束已被 Host 替换的选区。
-    if (this.view.picture?.captureId) this.clear();
+    if (this.view.picture?.captureId && this.view.picture.captureId !== captureId) this.clear();
     const chunks: Uint8Array[] = [];
     let offset = 0,
       total = 0;

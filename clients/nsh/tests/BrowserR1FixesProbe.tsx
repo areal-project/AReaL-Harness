@@ -125,6 +125,7 @@ export function mountBrowserR1FixesProbe() {
   let revision = stateHumanA.revision;
   let sequence = 0;
   let captureId = "";
+  let firstPreview: string | undefined;
   let update: ReturnType<typeof setTimeout> | undefined;
   const vpAgentA: Viewport = new Viewport(
     targetA,
@@ -138,7 +139,10 @@ export function mountBrowserR1FixesProbe() {
           throw Error("Missing capture intent or selection");
         pushLog("capture-" + params.mode);
         if (params.mode === "viewport") {
+          if (captures === 1) firstPreview = vpAgentA.view.picture?.src;
           if (captures === 2 && await Storage.getItem("blocked")) {
+            const picture = vpAgentA.view.picture;
+            if (firstPreview && picture?.captureId === captureId && picture.src !== firstPreview) pushLog("displayed-C2");
             await new Promise(resolve => setTimeout(resolve, 60));
             return { ...receipt, admissionState: "rejected", error: { code: "CAPTURE_BLOCKED" } } as T;
           }
