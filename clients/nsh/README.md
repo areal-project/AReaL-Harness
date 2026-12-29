@@ -43,6 +43,12 @@ Rust 读取 `host/auth-binding.json`，核验私有目录、启动标识、锁�
 
 NSH 使用票据绑定的 `Origin` 升级连接，在 `hello` 帧发送票据并核对 Host 身份、代际和协商能力。侧栏消费 `shell.subscribe` 和 `shell.updated`。打开已有会话调用 `session.open`，`session.updated` 由 Rust `SessionClientCore` 校验身份和序号后应用。发送使用 `session.send`，带原订阅代际、配置修订号和独立的命令 UUID。断线后先重新订阅并打开原会话，也可点 **Check Receipt**。客户端按原项目和 UUID 调用 `command.read`，未决回执继续显示 UNKNOWN。
 
+## Swarm V1
+
+Host 默认关闭 Swarm。启动时设置 `AREAL_SWARM_V1=1` 并协商成功后，会话工具栏才显示 Swarm。打开当前会话的群组或输入已有群组 ID，选择成员进入其会话。成员输入区发送纯文本，问题卡上的回复只解决所选问题。审批仍在原会话中处理。关闭面板只收起为摘要条。只读成员退出前不能在设置中取消只读或恢复默认配置。
+
+从仓库根运行 `node --experimental-transform-types clients/nsh/scripts/dev-with-isolated-host.mjs --swarm`，用当前调试二进制、临时 HOME 和本地模型验证 12 个方法、3 类推送、4 个已占用的观察槽以及写后复读。该模式不会启动前台窗口。
+
 ## Gate 0 本机验证
 
 在仓库根目录运行以下命令。使用 Node 24、Rust 1.100.0 和 macOS arm64，先安装根目录 Node 依赖。更新验证在隔离目录中准备本地候选版本，只检查状态、准备和回执。凭据写入使用同源码 Host 测试入口的独立文件库。其余服务使用 CLI 启动的 Host 和实际 Core，模型由本地 HTTP 夹具提供。

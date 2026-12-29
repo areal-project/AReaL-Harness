@@ -77,6 +77,8 @@ import { ModelTrajectoryInspector } from "./ModelTrajectoryInspector";
 import { ComposerQuoteReferences, SelectionQuoteBar } from "./SelectionQuoteBar";
 import { Transcript, type TranscriptAdvancedCallbacks } from "./Transcript";
 import { TurnNavigationRail } from "./TurnNavigationRail";
+import type { DesktopSwarm } from "../swarm/desktop";
+import { Strip } from "../swarm/Sidecar";
 import { RichComposer } from "./RichComposer";
 import {
   COMPOSER_CLUSTER_GAPS,
@@ -138,6 +140,9 @@ export type ChatComposerHandle = {
 };
 
 export type ChatFeatureProps = {
+  swarm?: DesktopSwarm;
+  expandSwarm?: () => void;
+  swarmVisible?: () => boolean;
   adapter: ChatHostAdapter;
   /** 可选完整宿主适配器，供 Stage A Composer 控制器（模型目录/用量/队列/斜杠/旁聊）使用。 */
   host?: ShellHostAdapter;
@@ -1684,6 +1689,27 @@ export function ChatFeature(props: ChatFeatureProps) {
     gate.set("");
     outbox?.dismissRejection();
 
+    const direct = props.swarm?.direct(props);
+    if (direct) {
+      const identity = workflow.sessionIdentity();
+      if (!identity || !shellHost?.composerLive?.(identity)) {
+        error.set(tr("Session unavailable"));
+        return;
+      }
+      if (fileCount() || advancedChat?.captureReferences().conversationQuotes.length || outbox?.delta) {
+        error.set(tr("Send text only to a member. Remove attachments, quotes and pending changes."));
+        return;
+      }
+      sending.set(true);
+      error.set("");
+      void direct(text, identity.serviceGeneration).then(() => {
+        if (!disposed) clearSubmittedDraft(draftRev);
+      }).catch(cause => {
+        if (!disposed) error.set(String(cause));
+      }).finally(() => { if (!disposed) sending.set(false); });
+      return;
+    }
+
     // `/side` 与 `/btw` 走 Stage A `Composer.side(text, draftRev)`，显式拦截附件，失败绝不清草稿。
     const sideMatch = /^\/(?:side|btw)\s+([\s\S]+)$/.exec(text);
     if (cold() && (sideMatch || text.trim() === "/compact" || goalMode()) && (!stageAComposer || blockFallback())) return;
@@ -2117,7 +2143,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     pasteText: handlePasteText,
     selectText,
     send: handleSend,
-    sendReview: (review) => !sendBlocked() && submitMessage({ review }, busyMode()),
+    sendReview: (review) => !props.swarm?.direct(props) && !sendBlocked() && submitMessage({ review }, busyMode()),
     checkReceipt: handleReconcile,
     draftRevision: () => workflow.currentDraftRevision(),
     sending: () => sending(),
@@ -2923,6 +2949,8 @@ export function ChatFeature(props: ChatFeatureProps) {
           pending={(value) => configuring.set(value)}
         />
 
+        {() => props.swarm && props.expandSwarm && !props.swarmVisible?.() && props.swarm.current()
+          ? <Strip swarm={props.swarm} expand={props.expandSwarm}/> : null}
         {/* 圆角 20pt 融合输入卡（#424 队列栏直接内嵌顶部 + Stage 2 0.5pt 细线与阴影） */}
         <View
           testID="composer.card"

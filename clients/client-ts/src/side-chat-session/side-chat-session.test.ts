@@ -17,7 +17,6 @@ function test(name: string, run: () => void) {
   } catch (cause) {
     throw new Error(name, { cause });
   }
-  console.log("passed", name);
 }
 
 function equal(actual: unknown, expected: unknown) {

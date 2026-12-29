@@ -29,7 +29,9 @@ if (!existsSync(binary)) {
 
 const root = await realpath(await mkdtemp("/tmp/areal-nsh-live-"));
 const workspace = join(root, "workspace");
+const swarmSmoke = process.argv.includes("--swarm");
 const env = {
+  ...(swarmSmoke && { AREAL_SWARM_V1: "1" }),
   PATH: process.env.PATH,
   HOME: root,
   LANG: "C.UTF-8",
@@ -196,7 +198,8 @@ try {
     "YOLO",
   );
   const status = await runCli("host", "status", "--json");
-  const service = status.projects.find((p) => p.registration.workspace === workspace)?.service;
+  const project = status.projects.find((p) => p.registration.workspace === workspace);
+  const service = project?.service;
   if (service?.hostPid) ownedPids.add(service.hostPid);
   if (service?.corePid) ownedPids.add(service.corePid);
 
@@ -228,12 +231,29 @@ try {
       key: keys.privateKey,
       dsaEncoding: "ieee-p1363",
     }).toString("base64url");
-    const ticket = await auth("ticket", { publicKey, nonce, signature });
+    const ticket = {principal: "isolated-web", ...await auth("ticket", { publicKey, nonce, signature })};
     const nextFile = join(root, "next-ticket");
     await writeFile(nextFile, JSON.stringify(ticket), { mode: 0o600 });
     await rename(nextFile, env.AREAL_NSH_TICKET_FILE);
   };
 
+  if (swarmSmoke) {
+    const { runSwarm } = await import("../tests/swarm-live.mjs");
+    await runSwarm({
+      workspace, env, service, logicalProjectId: project.registration.projectId, until,
+      ticket: async () => {
+        await refreshTicket();
+        return JSON.parse(await readFile(env.AREAL_NSH_TICKET_FILE, "utf8"));
+      },
+    });
+  } else {
+    await launchDesktop(refreshTicket, origin);
+  }
+} finally {
+  await cleanup();
+}
+
+async function launchDesktop(refreshTicket, origin) {
   await refreshTicket();
   // Host 单次票据 30s 过期，每 20s 原子轮换一次供热重载/重连使用。
   refreshTimer = setInterval(() => {
@@ -279,7 +299,9 @@ try {
   if (smokeTimer) clearTimeout(smokeTimer);
   process.removeListener("SIGINT", onSignal);
   process.removeListener("SIGTERM", onSignal);
-} finally {
+}
+
+async function cleanup() {
   if (refreshTimer) clearInterval(refreshTimer);
   try {
     if (hostProc?.pid && hostProc.exitCode === null && hostProc.signalCode === null) {

@@ -92,7 +92,8 @@ export function createSessionController(ctx: SettingsContext, ownsTarget = () =>
   text(threadId);
   const projectId = p.project();
   const draft = () => copy(p.values.draft as SessionDraft);
-  const locked = () => object(object(p.values.latest).profile ?? {}).readOnly === true;
+  const swarmLocked = () => ctx.host.swarmReadOnly?.(ctx.target.projectId ?? projectId, threadId) === true;
+  const locked = () => swarmLocked() || object(object(p.values.latest).profile ?? {}).readOnly === true;
   function refresh() {
     const call = p.desktop("manage", { operation: "inspect", projectId, threadId });
     const { target, host } = ctx;
@@ -166,6 +167,7 @@ export function createSessionController(ctx: SettingsContext, ownsTarget = () =>
     integer(latest.revision);
     requireValue(force || d.baseRevision === latest.revision, "Revision conflict");
     if (clear) {
+      requireValue(!swarmLocked(), "READ_ONLY");
       d.model = null;
       d.parameters = {};
       d.selectedSkills = [];

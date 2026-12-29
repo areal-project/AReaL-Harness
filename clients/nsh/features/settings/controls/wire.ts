@@ -65,6 +65,7 @@ const wsMethods = [
 export type SettingsMethod = (typeof wsMethods)[number] | (typeof unixMethods)[number];
 export type SettingsCall = { method: SettingsMethod; params: Fields; commandId?: string };
 export type SettingsTransport = {
+  swarmReadOnly?: import("../../chat/types").ShellHostAdapter["swarmReadOnly"];
   activateProject?: import("../../chat/types").ShellHostAdapter["activateProject"];
   settingsRequest(target: SettingsTarget, call: SettingsCall): Promise<unknown>;
   settingsLocalAvailable?: boolean;

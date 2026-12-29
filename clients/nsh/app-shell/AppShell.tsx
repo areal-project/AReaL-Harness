@@ -137,6 +137,9 @@ import type { SettingsLocale } from "../components/settings-kit/types";
 import { createLabsController, createWorktreeController, type SettingsContext } from "../features/settings/controls";
 import { buildSettingsContext } from "../features/settings/pages/slice5aSupport";
 import { Notices, notify } from "../ui-kit/Workbench";
+import { createDesktopSwarm } from "../features/swarm/desktop";
+import { Breadcrumb, Sidecar } from "../features/swarm/Sidecar";
+import { threadDrafts } from "../../client-ts/src/swarm/index.ts";
 import { ChatFeature, type ChatComposerHandle } from "../features/chat/ChatFeature";
 import { DraftComposerView } from "../features/chat/DraftComposerView";
 import { creationParams, DraftComposer } from "../features/chat/composer/draft";
@@ -370,13 +373,11 @@ export function createThreadPersistenceStore(
   };
   const memoryLedgers = new Map<string, string>();
   type Draft = Parameters<ThreadPersistenceStore["saveDraft"]>[2];
-  const memoryDrafts = new Map<string, Draft>();
+  const { entries: memoryDrafts, key: draftKey } = threadDrafts<Draft>(namespace);
   const serializeDraft = ({ files: _memoryOnly, ...rest }: Draft) => JSON.stringify(rest);
   const draftChains = new Map<string, Promise<Draft | null>>();
   const ledgerKey = (projectId: string, threadId: string) =>
     JSON.stringify(["areal:nsh", namespace, "ledger", projectId, threadId]);
-  const draftKey = (projectId: string, threadId: string) =>
-    JSON.stringify(["areal:nsh", namespace, "draft", projectId, threadId]);
 
   const readDraftFromStorage = async (
     key: string,
@@ -513,7 +514,7 @@ export function AppShell(props: AppShellProps) {
     props.demo ? BREAKPOINTS.defaultSidebarWidth : BREAKPOINTS.prodSidebarWidth,
   );
   const sidebarCollapsed = signal(false);
-  const inspectorMode = signal<"changes" | "browser" | "side" | "files">("changes");
+  const inspectorMode = signal<"changes" | "browser" | "side" | "files" | "swarm">("changes");
   const browserOpen = () => inspectorMode() === "browser";
   const sideOpen = () => inspectorMode() === "side";
   const terminalOpen = signal(false);
@@ -743,16 +744,21 @@ export function AppShell(props: AppShellProps) {
     return decision;
   };
 
-  const select = async (target: Target) => {
+  const swarm = createDesktopSwarm(active, target => select(target), message => notify(message));
+  const swarmVisible = () => inspectorOpen() && inspectorMode() === "swarm";
+  const expandSwarm = () => { inspectorMode.set("swarm"); inspectorOpen.set(true); };
+  const knownThread = (target: Target) => !!locate(groups(), target) || !!swarm.member(target);
+  cleanup(swarm.stop);
+  const select = async (target: Target): Promise<void> => {
     const myNav = ++navEpoch;
     cancelPendingCoreJump();
-    if (!locate(groups(), target)) return;
+    if (!knownThread(target)) return;
     if (slotSession() || surfaceOwner() !== "chat") {
       await leaveWorkspaceSlot("surface_switch", false, myNav);
-      if (disposed || navEpoch !== myNav || !locate(groups(), target)) return;
+      if (disposed || navEpoch !== myNav || !knownThread(target)) return;
     }
     await threadStore.flush();
-    if (disposed || navEpoch !== myNav || !locate(groups(), target)) return;
+    if (disposed || navEpoch !== myNav || !knownThread(target)) return;
     // 切换线程关闭 Find 时仅清理 Find 自己的第一响应者与组合态，绝不清空其它输入框组合态。
     if (findOpen() || focusGuard.getFirstResponder() === "find") {
       findOpen.set(false);
@@ -767,6 +773,7 @@ export function AppShell(props: AppShellProps) {
       openedThreadIdentity = null;
       turns.set([]);
       browserSession.set("");
+      swarm.reply.set(undefined);
       active.set(target);
       syncActiveThreadGuard(keyOf(target));
     }
@@ -2220,7 +2227,7 @@ export function AppShell(props: AppShellProps) {
           (p) => p.projectId === currentTarget?.projectId,
         )?.serviceGeneration;
         const nextGroups = projectIndex(rows, nextNav);
-        const targetLost = Boolean(currentTarget && !locate(nextGroups, currentTarget));
+        const targetLost = Boolean(currentTarget && !locate(nextGroups, currentTarget) && !swarm.member(currentTarget));
         const shouldReopenChat =
           Boolean(currentTarget) &&
           !targetLost &&
@@ -2273,6 +2280,7 @@ export function AppShell(props: AppShellProps) {
         });
         props.manageObserver?.onNavigationSnapshot?.(nextNav);
         if (snapshot) {
+          swarm.connect(host.swarm?.());
           props.manageObserver?.onShellSnapshot?.({
             subscriptionId: identity.subscriptionId,
             navigation: nextNav,
@@ -2339,6 +2347,8 @@ export function AppShell(props: AppShellProps) {
     else diagnostic.set(host.authority?.()?.capabilities);
   });
   const stop = props.adapter.onDisconnect?.(() => {
+    swarm.connect(undefined);
+    if (swarmVisible()) inspectorOpen.set(false);
     desktop?.disconnect();
     const disconnectNav = ++navEpoch;
     cancelPendingCoreJump();
@@ -2424,7 +2434,9 @@ export function AppShell(props: AppShellProps) {
     }
   };
 
-  const inspectorDefaultWidth = () => (browserOpen() ? 420 : sideOpen() ? 360 : 340);
+  const inspectorDefaultWidth = () => swarmVisible() && swarm.wide()
+    ? Math.max(360, Math.min(960, (windowState()?.contentBounds.size.width ?? 1120) - 560))
+    : browserOpen() ? 420 : sideOpen() || swarmVisible() ? 360 : 340;
 
   const sidebarFitsWithInspector = () =>
     canFitSidebarWithInspector({
@@ -3054,7 +3066,7 @@ export function AppShell(props: AppShellProps) {
                       size={15}
                       class={iconClassFor(colorScheme(), "muted")}
                     />
-                    {draftTarget()?.name || info?.group.name ? (
+                    {!(swarmVisible() && swarm.wide()) && (draftTarget()?.name || info?.group.name) ? (
                       <Text testID="workspace.project" style={{fontSize: 13, color: surfacePalette(colorScheme()).muted, maxWidth: 150, numberOfLines: 1, textOverflow: "ellipsis"}}>
                         {draftTarget()?.name ?? info?.group.name} /
                       </Text>
@@ -3084,6 +3096,10 @@ export function AppShell(props: AppShellProps) {
                 gap: 2,
               }}
             >
+              {() => swarm.api() && threadVisible() ? (
+                <SurfaceButton compact variant={swarmVisible() ? "secondary" : "ghost"} label="Swarm" testID="swarm.toggle"
+                  onPress={() => swarmVisible() ? inspectorOpen.set(false) : expandSwarm()} />
+              ) : null}
               {() =>
                 !isProjectlessEmpty() ? (
                   <>
@@ -3301,6 +3317,7 @@ export function AppShell(props: AppShellProps) {
             </View>
           ) : null
         }
+        {() => threadVisible() && swarm.current() ? <Breadcrumb swarm={swarm} /> : null}
         {/* 固定双槽位（生产态由持久化 Chat 槽在前、启动草稿槽在后；demo 态直出不增包装层以守住布局预算）：
             配合 batch() 原子提交，确保逆序 AX 遍历与首帧交接在任意时序交错下均不会丢失输入框。 */}
         {(() => {
@@ -3386,6 +3403,9 @@ export function AppShell(props: AppShellProps) {
           return (
             <Chat
               adapter={chatAdapter(target)}
+              swarm={swarm}
+              expandSwarm={expandSwarm}
+              swarmVisible={swarmVisible}
               coldProject={host.deferred?.() ? {
                 logicalProjectId: activeGroup()?.project.logicalProjectId,
                 kind: activeGroup()?.project.kind,
@@ -3653,7 +3673,7 @@ export function AppShell(props: AppShellProps) {
             };
             return (
             <NativeSettingsWindow
-              host={host}
+              host={{...host, swarmReadOnly: swarm.readOnly}}
               native={settingsNative}
               appUpdates={appUpdates}
               onRestartHostWhenIdle={canRestart ? () => void restartHostWhenIdle() : undefined}
@@ -3783,13 +3803,13 @@ export function AppShell(props: AppShellProps) {
         testID="inspector.root"
         size={inspectorDefaultWidth()}
         minSize={260}
-        maxSize={inspectorOpen() && inspectorMode() === "changes"
+        maxSize={inspectorOpen() && (inspectorMode() === "changes" || swarmVisible())
           ? Math.max(260, Math.min(960,
               (windowState()?.contentBounds.size.width ?? 1120) -
               (sidebarVisible() ? sidebarWidth() : 0) - BREAKPOINTS.minMainWidth,
             ))
           : 640}
-        visible={inspectorOpen() && surfaceOwner() === "chat" && (inspectorMode() !== "changes" || !draftTarget())}
+        visible={inspectorOpen() && surfaceOwner() === "chat" && (inspectorMode() !== "changes" || !draftTarget()) && (!swarmVisible() || (threadVisible() && !!swarm.api()))}
         style={
           props.demo
             ? {
@@ -3805,6 +3825,7 @@ export function AppShell(props: AppShellProps) {
       >
         {() => {
           if (!inspectorOpen() || (inspectorMode() === "changes" && draftTarget())) return null;
+          if (swarmVisible()) return threadVisible() && swarm.api() ? <Sidecar swarm={swarm} collapse={() => inspectorOpen.set(false)} /> : null;
           if (props.slots?.diff) return props.slots.diff(slotProps());
           // 仅从冻结选区取得引用位置，捕获后视口会清空选区。
           if (browserOpen())

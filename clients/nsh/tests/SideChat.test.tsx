@@ -3988,3 +3988,18 @@ test("An externally owned partial Host guides Settings without blocking supporte
     host.close();
   }
 });
+
+test("Swarm drill-in uses session.open and keeps identity with four occupied watch slots",async()=>{
+  const fake=createFakeHostSocket();
+  const host=createOrdinaryHostWsAdapter(()=>makeTicket(),async()=>fake.socket);
+  try {
+    await host.subscribeShell(()=>{});
+    const parent=await host.openThread("proj-1","main-thread");
+    for(let i=0;i<4;i++)await host.watchThread!("proj-1","side-"+i,"svc-1");
+    const member=await host.openThread("proj-1","reader");
+    expect(host.composerLive!(parent.identity)).toBe(false);
+    expect(host.composerLive!(member.identity)).toBe(true);
+    expect(fake.sent.filter(f=>f.method==="session.watch").length).toBe(4);
+    expect(fake.sent.filter(f=>f.method==="session.open").length).toBe(2);
+  } finally {host.close();}
+});
