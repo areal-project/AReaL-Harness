@@ -320,15 +320,8 @@ export function ChatFeature(props: ChatFeatureProps) {
     onDismiss: () => openOverlay.set("none"),
     restoreFocus: () => input?.focus(),
   });
-  // 模型菜单跟随选择按钮，其他弹层以整张输入卡为边界。
   const cardWidth = signal(0);
   const cardAnchor = signal<ViewRef | undefined>(undefined);
-  const modelAnchor = signal<ViewRef | undefined>(undefined);
-  const bindModel = (node: ViewRef | undefined) => {
-    queueMicrotask(() => {
-      if (!disposed && modelAnchor() !== node) modelAnchor.set(node);
-    });
-  };
   const bindCard = (node: ViewRef | undefined) => {
     queueMicrotask(() => {
       if (!disposed && cardAnchor() !== node) cardAnchor.set(node);
@@ -2895,7 +2888,7 @@ export function ChatFeature(props: ChatFeatureProps) {
           open={() => openOverlay() === "model"}
           cold={local}
           catalogState={catalogState}
-          anchor={modelAnchor}
+          anchor={cardAnchor}
           selection={() => ({
             model: pickerModel(),
             effort: pickerEffort(),
@@ -3329,7 +3322,6 @@ export function ChatFeature(props: ChatFeatureProps) {
                     <ComposerModelTrigger
                       catalog={currentCatalog}
                       selectedModel={pickerModel}
-                      anchorRef={bindModel}
                       open={() => openOverlay() === "model"}
                       disabled={() => Boolean((opening && !local()) || cfg?.profile?.readOnly || deferredBusy() || submissionPending())}
                       pending={configuring}

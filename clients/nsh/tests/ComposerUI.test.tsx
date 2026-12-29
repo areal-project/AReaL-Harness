@@ -434,10 +434,11 @@ test("A draft without available models explains why Send is blocked", async () =
   await app.type("id:draft.composer.input", "must stay here");
   await app.press("id:composer.modelMenu");
   await app.waitFor("id:composer.retryCatalog");
-  const button = app.layout("id:composer.modelMenu")!;
+  const card = app.layout("id:draft.composer.card")!;
   const panel = app.layout("id:composer.modelPopover")!;
-  expect(Math.abs(button.y - panel.y - panel.height - 8)).toBeLessThanOrEqual(1);
-  expect(Math.abs(button.x + button.width - panel.x - panel.width)).toBeLessThanOrEqual(1);
+  expect(panel.y + panel.height).toBeLessThanOrEqual(card.y);
+  expect(Math.abs(card.y - panel.y - panel.height - 8)).toBeLessThanOrEqual(1);
+  expect(Math.abs(card.x + card.width - panel.x - panel.width)).toBeLessThanOrEqual(1);
   await app.press("id:composer.retryCatalog");
   await app.waitFor("id:composer.retryCatalog");
   await app.press("id:composer.openModelsSettings");
@@ -552,11 +553,7 @@ test("composer panels follow their anchors and completion keyboard commands stay
     await app.press(name === "context" ? "id:composer.contextMeter" : "id:composer." + name + "Menu");
     await app.waitFor("id:composer." + name + "Popover");
     expect(app.layout("id:chat.list")!.height).toBe(height);
-    if (name === "model") {
-      const button = app.layout("id:composer.modelMenu")!;
-      const panel = app.layout("id:composer.modelPopover")!;
-      expect(Math.abs(button.y - panel.y - panel.height - 8)).toBeLessThanOrEqual(1);
-    } else assertAbove(name + "Popover");
+    assertAbove(name + "Popover");
     await app.keyboard.press("escape");
   }
   const input = "id:composer.input";

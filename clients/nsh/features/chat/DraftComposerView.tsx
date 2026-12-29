@@ -140,15 +140,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
   const openOverlay = signal<"none" | "model" | "effort" | "permission" | "mode" | "worktree">(
     props.initialWorktreeOpen ? "worktree" : "none",
   );
-  // 模型菜单跟随选择按钮，其他弹层以整张输入卡为边界。
   const cardWidth = signal(0);
   const cardAnchor = signal<ViewRef | undefined>(undefined);
-  const modelAnchor = signal<ViewRef | undefined>(undefined);
-  const bindModel = (node: ViewRef | undefined) => {
-    queueMicrotask(() => {
-      if (!disposed && modelAnchor() !== node) modelAnchor.set(node);
-    });
-  };
   const bindCard = (node: ViewRef | undefined) => {
     queueMicrotask(() => {
       if (!disposed && cardAnchor() !== node) cardAnchor.set(node);
@@ -940,7 +933,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
         <ComposerModelPopoverPanel
           open={() => openOverlay() === "model"}
           catalogState={catalogState}
-          anchor={modelAnchor}
+          anchor={cardAnchor}
           selection={() => {
             void tick();
             return {
@@ -1413,7 +1406,6 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                   void tick();
                   return ctrl.draft.model;
                 }}
-                anchorRef={bindModel}
                 open={() => openOverlay() === "model"}
                 onToggle={() => {
                   const next = openOverlay() === "model" ? "none" : "model";

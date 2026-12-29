@@ -596,3 +596,56 @@ test("absent pair receipt during transport loss is not proof of rejection", asyn
   expect(await mobile.checkReceipt()).toBe(false);
   expect(mobile.snapshot().operation?.state).toBe("unknown");
 });
+
+for (const operation of ["enable", "enableDirect"] as const) {
+  for (const timeout of [true, false]) {
+    test(operation + (timeout ? " reconciles a Host credential timeout" : " stays locked after transport loss"), async () => {
+      let writes = 0;
+      let requestId = "";
+      let checked = "";
+      let pending = true;
+      const mobile = createMobileController(fixture(operation + timeout, async call => {
+        if (call.method === "host.operation") {
+          checked = String(call.params.requestId);
+          return { operation: null };
+        }
+        const request = call.params.request as Fields;
+        if (request.operation === "status")
+          return { enabled: false, directEnabled: false, pending: [], ...(pending && { pendingOperation: { requestId } }) };
+        writes++;
+        requestId = String(request.requestId);
+        if (!timeout) throw Error("Host timeout");
+        throw Object.assign(Error("credentialWriteTimeout"), { code: "outcomeUnknown", rpcError: true });
+      }));
+      expect(await mobile.control({ operation })).toBe(false);
+      expect(await mobile.checkReceipt()).toBe(false);
+      expect(checked).toBe("");
+      pending = false;
+      expect(await mobile.checkReceipt()).toBe(timeout);
+      expect([checked, writes, mobile.snapshot().operation?.state]).toEqual([requestId, 1, timeout ? "settled" : "unknown"]);
+    });
+  }
+}
+
+test("enable settles only its own completed control replacement after a lost response", async () => {
+  let receipt: Fields = {};
+  let requestId = "";
+  const mobile = createMobileController(fixture("control-receipt", async call => {
+    if (call.method === "host.operation") return { operation: receipt };
+    const request = call.params.request as Fields;
+    if (request.operation === "status") return { enabled: true, directEnabled: false, pending: [] };
+    requestId = String(request.requestId);
+    throw Error("Disconnected");
+  }));
+  expect(await mobile.control({ operation: "enable" })).toBe(false);
+  receipt = { requestId, method: "remote.replace", state: "completed", sourceId: "src" };
+  expect(await mobile.checkReceipt()).toBe(false);
+  receipt.controlDigest = "b".repeat(64);
+  receipt.sourceId = "other";
+  expect(await mobile.checkReceipt()).toBe(false);
+  receipt.sourceId = "src";
+  receipt.state = "acceptedPending";
+  expect(await mobile.checkReceipt()).toBe(false);
+  receipt.state = "completed";
+  expect(await mobile.checkReceipt()).toBe(true);
+});
