@@ -466,6 +466,80 @@ fn packaged_sibling_launches_only_with_intact_pins() {
     assert!(Bundled::launch(&host, bundle, None).is_err());
 }
 
+// ACTIVE 按进程固定，必须从真实暂存入口激活，避免污染并行运行的其他浏览器测试。
+#[test]
+fn staged_sibling_pins_survive_discovery_and_are_rechecked_before_launch() -> Result<()> {
+    use super::super::{Deployment, bundled::sibling};
+    use crate::staged_runtime;
+    use areal_local_service::storage;
+
+    let exe = std::env::current_exe()?.canonicalize()?;
+    if !exe.ends_with("payload/areal-core/bin/areal") {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().canonicalize()?.join("home");
+        storage::private_dir(&home)?;
+        let upgrade = staged_runtime::executable_fixture(&home)?;
+        storage::write(&home.join("upgrade.json"), &upgrade)?;
+        let status = Command::new(upgrade.executable())
+            .env_clear()
+            .env("HOME", &home)
+            .args(["--exact", "server::browser_service::runtime_store::tests::staged_sibling_pins_survive_discovery_and_are_rechecked_before_launch", "--nocapture"])
+            .status()?;
+        assert!(status.success());
+        assert_eq!(
+            storage::read::<String>(&home.join("verified.json"))?,
+            upgrade.selection().1
+        );
+        return Ok(());
+    }
+
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let upgrade: staged_runtime::Upgrade = storage::read(&home.join("upgrade.json"))?;
+    upgrade.activate(&home)?;
+    let host = crate::server::schedules::tests::fixture(home.parent().unwrap());
+    let bundle = staged_runtime::resources().unwrap().join("browser");
+    assert_eq!(sibling(&exe)?, Some(bundle.clone()));
+    staged_runtime::verify_group("browser")?;
+    let manifest = bundle.join("manifest.json");
+    let pins: Value = serde_json::from_slice(&fs::read(&manifest)?)?;
+    for (key, path, _) in descriptor::PINS {
+        assert_eq!(pins[key]["path"], path);
+        assert_eq!(
+            pins[key]["sha256"],
+            storage::file_digest(&bundle.join(path))?
+        );
+    }
+    let reject = || -> Result<()> {
+        let error = Deployment::load(&host, || panic!("unexpected store fallback"))
+            .err()
+            .context("accepted damaged sibling")?;
+        assert_eq!(error.to_string(), "staged runtime changed");
+        Ok(())
+    };
+    // 保留全部入口的正确摘要，单独破坏签名清单覆盖的依赖。
+    let dependency = bundle.join("playwright-core/package.json");
+    let saved = home.join("saved");
+    fs::rename(&dependency, &saved)?;
+    reject()?;
+    fs::rename(&saved, &dependency)?;
+    fs::rename(&manifest, &saved)?;
+    let mut changed = pins.clone();
+    changed["worker"]["sha256"] = json!("0".repeat(64));
+    fs::write(&manifest, serde_json::to_vec(&changed)?)?;
+    fs::set_permissions(&manifest, fs::Permissions::from_mode(0o500))?;
+    reject()?;
+    fs::rename(saved, manifest)?;
+    staged_runtime::verify_group("browser")?;
+    let other = home.join("other/payload");
+    storage::private_dir(&other.join("browser"))?;
+    assert!(sibling(&other.join("areal-core/bin/areal")).is_err());
+    storage::write(
+        &home.join("verified.json"),
+        &staged_runtime::digest().unwrap(),
+    )?;
+    Ok(())
+}
+
 #[test]
 fn payload_without_active_runtime_is_forbidden() {
     let f = Fixture::new();
