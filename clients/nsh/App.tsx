@@ -2,6 +2,7 @@ import { cleanup, mount, platform, signal } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { SessionBridge } from "areal-nsh-native";
 import { WINDOW_BACKDROP } from "./ui-kit/design";
+import { MermaidProvider } from "./features/chat/MermaidProvider";
 import { AppShell } from "./app-shell/AppShell";
 import { RepairModeView } from "./app-shell/RepairModeView";
 import { createAppQuitCoordinator } from "./app-shell/quitCoordinator";
@@ -79,7 +80,7 @@ mount(() => {
       defaultSize={{ width: 1440, height: 900 }}
       minSize={{ width: 840, height: 620 }}
     >
-      <App />
+      <MermaidProvider><App /></MermaidProvider>
     </Window>
   );
 });
