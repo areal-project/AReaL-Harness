@@ -3,7 +3,7 @@ import type {
   WorkbenchManagedTask,
   WorkbenchManagedTaskSchedulePreviewResult,
   WorkbenchManageInputScheduleDefinition,
-} from "../../../gui/packages/client/generated/host-protocol";
+} from "../../../client-ts/generated/host-protocol";
 import type { ShellHostAdapter } from "../chat/types";
 import { sha256Hex } from "../settings/crud/session";
 import { taskReader, taskBinding, type TaskTarget, type TaskBinding } from "./schedule";

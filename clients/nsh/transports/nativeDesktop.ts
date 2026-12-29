@@ -1,4 +1,4 @@
-import type { NativeMutationReceipt } from "../../gui/packages/client/generated/host-protocol";
+import type { NativeMutationReceipt } from "../../client-ts/generated/host-protocol";
 import { preDispatchError, settledReceiptError } from "../shared/hostRpcError";
 
 type Fields = Record<string, unknown>;

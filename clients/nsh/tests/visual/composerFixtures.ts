@@ -5,7 +5,7 @@ import type {
   RemoteSessionSendParams,
   WorkbenchExecutionCoreModelParameters,
   WorkbenchWorktreeOperation,
-} from "../../../gui/packages/client/generated/host-protocol";
+} from "../../../client-ts/generated/host-protocol";
 import type { ContextUsageResponse } from "../../../gui/packages/runtime-client/core";
 import { sessionActions } from "../../features/chat/actions";
 import type { Catalog, Project } from "../../features/chat/composer/catalog";

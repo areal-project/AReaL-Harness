@@ -1,4 +1,4 @@
-import type { JsonValue } from "../../../../gui/packages/client/generated/host-protocol";
+import type { JsonValue } from "../../../../client-ts/generated/host-protocol";
 import { endpoint, requireValue, record, safeObject, text } from "./session";
 export function mcpName(name: string) {
   requireValue(

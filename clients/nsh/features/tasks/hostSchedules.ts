@@ -1,4 +1,4 @@
-import type { ScheduleRecord, SchedulesCreateResult } from "../../../gui/packages/client/generated/host-protocol";
+import type { ScheduleRecord, SchedulesCreateResult } from "../../../client-ts/generated/host-protocol";
 import type { ScheduleApi, ShellHostAdapter } from "../chat/types";
 import { normalizeTaskRow, type NativeTaskProjectRef, type NativeTaskRecord } from "./tasksController";
 

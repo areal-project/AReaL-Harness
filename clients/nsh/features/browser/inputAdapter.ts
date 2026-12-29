@@ -8,7 +8,7 @@ import type {
   PressEvent,
   WheelEvent,
 } from "nsh";
-import type { BrowserDesktopInput } from "../../../gui/packages/client/generated/host-protocol";
+import type { BrowserDesktopInput } from "../../../client-ts/generated/host-protocol";
 import { point, type Picture, type Size } from "./viewport";
 
 type ProtocolButton = "none" | "left" | "middle" | "right";

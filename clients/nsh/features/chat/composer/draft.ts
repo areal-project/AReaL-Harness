@@ -7,7 +7,7 @@ import type {
   RemoteSessionCreateParams,
   WorkbenchWorktreeOperation,
   WorkbenchWorktreeValue,
-} from "../../../../gui/packages/client/generated/host-protocol";
+} from "../../../../client-ts/generated/host-protocol";
 import type {
   ShellHostAdapter,
   Permission,

@@ -19,7 +19,7 @@ import {
 import type {
   WorkbenchSnapShotSettings,
   WorkbenchSnapShotShortcut,
-} from "../../../../gui/packages/client/generated/host-protocol";
+} from "../../../../client-ts/generated/host-protocol";
 import { SettingsGroup, SettingsNotice, SettingsRow, SettingsSwitch } from "../../../components/settings-kit";
 import { iconClassFor } from "../../../ui-kit/design";
 import { tokens } from "../../../ui-kit/desktopTokens";

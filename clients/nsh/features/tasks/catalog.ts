@@ -8,7 +8,7 @@ import {
   type NativeTaskRecord,
 } from "./tasksController";
 import { taskReader, type TaskTarget } from "./schedule";
-import type { WorkbenchManagedTasksResult } from "../../../gui/packages/client/generated/host-protocol";
+import type { WorkbenchManagedTasksResult } from "../../../client-ts/generated/host-protocol";
 
 // 完整记录单项目游标仅属于 manage.read/tasks，不能传给 tasks.read 的目录快照。
 export async function projectTaskPage(

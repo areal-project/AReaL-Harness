@@ -41,7 +41,7 @@ import {
 import type {
   BrowserProviderEffective,
   BrowserRuntimeStatus,
-} from "../../../gui/packages/client/generated/host-protocol";
+} from "../../../client-ts/generated/host-protocol";
 import { SurfaceButton } from "../../ui-kit/SurfacePrimitives";
 import { TITLE_BAR_HEIGHT, calmNoticeColors, iconClassFor, navSelectedFill } from "../../ui-kit/design";
 import { useLayerEntry } from "../../ui-kit/layerStack";

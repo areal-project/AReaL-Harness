@@ -3,7 +3,7 @@ import type {
   WorkbenchEnvironment,
   WorkbenchSnapShotSettings,
   LocalDesktopResourceHook,
-} from "../../../../gui/packages/client/generated/host-protocol";
+} from "../../../../client-ts/generated/host-protocol";
 
 // 仅供视觉演示。测试入口对生成快照所用的传输帧逐一做协议校验。
 export const settingsPreviewHook: LocalDesktopResourceHook = {

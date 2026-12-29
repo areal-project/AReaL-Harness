@@ -2,7 +2,7 @@ import type {
   LocalWebTicketResult,
   NativeTerminalsSettleResult,
   LoopbackHelloResult,
-} from "../../gui/packages/client/generated/host-protocol";
+} from "../../client-ts/generated/host-protocol";
 import type { connect } from "websocket";
 import { hostRpcError, preDispatchError, settledReceiptError } from "../shared/hostRpcError";
 

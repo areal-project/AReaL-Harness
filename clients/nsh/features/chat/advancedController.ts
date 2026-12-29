@@ -32,7 +32,7 @@ import type {
   WorkbenchFeedbackDraft,
   WorkbenchFeedbackStatus,
   WorkbenchTrajectoryRecord,
-} from "../../../gui/packages/client/generated/host-protocol";
+} from "../../../client-ts/generated/host-protocol";
 
 export type AdvancedTranscript = {
   turns: readonly ChatTurn[];

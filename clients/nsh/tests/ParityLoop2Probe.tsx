@@ -1,7 +1,7 @@
 import { Button } from "nsh/base";
 import { sessionActions } from "../features/chat/actions";
 import type { Model, ShellHostAdapter } from "../features/chat/types";
-import type { RemoteCommandResult } from "../../gui/packages/client/generated/host-protocol";
+import type { RemoteCommandResult } from "../../client-ts/generated/host-protocol";
 import { mount, signal, Storage, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { AppShell } from "../app-shell/AppShell";

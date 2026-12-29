@@ -48,7 +48,7 @@ import type {
   WorkbenchManagedPluginHooksResult,
   WorkbenchManagedPluginMcpResult,
   WorkbenchManagedPluginsResult,
-} from "../../../../gui/packages/client/generated/host-protocol";
+} from "../../../../client-ts/generated/host-protocol";
 import {
   InlinePathField,
   SettingsGroup,

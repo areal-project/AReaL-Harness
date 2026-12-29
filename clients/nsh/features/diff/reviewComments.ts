@@ -1,6 +1,6 @@
 import { buildPatchLineMap, realLineForVirtual, isRangeInSinglePatchHunk } from "./patchLineMap";
 
-import type { ContextPart, ReviewComment } from "../../../gui/packages/client/generated/host-protocol";
+import type { ContextPart, ReviewComment } from "../../../client-ts/generated/host-protocol";
 export type { ReviewComment };
 export type ReviewBatch = { key: string; comments: ReviewComment[] };
 export type ReviewCommentDraft = {

@@ -6,7 +6,7 @@ import type {
   LocalWebApproveParams,
   WorkbenchAnalyticsSummary,
   BrowserRuntimeStatus,
-} from "../../../../gui/packages/client/generated/host-protocol";
+} from "../../../../client-ts/generated/host-protocol";
 import { endpoint, requireValue, text, record } from "../crud/session";
 import { copy, integer, object, list, page, type SettingsContext } from "./state";
 import type { Fields } from "./wire";

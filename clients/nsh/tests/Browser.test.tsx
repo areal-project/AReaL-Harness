@@ -29,7 +29,7 @@ import {
 import type {
   BrowserDesktopInput,
   BrowserRuntimeStatus,
-} from "../../gui/packages/client/generated/host-protocol";
+} from "../../client-ts/generated/host-protocol";
 
 const target = { projectId: "project", threadId: "thread", serviceGeneration: "service" };
 const page = { target, sessionId: "session", providerGeneration: "provider", pageId: "page" };

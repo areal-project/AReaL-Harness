@@ -2,7 +2,7 @@ import type { ShellHostAdapter } from "../../chat/types";
 import type {
   WorkbenchProviderCommandParams,
   WorkbenchPluginsCommandParams,
-} from "../../../../gui/packages/client/generated/host-protocol";
+} from "../../../../client-ts/generated/host-protocol";
 
 export function notDispatchedError(message: string): Error & { notDispatched: true } {
   return Object.assign(new Error(message), { notDispatched: true as const });

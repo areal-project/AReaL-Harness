@@ -10,7 +10,7 @@ import type {
   RemoteConfiguration,
   WorkbenchExecutionCoreModelParameters,
   RemoteSessionSendParams,
-} from "../../../../gui/packages/client/generated/host-protocol";
+} from "../../../../client-ts/generated/host-protocol";
 import type { ChatTurn } from "../advancedProjection";
 import type { ContextUsageResponse } from "../../../../gui/packages/runtime-client/core";
 import type {

@@ -13,7 +13,7 @@ import type {
   SubscriptionAction,
   SubscriptionNetwork,
   MutationReceipt,
-} from "../../../../gui/packages/client/generated/host-protocol";
+} from "../../../../client-ts/generated/host-protocol";
 import {
   CrudSession,
   endpoint,
