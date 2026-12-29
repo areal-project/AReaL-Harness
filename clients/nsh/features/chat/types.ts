@@ -683,7 +683,7 @@ export type ThreadPersistenceStore = {
 };
 
 export type Attachment = {
-  type: "image" | "file";
+  type: "image" | "audio" | "file";
   name: string;
   url: string;
   mimeType: string;
