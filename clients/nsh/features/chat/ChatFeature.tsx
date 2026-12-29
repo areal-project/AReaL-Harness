@@ -1412,12 +1412,12 @@ export function ChatFeature(props: ChatFeatureProps) {
       });
   };
 
-  const isPlanApprovalAllowed = () => {
+  const isPlanApprovalAllowed = (draftText = composerState().draft) => {
     const cfg = effectiveConfig();
     return !pendingUploads().length && canApprovePlan({
       config: cfg,
       snapshot: snapshot(),
-      draftText: composerState().draft,
+      draftText,
       pastedBlocks: pastedBlocks(),
       attachments: attachments(),
       chips: chips(),
@@ -2856,11 +2856,12 @@ export function ChatFeature(props: ChatFeatureProps) {
           );
         }}
 
-        {/* Plan 完成后顶部批准并执行确认条（严格对齐 Electron 门控：末轮真 Plan + 非空回复 + 空草稿 + 空队列 + 无未决写） */}
+        {/* 草稿只禁用批准按钮，提交时仍按真实草稿复核全部条件。 */}
         <PlanApprovalBar
-          visible={isPlanApprovalAllowed}
+          visible={() => isPlanApprovalAllowed("")}
           pending={() => sending() || configuring()}
           disabledReason={() =>
+            composerState().draft.trim() ? tr("Clear the draft to approve this plan.") :
             submissionPending() || sidePending() || compactPending()
               ? tr("Confirm pending action first.")
               : missingAttachments(attachments()).length > 0
@@ -2967,6 +2968,8 @@ export function ChatFeature(props: ChatFeatureProps) {
         />
 
         <SessionControls
+          sendShortcut={sendShortcut}
+          restoreFocus={() => { if (!disposed) input?.focus(); }}
           snapshot={snapshot}
           workflow={workflow}
           caps={props.capabilities}

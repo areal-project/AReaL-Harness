@@ -1,10 +1,11 @@
 import { statusText, tr } from "../../shared/i18n";
-import { Scroll, Text, View, colorScheme, computed, effect, signal, untracked } from "nsh";
+import { Scroll, Text, View, colorScheme, computed, effect, keymap, signal, untracked, type InputRef, type ViewRef } from "nsh";
 import { windowState } from "nsh/desktop";
-import { DiffView } from "nsh/base";
+import { Button as BaseButton, DiffView, Input } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {
   AlertCircle,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -27,7 +28,6 @@ import {
   Card,
   CardContent,
   CardHeader,
-  Input,
   Separator,
   Spinner,
 } from "nsh-longbridge";
@@ -43,6 +43,8 @@ export type DecisionCardsProps = {
   workflow: ExistingThreadWorkflow;
   caps: SessionCapabilities;
   fail: (message: string) => void;
+  sendShortcut?: () => "enter" | "modifier";
+  restoreFocus?: () => void;
 };
 
 const DECISION_LABELS: Record<Decision, string> = {
@@ -137,12 +139,12 @@ export function DecisionCards(props: DecisionCardsProps) {
     }
   };
 
-  const runSubmit = async (card: DecisionCard, decision?: Decision) => {
+  const runSubmit = async (pending: Promise<void>, restore = false) => {
     submitError.set("");
-    const pending = decisions.submit(card, decision);
     sync();
     try {
       await pending;
+      if (restore) props.restoreFocus?.();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       submitError.set(message);
@@ -371,6 +373,17 @@ export function DecisionCards(props: DecisionCardsProps) {
                 );
               }
 
+              const denyUnread = () => {
+                const state = snap();
+                const item = state.queue[state.selected];
+                if (item?.kind !== "approval" || !item.argumentsDigest || !workflow.actions()?.denyPending) return null;
+                return (
+                  <Button size="sm" variant="destructive" testID="decision.approval.deny"
+                    disabled={isLocked()} onPress={() => void runSubmit(decisions.denyPending(item))}>
+                    {DECISION_LABELS.deny}
+                  </Button>
+                );
+              };
               if (mode.startsWith("idle:") || mode.startsWith("loading:")) {
                 const label = cur.queue[cur.selected]?.tool ?? cur.queue[cur.selected]?.kind ?? tr("decision");
                 return (
@@ -390,6 +403,7 @@ export function DecisionCards(props: DecisionCardsProps) {
                           {tr("Loading {0} details…", label)}
                         </Text>
                       </View>
+                      {denyUnread}
                       {mode.startsWith("idle:") ? (
                         <Button
                           variant="outline"
@@ -422,6 +436,7 @@ export function DecisionCards(props: DecisionCardsProps) {
                           <Icon icon={RefreshCw} size={12} class={iconClassFor(s, "default")} />
                           {tr("Retry")}
                         </Button>
+                        {denyUnread}
                       </AlertAction>
                     </Alert>
                   </CardContent>
@@ -438,7 +453,7 @@ export function DecisionCards(props: DecisionCardsProps) {
                     errorMessage={() => submitError()}
                     contextOpen={() => contextOpen()}
                     onToggleContext={() => contextOpen.set(!contextOpen())}
-                    onDecide={(decision) => void runSubmit(approvalCard, decision)}
+                    onDecide={(decision) => void runSubmit(decisions.submit(approvalCard, decision))}
                   />
                 );
               }
@@ -467,7 +482,9 @@ export function DecisionCards(props: DecisionCardsProps) {
                       decisions.answer(text, index);
                       sync();
                     }}
-                    onSubmit={() => void runSubmit(questionCard)}
+                    sendShortcut={props.sendShortcut}
+                    restoreFocus={props.restoreFocus}
+                    onSubmit={() => void runSubmit(decisions.submit(questionCard), true)}
                   />
                 );
               }
@@ -948,11 +965,13 @@ function QuestionCardView(props: {
   onStep: (index: number) => void;
   onAnswer: (text: string, index?: number) => void;
   onSubmit: () => void;
+  restoreFocus?: () => void;
+  sendShortcut?: () => "enter" | "modifier";
 }) {
   const { card } = props;
   const questions = card.questions;
 
-  const safeIndex = () => Math.max(0, Math.min(props.stepIndex(), questions.length - 1));
+  const safeIndex = computed(() => Math.max(0, Math.min(props.stepIndex(), questions.length - 1)));
   const currentQuestion = () => questions[safeIndex()];
   const currentValue = () => {
     const q = currentQuestion();
@@ -972,234 +991,150 @@ function QuestionCardView(props: {
     );
   };
 
-  const showCustomInput = computed(() => {
+  let customInput: InputRef | undefined;
+  let root: ViewRef | undefined;
+  const collapsed = signal(false);
+  const focused = signal(false);
+  const composing = signal(false);
+  const complete = (index: number) => {
+    const q = questions[index];
+    const answer = safeOwnGet(props.answers(), q.id);
+    return typeof answer === "string" && !!answer.trim() && (q.allowCustomText || q.options.includes(answer));
+  };
+  const choose = (index: number) => {
     const q = currentQuestion();
-    if (!q || !isCustomActive()) return "";
-    return `${safeIndex()}:${q.id}`;
+    if (props.locked() || !q?.options[index]) return;
+    root?.focus();
+    props.onToggleCustom(q.id, false);
+    props.onAnswer(q.options[index], safeIndex());
+  };
+  const cycle = (delta: number) => {
+    const options = currentQuestion().options;
+    const current = options.indexOf(currentValue());
+    if (options.length) choose(current < 0 ? (delta > 0 ? 0 : options.length - 1) :
+      (current + delta + options.length) % options.length);
+  };
+  const advance = () => {
+    if (composing() || props.locked() || !complete(safeIndex())) return;
+    if (safeIndex() + 1 < questions.length) { root?.focus(); props.onStep(safeIndex() + 1); }
+    else if (questions.every((_, i) => complete(i))) props.onSubmit();
+  };
+  const later = () => {
+    if (props.locked() || composing()) return;
+    focused.set(false);
+    collapsed.set(true);
+    props.restoreFocus?.();
+  };
+  effect(() => {
+    if (collapsed() || props.locked() || composing()) return;
+    if (focused()) return keymap.bind({ "mod+enter": advance, escape: later }, { when: "always", forFocus: true });
+    const bindings: Record<string, () => void> = {
+      up: () => cycle(-1), down: () => cycle(1), escape: later, "mod+enter": advance,
+    };
+    if (props.sendShortcut?.() !== "modifier") bindings.enter = advance;
+    currentQuestion().options.slice(0, 9).forEach((_, i) => { bindings[String(i + 1)] = () => choose(i); });
+    return keymap.bind(bindings, { when: "notEditing", overFocused: "pointer" });
   });
 
   return (
-    <View testID="decision.question">
-      {() => {
-        const question = currentQuestion();
-        if (!question) return null;
-        const scheme = colorScheme();
-        const palette = surfacePalette(scheme);
-        const idx = safeIndex();
-        const hasNext = idx < questions.length - 1;
-        const isLocked = props.locked();
-        return (
-          <CardHeader
-            style={{
-              paddingLeft: tokens.spacing.md,
-              paddingRight: tokens.spacing.md,
-              paddingTop: tokens.spacing.sm,
-              paddingBottom: tokens.spacing.xs,
-            }}
-          >
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: tokens.spacing.xs,
-                flexWrap: "wrap",
-              }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
-                <Icon icon={MessageCircleQuestion} size={15} class={iconClassFor(scheme, "default")} />
-                <Text style={{ fontSize: tokens.typography.body, fontWeight: "600", color: palette.text }}>
-                  {question.title}
-                </Text>
-              </View>
-              {questions.length > 1 ? (
-                <View
-                  testID="decision.question.stepper"
-                  style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
-                >
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    iconOnly
-                    testID="decision.question.prev"
-                    accessibilityLabel={tr("Previous question")}
-                    disabled={isLocked || idx <= 0}
-                    onPress={() => props.onStep(idx - 1)}
-                  >
-                    <Icon icon={ChevronLeft} size={14} class={iconClassFor(scheme, "default")} />
-                  </Button>
-                  <Text
-                    testID="decision.question.progress"
-                    style={{ fontSize: tokens.typography.meta, fontWeight: "500", color: palette.text }}
-                  >
-                    {`${idx + 1} / ${questions.length}`}
-                  </Text>
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    iconOnly
-                    testID="decision.question.next"
-                    accessibilityLabel={tr("Next question")}
-                    disabled={isLocked || !hasNext}
-                    onPress={() => props.onStep(idx + 1)}
-                  >
-                    <Icon icon={ChevronRight} size={14} class={iconClassFor(scheme, "default")} />
-                  </Button>
-                </View>
-              ) : null}
-            </View>
-          </CardHeader>
-        );
-      }}
-
-      <CardContent
-        style={{
-          paddingLeft: tokens.spacing.md,
-          paddingRight: tokens.spacing.md,
-          paddingBottom: tokens.spacing.md,
-          gap: tokens.spacing.sm,
-        }}
-      >
-        {/* 选项按钮组 */}
-        {() => {
-          const question = currentQuestion();
-          if (!question || question.options.length === 0) return null;
-          const scheme = colorScheme();
-          const idx = safeIndex();
-          const val = currentValue();
-          const customActive = isCustomActive();
-          const isLocked = props.locked();
-          return (
-            <View
-              testID="decision.question.options"
-              style={{
-                flexDirection: "row",
-                flexWrap: "wrap",
-                gap: tokens.spacing.xs,
-              }}
-            >
-              {question.options.map((option, optIdx) => {
-                const selected = !customActive && val === option;
-                return (
-                  <Button
-                    variant={selected ? "default" : "outline"}
-                    size="sm"
-                    selected={selected}
-                    disabled={isLocked}
-                    testID={`decision.question.option.${optIdx}`}
-                    onPress={() => {
-                      props.onToggleCustom(question.id, false);
-                      props.onAnswer(option, idx);
-                    }}
-                  >
-                    {option}
-                  </Button>
-                );
-              })}
-              {question.allowCustomText ? (
-                <Button
-                  variant={customActive ? "secondary" : "ghost"}
-                  size="sm"
-                  selected={customActive}
-                  disabled={isLocked}
-                  testID="decision.question.customToggle"
-                  onPress={() => props.onToggleCustom(question.id, !customActive)}
-                >
-                  <Icon icon={Pencil} size={12} class={iconClassFor(scheme, "default")} />
-                  {tr("Custom answer")}
+    <View testID="decision.question" focusable ref={node => { root = node; }}>
+      {() => collapsed() ? (
+        <Button size="sm" variant="ghost" testID="decision.question.expand" onPress={() => { collapsed.set(false); root?.focus(); }}>
+          {tr("Question waiting · Expand")}
+        </Button>
+      ) : (
+        <View class="px-3 py-2 gap-2">
+          <View class="flex-row items-center gap-2">
+            <Icon icon={MessageCircleQuestion} size={15} class="text-foreground" />
+            <Text class="flex-1 text-sm font-semibold text-foreground">{currentQuestion().title}</Text>
+            {questions.length > 1 ? (
+              <View testID="decision.question.stepper" class="flex-row items-center gap-1">
+                <Button variant="ghost" size="xs" iconOnly testID="decision.question.prev"
+                  accessibilityLabel={tr("Previous question")} disabled={props.locked() || safeIndex() === 0}
+                  onPress={() => props.onStep(safeIndex() - 1)}>
+                  <Icon icon={ChevronLeft} size={14} class="text-foreground" />
                 </Button>
-              ) : null}
-            </View>
-          );
-        }}
-
-        {/* 自定义文本输入（仅在 showCustomInput 键切换时挂卸，输入期间保焦不重建） */}
-        {() => {
-          const inputSlot = showCustomInput();
-          if (!inputSlot) return null;
-          const question = untracked(() => currentQuestion());
-          if (!question) return null;
-          const idx = untracked(() => safeIndex());
-          return (
-            <Input
-              testID="decision.question.customInput"
-              accessibilityLabel={question.title}
-              placeholder={tr("Type your answer…")}
-              value={currentValue()}
-              disabled={props.locked()}
-              onChange={(e) => props.onAnswer(e.value, idx)}
-            />
-          );
-        }}
-
-        {() => {
-          const err = props.errorMessage();
-          if (!err) return null;
-          return (
+                <Text testID="decision.question.progress" class="text-xs text-foreground">
+                  {`${safeIndex() + 1} / ${questions.length}`}
+                </Text>
+                <Button variant="ghost" size="xs" iconOnly testID="decision.question.next"
+                  accessibilityLabel={tr("Next question")} disabled={props.locked() || safeIndex() + 1 === questions.length}
+                  onPress={() => props.onStep(safeIndex() + 1)}>
+                  <Icon icon={ChevronRight} size={14} class="text-foreground" />
+                </Button>
+              </View>
+            ) : null}
+            <Button size="xs" variant="ghost" testID="decision.question.later" disabled={props.locked()} onPress={later}>
+              {tr("Answer later")}
+            </Button>
+          </View>
+          {() => {
+            const q = currentQuestion();
+            const idx = safeIndex();
+            return (
+              <Scroll testID="decision.question.body"
+                style={{ maxHeight: Math.min(240, Math.max(96, (windowState()?.contentBounds.size.height ?? 720) - 440)) }}>
+                <View testID="decision.question.options" class="gap-1">
+                  {q.options.map((option, i) => {
+                    const selected = () => !isCustomActive() && currentValue() === option;
+                    return (
+                      <BaseButton testID={`decision.question.option.${i}`} accessibilityLabel={option}
+                        accessibilityState={{ selected: selected() }} disabled={props.locked()} onPress={() => choose(i)}
+                        class="w-full flex-row items-center gap-2 rounded-(--radius-nav) px-2 py-1.5 border border-transparent hover:bg-nav-hover focus-visible:border-ring active:bg-muted"
+                        classList={{ "bg-nav-selected": selected() }}>
+                        <Text class="text-xs text-muted-foreground">{i + 1}</Text>
+                        <Text class="flex-1 text-sm text-foreground">{option}</Text>
+                        {() => selected() ? <Icon icon={Check} size={14} class="text-foreground" /> : null}
+                      </BaseButton>
+                    );
+                  })}
+                  {q.allowCustomText ? (
+                    <View class="gap-1">
+                      {q.options.length ? (
+                        <Button size="xs" variant="ghost" testID="decision.question.customToggle"
+                          disabled={props.locked()} selected={isCustomActive()} onPress={() => customInput?.focus()}>
+                          <Icon icon={Pencil} size={12} class="text-foreground" />
+                          {tr("Custom answer")}
+                        </Button>
+                      ) : null}
+                      <Input ref={node => { customInput = node; }} testID="decision.question.customInput"
+                        class="min-h-12 max-h-24 rounded-(--radius-nav) border border-input bg-background text-foreground px-2 py-1.5 focus:border-ring"
+                        accessibilityLabel={q.title} placeholder={tr("Type your answer…")} multiline
+                        submitBehavior={props.sendShortcut?.() === "modifier" ? "newline" : "submit"}
+                        value={isCustomActive() ? currentValue() : ""} readonly={props.locked()}
+                        onFocus={() => { focused.set(true); }}
+                        onBlur={() => { focused.set(false); composing.set(false); }}
+                        onCompositionChange={event => composing.set(event.composing)}
+                        onChange={event => { props.onToggleCustom(q.id, true); props.onAnswer(event.value, idx); }}
+                        onSubmit={advance} />
+                    </View>
+                  ) : null}
+                </View>
+              </Scroll>
+            );
+          }}
+          {() => props.errorMessage() ? (
             <Alert variant="destructive" testID="decision.submitError">
               <AlertTitle>{tr("Could not submit answers")}</AlertTitle>
-              <AlertDescription>{statusText(err)}</AlertDescription>
+              <AlertDescription>{statusText(props.errorMessage())}</AlertDescription>
             </Alert>
-          );
-        }}
-
-        <Separator />
-
-        {() => {
-          const scheme = colorScheme();
-          const palette = surfacePalette(scheme);
-          const idx = safeIndex();
-          const hasNext = idx < questions.length - 1;
-          const answers = props.answers();
-          const answeredCount = questions.filter((q) => {
-            const raw = safeOwnGet(answers, q.id);
-            const val = typeof raw === "string" ? raw.trim() : "";
-            if (!val) return false;
-            return q.allowCustomText || q.options.includes(val);
-          }).length;
-          const allComplete = answeredCount === questions.length;
-          const isLocked = props.locked();
-          const isSubmitting = props.submitting();
-          return (
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: tokens.spacing.xs,
-                flexWrap: "wrap",
-              }}
-            >
-              <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
-                {tr("{0} / {1} answered", answeredCount, questions.length)}
-              </Text>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.xs }}>
-                {hasNext ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    testID="decision.question.nextStep"
-                    disabled={isLocked}
-                    onPress={() => props.onStep(idx + 1)}
-                  >
-                    {tr("Next")}
-                  </Button>
-                ) : null}
-                <Button
-                  variant="default"
-                  size="sm"
-                  loading={isSubmitting}
-                  disabled={isLocked || !allComplete}
-                  testID="decision.question.submit"
-                  onPress={props.onSubmit}
-                >
-                  {tr("Submit")}
-                </Button>
-              </View>
-            </View>
-          );
-        }}
-      </CardContent>
+          ) : null}
+          <Separator />
+          <View class="flex-row items-center gap-2">
+            <Text class="flex-1 text-xs text-muted-foreground">
+              {tr("{0} / {1} answered", questions.filter((_, i) => complete(i)).length, questions.length)}
+            </Text>
+            {() => safeIndex() + 1 < questions.length ? (
+              <Button variant="outline" size="sm" testID="decision.question.nextStep"
+                disabled={props.locked()} onPress={() => props.onStep(safeIndex() + 1)}>{tr("Next")}</Button>
+            ) : null}
+            <Button size="sm" testID="decision.question.submit" loading={props.submitting()}
+              disabled={props.locked() || !questions.every((_, i) => complete(i))} onPress={props.onSubmit}>
+              {tr("Submit")}
+            </Button>
+          </View>
+        </View>
+      )}
     </View>
   );
 }
