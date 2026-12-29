@@ -619,7 +619,8 @@ test("[R1 P2-1] Show sidebar button expands sidebar and closes inspector at 840p
       height: 720,
     });
     await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
-    await app.press("id:browser.toggle");
+    await app.press("id:workbench.toggle");
+    await app.press("id:workbench.tab.browser");
     await app.waitFor("id:browser.pane");
     await app.waitFor("id:sidebar.expand");
     expect(app.layout("id:sidebar.expand")!.x >= MACOS_TRAFFIC_LIGHT_SAFE_INSET).toBe(true);

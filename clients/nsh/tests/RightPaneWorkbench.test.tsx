@@ -1,0 +1,203 @@
+import { expect, open, test } from "nsh/test";
+import {
+  RIGHT_WORKBENCH_WIDTHS,
+  computeRightWorkbenchDefaultWidth,
+  computeRightWorkbenchMaxWidth,
+} from "../app-shell/RightWorkbenchTabBar";
+
+test("right workbench width helpers default files to ~620px and allow resizing up to 960px", () => {
+  expect(RIGHT_WORKBENCH_WIDTHS.files).toBe(620);
+  expect(RIGHT_WORKBENCH_WIDTHS.max).toBe(960);
+  expect(
+    computeRightWorkbenchDefaultWidth({
+      mode: "files",
+      expanded: false,
+      windowWidth: 1440,
+      minMainWidth: 380,
+    }),
+  ).toBe(620);
+  expect(
+    computeRightWorkbenchDefaultWidth({
+      mode: "files",
+      expanded: true,
+      windowWidth: 1440,
+      minMainWidth: 380,
+    }),
+  ).toBe(820);
+  expect(
+    computeRightWorkbenchMaxWidth({
+      windowWidth: 1440,
+      sidebarWidth: 260,
+      sidebarVisible: false,
+      minMainWidth: 380,
+    }),
+  ).toBe(960);
+  expect(
+    computeRightWorkbenchMaxWidth({
+      windowWidth: 840,
+      sidebarWidth: 260,
+      sidebarVisible: false,
+      minMainWidth: 380,
+    }),
+  ).toBe(460);
+});
+
+test("unified right-pane tab bar switches modes, opens files at ~620px, expands, and shows Swarm only when enabled", async () => {
+  const app = await open("./RightPaneWorkbenchProbe.tsx", {
+    platform: "macos",
+    width: 1440,
+    height: 900,
+  });
+  await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
+
+  // TitleBar exposes single workbench toggle without redundant per-pane toggles.
+  expect(app.count("id:workbench.toggle")).toBe(1);
+  expect(app.count("id:terminal.toggle")).toBe(1);
+  expect(app.count("id:files.toggle")).toBe(0);
+  expect(app.count("id:changes.toggle")).toBe(0);
+  expect(app.count("id:browser.toggle")).toBe(0);
+  expect(app.count("id:side.toggle")).toBe(0);
+  expect(app.count("id:swarm.toggle")).toBe(0);
+
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:workbench.tabbar");
+  await app.waitFor("id:files.pane");
+
+  // Default files mode opens wide (~620px) and Swarm tab is absent when not negotiated.
+  expect(app.count("id:workbench.tab.files")).toBe(1);
+  expect(app.count("id:workbench.tab.changes")).toBe(1);
+  expect(app.count("id:workbench.tab.browser")).toBe(1);
+  expect(app.count("id:workbench.tab.side")).toBe(1);
+  expect(app.count("id:workbench.tab.swarm")).toBe(0);
+  expect(app.accessibility("id:workbench.tab.files")?.selected).toBe(true);
+  const initialWidth = app.layout("id:inspector.root")!.width;
+  expect(initialWidth).toBeGreaterThanOrEqual(615);
+  expect(initialWidth).toBeLessThanOrEqual(625);
+
+  // Expand toggle widens the workbench and restores back to default width.
+  await app.press("id:workbench.expand");
+  await app.waitUntil(() => (app.layout("id:inspector.root")?.width ?? 0) >= 800);
+  await app.press("id:workbench.expand");
+  await app.waitUntil(() => {
+    const w = app.layout("id:inspector.root")?.width ?? 0;
+    return w >= 615 && w <= 625;
+  });
+
+  // Clicking tabs switches cleanly between Changes, Browser, Side Chat, and Explorer.
+  await app.press("id:workbench.tab.changes");
+  await app.waitFor("id:review.pane");
+  expect(app.accessibility("id:workbench.tab.changes")?.selected).toBe(true);
+
+  await app.press("id:workbench.tab.browser");
+  await app.waitFor("id:browser.pane");
+  expect(app.accessibility("id:workbench.tab.browser")?.selected).toBe(true);
+
+  await app.press("id:workbench.tab.side");
+  await app.waitFor("id:side.pane");
+  expect(app.accessibility("id:workbench.tab.side")?.selected).toBe(true);
+
+  await app.press("id:workbench.tab.files");
+  expect(app.accessibility("id:workbench.tab.files")?.selected).toBe(true);
+
+  // Close button collapses the workbench cleanly.
+  await app.press("id:workbench.close");
+  await app.waitFor("id:workbench.tabbar", { state: "gone" });
+  expect(app.count("id:files.pane")).toBe(0);
+
+  // When Swarm is enabled, Swarm tab appears and opens Swarm sidecar cleanly.
+  const swarmApp = await open("./RightPaneWorkbenchProbe.tsx", {
+    platform: "macos",
+    width: 1440,
+    height: 900,
+    storage: { swarm: "on" },
+  });
+  await swarmApp.waitUntil(() => swarmApp.count("id:chat.turn/turn-1/a1") === 1);
+  await swarmApp.press("id:workbench.toggle");
+  await swarmApp.waitFor("id:workbench.tab.swarm");
+  await swarmApp.press("id:workbench.tab.swarm");
+  await swarmApp.waitFor("id:swarm.sidecar");
+  expect(swarmApp.accessibility("id:workbench.tab.swarm")?.selected).toBe(true);
+});
+
+test("switching Explorer -> Side Chat -> Browser -> Changes -> Explorer retains state within same thread and resets across thread switch", async () => {
+  const app = await open("./RightPaneWorkbenchProbe.tsx", {
+    platform: "macos",
+    width: 1440,
+    height: 900,
+  });
+  await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
+
+  const eventLog = () => app.texts("id:probe.events").join(",");
+
+  // 1. Open Explorer and load src/alpha.ts on thread-chrome.
+  await app.press("id:workbench.toggle");
+  await app.waitFor("src");
+  await app.press("src");
+  await app.waitFor("alpha.ts");
+  await app.press("alpha.ts");
+  await app.waitFor("id:files.editor");
+  await app.waitUntil(() => eventLog().includes("files.read:thread-chrome:src/alpha.ts"));
+
+  // 2. Switch to Side Chat and type a draft.
+  await app.press("id:workbench.tab.side");
+  await app.waitFor("id:side.composer.input");
+  await app.type("id:side.composer.input", "retain side draft");
+  expect(app.value("id:side.composer.input")).toBe("retain side draft");
+
+  // 3. Switch to Browser and open a page.
+  await app.press("id:workbench.tab.browser");
+  await app.waitFor("id:browser.url");
+  await app.type("id:browser.url", "example.org");
+  await app.press("id:browser.go");
+  await app.waitFor("id:browser.viewport");
+
+  // 4. Switch to Changes and verify review pane renders.
+  await app.press("id:workbench.tab.changes");
+  await app.waitFor("id:review.pane");
+  await app.waitFor("id:review.stats");
+
+  // 5. Switch back through Explorer -> Side Chat -> Browser: zero remount or state loss!
+  await app.press("id:workbench.tab.files");
+  expect(app.layout("id:files.editor")?.hidden).toBe(false);
+  const readCount = eventLog()
+    .split(",")
+    .filter((entry) => entry === "files.read:thread-chrome:src/alpha.ts").length;
+  expect(readCount).toBe(1);
+
+  await app.press("id:workbench.tab.side");
+  expect(app.layout("id:side.composer.input")?.hidden).toBe(false);
+  expect(app.value("id:side.composer.input")).toBe("retain side draft");
+  const sideUnmountsBeforeSwitch = eventLog()
+    .split(",")
+    .filter((entry) => entry === "side.unmount").length;
+  expect(sideUnmountsBeforeSwitch).toBe(0);
+
+  await app.press("id:workbench.tab.browser");
+  expect(app.layout("id:browser.viewport")?.hidden).toBe(false);
+  const browserMountsBeforeSwitch = eventLog()
+    .split(",")
+    .filter((entry) => entry === "browser.mount").length;
+  expect(browserMountsBeforeSwitch).toBe(1);
+
+  // 6. Switch to Explorer and then switch active thread to thread-bench: all previous thread panes MUST reset cleanly!
+  await app.press("id:workbench.tab.files");
+  await app.press("id:sidebar.thread/proj-areal/thread-bench");
+  await app.waitFor("beta.ts");
+  expect(app.count("alpha.ts")).toBe(0);
+  expect(app.count("id:files.editor")).toBe(0);
+  expect(
+    eventLog()
+      .split(",")
+      .filter((entry) => entry === "side.unmount").length,
+  ).toBe(1);
+
+  // Switching to Side Chat and Browser on thread-bench starts clean with zero cross-thread bleed.
+  await app.press("id:workbench.tab.side");
+  await app.waitFor("id:side.composer.input");
+  expect(app.value("id:side.composer.input")).toBe("");
+
+  await app.press("id:workbench.tab.browser");
+  await app.waitFor("id:browser.url");
+  expect(app.value("id:browser.url")).toBe("");
+  expect(app.count("id:browser.viewport")).toBe(0);
+});

@@ -6,7 +6,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       width: colorScheme === "light" ? 1180 : 840, height: 800, colorScheme,
     });
     await app.waitFor("Loaded thread thread-main");
-    await app.press("id:files.toggle");
+    await app.press("id:workbench.toggle");
     await app.waitFor("src");
     await app.press("src");
     await app.press("hello.ts");

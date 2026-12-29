@@ -7,7 +7,9 @@ test("Swarm is absent without negotiation", async () => {
         width: 1440,
         height: 900,
     });
-    await app.waitFor("id:changes.toggle");
+    await app.waitFor("id:workbench.toggle");
+    await app.press("id:workbench.toggle");
+    expect(app.count("id:workbench.tab.swarm")).toBe(0);
     for (const id of ["toggle", "strip", "breadcrumb", "sidecar"])
         expect(app.count("id:swarm." + id)).toBe(0);
 });
@@ -17,8 +19,10 @@ test("Swarm sidecar, explicit reply through live member Composer and diff", asyn
         width: 1440,
         height: 900,
     });
-    await app.waitFor("id:swarm.toggle");
-    await app.press("id:swarm.toggle");
+    await app.waitFor("id:workbench.toggle");
+    await app.press("id:workbench.toggle");
+    await app.waitFor("id:workbench.tab.swarm");
+    await app.press("id:workbench.tab.swarm");
     await app.press("id:swarm.start");
     await app.waitFor("id:swarm.overview");
     await app.waitFor("id:swarm.needsUser");
@@ -63,8 +67,10 @@ async function sidecar(scene: string, start = true) {
     const app = await open("./visual/SwarmApp.tsx", {
         platform: "macos", width: 1440, height: 900, storage: { scene },
     });
-    await app.waitFor("id:swarm.toggle");
-    await app.press("id:swarm.toggle");
+    await app.waitFor("id:workbench.toggle");
+    await app.press("id:workbench.toggle");
+    await app.waitFor("id:workbench.tab.swarm");
+    await app.press("id:workbench.tab.swarm");
     if (start) {
         await app.press("id:swarm.start");
         await app.waitFor("id:swarm.overview");

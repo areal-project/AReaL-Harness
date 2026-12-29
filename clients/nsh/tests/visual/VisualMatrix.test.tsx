@@ -150,11 +150,8 @@ function assertProdChromeGeometry(
 
   // 所有预期顶栏工具节点必须全部存在、可见且单行互不重叠（禁止静默过滤缺失节点）。
   const toolIds = [
-    "changes.toggle",
-    "files.toggle",
-    "browser.toggle",
-    "side.toggle",
     "terminal.toggle",
+    "workbench.toggle",
     "workspace.more",
   ] as const;
   const toolFrames = toolIds.map((id) => {
@@ -391,7 +388,8 @@ test("production prod-inspector-side-light", async () => {
     colorScheme: "light",
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
-  await app.press("id:side.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.side");
   await app.waitFor("id:side.pane");
   await app.press("id:terminal.toggle");
   await app.waitFor("id:terminal.pane");
@@ -400,7 +398,7 @@ test("production prod-inspector-side-light", async () => {
   const nodes = flatten(app.layoutTree());
   assertProdChromeGeometry(app, nodes, 1440, 900, name);
   const titleBar = app.layout("id:workspace.titlebar")!;
-  const inspectorHeader = app.layout("id:inspector.header")!;
+  const inspectorHeader = app.layout("id:workbench.tabbar")!;
   expect(inspectorHeader.y).toBe(titleBar.y);
   expect(inspectorHeader.height).toBe(SPEC_TITLE_BAR_HEIGHT_PT);
   const sidebar = app.layout("id:sidebar.root")!;
@@ -517,7 +515,8 @@ test("production prod-collapsed-narrow-inspector-dark", async () => {
     colorScheme: "dark",
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
-  await app.press("id:side.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.side");
   await app.waitFor("id:side.pane");
   await app.waitFor("id:sidebar.expand");
   const expandFrame = app.layout("id:sidebar.expand")!;
@@ -538,7 +537,8 @@ test("production prod-side-empty-light", async () => {
     colorScheme: "light",
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
-  await app.press("id:side.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.side");
   await app.waitFor("id:side.pane");
   await app.waitFor("id:side.transcript.empty");
   expect(app.count("id:side.context.card")).toBe(0);
@@ -559,7 +559,8 @@ test("production prod-side-active-dark", async () => {
     colorScheme: "dark",
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
-  await app.press("id:side.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.side");
   await app.waitFor("id:side.pane");
   await app.waitFor("Why does the collapsed title bar need an 88pt left inset?");
   const texts = app.texts();
@@ -579,7 +580,8 @@ test("production prod-side-diagnostic-light", async () => {
     colorScheme: "light",
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
-  await app.press("id:side.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.side");
   await app.waitFor("id:side.pane");
   await app.waitFor("id:side.error");
   await app.waitFor("id:side.retry");
@@ -637,7 +639,8 @@ test("production prod-browser-normalized-light", async () => {
     colorScheme: "light",
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
-  await app.press("id:browser.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
   await app.waitFor("id:browser.pane");
   await app.waitFor("id:browser.toolbar");
   const expectedHost = `${host}:${port}`;
@@ -673,7 +676,8 @@ test("production prod-browser-invalid-dark", async () => {
     colorScheme: "dark",
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
-  await app.press("id:browser.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
   await app.waitFor("id:browser.pane");
   await app.type("id:browser.url", "javascript:alert(1)");
   await app.press("id:browser.go");
@@ -735,7 +739,8 @@ test("production prod-changes-empty-light", async () => {
     colorScheme: "light",
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
-  await app.press("id:changes.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.changes");
   await app.waitFor("id:review.pane");
   await app.waitFor("id:review.empty");
   expect(app.count("id:review.unavailable")).toBe(0);
@@ -756,7 +761,8 @@ test("production prod-changes-diff-dark", async () => {
     colorScheme: "dark",
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
-  await app.press("id:changes.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.changes");
   await app.waitFor("id:review.pane");
   await app.waitFor("id:review.stats");
   const file = app.layout("id:review.file." + encodeURIComponent("clients/nsh/app-shell/AppShell.tsx"))!;
@@ -787,7 +793,8 @@ test("production prod-combined-side-terminal-light", async () => {
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
   await app.press("id:sidebar.collapse");
   await app.waitFor("id:sidebar.expand");
-  await app.press("id:side.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.side");
   await app.waitFor("id:side.pane");
   await app.press("id:terminal.toggle");
   await app.waitFor("id:terminal.pane");

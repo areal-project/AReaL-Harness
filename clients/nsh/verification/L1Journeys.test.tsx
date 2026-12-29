@@ -319,7 +319,8 @@ export function journeys(cfg: Config) {
             const turns = ids("chat.turn/");
             check(turns.length, "no main turns");
             const anchor = frame(turns[0]);
-            await press("side.toggle");
+            await press("workbench.toggle");
+            await press("workbench.tab.side");
             await shown("side.pane");
             geometry();
             await send("side.composer", "[side-stream] J3 inspect");
