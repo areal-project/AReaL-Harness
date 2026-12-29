@@ -38,6 +38,7 @@ import { nextDraftKey } from "../draft-composer/firstTurn.js";
 import { DraftComposer } from "../DraftComposer.js";
 import { PlatformReadProvider } from "../PlatformReadContext.js";
 import { Composer } from "../Composer.js";
+import { planModeOptions } from "../permissions.js";
 import {
   releaseSettledStops,
   stopConversationTurn,
@@ -67,6 +68,9 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
       idleQueueSteer?: boolean;
       deferred?: ComposerProps["deferred"];
       persisted?: boolean;
+      stopped?: boolean;
+      plan?: boolean;
+      parentThreadId?: string;
       warming?: boolean;
       submitOnly?: boolean;
       catalogOnly?: boolean;
@@ -92,13 +96,18 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
       ...(options.implicit ? { modelName: "implicit" } : {}),
       revision: options.revision ?? 1,
       parameters: { reasoningEffort: "high" },
-      options: { permissionPreset: "autoReview" },
-      permissions: { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
+      options: options.plan
+        ? planModeOptions(true, { permissionPreset: "autoReview" })
+        : { permissionPreset: "autoReview" },
+      permissions: options.stopped
+        ? undefined
+        : { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
     };
     const thread = {
       id,
       staleHistory,
       persistedHistory: options.persisted,
+      parentThreadId: options.parentThreadId,
       executionLocalReady: options.persisted ? false : undefined,
       turns: [{ id: turnId, status, items: options.items ?? [] }],
     };
@@ -137,15 +146,17 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
       pending: options.pending ?? [],
       configurations: options.configured ? { [id]: config } : {},
       core: {
-        features: {
-          idleQueueSteer: options.idleQueueSteer,
-          ordinaryTurnSubmit: true,
-          permissionPresets: true,
-        },
+        features: options.stopped
+          ? undefined
+          : {
+              idleQueueSteer: options.idleQueueSteer,
+              ordinaryTurnSubmit: true,
+              permissionPresets: true,
+            },
       },
       state: {
         connected: !staleHistory && !options.persisted && !options.warming,
-        hostState: options.warming ? "starting" : undefined,
+        hostState: options.warming ? "starting" : options.stopped ? "stopped" : undefined,
         queues: { [id]: options.queue },
         threads: { [id]: thread },
         interactions: { thread: { data: cards } },
@@ -501,6 +512,66 @@ test("cold deferred selectors are enabled during warm-up before the history arri
   expect(
     host.querySelector<HTMLButtonElement>('[data-testid="composer-model-trigger"]')!.disabled,
   ).toBe(false);
+});
+
+test.each([
+  ["ordinary", { configured: true }],
+  ["catalog only", { catalogOnly: true }],
+  ["invalid revision", { configured: true, revision: -1 }],
+  ["child", { configured: true, parentThreadId: "parent" }],
+  ["unnegotiated", { configured: true }],
+] as const)("stopped composer prewarms once on focus and typing (%s)", async (kind, options) => {
+  const read = vi.fn(async (_name: string, _params: Data) => ({ data: [] }));
+  const { render, input, send, projectId } = mount(read as unknown as Action);
+  const api = coldHost();
+  render("a", "completed", [], false, {
+    ...options,
+    persisted: true,
+    stopped: true,
+    deferred: kind === "unnegotiated" ? undefined : api.deferred,
+  });
+  await userEvent.click(input());
+  await vi.waitFor(() =>
+    expect(read).toHaveBeenCalledWith("connect", { projectId, threadId: "thread" }),
+  );
+  await userEvent.keyboard("cold message");
+  expect(read.mock.calls.filter(([name]) => name === "connect")).toHaveLength(1);
+  if (kind === "ordinary") {
+    await userEvent.click(send());
+    await vi.waitFor(() => expect(api.send).toHaveBeenCalledTimes(1));
+  }
+});
+
+test("stopped composer restores live controls without a send", async () => {
+  const read = vi.fn(async (_name: string, _params: Data) => ({ data: [] }));
+  const { render, input, host, projectId } = mount(read as unknown as Action);
+  const api = coldHost();
+  const options = { configured: true, plan: true, deferred: api.deferred };
+  const exit = () => host.querySelector<HTMLButtonElement>("[data-composer-mode] button")!;
+  const fullAccess = () =>
+    page.getByText("完全访问", { exact: true }).element().closest('[role="menuitemradio"]')!;
+  render("a", "completed", [], false, { ...options, persisted: true, stopped: true });
+  expect(exit().disabled).toBe(true);
+  await userEvent.click(page.getByRole("button", { name: /更改权限/ }));
+  expect(fullAccess().getAttribute("aria-disabled")).toBe("true");
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(input());
+  await vi.waitFor(() =>
+    expect(read).toHaveBeenCalledWith("connect", { projectId, threadId: "thread" }),
+  );
+  render("a", "completed", [], false, options);
+  expect(exit().disabled).toBe(false);
+  for (const operation of ["skills", "plugins"]) {
+    await vi.waitFor(() =>
+      expect(read).toHaveBeenCalledWith(
+        "manage",
+        expect.objectContaining({ projectId, operation }),
+      ),
+    );
+  }
+  await userEvent.click(page.getByRole("button", { name: /更改权限/ }));
+  expect(fullAccess().getAttribute("aria-disabled")).not.toBe("true");
+  expect(api.send).not.toHaveBeenCalled();
 });
 
 test("cold deferred fallback uses ordinary send when negotiation is absent", async () => {

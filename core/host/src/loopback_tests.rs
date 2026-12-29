@@ -5615,7 +5615,7 @@ async fn run_deferred_loopback_requires_negotiation_and_reads_precancel_offline(
     let cli = fixture.client().await;
     let mut unnegotiated = Vec::new();
     for (enabled, offered) in [(false, true), (true, false), (true, true)] {
-        host.gateway.enable_deferred.set(enabled);
+        host.gateway.disable_deferred.set(!enabled);
         let ticket = cli.web_ticket(ELECTRON_ORIGIN).await.unwrap();
         let mut socket = connect(&ticket, ELECTRON_ORIGIN).await;
         let mut request = hello(&ticket);
@@ -5715,6 +5715,89 @@ async fn run_deferred_loopback_requires_negotiation_and_reads_precancel_offline(
         assert_eq!(read(&mut socket).await["id"], "barrier");
     }
     drop(cold);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_loopback_stores_and_cancels_during_activation() {
+    tokio::task::LocalSet::new()
+        .run_until(deferred_during_activation())
+        .await;
+}
+
+async fn deferred_during_activation() {
+    let fixture = Fixture::start().await;
+    let host = &fixture.host;
+    register_runtime_project(host);
+    let cold = host
+        .install_live_ensure("project", &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let cli = fixture.client().await;
+    let ticket = cli.web_ticket(ELECTRON_ORIGIN).await.unwrap();
+    let mut socket = connect(&ticket, ELECTRON_ORIGIN).await;
+    let mut request = hello(&ticket);
+    request["params"]["capabilities"] = json!(["gui-read-v1", "gui-write-v1", "deferredSendV1"]);
+    write(&mut socket, request).await;
+    assert_eq!(read(&mut socket).await["id"], "hello");
+    let context = json!({"projectId":"project"});
+    write(&mut socket, json!({"version":1,"id":"activate","method":"project.activate","context":context,"params":{}})).await;
+    // 确认同连接的激活已在等待这次启动，再发送。保持启动未完成直到取消落盘。
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while cold.entry.done.receiver_count() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("activation did not join the in-flight ensure");
+    let command = uuid::Uuid::new_v4();
+    let target = json!({"executionProjectId":"project","threadId":"thread"});
+    let mut params = target.clone();
+    params["text"] = json!("cold");
+    params["expectedConfigRevision"] = json!(0);
+    params["draftRevision"] = json!(1);
+    let started = std::time::Instant::now();
+    write(&mut socket, json!({"version":1,"id":"send","method":"session.sendDeferred","commandId":command,"context":context,"params":params})).await;
+    let stored = tokio::time::timeout(
+        Duration::from_millis(100),
+        next_mutation_reply(&mut socket, "send"),
+    )
+    .await
+    .expect("deferred storage blocked by project.activate");
+    eprintln!("stored during project.activate in {:?}", started.elapsed());
+    assert_eq!(stored["preparationPhase"], "stored");
+    assert_eq!(stored["commandId"], json!(command));
+    write(&mut socket, json!({"version":1,"id":"cancel","method":"command.cancel","commandId":command,"context":context,"params":target})).await;
+    let cancelled = next_mutation_reply(&mut socket, "cancel").await;
+    assert_eq!(cancelled["outcome"], "cancelled");
+    assert!(cold.entry.done.receiver_count() > 0);
+
+    // 普通写入仍等激活，后续待发送不能插队。计入激活后，第一个超额请求必须被拒绝。
+    for index in 1..=MAX_PENDING_COMMANDS {
+        let method = if index == 1 {
+            "session.send"
+        } else {
+            "session.sendDeferred"
+        };
+        write(&mut socket, json!({"version":1,"id":index.to_string(),"method":method,"context":context,"params":{}})).await;
+    }
+    loop {
+        let frame = read(&mut socket).await;
+        if frame["method"] != "command.updated" {
+            assert_eq!(frame["id"], MAX_PENDING_COMMANDS.to_string(), "{frame}");
+            assert_eq!(frame["error"]["reason"], "commandQueueFull");
+            break;
+        }
+    }
+}
+
+async fn next_mutation_reply(socket: &mut ClientSocket, id: &str) -> Value {
+    loop {
+        let frame = read(socket).await;
+        if frame["method"] != "command.updated" {
+            assert_eq!(frame["id"], id, "{frame}");
+            assert!(frame.get("error").is_none(), "{frame}");
+            return frame["result"].clone();
+        }
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

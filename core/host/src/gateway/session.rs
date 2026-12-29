@@ -2,8 +2,7 @@
 pub(super) mod adapter;
 use adapter::{AgentAdapter, NativeCoreAdapter, native::NativeSession};
 pub(crate) const CATALOG_METHODS: &[&str] = &["project.models.page"];
-// 协议先行，持久接收、恢复和两端交付前不得协商启用。
-pub(crate) const DEFERRED_SEND_ENABLED: bool = false;
+pub(crate) const DEFERRED_SEND_ENABLED: bool = true;
 pub(crate) const DEFERRED_METHODS: &[&str] = &["session.sendDeferred", "command.cancel"];
 #[path = "browser.rs"]
 mod browser;

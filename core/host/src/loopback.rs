@@ -1075,18 +1075,7 @@ async fn connection(
         host: host.clone(),
         connection: connection_id.clone(),
     };
-    // 写能力同时要求协议协商和本机用户明确授予的范围；旧浏览器仍只有 observe。
-    let mut writer = (negotiated
-        && device_id.as_ref().is_none_or(|id| {
-            ["submit", "review", "manage"]
-                .iter()
-                .any(|capability| host.loopback.browser_permits(id, capability))
-        })
-        && hello
-            .capabilities
-            .iter()
-            .any(|capability| capability == "gui-write-v1"))
-    .then(|| match &device_id {
+    let new_session = || match &device_id {
         Some(id) => super::gateway_owner::LocalSession::browser_with_key(
             host.clone(),
             connection_id.clone(),
@@ -1098,7 +1087,19 @@ async fn connection(
             connection_id.clone(),
             token_key,
         ),
-    })
+    };
+    // 写能力同时要求协议协商和本机用户明确授予的范围；旧浏览器仍只有 observe。
+    let mut writer = (negotiated
+        && device_id.as_ref().is_none_or(|id| {
+            ["submit", "review", "manage"]
+                .iter()
+                .any(|capability| host.loopback.browser_permits(id, capability))
+        })
+        && hello
+            .capabilities
+            .iter()
+            .any(|capability| capability == "gui-write-v1"))
+    .then(new_session)
     .transpose()?;
     if let Some(key) = window {
         ensure!(device_id.is_none() && writer.is_some(), "FORBIDDEN");
@@ -1174,23 +1175,9 @@ async fn connection(
         && writer.is_some()
         && hello.capabilities.iter().any(|v| v == "deferredSendV1");
     // 写会话会转交给命令任务，通知必须能在任务进行期间独立复核当前授权。
-    let mut reader_session = if capabilities_v1 || deferred_send {
-        Some(match &device_id {
-            Some(id) => super::gateway_owner::LocalSession::browser_with_key(
-                host.clone(),
-                connection_id.clone(),
-                id.clone(),
-                token_key,
-            )?,
-            None => super::gateway_owner::LocalSession::new_with_key(
-                host.clone(),
-                connection_id.clone(),
-                token_key,
-            )?,
-        })
-    } else {
-        None
-    };
+    let mut reader_session = (capabilities_v1 || deferred_send)
+        .then(new_session)
+        .transpose()?;
     let catalog_v1 = writer.is_some() && hello.capabilities.iter().any(|v| v == "modelsCatalogV1");
     if let Some(local) = writer.as_mut() {
         local.set_adapter_features(capabilities_v1, catalog_v1);
@@ -1398,10 +1385,12 @@ async fn connection(
     let upload_admissions = writer.as_ref().map(|local| local.upload_admissions());
     let mut inflight_upload = None;
     let mut bot_events = host.bots.subscribe_events();
-    let mut commands = VecDeque::new();
+    let mut commands = VecDeque::<Value>::new();
     let mut queries = JoinSet::new();
     let mut recovery = JoinSet::new();
-    let mut command: Option<AbortOnDropHandle<(super::gateway_owner::LocalSession, Value)>> = None;
+    type Mutation = AbortOnDropHandle<(super::gateway_owner::LocalSession, Value)>;
+    let mut command: Option<Mutation> = None;
+    let mut activation: Option<Mutation> = None;
     // 会话打开（含 Cloud 冷启动与本地 Core 等待）独立挂在可取消任务上，不阻塞同连接的目录推送、查询与命令。
     type PendingOpen = (
         String,
@@ -1426,17 +1415,26 @@ async fn connection(
     };
     loop {
         ensure!(alive(), "authentication failed");
-        // 业务请求保留同连接顺序与会话状态；等待后台时仍消费读取、事件和撤销授权。
-        if command.is_none()
+        // 激活仍占写队列额度。仅队首待发送可在激活期间落盘，不能越过其它写入或并行准入多条消息。
+        while command.is_none()
+            && (activation.is_none()
+                || commands
+                    .front()
+                    .is_some_and(|raw| raw["method"] == "session.sendDeferred"))
             && let Some(raw) = commands.pop_front()
         {
             inflight_upload = super::gateway_owner::UploadAdmissions::request_id(&raw);
-            let mut local = writer.take().unwrap();
+            // 激活不消费上传或观察状态，独立会话仍绑定同一主体、连接和令牌密钥。
+            let (slot, mut local) = if raw["method"] == "project.activate" {
+                (&mut activation, new_session()?)
+            } else {
+                (&mut command, writer.take().unwrap())
+            };
             let host = host.clone();
             let device = device_id.clone();
             // 读取分支也会等待共享锁；已进入的业务必须独立被轮询，断连仍取消本连接任务。
             let cancel = cancel.clone();
-            command = Some(AbortOnDropHandle::new(tokio::task::spawn_local(
+            *slot = Some(AbortOnDropHandle::new(tokio::task::spawn_local(
                 async move {
                     let response = revocable(
                         &cancel,
@@ -1448,7 +1446,15 @@ async fn connection(
                 },
             )));
         }
+        let pending_commands =
+            commands.len() + usize::from(command.is_some()) + usize::from(activation.is_some());
         tokio::select! {
+            completed = async { activation.as_mut().unwrap().await }, if activation.is_some() => {
+                let (_, response) = completed.context("Host activation task failed")?;
+                activation = None;
+                ensure!(alive(), "authentication failed");
+                send(&mut socket, &response).await?;
+            }
             Some(response) = queries.join_next(), if !queries.is_empty() => {
                 let response = response.context("Host query task failed")?;
                 ensure!(alive(), "authentication failed");
@@ -1633,7 +1639,7 @@ async fn connection(
                                 params.as_object_mut().unwrap().remove("expectedGeneration");
                                 host.admission()?;
                                 if let Some(generation)=watch {
-                                    ensure!(creates.len()+commands.len()+usize::from(command.is_some())<MAX_PENDING_COMMANDS,"CAPACITY_EXCEEDED");
+                                    ensure!(creates.len()+pending_commands<MAX_PENDING_COMMANDS,"CAPACITY_EXCEEDED");
                                     let (h,conn,c,request,ticket)=(host.clone(),connection_id.clone(),cancel.clone(),raw.clone(),desktop.clone().unwrap());
                                     creates.spawn_local(async move {
                                         revocable(&c,async move {
@@ -1686,7 +1692,7 @@ async fn connection(
                             let (full, reason) = match lane {
                                 RemoteMethodLane::Control => (recovery.len() >= MAX_PENDING_RECOVERY, "recoveryQueueFull"),
                                 RemoteMethodLane::Query => (queries.len() >= MAX_PENDING_QUERIES, "queryQueueFull"),
-                                RemoteMethodLane::Mutation => (commands.len() + usize::from(command.is_some()) >= MAX_PENDING_COMMANDS, "commandQueueFull"),
+                                RemoteMethodLane::Mutation => (pending_commands >= MAX_PENDING_COMMANDS, "commandQueueFull"),
                             };
                             if full {
                                 let mut error = loopback_error_with_host(Some(&host), &raw, &anyhow::anyhow!("CAPACITY_EXCEEDED"));

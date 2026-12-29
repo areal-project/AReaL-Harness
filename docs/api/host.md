@@ -400,7 +400,9 @@ Direct 现为纯传输监听器，仅提供 `/remote/socket`（保留原 Host、
 
 本机协商 `gui-write-v1` 且绑定 GUI 来源后，`session.create` 接受原桌面 `requestId/parameters/options/profile/model/worktree/browserEnabled`。Host 先在独立工作台命令 scope 保存完整原请求，再调用原 worktree 创建流程；Host 在项目原生 journal 保存 typed Core 请求，同一 requestId 不变；不先创建再配置。`command.read` 只读原创建记录，未完成保持 UNKNOWN；完成回执的 `result.executionProjectId` 是 Host 登记的执行项目 ID。该入口的 `project.models` 读取共享连接后台核验的 Core 模型与配置档、已保存的默认配置，附带 `profiles/defaultProfile/lastAcceptedModel`、模型参数、能力和 `features`（按 Core 公开声明的方法与功能投影出界面入口，如侧边聊天、预测、进程；不据此授权），不公开 provider 端点或凭据；未协商客户端保留精简目录与空创建参数。`session.control` 的 `steer` 同样保留附件、引用与 MCP 内容。
 
-**待发送协议（未启用）**　Host 暂不协商 `deferredSendV1`。Remote 和可写本机 WebSocket 对 `session.sendDeferred` 和 `command.cancel` 返回 `CAPABILITY_UNAVAILABLE`，在准入前拒绝，不写入命令记录、不派发、不推送。拒绝响应原样返回有效的 `commandId` 和 `submissionUnknown: false`。旧端继续使用 `session.send`。
+**待发送协议**　Remote 和可写本机 WebSocket 客户端同时声明 `gui-read-v1`、`gui-write-v1` 和 `deferredSendV1` 后可协商待发送能力。未协商时，Host 对 `session.sendDeferred` 和 `command.cancel` 返回 `CAPABILITY_UNAVAILABLE`，在准入前拒绝，不写入命令记录、不派发、不推送。拒绝响应原样返回有效的 `commandId` 和 `submissionUnknown: false`。旧端继续使用 `session.send`。
+
+在本机 WebSocket 上，队首的 `session.sendDeferred` 可以在同连接的 `project.activate` 等待启动期间先落盘。激活仍占用写入额度，待发送不能越过排在前面的其他写入。取消继续使用独立的控制通道。
 
 协商启用后，客户端在点击时冻结 UUID `commandId`、逻辑项目 `context.projectId`、`params` 中的 `executionProjectId`、`threadId`、`draftRevision`、正文和已上传的不可变附件引用。可省略 `serviceGeneration`。显式改动使用 `model`、`parameters.reasoningEffort` 和 `options.permissionPreset`。缺少 `expectedConfigRevision` 时须有可核验的 Host 基线或完整选择，不能推断权限。
 

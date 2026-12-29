@@ -2364,7 +2364,6 @@ async fn real_cold_send(case: ColdSend) -> Result<()> {
         .parent()
         .unwrap()
         .canonicalize()?;
-    host.gateway.enable_deferred.set(true);
     let host = Rc::new(host);
     write_activation_inputs(&host, "project")?;
     let runner = tokio::task::spawn_local(schedule_connection::run(host.clone()));

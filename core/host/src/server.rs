@@ -3870,13 +3870,16 @@ impl Host {
                 credentials.insert(name, value);
             }
         }
-        let mut prepared = launch::prepare_activation(
+        let prepare = launch::prepare_activation_task(
             &self.home,
             &self.bin,
             &registration,
             &inputs,
             &credentials,
         )?;
+        let mut prepared = tokio::task::spawn_blocking(prepare)
+            .await
+            .context("project launch preparation failed")??;
         #[cfg(test)]
         if let Some(slot) = self.slots.borrow_mut().get_mut(&input.project_id) {
             slot.last_prepared_inputs = Some(prepared.saved.clone());

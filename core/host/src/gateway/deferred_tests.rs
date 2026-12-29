@@ -2,7 +2,6 @@ use super::*;
 
 fn enabled(f: &Fixture, peer: &str) -> Session {
     let mut session = f.session(peer);
-    f.host.gateway.enable_deferred.set(true);
     session.deferred_send = f.host.gateway.deferred_enabled();
     session.gui_read = true;
     session.gui_write = true;
@@ -609,7 +608,6 @@ async fn deferred_preset_browser_rechecks_live_scopes_at_revision_zero() {
         set_scopes(json!(["observe","submit","manage"]));
         let listener = crate::server::loopback::bind(f.host.clone(), true).await.unwrap();
         let mut session = Session::browser(f.host.clone(), "browser-options".into(), device.clone()).unwrap();
-        f.host.gateway.enable_deferred.set(true);
         session.deferred_send = true;
         let mut req = preset_send(&f, "fullAccess");
         req["context"] = json!({"projectId":"project","grantRevision":0});
