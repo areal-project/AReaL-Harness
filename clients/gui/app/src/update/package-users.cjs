@@ -320,10 +320,14 @@ async function assertPackageUsersReleased(options = {}, retries = 4) {
   );
   const framework = join(bundle, "Contents/Frameworks/Squirrel.framework");
   const target = nativeRecheck.getStore();
+  const candidate =
+    target && (await canonical(target)) === actual
+      ? await canonical(join(framework, "Resources/ShipIt"))
+      : null;
   const shipIt =
-    target &&
-    (await canonical(target)) === actual &&
-    (await canonical(join(framework, "Resources/ShipIt")));
+    candidate?.startsWith(framework + "/") && candidate.endsWith("/Resources/ShipIt")
+      ? candidate
+      : null;
   const pids = unknown.map((child) => child.pid);
   if (shipIt)
     for (const child of running) if (paths.get(child.executable) === shipIt) pids.push(child.pid);
@@ -332,6 +336,24 @@ async function assertPackageUsersReleased(options = {}, retries = 4) {
     console.warn("kernel process path lookup failed, treating paths as unknown", error);
     return {};
   });
+  // launchd 降权前，ps 总览可能还没有路径，内核已指向本包 ShipIt。只触发整包重查，不豁免 root。
+  if (shipIt && retries > 0) {
+    for (const child of running) {
+      if (child.parent !== 1 || child.uid !== 0) continue;
+      const path = paths.get(child.executable);
+      const executable = kernel[child.pid];
+      if (
+        path === shipIt ||
+        (!path &&
+          typeof executable === "string" &&
+          executable.startsWith("/") &&
+          (await canonical(executable)) === shipIt)
+      ) {
+        await (options.sleep ?? delay)(100);
+        return assertPackageUsersReleased(options, retries - 1);
+      }
+    }
+  }
   for (const child of unknown) {
     if (
       !(await isProvablyUnrelatedPsLine(
@@ -390,18 +412,7 @@ async function assertPackageUsersReleased(options = {}, retries = 4) {
     )
       continue;
     if (basename(child.executable) === "ShipIt" || (path && basename(path) === "ShipIt")) {
-      if (
-        shipIt &&
-        shipIt.startsWith(framework + "/") &&
-        shipIt.endsWith("/Resources/ShipIt") &&
-        path === shipIt &&
-        child.parent === 1
-      ) {
-        // launchd 拉起到降权之间短暂显示为 root，每次等待后重新核查整个安装包。
-        if (child.uid === 0 && retries > 0) {
-          await (options.sleep ?? delay)(100);
-          return assertPackageUsersReleased(options, retries - 1);
-        }
+      if (shipIt && path === shipIt && child.parent === 1) {
         if (await verifiedOrExitedShipIt(child, shipIt, kernel[child.pid])) continue;
       }
       blockers.push(child);
