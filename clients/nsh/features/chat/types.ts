@@ -234,6 +234,7 @@ export type SurfaceBootstrapClient = {
 };
 
 export type ContentPart = {
+  contextParts?: unknown;
   type: string;
   text?: string;
   name?: string;
