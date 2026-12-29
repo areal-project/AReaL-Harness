@@ -9,9 +9,15 @@ export function imageSource(file: Upload | Attachment | Preview) {
   if (!file.chunks.length) return;
   if ("sizeBytes" in file && images.has(file)) return images.get(file);
   // 原生选择器的 256 KiB 分片可能各自有补位，不能直接拼接带内部等号的 base64。
-  const encoded = file.chunks.some((chunk, i) => i < file.chunks.length - 1 && chunk.endsWith("="))
-    ? btoa(file.chunks.map(chunk => atob(chunk)).join(""))
-    : file.chunks.join("");
+  let encoded: string;
+  try {
+    encoded = file.chunks.some((chunk, i) => i < file.chunks.length - 1 && chunk.endsWith("="))
+      ? btoa(file.chunks.map(chunk => atob(chunk)).join(""))
+      : file.chunks.join("");
+  } catch {
+    // 损坏的本地缩略图不能覆盖已确认的上传回执。
+    return;
+  }
   const src = "data:" + file.mimeType + ";base64," + encoded;
   if ("sizeBytes" in file) images.set(file, src);
   return src;

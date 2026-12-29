@@ -86,8 +86,10 @@ export function RichComposer(props: RichComposerProps) {
   });
   const keys = new RichEditorPlugin("submit-keys");
   let synced = props.value();
+  const end = position(synced, synced.length);
   const editor = createRichEditor({
     content: synced,
+    selection: { type: "text", anchor: end, head: end },
     format: "text",
     // 消息按纯文本发送，避免 Markdown 输入规则吞掉用户输入的列表符和代码围栏。
     plugins: [copyAround, fold, keys, keymap({
@@ -108,7 +110,7 @@ export function RichComposer(props: RichComposerProps) {
       layerStack.dismissTop("escape-key");
       return true;
     }
-    if (props.suggestions?.open()) return props.suggestions.press(key);
+    if (props.suggestions?.open()) return props.suggestions.press(key === "Mod-Enter" ? "Enter" : key);
     if (key === "Escape") {
       if (!props.onEscape) return false;
       props.onEscape();

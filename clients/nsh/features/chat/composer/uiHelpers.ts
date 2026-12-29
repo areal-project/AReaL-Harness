@@ -507,8 +507,3 @@ export function bytesToUpload(bytes: Uint8Array, type: Upload["type"], mimeType:
   }
   return { type, name, mimeType, sizeBytes: bytes.byteLength, chunks };
 }
-
-export async function pastedImageToUpload(file: File) {
-  if (file.size > MAX_ATTACHMENT_BYTES) throw Error(tr("Clipboard image exceeds 16 MiB limit"));
-  return bytesToUpload(new Uint8Array(await file.arrayBuffer()), "image", file.type, file.name);
-}
