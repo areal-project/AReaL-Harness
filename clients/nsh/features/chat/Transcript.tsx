@@ -52,6 +52,7 @@ import { openExternalUrl } from "../surfaces/launch";
 import type { AdvancedSnapshot } from "./advancedController";
 import type { Selection, TranscriptAnchor } from "./advancedProjection";
 import type { FeedbackTarget, Rating } from "./advancedRpc";
+import { MermaidBlock } from "./MermaidBlock";
 import { AttachmentPreviewList } from "./AttachmentPreview";
 import type { ChatFeatureProps } from "./ChatFeature";
 import { ForkActionButton, InheritedTurnsHeader } from "./ForkActionAndInheritedHeader";
@@ -155,9 +156,13 @@ export function Transcript(props: {
   const selectionOwner = {};
   takeShownCopies(selectionOwner);
 
-  const codeRenderer = (rowKey: string) => {
+  const tail = () => props.snapshot().turns.at(-1);
+  const streamingTurn = computed(() => tail()?.status === "inProgress" ? tail()?.id : undefined);
+  const codeRenderer = (row: Row) => {
     let index = 0;
-    return (block: TextViewCodeBlock) => renderCode(block, JSON.stringify([rowKey, block.id ?? index++]));
+    return (block: TextViewCodeBlock) => block.language?.toLowerCase() === "mermaid"
+      ? <MermaidBlock source={block.code} streaming={streamingTurn() === row.turnId} writer={chat.clipboardWriter} />
+      : renderCode(block, JSON.stringify([row.key, block.id ?? index++]));
   };
   const renderCode = (block: TextViewCodeBlock, key: string) => {
     const palette = () => surfacePalette(colorScheme());
@@ -1312,7 +1317,7 @@ export function Transcript(props: {
                             style={{ width: "100%" }}
                             styles={markdownViewStyles(scheme)}
                             links="report"
-                            renderCodeBlock={codeRenderer(r.key)}
+                            renderCodeBlock={codeRenderer(r)}
                             onSelectionChange={(event) => {
                               const selected = event.text ?? "";
                               if (selected.trim()) {
@@ -1623,7 +1628,7 @@ export function Transcript(props: {
                         style={{ width: "100%" }}
                         styles={markdownViewStyles(scheme)}
                         links="report"
-                        renderCodeBlock={codeRenderer(r.key)}
+                        renderCodeBlock={codeRenderer(r)}
                         onSelectionChange={(event) => {
                           const selected = event.text ?? "";
                           if (selected.trim()) {

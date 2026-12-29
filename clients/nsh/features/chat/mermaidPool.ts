@@ -124,7 +124,6 @@ export class MermaidPool {
 
   private finish(image: Raster | null) {
     clearTimeout(this.timer);
-    this.timer = undefined;
     const job = this.queue.shift()!;
     if (image && job.listeners.size) {
       const source = job.request.source;
@@ -139,9 +138,13 @@ export class MermaidPool {
         this.cache.delete(oldest);
       }
     }
-    this.start();
-    for (const listener of job.listeners) listener(image);
-    job.listeners.clear();
+    try {
+      for (const listener of job.listeners) listener(image);
+    } finally {
+      job.listeners.clear();
+      this.timer = undefined;
+      this.start();
+    }
   }
 
   dispose() {
