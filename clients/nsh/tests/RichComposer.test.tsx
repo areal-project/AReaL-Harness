@@ -136,10 +136,13 @@ for (const [selector, source] of [
     const app = await probe();
     await app.waitFor(selector);
     await app.type(input, "kept");
-    await app.drag(selector, { x: -95 });
+    // 标题所在的文本行占满整列，拖动要从行中点进入实际字形范围。
+    const width = app.layout(selector)!.width;
+    await app.drag(selector, { x: 24 - width / 2 });
     await app.keyboard.press("mod+c");
     const copied = app.clipboard() ?? "";
     expect(copied.trim().length > 0 && source.includes(copied)).toBe(true);
+    expect(copied.length).toBeLessThan(source.length);
     await app.keyboard.press("z");
     expect(app.value(input)).toBe("keptz");
   });

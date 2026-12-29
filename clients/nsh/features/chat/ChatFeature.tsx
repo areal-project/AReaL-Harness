@@ -2288,6 +2288,9 @@ export function ChatFeature(props: ChatFeatureProps) {
         {/* Demo 底部输入卡片 */}
         <View
           style={{
+            width: "100%",
+            maxWidth: BREAKPOINTS.readingMaxWidth + tokens.spacing.md * 2,
+            alignSelf: "center",
             padding: tokens.spacing.md,
             borderTopWidth: 1,
             borderColor: surfacePalette(colorScheme()).border,

@@ -264,12 +264,12 @@ mount(() => (
         >
           DumpCalls
         </Button>
+        <Button size="xs" testID="probe.pauseUpload" onPress={() => {
+          holdUpload = !holdUpload;
+          if (!holdUpload) releaseUpload?.();
+        }}>Pause/resume upload</Button>
       </View>
 
-      <Button size="xs" testID="probe.pauseUpload" onPress={() => {
-        holdUpload = !holdUpload;
-        if (!holdUpload) releaseUpload?.();
-      }}>Pause/resume upload</Button>
       <Text testID="probe.log">{() => log().join(" | ")}</Text>
 
       <View style={{ flex: 1 }}>

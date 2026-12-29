@@ -1,7 +1,7 @@
 import { cleanup, Clipboard, effect, signal } from "nsh";
 import {
   baseKeymap, command, createRichEditor, history, keymap, redo, RichEditor, RichEditorPlugin,
-  setTextSelection, undo,
+  setTextSelection, undo, type RichEditorRef,
 } from "nsh/base";
 import { tr } from "../../shared/i18n";
 import { layerStack } from "../../ui-kit/layerStack";
@@ -130,9 +130,11 @@ export function RichComposer(props: RichComposerProps) {
     return true;
   });
   keys.capturing = true;
+  // 切换会话时回焦请求可能和视图一起挂载。通过视图引用发送命令，此时编辑会话尚未关联原生视图。
+  let view: RichEditorRef | undefined;
   const ref: ComposerRef = {
-    focus: () => editor.focus(),
-    blur: () => editor.blur(),
+    focus: () => view?.focus(),
+    blur: () => view?.blur(),
     setSelection(start, end = start) {
       const text = editor.getText();
       editor.run(setTextSelection(position(text, start), position(text, end)));
@@ -157,6 +159,7 @@ export function RichComposer(props: RichComposerProps) {
   });
   return (
     <RichEditor
+      ref={node => { view = node; }}
       editor={editor}
       testID={props.testID ?? "composer.input"}
       role="textbox"
