@@ -508,7 +508,14 @@ impl Client {
     fn start(root: &Path, home: &Path, extra: &[&str]) -> Self {
         let mut args = vec!["acp", "--no-session-name"];
         args.extend(extra);
-        let mut process = spawn_areal(root, home, &args, &[("TEST_LOCAL_KEY", "synthetic")]);
+        Self::initialize(spawn_areal(
+            root,
+            home,
+            &args,
+            &[("TEST_LOCAL_KEY", "synthetic")],
+        ))
+    }
+    fn initialize(mut process: std::process::Child) -> Self {
         let out = process.stdout.take().unwrap();
         let (tx, frames) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -655,8 +662,11 @@ models=[{{id="echo",display_name="Echo",capabilities={{tools=true,vision=false,r
         reader.read_exact(&mut vec![0; size.unwrap()]).unwrap();
         stream
     }
-    fn answer(mut stream: std::net::TcpStream, text: &str) {
-        let line = json!({"id":"test","object":"chat.completion.chunk","model":"echo","choices":[{"index":0,"delta":{"role":"assistant","content":text},"finish_reason":"stop"}]});
+    fn answer(stream: std::net::TcpStream, text: &str) {
+        Self::chunk(stream, json!({"role":"assistant","content":text}), "stop");
+    }
+    fn chunk(mut stream: std::net::TcpStream, delta: Value, finish: &str) {
+        let line = json!({"id":"test","object":"chat.completion.chunk","model":"echo","choices":[{"index":0,"delta":delta,"finish_reason":finish}]});
         write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {line}\n\ndata: [DONE]\n\n").unwrap();
     }
     fn generation(&self) -> Value {
@@ -707,8 +717,20 @@ fn acp_shared_peer_finishes_during_eof_then_load_replays_and_resume_is_silent() 
     let prompt = |text: &str| json!({"sessionId":sid,"prompt":[{"type":"text","text":text}]});
     let open = json!({"sessionId":sid,"cwd":cwd,"mcpServers":[]});
     a.send(3, "session/prompt", prompt("first"));
+    Fixture::chunk(
+        fixture.request(),
+        json!({"role":"assistant","content":"checking plan","tool_calls":[{"index":0,"type":"function","id":"read-plan","function":{"name":"plan_read","arguments":"{}"}}]}),
+        "tool_calls",
+    );
     Fixture::answer(fixture.request(), "one");
-    assert_eq!(a.receive(3).0["result"]["stopReason"], "end_turn");
+    let (done, live) = a.receive(3);
+    assert_eq!(done["result"]["stopReason"], "end_turn");
+    let output = live
+        .iter()
+        .find(|u| u["sessionUpdate"] == "tool_call_update" && u["toolCallId"] == "read-plan")
+        .unwrap();
+    assert_eq!(output["status"], "completed", "{output}");
+    assert!(!output["rawOutput"].is_null());
     let mut b = fixture.connect(&[]);
     let (_, updates) = b.call(2, "session/resume", open.clone());
     assert!(updates.is_empty());
@@ -721,13 +743,16 @@ fn acp_shared_peer_finishes_during_eof_then_load_replays_and_resume_is_silent() 
     assert_eq!(fixture.generation(), generation);
     b.exit(Some(libc::SIGTERM));
     let mut c = fixture.connect(&[]);
-    let (_, updates) = c.call(2, "session/load", open);
+    let (_, updates) = c.call(2, "session/load", open.clone());
     let history: Vec<_> = updates
         .iter()
         .map(|u| {
             (
                 u["sessionUpdate"].as_str().unwrap(),
-                u["content"]["text"].as_str().unwrap(),
+                u["content"]["text"]
+                    .as_str()
+                    .or_else(|| u["toolCallId"].as_str())
+                    .unwrap(),
             )
         })
         .collect();
@@ -735,11 +760,18 @@ fn acp_shared_peer_finishes_during_eof_then_load_replays_and_resume_is_silent() 
         history,
         [
             ("user_message_chunk", "first"),
+            ("agent_message_chunk", "checking plan"),
+            ("tool_call", "read-plan"),
+            ("tool_call_update", "read-plan"),
             ("agent_message_chunk", "one"),
             ("user_message_chunk", "second"),
             ("agent_message_chunk", "two")
         ]
     );
+    assert_eq!(updates[3]["rawOutput"], output["rawOutput"]);
+    let (_, mut warm) = c.call(6, "session/load", open);
+    warm.retain(|u| u["sessionUpdate"] != "available_commands_update");
+    assert_eq!(warm, updates);
     let (fork, _) = c.call(
         4,
         "session/fork",
@@ -843,4 +875,161 @@ fn acp_eof_with_unread_stdout_is_bounded_and_reports_incomplete_delivery() {
         .read_to_string(&mut reason)
         .unwrap();
     assert!(reason.contains("stdout drain"), "{reason}");
+}
+
+#[test]
+fn acp_private_startup_survives_open_cancellation() {
+    let fixture = Fixture::new();
+    let root = fixture.root.path();
+    let dir = root.join("private");
+    let home = dir.join("host-home");
+    let mut acp = fixture.connect(&["--data-dir", dir.to_str().unwrap()]);
+    acp.send(2, "session/new", json!({"cwd":root.join("workspace")}));
+    // 仅暂停本次新建目录中已持锁、尚未发布描述符的 Host。
+    let start = Instant::now();
+    let pid = loop {
+        if let Ok(run) =
+            areal_local_service::storage::read::<Value>(&home.join("host/service-run.json"))
+            && run["active"] == true
+            && let Some(pid) = run["pid"].as_i64()
+        {
+            break i32::try_from(pid).unwrap();
+        }
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert!(pid > 1 && !home.join("host/auth.json").exists());
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+    let start = Instant::now();
+    drop(acp.process.stdin.take());
+    // 跨过 opens 的两秒取消点，恢复前记录租约状态，避免断言失败留下暂停进程。
+    std::thread::sleep(Duration::from_millis(2200));
+    let held = areal_local_service::storage::available(&dir.join("acp-host.lock"));
+    let pending = fs::read(dir.join("acp-host-unresolved.json"));
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+    if matches!(held, Ok(true)) {
+        // 失败路径也要等到测试夹具可以按目录清理泄漏的 Host。
+        while !home.join("host/auth-binding.json").exists()
+            && start.elapsed() < Duration::from_secs(15)
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    acp.exit(None);
+    assert!(!held.unwrap(), "startup lost ACP ownership");
+    let pending: Value = serde_json::from_slice(&pending.unwrap()).unwrap();
+    assert_eq!(pending["state"], "launchPending");
+    assert!(!dir.join("sessions").exists());
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(!dir.join("acp-host-unresolved.json").exists());
+    assert!(areal_local_service::storage::available(&home.join("host.lock")).unwrap());
+    assert!(areal_local_service::storage::available(&dir.join("acp-host.lock")).unwrap());
+    let run: Value =
+        areal_local_service::storage::read(&home.join("host/service-run.json")).unwrap();
+    assert_eq!(run["active"], false);
+    assert!(run["lastCleanExitGeneration"].is_string());
+    let stop = areal_host::operation_offline(&home, pending["requestId"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(stop["generation"], run["lastCleanExitGeneration"]);
+    assert_eq!(stop["state"], "completed");
+}
+
+#[test]
+fn acp_private_offline_recovery_requires_original_stop_receipt() {
+    let fixture = Fixture::new();
+    let root = fixture.root.path();
+    let dir = root.join("private");
+    let marker_path = dir.join("acp-host-unresolved.json");
+    let args = ["--data-dir", dir.to_str().unwrap()];
+    let params = json!({"cwd":root.join("workspace")});
+    let mut first = fixture.connect(&args);
+    // 启动前的路径错误有明确结果，修正后同一客户端应能重试。
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("host-home"), b"invalid directory").unwrap();
+    first.send(2, "session/new", params.clone());
+    assert!(first.receive(2).0["error"].is_object());
+    assert!(!marker_path.exists());
+    fs::remove_file(dir.join("host-home")).unwrap();
+    first.call(3, "session/new", params.clone());
+    let mut marker: Value = serde_json::from_slice(&fs::read(&marker_path).unwrap()).unwrap();
+    first.exit(None);
+    let generation = marker["generation"].clone();
+    marker["state"] = json!("releaseUnconfirmed");
+    let mut missing = marker.clone();
+    missing["requestId"] = json!(uuid::Uuid::new_v4());
+    fs::write(&marker_path, missing.to_string()).unwrap();
+    let mut refused = fixture.connect(&args);
+    refused.send(2, "session/new", params.clone());
+    let error = refused.receive(2).0;
+    assert_eq!(
+        error["error"]["message"],
+        "previous ACP Host stop remains unresolved"
+    );
+    refused.exit(None);
+    assert_eq!(
+        fs::read_to_string(&marker_path).unwrap(),
+        missing.to_string()
+    );
+    assert!(areal_local_service::storage::available(&dir.join("host-home/host.lock")).unwrap());
+    fs::write(&marker_path, marker.to_string()).unwrap();
+    let mut recovered = Client::initialize(spawn_areal(
+        root,
+        &root.join("home"),
+        &[
+            "acp",
+            args[0],
+            args[1],
+            "--config",
+            root.join("home/config.toml").to_str().unwrap(),
+        ],
+        &[("AREAL_HARNESS_HOME", ""), ("TEST_LOCAL_KEY", "synthetic")],
+    ));
+    recovered.call(2, "session/new", params);
+    let next: Value = serde_json::from_slice(&fs::read(&marker_path).unwrap()).unwrap();
+    assert_eq!(next["state"], "taskActive");
+    assert_ne!(next["generation"], generation);
+    recovered.exit(None);
+    assert!(!marker_path.exists());
+}
+
+#[test]
+fn acp_private_recovery_refuses_unowned_successor_and_foreign_registration() {
+    let fixture = Fixture::new();
+    let root = fixture.root.path();
+    let dir = root.join("private");
+    let home = dir.join("host-home");
+    let path = dir.join("acp-host-unresolved.json");
+    areal_local_service::storage::prepare_host_home(&home).unwrap();
+    fs::copy(root.join("home/config.toml"), home.join("config.toml")).unwrap();
+    let params = json!({"cwd":root.join("workspace")});
+    let mut foreign = Client::start(root, &home, &[]);
+    foreign.call(2, "session/new", params.clone());
+    let generation = || {
+        let status = invoke_areal(root, &home, &["host", "status", "--json"], None, &[]);
+        serde_json::from_slice::<Value>(&status.stdout).unwrap()["generation"].clone()
+    };
+    let live = generation();
+    assert!(live.is_string());
+    for (prior, reason) in [
+        (None, "without ACP ownership"),
+        (Some(json!(uuid::Uuid::new_v4())), "successor Host"),
+        (Some(live.clone()), "foreign registrations"),
+    ] {
+        if let Some(prior) = prior {
+            fs::write(&path,json!({"state":"taskActive","generation":prior,"requestId":uuid::Uuid::new_v4(),"message":""}).to_string()).unwrap();
+        }
+        let mut acp = fixture.connect(&["--data-dir", dir.to_str().unwrap()]);
+        acp.send(2, "session/new", params.clone());
+        let error = acp.receive(2).0;
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains(reason)),
+            "{error}"
+        );
+        acp.exit(None);
+        assert_eq!(generation(), live);
+    }
+    foreign.exit(None);
 }

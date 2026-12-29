@@ -64,7 +64,7 @@ struct ClosingState {
     dispatched: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct UnresolvedTurn {
     session_id: String,
     cwd: PathBuf,
@@ -413,7 +413,7 @@ async fn serve_lines<W: std::io::Write + Send + 'static>(
     let (tx, mut out_rx) = mpsc::unbounded_channel();
     let out_tx = Output(tx);
     // stdout 可能长期不被读取，不能让 Tokio 退出时等待不可取消的阻塞池写入。
-    let (done, writer_task) = tokio::sync::oneshot::channel();
+    let (done, mut writer_task) = tokio::sync::oneshot::channel();
     std::thread::Builder::new()
         .name("areal-acp-stdout".into())
         .spawn(move || {
@@ -434,6 +434,7 @@ async fn serve_lines<W: std::io::Write + Send + 'static>(
             let _ = done.send(result);
         })?;
 
+    let mut writer_exit = None;
     let (internal_tx, mut internal_rx) = mpsc::unbounded_channel::<InternalEvent>();
     let (session_op_tx, mut session_op_rx) = mpsc::unbounded_channel::<SessionOpOutcome>();
     let mut sessions: HashMap<String, SessionState> = HashMap::new();
@@ -459,6 +460,10 @@ async fn serve_lines<W: std::io::Write + Send + 'static>(
             .min();
         tokio::select! {
             biased;
+            result = &mut writer_task => {
+                writer_exit = Some(result);
+                break;
+            }
             _ = async { if let Some(at) = deadline { tokio::time::sleep_until(at).await; } }, if deadline.is_some() => {
                 for (_,req) in pending_reverse.extract_if(|_,req| req.deadline.is_some_and(|at| at <= tokio::time::Instant::now())) {
                     handle_reverse_response(&sessions,req,&Value::Null,&internal_tx);
@@ -480,7 +485,11 @@ async fn serve_lines<W: std::io::Write + Send + 'static>(
             } => {
                 break;
             }
-            Some(_) = recovery.join_next(), if !recovery.is_empty()=>{}
+            Some(joined) = recovery.join_next(), if !recovery.is_empty() => {
+                if let Ok(Some(settled)) = joined {
+                    unresolved_turns.retain(|turn| turn != &settled);
+                }
+            }
             Some(_) = opens.join_next(), if !opens.is_empty()=>{}
             Some(_) = auth.join_next(), if !auth.is_empty()=>{}
             incoming = stdin_rx.recv() => {
@@ -816,18 +825,7 @@ async fn serve_lines<W: std::io::Write + Send + 'static>(
                             }
                             // 若此前连接在已知 Turn 中途断开并保留了未清理归属，收到 cancel 时重连并中断该 Turn。
                             for item in unresolved_turns.iter().filter(|u|u.session_id==session_id) {
-                                let item=item.clone();
-                                let backend=backend.clone();
-                                recovery.spawn(async move {
-                                    if let Ok(reconn)=backend.reattach_workspace(&item.session_id,&item.cwd,&item.data_dir).await {
-                                        let query=json!({"threadId":item.session_id,"requestId":item.request_id});
-                                        if let Ok(value)=reconn.rpc.call("areal/request/read",query).await
-                                            && extract_admitted_turn_id(&value,&item.session_id,&item.request_id).as_ref()==Some(&item.turn_id){
-                                            let _=tokio::time::timeout(Duration::from_secs(2),shutdown::finish_turn(&reconn.rpc,&item.session_id,&item.turn_id)).await;
-                                        }
-                                        backend.release_workspace_binding(&reconn.data_dir).await;
-                                    }
-                                });
+                                recovery.spawn(shutdown::cancel_disconnected(backend.clone(), item.clone()));
                             }
                         }
                     }
@@ -933,10 +931,14 @@ async fn serve_lines<W: std::io::Write + Send + 'static>(
                         rpc_id,
                         session_id,
                         conn_gen,
+                        is_delete,
                         result,
                     } => {
                         match result {
                             Ok(()) => {
+                                if is_delete {
+                                    unresolved_turns.retain(|turn| turn.session_id != session_id);
+                                }
                                 // 仅清理与本次关闭代际匹配的会话与待决反向请求，绝不误伤新代际连接。
                                 if let Some(expected_gen) = conn_gen {
                                     pending_reverse.retain(|_, req| {
@@ -1423,6 +1425,9 @@ async fn serve_lines<W: std::io::Write + Send + 'static>(
                     } => {
 
                         for (sid, conn_gen, models) in updates {
+                            if in_flight_resumes.contains(&sid) {
+                                continue;
+                            }
                             if let Some(state) = sessions.get_mut(&sid)
                                 && state.conn_gen == conn_gen
                             {
@@ -1525,6 +1530,10 @@ async fn serve_lines<W: std::io::Write + Send + 'static>(
                         conn_gen,
                         event,
                     } => {
+                        // 替换连接在回放入队后才接管事件，旧连接的广播不能插入历史。
+                        if in_flight_resumes.contains(&session_id) {
+                            continue;
+                        }
                         handle_core_event(
                             &mut sessions,
                             &mut pending_reverse,
@@ -1544,6 +1553,7 @@ async fn serve_lines<W: std::io::Write + Send + 'static>(
 
     let start = tokio::time::Instant::now();
     let deadline = start + Duration::from_millis(4650);
+    backend.begin_shutdown();
     drop(stdin_rx);
     drop(out_tx);
     drop(session_op_rx);
@@ -1576,8 +1586,12 @@ async fn serve_lines<W: std::io::Write + Send + 'static>(
     }
     drop(internal_rx);
     let stopped = tokio::time::timeout_at(deadline, backend.shutdown(deadline)).await;
-    let written =
-        tokio::time::timeout_at(deadline.min(start + Duration::from_secs(3)), writer_task).await;
+    let written = match writer_exit {
+        Some(result) => Ok(result),
+        None => {
+            tokio::time::timeout_at(deadline.min(start + Duration::from_secs(3)), writer_task).await
+        }
+    };
     stopped
         .map_err(|_| anyhow::anyhow!("isolated Host release unconfirmed at shutdown deadline"))??;
     cleanup?;
@@ -1634,7 +1648,7 @@ pub(super) fn is_explicit_core_rejection(error_text: &str) -> bool {
 }
 
 fn spawn_disconnect(
-    tasks: &mut tokio::task::JoinSet<()>,
+    tasks: &mut tokio::task::JoinSet<Option<UnresolvedTurn>>,
     backend: &Arc<Backend>,
     state: &mut SessionState,
     sid: &str,
@@ -1689,6 +1703,7 @@ fn spawn_disconnect(
             reason,
             outcome,
         });
+        None
     });
 }
 
@@ -2363,11 +2378,8 @@ fn handle_core_event(
                     }
                     if cfg.get("model").is_some() {
                         state.current_model = format_effective_model(cfg).or_else(|| {
-                            state
-                                .models
-                                .iter()
-                                .find(|m| m.is_default)
-                                .map(|m| m.id.clone())
+                            protocol::pick_default_model(&state.models, None, None, None)
+                                .map(|m| m.id)
                         });
                     }
                     state.current_effort = cfg["parameters"]["reasoningEffort"]

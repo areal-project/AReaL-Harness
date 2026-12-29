@@ -273,6 +273,17 @@ fn trusted_install_fence(path: &std::path::Path, bundle_uid: u32) -> Result<bool
 fn main() {
     // 必须先于 Tokio 工作线程清除继承环境。
     unsafe { areal_host::capture_upgrade_handoff() };
+    // 私有 ACP 的配置解析和 Host 目录检查均将空路径视为未设置。此时仍为单线程。
+    if std::env::var_os("AREAL_HARNESS_HOME").is_some_and(|v| v.is_empty())
+        && let Ok(MultitoolCli {
+            command: Some(Command::Acp(options)),
+            ..
+        }) = MultitoolCli::try_parse()
+        && options.data_dir.is_some()
+        && !options.setup
+    {
+        unsafe { std::env::remove_var("AREAL_HARNESS_HOME") };
+    }
     run_cli();
 }
 

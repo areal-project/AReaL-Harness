@@ -86,6 +86,7 @@ pub(super) enum SessionOpOutcome {
         rpc_id: Value,
         session_id: String,
         conn_gen: Option<u64>,
+        is_delete: bool,
         result: Result<(), RpcFailure>,
     },
 }
@@ -413,11 +414,21 @@ pub(super) fn spawn_session_resume(
             });
             let last_completed_turn_id = last_terminal_turn_id(thread);
 
+            // 历史可完整回放后才允许 CAS 写入，分页期间退出也不能再修改配置。
+            let replay = if load {
+                Some(
+                    super::history::read(&connected.rpc, &session_id, thread)
+                        .await
+                        .map_err(RpcFailure::from_core)?,
+                )
+            } else {
+                None
+            };
             if tx.is_closed() {
                 return Err(RpcFailure::internal("ACP session open cancelled"));
             }
             let (final_revision, final_options, final_mode) = if append_instructions.is_some()
-                || backend.options.no_session_name
+                || (backend.options.no_session_name && options_val["automaticSessionName"] != false)
                 || needs_ask_install
             {
                 let effective = configure_thread(
@@ -451,15 +462,6 @@ pub(super) fn spawn_session_resume(
                 (revision, options_val, current_mode)
             };
 
-            let replay = if load {
-                Some(
-                    super::history::read(&connected.rpc, &session_id, thread)
-                        .await
-                        .map_err(RpcFailure::from_core)?,
-                )
-            } else {
-                None
-            };
             record(&backend, &session_id, &connected)?;
             Ok(Box::new(SessionCreatedPayload {
                 session_id,
@@ -796,6 +798,7 @@ pub(super) fn spawn_close_or_delete_open(
             rpc_id,
             session_id,
             conn_gen: Some(conn_gen),
+            is_delete,
             result,
         });
     });
@@ -842,6 +845,7 @@ pub(super) fn spawn_delete_indexed(
             rpc_id,
             session_id,
             conn_gen: None,
+            is_delete: true,
             result,
         });
     });

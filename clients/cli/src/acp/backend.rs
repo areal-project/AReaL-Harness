@@ -39,6 +39,8 @@ pub trait WorkspaceConnector: Send + Sync {
         Box::pin(async {})
     }
 
+    fn begin_shutdown(&self) {}
+
     fn shutdown<'a>(&'a self, deadline: Instant) -> BoxFuture<'a, Result<()>>;
 }
 
@@ -136,13 +138,39 @@ impl SessionIndexEntry {
     }
 }
 
+// 启动 Future 和独占租约都归连接器持有。取消某个打开请求只释放借用，停机仍能继续等同一次启动。
+enum PrivateHost {
+    Idle,
+    Starting {
+        start: BoxFuture<'static, Result<OwnedIsolatedHost>>,
+        marker_path: PathBuf,
+        stop_request_id: String,
+    },
+    Ready(Box<OwnedIsolatedHost>),
+}
+
+impl PrivateHost {
+    async fn finish_start(&mut self) -> Result<()> {
+        if let Self::Starting { start, .. } = self {
+            match start.await {
+                Ok(owned) => *self = Self::Ready(Box::new(owned)),
+                Err(error) => {
+                    *self = Self::Idle;
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 struct OwnedIsolatedHost {
     client: areal_host::Client,
     owned_generation: String,
     stop_request_id: String,
     data_dir: PathBuf,
     host_home: PathBuf,
-    _lease: File,
+    lease: File,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -198,7 +226,8 @@ pub struct Backend {
 
 struct HostConnector {
     options: Options,
-    isolated_host: Mutex<Option<OwnedIsolatedHost>>,
+    isolated_host: Mutex<PrivateHost>,
+    stopping: tokio::sync::watch::Sender<bool>,
     /// 记录各 data_dir 当前活跃会话持有的非可逆 MCP 凭据绑定摘要及引用计数，防止并发会话混用不同 MCP 凭据。
     active_bindings: Mutex<HashMap<PathBuf, (Option<String>, usize)>>,
 }
@@ -217,7 +246,8 @@ impl Backend {
     pub fn new(options: Options) -> Arc<Self> {
         let connector = Arc::new(HostConnector {
             options: options.clone(),
-            isolated_host: Mutex::new(None),
+            isolated_host: Mutex::new(PrivateHost::Idle),
+            stopping: tokio::sync::watch::Sender::new(false),
             active_bindings: Mutex::new(HashMap::new()),
         });
         Self::with_connector(options, connector)
@@ -370,6 +400,10 @@ impl Backend {
             .with_file_name("unresolved")
             .join(format!("{}.json", uuid::Uuid::new_v4()));
         write_json_atomic(&path, &records)
+    }
+
+    pub fn begin_shutdown(&self) {
+        self.connector.begin_shutdown();
     }
 
     pub async fn shutdown(&self, deadline: Instant) -> Result<()> {
@@ -661,6 +695,9 @@ async fn settle_stop(
                 r.get("generation").is_none_or(|g| g == owned_generation),
                 "isolated Host stop generation mismatch"
             );
+            if let Some(message) = r["message"].as_str() {
+                marker.message = message.to_owned();
+            }
             match r["state"].as_str() {
                 Some("completed") => {
                     marker.state = "releaseUnconfirmed".into();
@@ -699,8 +736,9 @@ async fn settle_stop(
     }
     write_json_atomic(&path, &marker)?;
     bail!(
-        "isolated Host shutdown unresolved (requestId={request_id}, generation={owned_generation}, state={})",
-        marker.state
+        "isolated Host shutdown unresolved (requestId={request_id}, generation={owned_generation}, state={}, message={})",
+        marker.state,
+        marker.message
     )
 }
 
@@ -783,7 +821,9 @@ fn private_home(data: &Path) -> Result<PathBuf> {
     );
     for shared in [
         Some(areal_local_service::raw_home()?),
-        std::env::var_os("AREAL_HARNESS_HOME").map(PathBuf::from),
+        std::env::var_os("AREAL_HARNESS_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from),
         std::env::home_dir().map(|d| d.join(".areal")),
     ]
     .into_iter()
@@ -833,11 +873,16 @@ impl HostConnector {
     }
 
     async fn host_client(&self) -> Result<areal_host::Client> {
-        if let Some(data_dir) = &self.options.data_dir {
-            let mut guard = self.isolated_host.lock().await;
-            if let Some(existing) = guard.as_ref() {
-                return Ok(existing.client.clone());
-            }
+        let Some(data_dir) = &self.options.data_dir else {
+            return areal_host::Client::connect_or_start().await;
+        };
+        let mut stopping = self.stopping.subscribe();
+        let mut host = self.isolated_host.lock().await;
+        if let PrivateHost::Ready(owned) = &*host {
+            return Ok(owned.client.clone());
+        }
+        ensure!(!*stopping.borrow(), "ACP is stopping");
+        if matches!(*host, PrivateHost::Idle) {
             // 在激活隔离 Host 前获取独占目录租约，避免第二个进程复用并强停第一个进程的隔离 Host。
             std::fs::create_dir_all(data_dir)?;
             let canonical = data_dir.canonicalize()?;
@@ -867,11 +912,14 @@ impl HostConnector {
             storage::check_lock_identity(&lease, &lease_path)?;
             // 若上次隔离停止未确认完成且同代 Host 仍在运行，在接管前先核实并清理残留代际。
             let marker_path = data_dir.join("acp-host-unresolved.json");
-            let marker = UnresolvedShutdownMarker::read(data_dir)?;
+            let mut marker = UnresolvedShutdownMarker::read(data_dir)?;
+            ensure!(
+                marker.as_ref().is_none_or(|m| m.state != "launchPending"),
+                "previous private Host launch is unconfirmed, cannot verify its generation"
+            );
             // 以最终连接的代际为准，瞬时连接失败不能清除旧任务的停止记录。
             let running = host_home.join("host.lock").exists()
                 && !storage::available(&host_home.join("host.lock"))?;
-            let mut marker = marker;
             if !running && let Some(previous) = marker.take() {
                 // 先在离线原代上核实回执，不能为了读取未知停止结果而启动后继。
                 let identity: String = storage::read(&host_home.join("host/identity.json"))?;
@@ -895,7 +943,7 @@ impl HostConnector {
                 .await?;
                 std::fs::remove_file(&marker_path)?;
             }
-            let mut client = if running {
+            if running {
                 let prior = marker
                     .as_ref()
                     .context("refusing to adopt a running Host without ACP ownership")?;
@@ -904,58 +952,102 @@ impl HostConnector {
                     prior.generation == client.identity().generation,
                     "refusing to adopt a successor Host"
                 );
-                client
-            } else {
-                areal_host::Client::connect_or_start_at(host_home.clone()).await?
-            };
-            check_private_host(&client, data_dir, &lease).await?;
-            if let Some(marker) = marker {
+                check_private_host(&client, data_dir, &lease).await?;
+                let generation = client.identity().generation.clone();
                 let api = LiveHostStopApi {
-                    client: client.clone(),
+                    client,
                     host_home: host_home.clone(),
                 };
-                if marker
-                    .recover(&api, &client.identity().generation, data_dir)
-                    .await?
-                {
-                    client = areal_host::Client::connect_or_start_at(host_home.clone()).await?;
-                    check_private_host(&client, data_dir, &lease).await?;
-                }
+                prior.recover(&api, &generation, data_dir).await?;
             }
-            let owned_generation = client.identity().generation.clone();
+            // 原代恢复和首次启动共用一个入口。停止期间不能为了已取消的请求再启动后继。
+            ensure!(!*stopping.borrow(), "ACP is stopping");
             let stop_request_id = uuid::Uuid::new_v4().to_string();
-            {
-                // 在项目激活前记录私有代际，异常退出后也须先对账。
-                write_json_atomic(
-                    &marker_path,
-                    &UnresolvedShutdownMarker {
-                        request_id: stop_request_id.clone(),
-                        generation: owned_generation.clone(),
-                        state: "taskActive".into(),
-                        message: String::new(),
-                    },
-                )?;
-            }
-            *guard = Some(OwnedIsolatedHost {
+            *host = PrivateHost::Starting {
+                start: Box::pin(Self::launch_private(
+                    canonical,
+                    host_home,
+                    lease,
+                    stop_request_id.clone(),
+                )),
+                marker_path,
                 stop_request_id,
-                client: client.clone(),
-                owned_generation,
-                data_dir: data_dir.clone(),
-                host_home,
-                _lease: lease,
-            });
-            return Ok(client);
+            };
         }
-        areal_host::Client::connect_or_start().await
+        tokio::select! {
+            biased;
+            result = host.finish_start() => result?,
+            _ = stopping.changed() => bail!("ACP is stopping"),
+        }
+        ensure!(!*stopping.borrow(), "ACP is stopping");
+        let PrivateHost::Ready(owned) = &*host else {
+            bail!("missing private Host")
+        };
+        Ok(owned.client.clone())
+    }
+
+    async fn launch_private(
+        data_dir: PathBuf,
+        host_home: PathBuf,
+        lease: File,
+        stop_request_id: String,
+    ) -> Result<OwnedIsolatedHost> {
+        let client = areal_host::Client::connect_or_start_at(host_home.clone()).await?;
+        check_private_host(&client, &data_dir, &lease).await?;
+        let owned_generation = client.identity().generation.clone();
+        // 在项目激活前记录私有代际，异常退出后也须先对账。
+        write_json_atomic(
+            &data_dir.join("acp-host-unresolved.json"),
+            &UnresolvedShutdownMarker {
+                request_id: stop_request_id.clone(),
+                generation: owned_generation.clone(),
+                state: "taskActive".into(),
+                message: String::new(),
+            },
+        )?;
+        Ok(OwnedIsolatedHost {
+            stop_request_id,
+            client,
+            owned_generation,
+            data_dir,
+            host_home,
+            lease,
+        })
     }
 }
 
 impl WorkspaceConnector for HostConnector {
+    fn begin_shutdown(&self) {
+        self.stopping.send_replace(true);
+    }
+
     fn shutdown<'a>(&'a self, deadline: Instant) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let owned = self.isolated_host.lock().await.take();
-            if let Some(owned) = owned {
-                check_private_host(&owned.client, &owned.data_dir, &owned._lease).await?;
+            self.begin_shutdown();
+            let mut host = self.isolated_host.lock().await;
+            if let PrivateHost::Starting {
+                marker_path,
+                stop_request_id,
+                ..
+            } = &*host
+            {
+                // 只在停机接管未完成的启动时记录未知代际。正常启动报错不能永久阻塞重试。
+                if let Err(error) = write_json_atomic(
+                    marker_path,
+                    &UnresolvedShutdownMarker {
+                        request_id: stop_request_id.clone(),
+                        generation: String::new(),
+                        state: "launchPending".into(),
+                        message: String::new(),
+                    },
+                ) {
+                    // 仍需接回启动结果，后续写入实际代际和停止意图成功后才可下发停止。
+                    eprintln!("AReaL ACP: cannot record pending private Host launch: {error}");
+                }
+            }
+            host.finish_start().await?;
+            if let PrivateHost::Ready(owned) = std::mem::replace(&mut *host, PrivateHost::Idle) {
+                check_private_host(&owned.client, &owned.data_dir, &owned.lease).await?;
                 let api = LiveHostStopApi {
                     client: owned.client,
                     host_home: owned.host_home,
@@ -970,7 +1062,7 @@ impl WorkspaceConnector for HostConnector {
                     true,
                 )
                 .await;
-                drop(owned._lease);
+                drop(owned.lease);
                 return result;
             }
             Ok(())
@@ -2106,6 +2198,14 @@ models = [{ id = "beta" }]
             msg.contains("req-stop-1")
                 && msg.contains("gen-1")
                 && msg.contains("settlementIncomplete")
+                && msg.contains("descriptor missing with active writer")
+        );
+        assert_eq!(
+            UnresolvedShutdownMarker::read(dir.path())
+                .unwrap()
+                .unwrap()
+                .message,
+            "descriptor missing with active writer"
         );
         assert!(dir.path().join("acp-host-unresolved.json").is_file());
 

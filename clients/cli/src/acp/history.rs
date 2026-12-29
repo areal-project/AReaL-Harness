@@ -78,6 +78,7 @@ impl Replay {
                             let (mime, data) = input["url"].as_str().unwrap()[5..]
                                 .split_once(";base64,")
                                 .context("invalid image content")?;
+                            ensure!(!mime.trim().is_empty(), "invalid image MIME type");
                             json!({"type":"image","mimeType":mime,"data":data})
                         }
                         "image" | "file" | "audio" => {

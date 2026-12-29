@@ -52,6 +52,38 @@ impl Pending {
     }
 }
 
+// 对账失败或任务被取消时保留原记录，只有原请求对应的轮次已终结才可移除。
+pub(super) async fn cancel_disconnected(
+    backend: Arc<Backend>,
+    item: UnresolvedTurn,
+) -> Option<UnresolvedTurn> {
+    let connection = backend
+        .reattach_workspace(&item.session_id, &item.cwd, &item.data_dir)
+        .await
+        .ok()?;
+    let query = json!({"threadId":item.session_id,"requestId":item.request_id});
+    let rpc = &connection.rpc;
+    let settled = if let Ok(value) = rpc.call("areal/request/read", query).await
+        && extract_admitted_turn_id(&value, &item.session_id, &item.request_id).as_ref()
+            == Some(&item.turn_id)
+    {
+        matches!(
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                finish_turn(rpc, &item.session_id, &item.turn_id)
+            )
+            .await,
+            Ok(Ok(_))
+        )
+    } else {
+        false
+    };
+    backend
+        .release_workspace_binding(&connection.data_dir)
+        .await;
+    settled.then_some(item)
+}
+
 // 先核实原轮次；保护条件由 Core 在同一把锁下再次校验。已有待处理队列时不发会暂停队列的停止请求。
 pub(super) async fn finish_turn(rpc: &RpcClient, sid: &str, id: &str) -> Result<bool> {
     let mut interrupted = None;
