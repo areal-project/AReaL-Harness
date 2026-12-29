@@ -13,6 +13,7 @@ import {
   type CanvasRenderingContext2D,
   type ViewRef,
 } from "nsh";
+import { Slider } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {
   Check,
@@ -49,9 +50,6 @@ import {
   ScrollArea,
   Separator,
   Spinner,
-  Switch,
-  ToggleGroup,
-  ToggleGroupItem,
   Tooltip,
 } from "nsh-longbridge";
 import { calmNoticeColors, iconClassFor, navSelectedFill } from "../../ui-kit/design";
@@ -112,8 +110,6 @@ function findActiveModelOption(
 export function ComposerModelTrigger(props: {
   catalog: () => Catalog | null;
   selectedModel: () => Model | undefined;
-  selectedEffort?: () => Effort | "default" | undefined;
-  selectedTier: () => "default" | "fast" | undefined;
   open: () => boolean;
   disabled?: () => boolean;
   pending?: () => boolean;
@@ -125,7 +121,6 @@ export function ComposerModelTrigger(props: {
         const scheme = colorScheme();
         const palette = surfacePalette(scheme);
         const model = props.selectedModel();
-        const tier = props.selectedTier();
         const opt = findActiveModelOption(props.catalog(), model);
         const isPending = Boolean(props.pending?.());
         const isDisabled = Boolean(props.disabled?.());
@@ -144,11 +139,6 @@ export function ComposerModelTrigger(props: {
             labelStyle={{ fontSize: tokens.typography.meta, color: palette.text }}
           >
             {label}
-            {tier === "fast" && opt?.fast && opt.available ? (
-              <Badge variant="info">
-                {tr("Fast")}
-              </Badge>
-            ) : null}
             <Icon icon={ChevronDown} size={13} class={iconClassFor(scheme, "muted")} />
           </Button>
         );
@@ -163,6 +153,7 @@ export function ComposerEffortTrigger(props: {
   catalog: () => Catalog | null;
   selectedModel: () => Model | undefined;
   selectedEffort: () => Effort | "default" | undefined;
+  selectedTier: () => "default" | "fast" | undefined;
   open: () => boolean;
   disabled?: () => boolean;
   pending?: () => boolean;
@@ -183,7 +174,8 @@ export function ComposerEffortTrigger(props: {
         const hasEfforts = Boolean(opt?.available);
         const isPending = Boolean(props.pending?.());
         const isDisabled = Boolean(props.disabled?.()) || (!hasEfforts && !props.cold?.());
-        const label = effort !== "default" ? effortLabel(effort) : tr("Default");
+        const fast = props.selectedTier() === "fast" && opt?.available && opt.fast;
+        const label = fast ? `Fast · ${effortLabel(effort)}` : effortLabel(effort);
         return (
           <Button
             variant={props.open() ? "secondary" : "ghost"}
@@ -193,8 +185,9 @@ export function ComposerEffortTrigger(props: {
             disabled={isDisabled || isPending}
             accessibilityLabel={tr("Reasoning effort · {0}", label)}
             onPress={props.onToggle}
-            labelStyle={{ fontSize: tokens.typography.meta, color: palette.muted }}
+            labelStyle={{ fontSize: tokens.typography.meta, fontWeight: "400", color: palette.muted }}
           >
+            {fast ? <Icon icon={Zap} size={14} class="text-blue-500" /> : null}
             {label}
             <Icon icon={ChevronDown} size={12} class={iconClassFor(scheme, "muted")} />
           </Button>
@@ -232,93 +225,130 @@ export function ComposerEffortPopoverPanel(props: {
         const currentEffort = sel.effort ?? "default";
         const currentTier = sel.tier ?? "default";
         const isPending = Boolean(sel.pending);
-        const items: Array<{ value: Effort | "default"; label: string }> = [
-          { value: "default", label: tr("Default") },
-          ...(activeOption?.efforts ?? fallbackEfforts).map((eff) => ({ value: eff, label: effortLabel(eff) })),
-        ];
+        const efforts = activeOption?.efforts ?? fallbackEfforts;
+        const selected = efforts.findIndex(value => value === currentEffort);
+        const preview = signal(selected);
+        const fast = currentTier === "fast" && activeOption?.fast;
+        const fastAction = fast
+          ? tr("Disable Fast. Use standard quota and pricing")
+          : tr("Enable Fast. May use more quota or cost more");
+        const identity = activeOption
+          ? `${activeOption.label} · ${providerDisplayName(activeOption.providerId, [activeOption])}`
+          : sel.model?.modelId;
+        const choose = (value: Effort | "default") => {
+          if (isPending) return;
+          if (edit) edit(value);
+          else if (activeOption) props.onSelect(activeOption, value, fast ? "fast" : undefined);
+          props.onClose();
+        };
 
         const panel = (
-          <Card
+          <View
             testID="composer.effortPopover"
+            role="group"
+            accessibilityLabel={tr("Reasoning effort")}
             style={{
-              width: 184,
+              width: 254,
               ...floatingMaterialStyle(scheme),
               backgroundColor: palette.popoverBg,
               borderRadius: tokens.radius.md,
+              padding: tokens.spacing.md,
+              gap: tokens.spacing.sm,
             }}
           >
-            <CardContent style={{ padding: tokens.spacing.xs, gap: 2 }}>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  paddingLeft: 6,
-                  paddingRight: 2,
-                  paddingBottom: 2,
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: tokens.typography.micro,
-                    fontWeight: "600",
-                    color: palette.muted,
-                  }}
-                >
-                  {tr("Reasoning effort")}
+            <View style={{ alignItems: "center", paddingLeft: 28, paddingRight: 28, gap: 2 }}>
+              <Text style={{ fontSize: tokens.typography.body, fontWeight: "500", color: palette.focusBorder }}>
+                {() => preview() < 0 ? tr("Service default") : effortLabel(efforts[preview()])}
+              </Text>
+              {identity ? (
+                <Text style={{ fontSize: tokens.typography.meta, color: palette.muted, numberOfLines: 1, textOverflow: "ellipsis" }}>
+                  {identity}
                 </Text>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  iconOnly
-                  testID="composer.effortPopover.close"
-                  accessibilityLabel={tr("Close reasoning effort menu")}
-                  onPress={props.onClose}
-                >
-                  <Icon icon={X} size={12} class={iconClassFor(scheme, "muted")} />
-                </Button>
-              </View>
-              {items.map((item) => {
-                const selected = currentEffort === item.value;
-                return (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    testID={`composer.effortOption.${item.value}`}
-                    accessibilityState={{ selected }}
+              ) : null}
+            </View>
+            {activeOption?.fast && !edit ? (
+              <Button
+                testID="composer.fastSwitch"
+                variant={fast ? "secondary" : "ghost"}
+                size="sm"
+                iconOnly
+                style={{ position: "absolute", top: 8, left: 8, width: 28, height: 28 }}
+                accessibilityLabel={fastAction}
+                accessibilityState={{ selected: Boolean(fast) }}
+                tooltip={<Tooltip>{fastAction}</Tooltip>}
+                disabled={isPending}
+                onPress={() => props.onSelect(activeOption, currentEffort, fast ? "default" : "fast")}
+              >
+                <Icon icon={Zap} size={16} class={fast ? "text-blue-500" : iconClassFor(scheme, "muted")} />
+              </Button>
+            ) : null}
+            {efforts.length > 0 ? (
+              <View testID="composer.effortGroup" style={{ height: 28, justifyContent: "center" }}>
+                <View style={{ position: "absolute", left: 0, right: 0, top: 4, height: 20,
+                  borderRadius: tokens.radius.pill, backgroundColor: palette.borderStrong }} />
+                {selected >= 0 && efforts.length > 1 ? (
+                  <View style={{ position: "absolute", left: 0, top: 4, height: 20, width: 14,
+                    borderTopLeftRadius: 10, borderBottomLeftRadius: 10, backgroundColor: palette.focusBorder }} />
+                ) : null}
+                {/* 未指定强度时不伪造滑块位置。首次点选后再由原生滑块处理拖动和键盘。 */}
+                {selected >= 0 && efforts.length > 1 ? (
+                  <Slider
+                    testID="composer.effortSlider"
+                    accessibilityLabel={tr("Reasoning effort · {0}", effortLabel(currentEffort))}
+                    min={0} max={efforts.length - 1} step={1} defaultValue={selected}
                     disabled={isPending}
-                    onPress={() => {
-                      if (edit) edit(item.value);
-                      else if (activeOption) {
-                        const tierArg = currentTier === "fast" && activeOption.fast ? "fast" : undefined;
-                        props.onSelect(activeOption, item.value, tierArg);
-                      }
-                      props.onClose();
+                    trackStyle={{ height: 28, paddingLeft: 14, paddingRight: 14, justifyContent: "center" }}
+                    indicatorStyle={{ height: 20, backgroundColor: "transparent" }}
+                    rangeStyle={{ backgroundColor: palette.focusBorder, borderRadius: 0 }}
+                    thumbStyle={{ width: 26, height: 26, borderRadius: tokens.radius.pill,
+                      backgroundColor: surfacePalette("light").bg, borderWidth: 1, borderColor: palette.border }}
+                    onChange={({ value }) => { if (typeof value === "number") preview.set(value); }}
+                    onChangeEnd={({ value }) => {
+                      if (typeof value === "number" && value !== selected && efforts[value]) choose(efforts[value]);
                     }}
-                    style={{
-                      width: "100%",
-                      justifyContent: "space-between",
-                      backgroundColor: selected ? navSelectedFill(scheme) : "transparent",
-                    }}
-                  >
-                    <Text
-                      style={{
-                        flex: 1,
-                        fontSize: tokens.typography.meta,
-                        fontWeight: selected ? "600" : "400",
-                        color: palette.text,
-                      }}
-                    >
-                      {item.label}
-                    </Text>
-                    {selected ? (
-                      <Icon icon={Check} size={13} class={iconClassFor(scheme, "default")} />
-                    ) : null}
-                  </Button>
-                );
-              })}
-            </CardContent>
-          </Card>
+                  />
+                ) : null}
+                <View style={{
+                  position: "absolute", left: 0, right: 0, top: 0, height: 28,
+                  flexDirection: "row", justifyContent: efforts.length === 1 ? "center" : "space-between",
+                  alignItems: "center", pointerEvents: selected >= 0 && efforts.length > 1 ? "none" : "auto",
+                }}>
+                  {efforts.map((value, index) => {
+                    const dot = () => <View style={{ width: 4, height: 4, borderRadius: 2,
+                      backgroundColor: index === preview() ? palette.focusBorder : index < preview() ? surfacePalette("light").bg : palette.faint }} />;
+                    return selected >= 0 && efforts.length > 1 ? (
+                      <View style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}>
+                        {() => index === preview() ? null : dot()}
+                      </View>
+                    ) : (
+                      <Button
+                        variant="ghost" size="sm" iconOnly
+                        style={{ width: 28, height: 28, borderRadius: tokens.radius.pill }}
+                        testID={`composer.effortOption.${value}`}
+                        accessibilityLabel={effortLabel(value)}
+                        accessibilityState={{ selected: index === selected }}
+                        tooltip={<Tooltip>{effortLabel(value)}</Tooltip>}
+                        disabled={isPending}
+                        onPress={() => choose(value)}
+                      >
+                        {dot()}
+                      </Button>
+                    );
+                  })}
+                </View>
+              </View>
+            ) : null}
+            <Button
+              variant="ghost" size="sm"
+              labelStyle={{ fontSize: tokens.typography.meta, fontWeight: "400", color: palette.text }}
+              testID="composer.effortOption.default"
+              accessibilityState={{ selected: currentEffort === "default" }}
+              disabled={isPending}
+              onPress={() => choose("default")}
+            >
+              {tr("Service default")}
+            </Button>
+          </View>
         );
 
         const anchorNode = props.anchor?.();
@@ -386,9 +416,9 @@ export function ComposerModelPopoverPanel(props: {
           <View
             testID="composer.modelPopover"
             role="group"
-            accessibilityLabel={tr("Model & Reasoning")}
+            accessibilityLabel={tr("Select model")}
             style={{
-              width: 340,
+              width: 376,
               ...floatingMaterialStyle(scheme),
               backgroundColor: palette.popoverBg,
               borderRadius: tokens.radius.md,
@@ -533,7 +563,7 @@ export function ComposerModelPopoverPanel(props: {
                                   >
                                     <Text
                                       style={{
-                                        flex: 1,
+                                        flex: 1, minWidth: 0,
                                         fontSize: tokens.typography.meta,
                                         fontWeight: isSelected ? "600" : "400",
                                         color: opt.available ? palette.text : palette.muted,
@@ -544,11 +574,6 @@ export function ComposerModelPopoverPanel(props: {
                                       {opt.label}
                                     </Text>
                                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                                      {opt.fast && opt.available ? (
-                                        <Badge variant="outline">
-                                          {tr("Fast")}
-                                        </Badge>
-                                      ) : null}
                                       {!opt.available ? (
                                         <Badge
                                           variant="warning"
@@ -577,86 +602,6 @@ export function ComposerModelPopoverPanel(props: {
                     )}
                   </View>
                 </ScrollArea>
-              ) : null}
-
-              {/* 推理强度分段条 + Fast 开关（严格服从当前选中模型能力位） */}
-              {activeOption?.available && (activeOption.efforts.length > 0 || activeOption.fast) ? (
-                <View style={{ gap: tokens.spacing.xs }}>
-                  <Separator />
-                  {activeOption.efforts.length > 0 ? (
-                    <View style={{ gap: 4 }}>
-                      <Text
-                        style={{
-                          fontSize: tokens.typography.micro,
-                          fontWeight: "600",
-                          color: palette.muted,
-                        }}
-                      >
-                        {tr("Reasoning effort")}
-                      </Text>
-                      <ToggleGroup
-                        testID="composer.effortGroup"
-                        variant="outline"
-                        value={[currentEffort]}
-                        size="xs"
-                        disabled={isPending}
-                        onChange={(e) => {
-                          const val = (e.value?.[0] || "default") as Effort | "default";
-                          const tierArg =
-                            currentTier === "fast" && activeOption.fast ? "fast" : undefined;
-                          props.onSelect(activeOption, val, tierArg);
-                        }}
-                      >
-                        <ToggleGroupItem
-                          value="default"
-                          testID="composer.effort.default"
-                        >
-                          {tr("Default")}
-                        </ToggleGroupItem>
-                        {activeOption.efforts.map((eff) => (
-                          <ToggleGroupItem
-                            value={eff}
-                            testID={`composer.effort.${eff}`}
-                          >
-                            {effortLabel(eff)}
-                          </ToggleGroupItem>
-                        ))}
-                      </ToggleGroup>
-                    </View>
-                  ) : null}
-
-                  {activeOption.fast && !props.cold?.() ? (
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: tokens.spacing.sm,
-                      }}
-                    >
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
-                        <Icon icon={Zap} size={13} class={iconClassFor(scheme, "muted")} />
-                        <Text style={{ fontSize: tokens.typography.meta, color: palette.text }}>
-                          {tr("Fast service tier")}
-                        </Text>
-                      </View>
-                      <Switch
-                        testID="composer.fastSwitch"
-                        checked={currentTier === "fast" && activeOption.fast}
-                        disabled={!activeOption.fast || isPending}
-                        onChange={(e) => {
-                          const nextTier: "default" | "fast" = e.checked ? "fast" : "default";
-                          const effArg =
-                            currentEffort !== "default" &&
-                            activeOption.efforts.includes(currentEffort as Effort)
-                              ? currentEffort
-                              : undefined;
-                          props.onSelect(activeOption, effArg, nextTier);
-                        }}
-                      />
-                    </View>
-                  ) : null}
-                </View>
               ) : null}
 
               {catalog && totalCatalogModels > 0 && !catalog.models.some(modelAvailable) ? (

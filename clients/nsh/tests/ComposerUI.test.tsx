@@ -73,7 +73,7 @@ test("Composer active controls: model/effort/fast, empty-models jump, permission
     height: 860,
   });
 
-  // 1. 模型弹层：按 Provider 分组、搜索过滤、展示 unavailable reason、切换 effort + Fast
+  // 1. 模型弹层：按 Provider 分组、搜索过滤、展示不可用原因
   await app.waitFor("id:composer.modelMenu");
   await app.press("id:composer.modelMenu");
   await app.waitFor("id:composer.modelPopover");

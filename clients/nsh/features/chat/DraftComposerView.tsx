@@ -1407,14 +1407,6 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                   void tick();
                   return ctrl.draft.model;
                 }}
-                selectedEffort={() => {
-                  void tick();
-                  return ctrl.draft.effort ?? "default";
-                }}
-                selectedTier={() => {
-                  void tick();
-                  return ctrl.draft.tier ?? "default";
-                }}
                 open={() => openOverlay() === "model"}
                 onToggle={() => {
                   const next = openOverlay() === "model" ? "none" : "model";
@@ -1432,6 +1424,10 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                 selectedEffort={() => {
                   void tick();
                   return ctrl.draft.effort ?? "default";
+                }}
+                selectedTier={() => {
+                  void tick();
+                  return ctrl.draft.tier ?? "default";
                 }}
                 open={() => openOverlay() === "effort"}
                 onToggle={() => {

@@ -3299,10 +3299,6 @@ export function ChatFeature(props: ChatFeatureProps) {
                     <ComposerModelTrigger
                       catalog={currentCatalog}
                       selectedModel={pickerModel}
-                      selectedEffort={pickerEffort}
-                      selectedTier={() =>
-                        effectiveConfig()?.parameters?.serviceTier === "fast" ? "fast" : "default"
-                      }
                       open={() => openOverlay() === "model"}
                       disabled={() => Boolean((opening && !local()) || cfg?.profile?.readOnly || deferredBusy() || submissionPending())}
                       pending={configuring}
@@ -3318,6 +3314,9 @@ export function ChatFeature(props: ChatFeatureProps) {
                       catalog={currentCatalog}
                       selectedModel={pickerModel}
                       selectedEffort={pickerEffort}
+                      selectedTier={() =>
+                        effectiveConfig()?.parameters?.serviceTier === "fast" ? "fast" : "default"
+                      }
                       open={() => openOverlay() === "effort"}
                       disabled={() => Boolean((opening && !local()) || cfg?.profile?.readOnly || deferredBusy() || submissionPending())}
                       pending={configuring}
