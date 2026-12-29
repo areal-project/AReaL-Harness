@@ -176,6 +176,49 @@ class HostProtocolSchemaTests(unittest.TestCase):
             declared = request["properties"]["method"]
             self.assertIn(method, declared.get("enum", [declared.get("const")]))
 
+    def test_control_operations_match_core_routes_and_fields(self):
+        source = (ROOT / "core/host/src/gateway/controls.rs").read_text()
+        dispatch = source.split("fn method(operation:", 1)[1].split("_ => return None", 1)[0]
+        routes = dict(re.findall(r'"(\w+)"\s*=>\s*"([\w/]+)"', dispatch))
+        validate = source.split("fn validate(", 1)[1].split("let fields: &[&str] =", 1)[1]
+        arms = validate.split("_ => unreachable!()", 1)[0]
+        allowed = {}
+        # 按 Rust 匹配顺序取 GUI 写入时首个命中的分支，steer 的普通分支只允许文本。
+        for names, fields in re.findall(
+            r'("\w+"(?:\s*\|\s*"\w+")*)(?:\s+if gui_write)?\s*=>\s*&\[([^\]]*)\]', arms
+        ):
+            for name in re.findall(r'"(\w+)"', names):
+                allowed.setdefault(name, set(re.findall(r'"(\w+)"', fields)))
+        variants = self.schema["$defs"]["RemoteSessionControlParams"]["oneOf"]
+        operations = {
+            v["properties"]["operation"]["const"]: v["properties"]["values"]["properties"]
+            for v in variants
+        }
+        self.assertEqual(routes.keys(), operations.keys())
+        self.assertEqual(allowed.keys(), operations.keys())
+        core = json.loads((ROOT / "schemas/areal-core-v1.json").read_text())["requests"]
+        for op, values in operations.items():
+            with self.subTest(operation=op):
+                self.assertEqual(allowed[op], set(values))
+                expected = {"configure": "areal/thread/configure", "steer": "turn/steer"}.get(op)
+                if not expected:
+                    group, action = re.fullmatch(r"(goal|queue)([A-Z]\w*)", op).groups()
+                    expected = f"areal/{group}/{action.lower()}"
+                self.assertEqual(routes[op], expected)
+                request = core[expected]
+                # 引导和队列编辑将消息内容转换为 Core 输入项，其余字段沿用原名。
+                if op == "steer":
+                    fields = {"threadId", "expectedTurnId", "input"}
+                else:
+                    fields = {"threadId", "requestId", "expectedRevision", *values}
+                    if op == "queueUpdate":
+                        fields.remove("text")
+                        fields.add("input")
+                    if op == "configure":
+                        fields.add("resetModel")
+                self.assertLessEqual(set(request["required"]), fields)
+                self.assertLessEqual(fields, set(request["properties"]))
+
     def test_gateway_and_loopback_negotiated_capabilities(self):
         src = ROOT / "core/host/src"
         extensions = (src / "gateway/browser.rs").read_text().split("const EXTENSIONS:", 1)[1]

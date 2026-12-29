@@ -1,7 +1,9 @@
+import {
+  browserCommandOutcome, sameBrowserSession as sameSession, type BrowserCommandAck, type BrowserCommandExpectation,
+} from "../../../client-ts/src/browser/command-ack";
 import { downloadAttachment } from "../../shared/attachmentDownloads";
 import { SessionBridge } from "areal-nsh-native";
 import type {
-  BrowserAck,
   BrowserDesktopInput,
   BrowserFrameHeader,
   BrowserInvalidated,
@@ -21,19 +23,7 @@ const pagePrefix = "areal:nsh:browser:page:";
 type PageStorage = Pick<typeof import("nsh").Storage, "getItem" | "setItem" | "removeItem" | "keys">;
 type Fields = Record<string, unknown>;
 export type Request = <T>(method: string, params: Fields, commandId?: string) => Promise<T>;
-type Ack = BrowserAck & {
-  method?: string;
-  op?: string;
-  pages?: BrowserPage[];
-  captureId?: string;
-  selectionId?: string;
-  mediaRef?: string;
-  mime?: string;
-  width?: number;
-  height?: number;
-  viewport?: BrowserViewport;
-  rect?: BrowserRect;
-};
+type Ack = BrowserCommandAck & { viewport?: BrowserViewport };
 export type Size = { width: number; height: number };
 
 export const JPEG_MAX_FPS = 10;
@@ -117,15 +107,6 @@ function equal(a: unknown, b: unknown): boolean {
   return (
     Object.keys(a).length === Object.keys(b).length &&
     Object.entries(a).every(([k, v]) => Object.hasOwn(b, k) && equal(v, (b as Fields)[k]))
-  );
-}
-
-function sameSession(a: BrowserPage | undefined, b: BrowserPage | undefined): boolean {
-  if (!a || !b) return false;
-  return (
-    a.sessionId === b.sessionId &&
-    a.providerGeneration === b.providerGeneration &&
-    equal(a.target, b.target)
   );
 }
 
@@ -243,21 +224,12 @@ export type BrowserViewportIdentity = {
   gatewayGeneration?: string;
 };
 
-export type PendingBrowserCommand = {
-  commandId: string;
-  method: string;
-  op?: string;
+export type PendingBrowserCommand = BrowserCommandExpectation & {
   kind: "chromiumSubmissionUnknown";
   /** `inFlight` 表示已持久化身份且正在途；断连/超时/pending/核对失败即晋升为未决 `unknown`。 */
   state?: "inFlight" | "unknown";
   principal?: string;
   gatewayGeneration?: string;
-  target: BrowserTarget;
-  expectedFence?: BrowserState["fence"];
-  wasTabChange?: boolean;
-  wasControlChange?: boolean;
-  expectedOwner?: BrowserState["owner"];
-  expectedPageIdArg?: string;
 };
 
 function isUnsettledUnknown(cmd: PendingBrowserCommand | undefined): cmd is PendingBrowserCommand {
@@ -293,13 +265,8 @@ type QueuedInput = {
 
 type FailedPage = { page: BrowserPage; fence?: BrowserState["fence"] };
 
-type WriteExpectation = {
-  expectedFence?: BrowserState["fence"];
-  wasTabChange?: boolean;
-  wasControlChange?: boolean;
-  expectedOwner?: BrowserState["owner"];
-  expectedPageIdArg?: string;
-};
+type WriteExpectation = Pick<BrowserCommandExpectation,
+  "expectedFence" | "wasTabChange" | "wasControlChange" | "expectedOwner" | "expectedPageIdArg">;
 
 export class Viewport {
   private resume?: { page: BrowserPage; fromStorage: boolean };
@@ -625,7 +592,9 @@ export class Viewport {
     const pending = this.view.pendingCommand;
     this.set({
       state: undefined, pages: [], picture: undefined, navigation: undefined, error: undefined,
-      ...(pending && this.ownsPending(pending) && pending.method !== "browser.session.open" && equal(pending.expectedFence?.page, page)
+      // 页面失效不能证明原关闭命令已完成清理，仍需按原 ID 核对。
+      ...(pending && this.ownsPending(pending) && pending.method !== "browser.session.open" &&
+          pending.method !== "browser.close" && equal(pending.expectedFence?.page, page)
         ? { pendingCommand: undefined } : {}),
     });
     if (old) void this.unsubscribe(old.subscriptionId).catch(() => console.warn("Expired browser subscription"));
@@ -830,62 +799,8 @@ export class Viewport {
       (!pending.gatewayGeneration || pending.gatewayGeneration === this.identity?.gatewayGeneration);
   }
 
-  private async settleDeadPage(pending: PendingBrowserCommand, ack: Ack) {
-    const page = pending.expectedFence?.page;
-    if (!page || pending.method === "browser.session.open" || !this.ownsPending(pending) ||
-        !equal(page.target, this.target) || ack.commandId !== pending.commandId ||
-        this.view.pendingCommand?.commandId !== pending.commandId ||
-        (this.view.state && !equal(this.view.state.fence.page, page)) ||
-        (ack.state && !equal(ack.state.fence.page, page))) return false;
-    if (ack.admissionState === "pending" || ack.error?.code === "CONTROL_BUSY" ||
-        (ack.method && ack.method !== pending.method) || (ack.op && ack.op !== pending.op)) return false;
-    const failed = ack.error?.code === "PROVIDER_LOST" || ack.state?.phase === "failed";
-    // 准入后的拒绝可能只针对导航策略或目标标签，不能据此丢掉仍存活的页面。
-    if (!failed && !ack.state?.cleanupConfirmed) return false;
-    await this.discardPage(page, failed && !ack.state?.cleanupConfirmed);
-    return true;
-  }
-
-  private matchesPendingIdentity(pending: PendingBrowserCommand, ack: Ack): boolean {
-    if (!ack.state?.fence?.page || !this.ownsPending(pending)) return false;
-    const state = ack.state;
-    const page = state.fence.page;
-    if (!equal(page.target, pending.target)) return false;
-    if (pending.method.endsWith(".command")) {
-      if (ack.method && ack.method !== pending.method) return false;
-      if (pending.op && ack.op && ack.op !== pending.op) return false;
-    }
-    if (pending.method === "browser.session.open") {
-      if (
-        this.view.state &&
-        (!sameSession(this.view.state.fence.page, page) ||
-          state.revision < this.view.state.revision)
-      ) {
-        return false;
-      }
-      return true;
-    }
-    const expectedFence = pending.expectedFence;
-    if (expectedFence) {
-      if (!sameSession(expectedFence.page, page)) return false;
-      if (!pending.wasTabChange && !equal(page, expectedFence.page)) return false;
-      if (pending.wasTabChange) {
-        if (!ack.pages?.every((p) => sameSession(expectedFence.page, p))) return false;
-        if (!state.cleanupConfirmed && !ack.pages.some((p) => equal(p, page))) return false;
-        if (pending.op === "selectPage" && pending.expectedPageIdArg && page.pageId !== pending.expectedPageIdArg) {
-          return false;
-        }
-      }
-      if (pending.wasControlChange) {
-        if (state.fence.controlEpoch <= expectedFence.controlEpoch) return false;
-        if (pending.expectedOwner && state.owner !== pending.expectedOwner) return false;
-      }
-    }
-    if (this.view.state) {
-      if (!sameSession(this.view.state.fence.page, page)) return false;
-      if (state.revision < this.view.state.revision) return false;
-    }
-    return true;
+  private settleDeadPage(pending: PendingBrowserCommand, ack: Ack) {
+    return this.discardPage(pending.expectedFence!.page, !ack.state?.cleanupConfirmed);
   }
 
   /**
@@ -914,16 +829,14 @@ export class Viewport {
     }
     const ack = r.browserResult;
     if (!ack) return null;
-    if (ack.commandId && ack.commandId !== pending.commandId) {
-      throw Error("Browser outcome unknown");
-    }
     if (!this.ownsPending(pending)) throw Error("Browser outcome unknown");
-    if (ack.admissionState !== "accepted" && await this.settleDeadPage(pending, ack)) return ack;
-    if (this.view.pendingCommand?.commandId !== pending.commandId || this.revision !== checkRev) return null;
-    if (ack.admissionState === "accepted" && ack.submissionUnknown === false && ack.state) {
-      if (!this.matchesPendingIdentity(pending, ack)) {
-        throw Error("Browser outcome unknown");
-      }
+    const outcome = browserCommandOutcome(pending, ack, this.view.state, "recovery");
+    if (outcome === "invalid") throw Error("Browser outcome unknown");
+    if (outcome === "dead") {
+      await this.settleDeadPage(pending, ack);
+      return ack;
+    }
+    if (outcome === "accepted" && ack.state) {
       // 已受理的释放只能按原 ID 结算，不能在恢复时再次派发。
       const release = this.uncertainRelease;
       if (release?.commandId === pending.commandId && this.inputQueue[0] === release.input) {
@@ -954,12 +867,7 @@ export class Viewport {
       }
       return ack;
     }
-    if (
-      (ack.admissionState === "rejected" ||
-        ack.admissionState === "notFound" ||
-        (ack.admissionState as string) === "failed") &&
-      ack.submissionUnknown !== true
-    ) {
+    if (outcome === "rejected") {
       this.uncertainRelease = undefined;
       this.set({
         pendingCommand: undefined,
@@ -978,6 +886,7 @@ export class Viewport {
     if (this.view.pendingCommand) {
       throw Error("Previous browser command outcome unknown; check receipt first");
     }
+    const rev = this.revision;
     const commandId = crypto.randomUUID();
     const op = typeof params.op === "string" ? params.op : undefined;
     const pendingRecord: PendingBrowserCommand = {
@@ -989,7 +898,9 @@ export class Viewport {
       principal: this.identity?.principal,
       gatewayGeneration: this.identity?.gatewayGeneration,
       target: this.target,
-      ...(expectation ?? {}),
+      expectedRevision: this.view.state?.revision,
+      ...expectation,
+      expectedOwner: expectation?.expectedOwner ?? this.view.state?.owner,
     };
     const unknownRecord: PendingBrowserCommand = { ...pendingRecord, state: "unknown" };
     // 派发前原子持久化原 commandId 身份：此后任意时刻断连、detach 或 admissionState:"pending" 轮询中断都绝不丢失。
@@ -1046,43 +957,31 @@ export class Viewport {
       }
       if (r.browserResult) ack = r.browserResult;
     }
-    if (
-      ack.commandId !== commandId ||
-      ack.admissionState !== "accepted" ||
-      ack.submissionUnknown !== false ||
-      !ack.state ||
-      !equal(ack.state.fence.page.target, this.target) ||
-      (method.endsWith(".command") && (ack.method !== method || ack.op !== params.op))
-    ) {
-      const definiteTerminalFailure = await this.settleDeadPage(pendingRecord, ack) || (
-        ack.commandId === commandId && ack.submissionUnknown === false &&
-        (ack.admissionState === "rejected" || ack.admissionState === "notFound" ||
-          (ack.admissionState as string) === "failed")
-      );
+    // 断连、隐藏或另一条核对已结算时，迟到的直达响应不能提交到新一代视图。
+    const outcome = rev === this.revision && this.snapshot.pendingCommand?.commandId === commandId &&
+      this.ownsPending(pendingRecord)
+      ? browserCommandOutcome(pendingRecord, ack, this.view.state, "direct") : "invalid";
+    if (outcome !== "accepted" || !ack.state) {
+      if (outcome === "dead") await this.settleDeadPage(pendingRecord, ack);
       // 拒绝回执可能早于 ready 通知到达，先按原控制代际恢复人工选区。
-      const blockedPick = method === "browser.select" && params.op === "pick" &&
+      const blockedPick = outcome === "rejected" && method === "browser.select" && params.op === "pick" &&
         ack.commandId === commandId && ack.admissionState === "rejected" && !ack.submissionUnknown &&
         ack.error?.code === "CAPTURE_BLOCKED" && this.snapshot.pendingCommand?.commandId === commandId &&
         ack.state?.phase === "ready" && ack.state.owner === "human" &&
         equal(ack.state.fence, expectation?.expectedFence) && equal(ack.state.fence, this.view.state?.fence);
       if (blockedPick && ack.state) this.publish(ack.state);
-      if (definiteTerminalFailure) {
-        if (this.snapshot.pendingCommand?.commandId === commandId) {
-          this.set({ pendingCommand: undefined });
-        }
-      } else if (this.snapshot.pendingCommand?.commandId === commandId) {
-        this.set({ pendingCommand: unknownRecord });
+      if (this.snapshot.pendingCommand?.commandId === commandId) {
+        this.set({ pendingCommand: outcome === "rejected" ? undefined : unknownRecord });
       }
       if (isRuntimeLossError(ack.error?.code)) {
         this.onRuntimeRefreshNeeded?.();
       }
-      throw Object.assign(Error(ack.error?.code ?? "Browser outcome unknown"), {
+      const message = outcome === "invalid" && ack.admissionState === "accepted" ? "Browser changed" : "Browser outcome unknown";
+      throw Object.assign(Error(ack.error?.code ?? message), {
         code: ack.error?.code, blockedPick,
       });
     }
-    if (this.snapshot.pendingCommand?.commandId === commandId) {
-      this.set({ pendingCommand: undefined });
-    }
+    this.set({ pendingCommand: undefined });
     return { ...ack, state: ack.state };
   }
 
@@ -1284,11 +1183,9 @@ export class Viewport {
     if (fence) {
       failed.fence = undefined;
       try {
-        const closed = await this.write("browser.close", {
+        await this.write("browser.close", {
           fence, scope: "page", userIntent: true,
         }, { expectedFence: fence });
-        if (!equal(closed.state.fence.page, page) || !closed.state.cleanupConfirmed)
-          throw Error("Browser cleanup unconfirmed");
       } catch (error) {
         if (this.view.pendingCommand || pageCode(error) !== "FORBIDDEN" ||
             (error as { rpcError?: boolean }).rpcError !== true) throw error;
@@ -1326,7 +1223,7 @@ export class Viewport {
         viewport: initialViewport,
         ...(url ? { initialUrl: url } : {}),
       });
-      if (rev !== this.revision || state.phase !== "ready") throw Error("Browser changed");
+      if (rev !== this.revision) throw Error("Browser changed");
       this.lastCssViewport = initialViewport;
       this.set({ pages: [state.fence.page], state, error: undefined });
       await this.show();
@@ -1424,30 +1321,12 @@ export class Viewport {
             ? method === "browser.control.take"
               ? "human"
               : "agent"
-            : undefined,
+            : method === "browser.close" ? "closed" : undefined,
           expectedPageIdArg: typeof params.pageId === "string" ? params.pageId : undefined,
         },
       );
-      const state = ack.state,
-        page = state.fence.page;
-      const same = (p: BrowserPage) => sameSession(effectiveFence.page, p);
-      if (
-        rev !== this.revision ||
-        !same(page) ||
-        (!tab && !equal(page, effectiveFence.page)) ||
-        (tab &&
-          (!ack.pages?.every(same) ||
-            (!state.cleanupConfirmed && !ack.pages.some((p) => equal(p, page))) ||
-            (params.op === "selectPage" && page.pageId !== params.pageId))) ||
-        (control &&
-          (state.fence.controlEpoch <= effectiveFence.controlEpoch ||
-            state.owner !== (method === "browser.control.take" ? "human" : "agent"))) ||
-        (method === "browser.close"
-          ? !state.cleanupConfirmed
-          : state.phase !== "ready" && !state.cleanupConfirmed) ||
-        state.revision < (this.view.state?.revision ?? 0)
-      )
-        throw Error("Browser changed");
+      if (rev !== this.revision) throw Error("Browser changed");
+      const { state } = ack;
       if (tab) this.set({ pages: ack.pages! });
       this.publish(state);
       if (tab && !state.cleanupConfirmed) await this.show();

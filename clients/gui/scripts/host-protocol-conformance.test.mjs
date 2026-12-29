@@ -1046,7 +1046,10 @@ if (!process.env.RC12_TLS_HOME) {
       return defaultSelection;
     };
     const selected = await readSelection(local.request);
-    c("project-skills-write-and-selection", "local:worktree.project.add resources.command");
+    c(
+      "project-skills-write-and-selection",
+      "local:worktree.project.add resources.command resources.command#defaultSelection",
+    );
     for (const origin of ["areal-nsh://app", "areal-ui://app"]) {
       const { rpc } = await loopbackConnection(t, local, expectedGeneration, origin, [
         "gui-read-v1",
@@ -1054,7 +1057,10 @@ if (!process.env.RC12_TLS_HOME) {
       ]);
       assert.deepEqual(await readSelection(rpc), selected);
     }
-    c("project-skills-write-and-selection", "loopback:resources.command");
+    c(
+      "project-skills-write-and-selection",
+      "loopback:resources.command resources.command#defaultSelection",
+    );
   });
 
   test("negotiated loopback sends one configured turn to a stopped project", async (t) => {
@@ -1214,6 +1220,23 @@ if (!process.env.RC12_TLS_HOME) {
       await local.request("resources.command", { expectedGeneration, operation: "status" }),
       resources,
     );
+    const { rpc: resourceRpc } = await loopbackConnection(
+      t,
+      local,
+      expectedGeneration,
+      "areal-nsh://app",
+      ["gui-read-v1", "gui-write-v1"],
+    );
+    const status = await resourceRpc("resources.status", { expectedGeneration });
+    assert.deepEqual(
+      await resourceRpc("resources.command", { expectedGeneration, operation: "status" }),
+      status,
+    );
+    assert.equal(status.blocksLifecycle, false);
+    c(
+      "local-status-and-loopback-shell-subscription",
+      "local:resources.command#status;loopback:resources.command#status",
+    );
     const subscription = await local.request("host.subscribe");
     assert.equal(subscription.sequence, 0);
     const workspace = join(fixture.evidence.root, "Protocol Project");
@@ -1287,7 +1310,7 @@ if (!process.env.RC12_TLS_HOME) {
       { closed: true },
     );
     const lsSpec =
-      "local:host.status resources.status resources.command host.subscribe web.endpoint web.ticket;loopback:hello shell.subscribe shell.unsubscribe";
+      "local:host.status resources.status resources.command host.subscribe web.endpoint web.ticket;loopback:hello resources.status resources.command shell.subscribe shell.unsubscribe";
     c("local-status-and-loopback-shell-subscription", lsSpec);
 
     const invalid = await localConnection(t, fixture);
@@ -1307,24 +1330,98 @@ if (!process.env.RC12_TLS_HOME) {
     );
   });
 
+  async function pairedProject(t, holdModel = false) {
+    const relay = await relayFixture(t);
+    const fixture = await nativeHostFixture(t);
+    const native = await nativeCoreProject(t, fixture, { holdModel });
+    await fixture.remote.control({
+      operation: "enable",
+      relay: relay.origin,
+      code: relay.admin("enrollment").code,
+      confirmed: true,
+    });
+    await until(
+      async () => (await fixture.remote.refresh()).connected,
+      "native Host joins real Relay",
+    );
+    const remote = await remoteConnection(t, fixture, relay, native.alias);
+    return { relay, fixture, native, remote };
+  }
+
+  test("paired controls update only the requested Core queue and preserve receipts", async (t) => {
+    const { native, remote } = await pairedProject(t, true);
+    const { thread } = await native.core.call("areal/thread/start", {
+      requestId: randomUUID(),
+      cwd: native.workspace,
+      agentProfile: { id: "fixture", revision: "v1" },
+    });
+    const threadId = thread.id;
+    const context = {
+      projectId: native.alias,
+      gatewayGeneration: remote.active.gatewayGeneration,
+      grantRevision: remote.active.grantRevision,
+      serviceGeneration: native.service.generation,
+    };
+    // 空队列不会进入暂停状态。挂起首轮，让同一条排队消息覆盖暂停和恢复。
+    const turn = (text) => ({
+      requestId: randomUUID(),
+      threadId,
+      expectedConfigRevision: thread.desktop.configuration.revision,
+      input: [{ type: "text", text }],
+    });
+    const marker = randomUUID();
+    await native.core.call("areal/turn/start", turn(marker));
+    const held = await native.waitForModel(marker);
+    try {
+      const queued = await native.core.call("areal/turn/enqueue", turn("queued"));
+      const method = "session.control";
+      const scenario = "session-control-and-readback";
+      const queue = () => native.core.call("areal/queue/list", { threadId });
+      const initial = await queue();
+      assert.equal(initial.paused, false);
+      const control = (operation) => ({
+        method,
+        commandId: randomUUID(),
+        context,
+        params: { threadId, operation, expectedRevision: initial.revision, values: {} },
+      });
+      const deniedControl = control("queuePause");
+      deniedControl.params.values = { queueItemId: "unexpected" };
+      assert.equal((await remote.rpc(deniedControl, false)).error?.code, "INVALID_PARAMS");
+      assert.deepEqual(await queue(), initial);
+      c(scenario, "remote:session.control#denied");
+      for (const operation of ["queuePause", "queueResume"]) {
+        const request = control(operation);
+        const accepted = await remote.rpc(request);
+        CM.assertRemoteCommandReceipt(accepted, request.commandId);
+        const current = await queue();
+        assert.equal(current.items[0].id, queued.queueItemId);
+        assert.equal(current.items[0].status, "pending");
+        assert.equal(current.paused, operation === "queuePause");
+        const read = await remote.rpc({
+          method: "command.read",
+          context: { projectId: native.alias },
+          params: { commandId: request.commandId },
+        });
+        assert.deepEqual(read.result, accepted.result);
+        c(scenario, "remote:session.control#" + operation);
+      }
+      c(scenario, "remote:session.control");
+      const removed = control("queueRemove");
+      removed.params.values = { queueItemId: queued.queueItemId };
+      CM.assertRemoteCommandReceipt(await remote.rpc(removed), removed.commandId);
+      assert.equal((await queue()).items[0].status, "removed");
+      c(scenario, "remote:session.control#queueRemove");
+    } finally {
+      held.release();
+    }
+  });
+
   test(
     "actual native Host over Relay preserves Remote strictness, UTF8 send and paged body",
     { timeout: 180000 },
     async (t) => {
-      const relay = await relayFixture(t);
-      const fixture = await nativeHostFixture(t);
-      const native = await nativeCoreProject(t, fixture);
-      await fixture.remote.control({
-        operation: "enable",
-        relay: relay.origin,
-        code: relay.admin("enrollment").code,
-        confirmed: true,
-      });
-      await until(
-        async () => (await fixture.remote.refresh()).connected,
-        "native Host joins real Relay",
-      );
-      const remote = await remoteConnection(t, fixture, relay, native.alias);
+      const { relay, fixture, native, remote } = await pairedProject(t);
       const denied = await remote.rpc(
         {
           method: "manage.command",
@@ -1339,7 +1436,7 @@ if (!process.env.RC12_TLS_HOME) {
         false,
       );
       assert.equal(denied.error.code, "FORBIDDEN");
-      c("remote-manage-command-denial", "remote:manage.command");
+      c("remote-manage-command-denial", "remote:manage.command manage.command#pluginArchiveImport");
       const described = await remote.rpc({ method: "host.describe", params: {} });
       assert.deepEqual(described.result.methods, remote.active.methods);
       const listed = await remote.rpc({ method: "project.list", params: {} });
@@ -1588,7 +1685,30 @@ if (!process.env.RC12_TLS_HOME) {
       c("remote-relay-utf8-send-and-paged-body", allRemote);
     },
   );
-  test("diff-mapped conformance manifest covers schema-changed methods", () => {
+  test("Rust-only changes require operation-specific evidence on the unchanged schema", () => {
+    for (const [file, probe] of [
+      ["gateway/controls.rs", "remote:session.control#queuePause"],
+      ["gateway/session.rs", "remote:session.control#queueRemove"],
+      ["resources.rs", "loopback:resources.command#defaultSelection"],
+      ["native_desktop.rs", "local:resources.status"],
+      ["manage_service.rs", "loopback:plugins.importArchive"],
+      ["workbench_route.rs", "remote:manage.command#pluginArchiveImport"],
+      ["loopback.rs", "loopback:hello"],
+      ["server.rs", "local:hello"],
+    ]) {
+      const paths = ["core/host/src/" + file];
+      const check = (ex) => CM.verifyDiffMappedConformance(schema, schema, ex, undefined, paths);
+      const full = check(executedMethods);
+      assert.equal(full.ok, true, full.message);
+      const partial = new Map(executedMethods);
+      partial.delete(probe);
+      assert.ok(
+        check(partial).notExecuted.some((msg) => msg.startsWith(probe + " [")),
+        probe,
+      );
+    }
+  });
+  test("diff-mapped conformance manifest covers schema and implementation changes", () => {
     CM.assertLiveConformance(schema, executedMethods);
   });
 }

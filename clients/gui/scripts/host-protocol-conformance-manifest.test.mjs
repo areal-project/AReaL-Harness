@@ -44,6 +44,24 @@ test("manifest validates and enforces direct, transitive, removal, denial-only d
   assert.ok(run(rc, all).unmapped[0]?.includes("denial-only"));
 });
 
+test("Rust-only control changes require each operation probe even with method credit", () => {
+  const scenario = "session-control-and-readback";
+  const paths = ["core/host/src/gateway/controls.rs"];
+  const executed = c(
+    new Map(),
+    scenario,
+    "remote:session.control session.control#queuePause session.control#queueResume session.control#denied",
+  );
+  const verify = () => M.verifyDiffMappedConformance(schema, schema, executed, undefined, paths);
+  const missing = verify();
+  assert.equal(missing.ok, false);
+  assert.deepEqual(missing.notExecuted, [`remote:session.control#queueRemove [${scenario}]`]);
+  c(executed, scenario, "remote:session.control#queueRemove");
+  const covered = verify();
+  assert.ok(covered.ok, covered.message);
+  assert.deepEqual(covered.changedMethods.get("remote:session.control"), ["gateway/controls.rs"]);
+});
+
 test("per-method credit, base loading fail-closed, and wrong-result negative controls", () => {
   const [head, ws] = [clone(), "window-bound-loopback-hello-and-settle"];
   head["x-current"].local.methods["terminals.settle"].description = "changed";
@@ -59,7 +77,8 @@ test("per-method credit, base loading fail-closed, and wrong-result negative con
     const bad = { AREAL_CONFORMANCE_BASE: "x", AREAL_DESIGN_BASE: "y", GIT_DIR: dir };
     for (const [k, v] of Object.entries(bad)) th(() => live(k, v), re);
     th(() => live("AREAL_CONFORMANCE_BASE_SCHEMA", badF), re);
-    assert.equal(live("AREAL_CONFORMANCE_BASE_SCHEMA", okF).changedMethods.size, 0);
+    const isolated = { AREAL_CONFORMANCE_BASE_SCHEMA: okF, GIT_DIR: dir };
+    assert.equal(M.assertLiveConformance(schema, all, isolated).changedMethods.size, 0);
     assert.equal(live("AREAL_DESIGN_BASE", "HEAD").changedMethods.size, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });

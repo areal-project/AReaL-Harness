@@ -105,10 +105,13 @@ async function flush() {
   for (let i = 0; i < 16; i++) await Promise.resolve();
 }
 
-for (const admissionState of ["accepted", "rejected", "notFound", "failed"]) {
-  test("Browser reconciles the disconnected write before resuming a newer page: " + admissionState, async () => {
+for (const [method, params, admissionState] of [
+  ...["accepted", "rejected", "notFound", "failed"].map(state =>
+    ["browser.page.command", { op: "navigate", url: "https://example.org" }, state] as const),
+  ["browser.capture", { mode: "viewport" }, "rejected"],
+] as const) {
+  test("Browser reconciles the disconnected write before resuming a newer page: " + admissionState + " " + method, async () => {
     const original = fixture();
-    const method = "browser.page.command";
     const first = new Viewport(target, (name, params, id) => {
       if (name !== method) return original.rpc(name, params, id);
       first.disconnect();
@@ -116,7 +119,7 @@ for (const admissionState of ["accepted", "rejected", "notFound", "failed"]) {
     });
     await first.open("");
     const resumePage = first.view.state!.fence.page;
-    await expect(first.command(method, { op: "navigate", url: "https://example.org" })).rejects.toThrow("disconnected");
+    await expect(first.command(method, params)).rejects.toThrow("disconnected");
     const pendingCommand = first.view.pendingCommand!;
     expect(pendingCommand.state).toBe("unknown");
     const host = fixture({ owner: "human" });
@@ -174,6 +177,67 @@ test("Browser ignores a late resume rejection after hide", async () => {
   expect(vp.hasSubscriptionTarget).toBe(true);
   expect(vp.hasActiveSubscription).toBe(false);
 });
+
+for (const turn of ["hide", "replace", "disconnect"] as const) {
+  test("Browser closes only the late subscription after " + turn, async () => {
+    const { rpc, calls } = fixture();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const request: Request = async <T,>(method: string, params: Record<string, unknown>, id?: string) => {
+      const result = rpc<T>(method, params, id);
+      if (calls.length === 1) await gate;
+      return result;
+    };
+    const vp = new Viewport(target, request, undefined, undefined, false, false, undefined, false, page);
+    const pending = vp.show();
+    await flush();
+    expect(calls.map(c => c.method)).toEqual(["browser.session.subscribe"]);
+    if (turn === "hide") await vp.hide();
+    if (turn === "replace") await vp.show();
+    if (turn === "disconnect") vp.disconnect();
+    release();
+    await pending;
+    expect(vp.hasActiveSubscription).toBe(turn === "replace");
+    expect(vp.view.state?.fence.page).toEqual(turn === "replace" ? page : undefined);
+    expect(calls.filter(c => c.method === "subscription.close").map(c => c.params.subscriptionId)).toEqual(["1"]);
+    expect(calls.filter(c => c.commandId)).toEqual([]);
+    if (turn === "replace") {
+      await vp.hide();
+      expect(calls.map(c => c.params.subscriptionId)).toEqual([undefined, undefined, "1", "2"]);
+    }
+  });
+}
+
+for (const late of ["frame", "stale"] as const) {
+  test("Browser keeps the selected tab and input owner after late decode: " + late, async () => {
+    const { rpc, calls } = fixture({ owner: "human" });
+    const next = { ...page, pageId: "other" };
+    const state = { ...agentState, revision: 3, fence: { ...fence, page: next, controlEpoch: 3 } };
+    const request: Request = async <T,>(method: string, params: Record<string, unknown>, id?: string) => {
+      const response = await rpc<T>(method, params, id);
+      return params.op === "selectPage" || (params.page as typeof page | undefined)?.pageId === next.pageId
+        ? { ...response, state, pages: [page, next] } : response;
+    };
+    let finish!: (raw: string) => void;
+    const vp = new Viewport(target, request, async () => new Promise<string>(resolve => { finish = resolve; }),
+      undefined, false, true);
+    await vp.open("");
+    vp.frame(new Uint8Array([1]));
+    await vp.command("browser.page.command", { op: "selectPage", pageId: next.pageId });
+    finish(late === "stale" ? late : JSON.stringify({
+      v: 1, codec: "jpeg", streamId: "stream", subscriptionId: "1", seq: 1, ptsMs: 1,
+      width: 1, height: 1, payloadBytes: 1, viewport: { width: 800, height: 600, scale: 2 }, fence: humanState.fence,
+    }));
+    await flush();
+    expect(vp.view.picture).toBe(undefined);
+    expect(vp.view.state?.fence).toEqual(state.fence);
+    expect(vp.sendInput({ kind: "insertText", text: "old" })).toBe(false);
+    expect(calls.map(c => c.method)).toEqual([
+      "browser.session.open", "browser.session.subscribe", "browser.page.command",
+      "subscription.close", "browser.session.subscribe",
+    ]);
+  });
+}
 
 test("Browser coalesces slow frames and revocation fences late decode", async () => {
   const { client, pending, seen } = fixture();
@@ -2220,6 +2284,137 @@ test("failed stream detaches immediately and next Go settles only the failed lea
 });
 
 const failedTakeover = { ...humanState, revision: 3, phase: "failed", owner: "closed" } as const;
+
+const released = { ...agentState, revision: 3, fence: { ...fence, controlEpoch: 3 } } as const;
+for (const [reason, invalid] of [
+  ["older controlEpoch", { ...released, fence }],
+  ["wrong owner", { ...released, owner: "human" }],
+  ["older revision", { ...released, revision: 1 }],
+  ["foreign provider", { ...released, fence: { ...released.fence, page: { ...page, providerGeneration: "other" } } }],
+  ["uncleaned close", { ...released, owner: "closed", phase: "closing" }],
+] as const) {
+  test("Browser keeps the original receipt through direct and recovered " + reason, async () => {
+    const { rpc } = fixture({ owner: "human" });
+    const method = reason === "uncleaned close" ? "browser.close" : "browser.control.release";
+    const valid = method === "browser.close"
+      ? { ...released, owner: "closed", phase: "closed", cleanupConfirmed: true } : released;
+    const writes: string[] = [];
+    const reads: unknown[] = [];
+    const vp = new Viewport(target, async <T,>(name: string, params: Record<string, unknown>, id?: string) => {
+      const ack = { commandId: id, admissionState: "accepted", submissionUnknown: false, state: invalid };
+      if (name === method) {
+        writes.push(id!);
+        return ack as T;
+      }
+      if (name === "command.read") {
+        reads.push(params.commandId);
+        return { commandId: writes[0], method, browserResult: {
+          ...ack, commandId: writes[0], state: reads.length === 1 ? invalid : valid,
+        } } as T;
+      }
+      return rpc<T>(name, params, id);
+    });
+    await vp.open("");
+    await expect(vp.command(method)).rejects.toThrow("Browser changed");
+    expect(vp.view.pendingCommand?.commandId).toBe(writes[0]);
+    expect(vp.view.pendingCommand?.state).toBe("unknown");
+    await expect(vp.checkPendingCommand()).rejects.toThrow("Browser outcome unknown");
+    expect(vp.view.state).toEqual(humanState);
+    if (method === "browser.close") {
+      vp.event({ event: "browser.invalidated", subscriptionId: "1", sequence: 1, reason: "crash" });
+      expect(vp.view.pendingCommand?.commandId).toBe(writes[0]);
+    }
+    await expect(vp.command(method)).rejects.toThrow("Previous browser command");
+    await vp.checkPendingCommand();
+    expect(vp.view.pendingCommand).toBe(undefined);
+    expect(vp.view.state).toEqual(valid.cleanupConfirmed ? undefined : valid);
+    expect(writes.length).toBe(1);
+    expect(reads).toEqual([writes[0], writes[0]]);
+  });
+}
+
+for (const path of ["direct", "recovery"]) {
+  test("Browser settles a " + path + " CAPTURE_BLOCKED rejection after a newer update", async () => {
+    const { rpc } = fixture({ owner: "human" });
+    const newer = { ...humanState, revision: 4, fence: { ...fence, documentGeneration: 2, controlEpoch: 3 } };
+    const writes: string[] = [];
+    const vp = new Viewport(target, async <T,>(method: string, params: Record<string, unknown>, id?: string) => {
+      const blocked = { commandId: id ?? params.commandId, admissionState: "rejected", submissionUnknown: false,
+        error: { code: "CAPTURE_BLOCKED" }, state: { ...humanState, revision: 3 } };
+      if (method === "browser.select") {
+        writes.push(id!);
+        vp.event({ event: "browser.updated", subscriptionId: "1", sequence: 1, cause: "control", state: newer });
+        if (path === "recovery") throw Error("Disconnected");
+        return blocked as T;
+      }
+      if (method === "command.read") {
+        expect(params.commandId).toBe(writes[0]);
+        return { commandId: writes[0], method: "browser.select", browserResult: blocked } as T;
+      }
+      if (method === "browser.control.release") {
+        expect(params.fence).toEqual(newer.fence);
+        return { commandId: id, admissionState: "accepted", submissionUnknown: false,
+          state: { ...agentState, revision: 5, fence: { ...newer.fence, controlEpoch: 4 } } } as T;
+      }
+      return rpc<T>(method, params, id);
+    });
+    await vp.open("");
+    const pick = vp.command("browser.select", { op: "pick", captureId: "pic", point: { x: 1, y: 2 } });
+    if (path === "direct") {
+      await expect(pick).rejects.toThrow("CAPTURE_BLOCKED");
+    } else {
+      await expect(pick).rejects.toThrow("Disconnected");
+      expect(vp.view.pendingCommand?.state).toBe("unknown");
+      expect((await vp.checkPendingCommand())?.error?.code).toBe("CAPTURE_BLOCKED");
+    }
+    expect(vp.view.pendingCommand).toBe(undefined);
+    expect(vp.view.state).toEqual(newer);
+    await vp.command("browser.control.release");
+    expect(vp.view.state?.owner).toBe("agent");
+    expect(writes.length).toBe(1);
+  });
+}
+
+test("Browser ignores a direct success across disconnect and a late read after the next write", async () => {
+  const { rpc } = fixture({ owner: "human" });
+  const writes: string[] = [];
+  let finish!: () => void;
+  let reads = 0;
+  const vp = new Viewport(target, async <T,>(method: string, params: Record<string, unknown>, id?: string) => {
+    const ack = { commandId: id, state: released, admissionState: "accepted", submissionUnknown: false };
+    if (method === "browser.control.release") {
+      writes.push(id!);
+      vp.disconnect();
+      return ack as T;
+    }
+    if (method === "command.read") {
+      expect(params.commandId).toBe(writes[0]);
+      const late = ++reads === 1;
+      if (late) await new Promise<void>(resolve => { finish = resolve; });
+      return { commandId: writes[0], method: "browser.control.release", browserResult: {
+        ...ack, commandId: writes[0], state: late ? humanState : released,
+      } } as T;
+    }
+    if (method === "browser.session.open" && writes.length) {
+      writes.push(id!);
+      throw Error("Disconnected");
+    }
+    return rpc<T>(method, params, id);
+  });
+  await vp.open("");
+  await expect(vp.command("browser.control.release")).rejects.toThrow("Browser changed");
+  expect(vp.view.pendingCommand?.commandId).toBe(writes[0]);
+  const late = vp.checkPendingCommand();
+  await vp.checkPendingCommand();
+  expect(vp.view.state).toEqual(released);
+  vp.disconnect();
+  await expect(vp.open("")).rejects.toThrow("Disconnected");
+  expect(writes.length).toBe(2);
+  finish();
+  expect(await late).toBe(null);
+  expect(vp.view.pendingCommand?.commandId).toBe(writes[1]);
+  expect(vp.view.state).toBe(undefined);
+});
 
 for (const outcome of ["ack", "receipt", "crash"]) {
   test("only the failed page releases the pending takeover via " + outcome, async () => {
