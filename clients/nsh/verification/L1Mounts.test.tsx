@@ -2,10 +2,14 @@ import { open, test } from "nsh/test";
 test("G4 stream mount work", async () => {
     const app = await open("./L1Stream.tsx", { platform: "macos", width: 1280, height: 860 });
     await app.waitFor("id:composer.interrupt");
-    await app.waitFor("id:composer.busyMode");
+    await app.waitFor("id:chat.turn/turn-c-running/a-c-2");
+    // 首次布局和初始化回调不计入本次 append。之后等到合并提交和 Markdown 尾帧真正可见。
+    await app.wait(32);
+    const appended = () => app.texts().some(t => t.endsWith(" tick"));
+    if (appended()) throw Error("Unexpected initial suffix");
     const before = app.workCounts();
     await app.press("id:append");
-    await app.waitUntil(() => app.texts().some((t) => t.endsWith(" tick")));
+    await app.waitUntil(appended);
     const after = app.workCounts();
     console.log(
         "L1_EVENT " +
@@ -21,7 +25,7 @@ test("G4 stream mount work", async () => {
 // 原生 AppKit 不提供 workCounts。另用同一 ChatFeature、足够滚动的长会话和真实的增量补丁。
 test("G6 reading away from the bottom", async () => {
     const app = await open("./L1Stream.tsx", { platform: "macos", width: 960, height: 720 });
-    await app.waitFor("id:composer.busyMode");
+    await app.waitFor("id:chat.turn/turn-c-running/a-c-2");
     await app.scroll("id:chat.list", -2400);
     await app.waitFor("id:chat.jumpToBottom");
     const list = app.layout("id:chat.list")!;

@@ -545,7 +545,9 @@ export function Transcript(props: {
         unread.set(false);
       else if (rows.newReply) unread.set(true);
       source.set(rows);
-      props.advanced?.onRowsChange(rows.rows.map((row) => ({ turnId: row.turnId, key: row.key })));
+      if (!restored || rows.length !== prevRows.length ||
+          rows.rows.some((row, i) => row.key !== prevRows.at(i).key))
+        props.advanced?.onRowsChange(rows.rows.map((row) => ({ turnId: row.turnId, key: row.key })));
       search();
       if (!rows.length || restoring) return;
       const saved = chat.restoreAnchor;
@@ -921,6 +923,7 @@ export function Transcript(props: {
           list = node;
         }}
         each={source()}
+        estimatedItemSize={96}
         keyExtractor={Rows.renderKey}
         {...(props.advanced ? { header: inheritedHeader } : {})}
         initialScrollAtEnd
@@ -975,6 +978,10 @@ export function Transcript(props: {
         }}
       >
         {(row) => {
+          // 同一条流式回复只更新正文绑定，保留选区、页脚与控件。回收改绑仍按实际行切换。
+          const cell = computed(() => row(), {
+            equals: (a, b) => a === b || (a.live && b.live && a.rowKey === b.rowKey),
+          });
           let cellView: ViewRef | undefined;
           let textView: TextViewRef | undefined;
           let boundCellKey: string | undefined;
@@ -1183,7 +1190,7 @@ export function Transcript(props: {
               }}
             >
               {() => {
-                const r = row();
+                const r = cell();
                 const view = r.view;
                 const scheme = colorScheme();
                 const palette = surfacePalette(scheme);
@@ -1600,11 +1607,11 @@ export function Transcript(props: {
                           textView = node;
                           bindText(untracked(() => row().key));
                         }}
-                        testID={rowMatchesFor(r).currentIndex !== null ? "chat.match" : undefined}
-                        document={r.document()}
+                        testID={rowMatchesFor(row()).currentIndex !== null ? "chat.match" : undefined}
+                        document={row().document()}
                         selectable
-                        searchMatches={rowMatchesFor(r).matches}
-                        currentSearchMatch={rowMatchesFor(r).currentIndex}
+                        searchMatches={rowMatchesFor(row()).matches}
+                        currentSearchMatch={rowMatchesFor(row()).currentIndex}
                         style={{ width: "100%" }}
                         styles={markdownViewStyles(scheme)}
                         links="report"
@@ -1618,7 +1625,7 @@ export function Transcript(props: {
                           }
                           if (!adv || event.dragging) return;
                           if (!selected.trim()) return;
-                          const fullText = r.searchableText();
+                          const fullText = row().searchableText();
                           const start =
                             typeof event.start === "number" && event.start >= 0
                               ? event.start
@@ -1657,7 +1664,7 @@ export function Transcript(props: {
                           paddingTop: 2,
                         }}
                       >
-                        {() => messageCopyButton(r.key, () => void handleCopyRow(r))}
+                        {() => messageCopyButton(r.key, () => void handleCopyRow(row()))}
                         {durationLabel ? (
                           <Text
                             style={{

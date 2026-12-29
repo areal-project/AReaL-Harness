@@ -210,6 +210,23 @@ export type ChatFeatureProps = {
   onBenchmarkMetrics?: (metrics: BenchmarkMetrics) => void;
 };
 
+// commitBatch 对纯后缀只替换最后一轮和最后一个条目。其余状态或任意身份变化仍须通知所有订阅者。
+function sameExcept<T extends object>(a: T, b: T, except: keyof T) {
+  const keys = Object.keys(a) as (keyof T)[];
+  return keys.length === Object.keys(b).length && keys.every(k => k === except || a[k] === b[k]);
+}
+
+function onlyReplyText(a: ReadingSnapshot, b: ReadingSnapshot) {
+  const before = a.turns.at(-1), after = b.turns.at(-1);
+  const first = before?.items.at(-1), last = after?.items.at(-1);
+  return !!before && !!after && !!first && !!last && before.status === "inProgress" &&
+    first.type === "agentMessage" && a.turns.length === b.turns.length &&
+    before.items.length === after.items.length && sameExcept(a, b, "turns") &&
+    sameExcept(before, after, "items") && sameExcept(first, last, "text") &&
+    before.items.every((item, i) => i === before.items.length - 1 || after.items[i] === item) &&
+    a.turns.every((turn, i) => i === a.turns.length - 1 || b.turns[i] === turn);
+}
+
 /**
  * `features/chat` 核心视图：只消费 `timeline + readingState + editor + availableActions`。
  * 禁止直接导入 `app-shell`、传输实现、Electron 或 `core/host`。
@@ -225,7 +242,8 @@ export function ChatFeature(props: ChatFeatureProps) {
   const composer = new ComposerController(
     props.initialDraft ?? (props.demo ? tr("Hello from NSH Stage 1") : ""),
   );
-  const snapshot = signal<ReadingSnapshot>(workflow.readSnapshot());
+  const reading = signal<ReadingSnapshot>(workflow.readSnapshot());
+  const snapshot = computed(() => reading(), { equals: props.demo ? undefined : onlyReplyText });
   const composerState = signal(composer.snapshot());
   const error = signal("");
   let input: InputRef | undefined;
@@ -677,7 +695,7 @@ export function ChatFeature(props: ChatFeatureProps) {
 
   const syncSnapshot = (next: ReadingSnapshot) => {
     if (snapshot().turns.at(-1)?.status === "inProgress" && next.turns.at(-1)?.status === "completed") void advancedChat?.readTrajectory();
-    snapshot.set(next);
+    reading.set(next);
     if (next.freshness === "stale" && openOverlay() !== activatingPanel) openOverlay.set("none");
     void refreshUsage(false);
     const prev = benchmark();
@@ -891,7 +909,7 @@ export function ChatFeature(props: ChatFeatureProps) {
       if (restoring?.has(saved.revision)) clearSubmittedDraft(saved.revision);
     }
     if (!disposed) {
-      if (workflow.bridge.pendingUnknownCount) snapshot.set(workflow.readSnapshot());
+      if (workflow.bridge.pendingUnknownCount) reading.set(workflow.readSnapshot());
       outbox?.restore(props.adapter, saved);
     }
     restoring = undefined;
@@ -1093,7 +1111,7 @@ export function ChatFeature(props: ChatFeatureProps) {
               entry.id === itemId ? { ...entry, text: entry.text + chunk } : entry,
             ),
           };
-          snapshot.set({ ...current, turns: updatedTurns });
+          reading.set({ ...current, turns: updatedTurns });
         }
       }
       publishBenchmark({
@@ -2645,7 +2663,7 @@ export function ChatFeature(props: ChatFeatureProps) {
           <Transcript
             chat={props}
             workflow={workflow}
-            snapshot={snapshot}
+            snapshot={reading}
             publish={syncSnapshot}
             fail={(message) => error.set(message)}
             composerPopup={() => openOverlay() !== "none" || Boolean(activeTrigger())}
