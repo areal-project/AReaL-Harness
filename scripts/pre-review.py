@@ -32,23 +32,40 @@ def _load_check_changed(root: Path):
     return module
 
 
-def push_plan_schedules_rust_lint(root: Path, base: str | None) -> bool:
-    """确认 check-changed --phase push 将调度全量 make lint，避免重复跑单包 clippy。"""
+def push_covered_steps(root: Path, base: str | None) -> set[str]:
+    """仅复用本机实际入选且命令完全匹配的推送检查。计划不可用时保留独立步骤。"""
     if not base or not (root / "scripts/check-changed.py").is_file():
-        return False
+        return set()
     try:
         check_changed = _load_check_changed(root)
         plan = check_changed.ci_scope.repository_plan(root, base)
+        # Make 目标本身变动时，同名命令不能证明仍覆盖独立检查。
+        if "Makefile" in plan["paths"]:
+            return set()
         check_changed.prepare_push(root, plan)
-        selected = check_changed.select_checks(plan, "push", {})
+        commands = {
+            item["id"]: item["command"]
+            for item in check_changed.select_checks(plan, "push", {})
+            if sys.platform in item["platforms"]
+        }
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
-        return False
-    return any(
-        item.get("id") == "rust-lint"
-        and item.get("command") == ["make", "lint"]
-        and sys.platform in item.get("platforms", (sys.platform,))
-        for item in selected
-    )
+        return set()
+    covered = set()
+    if commands.get("rust-lint") == ["make", "lint"]:
+        covered.add("rust-clippy")
+    if commands.get("format") == ["make", "fmt-check"]:
+        covered.add("rust-fmt")
+    if commands.get("docs") == ["python3", "scripts/check-docs.py"]:
+        covered.add("docs-check")
+    if commands.get("push-guardrails") == [
+        "make",
+        "check-refs",
+        "check-transitional",
+        "check-rust-size",
+        "check-public-hygiene",
+    ]:
+        covered.update({"check-references", "check-transitional", "rust-size", "public-hygiene"})
+    return covered
 
 
 PROTOCOL_TRIGGERS = (
@@ -561,13 +578,9 @@ def main(argv: list[str] | None = None) -> int:
                 else "push"
             )
             steps = [step for step in steps if step["id"] != "gui-manifest-fast"]
-            if (
-                phase == "push"
-                and any(step["id"] == "rust-clippy" for step in steps)
-                and push_plan_schedules_rust_lint(ROOT, base)
-            ):
-                # check-changed --phase push 已调度 make lint（--workspace --all-targets），跳过重复单包 clippy。
-                steps = [step for step in steps if step["id"] != "rust-clippy"]
+            if phase == "push":
+                covered = push_covered_steps(ROOT, base)
+                steps = [step for step in steps if step["id"] not in covered]
             steps.append(
                 {
                     "id": f"check-changed-{phase}",

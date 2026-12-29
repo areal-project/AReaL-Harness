@@ -3055,6 +3055,48 @@ class CiContracts(unittest.TestCase):
                             gate.validate_jobs(plan, "gui", broken, event_name="pull_request")
                         )
 
+    def test_trusted_rust_pr_with_companion_docs_keeps_code_impact_and_full_evidence(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        case = "clients/cli/tests/host_lifecycle.rs"
+        paths = [case, "docs/api/host.md", "docs/api/host.en.md"]
+
+        def plan(**kw):
+            return scope.build_plan(paths, {"baseRevision": "base"}, manifest, **kw)
+
+        narrow = plan(trusted_pr=True)
+        items = {i["id"]: i for i in narrow["items"]}
+        self.assertEqual(narrow["paths"], paths)
+        self.assertEqual(items["docs"]["reasons"], paths)
+        self.assertEqual(items["rust-tests:host"]["command"][-1], "package(areal-cli)")
+        self.assertEqual([i for i in items if i.startswith("rust-tests:")], ["rust-tests:host"])
+        self.assertFalse({i["group"] for i in items.values()} & scope.WORKFLOW_GROUPS["gui"])
+        self.assertIn(
+            "missing required check rust-tests:host", gate.validate(narrow, [], {"verify-tests"})
+        )
+        for options in (
+            {"trusted_pr": False},
+            {"require_native": True},
+            {"selection_mode": "error-fallback"},
+            {"selection_mode": "conservative-full"},
+            *(
+                {"safety_paths": [*paths, p]}
+                for p in (
+                    "docs/guides/programmatic-tools.md",
+                    "docs/api/../host.md",
+                    "scripts/ci-scope.py",
+                    "schemas/areal-host-protocol-v1.json",
+                    "unknown/input",
+                    "Cargo.lock",
+                )
+            ),
+        ):
+            with self.subTest(options=options):
+                broad = plan(**{"trusted_pr": True, **options})
+                ids = {i["id"] for i in broad["items"]}
+                self.assertIn("rust-tests:runtime", ids)
+                self.assertIn("rust-tests:engine-1", ids)
+                self.assertIn("portable:renderer", ids)
+
     def test_non_gui_pr_fails_closed(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
         full = scope.WORKFLOW_GROUPS["gui"] - scope.ALL_MACOS_GROUPS
