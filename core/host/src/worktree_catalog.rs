@@ -2391,7 +2391,8 @@ pub(super) async fn auto_cleanup(host: &Rc<Host>, source: &str) -> Result<()> {
             break;
         }
         let logical = required(&value, "projectId")?;
-        if library["projects"][logical]["pinned"] == true
+        if host.swarm_protects(required(&value, "requestId")?)?
+            || library["projects"][logical]["pinned"] == true
             || value.get("deletion").is_some()
             || !matches!(
                 value["state"].as_str(),

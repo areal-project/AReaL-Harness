@@ -1076,6 +1076,7 @@ async fn configure(host: &Rc<Host>, source: &str, request: &Value) -> Result<Val
             .collect();
         params.insert("selectedSkills".into(), json!(mapped));
     }
+    host.swarm_guard(&scope.canonical_id, thread_id, params.get("options"))?;
     let typed: areal_protocol::desktop::ConfigureThread =
         serde_json::from_value(Value::Object(params)).context("INVALID_PARAMS")?;
     workbench_submissions::submit_shared(

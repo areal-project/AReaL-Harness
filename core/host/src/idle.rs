@@ -170,7 +170,8 @@ fn remote_enabled(config: &Value) -> Result<bool> {
 }
 
 fn background_demand(host: &Host) -> Result<Option<&'static str>> {
-    if host.journal.deferred_demand(None)
+    if host.swarm_demand(None)?
+        || host.journal.deferred_demand(None)
         || host.stop_admission.managed
         || crate::ServiceInstallation::status(&host.home)?["installed"] == true
         || host.gateway.has_direct()
@@ -309,7 +310,9 @@ pub(super) async fn run(host: Rc<Host>) {
                 continue;
             }
             // 只为即将到期或尚未结算的任务保活；未来计划由 Host 提前唤醒。
-            if host.schedules.project_demand(&id, true).unwrap_or(true) {
+            if host.swarm_demand(Some(&id)).unwrap_or(true)
+                || host.schedules.project_demand(&id, true).unwrap_or(true)
+            {
                 if let Some(slot) = host.slots.borrow_mut().get_mut(&id) {
                     slot.idle.reset();
                 }
