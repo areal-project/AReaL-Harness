@@ -117,7 +117,7 @@ export interface TextViewTable {
 export declare class MarkdownDocument {
   /** 创建空文档。 */
   constructor();
-  /** 追加或替换文本，返回当前文档。 */
+  /** 完整文本按普通 Markdown 解析，保留终态未闭合的字面标记。 */
   update(source: string): TextViewDocument;
   /** 仅将新增后缀跨桥传入，MarkdownStream 自行复用已稳定的块。 */
   append(suffix: string): TextViewDocument;

@@ -153,7 +153,24 @@ export function Transcript(props: {
   const deferredItems = new KeyedStore<LoadState<TimelineItem>>();
   const deferredMarkdownCache = new Map<string, { text: string; doc: TextViewDocument }>();
   const selectionOwner = {};
-  takeShownCopies(selectionOwner);
+  takeShownCopies(selectionOwner, chat.clipboardWriter);
+
+  function promptText(text: string, matches: TextViewRange[] = [], currentIndex: number | null = null) {
+    const palette = surfacePalette(colorScheme());
+    return (
+      <TextView
+        testID={currentIndex === null ? "chat.user.text" : "chat.match"}
+        selectable
+        document={{ blocks: [{ type: "paragraph", content: [{ type: "text", text }] }] }}
+        styles={{ paragraph: { fontSize: tokens.typography.body, lineHeight: 21, color: palette.text } }}
+        searchMatches={matches}
+        currentSearchMatch={currentIndex}
+        onSelectionChange={({ text: selected }) => {
+          selectShown(selectionOwner, selected ?? "", () => selected ?? "");
+        }}
+      />
+    );
+  }
 
   const codeRenderer = (rowKey: string) => {
     let index = 0;
@@ -201,10 +218,14 @@ export function Transcript(props: {
 
   function deferredDocumentFor(rowKey: string, text: string): TextViewDocument {
     const cached = deferredMarkdownCache.get(rowKey);
-    if (cached && cached.text === text) return cached.doc;
-    const doc = new MarkdownDocument().update(text);
-    deferredMarkdownCache.set(rowKey, { text, doc });
-    return doc;
+    if (cached) deferredMarkdownCache.delete(rowKey);
+    const entry = cached?.text === text ? cached : { text, doc: new MarkdownDocument().update(text) };
+    deferredMarkdownCache.set(rowKey, entry);
+    if (deferredMarkdownCache.size > 256) {
+      const oldest = deferredMarkdownCache.keys().next();
+      if (!oldest.done) deferredMarkdownCache.delete(oldest.value);
+    }
+    return entry.doc;
   }
   // 激活历史会话时用量和权限会连续刷新，页脚内部订阅即可，正文无需反复卸载。
   const hasAdvanced = computed(() => Boolean(props.advanced?.snapshot()));
@@ -236,6 +257,7 @@ export function Transcript(props: {
     expandedReasoning.clear();
     expandedFailures.clear();
     deferredItems.clear();
+    deferredMarkdownCache.clear();
   });
 
   function runProgrammaticScroll(action: () => void) {
@@ -508,7 +530,8 @@ export function Transcript(props: {
     const snapshot = props.snapshot();
     untracked(() => {
       const nextGen = snapshot.generation ?? 0;
-      if (nextGen !== lastGeneration) {
+      if (nextGen !== lastGeneration || snapshot.threadId !== source().threadId) {
+        deferredMarkdownCache.clear();
         lastGeneration = nextGen;
         toolStores.toolDetails.clear();
         toolStores.toolDiffs.clear();
@@ -1260,17 +1283,7 @@ export function Transcript(props: {
                               gap: 8,
                             }}
                           >
-                            {hasText ? (
-                              <Text
-                                style={{
-                                  fontSize: tokens.typography.body,
-                                  lineHeight: 21,
-                                  color: palette.text,
-                                }}
-                              >
-                                {loadedView.copyText}
-                              </Text>
-                            ) : null}
+                            {hasText ? promptText(loadedView.copyText) : null}
                             {loadedView.attachments.length > 0 ? (
                               <AttachmentPreviewList
                                 rowKey={r.key}
@@ -1498,37 +1511,7 @@ export function Transcript(props: {
                           gap: 8,
                         }}
                       >
-                        {currentIndex !== null ? (
-                          <Text
-                            testID="chat.match"
-                            style={{
-                              fontSize: tokens.typography.body,
-                              lineHeight: 21,
-                              color: palette.text,
-                            }}
-                          >
-                            {r.text.slice(0, matches[currentIndex].start)}
-                            <Text
-                              style={{
-                                backgroundColor: palette.accent,
-                                color: palette.bg,
-                              }}
-                            >
-                              {r.text.slice(matches[currentIndex].start, matches[currentIndex].end)}
-                            </Text>
-                            {r.text.slice(matches[currentIndex].end)}
-                          </Text>
-                        ) : hasText ? (
-                          <Text
-                            style={{
-                              fontSize: tokens.typography.body,
-                              lineHeight: 21,
-                              color: palette.text,
-                            }}
-                          >
-                            {view.copyText}
-                          </Text>
-                        ) : null}
+                        {hasText ? promptText(view.copyText, matches, currentIndex) : null}
 
                         {view.attachments.length > 0 ? (
                           <AttachmentPreviewList
