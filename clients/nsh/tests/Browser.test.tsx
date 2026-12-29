@@ -212,12 +212,13 @@ for (const late of ["frame", "stale"] as const) {
   test("Browser keeps the selected tab and input owner after late decode: " + late, async () => {
     const { rpc, calls } = fixture({ owner: "human" });
     const next = { ...page, pageId: "other" };
-    const state = { ...agentState, revision: 3, fence: { ...fence, page: next, controlEpoch: 3 } };
+    const selected = { ...humanState, revision: 4, fence: { ...fence, page: next, pageGeneration: 2, controlEpoch: 3 } };
+    const state = { ...agentState, revision: 6, fence: { ...selected.fence, controlEpoch: 4 } };
     const request: Request = async <T,>(method: string, params: Record<string, unknown>, id?: string) => {
       const response = await rpc<T>(method, params, id);
       // 切页本身不转移控制权。新订阅再报告 Agent 接管，迟到的旧帧不得恢复人工输入。
       if (params.op === "selectPage") return {
-        ...response, state: { ...humanState, fence: { ...humanState.fence, page: next } }, pages: [page, next],
+        ...response, state: selected, pages: [page, next],
       };
       return (params.page as typeof page | undefined)?.pageId === next.pageId
         ? { ...response, state, pages: [page, next] } : response;
