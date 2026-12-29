@@ -290,8 +290,8 @@ export function mountBrowserR1FixesProbe() {
         },
       };
     },
-    async sendTurn() {
-      pushLog("sent-turn");
+    async sendTurn(request) {
+      pushLog("sent-turn:" + request.text + ":" + request.attachments?.[0]?.url);
       return { outcome: "accepted", turnId: "t-1" };
     },
     async checkCommandReceipt() {

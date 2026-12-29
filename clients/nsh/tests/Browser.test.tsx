@@ -1753,9 +1753,20 @@ test("interactive picker attaches only the selected element to the active draft 
   expect(app.count("id:composer.attachment.0")).toBe(0);
   await app.press("id:browser.cite");
   await app.waitFor("id:composer.attachment.0");
+  const label = app.texts("id:composer.attachment.0").join(" ");
+  expect(label).toContain("⌖ Untrusted element");
+  expect(label).toContain("0,0 1×1");
   expect(app.count("id:browser.cite")).toBe(0);
   expect(app.texts().some(t => t.includes("capture-element"))).toBe(true);
   expect(app.texts().some(t => t.includes("sent-turn"))).toBe(false);
+  await app.type("id:composer.input", "Inspect this");
+  await app.press("id:composer.send");
+  await app.waitUntil(() => app.texts().some(t => t.includes("sent-turn")));
+  const sent = app.texts("id:probe.log").join("");
+  expect(sent).toContain("Inspect this");
+  expect(sent).toContain("Untrusted");
+  expect(sent).toContain("0,0 1×1");
+  expect(sent).toContain("areal://blob/" + "b".repeat(64));
 });
 
 test("[R6-R1 P1-2/P1-3/P1-4] Real component integration: Agent auto-open from closed pane, worker crash recovery, older-Host zero write buttons, and cross-thread isolation", async () => {
