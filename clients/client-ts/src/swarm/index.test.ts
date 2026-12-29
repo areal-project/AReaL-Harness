@@ -72,6 +72,7 @@ const envelope = { swarmId: "one", subscriptionId: "sub-one", hostGeneration: "h
 const calls: { method: Method; params: Params<Method> }[] = [];
 let read = async () => ({ ...base, eventSeq: 5 });
 let token = "token";
+let delayedBoard: Promise<Result<"swarm.board.list">> | undefined;
 const transport: SwarmTransport = {
   generation: "h",
   allows: () => true,
@@ -95,7 +96,7 @@ const transport: SwarmTransport = {
     if (method === "swarm.member.diff")
       return { token, diff: "diff", truncated: true, cursor: "token:4" } as Result<M>;
     if (method === "swarm.board.list")
-      return { messages: [], cursor: "2", truncated: true } as Result<M>;
+      return (delayedBoard ?? { messages: [], cursor: "2", truncated: true }) as Result<M>;
     if (method === "swarm.member.send") return { memberId: "m" } as Result<M>;
     if (method === "swarm.unsubscribe") return { closed: true } as Result<M>;
     throw Error(method);
@@ -183,6 +184,48 @@ equal(calls.filter((c) => c.method === "swarm.read").length, 5);
 await a.stop();
 await b.stop();
 equal(listeners.size, 0);
+
+const history = swarmSession(transport, "one", () => {});
+await history.start();
+equal(history.read().snapshot?.eventSeq, 2);
+let finishRead!: () => void;
+const pendingRead = new Promise<void>((resolve) => { finishRead = resolve; });
+read = async () => {
+  await pendingRead;
+  return { ...base, eventSeq: 4, brief: "recovered" };
+};
+const degraded = {
+  ...envelope,
+  event: "swarm.updated",
+  resyncRequired: true,
+  latestEventSeq: 4,
+} as const;
+const beforeResync = calls.length;
+push({ ...degraded, subscriptionId: "other" });
+equal(calls.length, beforeResync);
+push(degraded);
+equal(calls.length, beforeResync + 1);
+// 订阅期间缓存的推送可能先触发重读，随后 attach 必须等待同一次读取。
+let ready = false;
+const joined = history.refresh().then(() => { ready = true; });
+await turn();
+equal(ready, false);
+finishRead();
+await joined;
+equal(history.read().snapshot?.brief, "recovered");
+push(degraded);
+equal(calls.length, beforeResync + 1);
+let failBoard!: (e: Error) => void;
+delayedBoard = new Promise((_, reject) => { failBoard = reject; });
+const older = history.board("old");
+equal(history.read().loadingBoard, true);
+delayedBoard = undefined;
+await history.board("new");
+failBoard(Error("late"));
+await older;
+equal(history.read().board?.topic, "new");
+equal(history.read().loadingBoard, false);
+await history.stop();
 equal(destination(member), { projectId: "worktree", threadId: "thread" });
 const { entries, key } = threadDrafts<string>("owner");
 entries.set(key("worktree", "thread"), "kept");

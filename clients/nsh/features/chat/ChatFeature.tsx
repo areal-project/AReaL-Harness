@@ -1705,7 +1705,7 @@ export function ChatFeature(props: ChatFeatureProps) {
       void direct(text, identity.serviceGeneration).then(() => {
         if (!disposed) clearSubmittedDraft(draftRev);
       }).catch(cause => {
-        if (!disposed) error.set(String(cause));
+        if (!disposed) error.set(cause instanceof Error ? cause.message : String(cause));
       }).finally(() => { if (!disposed) sending.set(false); });
       return;
     }

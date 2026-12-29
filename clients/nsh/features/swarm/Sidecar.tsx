@@ -80,7 +80,7 @@ export function Breadcrumb(props: { swarm: DesktopSwarm }) {
                 <Action
                     label={tr("Parent")}
                     testID="swarm.parent"
-                    onPress={() => void s.run(() => s.drill(parent))}
+                    onPress={() => void s.drill(parent)}
                 />
                 <Text style={meta()}>›</Text>
                 <Text style={title()}>{m.memberId}</Text>
@@ -118,7 +118,7 @@ function Asks(props: { swarm: DesktopSwarm }) {
                                 (board && (!s.canWrite() || !s.api()?.allows("swarm.member.send")))
                             }
                             onPress={() =>
-                                void s.run(() => s.drill(target!, board ? ask : undefined))
+                                void s.drill(target!, board ? ask : undefined)
                             }
                         />
                         {board ? (
@@ -220,9 +220,7 @@ function Board(props: { swarm: DesktopSwarm }) {
     const board = () => s.state().board;
     const topic = signal(board()?.topic ?? "");
     const load = (more = false) =>
-        void s.run(() =>
-            s.session().board(more ? board()?.topic : topic().trim() || undefined, more),
-        );
+        void s.board(more ? board()?.topic : topic().trim() || undefined, more);
     return (
         <View testID="swarm.board" style={{ gap: 8 }}>
             <Asks swarm={s} />
@@ -234,7 +232,7 @@ function Board(props: { swarm: DesktopSwarm }) {
                     value={topic()}
                     onChange={(e) => topic.set(e.value)}
                 />
-                <Action label={tr("Filter")} disabled={s.busy()} onPress={() => load()} />
+                <Action label={tr("Filter")} onPress={() => load()} />
             </View>
             {() =>
                 board()?.messages.map((m) => (
@@ -250,23 +248,32 @@ function Board(props: { swarm: DesktopSwarm }) {
                 board()?.cursor ? (
                     <Action
                         label={tr("Load more")}
-                        disabled={s.busy()}
+                        disabled={s.state().loadingBoard}
                         onPress={() => load(true)}
                     />
                 ) : !board()?.messages.length ? (
-                    <Text style={meta()}>{s.busy() ? tr("Loading…") : tr("No messages")}</Text>
+                    <Text style={meta()}>{s.state().loadingBoard ? tr("Loading…") : tr("No messages")}</Text>
                 ) : null
             }
         </View>
     );
 }
-function Member(props: { swarm: DesktopSwarm; member: SwarmMember }) {
+function Member(props: { swarm: DesktopSwarm; member: () => SwarmMember }) {
     const s = props.swarm,
         m = props.member,
-        id = m.memberId;
+        id = m().memberId;
     const editing = signal(false),
-        provider = signal(m.desiredModel?.providerId ?? m.effectiveModel?.providerId ?? ""),
-        model = signal(m.desiredModel?.modelId ?? m.effectiveModel?.modelId ?? "");
+        provider = signal(""),
+        model = signal("");
+    const toggleModel = () => {
+        if (!editing()) {
+            const initial = m().desiredModel ?? m().effectiveModel;
+            provider.set(initial?.providerId ?? "");
+            model.set(initial?.modelId ?? "");
+        }
+        editing.set(!editing());
+    };
+    const canRetire = () => id !== "coordinator" && m().state !== "starting" && m().state !== "retired";
     const control = (action: "interrupt" | "retire" | "wake" | "setModel") =>
         void s.run(async () => {
             const target = { swarmId: s.session().swarmId, memberId: id };
@@ -288,30 +295,30 @@ function Member(props: { swarm: DesktopSwarm; member: SwarmMember }) {
         <View testID={"swarm.member." + id} style={section()}>
             <View style={row}>
                 <Text style={{ ...title(), flex: 1 }}>{id}</Text>
-                <Text style={meta()}>{tr(m.state)}</Text>
-                {m.target.readOnly ? <Text style={meta()}>· {tr("Read only")}</Text> : null}
+                <Text style={meta()}>{tr(m().state)}</Text>
+                {m().target.readOnly ? <Text style={meta()}>· {tr("Read only")}</Text> : null}
             </View>
             <Text style={meta()}>
-                {m.role}
-                {m.blockedReason ? " · " + m.blockedReason : ""}
+                {m().role}
+                {m().blockedReason ? " · " + m().blockedReason : ""}
             </Text>
             <Text style={meta()}>
-                {tr("Effective")} {modelName(m.effectiveModel)}
+                {tr("Effective")} {modelName(m().effectiveModel)}
             </Text>
             <Text style={meta()}>
-                {tr("Desired")} {modelName(m.desiredModel)}
+                {tr("Desired")} {modelName(m().desiredModel)}
             </Text>
             <View style={{ ...row, flexWrap: "wrap" }}>
                 <Action
                     testID={"swarm.open." + id}
                     label={tr("Open chat")}
-                    disabled={!destination(m)}
-                    onPress={() => void s.run(() => s.drill(m))}
+                    disabled={!destination(m())}
+                    onPress={() => void s.drill(m())}
                 />
                 <Action
                     testID={"swarm.changes." + id}
                     label={tr("Changes")}
-                    disabled={!s.api()?.allows("swarm.member.diff") || !destination(m) || s.busy()}
+                    disabled={!s.api()?.allows("swarm.member.diff") || !destination(m()) || s.busy()}
                     onPress={() =>
                         void s.run(async () => {
                             await s.session().diff(id);
@@ -320,28 +327,24 @@ function Member(props: { swarm: DesktopSwarm; member: SwarmMember }) {
                     }
                 />
             </View>
-            {m.target.bound && s.api()?.allows("swarm.member.control") ? (
+            {s.api()?.allows("swarm.member.control") && (m().target.bound || canRetire()) ? (
                 <>
                     <View style={{ ...row, flexWrap: "wrap" }}>
-                        {m.state === "working" ? (
-                            <Action
-                                label={tr("Interrupt")}
-                                disabled={!s.canWrite()}
-                                onPress={() => control("interrupt")}
-                            />
-                        ) : (
-                            <Action
-                                label={tr("Wake")}
-                                disabled={!s.canWrite()}
-                                onPress={() => control("wake")}
-                            />
-                        )}
-                        <Action
-                            label={tr("Set model")}
-                            disabled={!s.canWrite()}
-                            onPress={() => editing.set(!editing())}
-                        />
-                        {id !== "coordinator" ? (
+                        {m().target.bound ? (
+                            <>
+                                <Action
+                                    label={m().state === "working" ? tr("Interrupt") : tr("Wake")}
+                                    disabled={!s.canWrite()}
+                                    onPress={() => control(m().state === "working" ? "interrupt" : "wake")}
+                                />
+                                <Action
+                                    label={tr("Set model")}
+                                    disabled={!s.canWrite()}
+                                    onPress={toggleModel}
+                                />
+                            </>
+                        ) : null}
+                        {canRetire() ? (
                             <Action
                                 label={tr("Retire")}
                                 disabled={!s.canWrite()}
@@ -350,7 +353,7 @@ function Member(props: { swarm: DesktopSwarm; member: SwarmMember }) {
                         ) : null}
                     </View>
                     {() =>
-                        editing() ? (
+                        editing() && m().target.bound ? (
                             <>
                                 <Input
                                     value={provider()}
@@ -449,12 +452,9 @@ function Members(props: { swarm: DesktopSwarm }) {
                     </>
                 ) : null
             }
-            {() =>
-                s
-                    .current()
-                    ?.members.filter((m) => m.state !== "retired")
-                    .map((m) => <Member swarm={s} member={m} />)
-            }
+            <Each of={s.current()?.members.filter((m) => m.state !== "retired")} key={(m) => m.memberId}>
+                {(member) => <Member swarm={s} member={member} />}
+            </Each>
             {() =>
                 retired().length ? (
                     <Action
@@ -463,7 +463,9 @@ function Members(props: { swarm: DesktopSwarm }) {
                     />
                 ) : null
             }
-            {() => (showRetired() ? retired().map((m) => <Member swarm={s} member={m} />) : null)}
+            <Each of={showRetired() ? retired() : []} key={(m) => m.memberId}>
+                {(member) => <Member swarm={s} member={member} />}
+            </Each>
         </View>
     );
 }
@@ -584,7 +586,7 @@ export function Sidecar(props: { swarm: DesktopSwarm; collapse: () => void }) {
                                     onPress={() => {
                                         s.tab.set(tab);
                                         if (tab === "Board" && !s.state().board)
-                                            void s.run(() => s.session().board());
+                                            void s.board();
                                     }}
                                 >
                                     <Text
