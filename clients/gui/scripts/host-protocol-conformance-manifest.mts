@@ -21,7 +21,8 @@ side-create-watch | write-receipt-reread | local:side.create;loopback:hello side
 archive-import-journal-and-recovery | write-receipt-reread | local:hello plugins.read plugins.importArchive native.receipt web.ticket web.mintSurfaceBootstrap web.redeemSurfaceBootstrap web.revokeSurfaceBootstrap;loopback:hello plugins.importArchive | import,FORBIDDEN,revoke,lost-reply | commandId/method/receipt | plugins.read+revoked grant
 project-skills-write-and-selection | write-receipt-reread | local:worktree.project.add resources.command;loopback:resources.command | add project,skillSave,defaultSelection | commandId/method/projectId+skill revision | catalog+builtin parity
 window-bound-loopback-hello-and-settle | query | local:worktree.project.add web.ticket terminals.settle;loopback:hello | window-bound ticket+settle | commandId/method,hostId,generation,windowEpoch | writeMethods+cleanupConfirmed
-local-status-and-loopback-shell-subscription | event | local:host.status resources.status resources.command host.subscribe web.endpoint web.ticket;loopback:hello shell.subscribe shell.unsubscribe | status/shell deltas+bad envelope close | subscriptionId,sequence,generation | upserts+unsubscribe
+local-status-and-loopback-shell-subscription | event | local:host.status resources.status resources.command host.subscribe web.endpoint web.ticket;loopback:hello resources.status resources.command shell.subscribe shell.unsubscribe | status/shell deltas+bad envelope close | subscriptionId,sequence,generation | upserts+unsubscribe
+session-control-and-readback | write-receipt-reread | remote:session.control | denial,pause,resume,remove | commandId,threadId | queue state and receipt readback
 remote-manage-command-denial | denial | remote:manage.command | FORBIDDEN on remote | commandId,method | no archive import effect
 remote-relay-utf8-send-and-paged-body | write-receipt-reread | remote:host.describe project.list session.open session.send session.history session.body shell.subscribe shell.unsubscribe subscription.close project.models command.read | Relay 65536B UTF-8 send+paged body | commandId,nativeRequestId,threadId,turnId | Core turn+observe+history parity
 `;
@@ -81,7 +82,49 @@ export const creditMethod = (ex: SMap, sc: string, spec: string) => {
   }
   return ex;
 };
-export function verifyDiffMappedConformance(b: Schema, h: Schema, ex?: SMap, m?: Entry[]) {
+// source 只标出入口；分派和实际生成结果的模块也必须命中同一场景。
+const producers: [string[], string, string][] = [
+  [["server.rs"], "archive-import-journal-and-recovery", "local:hello"],
+  [["loopback.rs"], "window-bound-loopback-hello-and-settle", "loopback:hello"],
+  [
+    ["resources.rs", "native_desktop.rs"],
+    "local-status-and-loopback-shell-subscription",
+    "local:resources.status resources.command#status;loopback:resources.status resources.command#status",
+  ],
+  [
+    ["resources.rs", "native_desktop.rs"],
+    "project-skills-write-and-selection",
+    "local:resources.command#defaultSelection;loopback:resources.command#defaultSelection",
+  ],
+  [
+    [
+      "native_desktop.rs",
+      "manage_service.rs",
+      "workbench_route.rs",
+      "loopback.rs",
+      "gateway/session.rs",
+    ],
+    "archive-import-journal-and-recovery",
+    "local:plugins.importArchive;loopback:plugins.importArchive",
+  ],
+  [
+    ["workbench_route.rs", "gateway/session.rs"],
+    "remote-manage-command-denial",
+    "remote:manage.command#pluginArchiveImport",
+  ],
+  [
+    ["gateway/controls.rs", "gateway/session.rs", "loopback.rs"],
+    "session-control-and-readback",
+    "remote:session.control#queuePause session.control#queueResume session.control#queueRemove session.control#denied",
+  ],
+];
+export function verifyDiffMappedConformance(
+  b: Schema,
+  h: Schema,
+  ex?: SMap,
+  m?: Entry[],
+  paths: string[] = [],
+) {
   const val = validateManifest(h, m, b);
   const [bD, hD] = [b.$defs ?? {}, h.$defs ?? {}];
   const chD = new Set([...keys(bD, hD)].filter((n) => canon(bD[n]) !== canon(hD[n])));
@@ -112,6 +155,19 @@ export function verifyDiffMappedConformance(b: Schema, h: Schema, ex?: SMap, m?:
         notExecuted.push(`${k} [${scs.sort().join(", ")}]`);
     }
   }
+  for (const [files, scenario, spec] of producers) {
+    const hits = files.filter((file) => paths.includes(`core/host/src/${file}`));
+    if (!hits.length) continue;
+    for (const probe of creditMethod(new Map(), scenario, spec).keys()) {
+      const [key] = probe.split("#");
+      if (removedMethods.has(key)) continue;
+      const reasons = new Set([...(changedMethods.get(key) ?? []), ...hits]);
+      changedMethods.set(key, [...reasons].sort());
+      if (!val.byM.get(key)?.some((e) => e.scenario === scenario))
+        unmapped.push(`${probe} (${hits.join(", ")})`);
+      else if (ex && !ex.get(probe)?.has(scenario)) notExecuted.push(`${probe} [${scenario}]`);
+    }
+  }
   const uMsg = unmapped.map((u) => `unmapped changed method ${u}`);
   const msg = [...val.errors, ...uMsg, ...notExecuted].join("\n");
   const [ok, changedDefs] = [val.ok && !unmapped.length && !notExecuted.length, [...chD].sort()];
@@ -134,7 +190,13 @@ export function assertLiveConformance(head: Schema, ex: SMap, env = process.env)
     const why = err instanceof Error ? err.message : String(err);
     throw new Error(`Unavailable conformance base schema (${f || ref}): ${why}`);
   }
-  const r = verifyDiffMappedConformance(base, head, ex);
+  const paths = execFileSync("git", ["diff", "--name-only", ref, "--", ":/core/host/src"], {
+    encoding: "utf8",
+    env,
+  })
+    .trim()
+    .split("\n");
+  const r = verifyDiffMappedConformance(base, head, ex, undefined, paths);
   return (assert.equal(r.ok, true, r.message), r);
 }
 const okCmd = (r: Obj | undefined, id: string) =>
