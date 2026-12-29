@@ -278,7 +278,9 @@ export function ChatFeature(props: ChatFeatureProps) {
   });
   const attachments = signal<Attachment[]>([]);
   const pendingUploads = signal<Upload[]>([]);
-  const fileCount = () => attachments().length + pendingUploads().length;
+  // 未收到回执的本次选择只用于展示，和持久化草稿中等待重试的文件分开。
+  const uploading = signal<Upload[]>([]);
+  const fileCount = () => attachments().length + pendingUploads().length + uploading().length;
   const pastedBlocks = signal<PastedBlock[]>([]);
   const chips = signal<SelectedReferenceChip[]>([]);
   const cursorPos = signal(composer.snapshot().draft.length);
@@ -1948,8 +1950,6 @@ export function ChatFeature(props: ChatFeatureProps) {
     dismissedTrigger.set(null);
     suggestions.index.set(0);
     commitDraftMutation({ kind: "set_text", text: nextValue }, nextValue);
-
-
   };
 
   function saveFiles(next: Attachment[]) {
@@ -1974,16 +1974,23 @@ export function ChatFeature(props: ChatFeatureProps) {
         error.set(tr("Offline selection: ") + files.map((f) => f.name).join(", ") + tr(" · not uploaded"));
         return;
       }
+      uploading.set(files);
       for (const file of files) {
         if (disposed) return;
+        if (!uploading().includes(file)) continue;
         const attachment = await actions.upload(file);
+        if (disposed || !uploading().includes(file)) continue;
         rememberImage(file, attachment);
-        if (!disposed) saveFiles([...attachments(), attachment]);
+        uploading.set(uploading().filter(item => item !== file));
+        saveFiles([...attachments(), attachment]);
       }
     } catch (e) {
       if (!disposed) error.set(e instanceof Error ? e.message : String(e));
     } finally {
-      picking.set(false);
+      if (!disposed) {
+        uploading.set([]);
+        picking.set(false);
+      }
     }
   }
   const handleEditDraft = () => {
@@ -2945,11 +2952,14 @@ export function ChatFeature(props: ChatFeatureProps) {
             chips={chips}
             pastedBlocks={pastedBlocks}
             attachments={attachments}
-            pendingUploads={pendingUploads}
+            pendingUploads={() => [...pendingUploads(), ...uploading()]}
             actions={{
               onRemoveUpload: (index) => {
                 const file = pendingUploads()[index];
-                if (!file) return;
+                if (!file) {
+                  uploading.set(uploading().filter((_, i) => i !== index - pendingUploads().length));
+                  return;
+                }
                 pendingUploads.set(pendingUploads().filter((_, i) => i !== index));
                 commitDraftMutation({ kind: "finish_upload", file }, composer.snapshot().draft);
               },

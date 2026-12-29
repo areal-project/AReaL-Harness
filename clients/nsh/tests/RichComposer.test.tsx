@@ -27,6 +27,21 @@ test("chat attaches all pasted images, code and PDF then accepts a desktop file 
   expect(app.texts("id:probe.log").join("")).not.toContain("attachment.read");
 });
 
+test("removing a local thumbnail during upload ignores the late receipt", async () => {
+  const app = await probe();
+  await app.press("id:composer.planApprove.exit");
+  await app.press("id:probe.pauseUpload");
+  await app.paste(input, { files: [image] });
+  await app.press("id:composer.upload.preview.0");
+  await app.waitFor("id:image.lightbox");
+  await app.press("id:image.close");
+  await app.press("id:composer.upload.remove.0");
+  await app.press("id:probe.pauseUpload");
+  await app.waitFor("upload-finished");
+  expect(app.count("id:composer.attachment.0")).toBe(0);
+  expect(app.count("id:composer.upload.0")).toBe(0);
+});
+
 test("draft accepts non-image files and shows a zoomable thumbnail before creation", async () => {
   const app = await probe();
   await app.press("id:probe.mode.draftWorktree");

@@ -536,6 +536,7 @@ export function ComposerChipStrip(props: {
                       variant="ghost"
                       size="xs"
                       iconOnly
+                      testID={"composer.upload.remove." + idx}
                       accessibilityLabel={tr("Remove {0}", up.name)}
                       onPress={() => props.actions.onRemoveUpload?.(idx)}
                     >

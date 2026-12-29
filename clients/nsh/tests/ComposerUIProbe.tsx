@@ -25,6 +25,19 @@ const activeFix = createActiveComposerFixture({
   usageMode: "unavailable",
 });
 
+const createActions = activeFix.host.actions!;
+let holdUpload = false;
+let releaseUpload: (() => void) | undefined;
+activeFix.host.actions = identity => {
+  const actions = createActions(identity);
+  return { ...actions, async upload(file) {
+    if (holdUpload) await new Promise<void>(resolve => { releaseUpload = resolve; });
+    const receipt = await actions.upload(file);
+    pushLog("upload-finished");
+    return receipt;
+  } };
+};
+
 function archive(planMode = false) {
   const persisted = createActiveComposerFixture({ threadId: "archived", planMode });
   const liveOpen = persisted.host.openThread;
@@ -253,6 +266,10 @@ mount(() => (
         </Button>
       </View>
 
+      <Button size="xs" testID="probe.pauseUpload" onPress={() => {
+        holdUpload = !holdUpload;
+        if (!holdUpload) releaseUpload?.();
+      }}>Pause/resume upload</Button>
       <Text testID="probe.log">{() => log().join(" | ")}</Text>
 
       <View style={{ flex: 1 }}>
