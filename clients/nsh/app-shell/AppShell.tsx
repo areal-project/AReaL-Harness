@@ -3783,7 +3783,7 @@ export function AppShell(props: AppShellProps) {
         testID="inspector.root"
         size={inspectorDefaultWidth()}
         minSize={260}
-        maxSize={inspectorMode() === "changes"
+        maxSize={inspectorOpen() && inspectorMode() === "changes"
           ? Math.max(260, Math.min(960,
               (windowState()?.contentBounds.size.width ?? 1120) -
               (sidebarVisible() ? sidebarWidth() : 0) - BREAKPOINTS.minMainWidth,
