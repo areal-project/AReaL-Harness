@@ -38,6 +38,8 @@ function lint(rule: string, source: string, filename = "fixture.tsx") {
   writeFileSync(file, source);
   const result = spawnSync(process.execPath, [oxlint, "--config", config, file], {
     encoding: "utf8",
+    // 每个样例仍由独立的 CLI 校验，只在本套测试内复用相同插件模块的编译结果。
+    env: { ...process.env, NODE_COMPILE_CACHE: join(scratch, "compile-cache") },
     cwd: rule === "valid-layout-role" || rule === "no-silent-catch-fallback" ? scratch : root,
   });
   if (result.error) throw result.error;
