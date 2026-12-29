@@ -82,7 +82,8 @@ async function fixture(t, scenario = "main") {
   const lookups = [];
   const holder = {};
   const delays = [];
-  const holderRow = (time, user = holder.uid) => row(holder.executable, time, user, holder.parent);
+  const holderRow = (time, user = holder.uid, path = holder.executable) =>
+    row(path, time, user, holder.parent);
   let scans = 0;
   const original = childProcess.execFile;
   const fake = () => {};
@@ -136,7 +137,13 @@ async function fixture(t, scenario = "main") {
     }
     if (args.includes("-axo")) {
       scans++;
-      if (holder.executable) return { stdout: holderRow() };
+      if (holder.executable) {
+        // SnapShot 的 fork 使用主程序作为 execPath，ps 中只看得到同包的直接子进程。
+        const worker = holder.snapshot
+          ? [pid + 1, process.pid, uid, started, executable].join(" ") + "\n"
+          : "";
+        return { stdout: holderRow() + worker };
+      }
       return {
         stdout:
           scenario === "unparsed"
@@ -166,7 +173,8 @@ async function fixture(t, scenario = "main") {
       };
     }
     if (holder.executable && holder.psError) throw holder.psError;
-    if (holder.executable) return { stdout: holderRow(holder.started, holder.afterUid) };
+    if (holder.executable)
+      return { stdout: holderRow(holder.started, holder.afterUid, holder.afterExecutable) };
     if (args.at(-1).endsWith("args="))
       return { stdout: row(command, started, scenario === "uid" ? uid + 1 : uid), stderr: "" };
     return {
@@ -214,6 +222,10 @@ async function fixture(t, scenario = "main") {
 
 for (const scenario of [
   "own",
+  "exec after lookup",
+  "uid after lookup",
+  "snapshot with ShipIt",
+  "snapshot after ShipIt exit",
   "launchd",
   "persistent root",
   "gone before kernel",
@@ -274,7 +286,10 @@ for (const scenario of [
     if (scenario === "ps failure") f.holder.psError = { code: "EACCES", stderr: "" };
     if (scenario === "foreign") await f.run();
     else await assert.rejects(f.run(), { code: "LIFECYCLE_BLOCKED" });
-    if (scenario !== "early") f.holder.executable = "";
+    // 准备前是外包进程，准备后同一 PID 变为本包 ShipIt，最后按 -p 复核身份。
+    const snapshot = scenario.startsWith("snapshot ");
+    const changed = snapshot || scenario.endsWith("after lookup");
+    if (scenario !== "early") f.holder.executable = changed ? foreign : "";
     const path = require.resolve("../app/src/update/controller.cjs");
     delete require.cache[path];
     t.after(() => delete require.cache[path]);
@@ -284,6 +299,10 @@ for (const scenario of [
     const files = [{ url, size: 123, sha512: Buffer.alloc(64).toString("base64") }];
     const native = t.mock.fn(async () => {
       f.holder.executable = occupant;
+      f.holder.snapshot = snapshot;
+      if (scenario === "exec after lookup") f.holder.afterExecutable = f.executable;
+      if (scenario === "uid after lookup") f.holder.afterUid = process.getuid() + 1;
+      if (scenario === "snapshot after ShipIt exit") f.holder.psError = { code: 1, stderr: "" };
       if (scenario === "launchd" || scenario === "persistent root") {
         f.holder.uid = 0;
         f.holder.rootScans = scenario === "launchd" ? 3 : Infinity;
@@ -332,6 +351,11 @@ for (const scenario of [
     );
     if (scenario === "launchd") assert.deepEqual(f.delays, [100, 100, 100]);
     if (scenario === "persistent root") assert.deepEqual(f.delays, [100, 100, 100, 100]);
+    if (snapshot) {
+      assert.deepEqual(blocked?.blockers, [
+        { pid: f.pid + 1, parent: process.pid, uid: process.getuid(), name: "AReaL Harness GUI" },
+      ]);
+    }
     if (scenario === "cli") {
       const [state, blockers] = onState.mock.calls.at(-1).arguments;
       assert.equal(state.diagnosticCode, "LIFECYCLE_BLOCKED");
