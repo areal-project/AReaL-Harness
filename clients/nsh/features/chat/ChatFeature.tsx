@@ -71,7 +71,10 @@ import {
   type AdvancedSnapshot,
   type AdvancedTranscript,
 } from "./advancedController";
-import type { Selection, TranscriptAnchor } from "./advancedProjection";
+import { FirstMessageBubble } from "./DraftComposerView";
+import { sentPreview } from "./composer/draft";
+import { previewMatches } from "../../../client-ts/src/composer-session/index.ts";
+import { promptText, type Selection, type TranscriptAnchor } from "./advancedProjection";
 import { ForkUnknownNotice } from "./ForkActionAndInheritedHeader";
 import { ModelTrajectoryInspector } from "./ModelTrajectoryInspector";
 import { ComposerQuoteReferences, SelectionQuoteBar } from "./SelectionQuoteBar";
@@ -157,7 +160,7 @@ export type ChatFeatureProps = {
     sourceThreadId: string;
     threadId: string;
     requestId: string;
-  }) => void;
+  }) => Promise<boolean>;
   onAskInSideChat?: (
     quote: NonNullable<ReturnType<ReturnType<typeof createAdvancedChat>["takeQuote"]>>,
   ) => void;
@@ -302,6 +305,8 @@ export function ChatFeature(props: ChatFeatureProps) {
     ((props.adapter as ShellHostAdapter).composerModels
       ? (props.adapter as ShellHostAdapter)
       : undefined);
+  const first = shellHost?.authority?.() && sentPreview(shellHost, props.projectId, props.threadId);
+  const preview = signal(first?.preview);
   const prefs = new Preferences();
   const catalogState = signal<CatalogLoadState>({ kind: "idle" });
   const inspectedConfig = signal<Config | null>(null);
@@ -344,7 +349,6 @@ export function ChatFeature(props: ChatFeatureProps) {
   let unsubscribeSubmissions: (() => void) | undefined;
   let advancedChat: ReturnType<typeof createAdvancedChat> | null = null;
   let unsubscribeAdvanced: (() => void) | undefined;
-  let loadedInheritedSnapshotId = "";
   let lastMergedHistoryId = "";
   let jumpSeq = 0;
   const advancedSnapshot = signal<AdvancedSnapshot | undefined>(undefined);
@@ -601,13 +605,7 @@ export function ChatFeature(props: ChatFeatureProps) {
       return;
     }
     advancedSnapshot.set(next);
-    if (next.handoff) {
-      const handoff = advancedChat.takeHandoff();
-      if (handoff) {
-        props.onOpenForkThread?.(handoff);
-        infoNotice.set(tr("Forked into a new conversation thread."));
-      }
-    }
+    if (next.handoff && props.onOpenForkThread) void advancedChat.openFork(props.onOpenForkThread);
   };
 
   let initialCatalog: Promise<void> | undefined;
@@ -626,7 +624,6 @@ export function ChatFeature(props: ChatFeatureProps) {
     unsubscribeAdvanced = undefined;
     advancedChat?.dispose();
     advancedChat = null;
-    loadedInheritedSnapshotId = "";
     lastMergedHistoryId = "";
     if (boundOwner && openOverlay() !== activatingPanel) openOverlay.set("none");
     boundOwner = owner;
@@ -638,7 +635,7 @@ export function ChatFeature(props: ChatFeatureProps) {
       hostId: auth.hostId,
       principal: auth.principal,
       // CLI 项目无 GUI 别名。反馈和轨迹仍要求已登记的来源，项目保持原 ID。
-      alias: props.projectAlias ?? { sourceId: props.workbenchSourceId ?? "local", projectId: owner.projectId },
+      alias: props.projectAlias ?? { sourceId: props.workbenchSourceId, projectId: owner.projectId },
     };
     advancedChat = createAdvancedChat(shellHost, chatOwner, buildAdvancedTranscript());
     unsubscribeAdvanced = advancedChat.subscribe(syncAdvancedSnapshot);
@@ -664,15 +661,15 @@ export function ChatFeature(props: ChatFeatureProps) {
     configuring();
     effectiveConfig();
     if (!advancedChat || disposed) return;
-    advancedChat.update(buildAdvancedTranscript());
     const seedId =
       snap.conversation?.kind === "fork"
         ? snap.conversation.historySeed?.snapshotId
         : undefined;
-    if (seedId && seedId !== loadedInheritedSnapshotId) {
-      loadedInheritedSnapshotId = seedId;
-      void advancedChat.readInherited(seedId);
+    if (seedId) {
+      // 同一订阅在工作台刷新后可能重新可读，正文快照未必变化。
+      void props.projectThreads;
     }
+    advancedChat.update(buildAdvancedTranscript(), seedId ?? "");
   });
 
   cleanup(prefs.watchSendShortcut(
@@ -698,6 +695,11 @@ export function ChatFeature(props: ChatFeatureProps) {
 
   const syncSnapshot = (next: ReadingSnapshot) => {
     if (snapshot().turns.at(-1)?.status === "inProgress" && next.turns.at(-1)?.status === "completed") void advancedChat?.readTrajectory();
+    if (first && preview() && next.turns.some(turn => turn.items.some(item =>
+      item.type === "userMessage" && previewMatches(first.preview, promptText(item))))) {
+      first.clear();
+      preview.set(undefined);
+    }
     reading.set(next);
     if (next.freshness === "stale" && openOverlay() !== activatingPanel) openOverlay.set("none");
     void refreshUsage(false);
@@ -2564,6 +2566,15 @@ export function ChatFeature(props: ChatFeatureProps) {
               gap: tokens.spacing.xs,
             }}
           >
+            {advSnap.reopen && props.onOpenForkThread ? (
+              <View class="flex-row items-center gap-2">
+                <Text class="text-sm text-foreground">{tr("Could not open this conversation.")}</Text>
+                <Button testID="chat.fork.reopen" size="xs" variant="outline"
+                  onPress={() => { if (props.onOpenForkThread) void advancedChat?.openFork(props.onOpenForkThread, true); }}>
+                  {tr("Open created thread")}
+                </Button>
+              </View>
+            ) : null}
             <ForkUnknownNotice
               snapshot={() => advancedSnapshot()!}
               onCheckStatus={() => void advancedChat?.check("fork")}
@@ -2584,7 +2595,8 @@ export function ChatFeature(props: ChatFeatureProps) {
 
       <View onLayout={e => paneWidth.set(e.bounds.size.width)} style={{ flex: 1, flexDirection: "row" }}>
         <View style={{ flex: 1, paddingLeft: props.demo || tightPane() ? 0 : horizontalPadding(), paddingRight: props.demo || tightPane() ? 0 : horizontalPadding() }}>
-          {() => !props.demo && !composerReady() && !error() && !snapshot().turns.length ? (
+          {() => preview() ? <FirstMessageBubble preview={preview()!} /> : null}
+          {() => !preview() && !props.demo && !composerReady() && !error() && !snapshot().turns.length ? (
             <Text testID="chat.opening" style={{ alignSelf: "center", padding: tokens.spacing.md,
               color: surfacePalette(colorScheme()).muted, fontSize: tokens.typography.meta }}>
               {tr("Opening conversation…")}

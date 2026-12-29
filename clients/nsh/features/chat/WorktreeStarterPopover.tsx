@@ -1,5 +1,6 @@
-import { statusText, tr } from "../../shared/i18n";
-import { Text, View, colorScheme, signal } from "nsh";
+import { nonGitFolder } from "../../../client-ts/src/composer-session/index.ts";
+import { statusText, tr, uiLocale } from "../../shared/i18n";
+import { Overlay, Text, View, colorScheme, signal, type ViewRef } from "nsh";
 import { Icon } from "nsh-icon";
 import {
   Check,
@@ -103,11 +104,13 @@ export type WorktreeStarterPanelState = {
 export function WorktreeStarterPanel(props: {
   tree: WorktreeStarter;
   tick: () => number;
+  anchor?: () => ViewRef | undefined;
+  onDismiss?: (reason: "outside-press" | "escape-key") => void;
   state: () => WorktreeStarterPanelState;
   actions: WorktreeStarterPanelActions;
 }) {
   const branchQuery = signal("");
-  const customBranch = signal("");
+  const customBranch = signal(props.tree.selection?.branch ?? "");
   const confirmingCancel = signal(false);
 
   return (
@@ -118,7 +121,8 @@ export function WorktreeStarterPanel(props: {
         void props.tick();
         const scheme = colorScheme();
         const palette = surfacePalette(scheme);
-        const options = props.tree.options;
+        const nonGit = props.tree.options && nonGitFolder(props.tree.options);
+        const options = nonGit ? undefined : props.tree.options;
         const selection = props.tree.selection;
         const record = props.tree.record;
         const enabled = Boolean(selection);
@@ -135,7 +139,7 @@ export function WorktreeStarterPanel(props: {
         const selectedEnvId = selection?.mode === "worktree" ? selection.environmentId : undefined;
         const phase = record ? worktreePhaseMeta(record.state) : null;
 
-        return (
+        const content = (
           <Card
             testID="draft.worktreePopover"
             style={{
@@ -190,8 +194,11 @@ export function WorktreeStarterPanel(props: {
                 </Alert>
               ) : null}
 
-              {/* 开关：是否新建 Worktree */}
-              <View
+              {nonGit ? (
+                <Text testID="draft.worktreeNonGit" class="text-sm text-muted-foreground">
+                  {uiLocale() === "zh-CN" ? "此文件夹不是 Git 仓库，无法创建工作树。" : "This folder is not a Git repository. Worktrees are unavailable."}
+                </Text>
+              ) : <View
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
@@ -225,7 +232,7 @@ export function WorktreeStarterPanel(props: {
                     }
                   }}
                 />
-              </View>
+              </View>}
 
               {/* 分支搜索与选择 */}
               {options ? (
@@ -353,7 +360,7 @@ export function WorktreeStarterPanel(props: {
                         testID="draft.worktreeConfigureEnv"
                         onPress={props.actions.onConfigureEnvironments}
                       >
-                        {tr("Manage")}
+                        {uiLocale() === "zh-CN" ? "配置环境" : "Configure environments"}
                       </Button>
                     ) : null}
                   </View>
@@ -518,6 +525,15 @@ export function WorktreeStarterPanel(props: {
               ) : null}
             </CardContent>
           </Card>
+        );
+        const anchor = props.anchor?.();
+        if (!anchor) return props.anchor ? null : content;
+        return (
+          <Overlay anchor={anchor} placement="top" align="end" offset={40} margin={12}
+            onPressOutside={() => props.onDismiss?.("outside-press")}
+            onCancel={() => props.onDismiss?.("escape-key")}>
+            <View class="w-[384px]">{content}</View>
+          </Overlay>
         );
       }}
     </View>

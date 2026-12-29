@@ -146,3 +146,28 @@ test("zh-CN renders localized tool panes, approval and settings, with nested Esc
   await app.keyboard.press("escape");
   await app.waitFor("id:closed");
 });
+
+test("AppShell routes the right worktree button to options before opening the settings window", async () => {
+  const app = await open("./StandaloneShellProbe.tsx", desktop);
+  await app.press("id:sidebar.projectNew/B");
+  await app.press("id:draft.envSettings");
+  await app.waitFor("worktree-options");
+  await app.waitFor("id:draft.worktreeBranch.main");
+  expect(app.windowIds().includes("native-settings")).toBe(false);
+  await app.press("id:draft.worktreeConfigureEnv");
+  await app.waitUntil(() => app.windowIds().includes("native-settings"));
+  await app.window("native-settings").pressClose();
+});
+
+test("AppShell keeps the optimistic first message during a shell update before create resolves", async () => {
+  const app = await open("./StandaloneShellProbe.tsx", { ...desktop, storage: { holdCreation: "yes" } });
+  await app.press("id:sidebar.projectNew/B");
+  await app.type("id:draft.composer.input", "Hello");
+  await app.waitUntil(() => app.enabled("id:draft.composer.send"));
+  await app.press("id:draft.composer.send");
+  expect(app.count("id:draft.preview")).toBe(1);
+  expect(app.count("id:draft.phase.busy")).toBe(0);
+  expect(app.value("id:draft.composer.input")).toBe("");
+  await app.press("id:release");
+  await app.waitFor("text:thread-new/Hello");
+});
