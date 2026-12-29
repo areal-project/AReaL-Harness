@@ -90,10 +90,8 @@ async function verifiedOrExitedShipIt(child, shipIt, actual) {
     const after = processes(
       await processList(["-p", String(child.pid), "-o", "pid=,ppid=,uid=,lstart=,comm="]),
     )[0];
-    if (!after || after.pid !== child.pid) return false;
-    // 内核路径缺失时只接受原进程已退出的证据，仍存活或无法解析均阻止安装。
-    if (missing) return !sameProcess(after, child);
-    return sameProcess(after, child) && after.executable === child.executable;
+    // UID 变化或 PID 复用不能证明占用已解除。缺少内核路径时只接受 ps 明确报告退出。
+    return !missing && sameProcess(after, child) && after?.executable === child.executable;
   } catch (error) {
     return processExited(error);
   }

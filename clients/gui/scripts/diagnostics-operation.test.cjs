@@ -514,15 +514,58 @@ test("Main samples lag only for visible workbenches or active diagnostics collec
   assert.equal(monitors(), 0);
 });
 
-test("Main lag samples exclude the hidden interval after resuming", async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "diagnostics-resume-"));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
-  // 录制器只初始化一次。单独加载并仅推进分钟采样器，保留原生直方图的真实时钟。
+function freshRecorder() {
+  // 录制器只初始化一次，单独加载以隔离每个测试的输出目录。
   const id = require.resolve("@areal/workbench/node/diagnostics");
   const cached = require.cache[id];
   delete require.cache[id];
   const recorder = require(id);
   require.cache[id] = cached;
+  return recorder;
+}
+
+test("blocked updater and quit events fit the NDJSON line limit with full-width IDs", async (t) => {
+  const mainRoot = await fs.mkdtemp(path.join(os.tmpdir(), "diagnostics-blockers-"));
+  t.after(() => fs.rm(mainRoot, { recursive: true, force: true }));
+  const recorder = freshRecorder();
+  recorder.start({ role: "main", root: mainRoot, version: "1.2.3" });
+  const blockers = Array.from({ length: 10 }, (_, i) => ({
+    pid: 0x7fffffff - i,
+    parent: 0x7fffffff - 10,
+    uid: 0xffffffff,
+    name: "AReaL Harness GUI",
+  }));
+  const failure = { code: "LIFECYCLE_BLOCKED", blockers };
+  await recorder.withOperation("updater", {}, async () => {
+    recorder.record({ type: "operation", name: "updater", outcome: "failed", ...failure });
+    recorder.record({
+      type: "quit-stage",
+      stage: "failed",
+      attempt: Number.MAX_SAFE_INTEGER,
+      elapsedMs: Number.MAX_SAFE_INTEGER,
+      ...failure,
+    });
+  });
+  const [run] = (await recorder.collect({ mainRoot })).runs;
+  assert.equal(run.health.invalidEvents, 0);
+  const log = await fs.readFile(path.join(mainRoot, run.header.runId, "events-0.ndjson"), "utf8");
+  const types = [];
+  for (const line of log.match(/.+\n/g)) {
+    const event = JSON.parse(line);
+    if (event.code !== failure.code) continue;
+    types.push(event.type);
+    assert.ok(Buffer.byteLength(line) <= 1024);
+    assert.ok(event.operationId && event.incidentId);
+    assert.deepEqual(event.blockers, blockers.slice(0, 6));
+  }
+  assert.deepEqual(types, ["operation", "quit-stage"]);
+});
+
+test("Main lag samples exclude the hidden interval after resuming", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "diagnostics-resume-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const recorder = freshRecorder();
+  // 仅推进分钟采样器，保留原生直方图的真实时钟。
   t.mock.timers.enable({ apis: ["setInterval"] });
   const { setTimeout: delay } = require("node:timers/promises");
   recorder.start({ role: "main", root, version: "1.2.3" });

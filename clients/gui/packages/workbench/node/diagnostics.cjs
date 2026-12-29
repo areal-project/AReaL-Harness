@@ -267,7 +267,8 @@ function alias(map, value, prefix) {
 function packageBlockers(blockers) {
   if (!Array.isArray(blockers)) return;
   const names = new Set(["areal", "areal-runtime", "ShipIt", "AReaL Harness GUI"]);
-  return blockers.slice(0, 10).flatMap((child) => {
+  // 为操作和故障 ID 留出空间，避免十位数的进程信息使整条事件超过 LINE_BYTES。
+  return blockers.slice(0, 6).flatMap((child) => {
     const pid = object(child) && integer(child.pid, 1, 0x7fffffff);
     if (!pid) return [];
     const parent = integer(child.parent, 0, 0x7fffffff);

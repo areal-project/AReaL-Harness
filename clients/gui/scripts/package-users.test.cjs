@@ -82,7 +82,7 @@ async function fixture(t, scenario = "main") {
   const lookups = [];
   const holder = {};
   const delays = [];
-  const holderRow = (time) => row(holder.executable, time, holder.uid, holder.parent);
+  const holderRow = (time, user = holder.uid) => row(holder.executable, time, user, holder.parent);
   let scans = 0;
   const original = childProcess.execFile;
   const fake = () => {};
@@ -166,7 +166,7 @@ async function fixture(t, scenario = "main") {
       };
     }
     if (holder.executable && holder.psError) throw holder.psError;
-    if (holder.executable) return { stdout: holderRow(holder.started) };
+    if (holder.executable) return { stdout: holderRow(holder.started, holder.afterUid) };
     if (args.at(-1).endsWith("args="))
       return { stdout: row(command, started, scenario === "uid" ? uid + 1 : uid), stderr: "" };
     return {
@@ -218,7 +218,8 @@ for (const scenario of [
   "persistent root",
   "gone before kernel",
   "live without kernel",
-  "replaced before kernel",
+  "same start but root without kernel",
+  "reused without kernel",
   "denied without kernel",
   "early",
   "foreign",
@@ -263,7 +264,8 @@ for (const scenario of [
     if (scenario === "gone before kernel") f.holder.psError = { code: 1, stderr: "" };
     if (scenario === "denied without kernel")
       f.holder.psError = { code: 1, stderr: "permission denied" };
-    if (scenario === "reused" || scenario === "replaced before kernel")
+    if (scenario === "same start but root without kernel") f.holder.afterUid = 0;
+    if (scenario === "reused" || scenario === "reused without kernel")
       f.holder.started = "Fri Oct 30 12:00:01 2026";
     if (scenario === "uid") f.holder.uid = process.getuid() + 1;
     if (scenario === "parent") f.holder.parent = process.pid;
@@ -325,15 +327,9 @@ for (const scenario of [
     await controller.check();
     assert.equal((await controller.download()).status, "ready");
     const result = await controller.install();
-    const allowed = [
-      "own",
-      "launchd",
-      "foreign",
-      "exited",
-      "alias",
-      "gone before kernel",
-      "replaced before kernel",
-    ].includes(scenario);
+    const allowed = ["own", "launchd", "foreign", "exited", "alias", "gone before kernel"].includes(
+      scenario,
+    );
     if (scenario === "launchd") assert.deepEqual(f.delays, [100, 100, 100]);
     if (scenario === "persistent root") assert.deepEqual(f.delays, [100, 100, 100, 100]);
     if (scenario === "cli") {
