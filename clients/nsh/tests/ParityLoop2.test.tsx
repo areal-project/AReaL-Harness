@@ -166,12 +166,12 @@ test("P2-6 & P2-8: Diagnostics has Back to General + deduplicated headings, and 
   await app.waitFor("id:settings.page.general");
 });
 
-test("P2-7: Tasks header omits hairline border and template cards wrap multi-line descriptions cleanly", async () => {
+test("P2-7: Tasks header has a one-point divider and template cards wrap multi-line descriptions cleanly", async () => {
   const app = await open("./visual/ProdTasksEmptyApp.tsx", desktop);
   await app.waitFor("id:tasks.titlebar");
   await app.waitFor("id:tasks.template.0");
   const barStyle = app.viewStyle("id:tasks.titlebar");
-  expect((barStyle?.borderWidths?.[2] ?? 0)).toBe(0);
+  expect(barStyle?.borderWidths?.[2]).toBe(1);
   const card = app.layout("id:tasks.template.0")!;
   expect(card.height).toBeGreaterThanOrEqual(84);
 });
