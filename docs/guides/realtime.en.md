@@ -60,4 +60,6 @@ Choose this profile for an endpoint where the client sends `session.start`. Veri
 
 Send one `append` every 40 ms at capture time with just `seq` and `audio` (640 samples, 1,280 bytes). The client sends `session.input_audio.append`. Local `written` with the same sequence number confirms completion of the WebSocket write. Remote consumption remains unknown. The profile rejects receipt windows, receipt timeouts, `playing`, `end`, `cancel` and `truncate`. The `delta` fields in `session.output_audio.delta` and `session.output_transcript.delta` contain assistant audio and text respectively. Never treat them as user input, tool authorization or playback approval. Unknown events fail the session.
 
+During streaming and close, the client validates and discards capability notices (`info` with `code=capabilities`) and duration updates (`session.usage.updated`). These notices grant no permissions and produce no media or business input.
+
 After `close`, the client discards late output. Check `session.closed`, `closed` and the exit status. Closing cannot prove drain, truncation or cancellation. This profile provides no response ownership or content approval. Validate the deployment separately using synthetic audio before integration.

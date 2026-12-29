@@ -82,6 +82,29 @@ async fn start_session(socket: &mut Socket, model: &str) -> Result<bool> {
     Ok(session.get("model").is_some())
 }
 
+// 只消费已确认的两种通知。能力描述是服务端文本，不参与授权、媒体或业务输入。
+fn notice(event: &Value) -> bool {
+    let Some(fields) = event.as_object() else {
+        return false;
+    };
+    if !event["event_id"].as_str().is_some_and(|s| !s.is_empty()) {
+        return false;
+    }
+    match event["type"].as_str() {
+        Some("info") => {
+            fields.len() == 4 && event["code"] == "capabilities" && event["message"].is_string()
+        }
+        Some("session.usage.updated") => {
+            fields.len() == 3
+                && event["usage"].as_object().is_some_and(|u| u.len() == 1)
+                && event["usage"]["seconds"]
+                    .as_f64()
+                    .is_some_and(|v| v.is_finite() && v >= 0.0)
+        }
+        _ => false,
+    }
+}
+
 fn output(event: &Value) -> Result<Value> {
     let delta = &event["delta"];
     match event["type"].as_str() {
@@ -112,7 +135,9 @@ async fn close(socket: &mut Socket) -> Result<()> {
             return Ok(());
         }
         // 挂断与下行可能交错，确认协议仍有效并丢弃所有迟到媒体。
-        output(&event)?;
+        if !notice(&event) {
+            output(&event)?;
+        }
     }
 }
 
@@ -149,7 +174,12 @@ pub async fn serve(mut start: Start, local: bool, rx: &mut Receiver) -> Result<(
                     .await.map_err(|_| "LIVE_TIMEOUT")?,
                 _ => return Err("BAD_COMMAND"),
             },
-            event = receive(&mut socket) => wire::emit(&output(&event?)?).await?,
+            event = receive(&mut socket) => {
+                let event = event?;
+                if !notice(&event) {
+                    wire::emit(&output(&event)?).await?;
+                }
+            },
         }
     }
 }

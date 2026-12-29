@@ -214,3 +214,37 @@ async fn disconnect_before_session_closed_is_incomplete() {
     s.close(None).await.unwrap();
     failed(c, "REMOTE_CLOSED").await;
 }
+
+#[tokio::test]
+async fn accepts_session_notices_without_exposing_their_text_or_treating_them_as_audio() {
+    let (mut c, mut s) = streaming().await;
+    let info = json!({"type":"info","event_id":"a","code":"capabilities","message":"private"});
+    let usage = json!({"type":"session.usage.updated","event_id":"b","usage":{"seconds":0.48}});
+    emit(&mut s, info).await;
+    emit(&mut s, usage.clone()).await;
+    let audio = json!({"type":"session.output_audio.delta","delta":"AAA="});
+    emit(&mut s, audio.clone()).await;
+    assert_eq!(c.get().await, audio);
+    c.send(json!({"type":"close"})).await;
+    assert_eq!(receive(&mut s).await, json!({"type":"session.close"}));
+    emit(&mut s, usage).await;
+    emit(&mut s, json!({"type":"session.closed"})).await;
+    assert_eq!(c.get().await, json!({"type":"session.closed"}));
+    assert_eq!(c.get().await, json!({"type":"closed"}));
+    c.exit(true).await;
+}
+
+#[tokio::test]
+async fn rejects_unrecognized_or_invalid_session_notices() {
+    for event in [
+        json!({"type":"info","event_id":"a","code":"other","message":"private"}),
+        json!({"type":"info","event_id":"a","code":"capabilities","message":false}),
+        json!({"type":"session.usage.updated","event_id":"b","usage":{"seconds":-1}}),
+        json!({"type":"session.usage.updated","event_id":"b","usage":{"seconds":"1"}}),
+        json!({"type":"session.usage.updated","event_id":"b","usage":{"seconds":1}, "action":"tool"}),
+    ] {
+        let (c, mut s) = streaming().await;
+        emit(&mut s, event).await;
+        failed(c, "BAD_LIVE_STATE").await;
+    }
+}

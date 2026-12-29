@@ -60,4 +60,6 @@ Live 服务在 Bearer 之外要求额外网关身份时，受信启动器可只�
 
 按采集节奏每 40 ms 提交一个 `append`，仅带 `seq` 和 `audio`（640 个采样，1,280 字节）。上行是 `session.input_audio.append`。本地 `written` 带同一序号，表示 WebSocket 写入完成。远端消费进度未知。此模式不接收回执窗口、回执超时、`playing`、`end`、`cancel` 或 `truncate`。下行 `session.output_audio.delta` 和 `session.output_transcript.delta` 的 `delta` 分别为助手音频和助手文本，不得作为用户输入、工具授权或播放许可。未知事件导致失败。
 
+会话期间和关闭时可收到能力通知（`info`，`code=capabilities`）与时长通知（`session.usage.updated`）。客户端校验结构后丢弃，通知不产生媒体或业务输入，也不授予新能力。
+
 发送 `close` 后丢弃迟到输出，核对 `session.closed`、`closed` 和进程状态。关闭不能证明排空、截断或取消成功。此模式不提供回复归属和业务审核，接入前应使用合成音频做独立验证。
