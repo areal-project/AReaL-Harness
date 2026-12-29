@@ -14,9 +14,6 @@ export const COMPOSER_CLUSTER_GAPS = {
 /** Send / Stop 按钮状态切换防抖阈值（ms），防止短轮次造成图标闪烁。 */
 export const ACTION_HYSTERESIS_MS = 250;
 
-/** 粘贴自动折叠为芯片的行数阈值（>12 行折叠，与 `#424` / Electron 保持一致）。 */
-export const PASTE_FOLD_LINE_THRESHOLD = 12;
-
 /** 按 Stage 2 语义 Token 与 0.5pt 细线构建主输入卡片外框样式（零硬编码色值）。 */
 export function composerCardStyle(
   scheme: "light" | "dark",
@@ -38,16 +35,6 @@ export function composerCardStyle(
     backgroundColor: surface.bg,
     boxShadow: [...surfaceShadows(scheme).composer],
     overflow: "hidden",
-  };
-}
-
-/** `<RichEditor>` 共享正文排版与内边距样式（完全消费 Stage 2 Token）。 */
-export function composerEditorStyle(_scheme: "light" | "dark"): ViewStyle {
-  return {
-    minHeight: 40,
-    maxHeight: 168,
-    paddingTop: 4,
-    paddingBottom: 4,
   };
 }
 

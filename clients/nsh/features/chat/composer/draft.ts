@@ -1,3 +1,4 @@
+import { rememberImage } from "./thumbnails";
 import { isConfirmedDefiniteRejection } from "../../../../client-ts/src/composer-session/index.ts";
 import { finishUpload } from "../drafts";
 import type {
@@ -718,6 +719,7 @@ export class DraftComposer {
       for (const file of draft.files ?? []) {
         if (this.disposed || this.shared.stopped || this.shared.revision !== revision) return;
         const uploaded = await this.host.actions!(identity).upload(file);
+        rememberImage(file, uploaded);
         this.shared.draft = finishUpload(this.shared.draft, file, uploaded);
         this.persistShared();
       }

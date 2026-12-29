@@ -1,10 +1,12 @@
+import { RichComposer, type ComposerRef } from "./RichComposer";
+import { composerFileDrop, prepareFiles, type ComposerFiles } from "./composer/fileInput";
 import { useLayerEntry } from "../../ui-kit/layerStack";
 import { composerSuggestions } from "./composer/suggestions";
 import { statusText, tr } from "../../shared/i18n";
 import { SessionBridge } from "areal-nsh-native";
-import { Text, View, cleanup, colorScheme, effect, signal, untracked, type InputRef, type ViewRef } from "nsh";
+import { Text, View, cleanup, colorScheme, effect, signal, untracked, type ViewRef } from "nsh";
 import { windowState } from "nsh/desktop";
-import { Button as BaseButton, Input } from "nsh/base";
+import { Button as BaseButton } from "nsh/base";
 import { Icon } from "nsh-icon";
 import { ArrowUp, Folder, GitFork, Laptop, Settings } from "nsh-icon-lucide";
 import {
@@ -30,7 +32,6 @@ import {
   ComposerModeChips,
   ComposerModeMenuPanel,
   ComposerModeMenuTrigger,
-  composerSubmitKeys,
   ComposerModelPopoverPanel,
   ComposerModelTrigger,
   ComposerPermissionPanel,
@@ -45,7 +46,6 @@ import {
   loadCatalog,
   modelAvailable,
   modelGroups,
-  paste,
   permissionMenu,
   triggerAt,
   type Candidate,
@@ -54,17 +54,14 @@ import {
   type ModelOption,
   type Project,
 } from "./composer/catalog";
-import { enterAction, Preferences } from "./composer/controller";
+import { Preferences } from "./composer/controller";
 import { DraftComposer, type DraftHandoffPayload } from "./composer/draft";
 import {
   MAX_ATTACHMENTS,
   catalogSupportsGoals,
-  MAX_ATTACHMENT_BYTES,
-  pastedImageToUpload,
   composeFinalMessageText,
   computeModeRestrictions,
   createPastedBlockId,
-  detectMiddlePaste,
   replaceTriggerRange,
   worktreePhaseMeta,
   type PastedBlock,
@@ -155,10 +152,10 @@ export function DraftComposerView(props: DraftComposerViewProps) {
   // `/` · `$` · `@` 触发与候选状态
   const cursorPos = signal(ctrl.draft.text.length);
   const dismissedTrigger = signal<string | null>(null);
-  const composerFocused = signal(false);
+  const fileDrop = composerFileDrop(event => void handlePickFiles(event));
   const chips = signal<SelectedReferenceChip[]>(initialChips);
   const pastedBlocks = signal<PastedBlock[]>(ctrl.draft.pastedBlocks ?? []);
-  let inputRef: InputRef | undefined;
+  let inputRef: ComposerRef | undefined;
   let disposed = false;
   useLayerEntry({
     kind: "popover",
@@ -422,7 +419,6 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     menuOpen: () => openOverlay() === "mode",
     target: () => ({ host: props.host, project: { ...props.project, serviceGeneration: props.currentGeneration?.() ?? props.project.serviceGeneration } }),
     threads: () => props.projectThreads ?? [],
-    focused: composerFocused,
     accept: item => handleSelectCandidate(item),
     dismiss: dismissSuggestions,
   });
@@ -435,32 +431,13 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     }
   };
 
-  const updateDraftText = (next: string, nextCursor?: number) => {
-    const prev = ctrl.draft.text;
-    // 检测一次性长文本粘贴（>200 字或 >=5 行）并仅折叠粘贴段，保留前后文并同步至 ctrl.draft.pastedBlocks。
-    const detected = detectMiddlePaste(prev, next);
-    if (detected) {
-      const parsed = paste(detected.inserted);
-      if (parsed.kind === "pasted-text") {
-        const nextBlocks: PastedBlock[] = [
-          ...pastedBlocks(),
-          { kind: "pasted-text", text: parsed.text, id: createPastedBlockId() },
-        ];
-        pastedBlocks.set(nextBlocks);
-        ctrl.change({ text: detected.kept, pastedBlocks: nextBlocks });
-        cursorPos.set(detected.cursor);
-        bump();
-        return;
-      }
-    }
-    ctrl.change({ text: next });
-    const pos = nextCursor ?? next.length;
-    cursorPos.set(pos);
+  const updateDraftText = (text: string, cursor: number) => {
+    if (text === ctrl.draft.text) return;
+    ctrl.change({ text });
+    cursorPos.set(cursor);
     dismissedTrigger.set(null);
     suggestions.index.set(0);
     bump();
-
-
   };
 
   const handleSelectCandidate = (item: Candidate, insert = false) => {
@@ -508,15 +485,18 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     bump();
   };
 
-  const handlePickFiles = async () => {
-    if (picking() || ctrl.phase === "creating" || ctrl.phase === "sending") return;
+  const handlePickFiles = async (event?: ComposerFiles) => {
+    if (picking() || isComposing() || ctrl.phase === "creating" || ctrl.phase === "sending" || ctrl.phase === "unknown") return;
     picking.set(true);
     error.set("");
     try {
-      const raw = await SessionBridge.pickUploads();
-      if (!raw || disposed) return;
-      const files: Upload[] = JSON.parse(raw);
       const existingCount = (ctrl.draft.files?.length ?? 0) + (ctrl.draft.attachments?.length ?? 0);
+      const { files, warning } = event
+        ? await prepareFiles(event, existingCount)
+        : { files: JSON.parse(await SessionBridge.pickUploads() ?? "[]") as Upload[], warning: "" };
+      if (disposed) return;
+      if (warning) error.set(warning);
+      if (!files.length) return;
       if (existingCount + files.length > MAX_ATTACHMENTS) throw Error(tr("Select up to 16 files"));
       const next = [...(ctrl.draft.files ?? []), ...files];
       ctrl.change({ files: next });
@@ -528,26 +508,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     }
   };
 
-  const handlePasteClipboardImage = async (img: File) => {
-    if (picking() || ctrl.phase === "creating" || ctrl.phase === "sending") return;
-    error.set("");
-    try {
-      const existingCount = (ctrl.draft.files?.length ?? 0) + (ctrl.draft.attachments?.length ?? 0);
-      if (existingCount >= MAX_ATTACHMENTS) {
-        error.set(tr("Select up to 16 files"));
-        return;
-      }
-      const upload = await pastedImageToUpload(img);
-      if (disposed) return;
-      ctrl.change({ files: [...(ctrl.draft.files ?? []), upload] });
-      bump();
-    } catch (e) {
-      if (!disposed) error.set(e instanceof Error ? e.message : String(e));
-    }
-  };
-
   const handleSubmit = async () => {
-    if (disposed || isComposing() || checking()) return;
+    if (disposed || picking() || isComposing() || checking()) return;
     if (
       ctrl.phase === "unknown" ||
       ctrl.submissions.pending ||
@@ -663,17 +625,6 @@ export function DraftComposerView(props: DraftComposerViewProps) {
 
   const horizontalPadding = () =>
     transcriptHorizontalPadding(windowState()?.contentBounds.size.width ?? 1120);
-
-  const submitKeys = composerSubmitKeys((modified) => {
-    if (suggestions.press("Enter")) return;
-    const action = enterAction(
-      { key: "Enter", metaKey: modified, isComposing: isComposing() },
-      sendShortcut(),
-    );
-    if (action === "send") {
-      void handleSubmit();
-    }
-  });
 
   return (
     <View
@@ -1192,6 +1143,9 @@ export function DraftComposerView(props: DraftComposerViewProps) {
         {/* 圆角 20pt 草稿输入卡 */}
         <View
           testID="draft.composer.card"
+          onFileDragEnter={fileDrop.enter}
+          onFileDragLeave={fileDrop.leave}
+          onFileDrop={fileDrop.drop}
           ref={bindCard}
           onLayout={e => cardWidth.set(e.bounds.size.width)}
           style={{
@@ -1208,6 +1162,9 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             gap: 0,
           }}
         >
+          {() => fileDrop.highlighted() ? (
+            <View testID="composer.dropHighlight" class="pointer-events-none absolute inset-0 rounded-[20px] border-2 border-primary" />
+          ) : null}
           <ComposerChipStrip
             chips={chips}
             pastedBlocks={pastedBlocks}
@@ -1260,60 +1217,26 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             }}
           />
 
-          <Input
-            ref={(node) => {
-              inputRef = node;
-            }}
-            pasteMaxSize={MAX_ATTACHMENT_BYTES}
-              onPaste={event => {
-                if (event.tooLarge.length) error.set(tr("Clipboard image exceeds 16 MiB limit"));
-                const image = event.files.find(file => file.type.startsWith("image/"));
-                if (image) void handlePasteClipboardImage(image);
-              }}
-              testID="draft.composer.input"
-            role="textbox"
+          <RichComposer
+            ref={node => { inputRef = node; }}
+            testID="draft.composer.input"
             accessibilityLabel={tr("New conversation message")}
-            multiline
-            submitBehavior={sendShortcut() === "enter" ? "submit" : "newline"}
-            placeholder={tr("Describe the task, @ to reference files, / for commands")}
-            value={(() => {
-              void tick();
-              return ctrl.draft.text;
-            })()}
-            onSelectionChange={selectionChanged}
-            onChange={(event) => updateDraftText(event.value)}
-            onCompositionChange={(event) => isComposing.set(event.composing)}
-            onKeyDown={(event) => {
-              if (isComposing()) return;
-              if (suggestions.press(event.key)) return;
-              if (event.key === "Escape" && openOverlay() !== "none") {
-                openOverlay.set("none");
-                return;
-              }
-              const action = enterAction(
-                {
-                  key: event.key,
-                  isComposing: isComposing(),
-                  shiftKey: event.modifiers?.shift,
-                  metaKey: event.modifiers?.platform,
-                  ctrlKey: event.modifiers?.control,
-                },
-                sendShortcut(),
-              );
-              if (action === "send") {
-                void handleSubmit();
-              }
+            value={() => { tick(); return ctrl.draft.text; }}
+            change={updateDraftText}
+            composing={active => isComposing.set(active)}
+            onSelection={selectionChanged}
+            suggestions={{ open: () => Boolean(activeTrigger()), press: suggestions.press, cursor: cursorPos }}
+            onEscape={() => openOverlay.set("none")}
+            onFoldPaste={text => {
+              const next: PastedBlock[] = [...pastedBlocks(), { kind: "pasted-text", text, id: createPastedBlockId() }];
+              pastedBlocks.set(next);
+              ctrl.change({ pastedBlocks: next });
+              bump();
+              return true;
             }}
-            onFocus={() => { composerFocused.set(true); submitKeys.focus(); }}
-            onBlur={() => { composerFocused.set(false); submitKeys.blur(); }}
-            onSubmit={submitKeys.submit}
-            style={{
-              minHeight: 44,
-              paddingTop: 4,
-              paddingBottom: 4,
-              fontSize: tokens.typography.body,
-              color: surfacePalette(colorScheme()).text,
-            }}
+            onFiles={event => void handlePickFiles(event)}
+            sendShortcut={sendShortcut()}
+            submit={() => void handleSubmit()}
           />
 
           {/* 底部工具栏：左侧自适应折行控件组，右侧主发送按钮常驻右端不折行 */}

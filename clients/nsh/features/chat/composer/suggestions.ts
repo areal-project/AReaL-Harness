@@ -1,4 +1,4 @@
-import { cleanup, effect, keymap, signal, untracked } from "nsh";
+import { cleanup, effect, signal, untracked } from "nsh";
 import type { ShellHostAdapter } from "../types";
 import { candidates, catalogEntries, loadEntries, searchFiles, type Candidate, type Project, triggerAt } from "./catalog";
 
@@ -9,7 +9,6 @@ export function composerSuggestions(options: {
   menuOpen?: () => boolean;
   target: () => { host: ShellHostAdapter; project: Project; threadId?: string } | undefined;
   threads: () => { threadId: string; title: string }[];
-  focused: () => boolean;
   accept: (item: Candidate) => void;
   dismiss: () => void;
 }) {
@@ -108,13 +107,6 @@ export function composerSuggestions(options: {
     if (rows.length) index.set((index() + (key === "ArrowUp" ? -1 : 1) + rows.length) % rows.length);
     return true;
   }
-  // 原生输入框会先消费箭头和 Tab。仅在候选打开且输入框持有焦点时接管这些键。
-  effect(() => {
-    if (!options.focused() || !options.trigger()) return;
-    for (const [binding, key] of [["up", "ArrowUp"], ["down", "ArrowDown"], ["tab", "Tab"], ["enter", "Enter"], ["escape", "Escape"]]) {
-      keymap.bind(binding, () => press(key), { when: "always", forFocus: true });
-    }
-  });
   return {
     items, index, press, truncated, noFiles,
     errors: () => [...new Set([...catalogErrors(), fileError()].filter(Boolean))],

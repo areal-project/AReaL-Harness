@@ -164,7 +164,6 @@ mount(() => {
         change={(v) => draft.set(v)}
         composing={() => {}}
         submit={() => {}}
-        pick={() => {}}
         onFoldPaste={(text) => {
           folded.set([...folded(), text]);
           return true;

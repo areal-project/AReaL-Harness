@@ -1,185 +1,193 @@
-import { tr } from "../../shared/i18n";
-import { cleanup, Clipboard, colorScheme, effect, signal, View } from "nsh";
+import { cleanup, Clipboard, effect, signal } from "nsh";
 import {
-  createRichEditor,
-  RichEditor,
-  RichEditorPlugin,
-  setTextSelection,
-  starterKit,
-  undo,
+  baseKeymap, command, createRichEditor, history, keymap, redo, RichEditor, RichEditorPlugin,
+  setTextSelection, undo, type RichEditorRef,
 } from "nsh/base";
-import { SurfaceButton } from "../../ui-kit/SurfacePrimitives";
-import { tokens } from "../../ui-kit/desktopTokens";
-import { composerEditorStyle, PASTE_FOLD_LINE_THRESHOLD } from "./composerLook";
-import { tokensForDraft } from "./composerState";
+import { tr } from "../../shared/i18n";
+import { layerStack } from "../../ui-kit/layerStack";
+import { paste } from "./composer/catalog";
+import { enterAction } from "./composer/controller";
+import type { ComposerFiles } from "./composer/fileInput";
+import { MAX_ATTACHMENT_BYTES } from "./composer/uiHelpers";
 import { selectionMade, shownSelection } from "./shownSelection";
 
+export type ComposerRef = {
+  focus(): void;
+  blur(): void;
+  setSelection(start: number, end?: number): void;
+};
+
 export type RichComposerProps = {
+  ref?: (ref: ComposerRef | undefined) => void;
   value: () => string;
-  change: (value: string, cursor?: number) => void;
+  change: (value: string, cursor: number) => void;
   suggestions?: { open: () => boolean; press: (key: string) => boolean; cursor: () => number };
   onSelection?: (range: { start: number; end: number }) => void;
   composing: (active: boolean) => void;
-  submit: () => void;
-  pick: () => void;
-  focus?: number;
+  submit: (busy?: "queue" | "steer") => void;
+  busy?: "queue" | "steer";
+  sendShortcut?: "enter" | "modifier" | "mod+enter";
+  testID?: string;
+  accessibilityLabel?: string;
   placeholder?: string;
-  /** 当外部检测到超过 12 行粘贴时回调折叠为芯片，返回 true 表示已折叠消费。 */
+  editable?: boolean;
+  disabled?: boolean;
+  onEscape?: () => void;
+  onHistory?: (direction: "up" | "down") => void;
+  onFiles?: (event: ComposerFiles) => void;
   onFoldPaste?: (text: string) => boolean;
-  /** 键盘焦点的聚焦/失焦通知（用于主卡片描边与全局快捷键协同）。 */
   onFocusChange?: (focused: boolean) => void;
-  /** 仅在显式探针/演示模式下展示内联 token/Undo 调试条。 */
-  showTokenBar?: boolean;
-  /** 可注入剪贴板写入函数，供无头测试验证 `etaCopyAround` 跨 `NSView` ⌘C 行为。 */
-  writeClipboard?: (text: string) => Promise<void>;
+  writeClipboard?: (text: string) => Promise<unknown>;
 };
 
-/** 判断粘贴文本是否达到自动折叠芯片阈值（>12 行）。 */
-export function shouldFoldRichPaste(text: string): boolean {
-  return text.split(/\r\n?|\n/).length > PASTE_FOLD_LINE_THRESHOLD;
+export function shouldFoldRichPaste(text: string) {
+  return paste(text).kind === "pasted-text";
 }
 
-/**
- * 原生 `<RichEditor>`（Rust ProseMirror）主聊天编辑器：
- * - 内置 `etaCopyAround` 跨 `NSView` `⌘C` 焦点守卫：当用户刚在上方 Timeline `<TextView>` 拖选文本时，
- *   按 `⌘C` 直接复制外部选区，不被编辑器吞掉或抢走焦点；
- * - 内置 `arealPaste` 粘贴钩子：`>12` 行粘贴可回调折叠为芯片；
- * - 支持 `@` / `/` 快捷触发、IME 组合态保护与 Stage 2 语义排版样式。
- */
-export function RichComposer(props: RichComposerProps) {
-  const ownSelection = signal(0);
-  const writeClipboard =
-    props.writeClipboard ?? ((text: string) => Clipboard.writeText(text));
+// 组合结束和同一次确认键可能分两次到达。吞掉尾随 Enter，也不把它回交给默认换行命令。
+export function imeGuard(now = () => performance.now()) {
+  let marked = false;
+  let ended = -Infinity;
+  return {
+    update(active: boolean) {
+      if (marked && !active) ended = now();
+      marked = active;
+    },
+    blocked(native: boolean, enter = false) {
+      return native || marked || (enter && now() - ended < 30);
+    },
+  };
+}
 
-  const keys = new RichEditorPlugin("candidates");
-  const submit = new RichEditorPlugin("send");
-  const pastePlugin = new RichEditorPlugin("areal-paste").handlePaste((_slice, clipboard) => {
-    const text = clipboard.text ?? "";
-    if (!text) return false;
-    if (props.onFoldPaste && shouldFoldRichPaste(text)) {
-      return props.onFoldPaste(text);
-    }
-    return false;
-  });
+// 纯文本的每个换行在文档里对应前后两个段落边界。
+function position(text: string, offset: number) {
+  const prefix = text.slice(0, Math.max(0, offset));
+  return prefix.length + prefix.split("\n").length;
+}
+
+export function RichComposer(props: RichComposerProps) {
+  const ime = imeGuard();
+  const editable = () => props.editable !== false && !props.disabled;
+  const ownSelection = signal(0);
   const copyAround = new RichEditorPlugin("eta-copy-around").captureKeys(["Mod-c"], () => {
     const shown = shownSelection();
-    if (shown) void writeClipboard(shown.read()).catch(() => {});
+    if (!shown || shown.made <= ownSelection()) return false;
+    const write = props.writeClipboard ?? ((text: string) => Clipboard.writeText(text));
+    void write(shown.read()).catch(() => {});
   });
-
-  // 与 eta/apps/client/src/components/eta-editor/editor.tsx 保持一致：
-  // 仅当 Timeline 外部选区晚于编辑器自身选区产生时接管 Mod-c。
   effect(() => {
     const shown = shownSelection();
     copyAround.capturing = Boolean(shown && shown.made > ownSelection());
   });
-
-  const editor = createRichEditor({
-    content: props.value(),
-    format: "text",
-    // plugins 按序决定优先级：etaCopyAround -> arealPaste -> candidates/send -> starterKit。
-    plugins: [copyAround, pastePlugin, keys, submit, starterKit()],
+  const fold = new RichEditorPlugin("areal-paste").handlePaste((_slice, clipboard) => {
+    if (!editable() || ime.blocked(editor.composing)) return true;
+    const text = clipboard.text ?? "";
+    return shouldFoldRichPaste(text) && Boolean(props.onFoldPaste?.(text));
   });
-
-  let marked = false;
-  function cursor() {
-    return editor.textBetween(0, editor.selection.head, "\n").length;
-  }
-  keys.captureKeys(["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"], key => {
-    if (!marked && !editor.composing) props.suggestions?.press(key);
-  });
-  submit.captureKeys(["Enter"], () => {
-    if (!marked && !editor.composing && !props.suggestions?.open()) {
-      props.change(editor.getText(), cursor());
-      props.submit();
-    }
-  });
-  const syncKeys = () => {
-    const open = Boolean(props.suggestions?.open());
-    keys.capturing = !marked && open;
-    submit.capturing = !marked && !open;
-  };
-  effect(syncKeys);
-
-  effect(() => {
-    if (props.focus) editor.focus();
-  });
-
-  // 输入法提交时，组合态会先于原生文档变更。仅同步外部草稿变更，避免回写旧值。
+  const keys = new RichEditorPlugin("submit-keys");
   let synced = props.value();
+  const end = position(synced, synced.length);
+  const editor = createRichEditor({
+    content: synced,
+    selection: { type: "text", anchor: end, head: end },
+    format: "text",
+    // 消息按纯文本发送，避免 Markdown 输入规则吞掉用户输入的列表符和代码围栏。
+    plugins: [copyAround, fold, keys, keymap({
+      "Shift-Enter": command("splitBlock"), "Mod-z": undo(), "Mod-Shift-z": redo(),
+    }), baseKeymap(), history()],
+  });
+  const cursor = () => editor.textBetween(0, editor.selection.head, "\n").length;
+  function publish() {
+    if (ime.blocked(editor.composing)) return;
+    const text = editor.getText();
+    if (text === synced) return;
+    synced = text;
+    props.change(text, cursor());
+  }
+  keys.captureKeys(["Enter", "Mod-Enter", "Tab", "Escape", "ArrowUp", "ArrowDown"], key => {
+    if (!editable() || ime.blocked(editor.composing, key.endsWith("Enter"))) return true;
+    if (key === "Escape" && layerStack.top()) {
+      layerStack.dismissTop("escape-key");
+      return true;
+    }
+    if (props.suggestions?.open()) return props.suggestions.press(key === "Mod-Enter" ? "Enter" : key);
+    if (key === "Escape") {
+      if (!props.onEscape) return false;
+      props.onEscape();
+      return true;
+    }
+    if (key === "ArrowUp" || key === "ArrowDown") {
+      if (!props.onHistory || editor.getText().includes("\n")) return false;
+      props.onHistory(key === "ArrowUp" ? "up" : "down");
+      return true;
+    }
+    if (key === "Tab") return false;
+    const action = enterAction({ key: "Enter", metaKey: key === "Mod-Enter" },
+      props.sendShortcut === "mod+enter" ? "modifier" : props.sendShortcut ?? "enter", props.busy);
+    if (action === "newline") return editor.run(command("splitBlock"));
+    publish();
+    if (action !== "ignore") props.submit(action === "send" ? undefined : action);
+    return true;
+  });
+  keys.capturing = true;
+  // 切换会话时回焦请求可能和视图一起挂载。通过视图引用发送命令，此时编辑会话尚未关联原生视图。
+  let view: RichEditorRef | undefined;
+  const ref: ComposerRef = {
+    focus: () => view?.focus(),
+    blur: () => view?.blur(),
+    setSelection(start, end = start) {
+      const text = editor.getText();
+      editor.run(setTextSelection(position(text, start), position(text, end)));
+    },
+  };
+  props.ref?.(ref);
   effect(() => {
     const value = props.value();
-    if (marked || editor.composing || value === synced) return;
+    if (value === synced || ime.blocked(editor.composing)) return;
     synced = value;
     if (value !== editor.getText()) {
       editor.setContent(value, "text");
-      if (props.suggestions) {
-        const prefix = value.slice(0, props.suggestions.cursor());
-        editor.run(setTextSelection(prefix.length + prefix.split("\n").length));
-      }
+      ref.setSelection(props.suggestions?.cursor() ?? value.length);
     }
   });
-
   cleanup(() => {
+    props.ref?.(undefined);
     editor.dispose();
     keys.dispose();
-    submit.dispose();
-    pastePlugin.dispose();
+    fold.dispose();
     copyAround.dispose();
   });
-
   return (
-    <View style={{ width: "100%", gap: 4 }}>
-      <RichEditor
-        editor={editor}
-        testID="composer.input"
-        role="textbox"
-        accessibilityLabel={tr("Message")}
-        placeholder={props.placeholder ?? tr("Describe the task, @ to reference files, / for commands")}
-        style={composerEditorStyle(colorScheme())}
-        onFocus={() => props.onFocusChange?.(true)}
-        onBlur={() => props.onFocusChange?.(false)}
-        onSelectionChange={() => {
-          const sel = editor.selection;
-          if (sel && sel.anchor !== sel.head) {
-            ownSelection.set(selectionMade());
-          }
-          if (sel && !marked && !editor.composing) {
-            const end = cursor();
-            props.onSelection?.({ start: sel.anchor === sel.head ? end : -1, end });
-          }
-        }}
-        onCompositionChange={(e) => {
-          marked = e.composing;
-          syncKeys();
-          props.composing(marked);
-          if (!marked) props.change(editor.getText(), cursor());
-        }}
-        onChange={() => {
-          if (marked || editor.composing) return;
-          const text = editor.getText();
-          synced = text;
-          props.change(text, cursor());
-        }}
-      />
-      {props.showTokenBar ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
-          {() =>
-            tokensForDraft(props.value()).map((token) => (
-              <SurfaceButton
-                label={token.label}
-                onPress={() => {
-                  if (marked || editor.composing) return;
-                  const prefix = props.value().slice(0, token.start);
-                  const start = 1 + prefix.length + prefix.split("\n").length - 1;
-                  editor.run(setTextSelection(start, start + token.label.length));
-                  editor.focus();
-                }}
-              />
-            ))
-          }
-          <SurfaceButton label={tr("Undo")} onPress={() => editor.run(undo())} />
-        </View>
-      ) : null}
-    </View>
+    <RichEditor
+      ref={node => { view = node; }}
+      editor={editor}
+      testID={props.testID ?? "composer.input"}
+      role="textbox"
+      accessibilityLabel={props.accessibilityLabel ?? tr("Message")}
+      accessibilityState={{ disabled: !editable() }}
+      editable={editable()}
+      placeholder={props.placeholder ?? tr("Describe the task, @ to reference files, / for commands")}
+      class="w-full min-h-[40px] max-h-[168px] py-1"
+      pasteMaxSize={MAX_ATTACHMENT_BYTES}
+      onPasteFiles={({ paste }) => {
+        if (editable() && !ime.blocked(editor.composing)) props.onFiles?.(paste);
+      }}
+      onFocus={() => props.onFocusChange?.(true)}
+      onBlur={() => props.onFocusChange?.(false)}
+      onSelectionChange={() => {
+        const sel = editor.selection;
+        if (sel.anchor !== sel.head) ownSelection.set(selectionMade());
+        if (!ime.blocked(editor.composing)) {
+          const end = cursor();
+          props.onSelection?.({ start: sel.anchor === sel.head ? end : -1, end });
+        }
+      }}
+      onCompositionChange={({ composing }) => {
+        ime.update(composing);
+        props.composing(composing);
+        if (!composing) publish();
+      }}
+      onChange={publish}
+    />
   );
 }
