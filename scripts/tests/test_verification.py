@@ -25,7 +25,10 @@ spec.loader.exec_module(verification)
 class ReleasePythonTests(unittest.TestCase):
     def test_release_imports_without_tomllib(self):
         for module in (
+            "set-version",
+            "check-nsh-version",
             "verification",
+            "release-source",
             "package",
             "release-artifacts",
             "release-smoke",
@@ -40,7 +43,8 @@ class ReleasePythonTests(unittest.TestCase):
                         "-S",
                         "-c",
                         "import importlib, sys; sys.modules['tomllib'] = None; "
-                        "importlib.import_module(sys.argv[1])",
+                        "module = importlib.import_module(sys.argv[1]); "
+                        "sys.exit(module.main() if sys.argv[1] == 'check-nsh-version' else 0)",
                         module,
                     ],
                     cwd=ROOT / "scripts",

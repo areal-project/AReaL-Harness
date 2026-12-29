@@ -2495,7 +2495,7 @@ export function createOrdinaryHostWsAdapter(
           pendingCommand ? { pages: [], pendingCommand } : undefined,
           methods.includes("browser.runtime.status"),
           browserInteractiveV1,
-          { principal: owner, gatewayGeneration: generation },
+          { principal: owner, gatewayGeneration: generation, connectionId: identity.connectionId },
           hostSupportsRecoveryAction,
           resume?.key === browserKey ? resume.page : undefined,
         );

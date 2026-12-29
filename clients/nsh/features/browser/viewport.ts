@@ -1,3 +1,4 @@
+import { downloadAttachment } from "../../shared/attachmentDownloads";
 import { SessionBridge } from "areal-nsh-native";
 import type {
   BrowserAck,
@@ -237,6 +238,7 @@ export function classifyBrowserUnknown(payload: unknown): BrowserUnknownClassifi
 }
 
 export type BrowserViewportIdentity = {
+  connectionId?: string;
   principal?: string;
   gatewayGeneration?: string;
 };
@@ -1523,7 +1525,13 @@ export class Viewport {
     };
   }
 
-  private async freeze(ack: Ack, rev: number) {
+  private freeze(ack: Ack, rev: number) {
+    const id = this.identity?.connectionId;
+    return id ? downloadAttachment(id, () => this.readCapture(ack, rev)) : this.readCapture(ack, rev);
+  }
+
+  private async readCapture(ack: Ack, rev: number) {
+    if (rev !== this.revision) throw Error("Capture changed");
     const { captureId, mediaRef: uri, width, height } = ack;
     if (
       !captureId ||

@@ -80,6 +80,12 @@ import { windowChannel } from "../features/terminal/windowChannel";
 import { TerminalPane, type TerminalChannelLike } from "../features/terminal/TerminalPane";
 import { ReviewPane } from "../features/diff/Review";
 import { FilesPane } from "../features/files/FilesPane";
+import type {
+  ExternalFileOps,
+  StreamFileTarget,
+  StreamReviewTarget,
+} from "../features/files/fileRouting";
+import type { fetchHostWorkspaceMedia } from "../features/chat/hostMedia";
 import { SidePane, type SidePaneObserver } from "../features/side/SidePane";
 import {
   createSideChatStore,
@@ -233,6 +239,8 @@ export type AppShellProps = {
   demo: boolean;
   pickUploads?: () => Promise<string>;
   pickProjectlessDirectory?: () => Promise<string | null>;
+  hostMediaLoader?: typeof fetchHostWorkspaceMedia;
+  externalFileOps?: ExternalFileOps;
   manageObserver?: AppShellManageObserver;
   browserObserver?: AppShellBrowserObserver;
   sideObserver?: AppShellSideObserver;
@@ -511,6 +519,23 @@ export function AppShell(props: AppShellProps) {
   );
   const sidebarCollapsed = signal(false);
   const inspectorMode = signal<"changes" | "browser" | "side" | "files" | "swarm">("changes");
+  const filesTarget = signal<StreamFileTarget | null>(null);
+  const reviewTarget = signal<StreamReviewTarget | null>(null);
+  let targetRequestSeq = 0;
+  const fileSelection = { id: 0 };
+  function threadFileOps(target: Target): ExternalFileOps {
+    const key = keyOf(target);
+    return {
+      ...props.externalFileOps,
+      selection: fileSelection,
+      current: () => !!active() && keyOf(active()!) === key && !draftTarget(),
+      resolveRoot: async () => {
+        if (!host.resolveWorkspace) throw Error("Workspace unavailable");
+        return host.resolveWorkspace(target.projectId, target.threadId);
+      },
+    };
+  }
+  let lastTargetThreadKey = "";
   const browserOpen = () => inspectorMode() === "browser";
   const sideOpen = () => inspectorMode() === "side";
   const terminalOpen = signal(false);
@@ -827,9 +852,23 @@ export function AppShell(props: AppShellProps) {
     initialSkillBinding?: SkillDraftBinding;
   } | null>(null);
   const threadVisible = () => surfaceOwner() === "chat" && !draftTarget() && !!active();
+  effect(() => {
+    const current = active();
+    const nextKey = current ? keyOf(current) : "";
+    if (nextKey !== lastTargetThreadKey) {
+      lastTargetThreadKey = nextKey;
+      fileSelection.id++;
+      untracked(() => {
+        filesTarget.set(null);
+        reviewTarget.set(null);
+      });
+    }
+  });
   function enterDraft(draft: NonNullable<ReturnType<typeof draftTarget>>) {
     // 草稿首发前 active 仍指向原线程，不能继续展示旧文件或保留另一项目的终端。
     batch(() => {
+      filesTarget.set(null);
+      reviewTarget.set(null);
       if (inspectorMode() === "files") inspectorOpen.set(false);
       if (active()?.projectId !== draft.project.projectId) terminalOpen.set(false);
       draftTarget.set(draft);
@@ -3428,6 +3467,20 @@ export function AppShell(props: AppShellProps) {
                 inspectorMode.set("side");
                 inspectorOpen.set(true);
               }}
+              workspaceRoot={activeGroup()?.project.workspace}
+              hostMediaLoader={props.hostMediaLoader}
+              externalFileOps={threadFileOps(target)}
+              onOpenFile={(filePath, line) => {
+                filesTarget.set({ path: filePath, line, requestId: ++fileSelection.id });
+                inspectorMode.set("files");
+                inspectorOpen.set(true);
+              }}
+              onOpenReview={(turnId, filePath) => {
+                fileSelection.id++;
+                reviewTarget.set({ turnId, path: filePath, requestId: ++targetRequestSeq });
+                inspectorMode.set("changes");
+                inspectorOpen.set(true);
+              }}
               findOpen={findOpen()}
               findStepSignal={step()}
               onFindOpen={() => {
@@ -3871,7 +3924,17 @@ export function AppShell(props: AppShellProps) {
           );
           if (inspectorMode() === "files") {
             return target && project
-              ? <FilesPane host={host} target={target} project={project} close={() => inspectorOpen.set(false)} />
+              ? (
+                  <FilesPane
+                    host={host}
+                    target={target}
+                    project={project}
+                    targetFile={filesTarget}
+                    hostMediaLoader={props.hostMediaLoader}
+                    externalFileOps={threadFileOps(target)}
+                    close={() => inspectorOpen.set(false)}
+                  />
+                )
               : <SurfaceButton label={tr("Close files")} onPress={() => inspectorOpen.set(false)} />;
           }
           if (sideOpen()) {
@@ -3917,6 +3980,7 @@ export function AppShell(props: AppShellProps) {
                 target={target}
                 project={project}
                 turns={turns()}
+                targetReview={reviewTarget}
                 close={() => inspectorOpen.set(false)}
                 onSendComments={(batch) =>
                   activeComposer?.instance === activeChatInstanceId &&

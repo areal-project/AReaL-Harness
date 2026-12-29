@@ -1,8 +1,8 @@
 import { statusText, tr } from "../../shared/i18n";
 import { Text, View, colorScheme, effect, untracked } from "nsh";
-import { DiffView } from "nsh/base";
+import { Button as BaseButton, DiffView } from "nsh/base";
 import { Icon } from "nsh-icon";
-import { ChevronDown, ChevronRight, FileDiff, FileText, RefreshCw } from "nsh-icon-lucide";
+import { ChevronDown, ChevronRight, FileDiff, FileText, GitCompareArrows, RefreshCw } from "nsh-icon-lucide";
 import { Badge, Button, Spinner } from "nsh-longbridge";
 import { calmNoticeColors, iconClassFor } from "../../ui-kit/design";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
@@ -18,6 +18,8 @@ export type TurnFileSummaryCardProps = {
   workflow: ExistingThreadWorkflow;
   summaryCache: KeyedStore<LoadState<TurnFileSummary>>;
   expandedFiles: KeyedStore<boolean>;
+  onOpenFile?: (path: string, line?: number) => void;
+  onOpenReview?: (turnId: string, path?: string) => void;
 };
 
 /**
@@ -187,10 +189,23 @@ export function TurnFileSummaryCard(props: TurnFileSummaryCardProps) {
                 </Text>
                 {summary.partial ? <Badge variant="warning">{tr("Partial")}</Badge> : null}
               </View>
-              <Button variant="ghost" size="xs" onPress={loadSummary} accessibilityLabel={tr("Refresh changed files")}>
-                <Icon icon={RefreshCw} size={12} class={iconClassFor(scheme, "muted")} />
-                {tr("Refresh")}
-              </Button>
+              <View class="flex-row items-center gap-1">
+                {props.onOpenReview ? (
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    testID={`turn.files.review.${props.turnId}`}
+                    onPress={() => props.onOpenReview?.(props.turnId)}
+                  >
+                    <Icon icon={GitCompareArrows} size={12} class={iconClassFor(scheme, "default")} />
+                    {tr("View in Changes")}
+                  </Button>
+                ) : null}
+                <Button variant="ghost" size="xs" onPress={loadSummary} accessibilityLabel={tr("Refresh changed files")}>
+                  <Icon icon={RefreshCw} size={12} class={iconClassFor(scheme, "muted")} />
+                  {tr("Refresh")}
+                </Button>
+              </View>
             </View>
 
             {summary.notice ? (
@@ -243,20 +258,34 @@ export function TurnFileSummaryCard(props: TurnFileSummaryCardProps) {
                           gap: tokens.spacing.xs,
                         }}
                       >
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
-                          <Icon icon={FileText} size={13} class={iconClassFor(scheme, "muted")} />
-                          <Text
-                            style={{
-                              flex: 1,
-                              fontSize: tokens.typography.meta,
-                              color: palette.text,
-                              numberOfLines: 1,
-                              textOverflow: "ellipsis",
-                            }}
+                        {props.onOpenFile ? (
+                          <BaseButton
+                            testID={`turn.file.open.${props.turnId}.${idx}`}
+                            accessibilityLabel={tr("Open {0} in Files", file.path)}
+                            class="flex-1 flex-row items-center gap-1.5 rounded px-1 py-0.5 hover:bg-muted focus-visible:border focus-visible:border-ring"
+                            onPress={() => props.onOpenFile?.(file.path)}
                           >
-                            {file.path}
-                          </Text>
-                        </View>
+                            <Icon icon={FileText} size={13} class={iconClassFor(scheme, "muted")} />
+                            <Text class="flex-1 text-xs text-foreground truncate">
+                              {file.path}
+                            </Text>
+                          </BaseButton>
+                        ) : (
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+                            <Icon icon={FileText} size={13} class={iconClassFor(scheme, "muted")} />
+                            <Text
+                              style={{
+                                flex: 1,
+                                fontSize: tokens.typography.meta,
+                                color: palette.text,
+                                numberOfLines: 1,
+                                textOverflow: "ellipsis",
+                              }}
+                            >
+                              {file.path}
+                            </Text>
+                          </View>
+                        )}
                         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                           {/* Host 协议仅确认 status="changed"，严格展示 changed，禁止推断新增或删除。 */}
                           <Badge variant="outline">{file.status}</Badge>
@@ -278,6 +307,16 @@ export function TurnFileSummaryCard(props: TurnFileSummaryCardProps) {
                           >
                             {`−${file.deletions}`}
                           </Text>
+                          {props.onOpenReview ? (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              testID={`turn.file.review.${props.turnId}.${idx}`}
+                              onPress={() => props.onOpenReview?.(props.turnId, file.path)}
+                            >
+                              {tr("Review")}
+                            </Button>
+                          ) : null}
                           <Button
                             variant="ghost"
                             size="xs"

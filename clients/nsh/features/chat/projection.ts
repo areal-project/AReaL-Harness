@@ -249,6 +249,15 @@ function citationProse(text: string, media: AttachmentView[]) {
 function messageParts(item: TimelineItem) {
   return item.content?.filter((part): part is ContentPart => typeof part !== "string");
 }
+export function conversationPreview(item: TimelineItem, turnId: string, uri?: string): PreviewTarget | undefined {
+  if (!uri || !/^areal:\/\/blob\/[a-f0-9]{64}$/.test(uri)) return undefined;
+  const source = item.historySource;
+  const artifact = source
+    ? { turnId: source.turnId, itemId: source.itemId, sourceThreadId: source.threadId }
+    : { turnId, itemId: item.id };
+  return artifact.turnId && artifact.itemId ? { uri, artifact } : { uri };
+}
+
 export function attachments(item: TimelineItem, turnId: string): AttachmentView[] {
   const agent = item.type === "agentMedia";
   const parts: ContentPart[] =
@@ -261,10 +270,7 @@ export function attachments(item: TimelineItem, turnId: string): AttachmentView[
       const uri = p.uri ?? p.url;
       return {
         ...p,
-        preview:
-          uri && /^areal:\/\/blob\/[a-f0-9]{64}$/.test(uri)
-            ? { uri, ...(agent && { artifact: { turnId, itemId: item.id } }) }
-            : undefined,
+        preview: conversationPreview(item, turnId, uri),
       };
     });
 }
