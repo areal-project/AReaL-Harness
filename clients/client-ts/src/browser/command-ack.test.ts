@@ -40,6 +40,29 @@ for (const path of ["direct", "recovery"] as const) {
   check("wrong selection", { ...select, expectedPageIdArg: "p3" }, selected, "invalid");
   check("missing selected page", select, { ...selected, pages: [page] }, "invalid");
   check("foreign tab", select, { ...selected, pages: [tab, { ...page, sessionId: "other" }] }, "invalid");
+  const capture = { target, commandId: "id", method: "browser.capture", expectedFence: state.fence };
+  const pick = { ...capture, method: "browser.select", op: "pick" };
+  const blocked = { ...success, admissionState: "rejected", error: { code: "CAPTURE_BLOCKED", message: "blocked" } } as const;
+  const newer = { ...state, revision: 7, fence: { ...state.fence, documentGeneration: 5, controlEpoch: 9 } };
+  check("blocked capture after update", capture, blocked, "rejected", newer);
+  check("blocked pick after update", pick, blocked, "rejected", newer);
+  const image = { ...success, captureId: "pic", mime: "image/png", mediaRef: "areal://blob/" + "a".repeat(64),
+    width: 640, height: 480 } as const;
+  check("capture", capture, image, "accepted", state);
+  for (const key of ["captureId", "mime", "mediaRef", "width", "height"] as const) {
+    check("capture missing " + key, capture, { ...image, [key]: undefined }, "invalid", state);
+  }
+  const selection = { ...success, selectionId: "selection", rect: { x: 1, y: 2, width: 3, height: 4 } };
+  check("pick", pick, selection, "accepted", state);
+  check("pick missing rect", pick, { ...selection, rect: undefined }, "invalid", state);
+  check("pick missing id", pick, { ...selection, selectionId: undefined }, "invalid", state);
+  check("cancel", { ...pick, op: "cancel" }, success, "accepted", state);
+  const closeTab = { ...navigate, op: "closeTab", wasTabChange: true };
+  const closed = { ...success, method: closeTab.method, op: closeTab.op, pages: [],
+    state: { ...state, owner: "closed", phase: "closed", cleanupConfirmed: true } as const };
+  check("last tab closed", closeTab, closed, "accepted");
+  check("cleanup with open page", closeTab, { ...closed, pages: [page] }, "invalid");
+  check("cleanup before closed", closeTab, { ...closed, state: { ...closed.state, phase: "closing" } }, "invalid");
   const close = { ...navigate, method: "browser.close", op: undefined };
   check("unconfirmed close", close, success, "invalid");
   const lost = { commandId: "id", admissionState: "unknown", submissionUnknown: true,

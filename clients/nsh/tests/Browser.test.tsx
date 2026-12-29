@@ -2257,6 +2257,48 @@ for (const [reason, invalid] of [
   });
 }
 
+for (const path of ["direct", "recovery"]) {
+  test("Browser settles a " + path + " CAPTURE_BLOCKED rejection after a newer update", async () => {
+    const { rpc } = fixture({ owner: "human" });
+    const newer = { ...humanState, revision: 4, fence: { ...fence, documentGeneration: 2, controlEpoch: 3 } };
+    const writes: string[] = [];
+    const vp = new Viewport(target, async <T,>(method: string, params: Record<string, unknown>, id?: string) => {
+      const blocked = { commandId: id ?? params.commandId, admissionState: "rejected", submissionUnknown: false,
+        error: { code: "CAPTURE_BLOCKED" }, state: { ...humanState, revision: 3 } };
+      if (method === "browser.select") {
+        writes.push(id!);
+        vp.event({ event: "browser.updated", subscriptionId: "1", sequence: 1, cause: "control", state: newer });
+        if (path === "recovery") throw Error("Disconnected");
+        return blocked as T;
+      }
+      if (method === "command.read") {
+        expect(params.commandId).toBe(writes[0]);
+        return { commandId: writes[0], method: "browser.select", browserResult: blocked } as T;
+      }
+      if (method === "browser.control.release") {
+        expect(params.fence).toEqual(newer.fence);
+        return { commandId: id, admissionState: "accepted", submissionUnknown: false,
+          state: { ...agentState, revision: 5, fence: { ...newer.fence, controlEpoch: 4 } } } as T;
+      }
+      return rpc<T>(method, params, id);
+    });
+    await vp.open("");
+    const pick = vp.command("browser.select", { op: "pick", captureId: "pic", point: { x: 1, y: 2 } });
+    if (path === "direct") {
+      await expect(pick).rejects.toThrow("CAPTURE_BLOCKED");
+    } else {
+      await expect(pick).rejects.toThrow("Disconnected");
+      expect(vp.view.pendingCommand?.state).toBe("unknown");
+      expect((await vp.checkPendingCommand())?.error?.code).toBe("CAPTURE_BLOCKED");
+    }
+    expect(vp.view.pendingCommand).toBe(undefined);
+    expect(vp.view.state).toEqual(newer);
+    await vp.command("browser.control.release");
+    expect(vp.view.state?.owner).toBe("agent");
+    expect(writes.length).toBe(1);
+  });
+}
+
 test("Browser ignores a direct success across disconnect and a late read after the next write", async () => {
   const { rpc } = fixture({ owner: "human" });
   const writes: string[] = [];

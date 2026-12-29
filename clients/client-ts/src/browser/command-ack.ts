@@ -68,7 +68,7 @@ function matchesSuccess(pending: BrowserCommandExpectation, ack: BrowserCommandA
     if (!Array.isArray(ack.pages) || !ack.pages.every(p => sameBrowserSession(fence.page, p)) ||
         (!cleanupConfirmed && !ack.pages.some(p => samePage(fence.page, p))) ||
         (op === "selectPage" && fence.page.pageId !== pending.expectedPageIdArg)) return false;
-    if (cleanupConfirmed) return op === "closeTab";
+    if (cleanupConfirmed) return op === "closeTab" && phase === "closed" && ack.pages.length === 0;
   }
   if (phase !== "ready" || cleanupConfirmed !== false || (owner !== "agent" && owner !== "human")) return false;
   if (pending.expectedOwner && owner !== pending.expectedOwner) return false;
@@ -91,9 +91,9 @@ export function browserCommandOutcome(
   const { commandId, method, op } = pending;
   const { state, admissionState, submissionUnknown } = ack;
   if ((path === "direct" || ack.commandId !== undefined) && ack.commandId !== commandId) return "invalid";
-  if ((ack.method !== undefined && ack.method !== method) || (ack.op !== undefined && ack.op !== op) ||
-      (state && !matchesState(pending, state, current))) return "invalid";
+  if ((ack.method !== undefined && ack.method !== method) || (ack.op !== undefined && ack.op !== op)) return "invalid";
   if (admissionState === "accepted") {
+    if (state && !matchesState(pending, state, current)) return "invalid";
     if (submissionUnknown !== false) return "unknown";
     if (path === "direct" && method.endsWith(".command") && (!op || ack.method !== method || ack.op !== op)) return "invalid";
     return state && matchesSuccess(pending, ack, state) ? "accepted" : "invalid";
@@ -103,7 +103,7 @@ export function browserCommandOutcome(
   const page = pending.expectedFence?.page;
   if (method !== "browser.close" && page && sameTarget(page.target, pending.target) &&
       ack.commandId === commandId && ack.error?.code !== "CONTROL_BUSY" &&
-      (!current || samePage(page, current.fence.page)) && (!state || samePage(page, state.fence.page)) &&
+      (!current || samePage(page, current.fence.page)) && (!state || samePage(page, state.fence?.page)) &&
       (state?.cleanupConfirmed === true || ack.error?.code === "PROVIDER_LOST" || state?.phase === "failed")) return "dead";
   return submissionUnknown === false && ["rejected", "notFound", "failed"].includes(admissionState)
     ? "rejected" : "unknown";
