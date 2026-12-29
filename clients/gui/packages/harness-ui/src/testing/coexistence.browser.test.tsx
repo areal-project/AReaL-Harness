@@ -98,7 +98,11 @@ test("dense toolbar, settings dialog and table coexist at 360px", async () => {
   expect(inspectComposerToolbar(host.querySelector("#dense")!).violations).toEqual([]);
   await audit();
   await page.getByRole("button", { name: "编辑" }).click();
-  await expect.element(page.getByRole("dialog")).toBeVisible();
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog).toBeVisible();
+  // 入场过渡中弹窗已可见，axe 会按当时的透明度合成文字和背景色。
+  await expect.element(dialog).not.toHaveAttribute("data-starting-style");
+  await expect.element(dialog).toHaveStyle({ opacity: "1" });
   await audit();
   await userEvent.keyboard("{Escape}");
   await expect.element(page.getByRole("button", { name: "编辑" })).toHaveFocus();
