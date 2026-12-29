@@ -177,6 +177,14 @@ test("partial or foreign outbox records never lock a valid local draft or recall
       revision: 3,
     });
   }
+  const recorded = {
+    text: "recording",
+    attachments: [{ type: "audio", name: "sample.wav", mimeType: "audio/wav", url: "areal://blob/" + "a".repeat(64) }],
+  };
+  const pendingAudio = { ...valid, message: recorded };
+  expect(await load(pendingAudio, recorded)).toEqual({
+    text: "next", revision: 3, deferred: pendingAudio, recalled: recorded,
+  });
   expect(await load(valid, message)).toEqual({
     text: "next",
     revision: 3,
