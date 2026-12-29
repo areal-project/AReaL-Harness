@@ -1,7 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, globSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  accessSync,
+  constants,
+  globSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(import.meta.dirname, "..");
@@ -117,16 +126,69 @@ export function measure(file, source) {
   return counts;
 }
 
-export function checkBudget(counts, budget) {
+export function checkBudget(counts, budget, options = {}) {
+  const { strictRatchet = false } = options;
   for (const [metric, value] of Object.entries(counts)) {
     if (!(value <= budget[metric]))
       throw Error(metric + " increased: " + value + " > " + budget[metric]);
   }
+  const lowered = Object.keys(counts).filter((key) => counts[key] < budget[key]);
+  if (lowered.length) {
+    const message = "Lower verification/style-budget.json to " + JSON.stringify(counts);
+    if (strictRatchet) throw Error(message);
+    return { lowered, message };
+  }
+  return { lowered: [], message: null };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+function writeBudgetAtomic(budgetPath, counts) {
+  const payload = JSON.stringify(counts, null, 2) + "\n";
+  const tempPath = join(
+    dirname(budgetPath),
+    `.${basename(budgetPath)}.${process.pid}.${randomUUID()}.tmp`,
+  );
+  try {
+    writeFileSync(tempPath, payload, "utf8");
+    renameSync(tempPath, budgetPath);
+  } catch (error) {
+    rmSync(tempPath, { force: true });
+    throw error;
+  }
+}
+
+export function parseStyleCliArgs(argv) {
+  let strictRatchet = false;
+  let writeRatchet = false;
+  let cwd = root;
+  let budgetPath = join(import.meta.dirname, "style-budget.json");
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--strict-ratchet") {
+      strictRatchet = true;
+    } else if (arg === "--write-ratchet" || arg === "--ratchet") {
+      writeRatchet = true;
+    } else if (arg === "--root") {
+      const value = argv[++i];
+      if (!value) throw Error("Missing value for --root");
+      cwd = resolve(value);
+    } else if (arg === "--budget") {
+      const value = argv[++i];
+      if (!value) throw Error("Missing value for --budget");
+      budgetPath = resolve(value);
+    } else {
+      throw Error("Unknown argument: " + arg);
+    }
+  }
+  if (strictRatchet && writeRatchet) {
+    throw Error("Cannot combine --strict-ratchet with --write-ratchet/--ratchet");
+  }
+  return { strictRatchet, writeRatchet, cwd, budgetPath };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { strictRatchet, writeRatchet, cwd, budgetPath } = parseStyleCliArgs(process.argv.slice(2));
   const files = globSync("**/*.{ts,tsx}", {
-    cwd: root,
+    cwd,
     exclude: [
       "**/target/**",
       "**/node_modules/**",
@@ -136,7 +198,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       "**/*.d.ts",
     ],
   }).sort();
-  const diagnostics = lint(files);
+  const diagnostics = lint(files, cwd);
   for (const d of diagnostics) {
     const { line, column } = d.labels[0].span;
     console.error(d.filename + ":" + line + ":" + column, d.code, d.message);
@@ -144,13 +206,25 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (diagnostics.length) process.exitCode = 1;
   const counts = { styles: 0, layoutNumbers: 0, overlaps: 0 };
   for (const file of files) {
-    const metrics = measure(file, readFileSync(join(root, file), "utf8"));
+    const metrics = measure(file, readFileSync(join(cwd, file), "utf8"));
     for (const key of Object.keys(counts)) counts[key] += metrics[key];
   }
   console.log("NSH style:", files.length, "files,", diagnostics.length, "errors", counts);
-  const budget = JSON.parse(readFileSync(join(import.meta.dirname, "style-budget.json"), "utf8"));
-  checkBudget(counts, budget);
-  // 每次减少都要同步收紧上限，避免后续改动重新用掉已经消除的存量。
-  if (Object.keys(counts).some((key) => counts[key] < budget[key]))
-    throw Error("Lower verification/style-budget.json to " + JSON.stringify(counts));
+  const budget = JSON.parse(readFileSync(budgetPath, "utf8"));
+  const { lowered, message } = checkBudget(counts, budget, { strictRatchet });
+  if (lowered.length) {
+    if (writeRatchet) {
+      if (!diagnostics.length) {
+        writeBudgetAtomic(budgetPath, counts);
+        console.log("Updated style budget:", budgetPath, JSON.stringify(counts));
+      }
+    } else {
+      // 默认仅告警不阻断，避免各 PR 同时改 style-budget.json 制造合并冲突；由周期任务用 --write-ratchet 统一收紧。
+      console.warn(
+        "WARN:",
+        message,
+        "(warning-only by default; run with --write-ratchet to update or --strict-ratchet to fail)",
+      );
+    }
+  }
 }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, writeFile, mkdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -247,4 +247,40 @@ test("published component contracts retain known document links after flattening
       "```",
     ].join("\n"),
   );
+});
+
+test("ui-web standalone CSS build is byte-deterministic and skips unchanged rewrites", async (t) => {
+  const { buildStandaloneCss, canonicalizeStandaloneCss, writeIfChangedAtomic } =
+    await import("../packages/ui-web/scripts/build-css.mts");
+  const root = await mkdtemp(join(tmpdir(), "areal-ui-css-determinism-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  // 1. 顺序无关的 @property / @keyframes 乱序输入归一化为同一字节序列。
+  const permutedA = canonicalizeStandaloneCss(
+    ".a{color:red}@property --z{syntax:'*';inherits:false}@property --a{syntax:'*';inherits:false}@keyframes aui-b{to{opacity:1}}@keyframes aui-a{to{opacity:0}}",
+  );
+  const permutedB = canonicalizeStandaloneCss(
+    ".a{color:red}@keyframes aui-a{to{opacity:0}}@property --a{syntax:'*';inherits:false}@keyframes aui-b{to{opacity:1}}@property --z{syntax:'*';inherits:false}",
+  );
+  assert.equal(permutedA, permutedB);
+
+  // 2. 连续两次完整生成 dist/styles.css 产出完全一致的 SHA-256，且第二次不改写 inode/mtime。
+  const outputPath = join(root, "dist/styles.css");
+  const first = await buildStandaloneCss({ outputPath });
+  assert.equal(first.written, true);
+  const statAfterFirst = await stat(outputPath, { bigint: true });
+
+  const second = await buildStandaloneCss({ outputPath });
+  assert.equal(second.written, false);
+  assert.equal(second.sha256, first.sha256);
+  assert.equal(Buffer.compare(Buffer.from(second.code), Buffer.from(first.code)), 0);
+  const statAfterSecond = await stat(outputPath, { bigint: true });
+  assert.equal(statAfterSecond.ino, statAfterFirst.ino);
+  assert.equal(statAfterSecond.mtimeNs, statAfterFirst.mtimeNs);
+
+  // 3. 内容变化时原子替换且不残留临时文件。
+  const updated = await writeIfChangedAtomic(outputPath, Buffer.from("/* updated */"));
+  assert.equal(updated.written, true);
+  assert.equal(await readFile(outputPath, "utf8"), "/* updated */");
+  assert.deepEqual(await readdir(join(root, "dist")), ["styles.css"]);
 });

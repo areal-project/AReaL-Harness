@@ -3652,11 +3652,19 @@ class CiContracts(unittest.TestCase):
     def test_portable_consumers_preserve_verified_ui_without_task_cache(self):
         plan, _ = self.gate_fixture(("clients/gui/renderer/src/App.tsx",))
         suites = {
+            "portable:design-build": "design:build",
             "gui-design-contracts": "verify:design",
             "gui-types": "typecheck",
             "gui-public": "verify:ci",
         }
-        names = ["gui-check", *suites, "gui-regressions"]
+        names = [
+            "gui-check",
+            "gui-design-contracts",
+            "gui-types",
+            "gui-public",
+            "gui-regressions",
+            "portable:design-build",
+        ]
         consumers = [item for item in plan["items"] if item["id"] in names]
         self.assertEqual([item["id"] for item in consumers], names)
         scripts = json.loads((ROOT / "clients/gui/package.json").read_text())["scripts"]
@@ -3673,6 +3681,9 @@ class CiContracts(unittest.TestCase):
                 )
                 path.parent.mkdir(parents=True)
                 path.write_text("producer")
+            design_out = root / "clients/gui/dist/design-system/design-system.html"
+            design_out.parent.mkdir(parents=True)
+            design_out.write_text("<html></html>")
             ui = preflight.artifacts({"id": "portable:ui"}, root)
             build = {
                 "identity": preflight.verification_evidence.current_identity(plan),
@@ -3684,7 +3695,9 @@ class CiContracts(unittest.TestCase):
 
             def run(command, **kwargs):
                 # 本地脚本默认构建依赖。模拟无缓存时重建产生不同字节。
-                if command[3:] in (["run", script] for script in suites.values()):
+                if command[3:] in (["run", script] for script in suites.values()) or command[
+                    3:
+                ] in ([script] for script in suites.values()):
                     (root / next(iter(ui))).write_text("rebuilt")
                 return subprocess.CompletedProcess(command, 0)
 
