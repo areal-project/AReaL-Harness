@@ -4,17 +4,20 @@ import { surfacePalette } from "../ui-kit/desktopTokens";
 const desktop = { platform: "macos" as const, colorScheme: "light" as const, width: 1280, height: 900 };
 
 test("Sidebar hover keeps selection distinct and restores its fill", async () => {
-  const app = await open("../verification/Demo.tsx", desktop);
-  const thread = "id:sidebar.thread/proj-stage0/thread-stage0";
+  const app = await open("./visual/ProdNativeTasksApp.tsx", desktop);
+  const thread = "id:sidebar.thread/proj-areal/thread-main";
+  const other = "id:sidebar.thread/proj-areal/thread-task-101";
   await app.waitFor(thread);
+  await app.press(thread);
+  await app.waitFor("Loaded thread thread-main");
   for (const scheme of ["light", "dark"] as const) {
     await app.setColorScheme(scheme);
     const p = surfacePalette(scheme);
     await app.hover(thread);
     expect(app.viewStyle(thread)?.backgroundColor).toBe(p.navSelectedHover);
-    await app.hover(thread + "-alt");
+    await app.hover(other);
     expect(app.viewStyle(thread)?.backgroundColor).toBe(p.navSelected);
-    expect(app.viewStyle(thread + "-alt")?.backgroundColor).toBe(p.navHover);
+    expect(app.viewStyle(other)?.backgroundColor).toBe(p.navHover);
   }
 });
 
