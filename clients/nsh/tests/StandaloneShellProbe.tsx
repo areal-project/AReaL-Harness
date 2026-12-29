@@ -67,7 +67,11 @@ host.request = async <T,>(method: string, params?: Record<string, unknown>) => {
       }] }],
     } as T;
   }
-  if (params?.command === "workspace") record("review", params);
+  if (params?.command === "workspace") {
+    const req = params.request as { operation?: string } | undefined;
+    if (req?.operation === "list") return { path: "", truncated: false, total: 0, entries: [] } as T;
+    if (req?.operation === "review") record("review", params);
+  }
   return { files: [] } as T;
 };
 let release: () => void;

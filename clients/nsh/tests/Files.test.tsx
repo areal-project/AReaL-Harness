@@ -24,7 +24,7 @@ test("file queries bind source, generation, thread and project alias, rejecting 
 test("Files opens lazy folders and reads only bounded text in the active thread", async () => {
   const app = await open("./StandaloneShellProbe.tsx", { platform: "macos", width: 1180, height: 820 });
   await app.waitFor("Loaded thread thread-main");
-  await app.press("id:files.toggle");
+  await app.press("id:workbench.toggle");
   await app.waitFor("src");
   expect(app.count("hello.ts")).toBe(0);
   await app.press("src");
@@ -52,7 +52,7 @@ test("Files clears a failed listing after collapsing and successfully expanding 
     platform: "macos", width: 1180, height: 820, storage: { failFirstListing: "yes" },
   });
   await app.waitFor("Loaded thread thread-main");
-  await app.press("id:files.toggle");
+  await app.press("id:workbench.toggle");
   await app.waitFor("src");
   await app.press("src");
   const error = "Could not list src. Refresh to retry.";
@@ -69,11 +69,12 @@ test("switching to a different project draft unmounts the previous workspace and
   await app.press("id:terminal.toggle");
   await app.press("id:terminal.add");
   await app.waitFor("id:terminal.tab.2");
-  await app.press("id:files.toggle");
+  await app.press("id:workbench.toggle");
   await app.waitFor("src");
   await app.press("src");
   await app.press("hello.ts");
   await app.waitFor("id:files.editor");
+  await app.setViewport(1480, 820);
   await app.press("id:sidebar.projectNew/B");
   await app.waitFor("id:draft.composer.input");
   expect(app.count("id:files.editor")).toBe(0);

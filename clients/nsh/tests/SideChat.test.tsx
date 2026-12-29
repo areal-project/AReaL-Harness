@@ -1017,7 +1017,8 @@ test("(e) SideChatController persists requestId before start, never resends on l
 async function sendInSidePane(storage: Record<string, string>) {
   const app = await open("./SideChatProbe.tsx", { platform: "macos", width: 1180, height: 760, storage });
   await app.waitFor("Main baseline loaded");
-  await app.press("id:side.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.side");
   await app.waitFor("id:side.composer.input");
   await app.type("id:side.composer.input", "Question");
   await app.press("id:side.composer.send");
@@ -1083,7 +1084,8 @@ test("(b)(d) AppShell SidePane preserves main streaming/draft/Find focus, enforc
   expect(app.value("id:composer.input")).toBe("Main draft stays intact");
 
   // 打开 Side Chat 面板。
-  await app.press("id:side.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.side");
   await app.waitFor("id:side.pane");
 
   // (d) 默认态收起上下文且不堆叠 Read-only / Derived 工程术语；展开上下文抽屉后核实策略标签且绝不展示 New Executable 按钮。
@@ -1738,7 +1740,8 @@ test("R1 [P1-5][P1-8] AppShell preserves selected activeSideId (#2) and New draf
   await app.waitFor("seeded-two");
 
   // 打开 Side Chat，默认选中第 1 条，展开相关讨论抽屉后手动切换到第 2 条讨论。
-  await app.press("id:side.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.side");
   await app.waitFor("id:side.pane");
   await app.waitFor("Explain derived context");
   await app.press("id:side.context.toggle");
@@ -3811,7 +3814,8 @@ test("[R1 P2-2 & P2-4] SidePane never shows unavailable during normal send and r
       height: 760,
     });
     await app.waitFor("Main baseline loaded");
-    await app.press("id:side.toggle");
+    await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.side");
     await app.waitFor("id:side.pane");
 
     // 正常输入并发送期间绝不把 sending 误渲染为 Side Chat unavailable 故障卡。
@@ -4164,3 +4168,39 @@ test("a replacement close in storage prevents removal by an earlier cleanup rece
   expect(owner.getExecutableThreads()[0].threadId).toBe("child");
   await ctrl.dispose();
 });
+
+for (const prior of ["discussion", "new"]) {
+  test("confirmed /side replaces the parent selection after " + prior, async () => {
+    const app = await open("./SideChatProbe.tsx", { platform: "macos", width: 1440, height: 900 });
+    await app.waitFor("Main baseline loaded");
+    await app.press("id:probe.seed.two");
+    await app.press("id:workbench.toggle");
+    await app.press("id:workbench.tab.side");
+    await app.waitFor("Explain derived context");
+    await app.press("id:side.context.toggle");
+    await app.press("id:side.discussion.thread-side-2");
+    await app.waitFor("Second side answer");
+    if (prior === "new") {
+      await app.press("id:side.new");
+      await app.press("id:probe.arm.drop");
+    }
+    await app.press("id:workbench.tab.files");
+    await app.type("id:composer.input", "/side explain context");
+    await app.press("id:composer.send");
+    if (prior === "new") {
+      await app.waitFor("id:composer.sideRecover");
+      await app.press("id:composer.sideRecover");
+    }
+    await app.waitUntil(() => app.accessibility("id:workbench.tab.side")?.selected === true);
+    await app.press("id:probe.report.counts");
+    expect(app.texts("id:probe.status").join("")).toContain("lastWatch=thread-side-1");
+    await app.waitFor("Side answer baseline");
+    await app.press("id:probe.disconnect");
+    await app.waitFor("disconnected-conn-2");
+    await app.waitFor("Side answer baseline");
+    await app.press("id:probe.report.counts");
+    expect(app.texts("id:probe.status").join("")).toContain(
+      "start=1 recover=" + (prior === "new" ? "1" : "0") + " lastWatch=thread-side-1",
+    );
+  });
+}

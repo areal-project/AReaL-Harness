@@ -69,7 +69,8 @@ test("P1-2: Projectless empty workbench shows Work outside a project composer, P
   expect(collapseBtn.x).toBeGreaterThanOrEqual(72);
   expect(app.texts()).toContain("Work outside a project");
   expect(app.texts()).toContain("Plugins");
-  // Empty workbench keeps top-right utility chrome clean (no 4 disabled thread-only toggles)
+  // Empty workbench keeps top-right utility chrome clean (no disabled thread-only toggles)
+  expect(app.count("id:workbench.toggle")).toBe(0);
   expect(app.count("id:changes.toggle")).toBe(0);
   expect(app.count("id:terminal.toggle")).toBe(0);
   expect(app.count("id:side.toggle")).toBe(0);

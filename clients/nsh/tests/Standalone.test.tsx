@@ -72,7 +72,7 @@ test("a shell snapshot arriving before session.create preserves the owner throug
   await app.press("id:chat.trajectory.close");
   await app.press("id:sidebar.projectNew/B");
   await app.waitFor("id:draft.composer.input");
-  for (const toggle of ["terminal.toggle", "changes.toggle"]) expect(app.enabled("id:" + toggle)).toBe(false);
+  for (const toggle of ["terminal.toggle", "workbench.toggle"]) expect(app.enabled("id:" + toggle)).toBe(false);
   await app.type("id:draft.composer.input", "Hello");
   await app.waitUntil(() => app.accessibility("id:draft.composer.send")?.disabled === false);
   await app.press("id:draft.composer.send");
@@ -80,7 +80,8 @@ test("a shell snapshot arriving before session.create preserves the owner throug
   await app.waitFor("id:draft.composer.view", { state: "gone" });
   expect(app.count("id:chat.error")).toBe(0);
   await app.press("id:terminal.toggle");
-  await app.press("id:changes.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.changes");
   await app.waitFor("thread-new/Hello,start/B/thread-new,review/B/thread-new");
 });
 
