@@ -1987,6 +1987,7 @@ fn is_expected_retirement(
     id: &str,
     preparation: bool,
     generation: Option<&str>,
+    refreshing: bool,
 ) -> bool {
     if host.admission().is_err() {
         return true;
@@ -1999,7 +2000,7 @@ fn is_expected_retirement(
     let Some(slot) = slots.get(id) else {
         return true;
     };
-    if matches!(slot.state.as_str(), "stopped" | "stopping") {
+    if !refreshing && matches!(slot.state.as_str(), "stopped" | "stopping") {
         return true;
     }
     if let Some(generation) = generation
@@ -2022,10 +2023,25 @@ async fn project(host: Rc<Host>, id: String) -> WorkerExit {
         .get(&id)
         .and_then(|slot| slot.service.as_ref())
         .map(|service| service.identity.generation.clone());
-    match project_inner(host.clone(), &id, preparation, &mut current_generation).await {
+    let mut refreshing = false;
+    match project_inner(
+        host.clone(),
+        &id,
+        preparation,
+        &mut current_generation,
+        &mut refreshing,
+    )
+    .await
+    {
         Ok(()) => WorkerExit::Retired,
         Err(error) => {
-            if is_expected_retirement(&host, &id, preparation, current_generation.as_deref()) {
+            if is_expected_retirement(
+                &host,
+                &id,
+                preparation,
+                current_generation.as_deref(),
+                refreshing,
+            ) {
                 WorkerExit::Retired
             } else {
                 WorkerExit::Failed {
@@ -2043,6 +2059,7 @@ async fn project_inner(
     id: &str,
     preparation: bool,
     current_generation: &mut Option<String>,
+    refreshing: &mut bool,
 ) -> Result<()> {
     let registration = host
         .slots
@@ -2130,7 +2147,13 @@ async fn project_inner(
         let mut changes = host.changes.subscribe();
         loop {
             if !session.current(&host) {
-                if is_expected_retirement(&host, id, preparation, current_generation.as_deref()) {
+                if is_expected_retirement(
+                    &host,
+                    id,
+                    preparation,
+                    current_generation.as_deref(),
+                    *refreshing,
+                ) {
                     session.close_reason("project_retired_or_mode_changed");
                     return Ok(());
                 }
@@ -2141,7 +2164,10 @@ async fn project_inner(
                 // 回调等待旧连接关闭，重启由项目连接任务完成，不随旧 socket 取消。
                 let refresh = drain_refresh(&host, &session).await?;
                 drop(guard);
+                // 换代本身会停止旧代，重启失败时不能据此判定为正常退役。
+                *refreshing = true;
                 restart(&host, id, refresh).await?;
+                *refreshing = false;
                 break;
             }
             tokio::select! {

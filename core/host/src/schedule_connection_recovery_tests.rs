@@ -6,11 +6,12 @@ use tokio::{
     net::{TcpListener, UnixListener},
 };
 
-struct Boundary {
-    host: Rc<Host>,
+pub(super) struct Boundary {
+    pub(super) host: Rc<Host>,
     service: Service,
     statuses: Rc<Cell<usize>>,
-    initialized: Rc<Cell<usize>>,
+    pub(super) stops: Rc<RefCell<Vec<String>>>,
+    pub(super) initialized: Rc<Cell<usize>>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
     _locks: Vec<File>,
     _root: tempfile::TempDir,
@@ -24,7 +25,7 @@ impl Drop for Boundary {
     }
 }
 
-async fn boundary(first_status_delay: Duration) -> Boundary {
+pub(super) async fn boundary(first_status_delay: Duration) -> Boundary {
     boundary_with_launch(first_status_delay, |_| None).await
 }
 
@@ -125,6 +126,7 @@ async fn boundary_with_launch(
                     let result=match value["method"].as_str().unwrap() {
                         "initialize"=>{initialized.set(initialized.get()+1);json!({"capabilities":{}})},
                         "areal/server/status" if model.is_some()=>json!({"configuration":{"modelRevision":model}}),
+                        "areal/server/status" | "areal/server/drain" => json!({"restartSafe":true}),
                         "areal/capabilities" | "areal/task/host/ready"=>json!({}),
                         "areal/model/list"=>json!({"data":[{"providerId":"fixture","modelId":"fixture"}]}),
                         other=>panic!("unexpected shared request {other}"),
@@ -137,12 +139,15 @@ async fn boundary_with_launch(
     let unix = UnixListener::bind(storage::control_socket(&directory).unwrap()).unwrap();
     let statuses = Rc::new(Cell::new(0));
     let counts = statuses.clone();
+    let stops = Rc::new(RefCell::new(Vec::new()));
+    let observed = stops.clone();
     let current = service.clone();
     let control = tokio::task::spawn_local(async move {
         let mut clients = JoinSet::new();
         loop {
             let (mut stream, _) = unix.accept().await.unwrap();
             let service = current.clone();
+            let observed = observed.clone();
             let attempt = counts.get();
             counts.set(attempt + 1);
             clients.spawn_local(async move {
@@ -151,18 +156,38 @@ async fn boundary_with_launch(
                     .read_line(&mut line)
                     .await
                     .unwrap();
-                assert!(matches!(
-                    serde_json::from_str::<areal_protocol::service::Request>(&line).unwrap(),
-                    areal_protocol::service::Request::Status { version: 1 }
-                ));
-                if attempt == 0 {
-                    tokio::time::sleep(first_status_delay).await;
-                }
-                let response = serde_json::to_string(&areal_protocol::service::Response::Ok {
-                    service: Box::new(service),
-                })
-                .unwrap()
-                    + "\n";
+                use areal_protocol::service::{Capabilities, Request, Response};
+                let reply = match serde_json::from_str::<Request>(&line).unwrap() {
+                    Request::Status { version: 1 } => {
+                        if attempt == 0 {
+                            tokio::time::sleep(first_status_delay).await;
+                        }
+                        Response::Ok {
+                            service: Box::new(service),
+                        }
+                    }
+                    Request::Capabilities {
+                        version: 1,
+                        generation,
+                    } if generation == service.identity.generation => Response::Capabilities {
+                        capabilities: Capabilities {
+                            version: 1,
+                            stop_operations: 1,
+                        },
+                    },
+                    // 已收到原代的停止请求，但在返回受理回执前断开。
+                    Request::StopOperation {
+                        version: 1,
+                        generation,
+                        cancel: true,
+                        request_id,
+                    } if generation == service.identity.generation => {
+                        observed.borrow_mut().push(request_id);
+                        return;
+                    }
+                    _ => panic!("unexpected control request"),
+                };
+                let response = serde_json::to_string(&reply).unwrap() + "\n";
                 let _ = stream.write_all(response.as_bytes()).await;
             });
         }
@@ -171,6 +196,7 @@ async fn boundary_with_launch(
         host,
         service,
         statuses,
+        stops,
         initialized,
         tasks: vec![http_ws, control],
         _locks: locks,

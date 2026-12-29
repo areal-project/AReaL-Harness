@@ -1328,26 +1328,18 @@ async fn idle_retirement_avoids_spurious_error_and_late_guard_preserves_successo
                 "迟到退出的旧 SessionGuard 不得误删后继代际的新连接"
             );
 
-            // 同代仍 ready 时不属于正常退役；被新代际替代或进入 stopped/stopping 时属于正常退役。
-            assert!(!is_expected_retirement(
-                &host,
-                "project",
-                true,
-                Some("gen-2")
-            ));
-            assert!(is_expected_retirement(
-                &host,
-                "project",
-                true,
-                Some("gen-1")
-            ));
-            host.slots.borrow_mut().get_mut("project").unwrap().state = "stopped".into();
-            assert!(is_expected_retirement(
-                &host,
-                "project",
-                true,
-                Some("gen-2")
-            ));
+            let retired = |generation, refreshing| {
+                is_expected_retirement(&host, "project", true, Some(generation), refreshing)
+            };
+            assert!(!retired("gen-2", false));
+            for refreshing in [false, true] {
+                assert!(retired("gen-1", refreshing));
+            }
+            for state in ["stopping", "stopped"] {
+                host.slots.borrow_mut().get_mut("project").unwrap().state = state.into();
+                assert!(retired("gen-2", false));
+                assert!(!retired("gen-2", true));
+            }
             // 旧版文件即使无法解析，也不能把正常退役变成永久重试。
             let directory = host
                 .home
@@ -1355,12 +1347,7 @@ async fn idle_retirement_avoids_spurious_error_and_late_guard_preserves_successo
                 .join(storage::digest(b"project"));
             storage::private_dir(&directory).unwrap();
             std::fs::write(directory.join("schedule-refresh.json"), "{").unwrap();
-            assert!(is_expected_retirement(
-                &host,
-                "project",
-                true,
-                Some("gen-2")
-            ));
+            assert!(retired("gen-2", false));
 
             new_session.close();
             core.abort();
@@ -1637,4 +1624,102 @@ async fn browser_runtime_refuses_spoofed_devices_read_only_tickets_and_stale_pro
         }
         assert!(host.receipt(&command).unwrap().is_none());
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn refresh_stop_lost_response_reports_failure_without_retry() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = recovery_tests::boundary(Duration::ZERO).await;
+            let host = &fixture.host;
+            host.schedules.suppress("project", false).unwrap();
+            let registration = host.slots.borrow()["project"].registration.clone();
+            let builtin = host.home.join("builtin");
+            storage::private_dir(&builtin).unwrap();
+            std::fs::write(builtin.join("SKILL.md"), "---\nname: Builtin\ndescription: Official\n---\n").unwrap();
+            let deployment = host.home.join("deployment.json");
+            storage::write(
+                &deployment,
+                &json!({
+                    "profiles":[{"id":"standard","revision":"v2","instructions":"software"}],
+                    "skills":[{"id":"openai-skill-creator","revision":"builtin-verified","root":builtin,
+                        "metadata":{"name":"Builtin","description":"Official"}}]
+                }),
+            ).unwrap();
+            let inputs = LaunchInputs {
+                workspace: registration.workspace.clone(),
+                cwd: registration.workspace,
+                config_home: host.home.clone(),
+                homedir: Some(host.home.clone()),
+                config_path: None,
+                deployment_path: Some(deployment),
+                schedule_preparation: Some(crate::SchedulePreparation::Managed {
+                    resource_state_path: host.home.join("resources.json"),
+                    user_managed_skills_root: host.home.join("managed/user"),
+                    project_managed_skills_root: host.home.join("managed/project"),
+                    project_resource_scope: "project".into(),
+                    default_profile: json!({"id":"standard","revision":"v2"}),
+                }),
+                environment: Default::default(),
+                credential_names: vec![],
+                options: Default::default(),
+            };
+            let directory = host
+                .home
+                .join("host/launch")
+                .join(storage::digest(b"project"));
+            storage::private_dir(&directory).unwrap();
+            storage::write(&directory.join("inputs.json"), &inputs).unwrap();
+            let generation = host.slots.borrow()["project"]
+                .service
+                .as_ref()
+                .unwrap()
+                .identity
+                .generation
+                .clone();
+            let worker = tokio::task::spawn_local(run(host.clone()));
+            let connections = &host.schedules.connections;
+            tokio::time::timeout(
+                Duration::from_secs(4),
+                connections.ready(host, "project", &generation),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            let result = tokio::time::timeout(
+                Duration::from_secs(2),
+                connections.refresh_gui(host, "project"),
+            )
+            .await;
+            assert_eq!(
+                host.slots.borrow()["project"].state,
+                "stopping",
+                "{result:?}"
+            );
+            let pending = host.pending_operations("project").unwrap();
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].1.receipt["state"], "admissionUnknown");
+            // 只有 WorkerExit::Failed 才会让连接管理器保存准备错误并唤醒刷新调用方。
+            assert_eq!(
+                result
+                    .expect("refresh must wake on failure")
+                    .unwrap_err()
+                    .to_string(),
+                "scheduleAdmissionUnknown"
+            );
+            let saved = super::super::schedules::Schedules::load(&host.home).unwrap();
+            assert_eq!(
+                saved.preparation_error("project").as_deref(),
+                Some("scheduleAdmissionUnknown")
+            );
+            for _ in 0..3 {
+                host.changed();
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(fixture.initialized.get(), 1);
+            assert_eq!(fixture.stops.borrow().as_slice(), &[pending[0].1.receipt["requestId"].as_str().unwrap()]);
+            assert_eq!(host.pending_operations("project").unwrap().len(), 1);
+            worker.abort();
+        })
+        .await;
 }
