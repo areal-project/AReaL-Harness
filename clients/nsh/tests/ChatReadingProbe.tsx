@@ -26,7 +26,7 @@ mount(() => {
         root: "root", scope: "unstaged", ref: "", token: "patch", head: "", base: "", snippet: "hello",
       } }] }];
       turns.push({ id: "19", status: "completed", items: [{ id: "u", type: "userMessage", text: "", content }] });
-    } else if (action === "send") turns.push({ id: "18", status: "inProgress", items: [{ id: "u", type: "userMessage", text: "Next" }] });
+    } else if (action === "send") turns.push({ id: "18", status: "inProgress", items: [{ id: "u", type: "userMessage", text: "Next **literal** prompt" }] });
     else turns[turns.length - 1] = { ...turn, items: [{ ...turn.items[0], id: "host", text: turn.items[0].text + suffix }] };
     snapshot.set({ ...s, threadId: action === "switch" ? "other" : s.threadId, turns });
   }

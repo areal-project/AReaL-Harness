@@ -171,3 +171,18 @@ test("empty-text review messages show the file, line range and comment in the tr
   expect(bubble).toContain("7–8");
   expect(bubble).toContain("Check the greeting suffix");
 });
+
+test("user bubble copies only the dragged selection, while Copy keeps the literal prompt", async () => {
+  const app = await openReading();
+  await app.waitFor("id:chat.turn/17/local");
+  await app.press("id:send");
+  await app.waitFor("id:chat.user.text");
+  const prompt = "Next **literal** prompt";
+  expect(app.texts()).toContain(prompt);
+  await app.drag("id:chat.user.text", { x: 34 });
+  await app.keyboard.press("mod+c");
+  const selection = app.clipboard() ?? "";
+  expect(selection.length > 0 && selection.length < prompt.length && prompt.includes(selection)).toBe(true);
+  await app.press("id:copy.chat.turn/18/u");
+  await app.waitUntil(() => app.clipboard() === prompt);
+});
