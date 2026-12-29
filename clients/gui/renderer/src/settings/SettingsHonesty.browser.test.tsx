@@ -3,6 +3,8 @@ import { Button } from "@areal/ui-web";
 import { WorktreesSettings } from "./WorktreesSettings.js";
 import { MobileDevices } from "./MobileDevices.js";
 import { MobileSettings } from "./MobileSettings.js";
+import type { Action } from "../services.js";
+import { useSkillInventory } from "./plugin-center/useSkillInventory.js";
 import { usePluginCatalog } from "./plugin-center/usePluginCatalog.js";
 import { ModelSettings } from "./ModelSettings.js";
 import { ScheduleContext } from "../task-center/scheduleClient.js";
@@ -489,6 +491,111 @@ test("a failed schedule refresh exposes a read-only retry even after a successfu
     ]);
     expect(action).not.toHaveBeenCalled();
   } finally {
+    dispose();
+  }
+});
+
+test("a provider retry keeps its draft revision after a rejected save refreshes the list", async () => {
+  const action = vi.fn().mockImplementation(async (name, params) => {
+    if (name === "chatgpt") return {};
+    if (params.operation === "save") throw Object.assign(Error(), { code: "REVISION_CONFLICT" });
+    return action.mock.calls.length === 2
+      ? providerList("https://example.org")
+      : { ...providerList("https://changed.example.org"), revision: "r2" };
+  });
+  const { host, dispose } = render(<ModelSettings action={action} subscription={{}} />);
+  const url = () => host.querySelector<HTMLInputElement>('[aria-label="Base URL"]')!;
+  const save = () =>
+    host.querySelector<HTMLButtonElement>(".provider-save-buttons button:last-child")!;
+  try {
+    await vi.waitFor(() => expect(url()?.value).toBe("https://example.org"));
+    for (const path of ["first", "second"]) {
+      const value = "https://example.org/" + path;
+      editText(url(), value);
+      await vi.waitFor(() => expect(save().disabled).toBe(false));
+      save().click();
+      await vi.waitFor(() => {
+        expect(action).toHaveBeenCalledTimes(path === "first" ? 4 : 6);
+        expect(save().disabled).toBe(false);
+      });
+      expect(url().value).toBe(value);
+      expect(action.mock.calls.slice(-2)).toEqual([
+        [
+          "providers",
+          expect.objectContaining({
+            operation: "save",
+            expectedRevision: "r",
+            provider: expect.objectContaining({ id: "provider", baseUrl: value }),
+          }),
+        ],
+        ["providers", { operation: "list" }],
+      ]);
+    }
+  } finally {
+    dispose();
+  }
+});
+
+test("switching dormant projects fences stale skill reads and preserves failed sources by revision", async () => {
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let phase: "initial" | "stale" | "partial" = "initial";
+  const action = vi.fn(async (_name: string, params: { scope: string; projectId?: string }) => {
+    const id = params.projectId ?? params.scope;
+    const revision = phase === "initial" ? 2 : phase === "stale" ? 1 : 3;
+    if (phase === "stale") await delayed;
+    else if (phase === "partial" && id === "user") throw Error("offline");
+    return { revision, data: [{ id, name: id, enabled: true }] };
+  });
+  let inventory!: ReturnType<typeof useSkillInventory>;
+  function Inventory({ id, visible = true }: { id: string; visible?: boolean }) {
+    inventory = useSkillInventory(
+      action as unknown as Action,
+      [
+        { value: "user", label: "user" },
+        { value: id, label: id, root: "/" + id },
+      ],
+      { id, state: { connected: false } },
+      id,
+      visible,
+    );
+    return <output data-project={id} />;
+  }
+  const { host, show, dispose } = render(<Inventory id="A" />);
+  const rows = () => inventory.items.map((item) => [item.id, item.catalogRevision]);
+  try {
+    await vi.waitFor(() =>
+      expect(rows()).toEqual([
+        ["user", 2],
+        ["A", 2],
+      ]),
+    );
+    phase = "stale";
+    const previous = inventory.refresh();
+    await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(4));
+    show(<Inventory id="B" visible={false} />);
+    await vi.waitFor(() => expect(host.querySelector('[data-project="B"]')).toBeTruthy());
+    release();
+    await previous;
+    phase = "partial";
+    show(<Inventory id="B" />);
+    await vi.waitFor(() =>
+      expect(inventory.failures.map((source) => source.value)).toEqual(["user"]),
+    );
+    expect(rows()).toEqual([
+      ["user", 2],
+      ["B", 3],
+    ]);
+    expect(action.mock.calls).toEqual(
+      ["A", "A", "B"].flatMap((projectId) => [
+        ["resources", { operation: "skills", scope: "user" }],
+        ["resources", { operation: "skills", scope: "project", projectId }],
+      ]),
+    );
+  } finally {
+    release();
     dispose();
   }
 });
