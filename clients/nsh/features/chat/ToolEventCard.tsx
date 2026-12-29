@@ -44,6 +44,7 @@ import {
 import type { CopyFeedbackState } from "./copy";
 import type { LoadState } from "./decisions";
 import {
+  conversationPreview,
   mergeCommandRecords,
   toolEvent,
   type AttachmentView,
@@ -110,7 +111,7 @@ function resolveToolFileTarget(
 }
 
 /** 提取工具返回内容里的 `arealMedia` 图片（对齐 Electron `ToolEvent.tsx`）。 */
-function extractToolMediaImages(tool: ToolEvent): AttachmentView[] {
+function extractToolMediaImages(tool: ToolEvent, turnId: string): AttachmentView[] {
   const images: AttachmentView[] = [];
   for (let i = 0; i < tool.contentItems.length; i++) {
     const part = tool.contentItems[i];
@@ -126,8 +127,7 @@ function extractToolMediaImages(tool: ToolEvent): AttachmentView[] {
       uri,
       mimeType: media.mimeType || "image/png",
       sizeBytes: media.sizeBytes,
-      preview:
-        uri && /^areal:\/\/blob\/[a-f0-9]{64}$/.test(uri) ? { uri } : undefined,
+      preview: conversationPreview(tool.source, turnId, uri),
     });
   }
   return images;
@@ -446,7 +446,7 @@ export function ToolEventCard(props: ToolEventCardProps) {
 
         // 标准工具行（command / fileEdit / fileRead / search / browser / generic）
         const fileTarget = resolveToolFileTarget(resolvedTool, props.workspaceRoot);
-        const toolImages = extractToolMediaImages(resolvedTool);
+        const toolImages = extractToolMediaImages(resolvedTool, props.turnId);
         const showInlineImages =
           toolImages.length > 0 &&
           resolvedTool.status === "completed" &&

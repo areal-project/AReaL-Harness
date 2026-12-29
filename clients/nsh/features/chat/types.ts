@@ -264,6 +264,7 @@ export type ProcessObservation = {
   error?: unknown;
 };
 export type TimelineItem = {
+  historySource?: { threadId: string; turnId: string; itemId: string };
   content?: ContentPart[] | string[];
   preview?: string | TimelineItem;
   originalType?: string;

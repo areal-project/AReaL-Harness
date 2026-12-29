@@ -77,7 +77,7 @@ const TURNS: TimelineTurn[] = [
           {
             type: "image",
             name: "user-shot.png",
-            uri: BLOB_USER_IMG,
+            url: BLOB_USER_IMG,
             mimeType: "image/png",
             sizeBytes: VALID_PNG_BYTES,
           },
@@ -250,23 +250,13 @@ host.actions = (identity) =>
           nextCursor: null,
         } as T;
       }
-      if (method === "attachment.read") {
-        const uri = String(params.uri ?? "");
-        pushEvent(`blob:attachment.read:${uri.slice(-4)}`);
-        return {
-          projectId: identity.projectId,
-          serviceGeneration: identity.serviceGeneration,
-          threadId: identity.threadId,
-          uri,
-          mimeType: "image/png",
-          offset: 0,
-          totalBytes: VALID_PNG_BYTES,
-          nextOffset: null,
-          base64: VALID_PNG_BASE64,
-        } as T;
-      }
       if (method === "artifact.read") {
         const uri = String(params.uri ?? "");
+        const item = new Map([[BLOB_USER_IMG, "u-1"], [BLOB_AGENT_IMG, "m-1"], [BLOB_TOOL_IMG, "tool-shot-1"]]).get(uri);
+        if (!item || params.itemId !== item || params.turnId !== "turn-1" ||
+            params.view !== "conversation" || params.subscriptionId !== identity.subscriptionId) {
+          throw Error("Wrong conversation media owner");
+        }
         pushEvent(`blob:artifact.read:${uri.slice(-4)}`);
         return {
           connectionId: identity.connectionId,
