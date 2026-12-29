@@ -275,6 +275,19 @@ async fn remapped_stop_rechecks_each_owner_before_releasing_admission() -> Resul
         host.check_pending(project, &current, PendingIntent::Activate)
             .await
     };
+    let mut damaged = prior.clone();
+    damaged["receipt"]["projects"][0]["serviceGeneration"] = json!("invalid");
+    storage::write(&path, &damaged)?;
+    assert!(
+        check("first")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains(original)
+    );
+    check("second").await?;
+    assert_eq!(storage::read::<Value>(&path)?, damaged);
+    storage::write(&path, &prior)?;
     let (old, new) = &routes["first"];
     for owner in [old, new] {
         let held = storage::open_private(&owner.data_dir.join("service.lock"), false)?;

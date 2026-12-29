@@ -1855,8 +1855,31 @@ async fn historical_dispatch_with_clean_successor_is_retired_only_for_stop() {
         "blocked"
     );
     drop(held);
+    let dir = storage::registry(&host.home, &service.identity.service_id).unwrap();
+    let original = std::fs::read(wire::operation_path(&host.home, &request.request_id)).unwrap();
+    // 服务和清理证明即使相互吻合，也必须属于原 Host。
+    let publish = |service: &Service| {
+        let mut proof: storage::CleanupReceipt = storage::read(&dir.join("cleanup.json")).unwrap();
+        proof.owner = service.owner.clone();
+        storage::write(&dir.join("cleanup.json"), &proof).unwrap();
+        storage::write(&dir.join("service.json"), service).unwrap();
+    };
+    let mut foreign = service.clone();
+    let Some(Owner::Host { host_id, .. }) = &mut foreign.owner else {
+        panic!("expected Host-owned service");
+    };
+    *host_id = id();
+    publish(&foreign);
+    let refused = host.stop_host(quit(&host)).await.unwrap();
+    assert_eq!(refused["blocker"]["blockerRequestId"], request.request_id);
+    assert!(!host.home.join("host/retirements").exists());
+    publish(&service);
     let stopped = host.stop_host(quit(&host)).await.unwrap();
     assert_eq!(stopped["state"], "completed", "{stopped}");
+    assert_eq!(
+        std::fs::read(wire::operation_path(&host.home, &request.request_id)).unwrap(),
+        original
+    );
     let op = host.receipt(&request.request_id).unwrap().unwrap();
     assert_eq!(op.receipt["state"], "admissionUnknown");
     assert_eq!(op.evidence["stage"], "dispatchStarted");

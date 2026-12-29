@@ -345,12 +345,12 @@ async fn only_retired_update_without_live_leases_releases_new_stop_and_staged_ad
     use fs2::FileExt;
     let root = tempfile::tempdir()?;
     let mut host = schedules::tests::fixture(root.path());
-    host.slots.borrow_mut().clear();
+
     let home = &host.home;
     let lease = storage::open_private(&home.join("host.lock"), true)?;
     lease.try_lock_exclusive()?;
     storage::write(&home.join("host/identity.json"), &host.identity.host_id)?;
-    areal_local_service::inventory::initialize(home, &[])?;
+    super::super::lifecycle_v2::bootstrap(home, &host.slots.borrow())?;
     let target = json!({"version":"99.0.0"});
     record(
         &host,
@@ -364,7 +364,7 @@ async fn only_retired_update_without_live_leases_releases_new_stop_and_staged_ad
         &host,
         "apply",
         "apply",
-        "admissionUnknown",
+        "acceptedPending",
         "started",
         &target,
     );
@@ -387,6 +387,55 @@ async fn only_retired_update_without_live_leases_releases_new_stop_and_staged_ad
     ));
     assert!(!historical_locked(home, &lease)?);
     drop(relay);
+    drop(lease);
+    let stop_path = wire::operation_path(home, "stop");
+    let original = std::fs::read(&stop_path)?;
+    let operations = home.join("host/operations");
+    let before = storage::json_records(&operations, false)?;
+    for field in ["generation", "requestId", "hostId"] {
+        let mut stop: Operation = serde_json::from_slice(&original)?;
+        stop.receipt[field] = json!(uuid::Uuid::new_v4());
+        host.write_operation("stop", &stop)?;
+        let damaged = std::fs::read(&stop_path)?;
+        assert_eq!(
+            host.update_status()?["operation"]["state"],
+            "admissionUnknown",
+            "{field}"
+        );
+        assert_eq!(
+            host.reserved_update_stop()?,
+            UpdateStopReservation::BlockedUnknown,
+            "{field}"
+        );
+        assert!(crate::staged_runtime::eligible(home).is_err(), "{field}");
+        assert!(host.reconcile_update("apply").await.is_err());
+        let result = host
+            .stop_host(Stop {
+                request_id: uuid::Uuid::new_v4().to_string(),
+                expected_generation: host.identity.generation.clone(),
+                strategy: StopStrategy::IfIdle,
+                suppress_scheduling: true,
+                project_id: None,
+                service_generation: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(
+            result.downcast_ref::<wire::Error>().unwrap().code,
+            "stopInProgress"
+        );
+        assert_eq!(
+            host.project_status("project").await.registration.project_id,
+            "project"
+        );
+        assert_eq!(storage::json_records(&operations, false)?, before);
+        assert_eq!(std::fs::read(&stop_path)?, damaged);
+        assert_eq!(std::fs::read(wire::operation_path(home, "apply"))?, old);
+        assert!(!home.join("host/stop.json").exists());
+    }
+    storage::write_bytes(&stop_path, &original)?;
+    let lease = storage::open_private(&home.join("host.lock"), false)?;
+    lease.try_lock_exclusive()?;
     assert!(matches!(
         host.reserved_update_stop()?,
         UpdateStopReservation::None
