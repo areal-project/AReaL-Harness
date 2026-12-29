@@ -48,15 +48,7 @@ export function Strip(props: { swarm: DesktopSwarm; expand: () => void }) {
                 testID="swarm.strip"
                 accessibilityLabel={tr("Expand Swarm")}
                 onPress={props.expand}
-                class="hover:bg-muted focus-visible:border-foreground focus-visible:border"
-                style={{
-                    ...row,
-                    height: 34,
-                    paddingHorizontal: 12,
-                    gap: 8,
-                    borderRadius: tokens.radius.sm,
-                    backgroundColor: palette().surface,
-                }}
+                class="flex-row items-center h-[34px] px-3 gap-2 rounded-(--radius-sm) bg-surface hover:bg-muted focus-visible:border-foreground focus-visible:border"
             >
                 <Text style={title()}>Swarm</Text>
                 <Text style={{ ...meta(), flex: 1 }}>

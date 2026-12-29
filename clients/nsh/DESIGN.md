@@ -1,6 +1,6 @@
 # AReaL Harness NSH Design System (`DESIGN.md`)
 
-本文件定义 `clients/nsh`（macOS 原生桌面客户端，钉定 `longbridge/nsh @ 0.11.1`）的视觉与交互设计规范，将 AReaL 共享令牌（[tokens.json](../../packages/ui-tokens/tokens.json) → [theme.json](theme.json) → [tokens.ts](ui-kit/tokens.ts)）映射到 NSH 原生组件原语（[design.ts](ui-kit/design.ts)、[SurfacePrimitives.tsx](ui-kit/SurfacePrimitives.tsx)、[Workbench.tsx](ui-kit/Workbench.tsx)）。
+本文件定义 `clients/nsh`（macOS 原生桌面客户端，钉定 `longbridge/nsh @ 0.11.1`）的视觉与交互设计规范，将 AReaL 共享令牌（[tokens.json](../../packages/ui-tokens/tokens.json) → [tokens.ts](ui-kit/tokens.ts) → [desktopTokens.ts](ui-kit/desktopTokens.ts) → [theme.json](theme.json)）映射到 NSH 原生组件原语（[design.ts](ui-kit/design.ts)、[SurfacePrimitives.tsx](ui-kit/SurfacePrimitives.tsx)、[Workbench.tsx](ui-kit/Workbench.tsx)）。
 
 视觉工艺对标 Codex Desktop：**清晰的阅读层级、克制的信息密度、低干扰的状态提示与原生 macOS 质感**。
 
@@ -10,19 +10,23 @@
 
 `ui-kit/tokens.ts` 与 `theme.json` 由 `clients/gui/scripts/sync-nsh-tokens.mjs` 从 `@areal/ui-tokens` 生成并由 CI 校验一致性；[desktopTokens.ts](ui-kit/desktopTokens.ts) 在共享令牌之上提供原生色阶、细线和阴影。NSH 专属的 macOS 材质、滚动边缘渐隐、断点与 Markdown 排版常量集中在 [design.ts](ui-kit/design.ts)。
 
+[nsh.json](nsh.json) 的 `theme` 指向生成的 shadcn `cssVars`。主窗口和设置子窗口共用同一套语义类。侧栏普通行与选中行分别使用 `hover:bg-nav-hover`、`hover:bg-nav-selected-hover`，Swarm 摘要用 `bg-surface hover:bg-muted` 和键盘焦点边框。悬停由原生状态切换，移出恢复底色，不改变几何或添加动画。
+
+`npm --prefix clients/nsh run lint` 运行 Oxlint 及 [存量检查](verification/style.mjs)。非测试 TS/TSX 按 JSX 的 `style={…}`、其中直接赋值的布局数字和同元素 `class` / `classList` 与 `style` 并用次数计数。减少时同步下调[上限](verification/style-budget.json)。颜色只在共享与桌面令牌中定义，设置控件的 [indicatorTokens.json](components/settings-kit/indicatorTokens.json) 单独维护开关与分段器配色。
+
 ### 1.1 表面与语义色（Light / Dark 对等）
 
 | 语义角色 | Light | Dark | NSH 落点与约束 |
 | --- | --- | --- | --- |
-| 画布背景 (`bg`) | `#ffffff` | `#181818` | 主对话阅读区与助手消息承载面（助手消息直接落在画布上，避免卡片套卡片） |
-| 侧栏基础面 (`sidebarBg`) | `#ffffff` | `#282828` | 与 `backdrop: "sidebar"` 搭配使用；亮暗主题叠加半透明材质着色 (`sidebarSurfaceTint`) 保持高对比可读性 |
-| 次级控制面 (`surface`) | `#f8f8f8` | `#1f1f1f` | 顶部标题栏、搜索条、输入区外层容器 |
-| 抬升交互面 (`surfaceElevated`) | `#f5f5f5` | `#252525` | 输入框、次级按钮、代码块底色、低干扰通知卡 |
-| 细分隔线 (`border` / `borderStrong`) | `#ededee` / `#e4e4e5` | `#2b2b2b` / `#333333` | 1pt 分栏线与控件描边，避免粗黑框线 |
-| 主/次文字 (`text` / `muted`) | `#1a1c1f` / `#535557` | `#ffffff` / `#b9b9b9` | 正文与元信息分层，亮暗模式均满足高对比度 |
-| 主权重强调 (`accent` / `accentText`) | `#1a1c1f` / `#ffffff` | `#ffffff` / `#2d2d2d` | 单屏仅允许 1 个主权重按钮（如 `Send`） |
-| 用户消息底色 (`userBubble` / `userBorder`) | `#e8f1ff` / `#f2f3f3` | `#20447a` / `#262626` | 柔和区分用户提问与助手长文回复 |
-| 状态色 (`warningText` / `successText`) | `#a55f09` / `#1e813c` | `#ff8a30` / `#46bf72` | 仅用于冷静内联状态与状态胶囊，禁止高饱和告警横幅 |
+| 画布背景 (`bg`) | `#ffffff` | `#141416` | 主对话阅读区与助手消息承载面（助手消息直接落在画布上，避免卡片套卡片） |
+| 侧栏基础面 (`sidebarBg`) | `#f5f5f7` | `#1c1c1f` | 与 `backdrop: "sidebar"` 搭配使用；亮暗主题叠加半透明材质着色 (`sidebarSurfaceTint`) 保持高对比可读性 |
+| 次级控制面 (`surface`) | `#f8f8f8` | `#1f1f23` | 顶部标题栏、搜索条、输入区外层容器 |
+| 抬升交互面 (`surfaceElevated`) | `#f8f8fa` | `#242428` | 输入框、次级按钮、代码块底色、低干扰通知卡 |
+| 细分隔线 (`border` / `borderStrong`) | `#ededee` / `#e4e4e5` | `#2b2b30` / `#38383f` | 1pt 分栏线与控件描边，避免粗黑框线 |
+| 主/次文字 (`text` / `muted`) | `#1a1c1f` / `#535557` | `#f5f5f7` / `#b9b9c0` | 正文与元信息分层，亮暗模式均满足高对比度 |
+| 主权重强调 (`accent` / `accentText`) | `#1a1c1f` / `#ffffff` | `#ffffff` / `#141416` | 单屏仅允许 1 个主权重按钮（如 `Send`） |
+| 用户消息底色 (`userBubble` / `userBorder`) | `#e8f1ff` / `#d6e4fa` | `#20447a` / `#2b3e5c` | 柔和区分用户提问与助手长文回复 |
+| 状态色 (`warningText` / `successText`) | `#b45309` / `#1e813c` | `#ff8a30` / `#46bf72` | 仅用于冷静内联状态与状态胶囊，禁止高饱和告警横幅 |
 | 查找高亮 (`searchMatch` / `currentSearchMatch`) | `rgba(245,158,11,0.26)` / `rgba(245,158,11,0.58)` | `rgba(251,191,36,0.28)` / `rgba(251,191,36,0.62)` | 传入 `<TextView searchMatches currentSearchMatch>` 原生绘制，不破坏 Markdown 与选区 |
 
 ### 1.2 间距、圆角与字阶

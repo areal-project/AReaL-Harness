@@ -203,7 +203,7 @@ export function NativeBotsAuthView(props: {
   };
 
   const pillSurface = (scheme: "light" | "dark", active: boolean) => ({
-    backgroundColor: active ? (scheme === "dark" ? "#333336" : surfacePalette(scheme).bg) : "transparent",
+    backgroundColor: active ? surfacePalette(scheme).tabSelected : "transparent",
     borderWidth: active ? hairlineTokens(scheme).width : 0,
     borderColor: active ? hairlineTokens(scheme).resting : "transparent",
     borderRadius: tokens.radius.pill,
@@ -293,17 +293,8 @@ export function NativeBotsAuthView(props: {
               >
                 {/* 顶部 Mascot 与标题 */}
                 <View style={{ alignItems: "center", gap: 8 }}>
-                  <View
-                    style={{
-                      width: 52,
-                      height: 52,
-                      borderRadius: 26,
-                      backgroundColor: "#10b981",
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <Icon icon={Bot} size={26} class="text-white" />
+                  <View class="size-[52px] rounded-full bg-bot-badge items-center justify-center">
+                    <Icon icon={Bot} size={26} class="text-bot-badge-foreground" />
                   </View>
                   <Text
                     style={{

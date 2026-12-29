@@ -43,16 +43,6 @@ function gone(pid) {
 }
 // AppKit 原生 Switch 的 viewStyle 仅有透明度。在实际窗口截图上取左右圆心的 sRGB 像素。
 async function contrast(out, report) {
-  const shell = await readFile(join(cwd, "app-shell/AppShell.tsx"), "utf8");
-  assert.match(shell, /<ThemeScope[^]*?"primary-foreground"[^]*?\{panelGroup\}[^]*?<\/ThemeScope>/);
-  const settings = await readFile(join(cwd, "features/settings/NativeSettingsWindow.tsx"), "utf8");
-  const child = settings.match(/<Window\s+id=\{NATIVE_SETTINGS_WINDOW_ID\}[^]*?<\/Window>/)?.[0];
-  assert(child?.includes("<NativeSettingsView"));
-  report.baselines.push({
-    id: "M8",
-    killer: "G7.childTheme",
-    detected: !/<ThemeScope\b[^]*?<NativeSettingsView\b[^]*?<\/ThemeScope>/.test(child),
-  });
   const samples = report.steps.filter((e) => e.name.startsWith("G7."));
   assert.equal(samples.length, 4);
   const swift = `import AppKit
@@ -747,14 +737,14 @@ spool_dir="${root}/spool"
       maximum: 0,
     });
     await contrast(out, report);
-    assert.equal(report.baselines.length, 6);
+    assert.equal(report.baselines.length, 5);
     if (values["check-open-baselines"])
       assert.deepEqual(
         report.baselines
           .filter((b) => b.detected)
           .map((b) => b.id)
           .sort(),
-        ["M11", "M12", "M13", "M7", "M8", "M9"],
+        ["M11", "M12", "M13", "M7", "M9"],
       );
   } catch (error) {
     report.error = error.message.slice(0, 500);

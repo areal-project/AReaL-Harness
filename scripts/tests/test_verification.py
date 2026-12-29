@@ -737,6 +737,25 @@ class VerificationTests(unittest.TestCase):
                             self.root, bad_receipt, "debug", strict=False
                         )
 
+    def _prepare_nsh_smoke_fixture(self, fake):
+        (fake / "package.json").write_text(
+            json.dumps({"scripts": {"lint": "echo lint >> calls.log"}})
+        )
+        (fake / "tests/localHostTransport.test.mjs").write_text(
+            "import test from 'node:test'; test('ok', () => {});\n"
+        )
+        (fake / "tests/Sample.test.ts").write_text("")
+        return (
+            f"{Path(sys.executable).parent}:{Path(shutil.which('node')).parent}:"
+            f"{Path(shutil.which('npm')).parent}:/usr/bin:/bin"
+        )
+
+    def _nsh_smoke_calls(self, log, command="nsh.sh"):
+        recorded = log.read_text()
+        self.assertIn("lint", recorded.splitlines())
+        self.assertIn(f"{command} build . -o .nsh/smoke-app", recorded)
+        return recorded
+
     def test_nsh_smoke_visual_scope_skips_matrices_for_non_ui_ts_and_runs_for_ui(self):
         pre_spec = importlib.util.spec_from_file_location(
             "pre_review", ROOT / "scripts/pre-review.py"
@@ -781,18 +800,13 @@ class VerificationTests(unittest.TestCase):
             (fake / sub).mkdir(parents=True)
         for rel in ("scripts/smoke.sh", "nsh.json"):
             shutil.copy2(ROOT / "clients/nsh" / rel, fake / rel)
-        (fake / "tests/localHostTransport.test.mjs").write_text(
-            "import test from 'node:test'; test('ok', () => {});\n"
-        )
-        (fake / "tests/Sample.test.ts").write_text("")
+        common_path = self._prepare_nsh_smoke_fixture(fake)
         log = fake / "calls.log"
         for rel in ("bin/nsh", "bin/cargo", "scripts/nsh.sh"):
             p = fake / rel
             p.write_text(f'#!/bin/sh\necho "{p.name} $*" >> "{log}"\n')
             p.chmod(0o755)
-        env = {
-            "PATH": f"{fake / 'bin'}:{Path(sys.executable).parent}:{Path(shutil.which('node')).parent}:/usr/bin:/bin"
-        }
+        env = {"HOME": str(fake), "PATH": f"{fake / 'bin'}:{common_path}"}
         for flag, extra, full in (
             (["--skip-visual"], {}, False),
             (["--skip-visual"], {"AREAL_NSH_FULL_VISUAL": "1"}, True),
@@ -806,7 +820,7 @@ class VerificationTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            recorded = log.read_text()
+            recorded = self._nsh_smoke_calls(log)
             self.assertIn("nsh.sh check .", recorded)
             self.assertEqual("nsh.sh test ." in recorded, full)
             if not full:
@@ -829,10 +843,7 @@ class VerificationTests(unittest.TestCase):
             (fake / sub).mkdir(parents=True)
         for rel in ("scripts/smoke.sh", "nsh.json"):
             shutil.copy2(ROOT / "clients/nsh" / rel, fake / rel)
-        (fake / "tests/localHostTransport.test.mjs").write_text(
-            "import test from 'node:test'; test('ok', () => {});\n"
-        )
-        (fake / "tests/Sample.test.ts").write_text("")
+        common_path = self._prepare_nsh_smoke_fixture(fake)
         log = fake / "calls.log"
         # 模拟前置 huacnlee/cargo（输出包含 huacnlee/cargo），以及可用的 stock rustup cargo。
         custom_cargo = fake / "custom-bin/cargo"
@@ -867,10 +878,7 @@ class VerificationTests(unittest.TestCase):
         base_env = {
             "HOME": str(fake),
             "CARGO_HOME": str(fake / "cargo-home"),
-            "PATH": (
-                f"{fake / 'custom-bin'}:{fake / 'rustup-bin'}:"
-                f"{Path(sys.executable).parent}:{Path(shutil.which('node')).parent}:/usr/bin:/bin"
-            ),
+            "PATH": f"{fake / 'custom-bin'}:{fake / 'rustup-bin'}:{common_path}",
         }
 
         # 1) 未显式指定 CARGO_TARGET_DIR：切换到 rustup-cargo 并自动隔离到 CARGO_HOME/nsh-target。
@@ -881,7 +889,7 @@ class VerificationTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        recorded = log.read_text()
+        recorded = self._nsh_smoke_calls(log)
         expected_target = str(fake / "cargo-home/nsh-target")
         self.assertIn(
             f"rustup-cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml TARGET={expected_target}",
@@ -900,7 +908,7 @@ class VerificationTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        recorded = log.read_text()
+        recorded = self._nsh_smoke_calls(log)
         self.assertIn(
             f"rustup-cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml TARGET={explicit_target}",
             recorded,
@@ -954,10 +962,7 @@ class VerificationTests(unittest.TestCase):
         shutil.copy2(patch_src, patch_dst)
         patch_digest = hashlib.sha256(patch_dst.read_bytes()).hexdigest()
         (fake / f".nsh/nsh-platform-macos-0.11.1-{patch_digest}").mkdir(parents=True)
-        (fake / "tests/localHostTransport.test.mjs").write_text(
-            "import test from 'node:test'; test('ok', () => {});\n"
-        )
-        (fake / "tests/Sample.test.ts").write_text("")
+        common_path = self._prepare_nsh_smoke_fixture(fake)
         log = fake / "calls.log"
 
         # 可用的独立 stock 工具链（无 rustup 同级目录，非 huacnlee/cargo）。
@@ -993,9 +998,6 @@ class VerificationTests(unittest.TestCase):
         )
         nsh_bin.chmod(0o755)
 
-        common_path = (
-            f"{Path(sys.executable).parent}:{Path(shutil.which('node')).parent}:/usr/bin:/bin"
-        )
         stock_env = {
             "HOME": str(fake / "home"),
             "RUSTUP_HOME": str(fake / "empty-rustup-home"),
@@ -1013,7 +1015,7 @@ class VerificationTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        recorded = log.read_text()
+        recorded = self._nsh_smoke_calls(log, "nsh")
         self.assertIn(
             "stock-cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml", recorded
         )
@@ -1067,7 +1069,7 @@ class VerificationTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        recorded = log.read_text()
+        recorded = self._nsh_smoke_calls(log, "nsh")
         self.assertIn(
             "good-fallback-cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml",
             recorded,
