@@ -2295,12 +2295,16 @@ fn loopback_error(request: &Value, error: &anyhow::Error) -> Value {
     loopback_error_with_host(None, request, error)
 }
 
+fn mark_rejected(result: &mut Value, command: Option<&Value>) {
+    result["submissionUnknown"] = json!(false);
+    if let Some(command) = command {
+        result["commandId"] = command.clone();
+    }
+}
+
 fn loopback_error_with_host(host: Option<&Host>, request: &Value, error: &anyhow::Error) -> Value {
     if let Some(mut result) = super::task_catalog::task_rejection_response(error) {
-        result["submissionUnknown"] = json!(false);
-        if let Some(command) = request.get("commandId") {
-            result["commandId"] = command.clone();
-        }
+        mark_rejected(&mut result, request.get("commandId"));
         return result;
     }
     let message = error.to_string();
@@ -2340,9 +2344,8 @@ fn loopback_error_with_host(host: Option<&Host>, request: &Value, error: &anyhow
         && let Some(rejection) = error.downcast_ref::<super::workbench_submissions::CoreRejection>()
         && request["params"]["request"]["requestId"] == rejection.request_id
     {
-        value["commandId"] = json!(rejection.request_id);
+        mark_rejected(&mut value, request["params"]["request"].get("requestId"));
         value["admissionState"] = json!("rejected");
-        value["submissionUnknown"] = json!(false);
         value["reason"] = json!(rejection.reason);
         value["message"] = json!(rejection.reason);
     }

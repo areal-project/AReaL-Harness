@@ -938,6 +938,10 @@ fn project_outcome(value: &Value) -> Option<Value> {
     Some(Value::Object(out))
 }
 
+fn unconfirmed_submission(entry: &Value, id: &str) -> Value {
+    json!({"error":{"code":-32011,"message":"原提交结果未知，不会重放","data":{"outcome":{"kind":"unconfirmed","operation":entry["operation"]},"recovery":{"kind":"queryOriginal"},"requestId":id}}})
+}
+
 async fn submit_channel(
     host: &Rc<Host>,
     project: &str,
@@ -970,9 +974,7 @@ async fn submit_channel(
         );
         let result = reconcile_channel(host, project, channel, method, params).await?;
         if result["confirmed"] != true {
-            return Ok(
-                json!({"error":{"code":-32011,"message":"原提交结果未知，不会重放","data":{"outcome":{"kind":"unconfirmed","operation":entry["operation"]},"recovery":{"kind":"queryOriginal"},"requestId":id}}}),
-            );
+            return Ok(unconfirmed_submission(&entry, &id));
         }
         if reject_known {
             return Ok(
@@ -1056,12 +1058,12 @@ async fn submit_channel(
             Some("rejected" | "noMutation")
         ) {
             // RPC 由连接按序号配对，若 Core 另附的操作标识冲突，保留原日志等待核对。
-            ensure!(
-                error["data"]
-                    .get("requestId")
-                    .is_none_or(|value| value == &id),
-                "SUBMISSION_UNKNOWN"
-            );
+            if error["data"]
+                .get("requestId")
+                .is_some_and(|value| value != &id)
+            {
+                return Ok(unconfirmed_submission(&entry, &id));
+            }
             host.journal.native_finish(project, &entry, None).await?;
         }
         return Ok(response);
