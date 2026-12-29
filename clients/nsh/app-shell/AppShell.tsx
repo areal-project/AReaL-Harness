@@ -35,11 +35,9 @@ import { Icon } from "nsh-icon";
 import {
   Cloud,
   Folder,
-  GitCompareArrows,
-  Globe,
-  MessageSquare,
   MoreHorizontal,
   PanelLeft,
+  PanelRight,
   Settings,
   Terminal,
   WifiOff,
@@ -92,7 +90,6 @@ import {
   createSideParentOwner,
   type SideChatStore,
   type SideParentOwner,
-  type SideSelectionState,
 } from "../features/side/sideController";
 import {
   type BoundSession,
@@ -150,6 +147,13 @@ import { loadCatalog, type Catalog, type Project as ComposerProject } from "../f
 import type { BenchmarkMetrics } from "../features/chat/benchmarkFixtures";
 import type { SessionCapabilities, ShellHostAdapter, ThreadPersistenceStore } from "../features/chat/types";
 import { SurfaceButton, MetricRow, StatusPill } from "../ui-kit/SurfacePrimitives";
+import {
+  RIGHT_WORKBENCH_WIDTHS,
+  RightWorkbenchTabBar,
+  computeRightWorkbenchDefaultWidth,
+  computeRightWorkbenchMaxWidth,
+  type RightWorkbenchMode,
+} from "./RightWorkbenchTabBar";
 import {
   BREAKPOINTS,
   SIDEBAR_BACKDROP,
@@ -289,7 +293,7 @@ export function canFitSidebarWithInspector(options: {
   if (options.demo) return options.windowWidth >= BREAKPOINTS.compactWidth;
   return (
     options.windowWidth >=
-    options.sidebarWidth + options.inspectorWidth + BREAKPOINTS.minMainWidth
+    options.sidebarWidth + options.inspectorWidth + RIGHT_WORKBENCH_WIDTHS.minChat
   );
 }
 
@@ -518,7 +522,9 @@ export function AppShell(props: AppShellProps) {
     props.demo ? BREAKPOINTS.defaultSidebarWidth : BREAKPOINTS.prodSidebarWidth,
   );
   const sidebarCollapsed = signal(false);
-  const inspectorMode = signal<"changes" | "browser" | "side" | "files" | "swarm">("changes");
+  const inspectorMode = signal<RightWorkbenchMode>("files");
+  const inspectorExpanded = signal(false);
+  const sideMountNonce = signal(0);
   const filesTarget = signal<StreamFileTarget | null>(null);
   const reviewTarget = signal<StreamReviewTarget | null>(null);
   let targetRequestSeq = 0;
@@ -866,11 +872,12 @@ export function AppShell(props: AppShellProps) {
     }
   });
   function enterDraft(draft: NonNullable<ReturnType<typeof draftTarget>>) {
-    // 草稿首发前 active 仍指向原线程，不能继续展示旧文件或保留另一项目的终端。
+    // 草稿首发前 active 仍指向原线程，收起右侧工作台并清理旧文件目标，避免展示上一线程内容或跨项目终端。
     batch(() => {
       filesTarget.set(null);
       reviewTarget.set(null);
-      if (inspectorMode() === "files") inspectorOpen.set(false);
+      inspectorOpen.set(false);
+      inspectorExpanded.set(false);
       if (active()?.projectId !== draft.project.projectId) terminalOpen.set(false);
       draftTarget.set(draft);
     });
@@ -929,7 +936,6 @@ export function AppShell(props: AppShellProps) {
       }
     }
   };
-  const sideSelections = new Map<string, SideSelectionState>();
   // 按钮已有明确的主窗目标。全局菜单和快捷键仍由 shellActions 检查当前 key window。
   const newConversation = () => openProjectDraft();
   const openProjectDraft = (targetProjectId?: string) => {
@@ -2453,8 +2459,9 @@ export function AppShell(props: AppShellProps) {
       browserProviderEffective.set(null);
       if (untracked(browserOpen)) {
         inspectorOpen.set(false);
-        inspectorMode.set("changes");
+        inspectorMode.set("files");
       }
+      inspectorExpanded.set(false);
       botsEnabled.set(false);
       turns.set([]);
       projects.set([]);
@@ -2515,9 +2522,105 @@ export function AppShell(props: AppShellProps) {
     }
   };
 
-  const inspectorDefaultWidth = () => swarmVisible() && swarm.wide()
-    ? Math.max(360, Math.min(960, (windowState()?.contentBounds.size.width ?? 1120) - 560))
-    : browserOpen() ? 420 : sideOpen() || swarmVisible() ? 360 : 340;
+  const swarmAvailable = () => Boolean(swarm.api() && threadVisible());
+
+  const closeWorkbench = () => {
+    inspectorOpen.set(false);
+    inspectorExpanded.set(false);
+  };
+
+  const closeWorkbenchWithFocusReturn = () => {
+    closeWorkbench();
+    const currentResponder = focusGuard.getFirstResponder();
+    if (currentResponder !== "find" && currentResponder !== "palette") {
+      requestComposerFocus(focusGuard.captureToken());
+    }
+  };
+
+  const selectWorkbenchMode = (mode: RightWorkbenchMode) => {
+    if (mode === "browser") {
+      void showBrowser();
+      return;
+    }
+    inspectorMode.set(mode);
+    inspectorOpen.set(true);
+  };
+
+  const toggleWorkbench = () => {
+    if (inspectorOpen()) {
+      closeWorkbenchWithFocusReturn();
+      return;
+    }
+    let mode = inspectorMode();
+    if (mode === "swarm" && !swarmAvailable()) mode = "files";
+    if ((mode === "files" || mode === "changes") && !threadVisible()) {
+      mode = !missing().includes("Browser") ? "browser" : "side";
+    }
+    selectWorkbenchMode(mode);
+  };
+
+  // 同线程跨标签保留已挂载面板状态，切换线程/进入草稿/关窗或切换主槽时统一复位，杜绝跨线程状态泄漏。
+  const paneScopeKey = computed(() => {
+    if (props.demo || props.slots?.diff) return "";
+    if (!inspectorOpen() || surfaceOwner() !== "chat" || draftTarget()) return "";
+    const target = active();
+    return target ? keyOf(target) : "__no_thread__";
+  });
+  // 工作区请求绑定执行项目和服务代际。重命名等元数据变化不重建编辑器。
+  const workspaceProject = computed(() => {
+    const target = active();
+    return target ? projects().find(p => p.projectId === target.projectId) : undefined;
+  }, {
+    equals: (a, b) => a?.projectId === b?.projectId &&
+      a?.serviceGeneration === b?.serviceGeneration &&
+      a?.alias?.sourceId === b?.alias?.sourceId && a?.alias?.projectId === b?.alias?.projectId,
+  });
+  const hasActiveProject = computed(() => Boolean(workspaceProject()));
+  const retainedOwner = signal("");
+  const mountedFiles = signal(false);
+  const mountedChanges = signal(false);
+  const mountedBrowser = signal(false);
+  const mountedSide = signal(false);
+  const mountedSwarm = signal(false);
+  const resetMountedTabs = () => {
+    mountedFiles.set(false);
+    mountedChanges.set(false);
+    mountedBrowser.set(false);
+    mountedSide.set(false);
+    mountedSwarm.set(false);
+  };
+  const markTabMounted = (mode: RightWorkbenchMode) => {
+    if (mode === "files") mountedFiles.set(true);
+    else if (mode === "changes") mountedChanges.set(true);
+    else if (mode === "browser") mountedBrowser.set(true);
+    else if (mode === "side") mountedSide.set(true);
+    else if (mode === "swarm") mountedSwarm.set(true);
+  };
+  effect(() => {
+    const scope = paneScopeKey();
+    const mode = inspectorMode();
+    untracked(() => {
+      batch(() => {
+        if (retainedOwner() !== scope) {
+          retainedOwner.set(scope);
+          resetMountedTabs();
+        }
+        if (scope) {
+          markTabMounted(mode);
+        }
+      });
+    });
+  });
+
+  const swarmPatchVisible = () => swarmVisible() && swarm.wide();
+  const inspectorDefaultWidth = () =>
+    computeRightWorkbenchDefaultWidth({
+      mode: inspectorMode(),
+      expanded: inspectorExpanded(),
+      windowWidth: windowState()?.contentBounds.size.width ?? 1120,
+      swarmWide: swarmPatchVisible(),
+      demo: props.demo,
+    });
 
   const sidebarFitsWithInspector = () =>
     canFitSidebarWithInspector({
@@ -2532,6 +2635,15 @@ export function AppShell(props: AppShellProps) {
     if (!inspectorOpen()) return true;
     return sidebarFitsWithInspector();
   };
+
+  const inspectorMaxWidth = () =>
+    !inspectorOpen()
+      ? RIGHT_WORKBENCH_WIDTHS.max
+      : computeRightWorkbenchMaxWidth({
+          windowWidth: windowState()?.contentBounds.size.width ?? 1120,
+          sidebarWidth: sidebarWidth(),
+          sidebarVisible: sidebarVisible(),
+        });
 
   const activeRowInfo = () => {
     const target = active();
@@ -3175,109 +3287,9 @@ export function AppShell(props: AppShellProps) {
                 gap: 2,
               }}
             >
-              {() => swarm.api() && threadVisible() ? (
-                <SurfaceButton compact variant={swarmVisible() ? "secondary" : "ghost"} label="Swarm" testID="swarm.toggle"
-                  onPress={() => swarmVisible() ? inspectorOpen.set(false) : expandSwarm()} />
-              ) : null}
               {() =>
                 !isProjectlessEmpty() ? (
                   <>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      iconOnly
-                      style={{ width: 28, height: 28 }}
-                      testID="changes.toggle"
-                      accessibilityLabel={tr("Changes")}
-                      tooltip={<Tooltip>{tr("Changes")}</Tooltip>}
-                      selected={inspectorOpen() && inspectorMode() === "changes"}
-                      disabled={!threadVisible()}
-                      onPress={() => {
-                        if (inspectorOpen() && inspectorMode() === "changes") {
-                          inspectorOpen.set(false);
-                        } else {
-                          inspectorMode.set("changes");
-                          inspectorOpen.set(true);
-                        }
-                      }}
-                    >
-                      <Icon
-                        icon={GitCompareArrows}
-                        size={16}
-                        class={iconClassFor(
-                          colorScheme(),
-                          inspectorOpen() && inspectorMode() === "changes" ? "default" : "muted",
-                        )}
-                      />
-                    </Button>
-                    <Button
-                      variant="ghost" size="sm" iconOnly style={{ width: 28, height: 28 }}
-                      testID="files.toggle" accessibilityLabel={tr("Files")}
-                      tooltip={<Tooltip>{tr("Files")}</Tooltip>}
-                      selected={inspectorOpen() && inspectorMode() === "files"}
-                      disabled={!threadVisible()}
-                      onPress={() => {
-                        if (inspectorOpen() && inspectorMode() === "files") inspectorOpen.set(false);
-                        else {
-                          inspectorMode.set("files");
-                          inspectorOpen.set(true);
-                        }
-                      }}
-                    >
-                      <Icon icon={Folder} size={16} class={iconClassFor(colorScheme(),
-                        inspectorOpen() && inspectorMode() === "files" ? "default" : "muted")} />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      iconOnly
-                      style={{ width: 28, height: 28 }}
-                      testID="browser.toggle"
-                      accessibilityLabel={tr("Browser")}
-                      tooltip={<Tooltip>{tr("Browser")}</Tooltip>}
-                      selected={inspectorOpen() && inspectorMode() === "browser"}
-                      disabled={missing().includes("Browser")}
-                      onPress={() => {
-                        if (browserOpen() && inspectorOpen()) inspectorOpen.set(false);
-                        else void showBrowser();
-                      }}
-                    >
-                      <Icon
-                        icon={Globe}
-                        size={16}
-                        class={iconClassFor(
-                          colorScheme(),
-                          inspectorOpen() && inspectorMode() === "browser" ? "default" : "muted",
-                        )}
-                      />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      iconOnly
-                      style={{ width: 28, height: 28 }}
-                      testID="side.toggle"
-                      accessibilityLabel={tr("Side Chat")}
-                      tooltip={<Tooltip>{tr("Side Chat")}</Tooltip>}
-                      selected={inspectorOpen() && inspectorMode() === "side"}
-                      disabled={!active()}
-                      onPress={() => {
-                        if (sideOpen() && inspectorOpen()) inspectorOpen.set(false);
-                        else {
-                          inspectorMode.set("side");
-                          inspectorOpen.set(true);
-                        }
-                      }}
-                    >
-                      <Icon
-                        icon={MessageSquare}
-                        size={16}
-                        class={iconClassFor(
-                          colorScheme(),
-                          inspectorOpen() && inspectorMode() === "side" ? "default" : "muted",
-                        )}
-                      />
-                    </Button>
                     <Button
                       variant="ghost"
                       size="sm"
@@ -3298,6 +3310,24 @@ export function AppShell(props: AppShellProps) {
                         icon={Terminal}
                         size={16}
                         class={iconClassFor(colorScheme(), terminalOpen() ? "default" : "muted")}
+                      />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
+                      class="w-7 h-7"
+                      testID="workbench.toggle"
+                      accessibilityLabel={tr("Workbench")}
+                      tooltip={<Tooltip>{tr("Workbench")}</Tooltip>}
+                      selected={inspectorOpen()}
+                      disabled={!threadVisible()}
+                      onPress={toggleWorkbench}
+                    >
+                      <Icon
+                        icon={PanelRight}
+                        size={16}
+                        class={iconClassFor(colorScheme(), inspectorOpen() ? "default" : "muted")}
                       />
                     </Button>
                   </>
@@ -3474,10 +3504,16 @@ export function AppShell(props: AppShellProps) {
                 return opened;
               }}
               onOpenSideThread={({ threadId }) => {
-                sideSelections.set(keyOf(target), {
+                const key = keyOf(target);
+                const parent = getSideParentOwner(key);
+                const prev = parent.getSelection();
+                parent.setSelection({
                   mode: "thread",
                   sideId: threadId,
                 });
+                if (mountedSide() && (prev?.mode !== "thread" || prev.sideId !== threadId)) {
+                  sideMountNonce.update((n) => n + 1);
+                }
                 inspectorMode.set("side");
                 inspectorOpen.set(true);
               }}
@@ -3860,15 +3896,14 @@ export function AppShell(props: AppShellProps) {
       <ResizablePanel
         fixed
         testID="inspector.root"
-        size={inspectorDefaultWidth()}
-        minSize={260}
-        maxSize={inspectorOpen() && (inspectorMode() === "changes" || swarmVisible())
-          ? Math.max(260, Math.min(960,
-              (windowState()?.contentBounds.size.width ?? 1120) -
-              (sidebarVisible() ? sidebarWidth() : 0) - BREAKPOINTS.minMainWidth,
-            ))
-          : 640}
-        visible={inspectorOpen() && surfaceOwner() === "chat" && (inspectorMode() !== "changes" || !draftTarget()) && (!swarmVisible() || (threadVisible() && !!swarm.api()))}
+        size={
+          inspectorOpen()
+            ? Math.min(inspectorDefaultWidth(), inspectorMaxWidth())
+            : inspectorDefaultWidth()
+        }
+        minSize={RIGHT_WORKBENCH_WIDTHS.min}
+        maxSize={inspectorMaxWidth()}
+        visible={inspectorOpen() && surfaceOwner() === "chat" && !draftTarget() && (!swarmVisible() || swarmAvailable())}
         style={
           props.demo
             ? {
@@ -3883,127 +3918,219 @@ export function AppShell(props: AppShellProps) {
         }
       >
         {() => {
-          if (!inspectorOpen() || (inspectorMode() === "changes" && draftTarget())) return null;
-          if (swarmVisible()) return threadVisible() && swarm.api() ? <Sidecar swarm={swarm} collapse={() => inspectorOpen.set(false)} /> : null;
+          if (!inspectorOpen() || surfaceOwner() !== "chat" || draftTarget()) return null;
+          if (props.demo) return null;
           if (props.slots?.diff) return props.slots.diff(slotProps());
-          // 仅从冻结选区取得引用位置，捕获后视口会清空选区。
-          if (browserOpen())
-            return (
-              <BrowserPane
-                browser={activeRouteABrowser()}
-                prepareCitation={(vp) => {
-                  const owner = activeComposer;
-                  if (!owner || owner.instance !== activeChatInstanceId || owner.key !== keyOf(vp.target) ||
-                      activeRouteABrowser() !== vp) return;
-                  const rect = vp.view.picture?.rect;
-                  if (!rect) return;
-                  const location = vp.view.navigation?.url;
-                  let source: string | undefined;
-                  if (location) {
-                    try {
-                      const page = new URL(location);
-                      if (page.protocol === "http:" || page.protocol === "https:")
-                        source = (page.origin + page.pathname).slice(0, 2048);
-                    } catch { /* 无有效地址时仍可引用捕获的区域。 */ }
-                  }
-                  const citation = { source, rect: rect.x + "," + rect.y + " " + rect.width + "×" + rect.height };
-                  return (uri) => activeComposer === owner && owner.instance === activeChatInstanceId &&
-                    activeRouteABrowser() === vp && owner.handle.attachBrowserElement(uri, citation);
-                }}
-                conversationKey={active() ? keyOf(active()!) : ""}
-                activationError={browserActivationError()}
-                connecting={browserConnecting()}
-                onReconnect={() => void showBrowser()}
-                providerEffective={browserProviderEffective()}
-                onRestartHostWhenIdle={host.authority?.()?.capabilities.canRestartHostWhenIdle
-                  ? () => void restartHostWhenIdle()
-                  : undefined}
-                close={() => {
-                  inspectorOpen.set(false);
-                }}
-                observer={props.browserObserver}
-                onFocusAreaChange={(area) => focusGuard.setFirstResponder(area)}
-                onCloseFocusReturn={() => {
-                  // 仅在 Find / Palette 未激活时回焦输入框，绝不强行抹除 Find 第一响应者。
-                  const currentResponder = focusGuard.getFirstResponder();
-                  if (currentResponder !== "find" && currentResponder !== "palette") {
-                    requestComposerFocus(focusGuard.captureToken());
-                  }
-                }}
+          return (
+            <View testID="workbench.container" class="flex-1 min-h-0">
+              <RightWorkbenchTabBar
+                activeMode={inspectorMode}
+                threadVisible={threadVisible}
+                hasActiveThread={() => Boolean(active())}
+                browserDisabled={() => missing().includes("Browser")}
+                swarmAvailable={swarmAvailable}
+                swarmOpenAskCount={() => swarm.current()?.openAsks.length ?? 0}
+                expanded={inspectorExpanded}
+                swarmPatchVisible={swarmPatchVisible}
+                onSelectMode={selectWorkbenchMode}
+                onToggleExpand={() => inspectorExpanded.set(!inspectorExpanded())}
+                onClose={closeWorkbenchWithFocusReturn}
               />
-            );
-          const target = active();
-          const project = untracked(() =>
-            projects().find((p) => p.projectId === target?.projectId),
+              <View testID="workbench.body" class="flex-1 min-h-0">
+                <View
+                  testID="workbench.slot.files"
+                  class="flex-1 min-h-0"
+                  classList={{ hidden: inspectorMode() !== "files" }}
+                >
+                  {() => {
+                    const scope = retainedOwner();
+                    if (!scope || !mountedFiles()) return null;
+                    const target = untracked(active);
+                    const project = workspaceProject();
+                    return target && project ? (
+                      <FilesPane
+                        host={host}
+                        target={target}
+                        project={project}
+                        targetFile={filesTarget}
+                        hostMediaLoader={props.hostMediaLoader}
+                        externalFileOps={threadFileOps(target)}
+                        close={closeWorkbenchWithFocusReturn}
+                      />
+                    ) : (
+                      <SurfaceButton
+                        label={tr("Close files")}
+                        onPress={closeWorkbenchWithFocusReturn}
+                      />
+                    );
+                  }}
+                </View>
+                <View
+                  testID="workbench.slot.changes"
+                  class="flex-1 min-h-0"
+                  classList={{ hidden: inspectorMode() !== "changes" }}
+                >
+                  {() => {
+                    const scope = retainedOwner();
+                    if (!scope || !mountedChanges()) return null;
+                    const target = untracked(active);
+                    const project = workspaceProject();
+                    return target && project ? (
+                      <ReviewPane
+                        host={host}
+                        target={target}
+                        project={project}
+                        turns={turns()}
+                        targetReview={reviewTarget}
+                        close={closeWorkbenchWithFocusReturn}
+                        onSendComments={(batch) =>
+                          activeComposer?.instance === activeChatInstanceId &&
+                          activeComposer.key === keyOf(target) &&
+                          activeComposer.handle.sendReview(batch)
+                        }
+                      />
+                    ) : (
+                      <SurfaceButton
+                        label={tr("Close changes")}
+                        onPress={closeWorkbenchWithFocusReturn}
+                      />
+                    );
+                  }}
+                </View>
+                <View
+                  testID="workbench.slot.browser"
+                  class="flex-1 min-h-0"
+                  classList={{ hidden: inspectorMode() !== "browser" }}
+                >
+                  {() => {
+                    const scope = retainedOwner();
+                    if (!scope || !mountedBrowser()) return null;
+                    // 仅从冻结选区取得引用位置，捕获后视口会清空选区。
+                    return (
+                      <BrowserPane
+                        active={() => inspectorOpen() && browserOpen() && retainedOwner() === scope}
+                        browser={activeRouteABrowser()}
+                        prepareCitation={(vp) => {
+                          const owner = activeComposer;
+                          if (
+                            !owner ||
+                            owner.instance !== activeChatInstanceId ||
+                            owner.key !== keyOf(vp.target) ||
+                            activeRouteABrowser() !== vp
+                          ) {
+                            return;
+                          }
+                          const rect = vp.view.picture?.rect;
+                          if (!rect) return;
+                          const location = vp.view.navigation?.url;
+                          let source: string | undefined;
+                          if (location) {
+                            try {
+                              const page = new URL(location);
+                              if (page.protocol === "http:" || page.protocol === "https:") {
+                                source = (page.origin + page.pathname).slice(0, 2048);
+                              }
+                            } catch {
+                              /* 无有效地址时仍可引用捕获的区域。 */
+                            }
+                          }
+                          const citation = {
+                            source,
+                            rect: rect.x + "," + rect.y + " " + rect.width + "×" + rect.height,
+                          };
+                          return (uri) =>
+                            activeComposer === owner &&
+                            owner.instance === activeChatInstanceId &&
+                            activeRouteABrowser() === vp &&
+                            owner.handle.attachBrowserElement(uri, citation);
+                        }}
+                        conversationKey={active() ? keyOf(active()!) : ""}
+                        activationError={browserActivationError()}
+                        connecting={browserConnecting()}
+                        onReconnect={() => void showBrowser()}
+                        providerEffective={browserProviderEffective()}
+                        onRestartHostWhenIdle={
+                          host.authority?.()?.capabilities.canRestartHostWhenIdle
+                            ? () => void restartHostWhenIdle()
+                            : undefined
+                        }
+                        close={closeWorkbench}
+                        observer={props.browserObserver}
+                        onFocusAreaChange={(area) => focusGuard.setFirstResponder(area)}
+                        onCloseFocusReturn={() => {
+                          // 仅在 Find / Palette 未激活时回焦输入框，绝不强行抹除 Find 第一响应者。
+                          const currentResponder = focusGuard.getFirstResponder();
+                          if (currentResponder !== "find" && currentResponder !== "palette") {
+                            requestComposerFocus(focusGuard.captureToken());
+                          }
+                        }}
+                      />
+                    );
+                  }}
+                </View>
+                <View
+                  testID="workbench.slot.side"
+                  class="flex-1 min-h-0"
+                  classList={{ hidden: inspectorMode() !== "side" }}
+                >
+                  {() => {
+                    const scope = retainedOwner();
+                    const hasProject = hasActiveProject();
+                    sideMountNonce();
+                    if (!scope || !mountedSide()) return null;
+                    const target = untracked(active);
+                    if (!target) {
+                      return (
+                        <SurfaceButton
+                          label={tr("Close Side Chat")}
+                          onPress={closeWorkbenchWithFocusReturn}
+                        />
+                      );
+                    }
+                    const project = hasProject
+                      ? untracked(() => projects().find((p) => p.projectId === target.projectId))
+                      : undefined;
+                    const parentKey = keyOf(target);
+                    const parentOwner = getSideParentOwner(parentKey);
+                    const targetProjectId = target.projectId;
+                    return (
+                      <SidePane
+                        host={host}
+                        target={target}
+                        project={project}
+                        getServiceGeneration={() =>
+                          projects().find((p) => p.projectId === targetProjectId)?.serviceGeneration
+                        }
+                        store={sideStore}
+                        owner={parentOwner}
+                        observer={props.sideObserver}
+                        close={closeWorkbench}
+                        onFocusAreaChange={(area) => focusGuard.setFirstResponder(area)}
+                        onComposingChange={(composing) => focusGuard.setComposing(composing, "side")}
+                        onCloseFocusReturn={() => {
+                          const currentResponder = focusGuard.getFirstResponder();
+                          if (currentResponder !== "find" && currentResponder !== "palette") {
+                            requestComposerFocus(focusGuard.captureToken());
+                          }
+                        }}
+                      />
+                    );
+                  }}
+                </View>
+                <View
+                  testID="workbench.slot.swarm"
+                  class="flex-1 min-h-0"
+                  classList={{ hidden: inspectorMode() !== "swarm" }}
+                >
+                  {() => {
+                    const scope = retainedOwner();
+                    if (!scope || !mountedSwarm() || !swarmAvailable()) return null;
+                    return <Sidecar swarm={swarm} collapse={closeWorkbench} />;
+                  }}
+                </View>
+              </View>
+            </View>
           );
-          if (inspectorMode() === "files") {
-            return target && project
-              ? (
-                  <FilesPane
-                    host={host}
-                    target={target}
-                    project={project}
-                    targetFile={filesTarget}
-                    hostMediaLoader={props.hostMediaLoader}
-                    externalFileOps={threadFileOps(target)}
-                    close={() => inspectorOpen.set(false)}
-                  />
-                )
-              : <SurfaceButton label={tr("Close files")} onPress={() => inspectorOpen.set(false)} />;
-          }
-          if (sideOpen()) {
-            if (!target) {
-              return (
-                <SurfaceButton label={tr("Close Side Chat")} onPress={() => inspectorOpen.set(false)} />
-              );
-            }
-            const parentKey = keyOf(target);
-            const parentOwner = getSideParentOwner(parentKey);
-            const targetProjectId = target.projectId;
-            return (
-              <SidePane
-                host={host}
-                target={target}
-                project={project}
-                getServiceGeneration={() =>
-                  projects().find((p) => p.projectId === targetProjectId)?.serviceGeneration
-                }
-                store={sideStore}
-                owner={parentOwner}
-                initialSelection={sideSelections.get(parentKey)}
-                onSelectionChange={(sel) => sideSelections.set(parentKey, sel)}
-                observer={props.sideObserver}
-                close={() => inspectorOpen.set(false)}
-                onFocusAreaChange={(area) => focusGuard.setFirstResponder(area)}
-                onComposingChange={(composing) => focusGuard.setComposing(composing, "side")}
-                onCloseFocusReturn={() => {
-                  const currentResponder = focusGuard.getFirstResponder();
-                  if (currentResponder !== "find" && currentResponder !== "palette") {
-                    requestComposerFocus(focusGuard.captureToken());
-                  }
-                }}
-              />
-            );
-          }
-          if (!props.demo && (!target || !project))
-            return <SurfaceButton label={tr("Close changes")} onPress={() => inspectorOpen.set(false)} />;
-          if (!props.demo && target && project)
-            return (
-              <ReviewPane
-                host={host}
-                target={target}
-                project={project}
-                turns={turns()}
-                targetReview={reviewTarget}
-                close={() => inspectorOpen.set(false)}
-                onSendComments={(batch) =>
-                  activeComposer?.instance === activeChatInstanceId &&
-                  activeComposer.key === keyOf(target) &&
-                  activeComposer.handle.sendReview(batch)
-                }
-              />
-            );
-          return null;
         }}
         {props.demo && <SurfaceButton label={tr("Close")} onPress={() => inspectorOpen.set(false)} />}
         {props.demo && (

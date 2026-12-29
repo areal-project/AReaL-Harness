@@ -215,7 +215,11 @@ for (const late of ["frame", "stale"] as const) {
     const state = { ...agentState, revision: 3, fence: { ...fence, page: next, controlEpoch: 3 } };
     const request: Request = async <T,>(method: string, params: Record<string, unknown>, id?: string) => {
       const response = await rpc<T>(method, params, id);
-      return params.op === "selectPage" || (params.page as typeof page | undefined)?.pageId === next.pageId
+      // 切页本身不转移控制权。新订阅再报告 Agent 接管，迟到的旧帧不得恢复人工输入。
+      if (params.op === "selectPage") return {
+        ...response, state: { ...humanState, fence: { ...humanState.fence, page: next } }, pages: [page, next],
+      };
+      return (params.page as typeof page | undefined)?.pageId === next.pageId
         ? { ...response, state, pages: [page, next] } : response;
     };
     let finish!: (raw: string) => void;
@@ -1738,7 +1742,8 @@ test("pane recovery: browser retry reopens a conversation whose initial open fai
     platform: "macos", width: 1120, height: 760, storage: { failOpen: "1" },
   });
   await app.waitFor("Could not open this conversation.");
-  await app.press("id:browser.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
   await app.waitFor("id:browser.error");
   await app.type("id:browser.url", "google.com");
   await app.submit("id:browser.url");
@@ -1751,10 +1756,12 @@ test("pane recovery: switching conversations drops the URL queued during activat
     platform: "macos", width: 1120, height: 760, storage: { failActivations: "0" },
   });
   await app.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
-  await app.press("id:browser.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
   await app.waitFor("Connecting…");
   await app.type("id:browser.url", "google.com");
   await app.submit("id:browser.url");
+  await app.setViewport(1320, 760);
   await app.press("id:sidebar.thread/proj-a/thread-b");
   await app.waitFor("id:chat.turn/turn-thread-b/item-thread-b");
   await app.press("id:probe.activate");
@@ -1770,7 +1777,8 @@ for (const failures of [1, 2]) {
     });
     const log = () => app.texts("id:probe.log").join("");
     await app.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
-    await app.press("id:browser.toggle");
+    await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
     await app.waitUntil(() => log().includes("activate1"));
     await app.waitFor("id:browser.reconnect");
     if (failures === 2) expect(app.texts("id:browser.error").join("")).toContain("Could not start the project");
@@ -1799,7 +1807,8 @@ test("[R6a] BrowserPane UI normalizes bare domains via Enter and Go, shows inlin
     height: 740,
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
-  await app.press("id:browser.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
   await app.waitFor("id:browser.pane");
   await app.waitFor("id:browser.empty");
 
@@ -1867,7 +1876,8 @@ test("[R6a] BrowserPane Enter enforces exact Open page / Go admission checks and
 test("interactive picker attaches only the selected element to the active draft without sending", async () => {
   const app = await open("./BrowserR1FixesProbe.tsx", { platform: "macos", width: 1200, height: 860 });
   await app.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
-  await app.press("id:browser.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
   await app.press("id:probe.agent.triggerA");
   await app.waitFor("id:browser.viewport");
   await app.press("id:browser.control.toggle");
@@ -1906,7 +1916,8 @@ test("[R6-R1 P1-2/P1-3/P1-4] Real component integration: Agent auto-open from cl
   expect(app.count("id:browser.pane")).toBe(0);
 
   // Standard HostBrowser flow: open browser pane via shell toggle + browser.session.open -> browser.session.subscribe!
-  await app.press("id:browser.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
   await app.waitFor("id:browser.pane");
   await app.press("id:probe.agent.triggerA");
   await app.waitFor("id:browser.viewport");
@@ -2001,7 +2012,8 @@ test("viewport click keeps the text bridge focused across mouse receipts for ASC
 test("definite busy open offers a single explicit retry without a second automatic write", async () => {
   const app = await open("./BrowserR1FixesProbe.tsx", { platform: "macos", width: 1200, height: 860 });
   await app.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
-  await app.press("id:browser.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
   await app.waitFor("id:browser.empty");
   await app.type("id:browser.url", "https://busy.example/");
   await app.press("id:browser.go");
@@ -2020,7 +2032,8 @@ test("restart on the same Host reauthorizes the remembered page without replayin
   });
   const first = await launch();
   await first.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
-  await first.press("id:browser.toggle");
+  await first.press("id:workbench.toggle");
+  await first.press("id:workbench.tab.browser");
   await first.press("id:probe.agent.triggerA");
   await first.waitFor("id:browser.viewport");
   const saved = first.storage();
@@ -2028,12 +2041,14 @@ test("restart on the same Host reauthorizes the remembered page without replayin
   const rotated = await launch(Object.fromEntries(Object.entries(saved).map(([k, value]) =>
     [k, value.replaceAll("gw-1", "gw-2")])));
   await rotated.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
-  await rotated.press("id:browser.toggle");
+  await rotated.press("id:workbench.toggle");
+  await rotated.press("id:workbench.tab.browser");
   await rotated.waitFor("id:browser.empty");
   expect(rotated.texts("id:probe.log").join("").includes("shell:browser.session.subscribe")).toBe(false);
   const restarted = await launch(saved);
   await restarted.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
-  await restarted.press("id:browser.toggle");
+  await restarted.press("id:workbench.toggle");
+  await restarted.press("id:workbench.tab.browser");
   await restarted.waitFor("id:browser.viewport");
   const log = restarted.texts("id:probe.log").join("");
   expect(log).toContain("shell:browser.session.subscribe");
@@ -2106,7 +2121,8 @@ for (const code of ["FORBIDDEN", "STALE_GENERATION", "NOT_FOUND", "HOST_TIMEOUT"
     const launch = async (storage: Record<string, string> = {}) => {
       const app = await open("./BrowserR1FixesProbe.tsx", { platform: "macos", width: 1200, height: 860, storage });
       await app.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
-      await app.press("id:browser.toggle");
+      await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
       return app;
     };
     const first = await launch();
@@ -2180,10 +2196,11 @@ for (const [operation, code] of [
   });
 }
 
-async function openAgentPage(storage: Record<string, string>) {
-  const app = await open("./BrowserR1FixesProbe.tsx", { platform: "macos", width: 1200, height: 860, storage });
+async function openAgentPage(storage: Record<string, string>, manualClock = false) {
+  const app = await open("./BrowserR1FixesProbe.tsx", { platform: "macos", width: 1200, height: 860, storage, clock: manualClock ? {} : undefined });
   await app.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
-  await app.press("id:browser.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
   await app.press("id:probe.agent.triggerA");
   await app.waitFor("id:browser.viewport");
   await app.press("id:browser.control.toggle");
@@ -2532,4 +2549,54 @@ test("after restart a failed lease survives unconfirmed cleanup and closes befor
   await restarted.open("https://example.org");
   expect(order).toEqual(["browser.session.open", "browser.close", "browser.close", "forget", "browser.session.open"]);
   expect(restarted.hasActiveSubscription).toBe(true);
+});
+
+test("retained Browser leaves Escape to Explorer and preserves the frozen capture", async () => {
+  const app = await openAgentPage({});
+  const calls = (name: string) => app.texts("id:probe.log").join("").split(",").filter(x => x === name).length;
+  await app.waitFor("id:browser.freeze");
+  await app.press("id:browser.picker");
+  await app.waitFor("id:browser.frame");
+  await app.press("id:workbench.tab.files");
+  await app.keyboard.press("escape");
+  expect(calls("shell:browser.annotation.command")).toBe(0);
+  await app.press("id:workbench.tab.browser");
+  await app.waitFor("id:browser.endSelection");
+  expect(calls("pane.mount")).toBe(1);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:browser.freeze");
+  expect(calls("shell:browser.annotation.command")).toBe(1);
+  expect(calls("ended-C1")).toBe(1);
+});
+
+test("retained Browser cancels pending resize in Explorer and measures again on return", async () => {
+  const app = await openAgentPage({}, true);
+  const calls = (name: string) => app.texts("id:probe.log").join("").split(",").filter(x => x === name).length;
+  await app.wait(120);
+  const before = calls("resize");
+  const closed = calls("shell:subscription.close");
+  await app.press("id:workbench.expand");
+  await app.press("id:workbench.tab.files");
+  await app.wait(120);
+  expect(calls("resize")).toBe(before);
+  expect(calls("shell:subscription.close")).toBe(closed + 1);
+  await app.press("id:workbench.tab.browser");
+  await app.wait(120);
+  expect(calls("resize")).toBe(before + 1);
+  expect(calls("pane.mount")).toBe(1);
+});
+
+test("retained Browser settles a capture started before hiding without replay", async () => {
+  const app = await openAgentPage({ blocked: "1" }, true);
+  const log = () => app.texts("id:probe.log").join("").split(",");
+  await app.waitFor("id:browser.freeze");
+  await app.press("id:browser.picker");
+  expect(log()).toContain("capture-viewport");
+  expect(log()).not.toContain("shell:attachment.read");
+  await app.press("id:workbench.tab.files");
+  await app.waitUntil(() => log().includes("shell:attachment.read"));
+  await app.press("id:workbench.tab.browser");
+  await app.waitFor("id:browser.endSelection");
+  expect(log().filter(event => event === "shell:browser.capture")).toHaveLength(1);
+  expect(log()).not.toContain("shell:subscription.close");
 });

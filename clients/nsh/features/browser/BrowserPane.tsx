@@ -11,7 +11,9 @@ import {
   keymap,
   signal,
   untracked,
+  type Accessor,
   type InputRef,
+  type ViewRef,
 } from "nsh";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
@@ -65,6 +67,7 @@ export type BrowserPaneObserver = {
 };
 
 export type BrowserPaneProps = {
+  active?: Accessor<boolean>;
   browser?: Viewport;
   prepareCitation?: (browser: Viewport) => ((uri: string) => boolean) | undefined;
   connecting?: boolean;
@@ -372,6 +375,7 @@ export function createBrowserTextBridge(inputAdapter: BrowserInputAdapter) {
  * - 协商 `browserInteractiveV1` 时接入 hybrid 60fps/4K 帧流与 View + 隐藏 `<Input>` 交互适配器，否则退化为 JPEG 预览与命令控制。
  */
 export function BrowserPane(props: BrowserPaneProps) {
+  const active = () => props.active?.() ?? true;
   const importOpen = signal(false);
   const view = signal<Preview>(props.browser?.view ?? { pages: [] });
   const busy = signal(false);
@@ -393,6 +397,8 @@ export function BrowserPane(props: BrowserPaneProps) {
   let descriptor = "";
   let urlInputRef: InputRef | undefined;
   let hiddenInputRef: InputRef | undefined;
+  let viewportRef: ViewRef | undefined;
+  let inputActive = untracked(active);
 
   const state = () => view().state;
   const frameLabel = () => {
@@ -420,7 +426,7 @@ export function BrowserPane(props: BrowserPaneProps) {
     ));
 
   const inputAdapter = new BrowserInputAdapter({
-    isEnabled: interactiveActive,
+    isEnabled: () => inputActive && interactiveActive(),
     getBoxSize: () => boxSize(),
     getPicture: () => view().picture,
     submit: (event, onSettled) => props.browser?.sendInput(event, onSettled) ?? false,
@@ -492,6 +498,7 @@ export function BrowserPane(props: BrowserPaneProps) {
           await vp.clearForHostRestart();
           return;
         }
+        if (!active()) return;
         if (next.phase === "ready") {
           await vp.showExisting(Storage);
         } else if (next.operationId && resolvedCard.kind !== "olderHostReadOnly") {
@@ -540,7 +547,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         address.set(vp.view.navigation.url);
       }
       vp.onRuntimeRefreshNeeded = () => {
-        if (alive && bindingGeneration === myGen && boundBrowser === vp && vp.runtimeAvailable) {
+        if (alive && active() && bindingGeneration === myGen && boundBrowser === vp && vp.runtimeAvailable) {
           manage("status", {}, { force: true });
         }
       };
@@ -562,7 +569,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         }
         // 面板已展开但此前无页面时，收到权威 Agent 建页通知后自动订阅帧流与事件。
         if (
-          !prevState &&
+          active() && !prevState &&
           next.state &&
           next.state.phase === "ready" &&
           !next.state.cleanupConfirmed &&
@@ -571,6 +578,7 @@ export function BrowserPane(props: BrowserPaneProps) {
           void run(() => vp.show(), { force: true });
         }
       };
+      if (!active()) return;
       if (vp.runtimeAvailable) {
         manage("status", {}, { force: true });
       } else if (vp.hasSubscriptionTarget) {
@@ -717,7 +725,7 @@ export function BrowserPane(props: BrowserPaneProps) {
       return;
     }
     const vp = props.browser;
-    if (!vp || vp !== boundBrowser || busy() || props.connecting ||
+    if (!active() || !vp || vp !== boundBrowser || busy() || props.connecting ||
         (vp.runtimeAvailable && runtime()?.phase !== "ready")) return;
     queuedAddress.set(undefined);
     untracked(() => {
@@ -744,33 +752,80 @@ export function BrowserPane(props: BrowserPaneProps) {
 
   const scheduleResize = (widthRaw: number, heightRaw: number) => {
     clearTimeout(resizeTimer);
-    if (!props.browser?.interactive || !state() || view().picture?.captureId) return;
+    const vp = boundBrowser;
+    if (!active() || !vp?.interactive || !state() || view().picture?.captureId) return;
     const width = Math.min(1920, Math.round(widthRaw));
     const height = Math.min(1080, Math.round(heightRaw));
     if (width < 1 || height < 1) return;
     const currentVp = view().picture?.viewport;
     if (currentVp && currentVp.width === width && currentVp.height === height) return;
     resizeTimer = setTimeout(() => {
-      if (!alive || !props.browser?.interactive || !state() || view().picture?.captureId) return;
-      props.browser.sendInput({ kind: "resize", width, height });
+      if (!alive || !active() || vp !== boundBrowser || !state() || view().picture?.captureId) return;
+      vp.sendInput({ kind: "resize", width, height });
     }, 100);
   };
+
+  const updateBounds = (size: { width: number; height: number }) => {
+    if (!active() || !size.width || !size.height) return;
+    boxSize.set(size);
+    scheduleResize(size.width, size.height);
+  };
+
+  effect(() => {
+    const visible = active();
+    if (visible === inputActive) return;
+    untracked(() => {
+      if (!visible) {
+        clearTimeout(resizeTimer);
+        clearTimeout(refreshTimer);
+        // 先按原控制权释放按键和鼠标，再关闭输入，避免跨标签卡键。
+        inputAdapter.reset(true);
+        bridge.reset();
+        hiddenInputRef?.blur();
+        urlInputRef?.blur();
+        addressFocused.set(false);
+      }
+      inputActive = visible;
+      const vp = boundBrowser;
+      if (!visible || !vp) return;
+      if (!busy() && !vp.view.pendingCommand && !vp.hasActiveSubscription) {
+        if (vp.runtimeAvailable) manage("status", {}, { force: true });
+        else if (vp.hasSubscriptionTarget) void run(() => vp.show());
+      }
+      const ref = viewportRef;
+      void ref?.measure().then(layout => {
+        if (alive && ref === viewportRef && vp === boundBrowser && layout) updateBounds(layout.bounds.size);
+      });
+    });
+  });
+
+  effect(() => {
+    // hide 会清空截图并递增代际。冻结时 Viewport 已停止解码，未决命令须先由原订阅结算。
+    if (active() || busy() || view().picture?.captureId || view().pendingCommand) return;
+    const vp = props.browser;
+    if (!vp?.hasActiveSubscription) return;
+    void vp.flushReleasesBeforeControlChange().then(({ drained }) => {
+      if (!drained || !alive || active() || vp !== boundBrowser || busy() ||
+          vp.view.picture?.captureId || vp.view.pendingCommand || !vp.hasActiveSubscription) return;
+      return vp.hide();
+    }).catch(() => console.warn("Failed to pause browser subscription"));
+  });
 
   const row = { flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.xs } as const;
 
   const selection = useLayerEntry({
     id: "browser.annotation.selection",
     kind: "popover",
-    open: () => Boolean(view().picture?.captureId),
+    open: () => active() && Boolean(view().picture?.captureId),
     onDismiss: () => {
       const cid = view().picture?.captureId;
-      if (cid) {
+      if (active() && cid) {
         command("browser.annotation.command", { op: "endRegion", captureId: cid });
       }
     },
   });
   effect(() => {
-    if (!selection.isTop() || busy() || hasPendingUnknown()) return;
+    if (!active() || !selection.isTop() || busy() || hasPendingUnknown()) return;
     return keymap.bind("escape", () => selection.dismiss("escape-key"), { when: "always" });
   });
 
@@ -1400,13 +1455,12 @@ export function BrowserPane(props: BrowserPaneProps) {
         return (
           <View
             testID="browser.viewport"
+            ref={node => { viewportRef = node; }}
             focusable={false}
             style={{ flex: 1, overflow: "hidden", position: "relative" }}
-            onLayout={(e) => {
-              boxSize.set(e.bounds.size);
-              scheduleResize(e.bounds.size.width, e.bounds.size.height);
-            }}
+            onLayout={e => updateBounds(e.bounds.size)}
             onPress={(e) => {
+              if (!active()) return;
               const pic = view().picture;
               if (!pic?.captureId) return;
               const p = point(boxSize(), pic, e.position.x, e.position.y, pic.viewport);
@@ -1447,7 +1501,7 @@ export function BrowserPane(props: BrowserPaneProps) {
             }}
           >
             {() =>
-              interactiveActive() ? (
+              active() && interactiveActive() ? (
                 <Input
                   ref={(node) => {
                     hiddenInputRef = node;
@@ -1497,7 +1551,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                 />
               ) : null
             }
-            {() => hasPicture() ? (
+            {() => active() && hasPicture() ? (
               <Image
                 testID="browser.frame"
                 accessibilityLabel={frameLabel()}

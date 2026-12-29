@@ -619,7 +619,8 @@ test("[R1 P2-1] Show sidebar button expands sidebar and closes inspector at 840p
       height: 720,
     });
     await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
-    await app.press("id:browser.toggle");
+    await app.press("id:workbench.toggle");
+    await app.press("id:workbench.tab.browser");
     await app.waitFor("id:browser.pane");
     await app.waitFor("id:sidebar.expand");
     expect(app.layout("id:sidebar.expand")!.x >= MACOS_TRAFFIC_LIGHT_SAFE_INSET).toBe(true);
@@ -687,15 +688,15 @@ test("openExternalUrl rejects control chars and empty host, layout tokens match 
   ).toBe(12);
   expect(workspaceHeaderPaddingLeft({ sidebarVisible: false, currentPlatform: "linux" })).toBe(12);
 
-  // [R1 P2-1] 可容纳判定：840–1059pt 开 Browser、840–999pt 开 Side、840–979pt 开 Changes 均不能并排。
+  // [R1 P2-1] 可容纳判定：主对话保留 580pt 后，再判断侧栏和右侧面板能否并排。
   expect(
     canFitSidebarWithInspector({ windowWidth: 840, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
   ).toBe(false);
   expect(
-    canFitSidebarWithInspector({ windowWidth: 1059, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
+    canFitSidebarWithInspector({ windowWidth: 1259, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
   ).toBe(false);
   expect(
-    canFitSidebarWithInspector({ windowWidth: 1060, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
+    canFitSidebarWithInspector({ windowWidth: 1260, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
   ).toBe(true);
   expect(
     canFitSidebarWithInspector({ windowWidth: 999, sidebarWidth: 260, inspectorWidth: 360, demo: false }),
