@@ -117,7 +117,10 @@ async function fixture(t, scenario = "main") {
     }
     if (args[1] === "executable-paths" || _file === "/usr/bin/osascript") {
       lookups.push(_file);
-      if (holder.uid === 0 && --holder.rootScans === 0) delete holder.uid;
+      if (holder.uid === 0 && --holder.rootScans === 0) {
+        delete holder.uid;
+        if (holder.shipIt) holder.executable = holder.shipIt;
+      }
       if (holder.executable) return { stdout: JSON.stringify({ [pid]: holder.kernel }) };
       if (scenario === "broken binary" && _file === cli)
         throw Object.assign(new Error(), { code: "ENOENT" });
@@ -128,6 +131,8 @@ async function fixture(t, scenario = "main") {
       };
     }
     if (args.includes("-p")) {
+      if (holder.shipIt && args.at(-1).includes("stat="))
+        return { stdout: holderRow("S " + started) };
       const detail = rows.find(([pid]) => String(pid) === args[args.indexOf("-p") + 1]);
       if (detail)
         return {
@@ -142,7 +147,7 @@ async function fixture(t, scenario = "main") {
         const worker = holder.snapshot
           ? [pid + 1, process.pid, uid, started, executable].join(" ") + "\n"
           : "";
-        return { stdout: holderRow() + worker };
+        return { stdout: holderRow() + worker + (holder.workers ?? "") };
       }
       return {
         stdout:
@@ -227,6 +232,9 @@ for (const scenario of [
   "snapshot with ShipIt",
   "snapshot after ShipIt exit",
   "launchd",
+  "launchd before exec",
+  "launchd with workers",
+  "launchd without kernel proof",
   "persistent root",
   "gone before kernel",
   "live without kernel",
@@ -300,6 +308,25 @@ for (const scenario of [
     const native = t.mock.fn(async () => {
       f.holder.executable = occupant;
       f.holder.snapshot = snapshot;
+      if (scenario.startsWith("launchd ")) {
+        // 总览采到 launchd 的临时身份，内核路径查询和按 PID 复查时已经完成 exec 和降权。
+        f.holder.executable = "(launchd)";
+        f.holder.uid = 0;
+        f.holder.rootScans = 1;
+        f.holder.shipIt = shipIt;
+        if (scenario === "launchd without kernel proof") f.holder.kernel = undefined;
+        if (scenario === "launchd with workers") {
+          f.holder.snapshot = true;
+          f.holder.workers = "";
+          for (const [index, name] of ["areal-core", "areal-browser-worker", "other"].entries()) {
+            const file = join(dirname(f.cli), name);
+            await writeFile(file, "fixture");
+            f.holder.workers +=
+              [f.pid + 2 + index, 1, process.getuid(), "Fri Oct 30 12:00:00 2026", file].join(" ") +
+              "\n";
+          }
+        }
+      }
       if (scenario === "exec after lookup") f.holder.afterExecutable = f.executable;
       if (scenario === "uid after lookup") f.holder.afterUid = process.getuid() + 1;
       if (scenario === "snapshot after ShipIt exit") f.holder.psError = { code: 1, stderr: "" };
@@ -346,9 +373,31 @@ for (const scenario of [
     await controller.check();
     assert.equal((await controller.download()).status, "ready");
     const result = await controller.install();
-    const allowed = ["own", "launchd", "foreign", "exited", "alias", "gone before kernel"].includes(
-      scenario,
-    );
+    const allowed = [
+      "own",
+      "launchd",
+      "launchd before exec",
+      "foreign",
+      "exited",
+      "alias",
+      "gone before kernel",
+    ].includes(scenario);
+    if (scenario === "launchd with workers") {
+      assert.deepEqual(blocked?.blockers, [
+        { pid: f.pid + 1, parent: process.pid, uid: process.getuid(), name: "AReaL Harness GUI" },
+        { pid: f.pid + 2, parent: 1, uid: process.getuid(), name: "areal-core" },
+        { pid: f.pid + 3, parent: 1, uid: process.getuid(), name: "areal-browser-worker" },
+        { pid: f.pid + 4, parent: 1, uid: process.getuid(), name: "other" },
+      ]);
+    }
+    if (scenario === "launchd without kernel proof") {
+      assert.deepEqual(blocked?.blockers, [{ pid: f.pid, parent: 1, uid: 0, name: "(launchd)" }]);
+      assert.deepEqual(f.delays, []);
+    }
+    if (scenario === "launchd before exec") {
+      assert.equal(blocked?.code, undefined);
+      assert.deepEqual(f.delays, [100]);
+    }
     if (scenario === "launchd") assert.deepEqual(f.delays, [100, 100, 100]);
     if (scenario === "persistent root") assert.deepEqual(f.delays, [100, 100, 100, 100]);
     if (snapshot) {
