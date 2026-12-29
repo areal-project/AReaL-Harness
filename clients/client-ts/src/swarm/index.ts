@@ -84,6 +84,7 @@ export type SwarmState = {
   diff?: SwarmMemberDiffResult & { memberId: string };
   error?: { code: string; message: string };
   syncing?: boolean;
+  loadingBoard?: boolean;
 };
 export function failure(e: unknown) {
   const code = e && typeof e === "object" && "code" in e ? String(e.code) : "SWARM_UNAVAILABLE";
@@ -147,11 +148,17 @@ export function swarmSession(
     const previous = more && state.board?.topic === topic ? state.board : undefined;
     const arrived: SwarmBoardListResult["messages"] = [];
     listing = arrived;
-    const page = await transport.call("swarm.board.list", {
-      swarmId,
-      topic,
-      cursor: previous?.cursor,
-    }).finally(() => { if (current()) listing = undefined; });
+    update({ loadingBoard: true });
+    let page: SwarmBoardListResult;
+    try {
+      page = await transport.call("swarm.board.list", { swarmId, topic, cursor: previous?.cursor });
+    } catch (e) {
+      if (!current()) return;
+      update({ loadingBoard: false });
+      throw e;
+    } finally {
+      if (current()) listing = undefined;
+    }
     if (!current()) return;
     const messages = [...(previous?.messages ?? []), ...page.messages];
     // 读取列表和接收推送可交错，按黑板序号合并页尾。
@@ -159,7 +166,7 @@ export function swarmSession(
       const end = messages.at(-1)?.boardSeq ?? 0;
       messages.push(...arrived.filter((m) => m.boardSeq > end && (!topic || m.topic === topic)));
     }
-    update({ board: { ...page, messages, topic } });
+    update({ board: { ...page, messages, topic }, loadingBoard: false });
   }
   async function diff(memberId: string, more = false) {
     const current = diffSwitch();
@@ -174,8 +181,14 @@ export function swarmSession(
     if (previous && previous.token !== page.token) reject("TARGET_CHANGED");
     update({ diff: { ...page, memberId, diff: (previous?.diff ?? "") + page.diff } });
   }
-  async function refresh() {
-    if (state.syncing || stopped) return;
+  let reading: Promise<void> | undefined;
+  function refresh() {
+    if (stopped) return Promise.resolve();
+    // 订阅缓冲区中的推送可能先发起重读，挂接方也必须等到该快照可用。
+    return (reading ??= refreshState());
+  }
+  async function refreshState() {
+    const previousBoard = state.board;
     update({ syncing: true, error: undefined });
     try {
       // 同时只允许一次读，追赶在途推送至多再读一次；持续落后由用户显式刷新。
@@ -190,11 +203,12 @@ export function swarmSession(
     } catch (e) {
       update({ error: failure(e) });
     } finally {
+      reading = undefined;
       update({ syncing: false });
     }
-    if (state.board && !stopped) {
+    if (previousBoard && previousBoard === state.board && !state.loadingBoard && !stopped) {
       try {
-        await board(state.board.topic);
+        await board(previousBoard.topic);
       } catch (e) {
         update({ error: failure(e) });
       }
@@ -209,7 +223,10 @@ export function swarmSession(
       return;
     }
     const s = state.snapshot;
-    if (event.subscriptionId !== owner.subscriptionId || !s || event.eventSeq <= s.eventSeq) return;
+    if (event.subscriptionId !== owner.subscriptionId || !s) return;
+    // 降级通知可重复已处理的序号，但仍指出尚未读取的快照。
+    const ahead = event.resyncRequired && (event.latestEventSeq ?? event.eventSeq) > s.eventSeq;
+    if (!ahead && event.eventSeq <= s.eventSeq) return;
     requested = Math.max(requested, event.eventSeq, event.latestEventSeq ?? 0);
     if (state.syncing) return;
     const snapshot =

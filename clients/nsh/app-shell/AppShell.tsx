@@ -774,6 +774,7 @@ export function AppShell(props: AppShellProps) {
       turns.set([]);
       browserSession.set("");
       swarm.reply.set(undefined);
+      swarm.error.set("");
       active.set(target);
       syncActiveThreadGuard(keyOf(target));
     }
@@ -1070,23 +1071,38 @@ export function AppShell(props: AppShellProps) {
   const buildNativeSettingsSnapshot = (): NativeSettingsSnapshot => {
     const firstNav = settingsNavigation();
     const auth = host.authority?.();
+    const projects: NativeSettingsSnapshot["projects"] = groups().map((g) => ({
+      projectId: g.project.projectId,
+      state: g.project.state,
+      serviceGeneration: g.project.serviceGeneration,
+      alias: g.project.alias,
+      name: g.name,
+      threads: g.rows.map((row) => ({
+        threadId: row.summary.id,
+        title: row.title,
+      })),
+    }));
+    const target = active();
+    const member = swarm.member(target);
+    if (target && member && !locate(groups(), target)) {
+      // 工作树成员可先于侧栏摘要出现，只为设置页补充当前执行项目和线程。
+      const project = projects.find((p) => p.projectId === target.projectId);
+      const thread = { threadId: target.threadId, title: member.memberId };
+      if (project) project.threads.push(thread);
+      else projects.push({
+        projectId: target.projectId,
+        name: target.projectId,
+        serviceGeneration: member.target.serviceGeneration,
+        threads: [thread],
+      });
+    }
     return {
       sourceId: settingsSource(),
       nativeDesktop: auth?.nativeDesktop === true,
       librarySettings: firstNav?.settings ?? {},
       browserProviderEffective: browserProviderEffective() as Record<string, unknown> | null,
-      projects: groups().map((g) => ({
-        projectId: g.project.projectId,
-        state: g.project.state,
-        serviceGeneration: g.project.serviceGeneration,
-        alias: g.project.alias,
-        name: g.name,
-        threads: g.rows.map((row) => ({
-          threadId: row.summary.id,
-          title: row.title,
-        })),
-      })),
-      activeTarget: active(),
+      projects,
+      activeTarget: target,
     };
   };
   // 桌面已提供 Bots 入口；与 Labs 共用同一 Host、来源和持久化偏好。
@@ -1545,7 +1561,7 @@ export function AppShell(props: AppShellProps) {
   function bound(): BoundSession | null {
     const origin = host.httpOrigin?.();
     const target = active();
-    if (!origin || !host.authority?.() || !connection || (target && !locate(groups(), target)))
+    if (!origin || !host.authority?.() || !connection || (target && !knownThread(target)))
       return null;
     // 网页用来源别名查找项目，草稿和会话订阅仍按原项目隔离。
     const row = locate(groups(), target);

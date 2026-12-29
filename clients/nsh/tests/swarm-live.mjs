@@ -158,6 +158,17 @@ export async function runSwarm({ workspace, env, service, logicalProjectId, unti
     await api.call("swarm.close", { swarmId });
     await until(async () => (await read()).status === "closed", "closed snapshot");
     await session.stop();
+    const history = swarmSession(api, swarmId, () => {});
+    await history.start();
+    try {
+      assert.deepEqual(history.read().snapshot.members, []);
+      await history.refresh();
+      const coordinator = history.read().snapshot.members.find((m) => m.memberId === "coordinator");
+      assert.equal(coordinator.state, "retired");
+      assert.deepEqual(destination(coordinator), { projectId: logicalProjectId, threadId: parentThreadId });
+    } finally {
+      await history.stop();
+    }
     assert.equal(calls.size, 12);
     assert.equal(pushes.size, 3);
     assert.deepEqual(errors, []);

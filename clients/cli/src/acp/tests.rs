@@ -11,7 +11,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -74,6 +74,7 @@ struct FakeCoreState {
     context_read_disconnect_once: Arc<AtomicBool>,
     close_resources_gate: Arc<Mutex<Option<Arc<tokio::sync::Notify>>>>,
     close_resources_entered: Arc<tokio::sync::Notify>,
+    approval_ttl: u64,
     delay_start_ms: Arc<AtomicU64>,
     last_admitted_turn_id: Arc<Mutex<Option<String>>>,
     broadcast_tx: tokio::sync::broadcast::Sender<Value>,
@@ -121,6 +122,7 @@ impl FakeCoreState {
             context_read_disconnect_once: Arc::new(AtomicBool::new(false)),
             close_resources_gate: Arc::new(Mutex::new(None)),
             close_resources_entered: Arc::new(tokio::sync::Notify::new()),
+            approval_ttl: 300,
             delay_start_ms: Arc::new(AtomicU64::new(0)),
             last_admitted_turn_id: Arc::new(Mutex::new(None)),
             broadcast_tx,
@@ -200,12 +202,14 @@ impl WorkspaceConnector for LoopbackCoreConnector {
         &'a self,
         cwd: &'a Path,
         _mcp_servers: &'a [Value],
-        explicit_data_dir: Option<PathBuf>,
+        route: Option<&'a super::backend::SessionIndexEntry>,
         reattach_existing: bool,
     ) -> BoxFuture<'a, Result<ConnectedCore>> {
         let state = self.state.clone();
         let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-        let data_dir = explicit_data_dir.unwrap_or_else(|| cwd.join(".state"));
+        let data_dir = route
+            .map(|r| r.data_dir.clone())
+            .unwrap_or_else(|| cwd.join(".state"));
         Box::pin(async move {
             state
                 .recorded_reattaches
@@ -855,7 +859,7 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                                         "callId": format!("call-approve-{n}"),
                                                         "kind": "approval",
                                                         "status": "pending",
-                                                        "expiresAt": 9999999999_i64,
+                                                        "expiresAt": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + server_state.approval_ttl,
                                                         "tool": tool,
                                                         "effectiveArguments": {"command": format!("cmd-{n}")},
                                                         "argumentsDigest": format!("sha256:digest-{n}"),
@@ -1112,6 +1116,12 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                 .await?;
             let (client, events) = rpc.split();
             Ok(ConnectedCore {
+                binding: super::backend::ProjectBinding {
+                    host_home: cwd.join("host"),
+                    host_id: "host".into(),
+                    project_id: "project".into(),
+                    shared_config_fingerprint: Some("fixture".into()),
+                },
                 rpc: client,
                 events,
                 cwd,
@@ -2522,6 +2532,7 @@ async fn blocker2_warm_mode_change_fork_cold_empty_plan_fork_and_long_or_failing
     // 3. Long inherited history (>64 pages, non-"after" boundary) must paginate COMPLETELY without silent 64-page truncation,
     //    and a mid-pagination RPC error must fail explicitly!
     let long_id = "thread-long-inherited";
+    seed_old_route(&data_dir, &workspace, long_id);
     let entries: Vec<Value> = (1..=70)
         .map(|i| {
             json!({
@@ -2879,7 +2890,7 @@ async fn r3_finding2_stale_warm_client_does_not_overwrite_newer_plan_effort_or_i
         .await;
     let sid = created["result"]["sessionId"].as_str().unwrap().to_owned();
     let _ = client.recv().await;
-    // Complete turn 1 in Full Access (frozen anchor has Full Access)
+    // 冻结第一轮的 Ask 配置。
     let (t1, _) = client
         .call_collecting(
             3,
@@ -2919,7 +2930,7 @@ async fn r3_finding2_stale_warm_client_does_not_overwrite_newer_plan_effort_or_i
     );
     assert!(reattaches.len() > reattaches_before);
 
-    // Child MUST reflect Client B's authoritative Core config (Plan + high + model-b + INSTR_FROM_CLIENT_B), NEVER Client A's stale Full Access!
+    // 子线程必须保留客户端 B 最新的计划、模型、推理强度和指令。
     let child_cfg = state.threads.lock().await[&child_id]["desktop"]["configuration"].clone();
     assert_eq!(
         child_cfg["options"]["readOnly"], true,
@@ -3010,6 +3021,7 @@ async fn r3_finding3_resume_installs_ask_approvals_on_unconfigured_thread_when_l
         }),
     );
 
+    seed_old_route(&dir.path().join("data"), &workspace, &raw_tid);
     let mut client = AcpTestHarness::start(
         Options {
             data_dir: Some(dir.path().join("data")),
@@ -3562,5 +3574,277 @@ async fn empty_model_catalog_reports_terminal_setup_before_thread_creation() {
             .contains("--setup")
     );
     assert!(state.recorded_configures.lock().await.is_empty());
+    client.close().await;
+}
+
+// 手工构造的历史线程也必须有路由，不能凭外部传入的 ID 修改其他客户端的线程。
+fn seed_old_route(data_dir: &Path, workspace: &Path, id: &str) {
+    let index = data_dir.join("sessions");
+    std::fs::create_dir_all(&index).unwrap();
+    let cwd = workspace.canonicalize().unwrap();
+    std::fs::write(
+        index.join(format!("{id}.json")),
+        json!({"version":1,"cwd":cwd,"dataDir":cwd.join(".state")}).to_string(),
+    )
+    .unwrap();
+}
+
+async fn start_test_session(
+    options: Options,
+    state: &FakeCoreState,
+    cwd: &Path,
+) -> (AcpTestHarness, String) {
+    let mut client = AcpTestHarness::start(options, state.clone());
+    client
+        .call_collecting(1, "initialize", json!({"protocolVersion":1}))
+        .await;
+    let (created, _) = client
+        .call_collecting(2, "session/new", json!({"cwd":cwd}))
+        .await;
+    let sid = created["result"]["sessionId"].as_str().unwrap().to_owned();
+    client.recv().await;
+    (client, sid)
+}
+
+#[tokio::test]
+async fn acp_route_rejects_missing_corrupt_and_foreign_indices_before_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let options = Options {
+        data_dir: Some(dir.path().into()),
+        ..Default::default()
+    };
+    let (client, sid) = start_test_session(options.clone(), &state, dir.path()).await;
+    client.close().await;
+    let path = dir.path().join(format!("sessions/{sid}.json"));
+    let mut entry: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut client = AcpTestHarness::start(options, state.clone());
+    client
+        .call_collecting(1, "initialize", json!({"protocolVersion":1}))
+        .await;
+    entry["threadId"] = json!("another-thread");
+    for invalid in [Some(entry.to_string()), Some("{".into()), None] {
+        if let Some(data) = invalid {
+            std::fs::write(&path, data).unwrap();
+        } else {
+            std::fs::remove_file(&path).unwrap();
+        }
+        for method in ["session/resume", "session/fork", "session/delete"] {
+            let (result, _) = client
+                .call_collecting(3, method, json!({"sessionId":sid,"cwd":dir.path()}))
+                .await;
+            assert!(result["error"].is_object(), "{method}: {result}");
+        }
+    }
+    assert_eq!(state.recorded_reattaches.lock().await.len(), 1);
+    assert_eq!(state.threads.lock().await.len(), 1);
+    client.close().await;
+}
+
+#[tokio::test]
+async fn acp_policy_refuses_broader_stored_modes_and_external_revisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let options = Options {
+        data_dir: Some(dir.path().into()),
+        ..Default::default()
+    };
+    let (mut client, sid) = start_test_session(options, &state, dir.path()).await;
+    let params = json!({"sessionId":sid,"cwd":dir.path()});
+    for mode in ["auto", "full-access"] {
+        let (result, _) = client
+            .call_collecting(
+                3,
+                "session/set_config_option",
+                json!({"sessionId":sid,"configId":"mode","value":mode}),
+            )
+            .await;
+        assert_eq!(result["error"]["code"], protocol::ERR_INVALID_PARAMS);
+    }
+    let cfg = json!({"revision":3,"options":{"permissionPreset":"fullAccess"}});
+    state.threads.lock().await.get_mut(&sid).unwrap()["desktop"]["configuration"] = cfg.clone();
+    state.broadcast_tx.send(json!({"method":"areal/thread/configured","params":{"threadId":sid,"configuration":cfg}})).unwrap();
+    client
+        .flush_event_stream_barrier(&state, &sid, "after-config")
+        .await;
+    let (result, _) = client
+        .call_collecting(
+            4,
+            "session/prompt",
+            json!({"sessionId":sid,"prompt":[{"type":"text","text":"run"}]}),
+        )
+        .await;
+    assert!(result["error"].is_object());
+    assert!(state.last_admitted_turn_id.lock().await.is_none());
+    for method in ["session/fork", "session/resume"] {
+        let (result, _) = client.call_collecting(5, method, params.clone()).await;
+        assert!(result["error"].is_object(), "{result}");
+    }
+    assert_eq!(state.threads.lock().await.len(), 1);
+    assert_eq!(state.recorded_configures.lock().await.len(), 1);
+    client.close().await;
+}
+
+#[tokio::test]
+async fn acp_approval_rejects_wrong_digest_and_malformed_grants_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let options = Options {
+        data_dir: Some(dir.path().into()),
+        ..Default::default()
+    };
+    let (mut client, sid) = start_test_session(options, &state, dir.path()).await;
+    *state.next_behavior.lock().await = TurnBehavior::ApprovalThenComplete {
+        tool: "run_command".into(),
+        remember_allowed: false,
+    };
+    for (i, extra) in [
+        json!({"argumentsDigest":"wrong"}),
+        json!({"connectionGeneration":999}),
+        json!({"turnId":"foreign"}),
+        json!({"sessionId":"foreign"}),
+        json!({"requestId":"foreign"}),
+        json!({"error":{"code":-1,"message":"no"}}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        client.send(json!({"jsonrpc":"2.0","method":"session/prompt","id":3,"params":{"sessionId":sid,"prompt":[{"type":"text","text":"run"}]}})).await;
+        let req = client.recv().await;
+        assert_eq!(req["method"], "session/request_permission");
+        let mut grant = json!({"jsonrpc":"2.0","id":req["id"],"result":{"outcome":{"outcome":"selected","optionId":"allow_once"}}});
+        let valid = grant.clone();
+        if extra.get("error").is_some() {
+            grant["error"] = extra["error"].clone();
+        } else {
+            grant["result"]["outcome"]
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+        }
+        client.send(grant).await;
+        client.send(valid).await;
+        while client.recv().await["id"] != 3 {}
+        let sent = state.recorded_interactions.lock().await;
+        assert_eq!(sent.len(), i + 1);
+        assert_eq!(sent[i]["decision"], "deny");
+    }
+    client.close().await;
+}
+
+#[tokio::test]
+async fn acp_approval_static_modes_answer_once_without_client() {
+    use super::ApprovalMode::{Allow, Reject};
+    for (approval_mode, decision) in [(Allow, "allowOnce"), (Reject, "deny")] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = FakeCoreState::new(FakeCoreState::default_catalog());
+        let options = Options {
+            approval_mode,
+            data_dir: Some(dir.path().into()),
+            ..Default::default()
+        };
+        let (mut client, sid) = start_test_session(options, &state, dir.path()).await;
+        let config = state.recorded_configures.lock().await[0].clone();
+        assert_eq!(config["options"]["permissionPreset"], "ask");
+        assert_eq!(config["options"]["approvalTools"], json!(["*"]));
+        *state.next_behavior.lock().await = TurnBehavior::ApprovalThenComplete {
+            tool: "run_command".into(),
+            remember_allowed: true,
+        };
+        let (done, events) = client
+            .call_collecting(
+                3,
+                "session/prompt",
+                json!({"sessionId":sid,"prompt":[{"type":"text","text":"run"}]}),
+            )
+            .await;
+        assert_eq!(done["result"]["stopReason"], "end_turn");
+        assert!(
+            !events
+                .iter()
+                .any(|frame| frame["method"] == "session/request_permission")
+        );
+        let sent = state.recorded_interactions.lock().await.clone();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["decision"], decision);
+        client.close().await;
+    }
+}
+
+#[tokio::test]
+async fn acp_approval_timeout_cancel_and_stale_grants_after_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = FakeCoreState::new(FakeCoreState::default_catalog());
+    state.approval_ttl = 3;
+    let options = Options {
+        data_dir: Some(dir.path().into()),
+        ..Default::default()
+    };
+    let (mut client, sid) = start_test_session(options, &state, dir.path()).await;
+    *state.next_behavior.lock().await = TurnBehavior::ApprovalThenComplete {
+        tool: "run_command".into(),
+        remember_allowed: false,
+    };
+    let mut previous = Value::Null;
+    for action in ["silent", "cancel", "grant", "reject"] {
+        client.send(json!({"jsonrpc":"2.0","method":"session/prompt","id":3,"params":{"sessionId":sid,"prompt":[{"type":"text","text":"run"}]}})).await;
+        let request = client.recv().await;
+        assert_eq!(request["method"], "session/request_permission");
+        let grant = json!({"jsonrpc":"2.0","id":request["id"],"result":{"outcome":{"outcome":"selected","optionId":"allow_once"}}});
+        if !previous.is_null() {
+            client.send(previous).await;
+        }
+        match action {
+            "cancel" => {
+                client.send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}})).await;
+                client.send(grant.clone()).await;
+            }
+            "grant" => client.send(grant.clone()).await,
+            "reject" => client.send(json!({"jsonrpc":"2.0","id":request["id"],"result":{"outcome":{"outcome":"cancelled"}}})).await,
+            _ => (),
+        }
+        while client.recv().await["id"] != 3 {}
+        previous = grant;
+        let (result, _) = client
+            .call_collecting(
+                4,
+                "session/resume",
+                json!({"sessionId":sid,"cwd":dir.path()}),
+            )
+            .await;
+        assert_eq!(result["result"]["sessionId"], sid);
+        client.recv().await;
+    }
+    let sent = state.recorded_interactions.lock().await.clone();
+    assert_eq!(
+        sent.iter()
+            .map(|v| v["decision"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["deny", "deny", "allowOnce", "deny"]
+    );
+    assert_eq!(state.recorded_interrupts.lock().await.len(), 1);
+    client.close().await;
+}
+
+#[tokio::test]
+async fn acp_index_write_error_reports_created_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("sessions"), "blocked").unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let mut client = AcpTestHarness::start(
+        Options {
+            data_dir: Some(dir.path().into()),
+            ..Default::default()
+        },
+        state.clone(),
+    );
+    client
+        .call_collecting(1, "initialize", json!({"protocolVersion":1}))
+        .await;
+    let (result, _) = client
+        .call_collecting(2, "session/new", json!({"cwd":dir.path()}))
+        .await;
+    let sid = result["error"]["data"]["sessionId"].as_str().unwrap();
+    assert!(state.threads.lock().await.contains_key(sid));
     client.close().await;
 }
