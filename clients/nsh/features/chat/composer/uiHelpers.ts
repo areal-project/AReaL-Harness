@@ -496,25 +496,19 @@ export async function clipboardImageToUpload(img: ClipboardImage): Promise<Uploa
   const rawMime = response.headers.get("content-type")?.split(";")[0]?.trim();
   const mimeType = rawMime && rawMime.startsWith("image/") ? rawMime : "image/png";
   const ext = mimeType.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "png";
-  return imageUpload(bytes, mimeType, `clipboard-${img.size.width}x${img.size.height}.${ext}`);
+  return bytesToUpload(bytes, "image", mimeType, `clipboard-${img.size.width}x${img.size.height}.${ext}`);
 }
 
-export async function pastedImageToUpload(file: File) {
-  if (file.size > MAX_ATTACHMENT_BYTES) throw Error(tr("Clipboard image exceeds 16 MiB limit"));
-  return imageUpload(new Uint8Array(await file.arrayBuffer()), file.type, file.name);
-}
-
-function imageUpload(bytes: Uint8Array, mimeType: string, name: string): Upload {
+export function bytesToUpload(bytes: Uint8Array, type: Upload["type"], mimeType: string, name: string): Upload {
   const chunkSize = 48 * 1024;
   const chunks: string[] = [];
   for (let offset = 0; offset < bytes.length; offset += chunkSize) {
     chunks.push(encodeBytesToBase64(bytes.subarray(offset, offset + chunkSize)));
   }
-  return {
-    type: "image",
-    name,
-    mimeType,
-    sizeBytes: bytes.byteLength,
-    chunks,
-  };
+  return { type, name, mimeType, sizeBytes: bytes.byteLength, chunks };
+}
+
+export async function pastedImageToUpload(file: File) {
+  if (file.size > MAX_ATTACHMENT_BYTES) throw Error(tr("Clipboard image exceeds 16 MiB limit"));
+  return bytesToUpload(new Uint8Array(await file.arrayBuffer()), "image", file.type, file.name);
 }
