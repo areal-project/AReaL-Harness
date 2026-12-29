@@ -25,6 +25,19 @@ const activeFix = createActiveComposerFixture({
   usageMode: "unavailable",
 });
 
+const createActions = activeFix.host.actions!;
+let holdUpload = false;
+let releaseUpload: (() => void) | undefined;
+activeFix.host.actions = identity => {
+  const actions = createActions(identity);
+  return { ...actions, async upload(file) {
+    if (holdUpload) await new Promise<void>(resolve => { releaseUpload = resolve; });
+    const receipt = await actions.upload(file);
+    pushLog("upload-finished");
+    return receipt;
+  } };
+};
+
 function archive(planMode = false) {
   const persisted = createActiveComposerFixture({ threadId: "archived", planMode });
   const liveOpen = persisted.host.openThread;
@@ -242,6 +255,8 @@ mount(() => (
           onPress={() => {
             const activeMethods = activeFix.calls.map((c) => c.method).join(",");
             const busyMethods = busyFix.calls.map((c) => c.method).join(",");
+            const queued = busyFix.calls.filter(c => c.method === "session.send" && (c.params as { enqueue?: boolean } | undefined)?.enqueue === true);
+            if (queued.length) pushLog("queued-" + queued.length);
             pushLog(JSON.stringify(draftWorktreeFix.calls.find(c => c.method === "session.create")?.params));
             const draftMethods = draftWorktreeFix.calls.map((c) => c.method).join(",");
             pushLog(`calls:active=[${activeMethods}] busy=[${busyMethods}] draft=[${draftMethods}]`);
@@ -249,6 +264,10 @@ mount(() => (
         >
           DumpCalls
         </Button>
+        <Button size="xs" testID="probe.pauseUpload" onPress={() => {
+          holdUpload = !holdUpload;
+          if (!holdUpload) releaseUpload?.();
+        }}>Pause/resume upload</Button>
       </View>
 
       <Text testID="probe.log">{() => log().join(" | ")}</Text>

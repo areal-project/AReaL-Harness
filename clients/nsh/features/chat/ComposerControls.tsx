@@ -6,6 +6,7 @@ import {
   View,
   cleanup,
   colorScheme,
+  computed,
   effect,
   keymap,
   linkedSignal,
@@ -1370,52 +1371,39 @@ export function ContextMeterTrigger(props: {
   anchorRef?: (node: ViewRef | undefined) => void;
   onToggle: () => void;
 }) {
+  // Fast 切换会异步刷新用量。保持按钮的原生身份，让按下和松开之间到达的回执只更新文案与进度环。
+  const labels = computed(() => {
+    const state = props.usage();
+    const ready = state.kind === "ready" && state.value.kind === "ready" ? state.value : null;
+    const value = state.kind === "loading"
+      ? "…"
+      : !ready
+        ? tr("Context")
+        : ready.window === 0
+          ? `${formatTokenCount(ready.used)} · ∞`
+          : `${Math.min(100, Math.round((ready.used / ready.window) * 100))}%`;
+    const name = tr("Context usage {0}", value);
+    return { name, tooltip: ready ? name : tr("Context usage · Click to inspect") };
+  });
   return (
-    <View
-      ref={(node) => {
-        props.anchorRef?.(node);
-      }}
-    >
-      {() => {
-        const state = props.usage();
-        const ready =
-          state.kind === "ready" && state.value.kind === "ready" ? state.value : null;
-        const pct =
-          ready && ready.window > 0
-            ? Math.min(100, Math.round((ready.used / ready.window) * 100))
-            : null;
-        const label =
-          state.kind === "loading"
-            ? "…"
-            : ready
-              ? ready.window === 0
-                ? `${formatTokenCount(ready.used)} · ∞`
-                : `${pct}%`
-              : tr("Context");
-        const tooltipLabel = ready
-          ? tr("Context usage {0}", label)
-          : tr("Context usage · Click to inspect");
-
-        return (
-          <Button
-            variant={props.open() ? "secondary" : "ghost"}
-            size="xs"
-            iconOnly
-            testID="composer.contextMeter"
-            disabled={Boolean(props.disabled?.())}
-            accessibilityLabel={tr("Context usage {0}", label)}
-            tooltip={<Tooltip>{tooltipLabel}</Tooltip>}
-            onPress={props.onToggle}
-            style={{ width: 28, height: 28, paddingLeft: 0, paddingRight: 0 }}
-          >
-            <Canvas
-              testID="composer.contextRing"
-              style={{ width: 18, height: 18 }}
-              draw={(cx, size) => drawContextRing(cx, size, colorScheme(), props.usage())}
-            />
-          </Button>
-        );
-      }}
+    <View ref={(node) => props.anchorRef?.(node)}>
+      <Button
+        variant={props.open() ? "secondary" : "ghost"}
+        size="xs"
+        iconOnly
+        testID="composer.contextMeter"
+        disabled={Boolean(props.disabled?.())}
+        accessibilityLabel={labels().name}
+        tooltip={<Tooltip>{() => labels().tooltip}</Tooltip>}
+        onPress={props.onToggle}
+        style={{ width: 28, height: 28, paddingLeft: 0, paddingRight: 0 }}
+      >
+        <Canvas
+          testID="composer.contextRing"
+          style={{ width: 18, height: 18 }}
+          draw={(cx, size) => drawContextRing(cx, size, colorScheme(), props.usage())}
+        />
+      </Button>
     </View>
   );
 }

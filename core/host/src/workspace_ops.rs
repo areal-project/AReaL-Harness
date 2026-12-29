@@ -828,6 +828,14 @@ async fn run_git_raw_with_options(
     for (key, value) in extra_env {
         cmd.env(key, value);
     }
+    capture_git(cmd, stdin_bytes, timeout).await
+}
+
+async fn capture_git(
+    mut cmd: Command,
+    stdin_bytes: Option<&[u8]>,
+    timeout: Duration,
+) -> Result<GitOutput> {
     let mut child = cmd
         .spawn()
         .map_err(|e| cmd_err(format!("无法启动 Git：{e}")))?;
@@ -863,6 +871,137 @@ async fn run_git_raw_with_options(
         stdout: String::from_utf8_lossy(&stdout).into_owned(),
         stderr: String::from_utf8_lossy(&stderr).into_owned(),
     })
+}
+
+fn worktree_git_program() -> &'static str {
+    // macOS 的 /usr/bin/git 每次都会启动工具链选择器。只有系统默认分派时才直达
+    // xcode-select 当前选中的同一 Git，保留 PATH 和开发工具链覆盖。
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("DEVELOPER_DIR").is_none()
+        && std::env::var_os("TOOLCHAINS").is_none()
+        && let Some(path) = std::env::var_os("PATH")
+        && std::env::split_paths(&path)
+            .find(|dir| dir.join("git").is_file())
+            .as_deref()
+            == Some(Path::new("/usr/bin"))
+    {
+        const SELECTED: &str = "/var/db/xcode_select_link/usr/bin/git";
+        if Path::new(SELECTED).is_file() {
+            return SELECTED;
+        }
+    }
+    "git"
+}
+
+// 继承的 GIT_DIR、GIT_WORK_TREE 等不能覆盖已授权的项目路径。
+async fn worktree_git(program: &str, root: &Path, args: &[&str]) -> Result<GitOutput> {
+    let mut cmd = Command::new(program);
+    for (key, _) in std::env::vars_os() {
+        if key
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("GIT_")
+        {
+            cmd.env_remove(key);
+        }
+    }
+    cmd.arg("-C")
+        .arg(root)
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+        ])
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    capture_git(cmd, None, Duration::from_secs(3)).await
+}
+
+async fn worktree_repository(program: &str, root: &Path) -> Result<Option<PathBuf>> {
+    let out = worktree_git(
+        program,
+        root,
+        &[
+            "rev-parse",
+            "--show-toplevel",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+    )
+    .await?;
+    if !out.status.success() && out.stderr.contains("not a git repository") {
+        return Ok(None);
+    }
+    ensure!(out.status.success(), "Git repository lookup failed");
+    let (_, common) = out
+        .stdout
+        .trim_end_matches('\n')
+        .split_once('\n')
+        .context("invalid Git directory")?;
+    ensure!(
+        Path::new(common).is_absolute() && !common.contains('\n'),
+        "invalid Git directory"
+    );
+    Ok(Some(tokio::fs::canonicalize(common).await?))
+}
+
+pub(super) async fn worktree_options(root: PathBuf, selected: Option<PathBuf>) -> Result<Value> {
+    let (program, root, selected) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let root = root.canonicalize()?;
+        let selected = match selected {
+            Some(path) if path != root => {
+                ensure!(path.is_absolute(), "INVALID_PARAMS");
+                path.canonicalize()?
+            }
+            _ => root.clone(),
+        };
+        Ok((worktree_git_program(), root, selected))
+    })
+    .await??;
+    // 本地、远端分支和工作树清单均为同仓共享。只在登记目录枚举，来源目录只参与身份校验。
+    let source = async {
+        if selected == root {
+            return Ok(None);
+        }
+        worktree_repository(program, &selected).await
+    };
+    let (project, source, branches, trees) = tokio::try_join!(
+        worktree_repository(program, &root),
+        source,
+        worktree_git(
+            program,
+            &root,
+            &[
+                "for-each-ref",
+                "--format=%(refname:short)",
+                "refs/heads",
+                "refs/remotes"
+            ]
+        ),
+        worktree_git(program, &root, &["worktree", "list", "--porcelain", "-z"]),
+    )?;
+    ensure!(
+        selected == root || (project.is_some() && source == project),
+        "source worktree is not in the same repository"
+    );
+    // 协议不允许额外的 git 字段。未提交的仓库仍有工作树，只有普通目录两项都为空。
+    if project.is_none() {
+        return Ok(json!({"branches":[],"worktrees":[]}));
+    }
+    ensure!(
+        branches.status.success() && trees.status.success(),
+        "Git worktree options failed"
+    );
+    Ok(
+        json!({"branches":branches.stdout.lines().collect::<Vec<_>>(),"worktrees":areal_engine::parse_worktree_list(&trees.stdout)}),
+    )
 }
 
 async fn run_git_raw(root: &Path, args: &[&str], timeout: Duration) -> Result<GitOutput> {
@@ -3140,6 +3279,111 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    #[tokio::test]
+    async fn worktree_options_read_real_git_without_core() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().canonicalize().unwrap();
+        let (host, source, alias, workspace) = test_host(&base);
+        let environments = json!([{"id":"dev","name":"Dev","setup":{"default":""},"cleanup":{"default":""},"actions":[]}]);
+        storage::write(&base.join("data/library.json"), &json!({
+            "settings":{"worktrees":{"branchPrefix":"test"}},
+            "projects":{&alias:{"worktreeEnvironments":environments,"worktreeEnvironmentRevision":7}}
+        })).unwrap();
+        git_sync(&workspace, &["init", "-b", "main"]);
+        git_sync(
+            &workspace,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "init",
+            ],
+        );
+        let head = git_sync(&workspace, &["rev-parse", "HEAD"]);
+        let linked = base.join("linked tree");
+        git_sync(
+            &workspace,
+            &["worktree", "add", "-b", "topic", linked.to_str().unwrap()],
+        );
+        git_sync(
+            &workspace,
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+        );
+        let expected = json!({
+            "branches":["main","topic","origin/main"],
+            "worktrees":[{"root":workspace,"branch":"main","head":head.trim()},{"root":linked,"branch":"topic","head":head.trim()}],
+            "settings":{"worktreeRoot":"","branchPrefix":"test","fetchBeforeCreate":false,"autoCleanup":false,"keepCount":10},
+            "defaultRoot":host.home.join("worktrees"),"environments":environments,"environmentRevision":7
+        });
+        for path in [&workspace, &linked] {
+            let start = std::time::Instant::now();
+            let value = worktree_catalog::read(
+                &host,
+                &source,
+                json!({"operation":"worktreeOptions","projectId":alias,"sourceRoot":path}),
+            )
+            .await
+            .unwrap();
+            let elapsed = start.elapsed();
+            eprintln!("worktreeOptions {elapsed:?}");
+            assert!(elapsed < Duration::from_secs(1));
+            assert_eq!(value, expected);
+            let validated: areal_protocol::host::WorkbenchWorktreeValue =
+                serde_json::from_value(value).unwrap();
+            assert_eq!(serde_json::to_value(validated).unwrap(), expected);
+            let slots = host.slots.borrow();
+            let slot = &slots["project"];
+            assert_eq!(slot.state, "stopped");
+            assert!(slot.service.is_none() && slot.last_prepared_inputs.is_none());
+        }
+        let other = base.join("other");
+        std::fs::create_dir(&other).unwrap();
+        git_sync(&other, &["init"]);
+        for path in [other, PathBuf::from(".")] {
+            assert!(
+                worktree_catalog::read(
+                    &host,
+                    &source,
+                    json!({"operation":"worktreeOptions","projectId":alias,"sourceRoot":path})
+                )
+                .await
+                .is_err()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn worktree_options_non_git_preserves_closed_response_schema() {
+        let root = tempfile::tempdir().unwrap();
+        let (host, source, alias, _) = test_host(&root.path().canonicalize().unwrap());
+        let value = tokio::time::timeout(
+            Duration::from_secs(1),
+            worktree_catalog::read(
+                &host,
+                &source,
+                json!({"operation":"worktreeOptions","projectId":alias}),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "branches":[],"worktrees":[],"defaultRoot":host.home.join("worktrees"),
+                "settings":{"worktreeRoot":"","branchPrefix":"areal","fetchBeforeCreate":false,"autoCleanup":false,"keepCount":10},
+                "environments":[],"environmentRevision":0
+            })
+        );
+        assert_eq!(host.slots.borrow()["project"].state, "stopped");
     }
 
     async fn start_mock_core(

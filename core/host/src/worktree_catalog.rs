@@ -709,11 +709,11 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, mut params: Value) -> Re
     let home = super::library_store::source_home(host, source)?;
     let library = library(&home)?;
     let isolation = Isolation::load(host, source)?;
-    let mut rows = source_projects(host, source, &home)?;
-    rows.retain(|row| !isolation.aliases.contains(row["id"].as_str().unwrap()));
     let default_root = host.home.join("worktrees");
     match required(&params, "operation")? {
         "worktreeList" => {
+            let mut rows = source_projects(host, source, &home)?;
+            rows.retain(|row| !isolation.aliases.contains(row["id"].as_str().unwrap()));
             let projects:Vec<_>=rows.iter().filter(|row|row.get("logicalProjectId").is_none_or(Value::is_null)).map(|row| {
                 let id=row["id"].as_str().unwrap(); let mut project=json!({"id":id,"root":row["root"],"name":library["projects"][id].get("name").cloned().unwrap_or_else(||json!(Path::new(row["root"].as_str().unwrap()).file_name().unwrap_or_default().to_string_lossy()))});
                 project.as_object_mut().unwrap().extend(environment_store(&library,id).as_object().unwrap().clone()); project
@@ -814,14 +814,24 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, mut params: Value) -> Re
             Ok(value)
         }
         "worktreeOptions" => {
-            let alias = required(&params, "projectId")?.to_owned();
-            let project = project(host, source, &alias)?;
+            ensure!(
+                params.as_object().is_some_and(|fields| fields
+                    .keys()
+                    .all(|key| matches!(key.as_str(), "operation" | "projectId" | "sourceRoot"))),
+                "INVALID_PARAMS"
+            );
+            let alias = required(&params, "projectId")?;
+            let project = isolation.resolve(host, source, alias)?;
+            let selected = params
+                .get("sourceRoot")
+                .map(|_| required(&params, "sourceRoot").map(PathBuf::from))
+                .transpose()?;
             let mut value =
-                request(host, &project.project_id, "areal/worktree/read", params).await?;
+                super::workspace_ops::worktree_options(project.workspace, selected).await?;
             value["settings"] = settings(&library);
             value["defaultRoot"] = json!(default_root);
             value.as_object_mut().context("INVALID_RESPONSE")?.extend(
-                environment_store(&library, &alias)
+                environment_store(&library, alias)
                     .as_object()
                     .unwrap()
                     .clone(),

@@ -43,6 +43,34 @@ function createMockClient(
 }
 
 describe("host-read-cache single-flight dedup and invalidation", () => {
+  it("shares worktree options per source root for three seconds and retries failures", async () => {
+    vi.useFakeTimers();
+    const mock = createMockClient(() => ({ branches: ["main"] }));
+    const routes = createWorkbenchRoutes(
+      mock.client,
+      undefined,
+      undefined,
+      undefined,
+      () => "source-1",
+    );
+    const read = (sourceRoot = "/repo") =>
+      routes.call("workspace", { operation: "worktreeOptions", projectId: "p1", sourceRoot });
+    await Promise.all([read(), read()]);
+    await read();
+    expect(mock.workbench).toHaveBeenCalledTimes(1);
+    await read("/linked");
+    expect(mock.workbench).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(3001);
+    mock.workbench.mockRejectedValueOnce(new Error("git failed"));
+    await expect(read()).rejects.toThrow("git failed");
+    await read();
+    expect(mock.workbench).toHaveBeenCalledTimes(4);
+    invalidateAllHostReadCaches(["workspace"]);
+    await read();
+    expect(mock.workbench).toHaveBeenCalledTimes(5);
+    disposeHostReadCache(mock.client);
+  });
+
   it("collapses concurrent catalog reads to 1 RPC and serves same-generation follow-ups within TTL", async () => {
     vi.useFakeTimers();
     let releaseSkills!: (value: unknown) => void;

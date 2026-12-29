@@ -43,6 +43,7 @@ mount(() => {
     fixture.setUsageMode("unlimited");
     fixture.patch({ turns: [] }, 2);
   }, { when: "always" }));
+  cleanup(keymap.bind("mod+3", () => release?.(), { when: "always" }));
   return (
     <Window id="main" title="Composer lifecycle" defaultSize={{ width: 1120, height: 860 }}>
       <View style={{ flex: 1 }}>
