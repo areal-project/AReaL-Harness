@@ -1589,6 +1589,8 @@ export function Transcript(props: {
                           previewCache={previewCache}
                           expandedPreviews={expandedPreviews}
                           variant="agentMedia"
+                          projectId={chat.projectId}
+                          threadId={chat.threadId}
                         />
                       ) : (
                         <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
