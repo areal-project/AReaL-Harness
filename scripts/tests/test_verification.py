@@ -91,6 +91,72 @@ class ReleasePythonTests(unittest.TestCase):
                         verification.build_recipe(root, "release", env)
 
 
+class LocalVerificationTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("pre_review", ROOT / "scripts/pre-review.py")
+        self.review = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.review)
+        self.checks = self.review._load_check_changed(ROOT)
+        self.enterContext(
+            patch.dict(os.environ, {"AREAL_NSH_FULL_VISUAL": "", "RUSTC_WRAPPER": ""})
+        )
+
+    def test_nsh_branch_and_push_use_one_fast_smoke_and_keep_full_opt_in(self):
+        paths = ["clients/nsh/features/chat/ChatFeature.tsx"]
+        smoke = ["bash", "clients/nsh/scripts/smoke.sh"]
+        for flag, expected in (("", [*smoke, "--skip-visual"]), ("1", smoke)):
+            with self.subTest(flag=flag), patch.dict(os.environ, {"AREAL_NSH_FULL_VISUAL": flag}):
+                plan = {"paths": paths, "items": []}
+                self.checks.prepare_push(ROOT, plan)
+                selected = self.checks.select_checks(plan, "push", {})
+                commands = [item["command"] for item in selected if item["command"][:2] == smoke]
+                self.assertEqual(commands, [expected])
+                for status in ([], [" M clients/nsh/App.tsx"]):
+                    with (
+                        patch.object(self.review, "collect_changed_files", return_value=paths),
+                        patch.object(self.review, "_git_lines", return_value=status),
+                        patch.object(
+                            self.checks.ci_scope,
+                            "repository_plan",
+                            return_value={"paths": paths, "items": []},
+                        ),
+                        patch.object(
+                            self.review.subprocess,
+                            "run",
+                            return_value=subprocess.CompletedProcess([], 0),
+                        ) as run,
+                    ):
+                        self.assertEqual(self.review.main(["--base", "HEAD"]), 0)
+                        calls = [call.args[0] for call in run.call_args_list]
+                        self.assertEqual(
+                            [cmd for cmd in calls if cmd[:2] == smoke], [expected] if status else []
+                        )
+                        self.assertEqual(calls[-1][-1], "contracts" if status else "push")
+        full = subprocess.check_output(["make", "-n", "nsh-smoke"], cwd=ROOT, text=True)
+        self.assertIn("clients/nsh/scripts/smoke.sh", full)
+        self.assertNotIn("--skip-visual", full)
+
+    def test_git_trace_is_off_only_in_verification_children(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = Path(tmp) / "git-trace.json"
+            env = {**os.environ, "GIT_TRACE2_EVENT": str(trace)}
+            status = self.checks.run_check(["git", "init", "-q", tmp], cwd=ROOT, env=env)
+            self.assertEqual(status.returncode, 0)
+            self.assertFalse(trace.exists())
+            self.assertEqual(env["GIT_TRACE2_EVENT"], str(trace))
+            with (
+                patch.dict(os.environ, env),
+                patch.object(
+                    self.review,
+                    "build_steps",
+                    return_value=[{"id": "git", "cmd": ["git", "-C", tmp, "status", "--short"]}],
+                ),
+            ):
+                self.assertEqual(self.review.main(["--files", "fixture"]), 0)
+                self.assertFalse(trace.exists())
+                self.assertEqual(os.environ["GIT_TRACE2_EVENT"], str(trace))
+
+
 class NshPatchCacheTests(unittest.TestCase):
     crate = "nsh-platform-macos-0.11.1"
 
@@ -241,6 +307,7 @@ def prepare_nsh_patch(checkout, cargo_home):
 
 class VerificationTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, {"GIT_TRACE2_EVENT": "0"}))
         self.temp = tempfile.TemporaryDirectory(prefix="areal-verification-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name) / "checkout with spaces"

@@ -147,7 +147,7 @@ run_nsh_clean() {
   trap 'rm -f "$log_file"' RETURN
   set +e
   if [[ "$subcmd" == test && "$SKIP_VISUAL" == 1 && "${AREAL_NSH_FULL_VISUAL:-0}" != 1 ]]; then
-    # 仅已证明非视觉改动跳过重型 macOS 视觉渲染矩阵；始终运行原生单测与全部无头测试。
+    # 本地快检跳过 macOS 视觉矩阵，保留原生单测与全部无头测试。
     (
       cd "$NSH_DIR"
       shopt -s nullglob

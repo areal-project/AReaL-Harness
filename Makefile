@@ -165,6 +165,10 @@ check-fault-isolation-gates: ## 定向静态门禁：拦截裸 read_dir、无界
 check-nsh-version: ## 核对全仓 NSH 固定版本与校验和（workflow、脚本、补丁与独立 Cargo.toml/Cargo.lock）与唯一真源一致
 	python3 scripts/check-nsh-version.py
 
+.PHONY: nsh-smoke
+nsh-smoke: ## 显式运行完整 NSH 冒烟和 macOS 视觉矩阵
+	bash clients/nsh/scripts/smoke.sh --require-nsh
+
 nsh-typecheck: ## 使用已提交的 NSH 声明快照执行零编译 TypeScript 类型检查与非空洞反例校验
 	python3 scripts/sync-nsh-types.py --typecheck
 	python3 -m unittest scripts/tests/nsh_typecheck_negative.py

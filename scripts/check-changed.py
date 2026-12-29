@@ -400,7 +400,30 @@ def add_cache_contract(plan):
         )
 
 
+def nsh_push_command():
+    command = ["bash", "clients/nsh/scripts/smoke.sh"]
+    if os.environ.get("AREAL_NSH_FULL_VISUAL") != "1":
+        command.append("--skip-visual")
+    return command
+
+
 def prepare_push(root, plan):
+    nsh = [p for p in plan["paths"] if p.startswith("clients/nsh/")]
+    if nsh:
+        command = nsh_push_command()
+        # 强制全量时不可复用仅跑过无头测试的推送回执。
+        plan["items"].append(
+            dict(
+                id="push-smoke:nsh" if "--skip-visual" in command else "push-smoke:nsh-visual",
+                command=command,
+                phase="push",
+                group="local",
+                dependsOn=[],
+                requires=["python3"],
+                platforms=["darwin", "linux"],
+                reasons=nsh,
+            )
+        )
     plan["items"].append(
         dict(
             id="push-guardrails",
@@ -972,9 +995,10 @@ def run_push_test(command, *, cwd, env):
 
 
 def run_check(command, *, cwd, env):
+    # 隔离验证子进程，避免本机 Trace2 后台消费者在临时仓库清理期间写入 .git。
+    env = {**env, "GIT_TRACE2_EVENT": "0"}
     # 仅移除从调用者继承的目录，保留 preflight 为单个 Web 用例分配的隔离路径。
     if env.get("AREAL_HARNESS_HOME") == os.environ.get("AREAL_HARNESS_HOME"):
-        env = env.copy()
         env.pop("AREAL_HARNESS_HOME", None)
     if "--test-threads=2" in command and (
         command[:4] == ["cargo", "test", "--locked", "-p"]
