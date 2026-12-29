@@ -1,4 +1,4 @@
-import { Text, View, cleanup, colorScheme, signal, untracked } from "nsh";
+import { Text, View, cleanup, colorScheme, computed, signal, untracked } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import { Icon } from "nsh-icon";
@@ -14,14 +14,25 @@ import {
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { ContextMeterTrigger } from "./ComposerControls";
 import { SessionBridge } from "areal-nsh-native";
-import { MAX_ATTACHMENTS } from "./composer/uiHelpers";
+import { effortLabel, MAX_ATTACHMENTS } from "./composer/uiHelpers";
 import type { Draft } from "./composer/draft";
 import { isPlainRecord } from "../../shared/hostRpcError";
-import { modelAvailable, type Catalog } from "./composer/catalog";
+import { modelAvailable, resolveDraftModel, type NewConversationCatalog } from "./composer/catalog";
 import type { Model, ShellHostAdapter, Upload } from "./types";
 
 type Choice = Model & { label: string };
-type CatalogState = "loading" | "error" | "empty" | "unavailable" | "ready";
+type CatalogState = "loading" | "error" | (NewConversationCatalog & { choices: Choice[] });
+
+function rememberedModel(raw: unknown): NewConversationCatalog["lastAcceptedModel"] {
+  if (raw == null) return null;
+  if (!isPlainRecord(raw)) throw Error("Invalid preference");
+  const ref = raw.model;
+  const model = isPlainRecord(ref) && typeof ref.providerId === "string" && typeof ref.modelId === "string"
+    ? { providerId: ref.providerId, modelId: ref.modelId } : null;
+  const modelId = raw.modelId ?? model?.modelId;
+  if (typeof modelId !== "string" || (model && model.modelId !== modelId)) throw Error("Invalid preference");
+  return { model, modelId, reasoningEffort: typeof raw.reasoningEffort === "string" ? raw.reasoningEffort : null };
+}
 
 export function createProjectlessDraft() {
   const initial = (): Draft => ({ text: "", permission: "autoReview", files: [] });
@@ -80,10 +91,16 @@ export function ProjectlessEmptyComposer(props: {
   const picking = signal(false);
   const composing = signal(false);
   const catalog = signal<CatalogState>("loading");
-  const models = signal<Choice[]>([]);
-  const selection = () => value().model;
-  const selected = () =>
-    models().find((m) => m.providerId === selection()?.providerId && m.modelId === selection()?.modelId);
+  const loaded = () => {
+    const state = catalog();
+    return typeof state === "string" ? null : state;
+  };
+  const models = () => loaded()?.choices ?? [];
+  const selection = computed(() => resolveDraftModel(loaded(), value()));
+  const selected = () => {
+    const { sendable } = selection();
+    return models().find(m => m.providerId === sendable?.providerId && m.modelId === sendable?.modelId);
+  };
   let disposed = false;
 
   cleanup(() => {
@@ -97,6 +114,7 @@ export function ProjectlessEmptyComposer(props: {
       if (disposed) return;
       if (!raw || !Array.isArray(raw.models)) throw Error("Invalid catalog");
       const choices: Choice[] = [];
+      const rows: NewConversationCatalog["models"] = [];
       for (const row of raw.models) {
         if (
           !isPlainRecord(row) ||
@@ -104,18 +122,16 @@ export function ProjectlessEmptyComposer(props: {
           (row.providerId !== null && typeof row.providerId !== "string")
         )
           throw Error("Invalid model");
-        if (row.providerId && modelAvailable(row as Catalog["models"][number])) {
+        const item = row as NewConversationCatalog["models"][number];
+        rows.push(item);
+        if (row.providerId && modelAvailable(item)) {
           const label = typeof row.displayName === "string" ? row.displayName.trim() : "";
           choices.push({ providerId: row.providerId, modelId: row.modelId, label: label || row.modelId });
         }
       }
-      models.set(choices);
-      const last = isPlainRecord(raw.lastAcceptedModel) ? raw.lastAcceptedModel.model : null;
-      const preferred =
-        isPlainRecord(last) &&
-        choices.find((m) => m.providerId === last.providerId && m.modelId === last.modelId);
-      if (!selection() && choices.length) change({ model: preferred || choices[0] });
-      catalog.set(!raw.models.length ? "empty" : choices.length ? "ready" : "unavailable");
+      catalog.set({ models: rows, choices, lastAcceptedModel: rememberedModel(raw.lastAcceptedModel) });
+      const choice = selection();
+      if (!value().model && choice.sendable) change({ model: choice.sendable, effort: choice.effort });
     } catch {
       if (!disposed) catalog.set("error");
     }
@@ -123,7 +139,7 @@ export function ProjectlessEmptyComposer(props: {
   void loadModels();
 
   const disabled = () =>
-    catalog() !== "ready" ||
+    !value().model ||
     !selected() ||
     (!text().trim() && !value().files?.length) ||
     preparing() ||
@@ -230,8 +246,14 @@ export function ProjectlessEmptyComposer(props: {
         }
 
         {() => {
-          const phase = catalog();
-          if (phase === "ready") return null;
+          const state = catalog();
+          const phase = typeof state === "string" ? state : !state.models.length ? "empty"
+            : state.choices.length ? "ready" : "unavailable";
+          if (phase === "ready") return selection().reselect ? (
+            <Text testID="projectless.catalog.reselect" role="alert" class="text-xs text-muted-foreground whitespace-normal">
+              {tr("Select an available model before sending.")}
+            </Text>
+          ) : null;
           const label =
             phase === "loading"
               ? tr("Loading available models…")
@@ -454,7 +476,7 @@ export function ProjectlessEmptyComposer(props: {
                           color: surfacePalette(colorScheme()).text,
                         }}
                       >
-                        {selected()?.label ?? tr("Select an available model before sending.")}
+                        {selected()?.label ?? selection().model?.modelId ?? tr("Select model")}
                         <Icon icon={ChevronDown} size={12} class={iconClassFor(colorScheme(), "muted")} />
                       </Button>
                     }
@@ -462,7 +484,10 @@ export function ProjectlessEmptyComposer(props: {
                     {models().map((model) => (
                       <DropdownMenuItem
                         testID={"projectless.model." + model.providerId + "." + model.modelId}
-                        onSelect={() => change({ model })}
+                        onSelect={() => {
+                          const { effort } = resolveDraftModel(loaded(), { model, effort: value().effort });
+                          change({ model: { providerId: model.providerId, modelId: model.modelId }, effort });
+                        }}
                       >
                         {model.label + " · " + model.providerId}
                       </DropdownMenuItem>
@@ -481,7 +506,7 @@ export function ProjectlessEmptyComposer(props: {
                 }}
               >
                 <Text style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}>
-                  {tr("Default")}
+                  {effortLabel(value().effort)}
                 </Text>
                 <Icon icon={ChevronDown} size={12} class={iconClassFor(colorScheme(), "muted")} />
               </View>

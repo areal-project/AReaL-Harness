@@ -5,7 +5,7 @@ import { useLayerEntry } from "../../ui-kit/layerStack";
 import { composerSuggestions } from "./composer/suggestions";
 import { statusText, tr } from "../../shared/i18n";
 import { SessionBridge } from "areal-nsh-native";
-import { Text, View, cleanup, colorScheme, effect, signal, untracked, type ViewRef } from "nsh";
+import { Text, View, cleanup, colorScheme, computed, effect, signal, untracked, type ViewRef } from "nsh";
 import { windowState } from "nsh/desktop";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "nsh-icon";
@@ -45,7 +45,7 @@ import { WorktreeStarterPanel } from "./WorktreeStarterPopover";
 import {
   expand,
   loadCatalog,
-  modelAvailable,
+  resolveDraftModel,
   modelGroups,
   permissionMenu,
   triggerAt,
@@ -295,6 +295,11 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     return s.kind === "ready" ? s.catalog : null;
   };
 
+  const modelChoice = computed(() => {
+    void tick();
+    return resolveDraftModel(currentCatalog(), ctrl.draft);
+  });
+
   const sendBlock = () => {
     const cat = currentCatalog();
     if (catalogState().kind === "error") return tr("Could not load model catalog");
@@ -320,30 +325,10 @@ export function DraftComposerView(props: DraftComposerViewProps) {
       const cat = await loadCatalog(props.host, ctrl.project);
       if (disposed || request !== catalogRequest) return;
       catalogState.set({ kind: "ready", catalog: cat });
-      // 默认选中首个可用模型（若用户尚未显式选择，或原模型在刷新后不可用）
-      const existingModel = ctrl.draft.model;
-      const existingStillOk = existingModel
-        ? cat.models.some(
-            (m) =>
-              m.providerId === existingModel.providerId &&
-              m.modelId === existingModel.modelId &&
-              modelAvailable(m),
-          )
-        : false;
-      if (!existingModel || !existingStillOk) {
-        const lastModel = cat.lastAcceptedModel?.model;
-        const preferred =
-          (lastModel &&
-            cat.models.find(
-              (m) => m.providerId === lastModel.providerId && m.modelId === lastModel.modelId && modelAvailable(m),
-            )) ||
-          cat.models.find(modelAvailable);
-        if (preferred && preferred.providerId && preferred.modelId) {
-          ctrl.change({
-            model: { providerId: preferred.providerId, modelId: preferred.modelId },
-          });
-          bump();
-        }
+      const choice = resolveDraftModel(cat, ctrl.draft);
+      if (!ctrl.draft.model && choice.sendable) {
+        ctrl.change({ model: choice.sendable, effort: choice.effort });
+        bump();
       }
       // 读取持久化权限偏好（仅在当前能力允许时恢复 fullAccess）
       if (restoredPermission) return;
@@ -558,7 +543,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     const cat = currentCatalog();
     const blocked = sendBlock();
     if (!cat || blocked) {
-      error.set(blocked);
+      // 重新选择提示随目录和草稿更新，不能让回车将它固化为创建错误。
+      if (!modelChoice().reselect) error.set(blocked);
       return;
     }
     // 绝不把 pastedBlocks 写回 ctrl.draft.text，保持块与正文独立，失败重试不二次拼入。
@@ -720,7 +706,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
           const scheme = colorScheme();
           return (
             <View class="gap-1">
-              {blocked && !err && catalogState().kind === "error" ? (
+              {blocked && (modelChoice().reselect || (!err && catalogState().kind === "error")) ? (
                 <Text testID="draft.sendBlock" style={{ color: surfacePalette(scheme).muted, fontSize: tokens.typography.meta }}>
                   {blocked}
                 </Text>
@@ -1333,10 +1319,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             >
               <ComposerModelTrigger
                 catalog={currentCatalog}
-                selectedModel={() => {
-                  void tick();
-                  return ctrl.draft.model;
-                }}
+                selectedModel={() => modelChoice().model}
                 open={() => openOverlay() === "model"}
                 onToggle={() => {
                   const next = openOverlay() === "model" ? "none" : "model";
