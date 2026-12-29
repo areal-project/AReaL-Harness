@@ -1,3 +1,4 @@
+import type { PreviewCache } from "./previewCache";
 import { statusText, tr } from "../../shared/i18n";
 import { Scroll, Text, View, colorScheme } from "nsh";
 import { MarkdownDocument } from "areal-nsh-native";
@@ -51,7 +52,7 @@ import {
   type ToolCategory,
   type ToolEvent,
 } from "./projection";
-import type { Preview, TimelineItem, TurnFileSummary } from "./types";
+import type { TimelineItem, TurnFileSummary } from "./types";
 import type { ExistingThreadWorkflow } from "./workflows";
 
 export type ToolEventStores = {
@@ -71,7 +72,7 @@ export type ToolEventCardProps = {
   onOpenFile?: (path: string, line?: number) => void;
   workspaceRoot?: string;
   onOpenImage?: (image: LightboxImage) => void;
-  previewCache?: KeyedStore<LoadState<Preview>>;
+  previewCache?: PreviewCache;
   expandedPreviews?: KeyedStore<boolean>;
   projectId?: string;
   threadId?: string;

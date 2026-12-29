@@ -1,5 +1,6 @@
+import type { PreviewCache } from "./previewCache";
 import { statusText, tr } from "../../shared/i18n";
-import { Image, Scroll, Text, View, WebView, colorScheme, effect, signal, untracked } from "nsh";
+import { Image, Scroll, Text, View, WebView, colorScheme, effect, signal } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {
@@ -33,7 +34,6 @@ import {
 import { fetchHostWorkspaceMedia, inferHostMediaOperation } from "./hostMedia";
 import { offlineWebView } from "./MermaidProvider";
 import { StreamImageModal, type LightboxImage } from "./StreamImageModal";
-import type { LoadState } from "./decisions";
 import type { AttachmentView } from "./projection";
 import type { Preview } from "./types";
 import type { ExistingThreadWorkflow } from "./workflows";
@@ -42,7 +42,7 @@ export type AttachmentPreviewListProps = {
   rowKey: string;
   items: readonly AttachmentView[];
   workflow: ExistingThreadWorkflow;
-  previewCache: KeyedStore<LoadState<Preview>>;
+  previewCache: PreviewCache;
   expandedPreviews: KeyedStore<boolean>;
   variant: "user" | "agentMedia";
   /** 可选项目与线程身份，用于在仅有工作区路径时经现有 `POST /host/media` 读取图片/PDF。 */
@@ -67,7 +67,7 @@ export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
   const actionErrors = signal<Record<string, string>>({});
 
   const keyFor = (att: AttachmentView, idx: number) =>
-    `${props.rowKey}:${att.preview?.uri ?? att.attachmentId ?? att.name ?? idx}`;
+    JSON.stringify([props.rowKey, idx, att.preview ?? att.attachmentId ?? att.path]);
 
   const isImageAttachment = (att: AttachmentView): boolean =>
     att.type === "image" || (att.mimeType?.toLowerCase().startsWith("image/") ?? false);
@@ -101,32 +101,22 @@ export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
     const nextErrs = { ...imageDecodeErrors() };
     delete nextErrs[key];
     imageDecodeErrors.set(nextErrs);
-    if (att.preview) {
-      void props.workflow.loadDetail(
-        (actions) => actions.preview(att.preview!),
-        (state) => props.previewCache.set(key, state),
-      );
+    const cache = props.previewCache;
+    const target = att.preview;
+    if (target) {
+      const workflow = props.workflow;
+      cache.load(key, (_, publish) => workflow.loadDetail((actions) => actions.preview(target), publish));
       return;
     }
-    const candidate = workspacePathOf(att);
-    const op = candidate ? inferHostMediaOperation(candidate, att.mimeType) : null;
-    if (props.projectId && candidate && op) {
+    const path = workspacePathOf(att);
+    const operation = path && inferHostMediaOperation(path, att.mimeType);
+    const { projectId, threadId } = props;
+    if (projectId && path && operation) {
       const loader = props.hostMediaLoader ?? fetchHostWorkspaceMedia;
-      props.previewCache.set(key, { kind: "loading" });
-      void loader({
-        projectId: props.projectId,
-        threadId: props.threadId,
-        path: candidate,
-        operation: op,
-      })
-        .then((value) => props.previewCache.set(key, { kind: "ready", value }))
-        .catch((err) =>
-          props.previewCache.set(key, {
-            kind: "error",
-            code: (err as { code?: string })?.code ?? "MEDIA_READ_FAILED",
-            message: err instanceof Error ? err.message : String(err),
-          }),
-        );
+      cache.load(key, async (signal, publish) => {
+        const value = await loader({ projectId, threadId, path, operation, signal });
+        publish({ kind: "ready", value });
+      });
     }
   };
 
@@ -135,6 +125,7 @@ export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
       props.expandedPreviews.peek(key) ?? (isImageAttachment(att) && canPreview(att));
     const next = !currentlyOpen;
     props.expandedPreviews.set(key, next);
+    if (!next) props.previewCache.remove(key);
     if (next && canPreview(att)) {
       const current = props.previewCache.peek(key);
       if (!current || current.kind === "error") {
@@ -148,22 +139,23 @@ export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
     else localLightbox.set(image);
   };
 
-  // 自动懒加载所有图片附件（仅首次缺失时拉取，复用 previewCache 避免重复读盘/爆内存）。
+  // 列表复用单元格时释放旧消费者。排队的微任务也须核验原代际。
   effect(() => {
-    const list = props.items;
-    const rowKey = props.rowKey;
-    untracked(() => {
-      list.forEach((att, idx) => {
-        if (!isImageAttachment(att) || !canPreview(att)) return;
-        const key = `${rowKey}:${att.preview?.uri ?? att.attachmentId ?? att.name ?? idx}`;
-        if (props.expandedPreviews.peek(key) === false) return;
-        if (props.previewCache.peek(key)) return;
-        queueMicrotask(() => {
-          if (props.expandedPreviews.peek(key) === false) return;
-          if (!props.previewCache.peek(key)) loadPreview(key, att);
-        });
-      });
+    const cache = props.previewCache;
+    const epoch = cache.epoch;
+    const entries = props.items.map((att, idx) => ({ att, key: keyFor(att, idx) }));
+    const release = entries.map(({ key }) => cache.retain(key));
+    let live = true;
+    queueMicrotask(() => {
+      if (!live || epoch !== cache.epoch) return;
+      for (const { att, key } of entries) {
+        if (isExpanded(key, att) && canPreview(att) && !cache.peek(key)) loadPreview(key, att);
+      }
     });
+    return () => {
+      live = false;
+      for (const leave of release) leave();
+    };
   });
 
   return (
@@ -324,7 +316,11 @@ export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
                         }
                         externalFileOps={props.externalFileOps}
                       />
-                    ) : null
+                    ) : (
+                      <Button size="xs" variant="ghost" onPress={() => loadPreview(key, att)}>
+                        {tr("Preview")}
+                      </Button>
+                    )
                   ) : null}
                 </View>
               );

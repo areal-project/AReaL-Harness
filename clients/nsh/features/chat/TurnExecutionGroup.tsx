@@ -1,3 +1,4 @@
+import type { PreviewCache } from "./previewCache";
 import { tr } from "../../shared/i18n";
 import { Text, View, colorScheme } from "nsh";
 import { Icon } from "nsh-icon";
@@ -7,13 +8,11 @@ import { iconClassFor } from "../../ui-kit/design";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { executionGroupHeading, type KeyedStore } from "./chatFormat";
 import type { CopyFeedbackState } from "./copy";
-import type { LoadState } from "./decisions";
 import type { fetchHostWorkspaceMedia } from "./hostMedia";
 import type { LightboxImage } from "./StreamImageModal";
 import type { ExternalFileOps } from "../files/fileRouting";
 import { toolEvent, type ExecutionGroup } from "./projection";
 import { ToolEventCard, type ToolEventStores } from "./ToolEventCard";
-import type { Preview } from "./types";
 import type { ExistingThreadWorkflow } from "./workflows";
 
 export type TurnExecutionGroupProps = {
@@ -27,7 +26,7 @@ export type TurnExecutionGroupProps = {
   onOpenFile?: (path: string, line?: number) => void;
   workspaceRoot?: string;
   onOpenImage?: (image: LightboxImage) => void;
-  previewCache?: KeyedStore<LoadState<Preview>>;
+  previewCache?: PreviewCache;
   expandedPreviews?: KeyedStore<boolean>;
   projectId?: string;
   threadId?: string;

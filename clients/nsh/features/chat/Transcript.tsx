@@ -98,7 +98,8 @@ import {
 import { TurnActivityLine } from "./TurnActivityLine";
 import { TurnExecutionGroup } from "./TurnExecutionGroup";
 import { TurnFileSummaryCard } from "./TurnFileSummaryCard";
-import type { Preview, ReadingSnapshot, TimelineItem, TurnFileSummary } from "./types";
+import { PreviewCache } from "./previewCache";
+import type { ReadingSnapshot, TimelineItem, TurnFileSummary } from "./types";
 import type { ExistingThreadWorkflow } from "./workflows";
 
 export type TranscriptAdvancedCallbacks = {
@@ -159,9 +160,8 @@ export function Transcript(props: {
   };
   const turnFilesCache = new KeyedStore<LoadState<TurnFileSummary>>();
   const expandedTurnFiles = new KeyedStore<boolean>();
-  const previewCache = new KeyedStore<LoadState<Preview>>();
+  const previewCache = new PreviewCache();
   const expandedPreviews = new KeyedStore<boolean>();
-  const markdownImages = new KeyedStore<LoadState<Preview>>();
   const lightbox = signal<LightboxImage | null>(null);
   const expandedReasoning = new KeyedStore<boolean>();
   const expandedFailures = new KeyedStore<boolean>();
@@ -208,28 +208,13 @@ export function Transcript(props: {
     }
   }
 
-  function loadMarkdownImage(relPath: string) {
-    if (markdownImages.peek(relPath)?.kind === "loading") return;
+  function loadMarkdownImage(relPath: string, key: string) {
     const loader = chat.hostMediaLoader ?? fetchHostWorkspaceMedia;
-    markdownImages.set(relPath, { kind: "loading" });
-    void loader({
-      projectId: mediaProjectId(),
-      threadId: chat.threadId,
-      path: relPath,
-      operation: "readImage",
-    })
-      .then((value) => {
-        if (!disposed) markdownImages.set(relPath, { kind: "ready", value });
-      })
-      .catch((err) => {
-        if (!disposed) {
-          markdownImages.set(relPath, {
-            kind: "error",
-            code: (err as { code?: string })?.code ?? "MEDIA_READ_FAILED",
-            message: err instanceof Error ? err.message : String(err),
-          });
-        }
-      });
+    const projectId = mediaProjectId(), threadId = chat.threadId;
+    previewCache.load(key, async (signal, publish) => {
+      const value = await loader({ projectId, threadId, path: relPath, operation: "readImage", signal });
+      publish({ kind: "ready", value });
+    });
   }
 
   function renderMarkdownImage(value: TextViewImage, context: TextViewImageContext) {
@@ -276,16 +261,21 @@ export function Transcript(props: {
       );
     }
     const relPath = normalized.path;
-    if (!markdownImages.peek(relPath)) {
-      queueMicrotask(() => {
-        if (!disposed && !markdownImages.peek(relPath)) loadMarkdownImage(relPath);
-      });
-    }
+    const key = "markdown:" + relPath;
+    const epoch = previewCache.epoch;
+    const release = previewCache.retain(key);
+    let live = true;
+    cleanup(() => { live = false; release(); });
+    queueMicrotask(() => {
+      if (live && !disposed && epoch === previewCache.epoch && !previewCache.peek(key)) {
+        loadMarkdownImage(relPath, key);
+      }
+    });
     return (
       <View testID={`chat.markdown.image.box.${relPath}`} class="my-1 self-start">
         {() => {
-          const state = markdownImages.get(relPath);
-          if (!state || state.kind === "loading") {
+          const state = previewCache.get(key);
+          if (state?.kind === "loading") {
             return (
               <View class="flex-row items-center gap-1.5 rounded-sm border border-border bg-surface px-2.5 py-1.5">
                 <Spinner size="xs" />
@@ -293,11 +283,11 @@ export function Transcript(props: {
               </View>
             );
           }
-          if (state.kind === "error") {
+          if (!state || state.kind === "error") {
             return (
               <View class="flex-row items-center gap-2 rounded-sm border border-border bg-surface px-2.5 py-1.5">
                 <Text class="text-xs text-muted-foreground">{label}</Text>
-                <Button size="xs" variant="ghost" onPress={() => loadMarkdownImage(relPath)}>
+                <Button size="xs" variant="ghost" onPress={() => loadMarkdownImage(relPath, key)}>
                   {tr("Retry")}
                 </Button>
                 {chat.onOpenFile ? (
@@ -452,9 +442,9 @@ export function Transcript(props: {
     toolStores.rawRecords.clear();
     turnFilesCache.clear();
     expandedTurnFiles.clear();
-    previewCache.clear();
+    previewCache.dispose();
     expandedPreviews.clear();
-    markdownImages.clear();
+    lightbox.set(null);
     expandedReasoning.clear();
     expandedFailures.clear();
     deferredItems.clear();
@@ -738,7 +728,8 @@ export function Transcript(props: {
         toolStores.toolDiffs.clear();
         turnFilesCache.clear();
         previewCache.clear();
-        markdownImages.clear();
+        expandedPreviews.clear();
+        lightbox.set(null);
         deferredItems.clear();
       }
       const prevRows = source();
