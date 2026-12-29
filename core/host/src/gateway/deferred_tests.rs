@@ -437,6 +437,110 @@ async fn deferred_waits_for_if_idle_and_retries_unready_generation() {
         .await;
 }
 
+async fn connect_checkout(f: &Fixture, tree: std::path::PathBuf) -> Box<dyn Fn()> {
+    let mut service = f.host.slots.borrow()["project"].service.clone().unwrap();
+    service.identity.workspace = tree;
+    service.identity.data_dir = f.host.home.join("child-data");
+    service.identity.service_id = "checkout-service".into();
+    service.identity.generation = "checkout-generation".into();
+    {
+        let mut slots = f.host.slots.borrow_mut();
+        let slot = slots.get_mut("checkout").unwrap();
+        slot.state = "ready".into();
+        slot.service = Some(service.clone());
+    }
+    f.host
+        .schedules
+        .connections
+        .connect_test_core(f.host.clone(), "checkout", service)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_worktree_first_send_resolves_registry_only_cli_parent() {
+    tokio::task::LocalSet::new()
+        .run_until(first_checkout_send())
+        .await;
+}
+
+async fn first_checkout_send() {
+    let mut f = Fixture::new().await;
+    f.host.gateway.workbench.test_source("host");
+    let home = f.host.home.join("workbench/native");
+    let tree = f.host.home.join("checkout/workspace");
+    storage::private_dir(&tree).unwrap();
+    storage::private_dir(&home).unwrap();
+    let child = crate::ProjectRegistration {
+        project_id: "checkout".into(),
+        workspace: tree.canonicalize().unwrap(),
+        data_dir: f.host.home.join("child-data"),
+        source: crate::ProjectSource::Cli,
+        default_binding: false,
+    };
+    f.host
+        .slots
+        .borrow_mut()
+        .insert("checkout".into(), crate::server::Slot::imported(child));
+    let projects = home.join("projects.json");
+    let rows = json!([{"id":"checkout","root":tree,"logicalProjectId":"project","worktreeRequestId":"worktree"}]);
+    storage::write(&projects, &rows).unwrap();
+    crate::server::session_commands::record_thread_owner(&home, "checkout", "thread");
+    let mut session =
+        gateway_owner::LocalSession::new(f.host.clone(), uuid::Uuid::new_v4().to_string()).unwrap();
+    session.set_deferred_send(true);
+    let mut req = send(&f, "first in checkout");
+    req["context"] = json!({"projectId":"project"});
+    req["params"]["executionProjectId"] = json!("checkout");
+    let cold = f
+        .host
+        .install_live_ensure("checkout", &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let mut updates = session.deferred_updates();
+    let stored = session.request(&req).await.unwrap();
+    assert_eq!(stored["preparationPhase"], "stored");
+    for phase in ["stored", "preparing"] {
+        let update = tokio::time::timeout(Duration::from_secs(5), updates.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let receipt = &serde_json::to_value(&update.event).unwrap()["receipt"];
+        assert_eq!(update.logical, "project");
+        assert_eq!(receipt["commandId"], req["commandId"]);
+        assert_eq!(receipt["executionProjectId"], "checkout");
+        assert_eq!(receipt["preparationPhase"], phase);
+    }
+    assert!(f.calls.try_recv().is_err());
+    let close = connect_checkout(&f, tree.clone()).await;
+    drop(cold);
+    observe(&mut f, Fixture::idle_thread(2)).await;
+    f.call("thread/read").await.reply(json!({"thread":{"id":"thread","sessionId":"thread","cwd":tree,"desktop":{"configuration":{"options":{}}}}}));
+    f.call("areal/task/list")
+        .await
+        .reply(json!({"data":[],"nextCursor":null,"hasMore":false}));
+    let submit = f.call("areal/turn/submit").await;
+    let journal = record_path(&f).with_file_name(format!("{}.json", storage::digest(b"checkout")));
+    let record: Value = storage::read(&journal).unwrap();
+    let fence = &record["deferredSendV1"][0]["fence"];
+    assert_eq!(fence["requestId"], submit.request["params"]["requestId"]);
+    assert_eq!(fence["generation"], "checkout-generation");
+    assert_eq!(fence["serviceId"], "checkout-service");
+    submit.reply(json!({"turn":{"id":"first-turn"}}));
+    for phase in ["dispatching", "accepted"] {
+        let update = tokio::time::timeout(Duration::from_secs(5), updates.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let receipt = &serde_json::to_value(&update.event).unwrap()["receipt"];
+        assert_eq!(receipt["commandId"], req["commandId"]);
+        assert_eq!(receipt["executionProjectId"], "checkout");
+        assert_eq!(receipt["preparationPhase"], phase);
+    }
+    assert_eq!(storage::read::<Value>(&projects).unwrap(), rows);
+    assert!(f.calls.try_recv().is_err());
+    close();
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn deferred_worktree_owner_changes_during_boot() {
     tokio::task::LocalSet::new()
@@ -506,23 +610,7 @@ async fn worktree_binding() {
     );
     catalog[1]["logicalProjectId"] = json!("unrelated");
     storage::write(&projects, &catalog).unwrap();
-    let mut service = f.host.slots.borrow()["project"].service.clone().unwrap();
-    service.identity.workspace = tree;
-    service.identity.data_dir = f.host.home.join("child-data");
-    service.identity.generation = "checkout-generation".into();
-    {
-        let mut slots = f.host.slots.borrow_mut();
-        let slot = slots.get_mut("checkout").unwrap();
-        slot.state = "ready".into();
-        slot.service = Some(service.clone());
-    }
-    let close = f
-        .host
-        .schedules
-        .connections
-        .connect_test_core(f.host.clone(), "checkout", service)
-        .await
-        .unwrap();
+    let close = connect_checkout(&f, tree).await;
     drop(cold);
     let rejected = phase(&f, &req, "rejected").await;
     assert_eq!(rejected["error"]["code"], "TARGET_CHANGED");

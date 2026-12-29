@@ -62,6 +62,37 @@ async fn project_registration_is_idempotent_and_rejects_duplicate_data_dir_befor
     assert_eq!(repeated["created"], false);
     assert_eq!(host.registrations().len(), 2);
 
+    let alias = host.home.join("workspace-link");
+    std::os::unix::fs::symlink(&registration.workspace, &alias).unwrap();
+    let other = host.home.join("other/workspace");
+    storage::private_dir(&other).unwrap();
+    let path = host.record_path(&registration.project_id);
+    let original = std::fs::read(&path).unwrap();
+    for (workspace, same) in [(alias, true), (other, false)] {
+        let result = host
+            .register(Register {
+                request_id: uuid::Uuid::new_v4().to_string(),
+                expected_generation: host.identity.generation.clone(),
+                registration: ProjectRegistration {
+                    workspace,
+                    ..registration.clone()
+                },
+                bind_existing: !same,
+            })
+            .await;
+        if same {
+            assert_eq!(result.unwrap()["created"], false);
+        } else {
+            let error = result.unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<wire::Error>().unwrap().code,
+                "projectConflict"
+            );
+            assert!(!registration.data_dir.exists());
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+
     // 两个客户端登记不能共享同一个 dataDir 却使用不同 canonical projectId。
     let duplicate = ProjectRegistration {
         project_id: "duplicate-store".into(),
@@ -108,6 +139,50 @@ async fn project_registration_is_idempotent_and_rejects_duplicate_data_dir_befor
         "blocked"
     );
     assert_eq!(host.registrations().len(), 2);
+}
+
+#[tokio::test]
+async fn project_registration_preserves_cli_terminal_permissions_across_aliases() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let host = schedules::tests::fixture(root.path());
+    let reg = host.slots.borrow()["project"].registration.clone();
+    storage::write(
+        &host.home.join("host/identity.json"),
+        &host.identity.host_id,
+    )?;
+    storage::private_dir(&host.home.join("workbench/native"))?;
+    let alias = host.home.join("workspace-link");
+    std::os::unix::fs::symlink(&reg.workspace, &alias)?;
+    host.register(Register {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        expected_generation: host.identity.generation.clone(),
+        registration: ProjectRegistration {
+            workspace: alias,
+            ..reg.clone()
+        },
+        bind_existing: false,
+    })
+    .await?;
+    let bound = host.slots.borrow()["project"].registration.clone();
+    let mut launch = project_inputs::missing_inputs(&host, &bound).await?;
+    assert_eq!(launch.workspace, reg.workspace);
+    assert!(launch.options.allow_write && launch.options.allow_concurrent_writes);
+    assert!(launch.options.desktop_process_timeout_ms.is_some());
+    let external = host.home.join("external.json");
+    storage::write(&external, &json!({"readOnly":true}))?;
+    launch.options.allow_write = false;
+    launch.options.allow_concurrent_writes = false;
+    launch.options.desktop_process_timeout_ms = None;
+    launch.options.desktop_config = Some(external.clone());
+    launch.deployment_path = Some(external.clone());
+    launch.schedule_preparation = Some(crate::SchedulePreparation::External {
+        default_profile: None,
+    });
+    crate::launch::write_initial(&host.home, &reg, &launch)?;
+    assert!(project_inputs::refresh_inputs(&host, &reg).await?.is_none());
+    assert!(crate::launch::preparation_only(&host.home, &reg)?);
+    assert_eq!(storage::read::<Value>(&external)?, json!({"readOnly":true}));
+    Ok(())
 }
 
 #[tokio::test(flavor = "current_thread")]

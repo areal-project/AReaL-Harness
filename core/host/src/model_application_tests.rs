@@ -675,6 +675,7 @@ enum SaveCase {
     SameHome,
     ExternalCli,
     ExternalAfterWorktree,
+    OtherWorkspace,
     WorkbenchAlias,
     LaunchAlias,
 }
@@ -685,7 +686,7 @@ async fn native_save(case: SaveCase) -> Result<()> {
     let projectless = matches!(case, SaveCase::ProjectlessNoAuth);
     let external = matches!(
         case,
-        SaveCase::ExternalCli | SaveCase::ExternalAfterWorktree
+        SaveCase::ExternalCli | SaveCase::ExternalAfterWorktree | SaveCase::OtherWorkspace
     );
     let root = tempfile::tempdir()?;
     let mut base = crate::server::schedules::tests::fixture(root.path());
@@ -718,7 +719,12 @@ async fn native_save(case: SaveCase) -> Result<()> {
     let keyed = external || matches!(case, SaveCase::ProjectWithKey);
     let registration = base.slots.borrow()["project"].registration.clone();
     let id = if external { "other-project" } else { "project" };
-    let row = json!({"id":id,"root":registration.workspace,"projectless":projectless});
+    let mut row = json!({"id":id,"root":registration.workspace,"projectless":projectless});
+    if matches!(case, SaveCase::OtherWorkspace) {
+        let other = native.join("other/workspace");
+        storage::private_dir(&other)?;
+        row = json!({"id":registration.project_id,"root":other.canonicalize()?});
+    }
     storage::write(&native.join("projects.json"), &json!([row]))?;
     let mut f = Fixture::connected(root, base, launch_home.join("config.toml"), false).await;
     f.runner.abort();
@@ -754,11 +760,12 @@ async fn native_save(case: SaveCase) -> Result<()> {
     if external {
         assert!(intent.is_null(), "external CLI received a model intent");
         assert!(target.is_none());
-        assert!(
-            !crate::server::worktree_catalog::saved_projects(&native)?
-                .iter()
-                .any(|row| row["id"] == registration.project_id)
-        );
+        let rows = crate::server::worktree_catalog::saved_projects(&native)?;
+        if matches!(case, SaveCase::OtherWorkspace) {
+            assert_eq!(rows, vec![row]);
+        } else {
+            assert!(!rows.iter().any(|row| row["id"] == registration.project_id));
+        }
         pass(&f.host, &f.session).await?;
         assert!(f.calls.try_recv().is_err());
         return Ok(());
@@ -843,6 +850,13 @@ async fn native_save_split_project_with_key() -> Result<()> {
         .run_until(native_save(SaveCase::ProjectWithKey))
         .await
 }
+#[tokio::test(flavor = "current_thread")]
+async fn native_save_rejects_same_id_and_basename_in_another_directory() -> Result<()> {
+    LocalSet::new()
+        .run_until(native_save(SaveCase::OtherWorkspace))
+        .await
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn native_save_same_home() -> Result<()> {
     LocalSet::new()
