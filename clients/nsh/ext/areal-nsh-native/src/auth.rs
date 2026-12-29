@@ -1,5 +1,6 @@
 //! 同 UID 和进程绑定的原生父连接。控制令牌和 ownerNonce 始终留在 Rust。
 use std::sync::{Arc, Mutex, mpsc};
+mod home;
 pub(crate) mod lifecycle;
 use areal_client_transport::uds_blocking;
 use areal_protocol::local::hello_matches;
@@ -26,7 +27,12 @@ fn socket() -> Result<(BufReader<UnixStream>, Value, Value)> {
         .or_else(|| env::var_os("AREAL_HARNESS_HOME"))
         .map(PathBuf::from)
         .unwrap_or(env::home_dir().ok_or("home")?.join(".areal"));
-    uds_blocking::connect(&home)
+    socket_at(&home)
+}
+
+fn socket_at(home: &std::path::Path) -> Result<(BufReader<UnixStream>, Value, Value)> {
+    home::prepare(home)?;
+    uds_blocking::connect(home)
 }
 
 fn control_frame(io: &mut impl BufRead) -> Result<Value> {
@@ -96,6 +102,7 @@ fn control_query(observe: Option<&str>, managed: Option<bool>) -> Result<Value> 
     ep["localCapabilities"] = hello["capabilities"].clone();
     ep["pid"] = hello["pid"].clone();
     ep["appRunId"] = hello["appRunId"].clone();
+    ep["executableVersion"] = hello["executableVersion"].clone();
     ep["executableDigest"] = hello["executableDigest"].clone();
     ep["ownerKind"] = json!(lifecycle::owner_kind(&hello, managed));
     let origin = field(&ep, "origin")?;
@@ -346,7 +353,14 @@ fn ticket() -> std::result::Result<String, String> {
         ticket["localCapabilities"] = hello["capabilities"].clone();
         ticket["shellSettings"] = snapshot;
         ticket["configurationError"] = json!(!ready);
-        for k in ["origin", "ownerKind", "restartAvailable", "restartRequired"] {
+        for k in [
+            "origin",
+            "ownerKind",
+            "restartAvailable",
+            "executableVersion",
+            "executableDigest",
+            "packagedDigest",
+        ] {
             ticket[k] = ep[k].clone();
         }
         Ok(ticket.to_string())

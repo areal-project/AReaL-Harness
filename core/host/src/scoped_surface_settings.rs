@@ -290,19 +290,6 @@ impl Client {
                 params.as_object_mut().unwrap().remove("sourceId");
                 params["projectId"] = json!(id);
             }
-            "worktree.read" if params["operation"] == "worktreeOptions" => {
-                // 不让普通选项查询的 ensure 路径启动离线项目。
-                let id = target(
-                    host,
-                    self.principal.settings_source().context("FORBIDDEN")?,
-                    params,
-                )
-                .context("FORBIDDEN")?;
-                host.schedules
-                    .connections
-                    .shared_identity(host, &id)
-                    .context("RESOURCE_UNAVAILABLE")?;
-            }
             "worktree.read" if params["operation"] == "worktreeRead" => {
                 // 普通读可能触发后台对账和记录更新。
                 params["snapshotOnly"] = json!(true);

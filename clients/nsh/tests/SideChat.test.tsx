@@ -3632,11 +3632,12 @@ test("read-only grants and unavailable sources never enable privileged surfaces 
       expect(caps?.canSideRead).toBe(false);
       expect(caps?.canManageSurface).toBe(false);
       expect(caps?.canTerminal).toBe(false);
-      expect(
-        caps?.diagnostic?.includes(
-          account ? "Read-only account" : state === "shutdownBlocked" ? "shutdown blocked" : "Older Host",
-        ),
-      ).toBe(true);
+      if (account || state === "shutdownBlocked") {
+        expect(caps?.diagnostic?.includes(account ? "Read-only account" : "shutdown blocked")).toBe(true);
+      } else {
+        expect(caps?.diagnostic).toBe(undefined);
+        expect(caps?.unavailableFeatures).toContain("Terminal");
+      }
     } finally {
       host.close();
     }

@@ -33,17 +33,27 @@ fn cli() -> Result<Command> {
     Ok(cmd)
 }
 
-pub(super) fn owner_kind(hello: &Value, managed: Option<bool>) -> &'static str {
+pub(super) fn owner_kind(hello: &Value, managed: Option<bool>) -> Option<&'static str> {
     if !hello["appRunId"].is_null() {
-        return "external_desktop_owner";
+        return Some("external_desktop_owner");
     }
     // 经 Host 官方 CLI 状态查询归属，不直读 ~/.areal/host/ 私有状态文件。
-    let status = || lifecycle(&["status"]).ok()?.get("target")?["managed"].as_bool();
-    if managed.or_else(status).unwrap_or(false) {
+    let status = || {
+        let result = lifecycle(&["status"]).ok()?;
+        let target = &result["target"];
+        if ["hostId", "generation", "pid"]
+            .iter()
+            .any(|key| target[*key] != hello[*key])
+        {
+            return None;
+        }
+        target["managed"].as_bool()
+    };
+    Some(if managed.or_else(status)? {
         "managed_service"
     } else {
         "standalone_or_nsh_owned"
-    }
+    })
 }
 
 fn bundled_digest() -> Result<String> {
@@ -80,7 +90,7 @@ fn ensure() -> Result<Value> {
     Ok(ep)
 }
 
-// 界面升级提示使用签名包清单，实际换代仍在 restart 中对可执行文件计算摘要。
+// 诊断信息使用签名包清单，实际换代仍在 restart 中对可执行文件计算摘要。
 fn packaged_digest() -> Option<String> {
     let path = env::current_exe()
         .ok()?
@@ -114,15 +124,21 @@ pub(super) fn endpoint() -> Result<Value> {
         Err(_) => ensure()?,
     };
     *attached = true;
+    set_restart(&mut ep, || {
+        packaged_digest().or_else(|| bundled_digest().ok())
+    });
+    Ok(ep)
+}
+
+fn set_restart(ep: &mut Value, digest: impl FnOnce() -> Option<String>) {
     ep["restartAvailable"] = json!(false);
     if ep["ownerKind"] == "standalone_or_nsh_owned"
         && supports_stop(&ep["localCapabilities"])
-        && let Some(digest) = packaged_digest().or_else(|| bundled_digest().ok())
+        && let Some(digest) = digest()
     {
         ep["restartAvailable"] = json!(true);
-        ep["restartRequired"] = json!(ep["executableDigest"] != digest);
+        ep["packagedDigest"] = json!(digest);
     }
-    Ok(ep)
 }
 
 // 原生桥只传白名单字段，保留原停止与阻塞操作各自的身份。
@@ -227,6 +243,17 @@ pub(crate) async fn observe(generation: String) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn different_build_does_not_require_restart() {
+        let mut ep = json!({"ownerKind":"standalone_or_nsh_owned", "localCapabilities":["stopOperations"],
+            "executableVersion":"0.1.42", "executableDigest":"host"});
+        set_restart(&mut ep, || Some("packaged".into()));
+        assert_eq!(ep["restartAvailable"], true);
+        assert_ne!(ep["restartRequired"], true);
+        assert_eq!(ep["packagedDigest"], "packaged");
+        assert_eq!(ep["executableDigest"], "host");
+    }
+
     fn check_isolation() -> Result<()> {
         let home = PathBuf::from(env::var_os("HOME").ok_or("HOME")?).canonicalize()?;
         if !home.starts_with("/private/tmp") || !uds_blocking::is_private(&home.metadata()?) {
@@ -293,6 +320,18 @@ mod tests {
     fn desktop_owner_before_and_after_nsh() {
         check_isolation().unwrap();
         let old = endpoint().unwrap();
+        // 真实 Host 已完成初始化，模拟升级前遗留的目录权限并重新探测同一代。
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let home = PathBuf::from(env::var_os("AREAL_HARNESS_SERVICE_HOME").unwrap());
+        let dir = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(&home)
+            .unwrap();
+        dir.set_permissions(fs::Permissions::from_mode(0o755))
+            .unwrap();
+        assert_eq!(control().unwrap()["generation"], old["generation"]);
+        assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o7777, 0o700);
         let host = field(&old, "hostId").unwrap();
         let generation = field(&old, "generation").unwrap();
         let request = "21f52ac0-3341-4326-ac50-000000000001";
