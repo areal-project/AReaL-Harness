@@ -1,3 +1,4 @@
+import { resolveNewConversationModel } from "../../../../client-ts/src/model-selection/index.ts";
 import type {
   RemoteProjectModelsResult,
   RemoteParameters,
@@ -39,6 +40,52 @@ export function modelAvailable(row: Catalog["models"][number]) {
     (row.availability === undefined || row.availability === "available");
 }
 
+function allowedEfforts(row: Catalog["models"][number]): Effort[] {
+  if (row.capabilities?.reasoning === false) return [];
+  const options = row.reasoningEffortOptions ?? row.capabilities?.reasoningEffortOptions;
+  if (options) return efforts.filter((v) => options.includes(v));
+  return row.supportedParams?.reasoningEffort ? ["none", "low", "medium", "high", "xhigh"] : [];
+}
+
+export type NewConversationCatalog = {
+  models: Catalog["models"];
+  lastAcceptedModel?: {
+    model: Model | null;
+    modelId: string;
+    reasoningEffort?: string | null;
+  } | null;
+};
+
+export function resolveDraftModel(
+  catalog: NewConversationCatalog | null,
+  draft: { model?: Model; effort?: Effort },
+) {
+  const last = catalog?.lastAcceptedModel;
+  const preference = draft.model
+    ? { model: draft.model, modelId: draft.model.modelId, reasoningEffort: draft.effort }
+    : last;
+  // 共享选择器允许展示检查中的模型。NSH 只用可发送项参与匹配，另保留草稿中的原始选择。
+  const ready = catalog !== null;
+  const models = (catalog?.models ?? []).filter(modelAvailable).map(row => ({
+    providerId: row.providerId,
+    modelId: row.modelId,
+    capabilities: { reasoningEffortOptions: allowedEfforts(row) },
+  }));
+  const { candidate, rememberedEffort, notice } = resolveNewConversationModel(models, preference, ready);
+  const sendable = ready && candidate?.providerId
+    ? { providerId: candidate.providerId, modelId: candidate.modelId }
+    : undefined;
+  const requested = draft.effort ?? (notice === "effort-unsupported" ? undefined : rememberedEffort);
+  const effort = efforts.find(value => value === requested &&
+    candidate?.capabilities?.reasoningEffortOptions?.includes(value));
+  return {
+    model: preference?.model ?? sendable,
+    sendable,
+    effort,
+    reselect: ready && !!preference && !sendable,
+  };
+}
+
 export function modelGroups(catalog: Catalog, query = "") {
   const groups = new Map<string, ModelOption[]>();
   for (const row of catalog.models) {
@@ -55,7 +102,6 @@ export function modelGroups(catalog: Catalog, query = "") {
     )
       continue;
     const list = groups.get(providerId) ?? [];
-    const options = row.reasoningEffortOptions ?? row.capabilities?.reasoningEffortOptions;
     const available = modelAvailable(row);
     list.push({
       providerId,
@@ -64,14 +110,7 @@ export function modelGroups(catalog: Catalog, query = "") {
       label: row.displayName || modelId,
       available,
       reason: available ? undefined : (row.unavailableReason ?? row.availability ?? "unavailable"),
-      efforts:
-        row.capabilities?.reasoning === false
-          ? []
-          : options
-            ? efforts.filter((v) => options.includes(v))
-            : row.supportedParams?.reasoningEffort
-              ? ["none", "low", "medium", "high", "xhigh"]
-              : [],
+      efforts: allowedEfforts(row),
       fast: row.supportedParams?.serviceTier === true,
     });
     groups.set(providerId, list);

@@ -133,6 +133,11 @@ const fixture: Partial<ShellHostAdapter> = {
         { ...models[0], providerId: "second", displayName: "Provider two" },
       ], lastAcceptedModel: { model: { providerId: "second", modelId: models[0].modelId } } };
     }
+    if (mode === "removedAfterPick" && ++catalogReads > 1) return { models: [models[0]] };
+    if (mode === "missingModel") {
+      const model = { providerId: "removed", modelId: models[0].modelId };
+      return { models, lastAcceptedModel: { model, modelId: model.modelId, reasoningEffort: "high" } };
+    }
     if (mode === "empty") return { models: [] };
     if (mode === "unavailable") return { models: [{ ...models[0], availability: "checking" }, { ...models[1], available: false }] };
     return { models, lastAcceptedModel: null };
