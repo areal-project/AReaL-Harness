@@ -82,7 +82,7 @@ node verification/local-host-e2e.mjs "$AREAL_TEST_BIN_DIR/areal" \
 ## 0.11.1 兼容性样本
 
 - 图标依赖为 crates.io 的 `nsh-icon` 和 `nsh-icon-lucide` 0.2.5。清单、NSH 锁文件和验证工作区固定 `longbridge/nsh-longbridge` 到 `dd2ea6f530912af43a46eae66582a07fb851571e`（0.1.0，由 `nsh` 0.11.1 CLI 与 `scripts/nsh.sh prepare-longbridge` 重定向到 `0.11.1`）。验证时检查各工作区仅解析一份 crates.io 的 `nsh-core 0.11.1`。
-- `verification/tests/markdown.rs` 用独立测试模块将增量 Document 直接传给 JS，回传 Rust 后逐步比较完整解析，覆盖中文、未闭合标记和替换。`tests/EditorProbe.tsx` 用 RichEditorPlugin.captureKeys 捕获 Enter，测试先键入字符取得编辑焦点。生产输入继续使用 Input 和 ComposerController 的组合输入保护。`SessionBridge.pickFiles()` 使用系统多选对话框，返回路径数组，取消返回 null，错误拒绝 Promise。清单只打开 picker，不开放通用文件读写。
+- `verification/tests/markdown.rs` 用独立测试模块将增量 Document 直接传给 JS，回传 Rust 后逐步比较完整解析，覆盖中文、未闭合标记和替换。`tests/EditorProbe.tsx` 用 RichEditorPlugin.captureKeys 捕获 Enter，测试先键入字符取得编辑焦点。已有会话和新对话草稿共用 `RichComposer`，基于 `RichEditor` 编辑纯文本，统一处理输入法组合、发送快捷键和长文本粘贴折叠。粘贴和拖入的文件经内容检查后沿用附件上传流程，图片可以在上传期间预览。`SessionBridge.pickFiles()` 使用系统多选对话框，返回路径数组，取消返回 null，错误拒绝 Promise。清单只打开 picker，不开放通用文件读写。
 - `AppShellProps.slots` 的 sidebar、diff、surfaces 接收 ShellSlotProps，chat 复用 ChatFeatureProps。A2 消费 SessionBridge 的 sidebarPage、sidebarMove、sidebarSearch 和 sidebarExempt。A3 使用 MarkdownDocument.update、replaceFindRows、findInThread、isCurrentHit 及 pickFiles。命令先用 settleCommand 判断是否需继续核查，最终以 admitCommand 和 sendReceipt 结算。selectReceipt 确定原 owner 和候补来源。跨代显示经 sanitizedDisplay 清除交互字段。
 
 ## 验证入口

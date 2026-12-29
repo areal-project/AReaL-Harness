@@ -599,6 +599,14 @@ export function createActiveComposerFixture(options?: {
             return { uploadId: params.uploadId, receivedBytes: params.sizeBytes,
               attachment: { uri: BLOB_IMG_URI, mimeType: params.mimeType, sizeBytes: params.sizeBytes } } as T;
           }
+          if (method === "attachment.upload" && params.threadId === identity.threadId &&
+              params.offset === 0 && typeof params.base64 === "string" &&
+              atob(params.base64).length === params.sizeBytes &&
+              ((params.mimeType === "text/plain" && atob(params.base64).startsWith("import ")) ||
+               (params.mimeType === "application/pdf" && atob(params.base64).startsWith("%PDF-")))) {
+            return { uploadId: params.uploadId, receivedBytes: params.sizeBytes,
+              attachment: { uri: "areal://blob/" + "6".repeat(64), mimeType: params.mimeType, sizeBytes: params.sizeBytes } } as T;
+          }
           if (method === "attachment.read") {
             return {
               projectId: identity.projectId,

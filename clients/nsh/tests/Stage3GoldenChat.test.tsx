@@ -21,7 +21,7 @@ import {
 import { computeProjectLabels } from "../features/sidebar/projectLabels";
 import type { ReadingSnapshot } from "../features/chat/types";
 
-test("Stage 3A: RichComposer renders with etaCopyAround cross-NSView Cmd+C guard, deferred Markdown fix & >12-line paste fold", async () => {
+test("Stage 3A: RichComposer renders with etaCopyAround cross-NSView Cmd+C guard, deferred Markdown fix & 5-line paste fold", async () => {
   resetShownSelectionForTest();
   try {
     const app = await open("./Stage3GoldenChatProbe.tsx", {
@@ -37,11 +37,13 @@ test("Stage 3A: RichComposer renders with etaCopyAround cross-NSView Cmd+C guard
     await app.keyboard.press("ctrl+c");
     await app.waitUntil(() => app.texts().includes("golden timeline snippet"));
 
-    // >12 行粘贴阈值校验。
-    const shortText = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join("\n");
-    const longText = Array.from({ length: 13 }, (_, i) => `line ${i + 1}`).join("\n");
+    // 五行粘贴阈值校验。
+    const shortText = Array.from({ length: 4 }, (_, i) => `line ${i + 1}`).join("\n");
+    const longText = Array.from({ length: 5 }, (_, i) => `line ${i + 1}`).join("\n");
     expect(shouldFoldRichPaste(shortText)).toBe(false);
     expect(shouldFoldRichPaste(longText)).toBe(true);
+    expect(shouldFoldRichPaste("x".repeat(200))).toBe(false);
+    expect(shouldFoldRichPaste("x".repeat(201))).toBe(true);
 
     // 验证延期助手消息通过原生 <TextView> 富 Markdown 渲染，绝不以原始 ### / ** 字符串落屏。
     await app.waitFor("id:deferred.load.chat.turn/turn-def/a-def-md");
