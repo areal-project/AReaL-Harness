@@ -472,3 +472,24 @@ fn setup_r1_external_vault_refused_before_prompt() {
     );
     assert!(!home.exists());
 }
+
+#[test]
+fn acp_accepts_static_approval_modes_only() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    for mode in ["ask", "allow", "reject", "unknown"] {
+        let out = invoke_areal(
+            root.path(),
+            &home,
+            &["acp", &format!("--approval-mode={mode}")],
+            None,
+            &[],
+        );
+        assert_eq!(
+            out.status.success(),
+            mode != "unknown",
+            "{mode}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

@@ -10,6 +10,14 @@ mod tests;
 use anyhow::Result;
 use std::path::PathBuf;
 
+#[derive(Clone, Copy, Debug, Default, clap::ValueEnum, PartialEq, Eq)]
+pub enum ApprovalMode {
+    #[default]
+    Ask,
+    Allow,
+    Reject,
+}
+
 #[derive(clap::Args, Clone, Default)]
 pub struct Options {
     /// 每次启动附加到会话的系统指令文件（不污染工作区文件）。
@@ -24,6 +32,9 @@ pub struct Options {
     /// 覆盖默认权限模式（例如 ASK_PERMISSIONS 或 YOLO）。
     #[arg(long)]
     pub permissions: Option<String>,
+    /// 审批请求默认交给客户端。allow 逐次批准，reject 本地拒绝。更高模式需同时显式指定 --permissions YOLO。
+    #[arg(long, value_enum, default_value = "ask")]
+    pub approval_mode: ApprovalMode,
     /// 仅允许指定的受信程序直调读取任务凭据。每个任务进程独占数据目录。
     #[arg(long, requires = "data_dir")]
     pub task_credential_command: Vec<PathBuf>,

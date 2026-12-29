@@ -1028,6 +1028,56 @@ pub fn compaction_update(
     session_update(session_id, update)
 }
 
+/// 标准客户端仅返回请求 ID 与选项。若客户端额外回传身份字段，必须与原请求完全一致。
+pub(super) fn permission_decision(
+    frame: &Value,
+    interaction: &Value,
+    conn_gen: u64,
+) -> &'static str {
+    let result = &frame["result"];
+    let outcome = &result["outcome"];
+    if frame["jsonrpc"] != "2.0" || frame.get("error").is_some() || outcome["outcome"] != "selected"
+    {
+        return "deny";
+    }
+    for object in [
+        frame,
+        result,
+        outcome,
+        &result["_meta"],
+        &result["_meta"]["areal"],
+    ] {
+        if object
+            .get("connectionGeneration")
+            .is_some_and(|v| v != conn_gen)
+            || [
+                ("sessionId", "threadId"),
+                ("threadId", "threadId"),
+                ("turnId", "turnId"),
+                ("requestId", "requestId"),
+                ("interactionId", "requestId"),
+                ("argumentsDigest", "argumentsDigest"),
+            ]
+            .iter()
+            .any(|(key, field)| object.get(*key).is_some_and(|v| v != &interaction[*field]))
+        {
+            return "deny";
+        }
+    }
+    match outcome["optionId"].as_str() {
+        Some("allow_once") => "allowOnce",
+        Some("allow_always") if can_remember(interaction) => "allowSession",
+        _ => "deny",
+    }
+}
+
+fn can_remember(interaction: &Value) -> bool {
+    interaction["effectivePermissions"]["rememberAllowed"] == true
+        && interaction["effectiveArguments"]
+            .get("permissionRequest")
+            .is_none()
+}
+
 pub fn permission_request_params(session_id: &str, interaction: &Value) -> Value {
     let tool = interaction["tool"].as_str().unwrap_or("tool");
     let args = interaction
@@ -1053,7 +1103,7 @@ pub fn permission_request_params(session_id: &str, interaction: &Value) -> Value
         "kind": "allow_once",
     })];
     // 仅当 Core 明确允许记住本次授权时才暴露 allow_always，禁止对强制一次性审批提供宽泛记住选项。
-    if interaction["effectivePermissions"]["rememberAllowed"] == true {
+    if can_remember(interaction) {
         options.push(json!({
             "optionId": "allow_always",
             "name": "Allow for session",

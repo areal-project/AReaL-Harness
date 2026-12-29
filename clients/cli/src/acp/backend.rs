@@ -30,7 +30,7 @@ pub trait WorkspaceConnector: Send + Sync {
         &'a self,
         cwd: &'a Path,
         mcp_servers: &'a [Value],
-        explicit_data_dir: Option<PathBuf>,
+        route: Option<&'a SessionIndexEntry>,
         reattach_existing: bool,
     ) -> BoxFuture<'a, Result<ConnectedCore>>;
 
@@ -45,8 +45,94 @@ pub trait WorkspaceConnector: Send + Sync {
 #[serde(rename_all = "camelCase")]
 pub struct SessionIndexEntry {
     pub version: u32,
-    pub cwd: String,
-    pub data_dir: Option<String>,
+    pub cwd: PathBuf,
+    pub data_dir: PathBuf,
+    #[serde(default)]
+    pub thread_id: Option<String>,
+    pub binding: Option<ProjectBinding>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectBinding {
+    pub host_home: PathBuf,
+    pub host_id: String,
+    pub project_id: String,
+    pub shared_config_fingerprint: Option<String>,
+}
+
+impl ProjectBinding {
+    fn verified(
+        home: &Path,
+        host_id_expected: &str,
+        host_generation: &str,
+        canonical_cwd: &Path,
+        opened: &areal_host::OpenResult,
+        plain: bool,
+    ) -> Result<(Self, PathBuf)> {
+        let registration = &opened.project.registration;
+        let service = opened.service()?;
+        let data_dir = registration.data_dir.canonicalize()?;
+        ensure!(
+            registration.workspace == canonical_cwd
+                && registration.data_dir == data_dir
+                && service.identity.workspace == canonical_cwd
+                && service.identity.data_dir == data_dir
+                && service.identity.service_id
+                    == areal_local_service::storage::digest(
+                        data_dir.as_os_str().as_encoded_bytes()
+                    )[..24]
+                && service.state == areal_protocol::service::State::Ready
+                && matches!(&service.owner, Some(areal_protocol::service::Owner::Host {host_id, generation}) if host_id == host_id_expected && generation == host_generation),
+            "Core service identity differs from Host registration"
+        );
+        let binding = ProjectBinding {
+            host_home: home.to_owned(),
+            host_id: host_id_expected.to_owned(),
+            project_id: registration.project_id.clone(),
+            shared_config_fingerprint: plain.then(|| service.identity.config_fingerprint.clone()),
+        };
+        Ok((binding, data_dir))
+    }
+}
+
+impl SessionIndexEntry {
+    fn matches_shared_deployment(&self, project: &areal_host::ProjectStatus) -> bool {
+        project.uses_shared_model_config
+            && self
+                .binding
+                .as_ref()
+                .and_then(|binding| binding.shared_config_fingerprint.as_ref())
+                .zip(project.service.as_ref())
+                .is_some_and(|(fingerprint, service)| {
+                    fingerprint == &service.identity.config_fingerprint
+                })
+    }
+
+    fn project<'a>(
+        &self,
+        home: &Path,
+        host_id: &str,
+        projects: &'a [areal_host::ProjectStatus],
+    ) -> Result<&'a areal_host::ProjectStatus> {
+        // 旧索引只有目录，必须先找到唯一已注册项目，禁止通过 open 补注册候选目录。
+        let mut matches = projects.iter().filter(|p| {
+            p.registration.workspace == self.cwd && p.registration.data_dir == self.data_dir
+        });
+        let project = matches
+            .next()
+            .context("indexed project is no longer registered")?;
+        ensure!(matches.next().is_none(), "ambiguous indexed project");
+        if let Some(binding) = &self.binding {
+            ensure!(
+                binding.host_home == home
+                    && binding.host_id == host_id
+                    && binding.project_id == project.registration.project_id,
+                "ACP session Host or project identity changed"
+            );
+        }
+        Ok(project)
+    }
 }
 
 struct OwnedIsolatedHost {
@@ -105,6 +191,7 @@ struct HostConnector {
 }
 
 pub struct ConnectedCore {
+    pub binding: ProjectBinding,
     pub rpc: RpcClient,
     pub events: EventReceiver,
     pub cwd: PathBuf,
@@ -127,15 +214,23 @@ impl Backend {
         Arc::new(Self { options, connector })
     }
 
-    pub fn default_mode(&self, perm_caps: CorePermissionCapabilities) -> &'static str {
-        if self
-            .options
-            .permissions
-            .as_deref()
-            .is_some_and(|p| p.to_ascii_uppercase().contains("ASK"))
+    pub fn mode_caps(&self, caps: CorePermissionCapabilities) -> CorePermissionCapabilities {
+        // 启动方的自动应答授权只覆盖单次请求，提升 Core 权限还需显式授权。
+        if self.options.approval_mode == super::ApprovalMode::Allow
+            && self
+                .options
+                .permissions
+                .as_deref()
+                .is_some_and(|p| p.eq_ignore_ascii_case("YOLO"))
         {
-            "ask"
-        } else if perm_caps.supports_mode("full-access") {
+            caps
+        } else {
+            CorePermissionCapabilities::default()
+        }
+    }
+
+    pub fn default_mode(&self, caps: CorePermissionCapabilities) -> &'static str {
+        if self.mode_caps(caps).supports_mode("full-access") {
             "full-access"
         } else {
             "ask"
@@ -200,44 +295,59 @@ impl Backend {
         Ok(areal_local_service::raw_home()?.join("acp/sessions"))
     }
 
-    pub fn record_session(&self, session_id: &str, cwd: &Path, data_dir: &Path) -> Result<()> {
-        if !is_safe_session_id(session_id) {
-            return Ok(());
-        }
+    pub fn record_session(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        data_dir: &Path,
+        binding: &ProjectBinding,
+    ) -> Result<()> {
+        ensure!(is_safe_session_id(session_id), "invalid Core thread ID");
         let dir = self.sessions_dir()?;
         std::fs::create_dir_all(&dir)?;
         let path = dir.join(format!("{session_id}.json"));
         let entry = SessionIndexEntry {
-            version: 1,
-            cwd: cwd.to_string_lossy().into_owned(),
-            data_dir: Some(data_dir.to_string_lossy().into_owned()),
+            version: 2,
+            cwd: cwd.to_owned(),
+            data_dir: data_dir.to_owned(),
+            thread_id: Some(session_id.into()),
+            binding: Some(binding.clone()),
         };
-        let bytes = serde_json::to_vec(&entry)?;
         let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
-        tmp.write_all(&bytes)?;
+        tmp.write_all(&serde_json::to_vec(&entry)?)?;
         tmp.as_file().sync_all()?;
         tmp.persist(path)?;
         Ok(())
     }
 
     pub fn lookup_session(&self, session_id: &str) -> Result<Option<SessionIndexEntry>> {
-        if !is_safe_session_id(session_id) {
-            return Ok(None);
-        }
+        ensure!(is_safe_session_id(session_id), "invalid ACP session ID");
         let path = self.sessions_dir()?.join(format!("{session_id}.json"));
-        if !path.exists() {
-            return Ok(None);
-        }
-        let bytes = std::fs::read(path)?;
-        Ok(Some(serde_json::from_slice(&bytes)?))
+        let bytes = match std::fs::read(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            result => result?,
+        };
+        let entry: SessionIndexEntry =
+            serde_json::from_slice(&bytes).context("corrupt ACP session index")?;
+        ensure!(
+            entry.cwd.is_absolute()
+                && entry.data_dir.is_absolute()
+                && match entry.version {
+                    1 => entry.thread_id.is_none() && entry.binding.is_none(),
+                    2 => entry.thread_id.as_deref() == Some(session_id) && entry.binding.is_some(),
+                    _ => false,
+                },
+            "invalid ACP session index or thread mismatch"
+        );
+        Ok(Some(entry))
     }
 
-    pub fn remove_session(&self, session_id: &str) {
-        if !is_safe_session_id(session_id) {
-            return;
-        }
-        if let Ok(dir) = self.sessions_dir() {
-            let _ = std::fs::remove_file(dir.join(format!("{session_id}.json")));
+    pub fn remove_session(&self, session_id: &str) -> Result<()> {
+        ensure!(is_safe_session_id(session_id), "invalid ACP session ID");
+        let path = self.sessions_dir()?.join(format!("{session_id}.json"));
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => Ok(result?),
         }
     }
 
@@ -249,23 +359,42 @@ impl Backend {
         &self,
         cwd: &Path,
         mcp_servers: &[Value],
-        explicit_data_dir: Option<PathBuf>,
+        route: Option<&SessionIndexEntry>,
+        reattach: bool,
     ) -> Result<ConnectedCore> {
-        self.connector
-            .connect_workspace(cwd, mcp_servers, explicit_data_dir, false)
-            .await
+        let core = self
+            .connector
+            .connect_workspace(cwd, mcp_servers, route, reattach)
+            .await?;
+        if let Some(route) = route
+            && (core.cwd != route.cwd
+                || core.data_dir != route.data_dir
+                || route.binding.as_ref().is_some_and(|binding| {
+                    binding.host_home != core.binding.host_home
+                        || binding.host_id != core.binding.host_id
+                        || binding.project_id != core.binding.project_id
+                }))
+        {
+            self.release_workspace_binding(&core.data_dir).await;
+            bail!("ACP session route changed");
+        }
+        Ok(core)
     }
 
-    /// 供空 `mcpServers` 分叉、索引删除与失联准入对账复用：若该工作区/数据目录已有就绪 Core 服务，
-    /// 直接附着到既有服务身份，避免因缺少扩展参数触发部署冲突。
     pub async fn reattach_workspace(
         &self,
+        id: &str,
         cwd: &Path,
-        explicit_data_dir: Option<PathBuf>,
+        data_dir: &Path,
     ) -> Result<ConnectedCore> {
-        self.connector
-            .connect_workspace(cwd, &[], explicit_data_dir, true)
-            .await
+        let entry = self
+            .lookup_session(id)?
+            .context("missing ACP session index")?;
+        ensure!(
+            entry.cwd == cwd && entry.data_dir == data_dir,
+            "ACP session route changed"
+        );
+        self.connect_workspace(cwd, &[], Some(&entry), true).await
     }
 
     pub async fn release_workspace_binding(&self, data_dir: &Path) {
@@ -658,6 +787,18 @@ impl HostConnector {
         )
     }
 
+    async fn check_binding(&self, data_dir: &Path, desired: &Option<String>) -> Result<()> {
+        if let Some((active, count)) = self.active_bindings.lock().await.get(data_dir)
+            && *count > 0
+            && active != desired
+        {
+            bail!(
+                "MCP credential binding conflict: workspace already has incompatible MCP credentials"
+            );
+        }
+        Ok(())
+    }
+
     async fn host_client(&self) -> Result<areal_host::Client> {
         if let Some(data_dir) = &self.options.data_dir {
             let mut guard = self.isolated_host.lock().await;
@@ -750,9 +891,7 @@ impl WorkspaceConnector for HostConnector {
     }
 
     fn release_workspace_binding<'a>(&'a self, data_dir: &'a Path) -> BoxFuture<'a, ()> {
-        let key = data_dir
-            .canonicalize()
-            .unwrap_or_else(|_| data_dir.to_path_buf());
+        let key = data_dir.to_owned();
         Box::pin(async move {
             let mut bindings = self.active_bindings.lock().await;
             if let Some((_, count)) = bindings.get_mut(&key) {
@@ -768,7 +907,7 @@ impl WorkspaceConnector for HostConnector {
         &'a self,
         cwd: &'a Path,
         mcp_servers: &'a [Value],
-        explicit_data_dir: Option<PathBuf>,
+        route: Option<&'a SessionIndexEntry>,
         reattach_existing: bool,
     ) -> BoxFuture<'a, Result<ConnectedCore>> {
         Box::pin(async move {
@@ -791,7 +930,8 @@ impl WorkspaceConnector for HostConnector {
             validate_mcp_env_against_credentials(&mcp_env, &protected_creds)?;
 
             let is_isolated = self.options.data_dir.is_some();
-            let state_dir = explicit_data_dir
+            let state_dir = route
+                .map(|r| r.data_dir.clone())
                 .or_else(|| self.options.data_dir.as_ref().map(|dir| dir.join("state")));
 
             let local_args = areal_local_service::LocalArgs {
@@ -894,106 +1034,88 @@ impl WorkspaceConnector for HostConnector {
                 Ok(input)
             };
 
+            let plain = !is_isolated
+                && mcp_servers.is_empty()
+                && self.options.permissions.is_none()
+                && local_args.config.is_none();
             let input = build_launch_input(&mut ext_path_once, &mut protected_creds)?;
-            let data_dir = input.registration.data_dir.clone();
-            let binding_key = data_dir.canonicalize().unwrap_or_else(|_| data_dir.clone());
             let desired_binding = ext_path_once.as_ref().map(|(_, digest)| digest.clone());
-
-            // 1. 若调用方请求附着既有服务（如 Orca 空 mcpServers 分叉、索引删除或失联准入对账），
-            //    优先查询 Host 当前运行中的同工作区/数据目录服务直接连接，避免部署冲突。
-            if reattach_existing
-                && mcp_entries.is_empty()
-                && let Ok(status) = host.status().await
-                && let Some(svc) = status.projects.into_iter().find_map(|p| {
-                    let ws = p
-                        .registration
-                        .workspace
-                        .canonicalize()
-                        .unwrap_or(p.registration.workspace);
-                    let dd = p
-                        .registration
-                        .data_dir
-                        .canonicalize()
-                        .unwrap_or(p.registration.data_dir);
-                    if ws == canonical_cwd
-                        && dd == binding_key
-                        && let Some(svc) = p.service
-                        && svc.state == areal_protocol::service::State::Ready
-                    {
-                        Some(svc)
-                    } else {
-                        None
-                    }
-                })
-            {
-                let token = read_auth_token(&svc.auth_file)?;
-                let rpc = Rpc::connect(&svc.endpoint, &token).await?;
-                rpc.call(
-                    "initialize",
-                    json!({
-                        "clientInfo": {
-                            "name": "areal-acp",
-                            "version": env!("CARGO_PKG_VERSION"),
-                        }
-                    }),
-                )
-                .await?;
-                rpc.send(json!({"method": "initialized", "params": {}}))
-                    .await?;
-                let capabilities = rpc
-                    .call("areal/capabilities", json!({"apiVersion": "areal.core.v1"}))
-                    .await
-                    .unwrap_or_else(|_| json!({}));
-                let perm_caps =
-                    CorePermissionCapabilities::from_capabilities_response(&capabilities);
-                let (client, events) = rpc.split();
-                let mut bindings = self.active_bindings.lock().await;
-                if let Some((_, count)) = bindings.get_mut(&binding_key) {
-                    *count += 1;
-                }
-                return Ok(ConnectedCore {
-                    rpc: client,
-                    events,
-                    cwd: canonical_cwd,
-                    data_dir,
-                    perm_caps,
-                    bounded_retry_enforced,
-                });
-            }
-
-            // 2. 并发会话凭据边界检查：同一工作区/数据目录仍有活跃会话持有不同 MCP 凭据绑定时，
-            //    绝不允许后继会话复用前序会话的 Core/MCP 进程凭据，立即拒绝。
-            if !reattach_existing {
-                let bindings = self.active_bindings.lock().await;
-                if let Some((active_binding, count)) = bindings.get(&binding_key)
-                    && *count > 0
-                    && active_binding != &desired_binding
-                {
-                    bail!(
-                        "MCP credential binding conflict: workspace '{}' already has an active session with incompatible MCP credentials",
-                        canonical_cwd.display()
+            let identity = host.identity();
+            let mut save_fingerprint = plain;
+            let opened = async {
+                if let Some(route) = route {
+                    let status = host.status().await?;
+                    ensure!(
+                        status.host_id == identity.host_id
+                            && status.generation == identity.generation,
+                        "Host identity changed"
                     );
+                    let project =
+                        route.project(host.home(), &identity.host_id, &status.projects)?;
+                    ensure!(
+                        route.cwd == canonical_cwd && route.data_dir == input.registration.data_dir,
+                        "ACP session route changed"
+                    );
+                    if reattach_existing
+                        && project
+                            .service
+                            .as_ref()
+                            .is_some_and(|s| s.state == areal_protocol::service::State::Ready)
+                    {
+                        // 分叉复用连接时只继承原索引已确认的共享部署，不为其他部署新增信任。
+                        save_fingerprint &= route.matches_shared_deployment(project);
+                        Ok(areal_host::OpenResult {
+                            project: project.clone(),
+                            service: project.service.clone(),
+                        })
+                    } else {
+                        self.check_binding(&route.data_dir, &desired_binding)
+                            .await?;
+                        // Host 会补全共享项目的部署与 scratch。仅对原部署仍在运行的无覆盖恢复，
+                        // 让 Host 复核其已保存的启动输入，避免用裸 CLI 参数覆盖已有部署。
+                        let reuse = plain && route.matches_shared_deployment(project);
+                        host.ensure_with_restart_policy(
+                            &uuid::Uuid::new_v4().to_string(),
+                            &project.registration.project_id,
+                            (!reuse).then_some(input.launch_inputs),
+                            input.credentials,
+                            input.no_auto_restart,
+                        )
+                        .await
+                    }
+                } else {
+                    self.check_binding(&input.registration.data_dir, &desired_binding)
+                        .await?;
+                    host.open(input).await
                 }
             }
-
-            let opened = match host.open(input).await {
+            .await;
+            let opened = match opened {
                 Err(error)
-                    if format!("{error:#}")
-                        .contains(areal_local_service::CONFIGURATION_CONFLICT) =>
+                    if is_isolated
+                        && !mcp_entries.is_empty()
+                        && format!("{error:#}")
+                            .contains(areal_local_service::CONFIGURATION_CONFLICT) =>
                 {
-                    if is_isolated && !mcp_entries.is_empty() {
-                        // 仅在无活跃冲突会话且处于隔离模式时，按新凭据绑定平滑重启空闲 Core 服务。
-                        let restart_input =
-                            build_launch_input(&mut ext_path_once, &mut protected_creds)?;
-                        host.restart(restart_input, areal_host::StopStrategy::IfIdle)
-                            .await?
-                    } else {
-                        return Err(error);
-                    }
+                    let restart_input =
+                        build_launch_input(&mut ext_path_once, &mut protected_creds)?;
+                    host.restart(restart_input, areal_host::StopStrategy::IfIdle)
+                        .await?
                 }
                 result => result?,
             };
+            let (binding, data_dir) = ProjectBinding::verified(
+                host.home(),
+                &identity.host_id,
+                &identity.generation,
+                &canonical_cwd,
+                &opened,
+                save_fingerprint,
+            )?;
             let service = opened.service()?;
+            if !reattach_existing {
+                self.check_binding(&data_dir, &desired_binding).await?;
+            }
             let token = read_auth_token(&service.auth_file)?;
 
             let rpc = Rpc::connect(&service.endpoint, &token).await?;
@@ -1019,14 +1141,19 @@ impl WorkspaceConnector for HostConnector {
             {
                 let mut bindings = self.active_bindings.lock().await;
                 let entry = bindings
-                    .entry(binding_key)
+                    .entry(data_dir.clone())
                     .or_insert_with(|| (desired_binding.clone(), 0));
+                ensure!(
+                    reattach_existing || entry.0 == desired_binding,
+                    "MCP credential binding conflict during connection"
+                );
                 if entry.1 == 0 {
                     entry.0 = desired_binding;
                 }
                 entry.1 += 1;
             }
             Ok(ConnectedCore {
+                binding,
                 rpc: client,
                 events,
                 cwd: canonical_cwd,
@@ -1036,6 +1163,57 @@ impl WorkspaceConnector for HostConnector {
             })
         })
     }
+}
+
+pub(super) const PREAPPROVED: &[&str] = &[
+    "ask_user_question",
+    "plan_update",
+    "plan_read",
+    "skill_list",
+    "skill_load",
+    "skill_resource_read",
+    "read_history",
+    "read_tool_result",
+    "read_conversation_context",
+    "tool_search",
+    "goal_read",
+    "goal_update",
+    "task_state",
+];
+
+pub(super) fn confirmed_mode(
+    config: &Value,
+    caps: CorePermissionCapabilities,
+) -> Option<&'static str> {
+    config["revision"].as_u64()?;
+    let options = &config["options"];
+    if config["readOnly"] == true || options["readOnly"] == true {
+        return Some("plan");
+    }
+    match options["permissionPreset"].as_str() {
+        Some("autoReview") if caps.supports_mode("auto") => return Some("auto"),
+        Some("fullAccess") if caps.supports_mode("full-access") => return Some("full-access"),
+        Some("ask") if caps.permission_presets => (),
+        None if options["permissionPreset"].is_null() && !caps.permission_presets => (),
+        _ => return None,
+    }
+    // 单凭 preset 或通配符不足以证明审批生效，外部客户端还可单独预批准工具。
+    if !options["approvalTools"]
+        .as_array()?
+        .iter()
+        .any(|v| v == "*")
+    {
+        return None;
+    }
+    if let Some(tools) = options.get("preapprovedTools")
+        && !tools.as_array()?.iter().all(|tool| {
+            tool.as_str()
+                .is_some_and(|name| PREAPPROVED.contains(&name))
+        })
+    {
+        return None;
+    }
+    Some("ask")
 }
 
 pub struct ThreadConfigPatch<'a> {
@@ -1070,24 +1248,9 @@ pub async fn configure_thread(rpc: &RpcClient, patch: ThreadConfigPatch<'_>) -> 
     match patch.mode {
         "ask" => {
             // Core 内置交互/计划/只读元数据工具不执行宿主副作用，在 ask 模式下免除多余审批提示。
-            let preapproved = vec![
-                "ask_user_question",
-                "plan_update",
-                "plan_read",
-                "skill_list",
-                "skill_load",
-                "skill_resource_read",
-                "read_history",
-                "read_tool_result",
-                "read_conversation_context",
-                "tool_search",
-                "goal_read",
-                "goal_update",
-                "task_state",
-            ];
             options["readOnly"] = json!(false);
             options["approvalTools"] = json!(["*"]);
-            options["preapprovedTools"] = json!(preapproved);
+            options["preapprovedTools"] = json!(PREAPPROVED);
             options["permissionPreset"] = if patch.perm_caps.permission_presets {
                 json!("ask")
             } else {
@@ -1131,7 +1294,15 @@ pub async fn configure_thread(rpc: &RpcClient, patch: ThreadConfigPatch<'_>) -> 
         payload["parameters"] = json!({"reasoningEffort": value});
     }
     // 严格透传 Core 返回的权限不支持错误，绝不静默回落到更弱策略。
-    rpc.call("areal/thread/configure", payload).await
+    let effective = rpc.call("areal/thread/configure", payload).await?;
+    ensure!(
+        effective["revision"]
+            .as_u64()
+            .is_some_and(|rev| rev > patch.expected_revision)
+            && confirmed_mode(&effective, patch.perm_caps) == Some(patch.mode),
+        "Core did not confirm requested ACP permission policy"
+    );
+    Ok(effective)
 }
 
 fn is_safe_session_id(id: &str) -> bool {
@@ -1459,6 +1630,64 @@ mod tests {
     }
 
     #[test]
+    fn registered_store_survives_restart_and_rejects_ambiguous_or_mismatched_identity() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().canonicalize().unwrap();
+        let cwd = home.join("workspace");
+        let chosen = home.join("Y");
+        std::fs::create_dir(&chosen).unwrap();
+        let mut opened: areal_host::OpenResult = serde_json::from_value(json!({
+            "project":{"state":"ready","registration":{"workspace":cwd,"dataDir":chosen,"projectId":"p","defaultBinding":true,"source":{"kind":"cli"}}},
+            "service":{"workspace":cwd,"dataDir":chosen,"state":"ready","protocolVersion":1,
+                "serviceId":&areal_local_service::storage::digest(chosen.as_os_str().as_encoded_bytes())[..24],
+                "owner":{"kind":"host","hostId":"host","generation":"gen"},"generation":"service","configFingerprint":"config",
+                "endpoint":"","webUrl":"","authFile":"","logFile":"","hostPid":1,"corePid":2}
+        })).unwrap();
+        let options = Options {
+            data_dir: Some(home.clone()),
+            ..Default::default()
+        };
+        let (binding, store) =
+            ProjectBinding::verified(&home, "host", "gen", &cwd, &opened, true).unwrap();
+        Backend::new(options.clone())
+            .record_session("thread", &cwd, &store, &binding)
+            .unwrap();
+        let entry = Backend::new(options)
+            .lookup_session("thread")
+            .unwrap()
+            .unwrap();
+        let mut project = opened.project.clone();
+        project.uses_shared_model_config = true;
+        project.service = opened.service.clone();
+        assert!(entry.matches_shared_deployment(&project));
+        project
+            .service
+            .as_mut()
+            .unwrap()
+            .identity
+            .config_fingerprint = "changed".into();
+        assert!(!entry.matches_shared_deployment(&project));
+        let projects = std::slice::from_ref(&project);
+        assert_eq!(
+            entry
+                .project(&home, "host", projects)
+                .unwrap()
+                .registration
+                .data_dir,
+            chosen
+        );
+        assert!(entry.project(&home, "other", projects).is_err());
+        assert!(
+            entry
+                .project(&home, "host", &[project.clone(), project])
+                .is_err()
+        );
+        assert!(ProjectBinding::verified(&home, "host", "new", &cwd, &opened, true).is_err());
+        opened.service.as_mut().unwrap().identity.data_dir = home.join("X");
+        assert!(ProjectBinding::verified(&home, "host", "gen", &cwd, &opened, true).is_err());
+    }
+
+    #[test]
     fn protocol_mode_defaults_follow_permissions_flag_and_capabilities() {
         let caps_all = CorePermissionCapabilities {
             permission_presets: true,
@@ -1478,7 +1707,15 @@ mod tests {
         });
         assert_eq!(backend.default_mode(caps_all), "ask");
         let default_backend = Backend::new(Options::default());
-        assert_eq!(default_backend.default_mode(caps_all), "full-access");
+        // Core 支持完全访问不代表启动方授权了完全访问。
+        assert_eq!(default_backend.default_mode(caps_all), "ask");
+        let explicit = Backend::new(Options {
+            approval_mode: super::super::ApprovalMode::Allow,
+            permissions: Some("YOLO".into()),
+            ..Default::default()
+        });
+        assert_eq!(explicit.default_mode(caps_all), "full-access");
+        assert_eq!(explicit.default_mode(caps_no_full), "ask");
         assert_eq!(default_backend.default_mode(caps_no_full), "ask");
         assert_eq!(default_backend.default_mode(caps_none), "ask");
         assert!(protocol::is_valid_mode(
