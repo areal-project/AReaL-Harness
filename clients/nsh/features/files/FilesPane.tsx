@@ -98,14 +98,15 @@ export function FilesPane(props: FilesPaneProps) {
   const loading = new Set<string>();
   let editorRef: EditorRef | undefined;
   let generation = 0;
-  let readId = 0;
-  let targetSeq = 0;
+  const selection = props.externalFileOps?.selection ?? { id: 0 };
+  let mediaRead: AbortController | undefined;
+  let disposed = false;
   let lastTargetRequestId = -1;
 
   cleanup(() => {
     generation++;
-    readId++;
-    targetSeq++;
+    disposed = true;
+    mediaRead?.abort();
   });
 
   const readTargetFile = (): StreamFileTarget | null | undefined =>
@@ -154,11 +155,12 @@ export function FilesPane(props: FilesPaneProps) {
     pendingJumpLine.set(undefined);
   }
 
-  async function openFile(id: string, line?: number, allowUnknownSize = false) {
+  async function openFile(id: string, line?: number, allowUnknownSize = false, current = ++selection.id) {
+    if (disposed || current !== selection.id) return;
+    mediaRead?.abort();
     selected.set(id);
     const size = sizes.get(id);
     if (size === undefined && !allowUnknownSize) return;
-    const current = ++readId;
     path.set(id);
     copied.set("");
     actionStatus.set("");
@@ -182,13 +184,15 @@ export function FilesPane(props: FilesPaneProps) {
       }
       message.set(tr("Loading…"));
       try {
+        mediaRead = new AbortController();
         const preview = await mediaLoader({
+          signal: mediaRead.signal,
           projectId: mediaProjectId,
           threadId: props.target.threadId,
           path: id,
           operation: previewKind === "pdf" ? "readPdf" : "readImage",
         });
-        if (current !== readId) return;
+        if (disposed || current !== selection.id) return;
         const dataUrl = previewToDataUrl(preview);
         if (previewKind === "pdf") {
           content.set({
@@ -206,7 +210,7 @@ export function FilesPane(props: FilesPaneProps) {
         }
         message.set("");
       } catch {
-        if (current === readId) {
+        if (!disposed && current === selection.id) {
           message.set(
             previewKind === "pdf"
               ? tr("Could not load PDF preview. Use Open or Reveal in Finder instead.")
@@ -221,7 +225,7 @@ export function FilesPane(props: FilesPaneProps) {
     message.set(tr("Loading…"));
     try {
       const text = await readText(props, id);
-      if (current !== readId) return;
+      if (disposed || current !== selection.id) return;
       if (text.includes("\0")) {
         message.set("");
         content.set({ kind: "binary", reason: tr("Cannot display binary data") });
@@ -248,7 +252,7 @@ export function FilesPane(props: FilesPaneProps) {
       }
       message.set("");
     } catch {
-      if (current === readId) {
+      if (!disposed && current === selection.id) {
         message.set(
           tr("Could not read this file. Check that it is accessible UTF-8 text up to 2 MiB."),
         );
@@ -257,13 +261,15 @@ export function FilesPane(props: FilesPaneProps) {
   }
 
   async function revealAndOpenTarget(target: StreamFileTarget) {
+    const seq = props.externalFileOps?.selection && target.requestId ? target.requestId : ++selection.id;
+    if (disposed || seq !== selection.id) return;
+    mediaRead?.abort();
     const normalized = normalizeWorkspacePath(target.path, props.project.workspace);
     if (!normalized.ok) {
       message.set(tr("Blocked path: {0}", normalized.reason));
       return;
     }
     const relPath = normalized.path;
-    const seq = ++targetSeq;
     const currentGen = generation;
     const parts = relPath.split("/");
     const ancestors: string[] = [];
@@ -274,47 +280,47 @@ export function FilesPane(props: FilesPaneProps) {
     // 逐级展开父目录，保证树节点与目标文件同步可见。
     await load("");
     for (const folder of ancestors) {
-      if (seq !== targetSeq || currentGen !== generation) return;
+      if (seq !== selection.id || currentGen !== generation) return;
       await load(folder);
     }
-    if (seq !== targetSeq || currentGen !== generation) return;
+    if (seq !== selection.id || currentGen !== generation) return;
     if (ancestors.length > 0) {
       const merged = Array.from(new Set([...expanded(), ...ancestors]));
       expanded.set(merged);
     }
-    await openFile(relPath, target.line, true);
+    await openFile(relPath, target.line, true, seq);
   }
 
   async function handleRevealInFinder() {
     const currentPath = path();
     if (!currentPath) return;
-    const current = readId;
+    const current = selection.id;
     const result = await revealWorkspaceFileInFinder(
       currentPath,
       props.project.workspace,
       props.externalFileOps,
     );
-    if (current !== readId) return;
+    if (disposed || current !== selection.id || (!result.ok && result.cancelled)) return;
     actionStatus.set(result.ok ? tr("Revealed in Finder") : statusText(result.reason));
   }
 
   async function handleOpenExternal() {
     const currentPath = path();
     if (!currentPath) return;
-    const current = readId;
+    const current = selection.id;
     const result = await openWorkspaceFileExternal(
       currentPath,
       props.project.workspace,
       props.externalFileOps,
     );
-    if (current !== readId) return;
-    actionStatus.set(result.ok ? tr("Opened externally") : statusText(result.reason));
+    if (disposed || current !== selection.id || (!result.ok && result.cancelled)) return;
+    actionStatus.set(result.ok ? result.revealed ? tr("Revealed in Finder") : tr("Opened externally") : statusText(result.reason));
   }
 
   function refresh() {
     generation++;
-    readId++;
-    targetSeq++;
+    selection.id++;
+    mediaRead?.abort();
     loading.clear();
     folders.clear();
     sizes.clear();
@@ -513,9 +519,9 @@ export function FilesPane(props: FilesPaneProps) {
                     variant="ghost"
                     testID="files.copy"
                     onPress={async () => {
-                      const current = readId;
+                      const current = selection.id;
                       const result = await copyToClipboard(path());
-                      if (current === readId) copied.set(statusText(result.label));
+                      if (!disposed && current === selection.id) copied.set(statusText(result.label));
                     }}
                   >
                     {copied() || tr("Copy path")}

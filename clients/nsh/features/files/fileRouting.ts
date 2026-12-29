@@ -30,6 +30,7 @@ export type ResolvedStreamLink =
   | { kind: "blocked"; reason: string };
 
 export type ExternalFileOps = {
+  selection?: { id: number };
   resolveRoot?: () => Promise<string>;
   current?: () => boolean;
   inspect?: (path: string) => Promise<Pick<Stats, "mode" | "isSymbolicLink" | "isFile" | "isDirectory">>;
@@ -290,7 +291,8 @@ async function dispatchFile(relPath: string, ops: ExternalFileOps | undefined, r
   if (!ops?.resolveRoot || !relPath || relPath.startsWith("/") || relPath.includes("\\")) {
     return { ok: false, reason: "Workspace path unavailable" };
   }
-  const current = ops.current ?? (() => true);
+  const intent = ops.selection?.id;
+  const current = () => intent === ops.selection?.id && (ops.current?.() ?? true);
   try {
     const root = await ops.resolveRoot();
     const absPath = resolveAbsoluteWorkspacePath(relPath, root);

@@ -189,9 +189,11 @@ export function Transcript(props: {
       return;
     }
     if (resolved.previewKind === "external") {
-      void openWorkspaceFileExternal(resolved.path, chat.workspaceRoot, chat.externalFileOps).then(
+      const ops = chat.externalFileOps;
+      const intent = ops?.selection ? ++ops.selection.id : undefined;
+      void openWorkspaceFileExternal(resolved.path, chat.workspaceRoot, ops).then(
         (res) => {
-          if (res.ok || disposed) return;
+          if (res.ok || res.cancelled || disposed || intent !== ops?.selection?.id || ops?.current?.() === false) return;
           if (chat.onOpenFile) {
             chat.onOpenFile(resolved.path, resolved.line);
           } else {

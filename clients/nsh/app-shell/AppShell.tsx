@@ -525,10 +525,12 @@ export function AppShell(props: AppShellProps) {
   const filesTarget = signal<StreamFileTarget | null>(null);
   const reviewTarget = signal<StreamReviewTarget | null>(null);
   let targetRequestSeq = 0;
+  const fileSelection = { id: 0 };
   function threadFileOps(target: Target): ExternalFileOps {
     const key = keyOf(target);
     return {
       ...props.externalFileOps,
+      selection: fileSelection,
       current: () => !!active() && keyOf(active()!) === key && !draftTarget(),
       resolveRoot: async () => {
         if (!host.resolveWorkspace) throw Error("Workspace unavailable");
@@ -833,6 +835,7 @@ export function AppShell(props: AppShellProps) {
     const nextKey = current ? keyOf(current) : "";
     if (nextKey !== lastTargetThreadKey) {
       lastTargetThreadKey = nextKey;
+      fileSelection.id++;
       untracked(() => {
         filesTarget.set(null);
         reviewTarget.set(null);
@@ -3490,11 +3493,12 @@ export function AppShell(props: AppShellProps) {
               hostMediaLoader={props.hostMediaLoader}
               externalFileOps={threadFileOps(target)}
               onOpenFile={(filePath, line) => {
-                filesTarget.set({ path: filePath, line, requestId: ++targetRequestSeq });
+                filesTarget.set({ path: filePath, line, requestId: ++fileSelection.id });
                 inspectorMode.set("files");
                 inspectorOpen.set(true);
               }}
               onOpenReview={(turnId, filePath) => {
+                fileSelection.id++;
                 reviewTarget.set({ turnId, path: filePath, requestId: ++targetRequestSeq });
                 inspectorMode.set("changes");
                 inspectorOpen.set(true);
