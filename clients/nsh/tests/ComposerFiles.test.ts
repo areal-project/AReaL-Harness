@@ -1,9 +1,28 @@
 import { expect, test } from "nsh/test";
-import { prepareFiles } from "../features/chat/composer/fileInput";
+import { composerFileDrop, prepareFiles } from "../features/chat/composer/fileInput";
 import { MAX_ATTACHMENT_BYTES } from "../features/chat/composer/uiHelpers";
 import { decodeBase64Chunks } from "../features/chat/chatFormat";
 
 const file = (text: string) => ({ name: "same", mime: "application/octet-stream", data: new TextEncoder().encode(text) });
+
+test("card highlights only a file drag and clears on leave or before delivering the drop", () => {
+  const delivered: string[] = [];
+  const card = composerFileDrop(event => {
+    expect(card.highlighted()).toBe(false);
+    delivered.push(...event.uris);
+  });
+  const files = { uris: ["file:///example.pdf"], mimeTypes: ["application/pdf"], links: [] };
+  card.enter({ uris: [], mimeTypes: [], links: ["https://example.org"] });
+  expect(card.highlighted()).toBe(false);
+  card.enter(files);
+  expect(card.highlighted()).toBe(true);
+  card.leave();
+  expect(card.highlighted()).toBe(false);
+  expect(delivered.length).toBe(0);
+  card.enter(files);
+  card.drop({ ...files, files: [] });
+  expect(delivered).toEqual(files.uris);
+});
 
 test("clipboard classifies by bytes and preserves order, duplicates and UTF-8 across chunks", async () => {
   const files = ["GIF89a", "GIF89a", "RIFF0000WEBP", "RIFF0000WAVE", "ID3", "%PDF-1.4", "const 中文 = 1;\n".repeat(4000)].map(file);

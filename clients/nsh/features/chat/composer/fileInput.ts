@@ -1,6 +1,6 @@
 import { readFile, stat } from "fs/promises";
 import type { RichEditorPastedFiles } from "nsh/base";
-import type { ViewProps } from "nsh";
+import { signal, type ViewProps } from "nsh";
 import { tr } from "../../../shared/i18n";
 import type { Upload } from "../types";
 import { bytesToUpload, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS } from "./uiHelpers";
@@ -8,6 +8,21 @@ import { bytesToUpload, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS } from "./uiHelper
 type Drop = Parameters<NonNullable<ViewProps["onFileDrop"]>>[0];
 export type ComposerFiles = Pick<RichEditorPastedFiles, "files" | "uris" | "tooLarge"> | Drop;
 const sizeError = "Select regular nonempty files up to 16 MiB each";
+
+export function composerFileDrop(accept: (event: Drop) => void) {
+  const highlighted = signal(false);
+  return {
+    highlighted,
+    enter(event: Parameters<NonNullable<ViewProps["onFileDragEnter"]>>[0]) {
+      highlighted.set(Boolean(event.uris.length || event.mimeTypes.length));
+    },
+    leave() { highlighted.set(false); },
+    drop(event: Drop) {
+      highlighted.set(false);
+      accept(event);
+    },
+  };
+}
 
 // Finder 只交付 URI。NSH 限定本次事件授权的文件，不需要通用目录读取权限。
 async function readLocal(uri: string) {

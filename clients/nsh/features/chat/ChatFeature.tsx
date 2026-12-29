@@ -1,6 +1,6 @@
 import { rememberImage } from "./composer/thumbnails";
 import { RichComposer, type ComposerRef } from "./RichComposer";
-import { prepareFiles, type ComposerFiles } from "./composer/fileInput";
+import { composerFileDrop, prepareFiles, type ComposerFiles } from "./composer/fileInput";
 import { coldConfiguration, type ColdProject } from "./composer/coldConfiguration";
 import { deferredDraft, type Selection as ConfigDelta } from "./composer/deferredDraft";
 import type { ReviewBatch } from "../diff/reviewComments";
@@ -308,7 +308,7 @@ export function ChatFeature(props: ChatFeatureProps) {
   const openOverlay = signal<"none" | "model" | "effort" | "permission" | "context" | "mode">(
     props.initialComposerOverlay ?? "none",
   );
-  const dragging = signal(false);
+  const fileDrop = composerFileDrop(event => void pick(event));
   const composerFocused = signal(false);
 
   // 将输入区所有弹出浮层（model / effort / permission / context / mode）接入全局无头 layerStack，
@@ -2909,9 +2909,9 @@ export function ChatFeature(props: ChatFeatureProps) {
         {/* 圆角 20pt 融合输入卡（#424 队列栏直接内嵌顶部 + Stage 2 0.5pt 细线与阴影） */}
         <View
           testID="composer.card"
-          onFileDragEnter={event => dragging.set(Boolean(event.uris.length || event.mimeTypes.length))}
-          onFileDragLeave={() => dragging.set(false)}
-          onFileDrop={event => { dragging.set(false); void pick(event); }}
+          onFileDragEnter={fileDrop.enter}
+          onFileDragLeave={fileDrop.leave}
+          onFileDrop={fileDrop.drop}
           role="group"
           accessibilityLabel={tr("Message")}
           ref={bindCard}
@@ -2921,7 +2921,7 @@ export function ChatFeature(props: ChatFeatureProps) {
             focused: composerFocused(),
           })}
         >
-          {() => dragging() ? (
+          {() => fileDrop.highlighted() ? (
             <View testID="composer.dropHighlight" class="pointer-events-none absolute inset-0 rounded-[20px] border-2 border-primary" />
           ) : null}
           {/* #424 融合非阻塞 FIFO 排队管理栏 */}

@@ -1,5 +1,5 @@
 import { RichComposer, type ComposerRef } from "./RichComposer";
-import { prepareFiles, type ComposerFiles } from "./composer/fileInput";
+import { composerFileDrop, prepareFiles, type ComposerFiles } from "./composer/fileInput";
 import { useLayerEntry } from "../../ui-kit/layerStack";
 import { composerSuggestions } from "./composer/suggestions";
 import { statusText, tr } from "../../shared/i18n";
@@ -159,7 +159,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
   // `/` · `$` · `@` 触发与候选状态
   const cursorPos = signal(ctrl.draft.text.length);
   const dismissedTrigger = signal<string | null>(null);
-  const dragging = signal(false);
+  const fileDrop = composerFileDrop(event => void handlePickFiles(event));
   const chips = signal<SelectedReferenceChip[]>(initialChips);
   const pastedBlocks = signal<PastedBlock[]>(ctrl.draft.pastedBlocks ?? []);
   let inputRef: ComposerRef | undefined;
@@ -1150,9 +1150,9 @@ export function DraftComposerView(props: DraftComposerViewProps) {
         {/* 圆角 20pt 草稿输入卡 */}
         <View
           testID="draft.composer.card"
-          onFileDragEnter={event => dragging.set(Boolean(event.uris.length || event.mimeTypes.length))}
-          onFileDragLeave={() => dragging.set(false)}
-          onFileDrop={event => { dragging.set(false); void handlePickFiles(event); }}
+          onFileDragEnter={fileDrop.enter}
+          onFileDragLeave={fileDrop.leave}
+          onFileDrop={fileDrop.drop}
           ref={bindCard}
           onLayout={e => cardWidth.set(e.bounds.size.width)}
           style={{
@@ -1169,7 +1169,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             gap: 0,
           }}
         >
-          {() => dragging() ? (
+          {() => fileDrop.highlighted() ? (
             <View testID="composer.dropHighlight" class="pointer-events-none absolute inset-0 rounded-[20px] border-2 border-primary" />
           ) : null}
           <ComposerChipStrip
