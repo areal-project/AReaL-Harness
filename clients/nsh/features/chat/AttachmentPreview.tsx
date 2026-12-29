@@ -73,14 +73,8 @@ export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
     att.type === "image" || (att.mimeType?.toLowerCase().startsWith("image/") ?? false);
 
   const workspacePathOf = (att: AttachmentView): string | undefined => {
-    const raw = att.path;
-    const candidate =
-      typeof raw === "string" && raw.trim()
-        ? raw.trim()
-        : att.name && (att.name.includes("/") || att.name.includes("."))
-          ? att.name
-          : undefined;
-    if (!candidate) return undefined;
+    const candidate = att.path;
+    if (!candidate || !candidate.trim()) return undefined;
     const normalized = normalizeWorkspacePath(candidate, props.workspaceRoot);
     return normalized.ok ? normalized.path : undefined;
   };
@@ -541,7 +535,7 @@ function AttachmentPreviewBody(props: {
                   props.workspaceRoot,
                   props.externalFileOps,
                 );
-                if (!res.ok) props.onActionError(res.reason);
+                if (!res.ok && !res.cancelled) props.onActionError(res.reason);
               }}
             >
               <Icon icon={FolderOpen} size={12} class={iconClassFor(scheme, "muted")} />
@@ -556,7 +550,7 @@ function AttachmentPreviewBody(props: {
                   props.workspaceRoot,
                   props.externalFileOps,
                 );
-                if (!res.ok) props.onActionError(res.reason);
+                if (!res.ok && !res.cancelled) props.onActionError(res.reason);
               }}
             >
               <Icon icon={ExternalLink} size={12} class={iconClassFor(scheme, "default")} />

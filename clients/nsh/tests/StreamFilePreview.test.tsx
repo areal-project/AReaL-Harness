@@ -126,6 +126,9 @@ test("Stage 3: stream Markdown links, workspace images, tool cards, file summary
   // 2. Clicking an auto-inline image opens fullscreen zoomable lightbox; zoom & Esc close work
   await app.press("id:attachment.image.open.chat.turn/turn-1/m-1.0");
   await app.waitFor("id:stream.image.modal");
+  expect(app.count("id:attachment.openFile.chat.turn/turn-1/u-1.0")).toBe(0);
+  expect(app.count("id:attachment.openFile.chat.turn/turn-1/m-1.0")).toBe(0);
+  expect(app.count("id:stream.image.openInFiles")).toBe(0);
   expect(app.texts()).toContain("100%");
   await app.press("id:stream.image.zoomIn");
   await app.waitUntil(() => app.texts().includes("125%"));
