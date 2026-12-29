@@ -239,6 +239,57 @@ test("P1-2: Tasks write gates enforce real Host method alignment, reject fake al
   expect(pauseOnlyHost.writeCalls.length).toBe(1);
 });
 
+test("taskCreate with a fractional revision locks repeat writes until the original receipt settles", async () => {
+  resetPendingTaskCreateStoreForTests();
+  const commandId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const projectId = "proj-areal";
+  const host = createMockWorkbenchHost({
+    taskReceiptOutcome: "accepted",
+    onWrite(method, params, requestId) {
+      expect(method).toBe("desktop.command");
+      interpretDesktopCommandWriteResponse(
+        {
+          requestId,
+          id: "task-unconfirmed",
+          revision: 0.5,
+          objective: "Nightly check",
+          mode: "scheduled",
+          paused: false,
+          cancelled: false,
+          runs: [],
+        },
+        requestId,
+        "desktop.command",
+        params,
+      );
+    },
+  });
+  const create = () => createNativeTask({
+    host,
+    values: {
+      objective: "Nightly check",
+      projectId,
+      cwd: "",
+      frequency: "daily",
+      localTime: "04:00",
+      intervalMinutes: 60,
+      delivery: "thread",
+    },
+    generateUuid: () => commandId,
+  });
+
+  expect(await create()).toEqual({ status: "unknown", commandId, projectId });
+  expect(getPendingTaskCreate(host)?.requestId).toBe(commandId);
+  expect((await create()).status).toBe("blocked");
+  expect(host.writeCalls.length).toBe(1);
+  expect(await checkPendingTaskCreateReceipt(host)).toEqual({
+    status: "accepted",
+    taskId: "task-settled-900",
+  });
+  expect(host.taskReceiptCalls).toEqual([{ projectId, requestId: commandId }]);
+  expect(getPendingTaskCreate(host)).toBe(null);
+});
+
 test("P1-3: desktop.command taskCreate validates real Core summary(task), rejects bare echoed requestId, locks duplicates on UNKNOWN, and reconciles via tasks.read receipt", async () => {
   const cmdId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const taskCreateParams = {
