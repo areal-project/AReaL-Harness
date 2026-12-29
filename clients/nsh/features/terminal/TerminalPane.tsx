@@ -1,4 +1,4 @@
-import { statusText, tr } from "../../shared/i18n";
+import { statusText, tr, uiLocale } from "../../shared/i18n";
 import { Storage, Text, View, cleanup, colorScheme, effect, signal } from "nsh";
 import { Tab, Tabs, Terminal, type TerminalRef } from "nsh/base";
 import { Icon } from "nsh-icon";
@@ -243,10 +243,11 @@ function TerminalSession(options: {
       if (size) current.input.resize(size);
       if (visible() && options.selected()) props.focusGuard.restoreIfSafe(token, () => tab.ref?.focus(), "terminal");
     } catch (error) {
-      if (!lifetime.signal.aborted && error instanceof StartRejected) {
-        rejection.set(error.message);
-        retryAllowed.set(error.code === "NOT_SENT" && !error.enteredPossibleDispatchZone);
-        reconcileAllowed.set(error.code === "SUBMISSION_UNKNOWN");
+      if (!lifetime.signal.aborted && session === current) {
+        const rejected = error instanceof StartRejected ? error : undefined;
+        rejection.set(rejected?.message ?? tr("Could not start terminal"));
+        retryAllowed.set(rejected?.code === "NOT_SENT" && !rejected.enteredPossibleDispatchZone);
+        reconcileAllowed.set(rejected?.code === "SUBMISSION_UNKNOWN");
       }
       current.stop();
     }
@@ -332,6 +333,15 @@ function TerminalSession(options: {
       {/* 终端视口区（失败态直接于正文内静默展示消息 + 重试按钮，1:1 对齐 Electron） */}
       <View style={{ flex: 1, padding: showFailureBody() ? 12 : 8, backgroundColor: surfacePalette(colorScheme()).bg }}>
         {() => {
+          if (!rejection() && (state() === "Checking" || state() === "Starting")) {
+            return (
+              <Text testID="terminal.progress" role="status" class="text-sm text-muted-foreground">
+                {state() === "Starting"
+                  ? uiLocale() === "zh-CN" ? tr("Starting shell…") : "Starting terminal…"
+                  : uiLocale() === "zh-CN" ? tr("Checking cleanup…") : "Checking terminal…"}
+              </Text>
+            );
+          }
           if (!showFailureBody()) return null;
           const scheme = colorScheme();
           const palette = surfacePalette(scheme);

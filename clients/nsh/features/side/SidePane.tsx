@@ -532,7 +532,9 @@ export function SidePane(props: SidePaneProps) {
       {/* 未决日志恢复横幅（仅在存在待恢复项时显示） */}
       {() => {
         const s = view();
-        if (s.recoveryPhase === "idle" && s.pendingEntries.length === 0) return null;
+        if ((s.recoveryPhase === "idle" || s.recoveryPhase === "recovered") &&
+            (s.sending || !s.pendingEntries.length)) return null;
+        const dismissible = s.dismissibleRequestId;
         return (
           <View style={{ paddingLeft: 12, paddingRight: 12, paddingTop: 10 }}>
             <Alert
@@ -546,6 +548,12 @@ export function SidePane(props: SidePaneProps) {
                   {statusText(s.recoveryMessage || "") || tr("Pending side-chat submission requires confirmation.")}
                 </Text>
               </AlertDescription>
+              {dismissible ? (
+                <Button variant="outline" size="xs" testID="side.recovery.dismiss"
+                  onPress={() => void controller.dismissPending(dismissible)}>
+                  {tr("Dismiss")}
+                </Button>
+              ) : null}
               {s.pendingEntry ? (
                 <AlertAction>
                   <Button
@@ -598,7 +606,8 @@ export function SidePane(props: SidePaneProps) {
           !isTransientBusy && !s.pendingEntry && !s.canSend ? s.sendDisabledReason : "";
         const diagnosticText = s.error || blockingReason;
 
-        if (s.turns.length === 0) {
+        // 仍可提交时在草稿旁显示拒绝原因，沿用发送按钮重试，不引导用户重连。
+        if (s.turns.length === 0 && !(s.canSend && s.error)) {
           if (diagnosticText) {
             return (
               <View

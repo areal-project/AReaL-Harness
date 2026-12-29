@@ -1,4 +1,5 @@
-import { Text, View, mount, signal } from "nsh";
+import { hostRpcError } from "../shared/hostRpcError";
+import { Storage, Text, View, mount, signal } from "nsh";
 import { Window } from "nsh/desktop";
 import {
   AppShell,
@@ -340,6 +341,15 @@ function SideChatProbeApp() {
       }
       if (req.operation === "start") {
         startCount += 1;
+        if (startCount === 1) {
+          const failure = await Storage.getItem("startFailure");
+          if (failure === "hold") {
+            statusLine.set("start pending");
+            await new Promise<void>(() => {});
+          }
+          if (failure === "lost") throw Error("Disconnected");
+          if (failure) throw hostRpcError("side.start", { code: failure });
+        }
         pendingRecoverReqId = req.requestId;
         pendingRecoverThread = SIDE_THREAD_1;
         if (dropNextStart) {
@@ -361,6 +371,10 @@ function SideChatProbeApp() {
         return { confirmed: false } as T;
       }
       if (req.operation === "send") {
+        if (await Storage.getItem("rejectFollowUp")) {
+          await Storage.removeItem("rejectFollowUp");
+          throw hostRpcError("side.send", { code: "COMMAND_FAILED", commandId: req.requestId });
+        }
         return { admissionState: "accepted", turnId: "turn-side-2" } as T;
       }
       throw Error(`Unexpected op: ${req.operation}`);

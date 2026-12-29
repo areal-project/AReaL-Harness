@@ -15,6 +15,15 @@ mount(() => {
   let checks = 0;
   let next = 0;
   const record = (event: string) => events.update((items) => [...items, event]);
+  const write = Storage.setItem.bind(Storage);
+  Storage.setItem = async (key, value) => {
+    if (key.includes('"terminal"') && await Storage.getItem("storageError")) {
+      await Storage.removeItem("storageError");
+      record("write blocked");
+      throw Error("Storage unavailable");
+    }
+    return write(key, value);
+  };
   function connect() {
     let id = 0;
     let end: (() => void) | undefined;
@@ -45,6 +54,7 @@ mount(() => {
           if (id === 1 && await Storage.getItem("hold")) {
             await new Promise<void>(resolve => { firstReady = resolve; });
             record("ready1");
+            if (await Storage.getItem("reject")) return '{"startRejected":"RESOURCE_UNAVAILABLE"}';
           }
           return JSON.stringify({ leaseId: String(id), streamGeneration: "g" });
         }
@@ -60,6 +70,7 @@ mount(() => {
       async close() {
         end?.();
         if (id === 1) {
+          if (await Storage.getItem("reject")) return;
           if (await Storage.getItem("unknown")) {
             cleanupState.set("settled");
             return;

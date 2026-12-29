@@ -616,6 +616,30 @@ async function rejectedStart(value: object) {
     return { error, pending: await store.getItem() };
 }
 
+test("pane recovery: pending terminal shows progress then offers retry on service rejection", async () => {
+  const app = await open("./TerminalTabsProbe.tsx", {
+    platform: "macos", width: 680, height: 480, storage: { hold: "1", reject: "1" },
+  });
+  await app.waitFor("start1");
+  expect(app.texts()).toContain("Starting terminal…");
+  await app.press("Ready");
+  await app.waitFor("Terminal service unavailable");
+  await app.press("id:terminal.start");
+  await app.waitFor("start1,ready1,start2");
+  await app.waitFor("id:terminal.statusDot");
+});
+
+test("pane recovery: unexpected storage error gives explicit terminal retry", async () => {
+  const app = await open("./TerminalTabsProbe.tsx", {
+    platform: "macos", width: 680, height: 480, storage: { storageError: "1" },
+  });
+  await app.waitFor("write blocked");
+  await app.waitFor("id:terminal.diagnostic");
+  await app.press("id:terminal.start");
+  await app.waitFor("write blocked,start1");
+  await app.waitFor("id:terminal.statusDot");
+});
+
 test("rapid plus queues the second start until the first window has a lease", async () => {
   const app = await open("./TerminalTabsProbe.tsx", {
     platform: "macos", width: 680, height: 420, storage: { hold: "1" },
