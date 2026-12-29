@@ -105,10 +105,13 @@ async function flush() {
   for (let i = 0; i < 16; i++) await Promise.resolve();
 }
 
-for (const admissionState of ["accepted", "rejected", "notFound", "failed"]) {
-  test("Browser reconciles the disconnected write before resuming a newer page: " + admissionState, async () => {
+for (const [method, params, admissionState] of [
+  ...["accepted", "rejected", "notFound", "failed"].map(state =>
+    ["browser.page.command", { op: "navigate", url: "https://example.org" }, state] as const),
+  ["browser.capture", { mode: "viewport" }, "rejected"],
+] as const) {
+  test("Browser reconciles the disconnected write before resuming a newer page: " + admissionState + " " + method, async () => {
     const original = fixture();
-    const method = "browser.page.command";
     const first = new Viewport(target, (name, params, id) => {
       if (name !== method) return original.rpc(name, params, id);
       first.disconnect();
@@ -116,7 +119,7 @@ for (const admissionState of ["accepted", "rejected", "notFound", "failed"]) {
     });
     await first.open("");
     const resumePage = first.view.state!.fence.page;
-    await expect(first.command(method, { op: "navigate", url: "https://example.org" })).rejects.toThrow("disconnected");
+    await expect(first.command(method, params)).rejects.toThrow("disconnected");
     const pendingCommand = first.view.pendingCommand!;
     expect(pendingCommand.state).toBe("unknown");
     const host = fixture({ owner: "human" });
@@ -174,6 +177,67 @@ test("Browser ignores a late resume rejection after hide", async () => {
   expect(vp.hasSubscriptionTarget).toBe(true);
   expect(vp.hasActiveSubscription).toBe(false);
 });
+
+for (const turn of ["hide", "replace", "disconnect"] as const) {
+  test("Browser closes only the late subscription after " + turn, async () => {
+    const { rpc, calls } = fixture();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const request: Request = async <T,>(method: string, params: Record<string, unknown>, id?: string) => {
+      const result = rpc<T>(method, params, id);
+      if (calls.length === 1) await gate;
+      return result;
+    };
+    const vp = new Viewport(target, request, undefined, undefined, false, false, undefined, false, page);
+    const pending = vp.show();
+    await flush();
+    expect(calls.map(c => c.method)).toEqual(["browser.session.subscribe"]);
+    if (turn === "hide") await vp.hide();
+    if (turn === "replace") await vp.show();
+    if (turn === "disconnect") vp.disconnect();
+    release();
+    await pending;
+    expect(vp.hasActiveSubscription).toBe(turn === "replace");
+    expect(vp.view.state?.fence.page).toEqual(turn === "replace" ? page : undefined);
+    expect(calls.filter(c => c.method === "subscription.close").map(c => c.params.subscriptionId)).toEqual(["1"]);
+    expect(calls.filter(c => c.commandId)).toEqual([]);
+    if (turn === "replace") {
+      await vp.hide();
+      expect(calls.map(c => c.params.subscriptionId)).toEqual([undefined, undefined, "1", "2"]);
+    }
+  });
+}
+
+for (const late of ["frame", "stale"] as const) {
+  test("Browser keeps the selected tab and input owner after late decode: " + late, async () => {
+    const { rpc, calls } = fixture({ owner: "human" });
+    const next = { ...page, pageId: "other" };
+    const state = { ...agentState, revision: 3, fence: { ...fence, page: next, controlEpoch: 3 } };
+    const request: Request = async <T,>(method: string, params: Record<string, unknown>, id?: string) => {
+      const response = await rpc<T>(method, params, id);
+      return params.op === "selectPage" || (params.page as typeof page | undefined)?.pageId === next.pageId
+        ? { ...response, state, pages: [page, next] } : response;
+    };
+    let finish!: (raw: string) => void;
+    const vp = new Viewport(target, request, async () => new Promise<string>(resolve => { finish = resolve; }),
+      undefined, false, true);
+    await vp.open("");
+    vp.frame(new Uint8Array([1]));
+    await vp.command("browser.page.command", { op: "selectPage", pageId: next.pageId });
+    finish(late === "stale" ? late : JSON.stringify({
+      v: 1, codec: "jpeg", streamId: "stream", subscriptionId: "1", seq: 1, ptsMs: 1,
+      width: 1, height: 1, payloadBytes: 1, viewport: { width: 800, height: 600, scale: 2 }, fence: humanState.fence,
+    }));
+    await flush();
+    expect(vp.view.picture).toBe(undefined);
+    expect(vp.view.state?.fence).toEqual(state.fence);
+    expect(vp.sendInput({ kind: "insertText", text: "old" })).toBe(false);
+    expect(calls.map(c => c.method)).toEqual([
+      "browser.session.open", "browser.session.subscribe", "browser.page.command",
+      "subscription.close", "browser.session.subscribe",
+    ]);
+  });
+}
 
 test("Browser coalesces slow frames and revocation fences late decode", async () => {
   const { client, pending, seen } = fixture();

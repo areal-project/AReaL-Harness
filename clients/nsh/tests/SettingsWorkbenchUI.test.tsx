@@ -286,8 +286,11 @@ test("[R1 P1-2 & P1-3] Reveal disabled without nativeDesktop, in-flight reveal i
   await app.waitFor("id:settings.models.chatgpt.authConfirm");
   await app.press("id:settings.models.chatgpt.authConfirmOk");
   await app.waitUntil(() =>
-    app.texts().some((t) => t.includes("opens=1") && t.includes("auth.openai.com")),
+    app.texts("id:settings.models.chatgpt.notice").includes("Opened ChatGPT sign-in page in your browser."),
   );
+  await app.waitFor("id:settings.models.chatgpt.authConfirm", { state: "gone" });
+  expect(app.texts("id:probe.externalMeta").join(" ")).toContain("opens=1 url=https://auth.openai.com/");
+  expect(app.count("id:settings.models.chatgpt.error")).toBe(0);
 });
 
 test("[R1 P1-1, P1-3, P1-4, P2-1, P2-2, P2-5] Plugin cred invalidation, Plugin OAuth states, Skills scope generation isolation, multibyte UTF-8 + Markdown preview, and Try-in-Draft structured chip", async () => {
@@ -742,6 +745,24 @@ test("empty subscription starts ChatGPT sign-in without a migration ID", async (
   expect(app.count("id:settings.models.chatgpt.handoffRow")).toBe(0);
   await app.press("id:settings.models.chatgpt.beginLogin");
   await app.waitFor("id:settings.models.chatgpt.openAuthUrl");
+});
+
+test("ChatGPT sign-in reports browser launch failure after sign-in has started", async () => {
+  const app = await open("./FreshSubscription.tsx", { platform: "macos", width: 1080, height: 820 });
+  await app.failOpenUrls("https://auth.openai.com/*");
+  await app.press("id:settings.models.chatgptEntry");
+  await app.waitFor("id:settings.models.chatgpt.beginLogin");
+  await app.press("id:settings.models.chatgpt.beginLogin");
+  await app.waitFor("id:settings.models.chatgpt.openAuthUrl");
+  expect(app.texts("id:settings.models.chatgpt.notice")).toContain("Sign-in started.");
+  await app.press("id:settings.models.chatgpt.openAuthUrl");
+  await app.waitFor("id:settings.models.chatgpt.authConfirm");
+  await app.press("id:settings.models.chatgpt.authConfirmOk");
+  await app.waitFor("id:settings.models.chatgpt.error");
+  expect(app.texts("id:settings.models.chatgpt.error").join(" ")).toContain(
+    "Failed to open sign-in link in system browser.",
+  );
+  expect(app.openedUrls()).toEqual(["https://auth.openai.com/oauth/authorize?state=fixture"]);
 });
 
 test("imported subscription requires handoff and shows both fields at Settings width", async () => {
