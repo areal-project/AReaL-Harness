@@ -1393,7 +1393,16 @@ class CiContracts(unittest.TestCase):
             "macOS GUI build and contracts",
             "macOS GUI smoke (shard-1)",
         )
+        shared = "Linux nextest archives and doc-tests"
+        schema = "Linux schema and native test binaries"
         for name, inputs, expected in [
+            ("Linux Rust tests (host)", [plan, rust, shared, schema], [plan, rust, shared]),
+            (
+                "Linux Harness integration (core)",
+                [plan, rust, shared, schema],
+                [plan, rust, schema],
+            ),
+            ("Linux container Runtime (fast)", [plan, rust, shared, schema], [plan, rust, schema]),
             ("Linux Rust tests (host)", [plan, rust, tests, native], [plan, rust, tests]),
             ("Linux Harness integration (extended)", [plan, rust, tests, native], [plan, rust]),
             ("Linux Harness integration (core)", [plan, rust, tests, native], [plan, rust, native]),
@@ -2170,6 +2179,23 @@ class CiContracts(unittest.TestCase):
             missing = copy.deepcopy(verify_jobs)
             del missing[name]
             self.assertTrue(gate.validate_jobs(verify_plan, "verify", missing))
+
+    def test_doc_tests_require_the_shared_producer_and_their_own_receipt(self):
+        plan, reports = self.gate_fixture(workflow="verify")
+        groups = scope.WORKFLOW_GROUPS["verify"]
+        self.assertEqual(gate.validate(plan, reports, groups), [])
+        for report in reports:
+            report["results"] = [r for r in report["results"] if r["id"] != "rust-doc-tests"]
+        self.assertIn("missing required check rust-doc-tests", gate.validate(plan, reports, groups))
+
+        # 验证无可移植分片时文档测试仍独立要求构建作业，不能依赖矩阵消费者兜底。
+        plan["items"] = [i for i in plan["items"] if i["group"] != "verify-tests"]
+        jobs = {name: {"result": "success"} for name in scope.JOB_GROUPS["verify"]}
+        jobs["container-full"]["result"] = jobs["rust-tests"]["result"] = "skipped"
+        self.assertEqual(gate.validate_jobs(plan, "verify", jobs), [])
+        for result in ("skipped", "cancelled", "failure"):
+            jobs["linux-nextest-build"]["result"] = result
+            self.assertTrue(gate.validate_jobs(plan, "verify", jobs))
 
     def test_rust_test_shards_cover_every_portable_workspace_crate_once(self):
         workspace = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["members"]
@@ -4236,7 +4262,29 @@ class CiContracts(unittest.TestCase):
         self.assertIn("actions/cache/save@", nextest_producer)
         self.assertIn("sccache --show-stats", nextest_producer)
 
-        # 并行次级生产者负责预编译 schema、doc-test 与 native/container 测试封包（只读 sccache）
+        # 同一检出在归档和分片校验后直接运行文档测试，报告仍须独立上传。
+        self.assertIn(
+            "verify_doc_tests: ${{ steps.plan.outputs.verify_doc_tests }}", job_blocks["plan"]
+        )
+        self.assertIn(
+            "needs.plan.outputs.verify_tests == 'true' || needs.plan.outputs.verify_doc_tests == 'true'",
+            nextest_producer,
+        )
+        docs = "--groups verify-doc-tests --item rust-doc-tests"
+        self.assertEqual(ci_text.count(docs), 1)
+        self.assertEqual(nextest_producer.count("verify-nextest-partitions"), 2)
+        self.assertLess(
+            nextest_producer.rindex("verify-nextest-partitions"), nextest_producer.index(docs)
+        )
+        self.assertNotIn("CARGO_TARGET_DIR", nextest_producer)
+        self.assertIn("--expected-plan-hash", nextest_producer)
+        self.assertIn(
+            "name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-linux-nextest-build",
+            nextest_producer,
+        )
+        self.assertIn("if-no-files-found: error", nextest_producer.split(docs)[1])
+
+        # 并行次级生产者负责预编译 schema 与 native/container 测试封包（只读 sccache）
         native_schema_producer = job_blocks["linux-native-schema-build"]
         self.assertIn("AREAL_SCHEMA_BIN_DIR=", native_schema_producer)
         self.assertIn("--groups verify-native-schema", native_schema_producer)
@@ -4288,12 +4336,12 @@ class CiContracts(unittest.TestCase):
         )
         self.assertIn("github.ref == 'refs/heads/main'", linux_gate)
 
-        # 4. 计划中 schema/schema-rejection/rust-doc-tests 位于 verify-native-schema，rust-tests 为 6 片三归档 nextest
+        # 4. 文档测试保留独立回执，schema 与反例同组，rust-tests 为 6 片三归档 nextest。
         plan, _ = self.gate_fixture(workflow="verify", paths=("core/engine/src/lib.rs",))
         by_id = {item["id"]: item for item in plan["items"]}
         self.assertEqual(by_id["schema"]["group"], "verify-native-schema")
         self.assertEqual(by_id["schema-rejection"]["group"], "verify-native-schema")
-        self.assertEqual(by_id["rust-doc-tests"]["group"], "verify-native-schema")
+        self.assertEqual(by_id["rust-doc-tests"]["group"], "verify-doc-tests")
         self.assertEqual(
             by_id["verify-core-build"]["command"][:3],
             ["python3", "scripts/core-cache.py", "restore-or-build"],

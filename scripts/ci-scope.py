@@ -102,6 +102,7 @@ WORKFLOW_GROUPS = {
         "verify",
         "verify-build",
         "verify-native-schema",
+        "verify-doc-tests",
         "verify-tests",
         "verify-integration",
         "native",
@@ -131,7 +132,7 @@ JOB_GROUPS = {
         "nsh-typecheck": {"nsh-typecheck"},
         "host": {"early", "verify"},
         "linux-rust-build": {"verify-build"},
-        "linux-nextest-build": {"verify-tests"},
+        "linux-nextest-build": {"verify-tests", "verify-doc-tests"},
         "linux-native-schema-build": {"verify-native-schema"},
         "rust-tests": {"verify-tests"},
         "linux-integration": {"verify-integration"},
@@ -1772,7 +1773,7 @@ def build_plan(
                 "--exclude",
                 "areal-runtime-exec-native",
             ],
-            "verify-native-schema",
+            "verify-doc-tests",
             platforms=("linux",),
         )
         for name, target in (

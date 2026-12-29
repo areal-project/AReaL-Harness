@@ -1038,15 +1038,30 @@ fn capture_is_nonblocking_when_spool_lock_is_held() {
 }
 
 fn http_fixture(response: Vec<u8>) -> String {
-    use std::io::{Read, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         let (mut s, _) = listener.accept().unwrap();
         s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-        let mut b = [0; 16384];
-        let _ = s.read(&mut b);
-        let _ = s.write_all(&response);
+        // 用小缓冲区覆盖跨包请求。未读完正文就关闭连接会触发 TCP RST，丢掉已写出的 ACK。
+        let mut request = BufReader::with_capacity(64, &s);
+        let mut length = None;
+        for line in request.by_ref().lines() {
+            let line = line.unwrap();
+            if line.is_empty() {
+                break;
+            }
+            if let Some((key, value)) = line.split_once(':')
+                && key.eq_ignore_ascii_case("content-length")
+            {
+                length = Some(value.trim().parse::<u64>().unwrap());
+            }
+        }
+        let length = length.expect("OTLP request must have a content length");
+        let received = std::io::copy(&mut request.take(length), &mut std::io::sink()).unwrap();
+        assert_eq!(received, length);
+        s.write_all(&response).unwrap();
     });
     format!("http://{addr}")
 }
@@ -1302,16 +1317,30 @@ fn drained_worker_exits_and_next_enqueue_wakes_it() -> Result<()> {
     ]
     .into();
     let mut c = config(root);
-    for i in 1..=2 {
+    for i in 1..=3 {
         c.endpoint = http_fixture(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-protobuf\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec());
         configure(&c)?;
         queue::enqueue(&c, &event(&i.to_string(), true, 0), None)?;
-        ensure_worker_with_runtime(root, false, Some((&binary, &env)))?;
+        let runtime = Some((binary.as_path(), &env));
+        if i == 1 {
+            // 与真实 Core 冒烟测试一致，固定节流年龄为零，不依赖机器在五秒内完成启动。
+            let pinned = u64::MAX;
+            queue::atomic(root, "spawned_at.json", &serde_json::to_vec(&pinned)?)?;
+            ensure_worker_with_runtime(root, false, runtime)?;
+            assert_eq!(queue::read::<u64>(root, "spawned_at.json", 128)?, pinned);
+            assert!(!worker_running(root));
+            assert_eq!(status(&c)?["queue"]["uploaded"], 0);
+            ensure_worker_with_runtime(root, true, runtime)?;
+            assert_ne!(queue::read::<u64>(root, "spawned_at.json", 128)?, pinned);
+        } else {
+            ensure_worker_with_runtime(root, false, runtime)?;
+        }
         let start = std::time::Instant::now();
         while worker_running(root) && start.elapsed() < Duration::from_secs(2) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(status(&c)?["queue"]["uploaded"], i);
+        let state = status(&c)?;
+        assert_eq!(state["queue"]["uploaded"], i, "{state}");
         assert!(!worker_running(root), "drained worker still owns lease");
     }
     Ok(())

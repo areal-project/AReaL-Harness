@@ -14,6 +14,29 @@ spec.loader.exec_module(scope)
 
 
 class JourneySelection(unittest.TestCase):
+    def test_doc_tests_remain_required_independently_of_archive_shards(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        for packages, shards in ((None, 6), ({"areal-engine"}, 4), (set(), 0)):
+            with self.subTest(packages=packages):
+                plan = scope.build_plan(
+                    ["core/engine/src/lib.rs"],
+                    {"baseRevision": "base"},
+                    manifest,
+                    rust_packages=packages,
+                )
+                docs = [i for i in plan["items"] if i["group"] == "verify-doc-tests"]
+                self.assertEqual([i["id"] for i in docs], ["rust-doc-tests"])
+                self.assertEqual(docs[0]["platforms"], ["linux"])
+                self.assertEqual(
+                    docs[0]["command"],
+                    "cargo test --doc --locked --workspace --exclude areal-runtime-exec-native".split(),
+                )
+                self.assertEqual(sum(i["group"] == "verify-tests" for i in plan["items"]), shards)
+                self.assertEqual(
+                    [i["id"] for i in plan["items"] if i["group"] == "verify-native-schema"],
+                    ["schema", "schema-rejection"],
+                )
+
     def test_uds_contracts_are_in_the_native_macos_plan(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
         path = "clients/client-transport/src/uds_blocking.rs"

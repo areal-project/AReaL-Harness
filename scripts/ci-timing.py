@@ -131,9 +131,14 @@ def predecessors(job, jobs):
     ):
         required.update(("Linux Core build (v2 mold)", "Linux Core build and smoke"))
         if name.startswith("Linux Rust tests ("):
-            required.add("Linux nextest test archives")
+            required.update(("Linux nextest test archives", "Linux nextest archives and doc-tests"))
         elif name != "Linux Harness integration (extended)":
-            required.add("Linux schema, doc-tests and native test binaries")
+            required.update(
+                (
+                    "Linux schema, doc-tests and native test binaries",
+                    "Linux schema and native test binaries",
+                )
+            )
     elif name in ("Native Linuxbrew install and upgrade", "Assemble draft release"):
         required.update(
             entry["name"] for entry in jobs if entry["name"].startswith("Bundle and install (")
