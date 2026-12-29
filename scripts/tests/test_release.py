@@ -7,6 +7,7 @@ import io
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import tarfile
@@ -461,6 +462,49 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(versions.check_versions(self.root), [])
         with self.assertRaisesRegex(ValueError, "back"):
             versions.set_version(self.root, "0.2.0-beta.2")
+
+    def test_version_bump_without_tomllib_syncs_only_workspace_packages(self):
+        # 从仓库发现独立锁，不依赖升版脚本自身的锁文件清单。
+        locks = subprocess.check_output(
+            ["git", "ls-files", "-co", "--exclude-standard", "--", "Cargo.lock", "*/Cargo.lock"],
+            cwd=ROOT,
+            text=True,
+        ).splitlines()
+        for rel in ("Cargo.toml", *versions.GUI_PACKAGES, *locks):
+            target = self.root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((ROOT / rel).read_bytes())
+        current, _ = versions.current(self.root)
+        next_version = f"{versions.order(current)[0] + 1}.0.0"
+        members = {name for name, _ in versions._local_lock_packages(ROOT / "Cargo.lock")}
+        expected = {}
+        for rel in locks:
+            path = self.root / rel
+            text = path.read_text()
+            # 同名的外部包即使版本也相同，仍不受工作区升版管理。
+            text += (
+                f'\n[[package]]\nname = "{min(members)}"\nversion = "{current}"\n'
+                'source = "registry+https://example.invalid"\n'
+            )
+            path.write_text(text)
+            blocks = text.split("[[package]]")
+            for index, block in enumerate(blocks[1:], 1):
+                name = re.search(r'(?m)^name = "([^"]+)"', block)[1]
+                if name in members and "\nsource = " not in block:
+                    blocks[index] = re.sub(
+                        r'(?m)^version = "[^"]+"', f'version = "{next_version}"', block
+                    )
+            expected[rel] = "[[package]]".join(blocks)
+
+        with patch.dict(sys.modules, {"tomllib": None}):
+            fallback = load("release_fallback", "set-version.py")
+            self.assertEqual(fallback.check_versions(self.root), [])
+            fallback.set_version(self.root, next_version)
+            self.assertEqual(fallback.current(self.root), (next_version, [next_version] * 2))
+            self.assertEqual(fallback.check_versions(self.root), [])
+        for rel, text in expected.items():
+            with self.subTest(lock=rel):
+                self.assertEqual((self.root / rel).read_text(), text, rel)
 
     def test_repo_versions_and_cargo_locks_are_in_sync(self):
         self.assertEqual(versions.check_versions(ROOT), [])
