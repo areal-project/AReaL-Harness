@@ -286,6 +286,8 @@ export function Sidebar(props: {
               (!props.activeSurface || props.activeSurface === "chat") &&
               props.active?.projectId === id &&
               props.active.threadId === row.summary.id;
+            const sameTitle = visible.filter(other => other.title === row.title);
+            const marker = sameTitle.length > 1 ? " · " + (sameTitle.indexOf(row) + 1) : "";
             const dotColor = row.attention
               ? dots.attention
               : row.running
@@ -301,7 +303,7 @@ export function Sidebar(props: {
                   "/" +
                   encodeURIComponent(row.summary.id)
                 }
-                accessibilityLabel={row.title.replace(/\s+/g, " ")}
+                accessibilityLabel={row.title.replace(/\s+/g, " ") + marker}
                 onPress={() => props.select(row.target)}
                 class="flex-row items-center gap-2 h-[30px] ml-2.5 px-2 rounded-(--radius-sm) corner-squircle hover:bg-nav-hover"
                 classList={{ "bg-nav-selected hover:bg-nav-selected-hover": selected }}
@@ -330,6 +332,7 @@ export function Sidebar(props: {
                 >
                   {row.title.replace(/\s+/g, " ")}
                 </Text>
+                {marker ? <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>{marker}</Text> : null}
               </BaseButton>
             );
             if (!props.manage || props.busy) return trigger;

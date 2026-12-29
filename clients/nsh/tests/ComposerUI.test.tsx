@@ -73,7 +73,7 @@ test("Composer active controls: model/effort/fast, empty-models jump, permission
     height: 860,
   });
 
-  // 1. 模型弹层：按 Provider 分组、搜索过滤、展示 unavailable reason、切换 effort + Fast
+  // 1. 模型弹层：按 Provider 分组、搜索过滤、展示不可用原因
   await app.waitFor("id:composer.modelMenu");
   await app.press("id:composer.modelMenu");
   await app.waitFor("id:composer.modelPopover");
@@ -82,6 +82,12 @@ test("Composer active controls: model/effort/fast, empty-models jump, permission
   expect(app.texts().some((t) => t === "OpenAI")).toBe(true);
   expect(app.texts().some((t) => t === "Anthropic")).toBe(true);
   await app.waitFor("id:composer.modelUnavailable.anthropic.claude-legacy-3");
+  const unavailable = app.layout("id:composer.modelOption.anthropic.claude-legacy-3")!;
+  const reason = app.layout("id:composer.modelUnavailable.anthropic.claude-legacy-3")!;
+  expect(reason.y >= unavailable.y + unavailable.height / 2).toBe(true);
+  expect(reason.y + reason.height <= unavailable.y + unavailable.height).toBe(true);
+  expect(app.viewStyle("id:composer.modelSearch")?.borderWidths?.some(width => width > 0) ?? false).toBe(false);
+  expect(app.viewStyle("id:composer.modelSearch")?.boxShadow?.length ?? 0).toBe(0);
   expect(app.texts().some((t) => t.includes("Quota exceeded"))).toBe(true);
   expect(app.texts().some((t) => t.includes("quota_exceeded"))).toBe(false);
   expect(app.accessibility("id:composer.modelOption.anthropic.claude-legacy-3")?.disabled).toBe(
@@ -426,6 +432,10 @@ test("A draft without available models explains why Send is blocked", async () =
   await app.type("id:draft.composer.input", "must stay here");
   await app.press("id:composer.modelMenu");
   await app.waitFor("id:composer.retryCatalog");
+  const button = app.layout("id:composer.modelMenu")!;
+  const panel = app.layout("id:composer.modelPopover")!;
+  expect(Math.abs(button.y - panel.y - panel.height - 8)).toBeLessThanOrEqual(1);
+  expect(Math.abs(button.x + button.width - panel.x - panel.width)).toBeLessThanOrEqual(1);
   await app.press("id:composer.retryCatalog");
   await app.waitFor("id:composer.retryCatalog");
   await app.press("id:composer.openModelsSettings");
@@ -519,7 +529,7 @@ test("Feedback retry wraps within a narrow turn footer", async () => {
   }
 });
 
-test("composer panels clear the card and completion keyboard commands stay inside the editor", async () => {
+test("composer panels follow their anchors and completion keyboard commands stay inside the editor", async () => {
   const app = await open("./ComposerUIProbe.tsx", { platform: "macos", width: 1120, height: 860 });
   await app.waitFor("id:composer.planApprove.exit");
   await app.press("id:composer.planApprove.exit");
@@ -538,8 +548,11 @@ test("composer panels clear the card and completion keyboard commands stay insid
   for (const name of ["mode", "model", "permission"]) {
     await app.press("id:composer." + name + "Menu");
     await app.waitFor("id:composer." + name + "Popover");
-    if (name === "model") expect(app.layout("id:composer.modelMenu")!.y - (app.layout("id:composer.modelPopover")!.y + app.layout("id:composer.modelPopover")!.height)).toBeLessThanOrEqual(24);
-    else assertAbove(name + "Popover");
+    if (name === "model") {
+      const button = app.layout("id:composer.modelMenu")!;
+      const panel = app.layout("id:composer.modelPopover")!;
+      expect(Math.abs(button.y - panel.y - panel.height - 8)).toBeLessThanOrEqual(1);
+    } else assertAbove(name + "Popover");
     await app.keyboard.press("escape");
   }
   const input = "id:composer.input";
@@ -601,4 +614,19 @@ test("Persisted model picks rebind to a live session and preserve the draft with
   await app.press("id:composer.modelOption.openai.gpt-5.4-mini");
   await app.waitUntil(() => app.accessibility("id:composer.modelMenu")?.name.includes("Mini") === true);
   expect(app.value("id:composer.input")).toBe("keep this draft");
+});
+
+test("slash menu hover and keyboard share one selected command and separate skills", async () => {
+  const app = await open("./ComposerUIProbe.tsx", { platform: "macos", width: 1120, height: 860 });
+  await app.waitFor("id:composer.planApprove.exit");
+  await app.press("id:composer.planApprove.exit");
+  await app.type("id:composer.input", "/");
+  const selected = () => ["side", "btw"].map(id => app.accessibility("id:composer.candidate.command." + id)?.selected);
+  await app.waitFor("id:composer.candidate.command.btw");
+  await app.hover("id:composer.candidate.command.btw");
+  expect(selected()).toEqual([false, true]);
+  await app.keyboard.press("up");
+  expect(selected()).toEqual([true, false]);
+  expect(app.texts().join(" ")).toContain("Alias for /side");
+  await app.waitFor("id:composer.candidate.skillsHeading");
 });

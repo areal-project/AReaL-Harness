@@ -557,3 +557,42 @@ test("inspect retries a stale live project once, never retries unrelated errors"
     expect(controller.snapshot().errors.inspect).toBe(code);
   }
 });
+
+test("pair timeout checks Host pending operation and original receipt before explicit retry", async () => {
+  let writes = 0;
+  let requestId = "";
+  let pending = true;
+  const mobile = createMobileController(fixture("pair-timeout", async call => {
+    if (call.method === "host.operation") {
+      expect(call.params.requestId).toBe(requestId);
+      return { operation: null };
+    }
+    const request = call.params.request as Fields;
+    if (request.operation === "status")
+      return { enabled: false, directEnabled: false, pending: [], ...(pending && { pendingOperation: { requestId } }) };
+    requestId = String(request.requestId);
+    if (++writes === 1) throw Object.assign(Error("credentialWriteTimeout"), { code: "outcomeUnknown", rpcError: true });
+    return { payload: "new", expiresAt: 10000 };
+  }));
+  let invite = "";
+  const pair = () => mobile.control({ operation: "pair" }, v => { invite = v; });
+  expect(await pair()).toBe(false);
+  expect(await mobile.checkReceipt()).toBe(false);
+  pending = false;
+  expect(await mobile.checkReceipt()).toBe(true);
+  expect([mobile.snapshot().operation?.state, writes, invite]).toEqual(["settled", 1, ""]);
+  expect(await pair()).toBe(true);
+  expect([writes, invite]).toEqual([2, "new"]);
+});
+
+test("absent pair receipt during transport loss is not proof of rejection", async () => {
+  const mobile = createMobileController(fixture("pair-disconnect", async call => {
+    if (call.method === "host.operation") return { operation: null };
+    if ((call.params.request as Fields).operation === "status")
+      return { enabled: false, directEnabled: false, pending: [] };
+    throw Error("Host timeout");
+  }));
+  expect(await mobile.control({ operation: "pair" }, () => {})).toBe(false);
+  expect(await mobile.checkReceipt()).toBe(false);
+  expect(mobile.snapshot().operation?.state).toBe("unknown");
+});

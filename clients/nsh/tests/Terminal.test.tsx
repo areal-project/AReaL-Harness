@@ -615,3 +615,48 @@ async function rejectedStart(value: object) {
     if (!(error instanceof StartRejected)) throw Error("expected start rejection");
     return { error, pending: await store.getItem() };
 }
+
+test("rapid plus queues the second start until the first window has a lease", async () => {
+  const app = await open("./TerminalTabsProbe.tsx", {
+    platform: "macos", width: 680, height: 420, storage: { hold: "1" },
+  });
+  await app.waitFor("start1");
+  await app.press("id:terminal.add");
+  await app.waitFor("id:terminal.tab.2");
+  await delay(50);
+  expect(app.texts()).toContain("start1");
+  await app.press("Ready");
+  await app.waitFor("start1,ready1,start2");
+  await app.waitUntil(() => app.count("id:terminal.statusDot") === 2);
+  expect(app.count("id:terminal.failure")).toBe(0);
+});
+
+test("an unknown terminal start is retried only on user action after checking the original cleanup", async () => {
+  const app = await open("./TerminalTabsProbe.tsx", {
+    platform: "macos", width: 680, height: 480, storage: { unknown: "1" },
+  });
+  await app.waitFor("start1,unconfirmed");
+  await app.press("id:terminal.check");
+  await app.waitFor("start1,unconfirmed,unconfirmed");
+  expect(app.count("id:terminal.start")).toBe(0);
+  await app.press("Confirm cleanup");
+  await app.press("id:terminal.check");
+  await app.waitFor("id:terminal.start");
+  expect(app.texts()).toContain("start1,unconfirmed,unconfirmed,confirmed");
+  await app.press("id:terminal.start");
+  await app.waitFor("id:terminal.statusDot");
+  expect(app.texts()).toContain("start1,unconfirmed,unconfirmed,confirmed,start2");
+});
+
+test("closing a queued tab never dispatches its start", async () => {
+  const app = await open("./TerminalTabsProbe.tsx", {
+    platform: "macos", width: 680, height: 480, storage: { hold: "1" },
+  });
+  await app.waitFor("start1");
+  await app.press("id:terminal.add");
+  await app.waitFor("id:terminal.tab.2");
+  await app.press("id:terminal.close");
+  await app.press("Ready");
+  await app.waitFor("id:terminal.statusDot");
+  expect(app.texts()).toContain("start1,ready1");
+});

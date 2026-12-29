@@ -1995,3 +1995,83 @@ for (const code of ["FORBIDDEN", "STALE_GENERATION", "NOT_FOUND", "HOST_TIMEOUT"
       transient ? [1, true] : [0, false]);
   });
 }
+
+for (const [operation, code] of [
+  ["browser.control.take", "PROVIDER_LOST"], ["browser.close", "SESSION_NOT_FOUND"],
+  ["browser.session.subscribe", "STALE_GENERATION"], ["browser.close", "Browser unavailable"],
+  ["browser.control.take", "CONTROL_BUSY"],
+]) {
+  test("same-window browser recovery after " + operation + " " + code, async () => {
+    const entries = new Map<string, string>();
+    const storage = {
+      async keys() { return [...entries.keys()]; },
+      async getItem(key: string) { return entries.get(key) ?? null; },
+      async setItem(key: string, value: string) { entries.set(key, value); },
+      async removeItem(key: string) { entries.delete(key); },
+    };
+    const { rpc } = fixture({ interactive: true });
+    let fail = false;
+    const vp = new Viewport(target, async <T,>(method: string, params: Record<string, unknown>, id?: string) => {
+      if (fail && method === operation) throw Object.assign(Error(code), { code, rpcError: true, submissionUnknown: false });
+      return rpc<T>(method, params, id);
+    }, undefined, undefined, true, true, { principal: "desktop", gatewayGeneration: "gw" });
+    await vp.showExisting(storage);
+    await vp.open("");
+    expect(entries.size).toBe(1);
+    fail = true;
+    const result = operation === "browser.session.subscribe" ? vp.show() : vp.command(operation);
+    expect(await result.catch(String)).toBe("Error: " + code);
+    if (code === "CONTROL_BUSY") {
+      expect([vp.view.state?.owner, entries.size, vp.hasActiveSubscription]).toEqual(["agent", 1, true]);
+      return;
+    }
+    expect([vp.view.state, vp.view.pages, entries.size, vp.hasActiveSubscription]).toEqual([undefined, [], 0, false]);
+    fail = false;
+    await vp.open("https://example.org/");
+    expect(vp.hasActiveSubscription).toBe(true);
+  });
+}
+
+test("picker samples the current DOM at click time even after a 200ms page update", async () => {
+  const app = await open("./BrowserR1FixesProbe.tsx", {
+    platform: "macos", width: 1200, height: 860, storage: { dynamic: "1" },
+  });
+  await app.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
+  await app.press("id:browser.toggle");
+  await app.press("id:probe.agent.triggerA");
+  await app.waitFor("id:browser.viewport");
+  await app.press("id:browser.control.toggle");
+  await app.waitFor("id:browser.freeze");
+  await app.press("id:browser.picker");
+  await app.waitFor("id:browser.frame");
+  await app.waitUntil(() => app.texts("id:probe.dynamic").join("").includes("DOM revision"));
+  await app.press("id:browser.viewport");
+  await app.waitUntil(() => app.count("id:browser.cite") === 1 || app.texts("id:probe.log").join("").includes("stale DOM"));
+  expect(app.count("id:browser.cite")).toBe(1);
+  await app.press("id:browser.cite");
+  await app.waitFor("id:composer.attachment.0");
+  expect(app.texts("id:probe.log").join("").includes("sent-turn")).toBe(false);
+});
+
+test("failed stream detaches immediately and next Go settles only the failed lease", async () => {
+  const { rpc } = fixture();
+  const writes: string[] = [];
+  const vp = new Viewport(target, async <T,>(method: string, params: Record<string, unknown>, commandId?: string) => {
+    if (commandId) writes.push(method);
+    if (method === "browser.close") {
+      expect(params.fence).toEqual(fence);
+      return { commandId, admissionState: "accepted", submissionUnknown: false,
+        state: { ...agentState, revision: 3, phase: "closed", cleanupConfirmed: true } } as T;
+    }
+    return rpc<T>(method, params, commandId);
+  });
+  await vp.open("");
+  vp.event({ event: "browser.updated", subscriptionId: "1", sequence: 1, cause: "crash",
+    state: { ...agentState, revision: 2, phase: "failed", owner: "closed" }, pages: [page] });
+  expect(vp.view.state).toBe(undefined);
+  expect(writes).toEqual(["browser.session.open"]);
+  await vp.open("https://example.org");
+  expect(writes).toEqual(["browser.session.open", "browser.close", "browser.session.open"]);
+  vp.event({ event: "browser.invalidated", subscriptionId: "1", sequence: 2, reason: "crash" });
+  expect(vp.hasActiveSubscription).toBe(true);
+});

@@ -13,7 +13,7 @@ export function BotAuthGate({
   model: BotsWorkspaceModel;
   onOpenGatewayConfig: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -167,7 +167,7 @@ export function BotAuthGate({
         {!hasGateway && (
           <FeedbackNotice
             tone="warning"
-            message={`${t("bots.auth.gatewayMissingTitle")}：${t("bots.auth.gatewayMissingDesc")}`}
+            message={`${t("bots.auth.gatewayMissingTitle")}${locale === "zh-CN" ? "：" : ": "}${t("bots.auth.gatewayMissingDesc")}`}
             actions={
               <Button
                 type="button"
@@ -182,21 +182,23 @@ export function BotAuthGate({
           />
         )}
 
-        <SegmentedControl
-          value={mode}
-          onValueChange={(next) => {
-            setMode(next);
-            setErrorMsg(null);
-          }}
-          ariaLabel={t("bots.auth.loginTab")}
-          items={[
-            { value: "login", label: t("bots.auth.loginTab") },
-            {
-              value: "register",
-              label: matchedUnclaimed ? t("bots.auth.claimTab") : t("bots.auth.registerTab"),
-            },
-          ]}
-        />
+        <div className="flex justify-center">
+          <SegmentedControl
+            value={mode}
+            onValueChange={(next) => {
+              setMode(next);
+              setErrorMsg(null);
+            }}
+            ariaLabel={t("bots.auth.loginTab")}
+            items={[
+              { value: "login", label: t("bots.auth.loginTab") },
+              {
+                value: "register",
+                label: matchedUnclaimed ? t("bots.auth.claimTab") : t("bots.auth.registerTab"),
+              },
+            ]}
+          />
+        </div>
 
         {matchedUnclaimed && checkInfo && (
           <Callout tone="info">

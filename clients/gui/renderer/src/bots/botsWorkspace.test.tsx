@@ -991,6 +991,29 @@ describe("Gateway Bot UI surfaces", () => {
     expect(emptyBoundariesHtml).not.toContain("代码托管");
   });
 
+  it("uses the native back control on the embedded auth gate only", () => {
+    const mock = vi.spyOn(botsWorkspace, "useBotsWorkspace");
+    try {
+      mock.mockReturnValue(stubModel({ signedIn: false, statusReady: true, gatewayStatus: null }));
+      for (const embedded of [true, false]) {
+        const html = renderZh(
+          createElement(BotsWorkspace, {
+            service: undefined,
+            active: true,
+            drafts: new Map(),
+            chrome: createElement("span", null, "workspace-navigation"),
+            onOpenSourceWatch: embedded ? vi.fn() : undefined,
+          }),
+        );
+        expect(html).toContain("bot-auth-gate");
+        expect(html.includes("workspace-navigation")).toBe(!embedded);
+        expect(html.includes("bot-header workspace-header")).toBe(!embedded);
+      }
+    } finally {
+      mock.mockRestore();
+    }
+  });
+
   it("keeps one workspace header with the bot switcher, pending approvals, and a way back from each detail page", () => {
     const mock = vi.spyOn(botsWorkspace, "useBotsWorkspace");
     try {

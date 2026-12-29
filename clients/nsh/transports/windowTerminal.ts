@@ -147,7 +147,11 @@ export function terminalWindow(
         const commandId = params.requestId;
         if (typeof commandId !== "string" || !commandId)
           throw preDispatchError("Missing terminal request ID");
-        const socket = await bind();
+        // 拿票和握手均早于 manage.command，失败时没有可查询的启动回执。
+        const socket = await bind().catch(error => {
+          if (error?.notDispatched === true) throw error;
+          throw preDispatchError("Terminal connection unavailable");
+        });
         try {
           const result = await exchange<{
             commandId: string;

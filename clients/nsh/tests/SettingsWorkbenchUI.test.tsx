@@ -12,6 +12,8 @@ test("ModelsPage dual-pane: groups, diagnostics, key reveal/hide, probe, discove
 
   await app.waitFor("id:settings.page.models");
   await app.waitFor("id:settings.models.workbench");
+  expect(app.texts()).toContain("Subscriptions");
+  expect(app.texts("id:settings.models.scope").join(" ")).toContain("Project · ");
   await app.waitFor("id:settings.models.provider.openai");
   await app.waitFor("id:settings.models.provider.anthropic");
   await app.waitFor("id:settings.models.provider.local-ollama");
@@ -609,6 +611,7 @@ test("A named snippet cannot redirect an edit to a different server", async () =
   await app.waitFor("id:settings.plugins.tab.mcp");
   await app.press("id:settings.plugins.tab.mcp");
   await app.waitFor("id:settings.mcp.edit.filesystem");
+  expect(app.count("id:settings.mcp.openPlugin.filesystem@local-mcp")).toBe(0);
   await app.press("id:settings.mcp.edit.filesystem");
   await app.press("id:settings.mcp.editor.mode.json");
   await app.clear("id:settings.mcp.editor.json");

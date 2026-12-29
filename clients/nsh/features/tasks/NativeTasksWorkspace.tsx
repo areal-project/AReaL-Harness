@@ -993,6 +993,7 @@ export function NativeTasksWorkspace(props: NativeTasksWorkspaceProps) {
       <TitleBar
         testID="tasks.titlebar"
         style={{
+          borderBottomWidth: 1, borderColor: palette().border,
           height: TITLE_BAR_HEIGHT,
           backgroundColor: palette().bg,
           paddingLeft: props.chrome.headerPaddingLeft,

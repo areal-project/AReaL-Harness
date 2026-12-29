@@ -10,11 +10,19 @@ for (const theme of ["light", "dark"] as const) {
       colorScheme: theme,
     });
 
-    // 场景 (a1)：活跃会话 Composer — 模型分组弹层（Provider 分组 + 不可用原因 + 推理强度 ToggleGroup + Fast Switch）+ Plan 批准条 + 权限触发器 + ContextMeter
-    await app.waitFor("id:composer.modelPopover");
+    // 模型弹层只负责模型选择，推理强度和 Fast 共用独立入口。
     await app.waitFor("id:composer.planApproveBar");
-    await app.waitFor("id:composer.effortGroup");
-    await app.waitFor("id:composer.fastSwitch");
+    await app.waitFor("id:composer.modelMenu");
+    expect(app.count("id:composer.modelPopover")).toBe(0);
+    await app.press("id:composer.modelMenu");
+    await app.waitFor("id:composer.modelPopover");
+    await app.waitFor("id:composer.modelSelected.openai.gpt-5.4");
+    const button = app.layout("id:composer.modelMenu")!;
+    const menu = app.layout("id:composer.modelPopover")!;
+    expect(Math.abs(button.y - menu.y - menu.height - 8)).toBeLessThanOrEqual(1);
+    expect(Math.abs(button.x + button.width - menu.x - menu.width)).toBeLessThanOrEqual(1);
+    expect(app.count("id:composer.effortGroup")).toBe(0);
+    expect(app.count("id:composer.fastSwitch")).toBe(0);
     await app.waitFor("id:composer.permissionMenu");
     await app.waitFor("id:composer.contextMeter");
     expect(app.texts().some((t) => t === "OpenAI")).toBe(true);
@@ -22,10 +30,25 @@ for (const theme of ["light", "dark"] as const) {
     expect(app.texts().some((t) => t.includes("Quota exceeded"))).toBe(true);
     expect(app.texts().some((t) => t.includes("quota_exceeded"))).toBe(false);
     await app.screenshot(`${OUT}/composer-active-controls-${theme}.png`);
+    await app.press("id:composer.effortMenu");
+    await app.waitFor("id:composer.effortPopover");
+    expect(app.count("id:composer.modelPopover")).toBe(0);
+    await app.waitFor("id:composer.fastSwitch");
+    const effort = app.layout("id:composer.effortPopover")!;
+    const track = app.layout("id:composer.effortGroup")!;
+    const fast = app.layout("id:composer.fastSwitch")!;
+    expect(effort.y + effort.height <= app.layout("id:composer.card")!.y).toBe(true);
+    expect(fast.x < effort.x + effort.width / 4 && fast.y + fast.height <= track.y).toBe(true);
+    expect(track.width >= effort.width - 32).toBe(true);
+    await app.screenshot(`${OUT}/composer-effort-${theme}.png`);
+    await app.press("id:composer.fastSwitch");
+    await app.waitUntil(() => app.accessibility("id:composer.fastSwitch")?.selected === true);
+    await app.screenshot(`${OUT}/composer-fast-${theme}.png`);
 
     // 场景 (a2)：展开 ContextMeter 弹层展示分段进度条、已用/窗口/输出预留与分类 Token 占比
     await app.press("id:composer.contextMeter");
     await app.waitFor("id:composer.contextPopover");
+    expect(app.count("id:composer.effortPopover")).toBe(0);
     await app.waitFor("id:composer.context.ready");
     expect(app.texts().some((t) => t.includes("42%"))).toBe(true);
     await app.screenshot(`${OUT}/composer-context-perm-${theme}.png`);

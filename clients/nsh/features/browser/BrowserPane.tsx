@@ -22,6 +22,8 @@ import {
   Crosshair,
   Globe,
   LockKeyhole,
+  PanelTopClose,
+  Focus,
   Plus,
   RotateCw,
   X,
@@ -39,13 +41,13 @@ import type {
   BrowserProviderEffective,
   BrowserRuntimeStatus,
 } from "../../../gui/packages/client/generated/host-protocol";
-import { SurfaceButton, StatusPill } from "../../ui-kit/SurfacePrimitives";
+import { SurfaceButton } from "../../ui-kit/SurfacePrimitives";
 import { TITLE_BAR_HEIGHT, calmNoticeColors, iconClassFor, navSelectedFill } from "../../ui-kit/design";
 import { useLayerEntry } from "../../ui-kit/layerStack";
 import { elevationLadder, hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { displayBrowserHost, normalizeBrowserAddress } from "./address";
 import { BrowserInputAdapter } from "./inputAdapter";
-import { fit, point, viewport, type Preview, type Viewport } from "./viewport";
+import { deadPage, fit, point, viewport, type Preview, type Viewport } from "./viewport";
 
 /**
  * 诚实门禁开关：仅当 R6b 全部 5 项实机输入探针 + hybrid 解码 + 鉴权反例 + 同页对照 Electron P95 <= 100ms
@@ -369,6 +371,7 @@ export function createBrowserTextBridge(inputAdapter: BrowserInputAdapter) {
 export function BrowserPane(props: BrowserPaneProps) {
   const importOpen = signal(false);
   const view = signal<Preview>(props.browser?.view ?? { pages: [] });
+  let pickerCapture: string | undefined;
   const busy = signal(false);
   const error = signal("");
   const runtime = signal<BrowserRuntimeStatus | undefined>(undefined);
@@ -448,7 +451,9 @@ export function BrowserPane(props: BrowserPaneProps) {
       await action();
     } catch (e) {
       if (alive && bindingGeneration === myGen && boundBrowser === myVp) {
-        error.set(String(e));
+        const code = (e as { code?: string } | null)?.code;
+        if (code === "CONTROL_BUSY") error.set(tr("The browser is in use. Retry after the other session releases it."));
+        else if (!deadPage(e) || myVp?.view.state || myVp?.view.pendingCommand) error.set(String(e));
       }
     } finally {
       if (alive && bindingGeneration === myGen && boundBrowser === myVp) {
@@ -514,6 +519,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         void boundBrowser.hide().catch(() => console.warn("Failed to close previous browser subscription"));
       }
       boundBrowser = vp;
+      pickerCapture = undefined;
       retryOpen.set(false);
       runtime.set(undefined);
       error.set("");
@@ -773,16 +779,31 @@ export function BrowserPane(props: BrowserPaneProps) {
         >
           {tr("Browser")}
         </Text>
-        {state() || (R6B_INTERACTIVE_PARITY_VERIFIED && props.browser?.interactive) ? (
-        <StatusPill
-          label={
-            state()
-              ? human()
-                ? tr("Human control")
-                : tr("Agent control")
-              : tr("Interactive")
-          }
-        />
+        {() => state() ? (
+          <View testID="browser.controls" class="flex-row items-center gap-0.5">
+            <Button testID="browser.control.toggle" variant={human() ? "outline" : "default"} size="xs"
+              disabled={busy() || hasPendingUnknown()}
+              onPress={() => command(human() ? "browser.control.release" : "browser.control.take", { userIntent: true })}>
+              {human() ? tr("Return to agent") : tr("Take over")}
+            </Button>
+            {human() && !view().picture?.captureId ? (
+              <Button variant="ghost" size="xs" iconOnly testID="browser.freeze"
+                accessibilityLabel={tr("Freeze")} tooltip={<Tooltip>{tr("Freeze")}</Tooltip>}
+                disabled={busy() || hasPendingUnknown()} onPress={captureViewport}>
+                <Icon icon={Focus} size={14} class={iconClassFor(colorScheme(), "default")} />
+              </Button>
+            ) : null}
+            <Button variant="ghost" size="xs" iconOnly testID="browser.refreshPreview"
+              accessibilityLabel={tr("Refresh preview")} tooltip={<Tooltip>{tr("Refresh preview")}</Tooltip>}
+              disabled={busy() || hasPendingUnknown()} onPress={() => void run(() => props.browser!.show())}>
+              <Icon icon={RotateCw} size={14} class={iconClassFor(colorScheme(), "default")} />
+            </Button>
+            <Button variant="ghost" size="xs" iconOnly testID="browser.closePage"
+              accessibilityLabel={tr("Close page")} tooltip={<Tooltip>{tr("Close page")}</Tooltip>}
+              disabled={busy() || hasPendingUnknown()} onPress={() => command("browser.close", { scope: "page", userIntent: true })}>
+              <Icon icon={PanelTopClose} size={14} class={iconClassFor(colorScheme(), "default")} />
+            </Button>
+          </View>
         ) : null}
         <Button
           variant="ghost"
@@ -938,7 +959,7 @@ export function BrowserPane(props: BrowserPaneProps) {
             <Icon
               icon={CornerDownLeft}
               size={12}
-              class={iconClassFor(colorScheme(), "muted")}
+              class={iconClassFor(colorScheme(), "default")}
             />
           </Button>
         </View>
@@ -958,14 +979,18 @@ export function BrowserPane(props: BrowserPaneProps) {
             if (cid) {
               command("browser.annotation.command", { op: "endRegion", captureId: cid });
             } else {
-              captureViewport();
+              const vp = props.browser;
+              if (vp) void run(async () => {
+                const ack = await vp.command("browser.capture", { mode: "viewport", ...(vp.interactive && { userIntent: true }) });
+                if (vp === boundBrowser) pickerCapture = ack.captureId;
+              });
             }
           }}
         >
           <Icon
             icon={Crosshair}
             size={14}
-            class={iconClassFor(colorScheme(), view().picture?.captureId ? "default" : "muted")}
+            class={iconClassFor(colorScheme(), "default")}
           />
         </Button>
         <Button
@@ -978,7 +1003,7 @@ export function BrowserPane(props: BrowserPaneProps) {
           disabled={!canNavigatePage()}
           onPress={() => page("createTab")}
         >
-          <Icon icon={Plus} size={14} class={iconClassFor(colorScheme(), "muted")} />
+          <Icon icon={Plus} size={14} class={iconClassFor(colorScheme(), "default")} />
         </Button>
       </View>
 
@@ -1266,110 +1291,36 @@ export function BrowserPane(props: BrowserPaneProps) {
         );
       }}
 
-      {/* 会话控制条与标签切换（R6a 命令控制） */}
       {() => {
-        if (!state()) return null;
-        const frozen = Boolean(view().picture?.captureId);
+        const pic = view().picture;
+        if (!state() || (!pic?.captureId && view().pages.length <= 1)) return null;
+        const disabled = busy() || hasPendingUnknown();
         return (
-          <View
-            testID="browser.controls"
-            style={{
-              paddingLeft: 10,
-              paddingRight: 10,
-              paddingTop: 6,
-              paddingBottom: 6,
-              gap: tokens.spacing.xs,
-              borderBottomWidth: 1,
-              borderColor: surfacePalette(colorScheme()).border,
-            }}
-          >
-            <View style={row}>
-              <SurfaceButton
-                testID="browser.control.toggle"
-                label={human() ? tr("Return to agent") : tr("Take over")}
-                compact
-                disabled={busy() || hasPendingUnknown()}
-                onPress={() =>
-                  command(human() ? "browser.control.release" : "browser.control.take", {
-                    userIntent: true,
-                  })
-                }
-              />
-              {frozen && view().picture?.selectionId && props.prepareCitation ? (
-                <SurfaceButton testID="browser.cite" label={tr("Add element to draft")} compact
-                  disabled={!human() || busy() || hasPendingUnknown()} onPress={citeElement} />
-              ) : null}
-              {frozen ? (
-                <SurfaceButton
-                  testID="browser.endSelection"
-                  label={tr("End selection")}
-                  compact
-                  disabled={busy() || hasPendingUnknown()}
-                  onPress={() =>
-                    command("browser.annotation.command", {
-                      op: "endRegion",
-                      captureId: view().picture?.captureId,
-                    })
-                  }
-                />
-              ) : human() ? (
-                <SurfaceButton
-                  testID="browser.freeze"
-                  label={tr("Freeze")}
-                  compact
-                  disabled={busy() || hasPendingUnknown()}
-                  onPress={captureViewport}
-                />
-              ) : null}
-              {human() && !frozen ? (
-                <SurfaceButton
-                  testID="browser.closeTab"
-                  label={tr("Close tab")}
-                  compact
-                  disabled={busy() || hasPendingUnknown()}
-                  onPress={() => page("closeTab", { pageId: state()?.fence.page.pageId })}
-                />
-              ) : null}
-              <SurfaceButton
-                testID="browser.closePage"
-                label={tr("Close page")}
-                compact
-                disabled={busy() || hasPendingUnknown()}
-                onPress={() => command("browser.close", { scope: "page", userIntent: true })}
-              />
-              <SurfaceButton
-                testID="browser.refreshPreview"
-                label={tr("Refresh preview")}
-                compact
-                disabled={busy()}
-                onPress={() => void run(() => props.browser!.show())}
-              />
-            </View>
-            {view().pages.length > 1 ? (
+          <View style={{ ...row, padding: tokens.spacing.xs }}>
+            {pic?.captureId ? (
+              <View style={row}>
+                <SurfaceButton testID="browser.endSelection" label={tr("End selection")} compact disabled={disabled}
+                  onPress={() => command("browser.annotation.command", { op: "endRegion", captureId: pic.captureId })} />
+                {pic.selectionId && props.prepareCitation ? (
+                  <SurfaceButton testID="browser.cite" label={tr("Add element to draft")} compact variant="primary"
+                    disabled={!human() || disabled} onPress={citeElement} />
+                ) : <Text style={{ fontSize: tokens.typography.micro, color: surfacePalette(colorScheme()).muted }}>
+                  {tr("Select an element in the frozen capture")}
+                </Text>}
+              </View>
+            ) : (
               <View style={row}>
                 {view().pages.map((p, i) => (
-                  <SurfaceButton
-                    testID={`browser.tab.${i + 1}`}
-                    label={tr("Tab {0}", i + 1)}
-                    compact
-                    active={p.pageId === state()?.fence.page.pageId}
-                    disabled={busy() || hasPendingUnknown() || !human() || frozen}
-                    onPress={() => page("selectPage", { pageId: p.pageId })}
-                  />
+                  <SurfaceButton testID={`browser.tab.${i + 1}`} label={tr("Tab {0}", i + 1)}
+                    compact active={p.pageId === state()?.fence.page.pageId} disabled={disabled || !human()}
+                    onPress={() => page("selectPage", { pageId: p.pageId })} />
                 ))}
+                {human() ? (
+                  <SurfaceButton testID="browser.closeTab" label={tr("Close tab")} compact disabled={disabled}
+                    onPress={() => page("closeTab", { pageId: state()?.fence.page.pageId })} />
+                ) : null}
               </View>
-            ) : null}
-            <Text style={{ fontSize: tokens.typography.micro, color: surfacePalette(colorScheme()).muted }}>
-              {frozen
-                ? tr("Select an element in the frozen capture")
-                : human()
-                  ? R6B_INTERACTIVE_PARITY_VERIFIED && props.browser?.interactive
-                    ? tr("Host Chromium interactive control")
-                    : props.browser?.interactive
-                      ? tr("Host Chromium remote preview & command control (interactive input active)")
-                      : tr("Host Chromium remote preview & command control")
-                  : tr("Host Chromium read-only preview (Agent control)")}
-            </Text>
+            )}
           </View>
         );
       }}
@@ -1433,6 +1384,14 @@ export function BrowserPane(props: BrowserPaneProps) {
               if (!pic?.captureId) return;
               const p = point(boxSize(), pic, e.position.x, e.position.y, pic.viewport);
               if (p) {
+                const vp = boundBrowser;
+                if (vp?.interactive && pic.captureId === pickerCapture) {
+                  void run(async () => {
+                    const ack = await vp.command("browser.capture", { mode: "viewport", userIntent: true }, p);
+                    if (vp === boundBrowser) pickerCapture = ack.captureId;
+                  });
+                  return;
+                }
                 command("browser.select", {
                   op: "pick",
                   captureId: pic.captureId,

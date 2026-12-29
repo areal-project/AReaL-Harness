@@ -1,7 +1,8 @@
 import { expect, open, test } from "nsh/test";
+import { usageCeiling } from "../features/settings/pages/UsageChart";
 import { SETTINGS_NAV_GROUPS } from "../features/settings";
 
-test("Slice 5A UI: 15-page grouped navigation renders all pages and honest native degradation on General & SnapShots", async () => {
+test("Slice 5A UI: 15-page grouped navigation renders all pages and honest native degradation on General & Snapshots", async () => {
   const app = await open("./visual/ProdSettingsSlice5AGeneralApp.tsx", {
     platform: "macos",
     width: 1120,
@@ -49,13 +50,15 @@ test("Slice 5A UI: 15-page grouped navigation renders all pages and honest nativ
   // Appearance: diff preview, contrast ratio, export theme string.
   await app.press("id:settings.nav.appearance");
   await app.waitFor("id:settings.page.appearance");
+  for (const caption of ["System", "Light", "Dark"])
+    expect(app.texts("id:settings.appearance.theme." + caption.toLowerCase())).toContain(caption);
   await app.press("id:settings.appearance.customizeColors.toggle");
   await app.waitFor("id:settings.appearance.diffPreview");
   await app.waitFor("id:settings.appearance.contrastRatio.badge");
   await app.press("id:settings.appearance.export");
   await app.waitFor("id:settings.appearance.exportedValue");
 
-  // SnapShots: uninjected native capabilities honestly report unavailable.
+  // Snapshots: uninjected native capabilities honestly report unavailable.
   await app.press("id:settings.nav.snapshots");
   await app.waitFor("id:settings.page.snapshots");
   await app.waitFor("id:settings.snapshots.registerShortcut.unavailable");
@@ -101,6 +104,7 @@ test("Slice 5A UI: 15-page grouped navigation renders all pages and honest nativ
   await app.press("id:settings.general.openDiagnostics");
   await app.waitFor("id:settings.page.diagnostics");
   await app.waitFor("id:settings.diagnostics.service");
+  expect(app.accessibility("id:settings.nav.general")?.selected).toBe(true);
   expect(app.accessibility("id:settings.diagnostics.gc")?.disabled).toBe(true);
   await app.press("id:settings.diagnostics.drain");
   await app.waitFor("id:settings.diagnostics.drainDialog");
@@ -233,6 +237,7 @@ test("Slice 5A UI: Trajectory 15-row pagination and retry upload", async () => {
   await app.waitFor("id:settings.page.trajectory");
   await app.waitFor("id:settings.trajectory.row.entry-0");
   await app.waitFor("id:settings.trajectory.row.entry-14");
+  expect(app.accessibility("id:settings.trajectory.retryAll")?.disabled).toBe(true);
   expect(app.count("id:settings.trajectory.row.entry-15")).toBe(0);
   expect(app.texts().some((t) => t.includes("Page 1 / 2 (16 records)"))).toBe(true);
 
@@ -328,3 +333,7 @@ for (const mode of ["reconcile", "configure"]) {
     }
   });
 }
+
+test("usage domain includes a round top tick above 912 tokens and supports empty history", () => {
+  expect([0, 1, 912, 1000, 1001].map(usageCeiling)).toEqual([1, 1, 1000, 1000, 2000]);
+});

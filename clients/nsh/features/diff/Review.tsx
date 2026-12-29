@@ -22,7 +22,7 @@ import {
   Tooltip,
 } from "nsh-longbridge";
 
-import { TITLE_BAR_HEIGHT, iconClassFor, navSelectedFill } from "../../ui-kit/design";
+import { EDGE_FADE, TITLE_BAR_HEIGHT, iconClassFor, navSelectedFill } from "../../ui-kit/design";
 import {
   elevationLadder,
   hairlineTokens,
@@ -336,13 +336,11 @@ export function ReviewPane(
           paddingBottom: 6,
           borderBottomWidth: 1,
           borderColor: surfacePalette(colorScheme()).border,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 6,
+          gap: 4,
         }}
       >
-        <Scroll horizontal style={{ flex: 1 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <Scroll horizontal fadingEdgeLength={EDGE_FADE} class="h-7">
+          <View class="flex-row items-center gap-1">
             {(["unstaged", "staged", "uncommitted"] as const).map((value) => {
               const label =
                 value === "unstaged"
@@ -367,76 +365,82 @@ export function ReviewPane(
                 </Button>
               );
             })}
-            {() =>
-              props.turns.map((id, i) => {
-                const activeTurn = data()?.turnId === id || activeTurnId() === id;
-                const turnLabel = tr("Turn {0}", props.turns.length - i);
-                return (
-                  <BaseButton
-                    testID={`review.scope.turn.${id}`}
-                    accessibilityLabel={turnLabel}
-                    accessibilityState={{ selected: activeTurn }}
-                    disabled={busy()}
-                    onPress={() => void load(id)}
-                    style={{
-                      paddingLeft: 8,
-                      paddingRight: 8,
-                      paddingTop: 4,
-                      paddingBottom: 4,
-                      borderRadius: 999,
-                      backgroundColor: activeTurn ? navSelectedFill(colorScheme()) : "transparent",
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: tokens.typography.meta,
-                        fontWeight: activeTurn ? "500" : "400",
-                        color: activeTurn
-                          ? surfacePalette(colorScheme()).text
-                          : surfacePalette(colorScheme()).muted,
-                      }}
-                    >
-                      {turnLabel}
-                    </Text>
-                  </BaseButton>
-                );
-              })
-            }
           </View>
         </Scroll>
-        {() => {
-          const files = data()?.files ?? [];
-          if (loading() || errorText() || files.length === 0) return null;
-          const palette = surfacePalette(colorScheme());
-          return (
-            <View
-              testID="review.stats"
-              style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
-            >
-              <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
-                {files.length === 1 ? tr("1 file") : tr("{0} files", files.length)}
-              </Text>
-              <Text
-                style={{
-                  fontSize: tokens.typography.micro,
-                  fontWeight: "500",
-                  color: palette.successText,
-                }}
-              >
-                {`+${totalAdditions()}`}
-              </Text>
-              <Text
-                style={{
-                  fontSize: tokens.typography.micro,
-                  fontWeight: "500",
-                  color: palette.warningText,
-                }}
-              >
-                {`−${totalDeletions()}`}
-              </Text>
+        <View class="flex-row items-center gap-1">
+          <Scroll horizontal fadingEdgeLength={EDGE_FADE} style={{ flex: 1, height: props.turns.length ? 28 : 0 }}>
+            <View class="flex-row items-center gap-1">
+              {() =>
+                props.turns.map((id, i) => {
+                  const activeTurn = data()?.turnId === id || activeTurnId() === id;
+                  const turnLabel = tr("Turn {0}", props.turns.length - i);
+                  return (
+                    <BaseButton
+                      testID={`review.scope.turn.${id}`}
+                      accessibilityLabel={turnLabel}
+                      accessibilityState={{ selected: activeTurn }}
+                      disabled={busy()}
+                      onPress={() => void load(id)}
+                      style={{
+                        paddingLeft: 8,
+                        paddingRight: 8,
+                        paddingTop: 4,
+                        paddingBottom: 4,
+                        borderRadius: 999,
+                        backgroundColor: activeTurn ? navSelectedFill(colorScheme()) : "transparent",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: tokens.typography.meta,
+                          fontWeight: activeTurn ? "500" : "400",
+                          color: activeTurn
+                            ? surfacePalette(colorScheme()).text
+                            : surfacePalette(colorScheme()).muted,
+                        }}
+                      >
+                        {turnLabel}
+                      </Text>
+                    </BaseButton>
+                  );
+                })
+              }
             </View>
-          );
-        }}
+          </Scroll>
+          {() => {
+            const files = data()?.files ?? [];
+            if (loading() || errorText() || files.length === 0) return null;
+            const palette = surfacePalette(colorScheme());
+            return (
+              <View
+                testID="review.stats"
+                class="flex-row justify-end pr-1.5 items-center gap-1.5"
+              >
+                <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                  {files.length === 1 ? tr("1 file") : tr("{0} files", files.length)}
+                </Text>
+                <Text
+                  style={{
+                    fontSize: tokens.typography.micro,
+                    fontWeight: "500",
+                    color: palette.successText,
+                  }}
+                >
+                  {`+${totalAdditions()}`}
+                </Text>
+                <Text
+                  style={{
+                    fontSize: tokens.typography.micro,
+                    fontWeight: "500",
+                    color: palette.warningText,
+                  }}
+                >
+                  {`−${totalDeletions()}`}
+                </Text>
+              </View>
+            );
+          }}
+        </View>
       </View>
 
       {() => {
@@ -580,7 +584,7 @@ export function ReviewPane(
                   borderColor: palette.border,
                 }}
               >
-                <View style={{ padding: 6, gap: 2 }}>
+                <View role="listbox" accessibilityLabel={tr("Changes")} style={{ padding: 6, gap: 2 }}>
                   {review.files.map((f) => {
                     const isSelected = selected() === f.path;
                     const rowLabel =
@@ -589,12 +593,12 @@ export function ReviewPane(
                     return (
                       <BaseButton
                         testID={`review.file.${encodeURIComponent(f.path)}`}
-                        role="button"
+                        role="option"
                         accessibilityLabel={rowLabel}
                         accessibilityState={{ selected: isSelected }}
                         onPress={() => void show(f)}
                         style={{
-                          maxWidth: 252,
+                          width: "100%",
                           flexDirection: "row",
                           alignItems: "center",
                           gap: 6,
@@ -626,7 +630,7 @@ export function ReviewPane(
               </Scroll>
             ) : null}
 
-            {selected() || review?.truncated || status() ? (
+            {review?.turnId || review?.truncated || status() ? (
               <View
                 style={{
                   paddingLeft: 12,

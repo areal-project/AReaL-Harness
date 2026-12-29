@@ -350,7 +350,7 @@ export function TrajectoryPage(props: { ctx: SharedSettingsPageContext }) {
             testID="settings.trajectory.retryAll"
             variant="outline"
             size="xs"
-            disabled={!canWrite()}
+            disabled={!canWrite() || (statusObj().queue?.pending ?? 0) + (statusObj().queue?.failed ?? 0) === 0}
             onPress={() => void runAction(() => controller().retry())}
           >
             {props.ctx.copy().trajectory.retryUpload}

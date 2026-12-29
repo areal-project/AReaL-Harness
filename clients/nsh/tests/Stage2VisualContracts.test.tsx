@@ -95,7 +95,7 @@ test("compact anchored model & effort popovers float without shifting transcript
   // 独立推理强度触发器位于模型触发器右侧
   expect(effortBtn.x).toBeGreaterThanOrEqual(modelBtn.x + modelBtn.width - 1);
 
-  // 打开模型弹层：紧凑宽度、锚定在上方、不挤压聊天流或输入框、清晰显示选中勾选态
+  // 打开模型弹层：紧凑宽度、紧贴模型选择按钮上方，不挤压聊天流或输入框、清晰显示选中勾选态
   await app.press("id:composer.modelMenu");
   await app.waitFor("id:composer.modelPopover");
   await app.waitFor("id:composer.modelSelected.openai.gpt-5.4");
@@ -107,9 +107,21 @@ test("compact anchored model & effort popovers float without shifting transcript
   expect(popover.width).toBeGreaterThanOrEqual(300);
   expect(popover.width).toBeLessThanOrEqual(380);
   expect(popover.width).toBeLessThan(cardBefore.width);
-  expect(popover.y + popover.height).toBeLessThanOrEqual(modelBtn.y + 4);
-  expect(modelBtn.y - (popover.y + popover.height)).toBeLessThanOrEqual(24);
-  expect(Math.min(Math.abs(popover.x - modelBtn.x), Math.abs(popover.x + popover.width - (modelBtn.x + modelBtn.width)))).toBeLessThanOrEqual(24);
+  expect(Math.abs(modelBtn.y - (popover.y + popover.height) - 8)).toBeLessThanOrEqual(1);
+  expect(Math.abs(popover.x + popover.width - (modelBtn.x + modelBtn.width))).toBeLessThanOrEqual(1);
+  expect(app.accessibility("id:composer.provider.openai")?.selected).toBe(true);
+  expect(app.accessibility("id:composer.provider.anthropic")?.selected).toBe(false);
+  const first = app.layout("id:composer.modelGroup.openai")!;
+  const last = app.layout("id:composer.modelGroup.anthropic")!;
+  expect(app.count("id:composer.modelColumnDivider")).toBe(1);
+  const divider = app.layout("id:composer.modelColumnDivider")!;
+  expect(divider.y).toBe(first.y);
+  expect(divider.y + divider.height).toBe(last.y + last.height);
+  expect(divider.width).toBeLessThanOrEqual(1);
+  const provider = app.layout("id:composer.provider.openai")!;
+  const model = app.layout("id:composer.modelOption.openai.gpt-5.4")!;
+  expect(divider.x - provider.x - provider.width).toBeGreaterThanOrEqual(6);
+  expect(model.x - divider.x - divider.width).toBeGreaterThanOrEqual(6);
   expect(listAfterModel.y).toBe(listBefore.y);
   expect(listAfterModel.height).toBe(listBefore.height);
   expect(cardAfterModel.y).toBe(cardBefore.y);
@@ -124,9 +136,32 @@ test("compact anchored model & effort popovers float without shifting transcript
   const listAfterEffort = app.layout("id:chat.list")!;
   expect(listAfterEffort.height).toBe(listBefore.height);
 
-  await app.press("id:composer.effortOption.high");
+  await app.drag("id:composer.effortSlider >> role:adjustable", { x: 50 });
   await app.waitUntil(() => app.count("id:composer.effortPopover") === 0);
   await app.waitUntil(() => app.accessibility("id:composer.effortMenu")?.name.includes("High") === true);
+});
+
+test("Fast belongs to the effort picker and preserves the selected effort across tier changes", async () => {
+  const app = await open("./ComposerUIProbe.tsx", desktop);
+  await app.waitFor("id:composer.modelMenu");
+  await app.press("id:composer.modelMenu");
+  await app.waitFor("id:composer.modelSelected.openai.gpt-5.4");
+  expect(app.texts("id:composer.modelPopover").join("").includes("Fast")).toBe(false);
+  expect(app.count("id:composer.effortGroup")).toBe(0);
+  expect(app.count("id:composer.fastSwitch")).toBe(0);
+  await app.keyboard.press("escape");
+  await app.press("id:composer.effortMenu");
+  await app.waitFor("id:composer.effortPopover");
+  expect(app.texts("id:composer.effortPopover").join("")).toContain("GPT-5.4 · OpenAI");
+  expect(app.accessibility("id:composer.fastSwitch")?.selected).toBe(false);
+  await app.press("id:composer.fastSwitch");
+  await app.waitUntil(() => app.accessibility("id:composer.effortMenu")?.name.includes("Fast · Medium") === true);
+  expect(app.accessibility("id:composer.fastSwitch")?.selected).toBe(true);
+  expect(app.texts("id:composer.modelMenu").join("").includes("Fast")).toBe(false);
+  await app.press("id:composer.fastSwitch");
+  await app.waitUntil(() => app.accessibility("id:composer.fastSwitch")?.selected === false);
+  expect(app.accessibility("id:composer.effortMenu")?.name).toContain("Medium");
+  expect(app.accessibility("id:composer.effortMenu")?.name.includes("Fast")).toBe(false);
 });
 
 test("Models settings separates utility, primary, and isolated Danger Zone actions with consistent Disabled state", async () => {
@@ -182,10 +217,13 @@ test("editable user message exposes discoverable action bar and multi-turn rail 
   // 单轮会话保持极简，不显示轮次导轨
   expect(app.count("id:chat.rail")).toBe(0);
 
-  // 多轮会话自动展现可交互的右侧轮次导轨
   await app.press("id:probe.mode.busy");
-  await app.waitFor("id:chat.rail");
-  await app.waitFor("id:chat.rail.item.turn-c-running");
+  await app.waitFor("id:chat.turn/turn-c-running/a-c-2");
+  expect(app.count("id:chat.rail")).toBe(0);
+  await app.press("id:probe.mode.empty");
+  await app.waitFor("id:chat.rail.item.turn-c-4");
+  const dot = app.layout("id:chat.rail.dot.turn-c-1")!;
+  expect(dot.width).toBe(dot.height);
   const railRect = app.layout("id:chat.rail")!;
   expect(railRect.width).toBeGreaterThan(100);
   expect(railRect.height).toBeGreaterThan(200);

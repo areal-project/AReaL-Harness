@@ -1032,10 +1032,9 @@ export function ModelsPage(props: {
   activeProjectId?: () => string | undefined;
   initialView?: "provider" | "modelEditor" | "chatgpt";
 }) {
+  const scopeProject = () => props.projects().find(p => p.projectId === props.activeProjectId?.()) ?? props.projects()[0];
   const resolveTarget = (): SettingsTarget => {
-    const activeId = props.activeProjectId?.();
-    const list = props.projects();
-    const project = (activeId ? list.find((p) => p.projectId === activeId) : undefined) ?? list[0];
+    const project = scopeProject();
     const sourceId = props.ctx.sourceId?.() ?? project?.alias?.sourceId ?? "local";
     return {
       sourceId,
@@ -1685,6 +1684,9 @@ export function ModelsPage(props: {
         );
       }}
 
+      <Text testID="settings.models.scope" style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}>
+        {scopeProject() ? l("Project", "项目") + " · " + scopeProject()?.name : l("No project selected", "未选择项目")}
+      </Text>
       {/* 双栏 Provider / Model CRUD 工作台 */}
       <View
         testID="settings.models.workbench"
@@ -1834,7 +1836,9 @@ export function ModelsPage(props: {
                   ) : null}
 
                   <Separator />
-
+                  <Text role="header" style={{ fontSize: tokens.typography.micro, fontWeight: "600", color: palette.muted, paddingLeft: 4 }}>
+                    {l("Subscriptions", "订阅")}
+                  </Text>
                   <Button
                     selected={sel?.kind === "chatgpt"}
                     variant={sel?.kind === "chatgpt" ? "secondary" : "ghost"}
@@ -2263,7 +2267,7 @@ export function ModelsPage(props: {
                                 </Button>
                               ) : null}
                               <Button
-                                variant="default"
+                                variant={isDirty() ? "default" : "outline"}
                                 size="xs"
                                 testID="settings.models.saveProvider"
                                 disabled={!writable || locked || saving() || Boolean(conflict) || (!isDirty() && sel?.kind === "provider")}
@@ -2459,7 +2463,7 @@ export function ModelsPage(props: {
                                             ed.changeModel(m.id, direction);
                                             bumpEditor();
                                           }}>
-                                          <Icon icon={direction === "up" ? ChevronUp : ChevronDown} size={12} class={iconClassFor(scheme, "muted")} />
+                                          <Icon icon={direction === "up" ? ChevronUp : ChevronDown} size={15} class={iconClassFor(scheme, "default")} />
                                         </Button>
                                       )) : null}
                                       <SettingsSwitch

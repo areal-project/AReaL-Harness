@@ -2671,7 +2671,7 @@ export function AppShell(props: AppShellProps) {
           <Empty>
             <EmptyHeader>
               <Text style={{ fontSize: 26, fontWeight: "500", color: palette.text, textAlign: "center" }}>
-                {primaryProject ? tr("What should we build in {0} ?", primaryProject) : tr("What would you like to build?")}
+                {primaryProject ? tr("What should we build in {0}?", primaryProject) : tr("What would you like to build?")}
               </Text>
             </EmptyHeader>
             <EmptyContent>

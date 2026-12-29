@@ -180,7 +180,9 @@ export function DiagnosticsPage(props: {
         <SettingsRow
           testID="settings.diagnostics.service"
           title={props.ctx.copy().diagnostics.connectionStatus}
-          description={tr("starting {0} · {1}", service().starting ?? 0, service().busy ? tr("busy") : tr("idle"))}
+          description={(service().starting ?? 0) > 0 ? tr("Starting ({0})", service().starting ?? 0)
+            : service().connected ? [tr("Connected"), service().busy ? tr("Busy") : tr("Idle")].join(" · ")
+            : tr("Disconnected")}
           control={
             <Badge variant={service().connected ? "success" : "warning"}>
               {service().connected ? props.ctx.copy().enabled : props.ctx.copy().disabled}
@@ -245,7 +247,7 @@ export function DiagnosticsPage(props: {
               </Button>
               <Button
                 testID="settings.diagnostics.gc"
-                variant="destructive"
+                variant="outline"
                 size="xs"
                 disabled={!canWrite() || !hasProject() || idle() || !drainReadyForGc()}
                 onPress={() => confirmGcOpen.set(true)}
@@ -261,7 +263,8 @@ export function DiagnosticsPage(props: {
         <SettingsRow
           testID="settings.diagnostics.plugins"
           title={props.ctx.copy().diagnostics.pluginsGroup}
-          description={tr("{0} plugins · {1} unhealthy", plugins().length, unhealthyCount())}
+          description={plugins().length === 1 ? tr("1 plugin · {0} unhealthy", unhealthyCount())
+            : tr("{0} plugins · {1} unhealthy", plugins().length, unhealthyCount())}
           control={
             <Button
               testID="settings.diagnostics.doctor"

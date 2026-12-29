@@ -42,7 +42,7 @@ export function UsageStats(props: UsageProps) {
   return (
     <View style={{ gap: spacing.sm }}>
       <View style={{ flexDirection: "row", gap: spacing.sm }}>
-        <Stat id="activeTime" icon={Clock3} title={zh() ? "累计使用" : "Total time"} value={summary() ? formatDurationMs(summary()!.activeMs, props.ctx.locale()) : "—"} detail={summary() ? (zh() ? `${count(summary()?.activeDays)} 个活跃日` : `${count(summary()?.activeDays)} active days`) : ""} />
+        <Stat id="activeTime" icon={Clock3} title={zh() ? "活跃时长" : "Active time"} value={summary() ? formatDurationMs(summary()!.activeMs, props.ctx.locale()) : "—"} detail={summary() ? (zh() ? `${count(summary()?.activeDays)} 个活跃日` : `${count(summary()?.activeDays)} active days`) : ""} />
         <Stat id="streak" icon={Flame} title={zh() ? "连续使用" : "Current streak"} value={summary() ? (zh() ? `${summary()!.streak} 天` : `${summary()!.streak}d`) : "—"} detail={summary() ? (zh() ? `最长 ${summary()!.longestStreak} 天` : `Longest: ${summary()!.longestStreak}d`) : ""} />
         <Stat id="tokens" icon={Zap} title={copy().totalTokens} value={count(summary()?.tokens)} detail={summary() ? (zh() ? `${count(summary()?.reportedTurns)} 轮` : `${count(summary()?.reportedTurns)} turns`) : ""} />
       </View>
@@ -62,6 +62,12 @@ function axisLabel(n: number) {
     if (n >= divisor) return Number((n / divisor).toFixed(1)) + unit;
   }
   return String(Number(n.toPrecision(3)));
+}
+
+export function usageCeiling(max: number) {
+  if (max <= 0) return 1;
+  const unit = 10 ** Math.floor(Math.log10(max));
+  return ([1, 2, 4, 5, 8, 10].find(n => n * unit >= max) ?? 10) * unit;
 }
 
 export function UsageChart(props: UsageProps) {
@@ -120,6 +126,7 @@ export function UsageChart(props: UsageProps) {
         <If when={series().length > 0}>
           <View style={{ height: 170, paddingLeft: 48, paddingRight: spacing.sm, paddingTop: spacing.sm, paddingBottom: spacing.xl }}>
             <Plot testID="settings.usage.plot" style={{ flex: 1 }} data={series()} y={metric()}
+              yScale={{ type: "linear", domain: [0, usageCeiling(Math.max(...series().map(day => day[metric()])))] }}
               xScale={{ type: "band", paddingInner: 0.28, paddingOuter: 0.1 }}
               accessibilityLabel={title() + " · " + range() + "d"} accessibilityValue={{ text: readout() }}
               onHoverChange={e => hovered.set(e.index)}>
@@ -134,10 +141,10 @@ export function UsageChart(props: UsageProps) {
           </View>
         </If>
         <View testID="settings.usage.dayDetail" style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
-          <Button testID="settings.usage.previous" size="xs" variant="outline" disabled={index() <= 0}
+          <Button testID="settings.usage.previous" size="sm" style={{ minWidth: 32 }} variant="outline" disabled={index() <= 0}
             accessibilityLabel={copy().previousDay} onPress={() => selected.set(series()[index() - 1].date)}>‹</Button>
           <Text style={{ flex: 1, textAlign: "center", color: palette().text, fontSize: typography.meta }}>{readout()}</Text>
-          <Button testID="settings.usage.next" size="xs" variant="outline" disabled={index() >= series().length - 1}
+          <Button testID="settings.usage.next" size="sm" style={{ minWidth: 32 }} variant="outline" disabled={index() >= series().length - 1}
             accessibilityLabel={copy().nextDay} onPress={() => selected.set(series()[index() + 1].date)}>›</Button>
         </View>
       </View>

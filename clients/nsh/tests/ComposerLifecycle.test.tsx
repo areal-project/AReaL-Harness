@@ -83,7 +83,7 @@ test("effort configuration revision refreshes context for the same model", async
   await app.waitFor("id:composer.effortMenu");
   await app.press("id:probe.usage.ready");
   await app.press("id:composer.effortMenu");
-  await app.press("id:composer.effortOption.high");
+  await app.drag("id:composer.effortSlider >> role:adjustable", { x: 50 });
   await app.waitUntil(() => app.accessibility(meter)?.name.includes("42%") === true);
   expect(app.count(panel)).toBe(0);
 });
@@ -94,7 +94,7 @@ test("late initial inspection cannot roll back an acknowledged model configurati
   await app.press("id:finish");
   await app.waitUntil(() => app.count("id:composer.interrupt") === 0);
   await app.press("id:composer.effortMenu");
-  await app.press("id:composer.effortOption.high");
+  await app.drag("id:composer.effortSlider >> role:adjustable", { x: 50 });
   await app.waitUntil(() => app.accessibility("id:composer.effortMenu")?.name.includes("High") === true);
   await app.press("id:inspect");
   expect(app.accessibility("id:composer.effortMenu")?.name).toContain("High");

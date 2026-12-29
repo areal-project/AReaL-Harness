@@ -319,7 +319,7 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
                       {copy().navGroups[group.id]}
                     </Text>
                     {group.pages.map((pageId) => {
-                      const selected = activePage() === pageId;
+                      const selected = activePage() === pageId || (activePage() === "diagnostics" && pageId === "general");
                       const iconEntry = SETTINGS_PAGE_ICONS[pageId];
                       return (
                         <Button
@@ -390,7 +390,7 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
             flexShrink: 0,
           }}
         />
-        <Scroll testID="settings.shell.body.scroll" style={{ flex: 1 }} fadingEdgeLength={EDGE_FADE}>
+        <Scroll testID="settings.shell.body.scroll" style={{ flex: 1 }} fadingEdgeLength={{ ...EDGE_FADE, end: tokens.spacing.xl }}>
           <View
             style={{
               paddingTop: tokens.spacing.md,

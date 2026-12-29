@@ -70,7 +70,7 @@ test("the General language selector updates both windows in both directions", as
   await app.press("text:简体中文");
   await app.waitFor("text:新会话");
   await app.waitFor("text:模型设置");
-  for (const page of ["常规", "外观", "使用情况", "插件", "SnapShots", "浏览器", "工作树", "钩子",
+  for (const page of ["常规", "外观", "使用情况", "插件", "Snapshots", "浏览器", "工作树", "钩子",
     "模型设置", "会话配置", "云端", "数据飞轮", "手机连接", "Labs"]) {
     expect(app.texts()).toContain(page);
   }

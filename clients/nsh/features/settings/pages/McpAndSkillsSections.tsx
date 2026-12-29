@@ -126,6 +126,7 @@ function statusVariant(label: string): "success" | "warning" | "destructive" | "
   const lower = label.toLowerCase();
   if (lower.includes("connected") && !lower.includes("dis") && !lower.includes("partial")) return "success";
   if (lower.includes("failed") || lower.includes("problem")) return "destructive";
+  if (lower === "disconnected") return "warning";
   if (lower.includes("connecting")) return "info";
   if (lower.includes("sign in") || lower.includes("partial") || lower.includes("not applied") || lower.includes("refresh")) return "warning";
   return "secondary";
@@ -754,9 +755,9 @@ export function McpServersSection(props: {
                             </Button>
                           </View>
                         ) : null}
-                        <Button variant="outline" size="xs" testID={`settings.mcp.openPlugin.${r.owner}`} onPress={() => props.onOpenPlugin(r.owner)}>
+                        {!r.direct ? <Button variant="outline" size="xs" testID={`settings.mcp.openPlugin.${r.owner}`} onPress={() => props.onOpenPlugin(r.owner)}>
                           {l("Manage plugin", "管理插件")}
-                        </Button>
+                        </Button> : null}
                       </View>
                     </View>
                   );
@@ -1359,15 +1360,15 @@ export function SkillsSection(props: {
             return <Text style={{ fontSize: tokens.typography.meta, color: palette.muted, paddingVertical: tokens.spacing.sm }}>{tr("No skills found in this scope.")}</Text>;
           }
           return (
-            <View>
-              {rows.map((row, idx) => {
+            <View style={{ gap: tokens.spacing.sm }}>
+              {rows.map((row) => {
                 const isStandalone = row.scope === "user" || row.scope === "project";
                 const scopeCaption = row.scope === "plugin" ? `${tr("Plugin")} · ${row.pluginId?.split("@")[0] || row.id}`
                   : row.scope === "user" ? tr("User") : row.scope === "project" ? tr("Project") : tr("Task");
                 return (
                   <View testID={`settings.skills.item.${row.scope}.${row.id}`}
                     style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: tokens.spacing.md,
-                      paddingVertical: tokens.spacing.md, borderTopWidth: idx > 0 ? hairlineTokens(scheme).width : 0, borderTopColor: hairlineTokens(scheme).resting }}>
+                      padding: tokens.spacing.md, borderRadius: tokens.radius.md, backgroundColor: palette.surface }}>
                     <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: tokens.spacing.md }}>
                       <View style={{ width: 28, height: 28, borderRadius: tokens.radius.sm, backgroundColor: palette.surface, alignItems: "center", justifyContent: "center" }}>
                         <Icon icon={Layers} size={15} class={iconClassFor(scheme, "default")} />

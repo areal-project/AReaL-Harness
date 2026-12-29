@@ -375,6 +375,17 @@ function terminalFixture(stallWrite = false) {
   return { terminal, sockets, started: started.promise, params: { projectId: "project", guiOwned: true, requestId: crypto.randomUUID() } };
 }
 
+test("failed terminal ticket cannot leave a never-dispatched process waiting for cleanup", async () => {
+  const terminal = terminalWindow("project", {
+    current: () => true,
+    async localCall() { throw Error("Host response unavailable"); },
+  }, () => assert.fail("no socket before a ticket"));
+  await assert.rejects(terminal.write({
+    projectId: "project", guiOwned: true, requestId: crypto.randomUUID(), operation: "processStart",
+  }), error => error.notDispatched === true);
+  await terminal.settle();
+});
+
 test("terminal discards denied hello and settle interrupts a stalled output read", async () => {
   const { terminal, sockets, started, params } = terminalFixture();
   await assert.rejects(terminal.write(params), /denied/);

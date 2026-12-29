@@ -74,6 +74,7 @@ export function ComposerCandidateMenu(props: {
   trigger: () => ReturnType<typeof triggerAt>;
   items: () => Candidate[];
   activeIndex: () => number;
+  onHighlight: (index: number) => void;
   loading?: () => boolean;
   truncated?: () => boolean;
   noFiles?: () => boolean;
@@ -208,58 +209,68 @@ export function ComposerCandidateMenu(props: {
                       const ItemIcon = candidateIcon(item.kind, item.dir, item.id);
                       const detail = item.kind === "conversation" ? tr("Read this conversation on demand") : item.description ? statusText(item.description) : undefined;
                       return (
-                        <Button
-                          variant={isActive ? "secondary" : "ghost"}
-                          size="sm"
-                          testID={`composer.candidate.${item.kind}.${item.id}`}
-                          accessibilityLabel={item.label.replace(/\s+/g, " ")}
-                          onPress={() => props.onSelect(item)}
-                          style={{
-                            width: "100%", height: 32, overflow: "hidden",
-                            justifyContent: "space-between",
-                          }}
-                        >
-                          <View
+                        <View>
+                          {trig.symbol === "/" && item.kind === "skill" && list[idx - 1]?.kind !== "skill" ? (
+                            <Text testID="composer.candidate.skillsHeading" role="header"
+                              style={{ padding: tokens.spacing.sm, fontSize: tokens.typography.micro, fontWeight: "600", color: palette.muted }}>
+                              {tr("Skills")}
+                            </Text>
+                          ) : null}
+                          <Button
+                            accessibilityState={{ selected: isActive }}
+                            onMouseEnter={() => props.onHighlight(idx)}
+                            variant={isActive ? "secondary" : "ghost"}
+                            size="sm"
+                            testID={`composer.candidate.${item.kind}.${item.id}`}
+                            accessibilityLabel={item.label.replace(/\s+/g, " ")}
+                            onPress={() => props.onSelect(item)}
                             style={{
-                              flexDirection: "row",
-                              alignItems: "center",
-                              gap: 6,
-                              flex: 1,
+                              width: "100%", height: 32, overflow: "hidden",
+                              justifyContent: "space-between",
                             }}
                           >
-                            <Icon
-                              icon={ItemIcon}
-                              size={13}
-                              class={iconClassFor(scheme, isActive ? "default" : "muted")}
-                            />
-                            <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
-                              <Text
-                                style={{
-                                  flexShrink: 1, maxWidth: detail ? "50%" : "100%",
-                                  minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis",
-                                  fontSize: tokens.typography.meta,
-                                  fontWeight: isActive ? "600" : "400",
-                                  color: palette.text,
-                                }}
-                              >
-                                {item.kind === "command" ? `/${item.label}` : item.label.replace(/\s+/g, " ")}
-                              </Text>
-                              {detail ? (
+                            <View
+                              style={{
+                                flexDirection: "row",
+                                alignItems: "center",
+                                gap: 6,
+                                flex: 1,
+                              }}
+                            >
+                              <Icon
+                                icon={ItemIcon}
+                                size={13}
+                                class={iconClassFor(scheme, isActive ? "default" : "muted")}
+                              />
+                              <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
                                 <Text
                                   style={{
-                                    flex: 1, minWidth: 0,
-                                    fontSize: tokens.typography.micro,
-                                    color: palette.muted,
-                                    numberOfLines: 1,
-                                    textOverflow: "ellipsis",
+                                    flexShrink: 1, maxWidth: detail ? "50%" : "100%",
+                                    minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis",
+                                    fontSize: tokens.typography.meta,
+                                    fontWeight: isActive ? "600" : "400",
+                                    color: palette.text,
                                   }}
                                 >
-                                  {detail.replace(/\s+/g, " ")}
+                                  {item.kind === "command" ? `/${item.label}` : item.label.replace(/\s+/g, " ")}
                                 </Text>
-                              ) : null}
+                                {detail ? (
+                                  <Text
+                                    style={{
+                                      flex: 1, minWidth: 0,
+                                      fontSize: tokens.typography.micro,
+                                      color: palette.muted,
+                                      numberOfLines: 1,
+                                      textOverflow: "ellipsis",
+                                    }}
+                                  >
+                                    {detail.replace(/\s+/g, " ")}
+                                  </Text>
+                                ) : null}
+                              </View>
                             </View>
-                          </View>
-                        </Button>
+                          </Button>
+                        </View>
                       );
                     })}
                     {trig.symbol === "@" && props.noFiles?.() && !loading ? (
