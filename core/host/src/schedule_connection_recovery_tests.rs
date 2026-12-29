@@ -125,6 +125,7 @@ async fn boundary_with_launch(
                     let result=match value["method"].as_str().unwrap() {
                         "initialize"=>{initialized.set(initialized.get()+1);json!({"capabilities":{}})},
                         "areal/server/status" if model.is_some()=>json!({"configuration":{"modelRevision":model}}),
+                        "areal/capabilities" | "areal/task/host/ready"=>json!({}),
                         "areal/model/list"=>json!({"data":[{"providerId":"fixture","modelId":"fixture"}]}),
                         other=>panic!("unexpected shared request {other}"),
                     };
@@ -500,4 +501,131 @@ async fn ready_override_conflict_preserves_project_and_credentials() {
             assert!(host.slots.borrow()["project"].active_overrides.is_empty());
         })
         .await;
+}
+
+#[tokio::test]
+async fn retry_diagnostic_is_rate_limited() {
+    const CHILD: &str = "AREAL_TEST_SCHEDULE_RETRY_LOG";
+    if std::env::var_os(CHILD).is_some() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let fixture = boundary(Duration::ZERO).await;
+                let host = &fixture.host;
+                host.schedules.suppress("project", false).unwrap();
+                host.slots
+                    .borrow_mut()
+                    .get_mut("project")
+                    .unwrap()
+                    .registration
+                    .source = crate::ProjectSource::Gui {
+                    profile: host.home.join("profile"),
+                    legacy_project_id: "project".into(),
+                };
+                storage::write(
+                    &obsolete_marker(host).with_file_name("inputs.json"),
+                    &json!({"private-value":true}),
+                )
+                .unwrap();
+                let mut changes = host.changes.subscribe();
+                let worker = tokio::task::spawn_local(run(host.clone()));
+                for _ in 0..2 {
+                    tokio::time::timeout(Duration::from_secs(10), changes.changed())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert!(host.schedules.preparation_error("project").is_some());
+                }
+                worker.abort();
+            })
+            .await;
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["retry_diagnostic_is_rate_limited", "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let logs = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{logs}");
+    assert!(!logs.contains("private-value"));
+    let events = logs
+        .lines()
+        .filter_map(|line| line.split_once(" [schedule_connection] "))
+        .map(|(timestamp, event)| {
+            chrono::DateTime::parse_from_rfc3339(timestamp).unwrap();
+            serde_json::from_str::<Value>(event).unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["event"], "retry");
+    assert_eq!(events[0]["projectId"], "project");
+    uuid::Uuid::parse_str(events[0]["generation"].as_str().unwrap()).unwrap();
+    assert_eq!(events[0]["cause"], "invalidJson");
+    assert_eq!(events[0]["backoffMs"], 5000);
+}
+
+fn obsolete_marker(host: &Host) -> PathBuf {
+    let directory = host
+        .home
+        .join("host/launch")
+        .join(storage::digest(b"project"));
+    storage::private_dir(&directory).unwrap();
+    directory.join("schedule-refresh.json")
+}
+
+#[tokio::test]
+async fn obsolete_refresh_never_blocks_ready_or_handoff() {
+    tokio::task::LocalSet::new().run_until(async {
+        for drained in [false, true] {
+            let fixture = boundary(Duration::ZERO).await;
+            let host = &fixture.host;
+            host.schedules.suppress("project", false).unwrap();
+            let generation = &fixture.service.identity.generation;
+            let path = obsolete_marker(host);
+            let workspace = &fixture.service.identity.workspace;
+            let inputs = LaunchInputs {
+                workspace: workspace.clone(), cwd: workspace.clone(), config_home: host.home.clone(),
+                homedir: None, config_path: None, deployment_path: None, schedule_preparation: None,
+                environment: Default::default(), credential_names: vec![], options: Default::default(),
+            };
+            storage::write(&path, &json!({
+                "requestId":uuid::Uuid::new_v4(), "stopRequestId":uuid::Uuid::new_v4(),
+                "drained":drained, "previousGeneration":"retired", "submitted":["unknown-plugin"],
+                "inputs":inputs, "plugins":[]
+            })).unwrap();
+            let outside = host.home.join("outside");
+            storage::private_dir(&outside).unwrap();
+            let untouched = outside.join("schedule-refresh.json");
+            std::fs::write(&untouched, "preserve").unwrap();
+            std::os::unix::fs::symlink(&outside, host.home.join("host/launch/link")).unwrap();
+            let worker = tokio::task::spawn_local(run(host.clone()));
+            tokio::time::timeout(Duration::from_secs(4), host.schedules.connections.ready(host, "project", generation))
+                .await.expect("obsolete refresh must not delay connection").unwrap();
+            assert!(!path.exists());
+            assert_eq!(std::fs::read_to_string(untouched).unwrap(), "preserve");
+            assert_eq!(fixture.initialized.get(), 1);
+            // 无法清理的同名路径也不能使普通唤醒跳过在途的空闲停止。
+            std::fs::create_dir(&path).unwrap();
+            let stop = host.install_live_idle_stop("project", &uuid::Uuid::new_v4().to_string(), generation).unwrap();
+            let activation = host.activate_project_normal("project", tokio::time::Instant::now() + Duration::from_secs(4));
+            tokio::pin!(activation);
+            assert!(futures_util::poll!(&mut activation).is_pending());
+            drop(stop);
+            assert!(matches!(activation.await.unwrap(), ActivationOutcome::Ready { service_generation, .. } if &service_generation == generation));
+            // 旧代正在等待连接时观察到换代，原请求必须能衔接已就绪的实际代际。
+            let install = |service| host.slots.borrow_mut().get_mut("project").unwrap().service = Some(service);
+            let mut prior = fixture.service.clone();
+            prior.identity.generation = "retired".into();
+            install(prior);
+            let handoff = host.activate_project_normal("project", tokio::time::Instant::now() + Duration::from_secs(4));
+            tokio::pin!(handoff);
+            assert!(futures_util::poll!(&mut handoff).is_pending());
+            install(fixture.service.clone());
+            host.changed();
+            assert!(matches!(handoff.await.unwrap(), ActivationOutcome::Ready { service_generation, .. } if &service_generation == generation));
+            assert_eq!(fixture.initialized.get(), 1);
+            worker.abort();
+            let _ = worker.await;
+        }
+    }).await;
 }

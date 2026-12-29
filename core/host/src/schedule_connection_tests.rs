@@ -1114,7 +1114,7 @@ async fn authenticated_socket_multiplexes_nested_prepare_reads_and_rejects_deskt
     }).await;
 }
 #[tokio::test(flavor = "current_thread")]
-async fn refresh_records_drain_and_original_maintenance_stop_before_activation() {
+async fn refresh_drains_and_waits_for_original_maintenance_stop_before_activation() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -1145,9 +1145,10 @@ async fn refresh_records_drain_and_original_maintenance_stop_before_activation()
                 credential_names: vec![],
                 options: Default::default(),
             };
-            let path = refresh_path(&host, "project");
-            storage::private_dir(path.parent().unwrap()).unwrap();
-            storage::write(&path.parent().unwrap().join("inputs.json"), &inputs).unwrap();
+            let directory_inputs = host.home.join("host/launch").join(storage::digest(b"project"));
+            storage::private_dir(&directory_inputs).unwrap();
+            storage::write(&directory_inputs.join("inputs.json"), &inputs).unwrap();
+            let marker = directory_inputs.join("schedule-refresh.json");
             let observed_host = host.clone();
             let server = tokio::task::spawn_local(async move {
                 let (stream, _) = listener.accept().await.unwrap();
@@ -1155,34 +1156,19 @@ async fn refresh_records_drain_and_original_maintenance_stop_before_activation()
                 for method in [
                     "initialize",
                     "areal/server/status",
-                    "areal/plugin/mcp/list",
                     "areal/server/drain",
                 ] {
                     let request = receive(&mut socket).await;
                     assert_eq!(request["method"], method);
                     let result = match method {
                         "areal/server/status" => json!({"restartSafe":true}),
-                        "areal/plugin/mcp/list" => json!({"data":[]}),
                         "areal/server/drain" => {
                             assert_eq!(
                                 request["params"],
                                 json!({"strategy":"wait","timeoutMs":5000})
                             );
-                            let captured: Refresh =
-                                storage::read(&refresh_path(&observed_host, "project")).unwrap();
-                            assert!(!captured.drained);
-                            assert!(
-                                observed_host
-                                    .receipt(&captured.stop_request_id)
-                                    .unwrap()
-                                    .is_none()
-                            );
-                            assert!(
-                                observed_host
-                                    .receipt(&captured.request_id)
-                                    .unwrap()
-                                    .is_none()
-                            );
+                            assert!(!marker.exists());
+                            assert!(observed_host.pending_operations("project").unwrap().is_empty());
                             json!({"restartSafe":true})
                         }
                         _ => json!({}),
@@ -1198,11 +1184,14 @@ async fn refresh_records_drain_and_original_maintenance_stop_before_activation()
             candidate.environment.insert("AREAL_HARNESS_TOOL_EXTENSIONS".into(), host.home.join("immutable-hooks.json").to_string_lossy().into_owned());
             candidate.options.history_only = true;
             *session.refresh_inputs.borrow_mut() = Some(candidate.clone());
-            let mut refresh = capture_refresh(&host, &session).await.unwrap();
+            let refresh = drain_refresh(&host, &session).await.unwrap();
             assert_eq!(serde_json::to_value(&refresh.inputs).unwrap(), serde_json::to_value(&candidate).unwrap());
-            let saved: LaunchInputs = storage::read(&path.parent().unwrap().join("inputs.json")).unwrap();
-            assert_eq!(serde_json::to_value(saved).unwrap(), serde_json::to_value(&inputs).unwrap(), "candidate cannot overwrite running generation launch inputs before the journaled restart");
-            assert!(refresh.drained);
+            let saved: LaunchInputs = storage::read(&directory_inputs.join("inputs.json")).unwrap();
+            assert_eq!(serde_json::to_value(saved).unwrap(), serde_json::to_value(&inputs).unwrap(), "candidate cannot overwrite running generation launch inputs before the controlled restart");
+            let stop_id = refresh.stop_request_id.clone();
+            let request_id = refresh.request_id.clone();
+            let previous = refresh.previous_generation.clone();
+            assert!(!directory_inputs.join("schedule-refresh.json").exists());
             session.close();
             server.await.unwrap();
             storage::write_stop_receipt(
@@ -1223,51 +1212,40 @@ async fn refresh_records_drain_and_original_maintenance_stop_before_activation()
                 },
             )
             .unwrap();
-            assert!(restart(&host, "project", &mut refresh).await.is_err());
+            assert!(restart(&host, "project", refresh).await.is_err());
             assert!(!host.schedules.suppressed("project"));
-            let stop = host.receipt(&refresh.stop_request_id).unwrap().unwrap();
+            let stop = host.receipt(&stop_id).unwrap().unwrap();
             assert_eq!(stop.receipt["state"], "blocked");
             assert_eq!(stop.receipt["strategy"], "cancel");
-            assert_eq!(
-                stop.receipt["serviceGeneration"],
-                refresh.previous_generation
-            );
-            assert!(host.receipt(&refresh.request_id).unwrap().is_none());
-            let before =
-                std::fs::read(wire::operation_path(&host.home, &refresh.stop_request_id)).unwrap();
-            assert!(restart(&host, "project", &mut refresh).await.is_err());
-            assert_eq!(
-                std::fs::read(wire::operation_path(&host.home, &refresh.stop_request_id)).unwrap(),
-                before
-            );
-            assert!(host.receipt(&refresh.request_id).unwrap().is_none());
+            assert_eq!(stop.receipt["serviceGeneration"], previous);
+            assert!(host.receipt(&request_id).unwrap().is_none());
+            let before = std::fs::read(wire::operation_path(&host.home, &stop_id)).unwrap();
+            assert_eq!(host.reconcile(&stop_id).await.unwrap().unwrap()["state"], "blocked");
+            assert_eq!(std::fs::read(wire::operation_path(&host.home, &stop_id)).unwrap(), before);
+            assert!(host.receipt(&request_id).unwrap().is_none());
+            assert!(!directory_inputs.join("schedule-refresh.json").exists());
         })
         .await;
 }
-#[tokio::test(flavor = "current_thread")]
-async fn cold_slot_refresh_waits_for_original_generation_leases_without_cleanup_receipt() {
+
+#[tokio::test]
+async fn refresh_cannot_stop_a_successor_after_the_original_drain() {
     let root = tempfile::tempdir().unwrap();
     let host = super::super::schedules::tests::fixture(root.path());
     let registration = host.slots.borrow()["project"].registration.clone();
     storage::private_dir(&registration.data_dir).unwrap();
-    let mut original = service(&host, "ws://127.0.0.1:1/".into());
-    original.identity.service_id = Host::service_id(&registration);
-    original.identity.generation = uuid::Uuid::new_v4().to_string();
-    original.owner = Some(Owner::Host {
-        host_id: host.identity.host_id.clone(),
-        generation: "previous-host".into(),
-    });
-    let directory = storage::registry(&host.home, &original.identity.service_id).unwrap();
+    let mut successor = service(&host, "ws://127.0.0.1:1/".into());
+    successor.identity.service_id = Host::service_id(&registration);
+    successor.identity.generation = uuid::Uuid::new_v4().to_string();
+    let directory = storage::registry(&host.home, &successor.identity.service_id).unwrap();
     storage::private_dir(&directory).unwrap();
-    storage::write(&directory.join("service.json"), &original).unwrap();
-    host.slots.borrow_mut().get_mut("project").unwrap().service = None;
-    let mut refresh = Refresh {
-        request_id: uuid::Uuid::new_v4().to_string(),
-        stop_request_id: uuid::Uuid::new_v4().to_string(),
-        previous_generation: original.identity.generation.clone(),
-        drained: false,
-        submitted: Default::default(),
-        plugins: vec![],
+    storage::write(&directory.join("service.json"), &successor).unwrap();
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let stop_id = uuid::Uuid::new_v4().to_string();
+    let refresh = DrainedRefresh {
+        request_id: request_id.clone(),
+        stop_request_id: stop_id.clone(),
+        previous_generation: uuid::Uuid::new_v4().to_string(),
         inputs: LaunchInputs {
             workspace: registration.workspace.clone(),
             cwd: registration.workspace,
@@ -1281,97 +1259,13 @@ async fn cold_slot_refresh_waits_for_original_generation_leases_without_cleanup_
             options: Default::default(),
         },
     };
-    let path = refresh_path(&host, "project");
-    storage::private_dir(path.parent().unwrap()).unwrap();
-    storage::write(&path, &refresh).unwrap();
-    let lease = storage::open_private(&registration.data_dir.join("owner.lock"), true).unwrap();
-    fs2::FileExt::try_lock_exclusive(&lease).unwrap();
-    assert!(restart(&host, "project", &mut refresh).await.is_err());
-    assert!(!refresh.drained);
-    assert!(host.receipt(&refresh.stop_request_id).unwrap().is_none());
-    drop(lease);
-    let mut successor = original.clone();
-    successor.identity.generation = uuid::Uuid::new_v4().to_string();
-    storage::write(&directory.join("service.json"), &successor).unwrap();
-    assert!(restart(&host, "project", &mut refresh).await.is_err());
-    assert!(!refresh.drained);
-    assert!(host.receipt(&refresh.stop_request_id).unwrap().is_none());
-    storage::write(&directory.join("service.json"), &original).unwrap();
-    assert!(restart(&host, "project", &mut refresh).await.is_err());
-    assert!(refresh.drained);
-    let stop = host.receipt(&refresh.stop_request_id).unwrap().unwrap();
-    assert_eq!(stop.receipt["state"], "completed");
+    let error = restart(&host, "project", refresh).await.unwrap_err();
     assert_eq!(
-        stop.receipt["serviceGeneration"],
-        original.identity.generation
+        error.downcast_ref::<wire::Error>().unwrap().code,
+        "generationMismatch"
     );
-    assert!(!host.schedules.suppressed("project"));
-    assert!(host.receipt(&refresh.request_id).unwrap().is_some());
-    assert!(activation_pending(&host, "project").await.unwrap());
-    let mut completed = host.receipt(&refresh.request_id).unwrap().unwrap();
-    completed.receipt["state"] = json!("completed");
-    completed.receipt["result"] = json!({"service":original});
-    storage::write(
-        &wire::operation_path(&host.home, &refresh.request_id),
-        &completed,
-    )
-    .unwrap();
-    host.slots.borrow_mut().get_mut("project").unwrap().service = None;
-    let original_receipt =
-        std::fs::read(wire::operation_path(&host.home, &refresh.request_id)).unwrap();
-    assert!(!activation_pending(&host, "project").await.unwrap());
-    assert!(restart(&host, "project", &mut refresh).await.is_err());
-    assert_eq!(
-        std::fs::read(wire::operation_path(&host.home, &refresh.request_id)).unwrap(),
-        original_receipt
-    );
-    assert!(refresh_path(&host, "project").exists());
-}
-#[tokio::test(flavor = "current_thread")]
-async fn restore_reconciles_old_generation_receipt_but_requires_current_live_connection() {
-    tokio::task::LocalSet::new().run_until(async {
-        let root = tempfile::tempdir().unwrap();
-        let host = Rc::new(super::super::schedules::tests::fixture(root.path()));
-        let registration = host.slots.borrow()["project"].registration.clone();
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let service = service(&host, format!("ws://{}/", listener.local_addr().unwrap()));
-        let old_request = "refresh-old-plugin-0".to_owned();
-        let mut refresh = Refresh {
-            request_id: "refresh".into(), stop_request_id: "stop".into(), previous_generation: "old".into(), drained: true,
-            submitted: [old_request.clone()].into(), plugins: vec![json!({"pluginId":"fixture@local","installedDigest":"digest"})],
-            inputs: LaunchInputs { workspace: registration.workspace.clone(), cwd: registration.workspace, config_home: host.home.clone(), homedir: None, config_path: None, deployment_path: None, schedule_preparation: None, environment: BTreeMap::new(), credential_names: vec![], options: Default::default() },
-        };
-        storage::private_dir(refresh_path(&host, "project").parent().unwrap()).unwrap();
-        let server = tokio::task::spawn_local(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-            let initialize = receive(&mut socket).await;
-            send(&mut socket, json!({"id":initialize["id"],"result":{}})).await;
-            let old = receive(&mut socket).await;
-            assert_eq!(old["method"], "areal/request/read");
-            assert_eq!(old["params"]["requestId"], old_request);
-            send(&mut socket, json!({"id":old["id"],"result":{"data":[{"status":"completed"}]}})).await;
-            let lookup = receive(&mut socket).await;
-            assert_eq!(lookup["method"], "areal/request/read");
-            assert_eq!(lookup["params"]["requestId"], "refresh-first-plugin-0");
-            send(&mut socket, json!({"id":lookup["id"],"result":{"data":[]}})).await;
-            let mutation = receive(&mut socket).await;
-            assert_eq!(mutation["method"], "areal/plugin/connection");
-            assert_eq!(mutation["params"]["requestId"], "refresh-first-plugin-0");
-            send(&mut socket, json!({"id":mutation["id"],"result":{}})).await;
-            let current = receive(&mut socket).await;
-            assert_eq!(current["method"], "areal/plugin/mcp/list");
-            send(&mut socket, json!({"id":current["id"],"result":{"data":[{"pluginId":"fixture@local","installedDigest":"digest","trusted":true,"state":"disconnected"}]}})).await;
-            let _ = socket.next().await;
-        });
-        let session = connect(host.clone(), "project", service).await.unwrap();
-        assert!(restore(&host, &session, &mut refresh).await.is_err());
-        assert!(refresh.submitted.contains("refresh-old-plugin-0"));
-        assert!(refresh.submitted.contains("refresh-first-plugin-0"));
-        assert!(refresh_path(&host, "project").exists());
-        session.close();
-        server.await.unwrap();
-    }).await;
+    assert!(host.receipt(&stop_id).unwrap().is_none());
+    assert!(host.receipt(&request_id).unwrap().is_none());
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -1454,16 +1348,19 @@ async fn idle_retirement_avoids_spurious_error_and_late_guard_preserves_successo
                 true,
                 Some("gen-2")
             ));
-            // 调度资源刷新存在未完成日志时，stopped 不属于正常退役，必须保留刷新恢复与错误记录。
-            storage::private_dir(refresh_path(&host, "project").parent().unwrap()).unwrap();
-            std::fs::write(refresh_path(&host, "project"), "{}").unwrap();
-            assert!(!is_expected_retirement(
+            // 旧版文件即使无法解析，也不能把正常退役变成永久重试。
+            let directory = host
+                .home
+                .join("host/launch")
+                .join(storage::digest(b"project"));
+            storage::private_dir(&directory).unwrap();
+            std::fs::write(directory.join("schedule-refresh.json"), "{").unwrap();
+            assert!(is_expected_retirement(
                 &host,
                 "project",
                 true,
                 Some("gen-2")
             ));
-            std::fs::remove_file(refresh_path(&host, "project")).unwrap();
 
             new_session.close();
             core.abort();
