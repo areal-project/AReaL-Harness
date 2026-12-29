@@ -262,6 +262,7 @@ impl Engine {
                                     steer,
                                     limit: *limit,
                                     response,
+                                    rejection: None,
                                 },
                             )
                             .await

@@ -528,6 +528,7 @@ impl Engine {
                         .side_only(request.workspace_access == "readOnly"),
                     host: None,
                     schedule_host: None,
+                    swarm_host: Default::default(),
                 },
                 None,
             );
@@ -815,6 +816,7 @@ impl Engine {
                         registry,
                         host,
                         schedule_host: None,
+                        swarm_host: Default::default(),
                     },
                     None,
                 );

@@ -2,6 +2,73 @@
 use super::*;
 
 impl Engine {
+    pub async fn bind_swarm_host(
+        &self,
+        thread_id: &str,
+        host: Arc<dyn crate::tools::DynamicToolHost>,
+        sequence: u64,
+        tools: Option<Vec<areal_protocol::ToolDefinition>>,
+    ) -> Result<Value> {
+        use crate::tools::{Backend, Registry, SwarmHost};
+        self.wait_for_deployment_mcp().await?;
+        let cell = self.cell(thread_id).await?;
+        let mut state = cell.state.lock().await;
+        let thread = &state.thread;
+        let mut bindings = cell.bindings.write().await;
+        if host.identity() != "desktop-owner"
+            || host.is_closed()
+            || sequence < bindings.swarm_host.sequence
+        {
+            return Err(Error::Conflict);
+        }
+        let result = json!({"threadId":thread_id,"hostGeneration":host.id()});
+        let next = if let Some(tools) = tools {
+            if state.active.is_some()
+                || state.poisoned
+                || thread.is_side()
+                || thread.parent_thread_id.is_some()
+                || thread.desktop.as_ref().is_some_and(|data| data.archived)
+            {
+                return Err(Error::Conflict);
+            }
+            let fork = matches!(
+                thread.conversation,
+                Some(areal_protocol::Conversation::Fork { .. })
+            );
+            let mut registry = Registry::default();
+            for tool in tools {
+                if !matches!(
+                    tool.name.as_str(),
+                    "board_read" | "board_post" | "swarm_wait" | "swarm_manage"
+                ) || bindings.registry.get(&tool.name).is_ok()
+                {
+                    return Err(invalid("invalid or conflicting Swarm tool"));
+                }
+                if !fork || tool.name != "swarm_manage" {
+                    registry.insert(tool, Backend::Swarm).map_err(invalid)?;
+                }
+            }
+            Some(Arc::new(SwarmHost {
+                host,
+                registry,
+                revoked: CancellationToken::new(),
+            }))
+        } else {
+            if !bindings.swarm().is_some_and(|b| b.host.id() == host.id()) {
+                return Err(Error::Conflict);
+            }
+            None
+        };
+        // 绑定不落盘、不继承。撤销只取消此线程的回调，不关闭同连接上的其他工具。
+        if let Some(old) = bindings.swarm_host.binding.take() {
+            old.revoked.cancel();
+        }
+        bindings.swarm_host.sequence = sequence;
+        bindings.swarm_host.binding = next;
+        crate::prompt_prediction::invalidate(&mut state);
+        Ok(result)
+    }
+
     pub async fn set_thread_tools(
         self: &Arc<Self>,
         request: SetThreadTools,
@@ -63,6 +130,14 @@ impl Engine {
                     .find(|tool| tool.name == "browser_v1")
             {
                 return Err(invalid("cannot change desktop-managed tool: browser_v1"));
+            }
+            if bindings.swarm().is_some_and(|b| {
+                request
+                    .dynamic_tools
+                    .iter()
+                    .any(|t| b.registry.get(&t.name).is_ok())
+            }) {
+                return Err(Error::Conflict);
             }
             let mut candidate = thread.clone();
             candidate.dynamic_tools = request.dynamic_tools;

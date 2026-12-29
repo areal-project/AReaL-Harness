@@ -510,6 +510,14 @@ async fn cleanup_continues_after_response_deadline_and_updates_original_receipt(
                     let suffix = scope_id.strip_prefix("scope-").unwrap_or("0");
                     json!({"processId":format!("native-{suffix}"),"scopeId":scope_id,"state":"running"})
                 }
+                // 进程不会自然退出，后台等待不能阻塞后续的 Scope 撤销与关闭确认。
+                "process.wait"
+                    if request["params"]["processId"]
+                        .as_str()
+                        .is_some_and(|id| id.starts_with("native-")) =>
+                {
+                    continue;
+                }
                 "scope.revoke" | "scope.waitClosed" => {
                     peer_observed
                         .lock()

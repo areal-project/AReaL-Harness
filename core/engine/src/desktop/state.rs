@@ -333,6 +333,7 @@ impl Engine {
                     registry: engine.registry.clone(),
                     host: None,
                     schedule_host: None,
+                    swarm_host: Default::default(),
                 },
                 None,
             );
@@ -1405,6 +1406,14 @@ impl Engine {
         let can_request =
             crate::permissions::can_request_permissions(Some(config), thread, cell.research);
         let mut definitions = bindings.registry.definitions(can_request);
+        if let Some(swarm) = bindings.swarm() {
+            // 延迟发布的工具可能与既有绑定同名，菜单和 Bindings::tool 保持同一优先级。
+            definitions.extend(swarm.registry.definitions(false).into_iter().filter(|d| {
+                d["function"]["name"]
+                    .as_str()
+                    .is_some_and(|name| bindings.registry.get(name).is_err())
+            }));
+        }
         let core_names: Vec<_> = crate::desktop::definitions()
             .into_iter()
             .map(|d| d.name)
@@ -1463,7 +1472,7 @@ impl Engine {
                     .as_ref()
                     .is_none_or(|a| a.iter().any(|n| n == name))
                 && (!config.read_only
-                    || bindings.registry.get(name).is_ok_and(|t| {
+                    || bindings.tool(name).is_ok_and(|t| {
                         crate::agents::read_only_tool(name, &t.backend)
                             || matches!(
                                 t.backend,
@@ -1569,6 +1578,7 @@ impl Engine {
         let thread = state.thread.clone();
         let active_turn_id = state.active.as_ref().map(|active| active.id.clone());
         drop(state);
+        let live_processes = self.live_process_count(&thread).await;
         let definitions = self
             .authorized_tools(&cell, &config, thread.desktop.is_some(), &thread)
             .await;
@@ -1598,6 +1608,7 @@ impl Engine {
         Ok(
             json!({"modelName":model_metadata.as_ref().map(|(name, _)| name),"resolvedParameters":model_metadata.map(|(_, parameters)| super::catalog::merge_model_parameters(config.parameters.clone(), parameters)),"threadId":thread_id,"sessionId":thread.session_id,"parentThreadId":thread.parent_thread_id,
             "activeTurnId":active_turn_id,"configuration":config,
+            "activeManagedProcessCount":live_processes,"hasLiveManagedProcesses":live_processes > 0,
             "instructionSnapshot":thread.turns.last().and_then(|t|t.instruction_snapshot.as_ref()),"instructionSources":["runtime/defaultOrClientSystem","profile","childTask","clientAppend","workspace/AGENTS.md"],"tools":tools,"headlessTools":headless_tools,"authorizedToolNames":authorized_names,"loadedSkills":thread.desktop.as_ref().map(|d| &d.loaded_skills),
             "contextCheckpoint":thread.context_checkpoint,"usage":thread.turns.last().and_then(|t| t.usage.as_ref()),
             "usageKnown":thread.turns.last().is_some_and(|t| t.usage.is_some()),

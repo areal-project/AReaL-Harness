@@ -533,9 +533,36 @@ pub(crate) struct Bindings {
     pub registry: Registry,
     pub host: Option<Arc<dyn DynamicToolHost>>,
     pub schedule_host: Option<Arc<dyn DynamicToolHost>>,
+    pub swarm_host: SwarmSlot,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct SwarmSlot {
+    pub sequence: u64,
+    pub binding: Option<Arc<SwarmHost>>,
+}
+
+pub(crate) struct SwarmHost {
+    pub host: Arc<dyn DynamicToolHost>,
+    pub registry: Registry,
+    pub revoked: CancellationToken,
 }
 
 impl Bindings {
+    pub(crate) fn swarm(&self) -> Option<&Arc<SwarmHost>> {
+        self.swarm_host
+            .binding
+            .as_ref()
+            .filter(|b| !b.revoked.is_cancelled() && !b.host.is_closed())
+    }
+
+    pub(crate) fn tool(&self, name: &str) -> anyhow::Result<Arc<registry::RegisteredTool>> {
+        self.registry.get(name).or_else(|error| match self.swarm() {
+            Some(binding) => binding.registry.get(name),
+            None => Err(error),
+        })
+    }
+
     pub(crate) fn can_start_without_tool_host(&self) -> bool {
         self.schedule_host
             .as_ref()
@@ -1008,6 +1035,7 @@ pub(super) enum ToolOrigin<'a> {
         steer: &'a mpsc::Receiver<bool>,
         limit: usize,
         response: &'a mut trajectory::PendingResponse,
+        rejection: Option<rt::Error>,
     },
 }
 
@@ -1078,13 +1106,14 @@ impl Engine {
                 };
             }
             let version_baseline = active.handles.snapshot_version_seq();
-            let (nested, model_response) = match origin {
-                ToolOrigin::Direct => (None, None),
-                ToolOrigin::Nested(nested) => (Some(nested), None),
+            let (nested, model_response, rejection) = match origin {
+                ToolOrigin::Direct => (None, None, None),
+                ToolOrigin::Nested(nested) => (Some(nested), None, None),
                 ToolOrigin::Model {
                     steer,
                     limit,
                     response,
+                    rejection,
                 } => {
                     // 与 steer 入队共用 Thread 锁；已被替代的调用不能派发或占用额度。
                     anyhow::ensure!(steer.is_empty(), ResponseSteered);
@@ -1094,7 +1123,7 @@ impl Engine {
                     );
                     self.reserve_agent_tool_call(cell)?;
                     active.tool_calls += 1;
-                    (None, Some(response))
+                    (None, Some(response), rejection)
                 }
             };
             active.tools.spawn(
@@ -1107,6 +1136,7 @@ impl Engine {
                         remaining,
                         nested,
                         version_baseline,
+                        rejection,
                     ))
                     .catch_unwind()
                     .await
@@ -1136,6 +1166,7 @@ impl Engine {
         remaining_output: usize,
         nested: Option<NestedCall>,
         version_baseline: u64,
+        rejection: Option<rt::Error>,
     ) -> anyhow::Result<usize> {
         let (session_id, turn_id, turn_number) = {
             let state = cell.state.lock().await;
@@ -1198,6 +1229,7 @@ impl Engine {
                 remaining_output,
                 nested,
                 version_baseline,
+                rejection,
             ))
             .await
         }
@@ -1223,6 +1255,7 @@ impl Engine {
         remaining_output: usize,
         nested: Option<NestedCall>,
         version_baseline: u64,
+        rejection: Option<rt::Error>,
     ) -> anyhow::Result<usize> {
         let (parent_call_id, program_budget) = match nested {
             Some(n) => (Some(n.parent_call_id), n.program_budget),
@@ -1240,11 +1273,13 @@ impl Engine {
                 rt::ErrorCode::Conflict,
                 "WORKSPACE_CHANGED_BEFORE_EXECUTION: this call was NOT executed. A previous call from this response observed a shared workspace conflict. Inspect that receipt and current inputs before a new decision; no mutation was replayed.",
             ))
+        } else if rejection.is_some() {
+            rejection
         } else {
             self.goal_tool_guard(cell, &call.name).await?
         };
         let bindings = cell.bindings.read().await.clone();
-        let entry = bindings.registry.get(&call.name);
+        let entry = bindings.tool(&call.name);
         let skill_load = skill::is_core_skill_load(&bindings, &call.name);
         let native_metadata = entry
             .as_ref()
@@ -1287,9 +1322,12 @@ impl Engine {
         {
             anyhow::bail!("WORKSPACE_READ_UNAVAILABLE");
         }
-        let coordination = entry
-            .as_ref()
-            .is_ok_and(|e| matches!(e.backend, Backend::Coordination | Backend::Core));
+        let coordination = entry.as_ref().is_ok_and(|e| {
+            matches!(
+                e.backend,
+                Backend::Coordination | Backend::Core | Backend::Swarm
+            )
+        });
         // 协调/等待不持工作区锁；独占子作者的工具复用整个Turn的写租约。
         let exclusive = cell
             .state
@@ -1401,6 +1439,7 @@ impl Engine {
                             Backend::Core => "core",
                             Backend::Command(_) => "command",
                             Backend::Client => "client",
+                            Backend::Swarm => "swarm",
                             Backend::Mcp(_) => "mcp",
                             Backend::Plugin(_) => "plugin",
                         }
@@ -1495,6 +1534,7 @@ impl Engine {
                 item_id: &item_id,
                 thread_id: &thread_id,
                 turn_id: &turn_id,
+                swarm: bindings.swarm_host.binding,
                 host: bindings.host,
                 entry: entry.unwrap(),
                 remaining_output,

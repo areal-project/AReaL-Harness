@@ -247,6 +247,9 @@ impl Engine {
                 let is_tty = request.tty;
                 let process=runtime.client.start(rt::StartProcess{required_read_path:None,operation_id:record.operation_id.clone(),scope_id:scope.scope_id,argv:request.argv,cwd,env:BTreeMap::new(),tty:is_tty,pipe_stdin:!is_tty,detach:false,limits:rt::LimitRequest{wall_time_ms:request.timeout_ms,..Default::default()}}).await.map_err(invalid)?;
                 engine.edit_process(&cell,&record.id,|p|{p.process_id=Some(process.process_id.clone());p.state="running".into();}).await?;
+                if request.lifetime != "turn" {
+                    engine.watch_process_exit(cell.clone(),runtime.client.clone(),process.process_id.clone());
+                }
                 if is_tty {
                     engine.desktop.mark_tty_process(&record.id);
                 }
@@ -262,6 +265,55 @@ impl Engine {
             Ok(json!({"id":record.id,"runtimeEpoch":record.runtime_epoch}))
         }).await
     }
+    fn watch_process_exit(
+        &self,
+        cell: Arc<Cell>,
+        client: Arc<areal_runtime_client::Client>,
+        id: String,
+    ) {
+        let shutdown = self.shutdown.clone();
+        self.tasks.spawn(async move {
+            tokio::select! {
+                _ = shutdown.cancelled() => {},
+                result = client.wait(&id) => {
+                    if result.is_ok_and(|p| p.state == rt::ProcessState::Exited) {
+                        let state = cell.state.lock().await;
+                        if let Some(process) = state.thread.desktop.iter().flat_map(|d| &d.processes)
+                            .find(|p| p.process_id.as_ref() == Some(&id) && !p.cleanup_confirmed)
+                        {
+                            cell.emit("areal/process/updated", json!({"threadId":cell.id,"process":process,"liveChanged":true}));
+                        }
+                    }
+                },
+            }
+        });
+    }
+
+    pub(super) async fn live_process_count(&self, thread: &Thread) -> usize {
+        let mut count = 0;
+        for p in thread
+            .desktop
+            .iter()
+            .flat_map(|d| &d.processes)
+            .filter(|p| !p.cleanup_confirmed)
+        {
+            // 只查当前代的状态，不读取输出。未取得句柄或 Runtime 未确认退出时保守计忙。
+            if let Some(runtime) = &self.runtime
+                && p.runtime_epoch == runtime.client.info().runtime_epoch
+                && let Some(id) = &p.process_id
+                && runtime
+                    .client
+                    .process(id)
+                    .await
+                    .is_ok_and(|info| info.state == rt::ProcessState::Exited)
+            {
+                continue;
+            }
+            count += 1;
+        }
+        count
+    }
+
     async fn close_process_scope(&self, cell: &Cell, id: &str) -> Result<()> {
         let scope = cell
             .state

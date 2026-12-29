@@ -15,6 +15,7 @@ pub(super) struct Invocation<'a> {
     pub thread_id: &'a str,
     pub turn_id: &'a str,
     pub host: Option<Arc<dyn DynamicToolHost>>,
+    pub swarm: Option<Arc<SwarmHost>>,
     pub entry: Arc<RegisteredTool>,
     pub remaining_output: usize,
     pub nested: bool,
@@ -185,7 +186,11 @@ impl Invocation<'_> {
                 .is_some_and(|c| c.read_only)
                 && matches!(
                     self.entry.backend,
-                    Backend::Client | Backend::Mcp(_) | Backend::Plugin(_) | Backend::Coordination
+                    Backend::Client
+                        | Backend::Mcp(_)
+                        | Backend::Plugin(_)
+                        | Backend::Coordination
+                        | Backend::Swarm
                 )
                 && !crate::agents::read_only_tool(&self.call.name, &self.entry.backend)
             {
@@ -245,7 +250,12 @@ impl Invocation<'_> {
             })
             .await?;
         }
-        if !container_hooks && matches!(self.entry.backend, Backend::Coordination | Backend::Core) {
+        if !container_hooks
+            && matches!(
+                self.entry.backend,
+                Backend::Coordination | Backend::Core | Backend::Swarm
+            )
+        {
             self.engine
                 .approval(
                     self.cell,
@@ -661,6 +671,24 @@ impl Invocation<'_> {
         })
         .await?;
 
+        // 持久化后只认受信宿主的原始结构化回执，后置 Hook 不能伪造或抹去停泊。
+        if matches!(self.entry.backend, Backend::Swarm)
+            && self.call.name == "swarm_wait"
+            && success
+            && value["structuredContent"]["status"] == "armed"
+            && value["structuredContent"]["waitId"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty())
+        {
+            self.cell
+                .state
+                .lock()
+                .await
+                .active
+                .as_mut()
+                .unwrap()
+                .swarm_wait_armed = true;
+        }
         let (name, input) = crate::plugin_hooks::tool_input(&self.call.name, args);
         let effects = match self.engine.plugin_hook_event(self.cell,areal_plugins::hooks::HookEvent::PostToolUse,
             json!({"tool_name":name,"tool_input":input,"tool_response":value,"tool_use_id":self.call.id}),self.cancel).await {
@@ -1174,6 +1202,18 @@ impl Invocation<'_> {
                 return Ok((response.success, value));
             }
             Backend::Plugin(tool) => self.plugin(tool, args).await?,
+            Backend::Swarm => {
+                let binding = self
+                    .swarm
+                    .as_ref()
+                    .ok_or_else(|| invalid("Swarm host unavailable"))?;
+                let host = &binding.host;
+                let request = json!({"threadId":self.thread_id,"turnId":self.turn_id,"itemId":self.item_id,"callId":self.call.id,"tool":self.call.name,"arguments":args,"hostGeneration":host.id()});
+                tokio::select! { biased;
+                    _ = binding.revoked.cancelled() => return Err(unknown("Swarm host revoked during dispatch")),
+                    result = host.call(request, self.cancel.clone()) => result.map_err(unknown)?,
+                }
+            }
             Backend::Client => {
                 let host = self
                     .host

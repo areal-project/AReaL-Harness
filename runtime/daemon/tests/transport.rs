@@ -405,3 +405,128 @@ async fn signal_grace_exits_immediately_on_eof_or_zero_grace() {
         .unwrap();
 }
 use areal_runtime::components::RuntimeHost;
+
+struct HeldProcess(CancellationToken);
+
+#[async_trait]
+impl Backend for HeldProcess {
+    async fn start(&self, execution: Execution) -> Result<mpsc::Receiver<Event>> {
+        let (tx, rx) = mpsc::channel(3);
+        let release = self.0.clone();
+        tokio::spawn(async move {
+            if execution.trusted_executable.is_some() {
+                tx.send(Event::Output(
+                    OutputStream::Stdout,
+                    br#"{"result":{"stat":true}}"#.to_vec(),
+                ))
+                .await
+                .unwrap();
+            } else {
+                release.cancelled().await;
+            }
+            tx.send(Event::Exited {
+                exit_code: Some(0),
+                signal: None,
+                sandbox_denied: false,
+                background_descendants_signalled: false,
+            })
+            .await
+            .unwrap();
+            tx.send(Event::Closed).await.unwrap();
+        });
+        Ok(rx)
+    }
+    async fn terminate(&self, _: &str) -> Result<()> {
+        self.0.cancel();
+        Ok(())
+    }
+    async fn shutdown(&self) -> Result<()> {
+        self.0.cancel();
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn process_waiters_leave_execution_and_cleanup_available() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = Config::read_only(dir.path().into());
+    config.file_helper = Some(std::env::current_exe().unwrap());
+    let release = CancellationToken::new();
+    let host = RuntimeHost::with_backend(config, Arc::new(HeldProcess(release.clone())))
+        .await
+        .unwrap();
+    let (client, server) = tokio::io::duplex(128 * 1024);
+    let (read, write) = tokio::io::split(server);
+    let service = tokio::spawn(areal_runtime::serve(
+        read,
+        write,
+        host,
+        CancellationToken::new(),
+    ));
+    let (read, write) = tokio::io::split(client);
+    let client = areal_runtime_client::Client::connect(read, write)
+        .await
+        .unwrap();
+    let root = &client.info().root_scope_id;
+    let process = client
+        .start(StartProcess {
+            required_read_path: None,
+            operation_id: client.operation_id(),
+            scope_id: root.clone(),
+            argv: vec!["held".into()],
+            cwd: "workspace://repo".into(),
+            env: Default::default(),
+            tty: false,
+            pipe_stdin: false,
+            detach: false,
+            limits: LimitRequest::default(),
+        })
+        .await
+        .unwrap();
+    let mut waits = Vec::new();
+    for count in [32, 112] {
+        while waits.len() < count {
+            let mut wait = Box::pin(client.wait(&process.process_id));
+            assert!(futures_util::poll!(&mut wait).is_pending());
+            waits.push(wait);
+        }
+        // 同一管道上的查询回执证明前面所有等待已过 daemon 准入点。退出后逐个验收，防止过载拒绝造成假阳性。
+        assert_eq!(
+            client.process(&process.process_id).await.unwrap().state,
+            ProcessState::Running
+        );
+        let scope = client
+            .create_scope(CreateScope {
+                operation_id: client.operation_id(),
+                parent_scope_id: root.clone(),
+                owner: Owner {
+                    task_id: "cleanup".into(),
+                    plugin_instance_id: None,
+                },
+                permissions: PermissionRequest::default(),
+                limits: LimitRequest::default(),
+            })
+            .await
+            .unwrap();
+        let result = client
+            .filesystem(FileRequest {
+                operation_id: client.operation_id(),
+                scope_id: root.clone(),
+                command: FileCommand::Stat {
+                    path: "workspace://repo/file".into(),
+                },
+            })
+            .await;
+        let closed =
+            tokio::time::timeout(Duration::from_secs(3), client.close_scope(&scope.scope_id)).await;
+        assert_eq!(result.unwrap(), json!({"stat":true}));
+        assert_eq!(closed.unwrap().unwrap().state, ScopeState::Closed);
+        assert!(!release.is_cancelled());
+    }
+    release.cancel();
+    for wait in waits {
+        assert_eq!(wait.await.unwrap().state, ProcessState::Exited);
+    }
+    client.shutdown().await.unwrap();
+    service.await.unwrap().unwrap();
+}

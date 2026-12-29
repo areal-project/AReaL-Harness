@@ -16,6 +16,7 @@ struct PendingReply {
 static CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(super) struct ToolHost {
+    pub sequence: u64,
     id: String,
     identity: String,
     callback_item_id: AtomicBool,
@@ -34,14 +35,16 @@ impl ToolHost {
         stop: ConnectionStop,
         identity: String,
     ) -> Arc<Self> {
+        let sequence = CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
         Arc::new(Self {
+            sequence,
             id: format!(
                 "client-{}-{}",
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()
                     .as_nanos(),
-                CONNECTION_ID.fetch_add(1, Ordering::Relaxed)
+                sequence
             ),
             identity,
             callback_item_id: AtomicBool::new(false),

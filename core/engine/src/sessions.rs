@@ -471,6 +471,7 @@ impl Engine {
                     .map_err(|e| Error::Invalid(e.to_string()))?
             },
             host,
+            swarm_host: Default::default(),
             schedule_host: parent_bindings.and_then(|bindings| bindings.schedule_host.clone()),
         };
         if initial.is_some()

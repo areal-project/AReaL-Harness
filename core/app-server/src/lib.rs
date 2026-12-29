@@ -1306,7 +1306,9 @@ impl Connection {
                     .map_err(map_error)?;
                 Ok(json!(result))
             }
-            "areal/thread/tools/attach" => {
+            "areal/thread/tools/attach"
+            | "areal/thread/swarm/attach"
+            | "areal/thread/swarm/detach" => {
                 if self.principal.id != "desktop-owner"
                     || !self.principal.allows(auth::Permission::Interact)
                     || !self.principal.allows(auth::Permission::Tools)
@@ -1317,6 +1319,30 @@ impl Connection {
                         message: "trusted desktop tool host required".into(),
                         data: None,
                     });
+                }
+                // 仅供 Host 专用连接绑定，不向桌面客户端发布 Swarm 能力。
+                if method != "areal/thread/tools/attach" {
+                    #[derive(Deserialize)]
+                    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+                    struct AttachSwarm {
+                        thread_id: String,
+                        tools: Vec<areal_protocol::ToolDefinition>,
+                    }
+                    let (id, tools) = if method == "areal/thread/swarm/attach" {
+                        let p: AttachSwarm = parse(params)?;
+                        (p.thread_id, Some(p.tools))
+                    } else {
+                        (parse::<ThreadId>(params)?.thread_id, None)
+                    };
+                    return engine
+                        .bind_swarm_host(
+                            &id,
+                            self.tool_host.clone(),
+                            self.tool_host.sequence,
+                            tools,
+                        )
+                        .await
+                        .map_err(map_error);
                 }
                 let request: areal_protocol::desktop::AttachBrowserTools = parse(params)?;
                 engine
