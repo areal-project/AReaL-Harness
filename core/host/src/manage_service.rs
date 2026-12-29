@@ -26,6 +26,8 @@ use tokio::sync::{Mutex, Notify};
 
 const ARTIFACT_LIMIT_BYTES: usize = 2 * 1024 * 1024;
 const PROFILE_MAX_BYTES: usize = 2 * 1024 * 1024;
+pub(super) const CONNECTION_PROCESSES_DISABLED: &str =
+    "This conversation’s profile does not allow terminal sessions.";
 
 const FALLBACK_FONTS: &[&str] = &[
     "ui-monospace",
@@ -3156,14 +3158,21 @@ impl ManageService {
                 error["data"]["outcome"]["kind"].as_str(),
                 Some("rejected" | "noMutation")
             ) {
-                return Err(crate::wire::error(
-                    "COMMAND_FAILED",
+                // 当前 Core 只为该权限拒绝提供通用原因，精确匹配仅用于解释已确认的拒绝。
+                let message = if operation == "processStart"
+                    && error["code"] == -32602
+                    && error["data"]["reason"] == "REQUEST_REJECTED"
+                    && error["message"] == "profile does not authorize connection resources"
+                {
+                    CONNECTION_PROCESSES_DISABLED
+                } else {
                     error["message"]
                         .as_str()
                         .unwrap_or("Core rejected terminal operation")
-                        .chars()
-                        .take(512)
-                        .collect::<String>(),
+                };
+                return Err(crate::wire::error(
+                    "COMMAND_FAILED",
+                    message.chars().take(512).collect::<String>(),
                 ));
             }
             anyhow::bail!("SUBMISSION_UNKNOWN");

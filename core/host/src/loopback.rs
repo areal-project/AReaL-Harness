@@ -2336,6 +2336,23 @@ fn loopback_error_with_host(host: Option<&Host>, request: &Value, error: &anyhow
             value["coreError"] = native.0.clone();
         }
     }
+    if request["method"] == "desktop.command"
+        && let Some(rejection) = error.downcast_ref::<super::workbench_submissions::CoreRejection>()
+        && request["params"]["request"]["requestId"] == rejection.request_id
+    {
+        value["commandId"] = json!(rejection.request_id);
+        value["admissionState"] = json!("rejected");
+        value["submissionUnknown"] = json!(false);
+        value["reason"] = json!(rejection.reason);
+        value["message"] = json!(rejection.reason);
+    }
+    if request["method"] == "manage.command"
+        && request["params"]["operation"] == "processStart"
+        && code == "COMMAND_FAILED"
+        && value["message"] == super::manage_service::CONNECTION_PROCESSES_DISABLED
+    {
+        value["reason"] = json!("connectionProcessesDisabled");
+    }
     let log_cause = loopback_log_cause(error, wire_err, code, &message);
     let log_method = request["method"]
         .as_str()

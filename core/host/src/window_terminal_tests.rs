@@ -3,6 +3,7 @@ use crate::server::{window_terminals::Key, worktree_catalog};
 
 #[derive(Default)]
 struct Core {
+    failures: RefCell<BTreeMap<String, Value>>,
     processes: RefCell<BTreeMap<String, bool>>,
     receipts: RefCell<BTreeMap<String, Value>>,
     starting: Notify,
@@ -18,10 +19,27 @@ impl Core {
             if q.get("id").is_none() {
                 continue;
             }
+            let failure = q["params"]["requestId"]
+                .as_str()
+                .and_then(|id| self.failures.borrow_mut().remove(id));
+            if let Some(error) = failure {
+                if q["method"] == "areal/process/start" {
+                    assert_eq!(q["params"]["lifetime"], "connection");
+                } else {
+                    assert_eq!(q["method"], "areal/thread/fork");
+                }
+                socket
+                    .send(Message::Text(
+                        json!({"id":q["id"],"error":error}).to_string().into(),
+                    ))
+                    .await
+                    .unwrap();
+                continue;
+            }
             let result = match q["method"].as_str().unwrap() {
                 "initialize" => json!({}),
                 "areal/capabilities" => {
-                    json!({"apiVersion":"areal.core.v1","methods":["areal/process/start","areal/process/terminate","areal/process/list","areal/process/get","areal/request/read"],"features":{"connectionProcesses":true,"threadCreationJournal":{"binding":{"identity":"terminal-store","journalEpoch":"epoch","coreInstanceId":"terminal-core"}}},"methodSemantics":{"areal/process/terminate":{"effect":"mutation","receipt":"thread"},"areal/process/start":{"effect":"mutation","receipt":"thread"}}})
+                    json!({"apiVersion":"areal.core.v1","methods":["areal/thread/fork","areal/process/start","areal/process/terminate","areal/process/list","areal/process/get","areal/request/read"],"features":{"connectionProcesses":true,"threadCreationJournal":{"binding":{"identity":"terminal-store","journalEpoch":"epoch","coreInstanceId":"terminal-core"}}},"methodSemantics":{"areal/thread/fork":{"effect":"mutation","receipt":"thread"},"areal/process/terminate":{"effect":"mutation","receipt":"thread"},"areal/process/start":{"effect":"mutation","receipt":"thread"}}})
                 }
                 "thread/read" => {
                     json!({"thread":{"id":"t","sessionId":"t","cwd":workspace,"conversation":{"kind":"ordinary","policy":{"kind":"ordinaryV1"}},"desktop":{"archived":false}}})
@@ -147,7 +165,17 @@ async fn ticket_window_reconnect_grace_expiry_and_concurrent_start_settlement() 
 async fn native_v2_window_lifecycle_and_project_scope() {
     Box::pin(tokio::task::LocalSet::new().run_until(check_windows(true))).await;
 }
-async fn check_windows(native: bool) {
+struct ConnectedCore {
+    fixture: Fixture,
+    profile: PathBuf,
+    alias: String,
+    source: String,
+    project: String,
+    core: Rc<Core>,
+    close: Box<dyn Fn()>,
+}
+
+async fn connected_core() -> ConnectedCore {
     let mut f = Fixture::start().await;
     let (workspace, profile, source, alias) = project_inputs(&f).await;
     let host = f.host.clone();
@@ -199,6 +227,95 @@ async fn check_windows(native: bool) {
         .connect_test_core(host.clone(), id, service.clone())
         .await
         .unwrap();
+    ConnectedCore {
+        fixture: f,
+        profile,
+        alias,
+        source,
+        project: id.clone(),
+        core,
+        close,
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn loopback_core_rejection_fork_requires_proof() {
+    Box::pin(tokio::task::LocalSet::new().run_until(async {
+        for kind in ["rejected", "unconfirmed", "admitted", "noMutation", "foreign"] {
+            let ConnectedCore { fixture: f, profile, alias, core, close, .. } = connected_core().await;
+            let mut socket = window(&f, &profile, &uuid::Uuid::new_v4().to_string(), 1).await;
+            let id = uuid::Uuid::new_v4().to_string();
+            let definite = matches!(kind, "rejected" | "noMutation");
+            let mut data = json!({"reason":"MODEL_CONTEXT_INCOMPATIBLE","outcome":{"kind":kind},
+                "recovery":{"kind":if definite {"none"} else {"queryOriginal"}}});
+            if kind == "foreign" {
+                data["outcome"]["kind"] = json!("rejected");
+                data["recovery"]["kind"] = json!("none");
+                data["requestId"] = json!(uuid::Uuid::new_v4());
+            }
+            core.failures.borrow_mut().insert(id.clone(), json!({"code":-32010,"message":"private details","data":data}));
+            let request = json!({"version":1,"id":"fork","method":"desktop.command",
+                "params":{"command":"fork","request":{"projectId":alias,"sourceThreadId":"t",
+                "requestId":id,"workspaceMode":"sharedCurrent","anchor":{"turnId":"turn","boundary":"after"}}}});
+            write(&mut socket,request.clone()).await;
+            let reply = read(&mut socket).await;
+            assert!(core.failures.borrow().is_empty(),"{reply}");
+            let error = &reply["error"];
+            if definite {
+                assert_eq!(error["code"],"COMMAND_FAILED","{reply}");
+                assert_eq!(error["submissionUnknown"],false,"{reply}");
+                assert_eq!(error["admissionState"],"rejected");
+                assert_eq!(error["commandId"],id);
+                assert_eq!(error["reason"],"MODEL_CONTEXT_INCOMPATIBLE");
+                assert_eq!(error["message"],error["reason"]);
+            } else {
+                assert_eq!(error["code"],"SUBMISSION_UNKNOWN","{reply}");
+                assert!(error.get("submissionUnknown").is_none());
+            }
+            let dropped = loopback_error(&request, &wire::error("COMMAND_FAILED", "connection lost"));
+            assert!(dropped.get("submissionUnknown").is_none());
+            close();
+        }
+    })).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn loopback_core_rejection_terminal_profile_is_definitive() {
+    Box::pin(tokio::task::LocalSet::new().run_until(async {
+        let ConnectedCore { fixture: f, profile, alias, core, close, .. } = connected_core().await;
+        let mut socket = window(&f, &profile, &uuid::Uuid::new_v4().to_string(), 1).await;
+        let id = uuid::Uuid::new_v4().to_string();
+        core.failures.borrow_mut().insert(id.clone(), json!({"code":-32602,
+            "message":"profile does not authorize connection resources",
+            "data":{"reason":"REQUEST_REJECTED","outcome":{"kind":"rejected"},"recovery":{"kind":"none"}}}));
+        let request = start(&alias, &id, 80);
+        for _ in 0..2 {
+            write(&mut socket,request.clone()).await;
+            let reply = read(&mut socket).await;
+            assert!(core.failures.borrow().is_empty(),"{reply}");
+            assert!(core.processes.borrow().is_empty());
+            assert_eq!(reply["error"]["code"],"COMMAND_FAILED","{reply}");
+            assert_eq!(reply["error"]["submissionUnknown"],false);
+            assert_eq!(reply["error"]["commandId"],request["commandId"]);
+            assert_eq!(reply["error"]["reason"],"connectionProcessesDisabled","{reply}");
+        }
+        close();
+    })).await;
+}
+
+async fn check_windows(native: bool) {
+    let ConnectedCore {
+        fixture: f,
+        profile,
+        alias,
+        source,
+        project,
+        core,
+        close,
+    } = connected_core().await;
+    let host = f.host.clone();
+    let id = &project;
+    let service = host.slots.borrow()[id].service.clone().unwrap();
     let client = uuid::Uuid::new_v4().to_string();
     let registry = &host.gateway.workbench.windows;
     let key = |epoch| Key::new(&client, epoch).unwrap();

@@ -745,6 +745,19 @@ pub(super) async fn submit_desktop_turn(
     Ok(result)
 }
 
+#[derive(Debug)]
+pub(super) struct CoreRejection {
+    pub request_id: String,
+    pub reason: &'static str,
+    code: &'static str,
+}
+
+impl std::fmt::Display for CoreRejection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.code)
+    }
+}
+
 async fn submit_result(
     host: &Rc<Host>,
     project: &str,
@@ -778,22 +791,49 @@ async fn submit_result(
         let kind = error["data"]["outcome"]["kind"].as_str();
         if matches!(kind, Some("rejected" | "noMutation")) {
             let message = error["message"].as_str().unwrap_or("Core request rejected");
-            if error["code"] == -32010
+            let code = if error["code"] == -32010
                 && (error["data"]["reason"] == "PROFILE_NOT_SUPPORTED"
                     || message.contains("UNSUPPORTED_PROFILE:"))
             {
-                anyhow::bail!("PROFILE_NOT_SUPPORTED");
+                "PROFILE_NOT_SUPPORTED"
+            } else if error["code"] == -32009 {
+                "TARGET_CHANGED"
+            } else if error["code"] == -32004 {
+                "RESOURCE_UNAVAILABLE"
+            } else {
+                "COMMAND_FAILED"
+            };
+            let failure = if code == "COMMAND_FAILED" {
+                crate::wire::error(code, message.chars().take(512).collect::<String>())
+            } else {
+                anyhow::anyhow!(code)
+            };
+            // 同键重提被 Host 拒绝不能证明原操作未执行。仅传递与本次 RPC 绑定的 Core 拒绝。
+            let data = &error["data"];
+            if data["reason"].is_string()
+                && data["reason"] != "REQUEST_CONFLICT"
+                && data["recovery"]["kind"] == "none"
+            {
+                let reason = [
+                    "MODEL_CONTEXT_INCOMPATIBLE",
+                    "MODEL_MODALITY_INCOMPATIBLE",
+                    "SOURCE_KIND_UNSUPPORTED",
+                    "ANCHOR_NOT_FOUND",
+                    "TURN_NOT_TERMINAL",
+                    "HISTORY_UNRESOLVED",
+                    "HISTORY_INTEGRITY",
+                    "PROFILE_NOT_SUPPORTED",
+                ]
+                .into_iter()
+                .find(|reason| data["reason"] == *reason)
+                .unwrap_or(code);
+                return Err(failure.context(CoreRejection {
+                    request_id: id,
+                    reason,
+                    code,
+                }));
             }
-            if error["code"] == -32009 {
-                anyhow::bail!("TARGET_CHANGED");
-            }
-            if error["code"] == -32004 {
-                anyhow::bail!("RESOURCE_UNAVAILABLE");
-            }
-            return Err(crate::wire::error(
-                "COMMAND_FAILED",
-                message.chars().take(512).collect::<String>(),
-            ));
+            return Err(failure);
         }
         anyhow::bail!("SUBMISSION_UNKNOWN");
     }
@@ -1015,6 +1055,13 @@ async fn submit_channel(
             error["data"]["outcome"]["kind"].as_str(),
             Some("rejected" | "noMutation")
         ) {
+            // RPC 由连接按序号配对，若 Core 另附的操作标识冲突，保留原日志等待核对。
+            ensure!(
+                error["data"]
+                    .get("requestId")
+                    .is_none_or(|value| value == &id),
+                "SUBMISSION_UNKNOWN"
+            );
             host.journal.native_finish(project, &entry, None).await?;
         }
         return Ok(response);
