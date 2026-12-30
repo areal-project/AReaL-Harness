@@ -1974,7 +1974,8 @@ def build_plan(
                     "--features",
                     "native-tests",
                     "--test",
-                    "native_transport",
+                    "integration",
+                    "native_transport::",
                 ],
             ),
             (

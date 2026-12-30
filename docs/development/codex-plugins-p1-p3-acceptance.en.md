@@ -76,7 +76,7 @@ cargo test --locked -p areal-plugins --tests
 cargo test --locked -p areal-mcp --tests
 cargo test --locked -p areal-engine --test plugin_mcp_runtime --test plugin_mcp_subscriptions --test codex_plugins --test admission_guards
 cargo test --locked -p areal-engine --test plugin_mcp_runtime connectors_resolve_from_marketplace
-cargo test --locked -p areal-runtime-fs --test import
+cargo test --locked -p areal-runtime-fs --test integration import::
 make desktop-schemas
 pnpm --dir clients/gui typecheck
 pnpm --dir clients/gui run verify

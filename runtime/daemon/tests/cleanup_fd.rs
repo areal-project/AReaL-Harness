@@ -4,6 +4,23 @@ use std::{fs::OpenOptions, os::fd::IntoRawFd};
 
 #[tokio::test]
 async fn reject_startup_persists_cleanup_fd_only_after_confirmed_rollback() {
+    // 普通 cargo test 会并发执行 transport 用例，只有独立子进程可以设置清理 FD。
+    const CHILD: &str = "AREAL_TEST_CLEANUP_FD_CHILD";
+    let Some(done) = std::env::var_os(CHILD) else {
+        let dir = tempfile::tempdir().unwrap();
+        let done = dir.path().join("done");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "cleanup_fd::reject_startup_persists_cleanup_fd_only_after_confirmed_rollback",
+            ])
+            .env(CHILD, &done)
+            .status()
+            .unwrap();
+        // libtest 的精确筛选即使匹配零个用例也会成功退出。
+        assert!(status.success() && done.is_file(), "{status}");
+        return;
+    };
     for (code, expected) in [
         (ErrorCode::Unavailable, Some(true)),
         (ErrorCode::CleanupFailed, None),
@@ -46,4 +63,5 @@ async fn reject_startup_persists_cleanup_fd_only_after_confirmed_rollback() {
             _ => unreachable!(),
         }
     }
+    std::fs::File::create_new(done).unwrap();
 }

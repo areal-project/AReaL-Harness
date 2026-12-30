@@ -342,7 +342,7 @@ verify-native: build ## macOS 原生后端与 Harness 集成验收（通用回�
 	cargo test --locked -p areal-app-server --test side_workspace_read $(call test_args,--ignored)
 	cargo test --locked -p areal-client-transport --no-default-features --features uds $(CARGO_TEST_ARGS)
 	cargo test --locked -p areal-runtime-exec-native $(CARGO_TEST_ARGS)
-	cargo test --locked -p areal-runtime --features native-tests --test native_transport $(CARGO_TEST_ARGS)
+	cargo test --locked -p areal-runtime --features native-tests --test integration native_transport:: $(CARGO_TEST_ARGS)
 	$(MAKE) -j4 launcher-test runtime-smoke harness-smoke release-soak packaged-workgroup-smoke workgroup-smoke
 
 smoke: $(CORE_BUILD_DEP) ## 构建后验证 TUI、HTTP/SSE、持久化、强杀恢复和异步轨迹补传
