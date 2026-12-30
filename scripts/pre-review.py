@@ -72,6 +72,10 @@ def push_covered_steps(root: Path, base: str | None) -> set[str]:
         covered.add("rust-fmt")
     if commands.get("docs") == ["python3", "scripts/check-docs.py"]:
         covered.add("docs-check")
+    if commands.get("push-references") == ["python3", "scripts/check-references.py"]:
+        covered.add("check-references")
+    if commands.get("push-public-hygiene") == ["python3", "scripts/check-public-hygiene.py"]:
+        covered.add("public-hygiene")
     if commands.get("push-guardrails") == [
         "make",
         "check-refs",

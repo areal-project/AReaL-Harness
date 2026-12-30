@@ -114,8 +114,8 @@ class LocalVerificationTests(unittest.TestCase):
                 plan = {"paths": paths, "items": []}
                 self.checks.prepare_push(ROOT, plan)
                 selected = self.checks.select_checks(plan, "push", {})
-                commands = [item["command"] for item in selected if item["command"][:2] == smoke]
-                self.assertEqual(commands, [expected])
+                # 本地 --phase push 仅跑零编译静态守卫，不拉起 nsh smoke.sh；pre-review 与 make nsh-smoke 仍保留冒烟。
+                self.assertEqual([i for i in selected if i["command"][:2] == smoke], [])
                 for status in ([], [" M clients/nsh/App.tsx"]):
                     with (
                         patch.object(self.review, "collect_changed_files", return_value=paths),
@@ -133,9 +133,7 @@ class LocalVerificationTests(unittest.TestCase):
                     ):
                         self.assertEqual(self.review.main(["--base", "HEAD"]), 0)
                         calls = [call.args[0] for call in run.call_args_list]
-                        self.assertEqual(
-                            [cmd for cmd in calls if cmd[:2] == smoke], [expected] if status else []
-                        )
+                        self.assertEqual([cmd for cmd in calls if cmd[:2] == smoke], [expected])
                         self.assertEqual(calls[-1][-1], "contracts" if status else "push")
         full = subprocess.check_output(["make", "-n", "nsh-smoke"], cwd=ROOT, text=True)
         self.assertIn("clients/nsh/scripts/smoke.sh", full)
