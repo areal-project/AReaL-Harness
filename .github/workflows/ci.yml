@@ -154,7 +154,7 @@ jobs:
         with:
           name: ci-plan-${{ github.run_id }}
           path: target/ci
-      # 纯静态/TS/IPC 契约与桌面冻结校验；areal-host Rust 行为测试由 rust-tests (host) 分片统一覆盖，
+      # 纯静态/TS/IPC 契约与桌面冻结校验；areal-host Rust 行为测试由 rust-tests (host-1 / host-2) 分片统一覆盖，
       # 渲染层边界检查已迁入 gui-portable 的 gui-renderer-boundary 项。
       - name: Verify host protocol contracts and desktop freeze from the shared plan
         run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups host-protocol --output target/ci/checks/host-protocol
@@ -245,30 +245,27 @@ jobs:
         with:
           path: ${{ runner.temp }}/ci-rust-tools
           key: ci-rust-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-rust-tools.py') }}
-      - name: Configure sccache and Linux mold for lint
+      - name: Configure Linux mold and clippy target cache env
         id: rust-env
         if: matrix.rust_cache
         run: |
-          python3 scripts/ci-rust-tools.py install --tools sccache mold --dest "$RUNNER_TEMP/ci-rust-tools" --add-to-github-path
+          python3 scripts/ci-rust-tools.py install --tools mold --dest "$RUNNER_TEMP/ci-rust-tools" --add-to-github-path
           day="$(date -u +%Y-%m-%d)"
           echo "day=$day" >> "$GITHUB_OUTPUT"
-          mkdir -p "$RUNNER_TEMP/sccache"
           {
-            echo "RUSTC_WRAPPER=sccache"
-            echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
-            echo "SCCACHE_CACHE_SIZE=2000M"
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang"
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold"
           } >> "$GITHUB_ENV"
-      - name: Restore sccache (read-only)
+      - name: Restore clippy target metadata cache
+        id: clippy-cache-restore
         if: matrix.rust_cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
-          path: ${{ runner.temp }}/sccache
-          key: sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ steps.rust-env.outputs.day }}
+          path: target/debug
+          key: clippy-target-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'Cargo.toml', 'clippy.toml') }}-${{ steps.rust-env.outputs.day }}
           restore-keys: |
-            sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
-            sccache-v1-${{ runner.os }}-${{ runner.arch }}-
+            clippy-target-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'Cargo.toml', 'clippy.toml') }}-
+            clippy-target-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Prepare toolchain
         run: |
           if [ "${{ matrix.rust_cache }}" = true ]; then
@@ -306,9 +303,17 @@ jobs:
           args=()
           if [ -n "$HOST_ITEMS" ]; then args+=(--item "$HOST_ITEMS"); fi
           python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups "${{ matrix.target }}" "${args[@]}" --output "target/ci/checks/host-${{ matrix.log }}" 2>&1 | tee "target/ci/${{ matrix.log }}.log"
-      - name: Show sccache statistics
-        if: ${{ always() && matrix.rust_cache }}
-        run: sccache --show-stats
+      - name: Prune workspace artifacts from clippy target cache on main
+        id: clippy-cache-prune
+        if: ${{ success() && matrix.rust_cache && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && steps.clippy-cache-restore.outputs.cache-hit != 'true' }}
+        run: python3 scripts/ci-rust-tools.py prune-clippy-target --target-dir target/debug
+      - name: Save clippy target metadata cache on main
+        id: clippy-cache-save
+        if: ${{ success() && matrix.rust_cache && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && steps.clippy-cache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: target/debug
+          key: clippy-target-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'Cargo.toml', 'clippy.toml') }}-${{ steps.rust-env.outputs.day }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure()
         with:
@@ -543,9 +548,18 @@ jobs:
               target/ci/nextest-parity/engine-2.json \
               target/ci/nextest-parity/engine-3.json \
               target/ci/nextest-parity/engine-4.json
-          cargo nextest list --archive-file target/ci/host-tests.tar.zst --workspace-remap . --message-format json -E "$HOST_FILTER" > target/ci/nextest-parity/host.json
+          cargo nextest list --archive-file target/ci/host-tests.tar.zst --workspace-remap . --message-format json -E "$HOST_FILTER" > target/ci/nextest-parity/host-all.json
+          for k in 1 2; do
+            cargo nextest list --archive-file target/ci/host-tests.tar.zst --workspace-remap . --message-format json -E "$HOST_FILTER" --partition "hash:${k}/2" > "target/ci/nextest-parity/host-${k}.json"
+          done
+          echo "== Verify host 2-way hash disjoint union parity =="
+          python3 scripts/ci-rust-tools.py verify-nextest-partitions \
+            --unpartitioned target/ci/nextest-parity/host-all.json \
+            --partitions \
+              target/ci/nextest-parity/host-1.json \
+              target/ci/nextest-parity/host-2.json
           cargo nextest list --archive-file target/ci/runtime-tests.tar.zst --workspace-remap . --message-format json -E "$RUNTIME_FILTER" > target/ci/nextest-parity/runtime.json
-          echo "== Verify full 6-shard workspace disjoint union parity across split archives =="
+          echo "== Verify full 7-shard workspace disjoint union parity across split archives =="
           python3 scripts/ci-rust-tools.py verify-nextest-partitions \
             --unpartitioned target/ci/nextest-parity/workspace-all.json \
             --partitions \
@@ -553,7 +567,8 @@ jobs:
               target/ci/nextest-parity/engine-2.json \
               target/ci/nextest-parity/engine-3.json \
               target/ci/nextest-parity/engine-4.json \
-              target/ci/nextest-parity/host.json \
+              target/ci/nextest-parity/host-1.json \
+              target/ci/nextest-parity/host-2.json \
               target/ci/nextest-parity/runtime.json
           {
             echo "engine_archive_sha256=$engine_sha"
@@ -762,10 +777,17 @@ jobs:
         with:
           name: linux-nextest-${{ matrix.archive }}-${{ github.run_id }}
           path: target/ci
+      - name: Download host nextest archive for fault matrix
+        if: matrix.fault_matrix == 'host' && matrix.archive != 'host'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-nextest-host-${{ github.run_id }}
+          path: target/ci
       - name: Verify Linux Core manifest and nextest archive SHA-256
         env:
           ARCHIVE_KIND: ${{ matrix.archive }}
           ARCHIVE_FILE: ${{ matrix.archive_file }}
+          FAULT_MATRIX: ${{ matrix.fault_matrix }}
           ENGINE_SHA: ${{ needs.linux-nextest-build.outputs.nextest_engine_sha256 }}
           HOST_SHA: ${{ needs.linux-nextest-build.outputs.nextest_host_sha256 }}
           RUNTIME_SHA: ${{ needs.linux-nextest-build.outputs.nextest_runtime_sha256 }}
@@ -786,25 +808,34 @@ jobs:
             *) echo "unknown archive kind: $ARCHIVE_KIND" >&2; exit 1 ;;
           esac
           echo "$expected_sha  $ARCHIVE_FILE" | sha256sum -c -
+          if [ "$FAULT_MATRIX" = host ] && [ "$ARCHIVE_KIND" != host ]; then
+            echo "$HOST_SHA  target/ci/host-tests.tar.zst" | sha256sum -c -
+          fi
           echo "canary: shard-verify elapsed=$(( $(date +%s) - t0 ))s"
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        if: matrix.shard == 'engine-1' || matrix.shard == 'host'
+        if: matrix.fault_matrix == 'engine' || matrix.fault_matrix == 'host'
         with:
           node-version: '24.22.1'
           package-manager-cache: false
       - uses: ./.github/actions/shared-cache
-        if: matrix.shard == 'host'
+        if: matrix.fault_matrix == 'host'
         with:
           path: ~/.npm/_cacache
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
-      - name: Run deterministic fault matrix (${{ matrix.archive }})
-        if: matrix.shard == 'engine-1' || matrix.shard == 'host'
+      - name: Run deterministic fault matrix (${{ matrix.fault_matrix }})
+        if: matrix.fault_matrix != ''
         env:
-          ARCHIVE: ${{ matrix.archive }}
-          FILE: ${{ matrix.archive_file }}
+          FAULT_MATRIX: ${{ matrix.fault_matrix }}
         run: |
-          if [ "$ARCHIVE" = host ]; then npm ci --ignore-scripts; fi
-          node scripts/fault-matrix.mjs "$ARCHIVE" "$FILE"
+          if [ "$FAULT_MATRIX" = host ]; then
+            npm ci --ignore-scripts
+            node scripts/fault-matrix.mjs host target/ci/host-tests.tar.zst
+          elif [ "$FAULT_MATRIX" = engine ]; then
+            node scripts/fault-matrix.mjs engine target/ci/engine-tests.tar.zst
+          else
+            echo "unknown fault matrix kind: $FAULT_MATRIX" >&2
+            exit 1
+          fi
       - name: Run zero-compile Rust test shard ${{ matrix.shard }}
         env:
           NO_PROXY: 127.0.0.1,localhost
@@ -1329,7 +1360,7 @@ jobs:
           fi
           python3 scripts/ci-gate.py --local-macos --workflow verify --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" "${args[@]}"
       - name: Prune stale main-branch Actions caches after saves
-        if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (needs.linux-rust-build.outputs.cache_saved == 'true' || needs.linux-nextest-build.outputs.cache_saved == 'true' || needs.native-macos.outputs.cache_saved == 'true' || needs.container.result == 'success' || needs.container-full.result == 'success') }}
+        if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (needs.host.result == 'success' || needs.linux-rust-build.outputs.cache_saved == 'true' || needs.linux-nextest-build.outputs.cache_saved == 'true' || needs.native-macos.outputs.cache_saved == 'true' || needs.container.result == 'success' || needs.container-full.result == 'success') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000 --include-closed-prs

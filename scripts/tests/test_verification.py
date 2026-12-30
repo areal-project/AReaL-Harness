@@ -35,6 +35,7 @@ class ReleasePythonTests(unittest.TestCase):
             "install-smoke",
             "install",
             "prepare-runtime-shell",
+            "ci-rust-tools",
         ):
             with self.subTest(module=module):
                 subprocess.run(
