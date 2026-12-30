@@ -6,35 +6,36 @@ use tokio_util::compat::TokioAsyncReadCompatExt;
 fn register_fixture_project(host: &Host, project_id: &str, service_gen: Option<&str>) {
     let dir = host.home.join("projects").join(project_id);
     std::fs::create_dir_all(&dir).unwrap();
-    let mut slot = super::super::Slot::imported(crate::ProjectRegistration {
+    let registration = crate::ProjectRegistration {
         project_id: project_id.to_owned(),
         workspace: dir.clone(),
         data_dir: dir.join("state"),
         source: crate::ProjectSource::Cli,
         default_binding: false,
-    });
+    };
+    let mut slot = crate::server::Slot::imported(registration);
     if let Some(sgen) = service_gen {
         slot.state = "ready".into();
         slot.service = Some(areal_protocol::service::Service {
-            version: 1,
             identity: areal_protocol::service::Identity {
+                protocol_version: 1,
                 service_id: format!("svc-{project_id}"),
                 generation: sgen.to_owned(),
                 workspace: dir.clone(),
                 data_dir: dir.join("state"),
-                owner: areal_protocol::service::Owner::Host {
-                    host_id: host.identity.host_id.clone(),
-                },
+                config_fingerprint: "fp".into(),
             },
-            pid: std::process::id(),
-            started_at: "2026-12-30T00:00:00Z".into(),
-            state: areal_protocol::service::State::Ready,
-            socket_path: dir.join("core.sock"),
+            owner: Some(areal_protocol::service::Owner::Host {
+                host_id: host.identity.host_id.clone(),
+                generation: host.identity.generation.clone(),
+            }),
+            endpoint: "ws://127.0.0.1:1/".into(),
+            web_url: String::new(),
             auth_file: dir.join("core.auth"),
-            configuration_fingerprint: "fp".into(),
-            model: "fixture".into(),
-            provider: "fixture".into(),
-            history_only: false,
+            log_file: dir.join("core.log"),
+            host_pid: std::process::id(),
+            core_pid: std::process::id(),
+            state: areal_protocol::service::State::Ready,
         });
     }
     host.slots.borrow_mut().insert(project_id.to_owned(), slot);
@@ -231,11 +232,12 @@ async fn domains_v1_keeps_legacy_arrays_untouched_and_control_lane_beats_command
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn domains_journal_enforces_readonly_conflict_reject_known_unknown_and_grant_change_restart() {
+async fn domains_journal_enforces_readonly_conflict_reject_known_unknown_and_grant_change_restart()
+{
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = Rc::new(tempfile::tempdir().unwrap());
-            let fixture = Fixture::start_in(root.clone()).await;
+            let mut fixture = Fixture::start_in(root.clone()).await;
             register_fixture_project(&fixture.host, "proj-a", Some("svc-gen-1"));
             register_fixture_project(&fixture.host, "proj-b", Some("svc-gen-b"));
             let client = fixture.client().await;
@@ -510,7 +512,8 @@ async fn domains_journal_enforces_readonly_conflict_reject_known_unknown_and_gra
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn domains_remote_session_enforces_grants_project_aliases_post_await_recheck_and_relay_headroom() {
+async fn domains_remote_session_enforces_grants_project_aliases_post_await_recheck_and_relay_headroom()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = Rc::new(tempfile::tempdir().unwrap());
@@ -532,47 +535,76 @@ async fn domains_remote_session_enforces_grants_project_aliases_post_await_reche
             .unwrap();
             let host_identity = Rc::new(remote_wire::Identity::from_base64(&host_id_b64).unwrap());
 
-            let source_id = "test-source";
-            let source_dir = fixture.host.home.join("workbench/sources").join(source_id);
-            storage::private_dir(&source_dir).unwrap();
-            storage::write(
-                &source_dir.join("projects.json"),
-                &json!({
-                    "projects": [
-                        { "id": "alias-a", "hostProjectId": "canonical-proj-a" },
-                        { "id": "alias-b", "hostProjectId": "canonical-proj-b" }
-                    ]
-                }),
+let host = &fixture.host;
+        let source = crate::workbench_owner::Source {
+            profile: root.path().join("profile"),
+            core_home: root.path().join("legacy-core"),
+            legacy_service_home: root.path().join("legacy-service"),
+        };
+        storage::private_dir(&source.profile).unwrap();
+        storage::private_dir(&source.core_home).unwrap();
+
+        host.registry.register_fixture(&source);
+        let source = host.registry.source(source, &[]).unwrap()["sourceId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+let alias_for = |id:&str| {
+let registration = host.slots.borrow()[id].registration.clone();
+        let launch_dir = host
+            .home
+            .join("host/launch")
+            .join(storage::digest(id.as_bytes()));
+        storage::private_dir(&launch_dir).unwrap();
+        storage::write(
+            &launch_dir.join("inputs.json"),
+            &crate::LaunchInputs {
+                workspace: registration.workspace.clone(),
+                cwd: registration.workspace.clone(),
+                config_home: host.home.clone(),
+                homedir: None,
+                config_path: None,
+                deployment_path: None,
+                schedule_preparation: None,
+                environment: Default::default(),
+                credential_names: vec![],
+                options: Default::default(),
+            },
+        )
+        .unwrap();
+        host
+            .registry
+            .remote_projects(&source, &[registration])
+            .unwrap()
+            .remove(0)
+};
+let alias_a=alias_for("canonical-proj-a");
+let alias_b=alias_for("canonical-proj-b");
+let aliases=vec![alias_a.clone(),alias_b.clone()];
+let config=json!({"identity":host_id_b64,"directEnabled":true,"deviceGrants":[{"devicePeerId":peer_id_str,"status":"active","revision":1,"capabilities":["observe","submit"],"projectIds":[alias_a]}]});
+        host.remote
+            .dispatch(
+                "remote.acquire",
+                json!({"sourceId":source}),
+                "fixture",
+                &host.identity.generation,
+                &host.registry,
+                &aliases,
             )
             .unwrap();
+        host.remote.dispatch("remote.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"expectedRevision":0,"sourceId":source,"config":config}), "fixture", &host.identity.generation, &host.registry, &aliases).unwrap();
+        host.remote.disconnect("fixture");
+        host.remote.handoff(json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"sourceId":source,"expectedRevision":1}), &host.identity, &host.registry).unwrap();
 
-            let set_remote_grant = |host: &Host, revision: u64, caps: Vec<&str>, projects: Vec<&str>| {
-                storage::write(
-                    &host.home.join("host/remote-config.json"),
-                    &json!({
-                        "version": 1,
-                        "sourceId": source_id,
-                        "revision": revision,
-                        "config": {
-                            "identity": host_id_b64,
-                            "directEnabled": true,
-                            "directPort": 0,
-                            "grants": [{
-                                "devicePeerId": peer_id_str,
-                                "displayName": "iOS NSH",
-                                "revision": revision,
-                                "capabilities": caps,
-                                "projectIds": projects,
-                            }]
-                        }
-                    }),
-                )
-                .unwrap();
-            };
-            set_remote_grant(&fixture.host, 1, vec!["observe", "submit"], vec!["alias-a"]);
-            *fixture.host.gateway.generation.borrow_mut() = "gw-gen-1".into();
-
-            let connect_remote = |host: Rc<Host>, caps: Vec<&str>| {
+*host.gateway.generation.borrow_mut() = "gw-gen-1".into();
+let set_remote_grant=move |host:&Host, revision:u64, caps:Vec<&str>| {
+let snapshot=host.remote.snapshot(&host.registry).unwrap();
+let mut config=snapshot["config"].clone();
+config["deviceGrants"][0]["revision"]=json!(revision);
+config["deviceGrants"][0]["capabilities"]=json!(caps);
+host.remote.dispatch("remote.gateway.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"expectedRevision":snapshot["revision"],"sourceId":source,"config":config}),"fixture",&host.identity.generation,&host.registry,&aliases).unwrap();
+};
+            let connect_remote = |host: Rc<Host>, caps: Vec<&'static str>| {
                 let host_identity = host_identity.clone();
                 let peer_identity = remote_wire::Identity::from_base64(
                     &base64::engine::general_purpose::STANDARD
@@ -581,17 +613,17 @@ async fn domains_remote_session_enforces_grants_project_aliases_post_await_reche
                 .unwrap();
                 async move {
                     let snap = host.remote.snapshot(&host.registry).unwrap();
-                    let kind = super::super::gateway_owner::TransportKind::Relay;
+                    let kind = crate::server::gateway_owner::TransportKind::Relay;
                     let transport =
-                        super::super::gateway_owner::transport_key(&snap["config"], kind);
-                    let admission = super::super::gateway_owner::Admission {
+                        crate::server::gateway_owner::transport_key(&snap["config"], kind);
+                    let admission = crate::server::gateway_owner::Admission {
                         generation: "gw-gen-1".into(),
                         kind,
                         transport,
                         close: Rc::new(|| {}),
                     };
                     let (server, client) = tokio::io::duplex(65536);
-                    tokio::task::spawn_local(super::super::gateway_owner::session::Session::run(
+                    tokio::task::spawn_local(crate::server::gateway_owner::session::Session::run(
                         host,
                         server.compat(),
                         host_identity.clone(),
@@ -669,7 +701,7 @@ async fn domains_remote_session_enforces_grants_project_aliases_post_await_reche
                     "id": "r-set-1",
                     "method": "domain._ping.set",
                     "params": { "key": "mobile", "value": "synced" },
-                    "context": { "projectId": "alias-a", "serviceGeneration": "svc-a1" },
+                    "context": { "projectId": alias_a, "serviceGeneration": "svc-a1" },
                     "commandId": remote_cmd
                 }),
             )
@@ -683,7 +715,7 @@ async fn domains_remote_session_enforces_grants_project_aliases_post_await_reche
                     "id": "r-stale",
                     "method": "domain._ping.get",
                     "params": { "key": "mobile" },
-                    "context": { "projectId": "alias-a", "serviceGeneration": "svc-wrong" }
+                    "context": { "projectId": alias_a, "serviceGeneration": "svc-wrong" }
                 }),
             )
             .await;
@@ -696,7 +728,7 @@ async fn domains_remote_session_enforces_grants_project_aliases_post_await_reche
                     "id": "r-proj-b",
                     "method": "domain._ping.get",
                     "params": { "key": "mobile" },
-                    "context": { "projectId": "alias-b" }
+                    "context": { "projectId": alias_b }
                 }),
             )
             .await;
@@ -704,23 +736,8 @@ async fn domains_remote_session_enforces_grants_project_aliases_post_await_reche
 
             // 2. Post-`await` live recheck: revoke grant mid-`await` during a query and prove response is blocked!
             let host_for_hook = fixture.host.clone();
-            let set_revoked = move || {
-                storage::write(
-                    &host_for_hook.home.join("host/remote-config.json"),
-                    &json!({
-                        "version": 1,
-                        "sourceId": "test-source",
-                        "revision": 2,
-                        "config": {
-                            "identity": host_id_b64,
-                            "directEnabled": true,
-                            "directPort": 0,
-                            "grants": []
-                        }
-                    }),
-                )
-                .unwrap();
-            };
+let revoke=set_remote_grant.clone();
+let set_revoked=move || revoke(&host_for_hook,2,vec!["observe"]);
             *fixture.host.gateway.domains.after_await_hook.borrow_mut() =
                 Some(Box::new(set_revoked));
             let mid_revoked = remote_rpc(
@@ -729,18 +746,19 @@ async fn domains_remote_session_enforces_grants_project_aliases_post_await_reche
                     "id": "r-mid-await",
                     "method": "domain._ping.get",
                     "params": { "key": "mobile" },
-                    "context": { "projectId": "alias-a" }
+                    "context": { "projectId": alias_a }
                 }),
             )
             .await;
             assert_eq!(mid_revoked["error"]["code"], "GRANT_CHANGED");
 
+            drop(remote);
             // 3. Reconnect with downgraded `["observe"]` ONLY (no `"submit"`!) after grant change:
             //    - `domain._ping.get` (`Observe`) succeeds!
             //    - `domain._ping.set` (`Submit`) fails with `FORBIDDEN`!
             //    - `domain.receipt` on `remote_cmd` (which originally required `Submit`) reauthorizes `Submit`
             //      under current live auth and rejects with `FORBIDDEN` (`B2`)!
-            set_remote_grant(&fixture.host, 3, vec!["observe"], vec!["alias-a"]);
+            set_remote_grant(&fixture.host, 3, vec!["observe"]);
             let mut observe_only =
                 connect_remote(fixture.host.clone(), vec!["domainsV1"]).await;
             let get_ok = remote_rpc(
@@ -749,7 +767,7 @@ async fn domains_remote_session_enforces_grants_project_aliases_post_await_reche
                     "id": "obs-get",
                     "method": "domain._ping.get",
                     "params": { "key": "mobile" },
-                    "context": { "projectId": "alias-a" }
+                    "context": { "projectId": alias_a }
                 }),
             )
             .await;
@@ -761,7 +779,7 @@ async fn domains_remote_session_enforces_grants_project_aliases_post_await_reche
                     "id": "obs-set",
                     "method": "domain._ping.set",
                     "params": { "key": "mobile", "value": "illegal" },
-                    "context": { "projectId": "alias-a" },
+                    "context": { "projectId": alias_a },
                     "commandId": uuid::Uuid::new_v4()
                 }),
             )
@@ -774,21 +792,22 @@ async fn domains_remote_session_enforces_grants_project_aliases_post_await_reche
                     "id": "obs-receipt",
                     "method": "domain.receipt",
                     "params": { "commandId": remote_cmd },
-                    "context": { "projectId": "alias-a" }
+                    "context": { "projectId": alias_a }
                 }),
             )
             .await;
             assert_eq!(receipt_denied["error"]["code"], "FORBIDDEN");
 
+            drop(observe_only);
             // Re-grant `["observe", "submit"]` at revision 4 -> `domain.receipt` now succeeds!
-            set_remote_grant(&fixture.host, 4, vec!["observe", "submit"], vec!["alias-a"]);
+            set_remote_grant(&fixture.host, 4, vec!["observe", "submit"]);
             let (headroom, set_queued_bytes) =
                 crate::gateway::relay::RelayHeadroom::test_fixture(0);
             let mut restored = {
                 let snap = fixture.host.remote.snapshot(&fixture.host.registry).unwrap();
-                let kind = super::super::gateway_owner::TransportKind::Relay;
-                let transport = super::super::gateway_owner::transport_key(&snap["config"], kind);
-                let admission = super::super::gateway_owner::Admission {
+                let kind = crate::server::gateway_owner::TransportKind::Relay;
+                let transport = crate::server::gateway_owner::transport_key(&snap["config"], kind);
+                let admission = crate::server::gateway_owner::Admission {
                     generation: "gw-gen-1".into(),
                     kind,
                     transport,
@@ -796,7 +815,7 @@ async fn domains_remote_session_enforces_grants_project_aliases_post_await_reche
                 };
                 let (server, client) = tokio::io::duplex(65536);
                 tokio::task::spawn_local(
-                    super::super::gateway_owner::session::Session::run_with_headroom(
+                    crate::server::gateway_owner::session::Session::run_with_headroom(
                         fixture.host.clone(),
                         server.compat(),
                         host_identity.clone(),
@@ -842,7 +861,7 @@ async fn domains_remote_session_enforces_grants_project_aliases_post_await_reche
                     "id": "restored-receipt",
                     "method": "domain.receipt",
                     "params": { "commandId": remote_cmd },
-                    "context": { "projectId": "alias-a" }
+                    "context": { "projectId": alias_a }
                 }),
             )
             .await;
@@ -858,7 +877,7 @@ async fn domains_remote_session_enforces_grants_project_aliases_post_await_reche
                     "id": "r-watch-1",
                     "method": "domain._ping.watch",
                     "params": { "key": "mobile" },
-                    "context": { "projectId": "alias-a" }
+                    "context": { "projectId": alias_a }
                 }),
             )
             .await;
@@ -866,21 +885,22 @@ async fn domains_remote_session_enforces_grants_project_aliases_post_await_reche
                 .as_str()
                 .unwrap()
                 .to_owned();
-            assert_eq!(watch_open["result"]["baseline"]["value"], "synced");
+            assert_eq!(watch_open["result"]["snapshot"]["value"], "synced");
 
             set_queued_bytes(800 * 1024);
             for next_val in ["coalesce-1", "coalesce-2"] {
-                let _ = remote_rpc(
-                    &mut remote,
+                let updated = remote_rpc(
+                    &mut restored,
                     json!({
                         "id": format!("r-upd-{next_val}"),
                         "method": "domain._ping.set",
                         "params": { "key": "mobile", "value": next_val },
-                        "context": { "projectId": "alias-a" },
+                        "context": { "projectId": alias_a },
                         "commandId": uuid::Uuid::new_v4()
                     }),
                 )
                 .await;
+                assert_eq!(updated["result"]["value"],next_val,"{updated}");
             }
             // While queued bytes sit at 800 KiB, NO watch delta crosses the Relay channel!
             let withheld = tokio::time::timeout(
@@ -904,9 +924,9 @@ async fn domains_remote_session_enforces_grants_project_aliases_post_await_reche
             .unwrap()
             .unwrap();
             let drained_ev: Value = serde_json::from_slice(&drained_bytes).unwrap();
-            assert_eq!(drained_ev["event"], "domain.watch");
-            assert_eq!(drained_ev["params"]["subscriptionId"], r_sub);
-            assert_eq!(drained_ev["params"]["data"]["value"], "coalesce-2");
+            assert_eq!(drained_ev["event"], "domain.event");
+            assert_eq!(drained_ev["subscriptionId"], r_sub);
+            assert_eq!(drained_ev["payload"]["value"], "coalesce-2");
         })
         .await;
 }
@@ -915,7 +935,7 @@ async fn domains_remote_session_enforces_grants_project_aliases_post_await_reche
 fn c1_persisted_v17_session_json_schema_stays_unchanged_alongside_domain_sqlite_tables() {
     assert_eq!(areal_engine::state_version(), 17);
     let temp = tempfile::tempdir().unwrap();
-    let home = temp.path().join("home");
+    let home = temp.path().canonicalize().unwrap().join("home");
     storage::private_dir(&home).unwrap();
     let store_dir = home.join("projects/p1/state");
     storage::private_dir(&store_dir).unwrap();
@@ -932,7 +952,7 @@ fn c1_persisted_v17_session_json_schema_stays_unchanged_alongside_domain_sqlite_
             "updatedAt": 1700000000,
             "cwd": temp.path(),
             "modelProvider": "fixture",
-            "model": "fixture",
+            "sessionId":thread_id,"parentThreadId":null,"cliVersion":"fixture","source":"cli","ephemeral":false,
             "status": { "type": "idle" },
             "turns": []
         }
@@ -949,15 +969,25 @@ fn c1_persisted_v17_session_json_schema_stays_unchanged_alongside_domain_sqlite_
 
     // Verify the v17 session JSON file on disk was completely untouched, and after a legacy metadata
     // edit (`preview` updated) still rereads cleanly at `version == 17` through `areal_engine::Store`!
-    let engine_store = areal_engine::Store::new(store_dir.clone()).unwrap();
-    let loaded = engine_store.load(&thread_id).unwrap();
-    assert_eq!(loaded.preview, "legacy v17 thread");
+    assert_eq!(storage::read::<Value>(&session_path).unwrap(), v17_json);
+    let loaded = areal_engine::PersistedConversation::read(
+        &store_dir,
+        &temp.path().canonicalize().unwrap(),
+        &thread_id,
+    )
+    .unwrap();
+    assert_eq!(loaded.thread().preview, "legacy v17 thread");
 
     let mut edited = v17_json;
     edited["thread"]["preview"] = json!("legacy edited title");
     storage::write(&session_path, &edited).unwrap();
-    let reloaded = engine_store.load(&thread_id).unwrap();
-    assert_eq!(reloaded.preview, "legacy edited title");
+    let reloaded = areal_engine::PersistedConversation::read(
+        &store_dir,
+        &temp.path().canonicalize().unwrap(),
+        &thread_id,
+    )
+    .unwrap();
+    assert_eq!(reloaded.thread().preview, "legacy edited title");
     let raw_on_disk: Value = storage::read(&session_path).unwrap();
     assert_eq!(raw_on_disk["version"], 17);
 }

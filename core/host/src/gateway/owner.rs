@@ -119,7 +119,7 @@ pub(super) struct Gateway {
     adapters: RefCell<BTreeMap<String, Rc<dyn session::adapter::AgentAdapter>>>,
     pub(super) local_relay: crate::local_relay::LocalRelay,
     pub(super) workbench: super::workbench_route::Supervisor,
-    generation: RefCell<String>,
+    pub(in crate::server) generation: RefCell<String>,
     status: RefCell<Value>,
     pub pending: std::cell::Cell<usize>,
     pub peers: RefCell<BTreeMap<String, usize>>,

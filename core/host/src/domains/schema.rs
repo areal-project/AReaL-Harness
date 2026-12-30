@@ -191,7 +191,7 @@ pub trait DomainContractType {
 }
 
 /// Specification of a single domain method (`domain.<domain>.<name>`).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct DomainMethodSpec {
     pub domain: &'static str,
     pub name: &'static str,
@@ -217,7 +217,7 @@ impl DomainMethodSpec {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct DomainSpec {
     pub domain: &'static str,
     pub ts_const_prefix: &'static str,

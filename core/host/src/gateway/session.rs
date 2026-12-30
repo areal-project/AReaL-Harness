@@ -910,8 +910,7 @@ impl Session {
                         },
                     );
                     for event in invalidated {
-                        wire::write_json(&mut writer, &serde_json::to_vec(&event)?, limits)
-                            .await?;
+                        wire::write_json(&mut writer, &serde_json::to_vec(&event)?, limits).await?;
                     }
                     continue;
                 }
@@ -925,10 +924,10 @@ impl Session {
                         &item.scope,
                         item.required_grant,
                     ) {
-                        let invalidated = domain_watches.invalidate_where(
-                            &session.host.gateway.domains.watches,
-                            |scope, _| (scope == &item.scope).then_some(reason),
-                        );
+                        let invalidated = domain_watches
+                            .invalidate_where(&session.host.gateway.domains.watches, |scope, _| {
+                                (scope == &item.scope).then_some(reason)
+                            });
                         for ev in invalidated {
                             wire::write_json(&mut writer, &serde_json::to_vec(&ev)?, limits)
                                 .await?;
@@ -1112,8 +1111,10 @@ impl Session {
                     Err(err) => {
                         let Some(response) = crate::domains::format_pre_queue_error(err, false)
                         else {
-                            let bad = session
-                                .format_error_response(&request, &anyhow::anyhow!("INVALID_PARAMS"));
+                            let bad = session.format_error_response(
+                                &request,
+                                &anyhow::anyhow!("INVALID_PARAMS"),
+                            );
                             wire::write_json(&mut writer, &serde_json::to_vec(&bad)?, limits)
                                 .await?;
                             continue;
@@ -2575,24 +2576,27 @@ impl Session {
         Ok(result)
     }
 
-    fn map_domain_auth_error(err: &anyhow::Error) -> (&'static str, &'static str, Option<String>) {
+    fn map_domain_auth_error(err: &anyhow::Error) -> (&str, &str, Option<String>) {
         if let Some(w) = err.downcast_ref::<crate::wire::Error>() {
-            return (w.code, w.message.as_str(), w.detail.clone());
+            return (w.code, &w.message, w.detail.clone());
         }
-        let code = error_code(&err.to_string());
-        let msg = match code {
-            "FORBIDDEN" => "forbidden",
-            "GRANT_CHANGED" => "grant changed",
-            "RESYNC_REQUIRED" => "stale generation",
-            "INVALID_PARAMS" => "invalid parameters",
-            "LIMIT_EXCEEDED" => "limit exceeded",
-            "CAPACITY_EXCEEDED" => "capacity exceeded",
-            _ => "Host domain request failed",
+        let message = err.to_string();
+        let (code, msg) = match error_code(&message) {
+            "FORBIDDEN" => ("FORBIDDEN", "forbidden"),
+            "GRANT_CHANGED" => ("GRANT_CHANGED", "grant changed"),
+            "RESYNC_REQUIRED" => ("RESYNC_REQUIRED", "stale generation"),
+            "INVALID_PARAMS" => ("INVALID_PARAMS", "invalid parameters"),
+            "LIMIT_EXCEEDED" => ("LIMIT_EXCEEDED", "limit exceeded"),
+            "CAPACITY_EXCEEDED" => ("CAPACITY_EXCEEDED", "capacity exceeded"),
+            _ => ("CORE_UNAVAILABLE", "Host domain request failed"),
         };
         (code, msg, None)
     }
 
-    fn live_project_service_generation(&self, canonical_project_id: &str) -> Result<Option<String>> {
+    fn live_project_service_generation(
+        &self,
+        canonical_project_id: &str,
+    ) -> Result<Option<String>> {
         if crate::server::cloud_sessions::CloudSessions::is_virtual(canonical_project_id) {
             let scope = self
                 .host
@@ -2687,7 +2691,10 @@ impl Session {
             if let Some(rev) = ctx.grant_revision
                 && !self.local
             {
-                ensure!(self.grant["revision"].as_u64() == Some(rev), "GRANT_CHANGED");
+                ensure!(
+                    self.grant["revision"].as_u64() == Some(rev),
+                    "GRANT_CHANGED"
+                );
             }
         }
         match target_scope {
@@ -2877,10 +2884,7 @@ impl Session {
                 }
                 if !self.local
                     && !crate::server::cloud_sessions::CloudSessions::is_virtual(caller_project_id)
-                    && self
-                        .project_id(caller_project_id)
-                        .ok()
-                        .as_deref()
+                    && self.project_id(caller_project_id).ok().as_deref()
                         != Some(canonical_project_id.as_str())
                 {
                     return Some("STALE_GENERATION");
@@ -2889,7 +2893,8 @@ impl Session {
                 else {
                     return Some("GRANT_CHANGED");
                 };
-                if explicit_service_generation.is_some() && &current_gen != explicit_service_generation
+                if explicit_service_generation.is_some()
+                    && &current_gen != explicit_service_generation
                 {
                     return Some("STALE_GENERATION");
                 }
@@ -2934,9 +2939,12 @@ impl Session {
 
         match resolved.target {
             DomainCallTarget::Unsubscribe { subscription_id } => {
-                if let Err(err) =
-                    self.authorize_domain_grant(surface, native_owner_live, None, DomainGrant::Observe)
-                {
+                if let Err(err) = self.authorize_domain_grant(
+                    surface,
+                    native_owner_live,
+                    None,
+                    DomainGrant::Observe,
+                ) {
                     let _ = self
                         .host
                         .gateway
@@ -3194,8 +3202,7 @@ impl Session {
                             caller_project_id: fence.caller_project_id(),
                             service_generation: fence.service_generation(),
                         };
-                        let baseline =
-                            dispatch_watch_baseline(spec, &ctx, &resolved.params).await;
+                        let baseline = dispatch_watch_baseline(spec, &ctx, &resolved.params).await;
                         if let Err(err) = self.recheck_domain_fence(
                             &fence,
                             surface,
@@ -3339,13 +3346,8 @@ impl Session {
                             required_grant: spec.required_grant,
                             execution_identity: exec_id,
                         };
-                        match admit_domain_mutation(
-                            &self.host,
-                            effective_read_only,
-                            &key,
-                            &binding,
-                        )
-                        .await
+                        match admit_domain_mutation(&self.host, effective_read_only, &key, &binding)
+                            .await
                         {
                             Ok(DomainAdmissionOutcome::Conflict) => {
                                 return err_reply(
@@ -3505,13 +3507,7 @@ impl Session {
                                 )
                                 .await
                                 .is_ok();
-                                err_reply(
-                                    code,
-                                    &message,
-                                    None,
-                                    Some(&command_id),
-                                    Some(!settled),
-                                )
+                                err_reply(code, &message, None, Some(&command_id), Some(!settled))
                             }
                             Err(DomainHandlerError::Indeterminate(_)) => err_reply(
                                 "SUBMISSION_UNKNOWN",

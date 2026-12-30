@@ -22,7 +22,9 @@ fn main() -> Result<()> {
                 };
                 out_dir = Some(PathBuf::from(val));
             }
-            other => bail!("unknown argument `{other}` (expected `--check` and/or `--out-dir <DIR>`)"),
+            other => {
+                bail!("unknown argument `{other}` (expected `--check` and/or `--out-dir <DIR>`)")
+            }
         }
     }
     let dir = out_dir.unwrap_or_else(default_out_dir);

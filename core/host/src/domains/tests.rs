@@ -2,16 +2,14 @@ use super::{
     CAPABILITY_DOMAINS_V1, DomainCallTarget, METHOD_DOMAIN_RECEIPT, METHOD_DOMAIN_UNSUBSCRIBE,
     PreQueueError, REGISTERED_DOMAINS,
     codegen::{generate_expected_files, validate_domain_specs, verify_exact_inventory},
-    ping,
-    resolve_pre_queue,
+    ping, resolve_pre_queue,
     schema::{
         DomainGrant, DomainLane, DomainMethodKind, DomainMethodSpec, DomainSpec, DomainSurface,
         DomainTargetScope, TsField, TsStructDecl, TsType, TsTypeDecl,
     },
     watch::{
         DOMAIN_WATCH_RELAY_HEADROOM_BYTES, DomainWatchFeed, DomainWatchHub,
-        MAX_DOMAIN_WATCHES_PER_CONNECTION, MAX_NON_REPLACEABLE_DELTAS_PER_WATCH,
-        WatchScopeBinding,
+        MAX_DOMAIN_WATCHES_PER_CONNECTION, MAX_NON_REPLACEABLE_DELTAS_PER_WATCH, WatchScopeBinding,
     },
 };
 use serde_json::json;
@@ -45,8 +43,13 @@ fn domains_codegen_check_catches_missing_drifted_and_stale_files() {
 
     // Missing file rejected.
     let empty = BTreeMap::new();
-    let err = verify_exact_inventory(&expected, &empty).unwrap_err().to_string();
-    assert!(err.contains("missing generated domain contract `_ping.ts`"), "{err}");
+    let err = verify_exact_inventory(&expected, &empty)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("missing generated domain contract `_ping.ts`"),
+        "{err}"
+    );
 
     // Drifted file rejected.
     let mut drifted = expected.clone();
@@ -54,8 +57,13 @@ fn domains_codegen_check_catches_missing_drifted_and_stale_files() {
         .get_mut("_ping.ts")
         .unwrap()
         .push_str("\n// manual edit\n");
-    let err = verify_exact_inventory(&expected, &drifted).unwrap_err().to_string();
-    assert!(err.contains("drifted generated domain contract `_ping.ts`"), "{err}");
+    let err = verify_exact_inventory(&expected, &drifted)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("drifted generated domain contract `_ping.ts`"),
+        "{err}"
+    );
 
     // Stale unregistered file rejected.
     let mut with_stale = expected.clone();
@@ -63,7 +71,10 @@ fn domains_codegen_check_catches_missing_drifted_and_stale_files() {
     let err = verify_exact_inventory(&expected, &with_stale)
         .unwrap_err()
         .to_string();
-    assert!(err.contains("stale unregistered file `stale_old_domain.ts`"), "{err}");
+    assert!(
+        err.contains("stale unregistered file `stale_old_domain.ts`"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -77,17 +88,19 @@ fn domains_codegen_bans_serde_json_value_open_maps_and_bare_64bit_js_numbers() {
         "HashMap<String, u32>",
         "Vec<serde_json::Value>",
     ] {
-        let fields = [TsField {
+        let ty: &'static TsType = Box::leak(Box::new(TsType::String));
+        let fields: &'static [TsField] = Box::leak(Box::new([TsField {
             name: "payload",
             rust_type_token: banned_token,
-            ty: &TsType::String,
+            ty,
             optional: false,
-        }];
-        let types = [TsTypeDecl::Struct(TsStructDecl {
-            name: "BadOpenType",
-            fields: &fields,
-        })];
-        let methods = [DomainMethodSpec {
+        }]));
+        let types: &'static [TsTypeDecl] =
+            Box::leak(Box::new([TsTypeDecl::Struct(TsStructDecl {
+                name: "BadOpenType",
+                fields,
+            })]));
+        let methods: &'static [DomainMethodSpec] = Box::leak(Box::new([DomainMethodSpec {
             domain: "badopen",
             name: "read",
             wire_method: "domain.badopen.read",
@@ -99,30 +112,44 @@ fn domains_codegen_bans_serde_json_value_open_maps_and_bare_64bit_js_numbers() {
             result_type: "BadOpenType",
             watch_delta_type: None,
             watch_replaceable: false,
-        }];
-        let spec = [DomainSpec {
+        }]));
+        let spec: &'static [DomainSpec] = Box::leak(Box::new([DomainSpec {
             domain: "badopen",
             ts_const_prefix: "BADOPEN",
             ts_interface_name: "BadOpenContract",
-            types: &types,
-            methods: &methods,
-        }];
-        let err = validate_domain_specs(&spec).unwrap_err().to_string();
-        assert!(err.contains("banned open JSON/map type"), "{banned_token}: {err}");
+            types,
+            methods,
+        }]));
+        let err = validate_domain_specs(spec).unwrap_err().to_string();
+        assert!(
+            err.contains("banned open JSON/map type"),
+            "{banned_token}: {err}"
+        );
     }
 
-    for unsafe_int in ["u64", "i64", "u128", "i128", "usize", "isize", "Option<u64>", "Vec<i64>"] {
-        let fields = [TsField {
+    for unsafe_int in [
+        "u64",
+        "i64",
+        "u128",
+        "i128",
+        "usize",
+        "isize",
+        "Option<u64>",
+        "Vec<i64>",
+    ] {
+        let ty: &'static TsType = Box::leak(Box::new(TsType::SafeNumber { rust_type: "u32" }));
+        let fields: &'static [TsField] = Box::leak(Box::new([TsField {
             name: "counter",
             rust_type_token: unsafe_int,
-            ty: &TsType::SafeNumber { rust_type: "u32" },
+            ty,
             optional: false,
-        }];
-        let types = [TsTypeDecl::Struct(TsStructDecl {
-            name: "BadIntType",
-            fields: &fields,
-        })];
-        let methods = [DomainMethodSpec {
+        }]));
+        let types: &'static [TsTypeDecl] =
+            Box::leak(Box::new([TsTypeDecl::Struct(TsStructDecl {
+                name: "BadIntType",
+                fields,
+            })]));
+        let methods: &'static [DomainMethodSpec] = Box::leak(Box::new([DomainMethodSpec {
             domain: "badint",
             name: "read",
             wire_method: "domain.badint.read",
@@ -134,15 +161,15 @@ fn domains_codegen_bans_serde_json_value_open_maps_and_bare_64bit_js_numbers() {
             result_type: "BadIntType",
             watch_delta_type: None,
             watch_replaceable: false,
-        }];
-        let spec = [DomainSpec {
+        }]));
+        let spec: &'static [DomainSpec] = Box::leak(Box::new([DomainSpec {
             domain: "badint",
             ts_const_prefix: "BADINT",
             ts_interface_name: "BadIntContract",
-            types: &types,
-            methods: &methods,
-        }];
-        let err = validate_domain_specs(&spec).unwrap_err().to_string();
+            types,
+            methods,
+        }]));
+        let err = validate_domain_specs(spec).unwrap_err().to_string();
         assert!(err.contains("bare >53-bit integer"), "{unsafe_int}: {err}");
     }
 }
@@ -160,12 +187,13 @@ fn domains_codegen_rejects_collisions_reserved_names_and_empty_surfaces() {
 
     // Reserved control name collision (`domain.receipt.*`).
     for reserved in ["receipt", "unsubscribe"] {
-        let types = [TsTypeDecl::Struct(TsStructDecl {
-            name: "ReservedInput",
-            fields: &[],
-        })];
+        let types: &'static [TsTypeDecl] =
+            Box::leak(Box::new([TsTypeDecl::Struct(TsStructDecl {
+                name: "ReservedInput",
+                fields: &[],
+            })]));
         let wire = Box::leak(format!("domain.{reserved}.read").into_boxed_str());
-        let methods = [DomainMethodSpec {
+        let methods: &'static [DomainMethodSpec] = Box::leak(Box::new([DomainMethodSpec {
             domain: reserved,
             name: "read",
             wire_method: wire,
@@ -177,16 +205,16 @@ fn domains_codegen_rejects_collisions_reserved_names_and_empty_surfaces() {
             result_type: "ReservedInput",
             watch_delta_type: None,
             watch_replaceable: false,
-        }];
-        let spec = [DomainSpec {
+        }]));
+        let spec: &'static [DomainSpec] = Box::leak(Box::new([DomainSpec {
             domain: reserved,
             ts_const_prefix: "RESERVED",
             ts_interface_name: "ReservedContract",
-            types: &types,
-            methods: &methods,
-        }];
+            types,
+            methods,
+        }]));
         assert!(
-            validate_domain_specs(&spec)
+            validate_domain_specs(spec)
                 .unwrap_err()
                 .to_string()
                 .contains("reserved")
@@ -194,11 +222,11 @@ fn domains_codegen_rejects_collisions_reserved_names_and_empty_surfaces() {
     }
 
     // Empty surfaces rejected (`B1`).
-    let types = [TsTypeDecl::Struct(TsStructDecl {
+    let types: &'static [TsTypeDecl] = Box::leak(Box::new([TsTypeDecl::Struct(TsStructDecl {
         name: "NoSurfaceInput",
         fields: &[],
-    })];
-    let methods = [DomainMethodSpec {
+    })]));
+    let methods: &'static [DomainMethodSpec] = Box::leak(Box::new([DomainMethodSpec {
         domain: "nosurface",
         name: "read",
         wire_method: "domain.nosurface.read",
@@ -210,16 +238,16 @@ fn domains_codegen_rejects_collisions_reserved_names_and_empty_surfaces() {
         result_type: "NoSurfaceInput",
         watch_delta_type: None,
         watch_replaceable: false,
-    }];
-    let spec = [DomainSpec {
+    }]));
+    let spec: &'static [DomainSpec] = Box::leak(Box::new([DomainSpec {
         domain: "nosurface",
         ts_const_prefix: "NOSURFACE",
         ts_interface_name: "NoSurfaceContract",
-        types: &types,
-        methods: &methods,
-    }];
+        types,
+        methods,
+    }]));
     assert!(
-        validate_domain_specs(&spec)
+        validate_domain_specs(spec)
             .unwrap_err()
             .to_string()
             .contains("non-empty surfaces")
@@ -230,9 +258,13 @@ fn domains_codegen_rejects_collisions_reserved_names_and_empty_surfaces() {
 fn domains_closed_envelope_resolves_control_lane_before_queuing() {
     // Non-domain method returns Ok(None) untouched.
     assert!(
-        resolve_pre_queue(&json!({"version":1,"id":"1","method":"host.status","params":{}}), false, true)
-            .unwrap()
-            .is_none()
+        resolve_pre_queue(
+            &json!({"version":1,"id":"1","method":"host.status","params":{}}),
+            false,
+            true
+        )
+        .unwrap()
+        .is_none()
     );
 
     // Unnegotiated `domainsV1` fails closed with CAPABILITY_UNAVAILABLE.
@@ -257,7 +289,10 @@ fn domains_closed_envelope_resolves_control_lane_before_queuing() {
     .unwrap()
     .unwrap();
     assert_eq!(receipt_env.lane, DomainLane::Control);
-    assert!(matches!(receipt_env.target, DomainCallTarget::Receipt { .. }));
+    assert!(matches!(
+        receipt_env.target,
+        DomainCallTarget::Receipt { .. }
+    ));
 
     let unsub_env = resolve_pre_queue(
         &json!({"version":1,"id":"u1","method":METHOD_DOMAIN_UNSUBSCRIBE,"params":{"subscriptionId":"sub-1"}}),
@@ -352,9 +387,21 @@ fn domains_watch_enforces_cap_baseline_before_delta_coalescing_seq_gap_and_headr
     // 2. Baseline-before-delta ordering: publish seq 10 (<= baseline) and seq 11 & 12 (> baseline)
     // BEFORE `activate_after_baseline` is called — zero frames are deliverable until activation!
     let sub0 = guards[0].subscription_id().to_owned();
-    hub.publish("_ping:proj-1:key-0", 10, &json!({"key":"key-0","value":"old","revision":10}));
-    hub.publish("_ping:proj-1:key-0", 11, &json!({"key":"key-0","value":"v11","revision":11}));
-    hub.publish("_ping:proj-1:key-0", 12, &json!({"key":"key-0","value":"v12","revision":12}));
+    hub.publish(
+        "_ping:proj-1:key-0",
+        10,
+        &json!({"key":"key-0","value":"old","revision":10}),
+    );
+    hub.publish(
+        "_ping:proj-1:key-0",
+        11,
+        &json!({"key":"key-0","value":"v11","revision":11}),
+    );
+    hub.publish(
+        "_ping:proj-1:key-0",
+        12,
+        &json!({"key":"key-0","value":"v12","revision":12}),
+    );
     assert!(feed.try_pop_deliverable(|_| true).is_none());
 
     // Activate all 4 watches after baseline response flush: sub0 immediately coalesced 11->12!
@@ -367,7 +414,7 @@ fn domains_watch_enforces_cap_baseline_before_delta_coalescing_seq_gap_and_headr
     assert_eq!(first_event.event["payload"]["value"], "v12");
 
     // 3. Slow-reader replaceable-state coalescing across all 4 active watches while Relay headroom blocks flushing.
-    for round in 13..=40u32 {
+    for round in 11..=40u32 {
         for idx in 0..MAX_DOMAIN_WATCHES_PER_CONNECTION {
             hub.publish(
                 &format!("_ping:proj-1:key-{idx}"),
@@ -381,12 +428,20 @@ fn domains_watch_enforces_cap_baseline_before_delta_coalescing_seq_gap_and_headr
     // Once Relay drains below headroom, each of the 4 watches delivers ONLY its single coalesced latest state (`round == 40`)!
     let mut delivered = Vec::new();
     while let Some(ev) = feed.try_pop_deliverable(|_| true) {
-        delivered.push((ev.event["payload"]["key"].as_str().unwrap().to_owned(), ev.event["seq"].as_u64().unwrap()));
+        delivered.push((
+            ev.event["payload"]["key"].as_str().unwrap().to_owned(),
+            ev.event["seq"].as_u64().unwrap(),
+        ));
     }
     assert_eq!(delivered.len(), 4);
     for idx in 0..MAX_DOMAIN_WATCHES_PER_CONNECTION {
         assert!(delivered.contains(&(format!("key-{idx}"), 40)));
     }
+
+    hub.publish("_ping:proj-1:key-1", 42, &json!({"revision":42}));
+    let gap = feed.try_pop_deliverable(|_| false).unwrap();
+    assert!(gap.invalidated);
+    assert_eq!(gap.event["reason"], "SEQ_GAP");
 
     // 4. Unsubscribe frees a slot; non-replaceable watch invalidates on SEQ_GAP and overflow!
     assert!(hub.unsubscribe(&feed, &sub0));

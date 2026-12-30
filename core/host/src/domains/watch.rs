@@ -35,8 +35,6 @@ pub enum WatchScopeBinding {
 #[derive(Clone)]
 struct QueuedWatchFrame {
     subscription_id: String,
-    domain: String,
-    wire_method: String,
     scope: WatchScopeBinding,
     required_grant: DomainGrant,
     replaceable: bool,
@@ -49,8 +47,12 @@ struct QueuedWatchFrame {
 enum SubLifecycle {
     /// Registered before snapshot read; buffers concurrent post-baseline events without emitting
     /// until `activate_after_baseline` runs AFTER the baseline RPC response is written (`D2`).
-    PendingBaseline { baseline_seq: Option<u32> },
-    Active { last_source_seq: u32 },
+    PendingBaseline {
+        baseline_seq: Option<u32>,
+    },
+    Active {
+        last_source_seq: u32,
+    },
 }
 
 struct SubState {
@@ -70,7 +72,6 @@ struct ConnectionWatchQueue {
     subs: BTreeMap<String, SubState>,
     frames: VecDeque<QueuedWatchFrame>,
     queued_bytes: usize,
-    ready: Notify,
 }
 
 /// Per-connection watch handle polled by `loopback.rs` and `gateway/session.rs`.
@@ -92,7 +93,11 @@ impl PendingDomainWatch {
     }
 
     /// Binds the resolved `topic_key` and observed `baseline_seq` while keeping delivery gated until `activate_after_baseline`.
-    pub fn bind_topic_and_baseline_seq(&mut self, topic_key: String, baseline_seq: u32) -> Result<()> {
+    pub fn bind_topic_and_baseline_seq(
+        &mut self,
+        topic_key: String,
+        baseline_seq: u32,
+    ) -> Result<()> {
         {
             let mut q = self.feed.0.borrow_mut();
             let sub = q
@@ -150,7 +155,6 @@ impl DomainWatchFeed {
             subs: BTreeMap::new(),
             frames: VecDeque::new(),
             queued_bytes: 0,
-            ready: Notify::new(),
         };
         Self(Rc::new(RefCell::new(queue)), notify)
     }
@@ -280,7 +284,8 @@ impl DomainWatchFeed {
                             SubLifecycle::Active { last_source_seq } => Some(last_source_seq),
                             SubLifecycle::PendingBaseline { baseline_seq } => baseline_seq,
                         };
-                        invalidated_events.push(build_invalidated_payload(&sub, reason, latest_seq));
+                        invalidated_events
+                            .push(build_invalidated_payload(&sub, reason, latest_seq));
                         to_remove.push(sub_id);
                     }
                 }
@@ -319,7 +324,11 @@ fn purge_frames_for_sub(q: &mut ConnectionWatchQueue, sub_id: &str) {
     q.queued_bytes = q.queued_bytes.saturating_sub(removed_bytes);
 }
 
-fn build_invalidated_payload(sub: &SubState, reason: &'static str, latest_seq: Option<u32>) -> Value {
+fn build_invalidated_payload(
+    sub: &SubState,
+    reason: &'static str,
+    latest_seq: Option<u32>,
+) -> Value {
     let host_gen = match &sub.scope {
         WatchScopeBinding::Host { host_generation }
         | WatchScopeBinding::Project {
@@ -390,8 +399,6 @@ fn invalidate_sub_in_queue(
     q.queued_bytes = q.queued_bytes.saturating_add(encoded_len);
     q.frames.push_back(QueuedWatchFrame {
         subscription_id: sub.subscription_id,
-        domain: sub.domain,
-        wire_method: sub.wire_method,
         scope: sub.scope,
         required_grant: sub.required_grant,
         replaceable: false,
@@ -410,7 +417,7 @@ fn enqueue_for_active_sub(
     source_seq: u32,
     delta: Value,
 ) -> bool {
-    let (replaceable, last_seq, event_payload, domain, wire_method, scope, required_grant) = {
+    let (replaceable, event_payload, scope, required_grant) = {
         let Some(sub) = q.subs.get_mut(sub_id) else {
             return false;
         };
@@ -421,27 +428,18 @@ fn enqueue_for_active_sub(
             return false;
         }
         let prev = *last_source_seq;
-        // Sequence-gap check: non-replaceable watches require strictly contiguous `prev + 1` (`D2`).
-        // Replaceable watches also require contiguous sequence UNLESS coalescing an already-queued
-        // unread replaceable delta (or if the source explicitly jumped past `prev + 1` with no unread frame,
-        // wait: for replaceable full-state topics like KV revisions, `prev + 1` is contiguous on every write,
-        // and an explicit sequence jump > `prev + 1` when `force_seq_gap` / non-contiguous source sequence is
-        // tested can either coalesce if replaceable or invalidate if non-replaceable!).
-        if !sub.replaceable && source_seq != prev.saturating_add(1) {
+        // Only the delivery queue may coalesce full snapshots. A gap at the source is invalid.
+        if source_seq != prev.saturating_add(1) {
             return invalidate_sub_in_queue(q, sub_id, "SEQ_GAP", Some(source_seq));
         }
         *last_source_seq = source_seq;
         (
             sub.replaceable,
-            prev,
             build_delta_payload(sub, source_seq, delta),
-            sub.domain.clone(),
-            sub.wire_method.clone(),
             sub.scope.clone(),
             sub.required_grant,
         )
     };
-    let _ = last_seq;
 
     let Ok(bytes) = serde_json::to_vec(&event_payload) else {
         return false;
@@ -482,8 +480,6 @@ fn enqueue_for_active_sub(
     q.queued_bytes = q.queued_bytes.saturating_add(encoded_len);
     q.frames.push_back(QueuedWatchFrame {
         subscription_id: sub_id.to_owned(),
-        domain,
-        wire_method,
         scope,
         required_grant,
         replaceable,
@@ -606,9 +602,6 @@ impl DomainWatchHub {
                 };
                 match sub.lifecycle {
                     SubLifecycle::PendingBaseline { .. } => {
-                        if sub.replaceable {
-                            sub.deferred_before_baseline.clear();
-                        }
                         if sub.deferred_before_baseline.len() < MAX_NON_REPLACEABLE_DELTAS_PER_WATCH
                         {
                             sub.deferred_before_baseline

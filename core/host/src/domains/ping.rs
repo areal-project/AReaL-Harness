@@ -207,12 +207,11 @@ pub fn prepare_mutation_target(
                     message: "payload exceeds size limit".to_owned(),
                 });
             }
-            let canonical = serde_json::to_value(&typed).map_err(|_| {
-                DomainHandlerError::Rejected {
+            let canonical =
+                serde_json::to_value(&typed).map_err(|_| DomainHandlerError::Rejected {
                     code: "INVALID_PARAMS",
                     message: "invalid parameters".to_owned(),
-                }
-            })?;
+                })?;
             let safe_target = json!({
                 "kind": "pingKey",
                 "key": typed.key,
@@ -261,12 +260,12 @@ pub async fn handle_query(
                     }
                 })?;
             validate_key(&typed.key)?;
-            let project_id = ctx
-                .canonical_project_id
-                .ok_or_else(|| DomainHandlerError::Rejected {
-                    code: "INVALID_PARAMS",
-                    message: "missing project scope".to_owned(),
-                })?;
+            let project_id =
+                ctx.canonical_project_id
+                    .ok_or_else(|| DomainHandlerError::Rejected {
+                        code: "INVALID_PARAMS",
+                        message: "missing project scope".to_owned(),
+                    })?;
             let (value, revision) = ctx
                 .store
                 .ping_get(project_id, &typed.key)
@@ -292,19 +291,20 @@ pub async fn handle_mutation(
 ) -> Result<Value, DomainHandlerError> {
     match method_name {
         "set" => {
-            let typed: PingSetParams = serde_json::from_value(canonical_params.clone()).map_err(
-                |_| DomainHandlerError::Rejected {
-                    code: "INVALID_PARAMS",
-                    message: "invalid parameters".to_owned(),
-                },
-            )?;
-            validate_key(&typed.key)?;
-            let project_id = ctx
-                .canonical_project_id
-                .ok_or_else(|| DomainHandlerError::Rejected {
-                    code: "INVALID_PARAMS",
-                    message: "missing project scope".to_owned(),
+            let typed: PingSetParams =
+                serde_json::from_value(canonical_params.clone()).map_err(|_| {
+                    DomainHandlerError::Rejected {
+                        code: "INVALID_PARAMS",
+                        message: "invalid parameters".to_owned(),
+                    }
                 })?;
+            validate_key(&typed.key)?;
+            let project_id =
+                ctx.canonical_project_id
+                    .ok_or_else(|| DomainHandlerError::Rejected {
+                        code: "INVALID_PARAMS",
+                        message: "missing project scope".to_owned(),
+                    })?;
             let revision = ctx
                 .store
                 .ping_set(project_id, &typed.key, &typed.value)
@@ -348,12 +348,12 @@ pub async fn handle_watch_baseline(
                     }
                 })?;
             validate_key(&typed.key)?;
-            let project_id = ctx
-                .canonical_project_id
-                .ok_or_else(|| DomainHandlerError::Rejected {
-                    code: "INVALID_PARAMS",
-                    message: "missing project scope".to_owned(),
-                })?;
+            let project_id =
+                ctx.canonical_project_id
+                    .ok_or_else(|| DomainHandlerError::Rejected {
+                        code: "INVALID_PARAMS",
+                        message: "missing project scope".to_owned(),
+                    })?;
             let (value, revision) = ctx
                 .store
                 .ping_get(project_id, &typed.key)

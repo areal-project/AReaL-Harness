@@ -41,11 +41,7 @@ fn valid_domain_ident(name: &str) -> bool {
     if bytes.is_empty() || bytes.len() > 48 {
         return false;
     }
-    let rest = if bytes[0] == b'_' {
-        &bytes[1..]
-    } else {
-        bytes
-    };
+    let rest = if bytes[0] == b'_' { &bytes[1..] } else { bytes };
     !rest.is_empty()
         && rest[0].is_ascii_lowercase()
         && rest
@@ -256,8 +252,7 @@ pub fn validate_domain_specs(specs: &[DomainSpec]) -> Result<()> {
                 );
             }
         }
-        if let Some(other_domain) =
-            seen_global_ts_types.insert(spec.ts_interface_name, spec.domain)
+        if let Some(other_domain) = seen_global_ts_types.insert(spec.ts_interface_name, spec.domain)
         {
             bail!(
                 "TS contract interface collision `{}` across domains `{other_domain}` and `{}`",
@@ -557,7 +552,11 @@ pub fn verify_exact_inventory(
     actual: &BTreeMap<String, String>,
 ) -> Result<()> {
     let mut problems = Vec::new();
-    for key in expected.keys().chain(actual.keys()).collect::<BTreeSet<_>>() {
+    for key in expected
+        .keys()
+        .chain(actual.keys())
+        .collect::<BTreeSet<_>>()
+    {
         match (expected.get(key), actual.get(key)) {
             (Some(_), None) => problems.push(format!("missing generated domain contract `{key}`")),
             (None, Some(_)) => problems.push(format!("stale unregistered file `{key}`")),

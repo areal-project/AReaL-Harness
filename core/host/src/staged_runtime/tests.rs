@@ -549,6 +549,13 @@ fn distribution_channel_defaults_to_build_version() {
 #[test]
 #[ignore = "internal subprocess entry for C2 two-branch Host upgrade tests"]
 fn c2_host_entry() {
+    if let Ok(value) = std::env::var("AREAL_TEST_OWNER_FD") {
+        let fd = value.parse::<i32>().unwrap();
+        if fd != 3 {
+            assert_eq!(unsafe { libc::dup2(fd, 3) }, 3);
+            assert_eq!(unsafe { libc::close(fd) }, 0);
+        }
+    }
     unsafe { crate::capture_upgrade_handoff() };
     ALLOW_TEST_ADHOC_CODESIGN.with(|c| c.set(true));
     tokio::runtime::Builder::new_current_thread()
@@ -632,16 +639,18 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
     // Build & stage the new standalone `payload/areal-core/bin/areal` distribution at `CARGO_PKG_VERSION`.
     let target_version = env!("CARGO_PKG_VERSION");
     let channel = default_channel(target_version);
-    let cache = home.join("runtime").join(channel);
-    storage::private_dir(&cache)?;
     let (dist_root, candidate) =
         build_signed_payload_distribution(&base.join("new-dist"), target_version)?;
-    let inv = bundle::inspect(&dist_root.join(RES), target_version)?;
-    let staged_candidate = bundle::stage(&cache, &dist_root.join(RES), inv)?;
-    lease(&cache, &home, staged_candidate.clone(), true)?;
-    update::publish_offer(&home, channel, staged_candidate.clone())?;
-    assert_eq!(staged_candidate, candidate);
-
+    let publish = |home: &Path| -> Result<()> {
+        let cache = home.join("runtime").join(channel);
+        storage::private_dir(&cache)?;
+        let inv = bundle::inspect(&dist_root.join(RES), target_version)?;
+        let staged = bundle::stage(&cache, &dist_root.join(RES), inv)?;
+        lease(&cache, home, staged.clone(), true)?;
+        assert_eq!(staged, candidate);
+        update::publish_offer(home, channel, staged)?;
+        Ok(())
+    };
     // 1. External desktop-owner guard (`appRunId` present): upgrade MUST refuse with `blocked` & 0 stop!
     let (pipe_r, _pipe_w) = std::io::pipe()?;
     use std::os::fd::AsRawFd;
@@ -665,21 +674,20 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
             uuid::Uuid::new_v4().to_string(),
         )
         .kill_on_drop(true);
+    owned_cmd.env("AREAL_TEST_OWNER_FD", fd.to_string());
     let mut owned_child = owned_cmd.spawn().await?;
     drop(owned_cmd);
     drop(pipe_r);
     let owned_client = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             if let Ok(c) = crate::Client::connect_at(home.clone()).await {
-                break c;
+                return Ok::<crate::Client, anyhow::Error>(c);
             }
             assert!(owned_child.try_wait()?.is_none());
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        #[allow(unreachable_code)]
-        Ok::<_, anyhow::Error>(unreachable!())
     })
-    .await?;
+    .await??;
     let owned_gen = owned_client.identity().generation.clone();
     let blocked_external = crate::lifecycle::execute(
         &home,
@@ -715,6 +723,7 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
     let _ = tokio::time::timeout(Duration::from_secs(15), owned_child.wait()).await?;
     crate::wait_released(&home, owned_gen.parse()?).await?;
 
+    let home = storage::prepare_host_home(&base.join("busy"))?;
     // 1b. Busy refusal guard (`IfIdle` with active Host demand): upgrade MUST return `blocked` without
     // stopping the running un-staged Host, writing `runtime-selector.json`, or spawning a successor!
     {
@@ -739,16 +748,15 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
     let busy_client = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             if let Ok(c) = crate::Client::connect_at(home.clone()).await {
-                break c;
+                return Ok::<crate::Client, anyhow::Error>(c);
             }
             assert!(busy_child.try_wait()?.is_none());
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        #[allow(unreachable_code)]
-        Ok::<_, anyhow::Error>(unreachable!())
     })
     .await??;
     let busy_id = busy_client.identity().clone();
+    publish(&home)?;
     let blocked_busy = crate::lifecycle::execute(
         &home,
         crate::lifecycle::Request {
@@ -767,7 +775,7 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
     )
     .await;
     assert_eq!(blocked_busy["outcome"], "blocked", "{blocked_busy}");
-    assert!(!cache.join("runtime-selector.json").exists());
+    assert!(!home.join(SELECTOR).exists());
     assert_eq!(
         crate::Client::connect_at(home.clone())
             .await?
@@ -776,6 +784,7 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
         busy_id.generation
     );
     // Cleanly stop busy Host with `Cancel` (no update) and clear seeded deferred journal before step 2.
+    let reaper = tokio::spawn(async move { busy_child.wait().await });
     let _ = crate::lifecycle::execute(
         &home,
         crate::lifecycle::Request {
@@ -793,8 +802,12 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
         },
     )
     .await;
-    let _ = busy_child.wait().await;
-    let _ = fs::remove_dir_all(home.join("host/journals"));
+    assert!(
+        tokio::time::timeout(Duration::from_secs(15), reaper)
+            .await???
+            .success()
+    );
+    let home = storage::prepare_host_home(&base.join("upgrade"))?;
 
     // 2. Start standalone older un-staged Host (`0.1.0`) from `OlderApp.app/Contents/Resources/areal-core/bin/areal`.
     let mut bundled_child = tokio::process::Command::new(&bundled_exe)
@@ -814,13 +827,13 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
     let old_client = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             if let Ok(c) = crate::Client::connect_at(home.clone()).await {
-                break c;
+                return Ok::<crate::Client, anyhow::Error>(c);
             }
             assert!(bundled_child.try_wait()?.is_none());
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     })
-    .await?;
+    .await??;
     let old_id = old_client.identity().clone();
     assert_eq!(old_id.executable_version, "0.1.0");
     let old_hello = old_client.lifecycle_hello().await?;
@@ -842,6 +855,7 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
         "{direct_prepare_err}"
     );
 
+    publish(&home)?;
     // 3. Pre-stop digest/bundle verification failure: wrong digest MUST fail BEFORE stopping the running Host!
     let wrong_digest_view = crate::lifecycle::execute(
         &home,
@@ -873,6 +887,7 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
     // issues generation-bound `if-idle` stop, confirms exact stop receipt + `host.lock` release,
     // launches from `payload/areal-core/bin/areal` registering `ACTIVE`, and verifies successor generation + digest!
     let handover_req = uuid::Uuid::new_v4();
+    let reaper = tokio::spawn(async move { bundled_child.wait().await });
     let handover = crate::lifecycle::execute(
         &home,
         crate::lifecycle::Request {
@@ -893,7 +908,7 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
     assert_eq!(handover["outcome"], "restarted", "{handover}");
     assert_eq!(handover["settled"], true);
     assert_eq!(handover["requestId"], json!(handover_req));
-    let _ = bundled_child.wait().await;
+    assert!(reaper.await??.success());
 
     // Connect to the live successor Host and verify `ACTIVE` staged runtime & digest!
     let new_client = crate::Client::connect_at(home.clone()).await?;
@@ -987,13 +1002,13 @@ async fn c2_branch1_already_staged_host_upgrades_in_place_under_original_receipt
     let old_client = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             if let Ok(c) = crate::Client::connect_at(home.clone()).await {
-                break c;
+                return Ok::<crate::Client, anyhow::Error>(c);
             }
             assert!(staged_child.try_wait()?.is_none());
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     })
-    .await?;
+    .await??;
     let old_id = old_client.identity().clone();
     let old_hello = old_client.lifecycle_hello().await?;
     assert_eq!(old_hello["stagedRuntime"], true);
@@ -1038,6 +1053,7 @@ async fn c2_branch1_already_staged_host_upgrades_in_place_under_original_receipt
     assert_eq!(apply_op["action"], "apply");
     assert_eq!(apply_op["state"], "completed");
 
+    let reaper = tokio::spawn(async move { staged_child.wait().await });
     // Cleanly stop successor Host.
     let stop_new = crate::lifecycle::execute(
         &home,
@@ -1057,6 +1073,6 @@ async fn c2_branch1_already_staged_host_upgrades_in_place_under_original_receipt
     )
     .await;
     assert_eq!(stop_new["outcome"], "stopped", "{stop_new}");
-    let _ = staged_child.wait().await;
+    assert!(reaper.await??.success());
     Ok(())
 }

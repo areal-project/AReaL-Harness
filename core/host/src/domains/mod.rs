@@ -10,14 +10,13 @@ pub mod watch;
 use crate::domain_store::DomainStore;
 use anyhow::Result;
 use schema::{
-    DomainGrant, DomainLane, DomainMethodKind, DomainMethodSpec, DomainSpec, DomainSurface,
-    DomainTargetScope,
+    DomainLane, DomainMethodKind, DomainMethodSpec, DomainSpec, DomainSurface, DomainTargetScope,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::cell::OnceCell;
 use std::path::Path;
-use watch::{DomainWatchFeed, DomainWatchHub, WatchScopeBinding};
+use watch::{DomainWatchHub, WatchScopeBinding};
 
 pub const CAPABILITY_DOMAINS_V1: &str = "domainsV1";
 pub const METHOD_DOMAIN_RECEIPT: &str = "domain.receipt";
@@ -171,7 +170,12 @@ pub fn resolve_pre_queue(
     }
 
     let Some(obj) = raw.as_object() else {
-        return Err(reject("INVALID_PARAMS", "invalid request", None, Some(false)));
+        return Err(reject(
+            "INVALID_PARAMS",
+            "invalid request",
+            None,
+            Some(false),
+        ));
     };
     if !obj.keys().all(|k| {
         matches!(
@@ -208,9 +212,8 @@ pub fn resolve_pre_queue(
     let parsed_context = match raw.get("context") {
         None => None,
         Some(ctx_val) => {
-            let ctx: DomainWireContext = serde_json::from_value(ctx_val.clone()).map_err(|_| {
-                reject("INVALID_PARAMS", "invalid parameters", None, Some(false))
-            })?;
+            let ctx: DomainWireContext = serde_json::from_value(ctx_val.clone())
+                .map_err(|_| reject("INVALID_PARAMS", "invalid parameters", None, Some(false)))?;
             if ctx.project_id.trim().is_empty() || ctx.project_id.len() > 128 {
                 return Err(reject(
                     "INVALID_PARAMS",
@@ -244,10 +247,8 @@ pub fn resolve_pre_queue(
                 Some(false),
             ));
         }
-        let parsed: DomainReceiptParams =
-            serde_json::from_value(params.clone()).map_err(|_| {
-                reject("INVALID_PARAMS", "invalid parameters", None, Some(false))
-            })?;
+        let parsed: DomainReceiptParams = serde_json::from_value(params.clone())
+            .map_err(|_| reject("INVALID_PARAMS", "invalid parameters", None, Some(false)))?;
         let normalized_uuid = uuid::Uuid::parse_str(&parsed.command_id)
             .map_err(|_| reject("INVALID_PARAMS", "invalid parameters", None, Some(false)))?
             .to_string();
@@ -272,10 +273,8 @@ pub fn resolve_pre_queue(
                 Some(false),
             ));
         }
-        let parsed: DomainUnsubscribeParams =
-            serde_json::from_value(params.clone()).map_err(|_| {
-                reject("INVALID_PARAMS", "invalid parameters", None, Some(false))
-            })?;
+        let parsed: DomainUnsubscribeParams = serde_json::from_value(params.clone())
+            .map_err(|_| reject("INVALID_PARAMS", "invalid parameters", None, Some(false)))?;
         if parsed.subscription_id.is_empty() || parsed.subscription_id.len() > 128 {
             return Err(reject(
                 "INVALID_PARAMS",
@@ -379,10 +378,7 @@ pub fn resolve_pre_queue(
 #[derive(Debug)]
 pub enum DomainHandlerError {
     /// Deterministic validation / business refusal with proof that 0 domain mutations occurred.
-    Rejected {
-        code: &'static str,
-        message: String,
-    },
+    Rejected { code: &'static str, message: String },
     /// Indeterminate storage / Core failure after admission -> preserves `UNKNOWN` (`submissionUnknown: true`).
     Indeterminate(anyhow::Error),
 }

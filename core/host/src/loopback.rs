@@ -1208,14 +1208,12 @@ async fn connection(
             .iter()
             .any(|v| v == crate::domains::CAPABILITY_DOMAINS_V1);
     let domain_watches = crate::domains::watch::DomainWatchFeed::new();
-    let loopback_surface = if device_id.is_none()
-        && !cookie
-        && desktop.as_ref().is_some_and(|t| t.current(&host))
-    {
-        crate::domains::schema::DomainSurface::NativeDesktopLoopback
-    } else {
-        crate::domains::schema::DomainSurface::WebLoopback
-    };
+    let loopback_surface =
+        if device_id.is_none() && !cookie && desktop.as_ref().is_some_and(|t| t.current(&host)) {
+            crate::domains::schema::DomainSurface::NativeDesktopLoopback
+        } else {
+            crate::domains::schema::DomainSurface::WebLoopback
+        };
     let result = protocol::LoopbackHelloResult {
         scoped_settings_capabilities: None,
         version: VERSION.into(),
@@ -1466,22 +1464,22 @@ async fn connection(
                             .is_some_and(crate::domains::is_domain_wire_method)
                         {
                             #[cfg(test)]
-                            if let Some(pause) = host.loopback.pause_domain_mutation.borrow_mut().take()
+                            if let Some(pause) =
+                                host.loopback.pause_domain_mutation.borrow_mut().take()
                             {
                                 let (release, wait) = oneshot::channel();
                                 let _ = pause.send(release);
                                 let _ = wait.await;
                             }
-                            let resolved = crate::domains::resolve_pre_queue(&raw, domains_v1, true)
-                                .expect("pre-validated domain mutation")
-                                .expect("domain method");
+                            let resolved =
+                                crate::domains::resolve_pre_queue(&raw, domains_v1, true)
+                                    .expect("pre-validated domain mutation")
+                                    .expect("domain method");
                             let native_live = device.is_none()
                                 && !cookie
-                                && desktop_ticket
-                                    .as_ref()
-                                    .is_some_and(|t| {
-                                        t.local_desktop(&host) && t.bound(&host, &conn_for_domain)
-                                    });
+                                && desktop_ticket.as_ref().is_some_and(|t| {
+                                    t.local_desktop(&host) && t.bound(&host, &conn_for_domain)
+                                });
                             let executed = local
                                 .domain_request(
                                     resolved,

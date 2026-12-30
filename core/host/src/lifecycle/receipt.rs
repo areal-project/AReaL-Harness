@@ -247,9 +247,9 @@ pub(super) async fn reconcile(
             // Exact stop receipt is completed. Wait until a verified staged successor generation is live;
             // while offline (between `host.lock` release and successor launch), report `handoverReady`
             // (`settled == false`) so `recover_dispatch` performs the staged launch.
-            let Some(next) = live.filter(|l| {
-                l.client.identity().generation != item.target_generation.to_string()
-            }) else {
+            let Some(next) = live
+                .filter(|l| l.client.identity().generation != item.target_generation.to_string())
+            else {
                 let mut pending_view = view(item, &op, "UNKNOWN");
                 pending_view["handoverStopCompleted"] = json!(true);
                 return Ok(pending_view);
