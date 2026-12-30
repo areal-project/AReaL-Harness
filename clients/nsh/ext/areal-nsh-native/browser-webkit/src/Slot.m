@@ -1,5 +1,6 @@
 #import <WebKit/WebKit.h>
 #import <arpa/inet.h>
+#import "CookieImport.h"
 #import "World.h"
 
 // Only the reservation table crosses the JS/AppKit thread boundary. Everything
@@ -97,6 +98,29 @@ static __weak ARealBrowserSlot *popupOwner;
 static WKContentRuleList *suspension;
 static WKContentRuleList *activeRules;
 static BOOL compileFailed;
+static NSMutableArray<void (^)(void (^)(void))> *mainStoreQueue;
+static BOOL mainStoreBusy;
+
+static void drainMainStoreQueue(void) {
+    if (mainStoreBusy || !mainStoreQueue.count) return;
+    void (^next)(void (^)(void)) = mainStoreQueue.firstObject;
+    [mainStoreQueue removeObjectAtIndex:0];
+    mainStoreBusy = YES;
+    __block BOOL finished = NO;
+    void (^done)(void) = ^{
+        if (finished) return;
+        finished = YES;
+        mainStoreBusy = NO;
+        drainMainStoreQueue();
+    };
+    next(done);
+}
+
+static void enqueueMainStoreOp(void (^op)(void (^done)(void))) {
+    if (!mainStoreQueue) mainStoreQueue = [NSMutableArray array];
+    [mainStoreQueue addObject:[op copy]];
+    drainMainStoreQueue();
+}
 
 API_AVAILABLE(macos(14.0))
 @interface ARealBrowserSlot : NSObject <WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler>
@@ -544,24 +568,162 @@ static NSArray *observed(void) {
         reply(failure(@"UNSUPPORTED_OPERATION"));
         return;
     }
-    NSSet *types = WKWebsiteDataStore.allWebsiteDataTypes;
-    if ([scope isEqual:@"all"]) {
-        [store removeDataOfTypes:types modifiedSince:NSDate.distantPast completionHandler:^{ reply(@{}); }];
+    BOOL clearAll = [scope isEqual:@"all"];
+    NSString *host = _web.URL.host.lowercaseString;
+    if (!clearAll && (!host.length || ![scope isEqual:@"domain"])) {
+        reply(failure(@"Invalid site"));
         return;
     }
-    NSString *host = _web.URL.host.lowercaseString;
-    if (!host.length || ![scope isEqual:@"domain"]) { reply(failure(@"Invalid site")); return; }
     __weak ARealBrowserSlot *weak = self;
-    [store fetchDataRecordsOfTypes:types completionHandler:^(NSArray<WKWebsiteDataRecord *> *records) {
-        if (!weak || weak.disposed) return;
-        NSMutableArray *matching = [NSMutableArray array];
-        for (WKWebsiteDataRecord *record in records) {
-            NSString *name = record.displayName.lowercaseString;
-            if ([name isEqual:host] || [host hasSuffix:[@"." stringByAppendingString:name]])
-                [matching addObject:record];
+    enqueueMainStoreOp(^(void (^done)(void)) {
+        ARealBrowserSlot *live = weak;
+        if (!live || live.disposed) {
+            done();
+            reply(failure(@"CANCELLED"));
+            return;
         }
-        [store removeDataOfTypes:types forDataRecords:matching completionHandler:^{ reply(@{}); }];
+        WKWebsiteDataStore *liveStore = live.web.configuration.websiteDataStore;
+        if (!liveStore.persistent || ![liveStore.identifier isEqual:mainStoreIdentifier()]) {
+            done();
+            reply(failure(@"UNSUPPORTED_OPERATION"));
+            return;
+        }
+        NSSet *types = WKWebsiteDataStore.allWebsiteDataTypes;
+        if (clearAll) {
+            [liveStore removeDataOfTypes:types modifiedSince:NSDate.distantPast completionHandler:^{
+                done();
+                reply(@{});
+            }];
+            return;
+        }
+        [liveStore fetchDataRecordsOfTypes:types completionHandler:^(NSArray<WKWebsiteDataRecord *> *records) {
+            if (!weak || weak.disposed) {
+                done();
+                return;
+            }
+            NSMutableArray *matching = [NSMutableArray array];
+            for (WKWebsiteDataRecord *record in records) {
+                NSString *name = record.displayName.lowercaseString;
+                if ([name isEqual:host] || [host hasSuffix:[@"." stringByAppendingString:name]])
+                    [matching addObject:record];
+            }
+            [liveStore removeDataOfTypes:types forDataRecords:matching completionHandler:^{
+                done();
+                reply(@{});
+            }];
+        }];
+    });
+}
+
+- (void)writeImportedCookies:(NSArray<NSHTTPCookie *> *)items
+                       index:(NSUInteger)index
+                     written:(NSUInteger)written
+                     skipped:(NSUInteger)skipped
+                      failed:(NSUInteger)failed
+                  cookieStore:(WKHTTPCookieStore *)cookieStore
+                   completion:(void (^)(NSDictionary *))completion {
+    if (index >= items.count) {
+        completion(@{@"status":@"ok", @"written":@(written), @"skipped":@(skipped), @"failed":@(failed)});
+        return;
+    }
+    NSHTTPCookie *cookie = items[index];
+    __weak WKHTTPCookieStore *weakStore = cookieStore;
+    [cookieStore setCookie:cookie completionHandler:^{
+        WKHTTPCookieStore *nextStore = weakStore;
+        if (!nextStore) {
+            completion(@{@"status":@"ok", @"written":@(written + 1), @"skipped":@(skipped), @"failed":@(failed)});
+            return;
+        }
+        [self writeImportedCookies:items
+                             index:index + 1
+                           written:written + 1
+                           skipped:skipped
+                            failed:failed
+                       cookieStore:nextStore
+                        completion:completion];
     }];
+}
+
+- (void)importChromeCookies:(NSString *)requestId reply:(Reply)reply {
+    WKWebsiteDataStore *store = _web.configuration.websiteDataStore;
+    if (!store.persistent || ![store.identifier isEqual:mainStoreIdentifier()]) {
+        reply(failure(@"UNSUPPORTED_OPERATION"));
+        return;
+    }
+    NSURL *activeURL = _web.URL;
+    NSString *scheme = activeURL.scheme.lowercaseString;
+    if (_disposed || _web.loading || !activeURL || !activeURL.host.length ||
+        (![scheme isEqual:@"http"] && ![scheme isEqual:@"https"])) {
+        reply(@{@"status":@"unsupported", @"written":@0, @"skipped":@0, @"failed":@0});
+        return;
+    }
+    AREALCookieScope *scope = arealResolveCookieScope(activeURL.host);
+    if (!scope) {
+        reply(@{@"status":@"unsupported", @"written":@0, @"skipped":@0, @"failed":@0});
+        return;
+    }
+    NSString *frozenDbPath = [arealDefaultChromeCookiesPath() copy];
+    if (!frozenDbPath.length) {
+        reply(@{@"status":@"unsupported", @"written":@0, @"skipped":@0, @"failed":@0});
+        return;
+    }
+    // Freeze the complete identity & scope tuple at click time before leaving main queue.
+    NSString *frozenToken = [_token copy];
+    NSNumber *frozenViewGen = _generation;
+    NSUInteger frozenDocEpoch = _docEpoch;
+    NSString *frozenOrigin = [self.origin copy];
+    NSUUID *frozenStoreId = [store.identifier copy];
+    NSString *frozenRequestId = [requestId copy];
+    __weak ARealBrowserSlot *weak = self;
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        AREALCookieImportBatch *batch = arealPrepareChromeCookieImport(frozenDbPath, scope);
+#ifdef AREAL_SLOT_TEST_STORE
+        arealCookieImportInvokeBeforeWriteHook();
+#endif
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![batch.status isEqual:@"ok"]) {
+                reply(@{@"status":batch.status, @"written":@0,
+                        @"skipped":@(batch.skipped), @"failed":@(batch.failed)});
+                return;
+            }
+            enqueueMainStoreOp(^(void (^done)(void)) {
+                ARealBrowserSlot *live = slots[frozenToken];
+                WKWebsiteDataStore *liveStore = live.web.configuration.websiteDataStore;
+                BOOL requestStillActive = (!frozenRequestId || live.pending[frozenRequestId] != nil);
+                BOOL valid = live && live == weak && !live.disposed &&
+                    requestStillActive &&
+                    [live.generation isEqual:frozenViewGen] &&
+                    live.docEpoch == frozenDocEpoch &&
+                    [live.origin isEqual:frozenOrigin] &&
+                    !live.web.loading &&
+                    liveStore.persistent &&
+                    [liveStore.identifier isEqual:frozenStoreId];
+                if (!valid) {
+                    done();
+                    reply(@{@"status":@"cancelled", @"written":@0,
+                            @"skipped":@(batch.skipped), @"failed":@(batch.failed)});
+                    return;
+                }
+                if (batch.cookies.count == 0) {
+                    done();
+                    reply(@{@"status":@"ok", @"written":@0,
+                            @"skipped":@(batch.skipped), @"failed":@(batch.failed)});
+                    return;
+                }
+                [live writeImportedCookies:batch.cookies
+                                     index:0
+                                   written:0
+                                   skipped:batch.skipped
+                                    failed:batch.failed
+                               cookieStore:liveStore.httpCookieStore
+                                completion:^(NSDictionary *result) {
+                                    done();
+                                    reply(result);
+                                }];
+            });
+        });
+    });
 }
 
 - (void)snapshot:(NSDictionary *)options reply:(Reply)reply {
@@ -605,6 +767,9 @@ static NSArray *observed(void) {
         if (_dialog) _dialog([request[@"accept"] boolValue], request[@"text"]);
     } else if ([op isEqual:@"clearSiteData"]) {
         [self clear:request[@"scope"] reply:reply];
+        return;
+    } else if ([op isEqual:@"importChromeCookies"]) {
+        [self importChromeCookies:request[@"requestId"] reply:reply];
         return;
     } else if (!self.ready) {
         if (connected && !compileFailed && [@[@"navigate",@"back",@"forward",@"reload"] containsObject:op]) {

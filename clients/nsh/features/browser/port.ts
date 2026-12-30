@@ -8,9 +8,10 @@ export type PickCitation = {
   snippet: string;
   rules: Record<string, string>[];
 };
+export type CookieImportStatus = "ok" | "denied" | "busy" | "unsupported" | "cancelled";
 export type BrowserCommand =
   | { op: "agent"; command: BrowserRequest | { op: "pick"; origin: string; docEpoch: number } }
-  | { op: "state" | "back" | "forward" | "stop" | "reload" | "external" | "inspect" }
+  | { op: "state" | "back" | "forward" | "stop" | "reload" | "external" | "inspect" | "importChromeCookies" }
   | { op: "navigate"; url: string }
   | { op: "park"; hidden: boolean }
   | { op: "clearSiteData"; scope: "domain" | "all" }
@@ -43,7 +44,20 @@ export interface BrowserPort {
   send(
     view: ViewIdentity,
     command: BrowserCommand,
-  ): Promise<BrowserState & { value?: unknown; png?: string; citation?: PickCitation; result?: Partial<BrowserReply>; phase?: string; code?: string }>;
+  ): Promise<
+    BrowserState & {
+      value?: unknown;
+      png?: string;
+      citation?: PickCitation;
+      result?: Partial<BrowserReply>;
+      phase?: string;
+      code?: string;
+      status?: CookieImportStatus;
+      written?: number;
+      skipped?: number;
+      failed?: number;
+    }
+  >;
 }
 
 let request = 0;
@@ -67,7 +81,7 @@ export const nativeBrowserPort: BrowserPort = {
           slotToken: view.slotToken,
           expectedViewGen: view.viewGen,
           requestId: String(++request),
-          timeoutMs: 10000,
+          timeoutMs: command.op === "importChromeCookies" ? 30000 : 10000,
           ...command,
         }),
       ),

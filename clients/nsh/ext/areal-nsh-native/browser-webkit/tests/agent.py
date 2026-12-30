@@ -65,7 +65,7 @@ with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server, ThreadingHTTPServer
     for listener in (server,other):
         threading.Thread(target=listener.serve_forever,daemon=True).start()
     exe = Path(tmp) / "agent"
-    subprocess.run(["xcrun","clang","-fobjc-arc","-fblocks","-framework","AppKit","-framework","WebKit","-framework","CoreGraphics",Path(__file__).with_name("AgentTests.m"),"-o",exe],check=True)
+    subprocess.run(["xcrun","clang","-fobjc-arc","-fblocks","-framework","AppKit","-framework","WebKit","-framework","CoreGraphics","-framework","Security","-lsqlite3",Path(__file__).with_name("AgentTests.m"),Path(__file__).resolve().parents[1] / "src" / "CookieImport.m","-o",exe],check=True)
     subprocess.run([*([Path(".agents/scripts/local-test-runner.sh")] if Path(".agents/scripts/local-test-runner.sh").exists() else []),exe,f"http://127.0.0.1:{server.server_port}/",*sys.argv[1:]],check=True)
     if "--provider" in sys.argv:
         sys.exit(0)

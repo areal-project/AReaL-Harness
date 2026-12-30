@@ -1,9 +1,10 @@
 // Run as a standalone AppKit executable, never in a Rust test worker thread.
-// clang -fobjc-arc -fblocks -framework AppKit -framework WebKit tests/SlotTests.m -o "$out"
+// clang -fobjc-arc -fblocks -framework AppKit -framework WebKit -framework Security -lsqlite3 tests/SlotTests.m -o "$out"
 #import <Foundation/Foundation.h>
 // The standalone test must never open or clear the real shared Browser profile.
 static NSUUID *testStoreID;
 #define AREAL_SLOT_TEST_STORE testStoreID
+#import "../src/CookieImport.m"
 #import "../src/Slot.m"
 #import <assert.h>
 
@@ -149,6 +150,423 @@ static void testSharedProfile(ARealBrowserSlot *privateSlot) {
     puts("PASS shared Browser profile readback, incognito isolation and clear authorization");
 }
 
+static NSData *syntheticEncryptV10(NSString *secret, NSString *value, NSString *hostKey, NSInteger schemaVersion) {
+    uint8_t key[kAES128KeyLength];
+    const char *pass = secret.UTF8String;
+    static const uint8_t kSalt[] = "saltysalt";
+    int pbkdf = CCKeyDerivationPBKDF(kCCPBKDF2, pass, strlen(pass), kSalt, 9, kCCPRFHmacAlgSHA1, 1003, key, sizeof(key));
+    assert(pbkdf == kCCSuccess);
+
+    NSMutableData *plain = [NSMutableData data];
+    if (schemaVersion >= 24) {
+        uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+        const char *h = hostKey.UTF8String;
+        CC_SHA256(h, (CC_LONG)strlen(h), digest);
+        [plain appendBytes:digest length:sizeof(digest)];
+    }
+    NSData *valData = [value dataUsingEncoding:NSUTF8StringEncoding];
+    [plain appendData:valData];
+
+    uint8_t iv[kCCBlockSizeAES128];
+    memset(iv, 0x20, sizeof(iv));
+    size_t outCap = plain.length + kCCBlockSizeAES128;
+    uint8_t *outBuf = calloc(1, outCap);
+    size_t outLen = 0;
+    CCCryptorStatus st = CCCrypt(kCCEncrypt, kCCAlgorithmAES, kCCOptionPKCS7Padding,
+                                 key, sizeof(key), iv, plain.bytes, plain.length, outBuf, outCap, &outLen);
+    assert(st == kCCSuccess);
+
+    NSMutableData *blob = [NSMutableData dataWithBytes:"v10" length:3];
+    [blob appendBytes:outBuf length:outLen];
+    free(outBuf);
+    memset_s(key, sizeof(key), 0, sizeof(key));
+    return blob;
+}
+
+static void execSql(sqlite3 *db, const char *sql) {
+    char *err = NULL;
+    int rc = sqlite3_exec(db, sql, NULL, NULL, &err);
+    if (rc != SQLITE_OK) {
+        fprintf(stderr, "SQL error (%d): %s\n", rc, err ?: "unknown");
+        if (err) sqlite3_free(err);
+        assert(rc == SQLITE_OK);
+    }
+}
+
+static void insertSyntheticCookie(
+    sqlite3 *db,
+    NSString *hostKey,
+    NSString *name,
+    NSString *path,
+    int64_t expiresUtc,
+    int hasExpires,
+    int isSecure,
+    int isHttpOnly,
+    int sameSite,
+    NSString *plainValue,
+    NSData *encryptedValue,
+    NSString *topFrameSiteKey) {
+    const char *sql =
+        "INSERT INTO cookies (host_key, name, path, expires_utc, has_expires, is_secure, is_httponly, samesite, value, encrypted_value, top_frame_site_key) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11);";
+    sqlite3_stmt *stmt = NULL;
+    assert(sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK);
+    sqlite3_bind_text(stmt, 1, hostKey.UTF8String, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, name.UTF8String, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 3, path.UTF8String, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt, 4, expiresUtc);
+    sqlite3_bind_int(stmt, 5, hasExpires);
+    sqlite3_bind_int(stmt, 6, isSecure);
+    sqlite3_bind_int(stmt, 7, isHttpOnly);
+    sqlite3_bind_int(stmt, 8, sameSite);
+    sqlite3_bind_text(stmt, 9, plainValue.UTF8String, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_blob(stmt, 10, encryptedValue.bytes, (int)encryptedValue.length, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 11, topFrameSiteKey.UTF8String, -1, SQLITE_TRANSIENT);
+    assert(sqlite3_step(stmt) == SQLITE_DONE);
+    sqlite3_finalize(stmt);
+}
+
+static NSString *createSyntheticCookiesDb(NSString *dir, NSString *filename, NSInteger schemaVersion, BOOL walMode, NSString *secret) {
+    NSString *path = [dir stringByAppendingPathComponent:filename];
+    sqlite3 *db = NULL;
+    assert(sqlite3_open(path.fileSystemRepresentation, &db) == SQLITE_OK);
+    execSql(db, walMode ? "PRAGMA journal_mode=WAL;" : "PRAGMA journal_mode=DELETE;");
+    execSql(db, "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);");
+    execSql(db, "CREATE TABLE cookies ("
+                "host_key TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL, "
+                "expires_utc INTEGER NOT NULL, has_expires INTEGER NOT NULL, "
+                "is_secure INTEGER NOT NULL, is_httponly INTEGER NOT NULL, "
+                "samesite INTEGER NOT NULL, value TEXT NOT NULL, "
+                "encrypted_value BLOB NOT NULL, top_frame_site_key TEXT NOT NULL DEFAULT '');");
+    NSString *verSql = [NSString stringWithFormat:@"INSERT INTO meta (key, value) VALUES ('version', '%ld');", (long)schemaVersion];
+    execSql(db, verSql.UTF8String);
+
+    int64_t futureMicros = (int64_t)((NSDate.date.timeIntervalSince1970 + 7200.0) * 1000000.0) + kChromeEpochOffsetMicros;
+    int64_t pastMicros = (int64_t)((NSDate.date.timeIntervalSince1970 - 3600.0) * 1000000.0) + kChromeEpochOffsetMicros;
+
+    // 1. example.com host-only session cookie (Secure, HttpOnly, Strict)
+    insertSyntheticCookie(db, @"example.com", @"sid_host", @"/auth", 0, 0, 1, 1, 2, @"",
+        syntheticEncryptV10(secret, @"val-host-only", @"example.com", schemaVersion), @"");
+    // 2. .example.com domain persistent cookie (Lax, future expiry)
+    insertSyntheticCookie(db, @".example.com", @"pref_dom", @"/app", futureMicros, 1, 0, 0, 1, @"",
+        syntheticEncryptV10(secret, @"val-domain", @".example.com", schemaVersion), @"");
+    // 3. sub.example.com cookie (Secure, SameSite=None -> nil sameSitePolicy)
+    insertSyntheticCookie(db, @"sub.example.com", @"sub_none", @"/", futureMicros, 1, 1, 0, 0, @"",
+        syntheticEncryptV10(secret, @"val-sub", @"sub.example.com", schemaVersion), @"");
+    // 4. Partitioned cookie (non-empty top_frame_site_key -> MUST be skipped)
+    insertSyntheticCookie(db, @".example.com", @"chips_part", @"/", futureMicros, 1, 1, 1, 1, @"",
+        syntheticEncryptV10(secret, @"val-partitioned", @".example.com", schemaVersion), @"https://embedder.invalid");
+    // 5. Expired cookie -> MUST be skipped
+    insertSyntheticCookie(db, @".example.com", @"old_exp", @"/", pastMicros, 1, 0, 0, 1, @"",
+        syntheticEncryptV10(secret, @"val-expired", @".example.com", schemaVersion), @"");
+    // 6. Unrelated domains -> MUST never be read/written
+    insertSyntheticCookie(db, @"other.com", @"other_c", @"/", futureMicros, 1, 1, 1, 1, @"",
+        syntheticEncryptV10(secret, @"val-other", @"other.com", schemaVersion), @"");
+    insertSyntheticCookie(db, @"evil-example.com", @"evil_c", @"/", futureMicros, 1, 1, 1, 1, @"",
+        syntheticEncryptV10(secret, @"val-evil", @"evil-example.com", schemaVersion), @"");
+    insertSyntheticCookie(db, @".com", @"tld_c", @"/", futureMicros, 1, 0, 0, 1, @"",
+        syntheticEncryptV10(secret, @"val-tld", @".com", schemaVersion), @"");
+    // 7. IDNA Punycode domain (bücher.example -> xn--bcher-kva.example)
+    insertSyntheticCookie(db, @".xn--bcher-kva.example", @"idna_c", @"/", futureMicros, 1, 1, 1, 1, @"",
+        syntheticEncryptV10(secret, @"val-idna", @".xn--bcher-kva.example", schemaVersion), @"");
+    // 8. localhost exact-host vs subdomains / IPv4
+    insertSyntheticCookie(db, @"localhost", @"local_exact", @"/", futureMicros, 1, 0, 1, 1, @"",
+        syntheticEncryptV10(secret, @"val-localhost", @"localhost", schemaVersion), @"");
+    insertSyntheticCookie(db, @".localhost", @"local_dot", @"/", futureMicros, 1, 0, 0, 1, @"",
+        syntheticEncryptV10(secret, @"val-dot-local", @".localhost", schemaVersion), @"");
+    insertSyntheticCookie(db, @"sub.localhost", @"local_sub", @"/", futureMicros, 1, 0, 0, 1, @"",
+        syntheticEncryptV10(secret, @"val-sub-local", @"sub.localhost", schemaVersion), @"");
+    insertSyntheticCookie(db, @"127.0.0.1", @"ip_exact", @"/", futureMicros, 1, 0, 0, 1, @"",
+        syntheticEncryptV10(secret, @"val-ip", @"127.0.0.1", schemaVersion), @"");
+    // 9. Multi-tenant public suffix isolation (alice.github.io vs bob.github.io vs .github.io)
+    insertSyntheticCookie(db, @"alice.github.io", @"alice_c", @"/", futureMicros, 1, 1, 1, 2, @"",
+        syntheticEncryptV10(secret, @"val-alice", @"alice.github.io", schemaVersion), @"");
+    insertSyntheticCookie(db, @"bob.github.io", @"bob_c", @"/", futureMicros, 1, 1, 1, 2, @"",
+        syntheticEncryptV10(secret, @"val-bob", @"bob.github.io", schemaVersion), @"");
+    insertSyntheticCookie(db, @".github.io", @"psl_c", @"/", futureMicros, 1, 1, 1, 2, @"",
+        syntheticEncryptV10(secret, @"val-psl", @".github.io", schemaVersion), @"");
+
+    if (schemaVersion >= 24) {
+        // Tampered host digest row for example.com -> MUST fail cleanly without aborting valid rows.
+        insertSyntheticCookie(db, @"example.com", @"bad_digest", @"/", futureMicros, 1, 1, 1, 1, @"",
+            syntheticEncryptV10(secret, @"val-bad", @"wrong.example.com", schemaVersion), @"");
+    }
+
+    sqlite3_close(db);
+    return path;
+}
+
+API_AVAILABLE(macos(14.0))
+static void loadSyntheticOrigin(ARealBrowserSlot *slot, NSString *urlString) {
+    NSURL *base = [NSURL URLWithString:urlString];
+    assert(base);
+    NSUInteger prevEpoch = slot.docEpoch;
+    [slot.web loadHTMLString:@"<!doctype html><title>fixture</title>" baseURL:base];
+    waitFor(^BOOL {
+        return !slot.web.loading && slot.docEpoch > prevEpoch &&
+               [slot.web.URL.host.lowercaseString isEqual:base.host.lowercaseString];
+    });
+}
+
+API_AVAILABLE(macos(14.0))
+static NSDictionary *runImport(ARealBrowserSlot *slot) {
+    __block NSDictionary *result = nil;
+    [slot execute:@{@"op":@"importChromeCookies"} reply:^(NSDictionary *reply) { result = reply; }];
+    waitFor(^BOOL { return result != nil; });
+    return result;
+}
+
+API_AVAILABLE(macos(14.0))
+static void testChromeCookieMigration(ARealBrowserSlot *privateSlot) {
+    // 1. Unit checks for IDNA Punycode & Public Suffix rejection.
+    assert([arealCookieImportEncodePunycodeLabel(@"bücher") isEqual:@"xn--bcher-kva"]);
+    assert(arealResolveCookieScope(@"com") == nil);
+    assert(arealResolveCookieScope(@"co.uk") == nil);
+    assert(arealResolveCookieScope(@"github.io") == nil);
+    assert(arealResolveCookieScope(@"vercel.app") == nil);
+    assert(arealResolveCookieScope(@"s3.amazonaws.com") == nil);
+
+    AREALCookieScope *bbc = arealResolveCookieScope(@"shop.bbc.co.uk");
+    assert(bbc && !bbc.exactHostOnly && [bbc.registrableDomain isEqual:@"bbc.co.uk"]);
+    AREALCookieScope *alice = arealResolveCookieScope(@"alice.github.io");
+    assert(alice && !alice.exactHostOnly && [alice.registrableDomain isEqual:@"alice.github.io"]);
+    AREALCookieScope *idna = arealResolveCookieScope(@"bücher.example");
+    assert(idna && !idna.exactHostOnly && [idna.registrableDomain isEqual:@"xn--bcher-kva.example"]);
+    AREALCookieScope *loc = arealResolveCookieScope(@"localhost");
+    assert(loc && loc.exactHostOnly && [loc.registrableDomain isEqual:@"localhost"]);
+    AREALCookieScope *v4 = arealResolveCookieScope(@"127.0.0.1");
+    assert(v4 && v4.exactHostOnly && [v4.registrableDomain isEqual:@"127.0.0.1"]);
+    AREALCookieScope *v6 = arealResolveCookieScope(@"[::1]");
+    assert(v6 && v6.exactHostOnly && v6.isIPv6 && [v6.registrableDomain isEqual:@"::1"]);
+
+    // Prepare isolated synthetic temp workspace and isolated WebKit store UUID.
+    NSString *fixtureDir = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [@"areal-cookie-test-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    assert([NSFileManager.defaultManager createDirectoryAtPath:fixtureDir withIntermediateDirectories:YES attributes:nil error:nil]);
+    NSString *secret = @"synthetic-test-safe-storage-secret";
+    NSData *secretData = [secret dataUsingEncoding:NSUTF8StringEncoding];
+    AREALTestSecretProvider okSecret = ^OSStatus(NSData **outSecret) {
+        *outSecret = secretData;
+        return errSecSuccess;
+    };
+
+    testStoreID = NSUUID.UUID;
+    __weak WKWebsiteDataStore *profile;
+    @autoreleasepool {
+        NSDictionary *cfg = @{@"slotToken":@"areal.browser.slot.import", @"viewGen":@1,
+                              @"inspectable":@NO, @"storePolicy":@"persistent_shared"};
+        NSData *json = [NSJSONSerialization dataWithJSONObject:cfg options:0 error:nil];
+        NSString *raw = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+        assert(areal_browser_register(raw.UTF8String) == 1);
+        WKWebView *view = [ARealBrowserSlot mountSlot:@"areal.browser.slot.import"];
+        assert(view);
+        ARealBrowserSlot *slot = slots[@"areal.browser.slot.import"];
+        profile = view.configuration.websiteDataStore;
+        waitFor(^BOOL { return slot.ready; });
+
+        // 2. Schema 23 (no 32-byte host digest) + rollback-journal DB (absent -wal) + 0700/0600 staging check.
+        NSString *db23 = createSyntheticCookiesDb(fixtureDir, @"cookies-v23.sqlite", 23, NO, secret);
+        assert(![NSFileManager.defaultManager fileExistsAtPath:[db23 stringByAppendingString:@"-wal"]]);
+        __block NSString *observedStageDir = nil;
+        __block mode_t observedDirMode = 0;
+        __block mode_t observedFileMode = 0;
+        arealCookieImportSetTestHooks(db23, okSecret, ^(NSString *dirPath, NSString *stagedDbPath) {
+            observedStageDir = [dirPath copy];
+            struct stat stDir, stFile;
+            assert(stat(dirPath.fileSystemRepresentation, &stDir) == 0);
+            assert(stat(stagedDbPath.fileSystemRepresentation, &stFile) == 0);
+            observedDirMode = stDir.st_mode & 0777;
+            observedFileMode = stFile.st_mode & 0777;
+        }, nil, 1500);
+
+        loadSyntheticOrigin(slot, @"https://app.example.com/dashboard");
+        NSDictionary *res23 = runImport(slot);
+        assert([res23[@"status"] isEqual:@"ok"]);
+        assert([res23[@"written"] unsignedIntegerValue] == 3);
+        assert([res23[@"skipped"] unsignedIntegerValue] == 2); // partitioned + expired
+        assert([res23[@"failed"] unsignedIntegerValue] == 0);
+        // Response contains strictly status/written/skipped/failed (zero cookie secrets).
+        NSSet *expectedKeys = [NSSet setWithArray:@[@"status", @"written", @"skipped", @"failed"]];
+        assert([[NSSet setWithArray:res23.allKeys] isEqual:expectedKeys]);
+        assert(observedDirMode == 0700 && observedFileMode == 0600);
+        assert(observedStageDir && ![NSFileManager.defaultManager fileExistsAtPath:observedStageDir]);
+
+        NSArray<NSHTTPCookie *> *stored23 = cookies(view);
+        assert(stored23.count == 3);
+        assert(cookies(privateSlot.web).count == 0);
+        for (NSHTTPCookie *c in stored23) {
+            if ([c.name isEqual:@"sid_host"]) {
+                assert([c.domain isEqual:@"example.com"]); // hostOnly: no leading dot
+                assert([c.path isEqual:@"/auth"] && [c.value isEqual:@"val-host-only"]);
+                assert(c.secure && c.HTTPOnly && c.sessionOnly && !c.expiresDate);
+                assert([c.sameSitePolicy isEqual:NSHTTPCookieSameSiteStrict]);
+            } else if ([c.name isEqual:@"pref_dom"]) {
+                assert([c.domain isEqual:@".example.com"]); // domain cookie: leading dot
+                assert([c.path isEqual:@"/app"] && [c.value isEqual:@"val-domain"]);
+                assert(!c.secure && !c.HTTPOnly && !c.sessionOnly && c.expiresDate);
+                assert(fabs(c.expiresDate.timeIntervalSinceNow - 7200) < 60);
+                assert([c.sameSitePolicy isEqual:NSHTTPCookieSameSiteLax]);
+            } else if ([c.name isEqual:@"sub_none"]) {
+                assert([c.domain isEqual:@"sub.example.com"]);
+                assert([c.value isEqual:@"val-sub"] && c.secure && !c.sameSitePolicy);
+            } else {
+                assert(NO && "Unexpected cookie imported");
+            }
+        }
+        assert(!clearAll(slot)[@"error"] && cookies(view).count == 0);
+
+        // 3. Schema 24 (32-byte SHA-256 host-digest prefix + tampered digest rejection) with concurrent WAL writer + checkpoint.
+        NSString *db24 = createSyntheticCookiesDb(fixtureDir, @"cookies-v24-wal.sqlite", 24, YES, secret);
+        __block BOOL stopWriter = NO;
+        dispatch_semaphore_t writerDone = dispatch_semaphore_create(0);
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            sqlite3 *wdb = NULL;
+            if (sqlite3_open(db24.fileSystemRepresentation, &wdb) == SQLITE_OK) {
+                sqlite3_busy_timeout(wdb, 500);
+                for (int i = 0; !stopWriter && i < 60; i++) {
+                    NSString *ins = [NSString stringWithFormat:
+                        @"INSERT INTO cookies (host_key,name,path,expires_utc,has_expires,is_secure,is_httponly,samesite,value,encrypted_value,top_frame_site_key) "
+                        @"VALUES ('noise.invalid','n%d','/',0,0,0,0,1,'x',X'','');", i];
+                    sqlite3_exec(wdb, ins.UTF8String, NULL, NULL, NULL);
+                    if (i % 10 == 0) {
+                        sqlite3_exec(wdb, "PRAGMA wal_checkpoint(PASSIVE);", NULL, NULL, NULL);
+                    }
+                    usleep(1000);
+                }
+                sqlite3_close(wdb);
+            }
+            dispatch_semaphore_signal(writerDone);
+        });
+        arealCookieImportSetTestHooks(db24, okSecret, nil, nil, 1500);
+        NSDictionary *res24 = runImport(slot);
+        stopWriter = YES;
+        dispatch_semaphore_wait(writerDone, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+        if (![res24[@"status"] isEqual:@"ok"]) {
+            fprintf(stderr, "res24 unexpected: %s\n", res24.description.UTF8String);
+        }
+        assert([res24[@"status"] isEqual:@"ok"]);
+        assert([res24[@"written"] unsignedIntegerValue] == 3);
+        assert([res24[@"skipped"] unsignedIntegerValue] == 2);
+        assert([res24[@"failed"] unsignedIntegerValue] == 1); // tampered host-digest row rejected
+        assert(cookies(view).count == 3);
+        assert(!clearAll(slot)[@"error"]);
+
+        // 4. IDNA Punycode domain match (bücher.example -> xn--bcher-kva.example).
+        loadSyntheticOrigin(slot, @"https://xn--bcher-kva.example/");
+        NSDictionary *resIdna = runImport(slot);
+        assert([resIdna[@"status"] isEqual:@"ok"] && [resIdna[@"written"] unsignedIntegerValue] == 1);
+        NSArray<NSHTTPCookie *> *idnaCookies = cookies(view);
+        assert(idnaCookies.count == 1 && [idnaCookies.firstObject.name isEqual:@"idna_c"] &&
+               [idnaCookies.firstObject.value isEqual:@"val-idna"]);
+        assert(!clearAll(slot)[@"error"]);
+
+        // 5. localhost exact-host match (never .localhost, sub.localhost, or 127.0.0.1).
+        loadSyntheticOrigin(slot, @"http://localhost:5173/");
+        NSDictionary *resLocal = runImport(slot);
+        assert([resLocal[@"status"] isEqual:@"ok"] && [resLocal[@"written"] unsignedIntegerValue] == 1);
+        NSArray<NSHTTPCookie *> *localCookies = cookies(view);
+        assert(localCookies.count == 1 && [localCookies.firstObject.name isEqual:@"local_exact"] &&
+               [localCookies.firstObject.domain isEqual:@"localhost"]);
+        assert(!clearAll(slot)[@"error"]);
+
+        // 6. Public suffix rejection (co.uk, github.io) & multi-tenant isolation (alice.github.io).
+        __block int keychainCalls = 0;
+        AREALTestSecretProvider countingSecret = ^OSStatus(NSData **outSecret) {
+            keychainCalls++;
+            *outSecret = secretData;
+            return errSecSuccess;
+        };
+        arealCookieImportSetTestHooks(db24, countingSecret, nil, nil, 1500);
+        for (NSString *barePsl in @[@"https://co.uk/", @"https://github.io/", @"https://vercel.app/"]) {
+            loadSyntheticOrigin(slot, barePsl);
+            NSDictionary *pslRes = runImport(slot);
+            assert([pslRes[@"status"] isEqual:@"unsupported"] && [pslRes[@"written"] unsignedIntegerValue] == 0);
+        }
+        assert(keychainCalls == 0);
+        loadSyntheticOrigin(slot, @"https://alice.github.io/");
+        NSDictionary *aliceRes = runImport(slot);
+        assert([aliceRes[@"status"] isEqual:@"ok"] && [aliceRes[@"written"] unsignedIntegerValue] == 1);
+        NSArray<NSHTTPCookie *> *aliceCookies = cookies(view);
+        assert(aliceCookies.count == 1 && [aliceCookies.firstObject.name isEqual:@"alice_c"]);
+        assert(!clearAll(slot)[@"error"]);
+
+        // 7. Injected Keychain denial (errSecUserCanceled & errSecAuthFailed -> 0 writes).
+        loadSyntheticOrigin(slot, @"https://app.example.com/");
+        for (NSNumber *errCode in @[@(errSecUserCanceled), @(errSecAuthFailed)]) {
+            arealCookieImportSetTestHooks(db24, ^OSStatus(NSData **outSecret) {
+                *outSecret = nil;
+                return (OSStatus)errCode.intValue;
+            }, nil, nil, 1500);
+            NSDictionary *denied = runImport(slot);
+            assert([denied[@"status"] isEqual:@"denied"] && [denied[@"written"] unsignedIntegerValue] == 0);
+            assert(cookies(view).count == 0);
+        }
+
+        // 8. Mid-import docEpoch navigation cancellation (0 writes).
+        arealCookieImportSetTestHooks(db24, okSecret, nil, ^{
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                [slot invalidateDocument];
+            });
+        }, 1500);
+        NSDictionary *cancelled = runImport(slot);
+        assert([cancelled[@"status"] isEqual:@"cancelled"] && [cancelled[@"written"] unsignedIntegerValue] == 0);
+        assert(cookies(view).count == 0);
+
+        // 9. Locked DB -> status "busy" (0 writes) & Corrupt DB -> status "unsupported" (0 writes).
+        NSString *lockedPath = createSyntheticCookiesDb(fixtureDir, @"locked.sqlite", 24, NO, secret);
+        sqlite3 *locker = NULL;
+        assert(sqlite3_open(lockedPath.fileSystemRepresentation, &locker) == SQLITE_OK);
+        execSql(locker, "BEGIN EXCLUSIVE;");
+        observedStageDir = nil;
+        arealCookieImportSetTestHooks(lockedPath, okSecret, ^(NSString *dirPath, NSString *stagedDbPath) {
+            (void)stagedDbPath;
+            observedStageDir = [dirPath copy];
+        }, nil, 200);
+        NSDictionary *busyRes = runImport(slot);
+        execSql(locker, "ROLLBACK;");
+        sqlite3_close(locker);
+        assert([busyRes[@"status"] isEqual:@"busy"] && [busyRes[@"written"] unsignedIntegerValue] == 0);
+        assert(observedStageDir && ![NSFileManager.defaultManager fileExistsAtPath:observedStageDir]);
+
+        NSString *corruptPath = [fixtureDir stringByAppendingPathComponent:@"corrupt.sqlite"];
+        assert([@"not a sqlite database" writeToFile:corruptPath atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        observedStageDir = nil;
+        arealCookieImportSetTestHooks(corruptPath, okSecret, ^(NSString *dirPath, NSString *stagedDbPath) {
+            (void)stagedDbPath;
+            observedStageDir = [dirPath copy];
+        }, nil, 500);
+        NSDictionary *corruptRes = runImport(slot);
+        assert([corruptRes[@"status"] isEqual:@"unsupported"] && [corruptRes[@"written"] unsignedIntegerValue] == 0);
+        assert(observedStageDir && ![NSFileManager.defaultManager fileExistsAtPath:observedStageDir]);
+
+        // 10. Private/ephemeral slot rejection + concurrent clearSiteData serialization.
+        keychainCalls = 0;
+        arealCookieImportSetTestHooks(db24, countingSecret, nil, nil, 1500);
+        NSDictionary *privRes = runImport(privateSlot);
+        assert([privRes[@"error"] isEqual:@"UNSUPPORTED_OPERATION"] && keychainCalls == 0);
+
+        __block NSDictionary *serImport = nil;
+        __block NSDictionary *serClear = nil;
+        [slot execute:@{@"op":@"importChromeCookies"} reply:^(NSDictionary *r) { serImport = r; }];
+        [slot execute:@{@"op":@"clearSiteData", @"scope":@"all"} reply:^(NSDictionary *r) { serClear = r; }];
+        waitFor(^BOOL { return serImport != nil && serClear != nil; });
+        assert([serImport[@"status"] isEqual:@"ok"] && !serClear[@"error"]);
+        assert(cookies(privateSlot.web).count == 0);
+
+        arealCookieImportSetTestHooks(nil, nil, nil, nil, 0);
+        [ARealBrowserSlot disposeView:view];
+    }
+    waitFor(^BOOL { return !profile; });
+    __block BOOL removed = NO;
+    [WKWebsiteDataStore removeDataStoreForIdentifier:testStoreID completionHandler:^(NSError *error) {
+        assert(!error);
+        removed = YES;
+    }];
+    waitFor(^BOOL { return removed; });
+    [NSFileManager.defaultManager removeItemAtPath:fixtureDir error:nil];
+    puts("PASS synthetic Chrome v10 cookie migration, WAL snapshot, PSL/IDNA, Keychain denial, cancellation and isolation");
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (@available(macOS 14, *)) {
@@ -224,6 +642,7 @@ int main(int argc, char **argv) {
                 }
             }
             testSharedProfile(slot);
+            testChromeCookieMigration(slot);
             testTermination(slot, argc >= 3);
             puts("PASS termination cancels dialogs, releases popup ownership and permits dialogs after commit");
             __block int calls = 0;

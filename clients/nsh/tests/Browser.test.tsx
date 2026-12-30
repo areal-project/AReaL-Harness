@@ -96,6 +96,47 @@ test("Browser discloses shared sign-ins and keeps shared data controls out of in
   expect(app.enabled("id:browser.clear")).toBe(true);
 });
 
+test("Browser toolbar imports site cookies with shared-profile disclosure and disables import on blank or incognito tabs", async () => {
+  const app = await open("./visual/ProdChatApp.tsx", {
+    platform: "macos",
+    width: 1120,
+    height: 740,
+    host: { params: { browserFixture: true } },
+  });
+  await app.waitFor("id:chat.turn/turn-1/a1");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
+  await app.waitFor("id:browser.toolbar");
+  // Blank persistent tab: import is disabled.
+  expect(app.enabled("id:browser.importCookies")).toBe(false);
+
+  // Navigate to a valid http URL: import becomes enabled and shows shared-profile status.
+  await app.type("id:browser.url", ":5173");
+  await app.submit("id:browser.url");
+  await app.waitFor("AReaL Local Fixture");
+  expect(app.enabled("id:browser.importCookies")).toBe(true);
+  await app.press("id:browser.importCookies");
+  await app.waitFor("Imported 2 cookies for this site into the shared NSH profile.");
+
+  // Keychain denial reports zero writes clearly.
+  await app.clear("id:browser.url");
+  await app.type("id:browser.url", ":5173/denied");
+  await app.submit("id:browser.url");
+  await app.waitFor("AReaL Denied Fixture");
+  await app.press("id:browser.importCookies");
+  await app.waitFor("Keychain access was denied. No cookies were imported.");
+
+  // Incognito tab keeps import disabled even after loading an http URL.
+  await app.press("id:browser.add");
+  await app.press("id:browser.private");
+  await app.waitFor("This incognito tab keeps its cookies separate.");
+  expect(app.enabled("id:browser.importCookies")).toBe(false);
+  await app.type("id:browser.url", ":5173");
+  await app.submit("id:browser.url");
+  await app.waitFor("AReaL Local Fixture");
+  expect(app.enabled("id:browser.importCookies")).toBe(false);
+});
+
 test("Native Browser keeps command failures across state polls until the next command", async () => {
   const app = await open("./visual/ProdChatApp.tsx", {
     platform: "macos",
