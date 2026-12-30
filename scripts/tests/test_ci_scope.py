@@ -484,3 +484,141 @@ class JourneySelection(unittest.TestCase):
             proof = scope.queue_proof("owner/repo", json.dumps(bad_rules), json.dumps(bad_detail))
             self.assertEqual(proof["reason"], "required-rules-missing")
             self.assertFalse(scope.verified_queue(proof, allow_unknown_bypass=True))
+
+    def test_gui_independent_relay_domains_selector_before_gui_narrowing(self):
+        import os
+        import tempfile
+
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+
+        # 1. Both Rust roots (`core/host/src/domains/**` and `clients/client-core/**`) select
+        #    renderer-free `domain-relay-contracts` AND retain legacy `relay-contracts` prior to GUI narrowing.
+        for rust_path in (
+            "core/host/src/domains/mod.rs",
+            "core/host/src/domains/notes.rs",
+            "clients/client-core/src/recovery.rs",
+            "services/remote-relay/src/relay.mjs",
+        ):
+            with self.subTest(rust_or_relay=rust_path):
+                imp = scope.impact([rust_path])
+                self.assertTrue(imp["relay_domains"])
+                self.assertTrue(imp["gui"])
+                self.assertTrue(imp["relay"])
+                plan = scope.build_plan(
+                    [rust_path], {"baseRevision": "base"}, manifest, trusted_pr=True
+                )
+                by_id = {item["id"]: item for item in plan["items"]}
+                self.assertIn("domain-relay-contracts", by_id)
+                self.assertIn("verify-core-build", by_id)
+                self.assertIn("relay-contracts", by_id)
+                domain_item = by_id["domain-relay-contracts"]
+                self.assertEqual(domain_item["group"], "relay-domains")
+                self.assertNotIn("portable:renderer", domain_item.get("dependsOn", []))
+                self.assertIn("verify-core-build", domain_item.get("dependsOn", []))
+
+        # 2. Pure NSH UI/feature edits stay free of `relay_domains`, whereas NSH generated domain
+        #    contracts and neutral `domainTransport.ts` select `domain-relay-contracts` with 0 GUI jobs.
+        for pure_nsh_ui in (
+            "clients/nsh/App.tsx",
+            "clients/nsh/features/notes/NotesPane.tsx",
+            "clients/nsh/features/registry.json",
+        ):
+            with self.subTest(pure_nsh_ui=pure_nsh_ui):
+                imp = scope.impact([pure_nsh_ui])
+                self.assertFalse(imp["relay_domains"])
+                self.assertFalse(imp["gui"])
+                self.assertTrue(imp["nsh_typecheck"])
+
+        for nsh_domain_path in (
+            "clients/nsh/generated/domains/_ping.ts",
+            "clients/nsh/shared/domainTransport.ts",
+        ):
+            with self.subTest(nsh_domain_path=nsh_domain_path):
+                imp = scope.impact([nsh_domain_path])
+                self.assertTrue(imp["relay_domains"])
+                self.assertFalse(imp["gui"])
+                self.assertFalse(imp["relay"])
+                self.assertTrue(imp["nsh_typecheck"])
+                plan = scope.build_plan(
+                    [nsh_domain_path], {"baseRevision": "base"}, manifest, trusted_pr=True
+                )
+                ids = {item["id"] for item in plan["items"]}
+                groups = {item["group"] for item in plan["items"]}
+                self.assertTrue(
+                    {"nsh-typecheck", "verify-core-build", "domain-relay-contracts"} <= ids
+                )
+                self.assertFalse(groups & scope.WORKFLOW_GROUPS["gui"])
+                self.assertNotIn("portable:renderer", ids)
+
+        # 3. Mixed diffs (`core/host/src/domains/**` + `clients/nsh/**`) deduplicate `verify-core-build`
+        #    and schedule `domain-relay-contracts`, `nsh-typecheck`, and legacy `relay-contracts`.
+        mixed_plan = scope.build_plan(
+            ["core/host/src/domains/notes.rs", "clients/nsh/features/notes/model.ts"],
+            {"baseRevision": "base"},
+            manifest,
+            trusted_pr=True,
+        )
+        mixed_ids = [item["id"] for item in mixed_plan["items"]]
+        self.assertEqual(mixed_ids.count("verify-core-build"), 1)
+        self.assertEqual(mixed_ids.count("domain-relay-contracts"), 1)
+        self.assertIn("nsh-typecheck", mixed_ids)
+        self.assertIn("relay-contracts", mixed_ids)
+
+        # 4. Git renames and `pull_request` vs `merge_group` tiering in a temporary repository.
+        with tempfile.TemporaryDirectory(
+            prefix="areal-b3-scope-", ignore_cleanup_errors=True
+        ) as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            for subdir in ("clients/gui/scripts", "scripts", "schemas", "core/host/src/domains"):
+                (repo / subdir).mkdir(parents=True, exist_ok=True)
+            for rel in (
+                "clients/gui/scripts/test-manifest.json",
+                "clients/gui/scripts/journey-manifest.json",
+                "schemas/protected-oracles.json",
+            ):
+                src = ROOT / rel
+                if src.is_file():
+                    (repo / rel).write_bytes(src.read_bytes())
+            scope.git(repo, "init", "-q", "-b", "main")
+            scope.git(repo, "config", "user.name", "Fixture")
+            scope.git(repo, "config", "user.email", "fixture@example.invalid")
+            scope.git(repo, "config", "gc.auto", "0")
+            (repo / "core/host/src/domains/legacy_domain.rs").write_text("pub struct Legacy;\n")
+            scope.git(repo, "add", ".")
+            scope.git(repo, "commit", "-qm", "base")
+            base_sha = scope.git(repo, "rev-parse", "HEAD").decode().strip()
+
+            # Rename out of `core/host/src/domains/` into `docs/` must still select `relay_domains` via old endpoint.
+            (repo / "docs").mkdir(exist_ok=True)
+            scope.git(
+                repo,
+                "mv",
+                "core/host/src/domains/legacy_domain.rs",
+                "docs/archived_domain.md",
+            )
+            scope.git(repo, "commit", "-qm", "rename domain out to docs")
+            head_sha = scope.git(repo, "rev-parse", "HEAD").decode().strip()
+            renamed_paths = scope.changed_paths(repo, base_sha)
+            self.assertIn("core/host/src/domains/legacy_domain.rs", renamed_paths)
+            self.assertTrue(scope.impact(renamed_paths)["relay_domains"])
+
+            # `merge_group` executes `domain-relay-contracts` at `executionTier == "pr-push"`.
+            event_path = Path(tmp) / "mg-event.json"
+            event_path.write_text(
+                json.dumps({"merge_group": {"base_sha": base_sha, "head_sha": head_sha}})
+            )
+            with patch.dict(
+                os.environ,
+                {
+                    "GITHUB_EVENT_NAME": "merge_group",
+                    "GITHUB_EVENT_PATH": str(event_path),
+                    "GITHUB_SHA": head_sha,
+                    "GITHUB_REPOSITORY": "owner/repo",
+                },
+            ):
+                mg_plan = scope.repository_plan(repo, local_macos=True)
+            mg_item = next(
+                item for item in mg_plan["items"] if item["id"] == "domain-relay-contracts"
+            )
+            self.assertEqual(mg_item["executionTier"], "pr-push")

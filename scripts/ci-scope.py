@@ -119,6 +119,7 @@ WORKFLOW_GROUPS = {
         "verify-doc-tests",
         "verify-tests",
         "verify-integration",
+        "relay-domains",
         "native",
         "container",
         "audit",
@@ -151,6 +152,7 @@ JOB_GROUPS = {
         "rust-tests": {"verify-tests"},
         "linux-integration": {"verify-integration"},
         "linux-integration-extended": {"verify-integration"},
+        "domain-relay-contracts": {"relay-domains"},
         "native-macos": {"native"},
         "container": {"container"},
         "container-full": {"container"},
@@ -444,6 +446,18 @@ NSH_TYPECHECK_EXACT_PATHS = frozenset(
         ".github/workflows/ci.yml",
     }
 )
+RELAY_DOMAINS_PREFIXES = (
+    "services/remote-relay/",
+    "clients/gui/packages/remote/",
+    "clients/nsh/generated/domains/",
+)
+RELAY_DOMAINS_EXACT_PATHS = frozenset(
+    {
+        "clients/nsh/shared/domainTransport.ts",
+        "scripts/verify-domain-contract.mjs",
+        "scripts/tests/test_verify_domain_contract.mjs",
+    }
+)
 # test:unit 已拆入独立并行 job gui-unit，test:regressions 已由 gui-regressions 在 commit phase 单独执行。
 # 两项 Relay 测试还需要单独安装服务依赖，不能按共享 Node 版本筛选。
 PORTABLE_SPLIT_SCRIPTS = frozenset(
@@ -460,6 +474,7 @@ DEFERRED_LINUX_GROUPS = frozenset(
         "verify-tests",
         "verify-native-schema",
         "verify-integration",
+        "relay-domains",
         "container",
         "gui-browser",
         "gui-web-core-build",
@@ -651,6 +666,7 @@ PURE_SCRIPT_EXACT_PATHS = frozenset(
         "scripts/check-transitional-baseline.json",
         "scripts/check-workflows.py",
         "scripts/ci-timing.py",
+        "scripts/classify-fast-lane.py",
         "scripts/compare-journey-triage.py",
         "scripts/disk-gc.py",
         "scripts/fault-isolation-gates-baseline.json",
@@ -813,6 +829,10 @@ def impact(paths):
         path in NSH_TYPECHECK_EXACT_PATHS or path.startswith(NSH_TYPECHECK_PREFIXES)
         for path in code
     )
+    relay_domains = shared or any(
+        path in RELAY_DOMAINS_EXACT_PATHS or path.startswith(RELAY_DOMAINS_PREFIXES)
+        for path in code
+    )
     return {
         "shared": shared,
         "verify": verify,
@@ -820,6 +840,7 @@ def impact(paths):
         "script_tests": script_tests,
         "health": health,
         "relay": gui,
+        "relay_domains": relay_domains,
         "audit": audit,
         "host_protocol": host_protocol,
         "nsh_typecheck": nsh_typecheck,
@@ -1780,7 +1801,7 @@ def build_plan(
     selection = safety_paths if safety_paths is not None else paths
     affected = impact(selection)
     if require_native:
-        affected.update(verify=True, gui=True)
+        affected.update(verify=True, gui=True, relay_domains=True)
     items = []
     registry = journey_registry.load_manifest(JOURNEY_MANIFEST)
     journeys = registry["journeys"]
@@ -1820,7 +1841,7 @@ def build_plan(
             and "/src/" not in p
             for p in test_inputs
         ) and integration_test_crates(root, test_inputs):
-            affected.update(gui=False, health=False, relay=False)
+            affected.update(gui=False, health=False, relay=False, relay_domains=False)
     journey_authorities = {
         journey["id"]: journey["authorities"]
         for journey in journeys
@@ -2150,6 +2171,48 @@ def build_plan(
             ("relay-install", "portable:renderer", "gui-linux-core-build"),
             ("node-24.22.1", "openssl"),
         )
+    if affected["relay_domains"]:
+        if "verify-core-build" not in seen_ids:
+            add(
+                "verify-core-build",
+                [
+                    "python3",
+                    "scripts/core-cache.py",
+                    "restore-or-build",
+                    "--target-os",
+                    "Linux",
+                    "--target-arch",
+                    "X64",
+                    "--cache-dir",
+                    "target/ci/core-prebuilt",
+                    "--manifest-out",
+                    "target/ci/linux-core-manifest.json",
+                    "--pack-out",
+                    "target/ci/core-prebuilt-pack",
+                ],
+                "verify-build",
+                platforms=("linux",),
+            )
+        add(
+            "domain-relay-install",
+            ["npm", "ci", "--prefix", "services/remote-relay", "--ignore-scripts"],
+            "relay-domains",
+            requires=("node-24.22.1",),
+            platforms=("linux",),
+        )
+        add(
+            "domain-relay-contracts",
+            [
+                "node",
+                "--test",
+                "services/remote-relay/test/acceptance.test.mjs",
+                "scripts/tests/test_verify_domain_contract.mjs",
+            ],
+            "relay-domains",
+            ("domain-relay-install", "verify-core-build"),
+            ("node-24.22.1", "openssl"),
+            platforms=("linux",),
+        )
     if affected["script_tests"] and not affected["verify"]:
         add("scripts", ["make", "script-test"], "verify", phase="commit")
     if affected["verify"]:
@@ -2191,26 +2254,27 @@ def build_plan(
                 "verify",
                 phase="full",
             )
-        add(
-            "verify-core-build",
-            [
-                "python3",
-                "scripts/core-cache.py",
-                "restore-or-build",
-                "--target-os",
-                "Linux",
-                "--target-arch",
-                "X64",
-                "--cache-dir",
-                "target/ci/core-prebuilt",
-                "--manifest-out",
-                "target/ci/linux-core-manifest.json",
-                "--pack-out",
-                "target/ci/core-prebuilt-pack",
-            ],
-            "verify-build",
-            platforms=("linux",),
-        )
+        if "verify-core-build" not in seen_ids:
+            add(
+                "verify-core-build",
+                [
+                    "python3",
+                    "scripts/core-cache.py",
+                    "restore-or-build",
+                    "--target-os",
+                    "Linux",
+                    "--target-arch",
+                    "X64",
+                    "--cache-dir",
+                    "target/ci/core-prebuilt",
+                    "--manifest-out",
+                    "target/ci/linux-core-manifest.json",
+                    "--pack-out",
+                    "target/ci/core-prebuilt-pack",
+                ],
+                "verify-build",
+                platforms=("linux",),
+            )
         add(
             "rust-doc-tests",
             [
