@@ -773,8 +773,12 @@ export const commonMessages = {
     en: "We couldn't confirm the result. The original request is kept until the result is confirmed.",
   },
   "recovery.createUnconfirmed": {
-    "zh-CN": "任务创建结果待确认。",
-    en: "Task creation is unconfirmed.",
+    "zh-CN": "尚未确认是否已创建对话，已保留原请求。",
+    en: "We couldn’t confirm whether the chat was created. Your original request is saved.",
+  },
+  "recovery.draftRestored": {
+    "zh-CN": "发送未确认，已恢复草稿。请确认没有重复对话后再发送。",
+    en: "Send unconfirmed. Your draft is restored. Check for an existing chat before sending again.",
   },
   "recovery.checkOriginal": { "zh-CN": "检查操作状态", en: "Check request status" },
   "recovery.checkingOriginal": { "zh-CN": "正在检查状态…", en: "Checking request status…" },

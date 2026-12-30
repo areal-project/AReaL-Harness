@@ -55,6 +55,10 @@ const ERROR_TEXT: Record<string, string> = {
 const clientError = (clientCode: "DISCONNECTED" | "TIMEOUT", message: string) =>
   Object.assign(new Error(message), { clientCode });
 
+function unsentWrite(error: Error) {
+  return Object.assign(error, { submissionUnknown: false, transportError: error.message });
+}
+
 const MAX_HOST_FRAME_BYTES = 2 * 1024 * 1024;
 const hostFrameEncoder = new TextEncoder();
 
@@ -204,8 +208,10 @@ export async function connectWebSocket(
         if (method === "turn.stop") return reject(Object.assign(error, { code: "LOCAL_NOT_SENT" }));
         // 只证明本次请求未发出；更早的附件分块仍由上传方核对。
         return reject(
-          method === "attachment.upload" || method === "session.sendDeferred"
-            ? Object.assign(error, { submissionUnknown: false })
+          method === "attachment.upload" ||
+            method === "session.sendDeferred" ||
+            method === "session.create"
+            ? unsentWrite(error)
             : error,
         );
       }
@@ -225,7 +231,14 @@ export async function connectWebSocket(
           params.command === "manage" &&
           record(params.request) &&
           params.request.operation === "contextCompact");
-      const timeoutMs = isCloudWrite ? 150_000 : isCompactionWrite ? 65_000 : 30_000;
+      // 建会要等 Host 刷新项目（最多 30 秒），给结构化错误留出返回时间。
+      const timeoutMs = isCloudWrite
+        ? 150_000
+        : isCompactionWrite
+          ? 65_000
+          : method === "session.create"
+            ? 45_000
+            : 30_000;
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(clientError("TIMEOUT", "Host command timed out"));
@@ -258,7 +271,8 @@ export async function connectWebSocket(
       } catch {
         clearTimeout(timer);
         pending.delete(id);
-        reject(clientError("DISCONNECTED", "Host send failed"));
+        const error = clientError("DISCONNECTED", "Host send failed");
+        reject(method === "session.create" ? unsentWrite(error) : error);
       }
     });
   signal.addEventListener("abort", close, { once: true });

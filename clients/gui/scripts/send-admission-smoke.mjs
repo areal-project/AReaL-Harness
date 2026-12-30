@@ -635,8 +635,6 @@ try {
   assert.equal(await pendingCreateId(), lostCreate.commandId);
   assert.equal(await send.isDisabled(), true);
   assert.equal(await editorText(), "");
-  await pendingAction.click();
-  await checkStatus.click();
   const readSeen = (method, hidden) =>
     trace.some(
       (entry) =>
@@ -700,6 +698,7 @@ try {
   const frozenKey = pendingKey + "-request";
   const frozen = await page.evaluate((key) => localStorage.getItem(key), frozenKey);
   assert.equal(JSON.parse(frozen).requestId, original.commandId);
+  const beforeReload = trace.length;
   await page.reload({ waitUntil: "domcontentloaded" });
   await pendingAction.waitFor();
   assert.equal(await pendingCreateId(), original.commandId);
@@ -707,25 +706,25 @@ try {
   assert.equal(await editorText(), "");
   assert.equal(await send.isDisabled(), true);
 
-  await pendingAction.click();
-  await checkStatus.click();
   await until(
     () =>
       ["command.read", "worktree.read"].every((method) =>
-        trace.some(
-          (entry) =>
-            entry.commandId === original.commandId && entry.method === method && entry.hidden,
-        ),
+        trace
+          .slice(beforeReload)
+          .some(
+            (entry) =>
+              entry.commandId === original.commandId && entry.method === method && entry.hidden,
+          ),
       ),
     "Both exact original receipts remain hidden after reload",
   );
-  await pendingAction.click();
-  const retain = page.getByRole("menuitem", { name: "保留原结果，返回草稿", exact: true });
-  const confirm = page.waitForEvent("dialog").then(async (dialog) => {
-    assert.equal(dialog.type(), "confirm");
-    await dialog.accept();
+  const dialogs = [];
+  page.on("dialog", async (dialog) => {
+    dialogs.push(dialog.type());
+    await dialog.dismiss();
   });
-  await Promise.all([confirm, retain.click()]);
+  await page.getByRole("button", { name: "保留原结果，返回草稿", exact: true }).click();
+  assert.deepEqual(dialogs, []);
   await pendingAction.waitFor({ state: "hidden" });
   const retainedDraftKey = pendingKey.replace(":pending-create", "");
   const retainedKey = pendingKey.replace(

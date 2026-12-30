@@ -3,7 +3,7 @@ import "../Worktree.layout.css";
 import "../workspace.layout.css";
 import type {} from "@vitest/browser-playwright";
 import { colorContrastRatio } from "@areal/ui-tokens/theme";
-import { hostCommandOutcome } from "../host-command-lifecycle.js";
+import { createHostCommandLifecycle, hostCommandOutcome } from "../host-command-lifecycle.js";
 import {
   addConversationSelection,
   conversationSelectionScope,
@@ -1296,10 +1296,10 @@ function mountNewChat(openGate?: Promise<object>) {
   const view = mount(read as unknown as Action);
   const { root, projectId, action, render } = view;
   const newKey = "areal-gui:draft:" + projectId + ":new";
-  const onOpen = async () => {
+  const onOpen = vi.fn(async () => {
     if (openGate) await openGate;
     render("A", "completed", [], false, { configured: true });
-  };
+  });
   const project = {
     id: projectId,
     root: "/workspace",
@@ -1311,12 +1311,12 @@ function mountNewChat(openGate?: Promise<object>) {
   };
   localStorage.setItem(newKey + ":model", "test/model");
   action.mockImplementationOnce(() => first.promise);
-  const open = (outcomes: Data = {}) =>
+  const open = (outcomes: Data = {}, connected = true) =>
     flushSync(() =>
       root.render(
         <ApplicationIntlProvider>
           <DraftComposer
-            project={{ ...project, outcomes }}
+            project={{ ...project, outcomes, state: { connected } }}
             backendReady
             action={action as unknown as Action}
             readAction={read as unknown as Action}
@@ -1326,8 +1326,306 @@ function mountNewChat(openGate?: Promise<object>) {
         </ApplicationIntlProvider>,
       ),
     );
-  return { ...view, newKey, open, read, create, first, skill };
+  return { ...view, newKey, open, onOpen, read, create, first, skill };
 }
+
+test("creation timeout keeps the draft locked on same-connection notFound until reconnect", async () => {
+  const { host, input, send, newKey, projectId, open, read, onOpen } = mountNewChat();
+  let connection = { connection: "ready", identity: { hostId: "host", connectionId: "original" } };
+  const commandStatus = vi.fn(async (_project: string, commandId: string) => ({
+    commandId,
+    admissionState: "notFound",
+    submissionUnknown: true,
+  }));
+  const commands = createHostCommandLifecycle(
+    { snapshot: () => connection, commandStatus, writable: () => false } as unknown as HostClient,
+    () => undefined,
+    vi.fn(),
+  );
+  read.mockImplementation(async (name, { requestId }) => {
+    if (name === "create")
+      return commands.admitTracked(
+        "host",
+        projectId,
+        {
+          commandId: requestId,
+          admissionState: "unknown",
+          clientCode: "TIMEOUT",
+          transportError: "Host command timed out",
+        },
+        { requestId, method: "areal/thread/start", target: { kind: "project" } },
+        connection.identity.connectionId,
+      );
+    if (name === "reconcile")
+      return commands.reconcile({ id: projectId, configurations: {} }, requestId, projectId);
+    return { state: "missing" };
+  });
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("first{Enter}");
+  await vi.waitFor(() => expect(commandStatus).toHaveBeenCalledOnce());
+  const requestId = read.mock.calls.find(([name]) => name === "create")![1].requestId;
+  expect(commandStatus).toHaveBeenCalledWith(projectId, requestId);
+  expect(localStorage.getItem(newKey + ":pending-create")).toBe(requestId);
+  expect(localStorage.getItem(newKey + ":pending-create-request")).toBeTruthy();
+  expect(input().textContent).not.toContain("first");
+  expect(host.textContent).not.toContain("已恢复草稿");
+  expect(send().disabled).toBe(true);
+  open({}, false);
+  connection = { connection: "ready", identity: { hostId: "host", connectionId: "next" } };
+  open();
+  await vi.waitFor(() => expect(host.textContent).toContain("已恢复草稿"));
+  expect(commandStatus).toHaveBeenCalledTimes(2);
+  expect(localStorage.getItem(newKey + ":pending-create")).toBeNull();
+  expect(input().textContent).toBe("first");
+  expect(send().disabled).toBe(false);
+  expect(read.mock.calls.filter(([name]) => name === "create")).toHaveLength(1);
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+test("creation notFound after reconnect restores first and keeps pipelined follow-ups editable", async () => {
+  const { host, action, input, newKey, open, create, read, onOpen } = mountNewChat();
+  const second = deferredReceipt();
+  const third = deferredReceipt();
+  action.mockReset().mockReturnValueOnce(second.promise).mockReturnValueOnce(third.promise);
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("first{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  const requestId = read.mock.calls.find(([name]) => name === "create")![1].requestId;
+  await userEvent.keyboard("2{Enter}");
+  await userEvent.keyboard("3{Enter}");
+  expect(action.mock.calls).toEqual(
+    ["2", "3"].map((text) => [
+      "send",
+      expect.objectContaining({ creationCommandId: requestId, text }),
+    ]),
+  );
+  const lost = (id: string) =>
+    Object.assign(new Error("Host disconnected"), {
+      requestId: id,
+      clientCode: "DISCONNECTED",
+      submissionUnknown: true,
+    });
+  open({}, false);
+  read.mockImplementation(async (name) =>
+    name === "reconcile"
+      ? { outcomes: { [requestId]: { admissionState: "notFound" } } }
+      : { data: [] },
+  );
+  create.reject(lost(requestId));
+  second.reject(lost(action.mock.calls[0][1].requestId));
+  await vi.waitFor(() => expect(getPendingMessage(newKey)).toBeFalsy());
+  expect(readOutbox(newKey).map((row) => row.status)).toEqual(["unknown", "active"]);
+  open();
+  await vi.waitFor(() => expect(host.textContent).toContain("已恢复草稿"));
+  expect(input().textContent).toBe("first");
+  const failed = () =>
+    Array.from(
+      host.querySelectorAll('[data-delivery="failed"] .composer-queue-copy'),
+      (row) => row.textContent,
+    );
+  expect(failed()).toEqual(["2", "3"]);
+  third.reject(lost(action.mock.calls[1][1].requestId));
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  expect(failed()).toEqual(["2", "3"]);
+  expect(listPipelinedPendingDrafts(newKey)).toEqual([]);
+  for (const text of ["2", "3"]) {
+    expect(page.getByRole("button", { name: "删除 " + text }).element()).toBeEnabled();
+    await page.getByRole("button", { name: "编辑 " + text }).click();
+    expect(input().textContent).toContain(text);
+  }
+  expect(input().textContent).toContain("first");
+  expect(input().textContent).toContain("2");
+  expect(readOutbox(newKey)).toEqual([]);
+  expect(action).toHaveBeenCalledTimes(2);
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(read.mock.calls.filter(([name]) => name === "create")).toHaveLength(1);
+});
+
+test.each(["accepted", "notFound", "unsent"])(
+  "creation recovery after disconnect preserves the first draft and waiting rows (%s)",
+  async (state) => {
+    const { host, action, input, send, projectId, newKey, open, onOpen, create, read } =
+      mountNewChat();
+    action.mockReset().mockResolvedValue({ turnId: "follow" });
+    open();
+    await userEvent.click(input());
+    await userEvent.keyboard("first{Enter}");
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+    const requestId = read.mock.calls.find(([name]) => name === "create")![1].requestId;
+    for (const text of ["2", "3", "4", "5"]) {
+      enqueueDraft(newKey, {
+        id: crypto.randomUUID(),
+        creationCommandId: requestId,
+        text,
+        status: "waiting",
+        files: [],
+        steer: false,
+        context: { skills: [], plugins: [], references: [], comments: [] },
+      });
+    }
+    await userEvent.keyboard("next");
+    open({}, false);
+    read.mockImplementation(async (name) =>
+      name === "reconcile"
+        ? {
+            outcomes: {
+              [requestId]: hostCommandOutcome(
+                {
+                  commandId: requestId,
+                  admissionState: state,
+                  ...(state === "accepted"
+                    ? { method: "session.create", threadId: "thread", turnId: "A" }
+                    : {}),
+                },
+                requestId,
+              ),
+            },
+          }
+        : { data: [] },
+    );
+    create.reject(
+      Object.assign(new Error("offline"), {
+        requestId,
+        clientCode: "DISCONNECTED",
+        submissionUnknown: state !== "unsent",
+      }),
+    );
+    await vi.waitFor(() => expect(getPendingMessage(newKey)).toBeFalsy());
+    expect(read).not.toHaveBeenCalledWith("reconcile", expect.anything());
+    open();
+    if (state === "accepted") {
+      await vi.waitFor(() => expect(onOpen).toHaveBeenCalledWith(projectId, "thread"));
+      expect(onOpen).toHaveBeenCalledOnce();
+      await vi.waitFor(() =>
+        expect(
+          action.mock.calls.filter(([name]) => name === "send").map(([, params]) => params.text),
+        ).toEqual(["2", "3", "4", "5"]),
+      );
+      expect(input().textContent).toBe("next");
+    } else {
+      await vi.waitFor(() =>
+        expect(localStorage.getItem(newKey + ":pending-create-request")).toBeNull(),
+      );
+      expect(input().textContent).toContain("first");
+      expect(input().textContent).toContain("next");
+      expect(send().disabled).toBe(false);
+      expect(readOutbox(newKey).map(({ status }) => status)).toEqual(Array(4).fill("failed"));
+      expect(host.textContent).not.toContain("工作树");
+      expect(action).not.toHaveBeenCalled();
+      if (state === "notFound") {
+        expect(host.textContent).toContain("已恢复草稿");
+        await page.getByRole("button", { name: "关闭提示" }).click();
+        expect(host.textContent).not.toContain("已恢复草稿");
+      }
+    }
+    expect(read.mock.calls.filter(([name]) => name === "create")).toHaveLength(1);
+    expect(read.mock.calls.filter(([name]) => name === "reconcile")).toHaveLength(
+      state === "unsent" ? 0 : 1,
+    );
+    expect(read).not.toHaveBeenCalledWith(
+      "workspace",
+      expect.objectContaining({ operation: "worktreeRead" }),
+    );
+  },
+);
+
+test.each(["pending", "creating", "missing", "ready", "empty", "mismatch"])(
+  "creation recovery requires explicit absence or matching completion (%s)",
+  async (state) => {
+    const { host, action, input, send, projectId, newKey, open, onOpen, read } = mountNewChat();
+    const requestId = crypto.randomUUID();
+    const worktree = !["pending", "empty"].includes(state);
+    const frozen = {
+      requestId,
+      projectId,
+      ...(worktree ? { worktree: { mode: "worktree" } } : {}),
+    };
+    localStorage.setItem(newKey + ":pending-create-request", JSON.stringify(frozen));
+    composerDraftStorage.setItem(newKey, "first");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    onTestFinished(() => confirm.mockRestore());
+    read.mockImplementation(async (name) => {
+      if (name === "reconcile")
+        return {
+          outcomes:
+            state === "empty"
+              ? {}
+              : { [requestId]: { admissionState: worktree ? "notFound" : "pending" } },
+        };
+      if (name === "workspace")
+        return {
+          state: state === "mismatch" ? "ready" : state,
+          kind: "thread",
+          projectId,
+          requestId: state === "mismatch" ? "different" : requestId,
+          threadId: "thread",
+        };
+      return { data: [] };
+    });
+    open();
+    await vi.waitFor(() =>
+      expect(read).toHaveBeenCalledWith("reconcile", { projectId, requestId }),
+    );
+    if (worktree)
+      expect(read).toHaveBeenCalledWith("workspace", {
+        projectId,
+        operation: "worktreeRead",
+        requestId,
+      });
+    if (state === "ready")
+      await vi.waitFor(() => expect(onOpen).toHaveBeenCalledWith(projectId, "thread"));
+    else if (state === "missing") {
+      await vi.waitFor(() => expect(host.textContent).toContain("已恢复草稿"));
+      expect(input().textContent).toBe("first");
+    } else {
+      expect(send().disabled).toBe(true);
+      expect(localStorage.getItem(newKey + ":pending-create-request")).toBe(JSON.stringify(frozen));
+      expect(onOpen).not.toHaveBeenCalled();
+      await page.getByRole("button", { name: "保留原结果，返回草稿" }).click();
+      expect(localStorage.getItem(newKey + ":retained-create:" + requestId)).toBeTruthy();
+    }
+    expect(localStorage.getItem(newKey + ":pending-create-request")).toBeNull();
+    expect(read.mock.calls.filter(([name]) => name === "reconcile")).toHaveLength(1);
+    expect(read).not.toHaveBeenCalledWith("create", expect.anything());
+    expect(action).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+  },
+);
+
+test("creation recovery ignores a late notFound across reconnects and preserves pending Stop", async () => {
+  const { projectId, newKey, open, read, onOpen, action } = mountNewChat();
+  const requestId = crypto.randomUUID();
+  const first = deferredReceipt();
+  const second = deferredReceipt();
+  const missing = { outcomes: { [requestId]: { admissionState: "notFound" } } };
+  let checks = 0;
+  localStorage.setItem(
+    newKey + ":pending-create-request",
+    JSON.stringify({ projectId, requestId, firstMessage: { text: "first" } }),
+  );
+  read.mockImplementation(async (name) => {
+    if (name === "reconcile") return ++checks === 1 ? first.promise : second.promise;
+    return { state: "missing" };
+  });
+  open();
+  open({}, false);
+  open();
+  expect(checks).toBe(2);
+  first.resolve(missing);
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  expect(localStorage.getItem(newKey + ":pending-create-request")).toBeTruthy();
+  localStorage.setItem(newKey + ":pending-create-stop", requestId);
+  second.resolve(missing);
+  await vi.waitFor(() =>
+    expect(page.getByRole("button", { name: "检查操作状态" }).element()).not.toBeDisabled(),
+  );
+  expect(localStorage.getItem(newKey + ":pending-create-request")).toBeTruthy();
+  expect(localStorage.getItem(newKey + ":pending-create-stop")).toBe(requestId);
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(action).not.toHaveBeenCalled();
+});
 
 test.each(["accepted", "rejected", "blurred", "create rejected", "create unknown", "unknown"])(
   "new chat keeps the next draft and only transfers owned focus (%s)",
@@ -3010,7 +3308,7 @@ test.each(["accepted", "failed", "manual failure"])(
     };
     if (mode === "manual failure") {
       read.mockImplementation(async (name) => (name === "reconcile" ? { outcomes } : { data: [] }));
-      open();
+      open({}, false);
       await page.getByRole("button", { name: "检查操作状态", exact: true }).click();
       expect(read).toHaveBeenCalledWith("reconcile", { requestId, projectId });
     } else open(outcomes);
@@ -3515,11 +3813,8 @@ test("reload recovery preserves ready worktree.turnId when command.read is unkno
   });
   open();
   await vi.waitFor(() =>
-    expect(page.getByRole("button", { name: "检查操作状态", exact: true }).element()).toBeTruthy(),
+    expect(read).toHaveBeenCalledWith("reconcile", { projectId, requestId: createRequestId }),
   );
-
-  // 首次检查时 stop 失败：必须保留 pending-create 与 pending-create-stop，不得提前放行打开线程。
-  await page.getByRole("button", { name: "检查操作状态", exact: true }).click();
   await vi.waitFor(() =>
     expect(action).toHaveBeenCalledWith(
       "stop",
@@ -3607,9 +3902,8 @@ test("lost Stop response persists stopCommandId across reload, blocks retain, an
   });
   open();
   await vi.waitFor(() =>
-    expect(page.getByRole("button", { name: "检查操作状态", exact: true }).element()).toBeTruthy(),
+    expect(read).toHaveBeenCalledWith("reconcile", { projectId, requestId: createRequestId }),
   );
-  await page.getByRole("button", { name: "检查操作状态", exact: true }).click();
   await vi.waitFor(() =>
     expect(action).toHaveBeenCalledWith(
       "stop",
@@ -3680,9 +3974,8 @@ test("lost Stop response persists stopCommandId across reload, blocks retain, an
   });
   open();
   await vi.waitFor(() =>
-    expect(page.getByRole("button", { name: "检查操作状态", exact: true }).element()).toBeTruthy(),
+    expect(read).toHaveBeenCalledWith("reconcile", { projectId, requestId: createRequestId }),
   );
-  await page.getByRole("button", { name: "检查操作状态", exact: true }).click();
   await vi.waitFor(() => expect(localStorage.getItem(newKey + ":pending-create-stop")).toBeNull());
   expect(localStorage.getItem(newKey + ":pending-create-stop-command")).toBeNull();
   expect(localStorage.getItem(newKey + ":pending-create")).toBeNull();
@@ -3743,10 +4036,18 @@ test("lost Stop retry reuses original stopCommandId and settles cleanly when tur
   });
   open();
   await vi.waitFor(() =>
-    expect(page.getByRole("button", { name: "检查操作状态", exact: true }).element()).toBeTruthy(),
+    expect(read).toHaveBeenCalledWith("reconcile", { projectId, requestId: createRequestId }),
   );
-  await page.getByRole("button", { name: "检查操作状态", exact: true }).click();
   await vi.waitFor(() => expect(seenStopIds).toHaveLength(1));
+  expect(localStorage.getItem(newKey + ":pending-create-stop")).toBe(createRequestId);
+
+  // 重新连接只查原停止请求；未找到终态时不能在后台自动重发中断。
+  open({}, false);
+  open();
+  await vi.waitFor(() =>
+    expect(read).toHaveBeenCalledWith("reconcile", { projectId, requestId: seenStopIds[0] }),
+  );
+  expect(seenStopIds).toHaveLength(1);
   expect(localStorage.getItem(newKey + ":pending-create-stop")).toBe(createRequestId);
 
   // 第二次检查复用同一个 stopCommandId；当轮次已终态（确定性 TARGET_CHANGED）时干净收口，不永久卡死。

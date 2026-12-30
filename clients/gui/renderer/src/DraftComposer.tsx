@@ -10,6 +10,7 @@ import {
   popWaitingDraftById,
   readOutbox,
   retainPipelinedPendingDrafts,
+  restorePipelinedFollowUps,
   savePendingDraft,
   savePipelinedPendingDraft,
   transferOutbox,
@@ -111,7 +112,8 @@ export function DraftComposer(props: DraftComposerProps) {
   const [unknown, setUnknown] = useState<string | null>(initialPendingCreate.requestId);
   const corruptPendingCreate = initialPendingCreate.corrupt;
   const [checkingCreation, setCheckingCreation] = useState(false);
-  const [creationChecked, setCreationChecked] = useState(false);
+  const creationCheck = useRef<symbol | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
   const acceptedRecovery = useRef<string | null>(null);
   const [handoff, setHandoff] = useState<ReturnType<typeof submittedChoices>>();
   const [activeCreation, setActiveCreation] = useState<ActiveCreation>();
@@ -410,6 +412,7 @@ export function DraftComposer(props: DraftComposerProps) {
     id: string,
     creationOutcome?: Data,
     worktreeRecord?: Data,
+    retryStop = false,
   ) => {
     if (!unknown || acceptedRecovery.current === unknown) return;
     const recoveredRequestId = unknown;
@@ -430,29 +433,32 @@ export function DraftComposer(props: DraftComposerProps) {
     const stopOnAcceptance = safeReadString(`${key}:pending-create-stop`) === recoveredRequestId;
     if (stopOnAcceptance && hadOneRttFirstMessage && !recoveredTurnId) {
       // 已请求停止 1-RTT 建会但尚未对账出真实 turnId：保留恢复锁与停止标记，禁止跳过中断直接放行。
-      setDraftError(t("worktree.unknown"));
+      setDraftError(t("recovery.sendStillPending"));
       return;
     }
     acceptedRecovery.current = recoveredRequestId;
     if (stopOnAcceptance) {
-      void props
-        .action("queueEdit", {
-          projectId: project.id,
-          threadId: id,
-          operation: "pause",
-          requestId: crypto.randomUUID(),
-          expectedRevision: 0,
-        })
-        .catch((cause: unknown) => {
-          recordRendererError({
-            source: "session-observation",
-            scope: "draft.recoverStopCreation.queuePause",
-            cause,
+      const existingStop = recoveredTurnId
+        ? readPendingCreateStopCommand(recoveredRequestId, id, recoveredTurnId)
+        : undefined;
+      if (!existingStop)
+        void props
+          .action("queueEdit", {
+            projectId: project.id,
+            threadId: id,
+            operation: "pause",
+            requestId: crypto.randomUUID(),
+            expectedRevision: 0,
+          })
+          .catch((cause: unknown) => {
+            recordRendererError({
+              source: "session-observation",
+              scope: "draft.recoverStopCreation.queuePause",
+              cause,
+            });
           });
-        });
       if (recoveredTurnId) {
         let stopSettled = isTurnAlreadyTerminal(id, recoveredTurnId);
-        const existingStop = readPendingCreateStopCommand(recoveredRequestId, id, recoveredTurnId);
         if (!stopSettled && existingStop) {
           if (isStopOutcomeAccepted(undefined, existingStop.stopCommandId, id)) {
             stopSettled = true;
@@ -488,6 +494,11 @@ export function DraftComposer(props: DraftComposerProps) {
               return;
             }
           }
+        }
+        // 重连只查已发出的停止请求。只有用户主动检查时才允许沿用原编号再次停止。
+        if (!stopSettled && existingStop && !retryStop) {
+          acceptedRecovery.current = null;
+          return;
         }
         if (!stopSettled) {
           const stopCommandId = ensurePendingCreateStopCommand(
@@ -549,6 +560,7 @@ export function DraftComposer(props: DraftComposerProps) {
       attachmentDrafts.get(key) ?? [],
     );
     await moveSnapShotDraft(key, targetKey);
+    if (!mounted.current || readPendingCreateId(key).requestId !== recoveredRequestId) return;
     if (draftGenerationRef.current !== genBeforeAwait && !dispatched) {
       composerDraftStorage.setItem(targetKey, recoveredDraftText(nextKey, false));
       const latestFiles = attachmentDrafts.get(key) ?? [];
@@ -574,74 +586,108 @@ export function DraftComposer(props: DraftComposerProps) {
     clear();
     void onOpen(project.id, id);
   };
-  const checkCreation = async () => {
-    if (!unknown || checkingCreation) return;
+  const checkCreation = async (automatic = false) => {
+    if (!unknown || creationCheck.current || acceptedRecovery.current === unknown) return;
     const requestId = unknown;
+    const check = Symbol();
+    creationCheck.current = check;
+    const current = () =>
+      mounted.current &&
+      creationCheck.current === check &&
+      acceptedRecovery.current !== requestId &&
+      readPendingCreateId(key).requestId === requestId;
     setCheckingCreation(true);
-    setDraftError("");
+    if (!automatic) setDraftError("");
     try {
-      const loadedFrozen = readSubmissionIdentityJson<{ requestId?: unknown; projectId?: unknown }>(
-        `${key}:pending-create-request`,
-      );
-      const frozen = loadedFrozen.status === "ok" ? loadedFrozen.value : null;
-      if (frozen && (frozen.requestId !== requestId || frozen.projectId !== project.id))
+      const loaded = readSubmissionIdentityJson<{
+        requestId?: unknown;
+        projectId?: unknown;
+        worktree?: { mode?: unknown };
+      }>(`${key}:pending-create-request`);
+      const frozen = loaded.status === "ok" ? loaded.value : null;
+      if (
+        loaded.status === "corrupt" ||
+        (frozen && (frozen.requestId !== requestId || frozen.projectId !== project.id))
+      )
         throw new UiMessageError({ id: "worktree.recoveryMismatch" });
       const result = await readAction("reconcile", { projectId: project.id, requestId });
-      if (!mounted.current || readPendingCreateId(key).requestId !== requestId) return;
+      if (!current()) return;
       const outcome = recoveredOutcome({ ...project, outcomes: result.outcomes }, requestId, "", {
         requestId,
         method: "areal/thread/start",
         target: { kind: "project" },
       });
-      const creationOutcome =
-        outcome && (!outcome.operation || outcome.operation.method === "areal/thread/start")
-          ? outcome
-          : undefined;
-      if (creationOutcome?.status === "failed" || creationOutcome?.accepted === false) {
-        failRecoveredCreation(requestId, creationOutcome);
+      if (outcome?.status === "failed" || outcome?.accepted === false) {
+        failRecoveredCreation(requestId, outcome);
         return;
       }
-      const worktreeRecord = await readAction("workspace", {
-        projectId: project.id,
-        operation: "worktreeRead",
-        requestId,
-      });
-      if (!mounted.current || readPendingCreateId(key).requestId !== requestId) return;
-      if (worktreeRecord.state === "ready" && worktreeRecord.threadId) {
-        await finishRecoveredCreation(worktreeRecord.threadId, creationOutcome, worktreeRecord);
-        return;
-      }
+      // 空响应和未决回执都不能证明缺失。普通建会的 notFound 只有原编号，没有 operation。
+      const receipt = result.outcomes?.[requestId];
+      const missing =
+        receipt?.admissionState === "notFound" &&
+        !receipt.operation &&
+        receipt.accepted === undefined &&
+        !receipt.status &&
+        !receipt.threadId;
+      const worktreeRequested =
+        !frozen || (frozen.worktree !== undefined && frozen.worktree?.mode !== "source");
+      // 旧记录、未决停止或日志仍为 unknown 时，工作区可能已有独立的完成记录。
       if (
-        worktreeRecord.state === "missing" &&
-        creationOutcome?.accepted === true &&
-        creationOutcome.threadId
+        worktreeRequested ||
+        (hasUnsettledCreateStop && !outcome?.turnId) ||
+        receipt?.admissionState === "unknown"
       ) {
-        await finishRecoveredCreation(creationOutcome.threadId, creationOutcome);
-        return;
+        const record = await readAction("workspace", {
+          projectId: project.id,
+          operation: "worktreeRead",
+          requestId,
+        });
+        if (!current()) return;
+        if (record.state !== "missing") {
+          if (
+            record.kind === "thread" &&
+            record.requestId === requestId &&
+            record.projectId === project.id &&
+            record.state === "ready" &&
+            record.threadId &&
+            (!outcome?.threadId || outcome.threadId === record.threadId)
+          )
+            await finishRecoveredCreation(record.threadId, outcome, record, !automatic);
+          return;
+        }
       }
-      setCreationChecked(true);
-      setDraftError(t("worktree.unknown"));
+      if (outcome?.accepted === true && outcome.threadId) {
+        await finishRecoveredCreation(outcome.threadId, outcome, undefined, !automatic);
+      } else if (missing && frozen && !hasUnsettledCreateStop) {
+        retainCreation(true);
+      }
     } catch (cause) {
-      if (!mounted.current || readPendingCreateId(key).requestId !== requestId) return;
-      const failure = cause as RecoveryFailure;
-      setDraftError(recoveryMessage(failure));
-      if (failure.submissionUnknown === true) setCreationChecked(true);
+      if (!current()) return;
+      if (automatic)
+        recordRendererError({
+          source: "session-observation",
+          scope: "draft.reconcileCreation",
+          cause,
+        });
+      else setDraftError(recoveryMessage(cause as RecoveryFailure));
     } finally {
-      setCheckingCreation(false);
+      if (creationCheck.current === check) {
+        creationCheck.current = null;
+        setCheckingCreation(false);
+      }
     }
   };
-  const leaveCreationForInspection = () => {
+  const retainCreation = (restoreFirst: boolean) => {
     if (
       !unknown ||
-      checkingCreation ||
-      !creationChecked ||
-      safeReadString(`${key}:pending-create-stop`) === unknown ||
-      !window.confirm(t("worktree.leavePendingConfirm"))
+      acceptedRecovery.current === unknown ||
+      readPendingCreateId(key).requestId !== unknown ||
+      safeReadString(`${key}:pending-create-stop`) === unknown
     )
       return;
     const retainedRequestId = unknown;
     const nextKey = nextDraftKey(key, retainedRequestId);
-    const dispatched = isPendingCreationDispatched(retainedRequestId);
+    const dispatched = !restoreFirst && isPendingCreationDispatched(retainedRequestId);
     const promotedText = recoveredDraftText(nextKey, dispatched);
     const pipelinedRetention = retainPipelinedPendingDrafts(key, retainedRequestId);
     if (!pipelinedRetention.ok) {
@@ -660,24 +706,33 @@ export function DraftComposer(props: DraftComposerProps) {
       setDraftError(t("chat.composer.sendIdentityUnavailable"));
       return;
     }
-    if (promotedText) composerDraftStorage.setItem(key, promotedText);
-    else composerDraftStorage.removeItem(key);
+    if (promotedText && !composerDraftStorage.setItem(key, promotedText)) {
+      setDraftError(t("chat.composer.sendIdentityUnavailable"));
+      return;
+    }
+    if (!promotedText) composerDraftStorage.removeItem(key);
     composerDraftStorage.removeItem(nextKey);
-    // 绝不清空未决建会下已派发的管线追发 F2：保留其独立恢复记录（原 commandId 与正文），避免丢失或换号重放。
-    failDraftsForCreation(key, retainedRequestId, t("worktree.unknown"), { waitingOnly: true });
-    for (const item of readOutbox(key)) {
-      if (
-        item.creationCommandId === retainedRequestId &&
-        pipelinedRetention.retained.some((saved) => saved.requestId === item.requestId)
-      ) {
-        updateDraft(key, item.id);
+    failDraftsForCreation(key, retainedRequestId, t("recovery.createUnconfirmed"), {
+      waitingOnly: true,
+    });
+    if (restoreFirst) {
+      restorePipelinedFollowUps(key, pipelinedRetention.retained, t("chat.queue.rejected"));
+    } else {
+      // 用户主动离开未决建会时，已派发的追发仍只保留原请求记录，不能换号重放。
+      for (const item of readOutbox(key)) {
+        if (
+          item.creationCommandId === retainedRequestId &&
+          pipelinedRetention.retained.some((saved) => saved.requestId === item.requestId)
+        ) {
+          updateDraft(key, item.id);
+        }
       }
     }
     localStorage.removeItem(`${key}:pending-create`);
     localStorage.removeItem(`${key}:pending-create-request`);
     setUnknown(null);
     setActiveCreation(undefined);
-    setCreationChecked(false);
+    setDraftRestored(restoreFirst);
     setDraftError("");
     editor.setText(promotedText);
     if (ownsSharedEditor()) {
@@ -702,7 +757,7 @@ export function DraftComposer(props: DraftComposerProps) {
     },
   });
   useEffect(() => {
-    if (!unknown) return;
+    if (!unknown || readPendingCreateId(key).requestId !== unknown) return;
     if (
       stoppedCreation.current.has(unknown) &&
       safeReadString(`${key}:pending-create-stop`) !== unknown
@@ -722,7 +777,11 @@ export function DraftComposer(props: DraftComposerProps) {
         return;
       }
       if (outcome.threadId && outcome.accepted === true) {
-        if (worktreeRecord && worktreeRecord.state !== "ready") return;
+        if (
+          worktreeRecord &&
+          (worktreeRecord.state !== "ready" || worktreeRecord.threadId !== outcome.threadId)
+        )
+          return;
         void finishRecoveredCreation(outcome.threadId, outcome, worktreeRecord).catch((cause) => {
           if (mounted.current) setDraftError(currentErrorText(cause));
         });
@@ -737,6 +796,29 @@ export function DraftComposer(props: DraftComposerProps) {
       );
     }
   }, [unknown, project.pending.length, project.outcomes, project.worktreeOperations]);
+  // 每次进入未决状态或连接恢复只读一次。断线、切换代际和离开草稿后，迟到的查询不能解锁新请求。
+  useEffect(() => {
+    if (
+      !unknown ||
+      !executionReady ||
+      busy ||
+      cancellingCreation ||
+      readPendingCreateId(key).requestId !== unknown
+    )
+      return;
+    void checkCreation(true);
+    return () => {
+      creationCheck.current = null;
+      setCheckingCreation(false);
+    };
+  }, [
+    unknown,
+    executionReady,
+    busy,
+    cancellingCreation,
+    project.id,
+    project.core?.connectionGeneration,
+  ]);
   const submit = async (value: string, selection = worktree) => {
     if (workspaceReferencePending) return;
     if (hasMissingComposerFiles(files)) {
@@ -907,6 +989,10 @@ export function DraftComposer(props: DraftComposerProps) {
           inFlight.pipelineBlocked = true;
           return;
         }
+        // 建会缺失后追发已退回草稿，旧连接的迟到结果不能删除或重新锁定它。
+        const stillPending = () =>
+          inFlight.targetKeyRef.current ||
+          listPipelinedPendingDrafts(key).some((saved) => saved.requestId === followReqId);
         inFlight.dispatchedFollowUpIds.add(followUp.id);
         updateDraft(outboxKey, followUp.id, { status: "active", requestId: followReqId });
         void props
@@ -918,6 +1004,7 @@ export function DraftComposer(props: DraftComposerProps) {
           })
           .then(
             (sent) => {
+              if (!stillPending()) return;
               const target = inFlight.targetKeyRef.current;
               forgetPipelinedPendingDraft(key, followReqId);
               if (target) forgetPipelinedPendingDraft(target, followReqId);
@@ -946,6 +1033,7 @@ export function DraftComposer(props: DraftComposerProps) {
               }
             },
             (cause) => {
+              if (!stillPending()) return;
               const target = inFlight.targetKeyRef.current;
               const err = cause as RecoveryFailure;
               if (
@@ -1018,6 +1106,7 @@ export function DraftComposer(props: DraftComposerProps) {
       (goalMode && !submittedInput.text.trim())
     )
       return;
+    setDraftRestored(false);
     const creationRequestId = crypto.randomUUID();
     const firstFiles: ComposerDraftAttachment[] = [...files];
     let firstContext: ReturnType<typeof captureMessageContextForKey> | undefined;
@@ -1701,7 +1790,9 @@ export function DraftComposer(props: DraftComposerProps) {
   };
   const recallOutboxDraft = (id?: string) => {
     const candidate = id
-      ? readOutbox(key).find((row) => row.id === id && row.status === "waiting")
+      ? readOutbox(key).find(
+          (row) => row.id === id && (row.status === "waiting" || row.recoverableText),
+        )
       : [...readOutbox(key)].reverse().find((row) => row.status === "waiting");
     if (!candidate) return false;
     const pending = getPendingMessage(key);
@@ -1711,6 +1802,21 @@ export function DraftComposer(props: DraftComposerProps) {
         : ((pending?.firstTurn
             ? composerDraftStorage.getItem(pending.firstTurn.nextKey)
             : composerDraftStorage.getItem(key)) ?? editor.text);
+    if (candidate.recoverableText) {
+      if (busy || editor.editLocked || !ownsSharedEditor()) return false;
+      // 追发只包含正文，追加到现有草稿，不能覆盖刚恢复的首条或用户的新输入。
+      const text = [liveText, candidate.text].filter(Boolean).join("\n\n");
+      if (!composerDraftStorage.setItem(key, text)) {
+        setDraftError(t("chat.composer.sendIdentityUnavailable"));
+        return false;
+      }
+      editor.setText(text);
+      api.current?.setText(text);
+      api.current?.focus();
+      updateDraft(key, candidate.id);
+      window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
+      return true;
+    }
     const liveFiles = [...files];
     const liveRefs = readConversationSelections(conversationSelectionScope(project.id, "new"));
     const hasLiveContent = Boolean(
@@ -1796,13 +1902,15 @@ export function DraftComposer(props: DraftComposerProps) {
     creationStatus,
     cancellingCreation,
     checkingCreation,
-    creationChecked: creationChecked && !hasUnsettledCreateStop,
+    canLeaveCreation: !hasUnsettledCreateStop,
+    draftRestored,
+    dismissRestored: () => setDraftRestored(false),
     checkCreation,
     cancelCreation,
     stopCreation,
     recallOutboxDraft,
     deleteOutboxDraft,
-    leaveCreationForInspection,
+    leaveCreationForInspection: () => retainCreation(false),
     onDraftTextChange() {
       draftGenerationRef.current += 1;
     },

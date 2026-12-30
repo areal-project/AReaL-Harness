@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import type { HostClient, ShellProject, ShellRead } from "@areal/client";
+import { HostClient, type ShellProject, type ShellRead } from "@areal/client";
 import { createHostSnapshotProjector, hostCommandOutcome } from "./host-snapshot.js";
 import { refreshModelCatalogs } from "./host-auxiliary-reads.js";
+import { admitHostCommand } from "./host-command-lifecycle.js";
 import { connectWebSocket } from "../../packages/client/src/websocket.ts";
 
 describe("hostCommandOutcome", () => {
@@ -78,7 +79,7 @@ class FakeWebSocket {
               connectionId: "conn-1",
               gatewayGeneration: "gen-1",
               negotiatedCapabilities: ["gui-read-v1", "gui-write-v1"],
-              writeMethods: ["manage.command", "desktop.command", "session.send"],
+              writeMethods: ["manage.command", "desktop.command", "session.send", "session.create"],
               writeLimits: {},
             },
           }),
@@ -137,7 +138,7 @@ async function openMockTransport() {
     },
   );
   const connected = await connectionPromise;
-  return { transport: connected.transport, controller };
+  return { transport: connected.transport, controller, socket, connected };
 }
 
 afterEach(() => {
@@ -146,6 +147,86 @@ afterEach(() => {
 });
 
 describe("connectWebSocket write timeouts", () => {
+  it.each(["closed", "throw", "timeout", "disconnect"])(
+    "preserves session.create dispatch evidence through admission (%s)",
+    async (failure) => {
+      vi.useFakeTimers();
+      const { socket, connected, controller } = await openMockTransport();
+      const client = new HostClient({
+        origin: "areal-ui://app",
+        writes: true,
+        bootstrap: async () => {
+          throw new Error("Unexpected bootstrap");
+        },
+        transport: async () => ({
+          ...connected,
+          transport: {
+            ...connected.transport,
+            request: async () => ({
+              connectionId: "conn-1",
+              gatewayGeneration: "gen-1",
+              subscriptionId: "shell",
+              sequence: 0,
+              snapshot: {
+                navigation: [],
+                projects: [
+                  {
+                    projectId: "p1",
+                    workspace: "/p1",
+                    projectless: false,
+                    state: "ready",
+                    serviceGeneration: "sg-1",
+                    summaries: { state: "fresh", items: [] },
+                    attention: { state: "unknown" },
+                  },
+                ],
+              },
+            }),
+          },
+        }),
+      });
+      try {
+        await client.retry();
+        expect(client.readsSnapshot().shell.state).toBe("fresh");
+        if (failure === "closed") socket.close();
+        if (failure === "throw")
+          vi.spyOn(socket, "send").mockImplementationOnce(() => {
+            throw new Error("offline");
+          });
+        const create = client.command("session.create", "p1", {}, "create-1");
+        if (failure === "closed" || failure === "throw") {
+          await expect(create).rejects.toMatchObject({
+            submissionUnknown: false,
+            clientCode: "DISCONNECTED",
+            transportError: failure === "closed" ? "Connection unavailable" : "Host send failed",
+          });
+          expect(socket.sent.some((frame) => frame.method === "session.create")).toBe(false);
+          return;
+        }
+        const settled = vi.fn();
+        void create.then(settled);
+        if (failure === "timeout") {
+          await vi.advanceTimersByTimeAsync(44_999);
+          expect(settled).not.toHaveBeenCalled();
+          await vi.advanceTimersByTimeAsync(1);
+          expect(settled).toHaveBeenCalledOnce();
+        } else socket.onclose?.();
+        const result = await create;
+        expect(() => admitHostCommand(result)).toThrow(
+          expect.objectContaining({
+            requestId: "create-1",
+            submissionUnknown: true,
+            clientCode: failure === "timeout" ? "TIMEOUT" : "DISCONNECTED",
+            transportError: failure === "timeout" ? "Host command timed out" : "Host disconnected",
+          }),
+        );
+      } finally {
+        client.close();
+        controller.abort();
+      }
+    },
+  );
+
   it.each([
     {
       label: "manage.command contextCompact",

@@ -66,7 +66,9 @@ export function renderDraftComposerSurface(
     creationStatus,
     cancellingCreation,
     checkingCreation,
-    creationChecked,
+    canLeaveCreation,
+    draftRestored,
+    dismissRestored,
     checkCreation,
     cancelCreation,
     stopCreation,
@@ -85,7 +87,9 @@ export function renderDraftComposerSurface(
     creationStatus?: Data;
     cancellingCreation: boolean;
     checkingCreation: boolean;
-    creationChecked: boolean;
+    canLeaveCreation: boolean;
+    draftRestored: boolean;
+    dismissRestored(): void;
     checkCreation(): Promise<void>;
     cancelCreation(useSource: boolean): Promise<void>;
     stopCreation(): void;
@@ -205,6 +209,13 @@ export function renderDraftComposerSurface(
           e.currentTarget.value = "";
         }}
       />
+      {draftRestored && (
+        <FeedbackNotice
+          tone="warning"
+          message={t("recovery.draftRestored")}
+          onDismiss={dismissRestored}
+        />
+      )}
       {unknown && (
         <FeedbackNotice
           tone="warning"
@@ -221,7 +232,7 @@ export function renderDraftComposerSurface(
               >
                 {t("recovery.checkOriginal")}
               </Button>
-              {creationChecked && (
+              {canLeaveCreation && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -304,8 +315,9 @@ export function renderDraftComposerSurface(
                     )}
                     {(item.status === "waiting" || item.status === "failed") && (
                       <span className="composer-queue-actions composer-queue-tail">
-                        {item.status === "waiting" && (
+                        {(item.status === "waiting" || item.recoverableText) && (
                           <Button
+                            disabled={item.recoverableText && (busy || editLocked)}
                             type="button"
                             variant="ghost"
                             size="icon-xs"
@@ -594,7 +606,7 @@ export function renderDraftComposerSurface(
                       >
                         {t("recovery.checkOriginal")}
                       </DropdownMenuItem>
-                      {creationChecked && (
+                      {canLeaveCreation && (
                         <DropdownMenuItem
                           disabled={checkingCreation}
                           onClick={leaveCreationForInspection}

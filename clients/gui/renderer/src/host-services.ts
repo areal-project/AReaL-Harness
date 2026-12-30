@@ -1717,6 +1717,7 @@ export function createHostReadServices(
             requestId: commandId,
             target: { kind: "project" },
           },
+          owner.identity.connectionId,
         );
         const receipt =
           object(result.receipt) && object(result.receipt.result)
