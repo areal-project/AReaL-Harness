@@ -105,7 +105,10 @@ export function SessionControls(props: {
           cfg = config(),
           receipt = state().receipt;
         const palette = surfacePalette(colorScheme());
-        if (!props.demo && !receipt && !stopping()) return null;
+        const showAccepted = Boolean(props.demo && receipt?.outcome === "accepted");
+        const showRejected = receipt?.outcome === "rejected";
+        const showUnknown = receipt?.outcome === "stillUnknown";
+        if (!props.demo && !showRejected && !showUnknown && !stopping()) return null;
         return (
           <View
             style={{
@@ -115,25 +118,23 @@ export function SessionControls(props: {
               gap: 6,
             }}
           >
-            {receipt?.outcome === "accepted" ? (
+            {showAccepted && receipt?.outcome === "accepted" ? (
               <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
-                {props.demo
-                  ? receipt.queueItemId
-                    ? tr("Queued · ") + statusText(receipt.queueItemId)
-                    : tr("Accepted · ") + statusText(receipt.turnId ?? "")
-                  : receipt.queueItemId
-                    ? tr("Queued")
-                    : tr("Accepted")}
+                {receipt.queueItemId
+                  ? tr("Queued · ") + statusText(receipt.queueItemId)
+                  : tr("Accepted · ") + statusText(receipt.turnId ?? "")}
               </Text>
             ) : null}
-            {receipt?.outcome === "rejected" ? (
+            {showRejected || showUnknown ? (
               <Text
                 style={{
                   fontSize: tokens.typography.meta,
                   color: palette.warningText,
                 }}
               >
-                {statusText(receipt.message)}
+                {showRejected && receipt?.outcome === "rejected"
+                  ? statusText(receipt.message)
+                  : tr("Previous submission status is unconfirmed. Reconciling before retrying.")}
               </Text>
             ) : null}
             {stopping() ? (

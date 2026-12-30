@@ -70,16 +70,19 @@ export class InputQueue {
   private stopped = false;
   constructor(
     private send: (value: Input) => Promise<void>,
-    private failed: () => void,
+    private failed: (error: unknown, value: Input) => void,
+    private succeeded?: () => void,
   ) {}
   private enqueue(value: Input) {
     this.tail = this.tail
       .then(async () => {
-        if (!this.stopped) await this.send(value);
+        if (this.stopped) return;
+        await this.send(value);
+        this.succeeded?.();
       })
-      .catch(() => {
-        this.close();
-        this.failed();
+      .catch((error) => {
+        // 单次写入或尺寸调整失败只上报诊断，不静默销毁运行中的 PTY 通道。
+        if (!this.stopped) this.failed(error, value);
       });
   }
   private flush() {
@@ -273,7 +276,12 @@ export class Session {
     async (value) => {
       await this.rpc("dataBase64" in value ? "processWrite" : "processResize", value);
     },
-    () => this.stop(),
+    (error, value) => {
+      const operation = "dataBase64" in value ? "processWrite" : "processResize";
+      const detail = error instanceof Error ? error.message : String(error);
+      this.onInputError?.(operation, detail);
+    },
+    () => this.onInputSuccess?.(),
   );
   constructor(
     private store: Store,
@@ -288,6 +296,8 @@ export class Session {
       gap: boolean;
       closed: boolean;
     }) => void,
+    private onInputError?: (operation: "processWrite" | "processResize", detail: string) => void,
+    private onInputSuccess?: () => void,
   ) {}
   private async rpc(operation: string, fields: object) {
     if (!this.channel) throw Error("Disconnected");

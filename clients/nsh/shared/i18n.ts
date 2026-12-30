@@ -5,6 +5,13 @@ import type { SettingsLocale } from "../components/settings-kit/types";
 export const uiLocale = signal<SettingsLocale>("en");
 const zhCN = {
   "Start new Swarm": "启动新的 Swarm",
+  "Skills catalog is temporarily unavailable.": "技能目录暂时不可用。",
+  "Terminal input failed": "终端输入失败",
+  "Terminal resize failed": "终端尺寸调整失败",
+  "Previous submission status is unconfirmed. Reconciling before retrying.": "上一次发送结果尚未确认，正在核对回执。",
+  "Reply completed": "回复已完成",
+  "Approval required": "需要授权",
+  "Answer needed": "需要你的回答",
   "Overview": "概览",
   "Board": "看板",
   "Members": "成员",

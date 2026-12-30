@@ -1,13 +1,24 @@
 import { cleanup, effect, signal, untracked } from "nsh";
 import type { ShellHostAdapter } from "../types";
-import { candidates, catalogEntries, loadEntries, searchFiles, type Candidate, type Project, triggerAt } from "./catalog";
+import {
+  candidates,
+  catalogEntries,
+  loadEntries,
+  searchFiles,
+  type AgentProfileRef,
+  type Candidate,
+  type Project,
+  triggerAt,
+} from "./catalog";
 
 type Trigger = ReturnType<typeof triggerAt>;
 
 export function composerSuggestions(options: {
   trigger: () => Trigger;
   menuOpen?: () => boolean;
-  target: () => { host: ShellHostAdapter; project: Project; threadId?: string } | undefined;
+  target: () =>
+    | { host: ShellHostAdapter; project: Project; threadId?: string; agentProfile?: AgentProfileRef }
+    | undefined;
   threads: () => { threadId: string; title: string }[];
   accept: (item: Candidate) => void;
   dismiss: () => void;
@@ -38,8 +49,8 @@ export function composerSuggestions(options: {
       reset();
       return;
     }
-    const { host, project, threadId } = target;
-    const owner = JSON.stringify([host.connectionIdentity?.(), project, threadId, trigger.symbol]);
+    const { host, project, threadId, agentProfile } = target;
+    const owner = JSON.stringify([host.connectionIdentity?.(), project, threadId, agentProfile, trigger.symbol]);
     if (scope !== owner) {
       scope = owner;
       query = undefined;
@@ -49,7 +60,7 @@ export function composerSuggestions(options: {
       catalogErrors.set([]);
       loadingCatalog.set(Boolean(host.workbenchRead));
       if (host.workbenchRead) {
-        void loadEntries(host, project, threads, threadId, trigger.symbol).then(result => {
+        void loadEntries(host, project, threads, threadId, trigger.symbol, agentProfile).then(result => {
           if (seq !== catalogEpoch) return;
           base.set(result.entries);
           catalogErrors.set(result.errors);

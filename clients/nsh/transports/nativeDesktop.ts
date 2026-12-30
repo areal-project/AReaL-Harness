@@ -67,21 +67,48 @@ export type ShellSettings = {
   sourceId: string;
   resync?: boolean;
 };
+export type HostNotice = {
+  id?: string;
+  kind?: "completion" | "approval" | "question" | "recovery" | string;
+  projectId?: string;
+  threadId?: string;
+  taskId?: string;
+  runId?: string | null;
+  questionId?: string;
+  title?: string;
+  body?: string;
+  silent?: boolean;
+};
+
 export function desktopEvents(
   initial: ShellSettings,
   read: () => Promise<ShellSettings>,
   publish: (snapshot: ShellSettings) => void,
-  notice: (body: string) => void,
+  notice: (notice: HostNotice) => void,
 ) {
   let revision = initial.revision;
   publish(initial);
   return async (
-    events: Array<{ method: string; params: ShellSettings & { notice?: { body?: string } } }>,
+    events: Array<{ method: string; params: ShellSettings & { notice?: HostNotice } }>,
   ) => {
     for (const { method, params } of events) {
       if (method !== "resync" && params.generation !== initial.generation) continue;
       if (method === "host.notice") {
-        if (params.notice?.body) notice(params.notice.body);
+        const raw = params.notice;
+        if (raw && (typeof raw.body === "string" || typeof raw.title === "string")) {
+          const payload: HostNotice = {};
+          if (typeof raw.id === "string") payload.id = raw.id;
+          if (typeof raw.kind === "string") payload.kind = raw.kind;
+          if (typeof raw.projectId === "string") payload.projectId = raw.projectId;
+          if (typeof raw.threadId === "string") payload.threadId = raw.threadId;
+          if (typeof raw.taskId === "string") payload.taskId = raw.taskId;
+          if (typeof raw.runId === "string" || raw.runId === null) payload.runId = raw.runId;
+          if (typeof raw.questionId === "string") payload.questionId = raw.questionId;
+          if (typeof raw.title === "string") payload.title = raw.title;
+          if (typeof raw.body === "string") payload.body = raw.body;
+          if (typeof raw.silent === "boolean") payload.silent = raw.silent;
+          notice(payload);
+        }
         continue;
       }
       if (
