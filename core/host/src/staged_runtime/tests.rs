@@ -853,8 +853,8 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
             target_version,
         )
         .await
-        .unwrap_err()
-        .to_string();
+        .unwrap_err();
+    let direct_prepare_err = format!("{direct_prepare_err:#}");
     assert!(
         direct_prepare_err.contains("unmanaged executable layout")
             || direct_prepare_err.contains("updateUnavailable"),
