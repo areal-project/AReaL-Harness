@@ -477,6 +477,18 @@ PUSH_HEAVY_SCRIPT_TEST_TARGETS = {
         "scripts.tests.test_git_hooks.GitHooks.test_prepush_receipt_hit_skips_check_changed",
         "scripts.tests.test_git_hooks.GitHooks.test_prepush_cannot_inherit_plan_only_arguments",
     ),
+    "scripts.tests.test_ci_rust_tools": (
+        "scripts.tests.test_ci_rust_tools.PinnedToolInstallerTests",
+        "scripts.tests.test_ci_rust_tools.VerifyLinuxMoldTests",
+        "scripts.tests.test_ci_rust_tools.CachePruningTests",
+        "scripts.tests.test_ci_rust_tools.NativeTestStagingAndVerificationTests",
+        "scripts.tests.test_ci_rust_tools.ClippyTargetPruneTests",
+    ),
+    "scripts.tests.test_desktop_schemas": (
+        "scripts.tests.test_desktop_schemas.PrepareFastContainerPrebuiltTests",
+    ),
+    "scripts.tests.test_architecture_journeys": (),
+    "scripts.tests.test_check_architecture": (),
     "scripts.tests.test_ci_contracts": (),
     "scripts.tests.test_gate_delta": (),
     "scripts.tests.test_launcher_lifecycle": (),

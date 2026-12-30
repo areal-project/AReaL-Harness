@@ -2268,10 +2268,44 @@ class ChangedChecks(unittest.TestCase):
             ],
         )
 
-        # 重型套件（如 test_make.py / test_ci_contracts.py）在 push 阶段跳过，不拉起 cargo/make。
-        heavy_test = self.push(["scripts/tests/test_make.py"])
-        self.assertIn("push-python-static", heavy_test)
-        self.assertNotIn("push-script-unit", heavy_test)
+        # 重型或调用 cargo metadata / generate-lockfile 的套件在 push 阶段收敛为纯 Python 零 Cargo 子集或交由远端 CI。
+        ci_rust_tools = self.push(["scripts/ci-rust-tools.py"])
+        self.assertIn("push-script-unit", ci_rust_tools)
+        self.assertEqual(
+            ci_rust_tools["push-script-unit"]["command"],
+            [
+                "python3",
+                "-m",
+                "unittest",
+                *checks.PUSH_HEAVY_SCRIPT_TEST_TARGETS["scripts.tests.test_ci_rust_tools"],
+            ],
+        )
+        self.assertNotIn(
+            "scripts.tests.test_ci_rust_tools.NextestPartitionVerificationTests",
+            ci_rust_tools["push-script-unit"]["command"],
+        )
+
+        desktop_schemas = self.push(["scripts/desktop-schemas.py"])
+        self.assertIn("push-script-unit", desktop_schemas)
+        self.assertEqual(
+            desktop_schemas["push-script-unit"]["command"],
+            [
+                "python3",
+                "-m",
+                "unittest",
+                *checks.PUSH_HEAVY_SCRIPT_TEST_TARGETS["scripts.tests.test_desktop_schemas"],
+            ],
+        )
+
+        for skipped_path in (
+            "scripts/tests/test_make.py",
+            "scripts/check-architecture.py",
+            "scripts/tests/test_architecture_journeys.py",
+        ):
+            with self.subTest(skipped_path=skipped_path):
+                skipped = self.push([skipped_path])
+                self.assertIn("push-python-static", skipped)
+                self.assertNotIn("push-script-unit", skipped)
 
         # 2. clients/nsh/**/*.ts(x) 触发零编译 push-nsh-typecheck (tsc --noEmit) 与 push-nsh-lint，不触发 nsh smoke / cargo。
         for nsh_path in (
@@ -2307,6 +2341,39 @@ class ChangedChecks(unittest.TestCase):
         self.assertNotIn("push-script-unit", host_fixture)
         self.assertFalse(any("cargo" in item["command"] for item in host_fixture.values()))
         self.assertFalse(any(name.startswith("push-test:") for name in host_fixture))
+
+    def test_push_script_unit_executes_with_zero_cargo_invocations(self):
+        # 真实 PATH 哨兵回归测试：在 PATH 最前放置始终以 exit 91 失败的 cargo 替身，
+        # 运行 push-script-unit 计划命令并证明 exit 0 且零 cargo 调用。
+        with tempfile.TemporaryDirectory() as sentinel_dir:
+            sentinel_cargo = Path(sentinel_dir) / "cargo"
+            sentinel_cargo.write_text('#!/bin/sh\necho "SENTINEL_CARGO_INVOKED: $*" >&2\nexit 91\n')
+            sentinel_cargo.chmod(0o755)
+            sentinel_env = dict(os.environ)
+            sentinel_env["PATH"] = f"{sentinel_dir}:{sentinel_env.get('PATH', '')}"
+
+            for changed in (
+                ["scripts/ci-rust-tools.py"],
+                ["scripts/tests/test_ci_rust_tools.py"],
+                ["scripts/desktop-schemas.py"],
+                ["scripts/check-changed.py"],
+            ):
+                with self.subTest(changed=changed):
+                    selected = self.push(changed)
+                    self.assertIn("push-script-unit", selected)
+                    command = list(selected["push-script-unit"]["command"])
+                    if command[0] == "python3":
+                        command[0] = sys.executable
+                    result = subprocess.run(
+                        command,
+                        cwd=ROOT,
+                        env=sentinel_env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    combined = result.stdout + result.stderr
+                    self.assertNotIn("SENTINEL_CARGO_INVOKED", combined)
+                    self.assertEqual(result.returncode, 0, combined)
 
 
 if __name__ == "__main__":
