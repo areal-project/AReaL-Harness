@@ -400,6 +400,12 @@ export function ChatFeature(props: ChatFeatureProps) {
       if (!disposed && cardAnchor() !== node) cardAnchor.set(node);
     });
   };
+  const contextAnchor = signal<ViewRef | undefined>(undefined);
+  const bindContextAnchor = (node: ViewRef | undefined) => {
+    queueMicrotask(() => {
+      if (!disposed && contextAnchor() !== node) contextAnchor.set(node);
+    });
+  };
   const infoNotice = signal("");
   const composerReady = signal(false);
   let stageAComposer: Composer | null = null;
@@ -585,9 +591,18 @@ export function ChatFeature(props: ChatFeatureProps) {
 
   let usageRequest = 0;
   let usageBasis = "";
+  let retainedUsage:
+    | {
+        identity: string;
+        state: Extract<UsageViewState, { kind: "ready" }> & {
+          value: Extract<Extract<UsageViewState, { kind: "ready" }>["value"], { kind: "ready" }>;
+        };
+      }
+    | undefined;
   const invalidateUsage = () => {
     usageRequest++;
     usageBasis = "";
+    retainedUsage = undefined;
     stageAComposer?.usage.invalidate();
     usageState.set({ kind: "idle" });
   };
@@ -598,26 +613,92 @@ export function ChatFeature(props: ChatFeatureProps) {
     if (disposed || !ctrl || !shellHost?.workbenchRead || !shellHost.composerLive?.(ctrl.owner)) return;
     if (snap.freshness !== "fresh" || snap.threadId !== boundOwner?.threadId ||
         cfg?.revision === undefined) {
-      if (usageBasis) invalidateUsage();
+      if (usageBasis || retainedUsage) invalidateUsage();
       return;
     }
-    // 只在已结束的轮次或配置变化时重读，流式文本增量不触发请求。
     const last = snap.turns.findLast(turn => turn.status !== "inProgress");
-    const windowTokens = cfg.contextWindow?.windowTokens ?? cfg.parameters?.contextWindowTokens ?? undefined;
+    const selectedCatalogModel = currentCatalog()?.models.find((m) =>
+      cfg.model
+        ? m.providerId === cfg.model.providerId && m.modelId === cfg.model.modelId
+        : m.isDefault === true,
+    );
+    const windowTokens =
+      cfg.contextWindow?.windowTokens ??
+      cfg.parameters?.contextWindowTokens ??
+      selectedCatalogModel?.effectiveContextWindowTokens ??
+      selectedCatalogModel?.contextWindowTokens ??
+      undefined;
+    const retentionIdentity = JSON.stringify([
+      snap.threadId,
+      cfg.revision,
+      cfg.model?.providerId ?? null,
+      cfg.model?.modelId ?? null,
+    ]);
+    if (retainedUsage && retainedUsage.identity !== retentionIdentity) {
+      retainedUsage = undefined;
+    }
     const basis = JSON.stringify([
-      cfg.revision, cfg.model?.providerId, cfg.model?.modelId, last?.id, last?.status, windowTokens,
+      cfg.revision, cfg.model?.providerId, cfg.model?.modelId, last?.id, last?.status,
+      last?.items?.length, snap.contextCheckpoint?.compactions, windowTokens,
       last?.usage?.inputTokens, last?.usage?.outputTokens,
     ]);
     if (!force && basis === usageBasis) return;
-    usageBasis = basis;
     const request = ++usageRequest;
-    usageState.set({ kind: "loading" });
+    const canRetain = retainedUsage?.identity === retentionIdentity;
+    if (!canRetain) {
+      usageState.set({ kind: "loading" });
+    }
     const next = await ctrl.readUsage(cfg.revision, last, windowTokens);
     if (!disposed && stageAComposer === ctrl && request === usageRequest &&
         workflow.sessionIdentity() === boundOwner) {
-      usageState.set(next);
+      if (next.kind === "ready" && next.value.kind === "ready") {
+        usageBasis = basis;
+        retainedUsage = {
+          identity: retentionIdentity,
+          state: next as NonNullable<typeof retainedUsage>["state"],
+        };
+        usageState.set(next);
+      } else if (
+        next.kind === "ready" &&
+        next.value.kind === "unavailable" &&
+        next.value.reason === "awaitingRequest" &&
+        retainedUsage?.identity === retentionIdentity
+      ) {
+        usageBasis = "";
+        usageState.set(retainedUsage.state);
+      } else {
+        usageBasis = "";
+        if (
+          next.kind === "ready" &&
+          next.value.kind === "unavailable" &&
+          (next.value.reason === "modelUnavailable" ||
+            next.value.reason === "instructionBasisChanged")
+        ) {
+          retainedUsage = undefined;
+        }
+        usageState.set(next);
+      }
     }
   };
+  let usagePollTimer: ReturnType<typeof setInterval> | undefined;
+  const stopUsagePoll = () => {
+    if (usagePollTimer !== undefined) {
+      clearInterval(usagePollTimer);
+      usagePollTimer = undefined;
+    }
+  };
+  effect(() => {
+    const active = Boolean(runningTurn() && composerReady());
+    if (!active) {
+      stopUsagePoll();
+      return;
+    }
+    if (usagePollTimer !== undefined) return;
+    usagePollTimer = setInterval(() => {
+      if (!disposed) void refreshUsage(true);
+    }, 1500);
+  });
+  cleanup(stopUsagePoll);
 
   const buildAdvancedTranscript = (): AdvancedTranscript => {
     const snap = snapshot();
@@ -3177,8 +3258,45 @@ export function ChatFeature(props: ChatFeatureProps) {
 
         <ContextMeterPopoverPanel
           open={() => openOverlay() === "context"}
-          anchor={cardAnchor}
+          anchor={contextAnchor}
           usage={usageState}
+          canCompact={() =>
+            Boolean(
+              composerReady() &&
+                stageAComposer &&
+                snapshot().freshness === "fresh" &&
+                snapshot().writable !== false &&
+                !snapshot().desktop?.archived &&
+                snapshot().turns.length > 0 &&
+                !runningTurn() &&
+                !compactPending() &&
+                !submissionPending() &&
+                !sidePending() &&
+                !configuring(),
+            )
+          }
+          onCompact={() => {
+            openOverlay.set("none");
+            if (fileCount() > 0) {
+              error.set(tr("Context compaction does not accept attachments. Remove attachments first."));
+              return;
+            }
+            if (compactPending()) {
+              error.set(tr("Previous context compaction is awaiting confirmation."));
+              return;
+            }
+            if (!stageAComposer) return;
+            void liveComposer().then((current) => current.compact())
+              .then(() => {
+                if (!disposed) infoNotice.set(tr("Context compaction requested."));
+              })
+              .catch((e) => {
+                if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+              })
+              .finally(() => {
+                if (!disposed) syncSubmissionPending();
+              });
+          }}
           onRefresh={() => void retryPanel("context")}
           onClose={() => openOverlay.set("none")}
         />
@@ -3521,6 +3639,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                     <ContextMeterTrigger
                       usage={usageState}
                       open={() => openOverlay() === "context"}
+                      anchorRef={bindContextAnchor}
                       onToggle={() => {
                         const next = openOverlay() === "context" ? "none" : "context";
                         openOverlay.set(next);
@@ -3544,8 +3663,8 @@ export function ChatFeature(props: ChatFeatureProps) {
                   );
                   const sendVisuallyMuted = sendDisabled || (!hasDraft && !resume);
                   return (
-                    <View class="w-[62px] flex-row items-center justify-end gap-1.5">
-                      {/* 预留两个 28pt 操作位和 6pt 间距。迟滞只影响视觉强调，停止始终立即可用。 */}
+                    <View class="flex-row items-center justify-end gap-1.5">
+                      {/* 停止按钮仅在运行态挂载，空闲态不预留空位以免圆环与发送键之间出现 40pt 断层。 */}
                       {canStop() ? (
                         <BaseButton
                           testID="composer.interrupt"

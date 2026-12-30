@@ -566,8 +566,14 @@ test("composer panels follow their anchors and completion keyboard commands stay
     const card = tree.find(node => node.testID === "composer.card")!.frame;
     const input = tree.find(node => node.testID === "composer.input")!;
     expect(input.clipped).toBe(false);
-    expect(bounds.y + bounds.height <= input.frame.y).toBe(true);
-    expect(bounds.height > 0 && bounds.y + bounds.height <= card.y).toBe(true);
+    if (panel === "contextPopover") {
+      const ring = app.layout("id:composer.contextMeter")!;
+      expect(bounds.height > 0 && bounds.y + bounds.height <= ring.y).toBe(true);
+      expect(Math.abs(bounds.x + bounds.width - (ring.x + ring.width))).toBeLessThanOrEqual(12);
+    } else {
+      expect(bounds.y + bounds.height <= input.frame.y).toBe(true);
+      expect(bounds.height > 0 && bounds.y + bounds.height <= card.y).toBe(true);
+    }
     expect(app.count("id:chat.jumpToBottom")).toBe(0);
   };
   for (const name of ["mode", "model", "permission", "effort", "context"]) {
@@ -708,4 +714,35 @@ test("paused queue offers Send now without a running turn", async () => {
   expect(app.count("id:composer.queue.steer.q")).toBe(1);
   await app.press("id:composer.queue.steer.q");
   expect(app.texts().includes("sendNow:q")).toBe(true);
+});
+
+test("idle context ring aligns tightly with Send button and anchors popover above ring", async () => {
+  const app = await open("./ComposerUIProbe.tsx", { platform: "macos", width: 1120, height: 860 });
+  await app.waitFor("id:composer.contextMeter");
+  await app.press("id:probe.usage.ready");
+  await app.press("id:composer.contextMeter");
+  await app.waitFor("id:composer.contextPopover");
+  await app.press("id:composer.contextPopover.refresh");
+  await app.waitFor("id:composer.context.ready");
+
+  expect(app.count("id:composer.interrupt")).toBe(0);
+  const ring = app.layout("id:composer.contextMeter")!;
+  const ringCanvas = app.layout("id:composer.contextRing")!;
+  const send = app.layout("id:composer.send")!;
+  const popover = app.layout("id:composer.contextPopover")!;
+
+  const gap = send.x - (ring.x + ring.width);
+  expect(gap).toBeGreaterThanOrEqual(5);
+  expect(gap).toBeLessThanOrEqual(7);
+
+  const ringCenterY = ring.y + ring.height / 2;
+  const ringCanvasCenterY = ringCanvas.y + ringCanvas.height / 2;
+  const sendCenterY = send.y + send.height / 2;
+  expect(Math.abs(ringCenterY - sendCenterY)).toBeLessThanOrEqual(1);
+  expect(Math.abs(ringCanvasCenterY - sendCenterY)).toBeLessThanOrEqual(1);
+
+  expect(popover.y + popover.height).toBeLessThanOrEqual(ring.y);
+  expect(Math.abs(popover.x + popover.width - (ring.x + ring.width))).toBeLessThanOrEqual(12);
+  expect(app.texts().some((t) => t.includes("42%"))).toBe(true);
+  expect(app.count("id:composer.contextPopover.compact")).toBe(1);
 });

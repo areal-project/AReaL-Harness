@@ -9,7 +9,7 @@ import type {
 } from "../../../../client-ts/generated/host-protocol";
 import type { Permission, ShellHostAdapter, Model, Attachment } from "../types";
 import type { ChatTurn } from "../advancedProjection";
-import type { ContextUsageResponse } from "../../../../gui/packages/runtime-client/core";
+import type { ContextPartKind, ContextUsageResponse } from "../../../../gui/packages/runtime-client/core";
 
 export type Project = {
   projectId: string;
@@ -22,6 +22,7 @@ export type Catalog = Omit<RemoteProjectModelsResult, "models"> & {
   models: Array<
     RemoteProjectModelsResult["models"][number] & {
       supportedParams?: ModelSummary["supportedParams"];
+      effectiveContextWindowTokens?: number | null;
     }
   >;
 };
@@ -378,29 +379,72 @@ export async function searchFiles(host: ShellHostAdapter, p: Project, query: str
   };
 }
 
+function historicalContextUsage(last: ChatTurn | undefined, windowTokens: number | undefined) {
+  if (!last || !windowTokens || !Number.isSafeInteger(windowTokens) || windowTokens <= 0) return;
+  const measured = (usage: { inputTokens: number; outputTokens: number } | null | undefined) => {
+    if (!usage) return;
+    const used = usage.inputTokens + usage.outputTokens;
+    if (
+      [usage.inputTokens, usage.outputTokens, used, windowTokens].every(
+        (n) => Number.isSafeInteger(n) && n >= 0,
+      ) &&
+      used > 0 &&
+      used <= windowTokens
+    ) {
+      return {
+        kind: "ready" as const,
+        historical: true as const,
+        used,
+        window: windowTokens,
+        reserve: 0,
+        parts: [] as { kind: ContextPartKind; name: string; tokens: number; share: number }[],
+      };
+    }
+  };
+  const activities = last.trace?.activities;
+  if (Array.isArray(activities)) {
+    let sawModel = false;
+    for (let i = activities.length - 1; i >= 0; i--) {
+      const activity = activities[i];
+      if (activity.kind !== "model") continue;
+      sawModel = true;
+      if (activity.status !== "completed") continue;
+      const result = measured(activity.usage);
+      if (result) return result;
+    }
+    if (sawModel) return;
+  }
+  const singleRequest = last.generation
+    ? last.generation.usageRequests <= 1 && last.generation.missingUsageRequests === 0
+    : last.items.filter((item) => item.type === "agentMessage").length === 1 &&
+      last.items.every((item) => item.type === "userMessage" || item.type === "agentMessage");
+  if (!singleRequest) return;
+  return measured(last.usage);
+}
+
 export function projectUsage(
   { contextUsage: u }: ContextUsageResponse,
   last?: ChatTurn,
   configuredWindow?: number,
 ) {
   const historyWindow = u.budget?.windowTokens ?? configuredWindow;
-  // 轮次用量可能合计多次模型调用。仅回显相同配置下最后一次独立请求的历史占用。
-  if (u.kind === "unavailable" && u.reason === "instructionBasisChanged" && last &&
-      last.status === "completed" && last.id === u.basis.turnId &&
-      last.configuration?.revision === u.basis.configurationRevision &&
-      last.configuration.model?.modelId === u.basis.model &&
-      last.configuration.model?.providerId === u.basis.provider &&
-      last.usage && historyWindow && historyWindow > 0 &&
-      (last.generation ? last.generation.usageRequests === 1 && last.generation.missingUsageRequests === 0
-        : last.items.filter(item => item.type === "agentMessage").length === 1 &&
-          last.items.every(item => item.type === "userMessage" || item.type === "agentMessage"))) {
-    const used = last.usage.inputTokens + last.usage.outputTokens;
-    if ([last.usage.inputTokens, last.usage.outputTokens, used, historyWindow].every(n =>
-        Number.isSafeInteger(n) && n >= 0) && used > 0 && used <= historyWindow)
-      return { kind: "ready" as const, historical: true, used, window: historyWindow,
-        reserve: 0, parts: [] };
+  if (u.kind === "unavailable") {
+    if (u.reason === "modelUnavailable") return u;
+    // 轮次用量可能合计多次模型调用：优先从 trace.activities 逆序取末次已完成模型请求，
+    // 仅在无模型活动且为单次请求时回退 last.usage。instructionBasisChanged 须核对轮次与模型配置一致。
+    const basisMatches =
+      u.reason !== "instructionBasisChanged" ||
+      (last?.status === "completed" &&
+        last.id === u.basis.turnId &&
+        last.configuration?.revision === u.basis.configurationRevision &&
+        last.configuration.model?.modelId === u.basis.model &&
+        last.configuration.model?.providerId === u.basis.provider);
+    if (basisMatches) {
+      const historical = historicalContextUsage(last, historyWindow);
+      if (historical) return historical;
+    }
+    return u;
   }
-  if (u.kind === "unavailable") return u;
   const used = u.estimate.tokens,
     window = u.budget.windowTokens,
     reserve = u.budget.outputReserveTokens;
