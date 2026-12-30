@@ -89,6 +89,7 @@ function makeActiveRunningTask(): ScheduleRecord {
 function mountApp() {
   const ready = signal(false);
   const scenario = signal("default");
+  const away = signal(false);
   const viewportWidth = signal(1280);
   const stats = signal({
     subscribeCalls: 0,
@@ -97,6 +98,10 @@ function mountApp() {
     editCalls: 0,
     editedTitle: "",
     createCalls: 0,
+    createdProject: "",
+    readProject: "",
+    createId: "",
+    receiptIds: [] as string[],
     receiptCalls: 0,
     runHistoryCalls: 0,
     openedThreads: [] as string[],
@@ -150,6 +155,7 @@ function mountApp() {
         const p = params as { taskId: string };
         bumpStat({ readCalls: stats().readCalls + 1 });
         const found = records.find((r) => r.taskId === p.taskId) ?? records[0];
+        bumpStat({ readProject: found.projectId ?? "" });
         return { task: found } as never;
       }
       if (method === "schedules.runHistory") {
@@ -181,7 +187,11 @@ function mountApp() {
         return { taskId: p.taskId, revision: p.expectedRevision + 1, status: "completed" } as never;
       }
       if (method === "schedules.create") {
-        bumpStat({ createCalls: stats().createCalls + 1 });
+        const p = params as { requestId: string; projectId?: string };
+        bumpStat({ createCalls: stats().createCalls + 1, createdProject: p.projectId, createId: p.requestId });
+        if (scenario() === "alias" && p.projectId === "canonical") {
+          records = [{ ...records[0], taskId: "task-created-99", projectId: p.projectId }];
+        }
         if (dropNextCreate) {
           dropNextCreate = false;
           throw new Error("Simulated network drop");
@@ -189,7 +199,9 @@ function mountApp() {
         return { taskId: "task-created-99", revision: 1, status: "completed" } as never;
       }
       if (method === "schedules.receipt") {
-        bumpStat({ receiptCalls: stats().receiptCalls + 1 });
+        const p = params as { method: string; requestId: string };
+        bumpStat({ receiptCalls: stats().receiptCalls + 1, receiptIds: [...stats().receiptIds, p.method + ":" + p.requestId] });
+        if (scenario() === "unsettled" && stats().receiptCalls < 3) throw Error("receipt unavailable");
         return { taskId: "task-created-99", revision: 1, status: "completed" } as never;
       }
       const p = params as { taskId?: string };
@@ -248,7 +260,7 @@ function mountApp() {
       records[0].title = "a".repeat(68);
     } else if (mode === "conflict") {
       editConflictArmed = true;
-    } else if (mode === "drop-create") {
+    } else if (mode === "drop-create" || mode === "unsettled") {
       dropNextCreate = true;
     } else if (mode === "recovery-v1") {
       recovery = { backupPath: "/tmp/areal-backup-1.json", recoveredAt: 1798000000 };
@@ -267,6 +279,7 @@ function mountApp() {
       {() => {
         if (!ready()) return <View class="flex-1 bg-background" />;
         const mode = scenario();
+        if (away()) return <Button testID="probe.back" onPress={() => away.set(false)}>Back</Button>;
 
         if (mode === "in-thread") {
           const normalized = makeAuditRecords().map((r) =>
@@ -338,7 +351,10 @@ function mountApp() {
             <View class="flex-1 min-h-0 flex-col">
               <ScheduledTasksWorkspace
                 host={host}
-                projects={AUDIT_PROJECTS}
+                projects={mode === "alias" ? [{
+                  projectId: "canonical", name: "Bound Project",
+                  alias: { projectId: "legacy", sourceId: "local" },
+                }] : AUDIT_PROJECTS}
                 locale="zh-CN"
                 viewportWidth={viewportWidth()}
                 nowMs={AUDIT_NOW_MS}
@@ -413,6 +429,7 @@ function mountApp() {
               >
                 PushGap
               </Button>
+              {mode === "unsettled" ? <Button testID="probe.away" onPress={() => away.set(true)}>Leave</Button> : null}
               <Text testID="probe.stats" class="text-[10px] text-muted-foreground">
                 {() => JSON.stringify(stats())}
               </Text>

@@ -22,7 +22,6 @@ export function scheduleRow(row: ScheduleRecord, projects: readonly NativeTaskPr
     row,
     projects.map((p) => ({
       id: p.projectId,
-      hostProjectId: p.alias?.projectId ?? p.projectId,
       name: p.name,
       projectless: p.projectless,
       scheduling: { suppressed: p.scheduleActivationSuppressed },

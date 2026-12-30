@@ -87,7 +87,6 @@ function toScheduleProjects(
 ): ScheduleProjectRef[] {
   return projects.map((project) => ({
     id: project.projectId,
-    hostProjectId: project.alias?.projectId ?? project.projectId,
     name: project.name,
     projectless: Boolean(project.projectless),
     scheduling: {
@@ -291,8 +290,9 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
         });
       },
       base,
+      base ? undefined : { projectId: values.projectId ?? "global_internal", objective: values.objective },
     );
-    if (outcome.status === "completed") return;
+    if (outcome.status === "completed" || (!base && outcome.status === "unknown")) return;
     if (outcome.status === "rejected") throw new Error(outcome.error);
     throw new Error(copy.unknownOp);
   };
@@ -313,6 +313,7 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
             store.dismissedRecoveryKey() !== currentRecoveryKey,
         );
         const currentFailure = store.failure();
+        const pendingCreate = store.pendingCreate();
         const selectedId = store.selectedTaskId();
         const isSplit = Boolean(selectedId);
         const width =
@@ -347,6 +348,23 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
                   </AlertAction>
                 </Alert>
               </View>
+            ) : null}
+
+            {pendingCreate ? (
+              <Alert variant="warning" testID="tasks.create.pending">
+                <AlertDescription>{copy.unknownOp}</AlertDescription>
+                <AlertAction>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    testID="tasks.create.check"
+                    disabled={pendingCreate.checking || !connected()}
+                    onPress={() => void store.checkCreate()}
+                  >
+                    {copy.checkReceipt}
+                  </Button>
+                </AlertAction>
+              </Alert>
             ) : null}
 
             {/* Schedule Failure Alert */}
@@ -394,6 +412,7 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
                     locale={locale()}
                     connected={connected()}
                     catalogSupported={catalogSupported()}
+                    createPending={Boolean(pendingCreate)}
                     loading={store.loading()}
                     loaded={store.loaded()}
                     readOnly={readOnly()}

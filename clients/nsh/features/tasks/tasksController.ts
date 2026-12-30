@@ -434,11 +434,26 @@ export function getPendingTaskCreate(host: ShellHostAdapter): PendingTaskCreateS
   return pendingTaskCreatesByHost.get(resolvePendingTaskCreateHostKey(host)) ?? null;
 }
 
-export function setPendingTaskCreate(
-  host: ShellHostAdapter,
-  entry: { projectId: string; requestId: string; objective: string; schedule?: boolean },
-): PendingTaskCreateSubmission {
-  const hostKey = resolvePendingTaskCreateHostKey(host);
+type CreateEntry = Pick<PendingTaskCreateSubmission, "projectId" | "requestId" | "objective" | "schedule">;
+
+export function setPendingTaskCreate(host: ShellHostAdapter, entry: CreateEntry) {
+  return rememberPendingCreate(resolvePendingTaskCreateHostKey(host), entry);
+}
+
+// Capture ownership before dispatch. The view or connection may change before the reply.
+export function beginScheduleCreate(host: ShellHostAdapter, entry: CreateEntry) {
+  const owner = resolvePendingTaskCreateHostKey(host);
+  if (creating.has(owner) || pendingTaskCreatesByHost.has(owner)) {
+    throw Error("Check the pending creation receipt before creating another task");
+  }
+  creating.add(owner);
+  return (unknown: boolean) => {
+    if (unknown) rememberPendingCreate(owner, { ...entry, schedule: true });
+    creating.delete(owner);
+  };
+}
+
+function rememberPendingCreate(hostKey: string, entry: CreateEntry): PendingTaskCreateSubmission {
   const next: PendingTaskCreateSubmission = {
     hostKey,
     ...(entry.schedule ? { schedule: true } : {}),
@@ -735,6 +750,7 @@ export async function checkPendingTaskCreateReceipt(
   });
   notifyPendingTaskCreateListeners();
 
+  const connection = host.connectionIdentity?.()?.connectionId;
   const result = await reconcilePendingTaskCreate({
     host,
     pending: current,
@@ -751,12 +767,9 @@ export async function checkPendingTaskCreateReceipt(
     return { status: "stale" };
   }
 
-  if (result.status === "accepted") {
-    pendingTaskCreatesByHost.delete(hostKey);
-    notifyPendingTaskCreateListeners();
-    return result;
-  }
-  if (result.status === "rejected") {
+  const sameOwner = resolvePendingTaskCreateHostKey(host) === hostKey &&
+    connection === host.connectionIdentity?.()?.connectionId;
+  if (sameOwner && (result.status === "accepted" || result.status === "rejected")) {
     pendingTaskCreatesByHost.delete(hostKey);
     notifyPendingTaskCreateListeners();
     return result;

@@ -7,6 +7,10 @@ function readStats(texts: string[]): {
   editCalls: number;
   editedTitle?: string;
   createCalls: number;
+  createdProject?: string;
+  readProject?: string;
+  createId?: string;
+  receiptIds?: string[];
   receiptCalls: number;
   runHistoryCalls: number;
   openedThreads: string[];
@@ -293,4 +297,44 @@ test("editing only the objective preserves all 68 characters of the title", asyn
   await app.press("id:tasks.modal.submit");
   await app.waitFor("id:tasks.modal.dialog", { state: "gone" });
   expect(readStats(app.texts()).editedTitle).toBe("a".repeat(68));
+});
+
+test("unconfirmed creation stays locked across remounts and checks only the original receipt", async () => {
+  const app = await open("./ScheduledTasksRewriteProbe.tsx", { ...mac, storage: { scenario: "unsettled" } });
+  await app.waitFor("id:tasks.new");
+  await app.press("id:tasks.new");
+  await app.type("id:tasks.modal.objective", "check builds");
+  await app.press("id:tasks.modal.submit");
+  await app.waitUntil(() => readStats(app.texts()).receiptCalls === 1);
+  const original = readStats(app.texts()).createId;
+  expect(Boolean(original)).toBe(true);
+  if (app.count("id:tasks.modal.cancel")) await app.press("id:tasks.modal.cancel");
+  await app.press("id:probe.away");
+  await app.press("id:probe.back");
+  await app.waitFor("id:tasks.new");
+  expect(app.accessibility("id:tasks.new")?.disabled).toBe(true);
+  await app.press("id:tasks.create.check");
+  await app.waitUntil(() => readStats(app.texts()).receiptCalls === 2);
+  expect(app.accessibility("id:tasks.new")?.disabled).toBe(true);
+  await app.press("id:tasks.create.check");
+  await app.waitFor("id:tasks.create.check", { state: "gone" });
+  expect(Boolean(app.accessibility("id:tasks.new")?.disabled)).toBe(false);
+  const result = readStats(app.texts());
+  expect(result.createCalls).toBe(1);
+  expect(result.receiptIds).toEqual(Array(3).fill("create:" + original));
+});
+
+test("project creation and reread use the registered project, never its navigation alias", async () => {
+  const app = await open("./ScheduledTasksRewriteProbe.tsx", { ...mac, storage: { scenario: "alias" } });
+  await app.waitFor("id:tasks.new");
+  await app.press("id:tasks.new");
+  await app.type("id:tasks.modal.objective", "check builds");
+  await app.press("id:tasks.modal.advancedToggle");
+  await app.press("id:tasks.modal.scope");
+  await app.press("text:Bound Project");
+  await app.press("id:tasks.modal.submit");
+  await app.waitFor("id:tasks.modal.dialog", { state: "gone" });
+  expect(readStats(app.texts()).createdProject).toBe("canonical");
+  await app.waitFor("id:tasks.inspector.root");
+  expect(readStats(app.texts()).readProject).toBe("canonical");
 });

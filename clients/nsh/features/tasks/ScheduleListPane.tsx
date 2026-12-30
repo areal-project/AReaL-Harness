@@ -83,6 +83,7 @@ export type ScheduleListPaneProps = {
   loading: boolean;
   loaded: boolean;
   readOnly: boolean;
+  createPending?: boolean;
   resumingProjectId: string;
   nowMs?: number;
   onSelectTask: (taskId: string) => void;
@@ -235,7 +236,7 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
         size="sm"
         testID="tasks.new"
         accessibilityLabel={c.newLabel}
-        disabled={!props.connected || !props.catalogSupported}
+        disabled={!props.connected || !props.catalogSupported || Boolean(props.createPending)}
         class="rounded-full px-3.5 shrink-0"
         onPress={() => props.onBeginCreate("")}
       >
@@ -332,6 +333,7 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
 
           const showEmptyTemplates =
             !props.readOnly &&
+            !props.createPending &&
             props.connected &&
             props.catalogSupported &&
             !props.loading &&

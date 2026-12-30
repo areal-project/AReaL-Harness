@@ -72,6 +72,7 @@ export type SchedulesCopy = {
   invalidEdit: string;
   conflict: string;
   readFailed: string;
+  checkReceipt: string;
   unknownOp: string;
   more: string;
   runNow: string;
@@ -213,6 +214,7 @@ const ZH_COPY: SchedulesCopy = {
   invalidEdit: "请填写指令，并选择有效的时间。",
   conflict: "任务已在别处修改，已载入最新版本，请确认后再保存。",
   readFailed: "读取失败",
+  checkReceipt: "查询创建回执",
   unknownOp: "操作结果尚未确认，不会自动重发。",
   more: "更多操作",
   runNow: "立即运行",
@@ -372,6 +374,7 @@ const EN_COPY: SchedulesCopy = {
   invalidEdit: "Enter instructions and choose a valid time.",
   conflict: "The task changed elsewhere. The latest version is loaded; review it and save again.",
   readFailed: "Read failed",
+  checkReceipt: "Check creation receipt",
   unknownOp: "The operation is unconfirmed and will not be replayed.",
   more: "More actions",
   runNow: "Run now",

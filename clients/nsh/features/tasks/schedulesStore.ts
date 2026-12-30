@@ -12,6 +12,13 @@ import {
   type ScheduleWarningRecord,
 } from "../../../client-ts/src/schedules/index.ts";
 import type { ScheduleApi, ShellHostAdapter } from "../chat/types";
+import {
+  beginScheduleCreate,
+  checkPendingTaskCreateReceipt,
+  getPendingTaskCreate,
+  resolvePendingTaskCreateHostKey,
+  subscribePendingTaskCreate,
+} from "./tasksController";
 
 export const RECOVERY_DISMISSAL_STORAGE_KEY = "areal-dismissed-schedules-recovery";
 
@@ -95,7 +102,9 @@ export async function submitHostSchedule(
 ): Promise<ScheduleMutationOutcome> {
   const api = requireScheduleApi(host);
   const connectionId = host.connectionIdentity?.()?.connectionId;
-  const sameConnection = () => connectionId === host.connectionIdentity?.()?.connectionId;
+  const owner = resolvePendingTaskCreateHostKey(host);
+  const sameConnection = () => connectionId === host.connectionIdentity?.()?.connectionId &&
+    owner === resolvePendingTaskCreateHostKey(host);
 
   let reply: SchedulesCreateResult | undefined;
   let primaryError: unknown;
@@ -157,6 +166,10 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
   const failure = signal<string>("");
   const busyTaskId = signal<string>("");
   const resumingProjectId = signal<string>("");
+  const pendingCreate = signal(getPendingTaskCreate(options.host));
+  const unsubscribeCreate = subscribePendingTaskCreate(() => {
+    pendingCreate.set(getPendingTaskCreate(options.host));
+  });
 
   let disposed = false;
   let unsubscribeEvents: (() => void) | undefined;
@@ -348,6 +361,7 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
 
   const dispose = () => {
     disposed = true;
+    unsubscribeCreate();
     unsubscribeEvents?.();
     unsubscribeEvents = undefined;
     closeSubscription();
@@ -379,11 +393,15 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
     method: ScheduleMutationMethod,
     send: (api: ScheduleApi, requestId: string) => Promise<SchedulesCreateResult>,
     base?: NormalizedScheduleTask,
+    creation?: { projectId: string; objective: string },
   ): Promise<ScheduleMutationOutcome> => {
     if (busyTaskId()) {
       throw new Error("Another schedule mutation is in progress");
     }
     const requestId = crypto.randomUUID();
+    if (method === "create" && !creation) throw Error("Missing creation details");
+    const finish = creation ? beginScheduleCreate(options.host, { ...creation, requestId }) : undefined;
+    let unknown = false;
     busyTaskId.set(base?.id ?? "__create__");
     failure.set("");
     try {
@@ -394,7 +412,8 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
         (api) => send(api, requestId),
         base?.id,
       );
-      if (outcome.status === "completed") {
+      unknown = outcome.status === "unknown";
+      if (!disposed && outcome.status === "completed") {
         if (method === "create") {
           selectedTaskId.set(outcome.taskId);
         } else if (method === "delete" && selectedTaskId() === base?.id) {
@@ -405,7 +424,19 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
       }
       return outcome;
     } finally {
+      finish?.(unknown);
       if (!disposed) busyTaskId.set("");
+    }
+  };
+
+  const checkCreate = async () => {
+    const result = await checkPendingTaskCreateReceipt(options.host);
+    if (disposed) return;
+    if (result.status === "accepted") {
+      selectedTaskId.set(result.taskId);
+      await refreshListAndDetail();
+    } else if (result.status === "rejected") {
+      failure.set(result.error);
     }
   };
 
@@ -465,6 +496,8 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
     detailLoading,
     failure,
     busyTaskId,
+    pendingCreate,
+    checkCreate,
     resumingProjectId,
     start,
     dispose,
