@@ -739,6 +739,8 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
             "--nocapture",
         ])
         .env_clear()
+        // Keep the pending submission queued until the real if-idle admission check.
+        .env("AREAL_TEST_PAUSE_DEFERRED_RECOVERY", "1")
         .env("HOME", &base)
         .env("AREAL_HARNESS_HOME", &home)
         .env("AREAL_HARNESS_SERVICE_HOME", &home)
@@ -775,6 +777,10 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
     )
     .await;
     assert_eq!(blocked_busy["outcome"], "blocked", "{blocked_busy}");
+    assert_eq!(
+        blocked_busy["receipt"]["hostBlocked"], true,
+        "{blocked_busy}"
+    );
     assert!(!home.join(SELECTOR).exists());
     assert_eq!(
         crate::Client::connect_at(home.clone())

@@ -1091,6 +1091,10 @@ async fn run_local_mode_inner(
     #[cfg(test)]
     let _ = PUBLISHED.try_with(|tx| tx.send(host.clone()));
     swarm::start(&host);
+    #[cfg(test)]
+    if std::env::var_os("AREAL_TEST_PAUSE_DEFERRED_RECOVERY").is_some() {
+        host.gateway.disable_deferred.set(true);
+    }
     host.resume_deferred(None);
     let scheduler = schedules::run(host.clone());
     let connections = schedule_connection::run(host.clone());

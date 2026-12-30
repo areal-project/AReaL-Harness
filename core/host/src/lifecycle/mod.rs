@@ -597,7 +597,11 @@ async fn settle(
         }),
         wire::error("CAPABILITY_UNAVAILABLE", "Host lacks lifecycle capability")
     );
-    let is_staged_running = if request.update.is_some() {
+    let is_staged_running = if let Some((target_ver, target_dig)) = &request.update {
+        ensure!(
+            strategy == StopStrategy::IfIdle,
+            wire::error("invalidUpdateTarget", "upgrade requires ifIdle")
+        );
         let staged = live.staged()?;
         if staged {
             // `C2` Branch 1: Already-staged running Host (`ACTIVE` staged digest present).
@@ -625,9 +629,6 @@ async fn settle(
                 }
                 return Err(err);
             }
-            let Some((target_ver, target_dig)) = request.update.as_ref() else {
-                unreachable!()
-            };
             if crate::server::updates::compare_versions(
                 target_ver,
                 &live.client.identity().executable_version,
@@ -694,7 +695,11 @@ async fn settle(
     let result = dispatch(&writer, &mut item, &live).await;
     *active = Some(item.clone());
     let view = match result {
-        Ok(value) if item.update.is_none() => {
+        Ok(value)
+            if item.update.is_none()
+                || (item.update.as_ref().is_some_and(|u| u.action == "handover")
+                    && crate::settled_refusal(&value)) =>
+        {
             receipt::reconcile(&item, Some(&live), Some(value)).await?
         }
         Ok(value) if item.update.as_ref().is_some_and(|u| u.action == "prepare") => {
