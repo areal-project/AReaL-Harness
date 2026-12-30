@@ -166,7 +166,10 @@ test("Fast belongs to the effort picker and preserves the selected effort across
 
 test("Models settings separates utility, primary, and isolated Danger Zone actions with consistent Disabled state", async () => {
   const app = await open("./visual/ProdSettingsModelsApp.tsx", desktop);
+  await app.waitFor("id:settings.models.connectionSummary");
+  await app.press("id:settings.models.configure");
   await app.waitFor("id:settings.models.editorActions");
+  await app.press("id:settings.models.advancedToggle");
   await app.waitFor("id:settings.models.dangerZone");
   await app.waitFor("id:settings.models.deleteProvider");
 
@@ -177,17 +180,18 @@ test("Models settings separates utility, primary, and isolated Danger Zone actio
   const dangerZone = app.layout("id:settings.models.dangerZone")!;
   const delBtn = app.layout("id:settings.models.deleteProvider")!;
 
-  // 工具按钮在左、保存按钮在右；破坏性删除隔离至独立危险区（位于操作行下方）
+  // 工具按钮在左、保存按钮在右；破坏性删除隔离至 Advanced 危险区（与常规操作分离）
   expect(probe.x).toBeLessThan(save.x);
   expect(discover.x).toBeLessThan(save.x);
-  expect(dangerZone.y).toBeGreaterThan(actions.y + actions.height);
-  expect(delBtn.y).toBeGreaterThan(actions.y + actions.height);
+  expect(dangerZone.y + dangerZone.height).toBeLessThan(actions.y);
+  expect(delBtn.y + delBtn.height).toBeLessThan(actions.y);
 
-  // 切换到 Disabled 供应商：表单输入、连接测试、发现模型与未修改的 Save 均保持一致禁用态，
-  // 启用开关与独立删除按钮仍可操作
+  // 切换到 Off 供应商：自动展开连接编辑器与 Advanced，表单输入、连接测试、发现模型与未修改的 Save 均保持一致禁用态，
+  // 启用开关与独立删除按钮仍可操作，且状态仅显示一次 Off（无 4x Disabled 噪声）
   await app.press("id:settings.models.provider.local-ollama");
-  await app.waitFor("id:settings.models.disabledNotice");
-  await app.waitFor("id:settings.models.disabledBadge");
+  await app.waitFor("id:settings.models.editor.enabled");
+  expect(app.texts("id:settings.models.status.local-ollama")).toEqual(["Off"]);
+  expect(app.texts().filter((t) => t === "Disabled").length).toBe(0);
 
   expect(app.accessibility("id:settings.models.editor.name")?.disabled).toBe(true);
   expect(app.accessibility("id:settings.models.editor.baseUrl")?.disabled).toBe(true);

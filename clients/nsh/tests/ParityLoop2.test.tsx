@@ -183,7 +183,8 @@ for (const scenario of ["empty", "unavailable"]) {
     await app.press("id:projectless.catalog.settings");
     await app.waitFor("id:settings.models.workbench");
     await app.waitFor("id:settings.models.provider.anthropic");
-    expect(app.texts()).toContain("No project selected");
+    expect(app.texts()).toContain("Needs key");
+    await app.waitFor("id:settings.models.editor.apiKey");
   });
 }
 
