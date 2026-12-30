@@ -6,6 +6,8 @@ import {
   refreshInspections,
   refreshModelCatalogs,
 } from "./host-auxiliary-reads.js";
+import { createWorkbenchRoutes } from "./host-workbench.js";
+import { draftModelSelection } from "./lib/draftModelSelection.js";
 
 afterEach(() => vi.useRealTimers());
 
@@ -695,8 +697,6 @@ describe("foreground catalog recovery", () => {
 it.each(["first settings visit", "explicit recheck"])(
   "refreshes a blocked offline draft on %s without a revision change",
   async (mode) => {
-    const { draftModelSelection } = await import("./lib/draftModelSelection.js");
-    const { createWorkbenchRoutes } = await import("./host-workbench.js");
     vi.useFakeTimers();
     let locked = true;
     const query = vi.fn(async () => ({
