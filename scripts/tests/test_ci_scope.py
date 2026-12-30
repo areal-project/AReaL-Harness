@@ -16,7 +16,7 @@ spec.loader.exec_module(scope)
 class JourneySelection(unittest.TestCase):
     def test_doc_tests_remain_required_independently_of_archive_shards(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
-        for packages, shards in ((None, 6), ({"areal-engine"}, 4), (set(), 0)):
+        for packages, shards in ((None, 7), ({"areal-engine"}, 4), (set(), 0)):
             with self.subTest(packages=packages):
                 plan = scope.build_plan(
                     ["core/engine/src/lib.rs"],

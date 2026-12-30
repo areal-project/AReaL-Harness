@@ -179,8 +179,9 @@ CI_PLATFORMS = {
     for group in set().union(*WORKFLOW_GROUPS.values())
 }
 
-# 按金丝雀实测结果拆分按二进制过滤的双 nextest 归档（控制单包体积 < 350 MB），
-# 并对 areal-engine 采用 hash:1/4..4/4 均匀打散慢测试，覆盖除 areal-runtime-exec-native 外的全部可移植 crate。
+# 按金丝雀实测结果拆分按二进制过滤的三份 nextest 归档（engine / host / runtime），
+# 对 areal-engine 采用 hash:1/4..4/4、对 host 组采用 hash:1/2..2/2 均匀打散慢测试，
+# 覆盖除 areal-runtime-exec-native 外的全部可移植 crate。
 RUST_TEST_SHARDS = [
     {
         "shard": "engine-1",
@@ -215,9 +216,18 @@ RUST_TEST_SHARDS = [
         "archive_file": "target/ci/engine-tests.tar.zst",
     },
     {
-        "shard": "host",
-        "id": "rust-tests:host",
+        "shard": "host-1",
+        "id": "rust-tests:host-1",
         "packages": ["areal-host", "areal-app-server", "areal-server", "areal-cli", "areal-tui"],
+        "partition": "hash:1/2",
+        "archive": "host",
+        "archive_file": "target/ci/host-tests.tar.zst",
+    },
+    {
+        "shard": "host-2",
+        "id": "rust-tests:host-2",
+        "packages": ["areal-host", "areal-app-server", "areal-server", "areal-cli", "areal-tui"],
+        "partition": "hash:2/2",
         "archive": "host",
         "archive_file": "target/ci/host-tests.tar.zst",
     },
@@ -1223,6 +1233,37 @@ def rust_reverse_dependencies(root, paths):
         return None
 
 
+def rust_clippy_packages(root, paths):
+    """仅当全部输入为已知工作区 crate 内的 .rs 文件且无跨 crate/全局配置变更时，返回反向依赖闭包。"""
+    if not paths or any(
+        not p.startswith(("core/", "runtime/", "clients/")) or not p.endswith(".rs") for p in paths
+    ):
+        return None
+    try:
+        owners, reverse = rust_workspace_graph(root)
+        portable = {name for shard in RUST_TEST_SHARDS for name in shard["packages"]}
+        if set(owners.values()) != portable | {"areal-runtime-exec-native"}:
+            return None
+        selected = set()
+        for path in paths:
+            if _normalize_posix_path(path) != path or ".." in Path(path).parts:
+                return None
+            matches = [
+                name for directory, name in owners.items() if Path(path).is_relative_to(directory)
+            ]
+            if len(matches) != 1:
+                return None
+            selected.add(matches[0])
+        pending = list(selected)
+        while pending:
+            for dependent in reverse[pending.pop()] - selected:
+                selected.add(dependent)
+                pending.append(dependent)
+        return selected if 0 < len(selected) < len(owners) else None
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
 def repository_plan(
     root, base=None, *, merge_queue_tiering=False, merge_queue_all_macos=False, local_macos=False
 ):
@@ -1830,9 +1871,33 @@ def build_plan(
     if affected["script_tests"] and not affected["verify"]:
         add("scripts", ["make", "script-test"], "verify", phase="commit")
     if affected["verify"]:
-        # rust-lint 的 cargo clippy --workspace --all-targets 已包含全量类型检查，不再单独重复跑 cargo check。
+        # 受信任 PR 仅改已知工作区 crate 内的 .rs 文件时，按反向依赖闭包执行定向 clippy，
+        # 避免 clippy-driver 重复扫描未受影响 crate；全局配置、非 .rs 文件及 merge_group/main 保守跑全量 make lint。
+        clippy_packages = (
+            rust_clippy_packages(root, test_inputs)
+            if trusted_pr
+            and selection_mode == "diff"
+            and not affected["unknown"]
+            and not require_native
+            else None
+        )
+        rust_lint_cmd = (
+            [
+                "cargo",
+                "clippy",
+                "--locked",
+                *[arg for package in sorted(clippy_packages) for arg in ("-p", package)],
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ]
+            if clippy_packages
+            else ["make", "lint"]
+        )
+        # rust-lint 的 cargo clippy --all-targets 已包含类型检查，不再单独重复跑 cargo check。
+        add("rust-lint", rust_lint_cmd, "verify", phase="commit")
         for name, target in (
-            ("rust-lint", "lint"),
             ("sdk", "sdk-test"),
             ("scripts", "script-test"),
             ("cordis", "cordis-pin"),
@@ -1841,7 +1906,7 @@ def build_plan(
                 name,
                 ["make", target],
                 "verify",
-                phase="commit" if name == "rust-lint" else "full",
+                phase="full",
             )
         add(
             "verify-core-build",
@@ -2515,6 +2580,39 @@ def portable_matrix(plan):
     return {"include": include}
 
 
+def rust_test_matrix(plan):
+    planned_ids = {item["id"] for item in plan["items"]}
+    selected = [shard for shard in RUST_TEST_SHARDS if shard["id"] in planned_ids]
+    selected_shards = {shard["shard"] for shard in selected}
+    host_fault_owner = None
+    if selected_shards & {"host-1", "host-2"}:
+        # runtime 分片仅需 ~32s（总计 ~53s），承载 fault-matrix (host) 后与 host-1/host-2 齐平且低于 engine-3，
+        # 将 fault-matrix 移出 Verify 关键路径；仅当窄范围 PR 未调度 runtime 时回落到 host-1 保持完整覆盖。
+        if "runtime" in selected_shards:
+            host_fault_owner = "runtime"
+        elif "host-1" in selected_shards:
+            host_fault_owner = "host-1"
+        else:
+            host_fault_owner = "host-2"
+    include = []
+    for shard in selected:
+        fault_matrix = ""
+        if shard["shard"] == "engine-1":
+            fault_matrix = "engine"
+        elif shard["shard"] == host_fault_owner:
+            fault_matrix = "host"
+        include.append(
+            {
+                "shard": shard["shard"],
+                "item": shard["id"],
+                "archive": shard["archive"],
+                "archive_file": shard["archive_file"],
+                "fault_matrix": fault_matrix,
+            }
+        )
+    return {"include": include}
+
+
 def browser_matrix(plan):
     planned = {item["id"] for item in plan["items"] if item["group"] == "gui-browser"}
     assigned = set()
@@ -2606,18 +2704,7 @@ if __name__ == "__main__":
     web_core_required = linux_web_core_required_matrix(plan, manifest)
     web_core_required_shards = web_core_shards(plan, manifest)
     web_core = linux_web_core_matrix(plan, manifest)
-    rust_test_matrix = {
-        "include": [
-            {
-                "shard": shard["shard"],
-                "item": shard["id"],
-                "archive": shard["archive"],
-                "archive_file": shard["archive_file"],
-            }
-            for shard in RUST_TEST_SHARDS
-            if any(item["id"] == shard["id"] for item in plan["items"])
-        ]
-    }
+    rust_tests = rust_test_matrix(plan)
     planned_ids = {item["id"] for item in plan["items"]}
     linux_integration_matrix = {
         "include": [
@@ -2690,7 +2777,7 @@ if __name__ == "__main__":
         web_core_required_matrix=json.dumps(web_core_required, separators=(",", ":")),
         web_core_shards=json.dumps(web_core_required_shards, separators=(",", ":")),
         web_core_matrix=json.dumps(web_core, separators=(",", ":")),
-        rust_test_matrix=json.dumps(rust_test_matrix, separators=(",", ":")),
+        rust_test_matrix=json.dumps(rust_tests, separators=(",", ":")),
         linux_integration_matrix=json.dumps(linux_integration_matrix, separators=(",", ":")),
         container_full=str(container_full).lower(),
         host_matrix=json.dumps({"include": host}, separators=(",", ":")),
