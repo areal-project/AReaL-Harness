@@ -522,6 +522,13 @@ export class LoopbackWsTransport implements DomainTransport {
       expectedDomain = parsed.domain;
       expectedMethod = parsed.method;
     }
+    const expectedTarget = query.expectedTarget;
+    const rawExpectedDigest = query.expectedPayloadSha256;
+    const hasExpectedDigest = rawExpectedDigest !== undefined;
+    const expectedPayloadSha256 =
+      typeof rawExpectedDigest === "string" && rawExpectedDigest.length > 0
+        ? rawExpectedDigest
+        : undefined;
 
     const session = await this.requireNegotiatedSession("domain.receipt");
     const raw = await session.rpc<unknown>(
@@ -547,11 +554,6 @@ export class LoopbackWsTransport implements DomainTransport {
             raw.canonicalPayloadSha256.length > 0
           ? raw.canonicalPayloadSha256
           : undefined;
-    const expectedPayloadSha256 =
-      typeof query.expectedPayloadSha256 === "string" &&
-      query.expectedPayloadSha256.length > 0
-        ? query.expectedPayloadSha256
-        : undefined;
     if (expectedDomain && expectedMethod) {
       const expectedQualified = `domain.${expectedDomain}.${expectedMethod}`;
       const methodOk =
@@ -566,7 +568,7 @@ export class LoopbackWsTransport implements DomainTransport {
         };
       }
     }
-    if (query.expectedTarget !== undefined && wireTarget !== query.expectedTarget) {
+    if (expectedTarget !== undefined && wireTarget !== expectedTarget) {
       return {
         commandId,
         admissionState: "unknown",
@@ -575,7 +577,8 @@ export class LoopbackWsTransport implements DomainTransport {
     }
 
     const digestUnverified =
-      expectedPayloadSha256 !== undefined && wirePayloadSha256 !== expectedPayloadSha256;
+      hasExpectedDigest &&
+      (expectedPayloadSha256 === undefined || wirePayloadSha256 !== expectedPayloadSha256);
 
     const admission = raw.admissionState;
     const submissionUnknown = raw.submissionUnknown !== false;

@@ -5,6 +5,7 @@ import {
   Activity,
   Anchor,
   AppWindow,
+  Beaker,
   Camera,
   Cpu,
   Database,

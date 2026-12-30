@@ -979,3 +979,75 @@ test("LoopbackWsTransport.receipt fails closed when expectedPayloadSha256 is mis
     assert.deepEqual(Object.keys(frame.params), ["commandId"]);
   }
 });
+
+test("LoopbackWsTransport.receipt snapshots expectedPayloadSha256 before await and rejects explicit empty digest", async (t) => {
+  const server = createFakeHostServer();
+  let parentSeq = 0;
+  const host = createOrdinaryHostWsAdapter(
+    () => server.mintNativeParentTicket(++parentSeq),
+    server.openSocket,
+    { expectedHostId: "host-isolated-1", requireNativeParent: true },
+  );
+  t.after(() => host.close());
+  await host.subscribeShell(() => {});
+
+  const dt = host.domainTransport;
+  const expectedDigest = "c".repeat(64);
+  const cmdId = "11111111-2222-4333-8444-555555555604";
+
+  await dt.mutate({
+    domain: "_ping",
+    method: "set",
+    scope: { kind: "project", projectId: "proj-a" },
+    commandId: cmdId,
+    params: { key: "k-inflight", value: "v-inflight" },
+  });
+
+  // 1. Mutating q.expectedPayloadSha256 = "" while receipt() is in flight must not bypass digest verification.
+  const q = {
+    commandId: cmdId,
+    scope: { kind: "project", projectId: "proj-a" },
+    expectedDomain: "_ping",
+    expectedMethod: "set",
+    expectedTarget: "k-inflight",
+    expectedPayloadSha256: expectedDigest,
+  };
+  const pendingEmptyMutation = dt.receipt(q);
+  q.expectedPayloadSha256 = "";
+  const mutatedToEmpty = await pendingEmptyMutation;
+  assert.equal(mutatedToEmpty.admissionState, "unknown");
+  assert.equal(mutatedToEmpty.submissionUnknown, true);
+  assert.equal(mutatedToEmpty.result, undefined);
+  assert.equal("result" in mutatedToEmpty, false);
+
+  // 2. Mutating q.expectedPayloadSha256 = undefined while receipt() is in flight also honors pre-await snapshot.
+  const q2 = {
+    commandId: cmdId,
+    scope: { kind: "project", projectId: "proj-a" },
+    expectedDomain: "_ping",
+    expectedMethod: "set",
+    expectedTarget: "k-inflight",
+    expectedPayloadSha256: expectedDigest,
+  };
+  const pendingUndefinedMutation = dt.receipt(q2);
+  q2.expectedPayloadSha256 = undefined;
+  const mutatedToUndefined = await pendingUndefinedMutation;
+  assert.equal(mutatedToUndefined.admissionState, "unknown");
+  assert.equal(mutatedToUndefined.submissionUnknown, true);
+  assert.equal(mutatedToUndefined.result, undefined);
+  assert.equal("result" in mutatedToUndefined, false);
+
+  // 3. Explicitly passing expectedPayloadSha256: "" fails closed instead of dropping the digest guard.
+  const explicitEmpty = await dt.receipt({
+    commandId: cmdId,
+    scope: { kind: "project", projectId: "proj-a" },
+    expectedDomain: "_ping",
+    expectedMethod: "set",
+    expectedTarget: "k-inflight",
+    expectedPayloadSha256: "",
+  });
+  assert.equal(explicitEmpty.admissionState, "unknown");
+  assert.equal(explicitEmpty.submissionUnknown, true);
+  assert.equal(explicitEmpty.result, undefined);
+  assert.equal("result" in explicitEmpty, false);
+});
