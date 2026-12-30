@@ -168,9 +168,6 @@ export function createAppearanceController(ctx: SettingsContext) {
     preview: (variant: Variant) => ({ ...value(), ...themeContrast(value()[variant]) }),
   };
 }
-export function createLabsController(ctx: SettingsContext, bots = false) {
-  return preferences(ctx, "labs", { bots }, () => {}).api;
-}
 const shortcuts = { pinSummary: "⌘+⇧+S", threadFind: "⌘+F" };
 export function captureShortcut(event: {
   key: string;

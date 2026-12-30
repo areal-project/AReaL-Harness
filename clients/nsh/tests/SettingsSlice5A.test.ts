@@ -2,7 +2,6 @@ import { expect, test } from "nsh/test";
 import {
   createAppearanceController,
   createGeneralController,
-  createLabsController,
   createSessionController,
   createHooksController,
   createCloudController,
@@ -312,15 +311,10 @@ test("preferences persist, validate colors, contrast, font and shortcuts, reset 
   expect(() => g.save("httpProxy", "http://secret@localhost")).toThrow();
   expect(() => g.save("httpProxy", "direct")).toThrow();
   expect(() => g.retryNetworkPolicy()).toThrow();
-  const labs = createLabsController(ctx);
-  expect(labs.snapshot().values.preferences).toEqual({ bots: false });
-  labs.update({ bots: true });
-  expect(createLabsController(ctx).snapshot().values.preferences).toEqual({ bots: true });
 });
 test("cloud and gateway do not leak secrets through status, failures, or remount", async () => {
   const secret = "fixture-password";
   const ctx = fixture("mask", async (call) => {
-    if (call.method === "bots.read") return { user: { password: secret }, apiToken: secret };
     if (call.params.command === "remoteControl") return { payload: secret, expiresAt: 10000 };
     return { baseURL: "wss://example.invalid", tokenConfigured: true, token: secret };
   });
@@ -334,7 +328,6 @@ test("cloud and gateway do not leak secrets through status, failures, or remount
   await mobile.control({ operation: "pair" }, (value) => {
     invite = value;
   });
-  await mobile.bots();
   expect(invite).toBe(secret);
   expect(mobile.secondsRemaining(5000)).toBe(5);
   expect(JSON.stringify(mobile.snapshot()).includes(secret)).toBe(false);
@@ -486,13 +479,13 @@ test("stale storage restore cannot override a newer local choice", async () => {
     new Promise((r) => {
       finish = r;
     });
-  const c = createLabsController(ctx);
+  const c = createAppearanceController(ctx);
   const read = c.restore();
   await Promise.resolve();
-  c.update({ bots: true });
-  finish(JSON.stringify({ preferences: { bots: false } }));
+  c.update({ contentSize: 18 });
+  finish(JSON.stringify({ preferences: { contentSize: 14 } }));
   expect(await read).toBe(false);
-  expect(c.snapshot().values.preferences).toEqual({ bots: true });
+  expect((c.snapshot().values.preferences as { contentSize: number }).contentSize).toBe(18);
 });
 test("pre-dispatch rejection releases busy state and cannot be confused with lost response", async () => {
   const ctx = fixture("reject", async () => {

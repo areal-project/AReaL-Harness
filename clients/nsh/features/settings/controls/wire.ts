@@ -47,8 +47,6 @@ const wsMethods = [
   "trajectory.command",
   "feedback.read",
   "feedback.command",
-  "bots.read",
-  "bots.command",
   "browser.runtime.status",
   "browser.runtime.install",
   "browser.runtime.import",
@@ -107,8 +105,6 @@ const operations: Record<string, readonly string[]> = {
   "trajectory.command": ["retry", "setEnabled"],
   "feedback.read": ["status"],
   "feedback.command": ["preference"],
-  "bots.read": ["status", "probe", "request"],
-  "bots.command": ["configureGateway", "login", "register", "logout", "request", "reconnectStream"],
   "browser.profile.query": ["status"],
   "browser.profile.command": ["clearCache", "clearAll"],
 };

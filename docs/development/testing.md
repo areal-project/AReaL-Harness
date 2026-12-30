@@ -123,13 +123,20 @@ NSH_ARCHIVE=/absolute/path/nsh-macos-arm64.tar.gz make release-macos-checks SHA=
 
 两种延期策略都要求目标仓库 main 的干净测试合并检出。引用必须匹配 `refs/pull/<编号>/merge`，HEAD 等于 `GITHUB_SHA`，恰有两个父提交且第二父等于 PR head。事件基线落后于第一父时，需证明前者是后者的祖先，且第一父属于从目标仓库完整检出的 `refs/remotes/origin/main` 历史。验证通过后以第一父为固定比较基点，按 `firstParent..HEAD` 选择本 PR 检查（不再用 `eventBase..HEAD` 混入 main 已合并的无关提交），main 再次前进也不改变本次差异；第一父不可用或校验失败时保守回退全量。`paths` 保留改名前后路径。`source.prComparison` 将事件基线与父列表绑定到输入哈希。
 
-两套计划在检出前读取 [main 生效规则](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch)和对应仓库规则集详情。两者须一致，要求 PR、禁止删除与强推、强制 ALLGREEN，并将 `GUI gate`、`Linux checks and container Runtime`、`Release gate`、`Validate workflow definitions` 绑定到 GitHub Actions。规则集必须生效、精确且只覆盖 `refs/heads/main`，明确返回空数组 `bypass_actors`。名单不可见、存在绕过者、差异不可信、出现未知路径或门禁自改时，保留原生检查。计划哈希覆盖 `tiering.reason`、`fallbackReason` 与 `governanceProof`，门禁摘要显示比较依据、分支精确匹配和绕过名单可见性。最终门禁独立复读规则并重算计划，已延期后证明失效会阻断本轮，需完整重跑验证。
+两套计划在检出前读取 [main 生效规则](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch)和对应仓库规则集详情。两者须一致，要求 PR、禁止删除与强推、强制 `ALLGREEN` 或 `HEADGREEN` 合并队列，并将 `GUI gate`、`Linux checks and container Runtime`、`Release gate`、`Validate workflow definitions` 绑定到 GitHub Actions。规则集必须生效、精确且只覆盖 `refs/heads/main`。当 `bypass_actors` 可见时，仅允许为空或全部为仓库管理员角色（`RepositoryRole` 且 `actor_id = 5`），任何其他绕过主体均闭环拒绝。
+
+**Linux PR/MQ 两层门禁与主干缓存预热。** 当 `DISABLE_MERGE_QUEUE_TIERING` 未设为 `true` 且上述 `main` 合并队列证明成立时（允许只读 `GITHUB_TOKEN` 因 GitHub API 权限限制不返回 `bypass_actors`，但仍严格拒绝任何可见的非管理员绕过主体）：
+- 可信同仓 `pull_request`（非 fork、非未知路径、未改工作流/CI 脚本/门禁配置）走 `pr-linux` 快门禁：`Verify` 保留 `plan`、`host-protocol`、`nsh-typecheck`、`Linux static and lint`（定向 Clippy）与适用的 `Linux SDK and scripts`，将重型构建、nextest、schema、集成与容器推迟到 `merge_group`；`GUI checks` 保留 `scope`、`gui-health`、`gui-linux-build`、`gui-unit` 与 `gui-portable (static)`，将 `gui-portable (tests)`、`gui-browser`、`gui-linux-core-build`、`gui-web-core`、`linux-core-contracts` 与 `relay-contracts` 推迟到 `merge_group`。推迟项在计划、验证证据与门禁摘要中逐 ID 标记 `deferred-to-merge-queue`。fork PR、门禁自改或队列证明失败时自动回落全量 Linux 验证。
+- `push` 到 `refs/heads/main`（净差异且无未知路径）走 `main-cache-warm` 瘦身缓存预热模式：`Verify` 仅在受影响时运行 `Linux static and lint`（写入 `clippy-target-v1`）、`linux-rust-build`（写入 `core-prebuilt-v2`）、`linux-nextest-build`（`cargo test --no-run` 与 doc-tests 写入 `sccache`）及 `prune-caches`；`GUI checks` 仅在受影响时运行 `gui-linux-build`（写入 `gui-tasks` 与 `pnpm-store`）。已在 `merge_group` 验证过的消费测试标记为 `verified-by-merge-queue`。
+- `merge_group`、每日 `schedule` 与 `workflow_dispatch` 永不推迟或跳过任何适用 Linux 门禁。最终门禁独立复读规则并重算计划，证明失效或被篡改时阻断本轮。
+
+原有 macOS 延期模式（`pr-all-macos` / `pr-fast-renderer`）仍默认关闭并要求可见绕过名单。计划哈希覆盖 `tiering.reason`、`fallbackReason` 与 `governanceProof`，门禁摘要显示比较依据、分支精确匹配和绕过名单可见性。
 
 `merge_group: checks_requested` 忽略两项延期设置。干净检出必须匹配 `head_sha`，`base_sha` 须为严格祖先。对整个候选差异重算 Linux 检查与待本机验证的 macOS 清单，未知路径按全量执行并包含 Alpine。新候选必须重新取证。`clocks.csv` 按 PR 与候选分别计时，通过实际记录的分层和 macOS 机器分钟区分主动延期与未执行。
 
 可信 PR 只改工作区 crate 时，规划器离线解析工作区和成员的 Cargo 清单，选取改动包及所有反向依赖。测试使用锁定的 Cargo 元数据核对依赖图，其他 Rust 运行保留六片。nextest 使用 `ci` 配置，允许一次延迟重试，JUnit 报告保留重试记录。共享缓存只由 main 写入。
 
-Linux 上，`linux-nextest-build` 在同一检出中构建三份归档、校验分片集合，并复用 Cargo 的测试依赖运行工作区文档测试（`verify-doc-tests`）。文档测试单独提交回执，即使没有可移植测试分片也必须按计划执行。`linux-native-schema-build` 并行校验 schema 和拒绝反例，并按各自的功能开关构建原生测试。
+Linux 上，`linux-nextest-build` 在同一检出中按共享计划构建所需归档（全量/主干保底 `--workspace` 切出三份归档，窄范围按 `-p` 仅构建活跃归档）、并行校验分片集合、复用默认特性构建产物封包 `workgroup` 与 `side_workspace_read`（`linux-native-default-tests`），并复用 Cargo 的测试依赖运行工作区文档测试（`verify-doc-tests`）。文档测试单独提交回执，即使没有可移植测试分片也必须按计划执行；仅在 `main` 写入当日新 `sccache`（`2300M`）时顺带预热 `--features schema` 与 `native-tests` 条目。`linux-native-schema-build` 并行校验 schema 和拒绝反例，并仅构建特性门控原生测试（`native-runtime`、`provider-replay`）。
 
 GUI 的产物 job 完成必要构建后即可发布同一源码的输入包（已移除与 Linux workspace 测试重复的 `rpc-routes`、`rust-types` 以及 `verify-suite` 与 `gui-portable` 之间的重复执行）。每个 macOS 消费分片只安装一次锁定依赖，分别校验一次 portable JS 与 macOS Core 清单。计划取 30 个 PR 首轮成功脚本的中位时长，按耗时从长到短分给当前最轻的分片。原生合同合计按 53 秒分配到同一片。仅有合同时也生成一片。Ubuntu 上的 `macOS Core contracts` 汇总要求共享矩阵成功。不依赖 Electron 和 Core 二进制的纯 Chromium 前端验收（`test:conversation-reading`、`test:ui-audit`、`test:design`、`design-conversation`、`design-popups`）归入 `gui-browser` 组在 Linux 分片并行执行，消费 `gui-portable` 构建出的 Renderer 与设计系统产物，不再占用 macOS 配额。桌面模块、截图模块和既有 Core/renderer/原生 helper 产物一起冻结，消费者不再重复 `build:desktop`。零 Electron 的 Web+Core 套件在 `main` 完成 10/10 准入后才能迁入 Linux `gui-web-core` 必选门禁。取得资格前，命中的 `test:conversation-continue` 仍在 macOS 执行。
 

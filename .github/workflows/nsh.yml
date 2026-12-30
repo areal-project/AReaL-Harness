@@ -101,12 +101,17 @@ jobs:
         with:
           path: pnpm-store
           key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
+      - name: Install locked NSH dependencies
+        run: npm ci --ignore-scripts
       - name: Prepare locked token dependencies
-        run: |
-          cd ../gui
-          pnpm --filter @areal/ui-tokens --filter areal-gui-workspace install --ignore-scripts --frozen-lockfile
+        run: pnpm --dir ../gui --filter @areal/ui-tokens --filter areal-gui-workspace install --ignore-scripts --frozen-lockfile
       - name: Check tokens, build, typecheck and run headless and Rust tests
         run: bash ../../scripts/check-nsh-macos.sh
+      - name: Verify sync-nsh-tokens canonical script and GUI shim
+        run: |
+          node ../../scripts/sync-nsh-tokens.mjs --check
+          node ../gui/scripts/sync-nsh-tokens.mjs --check
+          node --test ../../scripts/tests/test_sync_nsh_tokens.mjs
       - name: Show NSH compiler cache statistics
         if: always() && steps.rust-env.outcome == 'success'
         run: sccache --show-stats

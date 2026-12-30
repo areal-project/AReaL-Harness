@@ -182,7 +182,7 @@ export type SideRecoverResult = {
   cleanupConfirmed?: boolean;
 };
 
-export type ModeASurfaceKind = "settings" | "tasks" | "bots" | "trajectory";
+export type ModeASurfaceKind = "settings" | "tasks" | "trajectory";
 
 export type SurfaceMintParams = {
   pageOrigin?: string;
@@ -564,10 +564,6 @@ export type ShellHostAdapter = ChatHostAdapter & {
   ): Promise<RemoteCommandResult>;
   resolveTaskRunThread?(
     params: { sourceProjectId: string; taskId: string; runId?: string },
-    expectedConnectionId: string,
-  ): Promise<HostThreadResolution>;
-  resolveWatchTarget?(
-    params: { botId: string; watchId: string },
     expectedConnectionId: string,
   ): Promise<HostThreadResolution>;
   setProjectlessDirectory?(

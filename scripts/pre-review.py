@@ -375,7 +375,14 @@ def build_steps(
     if canary.intersection(changed):
         steps.append({"id": "host-canary-sweep-test", "cmd": ["make", "host-canary-sweep-test"]})
 
-    local_package = {"scripts/package-nsh-local.mjs", "scripts/tests/test_package_nsh_local.mjs"}
+    local_package = {
+        "scripts/package-nsh-local.mjs",
+        "scripts/nsh-fast-pack.mjs",
+        "scripts/nsh-local-cache.mjs",
+        "scripts/nsh-pack-cargo.py",
+        "scripts/nsh-pack-resources.mjs",
+        "scripts/tests/test_package_nsh_local.mjs",
+    }
     if local_package.intersection(changed):
         steps.append({"id": "package-nsh-local-test", "cmd": ["make", "package-nsh-local-test"]})
 

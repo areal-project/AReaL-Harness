@@ -149,10 +149,9 @@ import {
   type ResolvedSettingsSectionSlot,
 } from "../shared/slotRegistry";
 import { NativeTasksWorkspace } from "../features/tasks";
-import { NativeBotsAuthView, type PendingBotCommand } from "../features/surfaces/NativeBotsAuthView";
 import { createProjectlessDraft, ProjectlessEmptyComposer } from "../features/chat/ProjectlessEmptyComposer";
 import type { SettingsLocale } from "../components/settings-kit/types";
-import { createLabsController, createWorktreeController, type SettingsContext } from "../features/settings/controls";
+import { createWorktreeController, type SettingsContext } from "../features/settings/controls";
 import { buildSettingsContext } from "../features/settings/pages/slice5aSupport";
 import { Notices, notify } from "../ui-kit/Workbench";
 import { createDesktopSwarm } from "../features/swarm/desktop";
@@ -294,7 +293,7 @@ export type AppShellProps = {
   terminalPreview?: Parameters<typeof TerminalPane>[0]["initialPreview"];
   /** 可选终端通道工厂（供集成测试验证切槽不终止运行中 PTY）。 */
   terminalChannelFactory?: () => TerminalChannelLike;
-  /** 可选显式管理面承载模式：默认 main_slot（Bots/Trajectory 进主窗槽），可切换 child_window 独立窗。 */
+  /** 可选显式管理面承载模式：默认 main_slot（Trajectory 进主窗槽），可切换 child_window 独立窗。 */
   managePresentation?: ModeAWindowRole;
   /** 可选初始语言（用于原生 Settings 与 Tasks 统一文案）。 */
   nativeLocale?: SettingsLocale;
@@ -310,10 +309,10 @@ export type SurfaceRuntimeMode = "native" | "mode_a_webview";
 /**
  * 统一管理面路由缝：
  * - Settings / Tasks 永久走纯原生界面（已退役双轨 WebView 回退）；
- * - 长尾 Bots / Trajectory 按需挂载 Mode A WKWebView（关闭即销毁释放内存）。
+ * - 长尾 Trajectory 按需挂载 Mode A WKWebView（关闭即销毁释放内存）。
  */
 export function resolveSurfaceRuntimeMode(kind: ManageSurface): SurfaceRuntimeMode {
-  if (kind === "bots" || kind === "trajectory") {
+  if (kind === "trajectory") {
     return "mode_a_webview";
   }
   return "native";
@@ -632,6 +631,23 @@ export function AppShell(props: AppShellProps) {
   const startupText = signal("");
   const startupEditing = signal(false);
   const startupComposing = signal(false);
+  const hasStartupDraft = () =>
+    startupText().length > 0 || startupComposing();
+  const setStartupComposing = (composing: boolean) => {
+    startupComposing.set(composing);
+    focusGuard.setComposing(composing, "composer");
+    startupEditing.set(composing || startupText().length > 0);
+  };
+  const clearStartupComposing = () => {
+    if (!untracked(startupComposing)) return;
+    startupComposing.set(false);
+    focusGuard.clearComposingOwner("composer");
+    startupEditing.set(untracked(startupText).length > 0);
+  };
+  const clearEmptyStartupDraft = () => {
+    if (hasStartupDraft()) return;
+    if (startupEditing()) startupEditing.set(false);
+  };
   const rawError = signal("");
   const detailsOpen = signal<string[]>([]);
   const browserSession = signal("");
@@ -726,7 +742,7 @@ export function AppShell(props: AppShellProps) {
       !props.demo &&
       (connectionPhase() === "connecting" ||
         awaitingInitialSummaries() ||
-        (startupEditing() && connectionPhase() === "connected")),
+        (startupEditing() && hasStartupDraft() && connectionPhase() === "connected")),
   );
   const status = signal(tr("Connecting to Host…"));
   const metrics = signal<BenchmarkMetrics>({ turnCount: 0, streaming: false });
@@ -893,6 +909,7 @@ export function AppShell(props: AppShellProps) {
       active.set(target);
       syncActiveThreadGuard(keyOf(target));
     }
+    clearEmptyStartupDraft();
     draftTarget.set(null);
     void notifications.clearThread(target.projectId, target.threadId);
     requestComposerFocus();
@@ -1037,7 +1054,7 @@ export function AppShell(props: AppShellProps) {
   // 按钮已有明确的主窗目标。全局菜单和快捷键仍由 shellActions 检查当前 key window。
   const newConversation = () => openProjectDraft();
   const openProjectDraft = (targetProjectId?: string) => {
-    if (disposed || focusGuard.isComposing()) return;
+    if (disposed || focusGuard.isComposing() || startupComposing()) return;
     // 无论当前处于 Chat 还是管理槽，均推进统一导航序号并取消在途点击回跳；新建入口进入 DraftComposerView 草稿态。
     const createNav = ++navEpoch;
     cancelPendingCoreJump();
@@ -1074,7 +1091,7 @@ export function AppShell(props: AppShellProps) {
             return;
           }
         }
-        if (!current()) return;
+        if (!current() || focusGuard.isComposing() || startupComposing()) return;
         const latest = groups().find(g => g.project.projectId === projectId);
         if (!latest || latest.project.serviceGeneration !== generation ||
             !host.authority?.()?.capabilities.canCreate) {
@@ -1099,7 +1116,8 @@ export function AppShell(props: AppShellProps) {
       });
       return;
     }
-    if (startupText()) return notify(() => tr("New conversation unavailable"));
+    if (hasStartupDraft()) return notify(() => tr("New conversation unavailable"));
+    clearEmptyStartupDraft();
     void mutations.run(group, undefined, {
       shouldSelect: () => !disposed && navEpoch === createNav,
     });
@@ -1138,19 +1156,18 @@ export function AppShell(props: AppShellProps) {
   let languageChosen = false;
   const surfaceOwner = signal<WorkspaceSurfaceOwner>("chat");
   const slotSession = signal<ManageWindowSession | null>(null);
-  // 用布尔派生隔离子槽与原生 Tasks / Bots 切换，避免 setActiveSlotSession 双写触发 WorkspaceSlot 误卸载。
+  // 用布尔派生隔离子槽与原生 Tasks 切换，避免 setActiveSlotSession 双写触发 WorkspaceSlot 误卸载。
   const nativeTasksActive = computed(() => surfaceOwner() === "tasks");
-  const nativeBotsActive = computed(() => surfaceOwner() === "bots" && !slotSession());
   type NavHistoryEntry =
     | { kind: "thread"; target: Target }
-    | { kind: "empty" | "tasks" | "bots" };
+    | { kind: "empty" | "tasks" };
   const navHistory = signal<NavHistoryEntry[]>([]);
   const navHistoryIndex = signal(-1);
   const navigatingHistory = signal(false);
   const currentEntry = (): NavHistoryEntry | undefined => {
     if (connectionPhase() !== "connected") return;
     const owner = surfaceOwner();
-    if (owner === "tasks" || owner === "bots") return { kind: owner };
+    if (owner === "tasks") return { kind: owner };
     if (owner !== "chat" || draftTarget()) return;
     const target = active();
     return target ? { kind: "thread", target } : { kind: "empty" };
@@ -1158,7 +1175,6 @@ export function AppShell(props: AppShellProps) {
   const matches = (a?: NavHistoryEntry, b?: NavHistoryEntry) =>
     a && b && a.kind === b.kind && (a.kind !== "thread" || (b.kind === "thread" && keyOf(a.target) === keyOf(b.target)));
   const enabled = (entry: NavHistoryEntry) => {
-    if (entry.kind === "bots") return botsEnabled();
     if (entry.kind === "tasks") return !tasksUnavailable();
     if (entry.kind === "thread") return !!locate(groups(), entry.target);
     return !active() && !draftTarget();
@@ -1212,11 +1228,6 @@ export function AppShell(props: AppShellProps) {
     settingsLocale.set(next);
     void Storage.setItem("areal:nsh:settings-locale", next).catch(() => {});
   };
-  effect(() => {
-    settingsLocale();
-    slotSession()?.deliverLocale();
-    manageSession()?.deliverLocale();
-  });
   const closeNativeSettings = (restoreFocus = false) => {
     if (!nativeSettingsOpen()) return;
     const closeSeq = manageFocusCoordinator.nextSequence();
@@ -1275,30 +1286,6 @@ export function AppShell(props: AppShellProps) {
       activeTarget: target,
     };
   };
-  // 桌面已提供 Bots 入口；与 Labs 共用同一 Host、来源和持久化偏好。
-  const pendingBotCommands = new Map<string, PendingBotCommand>();
-  const botsEnabled = signal(false);
-  let labsKey = "";
-  let unsubscribeLabs: (() => void) | undefined;
-  const bindLabs = () => {
-    const { context, targetKey } = buildSettingsContext({
-      host, sourceId: settingsSource,
-    });
-    if (labsKey === targetKey) return;
-    unsubscribeLabs?.();
-    labsKey = targetKey;
-    const labs = createLabsController(context, false);
-    const sync = () => {
-      const prefs = labs.snapshot().values.preferences as { bots?: boolean };
-      if (labsKey !== targetKey) return;
-      botsEnabled.set(prefs.bots === true);
-      if (!prefs.bots && surfaceOwner() === "bots") void leaveWorkspaceSlot("surface_switch", false);
-    };
-    unsubscribeLabs = labs.subscribe(sync);
-    sync();
-    void labs.restore();
-  };
-  cleanup(() => unsubscribeLabs?.());
   let slotRouteEpoch = 0;
   let childRouteEpoch = 0;
   let slotReturnToken: FocusToken | undefined;
@@ -1562,7 +1549,6 @@ export function AppShell(props: AppShellProps) {
         return connection && generation ? { connectionId: connection, generation } : null;
       },
       resolveTaskRunThread: host.resolveTaskRunThread,
-      resolveWatchTarget: host.resolveWatchTarget,
       getLiveServiceGeneration,
       leaveSlotAndOpenThread: async ({
         projectId,
@@ -1653,6 +1639,7 @@ export function AppShell(props: AppShellProps) {
             }
           }
           step.set(undefined);
+          clearEmptyStartupDraft();
 
           const sameAsActive = Boolean(active() && keyOf(active()!) === keyOf(target));
           if (sameAsActive) {
@@ -1723,7 +1710,6 @@ export function AppShell(props: AppShellProps) {
             },
           },
           { id: "tasks", get label() { return tr("Tasks"); }, onSelect: () => void openSurface("tasks") },
-          { id: "bots", visible: botsEnabled, label: "Bots", onSelect: () => void openSurface("bots") },
           { id: "trajectory", get label() { return tr("Trajectory"); }, onSelect: () => void openSurface("trajectory") },
         ],
   );
@@ -1796,7 +1782,6 @@ export function AppShell(props: AppShellProps) {
     return true;
   }
   async function openWorkspaceSlot(kind: WorkspaceSlotSurface) {
-    if (kind === "bots" && !botsEnabled()) return;
     const myNav = ++navEpoch;
     cancelPendingCoreJump();
     returning = undefined;
@@ -1805,11 +1790,6 @@ export function AppShell(props: AppShellProps) {
     const target = buildSurfaceTarget(kind, session);
     if (!target) return notify(() => tr("Select a conversation"));
     if (managementUnavailable()) {
-      if (kind === "bots") {
-        manageUnavailable.set(null);
-        setActiveSlotSession("bots", null);
-        return;
-      }
       showManageUnavailable(kind, "missing_capability");
       return;
     }
@@ -1908,8 +1888,7 @@ export function AppShell(props: AppShellProps) {
         return created;
       },
     });
-    if (disposed || navEpoch !== myNav || nextEpoch !== slotRouteEpoch ||
-        (kind === "bots" && !botsEnabled())) {
+    if (disposed || navEpoch !== myNav || nextEpoch !== slotRouteEpoch) {
       if (outcome.kind === "embedded") {
         void outcome.session.terminate("surface_switch");
       }
@@ -1921,11 +1900,6 @@ export function AppShell(props: AppShellProps) {
       return;
     }
     slotReturnToken = undefined;
-    if (kind === "bots") {
-      manageUnavailable.set(null);
-      setActiveSlotSession("bots", null);
-      return;
-    }
     if (outcome.kind === "unavailable") {
       showManageUnavailable(kind, outcome.reason);
       return;
@@ -1988,6 +1962,7 @@ export function AppShell(props: AppShellProps) {
         }
       }
       step.set(undefined);
+      clearEmptyStartupDraft();
       const sameAsActive = Boolean(active() && keyOf(active()!) === keyOf(target));
       if (sameAsActive) {
         openedThreadIdentity = null;
@@ -2094,7 +2069,7 @@ export function AppShell(props: AppShellProps) {
         return;
       }
     }
-    // Settings 永久保持独立 macOS 窗口；Tasks / Bots / Trajectory 默认进主窗管理槽，亦支持显式 child_window 独立窗回退路径。
+    // Settings 永久保持独立 macOS 窗口；Tasks / Trajectory 默认进主窗管理槽，亦支持显式 child_window 独立窗回退路径。
     const desiredRole: ModeAWindowRole =
       kind === "settings" ? "child_window" : (options?.role ?? props.managePresentation ?? "main_slot");
     if (desiredRole === "main_slot" && kind !== "settings") {
@@ -2161,7 +2136,7 @@ export function AppShell(props: AppShellProps) {
           parentConnectionId: latest.connection,
           parentGeneration: latest.generation,
           windowRole: "child_window",
-          ...(kind === "tasks" || kind === "bots" ? { routeEpoch: nextChildEpoch } : {}),
+          ...(kind === "tasks" ? { routeEpoch: nextChildEpoch } : {}),
           readOnly: readOnlySettings,
           registerPolicy: props.registerModeAPolicy,
           getParentState: () => {
@@ -2195,7 +2170,7 @@ export function AppShell(props: AppShellProps) {
               syncSlotSession: true,
             });
           },
-          ...(kind === "tasks" || kind === "bots"
+          ...(kind === "tasks"
             ? {
                 onOpenSourceHint: (hint: ScopedOpenSourceHint, srcSession: ManageWindowSession) =>
                   handleOpenSourceHint(hint, srcSession),
@@ -2476,7 +2451,6 @@ export function AppShell(props: AppShellProps) {
             navigation: nextNav,
           });
         }
-        if (!props.demo) untracked(bindLabs);
         mutations.updated();
         if (reconnected) mutations.reconnected();
         if (!props.demo) {
@@ -2550,9 +2524,8 @@ export function AppShell(props: AppShellProps) {
     void settlePendingRevocations();
     previous = untracked(active);
     connection = "";
-    unsubscribeLabs?.();
-    labsKey = "";
     mutations.reset();
+    clearStartupComposing();
     batch(() => {
       restartingHost.set(false);
       restartDetail.set(undefined);
@@ -2566,7 +2539,6 @@ export function AppShell(props: AppShellProps) {
         inspectorMode.set("files");
       }
       inspectorExpanded.set(false);
-      botsEnabled.set(false);
       turns.set([]);
       projects.set([]);
       active.set(null);
@@ -2595,6 +2567,7 @@ export function AppShell(props: AppShellProps) {
     void leaveWorkspaceSlot("unmount", false);
     void closeManageSession("unmount", false);
     closeNativeSettings(false);
+    clearStartupComposing();
     focusGuard.bumpWindowGeneration();
     unsubscribeQuit();
     stopFocus?.();
@@ -3041,6 +3014,17 @@ export function AppShell(props: AppShellProps) {
     (groups().length === 0 || !!projectless.allocation()) &&
     canWorkProjectless();
 
+  const startupInputMounted = computed(
+    () => !props.demo && startupVisible() && !draftTarget(),
+  );
+
+  effect(() => {
+    if (startupInputMounted() || !untracked(startupComposing)) return;
+    queueMicrotask(() => {
+      if (!disposed && !untracked(startupInputMounted)) clearStartupComposing();
+    });
+  });
+
   effect(() => {
     if (!startupEditing() || startupComposing() || !isProjectlessEmpty()) return;
     queueMicrotask(() => {
@@ -3356,7 +3340,6 @@ export function AppShell(props: AppShellProps) {
             canGoForward={props.demo ? undefined : canGoForward}
             onGoBack={props.demo ? undefined : () => navigateHistoryDelta(-1)}
             onGoForward={props.demo ? undefined : () => navigateHistoryDelta(1)}
-            botsEnabled={botsEnabled}
             onOpenSurface={props.demo ? undefined : (kind) => void openSurface(kind)}
             activeSurface={surfaceOwner()}
             managementUnavailable={managementUnavailable()}
@@ -3480,28 +3463,6 @@ export function AppShell(props: AppShellProps) {
                       }
                     : undefined
                 }
-              />
-            );
-          }
-          if (nativeBotsActive()) {
-            return (
-              <NativeBotsAuthView
-                pending={pendingBotCommands}
-                host={host}
-                sidebarVisible={sidebarVisible()}
-                headerPaddingLeft={workspaceHeaderPaddingLeft({
-                  sidebarVisible: sidebarVisible(),
-                  windowMode: windowState()?.mode,
-                  titleBarLeftInset: titleBar()?.left,
-                })}
-                onExpandSidebar={() => {
-                  sidebarCollapsed.set(false);
-                  if (inspectorOpen() && !sidebarFitsWithInspector()) {
-                    inspectorOpen.set(false);
-                  }
-                }}
-                onOpenMobileSettings={() => void openNativeSettingsWindow("mobile")}
-                onBackToChat={() => void leaveWorkspaceSlot("button_close", true)}
               />
             );
           }
@@ -4073,9 +4034,11 @@ export function AppShell(props: AppShellProps) {
                     <Input testID="workspace.startupDraft" role="textbox" multiline submitBehavior="newline"
                       accessibilityLabel={tr("New conversation")} placeholder={tr("Ask anything...")}
                       value={startupText()}
-                      onFocus={() => startupEditing.set(true)}
-                      onCompositionChange={e => startupComposing.set(e.composing)}
-                      onChange={e => { startupText.set(e.value); startupEditing.set(true); }}
+                      onCompositionChange={e => setStartupComposing(e.composing)}
+                      onChange={e => {
+                        startupText.set(e.value);
+                        startupEditing.set(e.value.length > 0 || startupComposing());
+                      }}
                       style={{ minHeight: 40, fontSize: tokens.typography.body, color: surfacePalette(colorScheme()).text }} />
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                       <Text style={{ flex: 1, fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}>
