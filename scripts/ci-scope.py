@@ -452,6 +452,29 @@ PORTABLE_SPLIT_SCRIPTS = frozenset(
 # 原有 renderer 白名单只推迟 GUI 原生组。扩展策略另含 Verify 的原生 Harness。
 DEFERRED_MACOS_GROUPS = frozenset({"gui-build", "core-contracts", "gui-native-checks", "smoke"})
 ALL_MACOS_GROUPS = DEFERRED_MACOS_GROUPS | {"native"}
+# Linux PR/MQ 分层：可信同仓 PR 保留快速静态/类型/单测门禁，将重型编译/nextest/集成/容器/浏览器/Web+Core 推迟到 merge_group。
+DEFERRED_LINUX_GROUPS = frozenset(
+    {
+        "verify-build",
+        "verify-doc-tests",
+        "verify-tests",
+        "verify-native-schema",
+        "verify-integration",
+        "container",
+        "gui-browser",
+        "gui-web-core-build",
+        "gui-web-core",
+        "linux-core-contracts",
+        "relay",
+    }
+)
+# gui-portable 组保留 static 契约分片在 PR 快速门禁执行，仅将便携测试运行器（tests 分片）推迟到 merge_group。
+DEFERRED_LINUX_ITEM_IDS = frozenset({"gui-portable"})
+# push(main) 瘦身缓存预热模式：仅保留受影响的主干缓存写入生产者，跳过已在 merge_group 验过的全部消费测试。
+MAIN_CACHE_WARM_GROUPS = frozenset({"verify-build", "verify-doc-tests", "gui-portable-build"})
+MAIN_CACHE_WARM_ITEM_IDS = frozenset({"rust-lint"})
+TRUSTED_ADMIN_ROLE_ID = 5
+QUEUE_GROUPING_STRATEGIES = frozenset({"ALLGREEN", "HEADGREEN"})
 QUEUE_REQUIRED_CHECKS = frozenset(
     {
         "Linux checks and container Runtime",
@@ -918,6 +941,21 @@ def resolve_trusted_ancestor(root, revision):
     return None
 
 
+def _is_trusted_bypass_actor(actor):
+    return (
+        isinstance(actor, dict)
+        and actor.get("actor_type") == "RepositoryRole"
+        and type(actor.get("actor_id")) is int
+        and actor.get("actor_id") == TRUSTED_ADMIN_ROLE_ID
+    )
+
+
+def _has_untrusted_bypass_actors(actors):
+    if not isinstance(actors, list):
+        return True
+    return any(not _is_trusted_bypass_actor(actor) for actor in actors)
+
+
 def _queue_rules(repository, raw):
     try:
         rules = json.loads(raw)
@@ -936,13 +974,14 @@ def _queue_rules(repository, raw):
             continue
         key, kind = rule.get("ruleset_id"), rule.get("type")
         params = rule.get("parameters", {})
+        rule_bypass = rule.get("bypass_actors")
         if (
             type(key) is not int
             or key <= 0
             or not isinstance(kind, str)
             or not isinstance(params, dict)
             or rule.get("enforcement", "active") != "active"
-            or rule.get("bypass_actors")
+            or (rule_bypass is not None and _has_untrusted_bypass_actors(rule_bypass))
             or kind in groups.get(key, {})
         ):
             return None, {}
@@ -964,6 +1003,8 @@ def queue_proof(repository, raw, detail):
         data = {}
     actors = data.get("bypass_actors")
     visible = isinstance(actors, list)
+    untrusted_bypass = _has_untrusted_bypass_actors(actors) if visible else None
+    admin_only_bypass = bool(actors) and not untrusted_bypass if visible else False
     exact = data.get("conditions") == {"ref_name": {"include": ["refs/heads/main"], "exclude": []}}
     proof = {
         "repository": repository,
@@ -972,6 +1013,7 @@ def queue_proof(repository, raw, detail):
         "exactMainRef": exact,
         "bypassVisibility": "visible" if visible else "unknown",
         "bypassActorsPresent": bool(actors) if visible else None,
+        "trustedAdminBypassOnly": admin_only_bypass if visible else None,
     }
     checks = group.get("required_status_checks", {}).get("required_status_checks")
     actions = {
@@ -992,7 +1034,7 @@ def queue_proof(repository, raw, detail):
         reason = "queue-rules-unavailable"
     elif (
         not {"pull_request", "deletion", "non_fast_forward"} <= group.keys()
-        or group["merge_queue"].get("grouping_strategy") != "ALLGREEN"
+        or group["merge_queue"].get("grouping_strategy") not in QUEUE_GROUPING_STRATEGIES
         or not QUEUE_REQUIRED_CHECKS <= actions
     ):
         reason = "required-rules-missing"
@@ -1013,7 +1055,8 @@ def queue_proof(repository, raw, detail):
         reason = "not-exact-main"
     elif not visible:
         reason = "bypass-not-visible"
-    elif actors:
+        proof["rulesHash"] = hashlib.sha256(json.dumps(group, sort_keys=True).encode()).hexdigest()
+    elif untrusted_bypass:
         reason = "bypass-actors-present"
     else:
         reason = "verified"
@@ -1021,23 +1064,34 @@ def queue_proof(repository, raw, detail):
     return {**proof, "reason": reason}
 
 
-def verified_queue(proof):
-    return bool(
+def verified_queue(proof, *, allow_unknown_bypass=False):
+    if not (
         proof
-        and proof.get("reason") == "verified"
         and proof.get("repository")
         and proof.get("baseRef") == "main"
         and proof.get("rulesetId")
         and proof.get("exactMainRef") is True
-        and proof.get("bypassVisibility") == "visible"
-        and proof.get("bypassActorsPresent") is False
         and proof.get("rulesHash")
-    )
+    ):
+        return False
+    if proof.get("reason") == "verified":
+        return proof.get("bypassVisibility") == "visible" and (
+            proof.get("bypassActorsPresent") is False or proof.get("trustedAdminBypassOnly") is True
+        )
+    if allow_unknown_bypass and proof.get("reason") == "bypass-not-visible":
+        return (
+            proof.get("bypassVisibility") == "unknown" and proof.get("bypassActorsPresent") is None
+        )
+    return False
 
 
-def queue_ruleset(repository, raw, detail=None):
+def queue_ruleset(repository, raw, detail=None, *, allow_unknown_bypass=False):
     proof = queue_proof(repository, raw, detail)
-    return proof["rulesetId"] if verified_queue(proof) else None
+    return (
+        proof["rulesetId"]
+        if verified_queue(proof, allow_unknown_bypass=allow_unknown_bypass)
+        else None
+    )
 
 
 def pr_same_repository_head(pr, repository=None):
@@ -1149,6 +1203,88 @@ def macos_blocker(paths, affected):
 
 def eligible_for_all_macos(paths, affected):
     return macos_blocker(paths, affected) is None
+
+
+def linux_tiering_blocker(paths, affected):
+    """判定 PR 是否允许启用 Linux 两层门禁；门禁/工作流/锁文件自改与未知路径一律闭环回落全量。"""
+    if not affected["code"]:
+        return "no-code"
+    if affected["unknown"]:
+        return "unknown-path"
+    for path in paths:
+        if _normalize_posix_path(path) != path or path.startswith("/") or ".." in Path(path).parts:
+            return "invalid-path"
+        if path.startswith(GATE_PREFIXES) or path in GATE_FILES:
+            return "gate-change"
+    return None
+
+
+def is_linux_deferred_item(item):
+    return item["group"] in DEFERRED_LINUX_GROUPS or item["id"] in DEFERRED_LINUX_ITEM_IDS
+
+
+def is_main_cache_warm_item(item):
+    return item["group"] in MAIN_CACHE_WARM_GROUPS or item["id"] in MAIN_CACHE_WARM_ITEM_IDS
+
+
+def merge_group_active_items(
+    paths,
+    source,
+    manifest,
+    *,
+    selection_mode="diff",
+    comparison_base=_UNSET,
+    root=ROOT,
+):
+    """计算相同差异在 merge_group（local_macos=True）下必然活跃执行的检查映射。"""
+    mg_source = {key: value for key, value in source.items() if key != "prComparison"}
+    mg_plan = build_plan(
+        sorted(set(paths)),
+        mg_source,
+        manifest,
+        selection_mode=selection_mode,
+        comparison_base=comparison_base,
+        merge_queue_tiering=False,
+        queue_governance=None,
+        root=root,
+        trusted_pr=False,
+        same_repo_pr=False,
+        require_native=False,
+        safety_paths=None,
+    )
+    omitted = set(ALL_MACOS_GROUPS) | {"audit"}
+    return {item["id"]: item for item in mg_plan["items"] if item["group"] not in omitted}
+
+
+def deferred_items_covered_by_merge_group(
+    deferrable,
+    paths,
+    source,
+    manifest,
+    *,
+    selection_mode="diff",
+    comparison_base=_UNSET,
+    root=ROOT,
+):
+    """证明每个推迟的 PR 检查及其 Linux 预期子测试都必然在同差异 merge_group 中活跃执行。"""
+    mg_items = merge_group_active_items(
+        paths,
+        source,
+        manifest,
+        selection_mode=selection_mode,
+        comparison_base=comparison_base,
+        root=root,
+    )
+    for item in deferrable:
+        mg_item = mg_items.get(item["id"])
+        if mg_item is None:
+            return False
+        expected_linux = item.get("expectedTests", {}).get("linux")
+        if expected_linux is not None:
+            mg_expected_linux = mg_item.get("expectedTests", {}).get("linux", [])
+            if not (set(expected_linux) <= set(mg_expected_linux)):
+                return False
+    return True
 
 
 def cargo_local_inputs(root):
@@ -1302,7 +1438,14 @@ def rust_clippy_packages(root, paths):
 
 
 def repository_plan(
-    root, base=None, *, merge_queue_tiering=False, merge_queue_all_macos=False, local_macos=False
+    root,
+    base=None,
+    *,
+    merge_queue_tiering=False,
+    merge_queue_all_macos=False,
+    merge_queue_linux_tiering=False,
+    slim_main_push=False,
+    local_macos=False,
 ):
     event_path = os.environ.get("GITHUB_EVENT_PATH")
     event = json.loads(Path(event_path).read_text()) if event_path else {}
@@ -1439,8 +1582,9 @@ def repository_plan(
     manifest = json.loads((root / "clients/gui/scripts/test-manifest.json").read_text())
     trusted_pr = bool(pr_info and not pr_info["fallbackReason"])
     same_repo_pr = bool(trusted_pr and pr_info.get("sameRepoHead"))
+    is_main_push = event_name == "push" and os.environ.get("GITHUB_REF") == "refs/heads/main"
     governance = None
-    if pr_info and not local_macos:
+    if pr_info or (local_macos and is_main_push):
         governance = queue_proof(
             os.environ.get("GITHUB_REPOSITORY"),
             os.environ.get("MERGE_QUEUE_RULES"),
@@ -1498,17 +1642,115 @@ def repository_plan(
     )
     if local_macos and not diagnostic:
         # 保留原本由 macOS 冒烟清单派生的 Linux 影子样本，以及带标签 PR 的 Linux 扩展范围。
-        if not routine_pr:
-            plan["linuxShadow"] = linux_web_core_matrix(plan, manifest)
+        shadow_matrix = linux_web_core_matrix(plan, manifest) if not routine_pr else None
         omitted = set(ALL_MACOS_GROUPS)
         if event_name in {"pull_request", "merge_group", "push"}:
             omitted.add("audit")
             plan["advisoryAudit"] = any(item["group"] == "audit" for item in plan["items"])
-        plan["tiering"].update(tier="local-macos", reason="pre-release", fallbackReason=None)
         plan["localMacOS"] = [
             item["id"] for item in plan["items"] if item["group"] in ALL_MACOS_GROUPS
         ]
         plan["items"] = [item for item in plan["items"] if item["group"] not in omitted]
+        for item in plan["items"]:
+            item["executionTier"] = "pr-push"
+        plan["tiering"] = {
+            "enabled": False,
+            "tier": "local-macos",
+            "deferredGroups": [],
+            "reason": "pre-release",
+            "fallbackReason": None,
+        }
+        if event_name == "pull_request" and pr_info:
+            blocker = pr_info["fallbackReason"]
+            if not blocker and not same_repo_pr:
+                blocker = "fork-pr"
+            if not blocker and not routine_pr:
+                blocker = "pr-expanded-checks"
+            if not blocker and (selection_mode != "diff" or fallback):
+                blocker = "non-diff-selection"
+            if not blocker:
+                blocker = linux_tiering_blocker(paths, impact(paths))
+            if not blocker and plan["fallbackPaths"]:
+                blocker = "unknown-path"
+            deferrable = [item for item in plan["items"] if is_linux_deferred_item(item)]
+            if not blocker and not deferrable:
+                blocker = "no-deferrable-linux-checks"
+            if not blocker and not deferred_items_covered_by_merge_group(
+                deferrable,
+                paths,
+                source,
+                manifest,
+                selection_mode=selection_mode,
+                comparison_base=comparison_base,
+                root=root,
+            ):
+                blocker = "pr-only-deferred-checks"
+            if not blocker and not verified_queue(governance, allow_unknown_bypass=True):
+                blocker = governance["reason"]
+            if merge_queue_linux_tiering and not blocker:
+                for item in deferrable:
+                    item["executionTier"] = "merge-queue"
+                deferred_groups = sorted({item["group"] for item in deferrable})
+                deferred_item_ids = sorted(
+                    item["id"] for item in deferrable if item["id"] in DEFERRED_LINUX_ITEM_IDS
+                )
+                plan["tiering"] = {
+                    "enabled": True,
+                    "tier": "pr-linux",
+                    "deferredGroups": deferred_groups,
+                    **({"deferredItems": deferred_item_ids} if deferred_item_ids else {}),
+                    "reason": "pr-linux",
+                    "fallbackReason": None,
+                    "governanceProof": governance,
+                }
+            else:
+                if shadow_matrix is not None:
+                    plan["linuxShadow"] = shadow_matrix
+                plan["tiering"] = {
+                    "enabled": False,
+                    "tier": "local-macos",
+                    "deferredGroups": [],
+                    "reason": blocker or "pre-release",
+                    "fallbackReason": blocker
+                    or ("tiering-disabled" if not merge_queue_linux_tiering else None),
+                    "governanceProof": governance,
+                }
+        elif is_main_push:
+            push_blocker = None
+            if selection_mode != "diff" or fallback:
+                push_blocker = "non-diff-selection"
+            elif plan["fallbackPaths"] or impact(paths)["unknown"]:
+                push_blocker = "unknown-path"
+            elif not verified_queue(governance, allow_unknown_bypass=True):
+                push_blocker = governance["reason"]
+            if slim_main_push and not push_blocker:
+                for item in plan["items"]:
+                    item["executionTier"] = (
+                        "pr-push" if is_main_cache_warm_item(item) else "verified-by-merge-queue"
+                    )
+                plan["tiering"] = {
+                    "enabled": True,
+                    "tier": "main-cache-warm",
+                    "ref": "refs/heads/main",
+                    "deferredGroups": [],
+                    "reason": "main-cache-warm",
+                    "fallbackReason": None,
+                    "governanceProof": governance,
+                }
+            else:
+                if shadow_matrix is not None:
+                    plan["linuxShadow"] = shadow_matrix
+                plan["tiering"] = {
+                    "enabled": False,
+                    "tier": "local-macos",
+                    "deferredGroups": [],
+                    "reason": push_blocker or "pre-release",
+                    "fallbackReason": push_blocker
+                    or ("tiering-disabled" if not slim_main_push else None),
+                    "governanceProof": governance,
+                }
+        elif shadow_matrix is not None:
+            plan["linuxShadow"] = shadow_matrix
         plan["planHash"] = canonical_plan_hash(plan)
     if fallback:
         plan["selectionFallback"] = "comparison unavailable; every tracked input selected"
@@ -2482,7 +2724,7 @@ def smoke_matrix(plan, manifest):
 
 def macos_partitions(plan):
     """同机合同不可拆分，先把最长任务分给当前负载最轻的分片。"""
-    items = [item for item in plan["items"] if item.get("executionTier") != "merge-queue"]
+    items = [item for item in plan["items"] if item.get("executionTier", "pr-push") == "pr-push"]
     contracts = [item for item in items if item["group"] in {"core-contracts", "gui-native-checks"}]
     tasks = [
         (SMOKE_DURATION_ESTIMATES_S.get(item["id"], 120), [item])
@@ -2529,7 +2771,9 @@ def web_core_shards(plan, manifest, buckets=3):
     web_core_items = [
         item
         for item in plan["items"]
-        if item["group"] == "gui-web-core" and item["id"].startswith("smoke:")
+        if item["group"] == "gui-web-core"
+        and item["id"].startswith("smoke:")
+        and item.get("executionTier", "pr-push") == "pr-push"
     ]
     if not web_core_items:
         return {"include": []}
@@ -2564,7 +2808,11 @@ def linux_web_core_required_matrix(plan, manifest):
     entries = {entry["script"]: entry for entry in manifest}
     include = []
     for item in plan["items"]:
-        if item["group"] != "gui-web-core" or not item["id"].startswith("smoke:"):
+        if (
+            item["group"] != "gui-web-core"
+            or not item["id"].startswith("smoke:")
+            or item.get("executionTier", "pr-push") != "pr-push"
+        ):
             continue
         script = item["id"].removeprefix("smoke:")
         entry = entries.get(script)
@@ -2613,7 +2861,11 @@ def linux_web_core_matrix(plan, manifest):
 
 def portable_matrix(plan):
     # 便携测试运行器与静态合同各占约一半时间，共用同一个已验证的构建产物。
-    planned = [item["id"] for item in plan["items"] if item["group"] == "gui-portable"]
+    planned = [
+        item["id"]
+        for item in plan["items"]
+        if item["group"] == "gui-portable" and item.get("executionTier", "pr-push") == "pr-push"
+    ]
     include = []
     for shard in ("static", "tests"):
         items = [name for name in planned if (name == "gui-portable") == (shard == "tests")]
@@ -2623,7 +2875,9 @@ def portable_matrix(plan):
 
 
 def rust_test_matrix(plan):
-    planned_ids = {item["id"] for item in plan["items"]}
+    planned_ids = {
+        item["id"] for item in plan["items"] if item.get("executionTier", "pr-push") == "pr-push"
+    }
     selected = [shard for shard in RUST_TEST_SHARDS if shard["id"] in planned_ids]
     selected_shards = {shard["shard"] for shard in selected}
     host_fault_owner = None
@@ -2656,7 +2910,11 @@ def rust_test_matrix(plan):
 
 
 def browser_matrix(plan):
-    planned = {item["id"] for item in plan["items"] if item["group"] == "gui-browser"}
+    planned = {
+        item["id"]
+        for item in plan["items"]
+        if item["group"] == "gui-browser" and item.get("executionTier", "pr-push") == "pr-push"
+    }
     assigned = set()
     include = []
     for shard in BROWSER_SHARDS:
@@ -2723,6 +2981,16 @@ if __name__ == "__main__":
         action="store_true",
         help="Defer native checks only on eligible PRs with verified main queue rules",
     )
+    parser.add_argument(
+        "--merge-queue-linux-tiering",
+        action="store_true",
+        help="Defer heavy Linux suites on eligible same-repo PRs when main merge queue is verified",
+    )
+    parser.add_argument(
+        "--slim-main-push",
+        action="store_true",
+        help="Run cache-warmer producers only on verified refs/heads/main push events",
+    )
     args = parser.parse_args()
     plan = repository_plan(
         ROOT,
@@ -2730,15 +2998,15 @@ if __name__ == "__main__":
         local_macos=args.local_macos,
         merge_queue_tiering=args.merge_queue_tiering,
         merge_queue_all_macos=args.merge_queue_all_macos,
+        merge_queue_linux_tiering=args.merge_queue_linux_tiering,
+        slim_main_push=args.slim_main_push,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(plan, indent=2, ensure_ascii=False) + "\n")
-    groups = {item["group"] for item in plan["items"]}
-    active_groups = {
-        item["group"]
-        for item in plan["items"]
-        if item.get("executionTier", "pr-push") != "merge-queue"
-    }
+    active_items = [
+        item for item in plan["items"] if item.get("executionTier", "pr-push") == "pr-push"
+    ]
+    active_groups = {item["group"] for item in active_items}
     manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
     matrix = smoke_matrix(plan, manifest)
     shards = smoke_shards(plan, manifest)
@@ -2747,7 +3015,7 @@ if __name__ == "__main__":
     web_core_required_shards = web_core_shards(plan, manifest)
     web_core = linux_web_core_matrix(plan, manifest)
     rust_tests = rust_test_matrix(plan)
-    planned_ids = {item["id"] for item in plan["items"]}
+    planned_ids = {item["id"] for item in active_items}
     linux_integration_matrix = {
         "include": [
             {
@@ -2759,28 +3027,36 @@ if __name__ == "__main__":
             and any(item_id in planned_ids for item_id in shard["items"])
         ]
     }
-    if "verify" in groups:
-        lint_items = [
-            item["id"]
-            for item in plan["items"]
-            if item["group"] == "early" or item["id"] in {"rust-lint", "cordis"}
+    lint_items = [
+        item["id"]
+        for item in active_items
+        if item["group"] == "early" or item["id"] in {"rust-lint", "cordis"}
+    ]
+    script_items = [
+        item["id"]
+        for item in active_items
+        if item["group"] == "verify" and item["id"] not in {"rust-lint", "cordis"}
+    ]
+    host = []
+    if lint_items:
+        has_early = any(item["group"] == "early" for item in active_items)
+        has_verify_lint = any(item["id"] in {"rust-lint", "cordis"} for item in active_items)
+        targets = [
+            name for name, present in (("early", has_early), ("verify", has_verify_lint)) if present
         ]
-        script_items = [
-            item["id"]
-            for item in plan["items"]
-            if item["group"] == "verify" and item["id"] not in {"rust-lint", "cordis"}
-        ]
-        needs_rust_lint = any(item in {"rust-lint", "cordis"} for item in lint_items)
-        host = [
+        host.append(
             {
                 "os": "ubuntu-24.04",
                 "name": "Linux static and lint",
-                "target": "early,verify" if needs_rust_lint else "early",
-                "items": ",".join(lint_items),
-                "setup": "setup" if needs_rust_lint else "early-docs",
-                "log": "lint",
-                "rust_cache": needs_rust_lint,
-            },
+                "target": ",".join(targets),
+                "items": ",".join(lint_items) if has_verify_lint or script_items else "",
+                "setup": "setup" if has_verify_lint else "early-docs",
+                "log": "lint" if has_verify_lint or script_items else "verify",
+                "rust_cache": has_verify_lint,
+            }
+        )
+    if script_items:
+        host.append(
             {
                 "os": "ubuntu-24.04",
                 "name": "Linux SDK and scripts",
@@ -2789,20 +3065,8 @@ if __name__ == "__main__":
                 "setup": "setup-node",
                 "log": "scripts",
                 "rust_cache": False,
-            },
-        ]
-    else:
-        host = [
-            {
-                "os": "ubuntu-24.04",
-                "name": "Linux static and lint",
-                "target": "early",
-                "items": "",
-                "setup": "early-docs",
-                "log": "verify",
-                "rust_cache": False,
             }
-        ]
+        )
     container_full = plan_requires_full_container(plan, os.environ.get("GITHUB_EVENT_NAME"))
     outputs = {
         name.replace("-", "_"): str(name in active_groups).lower()

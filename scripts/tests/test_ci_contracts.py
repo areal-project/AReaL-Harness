@@ -1703,7 +1703,7 @@ class CiContracts(unittest.TestCase):
         for item in plan["items"]:
             if (
                 item["group"] not in scope.WORKFLOW_GROUPS[workflow]
-                or item["executionTier"] == "merge-queue"
+                or item["executionTier"] != "pr-push"
             ):
                 continue
             platform = scope.CI_PLATFORMS[item["group"]]
@@ -5291,6 +5291,7 @@ class CiContracts(unittest.TestCase):
         self.assertEqual(timing.planned_tier([native]), "unknown")
         self.assertEqual(timing.planned_tier([summary("pr-linux")]), "pr-linux")
         self.assertEqual(timing.planned_tier([summary("local-macos")]), "local-macos")
+        self.assertEqual(timing.planned_tier([summary("main-cache-warm")]), "main-cache-warm")
 
     def test_all_macos_requires_live_queue_and_required_actions_from_same_ruleset(self):
         rules = self.queue_rules()
@@ -5308,7 +5309,7 @@ class CiContracts(unittest.TestCase):
             lambda r: r[3].update(bypass_actors=[{"actor_type": "RepositoryRole"}]),
             lambda r: r[3].update(ruleset_id=7),
             lambda r: r[3].update(ruleset_source_type="Organization"),
-            lambda r: r[3]["parameters"].update(grouping_strategy="HEADGREEN"),
+            lambda r: r[3]["parameters"].update(grouping_strategy="UNKNOWN"),
             lambda r: r[4]["parameters"]["required_status_checks"].pop(),
             lambda r: r[4]["parameters"]["required_status_checks"][0].update(integration_id=999),
             lambda r: r[4].update(parameters=None),
@@ -5317,6 +5318,24 @@ class CiContracts(unittest.TestCase):
             invalid = copy.deepcopy(rules)
             change(invalid)
             self.assertIsNone(scope.queue_ruleset("owner/repo", json.dumps(invalid), detail))
+        # HEADGREEN 与管理员角色（RepositoryRole actor_id=5）绕过同时满足时通过校验。
+        headgreen_rules = copy.deepcopy(rules)
+        headgreen_rules[3]["parameters"]["grouping_strategy"] = "HEADGREEN"
+        headgreen_detail = {
+            **self.queue_detail(),
+            "bypass_actors": [
+                {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always"}
+            ],
+            "rules": [
+                {k: v for k, v in r.items() if k in ("type", "parameters")} for r in headgreen_rules
+            ],
+        }
+        self.assertEqual(
+            scope.queue_ruleset(
+                "owner/repo", json.dumps(headgreen_rules), json.dumps(headgreen_detail)
+            ),
+            123,
+        )
 
     def test_all_macos_pr_prioritizes_full_coverage_over_untrusted_diff_or_missing_proof(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -6086,6 +6105,995 @@ class CiContracts(unittest.TestCase):
         self.assertIn('packageArgs.push("--reuse-core")', soak)
         self.assertIn('process.env.AREAL_PREBUILT_CORE === "1"', packaged)
         self.assertIn('packageArgs.push("--reuse-core")', packaged)
+
+    def test_wave1c_linux_pr_tiering_fail_closed_and_slim_main_push(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root_dir = Path(directory)
+            repo = self._init_temp_repo(root_dir / "repo")
+            base = scope.git(repo, "rev-parse", "HEAD").decode().strip()
+
+            def commit_change(rel_path, content, branch=None):
+                if branch:
+                    scope.git(repo, "checkout", "-qb", branch, base)
+                target = repo / rel_path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content)
+                scope.git(repo, "add", rel_path)
+                scope.git(repo, "commit", "-qm", rel_path)
+                return scope.git(repo, "rev-parse", "HEAD").decode().strip()
+
+            # 构造 HEADGREEN 规则集：测试“只读 GITHUB_TOKEN 缺省 bypass_actors”与“可见仅 Admin actor_id=5”两种场景。
+            headgreen_rules = copy.deepcopy(self.queue_rules())
+            headgreen_rules[3]["parameters"]["grouping_strategy"] = "HEADGREEN"
+            base_detail = {
+                **self.queue_detail(),
+                "rules": [
+                    {k: v for k, v in r.items() if k in ("type", "parameters")}
+                    for r in headgreen_rules
+                ],
+            }
+            admin_detail = {
+                **base_detail,
+                "bypass_actors": [
+                    {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always"}
+                ],
+            }
+            unknown_bypass_detail = {k: v for k, v in base_detail.items() if k != "bypass_actors"}
+            untrusted_detail = {
+                **base_detail,
+                "bypass_actors": [
+                    {"actor_type": "Team", "actor_id": None, "bypass_mode": "always"}
+                ],
+            }
+
+            def make_pr_payload(base_sha, head_sha, *, same_repo=True, fork=False, head_id=101):
+                head_repo = (
+                    {"full_name": "owner/repo", "id": 101, "fork": fork}
+                    if same_repo
+                    else {"full_name": "fork/repo", "id": head_id, "fork": True}
+                )
+                return {
+                    "pull_request": {
+                        "number": 42,
+                        "base": {
+                            "sha": base_sha,
+                            "ref": "main",
+                            "repo": {"full_name": "owner/repo", "id": 101},
+                        },
+                        "head": {"sha": head_sha, "repo": head_repo},
+                    }
+                }
+
+            # --- 1. 可信同仓 Rust PR：Verify 与 GUI 均启用 pr-linux 快门禁 ---
+            rust_head = commit_change(
+                "core/engine/src/lib.rs", "pub fn tiered() -> u32 { 7 }\n", branch="rust-pr"
+            )
+            rust_merge = self.merge_checkout(repo, base, rust_head)
+            event_file = root_dir / "event.json"
+            event_file.write_text(json.dumps(make_pr_payload(base, rust_head)))
+
+            for label, detail_payload in (
+                ("admin-bypass-visible", admin_detail),
+                ("readonly-token-unknown-bypass", unknown_bypass_detail),
+            ):
+                env = {
+                    **self.pr_environment(event_file, rust_merge),
+                    "MERGE_QUEUE_RULES": json.dumps(headgreen_rules),
+                    "MERGE_QUEUE_RULESET": json.dumps(detail_payload),
+                }
+                with self.subTest(rust_pr_proof=label), patch.dict(os.environ, env):
+                    plan = scope.repository_plan(
+                        repo, local_macos=True, merge_queue_linux_tiering=True
+                    )
+                    self.assertEqual(plan["tiering"]["tier"], "pr-linux")
+                    self.assertTrue(plan["tiering"]["enabled"])
+                    self.assertIsNone(plan["tiering"]["fallbackReason"])
+                    by_id = {item["id"]: item for item in plan["items"]}
+                    # Verify 快门禁保留：early + rust-lint + sdk + scripts + cordis
+                    self.assertEqual(by_id["rust-lint"]["executionTier"], "pr-push")
+                    self.assertEqual(by_id["sdk"]["executionTier"], "pr-push")
+                    self.assertEqual(by_id["scripts"]["executionTier"], "pr-push")
+                    # 在完整工作区清单下，同仓 PR 仍启用定向 clippy（与 Wave 2B 衔接）。
+                    real_manifest = json.loads(
+                        (ROOT / "clients/gui/scripts/test-manifest.json").read_text()
+                    )
+                    scoped_plan = scope.build_plan(
+                        ["clients/cli/src/main.rs"],
+                        {"baseRevision": "base"},
+                        real_manifest,
+                        root=ROOT,
+                        trusted_pr=True,
+                        same_repo_pr=True,
+                    )
+                    scoped_lint = next(
+                        item for item in scoped_plan["items"] if item["id"] == "rust-lint"
+                    )
+                    self.assertEqual(
+                        scoped_lint["command"][:5],
+                        ["cargo", "clippy", "--locked", "-p", "areal-cli"],
+                    )
+                    # Verify 重型项全部推迟至 merge-queue
+                    for deferred_id in (
+                        "verify-core-build",
+                        "rust-doc-tests",
+                        "rust-tests:engine-1",
+                        "schema",
+                        "schema-rejection",
+                        "linux-integration:core",
+                        "linux-integration:extended",
+                        "native-replay",
+                        "container-native",
+                    ):
+                        self.assertEqual(
+                            by_id[deferred_id]["executionTier"], "merge-queue", deferred_id
+                        )
+                    # GUI 快门禁保留：gui-health / gui-portable-build / gui-unit / gui-portable(static)
+                    for active_gui in (
+                        "gui-health",
+                        "portable:desktop",
+                        "portable:ui",
+                        "portable:renderer",
+                        "gui-check",
+                        "gui-types",
+                        "gui-unit",
+                    ):
+                        self.assertEqual(by_id[active_gui]["executionTier"], "pr-push", active_gui)
+                    # GUI 重型项推迟至 merge-queue（含 gui-portable tests 分片）
+                    for deferred_gui in (
+                        "gui-portable",
+                        "gui-linux-core-build",
+                        "linux-core-contracts",
+                        "relay-contracts",
+                    ):
+                        self.assertEqual(
+                            by_id[deferred_gui]["executionTier"], "merge-queue", deferred_gui
+                        )
+                    self.assertTrue(
+                        all(
+                            item["executionTier"] == "merge-queue"
+                            for item in plan["items"]
+                            if item["group"] in {"gui-browser", "gui-web-core"}
+                        )
+                    )
+                    # 矩阵生成器只输出活跃项：portable 仅剩 static，重型矩阵全空。
+                    manifest = json.loads(
+                        (repo / "clients/gui/scripts/test-manifest.json").read_text()
+                    )
+                    self.assertEqual(
+                        [row["shard"] for row in scope.portable_matrix(plan)["include"]], ["static"]
+                    )
+                    self.assertEqual(scope.rust_test_matrix(plan)["include"], [])
+                    self.assertEqual(scope.browser_matrix(plan)["include"], [])
+                    self.assertEqual(scope.web_core_shards(plan, manifest)["include"], [])
+                    self.assertEqual(scope.linux_web_core_matrix(plan, manifest)["include"], [])
+
+                    # 端到端运行 ci-gate.py（verify 与 gui），验证门禁通过且摘要记录 deferred-to-merge-queue。
+                    plan_file = root_dir / f"plan-{label}.json"
+                    plan_file.write_text(json.dumps(plan))
+                    for workflow in ("verify", "gui"):
+                        _, reports = self.gate_fixture(workflow=workflow, plan=plan)
+                        reports_dir = root_dir / f"reports-{label}-{workflow}"
+                        reports_dir.mkdir()
+                        for idx, report in enumerate(reports):
+                            (reports_dir / f"r-{idx}").mkdir()
+                            (reports_dir / f"r-{idx}/report.json").write_text(json.dumps(report))
+                        active_groups = {
+                            i["group"] for i in plan["items"] if i["executionTier"] == "pr-push"
+                        }
+                        needs = {
+                            job: {
+                                "result": "success"
+                                if groups is None or (groups & active_groups)
+                                else "skipped"
+                            }
+                            for job, groups in scope.JOB_GROUPS[workflow].items()
+                        }
+                        summary = reports_dir / "summary.md"
+                        gate_env = {
+                            **env,
+                            "GITHUB_RUN_ID": "run",
+                            "GITHUB_RUN_ATTEMPT": "2",
+                            "NEEDS_JSON": json.dumps(needs),
+                            "GITHUB_STEP_SUMMARY": str(summary),
+                        }
+                        out = io.StringIO()
+                        with (
+                            patch.dict(os.environ, gate_env),
+                            patch.object(gate, "ROOT", repo),
+                            patch.object(
+                                sys,
+                                "argv",
+                                [
+                                    "ci-gate.py",
+                                    "--local-macos",
+                                    "--workflow",
+                                    workflow,
+                                    "--plan-file",
+                                    str(plan_file),
+                                    "--expected-plan-hash",
+                                    plan["planHash"],
+                                    "--merge-queue-linux-tiering",
+                                    "--reports",
+                                    str(reports_dir),
+                                ],
+                            ),
+                            contextlib.redirect_stdout(out),
+                        ):
+                            rc = gate.main()
+                        payload = json.loads(out.getvalue())
+                        self.assertEqual(rc, 0, payload["failures"])
+                        self.assertTrue(payload["deferredToMergeQueue"])
+                        self.assertIn("deferred-to-merge-queue", summary.read_text())
+                        # 门禁复读规则失效时必须阻断。
+                        out_lost = io.StringIO()
+                        with (
+                            patch.dict(os.environ, {**gate_env, "MERGE_QUEUE_RULESET": "{}"}),
+                            patch.object(gate, "ROOT", repo),
+                            patch.object(
+                                sys,
+                                "argv",
+                                [
+                                    "ci-gate.py",
+                                    "--local-macos",
+                                    "--workflow",
+                                    workflow,
+                                    "--plan-file",
+                                    str(plan_file),
+                                    "--expected-plan-hash",
+                                    plan["planHash"],
+                                    "--merge-queue-linux-tiering",
+                                    "--reports",
+                                    str(reports_dir),
+                                ],
+                            ),
+                            contextlib.redirect_stdout(out_lost),
+                        ):
+                            self.assertEqual(gate.main(), 1)
+                        self.assertTrue(
+                            any(
+                                "live queue proof" in err
+                                for err in json.loads(out_lost.getvalue())["failures"]
+                            )
+                        )
+
+            # --- 2. 可信同仓 GUI PR 同样走 pr-linux ---
+            gui_head = commit_change(
+                "clients/gui/renderer/src/Messages.tsx",
+                "export const msg = 2;\n",
+                branch="gui-pr",
+            )
+            gui_merge = self.merge_checkout(repo, base, gui_head)
+            event_file.write_text(json.dumps(make_pr_payload(base, gui_head)))
+            gui_env = {
+                **self.pr_environment(event_file, gui_merge),
+                "MERGE_QUEUE_RULES": json.dumps(headgreen_rules),
+                "MERGE_QUEUE_RULESET": json.dumps(unknown_bypass_detail),
+            }
+            with patch.dict(os.environ, gui_env):
+                gui_plan = scope.repository_plan(
+                    repo, local_macos=True, merge_queue_linux_tiering=True
+                )
+            self.assertEqual(gui_plan["tiering"]["tier"], "pr-linux")
+            self.assertEqual(
+                [row["shard"] for row in scope.portable_matrix(gui_plan)["include"]], ["static"]
+            )
+            self.assertEqual(scope.browser_matrix(gui_plan)["include"], [])
+
+            # --- 3. Fail-Closed：fork PR / 非管理员绕过 / 缺失规则集 / kill-switch / gate-change 全部回落全量 ---
+            event_file.write_text(json.dumps(make_pr_payload(base, rust_head, same_repo=False)))
+            scope.git(repo, "checkout", "--quiet", "--detach", rust_merge)
+            base_pr_env = {
+                **self.pr_environment(event_file, rust_merge),
+                "MERGE_QUEUE_RULES": json.dumps(headgreen_rules),
+                "MERGE_QUEUE_RULESET": json.dumps(admin_detail),
+            }
+            with patch.dict(os.environ, base_pr_env):
+                fork_plan = scope.repository_plan(
+                    repo, local_macos=True, merge_queue_linux_tiering=True
+                )
+                fork_gate_plan = scope.repository_plan(repo, local_macos=True)
+            self.assertEqual(fork_plan["tiering"]["tier"], "local-macos")
+            self.assertEqual(fork_plan["tiering"]["fallbackReason"], "fork-pr")
+            self.assertEqual(fork_plan["planHash"], fork_gate_plan["planHash"])
+            self.assertTrue(all(i["executionTier"] == "pr-push" for i in fork_plan["items"]))
+
+            event_file.write_text(json.dumps(make_pr_payload(base, rust_head)))
+            for overrides, expected_reason, flag in (
+                (
+                    {"MERGE_QUEUE_RULESET": json.dumps(untrusted_detail)},
+                    "bypass-actors-present",
+                    True,
+                ),
+                ({"MERGE_QUEUE_RULES": "[]"}, "queue-rules-unavailable", True),
+                ({}, "tiering-disabled", False),
+            ):
+                with (
+                    self.subTest(fallback=expected_reason),
+                    patch.dict(os.environ, {**base_pr_env, **overrides}),
+                ):
+                    fb = scope.repository_plan(
+                        repo, local_macos=True, merge_queue_linux_tiering=flag
+                    )
+                    fb_gate = scope.repository_plan(repo, local_macos=True)
+                    self.assertEqual(fb["tiering"]["tier"], "local-macos")
+                    self.assertEqual(fb["tiering"]["fallbackReason"], expected_reason)
+                    self.assertEqual(fb["planHash"], fb_gate["planHash"])
+                    self.assertTrue(all(i["executionTier"] == "pr-push" for i in fb["items"]))
+
+            gate_head = commit_change(
+                ".github/workflows/ci.yml", "name: Verify\n", branch="gate-change-pr"
+            )
+            gate_merge = self.merge_checkout(repo, base, gate_head)
+            event_file.write_text(json.dumps(make_pr_payload(base, gate_head)))
+            with patch.dict(
+                os.environ,
+                {
+                    **self.pr_environment(event_file, gate_merge),
+                    "MERGE_QUEUE_RULES": json.dumps(headgreen_rules),
+                    "MERGE_QUEUE_RULESET": json.dumps(admin_detail),
+                },
+            ):
+                gc_plan = scope.repository_plan(
+                    repo, local_macos=True, merge_queue_linux_tiering=True
+                )
+                gc_gate_plan = scope.repository_plan(repo, local_macos=True)
+            self.assertEqual(gc_plan["tiering"]["tier"], "local-macos")
+            self.assertEqual(gc_plan["tiering"]["fallbackReason"], "gate-change")
+            self.assertEqual(gc_plan["planHash"], gc_gate_plan["planHash"])
+            self.assertTrue(all(i["executionTier"] == "pr-push" for i in gc_plan["items"]))
+
+            # --- 4. merge_group 与 schedule 永不推迟 ---
+            scope.git(repo, "checkout", "--quiet", "--detach", rust_merge)
+            for ev_name, ev_payload in (
+                ("merge_group", {"merge_group": {"base_sha": base, "head_sha": rust_merge}}),
+                ("schedule", {}),
+                ("workflow_dispatch", {}),
+            ):
+                event_file.write_text(json.dumps(ev_payload))
+                with (
+                    self.subTest(never_defer=ev_name),
+                    patch.dict(
+                        os.environ,
+                        {
+                            **base_pr_env,
+                            "GITHUB_EVENT_NAME": ev_name,
+                            "GITHUB_REF": "refs/heads/main",
+                        },
+                    ),
+                ):
+                    full_plan = scope.repository_plan(
+                        repo,
+                        local_macos=True,
+                        merge_queue_linux_tiering=True,
+                        slim_main_push=True,
+                    )
+                    self.assertEqual(full_plan["tiering"]["tier"], "local-macos")
+                    self.assertTrue(
+                        all(i["executionTier"] == "pr-push" for i in full_plan["items"])
+                    )
+                    self.assertTrue(scope.rust_test_matrix(full_plan)["include"])
+
+            # --- 5. push(main) 瘦身缓存预热模式（main-cache-warm）及端到端 gate 校验 ---
+            event_file.write_text(json.dumps({"before": base, "after": rust_merge}))
+            push_env = {
+                "GITHUB_EVENT_PATH": str(event_file),
+                "GITHUB_EVENT_NAME": "push",
+                "GITHUB_REPOSITORY": "owner/repo",
+                "GITHUB_REF": "refs/heads/main",
+                "GITHUB_SHA": rust_merge,
+                "MERGE_QUEUE_RULES": json.dumps(headgreen_rules),
+                "MERGE_QUEUE_RULESET": json.dumps(unknown_bypass_detail),
+            }
+            with patch.dict(os.environ, push_env):
+                push_plan = scope.repository_plan(repo, local_macos=True, slim_main_push=True)
+            self.assertEqual(push_plan["tiering"]["tier"], "main-cache-warm")
+            self.assertTrue(push_plan["tiering"]["enabled"])
+            active_push_ids = {
+                i["id"] for i in push_plan["items"] if i["executionTier"] == "pr-push"
+            }
+            self.assertEqual(
+                active_push_ids,
+                {
+                    "rust-lint",
+                    "verify-core-build",
+                    "rust-doc-tests",
+                    "portable:desktop",
+                    "portable:ui",
+                    "portable:renderer",
+                    "portable:bundle",
+                    "portable:design-build",
+                },
+            )
+            self.assertTrue(
+                all(
+                    i["executionTier"] == "verified-by-merge-queue"
+                    for i in push_plan["items"]
+                    if i["id"] not in active_push_ids
+                )
+            )
+            manifest = json.loads((repo / "clients/gui/scripts/test-manifest.json").read_text())
+            self.assertEqual(scope.rust_test_matrix(push_plan)["include"], [])
+            self.assertEqual(scope.browser_matrix(push_plan)["include"], [])
+            self.assertEqual(scope.portable_matrix(push_plan)["include"], [])
+            self.assertEqual(scope.web_core_shards(push_plan, manifest)["include"], [])
+            self.assertEqual(scope.linux_web_core_matrix(push_plan, manifest)["include"], [])
+
+            push_plan_file = root_dir / "push-plan.json"
+            push_plan_file.write_text(json.dumps(push_plan))
+            for workflow, expected_success_jobs in (
+                ("verify", {"plan", "host", "linux-rust-build", "linux-nextest-build"}),
+                ("gui", {"scope", "gui-linux-build"}),
+            ):
+                _, reports = self.gate_fixture(workflow=workflow, plan=push_plan)
+                reports_dir = root_dir / f"push-reports-{workflow}"
+                reports_dir.mkdir()
+                for idx, report in enumerate(reports):
+                    (reports_dir / f"r-{idx}").mkdir()
+                    (reports_dir / f"r-{idx}/report.json").write_text(json.dumps(report))
+                needs = {
+                    job: {"result": "success" if job in expected_success_jobs else "skipped"}
+                    for job in scope.JOB_GROUPS[workflow]
+                }
+                summary = reports_dir / "summary.md"
+                gate_env = {
+                    **push_env,
+                    "GITHUB_RUN_ID": "run",
+                    "GITHUB_RUN_ATTEMPT": "2",
+                    "NEEDS_JSON": json.dumps(needs),
+                    "GITHUB_STEP_SUMMARY": str(summary),
+                }
+                out = io.StringIO()
+                with (
+                    patch.dict(os.environ, gate_env),
+                    patch.object(gate, "ROOT", repo),
+                    patch.object(
+                        sys,
+                        "argv",
+                        [
+                            "ci-gate.py",
+                            "--local-macos",
+                            "--workflow",
+                            workflow,
+                            "--plan-file",
+                            str(push_plan_file),
+                            "--expected-plan-hash",
+                            push_plan["planHash"],
+                            "--slim-main-push",
+                            "--reports",
+                            str(reports_dir),
+                        ],
+                    ),
+                    contextlib.redirect_stdout(out),
+                ):
+                    rc = gate.main()
+                payload = json.loads(out.getvalue())
+                self.assertEqual(rc, 0, payload["failures"])
+                self.assertTrue(payload["verifiedByMergeQueue"])
+                self.assertIn("verified-by-merge-queue", summary.read_text())
+
+            # push(main) 在规则缺失、非管理员绕过、强推（before=000..）或非 main 分支时均 fail-closed 到全量。
+            for label, overrides, ev_override in (
+                ("untrusted-bypass", {"MERGE_QUEUE_RULESET": json.dumps(untrusted_detail)}, None),
+                ("non-main-ref", {"GITHUB_REF": "refs/heads/release"}, None),
+                ("initial-push", {}, {"before": "0" * 40, "after": rust_merge}),
+            ):
+                if ev_override is not None:
+                    event_file.write_text(json.dumps(ev_override))
+                else:
+                    event_file.write_text(json.dumps({"before": base, "after": rust_merge}))
+                with (
+                    self.subTest(push_fallback=label),
+                    patch.dict(os.environ, {**push_env, **overrides}),
+                ):
+                    fb_push = scope.repository_plan(repo, local_macos=True, slim_main_push=True)
+                    fb_push_gate = scope.repository_plan(repo, local_macos=True)
+                    self.assertEqual(fb_push["tiering"]["tier"], "local-macos")
+                    self.assertEqual(fb_push["planHash"], fb_push_gate["planHash"])
+                    self.assertTrue(all(i["executionTier"] == "pr-push" for i in fb_push["items"]))
+
+            # 工作流契约：ci.yml 与 gui.yml 默认开启 Linux 分层与 push(main) 瘦身，并保留 kill-switch。
+            for wf_name in ("ci", "gui"):
+                wf_text = (ROOT / f".github/workflows/{wf_name}.yml").read_text()
+                self.assertIn("DISABLE_MERGE_QUEUE_TIERING", wf_text)
+                self.assertIn("--merge-queue-linux-tiering", wf_text)
+                self.assertIn("--slim-main-push", wf_text)
+                self.assertIn('actor_type == "RepositoryRole"', wf_text)
+            ci_text = (ROOT / ".github/workflows/ci.yml").read_text()
+            self.assertIn(
+                "cargo test --no-run --locked --workspace --exclude areal-runtime-exec-native",
+                ci_text,
+            )
+            self.assertIn("needs.plan.outputs.host_matrix != '{\"include\":[]}'", ci_text)
+
+            # GUI-only push(main) 在 Verify 零活跃检查（host 跳过），GUI 仅运行 gui-linux-build。
+            scope.git(repo, "checkout", "--quiet", "--detach", gui_merge)
+            event_file.write_text(json.dumps({"before": base, "after": gui_merge}))
+            gui_push_env = {**push_env, "GITHUB_SHA": gui_merge}
+            with patch.dict(os.environ, gui_push_env):
+                gui_push_plan = scope.repository_plan(repo, local_macos=True, slim_main_push=True)
+            self.assertEqual(gui_push_plan["tiering"]["tier"], "main-cache-warm")
+            verify_active = [
+                i
+                for i in gui_push_plan["items"]
+                if i["group"] in scope.WORKFLOW_GROUPS["verify"] and i["executionTier"] == "pr-push"
+            ]
+            self.assertEqual(verify_active, [])
+            gui_active = {
+                i["id"]
+                for i in gui_push_plan["items"]
+                if i["group"] in scope.WORKFLOW_GROUPS["gui"] and i["executionTier"] == "pr-push"
+            }
+            self.assertTrue({"portable:desktop", "portable:ui", "portable:renderer"} <= gui_active)
+            verify_needs_gui_push = {
+                job: {"result": "success" if job == "plan" else "skipped"}
+                for job in scope.JOB_GROUPS["verify"]
+            }
+            self.assertEqual(
+                gate.validate_jobs(
+                    gui_push_plan, "verify", verify_needs_gui_push, event_name="push"
+                ),
+                [],
+            )
+
+            # ci-gate.py 在 merge_group 下收到 --merge-queue-linux-tiering 或 --slim-main-push 必须拒绝。
+            scope.git(repo, "checkout", "--quiet", "--detach", rust_merge)
+            event_file.write_text(
+                json.dumps({"merge_group": {"base_sha": base, "head_sha": rust_merge}})
+            )
+            for forbidden_flag in ("--merge-queue-linux-tiering", "--slim-main-push"):
+                out_mg = io.StringIO()
+                with (
+                    patch.dict(
+                        os.environ,
+                        {
+                            **push_env,
+                            "GITHUB_EVENT_NAME": "merge_group",
+                            "GITHUB_RUN_ID": "run",
+                            "GITHUB_RUN_ATTEMPT": "1",
+                            "NEEDS_JSON": json.dumps(
+                                {job: {"result": "skipped"} for job in scope.JOB_GROUPS["verify"]}
+                            ),
+                        },
+                    ),
+                    patch.object(gate, "ROOT", repo),
+                    patch.object(
+                        sys,
+                        "argv",
+                        [
+                            "ci-gate.py",
+                            "--local-macos",
+                            "--workflow",
+                            "verify",
+                            forbidden_flag,
+                            "--reports",
+                            str(root_dir / "empty-mg"),
+                        ],
+                    ),
+                    contextlib.redirect_stdout(out_mg),
+                ):
+                    self.assertEqual(gate.main(), 1)
+                self.assertTrue(
+                    any("forbidden" in err for err in json.loads(out_mg.getvalue())["failures"])
+                )
+
+    def test_wave1c_pr_deferred_checks_never_disappear_from_merge_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root_dir = Path(directory)
+            repo = self._init_temp_repo(root_dir / "repo")
+            base = scope.git(repo, "rev-parse", "HEAD").decode().strip()
+
+            headgreen_rules = copy.deepcopy(self.queue_rules())
+            headgreen_rules[3]["parameters"]["grouping_strategy"] = "HEADGREEN"
+            unknown_bypass_detail = {
+                k: v
+                for k, v in {
+                    **self.queue_detail(),
+                    "rules": [
+                        {k: v for k, v in r.items() if k in ("type", "parameters")}
+                        for r in headgreen_rules
+                    ],
+                }.items()
+                if k != "bypass_actors"
+            }
+
+            def commit_files(branch, files):
+                scope.git(repo, "checkout", "-qb", branch, base)
+                for rel_path, content in files.items():
+                    target = repo / rel_path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(content)
+                    scope.git(repo, "add", rel_path)
+                scope.git(repo, "commit", "-qm", branch)
+                return scope.git(repo, "rev-parse", "HEAD").decode().strip()
+
+            def active_ids(plan):
+                return {
+                    item["id"]
+                    for item in plan["items"]
+                    if item.get("executionTier", "pr-push") == "pr-push"
+                }
+
+            def deferred_ids(plan):
+                return {
+                    item["id"]
+                    for item in plan["items"]
+                    if item.get("executionTier") == "merge-queue"
+                }
+
+            def paired_plans(branch, files, *, labels=()):
+                head = commit_files(branch, files)
+                merge = self.merge_checkout(repo, base, head)
+                event_file = root_dir / f"event-{branch}.json"
+                pr_payload = {
+                    "pull_request": {
+                        "number": 42,
+                        "labels": [{"name": name} for name in labels],
+                        "base": {
+                            "sha": base,
+                            "ref": "main",
+                            "repo": {"full_name": "owner/repo", "id": 101},
+                        },
+                        "head": {
+                            "sha": head,
+                            "repo": {"full_name": "owner/repo", "id": 101, "fork": False},
+                        },
+                    }
+                }
+                event_file.write_text(json.dumps(pr_payload))
+                pr_env = {
+                    **self.pr_environment(event_file, merge),
+                    "MERGE_QUEUE_RULES": json.dumps(headgreen_rules),
+                    "MERGE_QUEUE_RULESET": json.dumps(unknown_bypass_detail),
+                }
+                with patch.dict(os.environ, pr_env):
+                    base_pr = scope.repository_plan(repo, local_macos=True)
+                    head_pr = scope.repository_plan(
+                        repo, local_macos=True, merge_queue_linux_tiering=True
+                    )
+                mg_event_file = root_dir / f"mg-{branch}.json"
+                mg_event_file.write_text(
+                    json.dumps({"merge_group": {"base_sha": base, "head_sha": merge}})
+                )
+                mg_env = {
+                    **pr_env,
+                    "GITHUB_EVENT_PATH": str(mg_event_file),
+                    "GITHUB_EVENT_NAME": "merge_group",
+                    "GITHUB_REF": "refs/heads/gh-readonly-queue/main/pr-77",
+                }
+                with patch.dict(os.environ, mg_env):
+                    mq = scope.repository_plan(
+                        repo, local_macos=True, merge_queue_linux_tiering=True
+                    )
+                return base_pr, head_pr, mq
+
+            # 1. ActivityIcon.tsx + run-macos 标签：PR 独有扩展不得推迟，零检查消失。
+            base_pr, head_pr, mq = paired_plans(
+                "gui-run-macos",
+                {"clients/gui/renderer/src/ActivityIcon.tsx": "export const icon = 1;\n"},
+                labels=("run-macos",),
+            )
+            self.assertEqual(head_pr["tiering"]["tier"], "local-macos")
+            self.assertFalse(head_pr["tiering"]["enabled"])
+            self.assertEqual(head_pr["tiering"]["fallbackReason"], "pr-expanded-checks")
+            self.assertEqual(deferred_ids(head_pr), set())
+            self.assertLessEqual(active_ids(base_pr), active_ids(head_pr) | active_ids(mq))
+            self.assertTrue(active_ids(base_pr) - active_ids(mq))
+            # 即使伪造 pr-linux 计划，ci-gate.tiering_permitted 也必须拒绝（推迟项不在 MQ 中）。
+            crafted = copy.deepcopy(head_pr)
+            for item in crafted["items"]:
+                if scope.is_linux_deferred_item(item):
+                    item["executionTier"] = "merge-queue"
+            crafted_deferred = [i for i in crafted["items"] if scope.is_linux_deferred_item(i)]
+            crafted["tiering"] = {
+                "enabled": True,
+                "tier": "pr-linux",
+                "deferredGroups": sorted({i["group"] for i in crafted_deferred}),
+                "deferredItems": sorted(
+                    i["id"] for i in crafted_deferred if i["id"] in scope.DEFERRED_LINUX_ITEM_IDS
+                ),
+                "reason": "pr-linux",
+                "fallbackReason": None,
+                "governanceProof": head_pr["tiering"]["governanceProof"],
+            }
+            with patch.object(gate, "ROOT", repo):
+                self.assertFalse(gate.tiering_permitted(crafted, event_name="pull_request"))
+
+            # 2. 无标签 actions.ts + clients/gui/design-system/README.md：PR-only GUI 扩展不得推迟，零检查消失。
+            base_pr, head_pr, mq = paired_plans(
+                "nsh-plus-gui-readme",
+                {
+                    "clients/nsh/app-shell/actions.ts": "export const action = 1;\n",
+                    "clients/gui/design-system/README.md": "# Design System\n",
+                },
+            )
+            self.assertEqual(head_pr["tiering"]["tier"], "local-macos")
+            self.assertFalse(head_pr["tiering"]["enabled"])
+            self.assertEqual(head_pr["tiering"]["fallbackReason"], "pr-only-deferred-checks")
+            self.assertEqual(deferred_ids(head_pr), set())
+            self.assertLessEqual(active_ids(base_pr), active_ids(head_pr) | active_ids(mq))
+            self.assertTrue(
+                {"gui-portable", "linux-core-contracts", "relay-contracts"} <= active_ids(head_pr)
+            )
+            self.assertTrue(active_ids(base_pr) - active_ids(mq))
+            crafted_gui = copy.deepcopy(head_pr)
+            for item in crafted_gui["items"]:
+                if scope.is_linux_deferred_item(item):
+                    item["executionTier"] = "merge-queue"
+            crafted_gui_def = [i for i in crafted_gui["items"] if scope.is_linux_deferred_item(i)]
+            crafted_gui["tiering"] = {
+                "enabled": True,
+                "tier": "pr-linux",
+                "deferredGroups": sorted({i["group"] for i in crafted_gui_def}),
+                "deferredItems": sorted(
+                    i["id"] for i in crafted_gui_def if i["id"] in scope.DEFERRED_LINUX_ITEM_IDS
+                ),
+                "reason": "pr-linux",
+                "fallbackReason": None,
+                "governanceProof": head_pr["tiering"]["governanceProof"],
+            }
+            with patch.object(gate, "ROOT", repo):
+                self.assertFalse(gate.tiering_permitted(crafted_gui, event_name="pull_request"))
+
+            # 3. 普通同仓 Rust / GUI PR 仍正常启用 pr-linux，且每个推迟 ID 均被 MQ 活跃集覆盖。
+            for branch, files in (
+                ("ordinary-rust", {"core/engine/src/lib.rs": "pub fn ok() -> u32 { 1 }\n"}),
+                (
+                    "ordinary-gui",
+                    {"clients/gui/renderer/src/ActivityIcon.tsx": "export const icon = 2;\n"},
+                ),
+            ):
+                with self.subTest(ordinary_pr=branch):
+                    base_pr, head_pr, mq = paired_plans(branch, files)
+                    self.assertEqual(head_pr["tiering"]["tier"], "pr-linux")
+                    self.assertTrue(head_pr["tiering"]["enabled"])
+                    self.assertTrue(deferred_ids(head_pr))
+                    self.assertLessEqual(deferred_ids(head_pr), active_ids(mq))
+                    self.assertLessEqual(active_ids(base_pr), active_ids(head_pr) | active_ids(mq))
+                    with patch.object(gate, "ROOT", repo):
+                        self.assertTrue(gate.tiering_permitted(head_pr, event_name="pull_request"))
+
+            # 4. 普通纯 NSH PR 无可推迟重型项，同样零检查消失。
+            base_pr, head_pr, mq = paired_plans(
+                "ordinary-nsh",
+                {"clients/nsh/app-shell/actions.ts": "export const action = 2;\n"},
+            )
+            self.assertEqual(head_pr["tiering"]["tier"], "local-macos")
+            self.assertEqual(head_pr["tiering"]["fallbackReason"], "no-deferrable-linux-checks")
+            self.assertEqual(deferred_ids(head_pr), set())
+            self.assertLessEqual(active_ids(base_pr), active_ids(head_pr) | active_ids(mq))
+
+    def test_wave1c_transient_ruleset_outage_full_fallback_vs_reduced_fail_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root_dir = Path(directory)
+            repo = self._init_temp_repo(root_dir / "repo")
+            base = scope.git(repo, "rev-parse", "HEAD").decode().strip()
+
+            scope.git(repo, "checkout", "-qb", "rust-change", base)
+            target = repo / "core/engine/src/lib.rs"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("pub fn resilient() -> u32 { 42 }\n")
+            scope.git(repo, "add", "core/engine/src/lib.rs")
+            scope.git(repo, "commit", "-qm", "rust change")
+            rust_head = scope.git(repo, "rev-parse", "HEAD").decode().strip()
+            rust_merge = self.merge_checkout(repo, base, rust_head)
+
+            headgreen_rules = copy.deepcopy(self.queue_rules())
+            headgreen_rules[3]["parameters"]["grouping_strategy"] = "HEADGREEN"
+            base_detail = {
+                **self.queue_detail(),
+                "rules": [
+                    {k: v for k, v in r.items() if k in ("type", "parameters")}
+                    for r in headgreen_rules
+                ],
+            }
+            unknown_bypass_detail = {k: v for k, v in base_detail.items() if k != "bypass_actors"}
+
+            pr_event = root_dir / "pr-event.json"
+            pr_event.write_text(
+                json.dumps(
+                    {
+                        "pull_request": {
+                            "number": 42,
+                            "base": {
+                                "sha": base,
+                                "ref": "main",
+                                "repo": {"full_name": "owner/repo", "id": 101},
+                            },
+                            "head": {
+                                "sha": rust_head,
+                                "repo": {"full_name": "owner/repo", "id": 101, "fork": False},
+                            },
+                        }
+                    }
+                )
+            )
+            push_event = root_dir / "push-event.json"
+            push_event.write_text(json.dumps({"before": base, "after": rust_merge}))
+
+            pr_base_env = {
+                **self.pr_environment(pr_event, rust_merge),
+                "MERGE_QUEUE_RULES": json.dumps(headgreen_rules),
+                "MERGE_QUEUE_RULESET": json.dumps(unknown_bypass_detail),
+            }
+            push_base_env = {
+                "GITHUB_EVENT_PATH": str(push_event),
+                "GITHUB_EVENT_NAME": "push",
+                "GITHUB_REPOSITORY": "owner/repo",
+                "GITHUB_REF": "refs/heads/main",
+                "GITHUB_SHA": rust_merge,
+                "MERGE_QUEUE_RULES": json.dumps(headgreen_rules),
+                "MERGE_QUEUE_RULESET": json.dumps(unknown_bypass_detail),
+            }
+
+            def run_gate(plan, workflow, env, *, plan_file, extra_args, reports_dir):
+                active_groups = {
+                    i["group"]
+                    for i in plan["items"]
+                    if i.get("executionTier", "pr-push") == "pr-push"
+                }
+                full_container = scope.plan_requires_full_container(
+                    plan, env.get("GITHUB_EVENT_NAME")
+                )
+                needs = {}
+                for job, groups in scope.JOB_GROUPS[workflow].items():
+                    if job in {"container", "container-full"}:
+                        selected = bool(groups & active_groups) and (
+                            (job == "container-full") == full_container
+                        )
+                    else:
+                        selected = groups is None or bool(groups & active_groups)
+                    needs[job] = {"result": "success" if selected else "skipped"}
+                gate_env = {
+                    **env,
+                    "GITHUB_RUN_ID": "run",
+                    "GITHUB_RUN_ATTEMPT": "2",
+                    "NEEDS_JSON": json.dumps(needs),
+                }
+                out = io.StringIO()
+                with (
+                    patch.dict(os.environ, gate_env),
+                    patch.object(gate, "ROOT", repo),
+                    patch.object(
+                        sys,
+                        "argv",
+                        [
+                            "ci-gate.py",
+                            "--local-macos",
+                            "--workflow",
+                            workflow,
+                            "--plan-file",
+                            str(plan_file),
+                            "--expected-plan-hash",
+                            plan["planHash"],
+                            *extra_args,
+                            "--reports",
+                            str(reports_dir),
+                        ],
+                    ),
+                    contextlib.redirect_stdout(out),
+                ):
+                    rc = gate.main()
+                return rc, json.loads(out.getvalue())
+
+            def write_reports(plan, workflow, tag):
+                _, reports = self.gate_fixture(workflow=workflow, plan=plan)
+                reports_dir = root_dir / f"reports-{tag}-{workflow}"
+                reports_dir.mkdir()
+                for idx, report in enumerate(reports):
+                    (reports_dir / f"r-{idx}").mkdir()
+                    (reports_dir / f"r-{idx}/report.json").write_text(json.dumps(report))
+                return reports_dir
+
+            # 方向 1：plan 时 Rulesets detail API 瞬断（全量回落）-> gate 时 API 恢复，PR 与 push(main) 双门禁均须通过。
+            for label, healthy_env in (("pull_request", pr_base_env), ("push_main", push_base_env)):
+                outage_env = {**healthy_env, "MERGE_QUEUE_RULESET": "{}"}
+                with patch.dict(os.environ, outage_env):
+                    full_plan = scope.repository_plan(
+                        repo,
+                        local_macos=True,
+                        merge_queue_linux_tiering=True,
+                        slim_main_push=True,
+                    )
+                self.assertEqual(full_plan["tiering"]["tier"], "local-macos")
+                self.assertFalse(full_plan["tiering"]["enabled"])
+                self.assertEqual(full_plan["tiering"]["fallbackReason"], "ruleset-unavailable")
+                self.assertTrue(all(i["executionTier"] == "pr-push" for i in full_plan["items"]))
+
+                # 确认 API 恢复后独立重算出的原始哈希确实不同（复现原 P1-2 条件）。
+                with patch.dict(os.environ, healthy_env):
+                    recovered_plan = scope.repository_plan(repo, local_macos=True)
+                self.assertNotEqual(full_plan["planHash"], recovered_plan["planHash"])
+
+                plan_file = root_dir / f"full-{label}.json"
+                plan_file.write_text(json.dumps(full_plan))
+                for workflow in ("verify", "gui"):
+                    reports_dir = write_reports(full_plan, workflow, f"full-{label}")
+                    with self.subTest(
+                        direction="outage-to-recovery", event=label, workflow=workflow
+                    ):
+                        rc, payload = run_gate(
+                            full_plan,
+                            workflow,
+                            healthy_env,
+                            plan_file=plan_file,
+                            extra_args=(),
+                            reports_dir=reports_dir,
+                        )
+                        self.assertEqual(rc, 0, payload["failures"])
+                        self.assertEqual(payload["planHash"], full_plan["planHash"])
+
+                    # 篡改全量计划中的任何检查项（即使重算嵌入 planHash）仍必须 fail-closed。
+                    tampered = copy.deepcopy(full_plan)
+                    tampered["items"] = [i for i in tampered["items"] if i["id"] != "format"]
+                    tampered["planHash"] = scope.canonical_plan_hash(tampered)
+                    tampered_file = root_dir / f"tampered-{label}-{workflow}.json"
+                    tampered_file.write_text(json.dumps(tampered))
+                    rc_tampered, payload_tampered = run_gate(
+                        tampered,
+                        workflow,
+                        healthy_env,
+                        plan_file=tampered_file,
+                        extra_args=(),
+                        reports_dir=reports_dir,
+                    )
+                    self.assertEqual(rc_tampered, 1)
+                    self.assertTrue(
+                        any(
+                            "differs from recomputed planHash" in f
+                            for f in payload_tampered["failures"]
+                        )
+                    )
+
+            # 方向 2：plan 时健康（缩减计划 pr-linux / main-cache-warm）-> gate 时 API 故障/证明丢失，双门禁均须 fail-closed。
+            for label, healthy_env, expected_tier, gate_flag in (
+                ("pull_request", pr_base_env, "pr-linux", "--merge-queue-linux-tiering"),
+                ("push_main", push_base_env, "main-cache-warm", "--slim-main-push"),
+            ):
+                with patch.dict(os.environ, healthy_env):
+                    reduced_plan = scope.repository_plan(
+                        repo,
+                        local_macos=True,
+                        merge_queue_linux_tiering=(label == "pull_request"),
+                        slim_main_push=(label == "push_main"),
+                    )
+                self.assertEqual(reduced_plan["tiering"]["tier"], expected_tier)
+                self.assertTrue(reduced_plan["tiering"]["enabled"])
+                plan_file = root_dir / f"reduced-{label}.json"
+                plan_file.write_text(json.dumps(reduced_plan))
+                outage_env = {**healthy_env, "MERGE_QUEUE_RULESET": "{}"}
+                for workflow in ("verify", "gui"):
+                    reports_dir = write_reports(reduced_plan, workflow, f"reduced-{label}")
+                    with self.subTest(
+                        direction="reduced-to-outage", event=label, workflow=workflow
+                    ):
+                        rc, payload = run_gate(
+                            reduced_plan,
+                            workflow,
+                            outage_env,
+                            plan_file=plan_file,
+                            extra_args=(gate_flag,),
+                            reports_dir=reports_dir,
+                        )
+                        self.assertEqual(rc, 1)
+                        self.assertTrue(
+                            any("live queue proof" in err for err in payload["failures"])
+                        )
+                        # 即使省去缩减参数，缩减计划也绝不能走全量诊断宽容路径。
+                        rc_no_flag, payload_no_flag = run_gate(
+                            reduced_plan,
+                            workflow,
+                            outage_env,
+                            plan_file=plan_file,
+                            extra_args=(),
+                            reports_dir=reports_dir,
+                        )
+                        self.assertEqual(rc_no_flag, 1)
+                        self.assertTrue(
+                            any(
+                                "differs from recomputed planHash" in err
+                                for err in payload_no_flag["failures"]
+                            )
+                        )
 
 
 class PreflightExecution(unittest.TestCase):

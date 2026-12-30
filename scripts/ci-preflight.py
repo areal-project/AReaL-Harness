@@ -66,6 +66,9 @@ def progress(plan, report):
     has_deferred = any(item.get("executionTier") == "merge-queue" for item in plan["items"]) or any(
         result.get("status") == "deferred-to-merge-queue" for result in report["results"]
     )
+    has_verified_mq = any(
+        item.get("executionTier") == "verified-by-merge-queue" for item in plan["items"]
+    ) or any(result.get("status") == "verified-by-merge-queue" for result in report["results"])
     state_names = (
         "passed",
         "failed",
@@ -75,6 +78,7 @@ def progress(plan, report):
         "invalidated",
         "cancelled",
         *(("deferred-to-merge-queue",) if has_deferred else ()),
+        *(("verified-by-merge-queue",) if has_verified_mq else ()),
     )
     states = {name: [] for name in state_names}
     results = {result["id"]: result for result in report["results"]}
@@ -90,6 +94,8 @@ def progress(plan, report):
             if report.get("activeItem") == name
             else "deferred-to-merge-queue"
             if item.get("executionTier") == "merge-queue"
+            else "verified-by-merge-queue"
+            if item.get("executionTier") == "verified-by-merge-queue"
             else "pending"
         )
         if status == "passed" and report["status"] == "invalidated":
@@ -109,6 +115,7 @@ def progress(plan, report):
                     "running",
                     "pending",
                     *(("deferred-to-merge-queue",) if has_deferred else ()),
+                    *(("verified-by-merge-queue",) if has_verified_mq else ()),
                 )
                 if states[name] or report["status"] == name
             ),

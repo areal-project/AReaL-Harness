@@ -16,6 +16,7 @@ STATUSES = {
     "invalidated",
     "cancelled",
     "deferred-to-merge-queue",
+    "verified-by-merge-queue",
 }
 FACT_STATUSES = {"passed", "failed", "blocked", "pending"}
 
@@ -202,13 +203,34 @@ def deferred_items(plan, groups=None):
     ]
 
 
+def verified_by_merge_queue_items(plan, groups=None):
+    """列出 push(main) 缓存预热模式下由 merge_group 已验过的全部检查 ID。"""
+    return [
+        {
+            "id": item["id"],
+            "group": item["group"],
+            "status": "verified-by-merge-queue",
+            "executionTier": "verified-by-merge-queue",
+        }
+        for item in plan["items"]
+        if item.get("executionTier") == "verified-by-merge-queue"
+        and (groups is None or item["group"] in groups)
+    ]
+
+
 def summarize(plan, results, report_status, identity, *, allow_earlier_attempt=False):
     by_id = indexed(results, "result")
     planned = indexed(plan.get("items", []), "planned check")
     for check, result in by_id.items():
-        deferred = planned.get(check, {}).get("executionTier") == "merge-queue"
+        tier = planned.get(check, {}).get("executionTier", "pr-push")
+        deferred = tier == "merge-queue"
+        verified_mq = tier == "verified-by-merge-queue"
         if deferred != (result.get("status") == "deferred-to-merge-queue") or (
             deferred and (result.get("exitCode") is not None or result.get("journeyEvidence"))
+        ):
+            raise ValueError("result contradicts the planned execution tier: " + check)
+        if verified_mq != (result.get("status") == "verified-by-merge-queue") or (
+            verified_mq and (result.get("exitCode") is not None or result.get("journeyEvidence"))
         ):
             raise ValueError("result contradicts the planned execution tier: " + check)
     journeys = []
@@ -222,8 +244,18 @@ def summarize(plan, results, report_status, identity, *, allow_earlier_attempt=F
             for check in required
             if check not in by_id and planned.get(check, {}).get("executionTier") == "merge-queue"
         ]
+        verified_mq_checks = [
+            check
+            for check in required
+            if check not in by_id
+            and planned.get(check, {}).get("executionTier") == "verified-by-merge-queue"
+        ]
         missing = [
-            check for check in required if check not in by_id and check not in deferred_checks
+            check
+            for check in required
+            if check not in by_id
+            and check not in deferred_checks
+            and check not in verified_mq_checks
         ]
         states = []
         reasons = []
@@ -246,6 +278,9 @@ def summarize(plan, results, report_status, identity, *, allow_earlier_attempt=F
         if deferred_checks:
             states.append("deferred-to-merge-queue")
             reasons.extend(f"deferred to merge queue: {check}" for check in deferred_checks)
+        if verified_mq_checks:
+            states.append("verified-by-merge-queue")
+            reasons.extend(f"verified by merge queue: {check}" for check in verified_mq_checks)
         if missing:
             states.append("pending")
             reasons.extend(f"missing check: {check}" for check in missing)
@@ -288,11 +323,28 @@ def summarize(plan, results, report_status, identity, *, allow_earlier_attempt=F
                     owner is None
                     and planned.get(contract["check"], {}).get("executionTier") == "merge-queue"
                 )
-                fact_state = "deferred-to-merge-queue" if owner_deferred else "pending"
+                owner_verified_mq = (
+                    owner is not None and owner.get("status") == "verified-by-merge-queue"
+                ) or (
+                    owner is None
+                    and planned.get(contract["check"], {}).get("executionTier")
+                    == "verified-by-merge-queue"
+                )
+                fact_state = (
+                    "deferred-to-merge-queue"
+                    if owner_deferred
+                    else "verified-by-merge-queue"
+                    if owner_verified_mq
+                    else "pending"
+                )
                 states.append(fact_state)
                 if owner_deferred:
                     reasons.append(
                         "business evidence deferred to merge queue: " + contract["check"]
+                    )
+                elif owner_verified_mq:
+                    reasons.append(
+                        "business evidence verified by merge queue: " + contract["check"]
                     )
                 else:
                     reasons.append("business evidence unavailable: " + contract["check"])
@@ -302,7 +354,7 @@ def summarize(plan, results, report_status, identity, *, allow_earlier_attempt=F
                         for fact in contract["terminalFacts"]
                     ]
                 }
-        # 严格保持异常/未完成状态优先级高于 deferred-to-merge-queue，永不把推迟伪装成 passed。
+        # 严格保持异常/未完成状态优先级高于 deferred-to-merge-queue / verified-by-merge-queue，永不把未运行伪装成 passed。
         status = next(
             (
                 state
@@ -314,6 +366,7 @@ def summarize(plan, results, report_status, identity, *, allow_earlier_attempt=F
                     "running",
                     "pending",
                     "deferred-to-merge-queue",
+                    "verified-by-merge-queue",
                 )
                 if state in states
             ),
@@ -322,6 +375,10 @@ def summarize(plan, results, report_status, identity, *, allow_earlier_attempt=F
         all_deferred = sorted(
             set(deferred_checks)
             | {row["id"] for row in observed if row.get("status") == "deferred-to-merge-queue"}
+        )
+        all_verified_mq = sorted(
+            set(verified_mq_checks)
+            | {row["id"] for row in observed if row.get("status") == "verified-by-merge-queue"}
         )
         journey_row = {
             "id": name,
@@ -334,6 +391,8 @@ def summarize(plan, results, report_status, identity, *, allow_earlier_attempt=F
         }
         if all_deferred:
             journey_row["deferredChecks"] = all_deferred
+        if all_verified_mq:
+            journey_row["verifiedByMergeQueueChecks"] = all_verified_mq
         journeys.append(journey_row)
     return journeys
 
@@ -354,10 +413,12 @@ def build(plan, report):
         if report["platform"] not in planned[result["id"]]["platforms"]:
             raise ValueError("verification evidence uses the wrong platform: " + result["id"])
     deferred = deferred_items(plan)
+    verified_mq = verified_by_merge_queue_items(plan)
     return {
         "schemaVersion": 1,
         "source": dict(identity),
         **({"deferredToMergeQueue": deferred} if deferred else {}),
+        **({"verifiedByMergeQueue": verified_mq} if verified_mq else {}),
         "platform": report["platform"],
         "journeys": summarize(plan, report["results"], report["status"], identity),
         "authorities": sorted(
