@@ -4,7 +4,7 @@ import { composerFileDrop, prepareFiles, type ComposerFiles } from "./composer/f
 import { useLayerEntry } from "../../ui-kit/layerStack";
 import { composerSuggestions } from "./composer/suggestions";
 import { statusText, tr } from "../../shared/i18n";
-import { SessionBridge } from "areal-nsh-native";
+import { SessionBridge } from "../../shared/sessionStateRuntime";
 import { Text, View, cleanup, colorScheme, computed, effect, signal, untracked, type ViewRef } from "nsh";
 import { windowState } from "nsh/desktop";
 import { Button as BaseButton } from "nsh/base";
