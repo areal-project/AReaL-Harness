@@ -242,7 +242,7 @@ class JourneySelection(unittest.TestCase):
                     & ids
                 )
                 checks.prepare_push(ROOT, plan)
-                for phase in ("contracts", "commit", "push"):
+                for phase in ("contracts", "commit"):
                     selected = {item["id"] for item in checks.select_checks(plan, phase, {})}
                     self.assertIn("nsh-typecheck", selected)
                     self.assertFalse(
@@ -250,7 +250,11 @@ class JourneySelection(unittest.TestCase):
                         & selected
                     )
                 push_ids = {item["id"] for item in checks.select_checks(plan, "push", {})}
-                self.assertIn("push-smoke:nsh", push_ids)
+                self.assertTrue(
+                    {"push-public-hygiene", "architecture-boundary", "nsh-version"} <= push_ids
+                )
+                self.assertNotIn("push-smoke:nsh", push_ids)
+                self.assertNotIn("nsh-typecheck", push_ids)
 
         # 纯 GUI 渲染器改动只触发 gui，不触发 nsh_typecheck。
         gui_imp = scope.impact(["clients/gui/renderer/src/App.tsx"])

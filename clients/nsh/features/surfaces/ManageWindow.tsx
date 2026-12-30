@@ -1,4 +1,4 @@
-import { tr, uiLocale } from "../../shared/i18n";
+import { tr } from "../../shared/i18n";
 import { platform } from "os";
 import { Text, View, WebView, cleanup, colorScheme, signal, type WebViewRef } from "nsh";
 import { TitleBar } from "nsh/base";
@@ -73,24 +73,15 @@ export type ScopedReconcileDelivery = ScopedPendingUnknownRecord & {
 
 export type ModeAWindowRole = "main_slot" | "child_window";
 
-export type ScopedOpenSourceHint =
-  | {
-      type: "hint:openSource";
-      sourceSurface: "tasks";
-      kind: "taskRun";
-      sourceProjectId: string;
-      taskId: string;
-      runId?: string;
-      routeEpoch: number;
-    }
-  | {
-      type: "hint:openSource";
-      sourceSurface: "bots";
-      kind: "botWatch";
-      botId: string;
-      watchId: string;
-      routeEpoch: number;
-    };
+export type ScopedOpenSourceHint = {
+  type: "hint:openSource";
+  sourceSurface: "tasks";
+  kind: "taskRun";
+  sourceProjectId: string;
+  taskId: string;
+  runId?: string;
+  routeEpoch: number;
+};
 
 const OPEN_SOURCE_FORBIDDEN_KEYS = new Set([
   "projectId",
@@ -109,14 +100,6 @@ const OPEN_SOURCE_TASK_KEYS = new Set([
   "sourceProjectId",
   "taskId",
   "runId",
-  "routeEpoch",
-]);
-const OPEN_SOURCE_BOT_KEYS = new Set([
-  "type",
-  "sourceSurface",
-  "kind",
-  "botId",
-  "watchId",
   "routeEpoch",
 ]);
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
@@ -177,20 +160,6 @@ export function parseOpenSourceHint(raw: string): ScopedOpenSourceHint | null {
       kind: "taskRun",
       sourceProjectId: obj.sourceProjectId,
       taskId: obj.taskId,
-      routeEpoch,
-    };
-  }
-  if (obj.sourceSurface === "bots" && obj.kind === "botWatch") {
-    for (const key of keys) {
-      if (!OPEN_SOURCE_BOT_KEYS.has(key)) return null;
-    }
-    if (!isSafeHintId(obj.botId) || !isSafeHintId(obj.watchId)) return null;
-    return {
-      type: "hint:openSource",
-      sourceSurface: "bots",
-      kind: "botWatch",
-      botId: obj.botId,
-      watchId: obj.watchId,
       routeEpoch,
     };
   }
@@ -550,8 +519,6 @@ function surfaceTitle(target: ManageSurfaceTarget): string {
       return "AReaL " + tr("Settings");
     case "tasks":
       return "AReaL " + tr("Tasks");
-    case "bots":
-      return "AReaL Bots";
     case "trajectory":
       return "AReaL " + tr("Trajectory");
   }
@@ -918,26 +885,6 @@ export class ManageWindowSession {
   reload(): void {
     if (this.closed || !this.webViewRef) return;
     this.webViewRef.reload();
-  }
-
-  // WebView 使用独立存储。沿用 GUI 偏好订阅，避免重载或改变限域票绑定的精确 URL。
-  deliverLocale(): void {
-    if (this.target.surface !== "bots" || this.closed || this.getStatus() !== "ready" ||
-        !this.isParentCurrent() || this.committedUrl !== this.expectedUrl || !this.webViewRef) return;
-    const script = `(function(){
-      if(window.top!==window||window.location.href!==${JSON.stringify(this.expectedUrl)})return;
-      const key="areal-gui:application-preferences";
-      let prefs={};
-      try{prefs=JSON.parse(localStorage.getItem(key)||"{}")}catch{}
-      const newValue=JSON.stringify({...prefs,locale:${JSON.stringify(uiLocale())}});
-      try{localStorage.setItem(key,newValue)}catch{}
-      window.dispatchEvent(new StorageEvent("storage",{key,newValue}));
-    })();`;
-    try {
-      this.webViewRef.injectJavaScript(script);
-    } catch {
-      // 导航中旧视图可能已释放。下一次文档就绪会重新发送当前语言。
-    }
   }
 
   observeSettingsContent(): void {
@@ -1637,8 +1584,7 @@ export class ManageWindowSession {
       }
       this.ticketDeliveredForLoad = true;
       this.setStatus("ready");
-      this.deliverLocale();
-      if (this.routeEpoch > 0 && (this.target.surface === "tasks" || this.target.surface === "bots")) {
+      if (this.routeEpoch > 0 && this.target.surface === "tasks") {
         this.deliverRouteEpoch();
       }
       const pref = this.getAppearance?.();
@@ -1966,12 +1912,6 @@ export function ManageWindow(props: ManageWindowProps) {
                 active={session.target.surface === "tasks"}
                 onPress={() => props.onSwitchSurface("tasks")}
               />
-              <SurfaceButton
-                label="Bots"
-                testID="manage.switch.bots"
-                active={session.target.surface === "bots"}
-                onPress={() => props.onSwitchSurface("bots")}
-              />
               {props.canTrajectory && (
                 <SurfaceButton
                   label={tr("Trajectory")}
@@ -2085,7 +2025,6 @@ export function ManageUnavailableCard(props: {
   const title: Record<ManageSurface, string> = {
     settings: tr("Settings unavailable"),
     tasks: tr("Tasks unavailable"),
-    bots: tr("Bots unavailable"),
     trajectory: tr("Trajectory unavailable"),
   };
   const palette = surfacePalette(colorScheme());

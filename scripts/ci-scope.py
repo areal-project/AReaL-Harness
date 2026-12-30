@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tomllib
 
@@ -259,6 +260,28 @@ RUST_TEST_SHARDS = [
         "archive_file": "target/ci/runtime-tests.tar.zst",
     },
 ]
+PORTABLE_RUST_PACKAGES = frozenset(
+    package for shard in RUST_TEST_SHARDS for package in shard["packages"]
+)
+ALL_RUST_TEST_SHARD_NAMES = frozenset(shard["shard"] for shard in RUST_TEST_SHARDS)
+NEXTEST_ARCHIVE_ORDER = ("engine", "host", "runtime")
+NEXTEST_ARCHIVE_FILES = {
+    "engine": "target/ci/engine-tests.tar.zst",
+    "host": "target/ci/host-tests.tar.zst",
+    "runtime": "target/ci/runtime-tests.tar.zst",
+}
+NEXTEST_ARCHIVE_DEFAULT_PACKAGES = {
+    archive: tuple(
+        dict.fromkeys(
+            pkg
+            for shard in RUST_TEST_SHARDS
+            if shard["archive"] == archive
+            for pkg in shard["packages"]
+        )
+    )
+    for archive in NEXTEST_ARCHIVE_ORDER
+}
+_NEXTEST_FILTER_PACKAGE_RE = re.compile(r"package\(([^)]+)\)")
 
 # 跨平台 Harness / Desktop API / Workgroup / Replay 集成拆为三片在 Linux 原生 bwrap 环境并行执行。
 LINUX_INTEGRATION_SHARDS = [
@@ -2980,6 +3003,123 @@ def rust_test_matrix(plan):
     return {"include": include}
 
 
+def _extract_nextest_filter_packages(command):
+    if not isinstance(command, list):
+        return []
+    for idx, token in enumerate(command):
+        if token == "-E" and idx + 1 < len(command):
+            return _NEXTEST_FILTER_PACKAGE_RE.findall(str(command[idx + 1]))
+    return []
+
+
+def nextest_build_plan(plan):
+    """根据共享计划推导 linux-nextest-build 的打包范围：窄范围按 -p 与活跃归档裁剪，全量/主干保底 --workspace。"""
+    active_items = [
+        item for item in plan["items"] if item.get("executionTier", "pr-push") == "pr-push"
+    ]
+    items_by_id = {item["id"]: item for item in active_items}
+    matrix = rust_test_matrix(plan)["include"]
+    if not matrix:
+        return {
+            "mode": "none",
+            "archives": [],
+            "packages": [],
+            "selectedPackages": [],
+            "archivePackages": {},
+            "archiveFiles": {},
+            "faultMatrixPackages": {},
+            "shards": [],
+            "needEngine": False,
+            "needHost": False,
+            "needRuntime": False,
+        }
+
+    shard_entries = []
+    selected_packages: set[str] = set()
+    archive_packages: dict[str, set[str]] = {}
+    fault_matrix_packages: dict[str, str] = {}
+    for entry in matrix:
+        item = items_by_id.get(entry["item"])
+        if item is None:
+            raise ValueError(f"rust_test_matrix item missing from active plan: {entry['item']}")
+        pkgs = _extract_nextest_filter_packages(item.get("command", []))
+        if not pkgs:
+            raise ValueError(f"cannot determine nextest packages for planned item: {entry['item']}")
+        archive = entry["archive"]
+        selected_packages.update(pkgs)
+        archive_packages.setdefault(archive, set()).update(pkgs)
+        shard_meta = next(shard for shard in RUST_TEST_SHARDS if shard["shard"] == entry["shard"])
+        shard_entries.append(
+            {
+                "shard": entry["shard"],
+                "item": entry["item"],
+                "archive": archive,
+                "archive_file": entry["archive_file"],
+                "partition": shard_meta.get("partition"),
+                "packages": pkgs,
+                "fault_matrix": entry["fault_matrix"],
+            }
+        )
+        if entry["fault_matrix"] == "host":
+            archive_packages.setdefault("host", set()).add("areal-host")
+            fault_matrix_packages["host"] = "areal-host"
+        elif entry["fault_matrix"] == "engine":
+            archive_packages.setdefault("engine", set()).add("areal-engine")
+            fault_matrix_packages["engine"] = "areal-engine"
+
+    active_shards = {entry["shard"] for entry in shard_entries}
+    all_needed_packages = set().union(*archive_packages.values())
+    is_scoped = (
+        not plan.get("selectionFallback")
+        and plan.get("selectionMode") == "diff"
+        and plan.get("tiering", {}).get("tier") != "main-cache-warm"
+        and active_shards < ALL_RUST_TEST_SHARD_NAMES
+        and all_needed_packages < PORTABLE_RUST_PACKAGES
+    )
+    if is_scoped:
+        mode = "scoped"
+        active_archives = [name for name in NEXTEST_ARCHIVE_ORDER if name in archive_packages]
+        ordered_archive_packages = {
+            name: [
+                pkg
+                for pkg in NEXTEST_ARCHIVE_DEFAULT_PACKAGES[name]
+                if pkg in archive_packages[name]
+            ]
+            for name in active_archives
+        }
+        ordered_packages = [
+            pkg for name in active_archives for pkg in ordered_archive_packages[name]
+        ]
+    else:
+        mode = "workspace"
+        active_archives = list(NEXTEST_ARCHIVE_ORDER)
+        ordered_archive_packages = {
+            name: list(NEXTEST_ARCHIVE_DEFAULT_PACKAGES[name]) for name in active_archives
+        }
+        ordered_packages = [
+            pkg for name in active_archives for pkg in ordered_archive_packages[name]
+        ]
+
+    return {
+        "mode": mode,
+        "archives": active_archives,
+        "packages": ordered_packages,
+        "selectedPackages": [
+            pkg
+            for name in NEXTEST_ARCHIVE_ORDER
+            for pkg in NEXTEST_ARCHIVE_DEFAULT_PACKAGES[name]
+            if pkg in selected_packages
+        ],
+        "archivePackages": ordered_archive_packages,
+        "archiveFiles": {name: NEXTEST_ARCHIVE_FILES[name] for name in active_archives},
+        "faultMatrixPackages": fault_matrix_packages,
+        "shards": shard_entries,
+        "needEngine": "engine" in active_archives,
+        "needHost": "host" in active_archives,
+        "needRuntime": "runtime" in active_archives,
+    }
+
+
 def browser_matrix(plan):
     planned = {
         item["id"]
@@ -3086,6 +3226,7 @@ if __name__ == "__main__":
     web_core_required_shards = web_core_shards(plan, manifest)
     web_core = linux_web_core_matrix(plan, manifest)
     rust_tests = rust_test_matrix(plan)
+    nextest_plan = nextest_build_plan(plan)
     planned_ids = {item["id"] for item in active_items}
     linux_integration_matrix = {
         "include": [
@@ -3155,6 +3296,10 @@ if __name__ == "__main__":
         web_core_shards=json.dumps(web_core_required_shards, separators=(",", ":")),
         web_core_matrix=json.dumps(web_core, separators=(",", ":")),
         rust_test_matrix=json.dumps(rust_tests, separators=(",", ":")),
+        nextest_build_mode=nextest_plan["mode"],
+        nextest_need_engine=str(nextest_plan["needEngine"]).lower(),
+        nextest_need_host=str(nextest_plan["needHost"]).lower(),
+        nextest_need_runtime=str(nextest_plan["needRuntime"]).lower(),
         linux_integration_matrix=json.dumps(linux_integration_matrix, separators=(",", ":")),
         container_full=str(container_full).lower(),
         host_matrix=json.dumps({"include": host}, separators=(",", ":")),

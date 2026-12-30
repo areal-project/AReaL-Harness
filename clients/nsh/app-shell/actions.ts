@@ -64,7 +64,7 @@ export function shellActions(
 export type Actions = ReturnType<typeof shellActions>;
 
 export type SurfaceMenuAction = {
-  id: "settings" | "tasks" | "bots" | "trajectory";
+  id: "settings" | "tasks" | "trajectory";
   label: string;
   visible?: () => boolean;
   shortcut?: string;

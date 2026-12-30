@@ -2,10 +2,10 @@ import { openUrl } from "nsh";
 import type { ModeASurfaceKind } from "../chat/types";
 import { keyOf, type Target } from "../sidebar/index";
 
-export type Surface = "bots" | "trajectory";
+export type Surface = "trajectory";
 export type ManageSurface = ModeASurfaceKind;
 export type ManageSurfaceTarget =
-  | { surface: "settings" | "tasks" | "bots" }
+  | { surface: "settings" | "tasks" }
   | { surface: "trajectory"; projectId: string; threadId: string; webProjectId?: string };
 
 export type BoundSession = {
@@ -67,7 +67,6 @@ export function surfaceUrl(kind: Surface, bound: BoundSession, current: BoundSes
   )
     throw Error("Session expired");
   const root = origin + "/?surface=";
-  if (kind === "bots") return root + "bots";
   if (kind !== "trajectory" || !bound.target) throw Error("Select a conversation");
   const { threadId } = bound.target;
   const projectId = bound.webProjectId ?? bound.target.projectId;

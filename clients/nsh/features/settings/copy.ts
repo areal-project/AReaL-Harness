@@ -15,10 +15,9 @@ export type SettingsPageId =
   | "cloud"
   | "trajectory"
   | "mobile"
-  | "labs"
   | "diagnostics";
 
-export type SettingsNavGroupId = "personal" | "integrations" | "coding" | "labs" | "system";
+export type SettingsNavGroupId = "personal" | "integrations" | "coding" | "system";
 
 export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   id: SettingsNavGroupId;
@@ -30,7 +29,6 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
     id: "coding",
     pages: ["worktree", "hooks", "models", "session", "cloud", "trajectory", "mobile"],
   },
-  { id: "labs", pages: ["labs"] },
 ] as const;
 
 export const NATIVE_SETTINGS_PAGE_IDS: readonly SettingsPageId[] = [
@@ -47,7 +45,6 @@ export const NATIVE_SETTINGS_PAGE_IDS: readonly SettingsPageId[] = [
   "cloud",
   "trajectory",
   "mobile",
-  "labs",
   "diagnostics",
 ] as const;
 
@@ -426,16 +423,6 @@ export interface SettingsCopy {
     localGatewayGroup: string;
     acquireLease: string;
     leaseTransientNote: string;
-    botsGroup: string;
-    botsGatewayUrl: string;
-    botsReconnect: string;
-    botsLogout: string;
-  };
-  labs: {
-    featuresGroup: string;
-    botsTitle: string;
-    botsDesc: string;
-    resetDefaults: string;
   };
   diagnostics: {
     serviceGroup: string;
@@ -519,7 +506,6 @@ const EN_COPY: SettingsCopy = {
     personal: "Personal",
     integrations: "Integrations",
     coding: "Coding",
-    labs: "Experimental",
     system: "System",
   },
   nav: {
@@ -536,7 +522,6 @@ const EN_COPY: SettingsCopy = {
     cloud: "Cloud",
     trajectory: "Data sharing",
     mobile: "Mobile connection",
-    labs: "Labs",
     diagnostics: "Advanced diagnostics",
   },
   subtitles: {
@@ -552,8 +537,7 @@ const EN_COPY: SettingsCopy = {
     session: "Model parameters, read-only lock, skill subset, local drafts, and conflict recovery.",
     cloud: "Remote Cloud endpoint and masked token configuration.",
     trajectory: "User feedback preference, data flywheel controls, and upload history.",
-    mobile: "Remote desktop pairing, device approvals, local gateway, and Bots integration.",
-    labs: "Experimental feature switches and early capabilities.",
+    mobile: "Remote desktop pairing, device approvals, and local gateway.",
     diagnostics: "Live background service health, diagnostic bundles, recovery, and space reclamation.",
   },
   general: {
@@ -895,16 +879,6 @@ const EN_COPY: SettingsCopy = {
     localGatewayGroup: "Local Gateway & Endpoint",
     acquireLease: "Acquire lease",
     leaseTransientNote: "Lease token kept transiently in memory only.",
-    botsGroup: "Bots Gateway",
-    botsGatewayUrl: "Bot gateway URL",
-    botsReconnect: "Reconnect stream",
-    botsLogout: "Sign out",
-  },
-  labs: {
-    featuresGroup: "Experimental Features",
-    botsTitle: "Bots workspace entry",
-    botsDesc: "Expose Bots management and stream controls in the desktop shell.",
-    resetDefaults: "Reset Labs defaults",
   },
   diagnostics: {
     serviceGroup: "Background Service",
@@ -985,7 +959,6 @@ const ZH_COPY: SettingsCopy = {
     personal: "个人",
     integrations: "集成",
     coding: "编码",
-    labs: "实验",
     system: "系统",
   },
   nav: {
@@ -1002,7 +975,6 @@ const ZH_COPY: SettingsCopy = {
     cloud: "云端",
     trajectory: "数据飞轮",
     mobile: "手机连接",
-    labs: "Labs",
     diagnostics: "高级诊断",
   },
   subtitles: {
@@ -1018,8 +990,7 @@ const ZH_COPY: SettingsCopy = {
     session: "只读锁、最大轮次、附加指令、技能子集、本地草稿与冲突三选一。",
     cloud: "云端服务地址与掩码令牌配置。",
     trajectory: "用户反馈偏好、数据飞轮开关与上传记录分页管理。",
-    mobile: "远端配对邀请、已配对设备审批撤销、本地网关与 Bots 管理。",
-    labs: "实验性功能开关与早期特性入口。",
+    mobile: "远端配对邀请、已配对设备审批撤销与本地网关。",
     diagnostics: "后台服务实时状态、诊断包导出、恢复检查、空间回收与插件体检。",
   },
   general: {
@@ -1357,16 +1328,6 @@ const ZH_COPY: SettingsCopy = {
     localGatewayGroup: "本地网关与端点",
     acquireLease: "申请租约",
     leaseTransientNote: "租约凭证仅瞬态展示在内存中。",
-    botsGroup: "Bots 网关管理",
-    botsGatewayUrl: "Bot 网关地址",
-    botsReconnect: "重连事件流",
-    botsLogout: "退出登录",
-  },
-  labs: {
-    featuresGroup: "实验性特性",
-    botsTitle: "Bots 功能入口",
-    botsDesc: "在桌面端开放 Bots 网关配置与状态管理。",
-    resetDefaults: "恢复实验室默认",
   },
   diagnostics: {
     serviceGroup: "后台服务状态",

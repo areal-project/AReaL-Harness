@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // 离线组装，不签名、不发布。输入为已签名应用的归档，校验仅证明清单与文件一致。
-// node scripts/assemble-nsh-release.mjs assemble --version X.Y.Z --base-url https://…/gui-vX.Y.Z
-//   --out-dir DIR --zip FILE [--dmg FILE] [--arch arm64|x64] [--channel stable|beta]
+// node scripts/assemble-nsh-release.mjs assemble --version X.Y.Z --base-url https://…/gui-vX.Y.Z|nsh-vX.Y.Z
+//   --out-dir DIR --zip FILE [--dmg FILE] [--track dual|nsh] [--arch arm64|x64] [--channel stable|beta]
 //   [--release-date ISO8601] [--state-version N]
-// verify 或 --verify --out-dir DIR [--zip FILE] [--dmg FILE]，默认在清单旁查找归档。
-// 仅本机夹具可在两种模式显式传 --allow-http-localhost。组装要求两个输出文件尚不存在。
+// verify 或 --verify --out-dir DIR [--track dual|nsh] [--zip FILE] [--dmg FILE]，默认按 dual 轨道校验，
+// 仅在显式传 --track nsh 或 --base-url https://…/nsh-vX.Y.Z 时按 nsh 轨道仅校验 latest.json。
+// 仅本机夹具可在两种模式显式传 --allow-http-localhost。组装要求目标清单文件尚不存在。
+// dual 轨道同时产出并校验 latest-mac.yml + latest.json；nsh 轨道（nsh-v<ver> 或 --track nsh）仅产出并校验 latest.json。
 // latest.json 遵循 nsh-updater 的整包 Manifest / Asset。filename、sha512、dmg 和发行元数据
 // 供离线对账，Host 的 stateVersion 仍以包内 Core manifest.json 为准。
 import assert from "node:assert/strict";
@@ -100,7 +102,32 @@ export function parseLatestMacYaml(text, allowLocal = false) {
   return info;
 }
 
-export function assembleDualManifests(input) {
+function baseUrlTag(url) {
+  if (typeof url !== "string") return "";
+  try {
+    const { pathname } = new URL(url);
+    return pathname.replace(/\/$/, "").split("/").filter(Boolean).at(-1) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function isNshBaseUrl(url) {
+  return /^nsh-v/.test(baseUrlTag(url));
+}
+
+function primaryAssetFromNative(native) {
+  assert(native && typeof native === "object" && !Array.isArray(native), "invalid latest.json");
+  assert(typeof native.arch === "string" && Object.hasOwn(targets, native.arch), "invalid arch");
+  const asset = native.platforms?.[targets[native.arch]];
+  assert(
+    asset && typeof asset === "object" && typeof asset.url === "string",
+    "missing platform asset",
+  );
+  return asset;
+}
+
+function buildNativeManifest(input, track) {
   const { version, releaseDate, baseUrl, stateVersion, zip, dmg, allowLocal } = input;
   checkHeader(version, releaseDate);
   const { arch = "arm64", channel = version.includes("-") ? "beta" : "stable" } = input;
@@ -122,20 +149,29 @@ export function assembleDualManifests(input) {
   }
   const primary = asset(zip, "zip");
   const disk = dmg && asset(dmg, "dmg");
-  // config.cjs validateUpdate 固定仓库、标签、arm64 ZIP 和 files.length === 1。
-  // 通用地址供独立验收，可同时列出 DMG，不代表旧版客户端允许该来源。
   const pinned = base.startsWith(releases + "/") || base === releases;
-  if (pinned) {
-    assert(
-      (base === `${releases}/gui-v${version}` || base === `${releases}/update-test-v${version}`) &&
-        arch === "arm64" &&
-        zip.filename === `AReaLHarness-${version}-macos-arm64.zip`,
-      "invalid pinned Electron asset",
-    );
+  if (track === "nsh") {
+    if (pinned) {
+      assert(
+        base === `${releases}/nsh-v${version}` &&
+          zip.filename === `AReaLHarness-${version}-macos-${arch}.zip` &&
+          (!dmg || dmg.filename === `AReaLHarness-${version}-macos-${arch}.dmg`),
+        "invalid pinned NSH asset",
+      );
+    }
+  } else {
+    // config.cjs validateUpdate 固定仓库、标签、arm64 ZIP 和 files.length === 1。
+    // 通用地址供独立验收，可同时列出 DMG，不代表旧版客户端允许该来源。
+    if (pinned) {
+      assert(
+        (base === `${releases}/gui-v${version}` ||
+          base === `${releases}/update-test-v${version}`) &&
+          arch === "arm64" &&
+          zip.filename === `AReaLHarness-${version}-macos-arm64.zip`,
+        "invalid pinned Electron asset",
+      );
+    }
   }
-  const assets = disk && !pinned ? [primary, disk] : [primary];
-  const files = assets.map(({ url, sha512, size }) => ({ url, sha512, size }));
-  const latest = { version, files, path: zip.filename, sha512: zip.sha512, releaseDate };
   const native = {
     id: "org.areal.harness.nsh",
     version,
@@ -147,6 +183,19 @@ export function assembleDualManifests(input) {
     ...(stateVersion !== undefined && { stateVersion }),
     ...(disk && { dmg: disk }),
   };
+  return { native, primary, disk, pinned };
+}
+
+export function assembleNshManifest(input) {
+  return buildNativeManifest(input, "nsh").native;
+}
+
+export function assembleDualManifests(input) {
+  const { version, releaseDate, zip } = input;
+  const { native, primary, disk, pinned } = buildNativeManifest(input, "dual");
+  const assets = disk && !pinned ? [primary, disk] : [primary];
+  const files = assets.map(({ url, sha512, size }) => ({ url, sha512, size }));
+  const latest = { version, files, path: zip.filename, sha512: zip.sha512, releaseDate };
   return { latest, native };
 }
 
@@ -156,6 +205,13 @@ export function verifyDualManifests({ latest, native, zip, dmg, ...expected }) {
   const rebuilt = assembleDualManifests({ ...native, baseUrl, ...expected, zip, dmg });
   assert.deepEqual(latest, rebuilt.latest, "latest-mac.yml metadata or archive mismatch");
   assert.deepEqual(native, rebuilt.native, "latest.json metadata or archive mismatch");
+}
+
+export function verifyNshManifest({ native, zip, dmg, ...expected }) {
+  const asset = primaryAssetFromNative(native);
+  const baseUrl = asset.url.slice(0, asset.url.lastIndexOf("/"));
+  const rebuilt = assembleNshManifest({ ...native, baseUrl, ...expected, zip, dmg });
+  assert.deepEqual(native, rebuilt, "latest.json metadata or archive mismatch");
 }
 
 async function hashFile(path, ext) {
@@ -179,15 +235,16 @@ async function hashFile(path, ext) {
 
 const json = (native) => JSON.stringify(native, null, 2) + "\n";
 
-function writePair(dir, { latest, native }, allowLocal) {
-  const yaml = formatLatestMacYaml(latest, allowLocal);
-  const outputs = Object.entries({ [yamlName]: yaml, [jsonName]: json(native) });
+function writeManifests(dir, outputs, forbidden = []) {
   fs.mkdirSync(dir, { recursive: true });
   // 同目录并发组装必须串行，避免两个版本的清单交叉换入。
   const staging = join(dir, ".assemble-nsh-release");
   fs.mkdirSync(staging);
   const installed = [];
   try {
+    for (const name of forbidden) {
+      assert(!fs.lstatSync(join(dir, name), { throwIfNoEntry: false }), `${name} already exists`);
+    }
     for (const [name, content] of outputs) {
       const dest = join(dir, name);
       assert(!fs.lstatSync(dest, { throwIfNoEntry: false }), `${name} already exists`);
@@ -209,7 +266,8 @@ function writePair(dir, { latest, native }, allowLocal) {
 async function main() {
   const fields = ["version", "arch", "channel", "base-url", "release-date", "state-version"];
   const options = { verify: { type: "boolean" }, "allow-http-localhost": { type: "boolean" } };
-  for (const key of ["zip", "dmg", "out-dir", ...fields]) options[key] = { type: "string" };
+  for (const key of ["zip", "dmg", "out-dir", "track", ...fields])
+    options[key] = { type: "string" };
   const { values: args, positionals } = parseArgs({ options, allowPositionals: true });
   const mode = positionals[0] ?? (args.verify ? "verify" : "assemble");
   assert(
@@ -218,6 +276,8 @@ async function main() {
   );
   const dir = args["out-dir"];
   assert(dir, "missing --out-dir");
+  if (args.track !== undefined)
+    assert(args.track === "dual" || args.track === "nsh", "invalid track");
   const allowLocal = args["allow-http-localhost"] ?? false;
   const metadata = { allowLocal };
   for (const key of fields) {
@@ -226,13 +286,27 @@ async function main() {
     if (key === "state-version") assert(/^[1-9]\d*$/.test(args[key]), "invalid stateVersion");
     metadata[field] = key === "state-version" ? Number(args[key]) : args[key];
   }
+  const track = args.track ?? (isNshBaseUrl(metadata.baseUrl) ? "nsh" : "dual");
   let latest, native;
   if (mode === "verify") {
-    latest = parseLatestMacYaml(fs.readFileSync(join(dir, yamlName), "utf8"), allowLocal);
     const raw = fs.readFileSync(join(dir, jsonName), "utf8");
     native = JSON.parse(raw);
-    assert(json(native) === raw, "noncanonical or duplicate JSON keys");
-    args.zip ??= join(dir, latest.path);
+    assert(
+      native && typeof native === "object" && !Array.isArray(native) && json(native) === raw,
+      "noncanonical or duplicate JSON keys",
+    );
+    if (track === "nsh") {
+      assert(
+        !fs.lstatSync(join(dir, yamlName), { throwIfNoEntry: false }),
+        "unexpected latest-mac.yml on nsh track",
+      );
+      const asset = primaryAssetFromNative(native);
+      checkName(asset.filename, "zip");
+      args.zip ??= join(dir, asset.filename);
+    } else {
+      latest = parseLatestMacYaml(fs.readFileSync(join(dir, yamlName), "utf8"), allowLocal);
+      args.zip ??= join(dir, latest.path);
+    }
     if (native.dmg) {
       checkName(native.dmg.filename, "dmg");
       args.dmg ??= join(dirname(args.zip), native.dmg.filename);
@@ -240,12 +314,26 @@ async function main() {
   }
   const zip = await hashFile(args.zip, "zip");
   const dmg = args.dmg !== undefined ? await hashFile(args.dmg, "dmg") : undefined;
-  if (mode === "verify") verifyDualManifests({ latest, native, zip, dmg, ...metadata });
-  else {
+  if (mode === "verify") {
+    if (track === "nsh") verifyNshManifest({ native, zip, dmg, ...metadata });
+    else verifyDualManifests({ latest, native, zip, dmg, ...metadata });
+  } else {
     metadata.releaseDate ??= new Date().toISOString();
-    writePair(dir, assembleDualManifests({ ...metadata, zip, dmg }), allowLocal);
+    if (track === "nsh") {
+      const assembled = assembleNshManifest({ ...metadata, zip, dmg });
+      writeManifests(dir, [[jsonName, json(assembled)]], [yamlName]);
+    } else {
+      const assembled = assembleDualManifests({ ...metadata, zip, dmg });
+      const yaml = formatLatestMacYaml(assembled.latest, allowLocal);
+      writeManifests(dir, [
+        [yamlName, yaml],
+        [jsonName, json(assembled.native)],
+      ]);
+    }
   }
-  console.log(JSON.stringify({ mode, manifests: [yamlName, jsonName] }));
+  console.log(
+    JSON.stringify({ mode, manifests: track === "nsh" ? [jsonName] : [yamlName, jsonName] }),
+  );
 }
 
 if (import.meta.main)

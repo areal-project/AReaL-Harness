@@ -5,7 +5,6 @@ import {
   Activity,
   Anchor,
   AppWindow,
-  Beaker,
   Camera,
   Cpu,
   Database,
@@ -70,7 +69,7 @@ import {
 } from "./pages/BrowserSessionPluginsPages";
 import { HooksPage, UsagePage } from "./pages/UsageAndHooksPages";
 import { CloudPage, TrajectoryPage } from "./pages/CloudAndTrajectoryPages";
-import { LabsPage, MobilePage } from "./pages/MobileAndLabsPages";
+import { MobilePage } from "./pages/MobileAndLabsPages";
 import { DiagnosticsPage, SnapShotsPage } from "./pages/DiagnosticsAndSnapshotsPages";
 
 import { Notices } from "../../ui-kit/Workbench";
@@ -92,9 +91,9 @@ export const NATIVE_SETTINGS_WINDOW_MIN_SIZE = { width: 780, height: 560 } as co
 
 const NAV_RAIL_WIDTH = SETTINGS_NAV_WIDTH;
 const READING_MAX_WIDTH = SETTINGS_CONTENT_MAX_WIDTH;
-const SUBTITLE_PAGES = new Set<SettingsPageId>(["browser", "worktree", "hooks", "mobile", "labs"]);
+const SUBTITLE_PAGES = new Set<SettingsPageId>(["browser", "worktree", "hooks", "mobile"]);
 
-/** 15 个设置页侧栏语义图标（严格 1:1 对齐 Electron ANCHORS 基准，两两互不重复）。 */
+/** 14 个设置页侧栏语义图标（严格对齐 Electron ANCHORS 基准，两两互不重复）。 */
 export const SETTINGS_PAGE_ICONS: Readonly<
   Record<SettingsPageId, { readonly name: string; readonly icon: string }>
 > = {
@@ -111,7 +110,6 @@ export const SETTINGS_PAGE_ICONS: Readonly<
   cloud: { name: "Server", icon: Server },
   trajectory: { name: "Database", icon: Database },
   mobile: { name: "Smartphone", icon: Smartphone },
-  labs: { name: "Beaker", icon: Beaker },
   diagnostics: { name: "Activity", icon: Activity },
 };
 
@@ -549,9 +547,6 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
                     return <MobilePage ctx={sharedCtx} activeProject={() =>
                       props.snapshot.projects.find(p => p.projectId === props.snapshot.activeTarget?.projectId)
                     } />;
-                  }
-                  if (page === "labs") {
-                    return <LabsPage ctx={sharedCtx} />;
                   }
                   return (
                     <DiagnosticsPage

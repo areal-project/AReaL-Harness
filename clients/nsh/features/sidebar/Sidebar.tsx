@@ -7,7 +7,6 @@ import { Icon } from "nsh-icon";
 import {
   ArrowLeft,
   ArrowRight,
-  Bot,
   ChevronDown,
   ChevronRight,
   Ellipsis,
@@ -75,9 +74,8 @@ export function Sidebar(props: {
   canGoForward?: () => boolean;
   onGoBack?: () => void;
   onGoForward?: () => void;
-  botsEnabled?: () => boolean;
-  onOpenSurface?: (kind: "tasks" | "bots") => void;
-  activeSurface?: "chat" | "tasks" | "bots" | "trajectory";
+  onOpenSurface?: (kind: "tasks") => void;
+  activeSurface?: "chat" | "tasks" | "trajectory";
   managementUnavailable?: boolean;
   tasksUnavailable?: boolean;
 }) {
@@ -625,7 +623,7 @@ export function Sidebar(props: {
         </Button>
       </View>
 
-      {/* 主操作与顶部应用级入口（New conversation / Tasks / Bots） */}
+      {/* 主操作与顶部应用级入口（New conversation / Tasks） */}
       <View
         style={{
           paddingLeft: 8,
@@ -707,39 +705,6 @@ export function Sidebar(props: {
               }}
             >
               {tr("Plugins")}
-            </Text>
-          </BaseButton>
-        ) : null}
-        {() => props.onOpenSurface && props.botsEnabled?.() === true ? (
-          <BaseButton
-            testID="surface.bots"
-            selected={props.activeSurface === "bots"}
-            accessibilityLabel="Bots"
-            onPress={() => props.onOpenSurface?.("bots")}
-            class="flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-[30px] hover:bg-nav-hover selected:bg-nav-selected selected:hover:bg-nav-selected-hover"
-            classList={{
-              "opacity-65": props.managementUnavailable,
-            }}
-          >
-            <Icon
-              icon={Bot}
-              size={15}
-              class={iconClassFor(
-                colorScheme(),
-                props.activeSurface === "bots" ? "default" : "muted",
-              )}
-            />
-            <Text
-              style={{
-                flex: 1,
-                fontSize: 13,
-                fontWeight: props.activeSurface === "bots" ? "500" : "400",
-                color: surfacePalette(colorScheme()).text,
-                numberOfLines: 1,
-                textOverflow: "ellipsis",
-              }}
-            >
-              Bots
             </Text>
           </BaseButton>
         ) : null}
