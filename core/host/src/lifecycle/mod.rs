@@ -625,7 +625,9 @@ async fn settle(
                 }
                 return Err(err);
             }
-            let (target_ver, target_dig) = request.update.as_ref().unwrap();
+            let Some((target_ver, target_dig)) = request.update.as_ref() else {
+                unreachable!()
+            };
             if crate::server::updates::compare_versions(
                 target_ver,
                 &live.client.identity().executable_version,
