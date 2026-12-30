@@ -1,0 +1,66 @@
+import { SessionBridge } from "../../shared/sessionStateRuntime";
+
+export type ViewIdentity = { slotToken: string; viewGen: number };
+export type BrowserCommand =
+  | { op: "state" | "back" | "forward" | "stop" | "reload" | "external" | "inspect" }
+  | { op: "navigate"; url: string }
+  | { op: "park"; hidden: boolean }
+  | { op: "clearSiteData"; scope: "domain" | "all" }
+  | { op: "dialog"; accept: boolean; text: string }
+  | { op: "evaluate"; script: string }
+  | {
+      op: "takeSnapshot";
+      afterScreenUpdates: boolean;
+      rect?: { x: number; y: number; width: number; height: number };
+    };
+export type BrowserState = {
+  title?: string;
+  url?: string;
+  scrollY?: number;
+  loading?: boolean;
+  estimatedProgress?: number;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  ready?: boolean;
+  pinned?: boolean;
+  error?: string;
+  onNewWindow?: string;
+  dialog?: { kind: "alert" | "confirm" | "prompt"; message: string; initial: string };
+};
+export interface BrowserPort {
+  register(view: ViewIdentity, ephemeral: boolean): void;
+  release(view: ViewIdentity): void;
+  send(
+    view: ViewIdentity,
+    command: BrowserCommand,
+  ): Promise<BrowserState & { value?: unknown; png?: string }>;
+}
+
+let request = 0;
+export const nativeBrowserPort: BrowserPort = {
+  register(view, ephemeral) {
+    SessionBridge.browserPreRegisterSlot(
+      JSON.stringify({
+        ...view,
+        storePolicy: ephemeral ? "ephemeral" : "persistent_shared",
+        inspectable: true,
+      }),
+    );
+  },
+  release(view) {
+    SessionBridge.browserReleaseSlot(view.slotToken, view.viewGen);
+  },
+  async send(view, command) {
+    return JSON.parse(
+      await SessionBridge.browserSlotCommand(
+        JSON.stringify({
+          slotToken: view.slotToken,
+          expectedViewGen: view.viewGen,
+          requestId: String(++request),
+          timeoutMs: 10000,
+          ...command,
+        }),
+      ),
+    );
+  },
+};
