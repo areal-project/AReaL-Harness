@@ -249,7 +249,7 @@ impl Engine {
         &self,
         store: &areal_plugins::Store,
     ) -> anyhow::Result<()> {
-        *self.desktop.plugin_mcp.wire.write().unwrap() = wire_snapshot(store)?;
+        *self.desktop.plugin_mcp.wire.write().unwrap() = store.installed_wire_snapshot()?;
         Ok(())
     }
     pub async fn plugin_wire_list(&self, cwds: Option<Vec<PathBuf>>) -> Result<Value> {
@@ -268,7 +268,7 @@ impl Engine {
     pub async fn plugin_reconcile_wire(&self) -> Result<Value> {
         self.refresh_plugins().await?;
         let store = self.plugin_store()?;
-        let next = tokio::task::spawn_blocking(move || wire_snapshot(&store))
+        let next = tokio::task::spawn_blocking(move || store.installed_wire_snapshot())
             .await
             .map_err(invalid)?
             .map_err(invalid)?;
@@ -1444,9 +1444,6 @@ impl Engine {
         }
         Ok((view.clone(), server.clone()))
     }
-}
-fn wire_snapshot(store: &areal_plugins::Store) -> anyhow::Result<BTreeMap<String, Value>> {
-    Ok(store.list()?.data.into_iter().filter(|p|p.installed).map(|p|(p.id.clone(),json!({"id":p.id,"digest":p.installed_digest,"enabled":p.enabled,"components":p.components,"componentChoices":p.component_choices}))).collect())
 }
 impl Engine {
     pub(super) fn watch_plugin_state(self: &Arc<Self>) {

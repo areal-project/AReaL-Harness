@@ -1162,3 +1162,51 @@ async fn declared_host_requirements_do_not_override_profile_tool_scope() {
     );
     e.shutdown().await;
 }
+
+#[tokio::test]
+async fn startup_skips_disabled_package_and_validates_it_when_enabled() {
+    let t = fixture();
+    let state = tempfile::tempdir().unwrap();
+    let plugins = t.path().join("plugins");
+    let store = Store::open(plugins.clone(), t.path().into(), None).unwrap();
+    let detail = store.read("sample@local").unwrap();
+    let installed = store
+        .install(
+            &detail.id,
+            "user",
+            detail.revision,
+            &detail.source,
+            &detail.source_digest,
+        )
+        .unwrap();
+    let disabled = store
+        .configure(&detail.id, "user", false, installed.revision)
+        .unwrap();
+    assert!(disabled.installed && !disabled.enabled);
+    let cache = plugins.join("cache");
+    let hidden = t.path().join("offline");
+    let open = || {
+        Engine::open(
+            state.path(),
+            Arc::new(Recorder(Default::default())),
+            Limits::default(),
+        )
+        .unwrap()
+    };
+    let engine = open();
+    let cold = Arc::new(Store::open(plugins.clone(), t.path().into(), None).unwrap());
+    fs::rename(&cache, &hidden).unwrap();
+    engine.install_startup_plugin_store(cold, false).unwrap();
+    engine.shutdown().await;
+    drop(engine);
+    fs::rename(&hidden, &cache).unwrap();
+    let enabled = store
+        .configure(&detail.id, "user", true, disabled.revision)
+        .unwrap();
+    assert!(enabled.enabled);
+    let engine = open();
+    let cold = Arc::new(Store::open(plugins, t.path().into(), None).unwrap());
+    fs::rename(&cache, &hidden).unwrap();
+    assert!(engine.install_startup_plugin_store(cold, false).is_err());
+    engine.shutdown().await;
+}
