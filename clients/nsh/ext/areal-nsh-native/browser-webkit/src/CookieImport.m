@@ -1,4 +1,5 @@
 #import "CookieImport.h"
+#import "PublicSuffixTable.h"
 #import <CommonCrypto/CommonCryptor.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <CommonCrypto/CommonKeyDerivation.h>
@@ -51,6 +52,7 @@ static NSString *gTestDbPath = nil;
 static AREALTestSecretProvider gTestSecretProvider = nil;
 static AREALTestStagingObserver gTestStagingObserver = nil;
 static AREALTestBeforeWriteHook gTestBeforeWriteHook = nil;
+static AREALTestAfterCookieWriteHook gTestAfterCookieWriteHook = nil;
 static int gTestBusyTimeoutMs = 0;
 
 void arealCookieImportSetTestHooks(
@@ -64,7 +66,14 @@ void arealCookieImportSetTestHooks(
         gTestSecretProvider = [secretProvider copy];
         gTestStagingObserver = [stagingObserver copy];
         gTestBeforeWriteHook = [beforeWriteHook copy];
+        gTestAfterCookieWriteHook = nil;
         gTestBusyTimeoutMs = busyTimeoutMs;
+    }
+}
+
+void arealCookieImportSetAfterCookieWriteHook(AREALTestAfterCookieWriteHook hook) {
+    @synchronized (AREALCookieScope.class) {
+        gTestAfterCookieWriteHook = [hook copy];
     }
 }
 
@@ -74,6 +83,15 @@ void arealCookieImportInvokeBeforeWriteHook(void) {
         hook = gTestBeforeWriteHook;
     }
     if (hook) hook();
+}
+
+void arealCookieImportInvokeAfterCookieWriteHook(NSUInteger cookieIndex, void (^proceed)(void)) {
+    AREALTestAfterCookieWriteHook hook = nil;
+    @synchronized (AREALCookieScope.class) {
+        hook = gTestAfterCookieWriteHook;
+    }
+    if (hook) hook(cookieIndex, proceed);
+    else proceed();
 }
 #endif
 
@@ -232,63 +250,53 @@ static NSString *normalizeDnsName(NSString *raw) {
     return joined.length <= 253 ? joined : nil;
 }
 
-// Curated ICANN multi-part ccTLD suffixes + major private/multi-tenant public
-// suffixes so cookies are never widened across multi-tenant hosting suffixes.
-static NSSet<NSString *> *multiPartPublicSuffixes(void) {
-    static NSSet<NSString *> *set = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        set = [NSSet setWithArray:@[
-            // 3-label suffixes
-            @"s3.amazonaws.com", @"compute.amazonaws.com", @"execute-api.amazonaws.com",
-            @"blob.core.windows.net", @"cloudapp.azure.com", @"up.railway.app",
-            @"storage.googleapis.com", @"s3-website.amazonaws.com",
-            // 2-label ICANN ccTLD suffixes
-            @"co.uk", @"org.uk", @"ac.uk", @"gov.uk", @"me.uk", @"net.uk", @"ltd.uk", @"plc.uk", @"sch.uk",
-            @"com.au", @"net.au", @"org.au", @"edu.au", @"gov.au", @"asn.au", @"id.au",
-            @"co.jp", @"ne.jp", @"or.jp", @"go.jp", @"ac.jp", @"ed.jp", @"gr.jp", @"lg.jp", @"ad.jp",
-            @"com.cn", @"net.cn", @"org.cn", @"gov.cn", @"edu.cn", @"ac.cn",
-            @"com.hk", @"edu.hk", @"gov.hk", @"idv.hk", @"net.hk", @"org.hk",
-            @"com.tw", @"edu.tw", @"gov.tw", @"idv.tw", @"net.tw", @"org.tw",
-            @"com.sg", @"edu.sg", @"gov.sg", @"net.sg", @"org.sg",
-            @"com.br", @"net.br", @"org.br", @"gov.br", @"edu.br",
-            @"co.kr", @"or.kr", @"ne.kr", @"go.kr", @"re.kr", @"pe.kr", @"ac.kr",
-            @"co.in", @"net.in", @"org.in", @"gen.in", @"firm.in", @"ind.in", @"nic.in", @"ac.in", @"edu.in", @"res.in", @"gov.in",
-            @"co.nz", @"net.nz", @"org.nz", @"govt.nz", @"ac.nz",
-            @"co.za", @"org.za", @"net.za", @"gov.za", @"ac.za",
-            @"com.mx", @"org.mx", @"gob.mx", @"edu.mx", @"net.mx",
-            @"com.ar", @"org.ar", @"gov.ar", @"edu.ar", @"net.ar",
-            @"com.tr", @"net.tr", @"org.tr", @"gov.tr", @"edu.tr",
-            @"co.il", @"org.il", @"net.il", @"ac.il", @"gov.il",
-            @"co.id", @"or.id", @"ac.id", @"go.id", @"web.id",
-            @"com.my", @"net.my", @"org.my", @"gov.my", @"edu.my",
-            @"com.ph", @"net.ph", @"org.ph", @"gov.ph", @"edu.ph",
-            @"com.vn", @"net.vn", @"org.vn", @"gov.vn", @"edu.vn",
-            @"co.th", @"in.th", @"ac.th", @"go.th", @"or.th",
-            @"com.pl", @"net.pl", @"org.pl", @"info.pl",
-            @"com.ua", @"org.ua", @"net.ua", @"gov.ua",
-            @"com.ru", @"net.ru", @"org.ru", @"spb.ru", @"msk.ru",
-            @"com.es", @"nom.es", @"org.es", @"gob.es", @"edu.es",
-            @"com.fr", @"asso.fr", @"nom.fr", @"tm.fr",
-            @"com.de", @"eu.org", @"us.org", @"uk.com", @"us.com", @"de.com", @"cn.com", @"jpn.com", @"co.com",
-            // 2-label Private / Multi-Tenant Platform Public Suffixes
-            @"github.io", @"githubusercontent.com", @"gitlab.io",
-            @"vercel.app", @"now.sh", @"netlify.app", @"netlify.com",
-            @"pages.dev", @"workers.dev", @"r2.dev", @"fly.dev",
-            @"render.com", @"onrender.com", @"herokuapp.com", @"herokudns.com",
-            @"firebaseapp.com", @"web.app", @"appspot.com", @"cloudfunctions.net", @"run.app", @"googleusercontent.com",
-            @"amazonaws.com", @"cloudfront.net", @"azurewebsites.net", @"azurestaticapps.net",
-            @"surge.sh", @"glitch.me", @"replit.dev", @"repl.co", @"railway.app", @"deno.dev",
-            @"supabase.co", @"supabase.in", @"ngrok.io", @"ngrok-free.app", @"trycloudflare.com",
-            @"hf.space", @"streamlit.app", @"pythonanywhere.com",
-            @"readthedocs.io", @"gitbook.io", @"notion.site", @"webflow.io",
-            @"wixsite.com", @"wordpress.com", @"blogspot.com", @"tumblr.com",
-            @"myshopify.com", @"squarespace.com", @"bitbucket.io", @"codeberg.page",
-            @"srht.site", @"neocities.org", @"koyeb.app", @"zeabur.app",
-            @"duckdns.org", @"ddns.net"
-        ]];
-    });
-    return set;
+static BOOL pslTableContains(const char *const *table, size_t count, const char *needle) {
+    size_t lo = 0;
+    size_t hi = count;
+    while (lo < hi) {
+        size_t mid = lo + ((hi - lo) >> 1);
+        int cmp = strcmp(table[mid], needle);
+        if (cmp == 0) return YES;
+        if (cmp < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return NO;
+}
+
+// Evaluate the compiled Mozilla Public Suffix List (ICANN + PRIVATE exact,
+// wildcard "*.", and exception "!" rules) on normalized lowercase ASCII
+// Punycode labels. Returns the prevailing public suffix label count.
+static NSUInteger pslPublicSuffixLabelCount(NSArray<NSString *> *labels) {
+    NSUInteger n = labels.count;
+    if (n == 0) return 0;
+
+    NSUInteger bestExceptionLen = 0;
+    NSUInteger bestRuleLen = 0;
+
+    for (NSUInteger k = 1; k <= n; k++) {
+        NSString *candidate = [[labels subarrayWithRange:NSMakeRange(n - k, k)] componentsJoinedByString:@"."];
+        const char *utf8 = candidate.UTF8String;
+        if (!utf8) continue;
+
+        if (k >= 2 && pslTableContains(kPslExceptionRules, kPslExceptionRulesCount, utf8)) {
+            if (k > bestExceptionLen) bestExceptionLen = k;
+        }
+        if (pslTableContains(kPslExactRules, kPslExactRulesCount, utf8)) {
+            if (k > bestRuleLen) bestRuleLen = k;
+        }
+        if (pslTableContains(kPslWildcardRules, kPslWildcardRulesCount, utf8)) {
+            // Wildcard "*.<candidate>" matches one additional label to the left
+            // and also treats bare "<candidate>" itself as a public suffix.
+            NSUInteger wildLen = (k < n) ? (k + 1) : k;
+            if (wildLen > bestRuleLen) bestRuleLen = wildLen;
+        }
+    }
+
+    if (bestExceptionLen > 0) {
+        return bestExceptionLen - 1;
+    }
+    // Implicit Mozilla PSL prevailing rule is "*" (1 label).
+    return bestRuleLen > 0 ? bestRuleLen : 1;
 }
 
 AREALCookieScope *arealResolveCookieScope(NSString *rawHost) {
@@ -349,19 +357,10 @@ AREALCookieScope *arealResolveCookieScope(NSString *rawHost) {
     // Reject single-label bare TLDs (e.g., "com", "org").
     if (labels.count < 2) return nil;
 
-    NSSet<NSString *> *multi = multiPartPublicSuffixes();
-    NSUInteger suffixLen = 1;
-    if (labels.count >= 3) {
-        NSString *tail3 = [[labels subarrayWithRange:NSMakeRange(labels.count - 3, 3)] componentsJoinedByString:@"."];
-        if ([multi containsObject:tail3]) suffixLen = 3;
-    }
-    if (suffixLen == 1 && labels.count >= 2) {
-        NSString *tail2 = [[labels subarrayWithRange:NSMakeRange(labels.count - 2, 2)] componentsJoinedByString:@"."];
-        if ([multi containsObject:tail2]) suffixLen = 2;
-    }
-
-    // Reject bare public suffixes (e.g., "co.uk", "github.io", "vercel.app", "s3.amazonaws.com").
-    if (labels.count <= suffixLen) return nil;
+    NSUInteger suffixLen = pslPublicSuffixLabelCount(labels);
+    // Reject bare public suffixes (e.g., "co.ke", "leeds.sch.uk",
+    // "s3.us-west-2.amazonaws.com", "github.io", "co.uk").
+    if (suffixLen == 0 || labels.count <= suffixLen) return nil;
 
     NSUInteger regCount = suffixLen + 1;
     NSString *regDomain = [[labels subarrayWithRange:NSMakeRange(labels.count - regCount, regCount)]
@@ -376,7 +375,7 @@ AREALCookieScope *arealResolveCookieScope(NSString *rawHost) {
 }
 
 static BOOL cookieHostMatchesScope(NSString *rawHostKey, AREALCookieScope *scope) {
-    if (!rawHostKey.length) return NO;
+    if (!rawHostKey.length || !scope) return NO;
     if ([rawHostKey rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound) {
         return NO;
     }
@@ -390,10 +389,13 @@ static BOOL cookieHostMatchesScope(NSString *rawHostKey, AREALCookieScope *scope
     }
     BOOL leadingDot = [rawHostKey hasPrefix:@"."];
     NSString *bare = leadingDot ? [rawHostKey substringFromIndex:1] : rawHostKey;
-    NSString *normBare = normalizeDnsName(bare);
-    if (!normBare.length) return NO;
-    if ([normBare isEqual:scope.registrableDomain]) return YES;
-    return [normBare hasSuffix:[@"." stringByAppendingString:scope.registrableDomain]];
+    if (!bare.length || [bare hasPrefix:@"."]) return NO;
+    // Resolve every candidate cookie host's own PSL registrable domain so
+    // private/multi-tenant suffixes beneath ordinary registrable domains
+    // (e.g. a.s3.us-west-2.amazonaws.com vs amazonaws.com) never cross-match.
+    AREALCookieScope *cookieScope = arealResolveCookieScope(bare);
+    if (!cookieScope || cookieScope.exactHostOnly) return NO;
+    return [cookieScope.registrableDomain isEqual:scope.registrableDomain];
 }
 
 static NSString *escapeSqlLike(NSString *input) {

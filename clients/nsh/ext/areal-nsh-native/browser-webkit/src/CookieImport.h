@@ -34,6 +34,7 @@ FOUNDATION_EXTERN AREALCookieImportBatch *arealPrepareChromeCookieImport(
 typedef OSStatus (^AREALTestSecretProvider)(NSData **outSecret);
 typedef void (^AREALTestStagingObserver)(NSString *dirPath, NSString *stagedDbPath);
 typedef void (^AREALTestBeforeWriteHook)(void);
+typedef void (^AREALTestAfterCookieWriteHook)(NSUInteger cookieIndex, void (^proceed)(void));
 
 FOUNDATION_EXTERN void arealCookieImportSetTestHooks(
     NSString *dbPath,
@@ -42,6 +43,8 @@ FOUNDATION_EXTERN void arealCookieImportSetTestHooks(
     AREALTestBeforeWriteHook beforeWriteHook,
     int busyTimeoutMs);
 
+FOUNDATION_EXTERN void arealCookieImportSetAfterCookieWriteHook(AREALTestAfterCookieWriteHook hook);
 FOUNDATION_EXTERN void arealCookieImportInvokeBeforeWriteHook(void);
+FOUNDATION_EXTERN void arealCookieImportInvokeAfterCookieWriteHook(NSUInteger cookieIndex, void (^proceed)(void));
 FOUNDATION_EXTERN NSString *arealCookieImportEncodePunycodeLabel(NSString *label);
 #endif

@@ -285,6 +285,28 @@ static NSString *createSyntheticCookiesDb(NSString *dir, NSString *filename, NSI
         syntheticEncryptV10(secret, @"val-bob", @"bob.github.io", schemaVersion), @"");
     insertSyntheticCookie(db, @".github.io", @"psl_c", @"/", futureMicros, 1, 1, 1, 2, @"",
         syntheticEncryptV10(secret, @"val-psl", @".github.io", schemaVersion), @"");
+    // 10. Full Mozilla PSL fixtures: co.ke, wildcard *.sch.uk, private s3.us-west-2.amazonaws.com
+    //     and parent ordinary domain amazonaws.com.
+    insertSyntheticCookie(db, @"alice.co.ke", @"alice_ke", @"/", futureMicros, 1, 1, 1, 2, @"",
+        syntheticEncryptV10(secret, @"val-alice-ke", @"alice.co.ke", schemaVersion), @"");
+    insertSyntheticCookie(db, @"bob.co.ke", @"bob_ke", @"/", futureMicros, 1, 1, 1, 2, @"",
+        syntheticEncryptV10(secret, @"val-bob-ke", @"bob.co.ke", schemaVersion), @"");
+    insertSyntheticCookie(db, @".co.ke", @"bare_ke", @"/", futureMicros, 1, 1, 1, 2, @"",
+        syntheticEncryptV10(secret, @"val-bare-ke", @".co.ke", schemaVersion), @"");
+    insertSyntheticCookie(db, @"a.leeds.sch.uk", @"a_sch", @"/", futureMicros, 1, 1, 1, 2, @"",
+        syntheticEncryptV10(secret, @"val-a-sch", @"a.leeds.sch.uk", schemaVersion), @"");
+    insertSyntheticCookie(db, @"b.leeds.sch.uk", @"b_sch", @"/", futureMicros, 1, 1, 1, 2, @"",
+        syntheticEncryptV10(secret, @"val-b-sch", @"b.leeds.sch.uk", schemaVersion), @"");
+    insertSyntheticCookie(db, @".leeds.sch.uk", @"bare_sch", @"/", futureMicros, 1, 1, 1, 2, @"",
+        syntheticEncryptV10(secret, @"val-bare-sch", @".leeds.sch.uk", schemaVersion), @"");
+    insertSyntheticCookie(db, @"a.s3.us-west-2.amazonaws.com", @"a_s3", @"/", futureMicros, 1, 1, 1, 2, @"",
+        syntheticEncryptV10(secret, @"val-a-s3", @"a.s3.us-west-2.amazonaws.com", schemaVersion), @"");
+    insertSyntheticCookie(db, @"b.s3.us-west-2.amazonaws.com", @"b_s3", @"/", futureMicros, 1, 1, 1, 2, @"",
+        syntheticEncryptV10(secret, @"val-b-s3", @"b.s3.us-west-2.amazonaws.com", schemaVersion), @"");
+    insertSyntheticCookie(db, @".s3.us-west-2.amazonaws.com", @"bare_s3", @"/", futureMicros, 1, 1, 1, 2, @"",
+        syntheticEncryptV10(secret, @"val-bare-s3", @".s3.us-west-2.amazonaws.com", schemaVersion), @"");
+    insertSyntheticCookie(db, @".amazonaws.com", @"aws_parent", @"/", futureMicros, 1, 1, 1, 2, @"",
+        syntheticEncryptV10(secret, @"val-aws-parent", @".amazonaws.com", schemaVersion), @"");
 
     if (schemaVersion >= 24) {
         // Tampered host digest row for example.com -> MUST fail cleanly without aborting valid rows.
@@ -309,25 +331,69 @@ static void loadSyntheticOrigin(ARealBrowserSlot *slot, NSString *urlString) {
 }
 
 API_AVAILABLE(macos(14.0))
-static NSDictionary *runImport(ARealBrowserSlot *slot) {
+static NSDictionary *runImportWithExpected(ARealBrowserSlot *slot, NSUInteger expectedEpoch, NSString *expectedOrigin) {
     __block NSDictionary *result = nil;
-    [slot execute:@{@"op":@"importChromeCookies"} reply:^(NSDictionary *reply) { result = reply; }];
+    [slot execute:@{
+        @"op":@"importChromeCookies",
+        @"expectedDocEpoch":@(expectedEpoch),
+        @"expectedOrigin":expectedOrigin ?: @""
+    } reply:^(NSDictionary *reply) { result = reply; }];
     waitFor(^BOOL { return result != nil; });
     return result;
 }
 
 API_AVAILABLE(macos(14.0))
+static NSDictionary *runImport(ARealBrowserSlot *slot) {
+    return runImportWithExpected(slot, slot.docEpoch, slot.origin);
+}
+
+typedef struct {
+    int calls;
+    NSDictionary *__strong reply;
+} FfiTestBox;
+
+static void testFfiCompletion(void *ctx, const char *raw) {
+    FfiTestBox *box = (FfiTestBox *)ctx;
+    box->calls++;
+    box->reply = decode(raw);
+}
+
+API_AVAILABLE(macos(14.0))
+static void dispatchFfiCommand(NSDictionary *request, FfiTestBox *box) {
+    NSData *json = [NSJSONSerialization dataWithJSONObject:request options:0 error:nil];
+    NSString *raw = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+    areal_browser_command(raw.UTF8String, box, testFfiCompletion);
+}
+
+API_AVAILABLE(macos(14.0))
 static void testChromeCookieMigration(ARealBrowserSlot *privateSlot) {
-    // 1. Unit checks for IDNA Punycode & Public Suffix rejection.
+    // 1. Unit checks for IDNA Punycode & complete Mozilla Public Suffix List
+    //    (ICANN + PRIVATE exact, wildcard "*.", and exception "!" rules).
     assert([arealCookieImportEncodePunycodeLabel(@"bücher") isEqual:@"xn--bcher-kva"]);
     assert(arealResolveCookieScope(@"com") == nil);
     assert(arealResolveCookieScope(@"co.uk") == nil);
+    assert(arealResolveCookieScope(@"co.ke") == nil);
+    assert(arealResolveCookieScope(@"sch.uk") == nil);
+    assert(arealResolveCookieScope(@"leeds.sch.uk") == nil);
+    assert(arealResolveCookieScope(@"s3.us-west-2.amazonaws.com") == nil);
     assert(arealResolveCookieScope(@"github.io") == nil);
     assert(arealResolveCookieScope(@"vercel.app") == nil);
     assert(arealResolveCookieScope(@"s3.amazonaws.com") == nil);
+    assert(arealResolveCookieScope(@"test.kobe.jp") == nil);
+    assert(arealResolveCookieScope(@"test.ck") == nil);
 
     AREALCookieScope *bbc = arealResolveCookieScope(@"shop.bbc.co.uk");
     assert(bbc && !bbc.exactHostOnly && [bbc.registrableDomain isEqual:@"bbc.co.uk"]);
+    AREALCookieScope *aliceKe = arealResolveCookieScope(@"alice.co.ke");
+    assert(aliceKe && !aliceKe.exactHostOnly && [aliceKe.registrableDomain isEqual:@"alice.co.ke"]);
+    AREALCookieScope *aSch = arealResolveCookieScope(@"a.leeds.sch.uk");
+    assert(aSch && !aSch.exactHostOnly && [aSch.registrableDomain isEqual:@"a.leeds.sch.uk"]);
+    AREALCookieScope *aS3 = arealResolveCookieScope(@"a.s3.us-west-2.amazonaws.com");
+    assert(aS3 && !aS3.exactHostOnly && [aS3.registrableDomain isEqual:@"a.s3.us-west-2.amazonaws.com"]);
+    AREALCookieScope *kobeCity = arealResolveCookieScope(@"sub.city.kobe.jp");
+    assert(kobeCity && !kobeCity.exactHostOnly && [kobeCity.registrableDomain isEqual:@"city.kobe.jp"]);
+    AREALCookieScope *wwwCk = arealResolveCookieScope(@"www.ck");
+    assert(wwwCk && !wwwCk.exactHostOnly && [wwwCk.registrableDomain isEqual:@"www.ck"]);
     AREALCookieScope *alice = arealResolveCookieScope(@"alice.github.io");
     assert(alice && !alice.exactHostOnly && [alice.registrableDomain isEqual:@"alice.github.io"]);
     AREALCookieScope *idna = arealResolveCookieScope(@"bücher.example");
@@ -469,7 +535,8 @@ static void testChromeCookieMigration(ARealBrowserSlot *privateSlot) {
                [localCookies.firstObject.domain isEqual:@"localhost"]);
         assert(!clearAll(slot)[@"error"]);
 
-        // 6. Public suffix rejection (co.uk, github.io) & multi-tenant isolation (alice.github.io).
+        // 6. Public suffix rejection (co.uk, co.ke, leeds.sch.uk, s3.us-west-2.amazonaws.com, github.io, vercel.app)
+        //    & multi-tenant sibling isolation with real shared WKHTTPCookieStore readback.
         __block int keychainCalls = 0;
         AREALTestSecretProvider countingSecret = ^OSStatus(NSData **outSecret) {
             keychainCalls++;
@@ -477,18 +544,34 @@ static void testChromeCookieMigration(ARealBrowserSlot *privateSlot) {
             return errSecSuccess;
         };
         arealCookieImportSetTestHooks(db24, countingSecret, nil, nil, 1500);
-        for (NSString *barePsl in @[@"https://co.uk/", @"https://github.io/", @"https://vercel.app/"]) {
+        for (NSString *barePsl in @[
+            @"https://co.uk/", @"https://co.ke/", @"https://leeds.sch.uk/",
+            @"https://s3.us-west-2.amazonaws.com/", @"https://github.io/", @"https://vercel.app/"
+        ]) {
             loadSyntheticOrigin(slot, barePsl);
             NSDictionary *pslRes = runImport(slot);
             assert([pslRes[@"status"] isEqual:@"unsupported"] && [pslRes[@"written"] unsignedIntegerValue] == 0);
         }
         assert(keychainCalls == 0);
-        loadSyntheticOrigin(slot, @"https://alice.github.io/");
-        NSDictionary *aliceRes = runImport(slot);
-        assert([aliceRes[@"status"] isEqual:@"ok"] && [aliceRes[@"written"] unsignedIntegerValue] == 1);
-        NSArray<NSHTTPCookie *> *aliceCookies = cookies(view);
-        assert(aliceCookies.count == 1 && [aliceCookies.firstObject.name isEqual:@"alice_c"]);
-        assert(!clearAll(slot)[@"error"]);
+        assert(cookies(view).count == 0);
+
+        // Multi-tenant sibling isolation: alice.github.io, alice.co.ke, a.leeds.sch.uk,
+        // a.s3.us-west-2.amazonaws.com, and ordinary parent console.amazonaws.com.
+        NSArray<NSArray<NSString *> *> *pslCases = @[
+            @[@"https://alice.github.io/", @"alice_c"],
+            @[@"https://alice.co.ke/", @"alice_ke"],
+            @[@"https://a.leeds.sch.uk/", @"a_sch"],
+            @[@"https://a.s3.us-west-2.amazonaws.com/", @"a_s3"],
+            @[@"https://console.amazonaws.com/", @"aws_parent"],
+        ];
+        for (NSArray<NSString *> *tc in pslCases) {
+            loadSyntheticOrigin(slot, tc[0]);
+            NSDictionary *res = runImport(slot);
+            assert([res[@"status"] isEqual:@"ok"] && [res[@"written"] unsignedIntegerValue] == 1);
+            NSArray<NSHTTPCookie *> *stored = cookies(view);
+            assert(stored.count == 1 && [stored.firstObject.name isEqual:tc[1]]);
+            assert(!clearAll(slot)[@"error"] && cookies(view).count == 0);
+        }
 
         // 7. Injected Keychain denial (errSecUserCanceled & errSecAuthFailed -> 0 writes).
         loadSyntheticOrigin(slot, @"https://app.example.com/");
@@ -539,19 +622,163 @@ static void testChromeCookieMigration(ARealBrowserSlot *privateSlot) {
         assert([corruptRes[@"status"] isEqual:@"unsupported"] && [corruptRes[@"written"] unsignedIntegerValue] == 0);
         assert(observedStageDir && ![NSFileManager.defaultManager fileExistsAtPath:observedStageDir]);
 
-        // 10. Private/ephemeral slot rejection + concurrent clearSiteData serialization.
+        // 10. Private/ephemeral slot rejection + P1-2 gated clearSiteData invalidation
+        //     (both all-site clear and matching-domain clear while provider is paused).
         keychainCalls = 0;
         arealCookieImportSetTestHooks(db24, countingSecret, nil, nil, 1500);
         NSDictionary *privRes = runImport(privateSlot);
         assert([privRes[@"error"] isEqual:@"UNSUPPORTED_OPERATION"] && keychainCalls == 0);
 
-        __block NSDictionary *serImport = nil;
-        __block NSDictionary *serClear = nil;
-        [slot execute:@{@"op":@"importChromeCookies"} reply:^(NSDictionary *r) { serImport = r; }];
-        [slot execute:@{@"op":@"clearSiteData", @"scope":@"all"} reply:^(NSDictionary *r) { serClear = r; }];
-        waitFor(^BOOL { return serImport != nil && serClear != nil; });
-        assert([serImport[@"status"] isEqual:@"ok"] && !serClear[@"error"]);
-        assert(cookies(privateSlot.web).count == 0);
+        loadSyntheticOrigin(slot, @"https://app.example.com/");
+        for (NSString *clearScope in @[@"all", @"domain"]) {
+            dispatch_semaphore_t enteredProvider = dispatch_semaphore_create(0);
+            dispatch_semaphore_t releaseProvider = dispatch_semaphore_create(0);
+            arealCookieImportSetTestHooks(db24, ^OSStatus(NSData **outSecret) {
+                dispatch_semaphore_signal(enteredProvider);
+                dispatch_semaphore_wait(releaseProvider, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+                *outSecret = secretData;
+                return errSecSuccess;
+            }, nil, nil, 1500);
+
+            __block NSDictionary *gatedImport = nil;
+            [slot execute:@{
+                @"op":@"importChromeCookies",
+                @"expectedDocEpoch":@(slot.docEpoch),
+                @"expectedOrigin":slot.origin
+            } reply:^(NSDictionary *r) { gatedImport = r; }];
+            assert(dispatch_semaphore_wait(enteredProvider, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+
+            __block NSDictionary *clearRes = nil;
+            [slot execute:@{@"op":@"clearSiteData", @"scope":clearScope} reply:^(NSDictionary *r) { clearRes = r; }];
+            waitFor(^BOOL { return clearRes != nil; });
+            assert(!clearRes[@"error"]);
+
+            dispatch_semaphore_signal(releaseProvider);
+            waitFor(^BOOL { return gatedImport != nil; });
+            assert([gatedImport[@"status"] isEqual:@"cancelled"]);
+            assert([gatedImport[@"written"] unsignedIntegerValue] == 0);
+            assert(cookies(view).count == 0);
+            assert(cookies(privateSlot.web).count == 0);
+        }
+
+        // 11. P1-3: A -> B navigation before native admission (0 provider calls, 0 writes)
+        //     and parking the persistent slot while provider is gated (0 writes to shared & private stores).
+        keychainCalls = 0;
+        arealCookieImportSetTestHooks(db24, countingSecret, nil, nil, 1500);
+        loadSyntheticOrigin(slot, @"https://app.example.com/");
+        NSUInteger epochA = slot.docEpoch;
+        NSString *originA = [slot.origin copy];
+        loadSyntheticOrigin(slot, @"https://alice.co.ke/");
+        NSDictionary *staleAdmission = runImportWithExpected(slot, epochA, originA);
+        assert([staleAdmission[@"status"] isEqual:@"cancelled"]);
+        assert([staleAdmission[@"written"] unsignedIntegerValue] == 0);
+        assert(keychainCalls == 0);
+        assert(cookies(view).count == 0);
+
+        // Parked slot before admission -> cancelled with 0 provider calls.
+        [slot park:YES];
+        NSDictionary *parkedAdmission = runImport(slot);
+        assert([parkedAdmission[@"status"] isEqual:@"cancelled"] && [parkedAdmission[@"written"] unsignedIntegerValue] == 0);
+        assert(keychainCalls == 0);
+        [slot park:NO];
+
+        // Switching tabs (park:YES, both staying parked and park->unpark round-trip) while provider is gated.
+        loadSyntheticOrigin(slot, @"https://app.example.com/");
+        for (int unparkBeforeRelease = 0; unparkBeforeRelease <= 1; unparkBeforeRelease++) {
+            dispatch_semaphore_t enteredProvider = dispatch_semaphore_create(0);
+            dispatch_semaphore_t releaseProvider = dispatch_semaphore_create(0);
+            arealCookieImportSetTestHooks(db24, ^OSStatus(NSData **outSecret) {
+                dispatch_semaphore_signal(enteredProvider);
+                dispatch_semaphore_wait(releaseProvider, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+                *outSecret = secretData;
+                return errSecSuccess;
+            }, nil, nil, 1500);
+
+            __block NSDictionary *parkImport = nil;
+            [slot execute:@{
+                @"op":@"importChromeCookies",
+                @"expectedDocEpoch":@(slot.docEpoch),
+                @"expectedOrigin":slot.origin
+            } reply:^(NSDictionary *r) { parkImport = r; }];
+            assert(dispatch_semaphore_wait(enteredProvider, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+
+            [slot park:YES];
+            if (unparkBeforeRelease) [slot park:NO];
+            dispatch_semaphore_signal(releaseProvider);
+            waitFor(^BOOL { return parkImport != nil; });
+            assert([parkImport[@"status"] isEqual:@"cancelled"]);
+            assert([parkImport[@"written"] unsignedIntegerValue] == 0);
+            assert(cookies(view).count == 0);
+            assert(cookies(privateSlot.web).count == 0);
+            if (!unparkBeforeRelease) [slot park:NO];
+        }
+
+        // 12. P1-4: Mid-batch invalidation after cookie #1 before cookie #2 via real FFI path
+        //     (both navigation invalidation and FFI timeoutMs expiration).
+        loadSyntheticOrigin(slot, @"https://app.example.com/");
+        arealCookieImportSetTestHooks(db24, okSecret, nil, nil, 1500);
+        arealCookieImportSetAfterCookieWriteHook(^(NSUInteger idx, void (^proceed)(void)) {
+            if (idx == 0) [slot invalidateDocument];
+            proceed();
+        });
+        FfiTestBox navMidBox = {0, nil};
+        FfiTestBox *navPtr = &navMidBox;
+        dispatchFfiCommand(@{
+            @"slotToken":@"areal.browser.slot.import",
+            @"expectedViewGen":@1,
+            @"requestId":@"p1-4-mid-nav",
+            @"timeoutMs":@15000,
+            @"op":@"importChromeCookies",
+            @"expectedDocEpoch":@(slot.docEpoch),
+            @"expectedOrigin":slot.origin
+        }, navPtr);
+        waitFor(^BOOL { return navPtr->reply != nil; });
+        // Pump briefly to ensure no cookie #2/#3 writes or duplicate FFI callbacks occur.
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.15]];
+        assert(navPtr->calls == 1);
+        assert([navPtr->reply[@"status"] isEqual:@"cancelled"]);
+        assert([navPtr->reply[@"written"] unsignedIntegerValue] == 1);
+        assert(cookies(view).count == 1);
+        assert(!clearAll(slot)[@"error"] && cookies(view).count == 0);
+
+        // Mid-batch FFI timeout after cookie #1 before cookie #2.
+        loadSyntheticOrigin(slot, @"https://app.example.com/");
+        arealCookieImportSetTestHooks(db24, okSecret, nil, nil, 1500);
+        FfiTestBox timeoutMidBox = {0, nil};
+        FfiTestBox *timeoutPtr = &timeoutMidBox;
+        __block void (^resumeCookie2)(void) = nil;
+        arealCookieImportSetAfterCookieWriteHook(^(NSUInteger idx, void (^proceed)(void)) {
+            if (idx == 0) {
+                resumeCookie2 = [proceed copy];
+                return;
+            }
+            proceed();
+        });
+        dispatchFfiCommand(@{
+            @"slotToken":@"areal.browser.slot.import",
+            @"expectedViewGen":@1,
+            @"requestId":@"p1-4-mid-timeout",
+            @"timeoutMs":@300,
+            @"op":@"importChromeCookies",
+            @"expectedDocEpoch":@(slot.docEpoch),
+            @"expectedOrigin":slot.origin
+        }, timeoutPtr);
+        // Wait until cookie #1 completed and paused before cookie #2, then let FFI timeoutMs fire.
+        waitFor(^BOOL { return resumeCookie2 != nil; });
+        assert(timeoutPtr->reply == nil);
+        waitFor(^BOOL { return timeoutPtr->reply != nil; });
+        assert(timeoutPtr->calls == 1 && [timeoutPtr->reply[@"error"] isEqual:@"TIMEOUT"]);
+        // Now release cookie #2 step: it must detect the settled/timed-out request, submit 0 more cookies,
+        // release mainStoreQueue exactly once, and never invoke the FFI completion a second time.
+        void (^resumeNow)(void) = resumeCookie2;
+        resumeCookie2 = nil;
+        resumeNow();
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+        assert(timeoutPtr->calls == 1);
+        assert([timeoutPtr->reply[@"error"] isEqual:@"TIMEOUT"]);
+        assert(cookies(view).count == 1); // Cookies #2 and #3 were NEVER submitted.
+        // Confirm mainStoreQueue was released cleanly and is not wedged.
+        assert(!clearAll(slot)[@"error"] && cookies(view).count == 0);
 
         arealCookieImportSetTestHooks(nil, nil, nil, nil, 0);
         [ARealBrowserSlot disposeView:view];

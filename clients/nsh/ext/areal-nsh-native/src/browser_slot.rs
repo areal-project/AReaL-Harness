@@ -84,14 +84,24 @@ fn validate(raw: &str) -> Result<(), String> {
             "park" => v["hidden"].is_boolean(),
             "dialog" => v["accept"].is_boolean() && v["text"].is_string(),
             "clearSiteData" => matches!(string("scope"), "domain" | "all"),
-            "importChromeCookies" => v.as_object().is_some_and(|obj| {
-                obj.keys().all(|k| {
-                    matches!(
-                        k.as_str(),
-                        "slotToken" | "requestId" | "expectedViewGen" | "timeoutMs" | "op"
-                    )
-                })
-            }),
+            "importChromeCookies" => {
+                v["expectedDocEpoch"].is_u64()
+                    && (1..=4096).contains(&string("expectedOrigin").len())
+                    && v.as_object().is_some_and(|obj| {
+                        obj.keys().all(|k| {
+                            matches!(
+                                k.as_str(),
+                                "slotToken"
+                                    | "requestId"
+                                    | "expectedViewGen"
+                                    | "timeoutMs"
+                                    | "op"
+                                    | "expectedDocEpoch"
+                                    | "expectedOrigin"
+                            )
+                        })
+                    })
+            }
             "agent" => {
                 let cmd = &v["command"];
                 cmd["docEpoch"].is_u64()
@@ -168,16 +178,32 @@ mod tests {
         req["expectedViewGen"] = 0.into();
         assert!(validate(&req.to_string()).is_err());
 
-        // importChromeCookies is user-toolbar-only, accepts no path/secret overrides,
-        // and can never be invoked through the agent command channel.
+        // importChromeCookies is user-toolbar-only, requires displayed
+        // (expectedDocEpoch, expectedOrigin) consent binding, accepts no
+        // path/secret overrides, and can never be invoked through the agent
+        // command channel.
         let import_req = serde_json::json!({
             "slotToken": "areal.browser.slot.a",
             "expectedViewGen": 1,
             "requestId": "imp-1",
             "timeoutMs": 30_000,
-            "op": "importChromeCookies"
+            "op": "importChromeCookies",
+            "expectedDocEpoch": 3,
+            "expectedOrigin": "https://example.com"
         });
         assert!(validate(&import_req.to_string()).is_ok());
+
+        let mut missing_epoch = import_req.clone();
+        missing_epoch.as_object_mut().unwrap().remove("expectedDocEpoch");
+        assert!(validate(&missing_epoch.to_string()).is_err());
+
+        let mut missing_origin = import_req.clone();
+        missing_origin.as_object_mut().unwrap().remove("expectedOrigin");
+        assert!(validate(&missing_origin.to_string()).is_err());
+
+        let mut empty_origin = import_req.clone();
+        empty_origin["expectedOrigin"] = "".into();
+        assert!(validate(&empty_origin.to_string()).is_err());
 
         let mut with_extra = import_req.clone();
         with_extra["sourceDbPath"] = "/tmp/fake".into();

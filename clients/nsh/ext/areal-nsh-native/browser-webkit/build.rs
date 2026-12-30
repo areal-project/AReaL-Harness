@@ -3,6 +3,7 @@ fn main() {
         println!("cargo:rerun-if-changed=src/Slot.m");
         println!("cargo:rerun-if-changed=src/CookieImport.h");
         println!("cargo:rerun-if-changed=src/CookieImport.m");
+        println!("cargo:rerun-if-changed=src/PublicSuffixTable.h");
         println!("cargo:rerun-if-changed=src/World.h");
         println!("cargo:rerun-if-changed=src/Agent.h");
         cc::Build::new()

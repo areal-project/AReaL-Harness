@@ -145,10 +145,21 @@ export function BrowserWorkbench(props: Props) {
   });
   cleanup(() => pool.dispose());
 
+  const busyOps = new WeakMap<Tab, number>();
+  const enterBusy = (tab: Tab) => {
+    busyOps.set(tab, (busyOps.get(tab) ?? 0) + 1);
+    tab.busy = true;
+  };
+  const leaveBusy = (tab: Tab) => {
+    const remaining = Math.max(0, (busyOps.get(tab) ?? 1) - 1);
+    busyOps.set(tab, remaining);
+    tab.busy = remaining > 0;
+  };
+
   async function send(tab: Tab | undefined, command: BrowserCommand) {
     const view = tab?.view;
     if (!tab || !view || tab.pinned) return;
-    tab.busy = true;
+    enterBusy(tab);
     try {
       const reply = await props.port.send(view, command);
       if (view === tab.view && reply.error) {
@@ -160,7 +171,7 @@ export function BrowserWorkbench(props: Props) {
       if (view === tab.view && tab === selected()) message.set(tr("Browser unavailable"));
     } finally {
       if (view === tab.view) {
-        tab.busy = false;
+        leaveBusy(tab);
         touch();
       }
     }
@@ -207,14 +218,30 @@ export function BrowserWorkbench(props: Props) {
   async function importCookies() {
     const tab = selected();
     const view = tab?.view;
-    if (!tab || !view || tab.ephemeral || tab.pinned || tab.busy) return;
+    const expectedDocEpoch = tab?.state.docEpoch;
+    const expectedOrigin = tab?.state.origin;
+    if (
+      !tab ||
+      !view ||
+      tab.ephemeral ||
+      tab.pinned ||
+      tab.busy ||
+      expectedDocEpoch === undefined ||
+      !expectedOrigin
+    ) {
+      return;
+    }
     message.set("");
     importNotice.set("");
     menu.set("");
-    tab.busy = true;
+    enterBusy(tab);
     touch();
     try {
-      const reply = await props.port.send(view, { op: "importChromeCookies" });
+      const reply = await props.port.send(view, {
+        op: "importChromeCookies",
+        expectedDocEpoch,
+        expectedOrigin,
+      });
       if (view !== tab.view || selected() !== tab) return;
       if (reply.error) {
         message.set(reply.error);
@@ -243,7 +270,7 @@ export function BrowserWorkbench(props: Props) {
       if (view === tab.view && selected() === tab) message.set(tr("Browser unavailable"));
     } finally {
       if (view === tab.view) {
-        tab.busy = false;
+        leaveBusy(tab);
         touch();
       }
     }
@@ -354,7 +381,19 @@ export function BrowserWorkbench(props: Props) {
   const canImportCookies = () => {
     const tab = selected();
     const st = state(tab);
-    if (!tab || tab.ephemeral || tab.pinned || tab.busy || !st.ready || st.loading || st.error || !st.url) {
+    if (
+      !tab ||
+      tab.ephemeral ||
+      tab.pinned ||
+      tab.busy ||
+      !st.ready ||
+      st.loading ||
+      st.error ||
+      !st.url ||
+      st.docEpoch === undefined ||
+      !st.origin ||
+      st.origin === "about:blank"
+    ) {
       return false;
     }
     try {

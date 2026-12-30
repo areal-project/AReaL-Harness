@@ -11,7 +11,8 @@ export type PickCitation = {
 export type CookieImportStatus = "ok" | "denied" | "busy" | "unsupported" | "cancelled";
 export type BrowserCommand =
   | { op: "agent"; command: BrowserRequest | { op: "pick"; origin: string; docEpoch: number } }
-  | { op: "state" | "back" | "forward" | "stop" | "reload" | "external" | "inspect" | "importChromeCookies" }
+  | { op: "state" | "back" | "forward" | "stop" | "reload" | "external" | "inspect" }
+  | { op: "importChromeCookies"; expectedDocEpoch: number; expectedOrigin: string }
   | { op: "navigate"; url: string }
   | { op: "park"; hidden: boolean }
   | { op: "clearSiteData"; scope: "domain" | "all" }

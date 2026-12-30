@@ -126,6 +126,14 @@ test("Browser toolbar imports site cookies with shared-profile disclosure and di
   await app.press("id:browser.importCookies");
   await app.waitFor("Keychain access was denied. No cookies were imported.");
 
+  // A -> B navigation between UI poll and native admission cancels via bound (docEpoch, origin).
+  await app.clear("id:browser.url");
+  await app.type("id:browser.url", ":5173/stale");
+  await app.submit("id:browser.url");
+  await app.waitFor("AReaL Stale Fixture");
+  await app.press("id:browser.importCookies");
+  await app.waitFor("Cookie import was cancelled because the page changed.");
+
   // Incognito tab keeps import disabled even after loading an http URL.
   await app.press("id:browser.add");
   await app.press("id:browser.private");
