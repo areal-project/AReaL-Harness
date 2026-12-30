@@ -281,7 +281,7 @@ def prepare_nsh_patch(checkout, cargo_home):
     for rel in ("scripts", "patches", "ext/areal-nsh-native/mode-a/src"):
         (checkout / rel).mkdir(exist_ok=True, parents=True)
     scripts = ROOT / "clients/nsh/scripts"
-    for script in ("nsh.sh", "nsh-cargo", "nsh_patch.py"):
+    for script in ("nsh.sh", "nsh-cargo", "nsh_patch.py", "nsh_test_cache.py"):
         shutil.copy2(scripts / script, checkout / "scripts")
     mode = checkout / "ext/areal-nsh-native/mode-a"
     (mode / "Cargo.toml").write_text('[package]\nname = "areal-mode-a"\nversion = "0.1.0"\n')
@@ -1191,11 +1191,16 @@ class VerificationTests(unittest.TestCase):
         )
         self.assertIn(f"CARGO={rustup_cargo} TARGET={explicit_target}", recorded)
 
-        # 3) 直接调用真实 scripts/nsh.sh 同样优先 rustup-cargo 并按需隔离 CARGO_TARGET_DIR。
+        # 3) 直接调用真实 scripts/nsh.sh 同样优先 rustup-cargo，自动覆盖未显式放行的私有临时 CARGO_TARGET_DIR，
+        #    并在设置 AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR=1 时保留显式临时覆盖。
         prepare_nsh_patch(fake, fake / "cargo-home")
         for extra_env, want_target in (
             ({}, expected_target),
-            ({"CARGO_TARGET_DIR": explicit_target}, explicit_target),
+            ({"CARGO_TARGET_DIR": explicit_target}, expected_target),
+            (
+                {"CARGO_TARGET_DIR": explicit_target, "AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR": "1"},
+                explicit_target,
+            ),
         ):
             log.unlink(missing_ok=True)
             proc = subprocess.run(
@@ -1207,6 +1212,8 @@ class VerificationTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             recorded = log.read_text()
             self.assertIn(f"nsh --version CARGO={rustup_cargo} TARGET={want_target}", recorded)
+            if extra_env == {"CARGO_TARGET_DIR": explicit_target}:
+                self.assertIn("WARN: overriding private temp CARGO_TARGET_DIR", proc.stderr)
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS-only NSH rustup cargo routing")
     def test_nsh_scripts_keep_working_stock_cargo_over_broken_fallback(self):

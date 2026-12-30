@@ -7,7 +7,7 @@ import type { ReviewBatch } from "../diff/reviewComments";
 import { composerSuggestions } from "./composer/suggestions";
 import { browserCitationPrefix } from "./projection";
 import { statusText, tr } from "../../shared/i18n";
-import { SessionBridge } from "areal-nsh-native";
+import { SessionBridge } from "../../shared/sessionStateRuntime";
 import { SessionControls } from "./SessionControls";
 import {
   ComposerEffortPopoverPanel,
@@ -93,7 +93,7 @@ import {
 import { useLayerEntry } from "../../ui-kit/layerStack";
 import type { ClipboardWriter } from "./copy";
 import type { Anchor } from "./rows";
-import type { Attachment, Permission, ShellHostAdapter, Upload } from "./types";
+import type { Attachment, Model, Permission, ShellHostAdapter, Upload } from "./types";
 import type { FirstResponderKind, FocusRequest, WindowFocusGuard } from "../../shared/focusGuard";
 import { Icon } from "nsh-icon";
 import { ArrowUp, Play, Send, Square, X } from "nsh-icon-lucide";
@@ -225,6 +225,19 @@ export type ChatFeatureProps = {
   }) => void;
   store?: ThreadPersistenceStore;
   onBenchmarkMetrics?: (metrics: BenchmarkMetrics) => void;
+  /** 切会话打开期间保留上次已知或已缓存会话的底部控件外观，消除 "Permissions" / "Select model" 与上下文环闪烁。 */
+  initialComposerChrome?: ComposerChromeSnapshot;
+  /** 当当前会话的配置、目录或上下文用量就绪后回报给外层壳层缓存，供后续切回或切会话防闪烁使用。 */
+  onComposerChromeChange?: (chrome: ComposerChromeSnapshot) => void;
+};
+
+export type ComposerChromeSnapshot = {
+  permission?: ReturnType<typeof displayedPermission>;
+  model?: Model;
+  effort?: Effort | "default";
+  tier?: "default" | "fast";
+  catalog?: Catalog | null;
+  usage?: UsageViewState;
 };
 
 // commitBatch 对纯后缀只替换最后一轮和最后一个条目。其余状态或任意身份变化仍须通知所有订阅者。
@@ -417,6 +430,10 @@ export function ChatFeature(props: ChatFeatureProps) {
     const s = catalogState();
     return s.kind === "ready" ? s.catalog : null;
   };
+  const isOpening = (): boolean => !effectiveConfig() || !composerReady() || !stageAComposer;
+  const previewChrome = (): ComposerChromeSnapshot | undefined =>
+    isOpening() && !error() ? props.initialComposerChrome : undefined;
+  const displayCatalog = (): Catalog | null => currentCatalog() ?? previewChrome()?.catalog ?? null;
 
   const providerName = (id: string) =>
     currentCatalog()?.models.find(m => m.providerId === id && m.providerName?.trim())?.providerName;
@@ -903,6 +920,19 @@ export function ChatFeature(props: ChatFeatureProps) {
   // 自动重订阅换发新 opened identity 时，同步重绑 Stage A Composer 并作废旧 ContextMeter。
   const unsubscribeIdentity = workflow.onIdentityChange(() => {
     if (!disposed) publishOpened();
+  });
+  effect(() => {
+    if (disposed || !composerReady() || !stageAComposer) return;
+    const cfg = effectiveConfig();
+    if (!cfg) return;
+    props.onComposerChromeChange?.({
+      permission: displayedPermission(cfg),
+      model: pickerModel(),
+      effort: ((cfg.parameters?.reasoningEffort) ?? "default") as Effort | "default",
+      tier: cfg.parameters?.serviceTier === "fast" ? "fast" : "default",
+      catalog: currentCatalog(),
+      usage: usageState(),
+    });
   });
   props.onBrowserActivationReady?.(async () => {
     if (disposed) return false;
@@ -3258,7 +3288,7 @@ export function ChatFeature(props: ChatFeatureProps) {
               {() => {
                 const cfg = effectiveConfig();
                 if (!props.capabilities.canSend) return null;
-                const opening = !cfg || !composerReady() || !stageAComposer;
+                const opening = isOpening();
                 const planActive = Boolean(cfg && isPlan(cfg));
                 const restrictions = currentModeRestrictions();
 
@@ -3285,10 +3315,12 @@ export function ChatFeature(props: ChatFeatureProps) {
                     />
 
                     <ComposerPermissionTrigger
-                      value={() => opening && !local() ? undefined : pickerPermission()}
+                      value={() =>
+                        isOpening() && !local() ? previewChrome()?.permission : pickerPermission()
+                      }
                       menu={() => local() ? cold()!.menu :
                         permissionMenu(
-                          currentCatalog()?.features,
+                          displayCatalog()?.features,
                           effectiveConfig(),
                           Boolean(cfg?.readOnly && !planActive),
                         )
@@ -3332,7 +3364,7 @@ export function ChatFeature(props: ChatFeatureProps) {
               {() => {
                 const cfg = effectiveConfig();
                 if (!props.capabilities.canSend) return null;
-                const opening = !cfg || !composerReady() || !stageAComposer;
+                const opening = isOpening();
                 return (
                   <View
                     testID="composer.modelEffortPair"
@@ -3343,8 +3375,10 @@ export function ChatFeature(props: ChatFeatureProps) {
                     }}
                   >
                     <ComposerModelTrigger
-                      catalog={currentCatalog}
-                      selectedModel={pickerModel}
+                      catalog={displayCatalog}
+                      selectedModel={() =>
+                        pickerModel() ?? (isOpening() && !local() ? previewChrome()?.model : undefined)
+                      }
                       open={() => openOverlay() === "model"}
                       disabled={() => Boolean((opening && !local()) || cfg?.profile?.readOnly || deferredBusy() || submissionPending())}
                       pending={configuring}
@@ -3357,11 +3391,20 @@ export function ChatFeature(props: ChatFeatureProps) {
 
                     <ComposerEffortTrigger
                       cold={local}
-                      catalog={currentCatalog}
-                      selectedModel={pickerModel}
-                      selectedEffort={pickerEffort}
+                      catalog={displayCatalog}
+                      selectedModel={() =>
+                        pickerModel() ?? (isOpening() && !local() ? previewChrome()?.model : undefined)
+                      }
+                      selectedEffort={() =>
+                        (isOpening() && !local() && !effectiveConfig()
+                          ? previewChrome()?.effort
+                          : undefined) ?? pickerEffort()
+                      }
                       selectedTier={() =>
-                        effectiveConfig()?.parameters?.serviceTier === "fast" ? "fast" : "default"
+                        (isOpening() && !local() && !effectiveConfig()
+                          ? previewChrome()?.tier
+                          : undefined) ??
+                        (effectiveConfig()?.parameters?.serviceTier === "fast" ? "fast" : "default")
                       }
                       open={() => openOverlay() === "effort"}
                       disabled={() => Boolean((opening && !local()) || cfg?.profile?.readOnly || deferredBusy() || submissionPending())}
@@ -3384,7 +3427,18 @@ export function ChatFeature(props: ChatFeatureProps) {
                 }}
               >
                 {() => {
-                  if (!composerReady() || !stageAComposer) return null;
+                  if (!composerReady() || !stageAComposer) {
+                    const cached = previewChrome();
+                    if (!props.capabilities.canSend || !cached) return null;
+                    return (
+                      <ContextMeterTrigger
+                        usage={() => cached.usage ?? { kind: "idle" }}
+                        open={() => false}
+                        disabled={() => true}
+                        onToggle={() => {}}
+                      />
+                    );
+                  }
                   return (
                     <ContextMeterTrigger
                       usage={usageState}

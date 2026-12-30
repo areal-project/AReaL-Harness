@@ -224,10 +224,79 @@ const noGuiImports = {
   },
 };
 
+const forbiddenFeaturePatterns = [
+  /(?:^|\/)transports(?:\/|$)/,
+  /(?:^|\/)app-shell(?:\/|$)/,
+  /(?:^|\/)ext(?:\/|$)/,
+  /(?:^|\/)core\/host(?:\/|$)/,
+];
+const forbiddenFeaturePackages = ["areal-nsh-native", "electron"];
+
+function isFeatureSourceFile(filename) {
+  if (typeof filename !== "string") return false;
+  const normalized = filename.replaceAll("\\", "/");
+  return /(?:^|\/)features\//.test(normalized);
+}
+
+function isForbiddenFeatureImport(specifier) {
+  if (typeof specifier !== "string") return false;
+  const normalized = specifier.replaceAll("\\", "/");
+  if (normalized.startsWith("node:")) return true;
+  if (
+    forbiddenFeaturePackages.some(
+      (pkg) => normalized === pkg || normalized.startsWith(pkg + "/"),
+    )
+  ) {
+    return true;
+  }
+  return forbiddenFeaturePatterns.some((pattern) => pattern.test(normalized));
+}
+
+const noFeatureBoundaryImports = {
+  create(context) {
+    const filename = context.filename ?? context.getFilename?.() ?? "";
+    if (!isFeatureSourceFile(filename)) return {};
+
+    function checkSpecifier(node, specifier) {
+      if (typeof specifier !== "string" || !isForbiddenFeatureImport(specifier)) return;
+      context.report({
+        node,
+        message:
+          "Feature modules under clients/nsh/features/** must not import " +
+          specifier +
+          " directly. Use clients/nsh/shared/** (DomainTransport, SlotContext) instead.",
+      });
+    }
+
+    return {
+      ImportDeclaration(node) {
+        checkSpecifier(node.source, node.source?.value);
+      },
+      ExportNamedDeclaration(node) {
+        if (node.source) checkSpecifier(node.source, node.source.value);
+      },
+      ExportAllDeclaration(node) {
+        if (node.source) checkSpecifier(node.source, node.source.value);
+      },
+      ImportExpression(node) {
+        checkSpecifier(node.source, extractStaticString(node.source));
+      },
+      CallExpression(node) {
+        const { callee } = node;
+        if (callee.type === "Identifier" && callee.name === "require") {
+          const firstArg = node.arguments?.[0];
+          checkSpecifier(firstArg ?? node, extractStaticString(firstArg));
+        }
+      },
+    };
+  },
+};
+
 export default {
   meta: { name: "areal-nsh" },
   rules: {
     "no-gui-imports": noGuiImports,
+    "no-feature-boundary-imports": noFeatureBoundaryImports,
     "no-style-override-state-class": cascade,
     "no-raw-color-literal": strings((context, node, text) => {
       const literal = text.match(rawColor)?.[0];

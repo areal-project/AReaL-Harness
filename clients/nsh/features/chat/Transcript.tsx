@@ -17,7 +17,7 @@ import {
   type ViewRef,
 } from "nsh";
 import { windowState } from "nsh/desktop";
-import { MarkdownDocument } from "areal-nsh-native";
+import { MarkdownDocument } from "../../shared/markdownRuntime";
 import {
   Button as BaseButton,
   Input,
