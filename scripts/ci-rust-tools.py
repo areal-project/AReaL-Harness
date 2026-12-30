@@ -18,7 +18,6 @@ import sys
 import tarfile
 import tempfile
 import time
-import tomllib
 from typing import Any, Callable
 import urllib.error
 import urllib.request
@@ -1228,6 +1227,9 @@ def verify_native_tests(
 
 
 def _workspace_package_names(root: Path) -> set[str]:
+    # Ubuntu 22.04 发布环境运行系统 Python 3.10（无标准库 tomllib），仅在 CI 裁剪子命令按需导入。
+    import tomllib
+
     manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
     members = manifest.get("workspace", {}).get("members", [])
     names: set[str] = set()

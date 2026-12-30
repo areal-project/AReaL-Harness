@@ -3119,7 +3119,7 @@ class CiContracts(unittest.TestCase):
         def plan(**kw):
             return scope.build_plan(paths, {"baseRevision": "base"}, manifest, **kw)
 
-        narrow = plan(trusted_pr=True)
+        narrow = plan(trusted_pr=True, same_repo_pr=True)
         items = {i["id"]: i for i in narrow["items"]}
         self.assertEqual(narrow["paths"], paths)
         self.assertEqual(items["docs"]["reasons"], paths)
@@ -3148,6 +3148,10 @@ class CiContracts(unittest.TestCase):
                 "warnings",
             ],
         )
+        fork_pr = plan(trusted_pr=True, same_repo_pr=False)
+        self.assertEqual(
+            {i["id"]: i["command"] for i in fork_pr["items"]}["rust-lint"], ["make", "lint"]
+        )
         self.assertFalse({i["group"] for i in items.values()} & scope.WORKFLOW_GROUPS["gui"])
         self.assertIn(
             "missing required check rust-tests:host-1", gate.validate(narrow, [], {"verify-tests"})
@@ -3173,7 +3177,7 @@ class CiContracts(unittest.TestCase):
             ),
         ):
             with self.subTest(options=options):
-                broad = plan(**{"trusted_pr": True, **options})
+                broad = plan(**{"trusted_pr": True, "same_repo_pr": True, **options})
                 ids = {i["id"] for i in broad["items"]}
                 by_id = {i["id"]: i for i in broad["items"]}
                 self.assertIn("rust-tests:runtime", ids)
@@ -4467,10 +4471,14 @@ class CiContracts(unittest.TestCase):
             {i["id"]: i["command"] for i in full_plan["items"]}["rust-lint"], ["make", "lint"]
         )
 
-        # 2. 窄范围受信任 PR 仅改动 host/cli 侧 .rs：runtime 未被调度时 fault-matrix (host) 回落至 host-1，
+        # 2. 窄范围同仓受信任 PR 仅改动 host/cli 侧 .rs：runtime 未被调度时 fault-matrix (host) 回落至 host-1，
         # 且 rust-lint 使用反向依赖闭包的定向 cargo clippy --all-targets -- -D warnings。
         host_pr = scope.build_plan(
-            ["core/host/src/lib.rs"], {"baseRevision": "base"}, manifest, trusted_pr=True
+            ["core/host/src/lib.rs"],
+            {"baseRevision": "base"},
+            manifest,
+            trusted_pr=True,
+            same_repo_pr=True,
         )
         host_matrix = {
             entry["shard"]: entry for entry in scope.rust_test_matrix(host_pr)["include"]
@@ -4485,12 +4493,22 @@ class CiContracts(unittest.TestCase):
         self.assertTrue({"areal-host", "areal-cli"} <= lint_pkgs)
         self.assertNotIn("areal-engine", lint_pkgs)
 
+        # 未确认同仓 head 归属时，即使 trusted_pr=True 也必须 fail-closed 回退全量 make lint。
+        unverified_head_pr = scope.build_plan(
+            ["core/host/src/lib.rs"], {"baseRevision": "base"}, manifest, trusted_pr=True
+        )
+        self.assertEqual(
+            {i["id"]: i["command"] for i in unverified_head_pr["items"]}["rust-lint"],
+            ["make", "lint"],
+        )
+
         # 3. 仅调度 runtime 分片（无 host-1/host-2）时不附加 fault-matrix (host)。
         rt_pr = scope.build_plan(
             ["runtime/fs-helper/src/lib.rs"],
             {"baseRevision": "base"},
             manifest,
             trusted_pr=True,
+            same_repo_pr=True,
             rust_packages={"areal-runtime-fs"},
         )
         rt_matrix = {entry["shard"]: entry for entry in scope.rust_test_matrix(rt_pr)["include"]}
@@ -4513,9 +4531,117 @@ class CiContracts(unittest.TestCase):
                     {"baseRevision": "base"},
                     manifest,
                     trusted_pr=True,
+                    same_repo_pr=True,
                 )
                 lint_cmd = {i["id"]: i["command"] for i in fallback_plan["items"]}["rust-lint"]
                 self.assertEqual(lint_cmd, ["make", "lint"])
+
+    def test_pr_scoped_clippy_requires_same_repository_head_and_fails_closed_for_forks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._init_temp_repo(Path(directory) / "repo")
+            shutil.copy2(ROOT / "Cargo.toml", root / "Cargo.toml")
+            workspace_members = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))[
+                "workspace"
+            ]["members"]
+            for pattern in workspace_members:
+                directories = (
+                    ROOT.glob(pattern) if any(c in pattern for c in "*?[") else [ROOT / pattern]
+                )
+                for member_dir in directories:
+                    manifest_src = member_dir / "Cargo.toml"
+                    if not manifest_src.is_file():
+                        continue
+                    rel = member_dir.relative_to(ROOT)
+                    (root / rel).mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(manifest_src, root / rel / "Cargo.toml")
+            (root / "clients/cli/src").mkdir(parents=True, exist_ok=True)
+            (root / "clients/cli/src/models.rs").write_text("pub struct M;\n", encoding="utf-8")
+            scope.git(root, "add", ".")
+            scope.git(root, "commit", "-qm", "workspace crates")
+            base = scope.git(root, "rev-parse", "HEAD").decode().strip()
+
+            scope.git(root, "checkout", "-qb", "topic")
+            (root / "clients/cli/src/models.rs").write_text(
+                "pub struct M { pub v: u32 }\n", encoding="utf-8"
+            )
+            scope.git(root, "add", "clients/cli/src/models.rs")
+            scope.git(root, "commit", "-qm", "touch cli models")
+            head = scope.git(root, "rev-parse", "HEAD").decode().strip()
+
+            scope.git(root, "checkout", "-q", "main")
+            scope.git(root, "merge", "--no-ff", "-qm", "pr merge", head)
+            merge = scope.git(root, "rev-parse", "HEAD").decode().strip()
+
+            event = Path(directory) / "event.json"
+            env = self.pr_environment(event, merge)
+
+            def plan_for(head_payload):
+                payload = {
+                    "pull_request": {
+                        "number": 42,
+                        "base": {
+                            "sha": base,
+                            "ref": "main",
+                            "repo": {"id": 100, "full_name": "owner/repo", "fork": False},
+                        },
+                        "head": head_payload,
+                    }
+                }
+                event.write_text(json.dumps(payload), encoding="utf-8")
+                with patch.dict(os.environ, env):
+                    return scope.repository_plan(root, local_macos=True)
+
+            # 1. 同仓受信任 PR 仅改单 crate .rs 文件 -> 定向 cargo clippy -p areal-cli。
+            same_repo_plan = plan_for(
+                {
+                    "sha": head,
+                    "repo": {"id": 100, "full_name": "owner/repo", "fork": False},
+                }
+            )
+            self.assertIsNone(same_repo_plan["source"]["prComparison"]["fallbackReason"])
+            self.assertTrue(same_repo_plan["source"]["prComparison"]["sameRepoHead"])
+            self.assertEqual(
+                {i["id"]: i["command"] for i in same_repo_plan["items"]}["rust-lint"],
+                [
+                    "cargo",
+                    "clippy",
+                    "--locked",
+                    "-p",
+                    "areal-cli",
+                    "--all-targets",
+                    "--",
+                    "-D",
+                    "warnings",
+                ],
+            )
+
+            # 2. Fork PR / 伪造同仓但 fork=True / repo.id 不一致 / 缺失或 null head.repo -> fail-closed 到全量 make lint。
+            for label, head_payload in (
+                (
+                    "fork-pr",
+                    {"sha": head, "repo": {"id": 200, "full_name": "other/fork", "fork": True}},
+                ),
+                (
+                    "same-name-fork-flag",
+                    {"sha": head, "repo": {"id": 100, "full_name": "owner/repo", "fork": True}},
+                ),
+                (
+                    "mismatched-repo-id",
+                    {"sha": head, "repo": {"id": 200, "full_name": "owner/repo", "fork": False}},
+                ),
+                ("missing-head-repo", {"sha": head}),
+                ("null-head-repo", {"sha": head, "repo": None}),
+            ):
+                with self.subTest(case=label):
+                    untrusted_head_plan = plan_for(head_payload)
+                    self.assertIsNone(
+                        untrusted_head_plan["source"]["prComparison"]["fallbackReason"]
+                    )
+                    self.assertFalse(untrusted_head_plan["source"]["prComparison"]["sameRepoHead"])
+                    self.assertEqual(
+                        {i["id"]: i["command"] for i in untrusted_head_plan["items"]}["rust-lint"],
+                        ["make", "lint"],
+                    )
 
     def test_preflight_prebuilt_native_tests_override_and_fail_closed(self):
         plan, _ = self.gate_fixture(workflow="verify", paths=("core/engine/src/lib.rs",))

@@ -1040,6 +1040,38 @@ def queue_ruleset(repository, raw, detail=None):
     return proof["rulesetId"] if verified_queue(proof) else None
 
 
+def pr_same_repository_head(pr, repository=None):
+    """确认 pull_request.head.repo 归属目标仓库且非 fork，避免外部或未知来源缩小 clippy 范围。"""
+    if not isinstance(pr, dict):
+        return False
+    target = os.environ.get("GITHUB_REPOSITORY") if repository is None else repository
+    if not isinstance(target, str) or not target:
+        return False
+    base = pr.get("base")
+    head = pr.get("head")
+    if not isinstance(base, dict) or not isinstance(head, dict):
+        return False
+    base_repo = base.get("repo")
+    head_repo = head.get("repo")
+    if not isinstance(base_repo, dict) or not isinstance(head_repo, dict):
+        return False
+    if base_repo.get("full_name") != target or head_repo.get("full_name") != target:
+        return False
+    if head_repo.get("fork") not in (None, False):
+        return False
+    base_id = base_repo.get("id")
+    head_id = head_repo.get("id")
+    if base_id is not None or head_id is not None:
+        if (
+            type(base_id) is not int
+            or type(head_id) is not int
+            or base_id <= 0
+            or base_id != head_id
+        ):
+            return False
+    return True
+
+
 def pr_comparison(root, pr, revision, comparison):
     base = pr.get("base") or {}
     event_base = base.get("sha")
@@ -1048,7 +1080,12 @@ def pr_comparison(root, pr, revision, comparison):
     number = pr.get("number")
     parents = git(root, "show", "-s", "--format=%P", revision).decode().split()
     first = parents[0] if parents else None
-    result = {"eventBase": event_base, "firstParent": first, "parents": parents}
+    result = {
+        "eventBase": event_base,
+        "firstParent": first,
+        "parents": parents,
+        "sameRepoHead": pr_same_repository_head(pr, repository),
+    }
     if not comparison:
         reason = "comparison-unavailable"
     elif (
@@ -1401,6 +1438,7 @@ def repository_plan(
         source["prComparison"] = pr_info
     manifest = json.loads((root / "clients/gui/scripts/test-manifest.json").read_text())
     trusted_pr = bool(pr_info and not pr_info["fallbackReason"])
+    same_repo_pr = bool(trusted_pr and pr_info.get("sameRepoHead"))
     governance = None
     if pr_info and not local_macos:
         governance = queue_proof(
@@ -1430,6 +1468,7 @@ def repository_plan(
         queue_governance=governance if verified and merge_queue_all_macos else None,
         root=root,
         trusted_pr=trusted_pr,
+        same_repo_pr=same_repo_pr,
         require_native=local_macos
         and not routine_pr
         and (
@@ -1488,6 +1527,7 @@ def build_plan(
     queue_governance=None,
     root=ROOT,
     trusted_pr=False,
+    same_repo_pr=False,
     rust_packages=None,
     require_native=False,
     safety_paths=None,
@@ -1871,11 +1911,12 @@ def build_plan(
     if affected["script_tests"] and not affected["verify"]:
         add("scripts", ["make", "script-test"], "verify", phase="commit")
     if affected["verify"]:
-        # 受信任 PR 仅改已知工作区 crate 内的 .rs 文件时，按反向依赖闭包执行定向 clippy，
-        # 避免 clippy-driver 重复扫描未受影响 crate；全局配置、非 .rs 文件及 merge_group/main 保守跑全量 make lint。
+        # 受信任且确认同仓 head 归属的 PR 仅改已知工作区 crate 内的 .rs 文件时，按反向依赖闭包执行定向 clippy，
+        # 避免 clippy-driver 重复扫描未受影响 crate；fork/缺失 head.repo、全局配置、非 .rs 文件及 merge_group/main 保守跑全量 make lint。
         clippy_packages = (
             rust_clippy_packages(root, test_inputs)
             if trusted_pr
+            and same_repo_pr
             and selection_mode == "diff"
             and not affected["unknown"]
             and not require_native

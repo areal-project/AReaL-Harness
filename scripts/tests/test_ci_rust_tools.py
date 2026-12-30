@@ -985,6 +985,32 @@ class ClippyTargetPruneTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in plan["toDelete"]], [1])
         self.assertEqual(plan["buckets"]["clippy-target-Linux-X64"]["kept"], 2)
 
+    def test_cli_imports_and_runs_help_without_tomllib(self):
+        script_path = ROOT / "scripts/ci-rust-tools.py"
+        for argv in (["--help"], ["install", "--help"], ["verify-linux-mold", "--help"]):
+            with self.subTest(argv=argv):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-S",
+                        "-c",
+                        (
+                            "import runpy, sys; "
+                            "sys.modules['tomllib'] = None; "
+                            "script = sys.argv[1]; "
+                            "sys.argv = [script, *sys.argv[2:]]; "
+                            "runpy.run_path(script, run_name='__main__')"
+                        ),
+                        str(script_path),
+                        *argv,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("usage:", result.stdout.lower())
+
 
 if __name__ == "__main__":
     unittest.main()
