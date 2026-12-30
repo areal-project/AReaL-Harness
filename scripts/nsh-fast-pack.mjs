@@ -111,7 +111,6 @@ function inputs(env, args, config, lsEnv) {
     .sort();
   return {
     arch: process.arch,
-    node: process.version,
     cli: [text("nsh", ["--version"]), sha(fs.readFileSync(cli))],
     rust: execFileSync(
       "python3",

@@ -20,7 +20,6 @@ export function bundledInputHashes(paths, library) {
 export function layerKeys(root, paths, inputs) {
   const shell = [],
     core = [],
-    gui = [],
     browser = [];
   for (const path of paths.toSorted()) {
     const targets = [];
@@ -59,7 +58,6 @@ export function layerKeys(root, paths, inputs) {
         "upstream/schemas",
         "clients/cli",
         "clients/tui",
-        "clients/gui/packages/workbench/assets",
         "skills/native-swarm",
       ) ||
       [
@@ -75,24 +73,14 @@ export function layerKeys(root, paths, inputs) {
     )
       targets.push(core);
     if (
-      (under("clients/gui", "clients/client-ts", "packages/ui-tokens", "schemas") ||
-        path === "pnpm-lock.yaml") &&
-      !path
-        .split("/")
-        .some((name) =>
-          ["node_modules", "dist", "coverage", "test-results", "playwright-report"].includes(name),
-        )
-    )
-      targets.push(gui);
-    if (
       [
         "schemas/areal-browser-runtime-v1.json",
         "schemas/browser-runtime-pin.json",
-        "clients/gui/scripts/browser-runtime.mts",
+        "scripts/browser-runtime.mts",
       ].includes(path)
     )
       targets.push(browser);
-    if (path === "clients/gui/scripts/macos-signing-paths.mjs") targets.push(core, browser);
+    if (path === "scripts/macos-signing-paths.mjs") targets.push(core, browser);
     if (
       inputs.bundled &&
       (under(
@@ -102,16 +90,10 @@ export function layerKeys(root, paths, inputs) {
         "runtime/protocol",
         "runtime/supervisor",
         ".cargo",
-        "clients/gui/patches",
       ) ||
-        [
-          "clients/gui/scripts/browser-jit.plist",
-          "Cargo.lock",
-          "Cargo.toml",
-          "rust-toolchain.toml",
-          "clients/gui/pnpm-lock.yaml",
-          "clients/gui/pnpm-workspace.yaml",
-        ].includes(path))
+        ["scripts/browser-jit.plist", "Cargo.lock", "Cargo.toml", "rust-toolchain.toml"].includes(
+          path,
+        ))
     )
       targets.push(browser);
     if (!targets.length) continue;
@@ -133,12 +115,10 @@ export function layerKeys(root, paths, inputs) {
     browser: pins,
     revision,
     host,
-    node,
   } = inputs;
   return {
     "nsh-shell": hash([shell, arch, cli, nativeRust, flags, lsEnv]),
     "areal-core": hash([core, arch, rust, flags, identity, revision, host]),
-    "areal-gui": hash([gui, node]),
     "areal-browser": hash([browser, pins, inputs.bundled && [identity, arch, rust, flags]]),
   };
 }

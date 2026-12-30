@@ -44,8 +44,6 @@ function fixture(t) {
   put(join(raw, resources, "nsh/bundle.nshc"));
   put("core/bin/areal");
   put("core/manifest.json", JSON.stringify({ sourceRevision: revision }));
-  put("gui/index.html");
-  put("gui/bundle-analysis.json");
   const run = (error, ...args) => {
     const result = spawnSync(process.execPath, [join(root, script), ...args], {
       cwd,
@@ -54,7 +52,7 @@ function fixture(t) {
     assert.equal(result.status, error ? 1 : 0, result.stderr);
     if (error) assert.match(JSON.parse(result.stderr).error, error);
   };
-  const inputs = ["--nsh-app", raw, "--core-dir", "core", "--gui-dir", "gui"];
+  const inputs = ["--nsh-app", raw, "--core-dir", "core"];
   const output = ["--revision", revision, "--out-dir", "out"];
   const assemble = (error, ...args) =>
     run(error, "assemble", ...inputs, ...output, ...(args.length ? args : ["--skip-browser"]));
@@ -68,6 +66,29 @@ function fixture(t) {
     verify: (error) => run(error, "--verify", "--app", app),
   };
 }
+
+test("assembly rejects stale renderer assets carried in by the raw app", (t) => {
+  const { raw, put, assemble } = fixture(t);
+  put(join(raw, resources, "areal-gui/index.html"));
+  assemble(/unexpected GUI resources/);
+});
+
+test("NSH packaging and its shared helpers stay independent of GUI sources", () => {
+  for (const file of [
+    "package-nsh-local.mjs",
+    "nsh-fast-pack.mjs",
+    "nsh-local-cache.mjs",
+    "nsh-pack-resources.mjs",
+    "browser-runtime.mts",
+    "macos-signing-paths.mjs",
+  ]) {
+    assert.doesNotMatch(
+      fs.readFileSync(join(root, "scripts", file), "utf8"),
+      /(?:clients|\.\.)\/gui\b/,
+      file,
+    );
+  }
+});
 
 test("build aliases reject --verify before signing or staging", (t) => {
   const { run } = fixture(t);
@@ -94,18 +115,18 @@ test("assemble and verify the complete inventory, preserving browser framework l
   assert.equal(info.executable, executable);
   assert.deepEqual(fs.readdirSync(join(app, "Contents/MacOS")), [executable]);
   assert.match(fs.readFileSync(join(app, plist), "utf8"), /<string>AReaLHarnessNSH<\/string>/);
-  assert(!fs.existsSync(join(app, resources, "areal-gui/bundle-analysis.json")));
+  assert(!fs.existsSync(join(app, resources, "areal-gui")));
   assert(fs.lstatSync(join(app, resources, "areal-browser/link-base.link")).isSymbolicLink());
   const files = fs
     .readdirSync(app, { recursive: true })
     .filter((p) => p !== name && fs.lstatSync(join(app, p)).isFile());
   assert.deepEqual(info.files, Object.fromEntries(files.map((p) => [p, sha(join(app, p))])));
   assert.ok(info.sha256);
-  const gui = "areal-gui/index.html";
-  for (const key of [gui, "areal-core/bin/areal"])
+  const bundle = "nsh/bundle.nshc";
+  for (const key of [bundle, "areal-core/bin/areal"])
     assert.equal(info.sha256[key], info.files[join(resources, key)]);
   const hashes = info.sha256;
-  const tampered = { ...hashes, [gui]: "bad" };
+  const tampered = { ...hashes, [bundle]: "bad" };
   for (const sha256 of [undefined, {}, [], tampered, { ...hashes, extra: "bad" }]) {
     fs.writeFileSync(join(app, name), JSON.stringify({ ...info, sha256 }));
     verify(/sha256/);
@@ -115,7 +136,6 @@ test("assemble and verify the complete inventory, preserving browser framework l
 for (const file of [
   "core/bin/areal",
   "raw/Contents/Resources/nsh/bundle.nshc",
-  "gui/index.html",
   "core/manifest.json",
 ])
   test("no partial output without " + file, (t) => {
@@ -147,7 +167,7 @@ for (const [name, change, error] of [
 
 test("reject symlink inputs before staging side effects", (t) => {
   const { cwd, assemble } = fixture(t);
-  fs.symlinkSync("../core", join(cwd, "gui/escape"));
+  fs.symlinkSync("../raw", join(cwd, "core/escape"));
   assemble(/link/);
   assert.deepEqual(fs.readdirSync(join(cwd, "out")), []);
 });
@@ -193,6 +213,9 @@ test("source bytes invalidate only dependent layers", (t) => {
     "clients/gui/pnpm-lock.yaml",
     "runtime/demo.rs",
     "schemas/demo.json",
+    "core/host/assets/builtin-skills/demo.md",
+    "scripts/macos-signing-paths.mjs",
+    "scripts/browser-runtime.mts",
   ];
   for (const path of paths) put(path);
   const keys = (extra = {}) => layerKeys(cwd, paths, { lsEnv: {}, ...extra });
@@ -200,8 +223,23 @@ test("source bytes invalidate only dependent layers", (t) => {
   const changed = (next) => Object.keys(base).filter((name) => base[name] !== next[name]);
   const shell = ["nsh-shell"],
     core = ["areal-core"],
-    gui = ["areal-gui"];
-  const expected = [[], shell, core, gui, gui, [], shell, gui, core, [...core, ...gui]];
+    browser = ["areal-browser"];
+  assert(!("areal-gui" in base));
+  const expected = [
+    [],
+    shell,
+    core,
+    [],
+    [],
+    [],
+    shell,
+    [],
+    core,
+    core,
+    core,
+    [...core, ...browser],
+    browser,
+  ];
   for (const [i, path] of paths.entries()) {
     put(path, "abd");
     assert.deepEqual(changed(keys()), expected[i], path);
@@ -212,7 +250,7 @@ test("source bytes invalidate only dependent layers", (t) => {
   assert.deepEqual(changed(keys({ cli: "different binary" })), shell);
 });
 
-test("only bundled browser keys track worker dependencies, build settings and pnpm inputs", (t) => {
+test("only bundled browser keys track worker dependencies, build settings and signing inputs", (t) => {
   const { cwd, put } = fixture(t);
   const paths = [
     "runtime/supervisor/src/browser_policy.rs",
@@ -221,9 +259,9 @@ test("only bundled browser keys track worker dependencies, build settings and pn
     ".cargo/config.toml",
     "Cargo.toml",
     "rust-toolchain.toml",
-    "clients/gui/pnpm-lock.yaml",
-    "clients/gui/pnpm-workspace.yaml",
-    "clients/gui/patches/playwright.patch",
+    "packages/browser-automation/package.json",
+    "packages/browser-automation/src/worker.ts",
+    "scripts/browser-jit.plist",
   ];
   for (const path of paths) put(path);
   for (const bundled of [false, true]) {
