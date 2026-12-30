@@ -1254,7 +1254,8 @@ class ChangedChecks(unittest.TestCase):
     def test_push_only_unambiguous_integration_targets(self):
         for path, package, target in (
             ("core/engine/tests/capacity.rs", "areal-engine", "capacity"),
-            ("clients/cli/tests/config.rs", "areal-cli", "config"),
+            ("clients/cli/tests/integration.rs", "areal-cli", "integration"),
+            ("clients/cli/tests/config.rs", "areal-cli", None),
             ("core/engine/tests/http_model.rs", "areal-engine", None),
             (
                 "core/engine/tests/fixtures/provider-replay/text-before-error.json",
