@@ -10,6 +10,7 @@ import {
   popWaitingDraftById,
   readOutbox,
   retainPipelinedPendingDrafts,
+  restorePipelinedFollowUps,
   savePendingDraft,
   savePipelinedPendingDraft,
   transferOutbox,
@@ -711,16 +712,20 @@ export function DraftComposer(props: DraftComposerProps) {
     }
     if (!promotedText) composerDraftStorage.removeItem(key);
     composerDraftStorage.removeItem(nextKey);
-    // 绝不清空未决建会下已派发的管线追发 F2：保留其独立恢复记录（原 commandId 与正文），避免丢失或换号重放。
     failDraftsForCreation(key, retainedRequestId, t("recovery.createUnconfirmed"), {
       waitingOnly: true,
     });
-    for (const item of readOutbox(key)) {
-      if (
-        item.creationCommandId === retainedRequestId &&
-        pipelinedRetention.retained.some((saved) => saved.requestId === item.requestId)
-      ) {
-        updateDraft(key, item.id);
+    if (restoreFirst) {
+      restorePipelinedFollowUps(key, pipelinedRetention.retained, t("chat.queue.rejected"));
+    } else {
+      // 用户主动离开未决建会时，已派发的追发仍只保留原请求记录，不能换号重放。
+      for (const item of readOutbox(key)) {
+        if (
+          item.creationCommandId === retainedRequestId &&
+          pipelinedRetention.retained.some((saved) => saved.requestId === item.requestId)
+        ) {
+          updateDraft(key, item.id);
+        }
       }
     }
     localStorage.removeItem(`${key}:pending-create`);
@@ -984,6 +989,10 @@ export function DraftComposer(props: DraftComposerProps) {
           inFlight.pipelineBlocked = true;
           return;
         }
+        // 建会缺失后追发已退回草稿，旧连接的迟到结果不能删除或重新锁定它。
+        const stillPending = () =>
+          inFlight.targetKeyRef.current ||
+          listPipelinedPendingDrafts(key).some((saved) => saved.requestId === followReqId);
         inFlight.dispatchedFollowUpIds.add(followUp.id);
         updateDraft(outboxKey, followUp.id, { status: "active", requestId: followReqId });
         void props
@@ -995,6 +1004,7 @@ export function DraftComposer(props: DraftComposerProps) {
           })
           .then(
             (sent) => {
+              if (!stillPending()) return;
               const target = inFlight.targetKeyRef.current;
               forgetPipelinedPendingDraft(key, followReqId);
               if (target) forgetPipelinedPendingDraft(target, followReqId);
@@ -1023,6 +1033,7 @@ export function DraftComposer(props: DraftComposerProps) {
               }
             },
             (cause) => {
+              if (!stillPending()) return;
               const target = inFlight.targetKeyRef.current;
               const err = cause as RecoveryFailure;
               if (
@@ -1779,7 +1790,9 @@ export function DraftComposer(props: DraftComposerProps) {
   };
   const recallOutboxDraft = (id?: string) => {
     const candidate = id
-      ? readOutbox(key).find((row) => row.id === id && row.status === "waiting")
+      ? readOutbox(key).find(
+          (row) => row.id === id && (row.status === "waiting" || row.recoverableText),
+        )
       : [...readOutbox(key)].reverse().find((row) => row.status === "waiting");
     if (!candidate) return false;
     const pending = getPendingMessage(key);
@@ -1789,6 +1802,21 @@ export function DraftComposer(props: DraftComposerProps) {
         : ((pending?.firstTurn
             ? composerDraftStorage.getItem(pending.firstTurn.nextKey)
             : composerDraftStorage.getItem(key)) ?? editor.text);
+    if (candidate.recoverableText) {
+      if (busy || editor.editLocked || !ownsSharedEditor()) return false;
+      // 追发只包含正文，追加到现有草稿，不能覆盖刚恢复的首条或用户的新输入。
+      const text = [liveText, candidate.text].filter(Boolean).join("\n\n");
+      if (!composerDraftStorage.setItem(key, text)) {
+        setDraftError(t("chat.composer.sendIdentityUnavailable"));
+        return false;
+      }
+      editor.setText(text);
+      api.current?.setText(text);
+      api.current?.focus();
+      updateDraft(key, candidate.id);
+      window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
+      return true;
+    }
     const liveFiles = [...files];
     const liveRefs = readConversationSelections(conversationSelectionScope(project.id, "new"));
     const hasLiveContent = Boolean(

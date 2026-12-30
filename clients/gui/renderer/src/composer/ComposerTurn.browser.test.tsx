@@ -3,7 +3,7 @@ import "../Worktree.layout.css";
 import "../workspace.layout.css";
 import type {} from "@vitest/browser-playwright";
 import { colorContrastRatio } from "@areal/ui-tokens/theme";
-import { hostCommandOutcome } from "../host-command-lifecycle.js";
+import { createHostCommandLifecycle, hostCommandOutcome } from "../host-command-lifecycle.js";
 import {
   addConversationSelection,
   conversationSelectionScope,
@@ -1328,6 +1328,120 @@ function mountNewChat(openGate?: Promise<object>) {
     );
   return { ...view, newKey, open, onOpen, read, create, first, skill };
 }
+
+test("creation timeout keeps the draft locked on same-connection notFound until reconnect", async () => {
+  const { host, input, send, newKey, projectId, open, read, onOpen } = mountNewChat();
+  let connection = { connection: "ready", identity: { hostId: "host", connectionId: "original" } };
+  const commandStatus = vi.fn(async (_project: string, commandId: string) => ({
+    commandId,
+    admissionState: "notFound",
+    submissionUnknown: true,
+  }));
+  const commands = createHostCommandLifecycle(
+    { snapshot: () => connection, commandStatus, writable: () => false } as unknown as HostClient,
+    () => undefined,
+    vi.fn(),
+  );
+  read.mockImplementation(async (name, { requestId }) => {
+    if (name === "create")
+      return commands.admitTracked(
+        "host",
+        projectId,
+        {
+          commandId: requestId,
+          admissionState: "unknown",
+          clientCode: "TIMEOUT",
+          transportError: "Host command timed out",
+        },
+        { requestId, method: "areal/thread/start", target: { kind: "project" } },
+        connection.identity.connectionId,
+      );
+    if (name === "reconcile")
+      return commands.reconcile({ id: projectId, configurations: {} }, requestId, projectId);
+    return { state: "missing" };
+  });
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("first{Enter}");
+  await vi.waitFor(() => expect(commandStatus).toHaveBeenCalledOnce());
+  const requestId = read.mock.calls.find(([name]) => name === "create")![1].requestId;
+  expect(commandStatus).toHaveBeenCalledWith(projectId, requestId);
+  expect(localStorage.getItem(newKey + ":pending-create")).toBe(requestId);
+  expect(localStorage.getItem(newKey + ":pending-create-request")).toBeTruthy();
+  expect(input().textContent).not.toContain("first");
+  expect(host.textContent).not.toContain("已恢复草稿");
+  expect(send().disabled).toBe(true);
+  open({}, false);
+  connection = { connection: "ready", identity: { hostId: "host", connectionId: "next" } };
+  open();
+  await vi.waitFor(() => expect(host.textContent).toContain("已恢复草稿"));
+  expect(commandStatus).toHaveBeenCalledTimes(2);
+  expect(localStorage.getItem(newKey + ":pending-create")).toBeNull();
+  expect(input().textContent).toBe("first");
+  expect(send().disabled).toBe(false);
+  expect(read.mock.calls.filter(([name]) => name === "create")).toHaveLength(1);
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+test("creation notFound after reconnect restores first and keeps pipelined follow-ups editable", async () => {
+  const { host, action, input, newKey, open, create, read, onOpen } = mountNewChat();
+  const second = deferredReceipt();
+  const third = deferredReceipt();
+  action.mockReset().mockReturnValueOnce(second.promise).mockReturnValueOnce(third.promise);
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("first{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  const requestId = read.mock.calls.find(([name]) => name === "create")![1].requestId;
+  await userEvent.keyboard("2{Enter}");
+  await userEvent.keyboard("3{Enter}");
+  expect(action.mock.calls).toEqual(
+    ["2", "3"].map((text) => [
+      "send",
+      expect.objectContaining({ creationCommandId: requestId, text }),
+    ]),
+  );
+  const lost = (id: string) =>
+    Object.assign(new Error("Host disconnected"), {
+      requestId: id,
+      clientCode: "DISCONNECTED",
+      submissionUnknown: true,
+    });
+  open({}, false);
+  read.mockImplementation(async (name) =>
+    name === "reconcile"
+      ? { outcomes: { [requestId]: { admissionState: "notFound" } } }
+      : { data: [] },
+  );
+  create.reject(lost(requestId));
+  second.reject(lost(action.mock.calls[0][1].requestId));
+  await vi.waitFor(() => expect(getPendingMessage(newKey)).toBeFalsy());
+  expect(readOutbox(newKey).map((row) => row.status)).toEqual(["unknown", "active"]);
+  open();
+  await vi.waitFor(() => expect(host.textContent).toContain("已恢复草稿"));
+  expect(input().textContent).toBe("first");
+  const failed = () =>
+    Array.from(
+      host.querySelectorAll('[data-delivery="failed"] .composer-queue-copy'),
+      (row) => row.textContent,
+    );
+  expect(failed()).toEqual(["2", "3"]);
+  third.reject(lost(action.mock.calls[1][1].requestId));
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  expect(failed()).toEqual(["2", "3"]);
+  expect(listPipelinedPendingDrafts(newKey)).toEqual([]);
+  for (const text of ["2", "3"]) {
+    expect(page.getByRole("button", { name: "删除 " + text }).element()).toBeEnabled();
+    await page.getByRole("button", { name: "编辑 " + text }).click();
+    expect(input().textContent).toContain(text);
+  }
+  expect(input().textContent).toContain("first");
+  expect(input().textContent).toContain("2");
+  expect(readOutbox(newKey)).toEqual([]);
+  expect(action).toHaveBeenCalledTimes(2);
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(read.mock.calls.filter(([name]) => name === "create")).toHaveLength(1);
+});
 
 test.each(["accepted", "notFound", "unsent"])(
   "creation recovery after disconnect preserves the first draft and waiting rows (%s)",

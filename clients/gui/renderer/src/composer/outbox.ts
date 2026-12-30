@@ -10,7 +10,12 @@ import type { captureMessageContext } from "../ComposerSubmission.js";
 export type OutgoingDraft = outbox.OutgoingDraft<
   ComposerDraftAttachment,
   ReturnType<typeof captureMessageContext>
-> & { deferred?: FrozenSend; preparation?: Preparation; retryDeferred?: boolean };
+> & {
+  deferred?: FrozenSend;
+  preparation?: Preparation;
+  retryDeferred?: boolean;
+  recoverableText?: boolean;
+};
 
 // 仅存放本窗口尚未交给服务的输入。每个会话只有队首能登记持久请求身份。
 const rows = new Map<string, readonly OutgoingDraft[]>();
@@ -236,6 +241,20 @@ export function retainPipelinedPendingDrafts(
     }
   }
   return { ok: true, retained };
+}
+
+// 已确认建会缺失时，按原行身份恢复纯文本追发，重载丢失的内存行也从持久记录补回。
+export function restorePipelinedFollowUps(
+  key: string,
+  retained: PersistedDraftRecord[],
+  reason: string,
+) {
+  for (const record of retained) {
+    if (record.id !== record.creationCommandId) {
+      upsertDraft(key, { ...record, files: [], status: "failed", reason, recoverableText: true });
+    }
+    forgetPipelinedPendingDraft(key, record.requestId);
+  }
 }
 
 export function readRetainedPipelinedDraft(

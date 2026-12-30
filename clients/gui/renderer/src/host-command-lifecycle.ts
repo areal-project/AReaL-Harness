@@ -112,20 +112,24 @@ export function createHostCommandLifecycle(
   publish: () => void,
 ) {
   const commandOutcomes = new Map<string, Record<string, JsonObject>>();
-  const commandOwners = new Map<string, string>();
+  const commandOwners = new Map<string, { projectId: string; creationConnectionId?: string }>();
 
   function admitTracked(
     hostId: string,
     hostProjectId: string,
     result: HostCommandResult,
     operation: RecoveryOperation,
+    creationConnectionId?: string,
   ) {
     // 未决命令可能在切换工作树或重连后才核对，保留提交时的 Host 和执行项目。
     if (
       operation.requestId &&
       (result.admissionState === "unknown" || result.admissionState === "pending")
     ) {
-      commandOwners.set(pendingOwnerKey(hostId, operation.requestId), hostProjectId);
+      commandOwners.set(pendingOwnerKey(hostId, operation.requestId), {
+        projectId: hostProjectId,
+        creationConnectionId,
+      });
     }
     return admitHostCommand(result, operation);
   }
@@ -142,7 +146,8 @@ export function createHostCommandLifecycle(
     const checkConnection = () => {
       if (client.snapshot() !== connection) throw new Error("Host command read cancelled");
     };
-    const gatewayOwner = commandOwners.get(pendingOwnerKey(hostId, requestId));
+    const original = commandOwners.get(pendingOwnerKey(hostId, requestId));
+    const gatewayOwner = original?.projectId;
     let owner = chooseReceiptOwner(gatewayOwner, logicalOwner ?? fallbackOwner);
     const read = async () => {
       const result = await client.commandStatus(owner, requestId);
@@ -159,6 +164,13 @@ export function createHostCommandLifecycle(
       return outcome;
     };
     let outcome = await read();
+    // 同连接的查询可越过仍在排队的建会命令。换连接前，日志缺失不能证明建会未执行。
+    if (
+      outcome.admissionState === "notFound" &&
+      original?.creationConnectionId &&
+      original.creationConnectionId === connection.identity.connectionId
+    )
+      outcome = { admissionState: "unknown" };
     // 重载后没有内存中的归属记录。待发送按逻辑项目查询，普通命令仍按执行项目找回。
     if (!gatewayOwner && owner !== fallbackOwner && outcome.admissionState === "notFound") {
       owner = fallbackOwner;

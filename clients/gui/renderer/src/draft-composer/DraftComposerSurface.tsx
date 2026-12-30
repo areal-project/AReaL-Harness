@@ -315,8 +315,9 @@ export function renderDraftComposerSurface(
                     )}
                     {(item.status === "waiting" || item.status === "failed") && (
                       <span className="composer-queue-actions composer-queue-tail">
-                        {item.status === "waiting" && (
+                        {(item.status === "waiting" || item.recoverableText) && (
                           <Button
+                            disabled={item.recoverableText && (busy || editLocked)}
                             type="button"
                             variant="ghost"
                             size="icon-xs"
