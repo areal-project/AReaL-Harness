@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 import { usageCeiling } from "../features/settings/pages/UsageChart";
 import { SETTINGS_NAV_GROUPS } from "../features/settings";
 
-test("Slice 5A UI: 15-page grouped navigation renders all pages and honest native degradation on General & Snapshots", async () => {
+test("Slice 5A UI: 14-page grouped navigation renders all pages and honest native degradation on General & Snapshots", async () => {
   const app = await open("./visual/ProdSettingsSlice5AGeneralApp.tsx", {
     platform: "macos",
     width: 1120,
@@ -15,7 +15,8 @@ test("Slice 5A UI: 15-page grouped navigation renders all pages and honest nativ
   await app.waitFor("id:settings.nav.group.personal");
   await app.waitFor("id:settings.nav.group.integrations");
   await app.waitFor("id:settings.nav.group.coding");
-  await app.waitFor("id:settings.nav.group.labs");
+  expect(app.count("id:settings.nav.group.labs")).toBe(0);
+  expect(app.count("id:settings.nav.labs")).toBe(0);
   expect(app.count("id:settings.nav.group.system")).toBe(0);
   expect(app.count("id:settings.nav.search")).toBe(0);
 
@@ -83,11 +84,6 @@ test("Slice 5A UI: 15-page grouped navigation renders all pages and honest nativ
   await app.press("id:settings.cloud.save");
   await app.waitFor("id:settings.cloud.ctrl.error");
 
-  // Labs: bots experimental toggle.
-  await app.press("id:settings.nav.labs");
-  await app.waitFor("id:settings.page.labs");
-  await app.waitFor("id:settings.labs.bots.switch");
-
   // Usage: summary + calendar + keyword skill filtering.
   await app.press("id:settings.nav.usage");
   await app.waitFor("id:settings.page.usage");
@@ -126,8 +122,8 @@ test("Slice 5A UI: Session revision conflict 3-way resolution and UNKNOWN receip
   await conflictApp.waitFor("id:settings.session.localDraft");
 
   // Switch away and back (triggers remount + restore() + refresh() against bumped revision)
-  await conflictApp.press("id:settings.nav.labs");
-  await conflictApp.waitFor("id:settings.page.labs");
+  await conflictApp.press("id:settings.nav.appearance");
+  await conflictApp.waitFor("id:settings.page.appearance");
   await conflictApp.press("id:settings.nav.session");
   await conflictApp.waitFor("id:settings.session.conflict");
   await conflictApp.waitFor("id:settings.session.conflict.reload");
@@ -216,6 +212,8 @@ test("Mobile renders and revokes remote grants and approves pending peers via re
     platform: "macos", width: 1120, height: 860, colorScheme: "light",
   });
   await app.waitFor("id:settings.page.mobile");
+  expect(app.count("id:settings.mobile.botsStatus")).toBe(0);
+  expect(app.count("id:settings.mobile.botsGateway")).toBe(0);
   const revoke = "id:settings.mobile.revoke.dev-iphone-1";
   const approve = "id:settings.mobile.approve.req-ipad-1";
   await app.waitFor(revoke);

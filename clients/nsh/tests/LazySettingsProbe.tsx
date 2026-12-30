@@ -60,7 +60,7 @@ mount(() => (
         <Button testID="probe.catalog" onPress={() => releaseCatalog?.()}>Release catalog</Button>
         <Text>{events().join("|")}</Text>
       </View>
-      <NativeSettingsView host={host} initialPage="labs" storage={storage}
+      <NativeSettingsView host={host} initialPage="appearance" storage={storage}
         snapshot={{ sourceId: "example", nativeDesktop: true, librarySettings: {},
           projects: mode() === "empty" ? [] : [{ ...projects[0], state: mode(),
             serviceGeneration: mode() === "ready" ? "service" : undefined }],

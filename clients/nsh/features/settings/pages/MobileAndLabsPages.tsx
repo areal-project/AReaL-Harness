@@ -4,7 +4,7 @@ import { Text, View, cleanup, colorScheme, signal } from "nsh";
 import { Badge, Button, Input } from "nsh-longbridge";
 import { SettingsGroup, SettingsNotice, SettingsRow, SettingsSwitch } from "../../../components/settings-kit";
 import { surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
-import { createLabsController, createMobileController } from "../controls";
+import { createMobileController } from "../controls";
 import type { NativeSettingsProjectItem } from "../settingsController";
 import type { SharedSettingsPageContext } from "./GeneralAndAppearancePages";
 import {
@@ -24,13 +24,6 @@ type GatewaySnapshot = {
   network?: { kind?: string; publicOrigin?: string; phoneAccess?: string };
 };
 
-type BotsSnapshot = {
-  gatewayUrl?: string;
-  gatewayUrlSource?: string;
-  signedIn?: boolean;
-  streamState?: { phase?: string; error?: string };
-};
-
 export function MobilePage(props: {
   ctx: SharedSettingsPageContext;
   activeProject: () => NativeSettingsProjectItem | undefined;
@@ -40,7 +33,6 @@ export function MobilePage(props: {
     create: createMobileController,
     onStart: async (ctrl, canRemote) => {
       if (!canRemote) return;
-      void ctrl.bots();
       if (ctrl.snapshot().localAvailable) {
         void ctrl.read();
         void ctrl.devices();
@@ -54,7 +46,6 @@ export function MobilePage(props: {
   const transientInvite = signal<string | null>(null);
   const transientLease = signal<string | null>(null);
   const nowTick = signal(Date.now());
-  const botGatewayDraft = signal<string | null>(null);
   const errorText = signal("");
   const noticeText = signal("");
 
@@ -88,7 +79,6 @@ export function MobilePage(props: {
     [];
   const endpointObj = () =>
     snapshot().values.endpoint as { origin?: string; websocketUrl?: string } | undefined;
-  const botsObj = () => (snapshot().values.bots as BotsSnapshot | undefined) ?? {};
   const localAvailable = () => snapshot().localAvailable;
   const opLocked = () => {
     const st = snapshot().operation?.state;
@@ -372,127 +362,6 @@ export function MobilePage(props: {
             </View>
           )
         }
-      </SettingsGroup>
-
-      <SettingsGroup title={props.ctx.copy().mobile.botsGroup}>
-        <SettingsRow
-          testID="settings.mobile.botsStatus"
-          title={tr("Connection status")}
-          description={statusText(botsObj().streamState?.phase || botsObj().gatewayUrlSource || "")}
-          control={
-            <View style={{ flexDirection: "row", gap: tokens.spacing.xs }}>
-              <Badge variant={botsObj().signedIn ? "success" : "secondary"}>
-                {botsObj().signedIn ? props.ctx.copy().enabled : props.ctx.copy().disabled}
-              </Badge>
-              <Button
-                testID="settings.mobile.bots.reconnect"
-                variant="outline"
-                size="xs"
-                disabled={!canWrite()}
-                onPress={() =>
-                  void runAction(() => controller().botCommand({ operation: "reconnectStream" }))
-                }
-              >
-                {props.ctx.copy().mobile.botsReconnect}
-              </Button>
-              {botsObj().signedIn ? (
-                <Button
-                  testID="settings.mobile.bots.logout"
-                  variant="ghost"
-                  size="xs"
-                  disabled={!canWrite()}
-                  onPress={() =>
-                    void runAction(() => controller().botCommand({ operation: "logout" }))
-                  }
-                >
-                  {props.ctx.copy().mobile.botsLogout}
-                </Button>
-              ) : null}
-            </View>
-          }
-        />
-        <SettingsRow
-          testID="settings.mobile.botsGateway"
-          divider
-          title={props.ctx.copy().mobile.botsGatewayUrl}
-          control={
-            <Button
-              testID="settings.mobile.botsGateway.save"
-              variant="outline"
-              size="xs"
-              disabled={
-                !canWrite() || !(botGatewayDraft() ?? botsObj().gatewayUrl ?? "").trim()
-              }
-              onPress={() =>
-                void runAction(() =>
-                  controller().botCommand({
-                    operation: "configureGateway",
-                    gatewayUrl: (botGatewayDraft() ?? botsObj().gatewayUrl ?? "").trim(),
-                  }),
-                )
-              }
-            >
-              {props.ctx.copy().save}
-            </Button>
-          }
-          detail={
-            <Input
-              testID="settings.mobile.botsGateway.input"
-              size="sm"
-              value={botGatewayDraft() ?? botsObj().gatewayUrl ?? ""}
-              placeholder="https://bots.example"
-              disabled={!canWrite()}
-              accessibilityLabel={props.ctx.copy().mobile.botsGatewayUrl}
-              onChange={(e) => botGatewayDraft.set(e.value)}
-            />
-          }
-        />
-      </SettingsGroup>
-    </View>
-  );
-}
-
-export function LabsPage(props: { ctx: SharedSettingsPageContext }) {
-  const { controller, snapshot } = useScopedController({
-    resolve: () => buildSettingsContext(props.ctx),
-    create: ctx => createLabsController(ctx, false),
-    onStart: async (ctrl) => {
-      await ctrl.restore();
-    },
-  });
-
-  const botsEnabled = () =>
-    Boolean((snapshot().values.preferences as { bots?: boolean } | undefined)?.bots);
-
-  return (
-    <View testID="settings.page.labs" style={{ gap: tokens.spacing.lg }}>
-      <SettingsGroup
-        title={props.ctx.copy().labs.featuresGroup}
-        action={
-          <Button
-            testID="settings.labs.reset"
-            variant="ghost"
-            size="xs"
-            onPress={() => controller().reset()}
-          >
-            {props.ctx.copy().labs.resetDefaults}
-          </Button>
-        }
-      >
-        <SettingsRow
-          testID="settings.labs.bots"
-          title={props.ctx.copy().labs.botsTitle}
-          description={props.ctx.copy().labs.botsDesc}
-          control={
-            <SettingsSwitch
-              testID="settings.labs.bots.switch"
-              size="sm"
-              checked={botsEnabled()}
-              accessibilityLabel={props.ctx.copy().labs.botsTitle}
-              onChange={(e) => controller().update({ bots: e.checked })}
-            />
-          }
-        />
       </SettingsGroup>
     </View>
   );
