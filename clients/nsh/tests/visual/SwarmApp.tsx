@@ -47,10 +47,15 @@ const snapshot: SwarmSnapshot = {
     members: [
         {
             memberId: "coordinator",
-            role: "Lead",
+            role: "coordinator",
             runtimeKind: "areal-native",
             state: "working",
             target,
+            effectiveModel: {
+                providerId: "app_88e7de55481e4c378ca7c1b4627491fb",
+                modelId: "gpt-6.1-terra",
+            },
+            desiredModel: undefined,
         },
         {
             memberId: "reader",
@@ -140,21 +145,26 @@ const transport: SwarmTransport = {
                     baselineEventSeq: 0,
                     snapshot: { ...snapshot, members: snapshot.members.filter((m) => m.state !== "retired") },
                 } as Result<M>;
-            case "swarm.board.list":
+            case "swarm.board.list": {
                 releaseRead?.();
+                const topicFilter = "topic" in params ? params.topic : undefined;
+                const allMessages = [
+                    {
+                        senderKind: "member" as const,
+                        senderId: "reader",
+                        boardSeq: 1,
+                        topic: "api",
+                        text: "Checked both routes.",
+                        createdAtMs: 1,
+                    },
+                ];
                 return {
-                    messages: [
-                        {
-                            senderKind: "member",
-                            senderId: "reader",
-                            boardSeq: 1,
-                            topic: "api",
-                            text: "Checked both routes.",
-                            createdAtMs: 1,
-                        },
-                    ],
+                    messages: topicFilter
+                        ? allMessages.filter((m) => m.topic === topicFilter)
+                        : allMessages,
                     truncated: false,
                 } as Result<M>;
+            }
             case "swarm.member.control": {
                 if (!("action" in params)) throw Error("missing action");
                 const current = snapshot.members.find((m) => m.memberId === params.memberId);

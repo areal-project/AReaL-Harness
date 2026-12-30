@@ -620,21 +620,6 @@ export function FilesPane(props: FilesPaneProps) {
 
   return (
     <View testID="files.pane" class="flex-1 min-w-0 min-h-0 bg-background">
-      <View class="flex-row items-center px-2.5 h-9 gap-1.5 border-b border-border bg-sidebar">
-        <Text class="flex-1 text-sm font-semibold text-foreground">{tr("Files")}</Text>
-        <Button
-          variant="ghost"
-          iconOnly
-          size="xs"
-          testID="files.close"
-          onPress={props.close}
-          accessibilityLabel={tr("Close files")}
-          tooltip={<Tooltip>{tr("Close files")}</Tooltip>}
-        >
-          <Icon icon={X} size={14} class={iconClassFor(colorScheme(), "muted")} />
-        </Button>
-      </View>
-
       <ResizablePanelGroup
         testID="files.split"
         onLayout={e => paneWidth.set(e.bounds.size.width)}

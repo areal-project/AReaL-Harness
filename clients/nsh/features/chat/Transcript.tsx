@@ -135,6 +135,7 @@ export function Transcript(props: {
   fail: (s: string) => void;
   advanced?: TranscriptAdvancedCallbacks;
   composerPopup?: () => boolean;
+  horizontalPadding?: () => number;
 }) {
   const { chat, workflow } = props;
   const bridge = workflow.bridge;
@@ -795,10 +796,10 @@ export function Transcript(props: {
     return { matches, currentIndex };
   }
 
-  const horizontalPadding = () => {
-    const base = transcriptHorizontalPadding(windowState()?.contentBounds.size.width ?? 1120);
-    return chat.demo ? base : 0;
-  };
+  const horizontalPadding = () =>
+    props.horizontalPadding
+      ? props.horizontalPadding()
+      : transcriptHorizontalPadding(windowState()?.contentBounds.size.width ?? 1120);
 
   // 非视觉权威无障碍摘要（仅暴露给 VoiceOver / macOS AXValue，不在生产画面渲染任何调试文案）。
   const transcriptAccessibilityValue = () => {
@@ -829,7 +830,7 @@ export function Transcript(props: {
       <View
         style={{
           width: "100%",
-          maxWidth: chat.demo ? BREAKPOINTS.readingMaxWidth + horizontalPadding() * 2 : BREAKPOINTS.chatTrackWidth,
+          maxWidth: (chat.demo ? BREAKPOINTS.readingMaxWidth : BREAKPOINTS.chatTrackWidth) + horizontalPadding() * 2,
           alignSelf: "center",
           paddingLeft: horizontalPadding(),
           paddingRight: horizontalPadding(),
@@ -1382,29 +1383,31 @@ export function Transcript(props: {
 
           return (
             <View
-              ref={(node) => {
-                cellView = node;
-                bindCell(untracked(() => row().key));
-              }}
-              testID={row().key}
-              role="group"
-              accessibilityLabel={
-                row().type === "userMessage"
-                  ? tr("Your message")
-                  : row().type === "turnFailure"
-                    ? tr("Turn failed")
-                    : row().type
-              }
-              class="group"
               style={{
                 width: "100%",
-                maxWidth: chat.demo ? BREAKPOINTS.readingMaxWidth + horizontalPadding() * 2 : BREAKPOINTS.chatTrackWidth,
+                maxWidth: (chat.demo ? BREAKPOINTS.readingMaxWidth : BREAKPOINTS.chatTrackWidth) + horizontalPadding() * 2,
                 alignSelf: "center",
                 paddingLeft: horizontalPadding(),
                 paddingRight: horizontalPadding(),
                 marginBottom: row().type === "userMessage" ? tokens.spacing.md : tokens.spacing.lg,
               }}
             >
+              <View
+                ref={(node) => {
+                  cellView = node;
+                  bindCell(untracked(() => row().key));
+                }}
+                testID={row().key}
+                role="group"
+                accessibilityLabel={
+                  row().type === "userMessage"
+                    ? tr("Your message")
+                    : row().type === "turnFailure"
+                      ? tr("Turn failed")
+                      : row().type
+                }
+                class="group w-full"
+              >
               {() => {
                 const r = cell();
                 const view = r.view;
@@ -1752,7 +1755,7 @@ export function Transcript(props: {
                   return (
                     <View style={{ alignItems: "flex-end", width: "100%", gap: 4 }}>
                       <View
-                        testID={attachmentMatch ? "chat.match" : undefined}
+                        testID={attachmentMatch ? "chat.match" : `chat.user.bubble.${r.itemId}`}
                         style={{
                           maxWidth: "76%",
                           borderRadius: 18,
@@ -2042,6 +2045,7 @@ export function Transcript(props: {
                   </Text>
                 );
               }}
+              </View>
             </View>
           );
         }}
