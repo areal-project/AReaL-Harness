@@ -31,6 +31,18 @@ export async function readFixtureHost(env) {
   return binding.identity;
 }
 
+export async function readFixtureStop(binary, home) {
+  // V2 清单仅提供请求 ID。回执仍从 Host 查询，调用方核对原代际。
+  const inventory = await readOptionalJson(join(home, "host", "inventory-manifest.json"));
+  if (!inventory) return readOptionalJson(join(home, "host", "stop.json"));
+  const requestId = inventory.completed_stop;
+  if (!requestId) return null;
+  const { readOfflineOperation } = require("../scripts/support/host-cleanup.cjs");
+  const receipt = await readOfflineOperation(binary, { home, requestId });
+  assert.equal(receipt?.requestId, requestId);
+  return receipt;
+}
+
 export async function settleFixtureHostAfterQuit(binary, env, evidence, { host, pid }) {
   const home = env.AREAL_HARNESS_SERVICE_HOME;
   const current = await readFixtureHost(env);
@@ -45,7 +57,7 @@ export async function settleFixtureHostAfterQuit(binary, env, evidence, { host, 
     "fixture cleanup must address the original Host generation",
   );
   const [stopped, release] = await Promise.all([
-    readOptionalJson(join(home, "host", "stop.json")),
+    readFixtureStop(binary, home),
     readOptionalJson(join(home, "host", "release.json")),
   ]);
   const belongsToHost = (record) =>
@@ -138,7 +150,7 @@ export async function stopFixtureHost(binary, home, evidence) {
       if (!receipt) {
         // 退出时的 releaseWhenUnused 可能先于显式 cancel 完成原代际停机；只认领同一 hostId+generation 的离线回执。
         const [stopped, release] = await Promise.all([
-          readOptionalJson(join(home, "host", "stop.json")),
+          readFixtureStop(binary, home),
           readOptionalJson(join(home, "host", "release.json")),
         ]);
         const matched =

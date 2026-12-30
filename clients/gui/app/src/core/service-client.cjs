@@ -600,32 +600,6 @@ class SharedCoreBackend {
       timeout,
     );
   }
-  async packageRuntime() {
-    const target = this.desktopOwner.target;
-    if (
-      this.lifecyclePending ||
-      !this.status.connected ||
-      !target?.bundleDigest ||
-      this.hostStopInFlight ||
-      this.restarting
-    )
-      return;
-    const view = await this.lifecycleCommand(
-      "settle",
-      ["--intent", "prepare-install", "--check-only", "--verify-runtime"],
-      target,
-      120000,
-    );
-    if (
-      target !== this.desktopOwner.target ||
-      !this.status.connected ||
-      view.outcome !== "external" ||
-      view.runtime?.pid !== target.pid ||
-      view.runtime.generation !== target.generation
-    )
-      throw new Error("后台已换代");
-    return view.runtime;
-  }
   /** @returns {Promise<"ready"|"offline"|"blocked"|"busy">} */
   async installReadiness() {
     const changing = () =>
@@ -641,7 +615,7 @@ class SharedCoreBackend {
       this.desktopOwner.target === target &&
       (!this.nativeHostEpoch || this.nativeHostEpoch === epoch);
     try {
-      if (!this.status.connected || target?.bundleDigest) {
+      if (!this.status.connected) {
         const result = await this.lifecycleCommand(
           "settle",
           ["--intent", "prepare-install", "--check-only"],
@@ -650,6 +624,15 @@ class SharedCoreBackend {
         );
         if (result.readiness === "offline" && unchanged()) return "offline";
         if (result.readiness !== "ready") return "blocked";
+      } else if (target?.bundleDigest) {
+        // 暂存 Host 的 prepare-install 只报告运行包已外置。停止前仍须确认活动工作。
+        const activity = await installRead(this.readHostActivity());
+        if (!unchanged() || !activity.complete) return "blocked";
+        if (
+          activity.totalActiveTasks ||
+          activity.projects.some((p) => p.state !== "observed" || !p.idleAllowed)
+        )
+          return "busy";
       } else {
         const status = await installRead(this.serviceStatus());
         if (status.canStop !== true) {

@@ -182,7 +182,7 @@ const modelEndpoint = `http://127.0.0.1:${modelPort}/v1/chat/completions`;
 async function triggerQuitMenu(app, label = "退出 AReaL Harness") {
   return app.evaluate(({ Menu }, targetLabel) => {
     const appMenu = Menu.getApplicationMenu()?.items?.[0]?.submenu?.items || [];
-    const item = appMenu.find((entry) => entry.label === targetLabel);
+    const item = appMenu.find((entry) => entry.label === targetLabel || entry.id === targetLabel);
     if (!item) {
       throw new Error(
         `Missing menu item "${targetLabel}"; available: ${appMenu.map((e) => e.label).join(", ")}`,
@@ -234,7 +234,7 @@ async function runMainLifecycle() {
         if (globalThis.__cujDialogMode === "force-close") {
           response = 1;
         } else if (globalThis.__cujDialogMode === "stop-and-quit") {
-          if (opts.type === "question" && opts.buttons?.length === 2) response = 1;
+          if (opts.type === "warning" && opts.buttons?.length === 2) response = 1;
           else response = opts.cancelId ?? 0;
         } else if (globalThis.__cujDialogMode === "cancel") {
           response = opts.cancelId ?? 0;
@@ -504,7 +504,7 @@ async function runMainLifecycle() {
       globalThis.__cujDialogMode = "cancel";
     });
     const s4CancelStart = performance.now();
-    await triggerQuitMenu(app);
+    await triggerQuitMenu(app, "host-stop-and-quit");
     await until(
       async () => {
         const raw = await readFile(dialogLogPath, "utf8").catch(() => "");
@@ -572,7 +572,7 @@ async function runMainLifecycle() {
       }
     })();
 
-    await triggerQuitMenu(app);
+    await triggerQuitMenu(app, "host-stop-and-quit");
     await until(() => guiProcess.exitCode !== null, "Electron exits cleanly", 30_000);
     await phaseWatcher;
     const s4ExitMs = performance.now() - s4StopStart;

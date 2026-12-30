@@ -1,6 +1,7 @@
 // @ts-check
 "use strict";
-const { acquireInstallFence, admitPackageLaunch, nativeRecheck } = require("./package-users.cjs");
+/** @type {typeof import("./install-fence.js")} */
+const { acquireInstallFence, admitPackageLaunch } = require("../core/generated/install-fence.cjs");
 const desktop =
   process.platform === "darwin" && process.type === "browser" ? require("electron") : undefined;
 const packagedExecutable = desktop?.app.isPackaged ? process.execPath : undefined;
@@ -14,10 +15,10 @@ if (packagedExecutable) {
 const { nativeText } = require("@areal/workbench/node/native-i18n");
 const { newer, validateUpdate, channelFeedUrl } = require("./config.cjs");
 
-// 下载和摘要校验可保持后台运行；重启安装只由用户发起，Squirrel 原生准备只在本端退出准备和包占用检查后触发。
+// 下载和摘要校验可保持后台运行；重启安装只由用户发起，Squirrel 原生准备只在本端退出准备完成后触发。
 /** @typedef {'idle'|'available'|'downloading'|'ready'|'validating'|'deferred'|'installing'|'error'} UpdateStatus */
 /** @typedef {{enabled:boolean,channel:'stable'|'beta',checking:boolean,lastCheckedAt?:number,checkFailed:boolean,downloading:boolean,installing:boolean,downloaded?:string,status:UpdateStatus,currentVersion:string,version?:string,percent:number|null,detail:string,diagnosticCode?:string}} UpdateState */
-/** @typedef {{repairMode?:boolean,hasWork:()=>boolean|Promise<boolean>,prepareInstall:()=>Promise<unknown>,waitForNetwork?:()=>Promise<void>,recoverInstall?:()=>Promise<unknown>,recoverAfterInstallFailure?:(quitConfirmed?:boolean)=>Promise<unknown>,onState?:(state:UpdateState,blockers?:unknown)=>void}} UpdateLifecycle */
+/** @typedef {{repairMode?:boolean,hasWork:()=>boolean|Promise<boolean>,prepareInstall:()=>Promise<unknown>,waitForNetwork?:()=>Promise<void>,recoverInstall?:()=>Promise<unknown>,recoverAfterInstallFailure?:(quitConfirmed?:boolean)=>Promise<unknown>,beforeHandoff?:()=>void,onState?:(state:UpdateState)=>void}} UpdateLifecycle */
 /** @param {UpdateLifecycle & {bundleExecutable?:string,updater:import('electron-updater').AppUpdater,config?:import('./config.cjs').UpdateConfig|null,version:string,platform?:NodeJS.Platform,arch?:string,notify?:(options:import('electron').MessageBoxOptions)=>Promise<import('electron').MessageBoxReturnValue>,prepareNativeInstall?:()=>Promise<void>,installedVersion?:()=>string|undefined,exitTimeoutMs?:number,log?:Pick<Console,'warn'>}} options */
 function createUpdater({
   updater,
@@ -32,6 +33,7 @@ function createUpdater({
   hasWork,
   prepareInstall,
   prepareNativeInstall,
+  beforeHandoff,
   installedVersion,
   exitTimeoutMs = 30000,
   waitForNetwork,
@@ -92,15 +94,13 @@ function createUpdater({
     detail,
     diagnosticCode,
   });
-  // 进程身份只交给主进程诊断，不能进入渲染端的更新状态。
-  /** @param {unknown} [blockers] */
-  const publish = (blockers) => onState?.(state(), blockers);
-  /** @param {UpdateStatus} next @param {string} [code] @param {unknown} [blockers] */
-  const set = (next, nextDetail = "", code, blockers) => {
+  const publish = () => onState?.(state());
+  /** @param {UpdateStatus} next @param {string} [code] */
+  const set = (next, nextDetail = "", code) => {
     diagnosticCode = code;
     status = next;
     detail = nextDetail;
-    publish(blockers);
+    publish();
   };
   // 更新器异常可能包含下载地址、票据或本机路径。只传递已知类别，不透传原文。
   /** @param {unknown} cause @param {string} fallback */
@@ -170,12 +170,7 @@ function createUpdater({
     // 超时不能取消 Squirrel，磁盘版本也不能证明没有迟到安装。保留退出门闩，不重放安装。
     nativeFailure = true;
     const code = diagnose(error, "UPDATE_INSTALL");
-    set(
-      "error",
-      nativeText(hostStopped ? "update.stageFailed" : "update.stageUnconfirmed"),
-      code,
-      code === "LIFECYCLE_BLOCKED" && "blockers" in error ? error.blockers : undefined,
-    );
+    set("error", nativeText(hostStopped ? "update.stageFailed" : "update.stageUnconfirmed"), code);
     await showNativeRecovery();
   }
   async function showNativeRecovery() {
@@ -238,12 +233,8 @@ function createUpdater({
         typeof admission !== "object" ||
         !("clientQuitPrepared" in admission) ||
         admission.clientQuitPrepared !== true ||
-        !("packageUsersReleased" in admission) ||
-        admission.packageUsersReleased !== true ||
         !("hostStopped" in admission) ||
-        typeof admission.hostStopped !== "boolean" ||
-        (repairMode &&
-          (!("recheckPackage" in admission) || typeof admission.recheckPackage !== "function"))
+        typeof admission.hostStopped !== "boolean"
       )
         throw Object.assign(new Error(nativeText("lifecycle.installCanceled")), {
           code: "LIFECYCLE_BLOCKED",
@@ -253,10 +244,6 @@ function createUpdater({
       set("validating");
       if (bundleExecutable) {
         fence = acquireInstallFence(bundleExecutable, downloaded.version);
-        if (!("recheckPackage" in admission) || typeof admission.recheckPackage !== "function")
-          throw new Error(nativeText("lifecycle.installCanceled"));
-        // 首次扫描到取得围栏之间可能已有新进程打开旧包，此时尚可安全撤销。
-        await admission.recheckPackage();
         desktop?.autoUpdater.once("before-quit-for-update", () => {
           try {
             fence?.takeover();
@@ -268,19 +255,13 @@ function createUpdater({
         if (prepareNativeInstall) fence.submit();
       }
       await prepareNativeInstall?.();
-      // 原生校验期间其他配置可能重新打开旧包，交接前再查一次。
-      if ("recheckPackage" in admission && typeof admission.recheckPackage === "function") {
-        const recheck = admission.recheckPackage.bind(admission);
-        if (prepareNativeInstall && bundleExecutable)
-          await nativeRecheck.run(bundleExecutable, recheck);
-        else await recheck();
-      }
       set("installing");
       exitTimer = setTimeout(() => {
         void failNativeInstall(new Error(nativeText("update.exitTimeout")));
       }, exitTimeoutMs).unref();
       if (!prepareNativeInstall) fence?.submit();
       fence?.check();
+      beforeHandoff?.();
       updater.quitAndInstall();
     } catch (cause) {
       const error = cause instanceof Error ? cause : new Error(String(cause));

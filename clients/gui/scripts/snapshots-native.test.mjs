@@ -48,7 +48,7 @@ const output = await build({
             if (args.path.endsWith("/SnapShotAccessibilityProcess.ts"))
               return {
                 contents:
-                  "exports.makeSnapShotAccessibilityProcessPool=()=>({warm(){},cool(){},close(){},read(){return {result:Promise.resolve(undefined)}}});",
+                  "exports.makeSnapShotAccessibilityProcessPool=()=>({warm(){},cool(){},close(){},suspendForInstall:async()=>{},resumeAfterInstall(){},read(){return {result:Promise.resolve(undefined)}}});",
                 loader: "js",
               };
             return {
@@ -186,6 +186,18 @@ const chord = {
   ctrlKey: false,
   metaKey: false,
 };
+
+test("quit suspends shortcut registration and cancellation restores it", async (t) => {
+  const h = await harness(t);
+  await h.owner.configure({ ...enabled, snapShotShortcut: chord });
+  assert.equal(h.registered.size, 1);
+  await h.owner.suspendForInstall();
+  assert.equal(h.registered.size, 0);
+  await assert.rejects(h.owner.captureSnapShot(), /disabled/);
+  h.owner.resumeAfterInstall();
+  await h.owner.configure({ ...enabled, snapShotShortcut: chord });
+  assert.equal(h.registered.size, 1);
+});
 
 test("pending capture survives owner restart and is removed only after acknowledge", async (t) => {
   const h = await harness(t);

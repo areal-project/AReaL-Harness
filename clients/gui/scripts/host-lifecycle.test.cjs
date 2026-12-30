@@ -2545,7 +2545,7 @@ for (const failure of [
   });
 }
 
-test("staged readiness is cache-free and only package handoff requests full verification", async (t) => {
+test("staged Host reports active tasks before install without issuing a stop", async (t) => {
   const f = await fixture(t, [], {
     bundleDigest: "a".repeat(64),
     executableDigest: "b".repeat(64),
@@ -2554,26 +2554,16 @@ test("staged readiness is cache-free and only package handoff requests full veri
   });
   f.backend.desktopOwner.target.bundleDigest = "a".repeat(64);
   f.backend.status.connected = true;
+  let tasks = 1;
   f.setHandler(({ method }) => {
     assert.equal(method, "host.activity");
-    return { complete: true, projects: [], totalActiveTasks: 1 };
+    return { complete: true, projects: [], totalActiveTasks: tasks };
   });
-  const calls = [];
-  const command = f.backend.lifecycleCommand.bind(f.backend);
-  f.backend.lifecycleCommand = (...args) => {
-    calls.push(args[1]);
-    return command(...args);
-  };
+  assert.equal(await f.backend.installReadiness(), "busy");
+  assert.equal(await f.backend.hasUpdateWork(), false, "allow the confirmation prompt");
+  tasks = 0;
   assert.equal(await f.backend.installReadiness(), "ready");
-  assert.equal(await f.backend.hasUpdateWork(), false);
-  const admission = await f.backend.lifecycleCommand("settle", ["--intent", "prepare-install"]);
-  assert.equal(admission.outcome, "external");
-  assert.equal(admission.runtime, undefined, "only verified handoff may expose an executable");
-  await assert.rejects(f.backend.packageRuntime());
-  assert.deepEqual(
-    calls.map((args) => args.includes("--verify-runtime")),
-    [false, false, false, true],
-  );
+  assert.equal(f.calls.filter((q) => q.method === "host.activity").length, 3);
   assert.equal(f.calls.filter((q) => q.method === "host.stop").length, 0);
 });
 

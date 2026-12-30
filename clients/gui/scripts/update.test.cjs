@@ -43,7 +43,7 @@ function fixture(options = {}) {
     prepareNativeInstall: async () => calls.push("native-ready"),
     prepareInstall: async () => {
       calls.push("stop-core");
-      return { clientQuitPrepared: true, packageUsersReleased: true, hostStopped: true };
+      return { clientQuitPrepared: true, hostStopped: true };
     },
     log: { warn() {} },
     ...options,
@@ -119,7 +119,7 @@ test("activity appearing at admission is deferred without native replacement", a
     prepareInstall: async () => {
       if (busy) throw Object.assign(new Error("busy at atomic admission"), { code: "CORE_BUSY" });
       calls.push("stop-core");
-      return { clientQuitPrepared: true, packageUsersReleased: true, hostStopped: false };
+      return { clientQuitPrepared: true, hostStopped: false };
     },
   });
   await controller.check();
@@ -176,25 +176,6 @@ test("failed native staging after safe shutdown requires manual reconciliation",
   await controller.download();
   await controller.check(true);
   assert.deepEqual(calls.slice(1), ["download", "stop-core"]);
-});
-
-test("a rejected package user check cannot arm native installation on normal exit", async () => {
-  let armed = false;
-  const { controller, calls } = fixture({
-    prepareInstall: async () => {
-      throw Object.assign(new Error("another profile is using this package"), {
-        code: "LIFECYCLE_BLOCKED",
-      });
-    },
-    prepareNativeInstall: async () => {
-      armed = true;
-    },
-  });
-  await controller.check();
-  assert.equal((await downloadAndRestart(controller)).status, "deferred");
-  assert.equal(controller.state().diagnosticCode, "LIFECYCLE_BLOCKED");
-  assert.equal(armed, false);
-  assert.deepEqual(calls.slice(1), ["download"]);
 });
 
 test("handoff failure after staging cannot be repeated by automatic actions", async () => {
@@ -553,12 +534,11 @@ test("a confirmed quit disarms recovery and a declined recovery stays available 
   assert.equal(failed.calls.filter((call) => call === "install").length, 1);
 });
 
-test("staged runtime can survive install, but incomplete package or client evidence blocks handoff", async () => {
-  const ok = { clientQuitPrepared: true, packageUsersReleased: true, hostStopped: false };
+test("offline install still requires a complete client preparation result", async () => {
+  const ok = { clientQuitPrepared: true, hostStopped: false };
   for (const admission of [
     ok,
     { ...ok, clientQuitPrepared: false },
-    { ...ok, packageUsersReleased: false },
     { ...ok, hostStopped: undefined },
     undefined,
   ]) {
@@ -570,24 +550,47 @@ test("staged runtime can survive install, but incomplete package or client evide
   }
 });
 
-test("a profile reopening the package during native validation prevents handoff", async () => {
-  const { controller, calls } = fixture({
-    prepareInstall: async () => ({
-      clientQuitPrepared: true,
-      packageUsersReleased: true,
-      hostStopped: false,
-      recheckPackage: async () => {
-        calls.push("rescan");
-        throw new Error("profile reopened");
-      },
-    }),
+test("managed shutdown precedes native handoff without inspecting unrelated processes", async (t) => {
+  const { quitFixture, operation } = require("./support/quit-fixture.cjs");
+  const fs = require("node:fs");
+  const { join, dirname } = require("node:path");
+  const { installMarker } = require("../app/src/core/generated/install-fence.cjs");
+  const root = fs.mkdtempSync(join(require("node:os").tmpdir(), "install-uninspected-"));
+  const bundleExecutable = join(root, "Product.app/Contents/MacOS/Product");
+  fs.mkdirSync(dirname(bundleExecutable), { recursive: true });
+  fs.writeFileSync(bundleExecutable, "");
+  const marker = installMarker(bundleExecutable);
+  t.after(() => {
+    fs.rmSync(marker, { force: true });
+    fs.rmSync(root, { recursive: true, force: true });
   });
+  // 拒绝进程查询，确保 ShipIt、launchd 或未知进程的身份不参与安装判断。
+  const spawn = t.mock.method(require("node:child_process").ChildProcess.prototype, "spawn", () => {
+    throw Object.assign(new Error("process inspection denied"), { code: "EACCES" });
+  });
+  const events = [];
+  const f = quitFixture({
+    immediateReady: true,
+    stop: async ({ strategy }) => {
+      events.push(strategy);
+      return { stopped: true, operation };
+    },
+    beforePackageRelease: async () => events.push("SnapShot"),
+    onShutdown: () => events.push("shutdown"),
+  });
+  const { controller, updater } = fixture({
+    bundleExecutable,
+    prepareInstall: () => f.coordinator.requestQuit("install"),
+    prepareNativeInstall: async () => events.push("native"),
+  });
+  t.after(controller.stopObservingExit);
+  updater.quitAndInstall = () => events.push("handoff");
   await controller.check();
-  await downloadAndRestart(controller);
-  await controller.install();
-  assert.match(controller.state().detail, /安装结果待确认/);
-  assert.doesNotMatch(controller.state().detail, /已停止当前工作/);
-  assert.deepEqual(calls.slice(1), ["download", "native-ready", "rescan"]);
+  await controller.download();
+  await Promise.all([controller.install(), controller.install()]);
+  assert.equal(controller.state().diagnosticCode, undefined);
+  assert.deepEqual(events, ["ifIdle", "SnapShot", "shutdown", "native", "handoff"]);
+  assert.equal(spawn.mock.callCount(), 0);
 });
 
 test("manual checks publish only safe diagnostics and clear them on retry", async () => {
@@ -677,17 +680,6 @@ test("broken startup uses the disk proxy and CA before checking, downloading and
       updater.quitAndInstall = () => events.push("handoff");
       return controller;
     },
-    releasePackage: async (options) => {
-      assert.deepEqual(options, {
-        offline: true,
-        repair: true,
-        packaged: true,
-        profile: home,
-        home,
-      });
-      events.push("scan");
-      return async () => events.push("rescan");
-    },
   });
   assert.equal(result, undefined);
   const policy = ["http://proxy.invalid:3128", "function"];
@@ -698,40 +690,9 @@ test("broken startup uses the disk proxy and CA before checking, downloading and
     "check",
     ...policy,
     "download",
-    "scan",
     "native",
-    "rescan",
     "handoff",
   ]);
-});
-
-test("repair requires the second scan and offers only quit after an ambiguous native handoff", async () => {
-  const notices = [];
-  let quits = 0;
-  const admission = { clientQuitPrepared: true, packageUsersReleased: true, hostStopped: false };
-  const { controller, calls } = fixture({
-    repairMode: true,
-    prepareInstall: async () => admission,
-    notify: async (options) => {
-      notices.push(options);
-      return { response: 0 };
-    },
-    recoverAfterInstallFailure: async () => {
-      quits++;
-    },
-  });
-  await controller.check();
-  await controller.download();
-  assert.equal((await controller.install()).status, "deferred");
-  assert.deepEqual(calls.slice(1), ["download"]);
-  admission.recheckPackage = async () => {
-    throw new Error("late holder");
-  };
-  await controller.install();
-  await controller.install();
-  assert.equal(quits, 1);
-  assert.equal(notices[0].buttons.length, 1);
-  assert.deepEqual(calls.slice(1), ["download", "native-ready"]);
 });
 
 test("a stalled repair update check keeps quit available and never starts a duplicate", async (t) => {
@@ -778,14 +739,7 @@ test("a stalled repair update check keeps quit available and never starts a dupl
   assert.equal(quit, true);
 });
 
-for (const scenario of [
-  "success",
-  "native dismissed",
-  "rescan dismissed",
-  "rescan threw",
-  "rescan quit",
-  "first blocked",
-]) {
+for (const scenario of ["success", "native dismissed", "recovery threw", "recovery quit"]) {
   test("repair quit ownership through staging and recovery: " + scenario, async (t) => {
     const { prepareStartup } = require("../app/src/core/generated/repair-mode.cjs");
     const events = [];
@@ -821,10 +775,7 @@ for (const scenario of [
           assert.equal(options.message, "Repair Mode");
           if (++prompts <= 3) return { response: 0 };
           assert.equal(prompts, 4);
-          if (scenario === "first blocked") {
-            assert.match(options.detail, /other windows/i);
-            attempt("recovered");
-          } else assert.deepEqual(options.buttons, ["Quit"]);
+          assert.deepEqual(options.buttons, ["Quit"]);
           return { response: options.cancelId };
         },
       },
@@ -833,39 +784,25 @@ for (const scenario of [
           ...options,
           prepareNativeInstall: async () => {
             attempt("native");
-            if (scenario.startsWith("native")) throw new Error("failed staging");
+            if (scenario !== "success") throw new Error("failed staging");
           },
           notify: async () => {
             events.push(["recovery"]);
-            if (scenario === "rescan threw") throw new Error("unavailable");
-            return { response: scenario === "rescan quit" ? 0 : 1 };
+            if (scenario === "recovery threw") throw new Error("unavailable");
+            return { response: scenario === "recovery quit" ? 0 : 1 };
           },
         });
         t.after(controller.stopObservingExit);
         updater.quitAndInstall = () => attempt("handoff");
         return controller;
       },
-      releasePackage: async () => {
-        attempt("scan");
-        if (scenario === "first blocked")
-          throw Object.assign(new Error(), { code: "LIFECYCLE_BLOCKED" });
-        return async () => {
-          attempt("rescan");
-          if (scenario.startsWith("rescan")) throw new Error("late holder");
-        };
-      },
     });
     assert.deepEqual(events, [
-      ["scan", true],
-      ...(scenario === "first blocked"
-        ? [["recovered", false]]
-        : [["native", true], ...(scenario.startsWith("native") ? [] : [["rescan", true]])]),
-      ...(scenario === "success"
-        ? [["handoff", false]]
-        : [...(scenario === "first blocked" ? [] : [["recovery"]]), ["quit", false]]),
+      ["native", true],
+      ...(scenario === "success" ? [["handoff", false]] : [["recovery"], ["quit", false]]),
     ]);
     assert.equal(app.listenerCount("before-quit"), 0);
-    assert.equal(prompts, scenario === "success" || scenario === "rescan quit" ? 3 : 4);
+    assert.equal(prompts, scenario === "success" || scenario === "recovery quit" ? 3 : 4);
     assert.match(JSON.stringify(warnings), /BOOTSTRAP_MISSING/);
     assert.doesNotMatch(JSON.stringify(warnings), /private|deadbeef/);
   });
@@ -875,7 +812,7 @@ test("canonical bundle excludes a second profile across native submission and un
   const fs = require("node:fs");
   const path = require("node:path");
   const { spawnSync } = require("node:child_process");
-  const { installMarker } = require("../app/src/update/package-users.cjs");
+  const { installMarker } = require("../app/src/core/generated/install-fence.cjs");
   const root = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "install-race-"));
   const bundle = path.join(root, "target.app");
   const executable = path.join(bundle, "Contents/MacOS/product");
@@ -897,7 +834,7 @@ test("canonical bundle excludes a second profile across native submission and un
         `const {admitPackageLaunch}=require(process.argv[1]);
      try { admitPackageLaunch(process.argv[2]); } catch { process.exit(75); }
      require("node:fs").appendFileSync(process.argv[3], "writer\\n");`,
-        require.resolve("../app/src/update/package-users.cjs"),
+        require.resolve("../app/src/core/generated/install-fence.cjs"),
         alias,
         effects,
       ],
@@ -908,9 +845,7 @@ test("canonical bundle excludes a second profile across native submission and un
     bundleExecutable: executable,
     prepareInstall: async () => ({
       clientQuitPrepared: true,
-      packageUsersReleased: true,
       hostStopped: false,
-      recheckPackage: async () => assert.equal(second(), 75),
     }),
     prepareNativeInstall: async () => assert.equal(second(), 75),
   };
@@ -937,38 +872,4 @@ test("canonical bundle excludes a second profile across native submission and un
     ["acquired", "submitted", "unknown"],
   );
   assert.equal(fs.readFileSync(effects, "utf8"), "writer\ninstaller\n");
-});
-
-test("post-fence opener aborts before native submission and releases the bundle", async (t) => {
-  const fs = require("node:fs");
-  const path = require("node:path");
-  const { installMarker, admitPackageLaunch } = require("../app/src/update/package-users.cjs");
-  const root = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "install-abort-"));
-  const executable = path.join(root, "target.app/Contents/MacOS/product");
-  fs.mkdirSync(path.dirname(executable), { recursive: true });
-  fs.writeFileSync(executable, "");
-  const marker = installMarker(executable);
-  t.after(() => {
-    fs.rmSync(marker, { force: true });
-    fs.rmSync(root, { recursive: true, force: true });
-  });
-  const phases = [];
-  const { controller, calls } = fixture({
-    bundleExecutable: executable,
-    prepareInstall: async () => ({
-      clientQuitPrepared: true,
-      packageUsersReleased: true,
-      hostStopped: false,
-      recheckPackage: async () => {
-        phases.push(JSON.parse(fs.readFileSync(marker, "utf8").trim().split("\n").at(-1)).phase);
-        throw Object.assign(new Error("late opener"), { code: "LIFECYCLE_BLOCKED" });
-      },
-    }),
-  });
-  await controller.check();
-  await downloadAndRestart(controller);
-  assert.deepEqual(phases, ["acquired"]);
-  assert.deepEqual(calls.slice(1), ["download"]);
-  assert.equal(fs.existsSync(marker), false);
-  admitPackageLaunch(executable);
 });

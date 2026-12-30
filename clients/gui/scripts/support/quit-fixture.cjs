@@ -48,7 +48,6 @@ function quitFixture(overrides = {}) {
     now: overrides.now,
     beforePackageRelease: overrides.beforePackageRelease,
     afterPackageReleaseCanceled: overrides.afterPackageReleaseCanceled,
-    releasePackageForInstall: overrides.releasePackageForInstall,
     app: {
       isPackaged: false,
       getPath: () => "/tmp/areal-quit-test",

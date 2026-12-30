@@ -10,7 +10,6 @@ type Startup = {
   settingsError: unknown;
   setupUpdater: typeof import("../update/electron.cjs").setupUpdater;
   retryNetworkPolicy: () => Promise<{ ok: boolean }>;
-  releasePackage: typeof import("../update/package-users.cjs").releasePackageForInstall;
 };
 
 // 此分支没有 owner、设置或更新器。唯一的写入入口是用户另外确认的 CLI 命令。
@@ -57,14 +56,7 @@ export async function prepareStartup(input: Startup) {
   }
 }
 
-async function repair({
-  app,
-  dialog,
-  cfg,
-  setupUpdater,
-  retryNetworkPolicy,
-  releasePackage,
-}: Startup) {
+async function repair({ app, dialog, setupUpdater, retryNetworkPolicy }: Startup) {
   const zh = app.getLocale().toLowerCase().startsWith("zh");
   const text = (cn: string, en: string) => (zh ? cn : en);
   let network = await retryNetworkPolicy();
@@ -81,26 +73,11 @@ async function repair({
       network = await retryNetworkPolicy();
       if (!network.ok) throw new Error("Desktop network policy blocked");
     },
-    prepareInstall: async () => {
-      const recheckPackage = await releasePackage({
-        offline: true,
-        repair: true,
-        packaged: app.isPackaged,
-        profile: app.getPath("userData"),
-        home: cfg.serviceHome(app),
-      });
-
-      return {
-        clientQuitPrepared: true,
-        packageUsersReleased: true,
-        hostStopped: false,
-        recheckPackage: async () => {
-          await recheckPackage();
-          // 最后一次核查到原生交接之间不能再由普通退出接管。
-          leaving = true;
-          allowQuit();
-        },
-      };
+    // 修复模式没有启动 Host 和桌面辅助进程。原生准备完成前仍由更新器独占退出。
+    prepareInstall: async () => ({ clientQuitPrepared: true, hostStopped: false }),
+    beforeHandoff: () => {
+      leaving = true;
+      allowQuit();
     },
     recoverAfterInstallFailure: async (quitConfirmed) => {
       // 可能已有迟到安装。恢复弹窗失败时仍提供明确出口，禁止重试交接。
@@ -166,11 +143,6 @@ async function repair({
         return text(
           "网络设置无法应用。请检查代理和证书后重试。",
           "Check your proxy and certificate settings and try again.",
-        );
-      if (state.status === "deferred")
-        return text(
-          "无法确认安装包空闲。请关闭其他窗口或终端会话后重试。",
-          "Package use could not be cleared. Close other windows or CLI sessions and retry.",
         );
       if (state.status === "error")
         return text("更新未完成，请重试。", "The update did not finish. Try again.");

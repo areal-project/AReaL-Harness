@@ -1,4 +1,4 @@
-import { readFixtureHost } from "./application-cleanup.mjs";
+import { readFixtureHost, readFixtureStop } from "./application-cleanup.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { callWorkbenchCommand } from "./support/desktop-fixture.mjs";
 import { readHostSnapshot } from "./support/host-observation.mts";
@@ -131,6 +131,7 @@ let application,
   child,
   host,
   hostPid,
+  lastGeneration,
   hostPids = [],
   corePids = [],
   passed = false,
@@ -240,10 +241,8 @@ const cleanupHost = async () => {
       const result = await observer.stop(randomUUID(), observer.generation, "cancel");
       assert.equal(result.state, "completed");
     } catch (error) {
-      const receipt = JSON.parse(
-        await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/stop.json"), "utf8"),
-      );
-      if (receipt.state !== "completed") throw error;
+      const receipt = await readFixtureStop(binary, env.AREAL_HARNESS_SERVICE_HOME);
+      if (receipt?.state !== "completed" || receipt.generation !== lastGeneration) throw error;
     }
     for (const pid of [...hostPids, hostPid, ...corePids].filter(Boolean))
       await until(() => {
@@ -275,6 +274,7 @@ try {
   host = new HostClient();
   await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
   hostPid = (await readFixtureHost(env)).pid;
+  lastGeneration = host.generation;
   hostPids.push(hostPid);
   await until(async () => {
     const a = await activity();
@@ -295,6 +295,7 @@ try {
   await launch();
   assert.equal((await host.status()).generation, host.generation);
   assert.equal(host.identity.pid, hostPid);
+  lastGeneration = host.generation;
   hostPids.push(hostPid);
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.locator(".provider-catalog button").filter({ hasText: "Fixture" }).click();
@@ -475,8 +476,11 @@ try {
   await quit(true);
   await exited();
   const completed = (await events()).find((event) => event.event === "stop-receipt");
-  assert.equal(completed?.result.receipt.generation, oldGeneration);
-  assert.equal(completed.result.receipt.state, "completed");
+  const original = await readFixtureStop(binary, env.AREAL_HARNESS_SERVICE_HOME);
+  assert.equal(original.generation, oldGeneration);
+  assert.equal(original.requestId, completed.result.operation.requestId);
+  assert.equal(original.state, "completed");
+  assert.equal(completed.result.stopped, true);
   await until(() => {
     try {
       process.kill(hostPid, 0);
@@ -498,6 +502,7 @@ try {
   await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
   assert.notEqual(host.generation, oldGeneration);
   hostPid = (await readFixtureHost(env)).pid;
+  lastGeneration = host.generation;
   hostPids.push(hostPid);
   await until(async () => (await snapshot()).connection?.state === "ready", "renderer reconnects");
   await callWorkbenchCommand(page, "connect", {

@@ -11,6 +11,7 @@ import {
   assertApplicationStopped,
   closeSmokeApplication,
   readFixtureHost,
+  readFixtureStop,
   settleFixtureHostAfterQuit,
 } from "./application-cleanup.mjs";
 import { captureSmokeFailure, selectConversation } from "./smoke-navigation.mjs";
@@ -113,13 +114,7 @@ async function projectStatus() {
 }
 async function verifyStop(host) {
   const stopped = await until(async () => {
-    const path = join(env.AREAL_HARNESS_SERVICE_HOME, "host", "stop.json");
-    const receipt = await readFile(path, "utf8")
-      .then(JSON.parse)
-      .catch((error) => {
-        if (error.code === "ENOENT") return null;
-        throw error;
-      });
+    const receipt = await readFixtureStop(binary, env.AREAL_HARNESS_SERVICE_HOME);
     return receipt?.generation === host.generation && receipt.state === "completed"
       ? receipt
       : null;

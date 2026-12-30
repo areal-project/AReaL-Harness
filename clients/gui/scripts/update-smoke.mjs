@@ -1,3 +1,4 @@
+import { readFixtureHost } from "./application-cleanup.mjs";
 import { createLocalTlsFixture } from "./desktop-network-smoke.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { makeTempDir } from "./support/temp.mjs";
@@ -112,9 +113,8 @@ async function openUpdate(page) {
   await trigger.waitFor();
   if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click();
 }
-// 只在候选端运行，旧基线仍按原配置走签名升级。模拟下载，真实走 Main 安装准备，
-// 在包检查完成后主动撤销，既不提交 Squirrel，也能核实取消时重新拉起了工作进程。
-async function activeFeatureProfile({ app, page }) {
+// 模拟下载和原生交接，真实执行 Host 停机与 SnapShot 清理。
+async function activeFeatureProfile({ app, page, env }) {
   await page.getByTestId("areal-workbench").waitFor();
   await until(
     async () =>
@@ -122,16 +122,19 @@ async function activeFeatureProfile({ app, page }) {
     "active profile project connected",
   );
   const version = "99.0.0";
-  await app.evaluate(({ app }, version) => {
+  const host = await readFixtureHost(env);
+  assert.ok(host);
+  await app.evaluate(({ app, autoUpdater: native }, version) => {
     const read = process
       .getBuiltinModule("module")
       .createRequire(app.getAppPath() + "/package.json");
     const { autoUpdater } = read("electron-updater");
     const { githubReleaseUrl } = read("./src/update/config.cjs");
-    const gate = read("./src/update/package-users.cjs");
-    const probe = (globalThis.activeUpdate = { workers: [] });
+    const probe = (globalThis.activeUpdate = { workers: [], handoffs: 0, scans: [] });
     read("node:diagnostics_channel").subscribe("child_process", ({ process: child }) => {
       child.once("spawn", () => {
+        if (child.spawnfile === "/bin/ps" || child.spawnargs.includes("executable-paths"))
+          probe.scans.push(child.spawnfile);
         if (
           child.spawnfile !== process.execPath ||
           !child.spawnargs.some((arg) => arg.endsWith("/SnapShotAccessibilityWorker.cjs"))
@@ -160,12 +163,27 @@ async function activeFeatureProfile({ app, page }) {
       },
     });
     autoUpdater.downloadUpdate = async () => {};
-    const release = gate.releasePackageForInstall;
-    gate.releasePackageForInstall = async (options) => {
-      probe.atScan = structuredClone(probe.workers);
-      await release(options);
-      probe.released = true;
-      throw Object.assign(new Error("Smoke cancellation"), { code: "LIFECYCLE_BLOCKED" });
+    const { SharedCoreBackend } = read("./src/core/service-client.cjs");
+    const stop = SharedCoreBackend.prototype.requestHostStop;
+    SharedCoreBackend.prototype.requestHostStop = async function (input) {
+      const result = await stop.call(this, input);
+      const { hostId, generation } = input.expectedTarget;
+      probe.stop = {
+        hostId,
+        generation,
+        strategy: input.strategy,
+        stopped: result.stopped,
+        phase: result.operation.phase,
+      };
+      return result;
+    };
+    native.checkForUpdates = () => {
+      probe.atNative = structuredClone(probe.workers);
+      probe.atStop = probe.stop;
+      native.emit("update-downloaded");
+    };
+    autoUpdater.quitAndInstall = () => {
+      probe.handoffs++;
     };
   }, version);
   const settings = await page.evaluate(async () => {
@@ -188,7 +206,7 @@ async function activeFeatureProfile({ app, page }) {
   for (const [action, expected] of [
     ["check", "available"],
     ["download", "ready"],
-    ["install", "deferred"],
+    ["install", "installing"],
   ]) {
     await page.evaluate(
       ([action, version]) => window.arealDesktop.downloadUpdate(action, version),
@@ -196,20 +214,23 @@ async function activeFeatureProfile({ app, page }) {
     );
     await page.waitForFunction((status) => window.activeUpdateState?.status === status, expected);
   }
-  const scanned = await observe();
-  assert.equal(
-    await page.evaluate(() => window.activeUpdateState.diagnosticCode),
-    "LIFECYCLE_BLOCKED",
-  );
-  assert.deepEqual(scanned.atScan, [{ ...before.workers[0], exited: true }]);
-  assert.equal(scanned.released, true);
-  const result = await until(observe, "SnapShot standby resumed", {
-    accept: (p) => ready(p.workers[1]),
+  const result = await until(observe, "native install handoff", {
+    accept: (p) => p.handoffs > 0,
   });
-  assert.notEqual(result.workers[1].pid, before.workers[0].pid);
+  assert.deepEqual(result.atStop, {
+    hostId: host.hostId,
+    generation: host.generation,
+    strategy: "ifIdle",
+    stopped: true,
+    phase: "completed",
+  });
+  assert.deepEqual(result.atNative, [{ ...before.workers[0], exited: true }]);
+  assert.equal(result.handoffs, 1);
+  assert.deepEqual(result.scans, []);
+  assert.equal(await page.evaluate(() => window.activeUpdateState.diagnosticCode), undefined);
   await writeFile(join(scratch, "active-feature.json"), JSON.stringify(result, null, 2));
   checks.push(
-    "candidate SnapShot accessibility standby ready, exited before package scan, resumed after canceled install",
+    "original Host stopped and SnapShot standby exited before a single native handoff without process scans",
   );
 }
 
@@ -218,10 +239,23 @@ let candidateServer;
 let stopWorker;
 try {
   if (process.platform === "darwin" && process.arch === "arm64") {
-    instance = await launch(process.env.AREAL_GUI_EXECUTABLE, "active");
-    await activeFeatureProfile(instance);
-    await close(instance);
-    instance = null;
+    // 模拟交接也会锁定旧包，仅对隔离副本执行，保留候选包供后续验证。
+    let executable = process.env.AREAL_GUI_EXECUTABLE;
+    if (executable) {
+      const copy = join(scratch, "active.app");
+      execFileSync("/usr/bin/ditto", [resolve(dirname(executable), "../.."), copy]);
+      executable = join(copy, "Contents/MacOS", executable.split("/").at(-1));
+    }
+    const marker =
+      executable && read("./src/core/generated/install-fence.cjs").installMarker(executable);
+    try {
+      instance = await launch(executable, "active");
+      await activeFeatureProfile(instance);
+      await close(instance);
+      instance = null;
+    } finally {
+      if (marker) await rm(marker, { force: true });
+    }
   }
   instance = await launch(process.env.AREAL_GUI_EXECUTABLE, "feedback");
   const { app, page } = instance;
