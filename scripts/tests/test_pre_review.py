@@ -296,7 +296,8 @@ class PreReviewRoutingTests(unittest.TestCase):
                 {
                     **fake_plan["items"][0],
                     "command": [
-                        "cargo",
+                        "python3",
+                        "scripts/local-cargo.py",
                         "clippy",
                         "--locked",
                         "-p",
@@ -325,7 +326,8 @@ class PreReviewRoutingTests(unittest.TestCase):
                 {
                     **fake_plan["items"][0],
                     "command": [
-                        "cargo",
+                        "python3",
+                        "scripts/local-cargo.py",
                         "clippy",
                         "--locked",
                         "-p",
@@ -345,6 +347,37 @@ class PreReviewRoutingTests(unittest.TestCase):
             patch.object(check_changed, "prepare_push"),
         ):
             self.assertEqual(pre_review.push_covered_steps(ROOT, "origin/main"), set())
+
+        # 真实 prepare_push 链路：叶子 .rs 走 local-cargo 定向 clippy，非 .rs 夹具回退 make lint，两者均覆盖 rust-clippy。
+        for paths, expect_make_lint in (
+            (["clients/cli/src/models.rs"], False),
+            (
+                [
+                    "core/app-server/src/task_mode/calendar-literals.json",
+                    "core/app-server/src/task_mode/calendar_tests.rs",
+                ],
+                True,
+            ),
+            (["core/mcp/tests/mrtr.py", "core/mcp/tests/mrtr.rs"], True),
+        ):
+            with self.subTest(paths=paths):
+                real_plan = check_changed.ci_scope.build_plan(
+                    paths,
+                    {"headRevision": "HEAD", "sourceRevision": "HEAD", "baseRevision": "HEAD"},
+                    json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text()),
+                    root=ROOT,
+                )
+                with patch.object(
+                    check_changed.ci_scope, "repository_plan", return_value=real_plan
+                ):
+                    self.assertIn("rust-clippy", pre_review.push_covered_steps(ROOT, "origin/main"))
+                lint_cmd = next(
+                    item["command"] for item in real_plan["items"] if item["id"] == "rust-lint"
+                )
+                if expect_make_lint:
+                    self.assertEqual(lint_cmd, ["make", "lint"])
+                else:
+                    self.assertEqual(lint_cmd[:3], ["python3", "scripts/local-cargo.py", "clippy"])
 
     def test_desktop_freeze_routes_health_baseline_and_checker_changes(self):
         for path in (
