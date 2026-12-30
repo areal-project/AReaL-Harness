@@ -1208,12 +1208,16 @@ async fn connection(
             .iter()
             .any(|v| v == crate::domains::CAPABILITY_DOMAINS_V1);
     let domain_watches = crate::domains::watch::DomainWatchFeed::new();
-    let loopback_surface =
-        if device_id.is_none() && !cookie && desktop.as_ref().is_some_and(|t| t.current(&host)) {
-            crate::domains::schema::DomainSurface::NativeDesktopLoopback
-        } else {
-            crate::domains::schema::DomainSurface::WebLoopback
-        };
+    let loopback_surface = if device_id.is_none()
+        && !cookie
+        && desktop
+            .as_ref()
+            .is_some_and(|t| t.local_desktop(&host) && t.bound(&host, &connection_id))
+    {
+        crate::domains::schema::DomainSurface::NativeDesktopLoopback
+    } else {
+        crate::domains::schema::DomainSurface::WebLoopback
+    };
     let result = protocol::LoopbackHelloResult {
         scoped_settings_capabilities: None,
         version: VERSION.into(),

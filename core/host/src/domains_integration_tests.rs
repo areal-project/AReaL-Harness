@@ -42,6 +42,59 @@ fn register_fixture_project(host: &Host, project_id: &str, service_gen: Option<&
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn native_nsh_ticket_uses_web_domain_grants() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::start().await;
+            let host = &fixture.host;
+            register_fixture_project(host, "proj-a", Some("svc-gen-1"));
+            let mut parent = nsh_parent(host).await;
+            let issued = nsh_control(
+                &mut parent,
+                "web.nativeNshTicket",
+                json!({"expectedGeneration":host.identity.generation}),
+            )
+            .await;
+            let ticket: LocalWebTicketResult =
+                serde_json::from_value(issued["result"].clone()).unwrap();
+            let mut socket = connect(&ticket, NSH_ORIGIN).await;
+            let mut handshake = hello(&ticket);
+            handshake["params"]["capabilities"] =
+                json!(["gui-read-v1", "gui-write-v1", "domainsV1"]);
+            write(&mut socket, handshake).await;
+            assert!(read(&mut socket).await["result"].is_object());
+            write(
+                &mut socket,
+                json!({"version":1,"id":"echo","method":"domain._ping.echo",
+                    "params":{"message":"nsh"}}),
+            )
+            .await;
+            let echo = read(&mut socket).await;
+            assert_eq!(echo["result"]["message"], "nsh", "{echo}");
+            let command = uuid::Uuid::new_v4().to_string();
+            let context = json!({"projectId":"proj-a"});
+            write(
+                &mut socket,
+                json!({"version":1,"id":"set","method":"domain._ping.set",
+                    "params":{"key":"nsh","value":"value"},"context":context,"commandId":command}),
+            )
+            .await;
+            let set = read(&mut socket).await;
+            assert_eq!(set["result"]["revision"], 1, "{set}");
+            write(
+                &mut socket,
+                json!({"version":1,"id":"receipt","method":"domain.receipt",
+                    "params":{"commandId":command},"context":context}),
+            )
+            .await;
+            let receipt = read(&mut socket).await;
+            assert_eq!(receipt["result"]["admissionState"], "accepted", "{receipt}");
+            assert_eq!(receipt["result"]["target"], "pingKey:nsh");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn domains_v1_keeps_legacy_arrays_untouched_and_control_lane_beats_command_saturation() {
     tokio::task::LocalSet::new()
         .run_until(async {
