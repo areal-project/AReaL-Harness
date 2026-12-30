@@ -598,6 +598,7 @@ def environment(item, root):
         "smoke",
         "gui-web-core",
         "relay",
+        "relay-domains",
     ):
         env["AREAL_CORE_BIN"] = str(matching_core(root))
     if item["id"] == "gui-portable" or item["group"] in (

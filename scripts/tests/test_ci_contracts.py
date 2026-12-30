@@ -2089,6 +2089,7 @@ class CiContracts(unittest.TestCase):
             "rust-tests",
             "linux-integration",
             "linux-integration-extended",
+            "domain-relay-contracts",
             "native-macos",
             "container",
             "container-full",
