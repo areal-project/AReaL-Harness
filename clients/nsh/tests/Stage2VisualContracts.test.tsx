@@ -30,17 +30,16 @@ const ANCHOR_ICON_NAMES = new Set([
   "Server",
   "Database",
   "Smartphone",
-  "Beaker",
   "Activity",
 ]);
 
-test("all 15 settings pages have unique, valid ANCHORS-aligned navigation icons", () => {
-  expect(NATIVE_SETTINGS_PAGE_IDS.length).toBe(15);
+test("all 14 settings pages have unique, valid ANCHORS-aligned navigation icons", () => {
+  expect(NATIVE_SETTINGS_PAGE_IDS.length).toBe(14);
   const names = NATIVE_SETTINGS_PAGE_IDS.map((id) => SETTINGS_PAGE_ICONS[id].name);
   const icons = NATIVE_SETTINGS_PAGE_IDS.map((id) => SETTINGS_PAGE_ICONS[id].icon);
 
-  expect(new Set(names).size).toBe(15);
-  expect(new Set(icons).size).toBe(15);
+  expect(new Set(names).size).toBe(14);
+  expect(new Set(icons).size).toBe(14);
   for (const id of NATIVE_SETTINGS_PAGE_IDS) {
     const entry = SETTINGS_PAGE_ICONS[id];
     expect(ANCHOR_ICON_NAMES.has(entry.name)).toBe(true);

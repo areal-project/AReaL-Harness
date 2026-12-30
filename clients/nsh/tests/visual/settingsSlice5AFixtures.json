@@ -804,16 +804,6 @@
         "origin": "http://127.0.0.1:54321",
         "websocketUrl": "ws://127.0.0.1:54321/host/socket"
       },
-      "bots": {
-        "gatewayUrl": "",
-        "gatewayUrlSource": "unconfigured",
-        "signedIn": false,
-        "user": null,
-        "streamState": {
-          "phase": "disconnected",
-          "error": ""
-        }
-      },
       "mutation": {
         "requestId": "d8c67f40-7764-4200-8b45-5bc1637f4546",
         "method": "remote.gateway.handoff",
@@ -831,29 +821,7 @@
           "observe"
         ]
       },
-      "revoked": "01234567-89ab-cdef-0123-456789abcdef",
-      "botResult": {
-        "gatewayUrl": "",
-        "gatewayUrlSource": "unconfigured",
-        "signedIn": false,
-        "user": null,
-        "streamState": {
-          "phase": "disconnected",
-          "error": ""
-        }
-      }
-    },
-    "loading": [],
-    "errors": {},
-    "operation": null,
-    "localAvailable": true,
-    "native": []
-  },
-  "Labs": {
-    "values": {
-      "preferences": {
-        "bots": true
-      }
+      "revoked": "01234567-89ab-cdef-0123-456789abcdef"
     },
     "loading": [],
     "errors": {},

@@ -511,14 +511,13 @@ test("P1-3: desktop.command taskCreate validates real Core summary(task), reject
   expect(rejectedRes.status).toBe("rejected");
 });
 
-test("routing seam locks Settings/Tasks to native and keeps Bots/Trajectory on on-demand Mode A WebView", () => {
+test("routing seam locks Settings/Tasks to native and keeps Trajectory on on-demand Mode A WebView", () => {
   expect(resolveSurfaceRuntimeMode("settings")).toBe("native");
   expect(resolveSurfaceRuntimeMode("tasks")).toBe("native");
-  expect(resolveSurfaceRuntimeMode("bots")).toBe("mode_a_webview");
   expect(resolveSurfaceRuntimeMode("trajectory")).toBe("mode_a_webview");
 });
 
-test("native Settings exposes all 15 Electron-parity pages and maintains clean EN / zh-CN locale parity", () => {
+test("native Settings exposes all 14 active pages without Labs and maintains clean EN / zh-CN locale parity", () => {
   expect(NATIVE_SETTINGS_PAGE_IDS).toEqual([
     "general",
     "appearance",
@@ -533,10 +532,9 @@ test("native Settings exposes all 15 Electron-parity pages and maintains clean E
     "cloud",
     "trajectory",
     "mobile",
-    "labs",
     "diagnostics",
   ]);
-  expect(NATIVE_SETTINGS_PAGE_IDS.length).toBe(15);
+  expect(NATIVE_SETTINGS_PAGE_IDS.length).toBe(14);
 
   const en = settingsCopy("en");
   const zh = settingsCopy("zh-CN");
@@ -968,31 +966,27 @@ test("An older Host without schedules RPC reports backend update required cleanl
   expect(app.count("id:tasks.new")).toBe(0);
 });
 
-test("Labs Bots switch updates the live sidebar in both directions", async () => {
-  const app = await open("./visual/ProdNativeTasksApp.tsx", { platform: "macos", width: 1280, height: 900 });
+test("Sidebar never renders surface.bots and Settings does not expose Bots or an empty Labs tab", async () => {
+  const app = await open("./visual/ProdNativeTasksApp.tsx", {
+    platform: "macos",
+    width: 1280,
+    height: 900,
+    storage: {
+      'areal:nsh:settings:v1:["host-parity","local",null,null,"labs"]': '{"preferences":{"bots":true}}',
+    },
+  });
   await app.waitFor("id:surface.settings");
   expect(app.count("id:surface.bots")).toBe(0);
   await app.press("id:surface.settings");
-  await app.press("id:settings.nav.labs");
-  await app.press("id:settings.labs.bots.switch");
-  await app.window("native-settings").pressClose();
-  await app.waitFor("id:surface.bots");
-  await app.press("id:surface.bots");
-  await app.waitFor("id:slot.surface.bots");
-  await app.press("id:surface.settings");
   await app.waitUntil(() => app.windowIds().includes("native-settings"));
-  await app.press("id:settings.nav.labs");
-  await app.waitFor("id:settings.labs.bots.switch");
-  await app.press("id:settings.labs.bots.switch");
-  await app.waitUntil(() => app.count("id:surface.bots") === 0);
-  expect(app.count("id:slot.surface.bots")).toBe(0);
-  await app.press("id:settings.labs.bots.switch");
-  await app.waitFor("id:surface.bots");
-  await app.press("id:settings.labs.reset");
+  expect(app.count("id:settings.nav.group.labs")).toBe(0);
+  expect(app.count("id:settings.nav.labs")).toBe(0);
+  await app.press("id:settings.nav.mobile");
+  await app.waitFor("id:settings.page.mobile");
+  expect(app.count("id:settings.mobile.botsStatus")).toBe(0);
+  expect(app.count("id:settings.mobile.botsGateway")).toBe(0);
+  await app.window("native-settings").pressClose();
   expect(app.count("id:surface.bots")).toBe(0);
-  const reopened = await open("./visual/ProdNativeTasksApp.tsx", { platform: "macos", storage: app.storage() });
-  await reopened.waitFor("id:surface.settings");
-  expect(reopened.count("id:surface.bots")).toBe(0);
 });
 
 test("Partial Host keeps supported Settings writable and explains only missing methods", async () => {

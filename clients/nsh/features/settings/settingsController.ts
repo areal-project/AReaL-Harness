@@ -25,7 +25,6 @@ const pageMethods: Record<SettingsPageId, string[]> = {
   cloud: ["desktop.command"],
   trajectory: ["feedback.command", "trajectory.command"],
   mobile: ["desktop.command"],
-  labs: [],
   diagnostics: ["manage.command", "diagnostics.collect"],
 };
 

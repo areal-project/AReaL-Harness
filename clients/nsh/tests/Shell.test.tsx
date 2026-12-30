@@ -146,7 +146,6 @@ test("surface URLs bind exact current loopback origin, connection, project and t
   const bound = { ...session, webProjectId: "alias" };
   expect(surfaceUrl("trajectory", bound, bound)).toContain("projectId=alias&threadId=t");
   rejects(() => surfaceUrl("trajectory", bound, session));
-  expect(surfaceUrl("bots", session, session)).toBe(origin + "/?surface=bots");
   expect(surfaceUrl("trajectory", session, session)).toBe(
     origin + "/?surface=trajectory&projectId=p&threadId=t",
   );
@@ -165,7 +164,7 @@ test("surface URLs bind exact current loopback origin, connection, project and t
     "http://127.0.0.1:8123?x",
   ]) {
     const bad = { ...session, origin };
-    rejects(() => surfaceUrl("bots", bad, bad));
+    rejects(() => surfaceUrl("trajectory", bad, bad));
   }
   const bad = { ...session, target: { ...target, threadId: "../x" } };
   rejects(() => surfaceUrl("trajectory", bad, bad));
