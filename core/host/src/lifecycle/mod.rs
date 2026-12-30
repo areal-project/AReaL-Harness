@@ -597,14 +597,15 @@ async fn settle(
         }),
         wire::error("CAPABILITY_UNAVAILABLE", "Host lacks lifecycle capability")
     );
-    let is_staged_running = if let Some((target_ver, target_dig)) = &request.update {
+    let use_prepare = if let Some((target_ver, target_dig)) = &request.update {
         ensure!(
             strategy == StopStrategy::IfIdle,
             wire::error("invalidUpdateTarget", "upgrade requires ifIdle")
         );
-        let staged = live.staged()?;
-        if staged {
-            // `C2` Branch 1: Already-staged running Host (`ACTIVE` staged digest present).
+        // Only an explicit unstaged identity permits a first-transition stop.
+        // Hosts without this metadata retain their original prepare/apply protocol.
+        let prepare = live.staged()? || live.hello["stagedRuntime"] != false;
+        if prepare {
             live.attachable().await?;
         } else {
             // `C2` Branch 2: Older un-staged app-bundled running Host (`Resources/areal-core/bin/areal`,
@@ -643,7 +644,7 @@ async fn settle(
                 .await
                 .map_err(|e| wire::error("invalidUpdateTarget", e.to_string()))?;
         }
-        staged
+        prepare
     } else {
         false
     };
@@ -651,7 +652,7 @@ async fn settle(
         version: version.clone(),
         digest: digest.clone(),
         prepare_id: Uuid::new_v4(),
-        action: if is_staged_running {
+        action: if use_prepare {
             "prepare".into()
         } else {
             "handover".into()
