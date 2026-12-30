@@ -4289,12 +4289,15 @@ class CiContracts(unittest.TestCase):
         self.assertNotIn("Swatinem/rust-cache@", ci_text)
         self.assertNotIn("Swatinem/rust-cache@", gui_text)
         self.assertNotIn("Swatinem/rust-cache@", release_text)
-        # ci.yml 的 host (Linux static and lint) 改用 clippy-target-v1 缓存，其余 3 个 Linux Rust 编译作业与 gui.yml 的 2 个 Linux 作业统一使用 2600M sccache。
+        # ci.yml 的 host (Linux static and lint) 改用 clippy-target-v1 缓存，其余 3 个 Linux Rust 编译作业与 gui.yml 的 2 个 Linux 作业统一使用 2300M sccache，macOS 诊断作业统一使用 1200M sccache。
         for workflow, linux_count in ((ci_text, 3), (gui_text, 2)):
-            self.assertEqual(workflow.count("SCCACHE_CACHE_SIZE=2600M"), linux_count)
-            self.assertEqual(workflow.count("SCCACHE_CACHE_SIZE=1600M"), 1)
+            self.assertEqual(workflow.count("SCCACHE_CACHE_SIZE=2300M"), linux_count)
+            self.assertEqual(workflow.count("SCCACHE_CACHE_SIZE=1200M"), 1)
             self.assertIn("prune-caches --max-bytes 8000000000 --include-closed-prs", workflow)
             self.assertIn("pull-requests: read", workflow)
+        soak_text = (ROOT / ".github/workflows/gui-daily-soak.yml").read_text()
+        self.assertIn("size=1200M", soak_text)
+        self.assertIn("size=2300M", soak_text)
 
         # 2. 不得在仓库 .cargo/config.toml 写死 mold；mold 仅限 CI Linux 作业配置
         self.assertFalse((ROOT / ".cargo/config.toml").exists())
@@ -4311,7 +4314,7 @@ class CiContracts(unittest.TestCase):
         producer = job_blocks["linux-rust-build"]
         self.assertIn("python3 scripts/ci-rust-tools.py verify-linux-mold", producer)
         self.assertIn("SCCACHE_DIR=$RUNNER_TEMP/sccache", producer)
-        self.assertIn("SCCACHE_CACHE_SIZE=2600M", producer)
+        self.assertIn("SCCACHE_CACHE_SIZE=2300M", producer)
         self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang", producer)
         self.assertIn(
             "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold", producer
@@ -4430,7 +4433,7 @@ class CiContracts(unittest.TestCase):
 
         # macOS native 保持原生 Apple 链接器与严格 codesign 校验
         native_macos = job_blocks["native-macos"]
-        self.assertIn("SCCACHE_CACHE_SIZE=1600M", native_macos)
+        self.assertIn("SCCACHE_CACHE_SIZE=1200M", native_macos)
         self.assertNotIn("fuse-ld=mold", native_macos)
         self.assertIn("/usr/bin/codesign --verify --strict", native_macos)
         self.assertIn("sccache --show-stats", native_macos)

@@ -26,7 +26,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MAX_CACHE_BYTES = 8_000_000_000
-# 两个平台可能在任一门禁回收前同时保存 Linux 2600M + macOS 1600M sccache、两份 Core 及 clippy。
+# 两个平台可能在任一门禁回收前同时保存 Linux 2300M + macOS 1200M sccache、两份 Core 及 clippy。
 # 10 GiB 仓库预留 5 GiB 写入空间，超额时优先回收旧代 sccache/clippy、冷 BuildKit 层与旧 Core，受保护的最新代仍优先于该目标。
 MAIN_CACHE_TARGET_BYTES = 5 * 1024**3
 MAX_CACHE_PAGES = 10

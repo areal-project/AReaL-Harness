@@ -90,10 +90,10 @@ jobs:
         if: steps.core-verify.outputs.verified != 'true'
         run: |
           tools=(sccache)
-          size=1600M
+          size=1200M
           if [ "$RUNNER_OS" = Linux ]; then
             tools+=(mold)
-            size=2600M
+            size=2300M
           fi
           python3 scripts/ci-rust-tools.py install --tools "${tools[@]}" --dest "$RUNNER_TEMP/ci-rust-tools" --add-to-github-path
           echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"

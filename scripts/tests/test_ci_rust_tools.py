@@ -473,6 +473,7 @@ class CachePruningTests(unittest.TestCase):
         entries = [
             self._entry(1, "gui-deps-macOS-ARM64-current", 400 * mib, "2026-04-01T00:00:00Z"),
             self._entry(2, "node-cache-Linux-current", 250 * mib, "2026-04-01T00:00:00Z"),
+            self._entry(3, "pnpm-Linux-X64-lock1", 300 * mib, "2026-04-01T00:00:00Z"),
         ]
         for day in range(1, 6):
             for offset, (prefix, size) in enumerate(
@@ -492,12 +493,21 @@ class CachePruningTests(unittest.TestCase):
                         f"2026-04-0{day}T12:00:00Z",
                     )
                 )
+            if day >= 2:
+                entries.append(
+                    self._entry(
+                        2000 + day,
+                        f"buildkit-blob-1-sha256:d{day}",
+                        300 * mib,
+                        f"2026-04-0{day}T12:00:00Z",
+                    )
+                )
             plan = tools.plan_cache_pruning(entries)
             self.assertLess(plan["totalBytesBefore"], 10 * 1024**3, day)
             self.assertLess(plan["totalBytesAfter"], tools.DEFAULT_MAX_CACHE_BYTES, day)
             deleted = {x["id"] for x in plan["toDelete"]}
-            # 最新一代 Linux/macOS sccache、clippy 与双平台 Core 必须始终保留。
-            self.assertTrue(deleted.isdisjoint({1, 2, *range(day * 100, day * 100 + 5)}))
+            # 最新一代 Linux/macOS sccache、clippy、双平台 Core 与常驻依赖缓存必须始终保留。
+            self.assertTrue(deleted.isdisjoint({1, 2, 3, *range(day * 100, day * 100 + 5)}))
             entries = [x for x in entries if x["id"] not in deleted]
 
     def test_page_limit_aborts_before_deletion(self):
