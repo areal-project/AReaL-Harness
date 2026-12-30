@@ -9,7 +9,6 @@ use nsh_core::prelude::*;
 use projection::Projection;
 use serde_json::{Value, json};
 mod auth;
-mod browser;
 mod browser_slot;
 mod stream;
 mod updater;
@@ -315,11 +314,6 @@ impl SessionBridge {
     /// 在 AppKit 主队列按请求标识、视图代际及期限执行浏览器操作。
     pub async fn browser_slot_command(request: String) -> Result<String, String> {
         browser_slot::command(request).await
-    }
-
-    /// 后台核验本代 JPEG/PNG，返回含 CSS viewport 的帧头，像素由调用方按订阅生命周期持有。
-    pub async fn browser_frame(bytes: Vec<u8>, subscription: String, last: f64) -> Option<String> {
-        browser::frame(bytes, subscription, last).await
     }
 
     /// 仅允许本机设置控制请求，不回传包含请求参数的错误信息。
