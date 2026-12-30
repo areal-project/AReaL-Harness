@@ -8,7 +8,6 @@ import type {
 import { endpoint, requireValue, text, record } from "../crud/session";
 import { copy, integer, object, list, page, type SettingsContext } from "./state";
 import type { Fields } from "./wire";
-import { browserPreferences } from "./preferences";
 
 export function createUsageController(ctx: SettingsContext) {
   const p = page(ctx, "usage");
@@ -154,19 +153,8 @@ export function createBrowserController(ctx: SettingsContext) {
   }
   const refresh = () =>
     p.query("runtime", { method: "browser.runtime.status", params: {} }, runtime);
-  const preferences=browserPreferences(ctx);
-  let attempted=false;
   return {
     ...p.api,
-    preferences,
-    prefetch() {
-      const status=p.values.runtime as BrowserRuntimeStatus|undefined;
-      const prefs=preferences.snapshot().values.preferences as Fields;
-      if(attempted || prefs.browserPrefetch!==true || status?.phase!=="missing" || !status.digest ||
-         !status.canManage || !status.canPrefetch || status.reason || status.operationId) return;
-      attempted=true;
-      return p.write("browser.runtime.install",commandId=>p.request({method:"browser.runtime.install",commandId,params:{trigger:"desktopPrefetch"}}),runtime);
-    },
     refresh,
     watch: () => p.poll(refresh, 1000),
     install(mirror?: string) {

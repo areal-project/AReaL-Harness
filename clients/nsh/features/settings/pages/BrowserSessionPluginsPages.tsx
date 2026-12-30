@@ -1,6 +1,6 @@
 import { permissionLabelText } from "../../chat/composer/uiHelpers";
 import { displayThreadTitle, statusText, tr } from "../../../shared/i18n";
-import { Text, View, cleanup, colorScheme, effect, signal } from "nsh";
+import { Text, View, cleanup, colorScheme, signal } from "nsh";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -82,26 +82,17 @@ export function BrowserPage(props: {
     resolve: resolveBrowserTarget,
     create: createBrowserController,
     onStart: async (ctrl, canRemote) => {
-      await ctrl.preferences.restore();
       if (!canRemote) return;
       const target = resolveBrowserTarget().context.target;
       const stopWatch = ctrl.watch();
       // 仅在浏览器运行时已就绪时自动探测配置文件状态，避免未安装运行时在首屏误报 SERVICE_UNAVAILABLE。
       await ctrl.refresh();
       const rt = ctrl.snapshot().values.runtime as BrowserRuntimePayload | undefined;
-      if (props.ctx.nativeDesktop?.() && !props.ctx.caps().readOnly && rt?.phase==="missing") await ctrl.prefetch();
       if (rt?.phase === "ready" && target.serviceGeneration && !profileBusy()) {
         void ctrl.profile();
       }
       return stopWatch;
     },
-  });
-
-  const prefSnap = signal(controller().preferences.snapshot());
-  effect(() => {
-    const prefs = controller().preferences;
-    prefSnap.set(prefs.snapshot());
-    cleanup(prefs.subscribe(() => prefSnap.set(prefs.snapshot())));
   });
 
   const zh = () => props.ctx.locale() === "zh-CN";
@@ -271,12 +262,6 @@ export function BrowserPage(props: {
     !props.ctx.caps().canWriteLibrary || busy() || props.ctx.isLocked(`library:${key}`);
 
   const setting = (key: string) => props.librarySettings()[key];
-  const prefetchEnabled = () =>
-    Boolean(
-      (prefSnap().values.preferences as { browserPrefetch?: boolean } | undefined)
-        ?.browserPrefetch ?? true,
-    );
-
   return (
     <View testID="settings.page.browser" style={{ gap: tokens.spacing.lg }}>
       <ControllerOperationBar
@@ -524,21 +509,6 @@ export function BrowserPage(props: {
                 {props.ctx.copy().browser.clearAll}
               </Button>
             </View>
-          }
-        />
-        <SettingsRow
-          testID="settings.browser.prefetch"
-          divider
-          title={props.ctx.copy().browser.prefetchTitle}
-          description={props.ctx.copy().browser.prefetchDesc}
-          control={
-            <SettingsSwitch
-              testID="settings.browser.prefetch.switch"
-              size="sm"
-              checked={prefetchEnabled()}
-              accessibilityLabel={props.ctx.copy().browser.prefetchTitle}
-              onChange={(e) => controller().preferences.update({ browserPrefetch: e.checked })}
-            />
           }
         />
       </SettingsGroup>
