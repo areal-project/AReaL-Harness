@@ -144,11 +144,23 @@ pub(crate) struct View {
     pub plans: RefCell<std::collections::VecDeque<String>>,
     pub epoch: Cell<u32>,
     pub origin: RefCell<String>,
-    pub capture: Cell<bool>,
+    capture_origin: RefCell<Option<String>>,
     pub busy: Cell<bool>,
     pub revision: Cell<u64>,
 }
 impl View {
+    pub fn capture_granted(&self) -> bool {
+        self.capture_origin.borrow().as_ref() == Some(&*self.origin.borrow())
+    }
+    pub fn clear_capture(&self) {
+        self.capture_origin.take();
+    }
+    pub fn set_origin(&self, origin: String) {
+        if *self.origin.borrow() != origin {
+            self.clear_capture();
+            self.origin.replace(origin);
+        }
+    }
     pub fn invalidate(&self) {
         self.plans.borrow_mut().clear();
         self.revision.set(self.revision.get() + 1);
@@ -221,7 +233,7 @@ impl Channel {
                     for view in self.views.borrow().values().filter_map(Weak::upgrade) {
                         view.invalidate();
                         view.id.set(0);
-                        view.capture.set(false);
+                        view.clear_capture();
                     }
                 }
                 return Some(json!({"accepted":true}));
@@ -266,7 +278,8 @@ impl Channel {
                     && grant.origin == *view.origin.borrow()
                     && !view.busy.get()
                 {
-                    view.capture.set(grant.enabled);
+                    view.capture_origin
+                        .replace(grant.enabled.then_some(grant.origin));
                     view.invalidate();
                     true
                 } else {
@@ -290,10 +303,10 @@ impl Channel {
                 } else {
                     view.invalidate();
                     view.epoch.set(msg.epoch);
-                    view.origin.replace(msg.origin);
+                    view.set_origin(msg.origin);
                     if name == "revokeView" {
                         view.id.set(0);
-                        view.capture.set(false);
+                        view.clear_capture();
                     }
                     true
                 }

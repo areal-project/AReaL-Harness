@@ -447,3 +447,48 @@ async fn nsh_browser_exposes_registered_codes_with_specific_reasons() {
         assert_eq!(result.unwrap()["structuredContent"],json!({"code":"INVALID_PARAMS","details":{"reason":"invalid_observation"},"dispatch":"confirmed"}));
     }).await;
 }
+
+#[tokio::test]
+async fn nsh_browser_capture_grant_never_survives_an_origin_change() {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let host = start(root.path()).await;
+        let mut peer = Peer::connect(&host, "areal-nsh://app").await;
+        peer.register().await;
+        admit(&host, &peer.id, "thread");
+        let (plan, ()) = tokio::join!(prepare(&host, "thread"), async {
+            let cmd = peer.next().await;
+            assert!(peer.settle(&cmd, 1, json!({})).await);
+        });
+        let page = &plan["pageId"];
+        let local = "http://localhost:3000";
+        let external = "https://example.org";
+        let state = |epoch, origin: &str| json!({"pageId":page,"viewGen":1,"docEpoch":epoch,"origin":origin});
+        let capture = call("capture",json!({"pageId":page,"scope":"viewport"}));
+        let check = || browser_callback(&host,"project","g",Some("lease"),PREPARE,&capture,||true);
+        for epoch in [1, 3] {
+            assert_eq!(peer.rpc("domain.nsh_browser.invalidated",state(epoch,local)).await["result"]["accepted"],true);
+            assert_eq!(check().await.unwrap()["details"]["reason"],"capture_not_granted");
+            let mut grant = state(epoch, local);
+            grant["enabled"] = json!(true);
+            assert_eq!(peer.rpc("domain.nsh_browser.captureGrant",grant).await["result"]["accepted"],true);
+            assert_eq!(check().await.unwrap()["canonicalOp"],"capture");
+            if epoch == 1 {
+                let mut nav = call("navigate",json!({"pageId":page,"url":external}));
+                let plan = browser_callback(&host,"project","g",Some("lease"),PREPARE,&nav,||true).await.unwrap();
+                nav["browserApproval"]=json!({"plan":plan});
+                let (reply, ()) = tokio::join!(browser_callback(&host,"project","g",Some("lease"),CALL,&nav,||true), async {
+                    let cmd=peer.next().await;
+                    assert_eq!(cmd["op"],"navigate");
+                    assert!(peer.settle(&cmd,1,json!({"phase":"completed","origin":external,"docEpoch":2,"navigationCommitted":true,"committedDocEpoch":2})).await);
+                });
+                assert_eq!(reply.unwrap()["success"],true);
+            } else {
+                assert_eq!(peer.rpc("domain.nsh_browser.invalidated",state(4,external)).await["result"]["accepted"],true);
+            }
+            assert_eq!(check().await.unwrap()["details"]["reason"],"capture_not_granted");
+        }
+        assert_eq!(peer.rpc("domain.nsh_browser.invalidated",state(5,local)).await["result"]["accepted"],true);
+        assert_eq!(check().await.unwrap()["details"]["reason"],"capture_not_granted");
+    }).await;
+}

@@ -58,7 +58,7 @@ impl NativePage {
                 target(p["url"].as_str().context("INVALID_PARAMS")?)?;
             }
             "capture" => ensure!(
-                view.capture.get() && p["scope"] == "viewport",
+                view.capture_granted() && p["scope"] == "viewport",
                 "capture_not_granted"
             ),
             "observe" => ensure!(
@@ -174,8 +174,8 @@ impl NativePage {
                 view.last_id.set(reply.view);
                 view.id.set(reply.view);
                 view.epoch.set(reply.epoch);
-                view.origin.replace(reply.origin);
-                view.capture.set(false);
+                view.set_origin(reply.origin);
+                view.clear_capture();
                 view.invalidate();
                 pending.1 = None;
                 Ok(())
@@ -256,7 +256,7 @@ impl NativePage {
         }
         if op == "describe" {
             return Ok(success(
-                json!({"pageId":self.page,"origin":origin,"operations":["navigate","observe","act","wait","capture"],"actions":["click","fill","type","press","select","scroll","wait"],"captureGranted":view.capture.get()}),
+                json!({"pageId":self.page,"origin":origin,"operations":["navigate","observe","act","wait","capture"],"actions":["click","fill","type","press","select","scroll","wait"],"captureGranted":view.capture_granted()}),
             ));
         }
         let action = &p["action"];
@@ -323,7 +323,7 @@ impl NativePage {
         {
             view.invalidate();
             view.epoch.set(reply.epoch);
-            view.origin.replace(reply.origin);
+            view.set_origin(reply.origin);
         }
         let effects = json!({"navigationCommitted":reply.committed,"provisionalFailure":reply.failed,"committedDocEpoch":reply.committed_epoch,"dialog":reply.dialog});
         if reply.phase == "failed_after_dispatch" {
