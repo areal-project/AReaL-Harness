@@ -3,7 +3,7 @@ import { Application, Window } from "nsh/desktop";
 import { SessionBridge } from "areal-nsh-native";
 import { WINDOW_BACKDROP } from "./ui-kit/design";
 import { MermaidProvider } from "./features/chat/MermaidProvider";
-import { AppShell } from "./app-shell/AppShell";
+import { DesktopShell } from "./app-shell/DesktopShell";
 import { createHostNoticeGate } from "./app-shell/notifications";
 import { RepairModeView } from "./app-shell/RepairModeView";
 import { createAppQuitCoordinator } from "./app-shell/quitCoordinator";
@@ -64,7 +64,7 @@ function App() {
       },
     );
     return (
-      <AppShell
+      <DesktopShell
         adapter={adapter}
         demo={false}
         registerNoticeHandler={(handler) => {
