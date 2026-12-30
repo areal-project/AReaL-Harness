@@ -133,6 +133,13 @@ class NshTypecheckRoutingTests(unittest.TestCase):
             self.assertNotIn(
                 "nsh-typecheck", {i["id"] for i in checks.select_checks(plan, "push", {})}
             )
+            checks.prepare_push(ROOT, plan)
+            expected_in_push = p.startswith("clients/nsh/") and p.endswith((".ts", ".tsx"))
+            self.assertEqual(
+                "push-nsh-typecheck" in {i["id"] for i in checks.select_checks(plan, "push", {})},
+                expected_in_push,
+                p,
+            )
             if p != "unmapped/new-surface.ts":
                 self.assertTrue(checks.check_input("nsh-typecheck", p, None), p)
         for p in ("clients/gui/renderer/src/App.tsx", "core/engine/src/lib.rs", "docs/features.md"):

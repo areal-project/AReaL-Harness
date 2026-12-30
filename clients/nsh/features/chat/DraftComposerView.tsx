@@ -1,4 +1,5 @@
 import { creationNotice, type FirstMessagePreview } from "../../../client-ts/src/composer-session/index.ts";
+import { ComposerQueueBar } from "./ComposerQueueBar";
 import { RichComposer, type ComposerRef } from "./RichComposer";
 import { composerFileDrop, prepareFiles, type ComposerFiles } from "./composer/fileInput";
 import { useLayerEntry } from "../../ui-kit/layerStack";
@@ -260,7 +261,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             ...(base?.files ? { files: base.files } : {}),
             ...(base?.attachments ? { attachments: base.attachments } : {}),
           }
-        : textWithChips || undefined
+        : textWithChips || (base ? { text: "" } : undefined)
       : undefined;
     try {
       const ok = await ctrl.handoff((isCurrent) => props.onCreated(target, preserved, isCurrent, ctrl.revealSwarm));
@@ -283,8 +284,10 @@ export function DraftComposerView(props: DraftComposerViewProps) {
 
   const unsubscribeCtrl = ctrl.subscribe(() => {
     if (disposed) return;
-    if (ctrl.preview && ctrl.revision === ctrl.preview.draftRevision) cursorPos.set(0);
-    else if (!ctrl.preview && cursorPos() === 0 && ctrl.draft.text) cursorPos.set(ctrl.draft.text.length);
+    if (ctrl.preview && ctrl.revision === ctrl.preview.draftRevision) {
+      cursorPos.set(0);
+      chips.set([]);
+    } else if (!ctrl.preview && cursorPos() === 0 && ctrl.draft.text) cursorPos.set(ctrl.draft.text.length);
     pastedBlocks.set(ctrl.editor.pastedBlocks ?? []);
     ensureWorktreeProgressPolling();
     bump();
@@ -545,7 +548,18 @@ export function DraftComposerView(props: DraftComposerViewProps) {
   };
 
   const handleSubmit = async () => {
-    if (disposed || picking() || isComposing() || checking() || ctrl.phase === "creating" || ctrl.phase === "sending") return;
+    if (disposed || picking() || isComposing() || checking()) return;
+    if (ctrl.canQueue && (ctrl.editor.text.trim() || pastedBlocks().length)) {
+      const revision = ctrl.revision;
+      const text = composeFinalMessageText(ctrl.editor.text, pastedBlocks(), chips());
+      if (ctrl.enqueueFollowUp(text, revision)) {
+        cursorPos.set(0);
+        chips.set([]);
+        error.set("");
+      }
+      return;
+    }
+    if (ctrl.phase === "creating" || ctrl.phase === "sending") return;
     if (
       ctrl.phase === "unknown" ||
       ctrl.submissions.pending ||
@@ -743,7 +757,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             hasPendingWorktreeCancel: ctrl.hasPendingWorktreeCancel,
           }, err);
           const dismissible = phase === "unknown" && pending?.method === "session.create" &&
-            !ctrl.stopOnAcceptance && !pending.worktree && !pending.sending && !ctrl.created && !ctrl.hasPendingWorktreeCancel;
+            !ctrl.followUps.length && !ctrl.stopOnAcceptance && !pending.worktree && !pending.sending && !ctrl.created && !ctrl.hasPendingWorktreeCancel;
           const blocked = phase === "editing" || phase === "failed" ? sendBlock() : "";
           const scheme = colorScheme();
           return (
@@ -1211,6 +1225,25 @@ export function DraftComposerView(props: DraftComposerViewProps) {
           {() => fileDrop.highlighted() ? (
             <View testID="composer.dropHighlight" class="pointer-events-none absolute inset-0 rounded-[20px] border-2 border-primary" />
           ) : null}
+          <ComposerQueueBar
+            fused queue={() => undefined} runningTurnId={() => undefined} onEdit={() => {}}
+            localRows={() => { tick(); return ctrl.followUps.filter(row => row.status !== "failed"); }}
+            onRemove={id => ctrl.discardFollowUp(id)}
+          />
+          {() => {
+            tick();
+            const locked = Boolean(ctrl.submissions.pending || ctrl.created);
+            return [...ctrl.rejected, ...ctrl.followUps.filter(row => row.status === "failed")].map(row => (
+              <View testID="composer.local.failed" class="flex-row items-center gap-2 px-2 py-1 rounded-sm bg-muted">
+                <Badge variant="warning">{row.reason}</Badge>
+                <Text class="flex-1 truncate text-xs text-foreground">{row.text}</Text>
+                <Button variant="ghost" size="xs" testID="draft.restoreFollowUp" disabled={locked}
+                  onPress={() => ctrl.review(row.id, true)}>{tr("Edit")}</Button>
+                <Button variant="ghost" size="xs" disabled={locked}
+                  onPress={() => ctrl.review(row.id, false)}>{tr("Remove")}</Button>
+              </View>
+            ));
+          }}
           <ComposerChipStrip
             chips={() => { tick(); return ctrl.preview ? [] : chips(); }}
             pastedBlocks={pastedBlocks}
@@ -1418,53 +1451,49 @@ export function DraftComposerView(props: DraftComposerViewProps) {
               void tick();
               const scheme = colorScheme();
               const palette = surfacePalette(scheme);
-              const hasContent = Boolean(
-                ctrl.draft.text.trim() ||
-                  pastedBlocks().length > 0 ||
-                  (ctrl.draft.files?.length ?? 0) > 0 ||
-                  (ctrl.draft.attachments?.length ?? 0) > 0,
-              );
+              const editor = ctrl.editor;
+              const hasText = Boolean(editor.text.trim() || pastedBlocks().length);
+              const hasFiles = Boolean(editor.files?.length || editor.attachments?.length);
               const stop = ctrl.stoppableRequest && props.host.authority?.()?.capabilities.canInterrupt;
-              const reason = ctrl.created || stop ? "" : sendBlock();
-              const disabled = stop ? Boolean(ctrl.stopOnAcceptance) :
-                isComposing() ||
-                picking() ||
-                checking() ||
-                (!ctrl.canHandoff && Boolean(ctrl.created)) ||
-                ctrl.phase === "creating" ||
-                ctrl.phase === "sending" ||
-                ctrl.phase === "unknown" ||
-                Boolean(ctrl.submissions.pending) ||
-                ctrl.hasPendingFirstSend ||
-                ctrl.hasPendingWorktreeCancel ||
-                (ctrl.phase !== "created" && ctrl.phase !== "sent" && (!hasContent || !!reason));
+              const queue = ctrl.canQueue && (ctrl.phase === "creating" || hasText);
+              const reason = ctrl.created || stop || queue ? "" : sendBlock();
+              const disabled = isComposing() || picking() || checking() || (queue
+                ? !hasText || hasFiles || editor.goal === true
+                : (!ctrl.canHandoff && Boolean(ctrl.created)) || ctrl.phase === "creating" ||
+                  ctrl.phase === "sending" || ctrl.phase === "unknown" || Boolean(ctrl.submissions.pending) ||
+                  ctrl.hasPendingFirstSend || ctrl.hasPendingWorktreeCancel ||
+                  (!ctrl.created && ((!hasText && !hasFiles) || !!reason)));
               return (
-                <BaseButton
-                  testID={stop ? "draft.composer.stop" : "draft.composer.send"}
-                  accessibilityHint={reason || undefined}
-                  accessibilityLabel={
-                    stop ? tr("Stop response") : ctrl.phase === "created" || ctrl.phase === "sent"
-                      ? tr("Open created thread")
-                      : tr("Send")
-                  }
-                  disabled={disabled}
-                  onPress={() => {
-                    if (stop) return ctrl.requestStop();
-                    inputRef?.blur();
-                    void handleSubmit();
-                  }}
-                  style={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: 999,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    backgroundColor: palette.accent,
-                    opacity: disabled ? 0.38 : 1,
-                  }}
-                >
-                  <Icon icon={stop ? Square : ArrowUp} size={16} class={iconClassFor(scheme, "inverted")} />
-                </BaseButton>
+                <View class="flex-row items-center gap-1.5">
+                  {stop ? (
+                    <Button variant="outline" size="sm" iconOnly class="w-7 h-7 rounded-full"
+                      testID="draft.composer.stop" accessibilityLabel={tr("Stop response")}
+                      disabled={Boolean(ctrl.stopOnAcceptance)} onPress={() => ctrl.requestStop()}>
+                      <Icon icon={Square} size={12} class={iconClassFor(scheme, "default")} />
+                    </Button>
+                  ) : null}
+                  {!stop || (queue && hasText) ? <BaseButton
+                    testID="draft.composer.send"
+                    accessibilityHint={reason || undefined}
+                    accessibilityLabel={queue ? tr("Queue message") : ctrl.created ? tr("Open created thread") : tr("Send")}
+                    disabled={disabled}
+                    onPress={() => {
+                      if (!queue) inputRef?.blur();
+                      void handleSubmit();
+                    }}
+                    style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: 999,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: palette.accent,
+                      opacity: disabled ? 0.38 : 1,
+                    }}
+                  >
+                    <Icon icon={ArrowUp} size={16} class={iconClassFor(scheme, "inverted")} />
+                  </BaseButton> : null}
+                </View>
               );
             }}
           </View>

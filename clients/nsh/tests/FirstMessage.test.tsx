@@ -124,3 +124,275 @@ test("a lagging shell summary does not evict the confirmed child", async () => {
   expect(app.texts()).toContain("new-child");
   expect(app.count("id:chat.opening")).toBe(0);
 });
+
+async function startOne(app: App) {
+  await app.type("id:draft.composer.input", "1");
+  await app.waitUntil(() => app.enabled("id:draft.composer.send"));
+  await app.press("id:draft.composer.send");
+  expect(app.count("id:draft.preview")).toBe(1);
+  expect(app.count("id:draft.composer.stop")).toBe(1);
+}
+async function queueTwo(app: App) {
+  await app.type("id:draft.composer.input", "2");
+  expect(app.enabled("id:draft.composer.stop")).toBe(true);
+  expect(app.enabled("id:draft.composer.send")).toBe(true);
+  await app.press("id:draft.composer.send");
+  expect(app.value("id:draft.composer.input")).toBe("");
+  expect(app.count("id:composer.local.waiting")).toBe(1);
+}
+async function verifyDelivery(app: App, texts: string[]) {
+  await app.waitUntil(() => app.count("id:composer.local.queued") === texts.length);
+  const rows = JSON.parse(app.texts().find(t => t.startsWith("sent="))!.slice(5)) as { id: string }[];
+  expect(new Set(rows.map(row => row.id)).size).toBe(texts.length);
+  expect(rows.map(({ id, ...rest }) => rest)).toEqual(texts.map(text => ({
+    text, thread: "thread-draft-new-1", turn: "created-turn", revision: 1, queued: true,
+  })));
+  expect([counts(app).creates, counts(app).firstMessages, counts(app).sends]).toEqual([1, 1, texts.length]);
+}
+
+test("Starting accepts click and Enter locally and transfers the FIFO once across remounts", async () => {
+  const app = await probe("success");
+  await startOne(app);
+  await queueTwo(app);
+  await app.type("id:draft.composer.input", "3");
+  await app.keyboard.press("enter");
+  expect(app.count("id:composer.local.waiting")).toBe(2);
+  expect(app.value("id:draft.composer.input")).toBe("");
+  expect([counts(app).creates, counts(app).sends]).toEqual([1, 0]);
+  await app.press("id:switch");
+  await app.press("id:release");
+  await app.press("id:switch");
+  await app.waitFor("id:composer.input");
+  expect(app.count("id:composer.local.waiting")).toBe(2);
+  await app.press("id:release");
+  await verifyDelivery(app, ["2", "3"]);
+  await app.press("id:switch");
+  await app.press("id:switch");
+  await app.press("id:release");
+  await app.waitUntil(() => app.enabled("id:composer.send"));
+  await verifyDelivery(app, ["2", "3"]);
+});
+
+test("delayed session.open accepts local sends and leaves later edits alone", async () => {
+  const app = await probe("success");
+  await startOne(app);
+  await app.press("id:release");
+  await app.waitFor("id:composer.input");
+  await app.type("id:composer.input", "2");
+  expect(app.enabled("id:composer.send")).toBe(true);
+  await app.press("id:composer.send");
+  await app.type("id:composer.input", "3");
+  await app.keyboard.press("enter");
+  expect(app.count("id:composer.local.waiting")).toBe(2);
+  expect(counts(app).sends).toBe(0);
+  await app.type("id:composer.input", "23");
+  await app.press("id:release");
+  await verifyDelivery(app, ["2", "3"]);
+  expect(app.value("id:composer.input")).toBe("23");
+});
+
+test("an accepted creation follow-up cannot clear a matching thread draft revision on recovery", async () => {
+  const app = await probe("collision");
+  await startOne(app);
+  await queueTwo(app);
+  await app.press("id:release");
+  await app.waitFor("id:composer.input");
+  await app.type("id:composer.input", "h");
+  await app.type("id:composer.input", "i");
+  await app.press("id:release");
+  await app.waitFor("id:composer.local.unknown");
+  expect(app.texts()).toContain("sent 2@3 with draft hi@3");
+  await app.press("id:switch");
+  await app.press("id:switch");
+  await app.waitUntil(() => app.value("id:composer.input") === "hi");
+  await app.press("id:release");
+  await app.waitUntil(() => counts(app).checks === 1 && !app.count("id:composer.local.unknown"));
+  expect(app.value("id:composer.input")).toBe("hi");
+  await app.press("id:switch");
+  await app.press("id:switch");
+  await app.waitFor("id:composer.input");
+  expect(app.value("id:composer.input")).toBe("hi");
+  expect(counts(app).sends).toBe(1);
+});
+
+test("cold session.open cannot queue through pending model and permission edits", async () => {
+  const app = await probe("cold");
+  await startOne(app);
+  await app.press("id:release");
+  await app.waitFor("id:composer.input");
+  await app.type("id:composer.input", "safe");
+  await app.press("id:composer.modelMenu");
+  await app.press("id:composer.modelOption.openai.gpt-5.4-mini");
+  await app.keyboard.press("escape");
+  await app.press("id:composer.permissionMenu");
+  await app.press("id:composer.permission.ask");
+  await app.keyboard.press("enter");
+  expect(app.count("id:composer.local.waiting")).toBe(0);
+  expect(app.enabled("id:composer.send")).toBe(false);
+  expect(app.value("id:composer.input")).toBe("safe");
+  expect(counts(app).sends).toBe(0);
+  await app.press("id:release");
+  await app.waitUntil(() => app.count("id:chat.opening") === 0 && app.enabled("id:composer.send"));
+  await app.press("id:composer.send");
+  await app.waitFor("id:composer.deferredCancel");
+  expect(app.texts()).toContain("safe/gpt-5.4-mini/ask/1");
+  expect(counts(app).sends).toBe(1);
+});
+
+test("unsubmitted text stays a draft across creation and open", async () => {
+  const app = await probe("success");
+  await startOne(app);
+  await app.type("id:draft.composer.input", "23");
+  await app.press("id:release");
+  await app.waitUntil(() => app.value("id:composer.input") === "23");
+  await app.press("id:release");
+  await app.waitUntil(() => app.count("id:draft.preview") === 0);
+  expect(app.value("id:composer.input")).toBe("23");
+  expect([counts(app).creates, counts(app).sends]).toEqual([1, 0]);
+});
+
+for (const mode of ["stop", "reject", "unknown"]) {
+  test("creation follow-ups stay scoped and recoverable on " + mode, async () => {
+    const app = await probe(mode === "stop" ? "success" : mode);
+    await startOne(app);
+    await queueTwo(app);
+    if (mode === "stop") await app.press("id:draft.composer.stop");
+    await app.press("id:release");
+    if (mode === "reject") {
+      await app.waitFor("id:draft.error");
+      expect(app.value("id:draft.composer.input")).toBe("1");
+      expect(app.count("id:composer.local.failed")).toBe(1);
+      await app.press("id:draft.composer.send");
+      expect(counts(app).creates).toBe(2);
+      expect(app.count("id:composer.local.waiting")).toBe(0);
+      await app.press("id:release");
+      await app.waitFor("id:draft.error");
+      await app.press("id:draft.restoreFollowUp");
+      expect(app.value("id:draft.composer.input")).toBe("1\n\n2");
+      expect(counts(app).sends).toBe(0);
+      return;
+    }
+    if (mode === "unknown") {
+      await app.waitFor("id:draft.phase.unknown");
+      expect(app.count("id:composer.local.unknown")).toBe(1);
+      expect(app.count("id:draft.dismissCreate")).toBe(0);
+      await app.keyboard.press("enter");
+      expect([counts(app).creates, counts(app).sends]).toEqual([1, 0]);
+      await app.press("id:draft.checkStatus");
+      expect(counts(app).checks).toBe(1);
+    }
+    await app.waitFor("id:composer.input");
+    expect(counts(app).sends).toBe(0);
+    await app.press("id:release");
+    if (mode === "unknown") await verifyDelivery(app, ["2"]);
+    else {
+      await app.waitUntil(() => app.count("id:draft.preview") === 0);
+      expect(app.count("id:composer.local.failed")).toBe(1);
+      expect(app.texts()).toContain("2");
+      expect([counts(app).creates, counts(app).stops, counts(app).sends]).toEqual([1, 1, 0]);
+    }
+  });
+}
+
+test("a send during draft persistence replaces the stale handoff without replay", async () => {
+  const app = await probe("handoff");
+  await startOne(app);
+  await app.type("id:draft.composer.input", "2");
+  await app.press("id:release");
+  await app.waitFor("id:draft.phase.sent");
+  expect(app.enabled("id:draft.composer.send")).toBe(true);
+  await app.press("id:draft.composer.send");
+  expect(app.count("id:composer.local.waiting")).toBe(1);
+  await app.press("id:release");
+  await app.waitFor("id:composer.input");
+  expect(app.value("id:composer.input") ?? "").toBe("");
+  await app.type("id:composer.input", "3");
+  await app.press("id:composer.send");
+  expect(app.count("id:composer.local.waiting")).toBe(2);
+  await app.press("id:release");
+  await verifyDelivery(app, ["2", "3"]);
+});
+
+test("Stop after create cancels waiting rows and targets the accepted turn before open resolves", async () => {
+  const app = await probe("success");
+  await startOne(app);
+  await queueTwo(app);
+  await app.press("id:release");
+  await app.waitFor("id:composer.input");
+  await app.type("id:composer.input", "3");
+  await app.keyboard.press("enter");
+  expect(app.count("id:composer.local.waiting")).toBe(2);
+  await app.press("id:composer.interrupt");
+  expect(app.count("id:composer.local.failed")).toBe(2);
+  expect([counts(app).stops, counts(app).sends]).toEqual([1, 0]);
+  await app.press("id:release");
+  await app.waitUntil(() => app.count("id:draft.preview") === 0);
+  expect([counts(app).stops, counts(app).sends]).toEqual([1, 0]);
+});
+
+test("discarding local follow-ups before and after creation leaves only the remaining FIFO", async () => {
+  const app = await probe("success");
+  await startOne(app);
+  await queueTwo(app);
+  await app.press("id:composer.local.discard");
+  expect(app.count("id:composer.local.waiting")).toBe(0);
+  await app.type("id:draft.composer.input", "3");
+  await app.keyboard.press("enter");
+  await app.press("id:release");
+  await app.waitFor("id:composer.input");
+  expect(app.count("id:composer.local.waiting")).toBe(1);
+  await app.press("id:composer.local.discard");
+  expect(app.count("id:composer.local.waiting")).toBe(0);
+  await app.type("id:composer.input", "4");
+  await app.keyboard.press("enter");
+  await app.press("id:release");
+  await verifyDelivery(app, ["4"]);
+});
+
+for (const mode of ["other-thread", "other-project"]) {
+  test("a late create receipt never routes waiting rows into " + mode, async () => {
+    const app = await probe(mode);
+    await startOne(app);
+    await queueTwo(app);
+    await app.press("id:switch");
+    await app.waitFor("id:composer.input");
+    await app.press("id:release");
+    await app.waitUntil(() => app.enabled("id:composer.send"));
+    expect(app.count("id:composer.local.waiting")).toBe(0);
+    expect(app.count("id:draft.preview")).toBe(0);
+    expect(counts(app).sends).toBe(0);
+    await app.press("id:switch");
+    await app.waitFor("id:composer.local.waiting");
+    await app.press("id:release");
+    await verifyDelivery(app, ["2"]);
+  });
+}
+
+test("a live thread continues to queue ordinary sends after the creation batch", async () => {
+  const app = await probe("success");
+  await startOne(app);
+  await queueTwo(app);
+  await app.press("id:release");
+  await app.waitFor("id:composer.input");
+  await app.press("id:release");
+  await verifyDelivery(app, ["2"]);
+  await app.type("id:composer.input", "3");
+  await app.keyboard.press("enter");
+  await verifyDelivery(app, ["2", "3"]);
+});
+
+test("Stop stays available while the accepted draft is being handed off", async () => {
+  const app = await probe("handoff");
+  await startOne(app);
+  await queueTwo(app);
+  await app.press("id:release");
+  await app.waitFor("id:draft.phase.sent");
+  await app.press("id:draft.composer.stop");
+  expect([counts(app).stops, counts(app).sends]).toEqual([1, 0]);
+  await app.press("id:release");
+  await app.waitFor("id:composer.input");
+  await app.press("id:release");
+  await app.waitUntil(() => app.count("id:draft.preview") === 0);
+  expect(app.count("id:composer.local.failed")).toBe(1);
+  expect([counts(app).stops, counts(app).sends]).toEqual([1, 0]);
+});

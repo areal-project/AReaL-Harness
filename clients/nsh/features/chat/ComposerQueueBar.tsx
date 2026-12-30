@@ -360,7 +360,10 @@ function LocalRows(props: {
               <Text class="text-xs text-muted-foreground">{row.reason}</Text>
             ) : null}
           </View>
-          {row.status === "failed" ? (
+          {row.creationCommandId && row.status === "waiting" && props.onRemove ? (
+            <Button testID="composer.local.discard" variant="ghost" size="xs"
+              onPress={() => props.onRemove?.(row.id)}>{tr("Remove")}</Button>
+          ) : row.status === "failed" ? (
             <View class="flex-row gap-1">
               <Button variant="ghost" size="xs" onPress={() => props.onRetry?.(row.id)}>{tr("Retry")}</Button>
               <Button variant="ghost" size="xs" onPress={() => props.onRemove?.(row.id)}>{tr("Remove")}</Button>

@@ -1,0 +1,564 @@
+#import <WebKit/WebKit.h>
+#import <arpa/inet.h>
+
+// Only the reservation table crosses the JS/AppKit thread boundary. Everything
+// touching a view (including late completions) runs on the main queue.
+static NSMutableDictionary<NSString *, NSDictionary *> *reservations;
+static const NSUInteger limit = 4 * 1024 * 1024;
+typedef void (*Completion)(void *, const char *);
+typedef void (^Reply)(NSDictionary *);
+static NSDictionary *failure(NSString *code) { return @{@"error":code}; }
+static NSDictionary *decode(const char *raw) {
+    NSData *data = [NSData dataWithBytes:raw length:strlen(raw)];
+    return [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+}
+
+API_AVAILABLE(macos(14.0))
+static WKWebsiteDataStore *mainStore(void) {
+    static NSString *const BROWSER_MAIN_STORE_UUID = @"76B58D9B-51AF-4CFD-B671-70898B5E356B";
+    return [WKWebsiteDataStore dataStoreForIdentifier:
+        [[NSUUID alloc] initWithUUIDString:BROWSER_MAIN_STORE_UUID]];
+}
+
+static NSMutableSet<NSNumber *> *ports;
+static uint64_t requiredPolicyGen;
+static BOOL connected;
+static BOOL loopback(NSString *host) {
+    NSString *name = [host.lowercaseString stringByTrimmingCharactersInSet:
+        [NSCharacterSet characterSetWithCharactersInString:@"[]."]];
+    if ([name isEqual:@"localhost"] || [name hasSuffix:@".localhost"]) return YES;
+    struct in_addr v4;
+    struct in6_addr v6;
+    if (inet_aton(name.UTF8String, &v4))
+        return (ntohl(v4.s_addr) >> 24) == 127 || v4.s_addr == 0;
+    return inet_pton(AF_INET6, name.UTF8String, &v6) == 1 &&
+        (IN6_IS_ADDR_LOOPBACK(&v6) || IN6_IS_ADDR_UNSPECIFIED(&v6) ||
+         (IN6_IS_ADDR_V4MAPPED(&v6) &&
+          (v6.s6_addr[12] == 127 || (v6.s6_addr[12] == 0 && v6.s6_addr[13] == 0 &&
+                                    v6.s6_addr[14] == 0 && v6.s6_addr[15] == 0))));
+}
+
+static BOOL safeURL(NSURL *url) {
+    if (!url.host.length || url.user || url.password || url.absoluteString.length > 4096) return NO;
+    BOOL tls = [url.scheme.lowercaseString isEqual:@"https"];
+    if (!tls && ![url.scheme.lowercaseString isEqual:@"http"]) return NO;
+    NSNumber *port = url.port ?: (tls ? @443 : @80);
+    return ![ports containsObject:port] || !loopback(url.host);
+}
+
+static NSDictionary *rule(NSString *pattern) {
+    return @{@"trigger":@{@"url-filter":pattern}, @"action":@{@"type":@"block"}};
+}
+
+// WebKit content extensions implement a restricted regex dialect (no
+// alternation). Match canonical IPv4 and bracketed IPv6, including v4-mapped
+// addresses. Cover credentials in subresource URLs as well as navigations.
+static NSArray *rules(void) {
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSNumber *port in ports) {
+        for (NSString *scheme in @[@"http", @"ws"]) {
+            for (NSString *host in @[@"localhost\\.?", @"[^/:]+\\.localhost\\.?",
+                 @"127\\.[0-9]+\\.[0-9]+\\.[0-9]+", @"0\\.0\\.0\\.0",
+                 @"\\[[0:]+1\\]", @"\\[::\\]", @"\\[[0:]+ffff:7f[0-9a-f]+:[0-9a-f]+\\]",
+                 @"\\[[0:]+ffff:0+:0+\\]", @"\\[[0:]+ffff:0\\.0\\.0\\.0\\]",
+                 @"\\[[0:]+ffff:127\\.[0-9]+\\.[0-9]+\\.[0-9]+\\]"]) {
+                NSString *prefix = [NSString stringWithFormat:@"^%@s?://([^/]*@)?%@", scheme, host];
+                [result addObject:rule([prefix stringByAppendingFormat:@":%@/", port])];
+                if (port.intValue == 80 || port.intValue == 443) {
+                    [result addObject:rule([NSString stringWithFormat:@"^%@%@://([^/]*@)?%@/",
+                        scheme, port.intValue == 443 ? @"s" : @"", host])];
+                }
+            }
+        }
+    }
+    return result;
+}
+
+@class ARealBrowserSlot;
+static NSMutableDictionary<NSString *, ARealBrowserSlot *> *slots;
+static __weak ARealBrowserSlot *popupOwner;
+static WKContentRuleList *suspension;
+static WKContentRuleList *activeRules;
+static BOOL compileFailed;
+
+API_AVAILABLE(macos(14.0))
+@interface ARealBrowserSlot : NSObject <WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler>
+@property NSString *token;
+@property NSNumber *generation;
+@property WKWebView *web;
+@property WKWebView *child;
+@property NSPanel *panel;
+@property BOOL parked;
+@property BOOL disposed;
+@property uint64_t policyReadyGen;
+@property NSMutableDictionary<NSString *, Reply> *pending;
+@property NSMutableDictionary *state;
+@property NSDictionary *deferredLoad;
+@property (copy) void (^dialog)(BOOL, NSString *);
+@property (copy) void (^dialogPolicy)(NSDictionary *, void (^)(BOOL, NSString *));
+- (void)dispose;
+- (void)suspend;
+- (void)attach;
+- (void)execute:(NSDictionary *)request reply:(Reply)reply;
+@end
+
+static void compile(NSString *name, NSArray *ruleset, void (^done)(WKContentRuleList *)) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:ruleset options:0 error:nil];
+    NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    [WKContentRuleListStore.defaultStore compileContentRuleListForIdentifier:name
+        encodedContentRuleList:json completionHandler:^(WKContentRuleList *list, NSError *error) {
+            done(error ? nil : list);
+        }];
+}
+
+void areal_browser_port(uint16_t port) {
+    if (@available(macOS 14, *)) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!ports) ports = [NSMutableSet set];
+            if (port) [ports addObject:@(port)];
+            connected = port != 0;
+            uint64_t gen = ++requiredPolicyGen;
+            activeRules = nil;
+            compileFailed = NO;
+            for (ARealBrowserSlot *slot in slots.allValues) [slot suspend];
+            if (!connected) return;
+            compile(@"areal-browser-suspend", @[rule(@".*")], ^(WKContentRuleList *deny) {
+                if (requiredPolicyGen != gen) return;
+                if (!deny) { compileFailed = YES; return; }
+                if (!suspension) suspension = deny;
+                compile(@"areal-browser-loopback", rules(), ^(WKContentRuleList *list) {
+                    if (requiredPolicyGen != gen) return;
+                    if (!list) { compileFailed = YES; return; }
+                    activeRules = list;
+                    for (ARealBrowserSlot *slot in slots.allValues) [slot attach];
+                });
+            });
+        });
+    }
+}
+
+int areal_browser_register(const char *raw) {
+    if (@available(macOS 14, *)) {
+        @autoreleasepool {
+            NSDictionary *cfg = decode(raw);
+            @synchronized (ARealBrowserSlot.class) {
+                if (!reservations) reservations = [NSMutableDictionary dictionary];
+                NSString *token = cfg[@"slotToken"];
+                if (reservations[token]) {
+                    // Poison an ambiguous reservation before either holder can claim it.
+                    reservations[token] = @{@"invalid":@YES, @"viewGen":reservations[token][@"viewGen"]};
+                    return 0;
+                }
+                reservations[token] = cfg;
+                return 1;
+            }
+        }
+    }
+    return -1;
+}
+
+void areal_browser_release(const char *raw, uint64_t gen) {
+    if (@available(macOS 14, *)) {
+        @autoreleasepool {
+            NSString *token = @(raw);
+            BOOL claimed;
+            @synchronized (ARealBrowserSlot.class) {
+                claimed = [reservations[token][@"claimed"] boolValue];
+                if (![reservations[token][@"viewGen"] isEqual:@(gen)]) return;
+                [reservations removeObjectForKey:token];
+            }
+            if (!claimed) return;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                ARealBrowserSlot *slot = slots[token];
+                if ([slot.generation isEqual:@(gen)]) [slot dispose];
+            });
+        }
+    }
+}
+
+static NSArray *observed(void) {
+    return @[@"URL", @"title", @"estimatedProgress", @"canGoBack", @"canGoForward", @"loading"];
+}
+
+@implementation ARealBrowserSlot
+
++ (WKWebView *)mountSlot:(NSString *)token {
+    if (@available(macOS 14, *)) {
+        NSDictionary *cfg;
+        @synchronized (self) {
+            cfg = reservations[token];
+            if (!cfg || cfg[@"invalid"] || cfg[@"claimed"] || slots[token] || slots.count >= 4) return nil;
+            reservations[token] = @{@"viewGen":cfg[@"viewGen"], @"claimed":@YES};
+        }
+        if (!slots) slots = [NSMutableDictionary dictionary];
+        ARealBrowserSlot *slot = [self new];
+        slot.token = token;
+        slot.generation = cfg[@"viewGen"];
+        slot.pending = [NSMutableDictionary dictionary];
+        slot.state = [NSMutableDictionary dictionary];
+        WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+        config.websiteDataStore = [cfg[@"storePolicy"] isEqual:@"ephemeral"]
+            ? WKWebsiteDataStore.nonPersistentDataStore : mainStore();
+        [config.preferences setValue:cfg[@"inspectable"] forKey:@"developerExtrasEnabled"];
+        WKUserContentController *controller = config.userContentController;
+        WKContentWorld *world = WKContentWorld.defaultClientWorld;
+        [controller addScriptMessageHandler:slot contentWorld:world name:@"arealScroll"];
+        NSString *script = @"let scheduled=false; addEventListener('scroll',()=>{if(!scheduled){"
+            "scheduled=true;requestAnimationFrame(()=>{scheduled=false;"
+            "webkit.messageHandlers.arealScroll.postMessage(scrollY)})}},{passive:true})";
+        [controller addUserScript:[[WKUserScript alloc] initWithSource:script
+            injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:world]];
+        slot.web = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:config];
+        slot.web.inspectable = [cfg[@"inspectable"] boolValue];
+        slot.web.UIDelegate = slot;
+        slot.web.navigationDelegate = slot;
+        for (NSString *key in observed())
+            [slot.web addObserver:slot forKeyPath:key options:NSKeyValueObservingOptionInitial context:NULL];
+        slots[token] = slot;
+        [slot attach];
+        return slot.web;
+    }
+    return nil;
+}
+
++ (void)disposeView:(WKWebView *)view {
+    for (ARealBrowserSlot *slot in slots.allValues)
+        if (slot.web == view) { [slot dispose]; return; }
+}
+
+- (BOOL)ready {
+    return !_disposed && connected && activeRules && _policyReadyGen == requiredPolicyGen;
+}
+
+- (void)suspend {
+    _policyReadyGen = 0;
+    if (suspension) [_web.configuration.userContentController addContentRuleList:suspension];
+    [_web stopLoading];
+    [_child stopLoading];
+}
+
+- (void)attach {
+    if (_disposed || !connected || !activeRules) return;
+    WKUserContentController *controller = _web.configuration.userContentController;
+    [controller addContentRuleList:activeRules];
+    [controller removeContentRuleList:suspension];
+    _policyReadyGen = requiredPolicyGen;
+    if (_deferredLoad) {
+        NSDictionary *load = _deferredLoad;
+        _deferredLoad = nil;
+        [self execute:load reply:^(NSDictionary *unused) { (void)unused; }];
+    }
+}
+
+- (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object
+                       change:(NSDictionary *)change context:(void *)context {
+    if ([key isEqual:@"URL"]) _state[@"url"] = _web.URL.absoluteString ?: @"";
+    else _state[key] = [_web valueForKey:key] ?: @"";
+}
+
+- (void)userContentController:(WKUserContentController *)controller
+      didReceiveScriptMessage:(WKScriptMessage *)message {
+    if (message.webView == _web && message.frameInfo.mainFrame &&
+        [message.body isKindOfClass:NSNumber.class]) _state[@"scrollY"] = message.body;
+}
+
+- (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action
+    decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
+    NSURL *url = action.request.URL;
+    BOOL bootstrap = web == _child && !web.URL && [url.absoluteString isEqual:@"about:blank"];
+    BOOL allowed = self.ready && (bootstrap || safeURL(url));
+    if (!allowed && action.targetFrame.mainFrame) _state[@"error"] = @"Navigation blocked";
+    decide(allowed ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+
+- (void)webView:(WKWebView *)web decidePolicyForNavigationResponse:(WKNavigationResponse *)response
+    decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
+    BOOL allowed = self.ready && safeURL(response.response.URL);
+    if (!allowed && response.isForMainFrame) _state[@"error"] = @"Navigation blocked";
+    decide(allowed ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
+}
+
+- (void)webView:(WKWebView *)web didCommitNavigation:(WKNavigation *)navigation {
+    if (web == _web) {
+        if (_dialog) _dialog(NO, nil);
+        _state[@"error"] = nil;
+        _state[@"scrollY"] = @0;
+    }
+}
+
+- (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)nav
+      withError:(NSError *)error {
+    if (error.code != NSURLErrorCancelled) _state[@"error"] = @"Page unavailable";
+}
+
+- (void)webView:(WKWebView *)web didFailNavigation:(WKNavigation *)nav withError:(NSError *)error {
+    [self webView:web didFailProvisionalNavigation:nav withError:error];
+}
+
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {
+    if (web == _child) [self webViewDidClose:web];
+    else {
+        if (_child) [self webViewDidClose:_child];
+        if (_dialog) _dialog(NO, nil);
+        _state[@"error"] = @"ERR_NSH_WEBVIEW_TERMINATED";
+    }
+}
+
+- (WKWebView *)webView:(WKWebView *)web createWebViewWithConfiguration:(WKWebViewConfiguration *)cfg
+    forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {
+    NSURL *url = action.request.URL;
+    if (!self.ready || _parked || web != _web) return nil;
+    if (action.navigationType == WKNavigationTypeLinkActivated && !action.targetFrame) {
+        if (safeURL(url)) _state[@"onNewWindow"] = url.absoluteString;
+        return nil;
+    }
+    if (popupOwner || (url && !safeURL(url) && ![url.absoluteString isEqual:@"about:blank"])) return nil;
+    // WebKit supplies the opener's content controller and store. Never swap
+    // in our own configuration (doing so breaks window.opener).
+    if (cfg.userContentController != web.configuration.userContentController ||
+        cfg.websiteDataStore != web.configuration.websiteDataStore) return nil;
+    popupOwner = self;
+    _child = [[WKWebView alloc] initWithFrame:NSMakeRect(0,0,580,680) configuration:cfg];
+    _child.inspectable = web.inspectable;
+    _child.UIDelegate = self;
+    _child.navigationDelegate = self;
+    _panel = [[NSPanel alloc] initWithContentRect:_child.frame
+        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable | NSWindowStyleMaskClosable
+        backing:NSBackingStoreBuffered defer:NO];
+    _panel.releasedWhenClosed = NO;
+    _panel.contentView = _child;
+    _panel.delegate = (id<NSWindowDelegate>)self;
+    [_panel center];
+    [_panel makeKeyAndOrderFront:nil];
+    return _child;
+}
+
+- (void)windowWillClose:(NSNotification *)note {
+    if (note.object == _panel) [self webViewDidClose:_child];
+}
+
+- (void)webViewDidClose:(WKWebView *)web {
+    if (!web || web != _child) return;
+    _child.navigationDelegate = nil;
+    _child.UIDelegate = nil;
+    [_child stopLoading];
+    _panel.delegate = nil;
+    [_panel orderOut:nil];
+    _panel.contentView = nil;
+    _panel = nil;
+    _child = nil;
+    popupOwner = nil;
+    if (_dialog) _dialog(NO, nil);
+}
+
+- (void)show:(NSString *)kind text:(NSString *)message initial:(NSString *)initial
+        done:(void (^)(BOOL, NSString *))done {
+    if (_disposed || _dialog) { done(NO,nil); return; }
+    NSDictionary *description = @{@"kind":kind, @"message":message ?: @"", @"initial":initial ?: @""};
+    __weak ARealBrowserSlot *weak = self;
+    __block BOOL resolved = NO;
+    _dialog = ^(BOOL accepted, NSString *value) {
+        if (resolved) return;
+        resolved = YES;
+        // Clearing slot.dialog may release this block and its captured completion.
+        void (^finish)(BOOL, NSString *) = done;
+        ARealBrowserSlot *slot = weak;
+        slot.state[@"dialog"] = nil;
+        slot.dialog = nil;
+        finish(accepted, value);
+    };
+    if (_dialogPolicy) _dialogPolicy(description, _dialog);
+    else _state[@"dialog"] = description;
+}
+
+- (void)webView:(WKWebView *)web runJavaScriptAlertPanelWithMessage:(NSString *)message
+    initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(void))done {
+    [self show:@"alert" text:message initial:nil done:^(BOOL ok, NSString *value){ (void)ok; (void)value; done(); }];
+}
+- (void)webView:(WKWebView *)web runJavaScriptConfirmPanelWithMessage:(NSString *)message
+    initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(BOOL))done {
+    [self show:@"confirm" text:message initial:nil done:^(BOOL ok, NSString *value){ (void)value; done(ok); }];
+}
+- (void)webView:(WKWebView *)web runJavaScriptTextInputPanelWithPrompt:(NSString *)message
+    defaultText:(NSString *)text initiatedByFrame:(WKFrameInfo *)frame
+    completionHandler:(void (^)(NSString *))done {
+    [self show:@"prompt" text:message initial:text done:^(BOOL ok, NSString *value){ done(ok ? value : nil); }];
+}
+
+- (void)park:(BOOL)hidden {
+    if (hidden) {
+        for (WKWebView *view in (_child ? @[_web,_child] : @[_web])) {
+            NSResponder *focus = view.window.firstResponder;
+            if ([focus isKindOfClass:NSView.class] && [(NSView *)focus isDescendantOf:view]) {
+                [[(NSView *)focus inputContext] discardMarkedText];
+                [view.window makeFirstResponder:view.window.contentView];
+            }
+        }
+        [_panel orderOut:nil];
+    } else if (_parked) [_panel orderFront:nil];
+    _parked = hidden;
+    _web.hidden = hidden;
+}
+
+- (void)dispose {
+    if (_disposed) return;
+    _disposed = YES;
+    [slots removeObjectForKey:_token];
+    @synchronized (ARealBrowserSlot.class) {
+        if ([reservations[_token][@"viewGen"] isEqual:_generation])
+            [reservations removeObjectForKey:_token];
+    }
+    [self park:YES];
+    [self webViewDidClose:_child];
+    if (_dialog) _dialog(NO, nil);
+    for (Reply reply in _pending.allValues) reply(failure(@"CANCELLED"));
+    _deferredLoad = nil;
+    for (NSString *key in observed()) [_web removeObserver:self forKeyPath:key];
+    _web.navigationDelegate = nil;
+    _web.UIDelegate = nil;
+    WKUserContentController *controller = _web.configuration.userContentController;
+    [controller removeScriptMessageHandlerForName:@"arealScroll" contentWorld:WKContentWorld.defaultClientWorld];
+    [controller removeAllUserScripts];
+    [controller removeAllContentRuleLists];
+    [_web stopLoading];
+    [_web removeFromSuperview];
+}
+
+- (void)clear:(NSString *)scope reply:(Reply)reply {
+    WKWebsiteDataStore *store = mainStore();
+    NSSet *types = WKWebsiteDataStore.allWebsiteDataTypes;
+    if ([scope isEqual:@"all"]) {
+        [store removeDataOfTypes:types modifiedSince:NSDate.distantPast completionHandler:^{ reply(@{}); }];
+        return;
+    }
+    NSString *host = _web.URL.host.lowercaseString;
+    if (!host.length || ![scope isEqual:@"domain"]) { reply(failure(@"Invalid site")); return; }
+    __weak ARealBrowserSlot *weak = self;
+    [store fetchDataRecordsOfTypes:types completionHandler:^(NSArray<WKWebsiteDataRecord *> *records) {
+        if (!weak || weak.disposed) return;
+        NSMutableArray *matching = [NSMutableArray array];
+        for (WKWebsiteDataRecord *record in records) {
+            NSString *name = record.displayName.lowercaseString;
+            if ([name isEqual:host] || [host hasSuffix:[@"." stringByAppendingString:name]])
+                [matching addObject:record];
+        }
+        [store removeDataOfTypes:types forDataRecords:matching completionHandler:^{ reply(@{}); }];
+    }];
+}
+
+- (void)snapshot:(NSDictionary *)options reply:(Reply)reply {
+    WKSnapshotConfiguration *cfg = [WKSnapshotConfiguration new];
+    cfg.afterScreenUpdates = [options[@"afterScreenUpdates"] boolValue];
+    NSDictionary *rect = options[@"rect"];
+    if (rect) cfg.rect = NSMakeRect([rect[@"x"] doubleValue], [rect[@"y"] doubleValue],
+                                   [rect[@"width"] doubleValue], [rect[@"height"] doubleValue]);
+    [_web takeSnapshotWithConfiguration:cfg completionHandler:^(NSImage *image, NSError *error) {
+        if (!image || error) { reply(failure(@"Snapshot unavailable")); return; }
+        NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:image.TIFFRepresentation];
+        NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        reply(png && png.length <= limit * 3 / 4
+            ? @{@"png":[png base64EncodedStringWithOptions:0]} : failure(@"Snapshot too large"));
+    }];
+}
+
+- (void)execute:(NSDictionary *)request reply:(Reply)reply {
+    NSString *op = request[@"op"];
+    if ([op isEqual:@"state"]) {
+        NSMutableDictionary *result = [_state mutableCopy];
+        result[@"ready"] = @(self.ready);
+        result[@"pinned"] = @(_child != nil || _dialog != nil);
+        result[@"policyReadyGen"] = @(_policyReadyGen);
+        result[@"requiredPolicyGen"] = @(requiredPolicyGen);
+        if (!connected || compileFailed) result[@"error"] = @"Browser network policy unavailable";
+        _state[@"onNewWindow"] = nil;
+        reply(result);
+        return;
+    }
+    if ([op isEqual:@"park"]) [self park:[request[@"hidden"] boolValue]];
+    else if ([op isEqual:@"stop"]) {
+        _deferredLoad = nil;
+        [_web stopLoading];
+    } else if ([op isEqual:@"dialog"]) {
+        if (_dialog) _dialog([request[@"accept"] boolValue], request[@"text"]);
+    } else if ([op isEqual:@"clearSiteData"]) {
+        [self clear:request[@"scope"] reply:reply];
+        return;
+    } else if (!self.ready) {
+        if (connected && !compileFailed && [@[@"navigate",@"back",@"forward",@"reload"] containsObject:op]) {
+            _deferredLoad = request;
+        } else { reply(failure(@"Browser network policy unavailable")); return; }
+    } else if ([op isEqual:@"navigate"]) {
+        NSURL *url = [NSURL URLWithString:request[@"url"]];
+        if (!safeURL(url)) { _state[@"error"] = @"Navigation blocked"; reply(failure(@"Navigation blocked")); return; }
+        _state[@"error"] = nil;
+        [_web loadRequest:[NSURLRequest requestWithURL:url]];
+    } else if ([op isEqual:@"back"]) [_web goBack];
+    else if ([op isEqual:@"forward"]) [_web goForward];
+    else if ([op isEqual:@"reload"]) [_web reload];
+    else if ([op isEqual:@"external"]) {
+        if (!safeURL(_web.URL) || ![NSWorkspace.sharedWorkspace openURL:_web.URL]) {
+            reply(failure(@"Cannot open URL")); return;
+        }
+    } else if ([op isEqual:@"inspect"]) {
+        // Public WebKit SDK exposes inspectability, not a showInspector API.
+        SEL inspector = NSSelectorFromString(@"_inspector");
+        SEL show = NSSelectorFromString(@"show");
+        id tools = nil;
+        if (_web.inspectable && [_web respondsToSelector:inspector])
+            tools = ((id (*)(id, SEL))[_web methodForSelector:inspector])(_web, inspector);
+        if (![tools respondsToSelector:show]) { reply(failure(@"Use Safari’s Develop menu to inspect this tab")); return; }
+        ((void (*)(id, SEL))[tools methodForSelector:show])(tools, show);
+    } else if ([op isEqual:@"evaluate"]) {
+        [_web evaluateJavaScript:request[@"script"] inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld
+            completionHandler:^(id value, NSError *error) {
+                reply(error ? failure(@"Evaluation failed") : @{@"value":value ?: NSNull.null});
+            }];
+        return;
+    } else if ([op isEqual:@"takeSnapshot"]) {
+        [self snapshot:request reply:reply];
+        return;
+    } else { reply(failure(@"Unsupported operation")); return; }
+    reply(@{});
+}
+@end
+
+static void finish(void *context, Completion done, NSDictionary *value) {
+    NSData *data = [NSJSONSerialization isValidJSONObject:value]
+        ? [NSJSONSerialization dataWithJSONObject:value options:0 error:nil] : nil;
+    NSString *result = data && data.length <= limit
+        ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"{\"error\":\"Invalid result\"}";
+    done(context, result.UTF8String);
+}
+
+void areal_browser_command(const char *raw, void *context, Completion done) {
+    if (@available(macOS 14, *)) {
+        @autoreleasepool {
+            NSDictionary *request = decode(raw);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NSString *token = request[@"slotToken"];
+                NSString *key = request[@"requestId"];
+                ARealBrowserSlot *slot = slots[token];
+                if (!slot || ![slot.generation isEqual:request[@"expectedViewGen"]] || slot.pending[key]) {
+                    finish(context, done, failure(@"SLOT_UNAVAILABLE"));
+                    return;
+                }
+                __weak ARealBrowserSlot *weak = slot;
+                __block BOOL completed = NO;
+                Reply reply = ^(NSDictionary *response) {
+                    if (completed) return;
+                    completed = YES;
+                    [weak.pending removeObjectForKey:key];
+                    finish(context, done, response);
+                };
+                slot.pending[key] = reply;
+                [slot execute:request reply:reply];
+                if (!completed) {
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                        [request[@"timeoutMs"] longLongValue] * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                            reply(failure(@"TIMEOUT"));
+                        });
+                }
+            });
+        }
+    } else done(context, "{\"error\":\"UNSUPPORTED_PLATFORM\"}");
+}

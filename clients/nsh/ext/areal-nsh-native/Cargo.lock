@@ -65,6 +65,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "areal-browser-webkit"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "areal-client-core"
 version = "0.1.45"
 dependencies = [
@@ -97,6 +104,7 @@ dependencies = [
 name = "areal-nsh-native"
 version = "0.1.0"
 dependencies = [
+ "areal-browser-webkit",
  "areal-client-core",
  "areal-client-transport",
  "areal-protocol",

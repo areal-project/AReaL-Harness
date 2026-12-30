@@ -8,6 +8,7 @@ publish = false
 [workspace]
 
 [dependencies]
+areal-browser-webkit = { path = "browser-webkit" }
 areal-protocol = { path = "../../../../core/protocol" }
 areal-client-core = { path = "../../../client-core" }
 areal-client-transport = { path = "../../../client-transport", default-features = false, features = ["uds"] }

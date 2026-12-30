@@ -4,7 +4,8 @@ import { createNativeSettings } from "./nativeSettings";
 import { hostDiagnosticText, statusText, tr, uiLocale } from "../shared/i18n";
 import { restartConnectedHost } from "./hostRestart";
 import type { StopDiagnostic } from "../shared/stopDiagnostic";
-import { BrowserPane, type BrowserPaneObserver } from "../features/browser/BrowserPane";
+import { BrowserSlot } from "./BrowserSlot";
+import type { BrowserPane, BrowserPaneObserver } from "../features/browser/BrowserPane";
 import { applyThreadDraftMutation, receiveCreatedDraft } from "../features/chat/drafts";
 import type { DeferredMessage, PendingSend, ThreadDraftMutation } from "../features/chat/types";
 import { LOWERCASE_UUID_PATTERN } from "../shared/commandIdentity";
@@ -262,7 +263,7 @@ export type AppShellProps = {
       "sidebar" | "diff" | "surfaces",
       (props: ShellSlotProps) => ReturnType<typeof ChatFeature>
     >
-  > & { chat?: typeof ChatFeature };
+  > & { chat?: typeof ChatFeature; browser?: typeof BrowserPane };
   adapter: ShellHostAdapter;
   demo: boolean;
   pickUploads?: () => Promise<string>;
@@ -620,6 +621,7 @@ export function AppShell(props: AppShellProps) {
   };
   const rawError = signal("");
   const detailsOpen = signal<string[]>([]);
+  const LegacyPane = props.slots?.browser;
   const browserSession = signal("");
   const browserProviderEffective = signal<BrowserProviderEffective | null>(null);
   const activeRouteABrowser = () => {
@@ -766,7 +768,7 @@ export function AppShell(props: AppShellProps) {
   async function showBrowser() {
     inspectorMode.set("browser");
     inspectorOpen.set(true);
-    if (activeRouteABrowser() || browserActivation) return;
+    if (!LegacyPane || activeRouteABrowser() || browserActivation) return;
     if (!activateBrowser) {
       browserActivationError.set(tr("Could not open this conversation."));
       return;
@@ -853,7 +855,7 @@ export function AppShell(props: AppShellProps) {
   const expandSwarm = () => { inspectorMode.set("swarm"); inspectorOpen.set(true); };
   const knownThread = (target: Target) => !!locate(groups(), target) || !!swarm.member(target);
   cleanup(swarm.stop);
-  const select = async (target: Target): Promise<void> => {
+  const select = async (target: Target, beforeSelect?: () => boolean): Promise<void> => {
     const myNav = ++navEpoch;
     cancelPendingCoreJump();
     if (!knownThread(target)) return;
@@ -863,6 +865,7 @@ export function AppShell(props: AppShellProps) {
     }
     await threadStore.flush();
     if (disposed || navEpoch !== myNav || !knownThread(target)) return;
+    if (beforeSelect && !beforeSelect()) return;
     // 切换线程关闭 Find 时仅清理 Find 自己的第一响应者与组合态，绝不清空其它输入框组合态。
     if (findOpen() || focusGuard.getFirstResponder() === "find") {
       findOpen.set(false);
@@ -1951,7 +1954,7 @@ export function AppShell(props: AppShellProps) {
     let mode = inspectorMode();
     if (mode === "swarm" && !swarmAvailable()) mode = "files";
     if ((mode === "files" || mode === "changes") && !threadVisible()) {
-      mode = !missing().includes("Browser") ? "browser" : "side";
+      mode = active()?.projectId ? "browser" : "side";
     }
     selectWorkbenchMode(mode);
   };
@@ -3059,8 +3062,13 @@ export function AppShell(props: AppShellProps) {
                   if (navEpoch === currentDraft.navEpoch && surfaceOwner() === "chat") {
                     if (revealSwarm) expandSwarm();
                     if (locate(groups(), created)) {
-                      void select(created);
-                      return true;
+                      // flush 期间仍可输入或入队。旧修订不能卸载编辑器，交给同一次创建重新移交。
+                      await select(created, () => {
+                        if (isCurrent()) return true;
+                        currentDraft.navEpoch = navEpoch;
+                        return false;
+                      });
+                      return isCurrent();
                     } else {
                       openedThreadIdentity = null;
                       turns.set([]);
@@ -3542,7 +3550,6 @@ export function AppShell(props: AppShellProps) {
         }
       >
         {() => {
-          if (!inspectorOpen() || surfaceOwner() !== "chat" || draftTarget()) return null;
           if (props.demo) return null;
           if (props.slots?.diff) return props.slots.diff(slotProps());
           return (
@@ -3551,7 +3558,7 @@ export function AppShell(props: AppShellProps) {
                 activeMode={inspectorMode}
                 threadVisible={threadVisible}
                 hasActiveThread={() => Boolean(active())}
-                browserDisabled={() => missing().includes("Browser")}
+                browserDisabled={() => !active()?.projectId}
                 swarmAvailable={swarmAvailable}
                 swarmOpenAskCount={() => swarm.current()?.openAsks.length ?? 0}
                 expanded={inspectorExpanded}
@@ -3629,6 +3636,7 @@ export function AppShell(props: AppShellProps) {
                     );
                   }}
                 </View>
+                {LegacyPane ? (
                 <View
                   testID="workbench.slot.browser"
                   class="flex-1 min-h-0"
@@ -3639,7 +3647,7 @@ export function AppShell(props: AppShellProps) {
                     if (!scope || !mountedBrowser()) return null;
                     // 仅从冻结选区取得引用位置，捕获后视口会清空选区。
                     return (
-                      <BrowserPane
+                      <LegacyPane
                         active={() => inspectorOpen() && browserOpen() && retainedOwner() === scope}
                         browser={activeRouteABrowser()}
                         prepareCitation={(vp) => {
@@ -3700,6 +3708,19 @@ export function AppShell(props: AppShellProps) {
                     );
                   }}
                 </View>
+                ) : (
+                  <BrowserSlot
+                    projectId={() => active()?.projectId ?? null}
+                    serviceGeneration={currentSlotServiceGeneration}
+                    visible={() => inspectorOpen() && browserOpen() && surfaceOwner() === "chat" && !draftTarget()}
+                    focusGuard={focusGuard}
+                    transport={host.domainTransport}
+                    observer={props.slotObserver?.onSlotContextCreated}
+                    onMount={() => props.browserObserver?.onPaneReady?.({
+                      triggerClose: closeWorkbench, getViewport: () => undefined, getInputAdapter: () => null,
+                    })}
+                  />
+                )}
                 <View
                   testID="workbench.slot.side"
                   class="flex-1 min-h-0"

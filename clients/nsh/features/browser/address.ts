@@ -10,14 +10,19 @@ export function normalizeBrowserAddress(
   if (/[\u0000-\u001f\u007f]/.test(raw)) {
     return { ok: false, reason: "URL contains control characters" };
   }
-  const value = raw.trim();
+  if (raw.length > 4096 || raw.includes("\\")) return { ok: false, reason: "Invalid URL" };
+  const value = raw.trim().replace(/^:(?=\d+(?:[/?#]|$))/, "localhost:");
   if (!value) {
     return { ok: false, reason: "Enter a URL or domain" };
   }
   if (/\s/.test(value.split("/")[0])) {
     return { ok: false, reason: "Invalid URL" };
   }
-  if (/^(?!https?:)[a-z][\w+.-]*:(?!\d+(?:[/?#]|$))/i.test(value)) {
+  if (
+    /^[a-z][\w+.-]*:/i.test(value) &&
+    !/^https?:\/\//i.test(value) &&
+    !/^(?:localhost|[a-z\d-]+(?:\.[a-z\d-]+)+):\d+(?:[/?#]|$)/i.test(value)
+  ) {
     return { ok: false, reason: "Only http:// and https:// URLs are allowed" };
   }
   const local = /^(?:localhost|127(?:\.\d+){3}|\[::1\]|0\.0\.0\.0)(?:[:/?#]|$)/i.test(value);
@@ -34,7 +39,7 @@ export function normalizeBrowserAddress(
   if (!parsed.hostname) {
     return { ok: false, reason: "URL must include a hostname" };
   }
-  if (parsed.username || parsed.password) {
+  if (parsed.username || parsed.password || candidate.split("://")[1]?.split(/[/?#]/)[0]?.includes("@")) {
     return { ok: false, reason: "URLs with credentials are not allowed" };
   }
   return { ok: true, url: parsed.href, origin: parsed.origin };
