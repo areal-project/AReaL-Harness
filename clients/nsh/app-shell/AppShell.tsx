@@ -187,6 +187,8 @@ import {
   type SkillDraftBinding,
 } from "../features/settings";
 import type { SettingsPageId } from "../features/settings/copy";
+import { ScheduledTasksWorkspace, hasHostSchedules } from "../features/tasks";
+import { scheduleRow } from "../../client-ts/src/schedules/index.ts";
 import { keymap } from "nsh";
 import {
   createScopedSlotContext,
@@ -199,7 +201,6 @@ import {
   type ResolvedCommandActionSlot,
   type ResolvedSettingsSectionSlot,
 } from "../shared/slotRegistry";
-import { NativeTasksWorkspace } from "../features/tasks";
 import { createProjectlessDraft, ProjectlessEmptyComposer } from "../features/chat/ProjectlessEmptyComposer";
 import type { SettingsLocale } from "../components/settings-kit/types";
 import { createWorktreeController, type SettingsContext } from "../features/settings/controls";
@@ -831,6 +832,7 @@ export function AppShell(props: AppShellProps) {
     projectId: string;
     serviceGeneration: string;
     threadId: string;
+    scheduleTaskId?: string;
     resolve: (ok: boolean) => void;
     settled: boolean;
     result?: boolean;
@@ -1952,6 +1954,7 @@ export function AppShell(props: AppShellProps) {
     showManageUnavailable(kind, outcome.reason);
   }
   const openResolvedThreadFromNativeTasks = async (targetInfo: {
+    scheduleTaskId?: string;
     projectId: string;
     serviceGeneration: string;
     threadId: string;
@@ -1970,6 +1973,7 @@ export function AppShell(props: AppShellProps) {
       resolveJump = resolve;
     });
     const myJump: PendingCoreThreadJump = {
+      scheduleTaskId: targetInfo.scheduleTaskId,
       navEpoch: expectedNavEpoch,
       projectId,
       serviceGeneration,
@@ -3572,7 +3576,7 @@ export function AppShell(props: AppShellProps) {
           }
           if (nativeTasksActive()) {
             return (
-              <NativeTasksWorkspace
+              <ScheduledTasksWorkspace
                 host={host}
                 onRestartHostWhenIdle={host.authority?.()?.capabilities.canRestartHostWhenIdle && host.restartHostWhenIdle
                   ? () => void restartHostWhenIdle() : undefined}
@@ -3923,6 +3927,11 @@ export function AppShell(props: AppShellProps) {
           // 工作台增量只更新候选列表，不能卸载正在激活的历史会话。
           const activeGroup = () => groups().find((g) => g.project.projectId === target.projectId);
           const targetThreadKey = keyOf(target);
+          // The list contains only the latest run. Read the selected task for older history jumps.
+          const scheduleId = pendingCoreJump?.navEpoch === navEpoch &&
+            pendingCoreJump.projectId === target.projectId && pendingCoreJump.threadId === target.threadId
+            ? pendingCoreJump.scheduleTaskId : undefined;
+          const schedules = hasHostSchedules(host) ? host.schedules : undefined;
           const exactChrome = threadComposerChrome.get(targetThreadKey);
           const fallbackChrome = projectComposerChrome.get(target.projectId) ?? lastComposerChrome;
           const initialComposerChrome: ComposerChromeSnapshot | undefined = exactChrome
@@ -3940,6 +3949,14 @@ export function AppShell(props: AppShellProps) {
           return (
             <Chat
               adapter={chatAdapter(target)}
+              loadScheduledTasks={schedules ? async () => {
+                const rows = scheduleId
+                  ? [(await schedules.call("schedules.read", { taskId: scheduleId })).task]
+                  : (await schedules.call("schedules.list", {})).tasks;
+                return rows.filter(row => row.scopeKind === "project" && row.projectId === target.projectId &&
+                  (!scheduleId || row.taskId === scheduleId) && row.runs.some(run => run.threadId === target.threadId))
+                  .map(row => scheduleRow(row));
+              } : undefined}
               initialComposerChrome={initialComposerChrome}
               onComposerChromeChange={(chrome) => {
                 threadComposerChrome.set(targetThreadKey, chrome);
