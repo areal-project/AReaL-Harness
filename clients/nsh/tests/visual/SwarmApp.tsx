@@ -1,9 +1,10 @@
 import { mount, Storage } from "nsh";
 import { Window } from "nsh/desktop";
 import { AppShell } from "../../app-shell/AppShell";
+import { makeComposerCatalog } from "./composerFixtures";
 import { createProductionAdapter } from "./ProductionMatrixApp";
 import type { OpenSessionResult } from "../../features/chat/types";
-import type { SwarmSnapshot, SwarmTarget } from "../../../client-ts/generated/host-protocol.ts";
+import type { SwarmSnapshot, SwarmTarget, SwarmMessage, RemoteCommandResult } from "../../../client-ts/generated/host-protocol.ts";
 import type {
     SwarmTransport,
     Method,
@@ -79,7 +80,29 @@ const snapshot: SwarmSnapshot = {
 };
 const scenario = Storage.getItem("scene");
 const reader = snapshot.members[1];
+const graphMessages: SwarmMessage[] = [
+    ["user", "coordinator"], ["coordinator", "reader"], ["reader", "builder"], ["builder", "reader"],
+    ["coordinator", "tester"], ["audit", "writer"], ["builder", "audit"], ["audit", "builder"],
+    ["writer", "audit"], ["reader", "builder"], ["reader", "builder"],
+].map(([senderId, to], index) => ({
+    senderKind: senderId === "user" ? "user" : "member", senderId, boardSeq: index + 1,
+    topic: "api", text: "Review @" + to, mentions: [to], createdAtMs: index,
+    ...(index === 3 && { ask: { status: "open", askId: "question", targetMemberId: to,
+        kind: "clarification", summary: "Ship the patch?" } }),
+}));
 function prepare(scene: string | null) {
+    if (scene === "no-post") postAllowed = false;
+    if (scene === "graph") {
+        snapshot.boardSeq = graphMessages.length;
+        reader.state = "blocked";
+        reader.blockedReason = "needs_user";
+        for (const id of ["builder", "tester", "audit", "writer"]) {
+            snapshot.members.push({ ...reader, memberId: id, role: id, state: id === "writer" ? "waiting" : "working",
+                blockedReason: undefined, target: { ...target, threadId: "thread-" + id },
+                effectiveModel: { providerId: "local", modelId: id === "tester" ? "gpt-5-mini" : "gpt-5.4" },
+                desiredModel: undefined });
+        }
+    }
     if (scene === "closed" || scene === "closing") {
         snapshot.status = scene;
         snapshot.openAsks = [];
@@ -119,9 +142,30 @@ host.openThread = async (...args) => {
     return result;
 };
 host.composerLive = (id) => id === live;
+let opened = false;
+let sent = 0;
+let postAllowed = true;
+host.composerModels = async (projectId, serviceGeneration) => ({ ...makeComposerCatalog(), projectId, serviceGeneration });
+host.command = async <T,>(method: string, params: Record<string, unknown> = {}) => {
+    if (method !== "session.create" || params.firstMessage) throw Error("Swarm must bind before first send");
+    const threadId = "thread-new-swarm";
+    snapshot.parentThreadId = threadId;
+    target.threadId = threadId;
+    return { commandId: params.commandId, method, threadId, admissionState: "accepted",
+        target: { projectId: params.projectId, requestId: params.commandId }, submissionUnknown: false } as T;
+};
+host.composerSend = async (identity, commandId, params) => {
+    if (!opened || identity.threadId !== target.threadId || params.text !== "Check both routes")
+        throw Error("Unexpected coordinator send");
+    push({ event: "swarm.updated", subscriptionId: "test", hostGeneration: "gen-prod-1", swarmId: "audit",
+        eventSeq: ++eventSeq, status: "open", metaRevision: 3, plan: ++sent === 1 ? "Coordinator received the brief" : "Coordinator received a second brief" });
+    return { commandId, method: "session.send", admissionState: "accepted", submissionUnknown: false,
+        target: { threadId: identity.threadId, projectId: identity.projectId,
+            expectedConfigRevision: params.expectedConfigRevision } } as RemoteCommandResult;
+};
 const transport: SwarmTransport = {
     generation: "gen-prod-1",
-    allows: () => true,
+    allows: method => method !== "swarm.board.post" || postAllowed,
     listen(cb) {
         push = cb;
         return () => {};
@@ -130,7 +174,10 @@ const transport: SwarmTransport = {
         const scene = await scenario;
         switch (method) {
             case "swarm.open":
+                if (!("parentThreadId" in params) || params.parentThreadId !== target.threadId || opened)
+                    throw Error("Invalid or duplicate open");
                 if (scene === "reopen") throw Object.assign(Error("SWARM_CLOSED"), { code: "SWARM_CLOSED" });
+                opened = true;
                 return snapshot as Result<M>;
             case "swarm.read":
                 if (scene === "pending")
@@ -148,7 +195,7 @@ const transport: SwarmTransport = {
             case "swarm.board.list": {
                 releaseRead?.();
                 const topicFilter = "topic" in params ? params.topic : undefined;
-                const allMessages = [
+                const allMessages = scene === "graph" ? graphMessages : [
                     {
                         senderKind: "member" as const,
                         senderId: "reader",
@@ -164,6 +211,15 @@ const transport: SwarmTransport = {
                         : allMessages,
                     truncated: false,
                 } as Result<M>;
+            }
+            case "swarm.board.post": {
+                if (scene === "post-error") throw Error("Board post failed");
+                if (!("text" in params) || !("topic" in params) || params.topic !== "api" || params.mentions?.join() !== "reader")
+                    throw Error("Bad board topic or mentions");
+                push({ event: "swarm.board.posted", subscriptionId: "test", hostGeneration: "gen-prod-1",
+                    swarmId: "audit", eventSeq: ++eventSeq, boardSeq: 2, message: { senderKind: "user",
+                        senderId: "user", boardSeq: 2, topic: params.topic, text: params.text, createdAtMs: 2 } });
+                return { eventSeq, boardSeq: 2 } as Result<M>;
             }
             case "swarm.member.control": {
                 if (!("action" in params)) throw Error("missing action");

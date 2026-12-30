@@ -270,13 +270,18 @@ test("computeContextRingArcs draws honest proportional arcs with zero fabricated
     reserve: null,
   });
 
-  // 3% + 10% reserved：无 8% 人为下限，预留弧严格接在主弧实际终点后、零重叠
-  const low = computeContextRingArcs(readyState(3_000, 10_000, 100_000));
+  // 0 / 200k 保持空轨道；小占比（21.5k / 1M = 2.15%）视觉主弧下限 5% 可见，warning 仍按精确占比计算，预留弧严格接在主弧实际终点后、零重叠
+  expect(computeContextRingArcs(readyState(0, 10_000, 200_000))).toEqual({
+    primary: null,
+    reserve: null,
+  });
+  const low = computeContextRingArcs(readyState(21_500, 100_000, 1_000_000));
   expect(low.primary).not.toBeNull();
   expect(low.reserve).not.toBeNull();
-  expect(low.primary!.fraction).toBeCloseTo(0.03, 6);
+  expect(low.primary!.fraction).toBeGreaterThanOrEqual(0.05);
+  expect(low.primary!.fraction).toBeCloseTo(0.05, 6);
   expect(low.primary!.startAngle).toBeCloseTo(start, 6);
-  expect(low.primary!.endAngle).toBeCloseTo(start + 0.03 * full, 6);
+  expect(low.primary!.endAngle).toBeCloseTo(start + 0.05 * full, 6);
   expect(low.primary!.warning).toBe(false);
   expect(low.reserve!.fraction).toBeCloseTo(0.1, 6);
   expect(low.reserve!.startAngle).toBeCloseTo(low.primary!.endAngle, 6);
