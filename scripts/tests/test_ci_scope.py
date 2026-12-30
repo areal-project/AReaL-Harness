@@ -289,3 +289,39 @@ class JourneySelection(unittest.TestCase):
         self.assertTrue(unknown_client["verify"])
         self.assertTrue(unknown_client["gui"])
         self.assertTrue(unknown_client["nsh_typecheck"])
+
+    def test_pure_infra_scripts_avoid_global_rust_and_gui_explosion(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        for path in (
+            "scripts/check-architecture.py",
+            "scripts/check-docs.py",
+            "scripts/pre-review.py",
+            "scripts/nsh-premerge-check.py",
+            "scripts/disk-gc.py",
+            "scripts/tests/test_nsh_premerge_check.py",
+            "scripts/tests/test_disk_gc.py",
+        ):
+            with self.subTest(path=path):
+                imp = scope.impact([path])
+                self.assertTrue(imp["script_tests"])
+                self.assertFalse(imp["shared"])
+                self.assertFalse(imp["verify"])
+                self.assertFalse(imp["gui"])
+                self.assertFalse(imp["nsh_typecheck"])
+                self.assertFalse(scope.applicable("gui", [path]))
+                self.assertFalse(scope.applicable("release", [path]))
+                plan = scope.build_plan([path], {"baseRevision": "base"}, manifest, trusted_pr=True)
+                ids = {item["id"] for item in plan["items"]}
+                self.assertTrue(
+                    {"format", "workflow", "architecture-boundary", "docs", "scripts"} <= ids
+                )
+                self.assertFalse(
+                    {"rust-lint", "schema", "rust-tests:engine-1", "gui-health", "gui-check"} & ids
+                )
+                self.assertLess(len(plan["items"]), 15)
+
+        # 未列入白名单的新 scripts/* 必须保守回落到 shared。
+        unlisted = scope.impact(["scripts/new-build-driver.py"])
+        self.assertTrue(unlisted["shared"])
+        self.assertTrue(unlisted["verify"])
+        self.assertTrue(unlisted["gui"])

@@ -211,7 +211,11 @@ def can_reuse_smoke_core(plan):
             not is_source_input_path(p)
             and p not in REUSE_DENIED_EXACT
             and not p.startswith(REUSE_DENIED_PREFIXES)
-            and (p in REUSE_ALLOWED_EXACT or p.startswith(REUSE_ALLOWED_PREFIXES))
+            and (
+                p in REUSE_ALLOWED_EXACT
+                or p.startswith(REUSE_ALLOWED_PREFIXES)
+                or ci_scope.is_pure_script_path(p)
+            )
             for p in paths
         )
     )
@@ -463,6 +467,28 @@ def add_push_tests(root, plan):
     plan["planHash"] = ci_scope.canonical_plan_hash(plan)
 
 
+def clippy_covers_test_targets(plan, packages):
+    for item in plan["items"]:
+        if item["id"] != "rust-lint":
+            continue
+        command = item.get("command", [])
+        if command == ["make", "lint"]:
+            return True
+        if len(command) >= 2 and command[0] == "cargo" and command[1] == "clippy":
+            if "--all-targets" not in command and "--tests" not in command:
+                continue
+            if "--workspace" in command:
+                return True
+            targeted = {
+                command[index + 1]
+                for index, token in enumerate(command[:-1])
+                if token in {"-p", "--package"}
+            }
+            if packages and set(packages) <= targeted:
+                return True
+    return False
+
+
 def add_downstream_tests(root, plan):
     paths = [
         path
@@ -486,11 +512,8 @@ def add_downstream_tests(root, plan):
     if affected is not None:
         packages &= affected
     if affected is None or not single_push_path(plan):
-        # push 必选的 make lint 已用 --locked --workspace --all-targets 覆盖这些测试目标。
-        if any(
-            item["id"] == "rust-lint" and item["command"] == ["make", "lint"]
-            for item in plan["items"]
-        ):
+        # push 必选的 make lint（或覆盖同包集合的 clippy --all-targets/--tests）已覆盖这些测试目标。
+        if clippy_covers_test_targets(plan, packages):
             return
         # 本地混合改动只编译测试目标，不能把检查记成已运行测试。CI 继续执行原有分片。
         plan["items"].append(
@@ -595,7 +618,11 @@ def select_checks(plan, phase, failures):
         or (phase == "commit" and item["phase"] == "commit")
         or (
             phase == "push"
-            and (item["id"] in push_checks or item["id"].startswith(("push-test:", "push-smoke:")))
+            and (
+                item["id"] in push_checks
+                or (item["id"] == "scripts" and item["phase"] == "commit")
+                or item["id"].startswith(("push-test:", "push-smoke:"))
+            )
         )
     }
     if phase not in {"push", "contracts"}:
@@ -768,6 +795,7 @@ def check_input(name, path, crates):
         return (
             path.startswith(ci_scope.NSH_TYPECHECK_PREFIXES)
             or path in ci_scope.NSH_TYPECHECK_EXACT_PATHS
+            or path == "scripts/tests/nsh_typecheck_negative.py"
         )
     if name in GUI_CHECKS or name == "host-protocol":
         if path.startswith(GUI_ROOTS) or path in {
@@ -837,20 +865,60 @@ def check_input(name, path, crates):
     return True
 
 
-class ShadowReceipts:
-    """同次计划只读取一次工作树。预测永不参与选检或通过判定。"""
+PURE_STATIC_REUSE_ALLOWLIST = frozenset(
+    {
+        "format",
+        "docs",
+        "workflow",
+        "push-guardrails",
+        "architecture-boundary",
+        "nsh-typecheck",
+        "gui-types",
+        "gui-design-contracts",
+    }
+)
+SHADOW_RECEIPT_TTL = 24 * 60 * 60
 
-    def __init__(self, root, plan, selected):
+
+def compute_script_fingerprint(root, *, strict=False):
+    digest = hashlib.sha256()
+    for name in PUSH_SCRIPTS:
+        digest.update(name.encode() + b"\0")
+        path = root / name
+        if path.is_file():
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+        elif strict:
+            raise FileNotFoundError(path)
+        else:
+            digest.update(b"missing\0")
+    return digest.hexdigest()
+
+
+class ShadowReceipts:
+    """同次计划只读取一次工作树。仅在本地非 CI 的 reuse 模式下复用白名单纯静态检查。"""
+
+    def __init__(self, root, plan, selected, *, mode="shadow"):
+        if mode not in {"shadow", "reuse"}:
+            raise ValueError(f"Unsupported receipt mode: {mode}")
         self.root = root
+        self.mode = "shadow" if schemas.in_ci() else mode
         self.directory = schemas.ci_cache_root(root) / "shadow-receipts"
         self.head = plan["source"]["headRevision"]
         base = plan.get("comparisonBase", plan["source"]["baseRevision"])
         self.base = ci_scope.resolve_commit(root, base) if base else None
         # PR 合并检出时，实际 HEAD 是 sourceRevision，可能不同于分支头。
         self.head_equals_base = plan["source"].get("sourceRevision", self.head) == self.base
+        self.script_fingerprint = compute_script_fingerprint(root, strict=False)
         self.summary = dict(
-            mode="shadow", evaluated=0, wouldSkipCount=0, falseSkipCount=0, potentialSavedMs=0
+            mode=self.mode,
+            evaluated=0,
+            wouldSkipCount=0,
+            reusedCount=0,
+            falseSkipCount=0,
+            savedMs=0,
+            potentialSavedMs=0,
         )
+        self._prior_elapsed_ms = {}
         self.inputs = {}
         self.packages = {}
         if any(
@@ -899,15 +967,22 @@ class ShadowReceipts:
                     digest.update(entry)
                     if item.get("requiresComparisonBase"):
                         digest.update(self.index.get(os.fsencode(path), b"untracked\0"))
-            if name in {"docs", "journey-registry"}:
+            if name in {"docs", "journey-registry", "push-guardrails"}:
                 digest.update(self.tracked)
-            if name == "docs":
-                # 非 Markdown 链接只检查目标存在性，未暂存删除不会改变 Git 清单。
+            if name in {"docs", "push-guardrails"}:
+                # 非 Markdown 链接与引用校验检查目标存在性，未暂存删除不会改变 Git 清单。
                 digest.update(self.existing_paths)
             if name == "workbench-core-boundary":
                 digest.update(bytes([self.workbench_exists]))
             self.digests[name] = digest.hexdigest()
-        key = [name, item["command"], self.digests[name], sys.platform, item.get("expectedTests")]
+        key = [
+            name,
+            item["command"],
+            self.digests[name],
+            self.script_fingerprint,
+            sys.platform,
+            item.get("expectedTests"),
+        ]
         if item.get("requiresComparisonBase"):
             key.extend([self.base, self.head_equals_base])
         return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
@@ -919,21 +994,64 @@ class ShadowReceipts:
             prior = json.loads(path.read_text())
         except (OSError, ValueError):
             prior = None
+        created = prior.get("createdAt") if isinstance(prior, dict) else None
+        valid_ttl = type(created) is int and 0 <= time.time() - created < SHADOW_RECEIPT_TTL
         hit = (
             isinstance(prior, dict)
             and prior.get("status") == "passed"
             and prior.get("inputDigest") == digest
+            and prior.get("scriptFingerprint") == self.script_fingerprint
+            and prior.get("platform") == sys.platform
+            and valid_ttl
         )
+        if hit:
+            elapsed = prior.get("elapsedMs")
+            self._prior_elapsed_ms[path] = (
+                elapsed if isinstance(elapsed, int) and elapsed >= 0 else 0
+            )
+        else:
+            self._prior_elapsed_ms.pop(path, None)
         return path, digest, hit
+
+    def can_reuse(self, item, prediction):
+        if prediction is None or self.mode != "reuse" or schemas.in_ci():
+            return False
+        _, _, hit = prediction
+        return (
+            hit
+            and item["id"] in PURE_STATIC_REUSE_ALLOWLIST
+            and not item.get("expectedTests")
+            and not item.get("journeyEvidence")
+        )
 
     def record(self, prediction, result):
         path, digest, hit = prediction
         passed = result["status"] == "passed"
+        reused = bool(result.get("reusedReceipt"))
+        if reused and passed:
+            prior_ms = self._prior_elapsed_ms.get(path, 0)
+            result["shadowReceipt"] = dict(
+                mode="reuse",
+                inputDigest=digest,
+                wouldSkip=True,
+                reused=True,
+                actualStatus=result["status"],
+                falseSkip=False,
+                savedMs=prior_ms,
+                potentialSavedMs=prior_ms,
+            )
+            self.summary["evaluated"] += 1
+            self.summary["wouldSkipCount"] += 1
+            self.summary["reusedCount"] += 1
+            self.summary["savedMs"] += prior_ms
+            self.summary["potentialSavedMs"] += prior_ms
+            return
         saved = result["elapsedMs"] if hit and passed else 0
         result["shadowReceipt"] = dict(
             mode="shadow",
             inputDigest=digest,
             wouldSkip=hit,
+            reused=False,
             actualStatus=result["status"],
             falseSkip=hit and not passed,
             potentialSavedMs=saved,
@@ -946,8 +1064,11 @@ class ShadowReceipts:
             return
         receipt = dict(
             inputDigest=digest,
+            scriptFingerprint=self.script_fingerprint,
+            platform=sys.platform,
             status=result["status"],
             headSha=self.head,
+            createdAt=int(time.time()),
             recordedAt=result["completedAt"],
             elapsedMs=result["elapsedMs"],
         )
@@ -1037,15 +1158,11 @@ def push_identity(root, plan):
     head, tree = ci_scope.git(root, "rev-parse", "HEAD", "HEAD^{tree}").decode().splitlines()
     if head != source["headRevision"]:
         return None
-    digest = hashlib.sha256()
-    for name in PUSH_SCRIPTS:
-        digest.update(name.encode() + b"\0")
-        digest.update(hashlib.sha256((root / name).read_bytes()).digest())
     return dict(
         tree_sha=tree,
         head_sha=head,
         merge_base_sha=source["baseRevision"],
-        script_fingerprint=digest.hexdigest(),
+        script_fingerprint=compute_script_fingerprint(root, strict=True),
         platform=sys.platform,
     )
 
@@ -1109,7 +1226,12 @@ def save_push_receipt(path, identity, base, passed):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
-    parser.add_argument("--receipt-mode", choices=("shadow",), default="shadow")
+    parser.add_argument("--receipt-mode", choices=("shadow", "reuse"), default="reuse")
+    parser.add_argument(
+        "--no-receipt-reuse",
+        action="store_true",
+        help="禁用纯静态检查回执复用，仅以 shadow 模式观测",
+    )
     parser.add_argument("--plan", action="store_true")
     parser.add_argument(
         "--phase", choices=("push", "contracts", "commit", "full"), default="commit"
@@ -1160,8 +1282,9 @@ def main(argv=None):
     if args.plan:
         return 0
     output = ROOT / "target/ci/changed" / str(time.time_ns())
+    receipt_mode = "shadow" if (args.no_receipt_reuse or schemas.in_ci()) else args.receipt_mode
     try:
-        shadow = ShadowReceipts(ROOT, plan, selected)
+        shadow = ShadowReceipts(ROOT, plan, selected, mode=receipt_mode)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Shadow inputs unavailable: {error}", file=sys.stderr)
         shadow = None

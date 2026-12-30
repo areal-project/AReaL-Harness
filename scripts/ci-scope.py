@@ -595,6 +595,64 @@ def needs_gui_manifest_fast(paths):
     )
 
 
+# 仅限已审计的纯 Python 治理/校验/运维脚本与独立单测：不参与 Rust/GUI/NSH 构建、运行时或发行打包，
+# 改动时只跑轻量静态、架构与脚本回归，不拉起全仓 80+ 项 Rust/GUI/容器门禁。
+PURE_SCRIPT_EXACT_PATHS = frozenset(
+    {
+        "scripts/artifact-cleanup.py",
+        "scripts/baseline-diff.py",
+        "scripts/cache-report.py",
+        "scripts/check-architecture.py",
+        "scripts/check-docs.py",
+        "scripts/check-fault-isolation-gates.py",
+        "scripts/check-gate-delta.py",
+        "scripts/check-integration-boundaries.py",
+        "scripts/check-nsh-version.py",
+        "scripts/check-oracle-escalation.py",
+        "scripts/check-public-hygiene.py",
+        "scripts/check-references.py",
+        "scripts/check-references-baseline.json",
+        "scripts/check-rust-size.py",
+        "scripts/check-rust-size-baseline.json",
+        "scripts/check-transitional.py",
+        "scripts/check-transitional-baseline.json",
+        "scripts/check-workflows.py",
+        "scripts/ci-timing.py",
+        "scripts/compare-journey-triage.py",
+        "scripts/disk-gc.py",
+        "scripts/fault-isolation-gates-baseline.json",
+        "scripts/git-hooks.py",
+        "scripts/nsh-premerge-check.py",
+        "scripts/pr-create.py",
+        "scripts/pre-review.py",
+        "scripts/release-acceptance-summary.py",
+    }
+)
+PURE_SCRIPT_TEST_EXCLUDED = frozenset(
+    {
+        "scripts/tests/host_protocol_typescript.py",
+        "scripts/tests/nsh_typecheck_negative.py",
+        "scripts/tests/test_architecture_journeys.py",
+        "scripts/tests/test_ci_contracts.py",
+        "scripts/tests/test_core_cache.py",
+        "scripts/tests/test_desktop_schemas.py",
+        "scripts/tests/test_host_protocol_schema.py",
+    }
+)
+
+
+def is_pure_script_path(path):
+    normalized = _normalize_posix_path(path)
+    if not normalized or normalized.startswith("/") or ".." in Path(normalized).parts:
+        return False
+    if normalized in PURE_SCRIPT_EXACT_PATHS:
+        return True
+    if normalized.startswith("scripts/tests/test_") and normalized.endswith(".py"):
+        rel = normalized.removeprefix("scripts/tests/")
+        return "/" not in rel and normalized not in PURE_SCRIPT_TEST_EXCLUDED
+    return False
+
+
 def impact(paths):
     code = [
         path
@@ -667,7 +725,6 @@ def impact(paths):
                 "runtime/",
                 "schemas/",
                 "services/workbench/",
-                "scripts/",
                 ".github/",
                 ".githooks/",
                 "clients/cli/",
@@ -678,6 +735,7 @@ def impact(paths):
                 "design/tokens/",
             )
         )
+        or (path.startswith("scripts/") and not is_pure_script_path(path))
         # NSH 的独立 Cargo workspace（clients/nsh/ext、clients/nsh/verification）不由根目录 verify/GUI 编译。
         or (
             path.endswith((".rs", "/Cargo.toml"))
@@ -701,8 +759,12 @@ def impact(paths):
         fnmatch.fnmatchcase(path, pattern) for path in code for pattern in SCOPES["verify"]
     )
     gui = shared or any(
-        fnmatch.fnmatchcase(path, pattern) for path in code for pattern in SCOPES["gui"]
+        fnmatch.fnmatchcase(path, pattern)
+        for path in code
+        if not is_pure_script_path(path)
+        for pattern in SCOPES["gui"]
     )
+    script_tests = any(is_pure_script_path(path) for path in code)
     health = gui or any(
         path.endswith(".md") and path.startswith(("design/", "clients/gui/design-system/"))
         for path in paths
@@ -722,6 +784,7 @@ def impact(paths):
         "shared": shared,
         "verify": verify,
         "gui": gui,
+        "script_tests": script_tests,
         "health": health,
         "relay": gui,
         "audit": audit,
@@ -736,6 +799,7 @@ def applicable(scope, paths):
     return bool(impact(paths)["unknown"]) or any(
         fnmatch.fnmatchcase(path, pattern)
         for path in impact(paths)["code"]
+        if not (scope in {"gui", "release"} and is_pure_script_path(path))
         for pattern in SCOPES[scope]
     )
 
@@ -1614,6 +1678,8 @@ def build_plan(
             requires=("node-24.22.1",),
             phase="commit",
         )
+    if affected["script_tests"] and not affected["verify"]:
+        add("scripts", ["make", "script-test"], "verify", phase="commit")
     if affected["verify"]:
         # CI 中由并行生产者 linux-native-schema-build 复用预编译 desktop-schema / service-schema 二进制执行（AREAL_SCHEMA_BIN_DIR），
         # 避免阻塞 linux-rust-build 关键路径；本地 push 检查仍通过默认 make desktop-schema-check 编译校验。
@@ -1746,6 +1812,8 @@ def build_plan(
             ("relay-install", "portable:renderer", "gui-linux-core-build"),
             ("node-24.22.1", "openssl"),
         )
+    if affected["script_tests"] and not affected["verify"]:
+        add("scripts", ["make", "script-test"], "verify", phase="commit")
     if affected["verify"]:
         # rust-lint 的 cargo clippy --workspace --all-targets 已包含全量类型检查，不再单独重复跑 cargo check。
         for name, target in (
@@ -2558,15 +2626,16 @@ if __name__ == "__main__":
             for item in plan["items"]
             if item["group"] == "verify" and item["id"] not in {"rust-lint", "cordis"}
         ]
+        needs_rust_lint = any(item in {"rust-lint", "cordis"} for item in lint_items)
         host = [
             {
                 "os": "ubuntu-24.04",
                 "name": "Linux static and lint",
-                "target": "early,verify",
+                "target": "early,verify" if needs_rust_lint else "early",
                 "items": ",".join(lint_items),
-                "setup": "setup",
+                "setup": "setup" if needs_rust_lint else "early-docs",
                 "log": "lint",
-                "rust_cache": True,
+                "rust_cache": needs_rust_lint,
             },
             {
                 "os": "ubuntu-24.04",

@@ -1824,6 +1824,187 @@ class ChangedChecks(unittest.TestCase):
             )
         )
 
+    def test_pure_static_receipt_reuse_invalidation_ci_guard_and_non_allowlist(self):
+        # 1. allowlist 仅包含确定性纯静态检查，且默认本地 reuse 模式可跳过未变化输入。
+        self.assertEqual(
+            checks.PURE_STATIC_REUSE_ALLOWLIST,
+            frozenset(
+                {
+                    "format",
+                    "docs",
+                    "workflow",
+                    "push-guardrails",
+                    "architecture-boundary",
+                    "nsh-typecheck",
+                    "gui-types",
+                    "gui-design-contracts",
+                }
+            ),
+        )
+        (self.root / "docs").mkdir(exist_ok=True)
+        (self.root / "docs/guide.md").write_text("# Guide\n")
+        (self.root / "scripts").mkdir(exist_ok=True)
+        (self.root / "scripts/check-changed.py").write_text("# v1\n")
+        self.git("add", "docs/guide.md", "scripts/check-changed.py")
+        self.git("commit", "-qm", "static fixture")
+
+        docs_item = self.item("docs")
+        smoke_item = self.item("push-smoke:nsh")
+        items = [docs_item, smoke_item]
+        calls = []
+
+        def run_once(*, mode="reuse", env_override=None):
+            env = {"CI": "", "GITHUB_ACTIONS": "", **(env_override or {})}
+            stdout = io.StringIO()
+
+            def runner(command, **kwargs):
+                calls.append(command[0])
+                return subprocess.CompletedProcess(command, 0)
+
+            plan = self.plan(["docs/guide.md"])
+            plan["items"] = items
+            self.serial += 1
+            output = self.root / "target/ci" / str(self.serial)
+            with patch.dict(os.environ, env), redirect_stdout(stdout):
+                observer = checks.ShadowReceipts(self.root, plan, items, mode=mode)
+                report = checks.preflight.run_plan(
+                    plan, self.root, items, output, runner=runner, shadow=observer
+                )
+            return report, stdout.getvalue()
+
+        # 首次执行：两项都真实执行并写入回执。
+        first, _ = run_once()
+        self.assertEqual(calls, ["docs", "push-smoke:nsh"])
+        self.assertEqual(first["shadowSummary"]["reusedCount"], 0)
+
+        # 第二次执行（输入未变）：白名单 docs 复用跳过并打印透明日志；非白名单 push-smoke:nsh 必须重跑。
+        calls.clear()
+        second, log = run_once()
+        self.assertEqual(calls, ["push-smoke:nsh"])
+        self.assertEqual(second["shadowSummary"]["reusedCount"], 1)
+        docs_res = next(r for r in second["results"] if r["id"] == "docs")
+        smoke_res = next(r for r in second["results"] if r["id"] == "push-smoke:nsh")
+        self.assertTrue(docs_res["reusedReceipt"])
+        self.assertTrue(docs_res["shadowReceipt"]["reused"])
+        self.assertFalse(smoke_res.get("reusedReceipt", False))
+        self.assertFalse(smoke_res["shadowReceipt"]["reused"])
+        self.assertIn('"reusedReceipt": true', log)
+
+        # CI=true / GITHUB_ACTIONS=true / mode="shadow" 强制禁用复用，全部重跑。
+        for label, kwargs in (
+            ("CI=true", {"env_override": {"CI": "true"}}),
+            ("GITHUB_ACTIONS=true", {"env_override": {"GITHUB_ACTIONS": "true"}}),
+            ("shadow-mode", {"mode": "shadow"}),
+        ):
+            with self.subTest(guard=label):
+                calls.clear()
+                report, _ = run_once(**kwargs)
+                self.assertEqual(calls, ["docs", "push-smoke:nsh"])
+                self.assertEqual(report["shadowSummary"]["reusedCount"], 0)
+                self.assertEqual(report["shadowSummary"]["mode"], "shadow")
+
+        # 修改任意哈希输入文件使 docs 回执失效并重跑。
+        calls.clear()
+        (self.root / "docs/guide.md").write_text("# Guide updated\n")
+        run_once()
+        self.assertEqual(calls, ["docs", "push-smoke:nsh"])
+
+        # 确认刷新后再次命中；随后修改 script_fingerprint（scripts/check-changed.py）必须失效并重跑。
+        calls.clear()
+        run_once()
+        self.assertEqual(calls, ["push-smoke:nsh"])
+        calls.clear()
+        (self.root / "scripts/check-changed.py").write_text("# v2\n")
+        run_once()
+        self.assertEqual(calls, ["docs", "push-smoke:nsh"])
+
+        # TTL 超过 24h 时回执必须失效并重跑。
+        receipt_file = self.root / "target/isolated/shadow-receipts/docs.json"
+        saved = json.loads(receipt_file.read_text())
+        saved["createdAt"] = saved["createdAt"] - checks.SHADOW_RECEIPT_TTL - 10
+        receipt_file.write_text(json.dumps(saved) + "\n")
+        calls.clear()
+        run_once()
+        self.assertEqual(calls, ["docs", "push-smoke:nsh"])
+
+    def test_pure_script_scope_and_clippy_dedup_avoid_redundant_builds(self):
+        # 1. 纯治理/校验脚本改动不拉起 rust-lint、schema、GUI、push-build:core 或 push-smoke:nsh。
+        for path in (
+            "scripts/check-architecture.py",
+            "scripts/check-docs.py",
+            "scripts/nsh-premerge-check.py",
+            "scripts/disk-gc.py",
+            "scripts/tests/test_disk_gc.py",
+        ):
+            with self.subTest(pure_script=path):
+                plan = self.plan([path])
+                checks.prepare_push(ROOT, plan)
+                push_ids = {i["id"] for i in checks.select_checks(plan, "push", {})}
+                self.assertTrue(
+                    {
+                        "format",
+                        "workflow",
+                        "architecture-boundary",
+                        "docs",
+                        "scripts",
+                        "push-guardrails",
+                    }
+                    <= push_ids
+                )
+                self.assertFalse(
+                    {"rust-lint", "schema", "gui-check", "push-build:core", "push-smoke:nsh"}
+                    & push_ids
+                )
+
+        # 2. 纯脚本与 GUI 作曲器混合改动仍可复用已验证 Core，不必触发 make build。
+        gui = "clients/gui/renderer/src/ConversationComposer.tsx"
+        mixed = self.push([gui, "scripts/check-architecture.py"])
+        self.assertEqual(
+            mixed["push-build:core"]["command"],
+            ["python3", "scripts/verification.py", "ensure-smoke-core"],
+        )
+
+        # 3. Makefile 不触发 push-smoke:nsh 或 push-build:core；同范围 clippy --all-targets/--tests 跳过重复 cargo check。
+        mk_plan = self.plan(["Makefile"])
+        checks.prepare_push(ROOT, mk_plan)
+        mk_push = {i["id"] for i in checks.select_checks(mk_plan, "push", {})}
+        self.assertNotIn("push-smoke:nsh", mk_push)
+        self.assertNotIn("push-build:core", mk_push)
+        self.assertNotIn("push-check:rust-tests", mk_push)
+
+        for clippy_cmd, expect_skipped in (
+            (
+                [
+                    "cargo",
+                    "clippy",
+                    "--locked",
+                    "--workspace",
+                    "--all-targets",
+                    "--",
+                    "-D",
+                    "warnings",
+                ],
+                True,
+            ),
+            (
+                [
+                    "cargo",
+                    "clippy",
+                    "--locked",
+                    "--tests",
+                    *[arg for pkg in sorted(checks.PUSH_CRATES.values()) for arg in ("-p", pkg)],
+                ],
+                True,
+            ),
+            (["cargo", "clippy", "--locked", "--lib"], False),
+        ):
+            with self.subTest(clippy_cmd=clippy_cmd):
+                plan = self.plan(["Makefile"])
+                next(i for i in plan["items"] if i["id"] == "rust-lint")["command"] = clippy_cmd
+                checks.add_push_tests(ROOT, plan)
+                ids = {i["id"] for i in checks.select_checks(plan, "push", {})}
+                self.assertEqual("push-check:rust-tests" not in ids, expect_skipped)
+
 
 if __name__ == "__main__":
     unittest.main()
