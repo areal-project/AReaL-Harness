@@ -189,19 +189,11 @@ impl gateway_owner::LocalSession {
             reply["submissionUnknown"] = json!(!absent || submission_unknown(code, error));
             return;
         }
-        // 连接错误可能发生在准入前，也可能是同一命令的回执丢失。只有查明日志为空才能允许重试。
-        if method == "session.create"
+        let connection_error = method == "session.create"
             && matches!(
                 reply["code"].as_str(),
                 Some("CORE_UNAVAILABLE" | "CORE_CONNECTION_TIMEOUT")
-            )
-            && uuid::Uuid::parse_str(command).is_ok()
-        {
-            let absent = matches!(self.0.command_record(project, command).await, Ok(None));
-            reply["commandId"] = json!(command);
-            reply["submissionUnknown"] = json!(!absent);
-            return;
-        }
+            );
         // 项目未就绪的专用错误已查过日志。其他拒绝也可能来自同 ID 的重复请求。
         let deterministic = matches!(
             reply["code"].as_str(),
@@ -213,15 +205,20 @@ impl gateway_owner::LocalSession {
                     | "CREATION_FAILED"
                     | "SUBMISSION_PENDING"
             )
-        ) || (request["method"] == "session.create"
-            && reply["code"] == "RESYNC_REQUIRED");
-        if error.is::<ProjectUnavailableBeforeAdmission>()
-            || (deterministic
-                && uuid::Uuid::parse_str(command).is_ok()
-                && (disabled || matches!(self.0.command_record(project, command).await, Ok(None))))
+        ) || (method == "session.create" && reply["code"] == "RESYNC_REQUIRED");
+        let prechecked = error.is::<ProjectUnavailableBeforeAdmission>();
+        if !(prechecked || deterministic || connection_error)
+            || uuid::Uuid::parse_str(command).is_err()
         {
+            return;
+        }
+        let absent = prechecked
+            || disabled
+            || matches!(self.0.command_record(project, command).await, Ok(None));
+        // 连接错误也可能来自已受理命令。查不到确切证据时显式保留未知，不能允许重试。
+        if absent || connection_error {
             reply["commandId"] = json!(command);
-            reply["submissionUnknown"] = json!(false);
+            reply["submissionUnknown"] = json!(!absent);
         }
     }
 }
