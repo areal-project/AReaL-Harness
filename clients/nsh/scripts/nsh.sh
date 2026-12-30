@@ -226,39 +226,10 @@ bootstrap_ci_env() {
   fi
   [[ -n "$ci_env" ]] || return 0
 
-  local had_use_rustup=0 prev_use_rustup=""
-  if [[ "${AREAL_USE_RUSTUP_CARGO+x}" == "x" ]]; then
-    had_use_rustup=1
-    prev_use_rustup="$AREAL_USE_RUSTUP_CARGO"
-  fi
-  local target_dir_state="set"
-  if [[ "${CARGO_TARGET_DIR+x}" != "x" ]]; then
-    target_dir_state="unset"
-  elif [[ -z "$CARGO_TARGET_DIR" ]]; then
-    target_dir_state="empty"
-  fi
-
-  # 在 rustup 模式下 source with-ci-env.sh，避免其前置 huacnlee-cargo 或输出 PATH 告警；
-  # 同时暂缓 CARGO_TARGET_DIR 赋值，交由后续 prefer_rustup_cargo 结合 CARGO_HOME 延迟收敛。
-  export AREAL_USE_RUSTUP_CARGO=1
-  if [[ "$target_dir_state" != "set" ]]; then
-    export CARGO_TARGET_DIR="__areal_nsh_bootstrap_defer__"
-  fi
+  # 按调用方原始 AREAL_USE_RUSTUP_CARGO 与 CARGO_TARGET_DIR 直接 source with-ci-env.sh，
+  # 保证直接调用与外层包装调用在 Darwin/Linux 下产出完全一致的 PATH/Cargo/目标目录。
   # shellcheck disable=SC1090
   source "$ci_env"
-
-  if [[ "$had_use_rustup" -eq 1 ]]; then
-    export AREAL_USE_RUSTUP_CARGO="$prev_use_rustup"
-  else
-    unset AREAL_USE_RUSTUP_CARGO
-  fi
-  if [[ "${CARGO_TARGET_DIR:-}" == "__areal_nsh_bootstrap_defer__" ]]; then
-    if [[ "$target_dir_state" == "unset" ]]; then
-      unset CARGO_TARGET_DIR
-    elif [[ "$target_dir_state" == "empty" ]]; then
-      export CARGO_TARGET_DIR=""
-    fi
-  fi
 }
 bootstrap_ci_env
 if [[ "$(uname)" == Darwin ]]; then

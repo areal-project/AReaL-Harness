@@ -1496,6 +1496,7 @@ class VerificationTests(unittest.TestCase):
             "#!/usr/bin/env python3\n"
             "import json, os, shutil\n"
             "keys = [\n"
+            "    'PATH',\n"
             "    'CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER',\n"
             "    'CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER',\n"
             "    'CARGO_PROFILE_DEV_STRIP',\n"
@@ -1540,12 +1541,32 @@ class VerificationTests(unittest.TestCase):
             '  if [ -n "${TMPDIR:-}" ] && [ "${#TMPDIR}" -gt 50 ]; then export TMPDIR="/tmp"; fi\n'
             '  huacnlee_bin="$HOME/.local/share/huacnlee-cargo/bin"\n'
             '  if [ "${AREAL_USE_RUSTUP_CARGO:-0}" != "1" ]; then\n'
-            '    if [ -x "$huacnlee_bin/cargo" ]; then export PATH="$huacnlee_bin:$PATH"; fi\n'
+            '    if [ -x "$huacnlee_bin/cargo" ]; then\n'
+            '      local p_rem="$PATH:" p_entry p_trimmed p_filtered="" p_sep=""\n'
+            '      while [ -n "$p_rem" ]; do\n'
+            '        p_entry=${p_rem%%:*}; p_rem=${p_rem#*:}; p_trimmed="${p_entry%/}"\n'
+            '        [ "$p_trimmed" = "$huacnlee_bin" ] && continue\n'
+            '        p_filtered="$p_filtered$p_sep$p_entry"; p_sep=:\n'
+            "      done\n"
+            '      export PATH="$huacnlee_bin${p_filtered:+:$p_filtered}"\n'
+            "    fi\n"
             "  else\n"
             '    if [ -z "${CARGO_TARGET_DIR:-}" ]; then\n'
             '      mkdir -p "$HOME/.cargo/nsh-target"\n'
             '      export CARGO_TARGET_DIR="$HOME/.cargo/nsh-target"\n'
             "    fi\n"
+            '    case ":$PATH:" in\n'
+            '      *":$huacnlee_bin:"*)\n'
+            '        local r_rem="$PATH:" r_entry r_trimmed r_filtered="" r_sep="" has_other=0\n'
+            '        while [ -n "$r_rem" ]; do\n'
+            '          r_entry=${r_rem%%:*}; r_rem=${r_rem#*:}; r_trimmed="${r_entry%/}"\n'
+            '          [ "$r_trimmed" = "$huacnlee_bin" ] && continue\n'
+            '          [ -n "$r_trimmed" ] && [ -x "$r_trimmed/cargo" ] && has_other=1\n'
+            '          r_filtered="$r_filtered$r_sep$r_entry"; r_sep=:\n'
+            "        done\n"
+            '        [ "$has_other" = "1" ] && export PATH="$r_filtered"\n'
+            "        ;;\n"
+            "    esac\n"
             "  fi\n"
             '  export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER="$primary/.agents/scripts/local-test-runner.sh"\n'
             '  export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="$primary/.agents/scripts/local-linker-wrapper.sh"\n'
@@ -1573,63 +1594,102 @@ class VerificationTests(unittest.TestCase):
         base_env = {
             "HOME": str(home_dir),
             "CARGO_HOME": str(cargo_home),
-            "PATH": f"{tool_bin}:{stock_bin}:{Path(sys.executable).parent}:/usr/bin:/bin",
+            "PATH": f"{tool_bin}:{huacnlee_bin}:{stock_bin}:{Path(sys.executable).parent}:/usr/bin:/bin",
             "TMPDIR": long_tmpdir,
             "AREAL_LOCAL_SIGN_IDENTITY": test_sign_id,
             "AREAL_RELAY_NODE_BIN": "/bin/sh",
         }
         expected_primary = repo.resolve()
+        home_nsh_target = home_dir / ".cargo/nsh-target"
 
         def assert_converged(
             checkout_root: Path, wrapper_path: Path, nsh_script: Path, *, check_call_count: bool
         ):
-            calls_log.unlink(missing_ok=True)
-            direct = subprocess.run(
-                ["bash", str(nsh_script), "--version"],
-                cwd=nsh_script.parents[1],
-                env=base_env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(direct.returncode, 0, direct.stdout + direct.stderr)
-            self.assertEqual(direct.stderr, "")
-            direct_env = json.loads(direct.stdout)
+            for mode in (None, "0", "1"):
+                with self.subTest(
+                    checkout=checkout_root.name,
+                    synthetic=check_call_count,
+                    use_rustup=mode,
+                ):
+                    env = dict(base_env)
+                    if mode is not None:
+                        env["AREAL_USE_RUSTUP_CARGO"] = mode
 
-            wrapped = subprocess.run(
-                [str(wrapper_path), "bash", str(nsh_script), "--version"],
-                cwd=checkout_root,
-                env=base_env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(wrapped.returncode, 0, wrapped.stdout + wrapped.stderr)
-            self.assertEqual(wrapped.stderr, "")
-            wrapped_env = json.loads(wrapped.stdout)
+                    calls_log.unlink(missing_ok=True)
+                    shutil.rmtree(home_nsh_target, ignore_errors=True)
+                    direct = subprocess.run(
+                        ["bash", str(nsh_script), "--version"],
+                        cwd=nsh_script.parents[1],
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(direct.returncode, 0, direct.stdout + direct.stderr)
+                    self.assertEqual(direct.stderr, "")
+                    direct_env = json.loads(direct.stdout)
+                    self.assertEqual(home_nsh_target.exists(), mode == "1")
 
-            self.assertEqual(direct_env, wrapped_env)
-            self.assertEqual(
-                direct_env["CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER"],
-                str(expected_primary / ".agents/scripts/local-linker-wrapper.sh"),
-            )
-            self.assertEqual(direct_env["CARGO_PROFILE_DEV_STRIP"], "none")
-            self.assertEqual(direct_env["CARGO_PROFILE_TEST_STRIP"], "none")
-            self.assertEqual(direct_env["CARGO_PROFILE_RELEASE_LOCAL_STRIP"], "none")
-            self.assertEqual(direct_env["CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP"], "none")
-            self.assertEqual(direct_env["NSH_HELPER_IDENTITY"], test_sign_id)
-            self.assertEqual(direct_env["NSH_HOME"], str(pinned_nsh_root))
-            self.assertEqual(direct_env["CARGO_BUILD_JOBS"], "8")
-            self.assertEqual(direct_env["GIT_TRACE2_EVENT"], "0")
-            if sys.platform == "darwin":
-                self.assertEqual(direct_env["TMPDIR"], "/tmp")
-                self.assertEqual(direct_env["CARGO_TARGET_DIR"], str(cargo_home / "nsh-target"))
-            self.assertEqual(direct_env["AREAL_WITH_CI_ENV_ACTIVE"], "1")
-            self.assertIsNone(direct_env["AREAL_USE_RUSTUP_CARGO"])
-            self.assertEqual(direct_env["CARGO_BIN"], str(stock_cargo))
-            self.assertFalse((home_dir / ".cargo/nsh-target").exists())
-            if check_call_count:
-                self.assertEqual(
-                    calls_log.read_text(encoding="utf-8").splitlines(), ["called:1", "called:0"]
-                )
+                    shutil.rmtree(home_nsh_target, ignore_errors=True)
+                    wrapped = subprocess.run(
+                        [str(wrapper_path), "bash", str(nsh_script), "--version"],
+                        cwd=checkout_root,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(wrapped.returncode, 0, wrapped.stdout + wrapped.stderr)
+                    self.assertEqual(wrapped.stderr, "")
+                    wrapped_env = json.loads(wrapped.stdout)
+                    self.assertEqual(home_nsh_target.exists(), mode == "1")
+
+                    self.assertEqual(direct_env, wrapped_env)
+                    if check_call_count or (
+                        sys.platform == "darwin" and platform.machine() == "arm64"
+                    ):
+                        self.assertEqual(
+                            direct_env["CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER"],
+                            str(expected_primary / ".agents/scripts/local-linker-wrapper.sh"),
+                        )
+                        self.assertEqual(direct_env["CARGO_PROFILE_DEV_STRIP"], "none")
+                        self.assertEqual(direct_env["CARGO_PROFILE_TEST_STRIP"], "none")
+                        self.assertEqual(direct_env["CARGO_PROFILE_RELEASE_LOCAL_STRIP"], "none")
+                        self.assertEqual(
+                            direct_env["CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP"], "none"
+                        )
+                        self.assertEqual(direct_env["NSH_HELPER_IDENTITY"], test_sign_id)
+                    self.assertEqual(direct_env["NSH_HOME"], str(pinned_nsh_root))
+                    self.assertEqual(direct_env["NSH_BIN"], str(pinned_nsh_bin / "nsh"))
+                    self.assertEqual(direct_env["GIT_TRACE2_EVENT"], "0")
+                    if check_call_count or sys.platform == "darwin":
+                        self.assertEqual(direct_env["CARGO_BUILD_JOBS"], "8")
+                        self.assertEqual(direct_env["TMPDIR"], "/tmp")
+                    self.assertEqual(direct_env["AREAL_WITH_CI_ENV_ACTIVE"], "1")
+                    self.assertEqual(direct_env["AREAL_USE_RUSTUP_CARGO"], mode)
+
+                    path_entries = direct_env["PATH"].split(":")
+                    if mode == "1":
+                        self.assertEqual(direct_env["CARGO_BIN"], str(stock_cargo))
+                        self.assertNotIn(str(huacnlee_bin), path_entries)
+                        self.assertEqual(direct_env["CARGO_TARGET_DIR"], str(home_nsh_target))
+                    else:
+                        self.assertIn(str(huacnlee_bin), path_entries)
+                        if sys.platform == "darwin":
+                            self.assertEqual(direct_env["CARGO_BIN"], str(stock_cargo))
+                            self.assertEqual(path_entries[0], str(stock_bin))
+                            self.assertEqual(
+                                direct_env["CARGO_TARGET_DIR"], str(cargo_home / "nsh-target")
+                            )
+                        else:
+                            self.assertEqual(direct_env["CARGO_BIN"], str(huacnlee_cargo))
+                            self.assertEqual(path_entries[0], str(huacnlee_bin))
+                            self.assertIsNone(direct_env["CARGO_TARGET_DIR"])
+
+                    if check_call_count:
+                        expected_tag = "1" if mode == "1" else "0"
+                        self.assertEqual(
+                            calls_log.read_text(encoding="utf-8").splitlines(),
+                            [f"called:{expected_tag}", f"called:{expected_tag}"],
+                        )
 
             # AREAL_NSH_SKIP_CI_ENV_BOOTSTRAP=1 显式跳过自动装配，且不污染调用方环境。
             calls_log.unlink(missing_ok=True)
@@ -1651,9 +1711,14 @@ class VerificationTests(unittest.TestCase):
             if check_call_count:
                 self.assertFalse(calls_log.exists())
 
-            # verify-graph 在默认和 CI=true 下 stdout 保持干净（无多余告警或日志）。
+            # verify-graph 在默认、显式 rustup 开关与 CI=true 下 stdout/stderr 保持干净。
             if sys.platform == "darwin":
-                for extra in ({}, {"CI": "true"}):
+                for extra in (
+                    {},
+                    {"AREAL_USE_RUSTUP_CARGO": "0"},
+                    {"AREAL_USE_RUSTUP_CARGO": "1"},
+                    {"CI": "true"},
+                ):
                     vg = subprocess.run(
                         ["bash", str(nsh_script), "verify-graph", "Cargo.toml"],
                         cwd=nsh_script.parents[1],
@@ -1682,9 +1747,9 @@ class VerificationTests(unittest.TestCase):
             linked_wt, synthetic_wrapper, wt_nsh_dir / "scripts/nsh.sh", check_call_count=True
         )
 
-        # 本机存在真实 .agents/scripts/with-ci-env.sh 且为 Darwin arm64 时，用真实脚本做一次端到端收敛验证。
+        # 本机存在真实 .agents/scripts/with-ci-env.sh 时，用真实脚本做一次端到端收敛验证。
         real_wrapper = ROOT / ".agents/scripts/with-ci-env.sh"
-        if real_wrapper.is_file() and sys.platform == "darwin" and platform.machine() == "arm64":
+        if real_wrapper.is_file():
             shutil.copy2(real_wrapper, synthetic_wrapper)
             synthetic_wrapper.chmod(0o755)
             assert_converged(
