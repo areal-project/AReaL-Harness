@@ -12,7 +12,7 @@ import json
 import math
 import os
 from pathlib import Path
-import select
+import re
 import shutil
 import signal
 import stat
@@ -36,62 +36,26 @@ LOCK_HELD_ENV = "_AREAL_BUILD_LOCK_HELD"
 TRIVIAL_CARGO_ARGS = frozenset({"--version", "-V", "--help", "-h"})
 TIMEOUT_EXIT_CODE = 124
 ORPHAN_EXIT_CODE = 128 + getattr(signal, "SIGHUP", 1)
-SAFE_VALUE_FLAGS = frozenset(
-    {
-        "-p",
-        "--package",
-        "--bin",
-        "--test",
-        "--bench",
-        "--example",
-        "--target",
-        "--profile",
-        "--features",
-        "--manifest-path",
-        "-j",
-        "--jobs",
-        "--color",
-        "--message-format",
-        "--scheme",
-        "--configuration",
-        "--destination",
-    }
+_CARGO_SUBCMD_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
+_CARGO_TOOLCHAIN_RE = re.compile(r"^\+[A-Za-z0-9_.-]+$")
+_CARGO_PKG_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+_UNSAFE_BASENAME_CHARS_RE = re.compile(r"[^A-Za-z0-9_.-]")
+_PYTHON_VERSIONED_RE = re.compile(r"^python3\.\d+$")
+_INTERPRETER_BASENAMES = frozenset({"bash", "sh", "zsh", "python", "python3"})
+_INTERPRETER_SAFE_BOOL_FLAGS = frozenset(
+    {"-e", "-u", "-x", "-eu", "-ex", "-ux", "-eux", "-B", "-E", "-I", "-O", "-S", "-s"}
 )
-SAFE_BOOL_FLAGS = frozenset(
-    {
-        "--",
-        "--workspace",
-        "--all-targets",
-        "--all-features",
-        "--no-default-features",
-        "--release",
-        "--locked",
-        "--frozen",
-        "--offline",
-        "--lib",
-        "--bins",
-        "--tests",
-        "--examples",
-        "--benches",
-        "--check",
-        "--no-run",
-        "--nocapture",
-        "--quiet",
-        "-q",
-        "--verbose",
-        "-v",
-        "--version",
-        "-V",
-        "--help",
-        "-h",
-    }
+_LOCK_EXEC_SUBCMD_TOOLS = frozenset({"nsh", "nsh.sh", "cargo", "npm", "pnpm"})
+_LOCK_EXEC_ALLOWED_SUBCMDS = frozenset(
+    {"test", "build", "check", "clippy", "doc", "run", "dev", "lint", "typecheck"}
 )
 
 
 class _SlotWaitAborted(Exception):
-    def __init__(self, returncode: int) -> None:
+    def __init__(self, returncode: int, message: str | None = None) -> None:
         super().__init__(f"build slot wait aborted with exit code {returncode}")
         self.returncode = returncode
+        self.message = message
 
 
 def _load_desktop_schemas():
@@ -155,7 +119,7 @@ def parse_teardown_grace_secs(env: Mapping[str, str] | None = None) -> float:
 
 
 def _write_stderr(message: str) -> None:
-    """以非阻塞且容错的方式写 stderr，确保对端关闭或管道已满绝不中断清理流程。"""
+    """以非阻塞且容错的方式写 stderr，确保对端关闭或管道已满绝不阻塞或中断清理流程。"""
     line = message if message.endswith("\n") else f"{message}\n"
     payload = line.encode("utf-8", errors="backslashreplace")
     try:
@@ -172,41 +136,35 @@ def _write_stderr(message: str) -> None:
             pass
         return
 
-    def _fd_ready_for_write() -> bool:
-        if os.name != "posix":
-            return True
-        if hasattr(select, "poll"):
-            try:
-                poller = select.poll()
-                poller.register(fd, select.POLLOUT)
-                events = poller.poll(0)
-            except OSError:
-                return False
-            if not events:
-                return False
-            revents = events[0][1]
-            if revents & (select.POLLERR | select.POLLHUP):
-                return False
-            return bool(revents & (select.POLLOUT | select.POLLNVAL))
+    if os.name == "posix" and fcntl is not None and hasattr(os, "O_NONBLOCK"):
+        orig_flags: int | None = None
+        toggled = False
         try:
-            _, writable, _ = select.select([], [fd], [], 0.0)
-            return bool(writable)
-        except (OSError, ValueError):
-            return False
+            orig_flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+            if not (orig_flags & os.O_NONBLOCK):
+                fcntl.fcntl(fd, fcntl.F_SETFL, orig_flags | os.O_NONBLOCK)
+                toggled = True
+            view = memoryview(payload)
+            offset = 0
+            while offset < len(view):
+                written = os.write(fd, view[offset:])
+                if written <= 0:
+                    return
+                offset += written
+        except (BlockingIOError, BrokenPipeError, OSError):
+            return
+        finally:
+            if toggled and orig_flags is not None:
+                try:
+                    fcntl.fcntl(fd, fcntl.F_SETFL, orig_flags)
+                except OSError:
+                    pass
+        return
 
-    view = memoryview(payload)
-    offset = 0
-    while offset < len(view):
-        if not _fd_ready_for_write():
-            return
-        chunk = view[offset : offset + 512]
-        try:
-            written = os.write(fd, chunk)
-        except OSError:
-            return
-        if written <= 0:
-            return
-        offset += written
+    try:
+        os.write(fd, payload)
+    except OSError:
+        return
 
 
 def _sanitize_text(value: str) -> str:
@@ -216,92 +174,20 @@ def _sanitize_text(value: str) -> str:
     return " ".join(cleaned.split())
 
 
-def _abbreviate_cmd_token(token: str, *, is_executable: bool) -> str:
-    cleaned = _sanitize_text(token)
-    if not cleaned:
+def _sanitize_basename(token: str) -> str:
+    normalized = token.encode("utf-8", errors="ignore").decode("utf-8")
+    name = Path(normalized).name
+    cleaned = _UNSAFE_BASENAME_CHARS_RE.sub("", name).lstrip("-")
+    if not cleaned or cleaned in {".", ".."}:
         return ""
-    if not is_executable:
-        if "://" in cleaned:
-            return "<url>"
-        if "=" in cleaned:
-            key = cleaned.split("=", 1)[0]
-            return f"{key}=<redacted>" if key else "<redacted>"
-    if os.path.isabs(cleaned):
-        path = Path(cleaned)
-        if is_executable:
-            return path.name or cleaned
-        parts = path.parts
-        if len(parts) > 3:
-            return f".../{parts[-2]}/{parts[-1]}"
     return cleaned
 
 
-def summarize_command(cmd: Sequence[str] | None, *, max_len: int = MAX_CMD_SUMMARY_CHARS) -> str:
-    if not cmd:
-        return ""
-    tokens: list[str] = []
-    idx = 0
-    total = len(cmd)
-    while idx < total:
-        raw = _sanitize_text(str(cmd[idx]))
-        if not raw:
-            idx += 1
-            continue
-        if idx == 0:
-            short = _abbreviate_cmd_token(raw, is_executable=True)
-            if short:
-                tokens.append(short)
-            idx += 1
-            continue
+def _is_shell_or_interpreter(basename: str) -> bool:
+    return basename in _INTERPRETER_BASENAMES or bool(_PYTHON_VERSIONED_RE.fullmatch(basename))
 
-        if raw in SAFE_BOOL_FLAGS:
-            tokens.append(raw)
-            idx += 1
-            continue
 
-        if raw in SAFE_VALUE_FLAGS:
-            tokens.append(raw)
-            if idx + 1 < total:
-                next_raw = _sanitize_text(str(cmd[idx + 1]))
-                if next_raw and not next_raw.startswith("-"):
-                    val = _abbreviate_cmd_token(next_raw, is_executable=False)
-                    if val:
-                        tokens.append(val)
-                    idx += 2
-                    continue
-            idx += 1
-            continue
-
-        if raw.startswith("-"):
-            if "=" in raw:
-                flag, val_part = raw.split("=", 1)
-                if flag in SAFE_VALUE_FLAGS:
-                    safe_val = _abbreviate_cmd_token(val_part, is_executable=False)
-                    tokens.append(f"{flag}={safe_val or '<redacted>'}")
-                else:
-                    tokens.append(f"{flag}=<redacted>")
-                idx += 1
-                continue
-            if not raw.startswith("--") and len(raw) > 2:
-                tokens.append(f"{raw[:2]}<redacted>")
-                idx += 1
-                continue
-            tokens.append(raw)
-            if idx + 1 < total:
-                next_raw = _sanitize_text(str(cmd[idx + 1]))
-                if not next_raw or not next_raw.startswith("-"):
-                    tokens.append("<redacted>")
-                    idx += 2
-                    continue
-            idx += 1
-            continue
-
-        short = _abbreviate_cmd_token(raw, is_executable=False)
-        if short:
-            tokens.append(short)
-        idx += 1
-
-    summary = " ".join(tokens)
+def _truncate_summary(summary: str, max_len: int) -> str:
     if len(summary) <= max_len:
         return summary
     if max_len <= 3:
@@ -309,9 +195,101 @@ def summarize_command(cmd: Sequence[str] | None, *, max_len: int = MAX_CMD_SUMMA
     return summary[: max_len - 3].rstrip() + "..."
 
 
+def _summarize_cargo_command(cmd: Sequence[str]) -> str:
+    tokens = ["cargo"]
+    idx = 1
+    total = len(cmd)
+    if idx < total:
+        first = _sanitize_text(str(cmd[idx]))
+        if _CARGO_TOOLCHAIN_RE.fullmatch(first):
+            idx += 1
+    if idx >= total:
+        return "cargo"
+
+    subcmd = _sanitize_text(str(cmd[idx]))
+    if not _CARGO_SUBCMD_RE.fullmatch(subcmd):
+        return "cargo"
+    tokens.append(subcmd)
+    idx += 1
+
+    while idx < total:
+        arg = _sanitize_text(str(cmd[idx]))
+        if arg == "--":
+            break
+        if arg in {"-p", "--package"}:
+            if idx + 1 < total:
+                pkg = _sanitize_text(str(cmd[idx + 1]))
+                if _CARGO_PKG_RE.fullmatch(pkg):
+                    tokens.extend(["-p", pkg])
+                    break
+                idx += 2
+                continue
+        elif arg.startswith("--package="):
+            pkg = arg.split("=", 1)[1]
+            if _CARGO_PKG_RE.fullmatch(pkg):
+                tokens.extend(["-p", pkg])
+                break
+        idx += 1
+
+    return " ".join(tokens)
+
+
+def _summarize_lock_exec_command(cmd: Sequence[str]) -> str:
+    exec_basename = _sanitize_basename(str(cmd[0])) or "unknown"
+    resolved_tool = exec_basename
+    subcmd_idx = 1
+
+    if _is_shell_or_interpreter(exec_basename):
+        idx = 1
+        total = len(cmd)
+        while idx < total:
+            raw_arg = str(cmd[idx])
+            normalized_arg = raw_arg.encode("utf-8", errors="ignore").decode("utf-8")
+            if normalized_arg in _INTERPRETER_SAFE_BOOL_FLAGS:
+                idx += 1
+                continue
+            if (
+                normalized_arg
+                and not normalized_arg.startswith("-")
+                and "=" not in normalized_arg
+                and "://" not in normalized_arg
+                and normalized_arg.endswith((".sh", ".py"))
+            ):
+                script_name = _sanitize_basename(normalized_arg)
+                if script_name.endswith((".sh", ".py")) and len(script_name) > 3:
+                    resolved_tool = script_name
+                    subcmd_idx = idx + 1
+            break
+
+    tokens = ["lock-exec", resolved_tool]
+    if resolved_tool in _LOCK_EXEC_SUBCMD_TOOLS and subcmd_idx < len(cmd):
+        candidate = _sanitize_text(str(cmd[subcmd_idx]))
+        if candidate in _LOCK_EXEC_ALLOWED_SUBCMDS:
+            tokens.append(candidate)
+    return " ".join(tokens)
+
+
+def summarize_command(
+    cmd: Sequence[str] | None,
+    *,
+    max_len: int = MAX_CMD_SUMMARY_CHARS,
+    lock_exec: bool = False,
+) -> str:
+    """严格白名单命令摘要，杜绝任意参数或凭据值进入锁元数据与 stderr。"""
+    if not cmd:
+        return ""
+    exec_basename = _sanitize_basename(str(cmd[0]))
+    if not lock_exec and exec_basename in {"cargo", "cargo.exe"}:
+        summary = _summarize_cargo_command(cmd)
+    else:
+        summary = _summarize_lock_exec_command(cmd)
+    return _truncate_summary(summary, max_len)
+
+
 def build_slot_metadata(
     cmd: Sequence[str] | None = None,
     *,
+    lock_exec: bool = False,
     now: float | None = None,
     cwd: Path | None = None,
 ) -> dict[str, object]:
@@ -330,7 +308,7 @@ def build_slot_metadata(
         "started_at_iso": datetime.fromtimestamp(now_epoch, tz=timezone.utc).strftime(
             "%Y-%m-%dT%H:%M:%SZ"
         ),
-        "cmd": summarize_command(cmd),
+        "cmd": summarize_command(cmd, lock_exec=lock_exec),
     }
 
 
@@ -535,6 +513,7 @@ def acquire_build_slot(
     *,
     poll_interval_s: float = 0.05,
     cmd: Sequence[str] | None = None,
+    lock_exec: bool = False,
     initial_ppid: int | None = None,
     received_signals: list[int] | None = None,
     wait_report_interval_s: float = DEFAULT_WAIT_REPORT_INTERVAL_SECS,
@@ -552,6 +531,7 @@ def acquire_build_slot(
     queue_locked = False
     slot_fd: int | None = None
     slot_index: int | None = None
+    unavailable_message: str | None = None
     wait_started = time.monotonic()
     first_wait_logged = False
     last_wait_log = 0.0
@@ -575,16 +555,16 @@ def acquire_build_slot(
     def _check_wait_abort(sigs: list[int]) -> None:
         if sigs:
             sig = sigs[0]
-            _write_stderr(
-                f"local-cargo: received {_signal_name(sig)} while waiting for build slot; aborting"
+            raise _SlotWaitAborted(
+                128 + sig,
+                f"local-cargo: received {_signal_name(sig)} while waiting for build slot; aborting",
             )
-            raise _SlotWaitAborted(128 + sig)
         if _is_parent_lost(tracked_ppid):
-            _write_stderr(
+            raise _SlotWaitAborted(
+                ORPHAN_EXIT_CODE,
                 f"local-cargo: invoking parent pid={tracked_ppid} exited "
-                f"(reparented to ppid={os.getppid()}) while waiting for build slot; aborting"
+                f"(reparented to ppid={os.getppid()}) while waiting for build slot; aborting",
             )
-            raise _SlotWaitAborted(ORPHAN_EXIT_CODE)
 
     try:
         with _install_signal_recorder(received_signals) as sigs:
@@ -615,14 +595,14 @@ def acquire_build_slot(
                             raise
                         slot_fd = candidate_fd
                         slot_index = idx
-                        _write_slot_metadata(slot_fd, build_slot_metadata(cmd))
+                        _write_slot_metadata(slot_fd, build_slot_metadata(cmd, lock_exec=lock_exec))
                         break
                     if slot_fd is None:
                         time.sleep(poll_interval_s)
                         _check_wait_abort(sigs)
                         _maybe_report_wait()
             except OSError as exc:
-                _write_stderr(
+                unavailable_message = (
                     f"local-cargo: build semaphore unavailable ({exc}); continuing unlocked"
                 )
                 _close_quietly(slot_fd)
@@ -637,6 +617,8 @@ def acquire_build_slot(
                             pass
                     _close_quietly(queue_fd)
                     queue_fd = None
+            if unavailable_message:
+                _write_stderr(unavailable_message)
         yield slot_index
     finally:
         if slot_fd is not None:
@@ -728,29 +710,33 @@ def _run_with_forwarded_signals(
     cmd: list[str],
     env: dict[str, str],
     *,
+    lock_exec: bool = False,
     initial_ppid: int | None = None,
     received_signals: list[int] | None = None,
     poll_interval_s: float = 0.05,
-) -> int:
-    """父进程持有非继承 flock FD，在独立进程组运行子进程，并在信号/父进程丢失/超时时整组回收。"""
+) -> tuple[int, str | None]:
+    """父进程持有非继承 flock FD，在独立进程组运行子进程，并在信号/父进程丢失/超时时整组回收。
+
+    返回 (returncode, teardown_message)，由调用方在释放 flock 与清理元数据后再写 stderr。
+    """
     tracked_ppid = os.getppid() if initial_ppid is None else initial_ppid
     timeout_s = parse_build_lock_timeout(env)
     grace_s = parse_teardown_grace_secs(env)
-    cmd_summary = summarize_command(cmd)
+    cmd_summary = summarize_command(cmd, lock_exec=lock_exec)
 
     with _install_signal_recorder(received_signals) as sigs:
         if sigs:
             sig = sigs[0]
-            _write_stderr(
-                f"local-cargo: received {_signal_name(sig)} before starting cmd={cmd_summary!r}; aborting"
+            return (
+                128 + sig,
+                f"local-cargo: received {_signal_name(sig)} before starting cmd={cmd_summary!r}; aborting",
             )
-            return 128 + sig
         if _is_parent_lost(tracked_ppid):
-            _write_stderr(
+            return (
+                ORPHAN_EXIT_CODE,
                 f"local-cargo: invoking parent pid={tracked_ppid} exited "
-                f"(reparented to ppid={os.getppid()}) before starting cmd={cmd_summary!r}; aborting"
+                f"(reparented to ppid={os.getppid()}) before starting cmd={cmd_summary!r}; aborting",
             )
-            return ORPHAN_EXIT_CODE
 
         popen_kwargs: dict[str, object] = {"env": env}
         if os.name == "posix":
@@ -767,45 +753,45 @@ def _run_with_forwarded_signals(
                 if sigs:
                     sig = sigs[0]
                     _terminate_process_group(proc, grace_s=grace_s)
-                    _write_stderr(
+                    return (
+                        128 + sig,
                         f"local-cargo: received {_signal_name(sig)}; terminating process group "
-                        f"{proc.pid} for cmd={cmd_summary!r}"
+                        f"{proc.pid} for cmd={cmd_summary!r}",
                     )
-                    return 128 + sig
 
                 if _is_parent_lost(tracked_ppid):
                     elapsed = now - started
                     _terminate_process_group(proc, grace_s=grace_s)
-                    _write_stderr(
+                    return (
+                        ORPHAN_EXIT_CODE,
                         f"local-cargo: invoking parent pid={tracked_ppid} exited "
                         f"(reparented to ppid={os.getppid()}); terminating orphaned process group "
-                        f"{proc.pid} after {elapsed:.1f}s for cmd={cmd_summary!r}"
+                        f"{proc.pid} after {elapsed:.1f}s for cmd={cmd_summary!r}",
                     )
-                    return ORPHAN_EXIT_CODE
-
-                if deadline is not None and now >= deadline:
-                    elapsed = now - started
-                    _terminate_process_group(proc, grace_s=grace_s)
-                    _write_stderr(
-                        f"local-cargo: build timed out after {elapsed:.1f}s (limit {timeout_s:g}s; "
-                        f"set AREAL_BUILD_LOCK_TIMEOUT_SECS=0 to disable); terminating process group "
-                        f"{proc.pid} for cmd={cmd_summary!r}"
-                    )
-                    return TIMEOUT_EXIT_CODE
 
                 if returncode is not None:
                     if _pgid_has_members(proc.pid):
                         _terminate_process_group(proc, grace_s=grace_s)
-                    return 128 + (-returncode) if returncode < 0 else returncode
+                    return (128 + (-returncode) if returncode < 0 else returncode), None
+
+                if deadline is not None and now >= deadline:
+                    elapsed = now - started
+                    _terminate_process_group(proc, grace_s=grace_s)
+                    return (
+                        TIMEOUT_EXIT_CODE,
+                        f"local-cargo: build timed out after {elapsed:.1f}s (limit {timeout_s:g}s; "
+                        f"set AREAL_BUILD_LOCK_TIMEOUT_SECS=0 to disable); terminating process group "
+                        f"{proc.pid} for cmd={cmd_summary!r}",
+                    )
 
                 wait_s = poll_interval_s
                 if deadline is not None:
-                    wait_s = min(wait_s, max(0.0, deadline - now))
+                    remaining = deadline - now
+                    if remaining <= 0.0:
+                        continue
+                    wait_s = min(wait_s, remaining)
                 try:
-                    if (now - started) < 0.2:
-                        proc.wait(timeout=wait_s)
-                    elif wait_s > 0.0:
-                        time.sleep(wait_s)
+                    proc.wait(timeout=wait_s)
                 except subprocess.TimeoutExpired:
                     pass
                 except KeyboardInterrupt:
@@ -815,25 +801,33 @@ def _run_with_forwarded_signals(
                 _terminate_process_group(proc, grace_s=grace_s)
 
 
-def _run_locked_command(cmd: list[str]) -> int:
+def _run_locked_command(cmd: list[str], *, lock_exec: bool = False) -> int:
     initial_ppid = os.getppid()
+    teardown_message: str | None = None
     with _install_signal_recorder() as received_signals:
         try:
             with acquire_build_slot(
                 os.environ,
                 cmd=cmd,
+                lock_exec=lock_exec,
                 initial_ppid=initial_ppid,
                 received_signals=received_signals,
             ):
                 child_env = {**os.environ, LOCK_HELD_ENV: "1"}
-                return _run_with_forwarded_signals(
+                returncode, teardown_message = _run_with_forwarded_signals(
                     cmd,
                     child_env,
+                    lock_exec=lock_exec,
                     initial_ppid=initial_ppid,
                     received_signals=received_signals,
                 )
         except _SlotWaitAborted as exc:
+            if exc.message:
+                _write_stderr(exc.message)
             return exc.returncode
+    if teardown_message:
+        _write_stderr(teardown_message)
+    return returncode
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -848,7 +842,7 @@ def main(argv: list[str] | None = None) -> int:
         if not should_use_build_lock(os.environ):
             os.environ[LOCK_HELD_ENV] = "1"
             os.execvp(rest[0], rest)
-        return _run_locked_command(rest)
+        return _run_locked_command(rest, lock_exec=True)
 
     _load_desktop_schemas().configure_local_sccache(ROOT)
     cargo = shutil.which("cargo")
@@ -857,7 +851,7 @@ def main(argv: list[str] | None = None) -> int:
         return 127
     if (args and args[0] in TRIVIAL_CARGO_ARGS) or not should_use_build_lock(os.environ):
         os.execvp(cargo, [cargo, *args])
-    return _run_locked_command([cargo, *args])
+    return _run_locked_command([cargo, *args], lock_exec=False)
 
 
 if __name__ == "__main__":

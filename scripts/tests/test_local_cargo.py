@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import importlib.util
 import json
 import os
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL_CARGO = ROOT / "scripts/local-cargo.py"
@@ -356,7 +358,7 @@ time.sleep(30)
             mod.parse_build_lock_timeout({"AREAL_BUILD_LOCK_TIMEOUT_SECS": "nan"}), 1500.0
         )
 
-        long_cmd = ["cargo", "test", "--workspace", "--", "a" * 160]
+        long_cmd = ["cargo", "test", "-p", "a" * 160]
         summary = mod.summarize_command(long_cmd)
         self.assertLessEqual(len(summary), mod.MAX_CMD_SUMMARY_CHARS)
         self.assertTrue(summary.endswith("..."))
@@ -407,8 +409,9 @@ while not release.exists():
         self.assertEqual(meta["worktree"], "wt-telemetry-demo")
         self.assertIsInstance(meta["started_at"], (int, float))
         self.assertRegex(meta["started_at_iso"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
-        self.assertIn("--package metadata-holder-check", meta["cmd"])
-        self.assertIn("--token <redacted>", meta["cmd"])
+        self.assertEqual(meta["cmd"], "lock-exec holder.py")
+        self.assertNotIn("metadata-holder-check", meta["cmd"])
+        self.assertNotIn("--token", meta["cmd"])
         self.assertNotIn("super-secret-value", meta["cmd"])
 
         waiter_stderr_file = self.tmp / "metadata-waiter.stderr"
@@ -445,7 +448,8 @@ while not release.exists():
         self.assertIn(f"pid={holder.pid}", waiter_err)
         self.assertIn("worktree=wt-telemetry-demo", waiter_err)
         self.assertIn("elapsed=", waiter_err)
-        self.assertIn("--package metadata-holder-check", waiter_err)
+        self.assertIn("lock-exec holder.py", waiter_err)
+        self.assertNotIn("metadata-holder-check", waiter_err)
         self.assertNotIn("super-secret-value", waiter_err)
 
         # 槽位释放后应清空元数据，避免残留过期持有者信息。
@@ -1045,7 +1049,7 @@ time.sleep(30)
 
     def test_command_summary_sanitization_and_non_utf8_posix_args(self):
         mod = _load_local_cargo()
-        summary = mod.summarize_command(
+        cargo_summary = mod.summarize_command(
             [
                 "/usr/local/bin/cargo",
                 "publish",
@@ -1062,23 +1066,53 @@ time.sleep(30)
             ],
             max_len=300,
         )
-        self.assertIn("cargo publish --package areal-core", summary)
-        self.assertIn("--token <redacted>", summary)
-        self.assertIn("--api-key=<redacted>", summary)
-        self.assertIn("-H <redacted>", summary)
-        self.assertIn("-t<redacted>", summary)
-        self.assertIn("API_KEY=<redacted>", summary)
-        self.assertIn("<url>", summary)
-        for secret in (
-            "secret-tok-1",
-            "secret-tok-2",
-            "secret-tok-3",
-            "secret-tok-4",
-            "secret-tok-5",
-            "secret-tok-6",
-            "user:pass",
-        ):
-            self.assertNotIn(secret, summary)
+        self.assertEqual(cargo_summary, "cargo publish -p areal-core")
+        self.assertEqual(
+            mod.summarize_command(["cargo", "test", "-p", "--sampleValue"]),
+            "cargo test",
+        )
+        self.assertEqual(
+            mod.summarize_command(["cargo", "+nightly", "clippy", "--all-targets", "-p", "foo"]),
+            "cargo clippy -p foo",
+        )
+        self.assertEqual(
+            mod.summarize_command(["cargo", "test", "--", "-p", "not-a-package"]),
+            "cargo test",
+        )
+
+        # --lock-exec 模式严格白名单：仅允许安全 basename 及极少数受控工具子命令。
+        self.assertEqual(
+            mod.summarize_command(["uploader", "--token", "--sampleValue"], lock_exec=True),
+            "lock-exec uploader",
+        )
+        self.assertEqual(
+            mod.summarize_command(["docker", "login", "-p", "sampleValue"], lock_exec=True),
+            "lock-exec docker",
+        )
+        self.assertEqual(
+            mod.summarize_command(
+                ["/bin/bash", "scripts/nsh.sh", "test", "--token", "secret"], lock_exec=True
+            ),
+            "lock-exec nsh.sh test",
+        )
+        self.assertEqual(
+            mod.summarize_command(
+                ["/usr/bin/python3", "scripts/tool.py", "--api-key", "secret"], lock_exec=True
+            ),
+            "lock-exec tool.py",
+        )
+        self.assertEqual(
+            mod.summarize_command(["/usr/bin/python3", "-c", "secret.py"], lock_exec=True),
+            "lock-exec python3",
+        )
+        self.assertEqual(
+            mod.summarize_command(["npm", "run", "dev", "--", "--token", "secret"], lock_exec=True),
+            "lock-exec npm run",
+        )
+        self.assertEqual(
+            mod.summarize_command(["cargo", "publish", "--token", "secret-tok-1"], lock_exec=True),
+            "lock-exec cargo",
+        )
 
         # POSIX non-UTF-8 原始参数（0xff -> surrogateescape \udcff）不得触发 UnicodeEncodeError。
         raw_non_utf8 = os.fsdecode(b"arg-\xff-end")
@@ -1094,7 +1128,7 @@ time.sleep(30)
         parsed = mod.read_slot_metadata(str(slot_file))
         self.assertIsNotNone(parsed)
         assert parsed is not None
-        self.assertIn("arg-", str(parsed["cmd"]))
+        self.assertEqual(parsed["cmd"], "cargo test")
 
         # 端到端子进程传入非 UTF-8 字节参数，正常通过不崩溃。
         res = subprocess.run(
@@ -1115,6 +1149,259 @@ time.sleep(30)
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(res.stdout.strip(), b"2")
+
+    def _make_full_blocking_pipe(self) -> tuple[int, int]:
+        r_fd, w_fd = os.pipe()
+        orig_flags = fcntl.fcntl(w_fd, fcntl.F_GETFL)
+        fcntl.fcntl(w_fd, fcntl.F_SETFL, orig_flags | os.O_NONBLOCK)
+        written_total = 0
+        chunk = b"x" * 4096
+        try:
+            while True:
+                written_total += os.write(w_fd, chunk)
+        except BlockingIOError:
+            pass
+        finally:
+            fcntl.fcntl(w_fd, fcntl.F_SETFL, orig_flags)
+        self.assertGreaterEqual(written_total, 65536)
+        return r_fd, w_fd
+
+    def test_full_stderr_pipe_does_not_block_teardown_or_hold_flock(self):
+        tree_script = self._spawn_tree_script(ignore_sigterm=False)
+
+        for label, mode in (("timeout", "timeout"), ("sigterm", "sigterm")):
+            with self.subTest(case=label):
+                r_fd, w_fd = self._make_full_blocking_pipe()
+                self.addCleanup(lambda fd=r_fd: os.close(fd))
+                pids_file = self.tmp / f"full-pipe-{label}.pids"
+                extra_env = {"AREAL_BUILD_SLOTS": "1", "AREAL_BUILD_LOCK_GRACE_SECS": "0.15"}
+                if mode == "timeout":
+                    extra_env["AREAL_BUILD_LOCK_TIMEOUT_SECS"] = "0.5"
+                started = time.monotonic()
+                wrapper = subprocess.Popen(
+                    [
+                        sys.executable,
+                        str(LOCAL_CARGO),
+                        "--lock-exec",
+                        "--",
+                        sys.executable,
+                        str(tree_script),
+                        str(pids_file),
+                    ],
+                    env=self._base_env(**extra_env),
+                    stdout=subprocess.DEVNULL,
+                    stderr=w_fd,
+                )
+                os.close(w_fd)
+                self.addCleanup(lambda p=wrapper: p.kill() if p.poll() is None else None)
+                child_pid, grandchild_pid = (
+                    int(tok) for tok in self._wait_for_file(pids_file).split()
+                )
+                self.addCleanup(
+                    lambda c=child_pid, g=grandchild_pid: [
+                        os.kill(pid, signal.SIGKILL) for pid in (c, g) if self._pid_alive(pid)
+                    ]
+                )
+                if mode == "sigterm":
+                    os.kill(wrapper.pid, signal.SIGTERM)
+
+                # 在绝不排空 stderr 管道的前提下，wrapper 必须立刻退出且释放 flock。
+                exit_code = wrapper.wait(timeout=3.0)
+                elapsed = time.monotonic() - started
+                expected_rc = 124 if mode == "timeout" else (128 + signal.SIGTERM)
+                self.assertEqual(exit_code, expected_rc)
+                self.assertLess(elapsed, 2.5)
+                self._wait_until_pid_gone(child_pid)
+                self._wait_until_pid_gone(grandchild_pid)
+                self.assertEqual(Path(f"{self.lock_prefix}.0").read_text(encoding="utf-8"), "")
+
+                followup = subprocess.run(
+                    [
+                        sys.executable,
+                        str(LOCAL_CARGO),
+                        "--lock-exec",
+                        "--",
+                        sys.executable,
+                        "-c",
+                        "print('slot-free-after-full-pipe')",
+                    ],
+                    env=self._base_env(AREAL_BUILD_SLOTS="1"),
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                self.assertEqual(followup.returncode, 0, followup.stderr)
+                self.assertEqual(followup.stdout.strip(), "slot-free-after-full-pipe")
+
+        # 确定性验证：触发超时诊断写 stderr 时，flock 与槽位元数据已提前释放清空。
+        mod = _load_local_cargo()
+        slot_path = Path(f"{self.lock_prefix}.0")
+        observed: list[tuple[bool, str, str]] = []
+
+        def _probe_write_stderr(message: str) -> None:
+            fd = os.open(str(slot_path), os.O_RDWR)
+            try:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    lock_free = True
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    lock_free = False
+            finally:
+                os.close(fd)
+            observed.append((lock_free, slot_path.read_text(encoding="utf-8"), message))
+
+        test_env = self._base_env(
+            AREAL_BUILD_SLOTS="1",
+            AREAL_BUILD_LOCK_TIMEOUT_SECS="0.15",
+            AREAL_BUILD_LOCK_GRACE_SECS="0.1",
+        )
+        with (
+            mock.patch.dict(os.environ, test_env, clear=False),
+            mock.patch.object(mod, "_write_stderr", side_effect=_probe_write_stderr),
+        ):
+            rc = mod._run_locked_command(
+                [sys.executable, "-c", "import time; time.sleep(2)"],
+                lock_exec=True,
+            )
+        self.assertEqual(rc, 124)
+        self.assertEqual(len(observed), 1)
+        lock_free, meta_contents, diag_msg = observed[0]
+        self.assertTrue(lock_free, "flock must already be released before teardown stderr write")
+        self.assertEqual(meta_contents, "")
+        self.assertIn("timed out", diag_msg)
+
+    def test_lock_exec_never_leaks_credentials_to_metadata_or_stderr(self):
+        cases = (
+            ("uploader", ["uploader", "--token", "--sampleValue"], "lock-exec uploader"),
+            ("docker", ["docker", "login", "-p", "sampleValue"], "lock-exec docker"),
+        )
+        for tool_name, cmd_args, expected_summary in cases:
+            with self.subTest(tool=tool_name):
+                ready_file = self.tmp / f"{tool_name}.ready"
+                _write_executable(
+                    self.bin_dir / tool_name,
+                    f"#!/bin/sh\nprintf 'ready\\n' > '{ready_file}'\nexec /bin/sleep 30\n",
+                )
+                holder = subprocess.Popen(
+                    [sys.executable, str(LOCAL_CARGO), "--lock-exec", "--", *cmd_args],
+                    env=self._base_env(
+                        AREAL_BUILD_SLOTS="1",
+                        AREAL_BUILD_LOCK_GRACE_SECS="0.15",
+                    ),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+
+                def _cleanup_proc(proc: subprocess.Popen[str]) -> None:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                    for stream in (proc.stdout, proc.stderr):
+                        if stream is not None:
+                            stream.close()
+
+                self.addCleanup(_cleanup_proc, holder)
+                self._wait_for_file(ready_file, timeout_s=8.0)
+
+                slot_path = Path(f"{self.lock_prefix}.0")
+                raw_meta = slot_path.read_text(encoding="utf-8")
+                meta = json.loads(raw_meta)
+                self.assertEqual(meta["cmd"], expected_summary)
+                for forbidden in ("--sampleValue", "sampleValue", "--token", " -p "):
+                    self.assertNotIn(forbidden, raw_meta)
+
+                waiter_stderr_file = self.tmp / f"{tool_name}-waiter.stderr"
+                with waiter_stderr_file.open("w", encoding="utf-8") as err_fh:
+                    waiter = subprocess.Popen(
+                        [
+                            sys.executable,
+                            str(LOCAL_CARGO),
+                            "--lock-exec",
+                            "--",
+                            sys.executable,
+                            "-c",
+                            "print('ok')",
+                        ],
+                        env=self._base_env(AREAL_BUILD_SLOTS="1"),
+                        stdout=subprocess.PIPE,
+                        stderr=err_fh,
+                        text=True,
+                    )
+                self.addCleanup(_cleanup_proc, waiter)
+                self._wait_for_file_contains(waiter_stderr_file, "waiting for build slot")
+
+                # 终止持有者以触发持有者 teardown stderr，验证持有者与等待者 stderr 均无泄漏。
+                os.kill(holder.pid, signal.SIGTERM)
+                _, holder_err = holder.communicate(timeout=5)
+                self.assertEqual(holder.returncode, 128 + signal.SIGTERM, holder_err)
+
+                waiter_out, _ = waiter.communicate(timeout=5)
+                waiter_err = waiter_stderr_file.read_text(encoding="utf-8")
+                self.assertEqual(waiter.returncode, 0, waiter_err)
+                self.assertEqual(waiter_out.strip(), "ok")
+
+                for stderr_text in (holder_err, waiter_err):
+                    self.assertIn(expected_summary, stderr_text)
+                    self.assertNotIn("--sampleValue", stderr_text)
+                    self.assertNotIn("sampleValue", stderr_text)
+
+    def test_child_finishing_before_timeout_wakes_immediately_without_spurious_124(self):
+        mod = _load_local_cargo()
+        # 即使 poll_interval_s 很大，proc.wait(timeout=...) 也应在子进程退出时立刻唤醒并返 0。
+        sleep_cmd = (
+            ["/bin/sleep", "0.08"]
+            if Path("/bin/sleep").exists()
+            else [sys.executable, "-c", "import time; time.sleep(0.08)"]
+        )
+        started = time.monotonic()
+        rc, diag = mod._run_with_forwarded_signals(
+            sleep_cmd,
+            self._base_env(
+                AREAL_BUILD_SLOTS="1",
+                AREAL_BUILD_LOCK_TIMEOUT_SECS="0.35",
+            ),
+            lock_exec=True,
+            poll_interval_s=2.0,
+        )
+        elapsed = time.monotonic() - started
+        self.assertEqual(rc, 0, diag)
+        self.assertIsNone(diag)
+        self.assertLess(elapsed, 0.35)
+
+        # 跨过 0.2s 边界但早于超时上限结束的子进程不得因粗粒度 sleep 误判为 124。
+        sleep_past_200ms_cmd = (
+            ["/bin/sleep", "0.22"]
+            if Path("/bin/sleep").exists()
+            else [sys.executable, "-c", "import time; time.sleep(0.22)"]
+        )
+        rc2, diag2 = mod._run_with_forwarded_signals(
+            sleep_past_200ms_cmd,
+            self._base_env(
+                AREAL_BUILD_SLOTS="1",
+                AREAL_BUILD_LOCK_TIMEOUT_SECS="0.35",
+            ),
+            lock_exec=True,
+            poll_interval_s=0.5,
+        )
+        self.assertEqual(rc2, 0, diag2)
+        self.assertIsNone(diag2)
+
+        # 端到端 CLI 验证：0.08s 子进程在 0.35s 超时下正常退出 0。
+        res = subprocess.run(
+            [sys.executable, str(LOCAL_CARGO), "--lock-exec", "--", *sleep_cmd],
+            env=self._base_env(
+                AREAL_BUILD_SLOTS="1",
+                AREAL_BUILD_LOCK_TIMEOUT_SECS="0.35",
+            ),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
 
 
 if __name__ == "__main__":
