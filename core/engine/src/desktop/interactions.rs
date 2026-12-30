@@ -492,7 +492,11 @@ impl Engine {
             .any(|p| crate::permissions::matches_tool(p, tool));
         let browser_action = tool == "browser_v1";
         let additional = arguments.get("permissionRequest").is_some();
-        let ordinary_allowed = if let Some(preset) = preset {
+        let native = browser_action
+            && browser_plan.is_some_and(|(plan, _)| plan["providerKind"] == "native_webview");
+        let ordinary_allowed = if native {
+            crate::permissions::native_auto_approve(&arguments["plan"])
+        } else if let Some(preset) = preset {
             if preset == PermissionPreset::FullAccess {
                 true
             } else if browser_action {
@@ -505,6 +509,7 @@ impl Engine {
         };
         let needs_approval = forced
             || plugin_prompt
+            || (native && !ordinary_allowed)
             || explicit_ask
             || (!ordinary_allowed
                 && (additional || action == "ask" || (browser_action && preset.is_none()))

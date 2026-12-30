@@ -352,7 +352,8 @@ impl Invocation<'_> {
         };
         let browser_plan = if self.call.name == "browser_v1"
             && matches!(self.entry.backend, Backend::Client)
-            && ((explicit_preset && arguments["operation"] == "describe")
+            && !self.engine.explicitly_denies_tool("browser_v1")
+            && (arguments["operation"] == "describe"
                 || matches!(
                     arguments["operation"].as_str(),
                     Some(
@@ -373,58 +374,82 @@ impl Invocation<'_> {
                 .as_ref()
                 .ok_or_else(|| invalid("browser host unavailable"))?;
             let _plan_resources = self.admit_execution(admission::Stage::BrowserPlan).await?;
-            let prepared = host.prepare_browser(json!({"threadId":self.thread_id,"turnId":self.turn_id,"itemId":self.item_id,
-                "callId":self.call.id,"tool":"browser_v1","arguments":arguments,"hostGeneration":host.id()}),
-                self.cancel.clone()).await.map_err(invalid)?
-                .ok_or_else(|| invalid("browser prepare capability unavailable"))?;
-            if let Some(code) = prepared["error"].as_str() {
-                let mut error = invalid(format!("browser prepare {code}; dispatch is not_sent"));
-                // 只透传宿主诊断枚举，不把页面内容或任意异常详情带入模型上下文。
-                let reason = prepared["reason"].as_str().filter(|reason| {
-                    matches!(
-                        *reason,
-                        "ax_target_invalid"
-                            | "content_quads_unavailable"
-                            | "target_outside_viewport"
-                            | "hit_target_mismatch"
-                            | "target_unavailable"
-                            | "action_not_sent"
-                    )
-                });
-                error.details = Some(json!({"dispatch":"not_sent", "reason":reason}));
-                return Err(error);
+            let discover = !explicit_preset && arguments["operation"] == "describe";
+            let mut request = json!({"threadId":self.thread_id,"turnId":self.turn_id,"itemId":self.item_id,
+                "callId":self.call.id,"tool":"browser_v1","arguments":arguments,"hostGeneration":host.id()});
+            if discover {
+                request["discoverProvider"] = json!(true);
             }
-            if prepared["preparedActionId"]
-                .as_str()
-                .is_none_or(str::is_empty)
-                || (arguments["operation"] != "describe"
-                    && prepared["pageId"] != arguments["parameters"]["pageId"])
-                || prepared["operation"] != arguments["operation"]
-                || prepared["origin"].as_str().is_none()
-                || prepared["fingerprint"].as_str().is_none()
-                || (arguments["operation"] == "openDocument"
-                    && (!matches!(
-                        prepared["document"]["scope"]["kind"].as_str(),
-                        Some("exactHtml" | "workspaceDirectory")
-                    ) || prepared["document"]["scope"]["canonicalFile"]
-                        .as_str()
-                        .is_none()
-                        || prepared["document"]["entryDigest"].as_str().is_none()
-                        || (prepared["document"]["scope"]["kind"] == "workspaceDirectory"
-                            && prepared["document"]["scope"]["canonicalRoot"]
-                                .as_str()
-                                .is_none())
-                        || prepared["parameters"] != arguments["parameters"]))
+            let reply = host
+                .prepare_browser(request, self.cancel.clone())
+                .await
+                .map_err(invalid)?;
+            if discover
+                && (reply.is_none()
+                    || reply.as_ref().is_some_and(|p| {
+                        p["providerKind"] == "legacy_browser" && p["skipPlanToken"] == true
+                    }))
             {
-                return Err(invalid("browser host returned an invalid plan"));
+                None
+            } else {
+                let prepared =
+                    reply.ok_or_else(|| invalid("browser prepare capability unavailable"))?;
+                if let Some(code) = prepared["error"].as_str() {
+                    let mut error =
+                        invalid(format!("browser prepare {code}; dispatch is not_sent"));
+                    // 只透传宿主诊断枚举，不把页面内容或任意异常详情带入模型上下文。
+                    let reason = prepared["reason"].as_str().filter(|reason| {
+                        matches!(
+                            *reason,
+                            "ax_target_invalid"
+                                | "content_quads_unavailable"
+                                | "target_outside_viewport"
+                                | "hit_target_mismatch"
+                                | "target_unavailable"
+                                | "action_not_sent"
+                        )
+                    });
+                    error.details = Some(json!({"dispatch":"not_sent", "reason":reason}));
+                    return Err(error);
+                }
+                if (discover && prepared["providerKind"] != "native_webview")
+                    || (prepared["providerKind"] == "native_webview"
+                        && (host.identity() != "desktop-owner"
+                            || prepared["hostGeneration"] != host.id()
+                            || !crate::permissions::valid_native_plan(&prepared, &arguments)))
+                    || prepared["preparedActionId"]
+                        .as_str()
+                        .is_none_or(str::is_empty)
+                    || (arguments["operation"] != "describe"
+                        && prepared["pageId"] != arguments["parameters"]["pageId"])
+                    || prepared["operation"] != arguments["operation"]
+                    || prepared["origin"].as_str().is_none()
+                    || prepared["fingerprint"].as_str().is_none()
+                    || (arguments["operation"] == "openDocument"
+                        && (!matches!(
+                            prepared["document"]["scope"]["kind"].as_str(),
+                            Some("exactHtml" | "workspaceDirectory")
+                        ) || prepared["document"]["scope"]["canonicalFile"]
+                            .as_str()
+                            .is_none()
+                            || prepared["document"]["entryDigest"].as_str().is_none()
+                            || (prepared["document"]["scope"]["kind"] == "workspaceDirectory"
+                                && prepared["document"]["scope"]["canonicalRoot"]
+                                    .as_str()
+                                    .is_none())
+                            || prepared["parameters"] != arguments["parameters"]))
+                {
+                    return Err(invalid("browser host returned an invalid plan"));
+                }
+                self.edit(|execution, _| {
+                    // 审批计划留在审计记录，模型回放只使用经 hooks 校验的规范参数。
+                    execution.model_arguments = Some(arguments.clone());
+                    execution.effective_arguments =
+                        Some(json!({"arguments":arguments,"plan":prepared}))
+                })
+                .await?;
+                Some(prepared)
             }
-            self.edit(|execution, _| {
-                // 审批计划留在审计记录，模型回放只使用经 hooks 校验的规范参数。
-                execution.model_arguments = Some(arguments.clone());
-                execution.effective_arguments = Some(json!({"arguments":arguments,"plan":prepared}))
-            })
-            .await?;
-            Some(prepared)
         } else {
             None
         };
