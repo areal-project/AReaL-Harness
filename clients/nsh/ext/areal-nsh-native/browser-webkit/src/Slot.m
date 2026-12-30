@@ -1,5 +1,6 @@
 #import <WebKit/WebKit.h>
 #import <arpa/inet.h>
+#import "World.h"
 
 // Only the reservation table crosses the JS/AppKit thread boundary. Everything
 // touching a view (including late completions) runs on the main queue.
@@ -90,6 +91,14 @@ API_AVAILABLE(macos(14.0))
 @property NSPanel *panel;
 @property BOOL parked;
 @property BOOL disposed;
+@property NSUInteger docEpoch, committedDocEpoch;
+@property NSDictionary *agent;
+@property (copy) Reply agentReply;
+@property WKNavigation *agentNavigation;
+@property BOOL dispatched, expectNavigation;
+@property NSString *dialogEffect;
+@property NSMutableArray *diagnostics;
+- (void)abortAgent;
 @property uint64_t policyReadyGen;
 @property NSMutableDictionary<NSString *, Reply> *pending;
 @property NSMutableDictionary *state;
@@ -181,6 +190,7 @@ static NSArray *observed(void) {
 }
 
 @implementation ARealBrowserSlot
+#import "Agent.h"
 
 + (WKWebView *)mountSlot:(NSString *)token {
     if (@available(macOS 14, *)) {
@@ -196,6 +206,7 @@ static NSArray *observed(void) {
         slot.generation = cfg[@"viewGen"];
         slot.pending = [NSMutableDictionary dictionary];
         slot.state = [NSMutableDictionary dictionary];
+        slot.diagnostics = [NSMutableArray array];
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
         config.websiteDataStore = [cfg[@"storePolicy"] isEqual:@"ephemeral"]
             ? WKWebsiteDataStore.nonPersistentDataStore : mainStore();
@@ -203,6 +214,16 @@ static NSArray *observed(void) {
         WKUserContentController *controller = config.userContentController;
         WKContentWorld *world = WKContentWorld.defaultClientWorld;
         [controller addScriptMessageHandler:slot contentWorld:world name:@"arealScroll"];
+        [controller addUserScript:[[WKUserScript alloc] initWithSource:agentWorld
+            injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:world]];
+        [controller addScriptMessageHandler:slot name:@"arealDiagnostics"];
+        NSString *diagnostics = @"(()=>{let n=0;const log=k=>{if(n++<12)webkit.messageHandlers.arealDiagnostics.postMessage(k)};"
+            "const error=console.error;console.error=(...a)=>{log('console.error');return error.apply(console,a)};"
+            "addEventListener('unhandledrejection',()=>log('unhandledrejection'));"
+            "const f=fetch;window.fetch=async(...a)=>{const r=await f(...a);if(r.status>=400)log('HTTP '+r.status);return r};"
+            "const send=XMLHttpRequest.prototype.send;XMLHttpRequest.prototype.send=function(...a){this.addEventListener('load',()=>{if(this.status>=400)log('HTTP '+this.status)},{once:true});return send.apply(this,a)}})()";
+        [controller addUserScript:[[WKUserScript alloc] initWithSource:diagnostics
+            injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
         NSString *script = @"let scheduled=false; addEventListener('scroll',()=>{if(!scheduled){"
             "scheduled=true;requestAnimationFrame(()=>{scheduled=false;"
             "webkit.messageHandlers.arealScroll.postMessage(scrollY)})}},{passive:true})";
@@ -252,12 +273,21 @@ static NSArray *observed(void) {
 
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object
                        change:(NSDictionary *)change context:(void *)context {
-    if ([key isEqual:@"URL"]) _state[@"url"] = _web.URL.absoluteString ?: @"";
+    if ([key isEqual:@"URL"]) {
+        NSString *url = _web.URL.absoluteString ?: @"";
+        if (_state[@"url"] && ![_state[@"url"] isEqual:url]) [self invalidateDocument];
+        _state[@"url"] = url;
+    }
     else _state[key] = [_web valueForKey:key] ?: @"";
 }
 
 - (void)userContentController:(WKUserContentController *)controller
       didReceiveScriptMessage:(WKScriptMessage *)message {
+    if ([message.name isEqual:@"arealDiagnostics"] && message.webView == _web && message.frameInfo.mainFrame &&
+        [message.body isKindOfClass:NSString.class] && _diagnostics.count<12 &&
+        [message.body rangeOfString:@"^(console[.]error|unhandledrejection|HTTP [45][0-9][0-9])$" options:NSRegularExpressionSearch].location != NSNotFound) {
+        [_diagnostics addObject:message.body];
+    }
     if (message.webView == _web && message.frameInfo.mainFrame &&
         [message.body isKindOfClass:NSNumber.class]) _state[@"scrollY"] = message.body;
 }
@@ -265,6 +295,12 @@ static NSArray *observed(void) {
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action
     decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     NSURL *url = action.request.URL;
+    if (_agent && web == _web && (!action.targetFrame || action.targetFrame.mainFrame)) {
+        if (!action.targetFrame || !safeURL(url) || ([_agent[@"loopbackOnly"] boolValue] && !loopback(url.host))) {
+            decide(WKNavigationActionPolicyCancel); [self blockedTransition]; return;
+        }
+        if ([_agent[@"op"] isEqual:@"act"]) _expectNavigation = YES;
+    }
     BOOL bootstrap = web == _child && !web.URL && [url.absoluteString isEqual:@"about:blank"];
     BOOL allowed = self.ready && (bootstrap || safeURL(url));
     if (!allowed && action.targetFrame.mainFrame) _state[@"error"] = @"Navigation blocked";
@@ -273,26 +309,51 @@ static NSArray *observed(void) {
 
 - (void)webView:(WKWebView *)web decidePolicyForNavigationResponse:(WKNavigationResponse *)response
     decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
+    if (web == _web && response.isForMainFrame && [_agent[@"loopbackOnly"] boolValue] && !loopback(response.response.URL.host)) {
+        decide(WKNavigationResponsePolicyCancel); [self blockedTransition]; return;
+    }
     BOOL allowed = self.ready && safeURL(response.response.URL);
     if (!allowed && response.isForMainFrame) _state[@"error"] = @"Navigation blocked";
     decide(allowed ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
 }
 
+- (void)webView:(WKWebView *)web didStartProvisionalNavigation:(WKNavigation *)nav {
+    if (web != _web) return;
+    [self invalidateDocument];
+    if (_expectNavigation && !_agentNavigation) { _agentNavigation = nav; _dispatched = YES; }
+    if (_agentNavigation && nav != _agentNavigation) [self abortAgent];
+}
+- (void)webView:(WKWebView *)web didReceiveServerRedirectForProvisionalNavigation:(WKNavigation *)nav {
+    if (web == _web && nav == _agentNavigation && [_agent[@"loopbackOnly"] boolValue] && !loopback(web.URL.host)) {
+        [web stopLoading]; [self blockedTransition];
+    }
+}
 - (void)webView:(WKWebView *)web didCommitNavigation:(WKNavigation *)navigation {
     if (web == _web) {
         if (_dialog) _dialog(NO, nil);
         _state[@"error"] = nil;
         _state[@"scrollY"] = @0;
+        [_diagnostics removeAllObjects];
+        [self invalidateDocument];
+        _committedDocEpoch = _docEpoch;
+        if (navigation && _dispatched && _agentNavigation == navigation)
+            [self settle:@{@"navigationCommitted":@YES}];
     }
 }
 
 - (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)nav
       withError:(NSError *)error {
+    if (web == _web && nav && nav == _agentNavigation && _dispatched) {
+        [self invalidateDocument];
+        [self settle:@{@"phase":@"failed_after_dispatch",@"code":@"PROVISIONAL_FAILURE",
+                       @"navigationCommitted":@NO,@"provisionalFailure":@YES}];
+    }
     if (error.code != NSURLErrorCancelled) _state[@"error"] = @"Page unavailable";
 }
 
 - (void)webView:(WKWebView *)web didFailNavigation:(WKNavigation *)nav withError:(NSError *)error {
-    [self webView:web didFailProvisionalNavigation:nav withError:error];
+    if (web == _web && nav == _agentNavigation) [self abortAgent];
+    if (error.code != NSURLErrorCancelled) _state[@"error"] = @"Page unavailable";
 }
 
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {
@@ -300,6 +361,7 @@ static NSArray *observed(void) {
     else {
         if (_child) [self webViewDidClose:_child];
         if (_dialog) _dialog(NO, nil);
+        [self invalidateDocument]; [self abortAgent];
         _state[@"error"] = @"ERR_NSH_WEBVIEW_TERMINATED";
     }
 }
@@ -403,6 +465,7 @@ static NSArray *observed(void) {
 - (void)dispose {
     if (_disposed) return;
     _disposed = YES;
+    [self abortAgent];
     [slots removeObjectForKey:_token];
     @synchronized (ARealBrowserSlot.class) {
         if ([reservations[_token][@"viewGen"] isEqual:_generation])
@@ -418,6 +481,7 @@ static NSArray *observed(void) {
     _web.UIDelegate = nil;
     WKUserContentController *controller = _web.configuration.userContentController;
     [controller removeScriptMessageHandlerForName:@"arealScroll" contentWorld:WKContentWorld.defaultClientWorld];
+    [controller removeScriptMessageHandlerForName:@"arealDiagnostics"];
     [controller removeAllUserScripts];
     [controller removeAllContentRuleLists];
     [_web stopLoading];
@@ -466,7 +530,8 @@ static NSArray *observed(void) {
     if ([op isEqual:@"state"]) {
         NSMutableDictionary *result = [_state mutableCopy];
         result[@"ready"] = @(self.ready);
-        result[@"pinned"] = @(_child != nil || _dialog != nil);
+        result[@"pinned"] = @(_child != nil || _dialog != nil || _agent != nil);
+        result[@"docEpoch"] = @(_docEpoch); result[@"origin"] = self.origin;
         result[@"policyReadyGen"] = @(_policyReadyGen);
         result[@"requiredPolicyGen"] = @(requiredPolicyGen);
         if (!connected || compileFailed) result[@"error"] = @"Browser network policy unavailable";
@@ -474,6 +539,10 @@ static NSArray *observed(void) {
         reply(result);
         return;
     }
+    if ([op isEqual:@"agent"]) {
+        [self performAgent:request[@"command"] reply:reply]; return;
+    }
+    if (_agent && ![op isEqual:@"park"]) { reply(failure(@"BROWSER_CAPACITY_BUSY")); return; }
     if ([op isEqual:@"park"]) [self park:[request[@"hidden"] boolValue]];
     else if ([op isEqual:@"stop"]) {
         _deferredLoad = nil;
@@ -555,6 +624,7 @@ void areal_browser_command(const char *raw, void *context, Completion done) {
                 if (!completed) {
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
                         [request[@"timeoutMs"] longLongValue] * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                            if (!completed && slot.agentReply == reply) [slot abortAgent];
                             reply(failure(@"TIMEOUT"));
                         });
                 }
