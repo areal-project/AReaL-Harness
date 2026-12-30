@@ -62,6 +62,7 @@ export function Strip(props: { swarm: DesktopSwarm; expand: () => void }) {
     return () => {
         const snap = s.current();
         if (!snap) return null;
+        const count = snap.members.filter((m) => m.state !== "retired").length;
         return (
             <Button
                 testID="swarm.strip"
@@ -71,7 +72,7 @@ export function Strip(props: { swarm: DesktopSwarm; expand: () => void }) {
             >
                 <Text class="text-[13px] font-semibold text-foreground">Swarm</Text>
                 <Text class="flex-1 text-xs text-muted-foreground">
-                    {tr("{0} members", snap.members.filter((m) => m.state !== "retired").length)} ·{" "}
+                    {count === 1 ? tr("1 member") : tr("{0} members", count)} ·{" "}
                     {tr(snap.status)}
                 </Text>
                 <Attention count={snap.openAsks.length} />

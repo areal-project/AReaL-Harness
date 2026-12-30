@@ -395,6 +395,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     restoreFocus: () => input?.focus(),
   });
   const cardWidth = signal(0);
+  const cardHeight = signal(0);
   const cardAnchor = signal<ViewRef | undefined>(undefined);
   const bindCard = (node: ViewRef | undefined) => {
     queueMicrotask(() => {
@@ -3282,6 +3283,8 @@ export function ChatFeature(props: ChatFeatureProps) {
         <ContextMeterPopoverPanel
           open={() => openOverlay() === "context"}
           anchor={contextAnchor}
+          // 环与发送键等高。扣掉按钮高度，浮层与卡片顶部的间距恰好等于底部内边距。
+          offset={Math.max(8, cardHeight() - COMPOSER_CLUSTER_GAPS.actionButtonSize)}
           usage={usageState}
           canCompact={() =>
             Boolean(
@@ -3365,7 +3368,10 @@ export function ChatFeature(props: ChatFeatureProps) {
           role="group"
           accessibilityLabel={tr("Message")}
           ref={bindCard}
-          onLayout={e => cardWidth.set(e.bounds.size.width)}
+          onLayout={e => {
+            cardWidth.set(e.bounds.size.width);
+            cardHeight.set(e.bounds.size.height);
+          }}
           style={composerCardStyle(colorScheme(), {
             composing: composerState().isComposing,
             focused: composerFocused(),

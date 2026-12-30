@@ -54,6 +54,7 @@ test("Swarm sidecar, explicit reply through live member Composer and diff", asyn
     await app.press("id:swarm.collapse");
     await app.waitFor("id:swarm.quiet");
     expect(app.spanStyle("text:No open asks").color.slice(0,7)).toBe(surfacePalette("light").muted);
+    expect(app.texts("id:swarm.strip").join(" ")).toContain("2 members");
     await app.hover("id:swarm.strip");
     expect(app.viewStyle("id:swarm.strip")?.backgroundColor?.slice(0, 7)).toBe(surfacePalette("light").pillBg);
     await app.press("id:swarm.strip");
@@ -85,6 +86,16 @@ async function sidecar(scene: string, start = true) {
     }
     return app;
 }
+
+test("Swarm strip counts only the remaining member after retirement", async () => {
+    const app = await sidecar("draft");
+    await app.press("id:swarm.tab.Members");
+    await app.press("text:Retire");
+    await app.waitFor("text:Retired (1)");
+    await app.press("id:swarm.collapse");
+    await app.waitFor("id:swarm.strip");
+    expect(app.texts("id:swarm.strip").join(" ")).toContain("1 member · open");
+});
 
 for (const status of ["closed", "closing"]) {
     test("View by ID restores retired members before routing a " + status + " Swarm", async () => {

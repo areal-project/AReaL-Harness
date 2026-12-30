@@ -1458,6 +1458,7 @@ export function ContextMeterPopoverPanel(props: {
   open: () => boolean;
   usage: () => UsageViewState;
   anchor?: () => ViewRef | undefined;
+  offset?: number;
   canCompact?: () => boolean;
   onCompact?: () => void;
   onRefresh: () => void;
@@ -1475,6 +1476,7 @@ export function ContextMeterPopoverPanel(props: {
             testID="composer.contextPopover"
             style={{
               width: 300,
+              paddingVertical: 0,
               ...floatingMaterialStyle(scheme),
               backgroundColor: palette.popoverBg,
               borderRadius: tokens.radius.md,
@@ -1498,7 +1500,7 @@ export function ContextMeterPopoverPanel(props: {
                 >
                   {tr("Context window")}
                 </Text>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <View class="flex-row items-center gap-1">
                   <Button
                     variant="ghost"
                     size="xs"
@@ -1718,7 +1720,7 @@ export function ContextMeterPopoverPanel(props: {
             anchor={anchorNode}
             placement="top"
             align="end"
-            offset={8}
+            offset={props.offset ?? 8}
             margin={12}
             onPressOutside={props.onClose}
             onCancel={props.onClose}

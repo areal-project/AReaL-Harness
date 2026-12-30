@@ -25,6 +25,7 @@ export type ShellProjectRow = {
   workspace?: string;
   state?: string;
   serviceGeneration?: string;
+  modelCatalogRevision?: string;
   scheduleActivationSuppressed?: boolean;
   alias?: { sourceId: string; projectId: string };
   summaries?: { state?: string; items?: Summary[] };

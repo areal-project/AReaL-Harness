@@ -354,7 +354,7 @@ function mountApp() {
                   projectId: "canonical", name: "Bound Project",
                   alias: { projectId: "legacy", sourceId: "local" },
                 }] : AUDIT_PROJECTS}
-                locale="zh-CN"
+                locale={mode === "en" ? "en" : "zh-CN"}
                 viewportWidth={viewportWidth()}
                 nowMs={AUDIT_NOW_MS}
                 clipboardWriter={async (text) => {

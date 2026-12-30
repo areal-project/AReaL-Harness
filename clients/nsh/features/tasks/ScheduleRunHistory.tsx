@@ -132,7 +132,10 @@ export function ScheduleRunHistory(props: ScheduleRunHistoryProps) {
                     <Text class="text-[13px] text-foreground truncate flex-1">{summaryText}</Text>
                   </View>
                   {duration ? (
-                    <Text class="w-[56px] shrink-0 text-right text-[12.5px] text-muted-foreground tabular-nums">
+                    <Text
+                      testID={`tasks.run.duration.${run.runId}`}
+                      class="w-[56px] shrink-0 text-right text-[12.5px] text-muted-foreground tabular-nums"
+                    >
                       {duration}
                     </Text>
                   ) : (
@@ -144,17 +147,17 @@ export function ScheduleRunHistory(props: ScheduleRunHistoryProps) {
                     </Text>
                   ) : null}
                   {hasThreadAction ? (
-                    <View class="w-[82px] shrink-0 flex-row items-center justify-end gap-1">
-                      {hasTarget(run) ? (
-                        <>
-                          <Text class="text-[12.5px] text-muted-foreground">{actionLabel}</Text>
-                          <Icon
-                            icon={ArrowUpRight}
-                            size={13}
-                            class={iconClassFor(scheme, "muted")}
-                          />
-                        </>
-                      ) : null}
+                    <View
+                      class={`shrink-0 flex-row items-center justify-end gap-1 ${hasTarget(run) ? "" : "opacity-0"}`}
+                      accessibilityElementsHidden={!hasTarget(run)}
+                    >
+                      <Text
+                        testID={hasTarget(run) ? `tasks.run.action.${run.runId}` : undefined}
+                        class="text-[12.5px] text-muted-foreground"
+                      >
+                        {actionLabel}
+                      </Text>
+                      <Icon icon={ArrowUpRight} size={13} class={iconClassFor(scheme, "muted")} />
                     </View>
                   ) : null}
                 </View>
