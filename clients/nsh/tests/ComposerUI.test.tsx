@@ -175,10 +175,12 @@ test("Composer busy queue, dual Stop+Send, @ trigger, pasted-text expand, and cr
   await app.waitFor("id:composer.send");
   expect(app.count("id:composer.busyMode")).toBe(0);
 
-  // 队列操作：带附件项 q-2 禁止行内编辑；文本项 q-1 可重排/编辑；可暂停队列
+  // 队列操作：不展示 "Queued (N)" 标题栏与 Pause 按钮；带附件项 q-2 禁止行内编辑；文本项 q-1 可重排/编辑
+  expect(app.count("id:composer.queue.pauseToggle")).toBe(0);
+  expect(app.count("id:composer.queue.pausedBadge")).toBe(0);
+  expect(app.texts().some((t) => t.startsWith("Queued ("))).toBe(false);
   expect(app.accessibility("id:composer.queue.edit.q-2")?.disabled).toBe(true);
   expect(app.accessibility("id:composer.queue.edit.q-1")?.disabled).toBe(false);
-  await app.press("id:composer.queue.pauseToggle");
   await app.press("id:composer.queue.down.q-1");
   await app.press("id:composer.queue.edit.q-1");
   await app.waitFor("id:composer.queue.editInput.q-1");
@@ -199,10 +201,9 @@ test("Composer busy queue, dual Stop+Send, @ trigger, pasted-text expand, and cr
   await app.press("id:composer.pastedExpand.0");
   await app.waitUntil(() => (app.value("id:composer.input") ?? "").includes("second-6 distinct sibling block"));
 
-  // 验证队列操作均通过真实 session.control 派发（含重排、编辑与暂停）
+  // 验证队列操作均通过真实 session.control 派发（含重排与编辑）
   await app.press("id:probe.dumpCalls");
-  await app.waitUntil(() => app.texts().some((t) => t.includes("session.control:queuePause")));
-  expect(app.texts().some((t) => t.includes("session.control:queueReorder"))).toBe(true);
+  await app.waitUntil(() => app.texts().some((t) => t.includes("session.control:queueReorder")));
   expect(app.texts().some((t) => t.includes("session.control:queueUpdate"))).toBe(true);
 
   // `@` 触发候选面板（含 truncated 与 plugin error），选中后在顶部芯片条保留引用

@@ -157,7 +157,11 @@ import { Notices, notify } from "../ui-kit/Workbench";
 import { createDesktopSwarm } from "../features/swarm/desktop";
 import { Breadcrumb, Sidecar } from "../features/swarm/Sidecar";
 import { threadDrafts } from "../../client-ts/src/swarm/index.ts";
-import { ChatFeature, type ChatComposerHandle } from "../features/chat/ChatFeature";
+import {
+  ChatFeature,
+  type ChatComposerHandle,
+  type ComposerChromeSnapshot,
+} from "../features/chat/ChatFeature";
 import { DraftComposerView } from "../features/chat/DraftComposerView";
 import { creationParams, DraftComposer } from "../features/chat/composer/draft";
 import { loadCatalog, type Catalog, type Project as ComposerProject } from "../features/chat/composer/catalog";
@@ -845,6 +849,9 @@ export function AppShell(props: AppShellProps) {
   } | null = null;
   const openedThreadKey = signal("");
   const chatOpenNonce = signal(0);
+  const threadComposerChrome = new Map<string, ComposerChromeSnapshot>();
+  const projectComposerChrome = new Map<string, ComposerChromeSnapshot>();
+  let lastComposerChrome: ComposerChromeSnapshot | undefined;
 
   const settleCoreJump = (jump: PendingCoreThreadJump | null, ok: boolean) => {
     if (!jump || jump.settled) return;
@@ -3818,9 +3825,30 @@ export function AppShell(props: AppShellProps) {
           openedThreadKey.set("");
           // 工作台增量只更新候选列表，不能卸载正在激活的历史会话。
           const activeGroup = () => groups().find((g) => g.project.projectId === target.projectId);
+          const targetThreadKey = keyOf(target);
+          const exactChrome = threadComposerChrome.get(targetThreadKey);
+          const fallbackChrome = projectComposerChrome.get(target.projectId) ?? lastComposerChrome;
+          const initialComposerChrome: ComposerChromeSnapshot | undefined = exactChrome
+            ? exactChrome
+            : fallbackChrome
+              ? {
+                  permission: fallbackChrome.permission,
+                  model: fallbackChrome.model,
+                  effort: fallbackChrome.effort,
+                  tier: fallbackChrome.tier,
+                  catalog: fallbackChrome.catalog,
+                  usage: { kind: "idle" },
+                }
+              : undefined;
           return (
             <Chat
               adapter={chatAdapter(target)}
+              initialComposerChrome={initialComposerChrome}
+              onComposerChromeChange={(chrome) => {
+                threadComposerChrome.set(targetThreadKey, chrome);
+                projectComposerChrome.set(target.projectId, chrome);
+                lastComposerChrome = chrome;
+              }}
               swarm={swarm}
               expandSwarm={expandSwarm}
               swarmVisible={swarmVisible}
