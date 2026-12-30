@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import fcntl
 import importlib.util
+import json
 import os
 from pathlib import Path
 import signal
@@ -11,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL_CARGO = ROOT / "scripts/local-cargo.py"
@@ -139,23 +142,25 @@ finally:
         self.addCleanup(lambda: [p.kill() for p in holders if p.poll() is None])
         self._wait_for_active(2)
 
-        waiter = subprocess.Popen(
-            [sys.executable, str(LOCAL_CARGO), "build"],
-            env=self._base_env(TEST_JOB_ID="waiter", TEST_SLEEP_S="0.05"),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
+        waiter_stderr_file = self.tmp / "sigkill-waiter.stderr"
+        with waiter_stderr_file.open("w", encoding="utf-8") as waiter_err_fh:
+            waiter = subprocess.Popen(
+                [sys.executable, str(LOCAL_CARGO), "build"],
+                env=self._base_env(TEST_JOB_ID="waiter", TEST_SLEEP_S="0.05"),
+                stdout=subprocess.PIPE,
+                stderr=waiter_err_fh,
+                text=True,
+            )
         self.addCleanup(lambda: waiter.kill() if waiter.poll() is None else None)
-        time.sleep(0.15)
+        self._wait_for_file_contains(waiter_stderr_file, "waiting for build slot")
         self.assertIsNone(waiter.poll(), "3rd build must wait while both slots are held")
 
         # SIGKILL 杀死其中一个包装进程，内核必须立即回收 flock 槽位让等待者通过。
         os.kill(holders[0].pid, signal.SIGKILL)
         holders[0].wait(timeout=5)
 
-        _, stderr = waiter.communicate(timeout=5)
-        self.assertEqual(waiter.returncode, 0, stderr)
+        waiter.communicate(timeout=5)
+        self.assertEqual(waiter.returncode, 0, waiter_stderr_file.read_text(encoding="utf-8"))
         holders[1].terminate()
         holders[1].wait(timeout=5)
 
@@ -264,6 +269,1132 @@ pathlib.Path({str(daemon_pid_file)!r}).write_text(str(p.pid), encoding="utf-8")
                 TEST_JOB_ID="nested",
                 TEST_SLEEP_S="0.02",
                 AREAL_BUILD_SLOTS="1",
+            ),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def _pid_alive(self, pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+
+    def _wait_for_file(self, path: Path, timeout_s: float = 4.0) -> str:
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if path.exists():
+                content = path.read_text(encoding="utf-8").strip()
+                if content:
+                    return content
+            time.sleep(0.02)
+        self.fail(f"timed out waiting for non-empty file {path}")
+
+    def _wait_for_file_contains(self, path: Path, needle: str, timeout_s: float = 5.0) -> str:
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if path.exists():
+                content = path.read_text(encoding="utf-8", errors="replace")
+                if needle in content:
+                    return content
+            time.sleep(0.02)
+        actual = (
+            path.read_text(encoding="utf-8", errors="replace") if path.exists() else "<missing>"
+        )
+        self.fail(f"timed out waiting for {needle!r} in {path}; got: {actual!r}")
+
+    def _wait_until_pid_gone(self, pid: int, timeout_s: float = 4.0) -> None:
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if not self._pid_alive(pid):
+                return
+            time.sleep(0.02)
+        self.fail(f"process {pid} was still alive after {timeout_s}s")
+
+    def _spawn_tree_script(self, *, ignore_sigterm: bool = False) -> Path:
+        ignore_block = "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n" if ignore_sigterm else ""
+        grandchild_code = (
+            "import signal, time; "
+            + ("signal.signal(signal.SIGTERM, signal.SIG_IGN); " if ignore_sigterm else "")
+            + "time.sleep(30)"
+        )
+        return _write_executable(
+            self.tmp / ("tree_stubborn.py" if ignore_sigterm else "tree.py"),
+            f"""#!{sys.executable}
+import os, pathlib, signal, subprocess, sys, time
+{ignore_block}grandchild = subprocess.Popen([sys.executable, "-c", {grandchild_code!r}])
+info = pathlib.Path(sys.argv[1])
+tmp_info = info.with_suffix(".tmp")
+tmp_info.write_text(f"{{os.getpid()}} {{grandchild.pid}}\\n", encoding="utf-8")
+tmp_info.replace(info)
+time.sleep(30)
+""",
+        )
+
+    def test_timeout_and_command_summary_parsers(self):
+        mod = _load_local_cargo()
+        self.assertEqual(mod.parse_build_lock_timeout({}), 1500.0)
+        self.assertIsNone(mod.parse_build_lock_timeout({"AREAL_BUILD_LOCK_TIMEOUT_SECS": "0"}))
+        self.assertIsNone(mod.parse_build_lock_timeout({"AREAL_BUILD_LOCK_TIMEOUT_SECS": "0.0"}))
+        self.assertEqual(
+            mod.parse_build_lock_timeout({"AREAL_BUILD_LOCK_TIMEOUT_SECS": "45"}), 45.0
+        )
+        self.assertEqual(
+            mod.parse_build_lock_timeout({"AREAL_BUILD_LOCK_TIMEOUT_SECS": "0.25"}), 0.25
+        )
+        self.assertEqual(
+            mod.parse_build_lock_timeout({"AREAL_BUILD_LOCK_TIMEOUT_SECS": "-10"}), 1500.0
+        )
+        self.assertEqual(
+            mod.parse_build_lock_timeout({"AREAL_BUILD_LOCK_TIMEOUT_SECS": "invalid"}), 1500.0
+        )
+        self.assertEqual(
+            mod.parse_build_lock_timeout({"AREAL_BUILD_LOCK_TIMEOUT_SECS": "nan"}), 1500.0
+        )
+
+        long_cmd = ["cargo", "test", "-p", "a" * 160]
+        summary = mod.summarize_command(long_cmd)
+        self.assertLessEqual(len(summary), mod.MAX_CMD_SUMMARY_CHARS)
+        self.assertTrue(summary.endswith("..."))
+
+    def test_lock_holder_metadata_written_surfaced_on_wait_and_cleaned_on_release(self):
+        worktree_dir = self.tmp / "wt-telemetry-demo"
+        worktree_dir.mkdir()
+        release_file = self.tmp / "release.flag"
+        ready_file = self.tmp / "holder.ready"
+
+        holder_script = _write_executable(
+            self.tmp / "holder.py",
+            f"""#!{sys.executable}
+import pathlib, time
+pathlib.Path({str(ready_file)!r}).write_text("ready", encoding="utf-8")
+release = pathlib.Path({str(release_file)!r})
+while not release.exists():
+    time.sleep(0.02)
+""",
+        )
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                str(holder_script),
+                "--package",
+                "metadata-holder-check",
+                "--token",
+                "super-secret-value",
+            ],
+            cwd=worktree_dir,
+            env=self._base_env(AREAL_BUILD_SLOTS="1"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(lambda: holder.kill() if holder.poll() is None else None)
+        self._wait_for_file(ready_file)
+
+        slot_path = Path(f"{self.lock_prefix}.0")
+        meta = json.loads(slot_path.read_text(encoding="utf-8"))
+        self.assertEqual(meta["pid"], holder.pid)
+        self.assertIsInstance(meta["pgid"], int)
+        self.assertEqual(meta["ppid"], os.getpid())
+        self.assertEqual(meta["worktree"], "wt-telemetry-demo")
+        self.assertIsInstance(meta["started_at"], (int, float))
+        self.assertRegex(meta["started_at_iso"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertEqual(meta["cmd"], "lock-exec holder.py")
+        self.assertNotIn("metadata-holder-check", meta["cmd"])
+        self.assertNotIn("--token", meta["cmd"])
+        self.assertNotIn("super-secret-value", meta["cmd"])
+
+        waiter_stderr_file = self.tmp / "metadata-waiter.stderr"
+        with waiter_stderr_file.open("w", encoding="utf-8") as waiter_err_fh:
+            waiter = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(LOCAL_CARGO),
+                    "--lock-exec",
+                    "--",
+                    sys.executable,
+                    "-c",
+                    "print('waiter-done')",
+                ],
+                cwd=worktree_dir,
+                env=self._base_env(AREAL_BUILD_SLOTS="1"),
+                stdout=subprocess.PIPE,
+                stderr=waiter_err_fh,
+                text=True,
+            )
+        self.addCleanup(lambda: waiter.kill() if waiter.poll() is None else None)
+        self._wait_for_file_contains(waiter_stderr_file, "waiting for build slot")
+        self.assertIsNone(waiter.poll(), "waiter should block while single slot is held")
+
+        release_file.write_text("go", encoding="utf-8")
+        _, holder_err = holder.communicate(timeout=5)
+        self.assertEqual(holder.returncode, 0, holder_err)
+
+        waiter_out, _ = waiter.communicate(timeout=5)
+        waiter_err = waiter_stderr_file.read_text(encoding="utf-8")
+        self.assertEqual(waiter.returncode, 0, waiter_err)
+        self.assertEqual(waiter_out.strip(), "waiter-done")
+        self.assertIn("waiting for build slot", waiter_err)
+        self.assertIn(f"pid={holder.pid}", waiter_err)
+        self.assertIn("worktree=wt-telemetry-demo", waiter_err)
+        self.assertIn("elapsed=", waiter_err)
+        self.assertIn("lock-exec holder.py", waiter_err)
+        self.assertNotIn("metadata-holder-check", waiter_err)
+        self.assertNotIn("super-secret-value", waiter_err)
+
+        # 槽位释放后应清空元数据，避免残留过期持有者信息。
+        self.assertEqual(slot_path.read_text(encoding="utf-8"), "")
+
+    def test_signal_tears_down_entire_child_process_group_and_releases_lock(self):
+        for label, sig, ignore_sigterm in (
+            ("sigterm-clean", signal.SIGTERM, False),
+            ("sigterm-escalate-kill", signal.SIGTERM, True),
+            ("sighup-clean", signal.SIGHUP, False),
+        ):
+            with self.subTest(case=label):
+                pids_file = self.tmp / f"{label}.pids"
+                tree_script = self._spawn_tree_script(ignore_sigterm=ignore_sigterm)
+                wrapper = subprocess.Popen(
+                    [
+                        sys.executable,
+                        str(LOCAL_CARGO),
+                        "--lock-exec",
+                        "--",
+                        sys.executable,
+                        str(tree_script),
+                        str(pids_file),
+                    ],
+                    env=self._base_env(
+                        AREAL_BUILD_SLOTS="1",
+                        AREAL_BUILD_LOCK_GRACE_SECS="0.2",
+                    ),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                self.addCleanup(lambda p=wrapper: p.kill() if p.poll() is None else None)
+                child_pid, grandchild_pid = (
+                    int(tok) for tok in self._wait_for_file(pids_file).split()
+                )
+                self.addCleanup(
+                    lambda gp=grandchild_pid: (
+                        os.kill(gp, signal.SIGKILL) if self._pid_alive(gp) else None
+                    )
+                )
+
+                os.kill(wrapper.pid, sig)
+                _, stderr = wrapper.communicate(timeout=5)
+                self.assertEqual(wrapper.returncode, 128 + sig, stderr)
+                self._wait_until_pid_gone(child_pid)
+                self._wait_until_pid_gone(grandchild_pid)
+                self.assertEqual(
+                    Path(f"{self.lock_prefix}.0").read_text(encoding="utf-8"),
+                    "",
+                )
+
+                # 槽位必须已释放，新调用可立刻执行。
+                followup = subprocess.run(
+                    [
+                        sys.executable,
+                        str(LOCAL_CARGO),
+                        "--lock-exec",
+                        "--",
+                        sys.executable,
+                        "-c",
+                        "print('slot-free')",
+                    ],
+                    env=self._base_env(AREAL_BUILD_SLOTS="1"),
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                self.assertEqual(followup.returncode, 0, followup.stderr)
+                self.assertEqual(followup.stdout.strip(), "slot-free")
+
+    def test_timeout_tears_down_child_group_and_zero_disables_timeout(self):
+        pids_file = self.tmp / "timeout.pids"
+        tree_script = self._spawn_tree_script(ignore_sigterm=False)
+        started = time.monotonic()
+        wrapper = subprocess.Popen(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                str(tree_script),
+                str(pids_file),
+            ],
+            env=self._base_env(
+                AREAL_BUILD_SLOTS="1",
+                AREAL_BUILD_LOCK_TIMEOUT_SECS="0.3",
+                AREAL_BUILD_LOCK_GRACE_SECS="0.2",
+            ),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(lambda: wrapper.kill() if wrapper.poll() is None else None)
+        child_pid, grandchild_pid = (int(tok) for tok in self._wait_for_file(pids_file).split())
+        self.addCleanup(
+            lambda: (
+                os.kill(grandchild_pid, signal.SIGKILL) if self._pid_alive(grandchild_pid) else None
+            )
+        )
+
+        _, stderr = wrapper.communicate(timeout=5)
+        elapsed = time.monotonic() - started
+        self.assertEqual(wrapper.returncode, 124, stderr)
+        self.assertLess(elapsed, 3.0)
+        self.assertIn("timed out", stderr)
+        self.assertIn("AREAL_BUILD_LOCK_TIMEOUT_SECS=0", stderr)
+        self._wait_until_pid_gone(child_pid)
+        self._wait_until_pid_gone(grandchild_pid)
+        self.assertEqual(Path(f"{self.lock_prefix}.0").read_text(encoding="utf-8"), "")
+
+        # AREAL_BUILD_LOCK_TIMEOUT_SECS=0 关闭超时上限，短任务正常退出。
+        disabled = subprocess.run(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                "-c",
+                "import time; time.sleep(0.2); print('completed')",
+            ],
+            env=self._base_env(
+                AREAL_BUILD_SLOTS="1",
+                AREAL_BUILD_LOCK_TIMEOUT_SECS="0",
+            ),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(disabled.returncode, 0, disabled.stderr)
+        self.assertEqual(disabled.stdout.strip(), "completed")
+
+    def test_orphan_parent_death_tears_down_child_group_and_releases_lock(self):
+        pids_file = self.tmp / "orphan.pids"
+        wrapper_pid_file = self.tmp / "orphan_wrapper.pid"
+        wrapper_stderr_file = self.tmp / "orphan_wrapper.stderr"
+        tree_script = self._spawn_tree_script(ignore_sigterm=False)
+        launcher_script = _write_executable(
+            self.tmp / "launcher.py",
+            f"""#!{sys.executable}
+import pathlib, subprocess, sys, time
+with open({str(wrapper_stderr_file)!r}, "w", encoding="utf-8") as err_fh:
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            {str(LOCAL_CARGO)!r},
+            "--lock-exec",
+            "--",
+            sys.executable,
+            {str(tree_script)!r},
+            {str(pids_file)!r},
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=err_fh,
+    )
+    pathlib.Path({str(wrapper_pid_file)!r}).write_text(str(proc.pid), encoding="utf-8")
+    time.sleep(30)
+""",
+        )
+        launcher = subprocess.Popen(
+            [sys.executable, str(launcher_script)],
+            env=self._base_env(
+                AREAL_BUILD_SLOTS="1",
+                AREAL_BUILD_LOCK_GRACE_SECS="0.2",
+            ),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(lambda: launcher.kill() if launcher.poll() is None else None)
+        wrapper_pid = int(self._wait_for_file(wrapper_pid_file))
+        child_pid, grandchild_pid = (int(tok) for tok in self._wait_for_file(pids_file).split())
+        self.addCleanup(
+            lambda: [
+                os.kill(pid, signal.SIGKILL)
+                for pid in (wrapper_pid, child_pid, grandchild_pid)
+                if self._pid_alive(pid)
+            ]
+        )
+
+        # 模拟上层 worker 异常崩溃（SIGKILL），local-cargo 成为孤儿后必须自动清理并释放槽位。
+        os.kill(launcher.pid, signal.SIGKILL)
+        launcher.wait(timeout=5)
+
+        self._wait_until_pid_gone(wrapper_pid)
+        self._wait_until_pid_gone(child_pid)
+        self._wait_until_pid_gone(grandchild_pid)
+        stderr_text = wrapper_stderr_file.read_text(encoding="utf-8")
+        self.assertIn("invoking parent", stderr_text)
+        self.assertEqual(Path(f"{self.lock_prefix}.0").read_text(encoding="utf-8"), "")
+
+        followup = subprocess.run(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                "-c",
+                "print('recovered')",
+            ],
+            env=self._base_env(AREAL_BUILD_SLOTS="1"),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(followup.returncode, 0, followup.stderr)
+        self.assertEqual(followup.stdout.strip(), "recovered")
+
+    def test_lock_exec_preserves_normal_and_nonzero_exit_codes(self):
+        for label, extra_env, exit_code in (
+            ("locked-zero", {}, 0),
+            ("locked-nonzero", {}, 42),
+            ("unlocked-nonzero", {"AREAL_BUILD_LOCK": "0"}, 7),
+        ):
+            with self.subTest(case=label):
+                res = subprocess.run(
+                    [
+                        sys.executable,
+                        str(LOCAL_CARGO),
+                        "--lock-exec",
+                        "--",
+                        sys.executable,
+                        "-c",
+                        f"import sys; print('code={exit_code}'); sys.exit({exit_code})",
+                    ],
+                    env=self._base_env(AREAL_BUILD_SLOTS="1", **extra_env),
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, exit_code, res.stderr)
+                self.assertEqual(res.stdout.strip(), f"code={exit_code}")
+
+    def test_broken_stderr_pipe_still_tears_down_process_group_on_signal_timeout_and_orphan(self):
+        tree_script = self._spawn_tree_script(ignore_sigterm=False)
+
+        # 1) SIGTERM + closed stderr pipe
+        pids_sig = self.tmp / "broken-pipe-sig.pids"
+        wrapper_sig = subprocess.Popen(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                str(tree_script),
+                str(pids_sig),
+            ],
+            env=self._base_env(AREAL_BUILD_SLOTS="1", AREAL_BUILD_LOCK_GRACE_SECS="0.2"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        self.addCleanup(lambda: wrapper_sig.kill() if wrapper_sig.poll() is None else None)
+        child_pid, grandchild_pid = (int(tok) for tok in self._wait_for_file(pids_sig).split())
+        self.addCleanup(
+            lambda: [
+                os.kill(pid, signal.SIGKILL)
+                for pid in (child_pid, grandchild_pid)
+                if self._pid_alive(pid)
+            ]
+        )
+        assert wrapper_sig.stderr is not None
+        wrapper_sig.stderr.close()
+        os.kill(wrapper_sig.pid, signal.SIGTERM)
+        self.assertEqual(wrapper_sig.wait(timeout=5), 128 + signal.SIGTERM)
+        self._wait_until_pid_gone(child_pid)
+        self._wait_until_pid_gone(grandchild_pid)
+
+        # 2) Timeout + closed stderr pipe
+        pids_to = self.tmp / "broken-pipe-timeout.pids"
+        wrapper_to = subprocess.Popen(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                str(tree_script),
+                str(pids_to),
+            ],
+            env=self._base_env(
+                AREAL_BUILD_SLOTS="1",
+                AREAL_BUILD_LOCK_TIMEOUT_SECS="0.3",
+                AREAL_BUILD_LOCK_GRACE_SECS="0.2",
+            ),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        self.addCleanup(lambda: wrapper_to.kill() if wrapper_to.poll() is None else None)
+        to_child, to_grandchild = (int(tok) for tok in self._wait_for_file(pids_to).split())
+        self.addCleanup(
+            lambda: [
+                os.kill(pid, signal.SIGKILL)
+                for pid in (to_child, to_grandchild)
+                if self._pid_alive(pid)
+            ]
+        )
+        assert wrapper_to.stderr is not None
+        wrapper_to.stderr.close()
+        self.assertEqual(wrapper_to.wait(timeout=5), 124)
+        self._wait_until_pid_gone(to_child)
+        self._wait_until_pid_gone(to_grandchild)
+
+        # 3) Parent-death + closed stderr pipe
+        pids_orphan = self.tmp / "broken-pipe-orphan.pids"
+        wrapper_pid_file = self.tmp / "broken-pipe-orphan-wrapper.pid"
+        launcher_script = _write_executable(
+            self.tmp / "broken_pipe_launcher.py",
+            f"""#!{sys.executable}
+import pathlib, subprocess, sys, time
+proc = subprocess.Popen(
+    [
+        sys.executable,
+        {str(LOCAL_CARGO)!r},
+        "--lock-exec",
+        "--",
+        sys.executable,
+        {str(tree_script)!r},
+        {str(pids_orphan)!r},
+    ],
+    stdout=subprocess.DEVNULL,
+    stderr=subprocess.PIPE,
+)
+assert proc.stderr is not None
+proc.stderr.close()
+pathlib.Path({str(wrapper_pid_file)!r}).write_text(str(proc.pid), encoding="utf-8")
+time.sleep(30)
+""",
+        )
+        launcher = subprocess.Popen(
+            [sys.executable, str(launcher_script)],
+            env=self._base_env(AREAL_BUILD_SLOTS="1", AREAL_BUILD_LOCK_GRACE_SECS="0.2"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(lambda: launcher.kill() if launcher.poll() is None else None)
+        orphan_wrapper_pid = int(self._wait_for_file(wrapper_pid_file))
+        orphan_child, orphan_grandchild = (
+            int(tok) for tok in self._wait_for_file(pids_orphan).split()
+        )
+        self.addCleanup(
+            lambda: [
+                os.kill(pid, signal.SIGKILL)
+                for pid in (orphan_wrapper_pid, orphan_child, orphan_grandchild)
+                if self._pid_alive(pid)
+            ]
+        )
+        os.kill(launcher.pid, signal.SIGKILL)
+        launcher.wait(timeout=5)
+        self._wait_until_pid_gone(orphan_wrapper_pid)
+        self._wait_until_pid_gone(orphan_child)
+        self._wait_until_pid_gone(orphan_grandchild)
+
+        # 槽位必须保持可用且元数据已清理。
+        followup = subprocess.run(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                "-c",
+                "print('ok-after-broken-pipe')",
+            ],
+            env=self._base_env(AREAL_BUILD_SLOTS="1"),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(followup.returncode, 0, followup.stderr)
+        self.assertEqual(followup.stdout.strip(), "ok-after-broken-pipe")
+
+    def test_surviving_grandchild_reaped_on_direct_child_exit_and_stdin_eof_orphan(self):
+        # 1) 直接子进程正常退出 0 时，同进程组内残留孙进程也必须在释放槽位前被回收。
+        normal_gc_pid_file = self.tmp / "normal-exit-gc.pid"
+        spawner = _write_executable(
+            self.tmp / "spawn_and_exit.py",
+            f"""#!{sys.executable}
+import pathlib, subprocess, sys
+gc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+pathlib.Path({str(normal_gc_pid_file)!r}).write_text(str(gc.pid), encoding="utf-8")
+""",
+        )
+        res = subprocess.run(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                str(spawner),
+            ],
+            env=self._base_env(AREAL_BUILD_SLOTS="1", AREAL_BUILD_LOCK_GRACE_SECS="0.2"),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        normal_gc_pid = int(normal_gc_pid_file.read_text(encoding="utf-8").strip())
+        self.addCleanup(
+            lambda: (
+                os.kill(normal_gc_pid, signal.SIGKILL) if self._pid_alive(normal_gc_pid) else None
+            )
+        )
+        self._wait_until_pid_gone(normal_gc_pid, timeout_s=1.0)
+
+        # 2) 持有 stdin 写端的父进程被 SIGKILL 后，子进程因 EOF 退出 0，同组孙进程仍必须被回收。
+        eof_pids_file = self.tmp / "stdin-eof.pids"
+        eof_wrapper_pid_file = self.tmp / "stdin-eof-wrapper.pid"
+        eof_child_script = _write_executable(
+            self.tmp / "stdin_eof_child.py",
+            f"""#!{sys.executable}
+import os, pathlib, subprocess, sys
+gc = subprocess.Popen(
+    [sys.executable, "-c", "import time; time.sleep(30)"],
+    stdin=subprocess.DEVNULL,
+)
+info = pathlib.Path({str(eof_pids_file)!r})
+tmp_info = info.with_suffix(".tmp")
+tmp_info.write_text(f"{{os.getpid()}} {{gc.pid}}\\n", encoding="utf-8")
+tmp_info.replace(info)
+sys.stdin.read()
+sys.exit(0)
+""",
+        )
+        eof_launcher_script = _write_executable(
+            self.tmp / "stdin_eof_launcher.py",
+            f"""#!{sys.executable}
+import pathlib, subprocess, sys, time
+proc = subprocess.Popen(
+    [
+        sys.executable,
+        {str(LOCAL_CARGO)!r},
+        "--lock-exec",
+        "--",
+        sys.executable,
+        {str(eof_child_script)!r},
+    ],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.DEVNULL,
+    stderr=subprocess.DEVNULL,
+)
+pathlib.Path({str(eof_wrapper_pid_file)!r}).write_text(str(proc.pid), encoding="utf-8")
+time.sleep(30)
+""",
+        )
+        launcher = subprocess.Popen(
+            [sys.executable, str(eof_launcher_script)],
+            env=self._base_env(AREAL_BUILD_SLOTS="1", AREAL_BUILD_LOCK_GRACE_SECS="0.2"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(lambda: launcher.kill() if launcher.poll() is None else None)
+        wrapper_pid = int(self._wait_for_file(eof_wrapper_pid_file))
+        child_pid, gc_pid = (int(tok) for tok in self._wait_for_file(eof_pids_file).split())
+        self.addCleanup(
+            lambda: [
+                os.kill(pid, signal.SIGKILL)
+                for pid in (wrapper_pid, child_pid, gc_pid)
+                if self._pid_alive(pid)
+            ]
+        )
+        os.kill(launcher.pid, signal.SIGKILL)
+        launcher.wait(timeout=5)
+        self._wait_until_pid_gone(wrapper_pid)
+        self._wait_until_pid_gone(child_pid)
+        self._wait_until_pid_gone(gc_pid)
+
+    def test_tight_timeout_deadline_enforced_near_poll_boundary(self):
+        res = subprocess.run(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                "-c",
+                "import time; time.sleep(0.28)",
+            ],
+            env=self._base_env(
+                AREAL_BUILD_SLOTS="1",
+                AREAL_BUILD_LOCK_TIMEOUT_SECS="0.21",
+                AREAL_BUILD_LOCK_GRACE_SECS="0.2",
+            ),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 124, res.stderr)
+        self.assertIn("timed out", res.stderr)
+
+    def test_lock_and_metadata_paths_reject_hardlinks_fifos_symlinks_and_non_private_files(self):
+        mod = _load_local_cargo()
+
+        # 1) Hardlink at slot path must never truncate the linked victim file.
+        victim = self.tmp / "victim.txt"
+        victim.write_text("do-not-truncate", encoding="utf-8")
+        victim.chmod(0o600)
+        slot_path = Path(f"{self.lock_prefix}.0")
+        os.link(victim, slot_path)
+        self.assertIsNone(mod.read_slot_metadata(str(slot_path)))
+        with victim.open("r+b") as fh:
+            mod._write_slot_metadata(fh.fileno(), {"pid": 1})
+            mod._clear_slot_metadata(fh.fileno())
+        self.assertEqual(victim.read_text(encoding="utf-8"), "do-not-truncate")
+
+        res_hardlink = subprocess.run(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                "-c",
+                "print('hardlink-safe')",
+            ],
+            env=self._base_env(AREAL_BUILD_SLOTS="1"),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(res_hardlink.returncode, 0, res_hardlink.stderr)
+        self.assertEqual(res_hardlink.stdout.strip(), "hardlink-safe")
+        self.assertIn("build semaphore unavailable", res_hardlink.stderr)
+        self.assertEqual(victim.read_text(encoding="utf-8"), "do-not-truncate")
+        slot_path.unlink()
+
+        # 2) FIFO at slot or queue path must never hang open() or read_slot_metadata().
+        for label, suffix in (("slot-fifo", ".0"), ("queue-fifo", ".queue")):
+            with self.subTest(case=label):
+                fifo_prefix = str(self.tmp / f"{label}.lock")
+                fifo_path = Path(f"{fifo_prefix}{suffix}")
+                os.mkfifo(fifo_path, 0o600)
+                started = time.monotonic()
+                self.assertIsNone(mod.read_slot_metadata(str(fifo_path)))
+                res_fifo = subprocess.run(
+                    [
+                        sys.executable,
+                        str(LOCAL_CARGO),
+                        "--lock-exec",
+                        "--",
+                        sys.executable,
+                        "-c",
+                        "print('fifo-no-hang')",
+                    ],
+                    env=self._base_env(AREAL_BUILD_SLOTS="1", AREAL_BUILD_LOCK_PREFIX=fifo_prefix),
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                self.assertLess(time.monotonic() - started, 3.0)
+                self.assertEqual(res_fifo.returncode, 0, res_fifo.stderr)
+                self.assertEqual(res_fifo.stdout.strip(), "fifo-no-hang")
+                self.assertIn("build semaphore unavailable", res_fifo.stderr)
+
+        # 3) Symlink and non-private (0o644) regular files are rejected without truncation.
+        sym_target = self.tmp / "sym-target.txt"
+        sym_target.write_text("keep-symlink-target", encoding="utf-8")
+        sym_target.chmod(0o600)
+        sym_prefix = str(self.tmp / "sym.lock")
+        os.symlink(sym_target, f"{sym_prefix}.0")
+        self.assertIsNone(mod.read_slot_metadata(f"{sym_prefix}.0"))
+        res_sym = subprocess.run(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                "-c",
+                "print('sym-safe')",
+            ],
+            env=self._base_env(AREAL_BUILD_SLOTS="1", AREAL_BUILD_LOCK_PREFIX=sym_prefix),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(res_sym.returncode, 0, res_sym.stderr)
+        self.assertEqual(sym_target.read_text(encoding="utf-8"), "keep-symlink-target")
+
+        world_readable = self.tmp / "world-readable.lock.0"
+        world_readable.write_text('{"pid":123}\n', encoding="utf-8")
+        world_readable.chmod(0o644)
+        self.assertIsNone(mod.read_slot_metadata(str(world_readable)))
+
+    def test_command_summary_sanitization_and_non_utf8_posix_args(self):
+        mod = _load_local_cargo()
+        cargo_summary = mod.summarize_command(
+            [
+                "/usr/local/bin/cargo",
+                "publish",
+                "--package",
+                "areal-core",
+                "--token",
+                "secret-tok-1",
+                "--api-key=secret-tok-2",
+                "-H",
+                "Authorization: Bearer secret-tok-3",
+                "-tsecret-tok-4",
+                "API_KEY=secret-tok-5",
+                "https://user:pass@example.com/private?token=secret-tok-6",
+            ],
+            max_len=300,
+        )
+        self.assertEqual(cargo_summary, "cargo publish -p areal-core")
+        self.assertEqual(
+            mod.summarize_command(["cargo", "test", "-p", "--sampleValue"]),
+            "cargo test",
+        )
+        self.assertEqual(
+            mod.summarize_command(["cargo", "+nightly", "clippy", "--all-targets", "-p", "foo"]),
+            "cargo clippy -p foo",
+        )
+        self.assertEqual(
+            mod.summarize_command(["cargo", "test", "--", "-p", "not-a-package"]),
+            "cargo test",
+        )
+
+        # --lock-exec 模式严格白名单：仅允许安全 basename 及极少数受控工具子命令。
+        self.assertEqual(
+            mod.summarize_command(["uploader", "--token", "--sampleValue"], lock_exec=True),
+            "lock-exec uploader",
+        )
+        self.assertEqual(
+            mod.summarize_command(["docker", "login", "-p", "sampleValue"], lock_exec=True),
+            "lock-exec docker",
+        )
+        self.assertEqual(
+            mod.summarize_command(
+                ["/bin/bash", "scripts/nsh.sh", "test", "--token", "secret"], lock_exec=True
+            ),
+            "lock-exec nsh.sh test",
+        )
+        self.assertEqual(
+            mod.summarize_command(
+                ["/usr/bin/python3", "scripts/tool.py", "--api-key", "secret"], lock_exec=True
+            ),
+            "lock-exec tool.py",
+        )
+        self.assertEqual(
+            mod.summarize_command(["/usr/bin/python3", "-c", "secret.py"], lock_exec=True),
+            "lock-exec python3",
+        )
+        self.assertEqual(
+            mod.summarize_command(["npm", "run", "dev", "--", "--token", "secret"], lock_exec=True),
+            "lock-exec npm run",
+        )
+        self.assertEqual(
+            mod.summarize_command(["cargo", "publish", "--token", "secret-tok-1"], lock_exec=True),
+            "lock-exec cargo",
+        )
+
+        # POSIX non-UTF-8 原始参数（0xff -> surrogateescape \udcff）不得触发 UnicodeEncodeError。
+        raw_non_utf8 = os.fsdecode(b"arg-\xff-end")
+        meta = mod.build_slot_metadata(["cargo", "test", "--", raw_non_utf8])
+        slot_file = self.tmp / "non-utf8.lock.0"
+        fd = os.open(str(slot_file), os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            mod._write_slot_metadata(fd, meta)
+        finally:
+            os.close(fd)
+        raw_bytes = slot_file.read_bytes()
+        raw_bytes.decode("ascii")
+        parsed = mod.read_slot_metadata(str(slot_file))
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(parsed["cmd"], "cargo test")
+
+        # 端到端子进程传入非 UTF-8 字节参数，正常通过不崩溃。
+        res = subprocess.run(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                "-c",
+                "import sys; print(len(sys.argv))",
+                raw_non_utf8,
+            ],
+            env=self._base_env(AREAL_BUILD_SLOTS="1"),
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.strip(), b"2")
+
+    def _make_full_blocking_pipe(self) -> tuple[int, int]:
+        r_fd, w_fd = os.pipe()
+        orig_flags = fcntl.fcntl(w_fd, fcntl.F_GETFL)
+        fcntl.fcntl(w_fd, fcntl.F_SETFL, orig_flags | os.O_NONBLOCK)
+        written_total = 0
+        chunk = b"x" * 4096
+        try:
+            while True:
+                written_total += os.write(w_fd, chunk)
+        except BlockingIOError:
+            pass
+        finally:
+            fcntl.fcntl(w_fd, fcntl.F_SETFL, orig_flags)
+        self.assertGreaterEqual(written_total, 65536)
+        return r_fd, w_fd
+
+    def test_full_stderr_pipe_does_not_block_teardown_or_hold_flock(self):
+        tree_script = self._spawn_tree_script(ignore_sigterm=False)
+
+        for label, mode in (("timeout", "timeout"), ("sigterm", "sigterm")):
+            with self.subTest(case=label):
+                r_fd, w_fd = self._make_full_blocking_pipe()
+                self.addCleanup(lambda fd=r_fd: os.close(fd))
+                pids_file = self.tmp / f"full-pipe-{label}.pids"
+                extra_env = {"AREAL_BUILD_SLOTS": "1", "AREAL_BUILD_LOCK_GRACE_SECS": "0.15"}
+                if mode == "timeout":
+                    extra_env["AREAL_BUILD_LOCK_TIMEOUT_SECS"] = "0.5"
+                started = time.monotonic()
+                wrapper = subprocess.Popen(
+                    [
+                        sys.executable,
+                        str(LOCAL_CARGO),
+                        "--lock-exec",
+                        "--",
+                        sys.executable,
+                        str(tree_script),
+                        str(pids_file),
+                    ],
+                    env=self._base_env(**extra_env),
+                    stdout=subprocess.DEVNULL,
+                    stderr=w_fd,
+                )
+                os.close(w_fd)
+                self.addCleanup(lambda p=wrapper: p.kill() if p.poll() is None else None)
+                child_pid, grandchild_pid = (
+                    int(tok) for tok in self._wait_for_file(pids_file).split()
+                )
+                self.addCleanup(
+                    lambda c=child_pid, g=grandchild_pid: [
+                        os.kill(pid, signal.SIGKILL) for pid in (c, g) if self._pid_alive(pid)
+                    ]
+                )
+                if mode == "sigterm":
+                    os.kill(wrapper.pid, signal.SIGTERM)
+
+                # 在绝不排空 stderr 管道的前提下，wrapper 必须立刻退出且释放 flock。
+                exit_code = wrapper.wait(timeout=3.0)
+                elapsed = time.monotonic() - started
+                expected_rc = 124 if mode == "timeout" else (128 + signal.SIGTERM)
+                self.assertEqual(exit_code, expected_rc)
+                self.assertLess(elapsed, 2.5)
+                self._wait_until_pid_gone(child_pid)
+                self._wait_until_pid_gone(grandchild_pid)
+                self.assertEqual(Path(f"{self.lock_prefix}.0").read_text(encoding="utf-8"), "")
+
+                followup = subprocess.run(
+                    [
+                        sys.executable,
+                        str(LOCAL_CARGO),
+                        "--lock-exec",
+                        "--",
+                        sys.executable,
+                        "-c",
+                        "print('slot-free-after-full-pipe')",
+                    ],
+                    env=self._base_env(AREAL_BUILD_SLOTS="1"),
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                self.assertEqual(followup.returncode, 0, followup.stderr)
+                self.assertEqual(followup.stdout.strip(), "slot-free-after-full-pipe")
+
+        # 确定性验证：触发超时诊断写 stderr 时，flock 与槽位元数据已提前释放清空。
+        mod = _load_local_cargo()
+        slot_path = Path(f"{self.lock_prefix}.0")
+        observed: list[tuple[bool, str, str]] = []
+
+        def _probe_write_stderr(message: str) -> None:
+            fd = os.open(str(slot_path), os.O_RDWR)
+            try:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    lock_free = True
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    lock_free = False
+            finally:
+                os.close(fd)
+            observed.append((lock_free, slot_path.read_text(encoding="utf-8"), message))
+
+        test_env = self._base_env(
+            AREAL_BUILD_SLOTS="1",
+            AREAL_BUILD_LOCK_TIMEOUT_SECS="0.15",
+            AREAL_BUILD_LOCK_GRACE_SECS="0.1",
+        )
+        with (
+            mock.patch.dict(os.environ, test_env, clear=False),
+            mock.patch.object(mod, "_write_stderr", side_effect=_probe_write_stderr),
+        ):
+            rc = mod._run_locked_command(
+                [sys.executable, "-c", "import time; time.sleep(2)"],
+                lock_exec=True,
+            )
+        self.assertEqual(rc, 124)
+        self.assertEqual(len(observed), 1)
+        lock_free, meta_contents, diag_msg = observed[0]
+        self.assertTrue(lock_free, "flock must already be released before teardown stderr write")
+        self.assertEqual(meta_contents, "")
+        self.assertIn("timed out", diag_msg)
+
+    def test_lock_exec_never_leaks_credentials_to_metadata_or_stderr(self):
+        cases = (
+            ("uploader", ["uploader", "--token", "--sampleValue"], "lock-exec uploader"),
+            ("docker", ["docker", "login", "-p", "sampleValue"], "lock-exec docker"),
+        )
+        for tool_name, cmd_args, expected_summary in cases:
+            with self.subTest(tool=tool_name):
+                ready_file = self.tmp / f"{tool_name}.ready"
+                _write_executable(
+                    self.bin_dir / tool_name,
+                    f"#!/bin/sh\nprintf 'ready\\n' > '{ready_file}'\nexec /bin/sleep 30\n",
+                )
+                holder = subprocess.Popen(
+                    [sys.executable, str(LOCAL_CARGO), "--lock-exec", "--", *cmd_args],
+                    env=self._base_env(
+                        AREAL_BUILD_SLOTS="1",
+                        AREAL_BUILD_LOCK_GRACE_SECS="0.15",
+                    ),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+
+                def _cleanup_proc(proc: subprocess.Popen[str]) -> None:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                    for stream in (proc.stdout, proc.stderr):
+                        if stream is not None:
+                            stream.close()
+
+                self.addCleanup(_cleanup_proc, holder)
+                self._wait_for_file(ready_file, timeout_s=8.0)
+
+                slot_path = Path(f"{self.lock_prefix}.0")
+                raw_meta = slot_path.read_text(encoding="utf-8")
+                meta = json.loads(raw_meta)
+                self.assertEqual(meta["cmd"], expected_summary)
+                for forbidden in ("--sampleValue", "sampleValue", "--token", " -p "):
+                    self.assertNotIn(forbidden, raw_meta)
+
+                waiter_stderr_file = self.tmp / f"{tool_name}-waiter.stderr"
+                with waiter_stderr_file.open("w", encoding="utf-8") as err_fh:
+                    waiter = subprocess.Popen(
+                        [
+                            sys.executable,
+                            str(LOCAL_CARGO),
+                            "--lock-exec",
+                            "--",
+                            sys.executable,
+                            "-c",
+                            "print('ok')",
+                        ],
+                        env=self._base_env(AREAL_BUILD_SLOTS="1"),
+                        stdout=subprocess.PIPE,
+                        stderr=err_fh,
+                        text=True,
+                    )
+                self.addCleanup(_cleanup_proc, waiter)
+                self._wait_for_file_contains(waiter_stderr_file, "waiting for build slot")
+
+                # 终止持有者以触发持有者 teardown stderr，验证持有者与等待者 stderr 均无泄漏。
+                os.kill(holder.pid, signal.SIGTERM)
+                _, holder_err = holder.communicate(timeout=5)
+                self.assertEqual(holder.returncode, 128 + signal.SIGTERM, holder_err)
+
+                waiter_out, _ = waiter.communicate(timeout=5)
+                waiter_err = waiter_stderr_file.read_text(encoding="utf-8")
+                self.assertEqual(waiter.returncode, 0, waiter_err)
+                self.assertEqual(waiter_out.strip(), "ok")
+
+                for stderr_text in (holder_err, waiter_err):
+                    self.assertIn(expected_summary, stderr_text)
+                    self.assertNotIn("--sampleValue", stderr_text)
+                    self.assertNotIn("sampleValue", stderr_text)
+
+    def test_child_finishing_before_timeout_wakes_immediately_without_spurious_124(self):
+        mod = _load_local_cargo()
+        # 即使 poll_interval_s 很大，proc.wait(timeout=...) 也应在子进程退出时立刻唤醒并返 0。
+        sleep_cmd = (
+            ["/bin/sleep", "0.08"]
+            if Path("/bin/sleep").exists()
+            else [sys.executable, "-c", "import time; time.sleep(0.08)"]
+        )
+        started = time.monotonic()
+        rc, diag = mod._run_with_forwarded_signals(
+            sleep_cmd,
+            self._base_env(
+                AREAL_BUILD_SLOTS="1",
+                AREAL_BUILD_LOCK_TIMEOUT_SECS="0.35",
+            ),
+            lock_exec=True,
+            poll_interval_s=2.0,
+        )
+        elapsed = time.monotonic() - started
+        self.assertEqual(rc, 0, diag)
+        self.assertIsNone(diag)
+        self.assertLess(elapsed, 0.35)
+
+        # 跨过 0.2s 边界但早于超时上限结束的子进程不得因粗粒度 sleep 误判为 124。
+        sleep_past_200ms_cmd = (
+            ["/bin/sleep", "0.22"]
+            if Path("/bin/sleep").exists()
+            else [sys.executable, "-c", "import time; time.sleep(0.22)"]
+        )
+        rc2, diag2 = mod._run_with_forwarded_signals(
+            sleep_past_200ms_cmd,
+            self._base_env(
+                AREAL_BUILD_SLOTS="1",
+                AREAL_BUILD_LOCK_TIMEOUT_SECS="0.35",
+            ),
+            lock_exec=True,
+            poll_interval_s=0.5,
+        )
+        self.assertEqual(rc2, 0, diag2)
+        self.assertIsNone(diag2)
+
+        # 端到端 CLI 验证：0.08s 子进程在 0.35s 超时下正常退出 0。
+        res = subprocess.run(
+            [sys.executable, str(LOCAL_CARGO), "--lock-exec", "--", *sleep_cmd],
+            env=self._base_env(
+                AREAL_BUILD_SLOTS="1",
+                AREAL_BUILD_LOCK_TIMEOUT_SECS="0.35",
             ),
             capture_output=True,
             text=True,
