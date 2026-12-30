@@ -562,7 +562,7 @@ pub(crate) fn format_pre_queue_error(err: PreQueueError, with_version: bool) -> 
     }
 }
 
-pub(crate) async fn dispatch_prepare_mutation(
+pub(crate) fn dispatch_prepare_mutation(
     spec: &DomainMethodSpec,
     raw_params: &Value,
 ) -> Result<(Value, Value), DomainHandlerError> {

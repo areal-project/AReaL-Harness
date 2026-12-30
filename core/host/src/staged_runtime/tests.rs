@@ -815,14 +815,27 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
     );
     let home = storage::prepare_host_home(&base.join("upgrade"))?;
 
-    // 2. Start standalone older un-staged Host (`0.1.0`) from `OlderApp.app/Contents/Resources/areal-core/bin/areal`.
-    let mut bundled_child = tokio::process::Command::new(&bundled_exe)
-        .args([
+    // The optional release fixture is the arm64 executable extracted from gui-v0.1.44.
+    // The ordinary offline suite still exercises both layout transitions in subprocesses.
+    let mut command = tokio::process::Command::new(&bundled_exe);
+    let previous_version = if let Some(pin) = std::env::var_os("AREAL_TEST_C2_BUNDLED_HOST") {
+        let pin = PathBuf::from(pin);
+        let digest = "19463a802a9049d275411433c882bd0054bdab13d037bbd76a57d7cf46d04d77";
+        fs::remove_file(&bundled_exe)?;
+        fs::copy(pin, &bundled_exe)?;
+        assert_eq!(storage::file_digest(&bundled_exe)?, digest);
+        command.args(["host", "run"]);
+        "0.1.44"
+    } else {
+        command.args([
             "--exact",
             "staged_runtime::tests::c2_host_entry",
             "--ignored",
             "--nocapture",
-        ])
+        ]);
+        "0.1.0"
+    };
+    let mut bundled_child = command
         .env_clear()
         .env("HOME", &base)
         .env("AREAL_HARNESS_HOME", &home)
@@ -841,7 +854,7 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
     })
     .await??;
     let old_id = old_client.identity().clone();
-    assert_eq!(old_id.executable_version, "0.1.0");
+    assert_eq!(old_id.executable_version, previous_version);
     let old_hello = old_client.lifecycle_hello().await?;
     assert_eq!(old_hello["stagedRuntime"], false);
 

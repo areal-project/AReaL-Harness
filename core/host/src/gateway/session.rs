@@ -3289,7 +3289,7 @@ impl Session {
                             );
                         }
                         let (canonical_params, safe_target) =
-                            match dispatch_prepare_mutation(spec, &resolved.params).await {
+                            match dispatch_prepare_mutation(spec, &resolved.params) {
                                 Ok(pair) => pair,
                                 Err(DomainHandlerError::Rejected { code, message }) => {
                                     return err_reply(
@@ -3351,9 +3351,24 @@ impl Session {
                             required_grant: spec.required_grant,
                             execution_identity: exec_id,
                         };
-                        match admit_domain_mutation(&self.host, effective_read_only, &key, &binding)
-                            .await
+                        let admission =
+                            admit_domain_mutation(&self.host, effective_read_only, &key, &binding)
+                                .await;
+                        // A duplicate or conflict reveals prior journal activity just like a receipt.
+                        // Newly admitted requests also need a durable rejection if authority changed.
+                        if !matches!(admission, Ok(DomainAdmissionOutcome::Admitted))
+                            && let Err(err) = self.recheck_domain_fence(
+                                &fence,
+                                surface,
+                                native_owner_live,
+                                spec.surfaces,
+                                spec.required_grant,
+                            )
                         {
+                            let (code, msg, reason) = Self::map_domain_auth_error(&err);
+                            return err_reply(code, msg, reason.as_deref(), cmd_id, Some(true));
+                        }
+                        match admission {
                             Ok(DomainAdmissionOutcome::Conflict) => {
                                 return err_reply(
                                     "CONFLICT",
@@ -3512,6 +3527,22 @@ impl Session {
                                 )
                                 .await
                                 .is_ok();
+                                if let Err(err) = self.recheck_domain_fence(
+                                    &fence,
+                                    surface,
+                                    native_owner_live,
+                                    spec.surfaces,
+                                    spec.required_grant,
+                                ) {
+                                    let (code, msg, reason) = Self::map_domain_auth_error(&err);
+                                    return err_reply(
+                                        code,
+                                        msg,
+                                        reason.as_deref(),
+                                        cmd_id,
+                                        Some(!settled),
+                                    );
+                                }
                                 err_reply(code, &message, None, Some(&command_id), Some(!settled))
                             }
                             Err(DomainHandlerError::Indeterminate(_)) => err_reply(
