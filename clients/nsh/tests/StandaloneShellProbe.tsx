@@ -1,4 +1,4 @@
-import { mount, signal, Storage, Text } from "nsh";
+import { mount, signal, Storage, Text, View } from "nsh";
 import { Button } from "nsh-longbridge";
 import { Window } from "nsh/desktop";
 import { AppShell } from "../app-shell/AppShell";
@@ -11,15 +11,62 @@ host.authority = () => ({
   ...authority,
   capabilities: { ...authority.capabilities, writeMethods: [...authority.capabilities.writeMethods!, "worktree.project.add"], readMethods: ["session.open", "shell.subscribe"] },
 });
-host.composerModels = async (projectId, serviceGeneration) => ({
-  ...makeComposerCatalog(), projectId, serviceGeneration,
-});
+let generation = "svc-2";
+let lagging = false;
+let published = false;
+let delayColdRead = false;
+const catalogs = signal<string[]>([]);
+host.liveServiceGeneration = id => id === "B" ? generation : "svc-1";
+host.composerModels = async (projectId, serviceGeneration) => {
+  const catalog = { ...makeComposerCatalog(), projectId, serviceGeneration };
+  if (projectId === "B" && generation !== "svc-2") {
+    catalogs.update(values => [...values, serviceGeneration]);
+    if (!published) {
+      catalog.lastAcceptedModel = { model: { providerId: "openai", modelId: "gpt-5.4" }, modelId: "gpt-5.4", acceptedAt: 1, reasoningEffort: null };
+      catalog.models = [];
+      if (delayColdRead) await new Promise<void>(resolve => { release = resolve; });
+    }
+  }
+  return catalog;
+};
 const subscribe = host.subscribeShell;
-let publish: () => void;
-host.subscribeShell = listener => subscribe(frame => {
-  listener(frame);
-  publish = () => listener({ ...frame, sequence: 2 });
-});
+let publish: (listed?: boolean) => void;
+host.subscribeShell = async listener => {
+  const scene = await Storage.getItem("scene");
+  lagging = scene === "lagging";
+  delayColdRead = scene === "delayed-cold";
+  if (scene === "cold" || delayColdRead) generation = "0";
+  return subscribe(frame => {
+    let sequence = 0;
+    const projects = frame.snapshot!.projects as { projectId: string }[];
+    publish = (listed = false) => listener({
+      ...frame, sequence: ++sequence,
+      snapshot: {
+        ...frame.snapshot,
+        projects: projects.map(p => {
+          if (p.projectId !== "B") return p;
+          if (delayColdRead) return { ...p, serviceGeneration: generation };
+          if (scene === "cold") return { ...p, serviceGeneration: generation, modelCatalogRevision: published ? "ready" : "booting" };
+          if (!lagging || !listed) return p;
+          return { ...p, summaries: { items: [{ id: "thread-new", name: "Created", updatedAt: 6000 }] } };
+        }),
+      },
+    });
+    publish();
+  });
+};
+const openThread = host.openThread;
+host.openThread = async (...args) => {
+  const opened = await openThread(...args);
+  if (lagging && args[1] === "thread-new") {
+    Object.assign(opened.snapshot.thread as object, { turns: [{ id: "new-turn", status: "inProgress",
+      items: [{ id: "answer", type: "agentMessage", text: "Still running" }] }] });
+  }
+  return opened;
+};
+host.refreshShell = async () => {
+  if (lagging) publish();
+};
 const sent = signal<string[]>([]);
 const read = host.workbenchRead!.bind(host);
 const tree = createDraftWorktreeFixture().host;
@@ -97,12 +144,12 @@ host.composerLive = () => true;
 host.command = async <T,>(method: string, params?: Record<string, unknown>) => {
   if (method !== "session.create") throw Error(method);
   // Host 可能先推送侧栏快照，再交付新建回执。
-  publish();
+  if (!lagging) publish();
   if (await Storage.getItem("holdCreation")) await new Promise<void>(resolve => { release = resolve; });
   else await new Promise(resolve => setTimeout(resolve, 50));
   const first = params?.firstMessage as { text: string } | undefined;
   if (first) sent.set([...sent(), "thread-new/" + first.text]);
-  return { method, commandId: params?.commandId, admissionState: "accepted", turnId: "new-turn",
+  return { method, commandId: params?.commandId, admissionState: "accepted", turnId: "new-turn", configRevision: 2,
     submissionUnknown: false, threadId: "thread-new", target: { requestId: params?.commandId, projectId: params?.projectId } } as T;
 };
 let reviewId = "";
@@ -124,6 +171,12 @@ host.composerSend = async (id, commandId, params) => {
       params.contextParts.length, part.type, c.token, c.path, c.side, c.start, c.snippet, c.body].join("/")]);
     throw Error("Disconnected");
   }
+  if (lagging) {
+    sent.update(rows => [...rows, [id.projectId, id.threadId, params.expectedTurnId, params.enqueue, params.text].join("/")]);
+    return { method: "session.send", commandId, admissionState: "accepted", submissionUnknown: false,
+      target: { projectId: id.projectId, threadId: id.threadId, expectedConfigRevision: params.expectedConfigRevision },
+      receipt: { queueItemId: "queue-follow" } };
+  }
   sent.set([...sent(), params.enqueue ? "queue/" + params.expectedTurnId : id.threadId + "/" + params.text]);
   return { method: "session.send", commandId, admissionState: "accepted", submissionUnknown: false,
     target: { projectId: id.projectId, threadId: id.threadId, expectedConfigRevision: params.expectedConfigRevision } };
@@ -132,6 +185,13 @@ mount(() => (
   <Window id="main" title="Standalone" defaultSize={{ width: 1120, height: 860 }}>
     <Text>{() => sent().join(",")}</Text>
     <Button testID="release" onPress={() => release()}>Release</Button>
+    <View class="flex-row">
+      <Text>{() => "catalogs:" + catalogs().join(",")}</Text>
+      <Button testID="list" onPress={() => publish(true)}>List</Button>
+      <Button testID="remove" onPress={() => publish()}>Remove</Button>
+      <Button testID="boot" onPress={() => { generation = "1"; published = delayColdRead; publish(); }}>Boot</Button>
+      <Button testID="publish" onPress={() => { published = true; publish(); }}>Publish models</Button>
+    </View>
     <AppShell adapter={host} demo={false} terminalChannelFactory={terminal}
       pickProjectlessDirectory={async () => { sent.set(["picker"]); return null; }} />
   </Window>

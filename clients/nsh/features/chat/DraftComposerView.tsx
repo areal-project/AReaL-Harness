@@ -85,6 +85,7 @@ export type DraftComposerViewProps = {
   swarm?: DesktopSwarm;
   project: Project;
   currentGeneration?: () => string | null;
+  projectCatalogRevision?: () => string | undefined;
   healthyConnection?: () => string | undefined;
   projectName: string;
   sourceRoot: string;
@@ -333,6 +334,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     try {
       const cat = await loadCatalog(props.host, ctrl.project);
       if (disposed || request !== catalogRequest) return;
+      if (cat.projectId !== ctrl.project.projectId || cat.serviceGeneration !== ctrl.project.serviceGeneration ||
+          (props.currentGeneration && props.currentGeneration() !== cat.serviceGeneration)) throw Error("Catalog changed");
       catalogState.set({ kind: "ready", catalog: cat });
       const choice = resolveDraftModel(cat, ctrl.draft);
       if (!ctrl.draft.model && choice.sendable) {
@@ -358,17 +361,6 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     }
   };
 
-  let lastModelsCatalogRev = props.modelsCatalogRevision?.() ?? 0;
-  effect(() => {
-    const rev = props.modelsCatalogRevision?.() ?? 0;
-    if (rev !== lastModelsCatalogRev) {
-      lastModelsCatalogRev = rev;
-      untracked(() => {
-        void refreshCatalog();
-      });
-    }
-  });
-
   const loadWorktreeOptions = async () => {
     if (disposed || worktreeLoading()) return;
     worktreeLoading.set(true);
@@ -390,12 +382,20 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     if (openOverlay() === "worktree" && !ctrl.tree.options) void loadWorktreeOptions();
   };
 
-  // 不重挂载输入框。未决创建结算后再次检查，以免错过锁定期间的换代。
+  // 冷启动可先发布服务代际，再在同代际发布可用目录。只随本项目更新，保留编辑器和未决创建的归属。
+  let lastRevision = untracked(() => props.modelsCatalogRevision?.());
+  let lastProjectRevision = untracked(() => props.projectCatalogRevision?.());
   effect(() => {
     const generation = props.currentGeneration?.();
-    if (!generation) return;
-    tick();
-    if (ctrl.rebindGeneration(generation)) untracked(() => void refreshCatalog());
+    const revision = props.modelsCatalogRevision?.();
+    const projectRevision = props.projectCatalogRevision?.();
+    tick(); // 未决创建结算后再次检查锁定期间的换代。
+    const rebound = generation && ctrl.rebindGeneration(generation);
+    if (props.currentGeneration && generation !== ctrl.project.serviceGeneration) return;
+    if (!rebound && revision === lastRevision && projectRevision === lastProjectRevision) return;
+    lastRevision = revision;
+    lastProjectRevision = projectRevision;
+    untracked(() => void refreshCatalog());
   });
   // 工作台在用户按下发送时已启动首发。重挂载只订阅共享控制器，不重放操作。
   if (props.initialSubmission) {

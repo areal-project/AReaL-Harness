@@ -36,6 +36,7 @@ const zhCN = {
   "Needs you · {0}": "{0} 项待处理",
   "No open asks": "暂无待处理问题",
   "Expand Swarm": "展开 Swarm",
+  "1 member": "1 位成员",
   "{0} members": "{0} 位成员",
   "open": "开放中",
   "closing": "关闭中",

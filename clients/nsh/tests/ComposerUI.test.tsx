@@ -742,6 +742,7 @@ test("idle context ring aligns tightly with Send button and anchors popover abov
   expect(Math.abs(ringCanvasCenterY - sendCenterY)).toBeLessThanOrEqual(1);
 
   expect(popover.y + popover.height).toBeLessThanOrEqual(ring.y);
+  expect(popover.y + popover.height).toBeLessThanOrEqual(app.layout("id:composer.card")!.y);
   expect(Math.abs(popover.x + popover.width - (ring.x + ring.width))).toBeLessThanOrEqual(12);
   expect(app.texts().some((t) => t.includes("42%"))).toBe(true);
   expect(app.count("id:composer.contextPopover.compact")).toBe(1);

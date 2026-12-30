@@ -338,3 +338,15 @@ test("project creation and reread use the registered project, never its navigati
   await app.waitFor("id:tasks.inspector.root");
   expect(readStats(app.texts()).readProject).toBe("canonical");
 });
+
+for (const scenario of ["en", "zh-CN"]) {
+  test("ScheduleRunHistory separates duration from the localized conversation link in " + scenario, async () => {
+    const app = await open("./ScheduledTasksRewriteProbe.tsx", { ...mac, storage: { scenario } });
+    await app.press("id:tasks.row.task-review");
+    await app.waitFor("id:tasks.run.action.run-review-2");
+    const duration = app.layout("id:tasks.run.duration.run-review-2")!;
+    const action = app.layout("id:tasks.run.action.run-review-2")!;
+    expect(action.x).toBeGreaterThanOrEqual(duration.x + duration.width + 4);
+    expect(app.layout("id:tasks.run.duration.run-review-3")!.x).toBe(duration.x);
+  });
+}

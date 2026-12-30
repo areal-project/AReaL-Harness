@@ -135,6 +135,7 @@ mount(() => (
       const empty = mode === "empty";
       const selectedTaskId =
         mode === "split-inspector" ||
+        mode === "split-inspector-en" ||
         mode === "inspector-prompt-expanded" ||
         mode === "inspector-overflow-menu" ||
         mode === "create-modal" ||
@@ -147,7 +148,7 @@ mount(() => (
         <ScheduledTasksWorkspace
           host={noopHost}
           projects={AUDIT_PROJECTS}
-          locale="zh-CN"
+          locale={mode === "split-inspector-en" ? "en" : "zh-CN"}
           viewportWidth={1440}
           nowMs={AUDIT_NOW_MS}
           chrome={{

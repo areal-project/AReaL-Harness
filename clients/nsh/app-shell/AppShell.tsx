@@ -751,7 +751,7 @@ export function AppShell(props: AppShellProps) {
     result?: boolean;
   };
   let pendingCoreJump: PendingCoreThreadJump | null = null;
-  let confirmedFork: { target: Target; nav: number; serviceGeneration: string } | undefined;
+  let awaitingSummary: { target: Target; nav: number; serviceGeneration: string } | undefined;
   let nextChatInstanceId = 0;
   let activeChatInstanceId = 0;
   let composerMountGen = 0;
@@ -1673,11 +1673,17 @@ export function AppShell(props: AppShellProps) {
           (p) => p.projectId === currentTarget?.projectId,
         )?.serviceGeneration;
         const nextGroups = projectIndex(rows, nextNav);
-        // 已确认的分叉可能早于侧栏摘要到达。仅保护原导航和代际，摘要追上后恢复常规移除逻辑。
-        if (confirmedFork && (confirmedFork.nav !== navEpoch || locate(nextGroups, confirmedFork.target) ||
-            getLiveServiceGeneration(confirmedFork.target.projectId) !== confirmedFork.serviceGeneration)) confirmedFork = undefined;
+        // 创建和分叉的回执都可能先于侧栏摘要。只在原导航、原项目代际内等待首次列出。
+        if (awaitingSummary) {
+          const { target, nav, serviceGeneration } = awaitingSummary;
+          const nextGeneration = host.liveServiceGeneration
+            ? host.liveServiceGeneration(target.projectId)
+            : rows.find(p => p.projectId === target.projectId)?.serviceGeneration;
+          if (nav !== navEpoch || locate(nextGroups, target) || nextGeneration !== serviceGeneration)
+            awaitingSummary = undefined;
+        }
         const targetLost = Boolean(currentTarget && !locate(nextGroups, currentTarget) && !swarm.member(currentTarget) &&
-          (!confirmedFork || keyOf(currentTarget) !== keyOf(confirmedFork.target)));
+          (!awaitingSummary || keyOf(currentTarget) !== keyOf(awaitingSummary.target)));
         const shouldReopenChat =
           Boolean(currentTarget) &&
           !targetLost &&
@@ -2969,6 +2975,7 @@ export function AppShell(props: AppShellProps) {
             activeChatInstanceId = 0;
             openedThreadIdentity = null;
             // 新建回执前可能先收到侧栏快照。引用候选只在打开草稿时取样，避免重挂载中断首发。
+            const draftProject = () => projects().find(p => p.projectId === currentDraft.project.projectId);
             const draftGroup = untracked(() => groups()).find(
               (g) => g.project.projectId === currentDraft.project.projectId,
             );
@@ -2978,10 +2985,7 @@ export function AppShell(props: AppShellProps) {
                 host={host}
                 healthyConnection={() => connectionPhase() === "connected" ? connection : undefined}
                 project={currentDraft.project}
-                currentGeneration={() => {
-                  const id = currentDraft.project.projectId;
-                  return projects().some(p => p.projectId === id) ? getLiveServiceGeneration(id) : null;
-                }}
+                currentGeneration={() => draftProject() ? getLiveServiceGeneration(currentDraft.project.projectId) : null}
                 projectName={currentDraft.name}
                 sourceRoot={currentDraft.sourceRoot}
                 initialText={currentDraft.initialText}
@@ -2991,6 +2995,7 @@ export function AppShell(props: AppShellProps) {
                   threadId: row.summary.id,
                   title: row.title,
                 }))}
+                projectCatalogRevision={() => draftProject()?.modelCatalogRevision}
                 modelsCatalogRevision={() => modelsCatalogRevision()}
                 onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
                 onOpenWorktreeSettings={() => void openNativeSettingsWindow("worktree")}
@@ -3016,11 +3021,18 @@ export function AppShell(props: AppShellProps) {
                       });
                       return isCurrent();
                     } else {
+                      const serviceGeneration = getLiveServiceGeneration(created.projectId);
+                      if (serviceGeneration) awaitingSummary = { target: created, nav: navEpoch, serviceGeneration };
                       openedThreadIdentity = null;
                       turns.set([]);
                       active.set(created);
                       syncActiveThreadGuard(keyOf(created));
-                      void host.refreshShell?.();
+                      draftTarget.set(null);
+                      requestComposerFocus();
+                      void host.refreshShell?.().catch(error => {
+                        if (!disposed && active() === created) notify(String(error));
+                      });
+                      return true;
                     }
                   }
                   draftTarget.set(null);
@@ -3113,12 +3125,12 @@ export function AppShell(props: AppShellProps) {
                 if (!serviceGeneration || activeChatInstanceId !== chatInstanceId || sourceThreadId !== target.threadId) return false;
                 const nav = ++navEpoch;
                 const child = { projectId, threadId };
-                confirmedFork = { target: child, nav, serviceGeneration };
+                awaitingSummary = { target: child, nav, serviceGeneration };
                 const opened = await openResolvedThreadFromNativeTasks({
                   ...child, serviceGeneration, expectedNavEpoch: nav,
                 }).catch(() => false);
                 if (!opened && !disposed && navEpoch === nav && active()?.threadId === threadId && active()?.projectId === projectId) {
-                  confirmedFork = undefined;
+                  awaitingSummary = undefined;
                   active.set(target);
                   syncActiveThreadGuard(keyOf(target));
                 }
