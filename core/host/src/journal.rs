@@ -263,6 +263,13 @@ pub(crate) mod deferred;
 mod lane;
 pub(crate) use lane::Journal;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DomainJournalLookup {
+    NotFound,
+    IncompleteEvidence,
+    Found(Value),
+}
+
 struct Store {
     demand: deferred::Demand,
     root: PathBuf,
@@ -784,6 +791,150 @@ impl Store {
         reclaim(&mut record, now_secs());
         let path = self.record_path(project)?;
         self.store_record_owned(&path, record)
+    }
+
+    pub(crate) fn admit_domain_entry(
+        &self,
+        scope_record_key: &str,
+        request_id: &str,
+        pending_entry: Value,
+    ) -> Result<Option<Value>> {
+        self.ensure_empty(scope_record_key)?;
+        let (stamp, mut record) = self.take_record(scope_record_key)?;
+        if let Some(existing) = record
+            .snapshot
+            .outcomes
+            .get(request_id)
+            .cloned()
+            .or_else(|| {
+                record
+                    .snapshot
+                    .pending
+                    .iter()
+                    .find(|row| row["requestId"] == request_id)
+                    .cloned()
+            })
+        {
+            if let Some(stamp) = stamp {
+                self.records
+                    .borrow_mut()
+                    .insert(scope_record_key.into(), (stamp, record));
+            }
+            return Ok(Some(existing));
+        }
+        reclaim(&mut record, now_secs());
+        ensure!(
+            record.snapshot.pending.len() + record.snapshot.outcomes.len() < CAPACITY,
+            "CAPACITY_EXCEEDED"
+        );
+        record.snapshot.pending.push(pending_entry);
+        record.revision = record
+            .revision
+            .checked_add(1)
+            .context("journal revision exhausted")?;
+        let path = self.record_path(scope_record_key)?;
+        self.store_record_owned(&path, record)?;
+        Ok(None)
+    }
+
+    pub(crate) fn settle_domain_entry(
+        &self,
+        scope_record_key: &str,
+        request_id: &str,
+        method: &str,
+        payload_sha256: &str,
+        settled_entry: Value,
+    ) -> Result<Value> {
+        self.ensure_empty(scope_record_key)?;
+        let (stamp, mut record) = self.take_record(scope_record_key)?;
+        if let Some(previous) = record.snapshot.outcomes.get(request_id).cloned() {
+            ensure!(
+                previous["method"] == method
+                    && previous["canonicalPayloadSha256"] == payload_sha256,
+                "CONFLICT"
+            );
+            if let Some(stamp) = stamp {
+                self.records
+                    .borrow_mut()
+                    .insert(scope_record_key.into(), (stamp, record));
+            }
+            return Ok(previous);
+        }
+        let Some(original) = record
+            .snapshot
+            .pending
+            .iter()
+            .find(|row| row["requestId"] == request_id)
+        else {
+            if let Some(stamp) = stamp {
+                self.records
+                    .borrow_mut()
+                    .insert(scope_record_key.into(), (stamp, record));
+            }
+            return Err(anyhow::anyhow!("SUBMISSION_UNKNOWN"));
+        };
+        if original["method"] != method || original["canonicalPayloadSha256"] != payload_sha256 {
+            if let Some(stamp) = stamp {
+                self.records
+                    .borrow_mut()
+                    .insert(scope_record_key.into(), (stamp, record));
+            }
+            return Err(anyhow::anyhow!("CONFLICT"));
+        }
+        record
+            .snapshot
+            .pending
+            .retain(|row| row["requestId"] != request_id);
+        record
+            .snapshot
+            .outcomes
+            .insert(request_id.into(), settled_entry.clone());
+        record.revision = record
+            .revision
+            .checked_add(1)
+            .context("journal revision exhausted")?;
+        reclaim(&mut record, now_secs());
+        let path = self.record_path(scope_record_key)?;
+        self.store_record_owned(&path, record)?;
+        Ok(settled_entry)
+    }
+
+    /// Non-creating lookup for `domain.receipt`: preserves `Incomplete` (`UNKNOWN`) if the journal
+    /// file is corrupt or unreadable rather than claiming `notFound` (`B2`).
+    pub(crate) fn read_domain_entry(
+        &self,
+        scope_record_key: &str,
+        request_id: &str,
+    ) -> Result<DomainJournalLookup> {
+        let path = self.record_path(scope_record_key)?;
+        if self.assert_not_corrupt(&path).is_err() {
+            return Ok(DomainJournalLookup::IncompleteEvidence);
+        }
+        match std::fs::symlink_metadata(&path) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                Ok(DomainJournalLookup::NotFound)
+            }
+            Err(_) => Ok(DomainJournalLookup::IncompleteEvidence),
+            Ok(_) => match self.with_record(scope_record_key, |record| {
+                record
+                    .snapshot
+                    .outcomes
+                    .get(request_id)
+                    .cloned()
+                    .or_else(|| {
+                        record
+                            .snapshot
+                            .pending
+                            .iter()
+                            .find(|row| row["requestId"] == request_id)
+                            .cloned()
+                    })
+            }) {
+                Ok(Some(entry)) => Ok(DomainJournalLookup::Found(entry)),
+                Ok(None) => Ok(DomainJournalLookup::NotFound),
+                Err(_) => Ok(DomainJournalLookup::IncompleteEvidence),
+            },
+        }
     }
 
     pub(crate) fn dispatch(

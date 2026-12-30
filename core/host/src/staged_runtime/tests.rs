@@ -545,3 +545,518 @@ fn distribution_channel_defaults_to_build_version() {
         channel_version(default_channel(version), version).unwrap();
     }
 }
+
+#[test]
+#[ignore = "internal subprocess entry for C2 two-branch Host upgrade tests"]
+fn c2_host_entry() {
+    unsafe { crate::capture_upgrade_handoff() };
+    ALLOW_TEST_ADHOC_CODESIGN.with(|c| c.set(true));
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let options = crate::RunOptions::current().unwrap();
+            let staged_exit =
+                stage_host_launch(prepare_staged_runtime(&options).await.unwrap()).unwrap();
+            if let Some(exit) = staged_exit {
+                std::process::exit(exit.code());
+            }
+            if let Ok(owner_str) = std::env::var("AREAL_TEST_C2_DESKTOP_OWNER")
+                && !owner_str.is_empty()
+            {
+                let owner = owner_str.parse().unwrap();
+                let generation = uuid::Uuid::new_v4();
+                crate::run_desktop(options, owner, generation)
+                    .await
+                    .unwrap();
+                return;
+            }
+            crate::run(options).await.unwrap();
+        });
+}
+
+#[cfg(target_os = "macos")]
+fn build_signed_payload_distribution(root: &Path, version: &str) -> Result<(PathBuf, Candidate)> {
+    let source = fixture(root);
+    let host_bin = source.join("areal-core/bin/areal");
+    fs::remove_file(&host_bin)?;
+    fs::copy(std::env::current_exe()?, &host_bin)?;
+    fs::set_permissions(&host_bin, fs::Permissions::from_mode(0o700))?;
+    let core_manifest = source.join("areal-core/manifest.json");
+    let mut pins: serde_json::Value = serde_json::from_slice(&fs::read(&core_manifest)?)?;
+    pins["files"]["bin/areal"] = json!(storage::file_digest(&host_bin)?);
+    fs::write(&core_manifest, serde_json::to_vec(&pins)?)?;
+    let pkg_root = source.parent().unwrap();
+    bundle::seal(&source, version, &signature::test_key())?;
+    let inv = bundle::inspect(&source, version)?;
+    Ok((pkg_root.to_owned(), inv.candidate))
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_preserving_guards()
+-> Result<()> {
+    use std::time::Duration;
+    ALLOW_TEST_ADHOC_CODESIGN.with(|c| c.set(true));
+    crate::lifecycle::TEST_HANDOVER_LAUNCH_ARGS.with(|cell| {
+        *cell.borrow_mut() = Some(vec![
+            "--exact".into(),
+            "staged_runtime::tests::c2_host_entry".into(),
+            "--ignored".into(),
+            "--nocapture".into(),
+        ]);
+    });
+    struct ResetGuard;
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            ALLOW_TEST_ADHOC_CODESIGN.with(|c| c.set(false));
+            crate::lifecycle::TEST_HANDOVER_LAUNCH_ARGS.with(|cell| {
+                *cell.borrow_mut() = None;
+            });
+        }
+    }
+    let _reset = ResetGuard;
+
+    let temp = tempfile::tempdir_in("/tmp")?;
+    let base = temp.path().canonicalize()?;
+    let home = storage::prepare_host_home(&base.join("home"))?;
+
+    // Build an older UN-STAGED app-bundled binary at `OlderApp.app/Contents/Resources/areal-core/bin/areal`
+    // (NOT under `payload/`, so `staged_runtime` does NOT activate and `host.update prepare` rejects `"unmanaged executable layout"`).
+    let bundled_exe = base.join("OlderApp.app/Contents/Resources/areal-core/bin/areal");
+    fs::create_dir_all(bundled_exe.parent().unwrap())?;
+    fs::copy(std::env::current_exe()?, &bundled_exe)?;
+    fs::set_permissions(&bundled_exe, fs::Permissions::from_mode(0o700))?;
+
+    // Build & stage the new standalone `payload/areal-core/bin/areal` distribution at `CARGO_PKG_VERSION`.
+    let target_version = env!("CARGO_PKG_VERSION");
+    let channel = default_channel(target_version);
+    let cache = home.join("runtime").join(channel);
+    storage::private_dir(&cache)?;
+    let (dist_root, candidate) =
+        build_signed_payload_distribution(&base.join("new-dist"), target_version)?;
+    let inv = bundle::inspect(&dist_root.join(RES), target_version)?;
+    let staged_candidate = bundle::stage(&cache, &dist_root.join(RES), inv)?;
+    lease(&cache, &home, staged_candidate.clone(), true)?;
+    update::publish_offer(&home, channel, staged_candidate.clone())?;
+    assert_eq!(staged_candidate, candidate);
+
+    // 1. External desktop-owner guard (`appRunId` present): upgrade MUST refuse with `blocked` & 0 stop!
+    let (pipe_r, _pipe_w) = std::io::pipe()?;
+    use std::os::fd::AsRawFd;
+    let fd = pipe_r.as_raw_fd();
+    let mut owned_cmd =
+        areal_local_service::native_process::TrustedCommand::owned_host(&bundled_exe, fd)?;
+    owned_cmd
+        .args([
+            "--exact",
+            "staged_runtime::tests::c2_host_entry",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env_clear()
+        .env("HOME", &base)
+        .env("AREAL_HARNESS_HOME", &home)
+        .env("AREAL_HARNESS_SERVICE_HOME", &home)
+        .env("AREAL_TEST_PINNED_OLD_VERSION", "0.1.0")
+        .env(
+            "AREAL_TEST_C2_DESKTOP_OWNER",
+            uuid::Uuid::new_v4().to_string(),
+        )
+        .kill_on_drop(true);
+    let mut owned_child = owned_cmd.spawn().await?;
+    drop(owned_cmd);
+    drop(pipe_r);
+    let owned_client = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Ok(c) = crate::Client::connect_at(home.clone()).await {
+                break c;
+            }
+            assert!(owned_child.try_wait()?.is_none());
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        #[allow(unreachable_code)]
+        Ok::<_, anyhow::Error>(unreachable!())
+    })
+    .await?;
+    let owned_gen = owned_client.identity().generation.clone();
+    let blocked_external = crate::lifecycle::execute(
+        &home,
+        crate::lifecycle::Request {
+            command: crate::lifecycle::Command::Settle {
+                intent: crate::lifecycle::Intent::StopHost,
+                strategy: crate::StopStrategy::IfIdle,
+                check_only: false,
+                verify_runtime: false,
+            },
+            profile: None,
+            expected: None,
+            request_id: Some(uuid::Uuid::new_v4()),
+            update: Some((target_version.into(), candidate.digest.clone())),
+            timeout: Duration::from_secs(10),
+        },
+    )
+    .await;
+    assert_eq!(blocked_external["outcome"], "blocked", "{blocked_external}");
+    assert_eq!(
+        blocked_external["blocker"]["reason"],
+        "externalDesktopOwner"
+    );
+    // Owned Host was NOT stopped!
+    assert_eq!(
+        crate::Client::connect_at(home.clone())
+            .await?
+            .identity()
+            .generation,
+        owned_gen
+    );
+    drop(_pipe_w);
+    let _ = tokio::time::timeout(Duration::from_secs(15), owned_child.wait()).await?;
+    crate::wait_released(&home, owned_gen.parse()?).await?;
+
+    // 1b. Busy refusal guard (`IfIdle` with active Host demand): upgrade MUST return `blocked` without
+    // stopping the running un-staged Host, writing `runtime-selector.json`, or spawning a successor!
+    {
+        use crate::journal::deferred::tests::{key, submit};
+        let seeded_journal = crate::journal::Journal::new(&home)?;
+        seeded_journal.deferred(&key(), submit("busy")).await?;
+    }
+    let mut busy_child = tokio::process::Command::new(&bundled_exe)
+        .args([
+            "--exact",
+            "staged_runtime::tests::c2_host_entry",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env_clear()
+        .env("HOME", &base)
+        .env("AREAL_HARNESS_HOME", &home)
+        .env("AREAL_HARNESS_SERVICE_HOME", &home)
+        .env("AREAL_TEST_PINNED_OLD_VERSION", "0.1.0")
+        .kill_on_drop(true)
+        .spawn()?;
+    let busy_client = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Ok(c) = crate::Client::connect_at(home.clone()).await {
+                break c;
+            }
+            assert!(busy_child.try_wait()?.is_none());
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        #[allow(unreachable_code)]
+        Ok::<_, anyhow::Error>(unreachable!())
+    })
+    .await??;
+    let busy_id = busy_client.identity().clone();
+    let blocked_busy = crate::lifecycle::execute(
+        &home,
+        crate::lifecycle::Request {
+            command: crate::lifecycle::Command::Settle {
+                intent: crate::lifecycle::Intent::StopHost,
+                strategy: crate::StopStrategy::IfIdle,
+                check_only: false,
+                verify_runtime: false,
+            },
+            profile: None,
+            expected: Some((busy_id.host_id.parse()?, busy_id.generation.parse()?)),
+            request_id: Some(uuid::Uuid::new_v4()),
+            update: Some((target_version.into(), candidate.digest.clone())),
+            timeout: Duration::from_secs(10),
+        },
+    )
+    .await;
+    assert_eq!(blocked_busy["outcome"], "blocked", "{blocked_busy}");
+    assert!(!cache.join("runtime-selector.json").exists());
+    assert_eq!(
+        crate::Client::connect_at(home.clone())
+            .await?
+            .identity()
+            .generation,
+        busy_id.generation
+    );
+    // Cleanly stop busy Host with `Cancel` (no update) and clear seeded deferred journal before step 2.
+    let _ = crate::lifecycle::execute(
+        &home,
+        crate::lifecycle::Request {
+            command: crate::lifecycle::Command::Settle {
+                intent: crate::lifecycle::Intent::StopHost,
+                strategy: crate::StopStrategy::Cancel,
+                check_only: false,
+                verify_runtime: false,
+            },
+            profile: None,
+            expected: Some((busy_id.host_id.parse()?, busy_id.generation.parse()?)),
+            request_id: Some(uuid::Uuid::new_v4()),
+            update: None,
+            timeout: Duration::from_secs(15),
+        },
+    )
+    .await;
+    let _ = busy_child.wait().await;
+    let _ = fs::remove_dir_all(home.join("host/journals"));
+
+    // 2. Start standalone older un-staged Host (`0.1.0`) from `OlderApp.app/Contents/Resources/areal-core/bin/areal`.
+    let mut bundled_child = tokio::process::Command::new(&bundled_exe)
+        .args([
+            "--exact",
+            "staged_runtime::tests::c2_host_entry",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env_clear()
+        .env("HOME", &base)
+        .env("AREAL_HARNESS_HOME", &home)
+        .env("AREAL_HARNESS_SERVICE_HOME", &home)
+        .env("AREAL_TEST_PINNED_OLD_VERSION", "0.1.0")
+        .kill_on_drop(true)
+        .spawn()?;
+    let old_client = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Ok(c) = crate::Client::connect_at(home.clone()).await {
+                break c;
+            }
+            assert!(bundled_child.try_wait()?.is_none());
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await?;
+    let old_id = old_client.identity().clone();
+    assert_eq!(old_id.executable_version, "0.1.0");
+    let old_hello = old_client.lifecycle_hello().await?;
+    assert_eq!(old_hello["stagedRuntime"], false);
+
+    // Direct `host.update prepare` on this older un-staged Host genuinely fails with `"unmanaged executable layout"`!
+    let direct_prepare_err = old_client
+        .prepare_update(
+            &uuid::Uuid::new_v4().to_string(),
+            &old_id.generation,
+            target_version,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        direct_prepare_err.contains("unmanaged executable layout")
+            || direct_prepare_err.contains("updateUnavailable"),
+        "{direct_prepare_err}"
+    );
+
+    // 3. Pre-stop digest/bundle verification failure: wrong digest MUST fail BEFORE stopping the running Host!
+    let wrong_digest_view = crate::lifecycle::execute(
+        &home,
+        crate::lifecycle::Request {
+            command: crate::lifecycle::Command::Settle {
+                intent: crate::lifecycle::Intent::StopHost,
+                strategy: crate::StopStrategy::IfIdle,
+                check_only: false,
+                verify_runtime: false,
+            },
+            profile: None,
+            expected: Some((old_id.host_id.parse()?, old_id.generation.parse()?)),
+            request_id: Some(uuid::Uuid::new_v4()),
+            update: Some((target_version.into(), "0".repeat(64))),
+            timeout: Duration::from_secs(10),
+        },
+    )
+    .await;
+    assert_eq!(wrong_digest_view["code"], "invalidUpdateTarget");
+    assert_eq!(
+        crate::Client::connect_at(home.clone())
+            .await?
+            .identity()
+            .generation,
+        old_id.generation
+    );
+
+    // 4. First-transition launcher handover (`C2` Branch 2): stages/verifies `payload/areal-core/bin/areal`,
+    // issues generation-bound `if-idle` stop, confirms exact stop receipt + `host.lock` release,
+    // launches from `payload/areal-core/bin/areal` registering `ACTIVE`, and verifies successor generation + digest!
+    let handover_req = uuid::Uuid::new_v4();
+    let handover = crate::lifecycle::execute(
+        &home,
+        crate::lifecycle::Request {
+            command: crate::lifecycle::Command::Settle {
+                intent: crate::lifecycle::Intent::StopHost,
+                strategy: crate::StopStrategy::IfIdle,
+                check_only: false,
+                verify_runtime: false,
+            },
+            profile: None,
+            expected: Some((old_id.host_id.parse()?, old_id.generation.parse()?)),
+            request_id: Some(handover_req),
+            update: Some((target_version.into(), candidate.digest.clone())),
+            timeout: Duration::from_secs(30),
+        },
+    )
+    .await;
+    assert_eq!(handover["outcome"], "restarted", "{handover}");
+    assert_eq!(handover["settled"], true);
+    assert_eq!(handover["requestId"], json!(handover_req));
+    let _ = bundled_child.wait().await;
+
+    // Connect to the live successor Host and verify `ACTIVE` staged runtime & digest!
+    let new_client = crate::Client::connect_at(home.clone()).await?;
+    let new_id = new_client.identity().clone();
+    assert_eq!(new_id.host_id, old_id.host_id);
+    assert_ne!(new_id.generation, old_id.generation);
+    assert_eq!(new_id.executable_version, target_version);
+    let new_hello = new_client.lifecycle_hello().await?;
+    assert_eq!(new_hello["stagedRuntime"], true, "{new_hello}");
+    assert_eq!(new_hello["bundleDigest"], candidate.digest);
+    assert_eq!(new_hello["runtimeVersion"], target_version);
+    let verified = verify_runtime(&home).await?;
+    assert_eq!(verified["bundleDigest"], candidate.digest);
+
+    // Cleanly stop the detached successor Host so no background process lingers after test exit.
+    let stop_new = crate::lifecycle::execute(
+        &home,
+        crate::lifecycle::Request {
+            command: crate::lifecycle::Command::Settle {
+                intent: crate::lifecycle::Intent::StopHost,
+                strategy: crate::StopStrategy::IfIdle,
+                check_only: false,
+                verify_runtime: false,
+            },
+            profile: None,
+            expected: Some((new_id.host_id.parse()?, new_id.generation.parse()?)),
+            request_id: Some(uuid::Uuid::new_v4()),
+            update: None,
+            timeout: Duration::from_secs(15),
+        },
+    )
+    .await;
+    assert_eq!(stop_new["outcome"], "stopped", "{stop_new}");
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn c2_branch1_already_staged_host_upgrades_in_place_under_original_receipt() -> Result<()> {
+    use std::time::Duration;
+    ALLOW_TEST_ADHOC_CODESIGN.with(|c| c.set(true));
+    struct ResetGuard;
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            ALLOW_TEST_ADHOC_CODESIGN.with(|c| c.set(false));
+        }
+    }
+    let _reset = ResetGuard;
+
+    let temp = tempfile::tempdir_in("/tmp")?;
+    let base = temp.path().canonicalize()?;
+    let home = storage::prepare_host_home(&base.join("home"))?;
+    let target_version = env!("CARGO_PKG_VERSION");
+    let channel = default_channel(target_version);
+    let cache = home.join("runtime").join(channel);
+    storage::private_dir(&cache)?;
+
+    // Stage older v0.1.0 runtime into cache and select it in `runtime-selector.json` so the starting
+    // Host runs WITH `staged_runtime::ACTIVE` set (`stagedRuntime == true`).
+    let (old_dist, old_candidate) =
+        build_signed_payload_distribution(&base.join("old-dist"), "0.1.0")?;
+    let old_inv = bundle::inspect(&old_dist.join(RES), "0.1.0")?;
+    let staged_old = bundle::stage(&cache, &old_dist.join(RES), old_inv)?;
+    choose(&cache, &home, channel, Some(&staged_old), true)?;
+    let old_staged_exe = cache.join(&old_candidate.digest).join(EXE);
+
+    // Stage newer `CARGO_PKG_VERSION` offer into cache (`offer -> host.update prepare -> apply(if-idle)`).
+    let (new_dist, new_candidate) =
+        build_signed_payload_distribution(&base.join("new-dist"), target_version)?;
+    let new_inv = bundle::inspect(&new_dist.join(RES), target_version)?;
+    let staged_new = bundle::stage(&cache, &new_dist.join(RES), new_inv)?;
+    lease(&cache, &home, staged_new.clone(), true)?;
+    update::publish_offer(&home, channel, staged_new)?;
+
+    let mut staged_child = tokio::process::Command::new(&old_staged_exe)
+        .args([
+            "--exact",
+            "staged_runtime::tests::c2_host_entry",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env_clear()
+        .env("HOME", &base)
+        .env("AREAL_HARNESS_HOME", &home)
+        .env("AREAL_HARNESS_SERVICE_HOME", &home)
+        .env("AREAL_TEST_PINNED_OLD_VERSION", "0.1.0")
+        .env("AREAL_TEST_STAGED_HOST_ENTRY", "1")
+        .kill_on_drop(true)
+        .spawn()?;
+    let old_pid = staged_child.id().unwrap();
+    let old_client = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Ok(c) = crate::Client::connect_at(home.clone()).await {
+                break c;
+            }
+            assert!(staged_child.try_wait()?.is_none());
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await?;
+    let old_id = old_client.identity().clone();
+    let old_hello = old_client.lifecycle_hello().await?;
+    assert_eq!(old_hello["stagedRuntime"], true);
+    assert_eq!(old_hello["bundleDigest"], old_candidate.digest);
+
+    // Execute `C2` Branch 1 (`offer -> host.update prepare -> apply(if-idle)` under original receipt)!
+    let apply_req = uuid::Uuid::new_v4();
+    let upgraded = crate::lifecycle::execute(
+        &home,
+        crate::lifecycle::Request {
+            command: crate::lifecycle::Command::Settle {
+                intent: crate::lifecycle::Intent::StopHost,
+                strategy: crate::StopStrategy::IfIdle,
+                check_only: false,
+                verify_runtime: false,
+            },
+            profile: None,
+            expected: Some((old_id.host_id.parse()?, old_id.generation.parse()?)),
+            request_id: Some(apply_req),
+            update: Some((target_version.into(), new_candidate.digest.clone())),
+            timeout: Duration::from_secs(30),
+        },
+    )
+    .await;
+    assert_eq!(upgraded["outcome"], "restarted", "{upgraded}");
+    assert_eq!(upgraded["settled"], true);
+
+    // In-place `exec` preserves the exact Host PID while rotating generation & activating the new staged digest!
+    let new_client = crate::Client::connect_at(home.clone()).await?;
+    let new_id = new_client.identity().clone();
+    assert_eq!(new_id.pid, old_pid);
+    assert_eq!(new_id.host_id, old_id.host_id);
+    assert_ne!(new_id.generation, old_id.generation);
+    let new_hello = new_client.lifecycle_hello().await?;
+    assert_eq!(new_hello["stagedRuntime"], true);
+    assert_eq!(new_hello["bundleDigest"], new_candidate.digest);
+    assert_eq!(new_hello["runtimeVersion"], target_version);
+
+    // Verify original `host.update` apply receipt settled to `completed`!
+    let apply_op = new_client.operation(&apply_req.to_string()).await?.unwrap();
+    assert_eq!(apply_op["method"], "host.update");
+    assert_eq!(apply_op["action"], "apply");
+    assert_eq!(apply_op["state"], "completed");
+
+    // Cleanly stop successor Host.
+    let stop_new = crate::lifecycle::execute(
+        &home,
+        crate::lifecycle::Request {
+            command: crate::lifecycle::Command::Settle {
+                intent: crate::lifecycle::Intent::StopHost,
+                strategy: crate::StopStrategy::IfIdle,
+                check_only: false,
+                verify_runtime: false,
+            },
+            profile: None,
+            expected: Some((new_id.host_id.parse()?, new_id.generation.parse()?)),
+            request_id: Some(uuid::Uuid::new_v4()),
+            update: None,
+            timeout: Duration::from_secs(15),
+        },
+    )
+    .await;
+    assert_eq!(stop_new["outcome"], "stopped", "{stop_new}");
+    let _ = staged_child.wait().await;
+    Ok(())
+}

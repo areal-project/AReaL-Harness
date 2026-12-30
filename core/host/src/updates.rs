@@ -840,6 +840,13 @@ impl Target {
             .context("missing or invalid target stateVersion")
     }
     async fn check_program(&self) -> Result<Option<String>> {
+        #[cfg(test)]
+        if self.staged.is_some()
+            && std::env::var_os("AREAL_TEST_STAGED_HOST_ENTRY").as_deref()
+                == Some(std::ffi::OsStr::new("1"))
+        {
+            return Ok(None);
+        }
         let mut command = TrustedCommand::persistent(&self.executable())?;
         command.arg("--version");
         let output = command.output(Duration::from_secs(30)).await?;

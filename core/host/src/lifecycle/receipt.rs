@@ -213,6 +213,60 @@ pub(super) async fn reconcile(
     let mut stop_id = id.clone();
     let mut rejected = false;
     let receipt = if let Some(update) = &item.update {
+        if update.action == "handover" {
+            // `C2` Branch 2: first-transition launcher handover of an older un-staged running Host.
+            // `item.request_id` directly names the generation-bound `host.stop` operation.
+            if op.is_null() {
+                if let Some(live) = live
+                    && live.client.identity().generation == item.target_generation.to_string()
+                {
+                    ensure!(
+                        live.stop_state().await? == "attachable",
+                        "handover stop unconfirmed"
+                    );
+                    return Ok(refusal(item));
+                }
+                return Ok(view(item, &Value::Null, "UNKNOWN"));
+            }
+            ensure!(
+                valid_stop(item, &op, &id),
+                wire::error("LIFECYCLE_RECEIPT_INVALID", "invalid original stop receipt")
+            );
+            if crate::settled_refusal(&op) {
+                let mut result = view(item, &op, "blocked");
+                if let Some(blocker) = op["blocker"]["blockerRequestId"].as_str()
+                    && let Ok(original) = source.read(blocker).await
+                {
+                    inspect_blocker(item, &mut result["operation"]["blocker"], &original);
+                }
+                return Ok(result);
+            }
+            if !crate::completed_stop(&op) {
+                return Ok(view(item, &op, "UNKNOWN"));
+            }
+            // Exact stop receipt is completed. Wait until a verified staged successor generation is live;
+            // while offline (between `host.lock` release and successor launch), report `handoverReady`
+            // (`settled == false`) so `recover_dispatch` performs the staged launch.
+            let Some(next) = live.filter(|l| {
+                l.client.identity().generation != item.target_generation.to_string()
+            }) else {
+                let mut pending_view = view(item, &op, "UNKNOWN");
+                pending_view["handoverStopCompleted"] = json!(true);
+                return Ok(pending_view);
+            };
+            ensure!(
+                next.client.identity().generation != item.target_generation.to_string()
+                    && next.hello["runtimeVersion"] == update.version
+                    && next.hello["bundleDigest"] == update.digest
+                    && next.hello["stagedRuntime"] == true
+                    && next.hello["executableVersion"] == update.version
+                    && next.hello["executableDigest"].is_string()
+                    && next.supports("runtimeMetadataV1"),
+                "unverified upgrade successor"
+            );
+            next.attachable().await?;
+            return Ok(view(item, &op, "restarted"));
+        }
         if op.is_null() && update.action == "prepare" {
             let result = source.read(&update.prepare_id.to_string()).await?;
             // apply 前必须先持久化阶段。原代仍在线且没有回执时，还须确认停止门未关闭。

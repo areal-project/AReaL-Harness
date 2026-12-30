@@ -50,6 +50,11 @@ pub struct Request {
     pub timeout: Duration,
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_HANDOVER_LAUNCH_ARGS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+}
+
 fn unknown(item: Option<&Anchor>) -> Value {
     item.map_or_else(
         || json!({"outcome":"UNKNOWN","settled":false,"stopped":false}),
@@ -592,15 +597,63 @@ async fn settle(
         }),
         wire::error("CAPABILITY_UNAVAILABLE", "Host lacks lifecycle capability")
     );
+    let is_staged_running = if request.update.is_some() {
+        let staged = live.staged()?;
+        if staged {
+            // `C2` Branch 1: Already-staged running Host (`ACTIVE` staged digest present).
+            live.attachable().await?;
+        } else {
+            // `C2` Branch 2: Older un-staged app-bundled running Host (`Resources/areal-core/bin/areal`,
+            // no `ACTIVE` staged digest, where `host.update prepare` rejects `"unmanaged executable layout"`).
+            // Enforce external-owner, version, and staged `payload/areal-core/bin/areal` verification BEFORE issuing stop!
+            if let Err(err) = live.attachable_for_first_transition().await {
+                if err
+                    .downcast_ref::<wire::Error>()
+                    .is_some_and(|w| w.code == "invalidUpdateTarget")
+                {
+                    let mut blocked = json!({
+                        "outcome": "blocked",
+                        "settled": true,
+                        "stopped": false,
+                        "code": "invalidUpdateTarget",
+                        "blocker": { "reason": if live.managed { "managedService" } else { "externalDesktopOwner" } }
+                    });
+                    if let Some(req_id) = request.request_id {
+                        blocked["requestId"] = json!(req_id);
+                    }
+                    return Ok(blocked);
+                }
+                return Err(err);
+            }
+            let (target_ver, target_dig) = request.update.as_ref().unwrap();
+            if crate::server::updates::compare_versions(
+                target_ver,
+                &live.client.identity().executable_version,
+            )? != std::cmp::Ordering::Greater
+            {
+                return Err(wire::error(
+                    "invalidUpdateTarget",
+                    "target version must be strictly newer than running Host",
+                ));
+            }
+            crate::staged_runtime::Upgrade::prepare_first_transition(home, target_ver, target_dig)
+                .await
+                .map_err(|e| wire::error("invalidUpdateTarget", e.to_string()))?;
+        }
+        staged
+    } else {
+        false
+    };
     let update = request.update.as_ref().map(|(version, digest)| Update {
         version: version.clone(),
         digest: digest.clone(),
         prepare_id: Uuid::new_v4(),
-        action: "prepare".into(),
+        action: if is_staged_running {
+            "prepare".into()
+        } else {
+            "handover".into()
+        },
     });
-    if update.is_some() {
-        live.attachable().await?;
-    }
     let mut item = Anchor {
         request_id,
         home: home.to_owned(),
@@ -677,6 +730,7 @@ async fn settle(
 }
 
 async fn recover_dispatch(item: &Anchor) -> Result<Value> {
+    let mut handover_launched = false;
     loop {
         // 切代中仅等待原回执和后继。断线后绝不重新调用 stop 或 apply。
         let next = Live::connect(&item.home).await.ok();
@@ -685,13 +739,72 @@ async fn recover_dispatch(item: &Anchor) -> Result<Value> {
         {
             return recovered;
         }
-        if let Ok(result) = recovered
-            && result["settled"] == true
-        {
-            return Ok(result);
+        if let Ok(result) = recovered {
+            if result["settled"] == true {
+                return Ok(result);
+            }
+            if !handover_launched
+                && result["handoverStopCompleted"] == true
+                && let Some(update) = item.update.as_ref().filter(|u| u.action == "handover")
+            {
+                complete_first_transition_launch(item, update).await?;
+                handover_launched = true;
+                continue;
+            }
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
+}
+
+async fn complete_first_transition_launch(item: &Anchor, update: &Update) -> Result<()> {
+    let stop_id = item.request_id.to_string();
+    crate::wait_released_for_stop(
+        &item.home,
+        item.target_generation,
+        &item.target_host_id.to_string(),
+        Some(&stop_id),
+    )
+    .await?;
+    loop {
+        if unsafe { libc::kill(item.pid as i32, 0) } == -1
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        {
+            break;
+        }
+        if let Ok(instance) = anchor::process_instance(item.pid).await
+            && instance != item.process_instance
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let upgrade = crate::staged_runtime::Upgrade::prepare_first_transition(
+        &item.home,
+        &update.version,
+        &update.digest,
+    )
+    .await?;
+    let Some(lock) = crate::service_run::acquire_host_lock(&item.home, false).await? else {
+        // Another caller already acquired `host.lock`; outer `recover_dispatch` will authenticate it.
+        return Ok(());
+    };
+    let staged_exe = upgrade.commit_first_transition(&item.home, &lock)?;
+    drop(lock);
+    #[cfg(test)]
+    if let Some(custom_args) = TEST_HANDOVER_LAUNCH_ARGS.with(|cell| cell.borrow().clone()) {
+        let arg_refs: Vec<&str> = custom_args.iter().map(String::as_str).collect();
+        let _ = Client::launch_executable_with_args_at(
+            item.home.clone(),
+            &staged_exe,
+            &arg_refs,
+            Duration::from_secs(30),
+        )
+        .await?;
+        return Ok(());
+    }
+    let _ = Client::launch_executable_at(item.home.clone(), &staged_exe, Duration::from_secs(30))
+        .await?;
+    Ok(())
 }
 
 async fn dispatch(writer: &Writer<'_>, item: &mut Anchor, live: &Live) -> Result<Value> {
@@ -700,6 +813,9 @@ async fn dispatch(writer: &Writer<'_>, item: &mut Anchor, live: &Live) -> Result
     let Some(update) = &item.update else {
         return live.client.stop(&id, &generation, item.strategy).await;
     };
+    if update.action == "handover" {
+        return live.client.stop(&id, &generation, item.strategy).await;
+    }
     let result = live
         .client
         .prepare_update(&update.prepare_id.to_string(), &generation, &update.version)

@@ -298,7 +298,10 @@ impl RequestBudget {
                     | "browser.transfer.command"
                     | "browser.profile.command"
             )
-        ) {
+        ) || method
+            .and_then(crate::domains::lookup_method_spec)
+            .is_some_and(|spec| spec.kind == crate::domains::schema::DomainMethodKind::Mutation)
+        {
             self.writes =
                 (self.writes + now.duration_since(self.refilled).as_secs_f64() * 5.0).min(10.0);
             self.refilled = now;
@@ -367,6 +370,7 @@ pub(crate) fn error_code(message: &str) -> &str {
         | "PROFILE_NOT_SUPPORTED"
         | "TARGET_CHANGED"
         | "CREATION_FAILED"
+        | "CONFLICT"
         | "COMMAND_CONFLICT"
         | "CAPABILITY_UNAVAILABLE"
         | "RESOURCE_UNAVAILABLE"
@@ -416,6 +420,8 @@ pub(crate) struct Session {
     viewer: Option<observer::Viewer>,
     shell: Option<crate::server::shell_subscription::Subscription>,
     gui_read: bool,
+    domains_v1: bool,
+    domain_watches: crate::domains::watch::DomainWatchFeed,
     swarm_v1: bool,
     swarm_feed: swarm::Feed,
     gui_write: bool,
@@ -554,6 +560,19 @@ impl Session {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
+        Self::run_with_headroom(host, stream, identity, admission, None).await
+    }
+
+    pub(crate) async fn run_with_headroom<S>(
+        host: Rc<Host>,
+        stream: S,
+        identity: Rc<wire::Identity>,
+        admission: gateway_owner::Admission,
+        relay_headroom: Option<crate::gateway::relay::RelayHeadroom>,
+    ) -> Result<()>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
         ensure!(
             host.gateway.pending.get() < 8
                 && host.gateway.pending.get() + host.gateway.active.borrow().len() < 16,
@@ -605,6 +624,7 @@ impl Session {
             (requests, writer),
             &mut slot,
             admission,
+            relay_headroom,
         );
         tokio::pin!(reading, app);
         tokio::select! {
@@ -620,6 +640,7 @@ impl Session {
         (mut requests, mut writer): (tokio::sync::mpsc::Receiver<RequestMessage>, W),
         slot: &mut SessionSlot,
         admission: gateway_owner::Admission,
+        relay_headroom: Option<crate::gateway::relay::RelayHeadroom>,
     ) -> Result<()>
     where
         W: AsyncWrite + Unpin,
@@ -744,6 +765,8 @@ impl Session {
             viewer: None,
             shell: None,
             gui_read: offered("gui-read-v1"),
+            domains_v1: offered(crate::domains::CAPABILITY_DOMAINS_V1),
+            domain_watches: crate::domains::watch::DomainWatchFeed::new(),
             swarm_feed: Default::default(),
             swarm_v1: host_browser
                 .gateway
@@ -804,6 +827,8 @@ impl Session {
         session.host.changed();
         let mut updates = session.deferred_updates();
         let swarm_feed = session.swarm_feed.clone();
+        let domain_watches = session.domain_watches.clone();
+        let mut host_changes = session.host.changes.subscribe();
         let ready = session.describe(true);
         wire::write_json(&mut writer, &serde_json::to_vec(&ready)?, limits).await?;
         let mut budget = RequestBudget::new(Instant::now());
@@ -817,11 +842,23 @@ impl Session {
             >,
         );
         let mut pending_open: Option<PendingRemoteOpen> = None;
+        let remote_surface = match session.kind {
+            gateway_owner::TransportKind::Direct => {
+                crate::domains::schema::DomainSurface::RemoteDirect
+            }
+            gateway_owner::TransportKind::Relay => {
+                crate::domains::schema::DomainSurface::RemoteRelay
+            }
+        };
+        let remote_read_only = session.gui_read && !session.gui_write;
         loop {
             enum Incoming {
                 Request(Option<RequestMessage>),
                 Deferred(DeferredUpdate),
                 Swarm(Value),
+                DomainWatch(crate::domains::watch::DequeuedDomainEvent),
+                HostChanged,
+                RelayDrained,
                 Event(Result<observer::ViewerEvent>),
                 Browser,
                 Shell,
@@ -839,11 +876,69 @@ impl Session {
                 request = requests.recv() => Incoming::Request(request),
                 update = updates.recv() => Incoming::Deferred(update?),
                 event = swarm_feed.next(), if session.swarm_v1 => Incoming::Swarm(event),
+                item = domain_watches.next_deliverable(|plain_len| {
+                    relay_headroom
+                        .as_ref()
+                        .is_none_or(|h| h.can_emit_domain_watch(plain_len))
+                }), if session.domains_v1 => Incoming::DomainWatch(item),
+                _ = async {
+                    match &relay_headroom {
+                        Some(h) => h.wait_drained().await,
+                        None => std::future::pending().await,
+                    }
+                }, if session.domains_v1 && relay_headroom.is_some() => Incoming::RelayDrained,
+                _ = host_changes.changed(), if session.domains_v1 => Incoming::HostChanged,
                 event = session.next_event() => Incoming::Event(event),
                 _ = shell_tick.tick(), if session.shell.is_some() => Incoming::Shell,
                 opened = async { (&mut pending_open.as_mut().unwrap().2).await }, if pending_open.is_some() => Incoming::Opened(Box::new(opened)),
             };
             let bytes = match incoming {
+                Incoming::RelayDrained => {
+                    domain_watches.notify_headroom_available();
+                    continue;
+                }
+                Incoming::HostChanged => {
+                    let invalidated = domain_watches.invalidate_where(
+                        &session.host.gateway.domains.watches,
+                        |scope, grant| {
+                            session.recheck_domain_watch_binding(
+                                remote_surface,
+                                false,
+                                scope,
+                                grant,
+                            )
+                        },
+                    );
+                    for event in invalidated {
+                        wire::write_json(&mut writer, &serde_json::to_vec(&event)?, limits)
+                            .await?;
+                    }
+                    continue;
+                }
+                Incoming::DomainWatch(item) => {
+                    if item.invalidated {
+                        wire::write_json(&mut writer, &serde_json::to_vec(&item.event)?, limits)
+                            .await?;
+                    } else if let Some(reason) = session.recheck_domain_watch_binding(
+                        remote_surface,
+                        false,
+                        &item.scope,
+                        item.required_grant,
+                    ) {
+                        let invalidated = domain_watches.invalidate_where(
+                            &session.host.gateway.domains.watches,
+                            |scope, _| (scope == &item.scope).then_some(reason),
+                        );
+                        for ev in invalidated {
+                            wire::write_json(&mut writer, &serde_json::to_vec(&ev)?, limits)
+                                .await?;
+                        }
+                    } else {
+                        wire::write_json(&mut writer, &serde_json::to_vec(&item.event)?, limits)
+                            .await?;
+                    }
+                    continue;
+                }
                 Incoming::Swarm(event) => {
                     session.write_swarm(&mut writer, &event, limits).await?;
                     continue;
@@ -991,6 +1086,44 @@ impl Session {
                     session.format_error_response(&old_req, &anyhow::anyhow!("RESYNC_REQUIRED"));
                 wire::write_json(&mut writer, &serde_json::to_vec(&cancelled)?, limits).await?;
             }
+            if method.is_some_and(crate::domains::is_domain_wire_method) {
+                match crate::domains::resolve_pre_queue(&request, session.domains_v1, false) {
+                    Ok(Some(resolved)) => {
+                        let executed = session
+                            .execute_domain_envelope(
+                                resolved,
+                                remote_surface,
+                                remote_read_only,
+                                false,
+                                &domain_watches,
+                            )
+                            .await;
+                        let response = match executed.payload {
+                            Ok(res) => json!({ "id": executed.id, "result": res }),
+                            Err(err) => json!({ "id": executed.id, "error": err }),
+                        };
+                        wire::write_json(&mut writer, &serde_json::to_vec(&response)?, limits)
+                            .await?;
+                        if let Some(sub_id) = executed.activate_watch_after_send {
+                            domain_watches.activate_after_baseline(&sub_id);
+                        }
+                    }
+                    Ok(None) => unreachable!(),
+                    Err(err) => {
+                        let Some(response) = crate::domains::format_pre_queue_error(err, false)
+                        else {
+                            let bad = session
+                                .format_error_response(&request, &anyhow::anyhow!("INVALID_PARAMS"));
+                            wire::write_json(&mut writer, &serde_json::to_vec(&bad)?, limits)
+                                .await?;
+                            continue;
+                        };
+                        wire::write_json(&mut writer, &serde_json::to_vec(&response)?, limits)
+                            .await?;
+                    }
+                }
+                continue;
+            }
             let result = session.request(&request).await;
             let response = match result {
                 Ok(result) => json!({"id":request["id"],"result":result}),
@@ -1002,6 +1135,9 @@ impl Session {
 
     fn known_method(method: &str) -> bool {
         swarm::registered(method)
+            || method == crate::domains::METHOD_DOMAIN_RECEIPT
+            || method == crate::domains::METHOD_DOMAIN_UNSUBSCRIBE
+            || crate::domains::lookup_method_spec(method).is_some()
             || BROWSER_METHODS.contains(&method)
             || CATALOG_METHODS.contains(&method)
             || DEFERRED_METHODS.contains(&method)
@@ -1274,6 +1410,9 @@ impl Session {
             if self.swarm_v1 {
                 negotiated.push("swarmV1");
             }
+            if self.domains_v1 {
+                negotiated.push(crate::domains::CAPABILITY_DOMAINS_V1);
+            }
             value["negotiatedCapabilities"] = json!(negotiated);
             value["authorityHostId"] = json!(self.host.identity.host_id);
             value["hostGeneration"] = json!(self.host.identity.generation);
@@ -1298,6 +1437,8 @@ impl Session {
                     .extend(swarm::reads().map(Value::from));
             }
             value["readLimits"] = json!({"historyPageBytes":131072,"mediaChunkBytes":65536});
+        } else if self.domains_v1 {
+            value["negotiatedCapabilities"] = json!([crate::domains::CAPABILITY_DOMAINS_V1]);
         }
         if self.host.gateway.push_supported.get() {
             value["capabilities"]
@@ -1335,6 +1476,8 @@ impl Session {
             viewer: None,
             shell: None,
             gui_read: true,
+            domains_v1: false,
+            domain_watches: crate::domains::watch::DomainWatchFeed::new(),
             swarm_feed: Default::default(),
             swarm_v1: false,
             gui_write: true,
@@ -2430,6 +2573,958 @@ impl Session {
             )?;
         }
         Ok(result)
+    }
+
+    fn map_domain_auth_error(err: &anyhow::Error) -> (&'static str, &'static str, Option<String>) {
+        if let Some(w) = err.downcast_ref::<crate::wire::Error>() {
+            return (w.code, w.message.as_str(), w.detail.clone());
+        }
+        let code = error_code(&err.to_string());
+        let msg = match code {
+            "FORBIDDEN" => "forbidden",
+            "GRANT_CHANGED" => "grant changed",
+            "RESYNC_REQUIRED" => "stale generation",
+            "INVALID_PARAMS" => "invalid parameters",
+            "LIMIT_EXCEEDED" => "limit exceeded",
+            "CAPACITY_EXCEEDED" => "capacity exceeded",
+            _ => "Host domain request failed",
+        };
+        (code, msg, None)
+    }
+
+    fn live_project_service_generation(&self, canonical_project_id: &str) -> Result<Option<String>> {
+        if crate::server::cloud_sessions::CloudSessions::is_virtual(canonical_project_id) {
+            let scope = self
+                .host
+                .gateway
+                .workbench
+                .cloud
+                .sessions
+                .scope(&self.host, canonical_project_id)?;
+            return Ok(Some(scope.identity.1));
+        }
+        let slots = self.host.slots.borrow();
+        let slot = slots.get(canonical_project_id).context("FORBIDDEN")?;
+        Ok(slot
+            .service
+            .as_ref()
+            .filter(|_| slot.state == "ready")
+            .map(|s| s.identity.generation.clone()))
+    }
+
+    fn authorize_domain_grant(
+        &self,
+        surface: crate::domains::schema::DomainSurface,
+        native_owner_live: bool,
+        project_for_auth: Option<&str>,
+        required_grant: crate::domains::schema::DomainGrant,
+    ) -> Result<()> {
+        use crate::domains::schema::{DomainGrant, DomainSurface};
+        if surface == DomainSurface::NativeDesktopLoopback && !native_owner_live {
+            return Err(crate::wire::staged_error(
+                "FORBIDDEN",
+                "nativeTicketRevoked",
+                "forbidden",
+                Some("nativeTicketRevoked".into()),
+                false,
+            ));
+        }
+        match required_grant {
+            DomainGrant::NativeOwnerOnly => {
+                if surface != DomainSurface::NativeDesktopLoopback
+                    || !self.local
+                    || self.browser_device.is_some()
+                    || !native_owner_live
+                {
+                    return Err(crate::wire::staged_error(
+                        "FORBIDDEN",
+                        "nativeOwnerOnly",
+                        "forbidden",
+                        Some("nativeOwnerOnly".into()),
+                        false,
+                    ));
+                }
+                self.authorize(project_for_auth, "observe")?;
+                Ok(())
+            }
+            other => {
+                self.authorize(project_for_auth, "observe")?;
+                if other != DomainGrant::Observe {
+                    self.authorize(project_for_auth, other.as_str())?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub(crate) fn authorize_domain_scope(
+        &self,
+        surface: crate::domains::schema::DomainSurface,
+        native_owner_live: bool,
+        target_scope: crate::domains::schema::DomainTargetScope,
+        wire_ctx: Option<&crate::domains::DomainWireContext>,
+        required_grant: crate::domains::schema::DomainGrant,
+        allowed_surfaces: &[crate::domains::schema::DomainSurface],
+    ) -> Result<crate::domains::DomainAuthFence> {
+        if !allowed_surfaces.contains(&surface) {
+            return Err(crate::wire::staged_error(
+                "FORBIDDEN",
+                "surfaceForbidden",
+                "forbidden",
+                Some("surfaceForbidden".into()),
+                false,
+            ));
+        }
+        if let Some(ctx) = wire_ctx {
+            if let Some(gw_gen) = &ctx.gateway_generation {
+                let expected_gw = if self.local {
+                    &self.host.identity.generation
+                } else {
+                    &self.generation
+                };
+                ensure!(gw_gen == expected_gw, "RESYNC_REQUIRED");
+            }
+            if let Some(rev) = ctx.grant_revision
+                && !self.local
+            {
+                ensure!(self.grant["revision"].as_u64() == Some(rev), "GRANT_CHANGED");
+            }
+        }
+        match target_scope {
+            crate::domains::schema::DomainTargetScope::HostScope => {
+                ensure!(wire_ctx.is_none(), "INVALID_PARAMS");
+                self.authorize_domain_grant(surface, native_owner_live, None, required_grant)?;
+                Ok(crate::domains::DomainAuthFence::Host {
+                    host_generation: self.host.identity.generation.clone(),
+                })
+            }
+            crate::domains::schema::DomainTargetScope::ProjectScope {
+                require_live_service,
+            } => {
+                let ctx = wire_ctx.context("INVALID_PARAMS")?;
+                let (canonical_project_id, caller_project_id) = if self.local {
+                    ensure!(
+                        self.host.slots.borrow().contains_key(&ctx.project_id)
+                            || crate::server::cloud_sessions::CloudSessions::is_virtual(
+                                &ctx.project_id
+                            ),
+                        "FORBIDDEN"
+                    );
+                    self.authorize_domain_grant(
+                        surface,
+                        native_owner_live,
+                        Some(&ctx.project_id),
+                        required_grant,
+                    )?;
+                    (ctx.project_id.clone(), ctx.project_id.clone())
+                } else if crate::server::cloud_sessions::CloudSessions::is_virtual(&ctx.project_id)
+                {
+                    self.authorize_domain_grant(
+                        surface,
+                        native_owner_live,
+                        Some(&ctx.project_id),
+                        required_grant,
+                    )?;
+                    (ctx.project_id.clone(), ctx.project_id.clone())
+                } else {
+                    let alias = unique_project_alias(self.bindings()?, &ctx.project_id)?;
+                    self.authorize_domain_grant(
+                        surface,
+                        native_owner_live,
+                        Some(&alias),
+                        required_grant,
+                    )?;
+                    let canonical = self.project_id(&alias)?;
+                    (canonical, alias)
+                };
+                let observed_service_generation =
+                    self.live_project_service_generation(&canonical_project_id)?;
+                if require_live_service {
+                    let expected = ctx
+                        .service_generation
+                        .as_deref()
+                        .context("INVALID_PARAMS")?;
+                    let live = observed_service_generation
+                        .as_deref()
+                        .context("CORE_UNAVAILABLE")?;
+                    ensure!(live == expected, "RESYNC_REQUIRED");
+                } else if let Some(expected) = ctx.service_generation.as_deref() {
+                    ensure!(
+                        observed_service_generation.as_deref() == Some(expected),
+                        "RESYNC_REQUIRED"
+                    );
+                }
+                Ok(crate::domains::DomainAuthFence::Project {
+                    canonical_project_id,
+                    caller_project_id,
+                    host_generation: self.host.identity.generation.clone(),
+                    observed_service_generation,
+                    explicit_service_generation: ctx.service_generation.clone(),
+                    require_live_service,
+                })
+            }
+        }
+    }
+
+    pub(crate) fn recheck_domain_fence(
+        &self,
+        fence: &crate::domains::DomainAuthFence,
+        surface: crate::domains::schema::DomainSurface,
+        native_owner_live: bool,
+        allowed_surfaces: &[crate::domains::schema::DomainSurface],
+        required_grant: crate::domains::schema::DomainGrant,
+    ) -> Result<()> {
+        if !allowed_surfaces.contains(&surface) {
+            return Err(crate::wire::staged_error(
+                "FORBIDDEN",
+                "surfaceForbidden",
+                "forbidden",
+                Some("surfaceForbidden".into()),
+                false,
+            ));
+        }
+        match fence {
+            crate::domains::DomainAuthFence::Host { host_generation } => {
+                ensure!(
+                    &self.host.identity.generation == host_generation,
+                    "RESYNC_REQUIRED"
+                );
+                self.authorize_domain_grant(surface, native_owner_live, None, required_grant)
+            }
+            crate::domains::DomainAuthFence::Project {
+                canonical_project_id,
+                caller_project_id,
+                host_generation,
+                observed_service_generation,
+                explicit_service_generation,
+                require_live_service,
+            } => {
+                ensure!(
+                    &self.host.identity.generation == host_generation,
+                    "RESYNC_REQUIRED"
+                );
+                self.authorize_domain_grant(
+                    surface,
+                    native_owner_live,
+                    Some(caller_project_id),
+                    required_grant,
+                )?;
+                if !self.local
+                    && !crate::server::cloud_sessions::CloudSessions::is_virtual(caller_project_id)
+                {
+                    let current_id = self.project_id(caller_project_id)?;
+                    ensure!(&current_id == canonical_project_id, "RESYNC_REQUIRED");
+                }
+                let current_service_gen =
+                    self.live_project_service_generation(canonical_project_id)?;
+                if *require_live_service {
+                    ensure!(
+                        current_service_gen.is_some()
+                            && &current_service_gen == explicit_service_generation,
+                        "RESYNC_REQUIRED"
+                    );
+                } else {
+                    ensure!(
+                        &current_service_gen == observed_service_generation,
+                        "RESYNC_REQUIRED"
+                    );
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub(crate) fn recheck_domain_watch_binding(
+        &self,
+        surface: crate::domains::schema::DomainSurface,
+        native_owner_live: bool,
+        scope: &crate::domains::watch::WatchScopeBinding,
+        required_grant: crate::domains::schema::DomainGrant,
+    ) -> Option<&'static str> {
+        match scope {
+            crate::domains::watch::WatchScopeBinding::Host { host_generation } => {
+                if &self.host.identity.generation != host_generation {
+                    return Some("STALE_GENERATION");
+                }
+                if self
+                    .authorize_domain_grant(surface, native_owner_live, None, required_grant)
+                    .is_err()
+                {
+                    return Some("GRANT_CHANGED");
+                }
+                None
+            }
+            crate::domains::watch::WatchScopeBinding::Project {
+                canonical_project_id,
+                caller_project_id,
+                host_generation,
+                observed_service_generation,
+                explicit_service_generation,
+            } => {
+                if &self.host.identity.generation != host_generation {
+                    return Some("STALE_GENERATION");
+                }
+                if self
+                    .authorize_domain_grant(
+                        surface,
+                        native_owner_live,
+                        Some(caller_project_id),
+                        required_grant,
+                    )
+                    .is_err()
+                {
+                    return Some("GRANT_CHANGED");
+                }
+                if !self.local
+                    && !crate::server::cloud_sessions::CloudSessions::is_virtual(caller_project_id)
+                    && self
+                        .project_id(caller_project_id)
+                        .ok()
+                        .as_deref()
+                        != Some(canonical_project_id.as_str())
+                {
+                    return Some("STALE_GENERATION");
+                }
+                let Ok(current_gen) = self.live_project_service_generation(canonical_project_id)
+                else {
+                    return Some("GRANT_CHANGED");
+                };
+                if explicit_service_generation.is_some() && &current_gen != explicit_service_generation
+                {
+                    return Some("STALE_GENERATION");
+                }
+                if &current_gen != observed_service_generation {
+                    return Some("STALE_GENERATION");
+                }
+                None
+            }
+        }
+    }
+
+    pub(crate) async fn execute_domain_envelope(
+        &self,
+        resolved: crate::domains::ResolvedDomainEnvelope,
+        surface: crate::domains::schema::DomainSurface,
+        read_only: bool,
+        native_owner_live: bool,
+        feed: &crate::domains::watch::DomainWatchFeed,
+    ) -> crate::domains::ExecutedDomainReply {
+        use crate::domains::{
+            DomainCallTarget, DomainExecutionContext, DomainHandlerError, ExecutedDomainReply,
+            dispatch_mutation, dispatch_prepare_mutation, dispatch_query, dispatch_watch_baseline,
+            format_domain_error, lookup_method_spec,
+            schema::{DomainGrant, DomainMethodKind, DomainSurface, DomainTargetScope},
+        };
+        use crate::server::workbench_submissions::domain_journal::{
+            DomainAdmissionOutcome, DomainReceiptLookup, DomainSettlement, DomainSubmissionBinding,
+            DomainSubmissionKey, admit_domain_mutation, canonical_payload_sha256,
+            format_receipt_view, lookup_domain_receipt, settle_domain_mutation,
+        };
+
+        let id = resolved.id.clone();
+        let err_reply = |code: &str,
+                         msg: &str,
+                         reason: Option<&str>,
+                         cmd_id: Option<&str>,
+                         unknown: Option<bool>| ExecutedDomainReply {
+            id: id.clone(),
+            payload: Err(format_domain_error(code, msg, reason, cmd_id, unknown)),
+            activate_watch_after_send: None,
+        };
+
+        match resolved.target {
+            DomainCallTarget::Unsubscribe { subscription_id } => {
+                if let Err(err) =
+                    self.authorize_domain_grant(surface, native_owner_live, None, DomainGrant::Observe)
+                {
+                    let _ = self
+                        .host
+                        .gateway
+                        .domains
+                        .watches
+                        .unsubscribe(feed, &subscription_id);
+                    let (code, msg, reason) = Self::map_domain_auth_error(&err);
+                    return err_reply(code, msg, reason.as_deref(), None, Some(false));
+                }
+                let closed = self
+                    .host
+                    .gateway
+                    .domains
+                    .watches
+                    .unsubscribe(feed, &subscription_id);
+                ExecutedDomainReply {
+                    id,
+                    payload: Ok(json!({ "closed": closed })),
+                    activate_watch_after_send: None,
+                }
+            }
+            DomainCallTarget::Receipt { command_id } => {
+                let scope = if resolved.context.is_some() {
+                    DomainTargetScope::ProjectScope {
+                        require_live_service: false,
+                    }
+                } else {
+                    DomainTargetScope::HostScope
+                };
+                let fence = match self.authorize_domain_scope(
+                    surface,
+                    native_owner_live,
+                    scope,
+                    resolved.context.as_ref(),
+                    DomainGrant::Observe,
+                    DomainSurface::ALL,
+                ) {
+                    Ok(fence) => fence,
+                    Err(err) => {
+                        let (code, msg, reason) = Self::map_domain_auth_error(&err);
+                        return err_reply(code, msg, reason.as_deref(), Some(&command_id), None);
+                    }
+                };
+                let key = match DomainSubmissionKey::new(
+                    &self.peer,
+                    fence.canonical_scope_key(),
+                    &command_id,
+                ) {
+                    Ok(k) => k,
+                    Err(err) => {
+                        let (code, msg, reason) = Self::map_domain_auth_error(&err);
+                        return err_reply(
+                            code,
+                            msg,
+                            reason.as_deref(),
+                            Some(&command_id),
+                            Some(false),
+                        );
+                    }
+                };
+                let lookup = match lookup_domain_receipt(&self.host, &key).await {
+                    Ok(res) => res,
+                    Err(_) => DomainReceiptLookup::UnknownIncomplete,
+                };
+                self.host.gateway.domains.yield_point().await;
+                if let Err(err) = self.recheck_domain_fence(
+                    &fence,
+                    surface,
+                    native_owner_live,
+                    DomainSurface::ALL,
+                    DomainGrant::Observe,
+                ) {
+                    let (code, msg, reason) = Self::map_domain_auth_error(&err);
+                    return err_reply(code, msg, reason.as_deref(), Some(&command_id), None);
+                }
+                if let DomainReceiptLookup::Record {
+                    ref method,
+                    required_grant,
+                    ..
+                } = lookup
+                {
+                    let spec = lookup_method_spec(method);
+                    let allowed_surfaces = spec.map_or(DomainSurface::ALL, |s| s.surfaces);
+                    if let Err(err) = self.recheck_domain_fence(
+                        &fence,
+                        surface,
+                        native_owner_live,
+                        allowed_surfaces,
+                        required_grant,
+                    ) {
+                        let (code, msg, reason) = Self::map_domain_auth_error(&err);
+                        return err_reply(code, msg, reason.as_deref(), Some(&command_id), None);
+                    }
+                    if let Some(s) = spec
+                        && s.required_grant != required_grant
+                        && let Err(err) = self.recheck_domain_fence(
+                            &fence,
+                            surface,
+                            native_owner_live,
+                            allowed_surfaces,
+                            s.required_grant,
+                        )
+                    {
+                        let (code, msg, reason) = Self::map_domain_auth_error(&err);
+                        return err_reply(code, msg, reason.as_deref(), Some(&command_id), None);
+                    }
+                }
+                let mut view = format_receipt_view(&command_id, &lookup);
+                if let Some(caller_proj) = fence.caller_project_id() {
+                    view["scope"] = json!({ "kind": "project", "projectId": caller_proj });
+                } else {
+                    view["scope"] = json!({ "kind": "host" });
+                }
+                ExecutedDomainReply {
+                    id,
+                    payload: Ok(view),
+                    activate_watch_after_send: None,
+                }
+            }
+            DomainCallTarget::Method(spec) => {
+                let cmd_id = resolved.command_id.as_deref();
+                let fence = match self.authorize_domain_scope(
+                    surface,
+                    native_owner_live,
+                    spec.target_scope,
+                    resolved.context.as_ref(),
+                    spec.required_grant,
+                    spec.surfaces,
+                ) {
+                    Ok(f) => f,
+                    Err(err) => {
+                        let (code, msg, reason) = Self::map_domain_auth_error(&err);
+                        return err_reply(code, msg, reason.as_deref(), cmd_id, Some(false));
+                    }
+                };
+
+                match spec.kind {
+                    DomainMethodKind::Query => {
+                        self.host.gateway.domains.yield_point().await;
+                        if let Err(err) = self.recheck_domain_fence(
+                            &fence,
+                            surface,
+                            native_owner_live,
+                            spec.surfaces,
+                            spec.required_grant,
+                        ) {
+                            let (code, msg, reason) = Self::map_domain_auth_error(&err);
+                            return err_reply(code, msg, reason.as_deref(), None, Some(false));
+                        }
+                        let store = match self.host.gateway.domains.store(&self.host.home) {
+                            Ok(s) => s,
+                            Err(_) => {
+                                return err_reply(
+                                    "RESOURCE_UNAVAILABLE",
+                                    "Host domain store unavailable",
+                                    None,
+                                    None,
+                                    Some(false),
+                                );
+                            }
+                        };
+                        let ctx = DomainExecutionContext {
+                            store,
+                            watches: &self.host.gateway.domains.watches,
+                            host_id: &self.host.identity.host_id,
+                            host_generation: &self.host.identity.generation,
+                            principal_id: &self.peer,
+                            surface,
+                            canonical_project_id: fence.canonical_project_id(),
+                            caller_project_id: fence.caller_project_id(),
+                            service_generation: fence.service_generation(),
+                        };
+                        let query_res = dispatch_query(spec, &ctx, &resolved.params).await;
+                        if let Err(err) = self.recheck_domain_fence(
+                            &fence,
+                            surface,
+                            native_owner_live,
+                            spec.surfaces,
+                            spec.required_grant,
+                        ) {
+                            let (code, msg, reason) = Self::map_domain_auth_error(&err);
+                            return err_reply(code, msg, reason.as_deref(), None, Some(false));
+                        }
+                        match query_res {
+                            Ok(val) => ExecutedDomainReply {
+                                id,
+                                payload: Ok(val),
+                                activate_watch_after_send: None,
+                            },
+                            Err(DomainHandlerError::Rejected { code, message }) => {
+                                err_reply(code, &message, None, None, Some(false))
+                            }
+                            Err(DomainHandlerError::Indeterminate(_)) => err_reply(
+                                "RESOURCE_UNAVAILABLE",
+                                "Host domain query unavailable",
+                                None,
+                                None,
+                                Some(false),
+                            ),
+                        }
+                    }
+                    DomainMethodKind::Watch => {
+                        let mut pending = match self.host.gateway.domains.watches.reserve(
+                            feed,
+                            spec.domain,
+                            spec.wire_method,
+                            String::new(),
+                            fence.to_watch_scope(),
+                            spec.required_grant,
+                            spec.watch_replaceable,
+                        ) {
+                            Ok(p) => p,
+                            Err(err) => {
+                                let (code, msg, reason) = Self::map_domain_auth_error(&err);
+                                return err_reply(
+                                    code,
+                                    msg,
+                                    reason.as_deref().or(Some("domainWatchLimitExceeded")),
+                                    None,
+                                    Some(false),
+                                );
+                            }
+                        };
+                        self.host.gateway.domains.yield_point().await;
+                        if let Err(err) = self.recheck_domain_fence(
+                            &fence,
+                            surface,
+                            native_owner_live,
+                            spec.surfaces,
+                            spec.required_grant,
+                        ) {
+                            let (code, msg, reason) = Self::map_domain_auth_error(&err);
+                            return err_reply(code, msg, reason.as_deref(), None, Some(false));
+                        }
+                        let store = match self.host.gateway.domains.store(&self.host.home) {
+                            Ok(s) => s,
+                            Err(_) => {
+                                return err_reply(
+                                    "RESOURCE_UNAVAILABLE",
+                                    "Host domain store unavailable",
+                                    None,
+                                    None,
+                                    Some(false),
+                                );
+                            }
+                        };
+                        let ctx = DomainExecutionContext {
+                            store,
+                            watches: &self.host.gateway.domains.watches,
+                            host_id: &self.host.identity.host_id,
+                            host_generation: &self.host.identity.generation,
+                            principal_id: &self.peer,
+                            surface,
+                            canonical_project_id: fence.canonical_project_id(),
+                            caller_project_id: fence.caller_project_id(),
+                            service_generation: fence.service_generation(),
+                        };
+                        let baseline =
+                            dispatch_watch_baseline(spec, &ctx, &resolved.params).await;
+                        if let Err(err) = self.recheck_domain_fence(
+                            &fence,
+                            surface,
+                            native_owner_live,
+                            spec.surfaces,
+                            spec.required_grant,
+                        ) {
+                            let (code, msg, reason) = Self::map_domain_auth_error(&err);
+                            return err_reply(code, msg, reason.as_deref(), None, Some(false));
+                        }
+                        let (topic_key, baseline_seq, snapshot) = match baseline {
+                            Ok(triple) => triple,
+                            Err(DomainHandlerError::Rejected { code, message }) => {
+                                return err_reply(code, &message, None, None, Some(false));
+                            }
+                            Err(DomainHandlerError::Indeterminate(_)) => {
+                                return err_reply(
+                                    "RESOURCE_UNAVAILABLE",
+                                    "Host domain watch unavailable",
+                                    None,
+                                    None,
+                                    Some(false),
+                                );
+                            }
+                        };
+                        if pending
+                            .bind_topic_and_baseline_seq(topic_key, baseline_seq)
+                            .is_err()
+                        {
+                            return err_reply(
+                                "RESYNC_REQUIRED",
+                                "stale generation",
+                                None,
+                                None,
+                                Some(false),
+                            );
+                        }
+                        let sub_id = pending.subscription_id().to_owned();
+                        let mut result = json!({
+                            "subscriptionId": sub_id,
+                            "domain": spec.domain,
+                            "method": spec.wire_method,
+                            "hostGeneration": self.host.identity.generation,
+                            "baselineSeq": baseline_seq,
+                            "snapshot": snapshot,
+                        });
+                        if let Some(sgen) = fence.service_generation() {
+                            result["serviceGeneration"] = json!(sgen);
+                        }
+                        ExecutedDomainReply {
+                            id,
+                            payload: Ok(result),
+                            activate_watch_after_send: Some(sub_id),
+                        }
+                    }
+                    DomainMethodKind::Mutation => {
+                        let command_id =
+                            cmd_id.expect("validated commandId for Mutation").to_owned();
+                        let mut effective_read_only = read_only;
+                        if !effective_read_only
+                            && let (Some(proj), Some(thread_id)) = (
+                                fence.canonical_project_id(),
+                                resolved.params.get("threadId").and_then(Value::as_str),
+                            )
+                            && self
+                                .host
+                                .swarm_guard(proj, thread_id, Some(&json!({"readOnly": false})))
+                                .is_err()
+                        {
+                            effective_read_only = true;
+                        }
+                        if effective_read_only {
+                            return err_reply(
+                                "FORBIDDEN",
+                                "forbidden",
+                                Some("readOnly"),
+                                Some(&command_id),
+                                Some(false),
+                            );
+                        }
+                        let (canonical_params, safe_target) =
+                            match dispatch_prepare_mutation(spec, &resolved.params).await {
+                                Ok(pair) => pair,
+                                Err(DomainHandlerError::Rejected { code, message }) => {
+                                    return err_reply(
+                                        code,
+                                        &message,
+                                        None,
+                                        Some(&command_id),
+                                        Some(false),
+                                    );
+                                }
+                                Err(DomainHandlerError::Indeterminate(_)) => {
+                                    return err_reply(
+                                        "INVALID_PARAMS",
+                                        "invalid parameters",
+                                        None,
+                                        Some(&command_id),
+                                        Some(false),
+                                    );
+                                }
+                            };
+                        let Ok(payload_sha) = canonical_payload_sha256(&canonical_params) else {
+                            return err_reply(
+                                "INVALID_PARAMS",
+                                "invalid parameters",
+                                None,
+                                Some(&command_id),
+                                Some(false),
+                            );
+                        };
+                        let Ok(key) = DomainSubmissionKey::new(
+                            &self.peer,
+                            fence.canonical_scope_key(),
+                            &command_id,
+                        ) else {
+                            return err_reply(
+                                "INVALID_PARAMS",
+                                "invalid request",
+                                None,
+                                Some(&command_id),
+                                Some(false),
+                            );
+                        };
+                        let mut exec_id = json!({
+                            "hostId": self.host.identity.host_id,
+                            "hostGeneration": self.host.identity.generation,
+                            "surface": surface.as_str(),
+                        });
+                        if let Some(proj) = fence.canonical_project_id() {
+                            exec_id["projectId"] = json!(proj);
+                        }
+                        if let Some(sgen) = fence.service_generation() {
+                            exec_id["serviceGeneration"] = json!(sgen);
+                        }
+                        let binding = DomainSubmissionBinding {
+                            domain: spec.domain.to_owned(),
+                            method: spec.wire_method.to_owned(),
+                            target: safe_target,
+                            canonical_payload_sha256: payload_sha,
+                            required_grant: spec.required_grant,
+                            execution_identity: exec_id,
+                        };
+                        match admit_domain_mutation(
+                            &self.host,
+                            effective_read_only,
+                            &key,
+                            &binding,
+                        )
+                        .await
+                        {
+                            Ok(DomainAdmissionOutcome::Conflict) => {
+                                return err_reply(
+                                    "CONFLICT",
+                                    "conflicting request",
+                                    Some("payloadConflict"),
+                                    Some(&command_id),
+                                    Some(false),
+                                );
+                            }
+                            Ok(DomainAdmissionOutcome::RejectKnown { settled }) => {
+                                let code = if settled {
+                                    "CONFLICT"
+                                } else {
+                                    "SUBMISSION_PENDING"
+                                };
+                                return err_reply(
+                                    code,
+                                    "conflicting request",
+                                    Some("rejectKnown"),
+                                    Some(&command_id),
+                                    Some(true),
+                                );
+                            }
+                            Ok(DomainAdmissionOutcome::Admitted) => {}
+                            Err(err) => {
+                                let (code, msg, reason) = Self::map_domain_auth_error(&err);
+                                let unknown = !gateway_owner::settled_failure(code);
+                                return err_reply(
+                                    code,
+                                    msg,
+                                    reason.as_deref(),
+                                    Some(&command_id),
+                                    Some(unknown),
+                                );
+                            }
+                        }
+
+                        // Post-await recheck after journal write and BEFORE executing domain side effects (`B1`).
+                        self.host.gateway.domains.yield_point().await;
+                        if let Err(err) = self.recheck_domain_fence(
+                            &fence,
+                            surface,
+                            native_owner_live,
+                            spec.surfaces,
+                            spec.required_grant,
+                        ) {
+                            let (code, msg, reason) = Self::map_domain_auth_error(&err);
+                            let _ = settle_domain_mutation(
+                                &self.host,
+                                &key,
+                                &binding,
+                                DomainSettlement::Rejected {
+                                    code: code.to_owned(),
+                                    message: msg.to_owned(),
+                                    no_mutation: true,
+                                },
+                            )
+                            .await;
+                            return err_reply(
+                                code,
+                                msg,
+                                reason.as_deref(),
+                                Some(&command_id),
+                                Some(false),
+                            );
+                        }
+
+                        let store = match self.host.gateway.domains.store(&self.host.home) {
+                            Ok(s) => s,
+                            Err(_) => {
+                                let _ = settle_domain_mutation(
+                                    &self.host,
+                                    &key,
+                                    &binding,
+                                    DomainSettlement::Rejected {
+                                        code: "RESOURCE_UNAVAILABLE".to_owned(),
+                                        message: "Host domain store unavailable".to_owned(),
+                                        no_mutation: true,
+                                    },
+                                )
+                                .await;
+                                return err_reply(
+                                    "RESOURCE_UNAVAILABLE",
+                                    "Host domain store unavailable",
+                                    None,
+                                    Some(&command_id),
+                                    Some(false),
+                                );
+                            }
+                        };
+                        let ctx = DomainExecutionContext {
+                            store,
+                            watches: &self.host.gateway.domains.watches,
+                            host_id: &self.host.identity.host_id,
+                            host_generation: &self.host.identity.generation,
+                            principal_id: &self.peer,
+                            surface,
+                            canonical_project_id: fence.canonical_project_id(),
+                            caller_project_id: fence.caller_project_id(),
+                            service_generation: fence.service_generation(),
+                        };
+                        match dispatch_mutation(spec, &ctx, &canonical_params).await {
+                            Ok(result) => {
+                                if settle_domain_mutation(
+                                    &self.host,
+                                    &key,
+                                    &binding,
+                                    DomainSettlement::Accepted {
+                                        result: result.clone(),
+                                    },
+                                )
+                                .await
+                                .is_err()
+                                {
+                                    return err_reply(
+                                        "SUBMISSION_UNKNOWN",
+                                        "Host domain settlement unconfirmed",
+                                        None,
+                                        Some(&command_id),
+                                        Some(true),
+                                    );
+                                }
+                                // Post-await live recheck prior to emitting mutation response (`B1`).
+                                if let Err(err) = self.recheck_domain_fence(
+                                    &fence,
+                                    surface,
+                                    native_owner_live,
+                                    spec.surfaces,
+                                    spec.required_grant,
+                                ) {
+                                    let (code, msg, reason) = Self::map_domain_auth_error(&err);
+                                    return err_reply(
+                                        code,
+                                        msg,
+                                        reason.as_deref(),
+                                        Some(&command_id),
+                                        Some(true),
+                                    );
+                                }
+                                ExecutedDomainReply {
+                                    id,
+                                    payload: Ok(result),
+                                    activate_watch_after_send: None,
+                                }
+                            }
+                            Err(DomainHandlerError::Rejected { code, message }) => {
+                                let settled = settle_domain_mutation(
+                                    &self.host,
+                                    &key,
+                                    &binding,
+                                    DomainSettlement::Rejected {
+                                        code: code.to_owned(),
+                                        message: message.clone(),
+                                        no_mutation: true,
+                                    },
+                                )
+                                .await
+                                .is_ok();
+                                err_reply(
+                                    code,
+                                    &message,
+                                    None,
+                                    Some(&command_id),
+                                    Some(!settled),
+                                )
+                            }
+                            Err(DomainHandlerError::Indeterminate(_)) => err_reply(
+                                "SUBMISSION_UNKNOWN",
+                                "Host domain mutation outcome unknown",
+                                None,
+                                Some(&command_id),
+                                Some(true),
+                            ),
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
