@@ -177,6 +177,10 @@ export type ChatFeatureProps = {
   hostMediaLoader?: typeof import("./hostMedia").fetchHostWorkspaceMedia;
   /** 可选外部打开/访达定位注入（生产默认走 `nsh/desktop` 的 `openPath` / `revealPath`）。 */
   externalFileOps?: import("../files/fileRouting").ExternalFileOps;
+  /** 可选项目定时任务列表，用于在会话流中渲染定时运行触发分隔提示。 */
+  scheduledTasks?: readonly import("../../../client-ts/src/schedules/index.ts").NormalizedScheduleTask[];
+  /** 点击会话内定时任务卡片时跳往定时任务详情。 */
+  onOpenScheduledTask?: (taskId: string) => void;
   initialComposerOverlay?: "none" | "model" | "effort" | "permission" | "context" | "mode";
   busyEnter?: "queue" | "steer";
   projectId: string;

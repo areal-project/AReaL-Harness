@@ -53,10 +53,11 @@ export function taskKey(task: { projectId: string; id: string }): string {
 }
 
 export function scheduleTimeZone(task: {
-  scheduleV2?: { rule?: { timeZone?: string | null } } | null;
+  scheduleV2?: { rule?: { timeZone?: string | null } | { kind?: string } } | null;
   schedule?: { timeZone?: string | null } | null;
 }): string | undefined {
-  const ruleZone = task.scheduleV2?.rule?.timeZone;
+  const rule = task.scheduleV2?.rule;
+  const ruleZone = rule && "timeZone" in rule ? rule.timeZone : undefined;
   if (typeof ruleZone === "string" && ruleZone.trim()) return ruleZone;
   const legacyZone = task.schedule?.timeZone;
   if (typeof legacyZone === "string" && legacyZone.trim()) return legacyZone;

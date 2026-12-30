@@ -1,5 +1,5 @@
 import { expandInherited } from "../../../client-ts/src/history-projection/inherited.ts";
-import { statusText, tr } from "../../shared/i18n";
+import { statusText, tr, uiLocale } from "../../shared/i18n";
 import {
   Image,
   List,
@@ -101,6 +101,12 @@ import { TurnActivityLine } from "./TurnActivityLine";
 import { TurnExecutionGroup } from "./TurnExecutionGroup";
 import { TurnFileSummaryCard } from "./TurnFileSummaryCard";
 import { PreviewCache } from "./previewCache";
+import {
+  ScheduledTaskCard,
+  ScheduledTriggerNotice,
+  parseSavedScheduleToolItem,
+  resolveScheduledTurnTaskName,
+} from "./ScheduledTriggerNotice";
 import type { ReadingSnapshot, TimelineItem, TurnFileSummary } from "./types";
 import type { ExistingThreadWorkflow } from "./workflows";
 
@@ -1474,6 +1480,26 @@ export function Transcript(props: {
                 }
 
                 if (view.kind === "dynamicToolCall") {
+                  const savedSchedule = parseSavedScheduleToolItem(r.source);
+                  if (savedSchedule && savedSchedule.task.scheduleV2) {
+                    return (
+                      <ScheduledTaskCard
+                        task={{
+                          id: savedSchedule.task.id,
+                          title: savedSchedule.task.title ?? "",
+                          objective: savedSchedule.task.objective,
+                          objectivePreview: savedSchedule.task.objectivePreview,
+                          paused: Boolean(savedSchedule.task.paused),
+                          cancelled: Boolean(savedSchedule.task.cancelled),
+                          deletedAt: savedSchedule.task.deletedAt,
+                          nextRunAt: savedSchedule.task.nextRunAt ?? null,
+                          scheduleV2: savedSchedule.task.scheduleV2,
+                        }}
+                        locale={uiLocale()}
+                        onOpen={chat.onOpenScheduledTask}
+                      />
+                    );
+                  }
                   return (
                     <ToolEventCard
                       turnId={r.turnId}
@@ -1752,8 +1778,21 @@ export function Transcript(props: {
                   }
 
                   const canTriggerEdit = Boolean(adv && advSnap?.editableItemId === r.itemId);
+                  const firstUserItemId = r.turn?.items?.find(
+                    (entry) => entry.type === "userMessage",
+                  )?.id;
+                  const scheduledTriggerName =
+                    firstUserItemId === r.itemId
+                      ? resolveScheduledTurnTaskName(r.turn, chat.scheduledTasks)
+                      : undefined;
                   return (
                     <View style={{ alignItems: "flex-end", width: "100%", gap: 4 }}>
+                      {scheduledTriggerName ? (
+                        <ScheduledTriggerNotice
+                          name={scheduledTriggerName}
+                          locale={uiLocale()}
+                        />
+                      ) : null}
                       <View
                         testID={attachmentMatch ? "chat.match" : `chat.user.bubble.${r.itemId}`}
                         style={{

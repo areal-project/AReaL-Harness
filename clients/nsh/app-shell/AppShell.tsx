@@ -135,7 +135,7 @@ import {
   type SkillDraftBinding,
 } from "../features/settings";
 import type { SettingsPageId } from "../features/settings/copy";
-import { NativeTasksWorkspace } from "../features/tasks";
+import { ScheduledTasksWorkspace } from "../features/tasks";
 import { NativeBotsAuthView, type PendingBotCommand } from "../features/surfaces/NativeBotsAuthView";
 import { createProjectlessDraft, ProjectlessEmptyComposer } from "../features/chat/ProjectlessEmptyComposer";
 import type { SettingsLocale } from "../components/settings-kit/types";
@@ -3245,7 +3245,7 @@ export function AppShell(props: AppShellProps) {
           }
           if (nativeTasksActive()) {
             return (
-              <NativeTasksWorkspace
+              <ScheduledTasksWorkspace
                 host={host}
                 onRestartHostWhenIdle={host.authority?.()?.capabilities.canRestartHostWhenIdle && host.restartHostWhenIdle
                   ? () => void restartHostWhenIdle() : undefined}
