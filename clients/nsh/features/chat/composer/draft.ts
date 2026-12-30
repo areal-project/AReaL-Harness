@@ -697,7 +697,7 @@ export class DraftComposer {
     let trackedWorktreeId: string | undefined;
     try {
       const result = await this.submissions.dispatch(
-        { method: "session.create", draftRevision: revision, worktree: !!params.worktree },
+        { method: "session.create", draftRevision: revision, worktree: !!params.worktree, firstMessage: !!firstMessage },
         (commandId) => {
           this.shared.preview = firstMessagePreview(commandId, revision, submitText, draft);
           this.shared.pendingFirstMessage = firstMessage ? this.shared.preview : undefined;

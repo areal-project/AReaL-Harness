@@ -44,6 +44,8 @@ export type Config = RemoteConfiguration & {
 };
 type Pending = {
   projectId: string;
+  firstMessage?: boolean;
+  outboxId?: string;
   worktree?: boolean;
   commandId: string;
   method: "session.control" | "session.send" | "session.create";
@@ -105,10 +107,27 @@ export function scopeKey(host: ShellHostAdapter, p: Pick<Project, "projectId">, 
   if (!auth?.hostId || !auth.principal || !p.projectId) throw Error("Missing authority");
   return JSON.stringify([auth.hostId, auth.principal, p.projectId, threadId]);
 }
+export function messageReceipt(result: RemoteCommandResult) {
+  const receipt = ownProp(result, "receipt");
+  const nested = isPlainObject(receipt) ? ownProp(receipt, "result") : undefined;
+  const id = (name: string) => {
+    for (const source of [result, nested, receipt]) {
+      if (!isPlainObject(source)) continue;
+      const value = ownProp(source, name);
+      if (typeof value === "string" && value) return value;
+    }
+  };
+  return { turnId: id("turnId"), queueItemId: id("queueItemId"), messageId: id("messageId") };
+}
+
 function settle(key: string, p: Pending, r: RemoteCommandResult) {
   if (locks.get(key) !== p) return;
   const result = composerReceipt(p, r);
   if (!result) return;
+  if (p.firstMessage && result === "accepted") {
+    const first = messageReceipt(r);
+    if (!first.turnId && !first.queueItemId) return;
+  }
   if (p.review) reconcileReviewSubmission(p.review.key, p.commandId, result === "accepted");
   if (result === "rejected") {
     locks.delete(key);
@@ -117,7 +136,7 @@ function settle(key: string, p: Pending, r: RemoteCommandResult) {
     const errCode = isPlainObject(errObj) && typeof ownProp(errObj, "code") === "string"
       ? String(ownProp(errObj, "code"))
       : "Rejected";
-    throw Object.assign(Error(errCode), { submissionUnknown: false });
+    throw Object.assign(Error(errCode), { submissionUnknown: false, commandId: p.commandId, rpcError: true });
   }
   locks.delete(key);
   notifyKey(key, {
@@ -360,7 +379,7 @@ export class Composer {
     if (!Number.isSafeInteger(data.configuration?.revision)) throw Error("Missing revision");
     return data;
   }
-  private control(params: Control, draftRevision?: number, review?: ReviewBatch) {
+  private control(params: Control, draftRevision?: number, review?: ReviewBatch, outboxId?: string) {
     this.requireLive();
     if (!Number.isSafeInteger(params.expectedRevision) || params.expectedRevision < 0)
       throw Error("Missing revision");
@@ -370,6 +389,7 @@ export class Composer {
           method: "session.control",
           threadId: this.owner.threadId,
           operation: params.operation,
+          outboxId,
           review,
           revision: params.expectedRevision,
           draftRevision,
@@ -707,12 +727,14 @@ export class Composer {
     }
     return this.control(queueControl(this.owner.threadId, queue, edit));
   }
-  send(revision: number, message: Message | { review: ReviewBatch }, busy?: { turnId: string; mode: "queue" | "steer" }) {
+  send(revision: number, message: Message | { review: ReviewBatch }, busy?: { turnId: string; mode: "queue" | "steer" }, outboxId?: string) {
     this.requireLive();
     // 单独发送审查评论不拥有输入框草稿，确认后也不能清空它。
     const { review } = message;
-    const { text, attachments, conversationQuotes, draftRevision } =
+    const { text, attachments, conversationQuotes, draftRevision: capturedRevision } =
       "text" in message ? message : { text: "" };
+    // 本地队列在入队时已经消费编辑器，迟到的回执没有清稿权限。
+    const draftRevision = outboxId ? undefined : capturedRevision;
     const context = review?.comments.length ? { contextParts: reviewContextParts(review.comments) } : {};
     const { threadId } = this.owner;
     if (
@@ -721,7 +743,7 @@ export class Composer {
       (busy && (!busy.turnId || !["queue", "steer"].includes(busy.mode))) ||
       revision < 0 ||
       !Number.isSafeInteger(revision) ||
-      ("text" in message && !Number.isSafeInteger(draftRevision))
+      ("text" in message && !Number.isSafeInteger(capturedRevision))
     )
       throw Error("Invalid message");
     if (busy?.mode === "steer")
@@ -741,6 +763,7 @@ export class Composer {
         },
         draftRevision,
         review,
+        outboxId,
       );
     const params: RemoteSessionSendParams = {
       threadId,
@@ -752,7 +775,7 @@ export class Composer {
       ...(busy && { enqueue: true, expectedTurnId: busy.turnId }),
     };
     return this.submissions
-      .dispatch({ method: "session.send", threadId, draftRevision, revision, review }, (id) =>
+      .dispatch({ method: "session.send", threadId, draftRevision, revision, review, outboxId }, (id) =>
         this.host.composerSend!(this.owner, id, params),
       )
       .then(async (r) => {

@@ -79,6 +79,7 @@ export class ExistingThreadWorkflow {
 
   private complete = false;
   private receipt?: ReceiptCheckResult;
+  onMessageReceipt?: (requestId: string, receipt: ReceiptCheckResult) => void;
   private draftRevision = 1;
   private ledgerHydrated = false;
   private resubscribing = false;
@@ -581,6 +582,7 @@ export class ExistingThreadWorkflow {
     onClearDraft: () => void,
     onChange: (snapshot: ReadingSnapshot) => void,
     attachments?: Attachment[],
+    submittedRevision?: number,
   ): Promise<void> {
     if (this.opened?.access.kind === "persisted") await this.ensureLive(onChange);
     if (
@@ -593,7 +595,7 @@ export class ExistingThreadWorkflow {
     const original = this.opened;
     const expectedConfigRevision = (this.projection?.rows.get("desktop") as Desktop | null)
       ?.configuration?.revision;
-    const revisionAtSend = this.draftRevision;
+    const revisionAtSend = submittedRevision ?? this.draftRevision;
     const expectedTurnId = this.publishedTurns?.find((t) => t.status === "inProgress")?.id;
     const previous = this.bridge.exportLedgerJson();
     const acceptedInLedger = this.bridge.beginSubmission(
@@ -668,6 +670,7 @@ export class ExistingThreadWorkflow {
     }
     if (this.disposed) return;
     this.receipt = receipt;
+    this.onMessageReceipt?.(requestId, receipt);
     this.applyClearDraftEffects(effects, onClearDraft);
     onChange(this.readSnapshot());
   }
