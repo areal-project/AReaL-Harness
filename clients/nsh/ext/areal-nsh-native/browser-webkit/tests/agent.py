@@ -36,7 +36,7 @@ class Handler(BaseHTTPRequestHandler):
             <button onclick="alert('hi')">Loading</button><input id=safe>
             <form action=/commit method=post><button>Commit</button></form>
             <form action=/fail method=post><button>Fail</button></form>
-            <a href="https://outside.invalid/">External</a>
+            <a href="https://outside.invalid/">External</a><a href="#section2">Section</a><span id=section2></span>
             <iframe id=frame style="position:absolute;top:220px;left:0px" src="http://127.0.0.1:{other.server_port}/frame"></iframe>
             <script src="/slow.js"></script>""".encode())
 

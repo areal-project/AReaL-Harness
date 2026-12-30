@@ -326,7 +326,15 @@ static NSArray *observed(void) {
         if (!action.targetFrame || !safeURL(url) || ([_agent[@"loopbackOnly"] boolValue] && !agentLoopback(url.host))) {
             decide(WKNavigationActionPolicyCancel); [self blockedTransition]; return;
         }
-        if ([_agent[@"op"] isEqual:@"act"]) _expectNavigation = YES;
+        if ([_agent[@"op"] isEqual:@"act"]) {
+            NSURLComponents *current = [NSURLComponents componentsWithURL:web.URL resolvingAgainstBaseURL:YES];
+            NSURLComponents *target = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:YES];
+            BOOL fragment = target.fragment != nil && action.navigationType != WKNavigationTypeReload &&
+                            [action.request.HTTPMethod isEqual:@"GET"];
+            current.fragment = nil;
+            target.fragment = nil;
+            if (!fragment || ![target.URL isEqual:current.URL]) _expectNavigation = YES;
+        }
     }
     BOOL bootstrap = web == _child && !web.URL && [url.absoluteString isEqual:@"about:blank"];
     BOOL allowed = self.ready && (bootstrap || safeURL(url));

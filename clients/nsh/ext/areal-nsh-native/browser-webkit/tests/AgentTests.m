@@ -129,6 +129,13 @@ int main(int argc,char **argv){
             eval(@"watch.disconnect();if(!moved)throw Error()");
         }
         obs=run(@"observe",@{});
+        assert([obs[@"nodes"][5][@"name"] isEqual:@"Section"]);
+        NSTimeInterval started = NSProcessInfo.processInfo.systemUptime;
+        NSDictionary *jump=run(@"act",@{@"kind":@"click",@"ref":@"r6",@"obsNonce":obs[@"obsNonce"]});
+        assert([jump[@"phase"] isEqual:@"completed"] && ![jump[@"navigationCommitted"] boolValue]);
+        assert(NSProcessInfo.processInfo.systemUptime - started < 2);
+        eval(@"if(location.hash !== '#section2')throw Error()");
+        obs=run(@"observe",@{});
         NSDictionary *blocked=run(@"act",@{@"kind":@"click",@"ref":@"r5",@"obsNonce":obs[@"obsNonce"]});
         assert([blocked[@"code"] isEqual:@"CROSS_ORIGIN_TRANSITION_BLOCKED"]);
         assert(![blocked[@"navigationCommitted"] boolValue]);
