@@ -62,6 +62,7 @@ export function Sidebar(props: {
   onAddProject?: () => void;
   canAddProject?: boolean;
   actions: { label: string; shortcut: string; onSelect: () => void }[];
+  onSearch?: () => void;
   open: boolean;
   close: () => void;
   manage: boolean;
@@ -411,7 +412,7 @@ export function Sidebar(props: {
             label={tr("Search")}
             icon={Search}
             testID="shell.palette"
-            onPress={props.actions[0].onSelect}
+            onPress={props.onSearch ?? props.actions[0].onSelect}
           />
           <SurfaceButton
             label={tr("New")}
@@ -618,7 +619,7 @@ export function Sidebar(props: {
           testID="shell.palette"
           accessibilityLabel={tr("Search conversations")}
           tooltip={<Tooltip>{tr("Search (⌘K)")}</Tooltip>}
-          onPress={props.actions[0].onSelect}
+          onPress={props.onSearch ?? props.actions[0].onSelect}
         >
           <Icon icon={Search} size={15} class={iconClassFor(colorScheme(), "muted")} />
         </Button>

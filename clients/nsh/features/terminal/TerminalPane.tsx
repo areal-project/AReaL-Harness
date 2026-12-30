@@ -28,6 +28,7 @@ type TerminalProps = {
     state: "Ready" | "Running" | "Cleanup unknown";
     output?: string;
     rejection?: string;
+    rejectionSubcode?: string;
     exitCode?: number | null;
     truncated?: boolean;
   };
@@ -39,10 +40,19 @@ function createTab(slot: number, preview?: TerminalProps["initialPreview"]) {
     slot,
     state: signal<TerminalState>(preview?.state ?? "Checking"),
     exitCode: signal<number | null>(preview?.exitCode ?? null),
+    rejection: signal(preview?.rejection ?? ""),
+    rejectionSubcode: signal<string | undefined>(preview?.rejectionSubcode),
     ref: undefined as TerminalRef | undefined,
   };
 }
 type TerminalTab = ReturnType<typeof createTab>;
+
+function terminalStatusLabel(tab: TerminalTab): string {
+  if (tab.state() === "Cleanup unknown") return statusText("Cleanup unknown");
+  if (tab.rejectionSubcode() === "CONNECTION_PROCESSES_DISABLED") return tr("Unavailable");
+  if (tab.rejection()) return tr("Failed");
+  return statusText(tab.state());
+}
 type ClosingSlot = { requestId?: string; done?: Promise<void> };
 
 const maxTabs = 4;
@@ -82,7 +92,7 @@ function ScopedTerminalPane(props: TerminalProps) {
     tabs.set(remaining);
   }
   return (
-    <View testID="terminal.pane" accessibilityLabel={tr("Terminal") + " · " + statusText(active().state())}
+    <View testID="terminal.pane" accessibilityLabel={tr("Terminal") + " · " + terminalStatusLabel(active())}
       style={{ height: 224, borderTopWidth: hairlineTokens(colorScheme()).width,
         borderColor: hairlineTokens(colorScheme()).resting, backgroundColor: surfacePalette(colorScheme()).bg }}>
       <View testID="terminal.header" style={{
@@ -171,7 +181,8 @@ function TerminalSession(options: {
   let session: Session | undefined;
   let size: { cols: number; rows: number } | undefined;
   const lifetime = new AbortController();
-  const rejection = signal(props.initialPreview?.rejection ?? "");
+  const rejection = tab.rejection;
+  const rejectionSubcode = tab.rejectionSubcode;
   const retryAllowed = signal(false);
   const reconcileAllowed = signal(false);
   const lastExitCode = tab.exitCode;
@@ -205,6 +216,7 @@ function TerminalSession(options: {
     } else if (manual || reconcileAllowed()) {
       reconcileAllowed.set(false);
       // 已确认清理只允许用户显式重试，不自动重放原来的启动。
+      rejectionSubcode.set(undefined);
       rejection.set(tr("Cleanup confirmed"));
       retryAllowed.set(true);
     }
@@ -224,6 +236,7 @@ function TerminalSession(options: {
     autoStarted = true;
     const token = props.focusGuard.captureToken();
     rejection.set("");
+    rejectionSubcode.set(undefined);
     retryAllowed.set(false);
     reconcileAllowed.set(false);
     lastExitCode.set(null);
@@ -262,6 +275,7 @@ function TerminalSession(options: {
       if (!lifetime.signal.aborted && session === current) {
         const rejected = error instanceof StartRejected ? error : undefined;
         rejection.set(rejected?.message ?? tr("Could not start terminal"));
+        rejectionSubcode.set(rejected?.hostSubcode);
         retryAllowed.set(rejected?.code === "NOT_SENT" && !rejected.enteredPossibleDispatchZone);
         reconcileAllowed.set(rejected?.code === "SUBMISSION_UNKNOWN");
       }
@@ -390,7 +404,14 @@ function TerminalSession(options: {
                   {tr("The original terminal request is still being reconciled. It will clear only after confirmed cleanup.")}
                 </Text>
               ) : null}
-              {state() === "Cleanup unknown" || reconcileAllowed() ? (
+              {rejectionSubcode() === "CONNECTION_PROCESSES_DISABLED" ? (
+                <Text
+                  testID="terminal.profile-guidance"
+                  class="text-xs text-muted-foreground whitespace-normal"
+                >
+                  {tr("Terminal sessions are disabled by this conversation's execution profile. Changing permissions here does not override the profile. Start a new conversation in a managed project or update the project's profile to use the terminal.")}
+                </Text>
+              ) : state() === "Cleanup unknown" || reconcileAllowed() ? (
                 <Button
                   variant="outline"
                   size="sm"

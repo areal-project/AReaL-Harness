@@ -221,7 +221,7 @@ export function TurnFileSummaryCard(props: TurnFileSummaryCardProps) {
                 }}
               >
                 <Text style={{ fontSize: tokens.typography.micro, color: notice.text }}>
-                  {summary.notice}
+                  {statusText(summary.notice)}
                 </Text>
               </View>
             ) : null}

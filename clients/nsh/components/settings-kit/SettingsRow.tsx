@@ -71,14 +71,7 @@ export function SettingsRow(props: SettingsRowProps) {
           </View>
           {() =>
             props.control !== undefined && props.control !== null ? (
-              <View
-                style={{
-                  flexShrink: 0,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: tokens.spacing.sm,
-                }}
-              >
+              <View class="min-w-0 max-w-[65%] shrink flex-row items-center gap-2">
                 {props.control}
               </View>
             ) : null

@@ -1078,6 +1078,17 @@ const zhCN = {
   "1 compaction": "压缩 1 次",
   "{0} compactions": "压缩 {0} 次",
   "Interrupted · {0}": "已中断 · {0}",
+  "Paused by user": "用户已暂停",
+  "Cancelled by user": "用户已取消",
+  "Timed out": "已超时",
+  "Turn limit reached": "已达轮次上限",
+  "Read conversation context": "读取会话上下文",
+  "Tool": "工具",
+  "Open task for details": "打开任务查看详情",
+  "Full historical file versions cannot be reconstructed for this turn; the current workspace will not be substituted.": "此 Turn/Item 无法重建完整历史版本；不会使用当前工作区替代。",
+  "Showing only verified file tool edits from this action; current disk versions are not substituted.": "仅显示该次可验证的文件工具修改，不使用当前磁盘版本。",
+  "Showing only verified file tool edits from this turn; shell or external edits are not included.": "仅显示本轮可验证的文件工具修改；Shell 或外部编辑不计入。",
+  "Terminal sessions are disabled by this conversation's execution profile. Changing permissions here does not override the profile. Start a new conversation in a managed project or update the project's profile to use the terminal.": "当前会话的执行配置不允许启动终端会话，修改此处权限预设不会覆盖该配置。请在受管项目中新建会话或更新项目配置后再使用终端。",
   "Turn failed · {0}": "本轮失败 · {0}",
   "Hide details": "隐藏详情",
   "Failure diagnostics": "失败诊断",
@@ -1993,8 +2004,51 @@ export function statusText(value: string): string {
   return localizedStatus(value, uiLocale());
 }
 
+const zhOriginNotices: Record<string, keyof typeof zhCN> = {
+  "打开任务查看详情": "Open task for details",
+  "此 Turn/Item 无法重建完整历史版本；不会使用当前工作区替代。":
+    "Full historical file versions cannot be reconstructed for this turn; the current workspace will not be substituted.",
+  "仅显示该次可验证的文件工具修改，不使用当前磁盘版本。":
+    "Showing only verified file tool edits from this action; current disk versions are not substituted.",
+  "仅显示本轮可验证的文件工具修改；Shell 或外部编辑不计入。":
+    "Showing only verified file tool edits from this turn; shell or external edits are not included.",
+};
+
+export function displayThreadTitle(title: string, locale: SettingsLocale = uiLocale()): string {
+  const trimmed = title.trim();
+  if (trimmed === "打开任务查看详情") {
+    return locale === "zh-CN" ? "打开任务查看详情" : "Open task for details";
+  }
+  if (locale !== "zh-CN" && trimmed.startsWith("分支 · ")) {
+    return "Fork · " + trimmed.slice("分支 · ".length);
+  }
+  if (locale === "zh-CN" && trimmed.startsWith("Fork · ")) {
+    return "分支 · " + trimmed.slice("Fork · ".length);
+  }
+  return title;
+}
+
+export function interruptionLabel(reason: string, locale: SettingsLocale = uiLocale()): string {
+  const localize = (key: keyof typeof zhCN) => locale === "zh-CN" ? zhCN[key] : key;
+  const key = reason.trim();
+  if (key === "userPause" || key === "userPaused" || key === "user_pause") {
+    return localize("Paused by user");
+  }
+  if (key === "userCancel" || key === "userCancelled" || key === "cancelled" || key === "canceled") {
+    return localize("Cancelled by user");
+  }
+  if (key === "timeout" || key === "timedOut" || key === "timed_out") {
+    return localize("Timed out");
+  }
+  if (key === "maxRounds" || key === "maxTurns" || key === "turnLimit") {
+    return localize("Turn limit reached");
+  }
+  return localizedStatus(key, locale);
+}
+
 export function localizedStatus(value: string, locale: SettingsLocale): string {
   const localize = (key: keyof typeof zhCN) => locale === "zh-CN" ? zhCN[key] : key;
+  if (Object.hasOwn(zhOriginNotices, value)) return localize(zhOriginNotices[value]);
   if (value === "Operation unavailable") return localize("Service or method is currently unavailable.");
   if (value === "stopInProgress") return localize("Host is stopping. Try again when it reconnects.");
   if (value === "Catalog changed" || value === "Stale project serviceGeneration; resync required")

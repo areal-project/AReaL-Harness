@@ -1095,6 +1095,7 @@ export function ModelsPage(props: {
   };
 
   const saving = signal(false);
+  const draftKeyVisible = signal(false);
   const errorText = signal("");
   const editorError = signal("");
   const savedNotice = signal<string | ReturnType<typeof providerApplyNotice>>("");
@@ -1111,6 +1112,7 @@ export function ModelsPage(props: {
     controller.hide();
     revealedKey.set("");
     revealingKey.set(false);
+    draftKeyVisible.set(false);
   };
   const clearTransientSecret = () => {
     hidePreview();
@@ -1455,9 +1457,14 @@ export function ModelsPage(props: {
 
   const subscriptionName = () => currentStatus()?.definitions.find(entry => entry.id === "chatgpt-siwc")?.name || tr("Subscription");
   const handleToggleReveal = async () => {
+    if (!editor) return;
+    if (secretInput().length > 0) {
+      draftKeyVisible.set(!draftKeyVisible());
+      return;
+    }
     const sel = activeSelection();
     const nativeDesktop = props.ctx.nativeDesktop?.();
-    if (!sel || sel.kind !== "provider" || !editor) return;
+    if (!sel || sel.kind !== "provider") return;
     if (revealedKey()) {
       hidePreview();
       return;
@@ -1906,12 +1913,16 @@ export function ModelsPage(props: {
                   const locked = isControllerLocked();
                   const writable = canFullCrud();
                   const nativeDesktop = props.ctx.nativeDesktop?.();
-                  const canReveal = Boolean(
+                  const canRevealStored = Boolean(
                     nativeDesktop &&
                       sel?.kind === "provider" &&
                       editor?.authentication === "apiKey" &&
                       props.ctx.host.localSettings,
                   );
+                  const canReveal = () =>
+                    Boolean(editor?.authentication === "apiKey" && (secretInput().length > 0 || canRevealStored));
+                  const isKeyShown = () =>
+                    Boolean(revealedKey() || (secretInput().length > 0 && draftKeyVisible()));
 
                   if (!editor) {
                     return (
@@ -2140,7 +2151,7 @@ export function ModelsPage(props: {
                                     <Input
                                       testID="settings.models.editor.apiKey"
                                       size="sm"
-                                      masked
+                                      masked={!draftKeyVisible()}
                                       disabled={fieldsDisabled}
                                       placeholder={
                                         storedKey
@@ -2150,11 +2161,12 @@ export function ModelsPage(props: {
                                       value={secretInput()}
                                       onChange={(e) => {
                                         if (revealedKey() || revealingKey()) hidePreview();
+                                        if (e.value.length === 0 && draftKeyVisible()) draftKeyVisible.set(false);
                                         ed.credentialsChanged = e.value.length > 0;
                                         secretInput.set(e.value);
                                       }}
                                       onBlur={() => {
-                                        if (revealedKey() || revealingKey()) hidePreview();
+                                        if (revealedKey() || revealingKey() || draftKeyVisible()) hidePreview();
                                       }}
                                     />
                                   </View>
@@ -2162,18 +2174,18 @@ export function ModelsPage(props: {
                                     variant="outline"
                                     size="sm"
                                     testID="settings.models.editor.revealKey"
-                                    disabled={!canReveal || revealingKey() || providerDisabled}
+                                    disabled={!canReveal() || revealingKey() || providerDisabled}
                                     onBlur={() => {
-                                      if (revealedKey() || revealingKey()) hidePreview();
+                                      if (revealedKey() || revealingKey() || draftKeyVisible()) hidePreview();
                                     }}
                                     onPress={() => void handleToggleReveal()}
                                   >
                                     <Icon
-                                      icon={revealedKey() ? EyeOff : Eye}
+                                      icon={isKeyShown() ? EyeOff : Eye}
                                       size={13}
                                       class={iconClassFor(scheme, "default")}
                                     />
-                                    {revealedKey() ? tr("Hide") : tr("Reveal")}
+                                    {isKeyShown() ? tr("Hide") : tr("Reveal")}
                                   </Button>
                                 </View>
                               ) : null}

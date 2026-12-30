@@ -784,6 +784,35 @@ export function SidePane(props: SidePaneProps) {
                           </View>
                         );
                       }
+                      const itemKind = item.originalType ?? item.type;
+                      if (itemKind === "dynamicToolCall") {
+                        const toolName = (item.tool ?? "").trim();
+                        const toolLabel =
+                          toolName === "side_context_read"
+                            ? tr("Read conversation context")
+                            : toolName
+                              ? toolName.replace(/_/g, " ")
+                              : tr("Tool");
+                        const statusRaw = (item.status ?? "").trim().toLowerCase();
+                        const outcomeRaw = (item.execution?.outcome ?? "").trim().toLowerCase();
+                        const statusLabel =
+                          outcomeRaw === "failed" || outcomeRaw === "denied" || statusRaw === "failed"
+                            ? tr("Failed")
+                            : statusRaw === "completed" || outcomeRaw === "succeeded"
+                              ? tr("Completed")
+                              : statusRaw === "inprogress" || statusRaw === "running"
+                                ? tr("Running")
+                                : "";
+                        return (
+                          <View testID={`side.tool.${msgKey}`} class="flex-row items-center gap-1.5">
+                            <Text class="text-xs text-muted-foreground">
+                              {statusLabel ? `${toolLabel} · ${statusLabel}` : toolLabel}
+                            </Text>
+                          </View>
+                        );
+                      }
+                      const hasVisibleText = text.trim().length > 0;
+                      if (!hasVisibleText) return null;
                       const feedback = copyFeedback();
                       const isThis = feedback?.key === msgKey;
                       const copied = isThis && feedback.label === "Copied";

@@ -766,6 +766,7 @@ export function AppShell(props: AppShellProps) {
     connectionId: string;
     gatewayGeneration: string;
   } | null = null;
+  const openedThreadKey = signal("");
   const chatOpenNonce = signal(0);
 
   const settleCoreJump = (jump: PendingCoreThreadJump | null, ok: boolean) => {
@@ -1007,12 +1008,13 @@ export function AppShell(props: AppShellProps) {
     });
   };
   props.manageObserver?.onNewConversationReady?.(newConversation);
+  const openSearchPalette = () => {
+    preOverlayToken = focusGuard.captureToken();
+    focusGuard.setFirstResponder("palette");
+    palette.set(true);
+  };
   const actions = shellActions(
-    () => {
-      preOverlayToken = focusGuard.captureToken();
-      focusGuard.setFirstResponder("palette");
-      palette.set(true);
-    },
+    openSearchPalette,
     newConversation,
     () => {
       preOverlayToken = focusGuard.captureToken();
@@ -2949,6 +2951,7 @@ export function AppShell(props: AppShellProps) {
             active={draftTarget() ? null : active()}
             select={select}
             actions={actions}
+            onSearch={openSearchPalette}
             newConversation={newConversation}
             onNewProjectConversation={openProjectDraft}
             onAddProject={props.demo ? undefined : () => void addProject()}
@@ -3463,6 +3466,7 @@ export function AppShell(props: AppShellProps) {
           const chatInstanceId = ++nextChatInstanceId;
           activeChatInstanceId = chatInstanceId;
           openedThreadIdentity = null;
+          openedThreadKey.set("");
           // 工作台增量只更新候选列表，不能卸载正在激活的历史会话。
           const activeGroup = () => groups().find((g) => g.project.projectId === target.projectId);
           return (
@@ -3577,6 +3581,7 @@ export function AppShell(props: AppShellProps) {
                   openedThreadIdentity = null;
                 }
                 if (activeChatInstanceId === chatInstanceId) {
+                  openedThreadKey.set("");
                   activeChatInstanceId = 0;
                   activateBrowser = undefined;
                   browserActivation = undefined;
@@ -3592,6 +3597,9 @@ export function AppShell(props: AppShellProps) {
                   surfaceOwner() === "chat"
                 ) {
                   browserSession.set(res.ok ? res.subscriptionId ?? "" : "");
+                  openedThreadKey.set(
+                    res.ok ? keyOf({ projectId: res.projectId, threadId: res.threadId }) : "",
+                  );
                   if (
                     res.ok &&
                     res.serviceGeneration &&
@@ -3985,6 +3993,7 @@ export function AppShell(props: AppShellProps) {
                         project={project}
                         turns={turns()}
                         targetReview={reviewTarget}
+                        threadReady={() => openedThreadKey() === keyOf(target)}
                         close={closeWorkbenchWithFocusReturn}
                         onSendComments={(batch) =>
                           activeComposer?.instance === activeChatInstanceId &&
