@@ -357,6 +357,8 @@
       "id": "request-admission",
       "paths": [
         "core/host/src/gateway/**",
+        "core/host/src/domains/**",
+        "core/host/src/domain_store.rs",
         "core/host/src/client.rs",
         "core/host/src/server.rs",
         "core/host/src/service.rs",
