@@ -599,6 +599,13 @@ export function AppShell(props: AppShellProps) {
   const startupText = signal("");
   const startupEditing = signal(false);
   const startupComposing = signal(false);
+  const hasStartupDraft = () =>
+    startupText().trim().length > 0 || startupComposing();
+  const clearEmptyStartupDraft = () => {
+    if (hasStartupDraft()) return;
+    if (startupText().length > 0) startupText.set("");
+    if (startupEditing()) startupEditing.set(false);
+  };
   const rawError = signal("");
   const detailsOpen = signal<string[]>([]);
   const browserSession = signal("");
@@ -693,7 +700,7 @@ export function AppShell(props: AppShellProps) {
       !props.demo &&
       (connectionPhase() === "connecting" ||
         awaitingInitialSummaries() ||
-        (startupEditing() && connectionPhase() === "connected")),
+        (startupEditing() && hasStartupDraft() && connectionPhase() === "connected")),
   );
   const status = signal(tr("Connecting to Host…"));
   const metrics = signal<BenchmarkMetrics>({ turnCount: 0, streaming: false });
@@ -860,6 +867,7 @@ export function AppShell(props: AppShellProps) {
       active.set(target);
       syncActiveThreadGuard(keyOf(target));
     }
+    clearEmptyStartupDraft();
     draftTarget.set(null);
     void notifications.clearThread(target.projectId, target.threadId);
     requestComposerFocus();
@@ -1066,7 +1074,8 @@ export function AppShell(props: AppShellProps) {
       });
       return;
     }
-    if (startupText()) return notify(() => tr("New conversation unavailable"));
+    if (hasStartupDraft()) return notify(() => tr("New conversation unavailable"));
+    clearEmptyStartupDraft();
     void mutations.run(group, undefined, {
       shouldSelect: () => !disposed && navEpoch === createNav,
     });
@@ -1616,6 +1625,7 @@ export function AppShell(props: AppShellProps) {
             }
           }
           step.set(undefined);
+          clearEmptyStartupDraft();
 
           const sameAsActive = Boolean(active() && keyOf(active()!) === keyOf(target));
           if (sameAsActive) {
@@ -1951,6 +1961,7 @@ export function AppShell(props: AppShellProps) {
         }
       }
       step.set(undefined);
+      clearEmptyStartupDraft();
       const sameAsActive = Boolean(active() && keyOf(active()!) === keyOf(target));
       if (sameAsActive) {
         openedThreadIdentity = null;
@@ -3777,9 +3788,14 @@ export function AppShell(props: AppShellProps) {
                     <Input testID="workspace.startupDraft" role="textbox" multiline submitBehavior="newline"
                       accessibilityLabel={tr("New conversation")} placeholder={tr("Ask anything...")}
                       value={startupText()}
-                      onFocus={() => startupEditing.set(true)}
-                      onCompositionChange={e => startupComposing.set(e.composing)}
-                      onChange={e => { startupText.set(e.value); startupEditing.set(true); }}
+                      onCompositionChange={e => {
+                        startupComposing.set(e.composing);
+                        startupEditing.set(e.composing || startupText().trim().length > 0);
+                      }}
+                      onChange={e => {
+                        startupText.set(e.value);
+                        startupEditing.set(e.value.trim().length > 0 || startupComposing());
+                      }}
                       style={{ minHeight: 40, fontSize: tokens.typography.body, color: surfacePalette(colorScheme()).text }} />
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                       <Text style={{ flex: 1, fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}>
