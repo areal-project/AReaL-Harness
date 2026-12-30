@@ -494,12 +494,15 @@ impl Engine {
         let additional = arguments.get("permissionRequest").is_some();
         let native = browser_action
             && browser_plan.is_some_and(|(plan, _)| plan["providerKind"] == "native_webview");
-        let ordinary_allowed = if native {
-            crate::permissions::native_auto_approve(&arguments["plan"])
-        } else if let Some(preset) = preset {
-            if preset == PermissionPreset::FullAccess {
-                true
-            } else if browser_action {
+        let ordinary_allowed = if preset == Some(PermissionPreset::FullAccess) {
+            true
+        } else if native {
+            // Without a configured policy the generic mode defaults to Yolo. Native
+            // external writes require an actual allow rule, Yolo policy or grant.
+            (action == "allow" && self.permissions.config.get().is_some())
+                || crate::permissions::native_auto_approve(&arguments["plan"])
+        } else if preset.is_some() {
+            if browser_action {
                 self.browser_permitted(cell, arguments).await
             } else {
                 matches!(backend, Some(Backend::Builtin)) && !additional
@@ -509,7 +512,6 @@ impl Engine {
         };
         let needs_approval = forced
             || plugin_prompt
-            || (native && !ordinary_allowed)
             || explicit_ask
             || (!ordinary_allowed
                 && (additional || action == "ask" || (browser_action && preset.is_none()))
@@ -610,6 +612,7 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    mod native_permissions;
     use super::*;
     use crate::model::{Message, Model, ModelStream};
 
