@@ -16,21 +16,6 @@ import {
   type LexicalSubmitResult,
 } from "./lib/lexicalInputPolicy.js";
 /* eslint-disable max-lines -- Lexical 输入插件与编辑器壳在同一模块内协作，存量体积由 GUI 健康门禁约束。 */
-/**
- * LexicalChatInput — 基于 Lexical 的聊天输入框
- *
- * 基于 Lexical 的聊天输入框，支持 slash command 和 mention tag。
- * - Enter 发送，Shift+Enter 换行
- * - 支持 IME 输入
- * - 自动高度（默认显示 3 行，超出后滚动）
- * - disabled 状态
- * - 通过 SlashCommandPlugin / MentionPlugin 支持 `/` / `@` 的触发面板
- *
- * 独立输入展示壳，不承载会话编排逻辑，仅做三处适配：
- * 1. useChatViewActiveTaskProvider 来自 @/v4/activeTaskProvider.js（配置面读取）；
- * 2. ChatComposerPasteEvent 收口为本文件导出的结构类型；
- * 3. mention 面板用 enableMentionPanel 控制；slash command 始终读取 CLI workspace catalog。
- */
 import {
   INLINE_PROMPT_MENTION_PATTERN,
   $getPromptMarkdown,

@@ -756,7 +756,6 @@ export function Messages({
     decisionShown && approvalProgress(project, localThread.id).elapsed.awaiting,
   );
 
-  // --- 事件驱动的 VirtualTranscriptHandle 实现（ID 寻址，支持已就绪即时返回与未挂载两阶段定位） ---
   const locateCommandEpochRef = useRef(0);
   const maxExternalIntentEpochRef = useRef(0);
   useEffect(() => {

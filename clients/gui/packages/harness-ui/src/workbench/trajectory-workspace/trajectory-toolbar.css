@@ -52,8 +52,6 @@
   font-size: var(--text-ui-sm);
 }
 
-/* === 1. Sticky compact toolbar === */
-
 .trajectory-toolbar-header {
   flex: none;
   display: flex;

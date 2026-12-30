@@ -341,7 +341,6 @@ export function TerminalSession({
     const el = containerRef.current;
     if (!el) return;
 
-    // ===== persistentKey 路径：side pane terminal 跨 workspace 会话保活 =====
     // xterm 实例 + PTY 所有权上移到 sidePaneTerminalSessionRegistry 模块级单例，
     // 组件卸载只 detach DOM、不 dispose；重挂按 persistentKey 复用，scrollback 跨 workspace 保活。
     // 原路径（下侧 terminal，不传 persistentKey）字节级不变。
@@ -350,7 +349,6 @@ export function TerminalSession({
       terminalProfileThemeRef.current = undefined;
       const existingEntry = sidePaneTerminalSessionRegistry.get(persistentKey);
 
-      // --- 复用快路径：切回 workspace / 重挂，entry 已在 registry ---
       if (existingEntry) {
         let detached = false;
         termRef.current = existingEntry.term;
@@ -404,7 +402,6 @@ export function TerminalSession({
         };
       }
 
-      // --- 首次创建：常驻 hostEl，term open 到 hostEl，资源进 registry ---
       const hostEl = document.createElement("div");
       hostEl.className = "terminal-xterm-shell h-full min-h-0 w-full overflow-hidden";
       el.appendChild(hostEl);
@@ -778,7 +775,6 @@ export function TerminalSession({
         fitAddonRef.current = null;
       };
     }
-    // ===== persistentKey 路径结束 =====
 
     let disposed = false;
     terminalProfileThemeRef.current = undefined;

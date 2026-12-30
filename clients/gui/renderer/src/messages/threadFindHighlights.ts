@@ -299,8 +299,6 @@ export function resetAllThreadFindHighlights(): void {
   syncCssHighlights();
 }
 
-// --- 跨面板会话句柄注册表与 DOM 回退适配器 ---
-
 export type TranscriptHandleScope = "main" | "side";
 
 export type TranscriptHandleKey = {

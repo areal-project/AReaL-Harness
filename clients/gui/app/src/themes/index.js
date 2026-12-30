@@ -252,7 +252,6 @@ function engineCss(theme) {
     `--dsw-alias-text-3: ${c.textFaint}`,
     `--dsw-alias-text-4: ${mix(c.textFaint, c.bg, 0.35)}`,
 
-    // ── labels: the engine's actual text colours ──────────────────────────
     `--dsw-alias-label-primary: ${c.text}`,
     `--dsw-alias-label-primary-bluish: ${c.text}`,
     `--dsw-alias-label-secondary: ${c.textMuted}`,
@@ -265,7 +264,6 @@ function engineCss(theme) {
     `--dsw-alias-label-primary-foreground: ${c.bg}`,
     `--dsw-alias-label-primary-inverted: ${c.bgOverlay}`,
 
-    // ── surfaces the engine names specifically ────────────────────────────
     // Never mapped before. Every one of these stayed at its dark default, which
     // no dark theme revealed — the sidebar and the composer simply looked
     // right by accident. On a light theme they are black holes in the layout.
@@ -301,7 +299,6 @@ function engineCss(theme) {
     `--dsw-alias-interactive-bg-hover-solid: ${c.bgOverlay}`,
     `--dsw-alias-interactive-bg-hover-danger: rgba(${rgb(c.red)}, 0.15)`,
 
-    // ── buttons ───────────────────────────────────────────────────────────
     // contrast-fill and primary-hover both default to the palette's own text
     // colour; on a light theme, leaving them made white-on-white buttons.
     `--dsw-alias-button-contrast-fill: ${c.text}`,
@@ -317,7 +314,6 @@ function engineCss(theme) {
     `--dsw-alias-button-tool-bar-hover: rgba(${rgb(mix(c.bgOverlay, c.text, 0.3))}, 0.6)`,
     `--dsw-alias-button-tool-bar-fill-invisible: rgba(${rgb(c.bg)}, 0.36)`,
 
-    // ── markdown surfaces ─────────────────────────────────────────────────
     `--dsw-alias-markdown-code-block-banner: ${c.bgRaised}`,
     `--dsw-alias-markdown-code-segment-selected: ${c.bgOverlay}`,
     `--dsw-alias-markdown-code-segment-unselected: ${c.bgAlt}`,
@@ -326,7 +322,6 @@ function engineCss(theme) {
     `--dsw-alias-markdown-tag: ${c.bgRaised}`,
     `--dsw-alias-markdown-citation: ${c.bgOverlay}`,
 
-    // ── scrollbars and states ─────────────────────────────────────────────
     `--dsw-alias-scrollbar-bg-l1: ${mix(c.bgOverlay, c.text, 0.1)}`,
     `--dsw-alias-scrollbar-bg-l2: ${mix(c.bgOverlay, c.text, 0.3)}`,
     `--dsw-alias-scrollbar-hover-l1: ${mix(c.bgOverlay, c.text, 0.3)}`,
