@@ -1579,6 +1579,88 @@ class TestPackVerifyRestoreAndFailClosed(CoreCacheFixtureBase):
             self.assertTrue((sync_cache_dir / core_cache.RECEIPT_NAME).is_file())
             self.assertTrue((sync_cache_dir / core_cache.ARCHIVE_NAME).is_file())
 
+    def test_finalize_core_artifact_supports_multiple_reports_for_shared_verify_and_gui_core(self):
+        repo, _ = self._create_fixture_repo()
+        self._populate_target_debug(repo, "Linux", "X64")
+        env = core_cache.build_subprocess_env(
+            core_cache.resolved_profile(repo, "Linux", "X64"),
+            {"PATH": os.environ.get("PATH", "")},
+        )
+        manifest_path = repo / "target/ci/linux-core-manifest.json"
+        archive_path = repo / "target/ci/linux-core-build.tar.gz"
+        pack_dir = repo / "target/ci/core-prebuilt-pack"
+        verify_report = repo / "target/ci/checks/linux-rust-build/core/report.json"
+        gui_report = repo / "target/ci/checks/gui-linux-core-build/report.json"
+        verify_report.parent.mkdir(parents=True, exist_ok=True)
+        gui_report.parent.mkdir(parents=True, exist_ok=True)
+        verify_report.write_text('{"kind":"verification-report","id":"verify-core-build"}\n')
+        gui_report.write_text('{"kind":"verification-report","id":"gui-linux-core-build"}\n')
+
+        with patch.object(
+            core_cache, "observe_rustc", return_value=self._mock_rustc("x86_64-unknown-linux-gnu")
+        ):
+            core_cache.pack(
+                repo,
+                "Linux",
+                "X64",
+                pack_dir,
+                manifest_out=manifest_path,
+                plan_hash="plan-shared-1",
+                ci_run_id="9001",
+                env=env,
+            )
+            rc = core_cache.main(
+                [
+                    "--root",
+                    str(repo),
+                    "finalize-artifact",
+                    "--target-os",
+                    "Linux",
+                    "--target-arch",
+                    "X64",
+                    "--manifest-in",
+                    str(manifest_path),
+                    "--manifest-out",
+                    str(manifest_path),
+                    "--archive-out",
+                    str(archive_path),
+                    "--report",
+                    str(verify_report),
+                    "--report",
+                    str(gui_report),
+                    "--pack-dir",
+                    str(pack_dir),
+                    "--plan-hash",
+                    "plan-shared-1",
+                    "--ci-run-id",
+                    "9001",
+                ]
+            )
+            self.assertEqual(rc, 0)
+
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertIn("target/ci/checks/linux-rust-build/core/report.json", manifest["members"])
+        self.assertIn("target/ci/checks/gui-linux-core-build/report.json", manifest["members"])
+
+        verify_report.unlink()
+        gui_report.unlink()
+        core_cache.wipe_core_outputs(repo / "target/debug")
+        verified = core_cache.verify_core_artifact(
+            repo,
+            "Linux",
+            "X64",
+            manifest_path=manifest_path,
+            archive_path=archive_path,
+            expected_manifest_sha256=core_cache.file_sha256(manifest_path),
+            expected_plan_hash="plan-shared-1",
+            expected_ci_run_id="9001",
+        )
+        self.assertTrue(verified["passed"])
+        self.assertTrue(verify_report.is_file())
+        self.assertTrue(gui_report.is_file())
+        self.assertIn("verify-core-build", verify_report.read_text(encoding="utf-8"))
+        self.assertIn("gui-linux-core-build", gui_report.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()
