@@ -213,7 +213,7 @@ export default defineConfig({
         rules: { "areal/no-restyle": "error" },
       },
       {
-        // 禁止在条件分支或早返回之后调用 React Hooks（见 6d909f009），同时保留经典 React 正确性检查。
+        // 禁止在条件分支或早返回之后调用 React Hooks，同时保留经典 React 正确性检查。
         files: [
           "renderer/src/**/*.{js,jsx,ts,tsx}",
           "packages/{ui-web,harness-ui,ui-contracts}/src/**/*.{js,jsx,ts,tsx}",

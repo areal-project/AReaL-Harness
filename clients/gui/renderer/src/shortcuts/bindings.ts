@@ -32,11 +32,6 @@ export interface ShortcutBindingEvent {
   keyCode?: number;
 }
 
-// ============================================================================
-// 噪声过滤（IME / 长按）
-// ============================================================================
-
-/** 判断事件是否为 IME 组合态事件（isComposing / Process / Dead / keyCode 229）。 */
 export function isImeEvent(event: ShortcutBindingEvent): boolean {
   return (
     event.isComposing === true ||
@@ -46,14 +41,9 @@ export function isImeEvent(event: ShortcutBindingEvent): boolean {
   );
 }
 
-/** 判断事件是否为不应触发快捷键的噪声：长按 repeat、IME 组合中、死键。 */
 function isShortcutEventNoise(event: ShortcutBindingEvent): boolean {
   return event.repeat === true || isImeEvent(event);
 }
-
-// ============================================================================
-// event.code → 规范键名映射（键盘布局差异下的可靠来源）
-// ============================================================================
 
 const CODE_TO_KEY: Readonly<Record<string, string>> = {
   ...Object.fromEntries(
@@ -95,10 +85,6 @@ const CODE_TO_KEY: Readonly<Record<string, string>> = {
 const KEY_TO_CODE: Readonly<Record<string, string>> = Object.fromEntries(
   Object.entries(CODE_TO_KEY).map(([code, key]) => [key, code]),
 );
-
-// ============================================================================
-// 通用匹配器
-// ============================================================================
 
 /**
  * 通用匹配：binding（规范序列化串）与键盘事件是否命中。
@@ -216,10 +202,6 @@ function eventMatchesKey(event: Pick<ShortcutBindingEvent, "key" | "code">, key:
   return false;
 }
 
-// ============================================================================
-// 录制器
-// ============================================================================
-
 type ShortcutRecordResult =
   | { kind: "pending" }
   | { kind: "binding"; binding: string }
@@ -322,10 +304,6 @@ function normalizeEventKey(rawKey: string): string | null {
   return rawKey in KEY_TO_CODE ? rawKey : null;
 }
 
-// ============================================================================
-// 录制态抑制
-// ============================================================================
-
 let shortcutRecordingActive = false;
 
 /**
@@ -342,10 +320,6 @@ export function setShortcutRecordingActive(active: boolean): void {
 export function isShortcutRecordingActive(): boolean {
   return shortcutRecordingActive;
 }
-
-// ============================================================================
-// 生效表
-// ============================================================================
 
 export type EffectiveShortcutBindings = Readonly<Record<ShortcutCommandId, readonly string[]>>;
 

@@ -104,10 +104,6 @@ export function getDefaultShortcutBindings(id: string): readonly string[] {
   return SHORTCUT_COMMANDS.find((entry) => entry.id === id)?.defaultBindings ?? [];
 }
 
-// ============================================================================
-// 绑定序列化格式（Electron accelerator 兼容子集）
-// ============================================================================
-
 /** 解析后的绑定：四个修饰键开关 + 规范化键名。 */
 export interface ParsedShortcutBinding {
   cmdOrCtrl: boolean;

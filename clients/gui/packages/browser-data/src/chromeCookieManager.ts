@@ -1,7 +1,5 @@
 // Adapted from ZCode. See UPSTREAM.json and NOTICE for local changes.
-/* eslint-disable max-lines */
-// 安全说明：Cookie 快照、跨平台解密选择与整批写入必须留在同一事务审计边界，
-// 避免拆分后让 Windows App-Bound 原子失败语义与 Linux helper 回退顺序发生漂移。
+/* eslint-disable max-lines -- Cookie 快照、跨平台解密选择与整批写入必须留在同一事务审计边界，避免 Windows App-Bound 原子失败语义与 Linux helper 回退顺序漂移。 */
 import { createDecipheriv, pbkdf2Sync } from "node:crypto";
 import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";

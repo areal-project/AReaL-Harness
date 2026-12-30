@@ -244,8 +244,6 @@ export class TurnUiStateStore {
     };
   }
 
-  // --- 独立租约保护草稿层（免疫 owner 与 entry 级 LRU 淘汰） ---
-
   getDraft<T>(viewId: string, ownerKey: string, draftKey: string): T | undefined {
     const scope = this.protectedDrafts.get(makeScopeKey(viewId, ownerKey));
     if (!scope || !scope.has(draftKey)) return undefined;
@@ -310,8 +308,6 @@ export class TurnUiStateStore {
     };
   }
 
-  // --- 反应式披露展开存储（按 (viewId, ownerKey) 隔离） ---
-
   getDisclosureRevealStore(viewId: string, ownerKey: string): DisclosureRevealStore {
     const scopeKey = makeScopeKey(viewId, ownerKey);
     let store = this.revealStores.get(scopeKey);
@@ -321,8 +317,6 @@ export class TurnUiStateStore {
     }
     return store;
   }
-
-  // --- 生命周期清理 ---
 
   disposeOwner(viewId: string, ownerKey: string): void {
     const owners = this.views.get(viewId);
