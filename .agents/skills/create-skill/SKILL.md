@@ -1,6 +1,6 @@
 ---
 name: create-skill
-description: Discipline for adding or editing skills: encode mechanical rules in code first, keep SKILL.md <= 3 KB with single-source ownership, and gate changes with Blind A/B Eval.
+description: "Discipline for adding or editing skills: encode mechanical rules in code first, keep SKILL.md <= 3 KB with single-source ownership, and gate changes with Blind A/B Eval."
 ---
 
 # Create & Evolve Skills

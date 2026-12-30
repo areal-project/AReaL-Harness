@@ -2,5 +2,5 @@
 
 - **设计系统**：视觉/组件改动读 [DESIGN.md](../../DESIGN.md) 与 [@areal/ui-web](packages/ui-web/README.md)，复用 `@areal/ui-web` 与 `tokens.json`。
 - **权威投影**：桌面与网页共用 Renderer 与 Host 协议；Renderer 只投影权威状态，禁建客户端意图 WAL、双停机账本或错误文本正则推断。
-- **原生能力**：Main/preload 新增能力登记 [shell-capabilities.ts](packages/workbench/client/desktop-contract/shell-capabilities.ts) 并写明桌面原因。
+- **原生能力**：Main/preload 新增能力登记 [shell-capabilities.ts](packages/workbench/client/desktop-contract/shell-capabilities.ts) 并写明桌面原因，`transitional` 只减不增。
 - **验证与审查**：隔离验证见 `scripts/verify/verify-env.mjs --help`（共享用网页，窗口/焦点/生命周期用 Electron）；审查按连接、代际、`viewId` 核对迟到结果与[停止回执向量](../../schemas/host-lifecycle-contract-vectors.json)，关窗不等于后台退出。

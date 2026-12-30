@@ -1,6 +1,6 @@
 ---
 name: project-goals
-description: Product evolution invariants for AReaL-Harness Early Beta: no downgrade compatibility, single-protocol/single-UI north star, isolated Agent improvement, and scope discipline.
+description: "Product evolution invariants for AReaL-Harness Early Beta: no downgrade compatibility, single-protocol/single-UI north star, isolated Agent improvement, and scope discipline."
 ---
 
 # Project Goals

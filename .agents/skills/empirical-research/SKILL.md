@@ -1,6 +1,6 @@
 ---
 name: empirical-research
-description: Feedback-loop-first debugging and 5-level blast-radius proof ladder: prove safety and correctness by running real code, not writeups.
+description: "Feedback-loop-first debugging and 5-level blast-radius proof ladder: prove safety and correctness by running real code, not writeups."
 ---
 
 # Empirical Research
