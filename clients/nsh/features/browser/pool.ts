@@ -61,7 +61,7 @@ export class BrowserPool {
       victim.pinned = true;
       try {
         if (!(await revoke(victim))) throw Error("BROWSER_CAPACITY_BUSY");
-        this.close(victim);
+        this.close(victim, false);
       } finally {
         victim.pinned = false;
       }
@@ -103,7 +103,7 @@ export class BrowserPool {
     if (tab.view) this.port.release(tab.view);
     tab.view = undefined;
   }
-  close(tab: Tab) {
+  close(tab: Tab, activateNext = true) {
     this.release(tab);
     const index = this.tabs.indexOf(tab);
     if (index < 0) return;
@@ -113,7 +113,10 @@ export class BrowserPool {
       const next = this.tabs
         .filter((t) => t.projectId === tab.projectId)
         .sort((a, b) => b.lastUsed - a.lastUsed)[0];
-      if (next) this.activate(next);
+      if (next) {
+        if (activateNext) this.activate(next);
+        else this.selected.set(tab.projectId, next);
+      }
     }
   }
   dispose() {

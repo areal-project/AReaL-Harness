@@ -162,3 +162,27 @@ test("picker discards a queued attachment after switch and releases the stale dr
   expect(await store.loadDraft("project","a")).toBe(null);
   expect(reads).toBe(3);
 });
+
+test("evicting a selected agent leaves its project's human tab hibernated", async () => {
+  const { pool, live } = fixture();
+  const owner = (threadId: string) => ({ pageId: threadId, threadId, acquisition: threadId, serviceGen: "g" });
+  const human = pool.open("a");
+  const agent = await pool.acquire("a", owner("old"), async () => false);
+  agent.pinned = false;
+  for (let i = 0; i < 3; i++) pool.open("b");
+  expect(human.view).toBe(undefined);
+  expect(pool.current("a") === agent).toBe(true);
+  let revoked = 0;
+  const next = await pool.acquire("b", owner("new"), async (victim) => {
+    expect(victim === agent).toBe(true);
+    revoked++;
+    return true;
+  });
+  expect(revoked).toBe(1);
+  expect(pool.current("a") === human).toBe(true);
+  expect(human.view).toBe(undefined);
+  expect(pool.tabs.includes(agent)).toBe(false);
+  expect(live.has(next.view!.slotToken)).toBe(true);
+  expect(live.size).toBe(4);
+  pool.dispose();
+});
