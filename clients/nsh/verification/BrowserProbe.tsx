@@ -30,6 +30,25 @@ async function check(stage: (s: string) => void) {
         }
         if (accepted !== (native && connection === state.connectionId)) throw Error("Unexpected provider binding");
       }
+      if (native) {
+        stage("concurrent page-free create");
+        const { projectId } = JSON.parse(new SessionBridge().readLocalHostTicket());
+        const { serviceGeneration } = await adapter.activateProject!(projectId);
+        const create = (commandId: string) => adapter.command!<{admissionState:string;threadId?:string;error?:{code:string}}>(
+          "session.create",{projectId,serviceGeneration,commandId,requestId:commandId});
+        const [a,b] = await Promise.all([
+          create("bc0080d3-f6ec-43d3-b7ec-1fb580cc0eba"),
+          create("9ec21066-e7ac-4147-a4e8-1b9ffed437af"),
+        ]);
+        if (!a.threadId || !b.threadId || a.threadId === b.threadId ||
+            a.admissionState !== "accepted" || b.admissionState !== "accepted")
+          throw Error("Admission failure " + [a.error?.code ?? a.admissionState,b.error?.code ?? b.admissionState].join(","));
+        const pending = await transport.call<Record<string,unknown>,{request:unknown}>({
+          kind:"query", scope:{kind:"host"}, domain:NSH_BROWSER_DOMAIN,
+          method:NSH_BROWSER_METHODS.next.method, params:{connectionId:state.connectionId},
+        });
+        if (pending.request) throw Error("Chat creation allocated a WebView");
+      }
     } finally {
       adapter.close();
     }

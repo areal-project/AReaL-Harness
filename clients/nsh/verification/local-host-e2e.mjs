@@ -410,9 +410,10 @@ try {
   if (browserBundle) {
     ({ origin } = await cli("web", "--json"));
     const user = await pair("observe,submit,manage");
-    await writeFile(env.AREAL_NSH_TICKET_FILE, JSON.stringify(await user.issue()), { mode: 0o600 });
+    const projectId = status.projects.find(p => p.registration.workspace === workspace).registration.projectId;
+    await writeFile(env.AREAL_NSH_TICKET_FILE, JSON.stringify({ ...await user.issue(), projectId }), { mode: 0o600 });
     process.stdout.write((await run(runner, [browserBundle, "Browser verified"])).stdout);
-    console.log("PASS native browser domain registration, web and cross-parent refusal");
+    console.log("PASS native browser domain registration, web and cross-parent refusal, two page-free threads");
   }
   assert.equal(probeRequests, 1);
   console.log(
