@@ -1,6 +1,4 @@
 import type {
-  BotsReadParams,
-  BotsCommandParams,
   GatewayControl,
   RemoteConfig,
   LocalWebApproveParams,
@@ -383,10 +381,6 @@ export function createMobileController(ctx: SettingsContext) {
         },
       );
     },
-    bots: (params: BotsReadParams = { operation: "status" }) =>
-      p.query("bots", { method: "bots.read", params }, (r) => ({ bots: publicData(r) })),
-    botCommand: (params: BotsCommandParams) =>
-      p.command("bots.command", params, (r) => ({ botResult: publicData(r) })),
     secondsRemaining: (now = Date.now()) =>
       Math.max(0, Math.ceil((Number(p.values.expiresAt ?? 0) - now) / 1000)),
   };

@@ -428,19 +428,6 @@ async function main(mode = "desktop") {
             assert(await cloud.save(endpoint, uid()));
             assert.equal((await desktop("cloud", { operation: "status" })).tokenConfigured, true);
             console.log("PASS Cloud");
-            await request("bots.read", { operation: "status" });
-            for (const clearApiToken of [false, true]) {
-                await settingsWrite("bots.command", {
-                    operation: "configureGateway",
-                    gatewayUrl: endpoint,
-                    clearApiToken,
-                    ...(clearApiToken ? {} : { apiToken: uid() }),
-                });
-                const status = await request("bots.read", { operation: "status" });
-                assert.equal(status.hasApiToken, !clearApiToken);
-                await request("bots.read", { operation: "probe", gatewayUrl: endpoint });
-            }
-            console.log("PASS Bots");
             assert.deepEqual(client.errors, []);
             return;
         }

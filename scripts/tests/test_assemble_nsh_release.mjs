@@ -7,7 +7,14 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import gui from "../../clients/gui/app/src/update/config.cjs";
-import { assembleDualManifests, formatLatestMacYaml, parseLatestMacYaml, verifyDualManifests } from "../assemble-nsh-release.mjs";
+import {
+  assembleDualManifests,
+  assembleNshManifest,
+  formatLatestMacYaml,
+  parseLatestMacYaml,
+  verifyDualManifests,
+  verifyNshManifest,
+} from "../assemble-nsh-release.mjs";
 
 const script = fileURLToPath(new URL("../assemble-nsh-release.mjs", import.meta.url));
 const version = "0.1.41", releaseDate = "2026-12-01T08:09:10.123Z";
@@ -163,4 +170,255 @@ test("invalid metadata and filesystem inputs leave no partial output", t => {
   mkdirSync(join(cwd, "out/latest.json"));
   assemble(false);
   assert.deepEqual(readdirSync(join(cwd, "out")), ["latest.json"]);
+});
+
+test("standalone nsh-v0.2.0 track emits and verifies latest.json only (no latest-mac.yml)", t => {
+  const { cwd, read, write } = fixture(t);
+  const nshVer = "0.2.0";
+  const nshBase = `${gui.githubReleaseUrl}/nsh-v${nshVer}`;
+  const nshZipName = `AReaLHarness-${nshVer}-macos-arm64.zip`;
+  const nshDmgName = `AReaLHarness-${nshVer}-macos-arm64.dmg`;
+  write(nshZipName, "nsh-zip-payload");
+  write(nshDmgName, "nsh-dmg-payload");
+
+  const exec = (...args) =>
+    spawnSync(process.execPath, [script, ...args, "--out-dir", "out"], { cwd, encoding: "utf8" });
+
+  // Auto-detect standalone nsh track from nsh-v<semver> base URL.
+  const assembled = exec(
+    "assemble",
+    "--version",
+    nshVer,
+    "--zip",
+    nshZipName,
+    "--dmg",
+    nshDmgName,
+    "--base-url",
+    nshBase,
+    "--release-date",
+    releaseDate,
+    "--state-version",
+    "42",
+  );
+  assert.equal(assembled.status, 0, assembled.stderr);
+  assert.deepEqual(JSON.parse(assembled.stdout), { mode: "assemble", manifests: ["latest.json"] });
+  assert.deepEqual(readdirSync(join(cwd, "out")), ["latest.json"]);
+
+  const native = JSON.parse(read("latest.json"));
+  const { id } = JSON.parse(readFileSync(new URL("../../clients/nsh/nsh.json", import.meta.url)));
+  const expectedZip = asset(nshZipName, "nsh-zip-payload");
+  const expectedDmg = asset(nshDmgName, "nsh-dmg-payload");
+  assert.deepEqual(native, {
+    id,
+    version: nshVer,
+    platforms: { "macos-aarch64": { ...expectedZip, url: `${nshBase}/${nshZipName}` } },
+    platform: "darwin/arm64",
+    arch: "arm64",
+    channel: "stable",
+    releaseDate,
+    stateVersion: 42,
+    dmg: { ...expectedDmg, url: `${nshBase}/${nshDmgName}` },
+  });
+  verifyNshManifest({ native, zip: expectedZip, dmg: expectedDmg });
+
+  // Verify passes with explicit --base-url nsh-v... or explicit --track nsh (both explicit and inferred archive paths).
+  const verifiedExplicit = exec(
+    "verify",
+    "--zip",
+    nshZipName,
+    "--dmg",
+    nshDmgName,
+    "--version",
+    nshVer,
+    "--base-url",
+    nshBase,
+    "--state-version",
+    "42",
+  );
+  assert.equal(verifiedExplicit.status, 0, verifiedExplicit.stderr);
+  assert.deepEqual(JSON.parse(verifiedExplicit.stdout), { mode: "verify", manifests: ["latest.json"] });
+
+  write(`out/${nshZipName}`, "nsh-zip-payload");
+  write(`out/${nshDmgName}`, "nsh-dmg-payload");
+  const verifiedInferred = exec("--verify", "--track", "nsh");
+  assert.equal(verifiedInferred.status, 0, verifiedInferred.stderr);
+  assert.deepEqual(JSON.parse(verifiedInferred.stdout), { mode: "verify", manifests: ["latest.json"] });
+
+  // Verify MUST NOT infer weaker nsh track from untrusted latest.json when neither --track nsh nor --base-url nsh-v... is passed.
+  assert.equal(exec("verify").status, 1);
+  assert.equal(exec("verify", "--zip", nshZipName, "--dmg", nshDmgName).status, 1);
+
+  // Verify rejects mismatched version, tag, or unexpected latest-mac.yml.
+  assert.equal(exec("verify", "--track", "nsh", "--version", "0.2.1").status, 1);
+  assert.equal(exec("verify", "--base-url", `${gui.githubReleaseUrl}/nsh-v0.2.1`).status, 1);
+  assert.equal(exec("verify", "--base-url", `${gui.githubReleaseUrl}/gui-v${nshVer}`).status, 1);
+  assert.equal(exec("verify", "--track", "nsh", "--base-url", `${gui.githubReleaseUrl}/gui-v${nshVer}`).status, 1);
+  write("out/latest-mac.yml", "stale");
+  assert.equal(exec("verify", "--base-url", nshBase).status, 1);
+  assert.equal(exec("verify", "--track", "nsh").status, 1);
+});
+
+test("standalone nsh track rejects version/tag mismatch, pinned filename mismatch, and cross-track combinations", t => {
+  const { cwd, write, run } = fixture(t);
+  const nshZip = "AReaLHarness-0.2.0-macos-arm64.zip";
+  const wrongVerZip = "AReaLHarness-0.1.41-macos-arm64.zip";
+  const wrongArchZip = "AReaLHarness-0.2.0-macos-x64.zip";
+  const wrongDmg = "AReaLHarness-0.1.41-macos-arm64.dmg";
+  write(nshZip, "nsh-zip");
+  write(wrongVerZip, "nsh-zip");
+  write(wrongArchZip, "nsh-zip");
+  write(wrongDmg, "nsh-dmg");
+  const nshBase = `${gui.githubReleaseUrl}/nsh-v0.2.0`;
+  const guiBase = `${gui.githubReleaseUrl}/gui-v0.2.0`;
+
+  // Mismatched version vs tag (auto-detected and explicit --track nsh).
+  run(false, "assemble", "--version", "0.2.1", "--zip", nshZip, "--base-url", nshBase, "--release-date", releaseDate);
+  run(false, "assemble", "--track", "nsh", "--version", "0.2.1", "--zip", nshZip, "--base-url", nshBase, "--release-date", releaseDate);
+  // Pinned production nsh-v<ver> rejects mismatched ZIP or DMG filenames.
+  run(false, "assemble", "--version", "0.2.0", "--zip", wrongVerZip, "--base-url", nshBase, "--release-date", releaseDate);
+  run(false, "assemble", "--version", "0.2.0", "--zip", wrongArchZip, "--base-url", nshBase, "--release-date", releaseDate);
+  run(false, "assemble", "--version", "0.2.0", "--zip", nshZip, "--dmg", "app.dmg", "--base-url", nshBase, "--release-date", releaseDate);
+  run(false, "assemble", "--version", "0.2.0", "--zip", nshZip, "--dmg", wrongDmg, "--base-url", nshBase, "--release-date", releaseDate);
+  // Cross-track tag rejection and invalid --track rejection.
+  run(false, "assemble", "--track", "nsh", "--version", "0.2.0", "--zip", nshZip, "--base-url", guiBase, "--release-date", releaseDate);
+  run(false, "assemble", "--track", "dual", "--version", "0.2.0", "--zip", nshZip, "--base-url", nshBase, "--release-date", releaseDate);
+  run(false, "assemble", "--track", "invalid", "--version", "0.2.0", "--zip", nshZip, "--base-url", nshBase, "--release-date", releaseDate);
+  assert.deepEqual(readdirSync(join(cwd, "out")), []);
+
+  // API-level unit check for beta x64 and mismatched pinned tag/filename.
+  const betaZip = asset("AReaLHarness-0.2.0-beta.1-macos-x64.zip", "beta-zip");
+  const betaManifest = assembleNshManifest({
+    version: "0.2.0-beta.1",
+    arch: "x64",
+    releaseDate,
+    baseUrl: `${gui.githubReleaseUrl}/nsh-v0.2.0-beta.1`,
+    zip: betaZip,
+  });
+  assert.equal(betaManifest.channel, "beta");
+  assert.equal(betaManifest.platform, "darwin/x64");
+  verifyNshManifest({ native: betaManifest, zip: betaZip });
+  assert.throws(() =>
+    assembleNshManifest({
+      version: "0.2.1",
+      releaseDate,
+      baseUrl: nshBase,
+      zip: asset(nshZip, "nsh-zip"),
+    }),
+  );
+  assert.throws(() =>
+    assembleNshManifest({
+      version: "0.2.0",
+      releaseDate,
+      baseUrl: nshBase,
+      zip: asset(wrongVerZip, "nsh-zip"),
+    }),
+  );
+  assert.throws(() =>
+    assembleNshManifest({
+      version: "0.2.0",
+      releaseDate,
+      baseUrl: nshBase,
+      zip: asset(nshZip, "nsh-zip"),
+      dmg: asset("app.dmg", "nsh-dmg"),
+    }),
+  );
+});
+
+test("standalone nsh verify rejects swapped/corrupted ZIP or DMG bytes and malformed manifests", t => {
+  const nshVer = "0.2.0";
+  const nshBase = `${gui.githubReleaseUrl}/nsh-v${nshVer}`;
+  const nshZipName = `AReaLHarness-${nshVer}-macos-arm64.zip`;
+  const nshDmgName = `AReaLHarness-${nshVer}-macos-arm64.dmg`;
+  const zipData = "real-nsh-zip-bytes";
+  const dmgData = "real-nsh-dmg-bytes";
+  const zipAsset = asset(nshZipName, zipData);
+  const dmgAsset = asset(nshDmgName, dmgData);
+
+  for (const [name, mutate] of Object.entries({
+    swappedZipWithDmgBytes: ({ write }) => write(nshZipName, dmgData),
+    corruptedZipByte: ({ write }) => write(nshZipName, "Real-nsh-zip-bytes"),
+    swappedDmgWithZipBytes: ({ write }) => write(nshDmgName, zipData),
+    corruptedDmgByte: ({ write }) => write(nshDmgName, "Real-nsh-dmg-bytes"),
+    missingLatestJson: ({ cwd }) => rmSync(join(cwd, "out/latest.json")),
+    malformedJson: f => f.write("out/latest.json", "{not-json"),
+    duplicateJsonKey: f => f.write("out/latest.json", f.read("latest.json").replace("{", '{"version":"0.1.9",')),
+    tamperedSha512: f => f.write("out/latest.json", f.read("latest.json").replace(zipAsset.sha512, dmgAsset.sha512)),
+    tamperedVersion: f => f.write("out/latest.json", f.read("latest.json").replace(`"version": "${nshVer}"`, '"version": "0.2.1"')),
+    tamperedUrlTag: f => f.write("out/latest.json", f.read("latest.json").replaceAll(`nsh-v${nshVer}`, `gui-v${nshVer}`)),
+    symlinkZip: ({ cwd, write }) => {
+      write("real.zip", zipData);
+      rmSync(join(cwd, nshZipName));
+      symlinkSync("real.zip", join(cwd, nshZipName));
+    },
+  })) {
+    const f = fixture(t);
+    f.write(nshZipName, zipData);
+    f.write(nshDmgName, dmgData);
+    f.run(
+      true,
+      "assemble",
+      "--version",
+      nshVer,
+      "--zip",
+      nshZipName,
+      "--dmg",
+      nshDmgName,
+      "--base-url",
+      nshBase,
+      "--release-date",
+      releaseDate,
+    );
+    f.run(true, "verify", "--track", "nsh", "--zip", nshZipName, "--dmg", nshDmgName);
+    mutate(f);
+    f.run(false, "verify", "--track", "nsh", "--zip", nshZipName, "--dmg", nshDmgName);
+  }
+});
+
+test("gui-v0.1.45 dual track non-regression and anti-downgrade when latest-mac.yml is removed", t => {
+  const { cwd, read, write, run } = fixture(t);
+  const guiVer = "0.1.45";
+  const guiBase = `${gui.githubReleaseUrl}/gui-v${guiVer}`;
+  const guiZipName = `AReaLHarness-${guiVer}-macos-arm64.zip`;
+  write(guiZipName, "gui-zip-0145");
+  write("app.dmg", "gui-dmg-0145");
+
+  const assembled = spawnSync(
+    process.execPath,
+    [
+      script,
+      "assemble",
+      "--version",
+      guiVer,
+      "--zip",
+      guiZipName,
+      "--dmg",
+      "app.dmg",
+      "--base-url",
+      guiBase,
+      "--release-date",
+      releaseDate,
+      "--out-dir",
+      "out",
+    ],
+    { cwd, encoding: "utf8" },
+  );
+  assert.equal(assembled.status, 0, assembled.stderr);
+  assert.deepEqual(JSON.parse(assembled.stdout), {
+    mode: "assemble",
+    manifests: ["latest-mac.yml", "latest.json"],
+  });
+  assert.deepEqual(readdirSync(join(cwd, "out")).sort(), ["latest-mac.yml", "latest.json"]);
+
+  const parsedYaml = parseLatestMacYaml(read("latest-mac.yml"));
+  gui.validateUpdate(parsedYaml, gui.githubFeedUrl, { engine: "electron" });
+  run(true, "verify", "--zip", guiZipName, "--dmg", "app.dmg");
+
+  // Deleting latest-mac.yml from a dual release MUST NOT silently downgrade to nsh-only verify,
+  // even if an attacker also rewrites out/latest.json's URLs to .../nsh-v<ver>.
+  rmSync(join(cwd, "out/latest-mac.yml"));
+  run(false, "verify", "--zip", guiZipName, "--dmg", "app.dmg");
+  const rewritten = read("latest.json").replaceAll(`/gui-v${guiVer}/`, `/nsh-v${guiVer}/`);
+  write("out/latest.json", rewritten);
+  run(false, "verify", "--zip", guiZipName, "--dmg", "app.dmg");
+  run(false, "verify", "--track", "dual", "--zip", guiZipName, "--dmg", "app.dmg");
 });

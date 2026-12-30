@@ -1736,59 +1736,6 @@ export function createOrdinaryHostWsAdapter(
       }
       return { kind: "coreThread", projectId, serviceGeneration, threadId };
     },
-    async resolveWatchTarget(
-      params: { botId: string; watchId: string },
-      expectedConnectionId: string,
-    ): Promise<HostThreadResolution> {
-      const botId = requireNonEmptyId(params.botId, "botId");
-      const watchId = requireNonEmptyId(params.watchId, "watchId");
-      const active = current && (await current);
-      if (
-        !active ||
-        closed ||
-        socket !== active.ws ||
-        active.connectionId !== expectedConnectionId ||
-        !active.permitted("bots.read")
-      ) {
-        throw preDispatchError("Host bots.read unavailable");
-      }
-      // 复用与 Electron（host-bots.ts）一致的既有只读 bots.read(request)，零壳专属 Host RPC。
-      const raw = await active.rpc<Record<string, unknown>>("bots.read", {
-        operation: "request",
-        path: `/api/v1/bots/${encodeURIComponent(botId)}/tool-ops`,
-      });
-      if (closed || socket !== active.ws || active.connectionId !== expectedConnectionId) {
-        throw Error("Host connection changed");
-      }
-      if (!isPlainRecord(raw) || raw.ok !== true) {
-        const status = typeof raw?.status === "number" ? raw.status : 0;
-        if (status === 401 || status === 403) throw Error("FORBIDDEN");
-        if (status === 404) throw Error("NOT_FOUND");
-        throw Error("RESOURCE_UNAVAILABLE");
-      }
-      const watches = isPlainRecord(raw.body) && Array.isArray(raw.body.watches) ? raw.body.watches : null;
-      if (!watches) throw Error("INVALID_RESPONSE");
-      const matches = watches.filter((w): w is Record<string, unknown> => isPlainRecord(w) && w.id === watchId);
-      if (matches.length === 0) throw Error("NOT_FOUND");
-      if (matches.length > 1 || matches[0].botId !== botId) throw Error("FORBIDDEN");
-      const target = matches[0].coreThread;
-      if (!isPlainRecord(target)) {
-        return { kind: "inspectorOnly", reason: "noCoreThread" };
-      }
-      const projectId =
-        typeof target.projectId === "string" && target.projectId.trim().length > 0 ? target.projectId : null;
-      const serviceGeneration =
-        typeof target.serviceGeneration === "string" && target.serviceGeneration.trim().length > 0
-          ? target.serviceGeneration
-          : null;
-      const threadId =
-        typeof target.threadId === "string" && target.threadId.trim().length > 0 ? target.threadId : null;
-      if (!projectId || !serviceGeneration || !threadId) throw Error("FORBIDDEN");
-      if (authoritativeShellGenerations.get(projectId) !== serviceGeneration) {
-        return { kind: "inspectorOnly", reason: "noCoreThread" };
-      }
-      return { kind: "coreThread", projectId, serviceGeneration, threadId };
-    },
     surfaceBootstrap: {
       mint(params: SurfaceMintParams, expectedConnectionId: string) {
         return surfaceRpc<SurfaceMintResult>(
@@ -1963,8 +1910,6 @@ export function createOrdinaryHostWsAdapter(
         }
       }
       if (closed || socket !== active.ws || !currentProject()) throw Error("Settings target changed");
-      if (method === "bots.command" && (!isPlainRecord(result) || result.method !== method || result.commandId !== commandId))
-        throw Object.assign(Error("Unconfirmed Bot command"), { commandId, submissionUnknown: true });
       return result;
     },
     async localSettings(method, params, connectionId) {
