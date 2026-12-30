@@ -95,40 +95,6 @@ test("P1-3: Draft composer docks environment strip cleanly and renders context r
   expect(app.texts()).toContain("Local");
 });
 
-test("P1-4: Unconfigured Bots renders calm AReaL Bot sign-in and Configure URL card instead of Bots unavailable", async () => {
-  const app = await open("./ParityLoop2Probe.tsx", {
-    ...desktop,
-    storage: { scene: "seeded" },
-  });
-  // Enable Bots entry in Labs just like real user journey
-  await app.waitFor("id:surface.settings");
-  await app.press("id:surface.settings");
-  await app.waitFor("id:settings.nav.labs");
-  await app.press("id:settings.nav.labs");
-  await app.waitFor("id:settings.labs.bots.switch");
-  await app.press("id:settings.labs.bots.switch");
-  await app.window("native-settings").pressClose();
-
-  await app.waitFor("id:surface.bots");
-  await app.press("id:surface.bots");
-  await app.waitFor("id:bots.auth.card");
-  await app.waitFor("id:bots.auth.configureUrl");
-  expect(app.count("id:manage.unavailable")).toBe(0);
-  const texts = app.texts();
-  expect(texts).toContain("AReaL Bot");
-  expect(texts).toContain("Configure URL");
-  expect(texts).not.toContain("Bots unavailable");
-  // Submit stays disabled while Bot service URL is unconfigured (zero fake auth)
-  expect(app.accessibility("id:bots.auth.submit")?.disabled).toBe(true);
-  // Configure URL reveals input and dispatches real bots.command(configureGateway)
-  await app.press("id:bots.auth.configureUrl");
-  await app.waitFor("id:bots.auth.gatewayUrlInput");
-  await app.type("id:bots.auth.gatewayUrlInput", "https://bots.example.test");
-  await app.press("id:bots.auth.gatewayUrlSave");
-  await app.waitFor("id:bots.auth.gatewayMissing", { state: "gone" });
-  expect(app.accessibility("id:probe.calls")?.name ?? "").toContain("bots.command:configureGateway");
-});
-
 test("P2-5: Elevated tab pill and blue Switch indicators pass WCAG 2.1 AA >= 4.5:1 in Light & Dark", () => {
   for (const scheme of ["light", "dark"] as const) {
     const palette = surfacePalette(scheme);
@@ -176,98 +142,6 @@ test("P2-7: Tasks header has a one-point divider and template cards wrap multi-l
   const card = app.layout("id:tasks.template.0")!;
   expect(card.height).toBeGreaterThanOrEqual(84);
 });
-
-async function toggleBots(app: Awaited<ReturnType<typeof open>>) {
-  await app.press("id:surface.settings");
-  await app.waitFor("id:settings.nav.labs");
-  await app.press("id:settings.nav.labs");
-  await app.press("id:settings.labs.bots.switch");
-  await app.window("native-settings").pressClose();
-}
-
-async function botsApp(scenario: string, scene = "seeded") {
-  const app = await open("./ParityLoop2Probe.tsx", { ...desktop, storage: { scene, scenario } });
-  await app.waitFor("id:surface.settings");
-  await toggleBots(app);
-  await app.waitFor("id:surface.bots");
-  await app.press("id:surface.bots");
-  await app.waitFor("id:bots.auth.card");
-  return app;
-}
-
-async function credentials(app: Awaited<ReturnType<typeof open>>) {
-  await app.type("id:bots.auth.username", "alex");
-  await app.type("id:bots.auth.password", "test-value");
-}
-
-test("Bots status rejection blocks configuration until an authoritative retry", async () => {
-  const app = await botsApp("readFail");
-  expect(app.count("id:bots.auth.configureUrl")).toBe(0);
-  await app.press("id:bots.auth.retry");
-  await app.waitFor("text:https://bots.example.test");
-  await app.press("id:bots.auth.configureUrl");
-  await app.waitFor("id:bots.auth.gatewayUrlInput");
-});
-
-test("Bots refresh failure hides stale signed-in controls and retries", async () => {
-  const app = await botsApp("refresh");
-  await app.waitFor("id:bots.auth.signedIn");
-  await app.press("id:bots.auth.refresh");
-  await app.waitFor("id:bots.auth.retry");
-  expect(app.count("id:bots.auth.signedIn")).toBe(0);
-  await app.press("id:bots.auth.retry");
-  await app.waitFor("Alex Doe");
-});
-
-test("Bots read-only status never offers a gateway mutation", async () => {
-  const app = await botsApp("readonly");
-  await app.waitFor("text:https://bots.example.test");
-  await credentials(app);
-  expect(app.accessibility("id:bots.auth.submit")?.disabled).toBe(true);
-  expect(app.count("id:bots.auth.configureUrl")).toBe(0);
-});
-
-test("Bots accepted wrong-password receipt preserves input and maps the business error", async () => {
-  const app = await botsApp("wrong");
-  await credentials(app);
-  await app.press("id:bots.auth.submit");
-  await app.waitFor("Incorrect username or password.");
-  expect(app.texts()).not.toContain("private detail");
-  expect(app.accessibility("id:bots.auth.submit")?.disabled).toBe(false);
-});
-
-test("Bots login and logout take their status from the command receipt", async () => {
-  const app = await botsApp("login");
-  await credentials(app);
-  await app.press("id:bots.auth.submit");
-  await app.waitFor("Alex Doe");
-  await app.press("Sign out");
-  await app.waitFor("id:bots.auth.username");
-  expect(app.accessibility("id:probe.calls")?.name?.split("bots.read:status").length).toBe(2);
-});
-
-test("Bots logout rejection remains visible while signed in", async () => {
-  const app = await botsApp("logoutFail");
-  await app.press("Sign out");
-  await app.waitFor("id:bots.auth.error");
-  expect(app.texts()).toContain("Alex Doe");
-});
-
-for (const scenario of ["unknown", "disconnect", "foreign"]) {
-  test('Bots registration checks status without replay after ' + scenario, async () => {
-    const app = await botsApp(scenario);
-    await app.press("id:bots.auth.tab.register");
-    await credentials(app);
-    await app.press("id:bots.auth.submit");
-    await app.waitFor("id:bots.auth.error");
-    await app.press("id:bots.auth.refresh");
-    expect(app.accessibility("id:bots.auth.submit")?.disabled).toBe(true);
-    const log = app.accessibility("id:probe.calls")?.name ?? "";
-    expect(log.split("bots.command:register").length).toBe(2);
-    expect(log.split("bots.read:status").length).toBe(4);
-    expect(app.texts()).not.toContain("private detail");
-  });
-}
 
 async function emptyApp(scenario: string) {
   const app = await open("./ParityLoop2Probe.tsx", { ...desktop, storage: { scene: "empty", scenario } });
@@ -495,25 +369,16 @@ test("Cold-start whitespace startup draft is preserved after connect while truly
   await app.waitFor("Loaded thread thread-main");
 });
 
-test("History goes back and forward from an empty workbench and honors the Bots back action", async () => {
-  const app = await botsApp("login", "empty");
+test("History goes back and forward from an empty workbench via Tasks", async () => {
+  const app = await emptyApp("send");
+  await app.press("id:surface.tasks");
+  await app.waitFor("id:tasks.backToChat");
   await app.press("id:sidebar.nav.back");
   await app.waitFor("id:projectless.composer.input");
   await app.press("id:sidebar.nav.forward");
-  await app.waitFor("id:bots.auth.card");
-  await app.press("id:bots.backToChat");
+  await app.waitFor("id:tasks.backToChat");
+  await app.press("id:tasks.backToChat");
   await app.waitFor("id:projectless.composer.input");
-});
-
-test("History skips disabled Labs Bots and keeps the thread selected", async () => {
-  const app = await botsApp("nativeOnly");
-  await app.press("Native UI settings rollout");
-  await app.waitFor("id:bots.auth.card", { state: "gone" });
-  await toggleBots(app);
-  expect(app.count("id:surface.bots")).toBe(0);
-  if (!app.accessibility("id:sidebar.nav.back")?.disabled) await app.press("id:sidebar.nav.back");
-  expect(app.count("id:bots.auth.card")).toBe(0);
-  expect(app.count("id:composer.input")).toBe(1);
 });
 
 test("Projectless last accepted model uses both provider and model IDs", async () => {

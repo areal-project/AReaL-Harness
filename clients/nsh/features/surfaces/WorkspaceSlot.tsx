@@ -19,7 +19,7 @@ import {
   type ScopedOpenSourceHint,
 } from "./ManageWindow";
 
-export type WorkspaceSurfaceOwner = "chat" | "tasks" | "bots" | "trajectory";
+export type WorkspaceSurfaceOwner = "chat" | "tasks" | "trajectory";
 export type WorkspaceSlotSurface = Exclude<WorkspaceSurfaceOwner, "chat">;
 
 export type OpenSourceResolutionOutcome =
@@ -51,7 +51,6 @@ export async function resolveOpenSourceHint(params: {
   isDisposed: () => boolean;
   getParentIdentity: () => { connectionId: string; generation: string } | null;
   resolveTaskRunThread?: ShellHostAdapter["resolveTaskRunThread"];
-  resolveWatchTarget?: ShellHostAdapter["resolveWatchTarget"];
   getLiveServiceGeneration: (projectId: string) => string | null;
   leaveSlotAndOpenThread: (target: {
     projectId: string;
@@ -82,30 +81,17 @@ export async function resolveOpenSourceHint(params: {
 
   let resolution: HostThreadResolution;
   try {
-    if (hint.kind === "taskRun") {
-      if (!params.resolveTaskRunThread) {
-        return { outcome: "rpc_error", error: "resolveTaskRunThread unavailable" };
-      }
-      resolution = await params.resolveTaskRunThread(
-        {
-          sourceProjectId: hint.sourceProjectId,
-          taskId: hint.taskId,
-          ...(hint.runId !== undefined ? { runId: hint.runId } : {}),
-        },
-        session.parentConnectionId,
-      );
-    } else {
-      if (!params.resolveWatchTarget) {
-        return { outcome: "rpc_error", error: "resolveWatchTarget unavailable" };
-      }
-      resolution = await params.resolveWatchTarget(
-        {
-          botId: hint.botId,
-          watchId: hint.watchId,
-        },
-        session.parentConnectionId,
-      );
+    if (!params.resolveTaskRunThread) {
+      return { outcome: "rpc_error", error: "resolveTaskRunThread unavailable" };
     }
+    resolution = await params.resolveTaskRunThread(
+      {
+        sourceProjectId: hint.sourceProjectId,
+        taskId: hint.taskId,
+        ...(hint.runId !== undefined ? { runId: hint.runId } : {}),
+      },
+      session.parentConnectionId,
+    );
   } catch (error) {
     return {
       outcome: "rpc_error",
@@ -163,8 +149,6 @@ function slotDisplayTitle(surface: WorkspaceSlotSurface): string {
   switch (surface) {
     case "tasks":
       return tr("Tasks");
-    case "bots":
-      return "Bots";
     case "trajectory":
       return tr("Trajectory");
   }

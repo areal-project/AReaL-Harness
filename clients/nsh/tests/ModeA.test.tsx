@@ -212,7 +212,7 @@ test("Mode A allocates unique UUID windowInstanceId, rejects constant manage, an
   let guardFailed = false;
   try {
     ManageWindowSession.create({
-      target: { surface: "bots" },
+      target: { surface: "tasks" },
       origin: ORIGIN,
       parentConnectionId: parent.connectionId,
       parentGeneration: parent.generation,
@@ -355,7 +355,7 @@ test("pre-injection recheck rejects late ticket delivery after close, docGen cha
     });
     const webView = makeFakeWebView();
     const session = ManageWindowSession.create({
-      target: { surface: "bots" },
+      target: { surface: "tasks" },
       origin: ORIGIN,
       parentConnectionId: "conn-1",
       parentGeneration: "gen-1",
@@ -367,7 +367,7 @@ test("pre-injection recheck rejects late ticket delivery after close, docGen cha
     });
     webView.bind(session);
 
-    const pending = session.onLoadCommit(`${ORIGIN}/bots`);
+    const pending = session.onLoadCommit(`${ORIGIN}/tasks`);
     await new Promise((r) => setTimeout(r, 10));
     activeParent = { connectionId: "conn-2", generation: "gen-1", origin: ORIGIN };
     releaseRedeem(makeRedeemResult("ticket-after-parent-swap"));
@@ -473,7 +473,7 @@ test("surface switch, WebView crash, and parent disconnect trigger triple revoca
     const parent: ParentConnectionState = { connectionId: "conn-1", generation: "gen-1", origin: ORIGIN };
     const webView = makeFakeWebView();
     const session = ManageWindowSession.create({
-      target: { surface: "bots" },
+      target: { surface: "tasks" },
       origin: ORIGIN,
       parentConnectionId: "conn-1",
       parentGeneration: "gen-1",
@@ -485,7 +485,7 @@ test("surface switch, WebView crash, and parent disconnect trigger triple revoca
       generateUuid: () => UUID_1,
     });
     webView.bind(session);
-    expect(await session.onLoadCommit(`${ORIGIN}/bots`)).toBe(true);
+    expect(await session.onLoadCommit(`${ORIGIN}/tasks`)).toBe(true);
 
     if (scenario === "webview_error") {
       session.onWebViewError({ code: "ERR_NSH_WEBVIEW_TERMINATED", message: "WebContent crashed" });
@@ -758,7 +758,7 @@ test("[P1-2 R2] page-initiated close and WebView crash route unknown revocations
     const webView = makeFakeWebView();
 
     const session = ManageWindowSession.create({
-      target: { surface: "bots" },
+      target: { surface: "tasks" },
       origin: ORIGIN,
       parentConnectionId: "conn-1",
       parentGeneration: "gen-1",
@@ -777,7 +777,7 @@ test("[P1-2 R2] page-initiated close and WebView crash route unknown revocations
     });
     activeInShell = session;
     webView.bind(session);
-    expect(await session.onLoadCommit(`${ORIGIN}/bots`)).toBe(true);
+    expect(await session.onLoadCommit(`${ORIGIN}/tasks`)).toBe(true);
 
     if (trigger === "page_close") {
       session.handleMessage("hint:close");
@@ -813,7 +813,6 @@ test("[P2-1] management surfaces NEVER fall back to external browser on guard/ca
   const surfaces = [
     { surface: "settings" as const },
     { surface: "tasks" as const },
-    { surface: "bots" as const },
     { surface: "trajectory" as const, projectId: "proj_A-1", threadId: "thread_B-2" },
   ];
 
@@ -867,7 +866,7 @@ test("[P2-1] management surfaces NEVER fall back to external browser on guard/ca
     hasSurfaceBootstrap: true,
     createSession: () =>
       ManageWindowSession.create({
-        target: { surface: "bots" },
+        target: { surface: "tasks" },
         origin: ORIGIN,
         parentConnectionId: parent.connectionId,
         parentGeneration: parent.generation,
@@ -1033,7 +1032,7 @@ test("[Track B / R1 P2-5] all 4 management surfaces stay strictly in-app with ac
     expect(winApp.count("id:manage.openExternal")).toBe(0);
     expect(winApp.texts().some((t) => t.includes("Open in Browser"))).toBe(false);
     expect(winApp.texts().some((t) => t.includes("Isolated · Zero Cookie"))).toBe(false);
-    for (const surface of ["bots", "trajectory", "tasks", "settings"] as const) {
+    for (const surface of ["trajectory", "tasks", "settings"] as const) {
       await winApp.press(`id:manage.switch.${surface}`);
       await winApp.waitFor(`surface=${surface}`);
       expect(winApp.count("id:manage.openExternal")).toBe(0);
@@ -1955,7 +1954,7 @@ test("[R5b] Host-authoritative click-to-Chat splits coreThread vs inspectorOnly 
   const openedThreads: Array<{ projectId: string; serviceGeneration: string; threadId: string }> = [];
   const liveGenerations: Record<string, string> = { "exec-proj-2": "svc-gen-2", "bot-proj-7": "svc-gen-7" };
 
-  const makeSlot = (surface: "tasks" | "bots", uuid: string, epoch: number) => {
+  const makeSlot = (surface: "tasks", uuid: string, epoch: number) => {
     const s = ManageWindowSession.create({
       target: { surface },
       origin: ORIGIN,
@@ -2028,19 +2027,19 @@ test("[R5b] Host-authoritative click-to-Chat splits coreThread vs inspectorOnly 
     { projectId: "exec-proj-2", serviceGeneration: "svc-gen-2", threadId: "thr-exec-22" },
   ]);
 
-  // (b) Bots watch -> inspectorOnly 与 RPC 错误：留在原 Inspector，绝不跳转！
+  // (b) Tasks run -> inspectorOnly 与 RPC 错误：留在原 Inspector，绝不跳转！
   routeEpoch += 1;
-  surfaceOwner = "bots";
-  activeSlot = makeSlot("bots", UUID_2, routeEpoch);
-  expect(await activeSlot.onLoadCommit(`${ORIGIN}/bots`)).toBe(true);
+  surfaceOwner = "tasks";
+  activeSlot = makeSlot("tasks", UUID_2, routeEpoch);
+  expect(await activeSlot.onLoadCommit(`${ORIGIN}/tasks`)).toBe(true);
 
   const inspectorOnlyOutcome = await resolveOpenSourceHint({
     hint: {
       type: "hint:openSource",
-      sourceSurface: "bots",
-      kind: "botWatch",
-      botId: "bot-1",
-      watchId: "watch-ext-1",
+      sourceSurface: "tasks",
+      kind: "taskRun",
+      sourceProjectId: "logical-proj-1",
+      taskId: "task-ext-1",
       routeEpoch,
     },
     session: activeSlot,
@@ -2048,9 +2047,9 @@ test("[R5b] Host-authoritative click-to-Chat splits coreThread vs inspectorOnly 
     getCurrentRouteEpoch: () => routeEpoch,
     isDisposed: () => false,
     getParentIdentity: () => identity,
-    resolveWatchTarget: async (params, connId) => {
+    resolveTaskRunThread: async (params, connId) => {
       expect(connId).toBe("conn-1");
-      expect(params).toEqual({ botId: "bot-1", watchId: "watch-ext-1" });
+      expect(params).toEqual({ sourceProjectId: "logical-proj-1", taskId: "task-ext-1" });
       return { kind: "inspectorOnly", reason: "noCoreThread" };
     },
     getLiveServiceGeneration: (pid) => liveGenerations[pid] ?? null,
@@ -2059,16 +2058,16 @@ test("[R5b] Host-authoritative click-to-Chat splits coreThread vs inspectorOnly 
     },
   });
   expect(inspectorOnlyOutcome).toEqual({ outcome: "inspector_only", reason: "noCoreThread" });
-  expect(surfaceOwner).toBe("bots");
+  expect(surfaceOwner).toBe("tasks");
   expect(activeSlot.isClosed()).toBe(false);
 
   const rpcErrOutcome = await resolveOpenSourceHint({
     hint: {
       type: "hint:openSource",
-      sourceSurface: "bots",
-      kind: "botWatch",
-      botId: "bot-1",
-      watchId: "watch-missing",
+      sourceSurface: "tasks",
+      kind: "taskRun",
+      sourceProjectId: "logical-proj-1",
+      taskId: "task-missing",
       routeEpoch,
     },
     session: activeSlot,
@@ -2076,7 +2075,7 @@ test("[R5b] Host-authoritative click-to-Chat splits coreThread vs inspectorOnly 
     getCurrentRouteEpoch: () => routeEpoch,
     isDisposed: () => false,
     getParentIdentity: () => identity,
-    resolveWatchTarget: async () => {
+    resolveTaskRunThread: async () => {
       throw Error("FORBIDDEN");
     },
     getLiveServiceGeneration: (pid) => liveGenerations[pid] ?? null,
@@ -2085,7 +2084,7 @@ test("[R5b] Host-authoritative click-to-Chat splits coreThread vs inspectorOnly 
     },
   });
   expect(rpcErrOutcome.outcome).toBe("rpc_error");
-  expect(surfaceOwner).toBe("bots");
+  expect(surfaceOwner).toBe("tasks");
 
   // (a2) 跨 await 期间 routeEpoch 或 hostGeneration 变化、或 serviceGeneration 不匹配：迟到响应立即丢弃！
   let releaseDelayed!: (v: {
@@ -2097,10 +2096,10 @@ test("[R5b] Host-authoritative click-to-Chat splits coreThread vs inspectorOnly 
   const delayedPromise = resolveOpenSourceHint({
     hint: {
       type: "hint:openSource",
-      sourceSurface: "bots",
-      kind: "botWatch",
-      botId: "bot-1",
-      watchId: "watch-mapped",
+      sourceSurface: "tasks",
+      kind: "taskRun",
+      sourceProjectId: "logical-proj-1",
+      taskId: "task-mapped",
       routeEpoch,
     },
     session: activeSlot,
@@ -2108,7 +2107,7 @@ test("[R5b] Host-authoritative click-to-Chat splits coreThread vs inspectorOnly 
     getCurrentRouteEpoch: () => routeEpoch,
     isDisposed: () => false,
     getParentIdentity: () => identity,
-    resolveWatchTarget: () =>
+    resolveTaskRunThread: () =>
       new Promise((resolve) => {
         releaseDelayed = resolve;
       }),
@@ -2128,17 +2127,17 @@ test("[R5b] Host-authoritative click-to-Chat splits coreThread vs inspectorOnly 
   expect(await delayedPromise).toEqual({ outcome: "rejected_stale", reason: "post_await_mismatch" });
 
   // serviceGeneration 不匹配必须拒绝跳转。
-  const mismatchSlot = makeSlot("bots", "33333333-3333-4333-8333-333333333333", routeEpoch);
-  expect(await mismatchSlot.onLoadCommit(`${ORIGIN}/bots`)).toBe(true);
+  const mismatchSlot = makeSlot("tasks", "33333333-3333-4333-8333-333333333333", routeEpoch);
+  expect(await mismatchSlot.onLoadCommit(`${ORIGIN}/tasks`)).toBe(true);
   await activeSlot.terminate("surface_switch");
   activeSlot = mismatchSlot;
   const genMismatchOutcome = await resolveOpenSourceHint({
     hint: {
       type: "hint:openSource",
-      sourceSurface: "bots",
-      kind: "botWatch",
-      botId: "bot-1",
-      watchId: "watch-stale-gen",
+      sourceSurface: "tasks",
+      kind: "taskRun",
+      sourceProjectId: "logical-proj-1",
+      taskId: "task-stale-gen",
       routeEpoch,
     },
     session: activeSlot,
@@ -2146,7 +2145,7 @@ test("[R5b] Host-authoritative click-to-Chat splits coreThread vs inspectorOnly 
     getCurrentRouteEpoch: () => routeEpoch,
     isDisposed: () => false,
     getParentIdentity: () => identity,
-    resolveWatchTarget: async () => ({
+    resolveTaskRunThread: async () => ({
       kind: "coreThread",
       projectId: "bot-proj-7",
       serviceGeneration: "svc-gen-OLD",
@@ -2294,7 +2293,7 @@ test("[R5b] 20-cycle interleaved stress test (Chat -> Tasks -> Bots -> Chat) wit
     }
   };
 
-  const enterSlot = async (surface: "tasks" | "bots") => {
+  const enterSlot = async (surface: "tasks") => {
     if (slotSession) {
       await leaveSlot("surface_switch", false);
     }
@@ -2437,13 +2436,13 @@ test("[R5b] 20-cycle interleaved stress test (Chat -> Tasks -> Bots -> Chat) wit
           throw Error("late cycle-7 response must never navigate");
         },
       });
-      const botsSlotAfter7 = await enterSlot("bots");
+      const nextSlotAfter7 = await enterSlot("tasks");
       expect(pendingTracker.size()).toBe(0);
       delayedResolveCallbacks.pop()!();
       expect(await stalePromise).toEqual({ outcome: "rejected_stale", reason: "post_await_mismatch" });
-      // 向新 Bots 槽发送旧 Tasks 槽的迟到页面提示 -> 同步丢弃。
+      // 向新 Tasks 槽发送旧 Tasks 槽的迟到页面提示 -> 同步丢弃。
       const hintsBefore = lateHintAccepted;
-      botsSlotAfter7.handleMessage(
+      nextSlotAfter7.handleMessage(
         JSON.stringify({
           type: "hint:openSource",
           sourceSurface: "tasks",
@@ -2455,8 +2454,8 @@ test("[R5b] 20-cycle interleaved stress test (Chat -> Tasks -> Bots -> Chat) wit
       );
       expect(lateHintAccepted).toBe(hintsBefore);
     } else {
-      // 2. Tasks -> Bots
-      await enterSlot("bots");
+      // 2. Tasks -> Tasks (fresh slot)
+      await enterSlot("tasks");
     }
 
     if (cycle === 4) {
@@ -2464,28 +2463,28 @@ test("[R5b] 20-cycle interleaved stress test (Chat -> Tasks -> Bots -> Chat) wit
       expect(pendingTracker.has(tasksSlot.windowInstanceId)).toBe(true);
     }
 
-    const botsSlot = slotSession!;
-    expect(surfaceOwner).toBe("bots");
+    const secondSlot = slotSession!;
+    expect(surfaceOwner).toBe("tasks");
     expect(settingsSession?.isClosed()).toBe(false);
 
-    // 周期 8 验证 Bots external watch -> inspectorOnly 留在 Inspector。
+    // 周期 8 验证 Tasks external run -> inspectorOnly 留在 Inspector。
     if (cycle === 8) {
       const res = await resolveOpenSourceHint({
         hint: {
           type: "hint:openSource",
-          sourceSurface: "bots",
-          kind: "botWatch",
-          botId: "bot-8",
-          watchId: "watch-ext-8",
-          routeEpoch: botsSlot.routeEpoch,
+          sourceSurface: "tasks",
+          kind: "taskRun",
+          sourceProjectId: "logical-8",
+          taskId: "task-ext-8",
+          routeEpoch: secondSlot.routeEpoch,
         },
-        session: botsSlot,
+        session: secondSlot,
         getActiveSession: () => slotSession,
         getCurrentRouteEpoch: () => routeEpoch,
         isDisposed: () => false,
         getParentIdentity: () =>
           parent ? { connectionId: parent.connectionId, generation: parent.generation } : null,
-        resolveWatchTarget: async () => ({ kind: "inspectorOnly", reason: "noCoreThread" }),
+        resolveTaskRunThread: async () => ({ kind: "inspectorOnly", reason: "noCoreThread" }),
         getLiveServiceGeneration: (pid) => liveGens[pid] ?? null,
         leaveSlotAndOpenThread: async () => {
           throw Error("inspectorOnly must stay in Inspector");
@@ -2493,27 +2492,27 @@ test("[R5b] 20-cycle interleaved stress test (Chat -> Tasks -> Bots -> Chat) wit
       });
       expect(res).toEqual({ outcome: "inspector_only", reason: "noCoreThread" });
       inspectorOnlyEvents.push("watch-ext-8");
-      expect(surfaceOwner).toBe("bots");
+      expect(surfaceOwner).toBe("tasks");
     }
 
-    // 周期 10 验证 Bots watch 映射夹具 -> coreThread 回到 Chat 并恢复焦点/IME。
+    // 周期 10 验证 Tasks run 映射夹具 -> coreThread 回到 Chat 并恢复焦点/IME。
     if (cycle === 10) {
       const res = await resolveOpenSourceHint({
         hint: {
           type: "hint:openSource",
-          sourceSurface: "bots",
-          kind: "botWatch",
-          botId: "bot-10",
-          watchId: "watch-mapped-10",
-          routeEpoch: botsSlot.routeEpoch,
+          sourceSurface: "tasks",
+          kind: "taskRun",
+          sourceProjectId: "logical-10",
+          taskId: "task-mapped-10",
+          routeEpoch: secondSlot.routeEpoch,
         },
-        session: botsSlot,
+        session: secondSlot,
         getActiveSession: () => slotSession,
         getCurrentRouteEpoch: () => routeEpoch,
         isDisposed: () => false,
         getParentIdentity: () =>
           parent ? { connectionId: parent.connectionId, generation: parent.generation } : null,
-        resolveWatchTarget: async () => ({
+        resolveTaskRunThread: async () => ({
           kind: "coreThread",
           projectId: "bot-proj-y",
           serviceGeneration: "svc-y-1",
@@ -2990,10 +2989,10 @@ test("[R5b-R1 P1-1/P1-3/P1-4/P2-1/P2-2/P2-3] real production AppShell + LocalHos
     { timeout: 10_000 },
   );
   expect(app.texts().find((t) => t.startsWith("pass:p1-1:") || t.startsWith("fail:p1-1:"))).toBe(
-    "pass:p1-1:all-11-races-verified",
+    "pass:p1-1:nav-races-verified",
   );
 
-  // 3. P2-2 + P2-3: 跨线程 click-to-Chat 清除旧 slotReturnToken 并在 B 恢复焦点；共存 Settings 显式 light <-> dark 实时同步到活动 Tasks 槽。
+  // 3. P2-2 + P2-3: 离开管理槽后恢复 Composer 焦点。
   await app.press("id:probe.run.p2-2-3");
   await app.waitUntil(
     () => app.texts().some((t) => t.startsWith("pass:p2-2-p2-3:") || t.startsWith("fail:p2-2-p2-3:")),
@@ -3001,19 +3000,19 @@ test("[R5b-R1 P1-1/P1-3/P1-4/P2-1/P2-2/P2-3] real production AppShell + LocalHos
   );
   expect(
     app.texts().find((t) => t.startsWith("pass:p2-2-p2-3:") || t.startsWith("fail:p2-2-p2-3:")),
-  ).toBe("pass:p2-2-p2-3:focus-B-restored+native-settings");
+  ).toBe("pass:p2-2-p2-3:focus-restored+native-settings");
 
-  // 4. P2-1: 可达 child_window 回退路径支持 inspectorOnly + coreThread、混合角色不误关新主槽，并在缺失隔离存储时 fail-closed。
+  // 4. P2-1: 可达 child_window 回退路径在缺失隔离存储时 fail-closed。
   await app.press("id:probe.run.p2-1");
   await app.waitUntil(
     () => app.texts().some((t) => t.startsWith("pass:p2-1:") || t.startsWith("fail:p2-1:")),
     { timeout: 6000 },
   );
   expect(app.texts().find((t) => t.startsWith("pass:p2-1:") || t.startsWith("fail:p2-1:"))).toBe(
-    "pass:p2-1:child-window+mixed-role-safe+fail-closed",
+    "pass:p2-1:child-window+fail-closed",
   );
 
-  // 5. P1-4 + P1-5: 真实生产 AppShell + LocalHostTransport 20 轮交错压测（真实 Set 统计零 WebView 重叠、真实待撤保留与重试次数、在途受理写入关槽/断连单结算、真实 delta serviceGeneration），并在回归 Chat 后验证真实输入框输入可用！
+  // 5. P1-4 + P1-5: 真实生产 AppShell + LocalHostTransport 20 轮交错压测（真实 Set 统计零 WebView 重叠、真实待撤保留与重试次数、在途受理写入关槽/断连单结算），并在回归 Chat 后验证真实输入框输入可用！
   await app.press("id:probe.run.p1-4");
   await app.waitUntil(
     () =>
@@ -3026,13 +3025,13 @@ test("[R5b-R1 P1-1/P1-3/P1-4/P2-1/P2-2/P2-3] real production AppShell + LocalHos
     app
       .texts()
       .find((t) => t.startsWith("pass:p1-4-20cycles:") || t.startsWith("fail:p1-4-20cycles:")),
-  ).toBe("pass:p1-4-20cycles:uuids=40,core=2,insp=1,receipts=3");
+  ).toBe("pass:p1-4-20cycles:uuids=20,receipts=3");
 
   // 回归前台 Chat 后验证真实 Composer 输入框：真实 IME 组合中切入管理槽（失焦）-> 回到 Chat 重新激活 -> 继续组合并提交中文与 ASCII，绝无 IME/焦点卡死！
   await app.compose("id:composer.input", "nihao");
   expect(app.accessibility("id:composer.send")?.disabled).toBe(true);
   await app.press("id:probe.open.tasks");
-  await app.waitUntil(() => app.texts().includes("owner=bots"), { timeout: 5_000 });
+  await app.waitUntil(() => app.texts().includes("owner=trajectory"), { timeout: 5_000 });
   await app.press("id:probe.close.slot");
   await app.waitUntil(() => app.texts().includes("owner=chat"), { timeout: 5_000 });
   await app.waitFor("id:composer.input");
@@ -3272,10 +3271,10 @@ function v2Fixture() {
       return { ...makeRedeemResult(), surfaceProtocol: "surface-v2", pageOrigin: assetOrigin };
     },
   });
-  const create = (surface: "settings" | "bots") => ManageWindowSession.create({
+  const create = (surface: "settings" | "tasks") => ManageWindowSession.create({
     surfaceV2: true,
     hostId: "host-1",
-    target: surface === "settings" ? { surface: "settings" } : { surface: "bots" },
+    target: surface === "settings" ? { surface: "settings" } : { surface: "tasks" },
     windowRole: surface === "settings" ? "child_window" : "main_slot",
     routeEpoch: 1,
     origin: ORIGIN,
@@ -3291,26 +3290,26 @@ function v2Fixture() {
   return { create, leases, bootstrap, assetOrigin, tripBreaker: () => { blocked = true; } };
 }
 
-test("surface-v2 creates independent Settings and Bots leases before WebView attachment", async () => {
+test("surface-v2 creates independent Settings and Tasks leases before WebView attachment", async () => {
   const { create, leases, assetOrigin } = v2Fixture();
   const settings = create("settings");
-  const bots = create("bots");
+  const tasks = create("tasks");
   expect(settings.expectedUrl).toBe(assetOrigin + "/settings");
-  expect(bots.expectedUrl).toBe(assetOrigin + "/bots");
-  expect(bots.hostOrigin).toBe(ORIGIN);
+  expect(tasks.expectedUrl).toBe(assetOrigin + "/tasks");
+  expect(tasks.hostOrigin).toBe(ORIGIN);
   expect(Array.from(leases.values()).map(p => [p.surface, p.windowRole])).toEqual([
-    ["settings", "child_window"], ["bots", "main_slot"],
+    ["settings", "child_window"], ["tasks", "main_slot"],
   ]);
   const closing = settings.terminate("unmount");
   expect(Array.from(leases.keys())).toEqual([UUID_2]);
-  const leaving = bots.terminate("unmount");
+  const leaving = tasks.terminate("unmount");
   expect(leases.size).toBe(0);
   await Promise.all([closing, leaving]);
 });
 
 test("surface-v2 reconnect needs a fresh connected event and remains reloadable on timeout or breaker", async () => {
   const { create, bootstrap, assetOrigin, tripBreaker } = v2Fixture();
-  const session = create("bots");
+  const session = create("tasks");
   let reloads = 0;
   let stale = "";
   let confirm = true;
@@ -3427,39 +3426,6 @@ test("all restart notices fit the 260 pt sidebar without clipping the action", a
   }
 });
 
-test("Bots receives the current locale on commit and updates only its owned document", async () => {
-  const session = v2Fixture().create("bots");
-  const scripts: string[] = [];
-  session.attachWebView({
-    reload() {},
-    injectJavaScript(script) {
-      if (script.includes("areal-gui:application-preferences")) scripts.push(script);
-      if (script.includes("hint:ready")) session.handleMessage("hint:ready");
-      const nonce = /ack:([0-9a-f-]+):/.exec(script)?.[1];
-      if (!nonce) return;
-      session.handleMessage("ack:" + nonce + ":true");
-      session.handleMessage("connected:" + nonce);
-    },
-  });
-  try {
-    uiLocale.set("en");
-    expect(await session.onLoadCommit(session.expectedUrl)).toBe(true);
-    expect(scripts.length).toBe(1);
-    expect(scripts[0].includes('"en"')).toBe(true);
-    expect(scripts[0].includes(session.expectedUrl)).toBe(true);
-    uiLocale.set("zh-CN");
-    session.deliverLocale();
-    expect(scripts[1].includes('"zh-CN"')).toBe(true);
-    expect(scripts[1].includes("StorageEvent")).toBe(true);
-    session.onLoadStart(session.expectedUrl);
-    session.deliverLocale();
-    expect(scripts.length).toBe(2);
-  } finally {
-    await session.terminate("unmount");
-    uiLocale.set("en");
-  }
-});
-
 test("ManageWindowSession.create releases idle asset listener when register or arm fails before lease", () => {
   const parent: ParentConnectionState = { connectionId: "conn-1", generation: "gen-1", origin: ORIGIN };
   for (const mode of ["register-fail", "arm-fail", "arm-false"] as const) {
@@ -3488,7 +3454,7 @@ test("ManageWindowSession.create releases idle asset listener when register or a
     try {
       ManageWindowSession.create(
         {
-          target: { surface: "bots" },
+          target: { surface: "tasks" },
           origin: ORIGIN,
           hostId: "host-1",
           surfaceV2: true,

@@ -146,9 +146,6 @@ export function createSettingsSlice5AHost(options: Slice5AHostOptions = {}) {
     ],
     pending: [{ id: "req-ipad-1", name: "iPad Air" }],
   };
-  const botsState: Record<string, unknown> = clone(
-    fx.Mobile.values.bots as Record<string, unknown>,
-  );
 
   const calls: Array<{ method: string; params: Record<string, unknown>; commandId?: string }> = [];
 
@@ -359,16 +356,6 @@ export function createSettingsSlice5AHost(options: Slice5AHostOptions = {}) {
       }
       if (method === "remote.acquire") {
         return { sourceId, leaseId: "transient-lease-secret-1" };
-      }
-      if (method === "bots.read") {
-        return clone(botsState);
-      }
-      if (method === "bots.command") {
-        if (params.operation === "configureGateway") {
-          botsState.gatewayUrl = params.gatewayUrl;
-          botsState.gatewayUrlSource = "configured";
-        }
-        return accepted(method, commandId, clone(botsState));
       }
       if (method === "manage.read") {
         if (params.operation === "plugins") {
