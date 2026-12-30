@@ -276,6 +276,9 @@ if [[ "$(uname)" == Darwin ]]; then
   prefer_rustup_cargo
 
   export CARGO="$PWD/scripts/nsh-cargo"
+  if [[ "${1:-}" == package && -n "${AREAL_NSH_PACK_NATIVE:-}" ]]; then
+    export CARGO="$PWD/../../scripts/nsh-pack-cargo.py"
+  fi
 fi
 if [[ "${1:-}" == build-macos-backend ]]; then
   # 无头测试不会编译 AppKit，单独验证补丁与生成工作区的兼容性。

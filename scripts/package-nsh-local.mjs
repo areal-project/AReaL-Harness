@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// build --output NEW.app --sign-identity ID [--swarm-v1] [--ls-env KEY=VAL] [--bundle-browser]
+// [--cache-dir DIR] [--no-cache]。默认仅封装 Host 共享运行时的已签名描述文件。
 // make nsh-package-local OUT=新目录，或用 assemble --nsh-app RAW.app --core-dir CORE
 // --gui-dir DIST (--browser-dir BROWSER|--skip-browser) --out-dir DIR --revision SHA
 // [--sign-identity ID]。verify --app APP [--revision SHA] 仅核对本地内容与声明的一致性。
@@ -6,9 +8,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { fastPack } from "./nsh-fast-pack.mjs";
 import { signCoreTools, signNativeBrowser } from "../clients/gui/scripts/macos-signing-paths.mjs";
 
 const run = (cmd, argv, options) => execFileSync(cmd, argv, { stdio: "pipe", ...options });
@@ -145,22 +147,53 @@ export function verify(app, revision) {
     assert.equal(core.sourceRevision, info.sourceRevision, "Core revision mismatch");
   for (const [name, hash] of Object.entries(core.files ?? {}))
     assert.equal(actual.files[resources + "areal-core/" + name], hash, "Core mismatch: " + name);
+  const browser = join(res, "areal-browser");
+  if (fs.existsSync(browser)) {
+    assert.deepEqual(
+      read(join(browser, "manifest.json")),
+      browserPins(browser),
+      "browser pin mismatch",
+    );
+    assert(!fs.existsSync(join(res, "areal-browser-runtime-v1.json")), "mixed browser modes");
+  }
+  if (
+    info.browserRuntimeMode === "external" ||
+    fs.existsSync(join(res, "areal-browser-runtime-v1.json"))
+  ) {
+    assert.equal(info.browserRuntimeMode, "external");
+    assert(!fs.existsSync(browser), "unexpected bundled browser");
+    const file = join(res, "areal-browser-runtime-v1.json");
+    assert(fs.existsSync(file), "missing external browser descriptor");
+    const config = read(join(root, "schemas/browser-runtime-pin.json"));
+    assert.equal(
+      sha(fs.readFileSync(file)),
+      config.descriptorSha256,
+      "external descriptor mismatch",
+    );
+    run(process.execPath, [join(root, "scripts/nsh-pack-resources.mjs"), res]);
+  } else if (info.browserRuntimeMode) {
+    assert.equal(info.browserRuntimeMode, "bundled");
+    assert(fs.existsSync(browser), "missing bundled browser");
+  }
   if (signed) run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
   return info.sourceRevision;
 }
 
-async function signTools(res, identity, browser) {
-  const directory = join(res, "areal-core"),
-    file = join(directory, "manifest.json");
+export async function signCore(directory, identity) {
+  const file = join(directory, "manifest.json");
   const manifest = read(file);
   const opts = { identity, run, timestamp: false };
   await signCoreTools({ ...opts, directory, manifest });
   manifest.signing = "local signing only";
   write(file, manifest);
-  if (browser) {
-    await signNativeBrowser({ ...opts, directory: browser }, browserPins(browser));
-    write(join(browser, "manifest.json"), browserPins(browser));
-  }
+}
+
+export async function signBrowser(browser, identity) {
+  await signNativeBrowser(
+    { identity, run, timestamp: false, directory: browser },
+    browserPins(browser),
+  );
+  write(join(browser, "manifest.json"), browserPins(browser));
 }
 
 function assembleInputs(args, app) {
@@ -179,43 +212,35 @@ function assembleInputs(args, app) {
   }
 }
 
-async function build(args, stage, home) {
-  const env = { ...process.env, NSH_HOME: home };
-  const command = (cmd, ...argv) => run(cmd, argv, { cwd: root, env, stdio: "inherit" });
-  const head = () => run("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-  args.revision ??= head();
-  args["sign-identity"] ??= env.NSH_HELPER_IDENTITY;
-  const nsh = "clients/nsh/scripts/nsh.sh";
-  command(nsh, "prepare-longbridge", "--stage-home");
-  command(nsh, "package", "--target", "macos", "-o", join(stage, "raw"), ".");
-  args["nsh-app"] = join(stage, "raw", read(join(root, "clients/nsh/nsh.json")).name + ".app");
-  if (env.AREAL_PREBUILT_CORE !== "1") command("make", "release");
-  args["core-dir"] = join(stage, "areal-core");
-  const pack = ["scripts/package.py", "--profile", "release", "--unsigned-local", "--output"];
-  command("python3", ...pack, args["core-dir"]);
-  command("pnpm", "--dir", "clients/gui", "build");
-  args["gui-dir"] = join(root, "clients/gui/renderer/dist");
-  if (!args["skip-browser"]) {
-    const { stageBrowser } = await import("../clients/gui/scripts/browser-runtime.mts");
-    await stageBrowser(stage, "release");
-    args["browser-dir"] = join(stage, "areal-browser");
+function sealApp(app, args, lsEnv) {
+  const identity = args["sign-identity"];
+  assert(!fs.existsSync(join(app, seal)), "expected unsigned raw app");
+  const metadata = { sourceRevision: args.revision, executable, signed: !!identity };
+  if (lsEnv) {
+    plist(app, true);
+    if (Object.keys(lsEnv).length)
+      run("/usr/bin/plutil", [
+        "-replace",
+        "LSEnvironment",
+        "-json",
+        JSON.stringify(lsEnv),
+        join(app, "Contents/Info.plist"),
+      ]);
+    if (!args["skip-browser"])
+      metadata.browserRuntimeMode = args["bundle-browser"] ? "bundled" : "external";
   }
-  assert.equal(head(), args.revision, "checkout changed");
+  write(join(app, record), { ...metadata, ...inventory(app, metadata.signed) });
+  const flags = ["--force", "--timestamp=none", "--options", "runtime", "--sign"];
+  if (identity) run("/usr/bin/codesign", [...flags, identity, app]);
+  verify(app, args.revision);
 }
 
 export async function assemble(args) {
+  if (args.build) return fastPack(args, sealApp);
   const out = resolve(args["out-dir"]);
   fs.mkdirSync(out, { recursive: true });
   const stage = fs.mkdtempSync(join(out, ".nsh-"));
   try {
-    if (args.build) {
-      const home = fs.mkdtempSync(join(tmpdir(), "nsh-home-"));
-      try {
-        await build(args, stage, home);
-      } finally {
-        fs.rmSync(home, { recursive: true, force: true });
-      }
-    }
     const name = basename(args["nsh-app"]);
     const app = join(stage, name),
       dest = join(out, name);
@@ -223,13 +248,11 @@ export async function assemble(args) {
     assert(!fs.lstatSync(dest, { throwIfNoEntry: false }), "output already exists");
     const browser = assembleInputs(args, app);
     const identity = args["sign-identity"];
-    assert(!fs.existsSync(join(app, seal)), "expected unsigned raw app");
-    if (identity) await signTools(join(app, resources), identity, browser);
-    const metadata = { sourceRevision: args.revision, executable, signed: !!identity };
-    write(join(app, record), { ...metadata, ...inventory(app, metadata.signed) });
-    const flags = ["--force", "--timestamp=none", "--options", "runtime", "--sign"];
-    if (identity) run("/usr/bin/codesign", [...flags, identity, app]);
-    verify(app, args.revision);
+    if (identity) {
+      await signCore(join(app, resources, "areal-core"), identity);
+      if (browser) await signBrowser(browser, identity);
+    }
+    sealApp(app, args);
     fs.renameSync(app, dest);
     return dest;
   } finally {
@@ -240,13 +263,21 @@ export async function assemble(args) {
 async function cli() {
   const options = {};
   const keys =
-    "app nsh-app core-dir gui-dir browser-dir out-dir revision sign-identity expected-exec";
+    "app nsh-app core-dir gui-dir browser-dir out-dir revision sign-identity expected-exec output cache-dir";
   for (const key of keys.split(" ")) options[key] = { type: "string" };
-  for (const key of ["build", "verify", "skip-browser"]) options[key] = { type: "boolean" };
+  options["ls-env"] = { type: "string", multiple: true };
+  for (const key of ["build", "verify", "skip-browser", "no-cache", "swarm-v1", "bundle-browser"])
+    options[key] = { type: "boolean" };
   const { values: args, positionals } = parseArgs({ options, allowPositionals: true });
   const mode = positionals[0] ?? (args.verify ? "verify" : "assemble");
   assert(positionals.length <= 1, "unexpected arguments");
-  assert(mode === "verify" ? !args.build : mode === "assemble" && !args.verify, "invalid mode");
+  if (["build", "fast-pack"].includes(mode)) {
+    args.build = true;
+    assert(!args["skip-browser"], "build requires a pinned external or bundled browser");
+    assert(args["sign-identity"] || process.env.NSH_HELPER_IDENTITY, "expected --sign-identity");
+  } else
+    assert(mode === "verify" ? !args.build : mode === "assemble" && !args.verify, "invalid mode");
+  assert(!(args["bundle-browser"] && args["skip-browser"]), "conflicting browser modes");
   assert.equal(args["expected-exec"] ?? executable, executable, "unexpected executable");
   const app = mode === "verify" ? args.app : await assemble(args);
   const sourceRevision = mode === "verify" ? verify(app, args.revision) : args.revision;
