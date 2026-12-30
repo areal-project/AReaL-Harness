@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -495,6 +496,93 @@ class GitHooks(unittest.TestCase):
         self.assertEqual(push_again.returncode, 0, push_again.stderr)
         self.assertEqual((self.root / "push-env.txt").read_text(), f"outer-env:1:{self.initial}")
         self.assertEqual(len((self.root / "wrapper-calls.log").read_text().splitlines()), 2)
+
+    def test_prepush_option_a_receipt_binds_new_push_checks(self):
+        # 端到端调用生产 scripts/check-changed.py::verified_push，核实混合 scripts/*.py + clients/nsh/*.tsx
+        # 改动时：完整回执命中，逐一移除任一新增 Option A 检查 ID 均必须拒绝复用并回落到 check-changed。
+        import importlib.util
+
+        self.enterContext(patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}))
+        self.env["CI"] = ""
+        self.env["GITHUB_ACTIONS"] = ""
+        self.env["PYTHONDONTWRITEBYTECODE"] = "1"
+        for rel in (
+            "scripts/check-changed.py",
+            "scripts/desktop-schemas.py",
+            "scripts/check-fault-isolation-gates.py",
+            "scripts/ci-preflight.py",
+            "scripts/verification-evidence.py",
+            "scripts/package.py",
+            "scripts/pre-review.py",
+            "scripts/verification.py",
+        ):
+            self.put(rel, (ROOT / rel).read_text()).chmod((ROOT / rel).stat().st_mode)
+        self.put("scripts/tests/test_local_cargo.py", "import unittest\n")
+        self.git("add", "scripts")
+        self.git("commit", "-qm", "install real check-changed")
+        self.git("push", "-q", "upstream", "HEAD:refs/heads/main")
+        self.git("fetch", "-q", "upstream", "main")
+        base = self.git("rev-parse", "HEAD").stdout.strip()
+        self.assertEqual(self.install().returncode, 0)
+
+        # 构造混合 diff：scripts/local-cargo.py（触发 push-python-static + push-script-unit）
+        # + clients/nsh/app-shell/AppShell.tsx（触发 push-nsh-typecheck + push-nsh-lint）。
+        self.put("scripts/local-cargo.py", "print('ok')\n")
+        self.put("clients/nsh/app-shell/AppShell.tsx", "export const AppShell = () => null;\n")
+        self.git("add", "scripts/local-cargo.py", "clients/nsh/app-shell/AppShell.tsx")
+        self.git("commit", "-qm", "mixed script and nsh diff")
+        head = self.git("rev-parse", "HEAD").stdout.strip()
+
+        self.addCleanup(setattr, sys, "dont_write_bytecode", sys.dont_write_bytecode)
+        sys.dont_write_bytecode = True
+        spec = importlib.util.spec_from_file_location(
+            "real_check_changed_for_hooks_test", self.root / "scripts/check-changed.py"
+        )
+        checks = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(checks)
+
+        source = {"baseRevision": base, "sourceRevision": head, "headRevision": head}
+        manifest = json.loads((self.root / "clients/gui/scripts/test-manifest.json").read_text())
+        plan = checks.ci_scope.build_plan(
+            ["clients/nsh/app-shell/AppShell.tsx", "scripts/local-cargo.py"],
+            source,
+            manifest,
+            root=self.root,
+        )
+        checks.prepare_push(self.root, plan)
+        required = {item["id"] for item in checks.select_checks(plan, "push", {})}
+        option_a_ids = (
+            "push-public-hygiene",
+            "push-python-static",
+            "push-script-unit",
+            "push-nsh-typecheck",
+            "push-nsh-lint",
+        )
+        self.assertTrue(set(option_a_ids) <= required, f"unexpected required checks: {required}")
+
+        identity = checks.push_identity(self.root, plan)
+        self.assertIsNotNone(identity)
+        receipt = checks.receipt_path(self.root, identity["tree_sha"])
+        checks.save_push_receipt(receipt, identity, base, required)
+        self.assertEqual(
+            checks.verified_push(self.root, head, base), (receipt.resolve(), base, len(required))
+        )
+        hit = self.hook("pre-push", self.push_input(head))
+        self.assertEqual(hit.returncode, 0, hit.stderr)
+        self.assertIn(f"Verified push receipt hit: {receipt.resolve()}", hit.stdout)
+        self.assertFalse((self.root / "preflight-ran").exists())
+
+        for missing_id in option_a_ids:
+            with self.subTest(missing_id=missing_id):
+                checks.save_push_receipt(receipt, identity, base, required - {missing_id})
+                self.assertIsNone(checks.verified_push(self.root, head, base))
+                miss = self.hook("pre-push", self.push_input(head))
+                self.assertEqual(miss.returncode, 0, miss.stderr)
+                self.assertTrue(
+                    (self.root / "preflight-ran").exists(),
+                    f"pre-push unexpectedly reused receipt missing {missing_id}",
+                )
+                (self.root / "preflight-ran").unlink()
 
 
 if __name__ == "__main__":
