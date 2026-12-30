@@ -11,7 +11,10 @@ pub use patch::{
     apply_conversation_patch_in_place, prepend_history_turns,
 };
 pub use recovery::{
-    ReceiptOutcome, RecoveryEffect, SubmissionLedger, SubmissionRecord, SubmissionState,
+    DomainCommandLedger, DomainCommandLocator, DomainCommandScope, DomainReceiptContext,
+    DomainReceiptErrorWire, DomainReceiptOutcome, DomainReceiptParams, DomainReceiptRequest,
+    DomainReceiptWire, DomainRecoveryEffect, ReceiptOutcome, RecoveryEffect, SubmissionLedger,
+    SubmissionRecord, SubmissionState, domain_receipt_outcome,
 };
 pub use shell::{
     KeyedDelta, ShellDelta, ShellError, ShellState, ShellSubscriptionIdentity, ShellView,

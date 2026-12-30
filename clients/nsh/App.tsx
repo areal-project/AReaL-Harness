@@ -27,14 +27,18 @@ function App() {
     }
     let handleHostNotice: ((notice: string | HostNotice) => void) | undefined;
     const fallbackNoticeGate = createHostNoticeGate();
+    const expectedHostId = process.env.AREAL_EXPECTED_HOST_ID || undefined;
+    const useTicketFile = Boolean(process.env.AREAL_NSH_TICKET_FILE);
     const adapter = createOrdinaryHostWsAdapter(
       async () => {
-        if (process.env.AREAL_NSH_TICKET_FILE)
+        if (useTicketFile)
           return JSON.parse(new SessionBridge().readLocalHostTicket());
         return JSON.parse(await SessionBridge.connectHost());
       },
       undefined,
       {
+        expectedHostId,
+        requireNativeParent: Boolean(expectedHostId && !useTicketFile),
         onNotice(notice) {
           if (handleHostNotice) {
             handleHostNotice(notice);

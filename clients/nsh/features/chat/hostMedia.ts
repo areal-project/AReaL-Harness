@@ -1,4 +1,4 @@
-import { SessionBridge } from "areal-nsh-native";
+import { SessionBridge } from "../../shared/sessionStateRuntime";
 import type { Preview } from "./types";
 import { encodeBytesToBase64 } from "./composer/uiHelpers";
 
