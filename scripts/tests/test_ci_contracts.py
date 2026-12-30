@@ -129,7 +129,7 @@ class CiContracts(unittest.TestCase):
                     advisory_event = name in {"pull_request", "merge_group", "push"}
                     self.assertEqual("audit" in groups, not advisory_event)
                     self.assertEqual(bool(plan.get("advisoryAudit")), advisory_event)
-                    self.assertEqual(sum(i["group"] == "verify-tests" for i in plan["items"]), 6)
+                    self.assertEqual(sum(i["group"] == "verify-tests" for i in plan["items"]), 7)
                     self.assertTrue({"gui-browser", "gui-unit", "gui-web-core", "relay"} <= groups)
                     for workflow, jobs in scope.JOB_GROUPS.items():
                         needs = {}
@@ -465,12 +465,21 @@ class CiContracts(unittest.TestCase):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
         plan = scope.build_plan(paths, {"baseRevision": "base"}, manifest, rust_packages=selected)
         shards = {i["id"]: i["command"] for i in plan["items"] if i["group"] == "verify-tests"}
-        self.assertEqual(len(shards), 5)
+        self.assertEqual(len(shards), 6)
         self.assertNotIn("rust-tests:runtime", shards)
-        self.assertEqual(shards["rust-tests:host"][-1], "package(areal-host) | package(areal-cli)")
+        for shard_id, partition in (
+            ("rust-tests:host-1", "hash:1/2"),
+            ("rust-tests:host-2", "hash:2/2"),
+        ):
+            cmd = shards[shard_id]
+            self.assertEqual(cmd[cmd.index("-E") + 1], "package(areal-host) | package(areal-cli)")
+            self.assertEqual(cmd[-2:], ["--partition", partition])
         self.assertTrue(all(cmd[3:5] == ["--profile", "ci"] for cmd in shards.values()))
         self.assertIn(
-            "missing required check rust-tests:host", gate.validate(plan, [], {"verify-tests"})
+            "missing required check rust-tests:host-1", gate.validate(plan, [], {"verify-tests"})
+        )
+        self.assertIn(
+            "missing required check rust-tests:host-2", gate.validate(plan, [], {"verify-tests"})
         )
         config = tomllib.loads((ROOT / ".config/nextest.toml").read_text())
         ci = config["profile"]["ci"]
@@ -3110,15 +3119,45 @@ class CiContracts(unittest.TestCase):
         def plan(**kw):
             return scope.build_plan(paths, {"baseRevision": "base"}, manifest, **kw)
 
-        narrow = plan(trusted_pr=True)
+        narrow = plan(trusted_pr=True, same_repo_pr=True)
         items = {i["id"]: i for i in narrow["items"]}
         self.assertEqual(narrow["paths"], paths)
         self.assertEqual(items["docs"]["reasons"], paths)
-        self.assertEqual(items["rust-tests:host"]["command"][-1], "package(areal-cli)")
-        self.assertEqual([i for i in items if i.startswith("rust-tests:")], ["rust-tests:host"])
+        for shard_id, partition in (
+            ("rust-tests:host-1", "hash:1/2"),
+            ("rust-tests:host-2", "hash:2/2"),
+        ):
+            cmd = items[shard_id]["command"]
+            self.assertEqual(cmd[cmd.index("-E") + 1], "package(areal-cli)")
+            self.assertEqual(cmd[-2:], ["--partition", partition])
+        self.assertEqual(
+            [i for i in items if i.startswith("rust-tests:")],
+            ["rust-tests:host-1", "rust-tests:host-2"],
+        )
+        self.assertEqual(
+            items["rust-lint"]["command"],
+            [
+                "cargo",
+                "clippy",
+                "--locked",
+                "-p",
+                "areal-cli",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ],
+        )
+        fork_pr = plan(trusted_pr=True, same_repo_pr=False)
+        self.assertEqual(
+            {i["id"]: i["command"] for i in fork_pr["items"]}["rust-lint"], ["make", "lint"]
+        )
         self.assertFalse({i["group"] for i in items.values()} & scope.WORKFLOW_GROUPS["gui"])
         self.assertIn(
-            "missing required check rust-tests:host", gate.validate(narrow, [], {"verify-tests"})
+            "missing required check rust-tests:host-1", gate.validate(narrow, [], {"verify-tests"})
+        )
+        self.assertIn(
+            "missing required check rust-tests:host-2", gate.validate(narrow, [], {"verify-tests"})
         )
         for options in (
             {"trusted_pr": False},
@@ -3138,11 +3177,13 @@ class CiContracts(unittest.TestCase):
             ),
         ):
             with self.subTest(options=options):
-                broad = plan(**{"trusted_pr": True, **options})
+                broad = plan(**{"trusted_pr": True, "same_repo_pr": True, **options})
                 ids = {i["id"] for i in broad["items"]}
+                by_id = {i["id"]: i for i in broad["items"]}
                 self.assertIn("rust-tests:runtime", ids)
                 self.assertIn("rust-tests:engine-1", ids)
                 self.assertIn("portable:renderer", ids)
+                self.assertEqual(by_id["rust-lint"]["command"], ["make", "lint"])
 
     def test_non_gui_pr_fails_closed(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
@@ -4246,7 +4287,8 @@ class CiContracts(unittest.TestCase):
         self.assertNotIn("Swatinem/rust-cache@", ci_text)
         self.assertNotIn("Swatinem/rust-cache@", gui_text)
         self.assertNotIn("Swatinem/rust-cache@", release_text)
-        for workflow, linux_count in ((ci_text, 4), (gui_text, 2)):
+        # ci.yml 的 host (Linux static and lint) 改用 clippy-target-v1 缓存，其余 3 个 Linux Rust 编译作业保留 sccache。
+        for workflow, linux_count in ((ci_text, 3), (gui_text, 2)):
             self.assertEqual(workflow.count("SCCACHE_CACHE_SIZE=2000M"), linux_count)
             self.assertEqual(workflow.count("SCCACHE_CACHE_SIZE=1600M"), 1)
             self.assertIn("prune-caches --max-bytes 8000000000 --include-closed-prs", workflow)
@@ -4306,7 +4348,11 @@ class CiContracts(unittest.TestCase):
         )
         docs = "--groups verify-doc-tests --item rust-doc-tests"
         self.assertEqual(ci_text.count(docs), 1)
-        self.assertEqual(nextest_producer.count("verify-nextest-partitions"), 2)
+        # engine 4 路、host 2 路、全工作区 7 片三归档三次 disjoint-union 校验。
+        self.assertEqual(nextest_producer.count("verify-nextest-partitions"), 3)
+        self.assertIn("host-all.json", nextest_producer)
+        self.assertIn("host-1.json", nextest_producer)
+        self.assertIn("host-2.json", nextest_producer)
         self.assertLess(
             nextest_producer.rindex("verify-nextest-partitions"), nextest_producer.index(docs)
         )
@@ -4318,6 +4364,15 @@ class CiContracts(unittest.TestCase):
         )
         self.assertIn("if-no-files-found: error", nextest_producer.split(docs)[1])
 
+        # host (Linux static and lint) 不再恢复 0% 命中的 sccache，改用主干裁剪写入的 clippy-target-v1 缓存。
+        host_job = job_blocks["host"]
+        self.assertNotIn("sccache", host_job)
+        self.assertIn("clippy-target-v1-", host_job)
+        self.assertIn("prune-clippy-target --target-dir target/debug", host_job)
+        self.assertIn("actions/cache/restore@", host_job)
+        self.assertIn("actions/cache/save@", host_job)
+        self.assertIn("github.ref == 'refs/heads/main'", host_job)
+
         # 并行次级生产者负责预编译 schema 与 native/container 测试封包（只读 sccache）
         native_schema_producer = job_blocks["linux-native-schema-build"]
         self.assertIn("AREAL_SCHEMA_BIN_DIR=", native_schema_producer)
@@ -4328,6 +4383,8 @@ class CiContracts(unittest.TestCase):
         # 下游零编译消费者
         rust_tests = job_blocks["rust-tests"]
         self.assertIn("name: linux-nextest-${{ matrix.archive }}-${{ github.run_id }}", rust_tests)
+        self.assertIn("matrix.fault_matrix == 'host' && matrix.archive != 'host'", rust_tests)
+        self.assertIn('echo "$HOST_SHA  target/ci/host-tests.tar.zst" | sha256sum -c -', rust_tests)
         self.assertIn("core-cache.py verify-artifact", rust_tests)
         self.assertIn("sha256sum -c -", rust_tests)
         self.assertNotIn("sccache", rust_tests)
@@ -4363,14 +4420,15 @@ class CiContracts(unittest.TestCase):
         self.assertIn("/usr/bin/codesign --verify --strict", native_macos)
         self.assertIn("sccache --show-stats", native_macos)
 
-        # Verify gate 在 refs/heads/main 裁剪受管前缀缓存
+        # Verify gate 在 refs/heads/main 裁剪受管前缀缓存（含 host clippy-target 缓存发布）
         linux_gate = job_blocks["linux"]
         self.assertIn(
             "python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000", linux_gate
         )
+        self.assertIn("needs.host.result == 'success'", linux_gate)
         self.assertIn("github.ref == 'refs/heads/main'", linux_gate)
 
-        # 4. 文档测试保留独立回执，schema 与反例同组，rust-tests 为 6 片三归档 nextest。
+        # 4. 文档测试保留独立回执，schema 与反例同组，rust-tests 为 7 片三归档 nextest。
         plan, _ = self.gate_fixture(workflow="verify", paths=("core/engine/src/lib.rs",))
         by_id = {item["id"]: item for item in plan["items"]}
         self.assertEqual(by_id["schema"]["group"], "verify-native-schema")
@@ -4384,8 +4442,206 @@ class CiContracts(unittest.TestCase):
         self.assertIn("target/ci/engine-tests.tar.zst", by_id["rust-tests:engine-1"]["command"])
         self.assertIn("--partition", by_id["rust-tests:engine-1"]["command"])
         self.assertIn("hash:1/4", by_id["rust-tests:engine-1"]["command"])
-        self.assertIn("target/ci/host-tests.tar.zst", by_id["rust-tests:host"]["command"])
+        self.assertIn("target/ci/host-tests.tar.zst", by_id["rust-tests:host-1"]["command"])
+        self.assertEqual(by_id["rust-tests:host-1"]["command"][-2:], ["--partition", "hash:1/2"])
+        self.assertIn("target/ci/host-tests.tar.zst", by_id["rust-tests:host-2"]["command"])
+        self.assertEqual(by_id["rust-tests:host-2"]["command"][-2:], ["--partition", "hash:2/2"])
         self.assertIn("target/ci/runtime-tests.tar.zst", by_id["rust-tests:runtime"]["command"])
+
+    def test_wave2b_host_shard_fault_matrix_routing_and_scoped_clippy_fail_closed(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+
+        # 1. 全量计划（如 merge_group / main / 非受限改动）中 fault-matrix (host) 落在 runtime 分片，
+        # host-1 / host-2 仅跑各自 1/2 nextest 分片，engine-1 保留 fault-matrix (engine)。
+        full_plan = scope.build_plan(
+            ["core/protocol/src/lib.rs"], {"baseRevision": "base"}, manifest, trusted_pr=False
+        )
+        full_matrix = {
+            entry["shard"]: entry for entry in scope.rust_test_matrix(full_plan)["include"]
+        }
+        self.assertEqual(
+            set(full_matrix),
+            {"engine-1", "engine-2", "engine-3", "engine-4", "host-1", "host-2", "runtime"},
+        )
+        self.assertEqual(full_matrix["engine-1"]["fault_matrix"], "engine")
+        self.assertEqual(full_matrix["runtime"]["fault_matrix"], "host")
+        self.assertEqual(full_matrix["host-1"]["fault_matrix"], "")
+        self.assertEqual(full_matrix["host-2"]["fault_matrix"], "")
+        self.assertEqual(
+            {i["id"]: i["command"] for i in full_plan["items"]}["rust-lint"], ["make", "lint"]
+        )
+
+        # 2. 窄范围同仓受信任 PR 仅改动 host/cli 侧 .rs：runtime 未被调度时 fault-matrix (host) 回落至 host-1，
+        # 且 rust-lint 使用反向依赖闭包的定向 cargo clippy --all-targets -- -D warnings。
+        host_pr = scope.build_plan(
+            ["core/host/src/lib.rs"],
+            {"baseRevision": "base"},
+            manifest,
+            trusted_pr=True,
+            same_repo_pr=True,
+        )
+        host_matrix = {
+            entry["shard"]: entry for entry in scope.rust_test_matrix(host_pr)["include"]
+        }
+        self.assertEqual(set(host_matrix), {"host-1", "host-2"})
+        self.assertEqual(host_matrix["host-1"]["fault_matrix"], "host")
+        self.assertEqual(host_matrix["host-2"]["fault_matrix"], "")
+        host_lint = {i["id"]: i["command"] for i in host_pr["items"]}["rust-lint"]
+        self.assertEqual(host_lint[:3], ["cargo", "clippy", "--locked"])
+        self.assertEqual(host_lint[-4:], ["--all-targets", "--", "-D", "warnings"])
+        lint_pkgs = {host_lint[idx + 1] for idx, tok in enumerate(host_lint[:-1]) if tok == "-p"}
+        self.assertTrue({"areal-host", "areal-cli"} <= lint_pkgs)
+        self.assertNotIn("areal-engine", lint_pkgs)
+
+        # 未确认同仓 head 归属时，即使 trusted_pr=True 也必须 fail-closed 回退全量 make lint。
+        unverified_head_pr = scope.build_plan(
+            ["core/host/src/lib.rs"], {"baseRevision": "base"}, manifest, trusted_pr=True
+        )
+        self.assertEqual(
+            {i["id"]: i["command"] for i in unverified_head_pr["items"]}["rust-lint"],
+            ["make", "lint"],
+        )
+
+        # 3. 仅调度 runtime 分片（无 host-1/host-2）时不附加 fault-matrix (host)。
+        rt_pr = scope.build_plan(
+            ["runtime/fs-helper/src/lib.rs"],
+            {"baseRevision": "base"},
+            manifest,
+            trusted_pr=True,
+            same_repo_pr=True,
+            rust_packages={"areal-runtime-fs"},
+        )
+        rt_matrix = {entry["shard"]: entry for entry in scope.rust_test_matrix(rt_pr)["include"]}
+        self.assertEqual(set(rt_matrix), {"runtime"})
+        self.assertEqual(rt_matrix["runtime"]["fault_matrix"], "")
+
+        # 4. 任一非 .rs、Cargo/toolchain/clippy 配置或跨层改动必须 fail-closed 回退到全量 make lint。
+        for extra in (
+            "core/host/Cargo.toml",
+            "Cargo.toml",
+            "Cargo.lock",
+            "clippy.toml",
+            "rust-toolchain.toml",
+            "core/host/assets/template.json",
+            "scripts/check-docs.py",
+        ):
+            with self.subTest(extra=extra):
+                fallback_plan = scope.build_plan(
+                    ["core/host/src/lib.rs", extra],
+                    {"baseRevision": "base"},
+                    manifest,
+                    trusted_pr=True,
+                    same_repo_pr=True,
+                )
+                lint_cmd = {i["id"]: i["command"] for i in fallback_plan["items"]}["rust-lint"]
+                self.assertEqual(lint_cmd, ["make", "lint"])
+
+    def test_pr_scoped_clippy_requires_same_repository_head_and_fails_closed_for_forks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._init_temp_repo(Path(directory) / "repo")
+            shutil.copy2(ROOT / "Cargo.toml", root / "Cargo.toml")
+            workspace_members = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))[
+                "workspace"
+            ]["members"]
+            for pattern in workspace_members:
+                directories = (
+                    ROOT.glob(pattern) if any(c in pattern for c in "*?[") else [ROOT / pattern]
+                )
+                for member_dir in directories:
+                    manifest_src = member_dir / "Cargo.toml"
+                    if not manifest_src.is_file():
+                        continue
+                    rel = member_dir.relative_to(ROOT)
+                    (root / rel).mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(manifest_src, root / rel / "Cargo.toml")
+            (root / "clients/cli/src").mkdir(parents=True, exist_ok=True)
+            (root / "clients/cli/src/models.rs").write_text("pub struct M;\n", encoding="utf-8")
+            scope.git(root, "add", ".")
+            scope.git(root, "commit", "-qm", "workspace crates")
+            base = scope.git(root, "rev-parse", "HEAD").decode().strip()
+
+            scope.git(root, "checkout", "-qb", "topic")
+            (root / "clients/cli/src/models.rs").write_text(
+                "pub struct M { pub v: u32 }\n", encoding="utf-8"
+            )
+            scope.git(root, "add", "clients/cli/src/models.rs")
+            scope.git(root, "commit", "-qm", "touch cli models")
+            head = scope.git(root, "rev-parse", "HEAD").decode().strip()
+
+            scope.git(root, "checkout", "-q", "main")
+            scope.git(root, "merge", "--no-ff", "-qm", "pr merge", head)
+            merge = scope.git(root, "rev-parse", "HEAD").decode().strip()
+
+            event = Path(directory) / "event.json"
+            env = self.pr_environment(event, merge)
+
+            def plan_for(head_payload):
+                payload = {
+                    "pull_request": {
+                        "number": 42,
+                        "base": {
+                            "sha": base,
+                            "ref": "main",
+                            "repo": {"id": 100, "full_name": "owner/repo", "fork": False},
+                        },
+                        "head": head_payload,
+                    }
+                }
+                event.write_text(json.dumps(payload), encoding="utf-8")
+                with patch.dict(os.environ, env):
+                    return scope.repository_plan(root, local_macos=True)
+
+            # 1. 同仓受信任 PR 仅改单 crate .rs 文件 -> 定向 cargo clippy -p areal-cli。
+            same_repo_plan = plan_for(
+                {
+                    "sha": head,
+                    "repo": {"id": 100, "full_name": "owner/repo", "fork": False},
+                }
+            )
+            self.assertIsNone(same_repo_plan["source"]["prComparison"]["fallbackReason"])
+            self.assertTrue(same_repo_plan["source"]["prComparison"]["sameRepoHead"])
+            self.assertEqual(
+                {i["id"]: i["command"] for i in same_repo_plan["items"]}["rust-lint"],
+                [
+                    "cargo",
+                    "clippy",
+                    "--locked",
+                    "-p",
+                    "areal-cli",
+                    "--all-targets",
+                    "--",
+                    "-D",
+                    "warnings",
+                ],
+            )
+
+            # 2. Fork PR / 伪造同仓但 fork=True / repo.id 不一致 / 缺失或 null head.repo -> fail-closed 到全量 make lint。
+            for label, head_payload in (
+                (
+                    "fork-pr",
+                    {"sha": head, "repo": {"id": 200, "full_name": "other/fork", "fork": True}},
+                ),
+                (
+                    "same-name-fork-flag",
+                    {"sha": head, "repo": {"id": 100, "full_name": "owner/repo", "fork": True}},
+                ),
+                (
+                    "mismatched-repo-id",
+                    {"sha": head, "repo": {"id": 200, "full_name": "owner/repo", "fork": False}},
+                ),
+                ("missing-head-repo", {"sha": head}),
+                ("null-head-repo", {"sha": head, "repo": None}),
+            ):
+                with self.subTest(case=label):
+                    untrusted_head_plan = plan_for(head_payload)
+                    self.assertIsNone(
+                        untrusted_head_plan["source"]["prComparison"]["fallbackReason"]
+                    )
+                    self.assertFalse(untrusted_head_plan["source"]["prComparison"]["sameRepoHead"])
+                    self.assertEqual(
+                        {i["id"]: i["command"] for i in untrusted_head_plan["items"]}["rust-lint"],
+                        ["make", "lint"],
+                    )
 
     def test_preflight_prebuilt_native_tests_override_and_fail_closed(self):
         plan, _ = self.gate_fixture(workflow="verify", paths=("core/engine/src/lib.rs",))

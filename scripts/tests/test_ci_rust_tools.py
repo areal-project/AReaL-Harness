@@ -876,5 +876,141 @@ class NativeTestStagingAndVerificationTests(unittest.TestCase):
         self.assertNotIn("RUSTC_WRAPPER", seen_envs[0])
 
 
+class ClippyTargetPruneTests(unittest.TestCase):
+    def test_prune_clippy_target_strips_workspace_and_preserves_third_party_deps(self):
+        with tempfile.TemporaryDirectory(prefix="areal-clippy-prune-") as tmp_str:
+            tmp = Path(tmp_str)
+            root = tmp / "repo"
+            (root / "core/host").mkdir(parents=True)
+            (root / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["core/host"]\n', encoding="utf-8"
+            )
+            (root / "core/host/Cargo.toml").write_text(
+                '[package]\nname = "areal-host"\nversion = "0.1.0"\n', encoding="utf-8"
+            )
+
+            target_dir = root / "target/debug"
+            for sub in (
+                ".fingerprint/areal-host-0123456789abcdef",
+                ".fingerprint/tokio-fedcba9876543210",
+                "build/areal-host-0123456789abcdef",
+                "build/libsqlite3-sys-fedcba9876543210/out",
+                "deps",
+                "incremental",
+                "examples",
+            ):
+                (target_dir / sub).mkdir(parents=True, exist_ok=True)
+
+            # 顶层可执行与无关目录
+            (target_dir / "areal").write_bytes(b"X" * 64)
+            (target_dir / "incremental/junk").write_bytes(b"Y" * 32)
+            (target_dir / "examples/demo").write_bytes(b"Z" * 16)
+
+            # 工作区 fingerprint / build / deps（含外部集成测试目标通过 .d 识别）
+            (target_dir / ".fingerprint/areal-host-0123456789abcdef/lib").write_bytes(b"w" * 20)
+            (target_dir / "build/areal-host-0123456789abcdef/output").write_bytes(b"w" * 20)
+            (target_dir / "deps/libareal_host-0123456789abcdef.rmeta").write_bytes(b"w" * 100)
+            (target_dir / "deps/libareal_host-0123456789abcdef.d").write_text(
+                f"{target_dir}/deps/libareal_host-0123456789abcdef.rmeta: core/host/src/lib.rs\n",
+                encoding="utf-8",
+            )
+            (target_dir / "deps/integration-aaaaaaaaaaaaaaaa.rmeta").write_bytes(b"w" * 120)
+            (target_dir / "deps/integration-aaaaaaaaaaaaaaaa.d").write_text(
+                f"{target_dir}/deps/integration-aaaaaaaaaaaaaaaa.rmeta: {root.resolve()}/core/host/tests/integration.rs\n",
+                encoding="utf-8",
+            )
+
+            # 第三方依赖 fingerprint / build / deps 必须完整保留
+            (target_dir / ".fingerprint/tokio-fedcba9876543210/lib").write_bytes(b"t" * 25)
+            (target_dir / "build/libsqlite3-sys-fedcba9876543210/out/libsqlite3.a").write_bytes(
+                b"t" * 200
+            )
+            (target_dir / "deps/libtokio-fedcba9876543210.rmeta").write_bytes(b"t" * 150)
+            (target_dir / "deps/libtokio-fedcba9876543210.d").write_text(
+                f"{target_dir}/deps/libtokio-fedcba9876543210.rmeta: /home/runner/.cargo/registry/src/tokio/src/lib.rs\n",
+                encoding="utf-8",
+            )
+
+            result = tools.prune_clippy_target(target_dir, root=root)
+            self.assertEqual(result["workspacePackages"], ["areal-host"])
+            self.assertGreater(result["removedBytes"], 0)
+            self.assertLess(result["bytesAfter"], result["bytesBefore"])
+
+            # 已移除工作区产物与非缓存目录
+            self.assertFalse((target_dir / "areal").exists())
+            self.assertFalse((target_dir / "incremental").exists())
+            self.assertFalse((target_dir / "examples").exists())
+            self.assertFalse((target_dir / ".fingerprint/areal-host-0123456789abcdef").exists())
+            self.assertFalse((target_dir / "build/areal-host-0123456789abcdef").exists())
+            self.assertFalse((target_dir / "deps/libareal_host-0123456789abcdef.rmeta").exists())
+            self.assertFalse((target_dir / "deps/integration-aaaaaaaaaaaaaaaa.rmeta").exists())
+            self.assertFalse((target_dir / "deps/integration-aaaaaaaaaaaaaaaa.d").exists())
+
+            # 完整保留第三方依赖元数据、build-script 输出与 fingerprint
+            self.assertTrue((target_dir / ".fingerprint/tokio-fedcba9876543210/lib").is_file())
+            self.assertTrue(
+                (target_dir / "build/libsqlite3-sys-fedcba9876543210/out/libsqlite3.a").is_file()
+            )
+            self.assertTrue((target_dir / "deps/libtokio-fedcba9876543210.rmeta").is_file())
+            self.assertTrue((target_dir / "deps/libtokio-fedcba9876543210.d").is_file())
+
+    def test_clippy_target_cache_bucket_keeps_latest_two_generations_on_main(self):
+        caches = [
+            {
+                "id": 1,
+                "key": "clippy-target-v1-Linux-X64-hashA-2026-04-01",
+                "ref": "refs/heads/main",
+                "size_in_bytes": 300_000_000,
+                "created_at": "2026-04-01T00:00:00Z",
+                "last_accessed_at": "2026-04-01T00:00:00Z",
+            },
+            {
+                "id": 2,
+                "key": "clippy-target-v1-Linux-X64-hashA-2026-04-02",
+                "ref": "refs/heads/main",
+                "size_in_bytes": 300_000_000,
+                "created_at": "2026-04-02T00:00:00Z",
+                "last_accessed_at": "2026-04-02T00:00:00Z",
+            },
+            {
+                "id": 3,
+                "key": "clippy-target-v1-Linux-X64-hashB-2026-04-03",
+                "ref": "refs/heads/main",
+                "size_in_bytes": 300_000_000,
+                "created_at": "2026-04-03T00:00:00Z",
+                "last_accessed_at": "2026-04-03T00:00:00Z",
+            },
+        ]
+        plan = tools.plan_cache_pruning(caches, max_bytes=2_000_000_000)
+        self.assertEqual([item["id"] for item in plan["toDelete"]], [1])
+        self.assertEqual(plan["buckets"]["clippy-target-Linux-X64"]["kept"], 2)
+
+    def test_cli_imports_and_runs_help_without_tomllib(self):
+        script_path = ROOT / "scripts/ci-rust-tools.py"
+        for argv in (["--help"], ["install", "--help"], ["verify-linux-mold", "--help"]):
+            with self.subTest(argv=argv):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-S",
+                        "-c",
+                        (
+                            "import runpy, sys; "
+                            "sys.modules['tomllib'] = None; "
+                            "script = sys.argv[1]; "
+                            "sys.argv = [script, *sys.argv[2:]]; "
+                            "runpy.run_path(script, run_name='__main__')"
+                        ),
+                        str(script_path),
+                        *argv,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("usage:", result.stdout.lower())
+
+
 if __name__ == "__main__":
     unittest.main()

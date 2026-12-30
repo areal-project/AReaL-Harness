@@ -132,6 +132,12 @@ CACHE_RETENTION_RULES: tuple[CacheRetentionRule, ...] = (
         pressure_priority=1,
     ),
     CacheRetentionRule(
+        bucket="clippy-target-Linux-X64",
+        prefixes=("clippy-target-v1-Linux-X64-",),
+        keep=2,
+        pressure_priority=1,
+    ),
+    CacheRetentionRule(
         bucket="core-prebuilt-Linux-X64",
         prefixes=("core-prebuilt-v1-Linux-X64-", "core-prebuilt-v2-Linux-X64-"),
         keep=4,
@@ -1220,6 +1226,180 @@ def verify_native_tests(
     }
 
 
+def _workspace_package_names(root: Path) -> set[str]:
+    # Ubuntu 22.04 发布环境运行系统 Python 3.10（无标准库 tomllib），仅在 CI 裁剪子命令按需导入。
+    import tomllib
+
+    manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
+    members = manifest.get("workspace", {}).get("members", [])
+    names: set[str] = set()
+    for pattern in members:
+        if ".." in Path(pattern).parts or Path(pattern).is_absolute():
+            raise ValueError(f"workspace member outside repository: {pattern}")
+        directories = root.glob(pattern) if any(c in pattern for c in "*?[") else [root / pattern]
+        for directory in directories:
+            pkg_manifest = directory / "Cargo.toml"
+            if not pkg_manifest.is_file():
+                continue
+            pkg = tomllib.loads(pkg_manifest.read_text(encoding="utf-8"))
+            name = pkg.get("package", {}).get("name")
+            if isinstance(name, str) and name:
+                names.add(name)
+    return names
+
+
+def _is_hex16(value: str) -> bool:
+    return len(value) == 16 and all(ch in "0123456789abcdef" for ch in value)
+
+
+def _artifact_crate_prefix(entry_name: str) -> str | None:
+    stem = entry_name
+    for suffix in (".rmeta", ".rlib", ".so", ".a", ".d", ".o", ".rcgu.o"):
+        if stem.endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    head, sep, tail = stem.rpartition("-")
+    if not sep or not _is_hex16(tail):
+        return None
+    if head.startswith("lib"):
+        return head[3:]
+    return head
+
+
+def _dep_info_references_workspace(
+    dep_file: Path,
+    *,
+    resolved_root: Path,
+    resolved_target: Path,
+    member_prefixes: tuple[str, ...],
+) -> bool:
+    try:
+        text = dep_file.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    first_line = text.splitlines()[0] if text else ""
+    if ":" not in first_line:
+        return False
+    rhs = first_line.split(":", 1)[1].strip()
+    if not rhs:
+        return False
+    root_prefix = str(resolved_root) + os.sep
+    target_prefix = str(resolved_target) + os.sep
+    repo_target_prefix = str(resolved_root / "target") + os.sep
+    for raw_token in rhs.split():
+        token = raw_token.replace("\\ ", " ")
+        if not token or token == "\\":
+            continue
+        if token.startswith(target_prefix) or token.startswith(repo_target_prefix):
+            continue
+        if token.startswith(root_prefix):
+            return True
+        if not os.path.isabs(token) and token.startswith(member_prefixes):
+            return True
+    return False
+
+
+def _dir_size_bytes(path: Path) -> int:
+    if not path.exists():
+        return 0
+    if path.is_file() or path.is_symlink():
+        try:
+            return path.lstat().st_size
+        except OSError:
+            return 0
+    total = 0
+    for root_dir, _, filenames in os.walk(path):
+        for filename in filenames:
+            try:
+                total += (Path(root_dir) / filename).lstat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def _remove_path(path: Path) -> int:
+    if not path.exists() and not path.is_symlink():
+        return 0
+    size = _dir_size_bytes(path)
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+    return size
+
+
+def prune_clippy_target(target_dir: Path, *, root: Path = ROOT) -> dict[str, Any]:
+    """裁剪 clippy target/debug 缓存中的工作区产物，仅保留第三方依赖 metadata、proc-macro 与 build-script 输出。"""
+    resolved_root = root.resolve()
+    resolved_target = target_dir.resolve()
+    if not resolved_target.exists():
+        return {
+            "targetDir": str(resolved_target),
+            "bytesBefore": 0,
+            "bytesAfter": 0,
+            "removedBytes": 0,
+            "removedCount": 0,
+            "workspacePackages": [],
+        }
+
+    workspace_names = _workspace_package_names(resolved_root)
+    workspace_stems = workspace_names | {name.replace("-", "_") for name in workspace_names}
+    member_prefixes = ("core/", "runtime/", "clients/")
+    bytes_before = _dir_size_bytes(resolved_target)
+    removed_bytes = 0
+    removed_count = 0
+
+    keep_top_dirs = {".fingerprint", "build", "deps"}
+    for entry in sorted(resolved_target.iterdir()):
+        if entry.name in keep_top_dirs and entry.is_dir() and not entry.is_symlink():
+            continue
+        removed_bytes += _remove_path(entry)
+        removed_count += 1
+
+    for subdir_name in (".fingerprint", "build"):
+        subdir = resolved_target / subdir_name
+        if not subdir.is_dir():
+            continue
+        for entry in sorted(subdir.iterdir()):
+            head, sep, tail = entry.name.rpartition("-")
+            if sep and _is_hex16(tail) and head in workspace_stems:
+                removed_bytes += _remove_path(entry)
+                removed_count += 1
+
+    deps_dir = resolved_target / "deps"
+    if deps_dir.is_dir():
+        workspace_artifact_prefixes: set[str] = set()
+        for dep_file in sorted(deps_dir.glob("*.d")):
+            if _dep_info_references_workspace(
+                dep_file,
+                resolved_root=resolved_root,
+                resolved_target=resolved_target,
+                member_prefixes=member_prefixes,
+            ):
+                workspace_artifact_prefixes.add(dep_file.stem)
+        for entry in sorted(deps_dir.iterdir()):
+            name = entry.name
+            matched_dep_prefix = any(
+                name == prefix or name.startswith(prefix + ".")
+                for prefix in workspace_artifact_prefixes
+            )
+            crate_prefix = _artifact_crate_prefix(name)
+            matched_crate = crate_prefix is not None and crate_prefix in workspace_stems
+            if matched_dep_prefix or matched_crate:
+                removed_bytes += _remove_path(entry)
+                removed_count += 1
+
+    bytes_after = _dir_size_bytes(resolved_target)
+    return {
+        "targetDir": str(resolved_target),
+        "bytesBefore": bytes_before,
+        "bytesAfter": bytes_after,
+        "removedBytes": removed_bytes,
+        "removedCount": removed_count,
+        "workspacePackages": sorted(workspace_names),
+    }
+
+
 def _resolve_repo_arg(explicit: str | None) -> str:
     if explicit:
         return explicit
@@ -1346,6 +1526,13 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_native_parser.add_argument("--expected-plan-hash", default=None)
     verify_native_parser.add_argument("--expected-ci-run-id", default=None)
     verify_native_parser.add_argument("--reaper-src", type=Path, default=None)
+
+    prune_clippy_parser = subparsers.add_parser(
+        "prune-clippy-target",
+        help="Prune workspace artifacts from a clippy target/debug directory before saving cache.",
+    )
+    prune_clippy_parser.add_argument("--target-dir", type=Path, required=True)
+    prune_clippy_parser.add_argument("--root", type=Path, default=ROOT)
     return parser
 
 
@@ -1455,6 +1642,15 @@ def main(argv: list[str] | None = None) -> int:
                 reaper_src=args.reaper_src,
             )
         except (OSError, ValueError, json.JSONDecodeError, tarfile.TarError) as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        print(json.dumps(result, indent=2))
+        return 0
+
+    if args.command == "prune-clippy-target":
+        try:
+            result = prune_clippy_target(args.target_dir, root=args.root)
+        except (OSError, ValueError) as error:
             print(str(error), file=sys.stderr)
             return 1
         print(json.dumps(result, indent=2))
