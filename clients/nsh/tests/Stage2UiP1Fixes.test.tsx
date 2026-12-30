@@ -23,11 +23,15 @@ test("P1-1: right workbench 5-tab strip fits Swarm cleanly at 1440pt and keeps a
   expect(swarmTab.x + swarmTab.width).toBeLessThanOrEqual(expand1440.x + 1);
   expect(swarmTab.x + swarmTab.width).toBeLessThanOrEqual(tabBar1440.x + tabBar1440.width);
 
-  // Narrow 840×900 with active Side Chat: EVERY tab including Side Chat MUST stay inside tab bar bounds with zero clipping!
+  // Narrow 840×900 with active Side Chat: clamps to 316pt (840 - 524) and keeps all 5 tabs + composer unclipped.
   await app.press("id:workbench.tab.side");
   await app.waitFor("id:side.pane");
   await app.setViewport(840, 900);
-  await app.waitUntil(() => (app.layout("id:inspector.root")?.width ?? 0) <= 320);
+  await app.waitUntil(() => {
+    const w = app.layout("id:inspector.root")?.width ?? 0;
+    return w > 0 && w <= 320;
+  });
+  expect(app.layout("id:inspector.root")!.width).toBe(316);
 
   const tabBar840 = app.layout("id:workbench.tabbar")!;
   const expand840 = app.layout("id:workbench.expand")!;
@@ -40,6 +44,43 @@ test("P1-1: right workbench 5-tab strip fits Swarm cleanly at 1440pt and keeps a
     expect(tab.x + tab.width).toBeLessThanOrEqual(expand840.x + 1);
   }
   expect(app.accessibility("id:workbench.tab.side")?.selected).toBe(true);
+  const card840 = app.layout("id:composer.card")!;
+  const perm840 = app.layout("id:composer.permissionMenu")!;
+  const model840 = app.layout("id:composer.modelMenu")!;
+  expect(perm840.x).toBeGreaterThanOrEqual(card840.x);
+  expect(perm840.x + perm840.width).toBeLessThanOrEqual(model840.x);
+  expect(model840.x + model840.width).toBeLessThanOrEqual(card840.x + card840.width);
+
+  // 1044×900 3-pane icons-only case: 260pt sidebar + 524pt chat + 260pt (<=295pt icons-only) inspector!
+  await app.setViewport(1044, 900);
+  await app.waitUntil(() => {
+    const sw = app.layout("id:sidebar.root")?.width ?? 0;
+    const iw = app.layout("id:inspector.root")?.width ?? 0;
+    return sw > 0 && iw > 0 && iw <= 295;
+  });
+  expect(app.layout("id:sidebar.root")!.width).toBe(260);
+  expect(app.layout("id:inspector.root")!.width).toBe(260);
+  const tabBar1044 = app.layout("id:workbench.tabbar")!;
+  const expand1044 = app.layout("id:workbench.expand")!;
+  for (const id of ["files", "changes", "browser", "side", "swarm"]) {
+    const tab = app.layout(`id:workbench.tab.${id}`)!;
+    expect(tab.hidden).toBe(false);
+    expect(tab.clipped).toBe(false);
+    expect(tab.width).toBeGreaterThanOrEqual(24);
+    expect(tab.x).toBeGreaterThanOrEqual(tabBar1044.x);
+    expect(tab.x + tab.width).toBeLessThanOrEqual(expand1044.x + 1);
+  }
+  // Verify tabs remain selectable in icons-only mode and composer controls stay contained & separated.
+  await app.press("id:workbench.tab.swarm");
+  expect(app.accessibility("id:workbench.tab.swarm")?.selected).toBe(true);
+  await app.press("id:workbench.tab.side");
+  expect(app.accessibility("id:workbench.tab.side")?.selected).toBe(true);
+  const card1044 = app.layout("id:composer.card")!;
+  const perm1044 = app.layout("id:composer.permissionMenu")!;
+  const model1044 = app.layout("id:composer.modelMenu")!;
+  expect(perm1044.x).toBeGreaterThanOrEqual(card1044.x);
+  expect(perm1044.x + perm1044.width).toBeLessThanOrEqual(model1044.x);
+  expect(model1044.x + model1044.width).toBeLessThanOrEqual(card1044.x + card1044.width);
 });
 
 test("P1-1b: narrow SidePane recovery banner stacks cleanly without squishing text to narrow columns", async () => {

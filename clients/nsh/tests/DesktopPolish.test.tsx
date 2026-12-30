@@ -1,6 +1,9 @@
 import manifest from "../nsh.json";
 import { expect, open, test } from "nsh/test";
-import { canFitSidebarWithInspector } from "../app-shell/AppShell";
+import {
+  canFitSidebarWithInspector,
+  computeEffectiveSidebarWidth,
+} from "../app-shell/AppShell";
 import { installActions, shellActions } from "../app-shell/actions";
 import { WindowFocusGuard } from "../shared/focusGuard";
 import { NotificationDispatcher, notificationThreadKey } from "../app-shell/notifications";
@@ -654,6 +657,43 @@ test("[R1 P2-1] Show sidebar button expands sidebar in ultra-narrow 840pt and ke
     expect(app.count("id:files.pane")).toBe(1);
     expect(app.layout("id:sidebar.root")!.width > 0).toBe(true);
   }
+
+  // At 1080pt with a resized 320pt sidebar, opening Explorer must clamp sidebar elastically to 296pt (>= 220pt) instead of mutual collapse, and restore 320pt when Explorer closes!
+  {
+    const app = await open("./visual/ProdChatApp.tsx", {
+      platform: "macos",
+      width: 1080,
+      height: 800,
+    });
+    await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
+    await app.drag("label:Resize panel", { x: 60 });
+    await app.waitUntil(() => (app.layout("id:sidebar.root")?.width ?? 0) >= 315);
+    const resizedWidth = app.layout("id:sidebar.root")!.width;
+
+    await app.press("id:workbench.toggle");
+    await app.waitFor("id:files.pane");
+    expect(app.layout("id:sidebar.root")!.width).toBe(296);
+    expect(app.layout("id:inspector.root")!.width).toBe(260);
+    // 296 + 1 (handle) + 522 (chat) + 1 (handle) + 260 = 1080
+    expect(app.layout("id:chat.list")!.width).toBeGreaterThanOrEqual(520);
+    const perm = app.layout("id:composer.permissionMenu")!;
+    const model = app.layout("id:composer.modelMenu")!;
+    expect(perm.x + perm.width).toBeLessThanOrEqual(model.x);
+
+    // Toggling sidebar collapse/expand keeps Explorer open.
+    await app.press("id:sidebar.collapse");
+    await app.waitFor("id:sidebar.expand");
+    expect(app.count("id:files.pane")).toBe(1);
+    await app.press("id:sidebar.expand");
+    await app.waitFor("id:sidebar.collapse");
+    expect(app.count("id:files.pane")).toBe(1);
+    expect(app.layout("id:sidebar.root")!.width).toBe(296);
+
+    // Closing Explorer restores the user's preferred resized sidebar width.
+    await app.press("id:workbench.close");
+    await app.waitFor("id:workbench.tabbar", { state: "gone" });
+    await app.waitUntil(() => app.layout("id:sidebar.root")?.width === resizedWidth);
+  }
 });
 
 test("openExternalUrl rejects control chars and empty host, layout tokens match DESIGN.md, and zero Tray exists", async () => {
@@ -711,16 +751,25 @@ test("openExternalUrl rejects control chars and empty host, layout tokens match 
   ).toBe(12);
   expect(workspaceHeaderPaddingLeft({ sidebarVisible: false, currentPlatform: "linux" })).toBe(12);
 
-  // 三栏最小并排判定：仅超窄窗（< sidebar + minInspector(260) + minChat(524) = 1044）才临时隐藏侧栏；1080–1440pt 含 Explorer(620) 均保持三栏共存。
+  // 三栏最小并排判定：按最小侧栏宽度（220）+ minInspector(260) + minChat(524) = 1004 判定，确保 1080pt 即使侧栏被拖宽到 320pt 仍保持三栏共存。
   expect(
     canFitSidebarWithInspector({ windowWidth: 839, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
   ).toBe(false);
   expect(
-    canFitSidebarWithInspector({ windowWidth: 1043, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
+    canFitSidebarWithInspector({ windowWidth: 1003, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
   ).toBe(false);
   expect(
-    canFitSidebarWithInspector({ windowWidth: 1044, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
+    canFitSidebarWithInspector({ windowWidth: 1004, sidebarWidth: 320, inspectorWidth: 620, demo: false }),
   ).toBe(true);
+  expect(
+    computeEffectiveSidebarWidth({ windowWidth: 1080, preferredWidth: 320, inspectorOpen: true, demo: false }),
+  ).toBe(296);
+  expect(
+    computeEffectiveSidebarWidth({ windowWidth: 1080, preferredWidth: 320, inspectorOpen: false, demo: false }),
+  ).toBe(320);
+  expect(
+    computeEffectiveSidebarWidth({ windowWidth: 1440, preferredWidth: 320, inspectorOpen: true, demo: false }),
+  ).toBe(320);
   expect(
     canFitSidebarWithInspector({ windowWidth: 1080, sidebarWidth: 260, inspectorWidth: 620, demo: false }),
   ).toBe(true);

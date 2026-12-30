@@ -557,8 +557,7 @@ function Changes(props: { swarm: DesktopSwarm }) {
 export function Sidecar(props: { swarm: DesktopSwarm; collapse: () => void }) {
     const s = props.swarm,
         id = signal("");
-    const boardCount = () =>
-        s.state().board ? s.state().board!.messages.length : (s.current()?.boardSeq ?? 0);
+    const boardCount = () => s.current()?.boardSeq ?? 0;
     const activeMemberCount = () =>
         s.current()?.members.filter((m) => m.state !== "retired").length ?? 0;
     const swarmLive = () => {

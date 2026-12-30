@@ -286,19 +286,35 @@ const MAX_SIDEBAR_WIDTH = 420;
 /** 仅在超窄窗口物理上无法容纳三栏最小宽度时，临时隐藏侧栏而不改写用户折叠开关。 */
 export function canFitSidebarWithInspector(options: {
   windowWidth: number;
-  sidebarWidth: number;
+  sidebarWidth?: number;
   inspectorWidth?: number;
   demo: boolean;
 }): boolean {
   if (options.demo) return options.windowWidth >= BREAKPOINTS.compactWidth;
+  const minSidebar = BREAKPOINTS.prodMinSidebarWidth;
   const minInspector = Math.min(
     options.inspectorWidth ?? RIGHT_WORKBENCH_WIDTHS.min,
     RIGHT_WORKBENCH_WIDTHS.min,
   );
   return (
     options.windowWidth >=
-    options.sidebarWidth + minInspector + RIGHT_WORKBENCH_WIDTHS.minChat
+    minSidebar + minInspector + RIGHT_WORKBENCH_WIDTHS.minChat
   );
+}
+
+/** 三栏并排时按可用空间弹性夹紧实际渲染侧栏宽度，保留用户偏好宽度以便收起右侧栏或拉宽窗口后自动恢复。 */
+export function computeEffectiveSidebarWidth(options: {
+  windowWidth: number;
+  preferredWidth: number;
+  inspectorOpen: boolean;
+  demo: boolean;
+}): number {
+  const minSidebar = options.demo ? MIN_SIDEBAR_WIDTH : BREAKPOINTS.prodMinSidebarWidth;
+  const preferred = Math.max(minSidebar, clampSidebarWidth(options.preferredWidth));
+  if (options.demo || !options.inspectorOpen) return preferred;
+  const maxAvailable =
+    options.windowWidth - RIGHT_WORKBENCH_WIDTHS.min - RIGHT_WORKBENCH_WIDTHS.minChat;
+  return Math.max(minSidebar, Math.min(preferred, Math.floor(maxAvailable)));
 }
 
 export function clampSidebarWidth(width: number): number {
@@ -2642,12 +2658,20 @@ export function AppShell(props: AppShellProps) {
     return sidebarFitsWithInspector();
   };
 
+  const renderedSidebarWidth = () =>
+    computeEffectiveSidebarWidth({
+      windowWidth: windowState()?.contentBounds.size.width ?? 1120,
+      preferredWidth: sidebarWidth(),
+      inspectorOpen: inspectorOpen(),
+      demo: props.demo,
+    });
+
   const inspectorMaxWidth = () =>
     !inspectorOpen()
       ? RIGHT_WORKBENCH_WIDTHS.max
       : computeRightWorkbenchMaxWidth({
           windowWidth: windowState()?.contentBounds.size.width ?? 1120,
-          sidebarWidth: sidebarWidth(),
+          sidebarWidth: renderedSidebarWidth(),
           sidebarVisible: sidebarVisible(),
         });
 
@@ -2911,16 +2935,26 @@ export function AppShell(props: AppShellProps) {
         accessibilityLabel={tr("Conversations")}
         macos={{ backdrop: SIDEBAR_BACKDROP }}
         visible={sidebarVisible()}
-        size={sidebarWidth()}
+        size={renderedSidebarWidth()}
         minSize={props.demo ? MIN_SIDEBAR_WIDTH : BREAKPOINTS.prodMinSidebarWidth}
         maxSize={Math.max(
           props.demo ? MIN_SIDEBAR_WIDTH : BREAKPOINTS.prodMinSidebarWidth,
           Math.min(
             MAX_SIDEBAR_WIDTH,
-            (windowState()?.contentBounds.size.width ?? 1120) - BREAKPOINTS.minMainWidth,
+            (windowState()?.contentBounds.size.width ?? 1120) -
+              (inspectorOpen() && !props.demo
+                ? RIGHT_WORKBENCH_WIDTHS.min + RIGHT_WORKBENCH_WIDTHS.minChat
+                : BREAKPOINTS.minMainWidth),
           ),
         )}
-        onResize={(event) => sidebarWidth.set(clampSidebarWidth(event.size))}
+        onResize={(event) => {
+          const next = clampSidebarWidth(event.size);
+          // 仅当不是受三栏弹性上限被动夹紧时更新用户偏好宽度，保留关闭右侧栏或拉宽窗口后的自动恢复。
+          if (inspectorOpen() && !props.demo && next === renderedSidebarWidth() && sidebarWidth() > next) {
+            return;
+          }
+          sidebarWidth.set(next);
+        }}
         style={
           props.demo
             ? {

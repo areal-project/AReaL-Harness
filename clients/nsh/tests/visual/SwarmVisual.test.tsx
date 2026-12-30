@@ -54,6 +54,13 @@ for (const colorScheme of ["light", "dark"] as const) {
         const memberTexts = app.texts("id:swarm.sidecar");
         assertNoInternalIdOrNoiseLeak(memberTexts, `swarm-${colorScheme}-members`);
         expect(memberTexts.some((t) => t.includes("gpt-6.1-terra"))).toBe(true);
+        // Coordinator role === memberId must render "coordinator" exactly once (no stacked or "· coordinator" duplicate).
+        const coordCardText = app.texts("id:swarm.member.coordinator").join(" ");
+        expect((coordCardText.match(/coordinator/gi) ?? []).length).toBe(1);
+        // Reader retains distinct role and effective -> desired model override.
+        const readerCardText = app.texts("id:swarm.member.reader").join(" ");
+        expect(readerCardText).toContain("Review");
+        expect(readerCardText).toContain("local / small → local / large");
         await app.screenshot(path + "-members.png");
         await app.press("id:swarm.changes.reader");
         await app.waitFor("id:swarm.patch");
