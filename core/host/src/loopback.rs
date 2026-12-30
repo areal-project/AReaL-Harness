@@ -1464,9 +1464,9 @@ async fn connection(
                             .is_some_and(crate::domains::is_domain_wire_method)
                         {
                             #[cfg(test)]
-                            if let Some(pause) =
-                                host.loopback.pause_domain_mutation.borrow_mut().take()
-                            {
+                            let pause = host.loopback.pause_domain_mutation.borrow_mut().take();
+                            #[cfg(test)]
+                            if let Some(pause) = pause {
                                 let (release, wait) = oneshot::channel();
                                 let _ = pause.send(release);
                                 let _ = wait.await;

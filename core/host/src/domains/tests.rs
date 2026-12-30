@@ -355,33 +355,18 @@ fn domains_watch_enforces_cap_baseline_before_delta_coalescing_seq_gap_and_headr
     };
 
     // 1. Cap active + pending domain watches at MAX_DOMAIN_WATCHES_PER_CONNECTION (4).
+    let spec = super::lookup_method_spec("domain._ping.watch").unwrap();
     let mut guards = Vec::new();
     for idx in 0..MAX_DOMAIN_WATCHES_PER_CONNECTION {
         let mut pending = hub
-            .reserve(
-                &feed,
-                "_ping",
-                "domain._ping.watch",
-                String::new(),
-                scope.clone(),
-                DomainGrant::Observe,
-                true,
-            )
+            .reserve(&feed, spec, String::new(), scope.clone())
             .unwrap();
         let topic = format!("_ping:proj-1:key-{idx}");
         pending.bind_topic_and_baseline_seq(topic, 10).unwrap();
         guards.push(pending);
     }
     // 5th watch rejected with LIMIT_EXCEEDED!
-    let fifth = hub.reserve(
-        &feed,
-        "_ping",
-        "domain._ping.watch",
-        "_ping:proj-1:key-5".into(),
-        scope.clone(),
-        DomainGrant::Observe,
-        true,
-    );
+    let fifth = hub.reserve(&feed, spec, "_ping:proj-1:key-5".into(), scope.clone());
     assert!(fifth.is_err());
 
     // 2. Baseline-before-delta ordering: publish seq 10 (<= baseline) and seq 11 & 12 (> baseline)
@@ -438,23 +423,14 @@ fn domains_watch_enforces_cap_baseline_before_delta_coalescing_seq_gap_and_headr
         assert!(delivered.contains(&(format!("key-{idx}"), 40)));
     }
 
-    hub.publish("_ping:proj-1:key-1", 42, &json!({"revision":42}));
-    let gap = feed.try_pop_deliverable(|_| false).unwrap();
-    assert!(gap.invalidated);
-    assert_eq!(gap.event["reason"], "SEQ_GAP");
-
     // 4. Unsubscribe frees a slot; non-replaceable watch invalidates on SEQ_GAP and overflow!
     assert!(hub.unsubscribe(&feed, &sub0));
+    let strict = DomainMethodSpec {
+        watch_replaceable: false,
+        ..*spec
+    };
     let mut strict_watch = hub
-        .reserve(
-            &feed,
-            "_ping",
-            "domain._ping.watch",
-            "_ping:proj-1:strict".into(),
-            scope,
-            DomainGrant::Observe,
-            false,
-        )
+        .reserve(&feed, &strict, "_ping:proj-1:strict".into(), scope.clone())
         .unwrap();
     let strict_id = strict_watch.subscription_id().to_owned();
     strict_watch
@@ -470,8 +446,25 @@ fn domains_watch_enforces_cap_baseline_before_delta_coalescing_seq_gap_and_headr
     assert_eq!(inv.event["reason"], "SEQ_GAP");
     assert_eq!(inv.event["latestSeq"], 3);
     assert_eq!(feed.active_and_pending_count(), 3);
-    let _ = MAX_NON_REPLACEABLE_DELTAS_PER_WATCH;
+    let mut more = hub
+        .reserve(&feed, &strict, "overflow".into(), scope)
+        .unwrap();
+    more.bind_baseline_seq(0).unwrap();
+    feed.activate_after_baseline(more.subscription_id());
+    for seq in 1..=(MAX_NON_REPLACEABLE_DELTAS_PER_WATCH as u32 + 1) {
+        hub.publish("overflow", seq, &json!({"seq":seq}));
+    }
+    assert_eq!(
+        feed.try_pop_deliverable(|_| false).unwrap().event["reason"],
+        "BACKPRESSURE_OVERFLOW"
+    );
 
+    hub.publish("_ping:proj-1:key-1", 42, &json!({"revision":42}));
+    let gap = feed.try_pop_deliverable(|_| false).unwrap();
+    assert!(gap.invalidated);
+    assert_eq!(gap.event["reason"], "SEQ_GAP");
+
+    assert_eq!(feed.active_and_pending_count(), 2);
     // 5. Disconnect teardown removes all remaining routes from hub.
     feed.clear_all(&hub);
     assert_eq!(feed.active_and_pending_count(), 0);

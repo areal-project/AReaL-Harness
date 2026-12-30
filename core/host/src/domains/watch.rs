@@ -277,17 +277,16 @@ impl DomainWatchFeed {
                     let sub = &q.subs[&sub_id];
                     check(&sub.scope, sub.required_grant)
                 };
-                if let Some(reason) = reason {
-                    if let Some(sub) = q.subs.remove(&sub_id) {
-                        purge_frames_for_sub(&mut q, &sub_id);
-                        let latest_seq = match sub.lifecycle {
-                            SubLifecycle::Active { last_source_seq } => Some(last_source_seq),
-                            SubLifecycle::PendingBaseline { baseline_seq } => baseline_seq,
-                        };
-                        invalidated_events
-                            .push(build_invalidated_payload(&sub, reason, latest_seq));
-                        to_remove.push(sub_id);
-                    }
+                if let Some(reason) = reason
+                    && let Some(sub) = q.subs.remove(&sub_id)
+                {
+                    purge_frames_for_sub(&mut q, &sub_id);
+                    let latest_seq = match sub.lifecycle {
+                        SubLifecycle::Active { last_source_seq } => Some(last_source_seq),
+                        SubLifecycle::PendingBaseline { baseline_seq } => baseline_seq,
+                    };
+                    invalidated_events.push(build_invalidated_payload(&sub, reason, latest_seq));
+                    to_remove.push(sub_id);
                 }
             }
         }
@@ -490,6 +489,12 @@ fn enqueue_for_active_sub(
     true
 }
 
+type WatchTarget = (
+    String,
+    Rc<RefCell<ConnectionWatchQueue>>,
+    Option<Rc<Notify>>,
+);
+
 struct RouteEntry {
     topic_key: String,
     queue: Weak<RefCell<ConnectionWatchQueue>>,
@@ -506,12 +511,9 @@ impl DomainWatchHub {
     pub fn reserve(
         &self,
         feed: &DomainWatchFeed,
-        domain: &str,
-        wire_method: &str,
+        spec: &super::schema::DomainMethodSpec,
         topic_key: String,
         scope: WatchScopeBinding,
-        required_grant: DomainGrant,
-        replaceable: bool,
     ) -> Result<PendingDomainWatch> {
         self.prune_dead();
         {
@@ -531,12 +533,12 @@ impl DomainWatchHub {
                 subscription_id.clone(),
                 SubState {
                     subscription_id: subscription_id.clone(),
-                    domain: domain.to_owned(),
-                    wire_method: wire_method.to_owned(),
+                    domain: spec.domain.to_owned(),
+                    wire_method: spec.wire_method.to_owned(),
                     topic_key: topic_key.clone(),
                     scope,
-                    required_grant,
-                    replaceable,
+                    required_grant: spec.required_grant,
+                    replaceable: spec.watch_replaceable,
                     lifecycle: SubLifecycle::PendingBaseline { baseline_seq: None },
                     deferred_before_baseline: Vec::new(),
                 },
@@ -578,11 +580,7 @@ impl DomainWatchHub {
     /// Publishes an event on `topic_key` with monotonic `source_seq`.
     pub fn publish(&self, topic_key: &str, source_seq: u32, delta: &Value) {
         self.prune_dead();
-        let targets: Vec<(
-            String,
-            Rc<RefCell<ConnectionWatchQueue>>,
-            Option<Rc<Notify>>,
-        )> = self
+        let targets: Vec<WatchTarget> = self
             .0
             .borrow()
             .iter()
@@ -644,11 +642,7 @@ impl DomainWatchHub {
     /// dropped intermediate events and reports a sequence discontinuity, `D2`).
     pub fn invalidate_sequence_gap(&self, topic_key: &str, latest_seq: u32) {
         self.prune_dead();
-        let targets: Vec<(
-            String,
-            Rc<RefCell<ConnectionWatchQueue>>,
-            Option<Rc<Notify>>,
-        )> = self
+        let targets: Vec<WatchTarget> = self
             .0
             .borrow()
             .iter()

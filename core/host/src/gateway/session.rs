@@ -623,8 +623,7 @@ impl Session {
             limits,
             (requests, writer),
             &mut slot,
-            admission,
-            relay_headroom,
+            (admission, relay_headroom),
         );
         tokio::pin!(reading, app);
         tokio::select! {
@@ -639,8 +638,10 @@ impl Session {
         read_limits: Rc<std::cell::Cell<wire::WireLimits>>,
         (mut requests, mut writer): (tokio::sync::mpsc::Receiver<RequestMessage>, W),
         slot: &mut SessionSlot,
-        admission: gateway_owner::Admission,
-        relay_headroom: Option<crate::gateway::relay::RelayHeadroom>,
+        (admission, relay_headroom): (
+            gateway_owner::Admission,
+            Option<crate::gateway::relay::RelayHeadroom>,
+        ),
     ) -> Result<()>
     where
         W: AsyncWrite + Unpin,
@@ -3149,12 +3150,9 @@ impl Session {
                     DomainMethodKind::Watch => {
                         let mut pending = match self.host.gateway.domains.watches.reserve(
                             feed,
-                            spec.domain,
-                            spec.wire_method,
+                            spec,
                             String::new(),
                             fence.to_watch_scope(),
-                            spec.required_grant,
-                            spec.watch_replaceable,
                         ) {
                             Ok(p) => p,
                             Err(err) => {
