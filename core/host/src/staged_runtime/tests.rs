@@ -816,8 +816,8 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
     for retry_ensure in [false, true] {
         let home =
             storage::prepare_host_home(&base.join(if retry_ensure { "ensure" } else { "settle" }))?;
-        publish(&home)?;
-        recover_interrupted_handover(&home, &bundled_exe, &candidate, retry_ensure).await?;
+        recover_interrupted_handover(&home, &bundled_exe, &candidate, retry_ensure, &publish)
+            .await?;
     }
     let home = storage::prepare_host_home(&base.join("upgrade"))?;
 
@@ -976,6 +976,7 @@ async fn recover_interrupted_handover(
     bundled_exe: &Path,
     candidate: &Candidate,
     retry_ensure: bool,
+    publish: &impl Fn(&Path) -> Result<()>,
 ) -> Result<()> {
     use crate::lifecycle::{Command, Intent, Request, execute};
     use std::time::Duration;
@@ -1003,6 +1004,7 @@ async fn recover_interrupted_handover(
         }
     })
     .await??;
+    publish(home)?;
     let reaper = tokio::spawn(async move { child.wait().await });
     let id = uuid::Uuid::new_v4();
     let settle = Command::Settle {
