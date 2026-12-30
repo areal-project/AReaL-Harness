@@ -114,9 +114,12 @@ test("Chinese model editor and all four plugin tabs use the shell locale", async
   await app.press("text:简体中文");
   await app.press("id:settings.nav.models");
   await app.waitFor("id:settings.models.modelRow.gpt-5.4");
-  for (const label of ["供应商名称", "测试连接", "发现模型", "添加模型"]) {
+  for (const label of ["配置", "发现模型", "测试", "添加模型"]) {
     expect(app.texts()).toContain(label);
   }
+  await app.press("id:settings.models.configure");
+  await app.waitFor("id:settings.models.editor.name");
+  expect(app.texts()).toContain("供应商名称");
   await app.press("id:settings.nav.plugins");
   await app.waitFor("id:settings.plugins.uploadZip");
   for (const label of ["插件", "MCP 服务", "技能", "市场", "上传 ZIP"]) {
