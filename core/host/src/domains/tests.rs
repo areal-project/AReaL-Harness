@@ -358,11 +358,9 @@ fn domains_watch_enforces_cap_baseline_before_delta_coalescing_seq_gap_and_headr
     let spec = super::lookup_method_spec("domain._ping.watch").unwrap();
     let mut guards = Vec::new();
     for idx in 0..MAX_DOMAIN_WATCHES_PER_CONNECTION {
-        let mut pending = hub
-            .reserve(&feed, spec, String::new(), scope.clone())
-            .unwrap();
         let topic = format!("_ping:proj-1:key-{idx}");
-        pending.bind_topic_and_baseline_seq(topic, 10).unwrap();
+        let mut pending = hub.reserve(&feed, spec, topic, scope.clone()).unwrap();
+        pending.bind_baseline_seq(10).unwrap();
         guards.push(pending);
     }
     // 5th watch rejected with LIMIT_EXCEEDED!
@@ -433,9 +431,7 @@ fn domains_watch_enforces_cap_baseline_before_delta_coalescing_seq_gap_and_headr
         .reserve(&feed, &strict, "_ping:proj-1:strict".into(), scope.clone())
         .unwrap();
     let strict_id = strict_watch.subscription_id().to_owned();
-    strict_watch
-        .bind_topic_and_baseline_seq("_ping:proj-1:strict".into(), 1)
-        .unwrap();
+    strict_watch.bind_baseline_seq(1).unwrap();
     feed.activate_after_baseline(&strict_id);
     // Skipping seq 2 -> publishing seq 3 triggers immediate SEQ_GAP invalidation!
     hub.publish("_ping:proj-1:strict", 3, &json!({"seq":3}));
@@ -469,4 +465,85 @@ fn domains_watch_enforces_cap_baseline_before_delta_coalescing_seq_gap_and_headr
     feed.clear_all(&hub);
     assert_eq!(feed.active_and_pending_count(), 0);
     assert_eq!(hub.active_route_count(), 0);
+}
+
+#[test]
+fn domains_watch_pending_burst_coalesces_without_masking_source_gaps() {
+    let spec = super::lookup_method_spec("domain._ping.watch").unwrap();
+    let hub = DomainWatchHub::default();
+    let feed = DomainWatchFeed::new();
+    for gap in [false, true] {
+        let scope = WatchScopeBinding::Host {
+            host_generation: "gen".into(),
+        };
+        let (topic, _) = super::prepare_watch(spec, Some("proj"), &json!({"key":"burst"})).unwrap();
+        let mut open = hub.reserve(&feed, spec, topic, scope).unwrap();
+        for seq in 10..=50 {
+            if seq == 31 {
+                open.bind_baseline_seq(12).unwrap();
+            }
+            if gap && seq == 20 {
+                continue;
+            }
+            hub.publish("_ping:proj:burst", seq, &json!({"revision":seq}));
+        }
+        assert!(feed.try_pop_deliverable(|_| true).is_none());
+        feed.activate_after_baseline(open.subscription_id());
+        let event = feed.try_pop_deliverable(|_| true).unwrap();
+        if gap {
+            assert_eq!(event.event["reason"], "SEQ_GAP");
+        } else {
+            assert_eq!(event.event["seq"], 50);
+            assert_eq!(event.event["payload"]["revision"], 50);
+            assert!(hub.unsubscribe(&feed, open.subscription_id()));
+        }
+        assert!(feed.try_pop_deliverable(|_| true).is_none());
+        assert_eq!(hub.active_route_count(), 0);
+    }
+}
+
+#[test]
+fn domains_watch_pending_invalidation_fails_open_or_waits_for_baseline_delivery() {
+    let spec = DomainMethodSpec {
+        watch_replaceable: false,
+        ..*super::lookup_method_spec("domain._ping.watch").unwrap()
+    };
+    let hub = DomainWatchHub::default();
+    let feed = DomainWatchFeed::new();
+    for bound in [false, true] {
+        for reason in ["GRANT_CHANGED", "BACKPRESSURE_OVERFLOW", "SEQ_GAP"] {
+            let scope = WatchScopeBinding::Host {
+                host_generation: "gen".into(),
+            };
+            let mut open = hub.reserve(&feed, &spec, "topic".into(), scope).unwrap();
+            if bound {
+                open.bind_baseline_seq(0).unwrap();
+            }
+            match reason {
+                "GRANT_CHANGED" => {
+                    assert!(feed.invalidate_where(&hub, |_, _| Some(reason)).is_empty())
+                }
+                "SEQ_GAP" => hub.invalidate_sequence_gap("topic", 3),
+                _ => {
+                    for seq in 1..=MAX_NON_REPLACEABLE_DELTAS_PER_WATCH as u32 + 1 {
+                        hub.publish("topic", seq, &json!({"revision":seq}));
+                    }
+                }
+            }
+            assert_eq!(hub.active_route_count(), 0);
+            assert!(feed.try_pop_deliverable(|_| true).is_none());
+            if bound {
+                feed.activate_after_baseline(open.subscription_id());
+                let invalid = feed.try_pop_deliverable(|_| false).unwrap();
+                assert_eq!(invalid.event["event"], "domain.invalidated");
+                assert_eq!(invalid.event["reason"], reason);
+                assert_eq!(invalid.subscription_id, open.subscription_id());
+            } else {
+                assert!(open.bind_baseline_seq(0).is_err());
+            }
+            drop(open);
+            assert!(feed.try_pop_deliverable(|_| true).is_none());
+            assert_eq!(feed.active_and_pending_count(), 0);
+        }
+    }
 }

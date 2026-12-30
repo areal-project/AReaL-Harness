@@ -59,12 +59,14 @@ struct SubState {
     subscription_id: String,
     domain: String,
     wire_method: String,
-    topic_key: String,
+    hub: DomainWatchHub,
     scope: WatchScopeBinding,
     required_grant: DomainGrant,
     replaceable: bool,
     lifecycle: SubLifecycle,
     deferred_before_baseline: Vec<(u32, Value)>,
+    contiguous_from: Option<u32>,
+    pending_invalidation: Option<(&'static str, Option<u32>)>,
 }
 
 #[derive(Default)]
@@ -92,30 +94,6 @@ impl PendingDomainWatch {
         &self.subscription_id
     }
 
-    /// Binds the resolved `topic_key` and observed `baseline_seq` while keeping delivery gated until `activate_after_baseline`.
-    pub fn bind_topic_and_baseline_seq(
-        &mut self,
-        topic_key: String,
-        baseline_seq: u32,
-    ) -> Result<()> {
-        {
-            let mut q = self.feed.0.borrow_mut();
-            let sub = q
-                .subs
-                .get_mut(&self.subscription_id)
-                .ok_or_else(|| anyhow::anyhow!("RESYNC_REQUIRED"))?;
-            sub.topic_key = topic_key.clone();
-            sub.lifecycle = SubLifecycle::PendingBaseline {
-                baseline_seq: Some(baseline_seq),
-            };
-        }
-        if let Some(route) = self.hub.0.borrow_mut().get_mut(&self.subscription_id) {
-            route.topic_key = topic_key;
-        }
-        self.committed = true;
-        Ok(())
-    }
-
     /// Binds the observed `baseline_seq` while keeping delivery gated until `activate_after_baseline`.
     pub fn bind_baseline_seq(&mut self, baseline_seq: u32) -> Result<()> {
         let mut q = self.feed.0.borrow_mut();
@@ -123,6 +101,7 @@ impl PendingDomainWatch {
             .subs
             .get_mut(&self.subscription_id)
             .ok_or_else(|| anyhow::anyhow!("RESYNC_REQUIRED"))?;
+        ensure!(sub.pending_invalidation.is_none(), "RESYNC_REQUIRED");
         sub.lifecycle = SubLifecycle::PendingBaseline {
             baseline_seq: Some(baseline_seq),
         };
@@ -170,32 +149,37 @@ impl DomainWatchFeed {
     /// Called immediately AFTER the baseline RPC response for `subscription_id` has been queued/sent
     /// to the connection socket, guaranteeing strict baseline-before-delta ordering (`D2`).
     pub fn activate_after_baseline(&self, subscription_id: &str) {
-        let mut notify = false;
+        let mut q = self.0.borrow_mut();
+        let Some(sub) = q.subs.get_mut(subscription_id) else {
+            return;
+        };
+        let SubLifecycle::PendingBaseline {
+            baseline_seq: Some(seq),
+        } = sub.lifecycle
+        else {
+            return;
+        };
+        // For a replaceable snapshot only the last contiguous run matters. A gap
+        // covered by the baseline is harmless, one after it requires a resync.
+        let mut last_source_seq = seq;
+        if let Some(start) = sub.contiguous_from
+            && start <= seq.saturating_add(1)
+            && let Some((latest, _)) = sub.deferred_before_baseline.last()
         {
-            let mut q = self.0.borrow_mut();
-            let Some((baseline_seq, deferred)) = q.subs.get_mut(subscription_id).and_then(|sub| {
-                if let SubLifecycle::PendingBaseline {
-                    baseline_seq: Some(seq),
-                } = sub.lifecycle
-                {
-                    sub.lifecycle = SubLifecycle::Active {
-                        last_source_seq: seq,
-                    };
-                    let taken = std::mem::take(&mut sub.deferred_before_baseline);
-                    Some((seq, taken))
-                } else {
-                    None
-                }
-            }) else {
-                return;
-            };
-            for (source_seq, delta) in deferred {
-                if source_seq > baseline_seq
-                    && enqueue_for_active_sub(&mut q, subscription_id, source_seq, delta)
-                {
-                    notify = true;
-                }
+            last_source_seq = seq.max(latest.saturating_sub(1));
+        }
+        sub.lifecycle = SubLifecycle::Active { last_source_seq };
+        let hub = sub.hub.clone();
+        let mut notify = false;
+        if let Some((reason, latest)) = sub.pending_invalidation.take() {
+            notify = invalidate_sub_in_queue(&mut q, subscription_id, reason, latest);
+        } else {
+            for (source_seq, delta) in std::mem::take(&mut sub.deferred_before_baseline) {
+                notify |= enqueue_for_active_sub(&mut q, subscription_id, source_seq, delta);
             }
+        }
+        if !q.subs.contains_key(subscription_id) {
+            hub.remove_route(subscription_id);
         }
         if notify {
             self.1.notify_one();
@@ -277,15 +261,21 @@ impl DomainWatchFeed {
                     let sub = &q.subs[&sub_id];
                     check(&sub.scope, sub.required_grant)
                 };
-                if let Some(reason) = reason
-                    && let Some(sub) = q.subs.remove(&sub_id)
-                {
-                    purge_frames_for_sub(&mut q, &sub_id);
-                    let latest_seq = match sub.lifecycle {
-                        SubLifecycle::Active { last_source_seq } => Some(last_source_seq),
-                        SubLifecycle::PendingBaseline { baseline_seq } => baseline_seq,
-                    };
-                    invalidated_events.push(build_invalidated_payload(&sub, reason, latest_seq));
+                if let Some(reason) = reason {
+                    match q.subs[&sub_id].lifecycle {
+                        SubLifecycle::PendingBaseline { baseline_seq } => {
+                            invalidate_sub_in_queue(&mut q, &sub_id, reason, baseline_seq);
+                        }
+                        SubLifecycle::Active { last_source_seq } => {
+                            let sub = q.subs.remove(&sub_id).unwrap();
+                            purge_frames_for_sub(&mut q, &sub_id);
+                            invalidated_events.push(build_invalidated_payload(
+                                &sub,
+                                reason,
+                                Some(last_source_seq),
+                            ));
+                        }
+                    }
                     to_remove.push(sub_id);
                 }
             }
@@ -389,6 +379,15 @@ fn invalidate_sub_in_queue(
     reason: &'static str,
     latest_seq: Option<u32>,
 ) -> bool {
+    // Before binding, fail the open RPC. Once bound, activation queues the
+    // invalidation only after the baseline response has reached the writer.
+    if let Some(sub) = q.subs.get_mut(sub_id)
+        && matches!(sub.lifecycle, SubLifecycle::PendingBaseline { .. })
+    {
+        sub.pending_invalidation.get_or_insert((reason, latest_seq));
+        sub.deferred_before_baseline.clear();
+        return false;
+    }
     let Some(sub) = q.subs.remove(sub_id) else {
         return false;
     };
@@ -535,12 +534,14 @@ impl DomainWatchHub {
                     subscription_id: subscription_id.clone(),
                     domain: spec.domain.to_owned(),
                     wire_method: spec.wire_method.to_owned(),
-                    topic_key: topic_key.clone(),
+                    hub: self.clone(),
                     scope,
                     required_grant: spec.required_grant,
                     replaceable: spec.watch_replaceable,
                     lifecycle: SubLifecycle::PendingBaseline { baseline_seq: None },
                     deferred_before_baseline: Vec::new(),
+                    contiguous_from: None,
+                    pending_invalidation: None,
                 },
             );
         }
@@ -599,8 +600,23 @@ impl DomainWatchHub {
                     continue;
                 };
                 match sub.lifecycle {
-                    SubLifecycle::PendingBaseline { .. } => {
-                        if sub.deferred_before_baseline.len() < MAX_NON_REPLACEABLE_DELTAS_PER_WATCH
+                    SubLifecycle::PendingBaseline { baseline_seq } => {
+                        let buffered = &mut sub.deferred_before_baseline;
+                        let previous = buffered.last().map(|(seq, _)| *seq).max(baseline_seq);
+                        if previous.is_some_and(|seq| source_seq <= seq) {
+                            continue;
+                        }
+                        if sub.replaceable {
+                            if previous.is_none_or(|seq| source_seq != seq.saturating_add(1))
+                                || buffered.is_empty()
+                            {
+                                sub.contiguous_from = Some(source_seq);
+                            }
+                            buffered.clear();
+                            buffered.push((source_seq, delta.clone()));
+                            (false, false)
+                        } else if sub.deferred_before_baseline.len()
+                            < MAX_NON_REPLACEABLE_DELTAS_PER_WATCH
                         {
                             sub.deferred_before_baseline
                                 .push((source_seq, delta.clone()));
