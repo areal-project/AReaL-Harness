@@ -1,5 +1,5 @@
 import { DecisionController, failure, type LoadState } from "./decisions";
-import { SessionBridge } from "areal-nsh-native";
+import { SessionBridge } from "../../shared/sessionStateRuntime";
 import type {
   ChatHostAdapter,
   SessionActions,

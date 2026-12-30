@@ -835,14 +835,19 @@ def _push_item_selected(item, paths, fallback):
         "push-management-contracts-gen",
         "gate-delta",
         "oracle-escalation",
-        "desktop-ipc-freeze",
     }:
         return True
     if fallback:
         return True
     if name == "nsh-version":
         return _needs_push_nsh_version(paths, fallback)
-    if name in {"workflow", "architecture-boundary", "journey-registry", "docs"}:
+    if name in {
+        "workflow",
+        "architecture-boundary",
+        "journey-registry",
+        "docs",
+        "desktop-ipc-freeze",
+    }:
         return any(check_input(name, path, None) for path in paths)
     return False
 

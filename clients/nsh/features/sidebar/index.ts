@@ -1,5 +1,5 @@
 import { displayThreadTitle, tr } from "../../shared/i18n";
-import { SessionBridge } from "areal-nsh-native";
+import { SessionBridge } from "../../shared/sessionStateRuntime";
 import { computeProjectLabels, isTemporaryProjectLeaf } from "./projectLabels";
 export type Target = { projectId: string; threadId: string };
 export const keyOf = (target: Target) => JSON.stringify([target.projectId, target.threadId]);

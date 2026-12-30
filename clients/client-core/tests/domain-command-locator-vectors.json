@@ -1,0 +1,241 @@
+{
+  "schemaVersion": 1,
+  "description": "Cross-repo wire fixtures for non-thread DomainCommandLocator recovery across desktop DomainTransport and iOS NSH HarnessCoordinator (RFC D1, B2; aligned with domainsV1 closed envelope).",
+  "vectors": [
+    {
+      "name": "project_scope_reconnect_accepted_clears_matching_revision",
+      "locator": {
+        "hostId": "host-ios-1",
+        "domain": "_ping",
+        "method": "set",
+        "commandId": "4d3f9c10-6a21-4e77-9b14-100000000001",
+        "scope": { "kind": "project", "projectId": "proj-alpha" },
+        "target": "key-42",
+        "payloadSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "revision": 3,
+        "state": { "kind": "inFlight" }
+      },
+      "interruption": "disconnect",
+      "connectedHostId": "host-ios-1",
+      "authenticatedScope": { "kind": "project", "projectId": "proj-alpha" },
+      "currentRevision": 3,
+      "expectedReceiptRequest": {
+        "params": { "commandId": "4d3f9c10-6a21-4e77-9b14-100000000001" },
+        "context": { "projectId": "proj-alpha" }
+      },
+      "receiptWire": {
+        "commandId": "4d3f9c10-6a21-4e77-9b14-100000000001",
+        "domain": "_ping",
+        "method": "set",
+        "target": "key-42",
+        "payloadSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "admissionState": "accepted",
+        "submissionUnknown": false,
+        "result": { "key": "key-42", "value": "v1", "revision": 9 }
+      },
+      "expectedState": "accepted",
+      "expectedClearRevision": 3,
+      "expectedHalted": null
+    },
+    {
+      "name": "host_scope_restart_omits_context_and_preserves_newer_revision",
+      "locator": {
+        "hostId": "host-ios-1",
+        "domain": "_ping",
+        "method": "domain._ping.touch",
+        "commandId": "4d3f9c10-6a21-4e77-9b14-100000000002",
+        "scope": { "kind": "host" },
+        "revision": 5,
+        "state": { "kind": "inFlight" }
+      },
+      "interruption": "restart",
+      "connectedHostId": "host-ios-1",
+      "authenticatedScope": { "kind": "host" },
+      "currentRevision": 6,
+      "expectedReceiptRequest": {
+        "params": { "commandId": "4d3f9c10-6a21-4e77-9b14-100000000002" }
+      },
+      "receiptWire": {
+        "commandId": "4d3f9c10-6a21-4e77-9b14-100000000002",
+        "method": "domain._ping.touch",
+        "admissionState": "accepted",
+        "submissionUnknown": false,
+        "result": { "pong": true }
+      },
+      "expectedState": "accepted",
+      "expectedClearRevision": null,
+      "expectedHalted": null
+    },
+    {
+      "name": "revoked_peer_lookup_error_keeps_unknown_and_halts_auto_polling",
+      "locator": {
+        "hostId": "host-ios-1",
+        "domain": "_ping",
+        "method": "set",
+        "commandId": "4d3f9c10-6a21-4e77-9b14-100000000003",
+        "scope": { "kind": "project", "projectId": "proj-alpha" },
+        "target": "key-42",
+        "revision": 1,
+        "state": { "kind": "inFlight" }
+      },
+      "interruption": "disconnect",
+      "connectedHostId": "host-ios-1",
+      "authenticatedScope": { "kind": "project", "projectId": "proj-alpha" },
+      "currentRevision": 1,
+      "expectedReceiptRequest": {
+        "params": { "commandId": "4d3f9c10-6a21-4e77-9b14-100000000003" },
+        "context": { "projectId": "proj-alpha" }
+      },
+      "lookupError": {
+        "code": "DEVICE_REVOKED",
+        "message": "Paired mobile device grant was revoked"
+      },
+      "expectedState": "unknown",
+      "expectedClearRevision": null,
+      "expectedHalted": "DEVICE_REVOKED"
+    },
+    {
+      "name": "changed_grant_forbidden_on_receipt_wire_keeps_unknown_and_halts",
+      "locator": {
+        "hostId": "host-ios-1",
+        "domain": "_ping",
+        "method": "set",
+        "commandId": "4d3f9c10-6a21-4e77-9b14-100000000004",
+        "scope": { "kind": "project", "projectId": "proj-alpha" },
+        "state": { "kind": "inFlight" }
+      },
+      "interruption": "restart",
+      "connectedHostId": "host-ios-1",
+      "authenticatedScope": { "kind": "project", "projectId": "proj-alpha" },
+      "currentRevision": null,
+      "expectedReceiptRequest": {
+        "params": { "commandId": "4d3f9c10-6a21-4e77-9b14-100000000004" },
+        "context": { "projectId": "proj-alpha" }
+      },
+      "receiptWire": {
+        "commandId": "4d3f9c10-6a21-4e77-9b14-100000000004",
+        "domain": "_ping",
+        "method": "set",
+        "admissionState": "unknown",
+        "submissionUnknown": true,
+        "error": {
+          "code": "FORBIDDEN",
+          "message": "Submit grant revoked since submission",
+          "submissionUnknown": true
+        }
+      },
+      "expectedState": "unknown",
+      "expectedClearRevision": null,
+      "expectedHalted": "FORBIDDEN"
+    },
+    {
+      "name": "same_command_id_mutated_payload_conflict_settles_rejected_no_mutation",
+      "locator": {
+        "hostId": "host-ios-1",
+        "domain": "_ping",
+        "method": "set",
+        "commandId": "4d3f9c10-6a21-4e77-9b14-100000000005",
+        "scope": { "kind": "project", "projectId": "proj-alpha" },
+        "target": "key-42",
+        "payloadSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "state": { "kind": "inFlight" }
+      },
+      "interruption": "disconnect",
+      "connectedHostId": "host-ios-1",
+      "authenticatedScope": { "kind": "project", "projectId": "proj-alpha" },
+      "currentRevision": null,
+      "expectedReceiptRequest": {
+        "params": { "commandId": "4d3f9c10-6a21-4e77-9b14-100000000005" },
+        "context": { "projectId": "proj-alpha" }
+      },
+      "receiptWire": {
+        "commandId": "4d3f9c10-6a21-4e77-9b14-100000000005",
+        "domain": "_ping",
+        "method": "set",
+        "target": "key-42",
+        "payloadSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "admissionState": "rejected",
+        "submissionUnknown": false,
+        "error": {
+          "code": "CONFLICT",
+          "message": "Canonical payload digest mismatch for existing commandId",
+          "noMutation": true
+        }
+      },
+      "expectedState": "rejected",
+      "expectedRejectedCode": "CONFLICT",
+      "expectedNoMutation": true,
+      "expectedClearRevision": null,
+      "expectedHalted": null
+    },
+    {
+      "name": "stale_receipt_wrong_project_or_digest_or_target_remains_unknown",
+      "locator": {
+        "hostId": "host-ios-1",
+        "domain": "_ping",
+        "method": "set",
+        "commandId": "4d3f9c10-6a21-4e77-9b14-100000000006",
+        "scope": { "kind": "project", "projectId": "proj-alpha" },
+        "target": "key-42",
+        "payloadSha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "state": { "kind": "inFlight" }
+      },
+      "interruption": "disconnect",
+      "connectedHostId": "host-ios-1",
+      "authenticatedScope": { "kind": "project", "projectId": "proj-beta" },
+      "currentRevision": null,
+      "expectedReceiptRequest": {
+        "params": { "commandId": "4d3f9c10-6a21-4e77-9b14-100000000006" },
+        "context": { "projectId": "proj-alpha" }
+      },
+      "receiptWire": {
+        "commandId": "4d3f9c10-6a21-4e77-9b14-100000000006",
+        "domain": "_ping",
+        "method": "set",
+        "scope": { "kind": "project", "projectId": "proj-beta" },
+        "target": "key-42",
+        "payloadSha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "admissionState": "accepted",
+        "submissionUnknown": false,
+        "result": { "revision": 1 }
+      },
+      "expectedState": "unknown",
+      "expectedClearRevision": null,
+      "expectedHalted": null
+    },
+    {
+      "name": "accepted_receipt_omitting_bound_payload_sha256_remains_unknown",
+      "locator": {
+        "hostId": "host-ios-1",
+        "domain": "_ping",
+        "method": "set",
+        "commandId": "4d3f9c10-6a21-4e77-9b14-100000000007",
+        "scope": { "kind": "project", "projectId": "proj-alpha" },
+        "target": "key-42",
+        "payloadSha256": "4444444444444444444444444444444444444444444444444444444444444444",
+        "revision": 7,
+        "state": { "kind": "inFlight" }
+      },
+      "interruption": "disconnect",
+      "connectedHostId": "host-ios-1",
+      "authenticatedScope": { "kind": "project", "projectId": "proj-alpha" },
+      "currentRevision": 7,
+      "expectedReceiptRequest": {
+        "params": { "commandId": "4d3f9c10-6a21-4e77-9b14-100000000007" },
+        "context": { "projectId": "proj-alpha" }
+      },
+      "receiptWire": {
+        "commandId": "4d3f9c10-6a21-4e77-9b14-100000000007",
+        "domain": "_ping",
+        "method": "set",
+        "target": "key-42",
+        "admissionState": "accepted",
+        "submissionUnknown": false,
+        "result": { "key": "key-42", "value": "unverified", "revision": 10 }
+      },
+      "expectedState": "unknown",
+      "expectedClearRevision": null,
+      "expectedHalted": null
+    }
+  ]
+}

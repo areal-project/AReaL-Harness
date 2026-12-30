@@ -22,7 +22,7 @@ import {
   type TreeItem,
   type TreeRef,
 } from "nsh/base";
-import { MarkdownDocument } from "areal-nsh-native";
+import { MarkdownDocument } from "../../shared/markdownRuntime";
 import { Icon } from "nsh-icon";
 import {
   Check,

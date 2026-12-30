@@ -6,7 +6,7 @@ import {
   type ExecutionGroup,
   type RowView,
 } from "./projection";
-import { MarkdownDocument } from "areal-nsh-native";
+import { MarkdownDocument } from "../../shared/markdownRuntime";
 import { signal, type ReadonlyListSource, type Signal } from "nsh";
 import { createStreamSmoother } from "./streamSmoother";
 import { TextView, type TextViewDocument } from "nsh/base";

@@ -83,6 +83,7 @@ export class WindowFocusGuard {
   private threadGeneration = 0;
   private threadKey: string | null = null;
   private composingOwners = new Set<FirstResponderKind>();
+  private composingSlots = new Set<string>();
   private responder: FirstResponderKind = "other";
 
   constructor(windowId = "main", env: FocusEnvironment = createDesktopFocusEnvironment(windowId)) {
@@ -104,7 +105,16 @@ export class WindowFocusGuard {
 
   isComposing(owner?: FirstResponderKind): boolean {
     if (owner !== undefined) return this.composingOwners.has(owner);
-    return this.composingOwners.size > 0;
+    return this.composingOwners.size > 0 || this.composingSlots.size > 0;
+  }
+
+  isSlotComposing(scopeId: string): boolean {
+    return this.composingSlots.has(scopeId);
+  }
+
+  setSlotComposing(scopeId: string, active: boolean): void {
+    if (active) this.composingSlots.add(scopeId);
+    else this.composingSlots.delete(scopeId);
   }
 
   getFirstResponder(): FirstResponderKind {
