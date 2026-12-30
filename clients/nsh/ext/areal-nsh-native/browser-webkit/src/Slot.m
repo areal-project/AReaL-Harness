@@ -15,10 +15,13 @@ static NSDictionary *decode(const char *raw) {
 }
 
 API_AVAILABLE(macos(14.0))
-static WKWebsiteDataStore *mainStore(void) {
+static NSUUID *mainStoreIdentifier(void) {
+#ifdef AREAL_SLOT_TEST_STORE
+    return AREAL_SLOT_TEST_STORE;
+#else
     static NSString *const BROWSER_MAIN_STORE_UUID = @"76B58D9B-51AF-4CFD-B671-70898B5E356B";
-    return [WKWebsiteDataStore dataStoreForIdentifier:
-        [[NSUUID alloc] initWithUUIDString:BROWSER_MAIN_STORE_UUID]];
+    return [[NSUUID alloc] initWithUUIDString:BROWSER_MAIN_STORE_UUID];
+#endif
 }
 
 static NSMutableSet<NSNumber *> *ports;
@@ -222,7 +225,7 @@ static NSArray *observed(void) {
         slot.diagnostics = [NSMutableArray array];
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
         config.websiteDataStore = [cfg[@"storePolicy"] isEqual:@"ephemeral"]
-            ? WKWebsiteDataStore.nonPersistentDataStore : mainStore();
+            ? WKWebsiteDataStore.nonPersistentDataStore : [WKWebsiteDataStore dataStoreForIdentifier:mainStoreIdentifier()];
         [config.preferences setValue:cfg[@"inspectable"] forKey:@"developerExtrasEnabled"];
         WKUserContentController *controller = config.userContentController;
         WKContentWorld *world = WKContentWorld.defaultClientWorld;
@@ -535,7 +538,12 @@ static NSArray *observed(void) {
 }
 
 - (void)clear:(NSString *)scope reply:(Reply)reply {
-    WKWebsiteDataStore *store = mainStore();
+    // A private slot must never operate on the shared profile, even on a direct command.
+    WKWebsiteDataStore *store = _web.configuration.websiteDataStore;
+    if (!store.persistent || ![store.identifier isEqual:mainStoreIdentifier()]) {
+        reply(failure(@"UNSUPPORTED_OPERATION"));
+        return;
+    }
     NSSet *types = WKWebsiteDataStore.allWebsiteDataTypes;
     if ([scope isEqual:@"all"]) {
         [store removeDataOfTypes:types modifiedSince:NSDate.distantPast completionHandler:^{ reply(@{}); }];
