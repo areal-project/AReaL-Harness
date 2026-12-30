@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import platform
 import shutil
 from pathlib import Path
 import subprocess
@@ -281,7 +282,7 @@ def prepare_nsh_patch(checkout, cargo_home):
     for rel in ("scripts", "patches", "ext/areal-nsh-native/mode-a/src"):
         (checkout / rel).mkdir(exist_ok=True, parents=True)
     scripts = ROOT / "clients/nsh/scripts"
-    for script in ("nsh.sh", "nsh-cargo", "nsh_patch.py"):
+    for script in ("nsh.sh", "nsh-cargo", "nsh_patch.py", "nsh_test_cache.py"):
         shutil.copy2(scripts / script, checkout / "scripts")
     mode = checkout / "ext/areal-nsh-native/mode-a"
     (mode / "Cargo.toml").write_text('[package]\nname = "areal-mode-a"\nversion = "0.1.0"\n')
@@ -1191,11 +1192,16 @@ class VerificationTests(unittest.TestCase):
         )
         self.assertIn(f"CARGO={rustup_cargo} TARGET={explicit_target}", recorded)
 
-        # 3) 直接调用真实 scripts/nsh.sh 同样优先 rustup-cargo 并按需隔离 CARGO_TARGET_DIR。
+        # 3) 直接调用真实 scripts/nsh.sh 同样优先 rustup-cargo，自动覆盖未显式放行的私有临时 CARGO_TARGET_DIR，
+        #    并在设置 AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR=1 时保留显式临时覆盖。
         prepare_nsh_patch(fake, fake / "cargo-home")
         for extra_env, want_target in (
             ({}, expected_target),
-            ({"CARGO_TARGET_DIR": explicit_target}, explicit_target),
+            ({"CARGO_TARGET_DIR": explicit_target}, expected_target),
+            (
+                {"CARGO_TARGET_DIR": explicit_target, "AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR": "1"},
+                explicit_target,
+            ),
         ):
             log.unlink(missing_ok=True)
             proc = subprocess.run(
@@ -1207,6 +1213,8 @@ class VerificationTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             recorded = log.read_text()
             self.assertIn(f"nsh --version CARGO={rustup_cargo} TARGET={want_target}", recorded)
+            if extra_env == {"CARGO_TARGET_DIR": explicit_target}:
+                self.assertIn("WARN: overriding private temp CARGO_TARGET_DIR", proc.stderr)
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS-only NSH rustup cargo routing")
     def test_nsh_scripts_keep_working_stock_cargo_over_broken_fallback(self):
@@ -1395,10 +1403,530 @@ class VerificationTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(proc.stderr, "")
             self.assertIn(f"TARGET={ro_cargo_home / 'nsh-target'}", proc.stdout)
             self.assertFalse((ro_cargo_home / "nsh-target").exists())
+            self.assertFalse((fake / ".cargo/nsh-target").exists())
         finally:
             ro_cargo_home.chmod(0o755)
+
+    def test_nsh_version_query_readonly_home_with_ci_env_and_no_huacnlee(self):
+        repo = Path(self.temp.name) / "nsh-ro-ci-env-repo"
+        nsh_dir = repo / "clients/nsh"
+        ro_home = repo / "ro-home"
+        ro_home_cargo = ro_home / ".cargo"
+        ro_cargo_home = repo / "ro-cargo-home"
+        xdg_cache = repo / "xdg-cache"
+        tool_bin = repo / "tool-bin"
+        agents_scripts = repo / ".agents/scripts"
+        for sub in (
+            nsh_dir,
+            ro_home_cargo,
+            ro_cargo_home,
+            xdg_cache,
+            tool_bin,
+            agents_scripts,
+        ):
+            sub.mkdir(parents=True, exist_ok=True)
+
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        prepare_nsh_patch(nsh_dir, ro_cargo_home)
+        shutil.copytree(ro_cargo_home / "registry", ro_home_cargo / "registry")
+        (nsh_dir / "nsh-toolchain.json").write_text(
+            '{\n  "version": "0.11.1"\n}\n', encoding="utf-8"
+        )
+
+        stock_cargo = tool_bin / "cargo"
+        stock_cargo.write_text('#!/bin/sh\necho "cargo 1.100.0 (stock)"\n', encoding="utf-8")
+        stock_cargo.chmod(0o755)
+        nsh_bin = tool_bin / "nsh"
+        nsh_bin.write_text(
+            '#!/bin/sh\necho "nsh 0.11.1 (test) TARGET=${CARGO_TARGET_DIR:-unset}"\n',
+            encoding="utf-8",
+        )
+        nsh_bin.chmod(0o755)
+
+        wrapper_path = agents_scripts / "with-ci-env.sh"
+        legacy_wrapper = (
+            "#!/usr/bin/env bash\n"
+            "_areal_setup_ci_env() {\n"
+            "  local in_nsh=0\n"
+            '  case "$PWD" in */clients/nsh|*/clients/nsh/*) in_nsh=1 ;; esac\n'
+            '  local huacnlee_bin="$HOME/.local/share/huacnlee-cargo/bin"\n'
+            '  if [ "${AREAL_USE_RUSTUP_CARGO:-0}" != "1" ]; then\n'
+            '    if [ -x "$huacnlee_bin/cargo" ]; then\n'
+            "      :\n"
+            '    elif [ "$in_nsh" = "1" ] && [ -z "${CARGO_TARGET_DIR:-}" ]; then\n'
+            '      mkdir -p "$HOME/.cargo/nsh-target"\n'
+            '      export CARGO_TARGET_DIR="$HOME/.cargo/nsh-target"\n'
+            "    fi\n"
+            "  else\n"
+            '    if [ -z "${CARGO_TARGET_DIR:-}" ]; then\n'
+            '      mkdir -p "$HOME/.cargo/nsh-target"\n'
+            '      export CARGO_TARGET_DIR="$HOME/.cargo/nsh-target"\n'
+            "    fi\n"
+            "  fi\n"
+            "  export AREAL_WITH_CI_ENV_ACTIVE=1\n"
+            "}\n"
+            "_areal_is_sourced=0\n"
+            "if (return 0 2>/dev/null); then _areal_is_sourced=1; fi\n"
+            "_areal_setup_ci_env\n"
+            "unset -f _areal_setup_ci_env\n"
+            'if [ "$_areal_is_sourced" = "1" ]; then unset _areal_is_sourced; return 0; fi\n'
+            "unset _areal_is_sourced\n"
+            'exec "$@"\n'
+        )
+        wrapper_path.write_text(legacy_wrapper, encoding="utf-8")
+        wrapper_path.chmod(0o755)
+
+        ro_cargo_home.chmod(0o555)
+        ro_home_cargo.chmod(0o555)
+        ro_home.chmod(0o555)
+        try:
+
+            def run_readonly_matrix(label: str, *, check_wrapped: bool):
+                for mode in (None, "0", "1"):
+                    for cargo_home_env, expected_target in (
+                        (str(ro_cargo_home), str(ro_cargo_home / "nsh-target")),
+                        (None, str(ro_home_cargo / "nsh-target")),
+                    ):
+                        with self.subTest(
+                            variant=label,
+                            use_rustup=mode,
+                            cargo_home=cargo_home_env,
+                        ):
+                            env = {
+                                "HOME": str(ro_home),
+                                "XDG_CACHE_HOME": str(xdg_cache),
+                                "PATH": f"{tool_bin}:{Path(sys.executable).parent}:/usr/bin:/bin",
+                                "AREAL_RELAY_NODE_BIN": "/bin/sh",
+                            }
+                            if mode is not None:
+                                env["AREAL_USE_RUSTUP_CARGO"] = mode
+                            if cargo_home_env is not None:
+                                env["CARGO_HOME"] = cargo_home_env
+
+                            direct = subprocess.run(
+                                ["bash", str(nsh_dir / "scripts/nsh.sh"), "--version"],
+                                cwd=nsh_dir,
+                                env=env,
+                                capture_output=True,
+                                text=True,
+                            )
+                            self.assertEqual(direct.returncode, 0, direct.stdout + direct.stderr)
+                            self.assertEqual(direct.stderr, "")
+                            self.assertIn(f"TARGET={expected_target}", direct.stdout)
+                            self.assertFalse((ro_cargo_home / "nsh-target").exists())
+                            self.assertFalse((ro_home_cargo / "nsh-target").exists())
+
+                            if check_wrapped:
+                                wrapped = subprocess.run(
+                                    [
+                                        str(wrapper_path),
+                                        "bash",
+                                        str(nsh_dir / "scripts/nsh.sh"),
+                                        "--version",
+                                    ],
+                                    cwd=repo,
+                                    env=env,
+                                    capture_output=True,
+                                    text=True,
+                                )
+                                self.assertEqual(
+                                    wrapped.returncode, 0, wrapped.stdout + wrapped.stderr
+                                )
+                                self.assertEqual(wrapped.stderr, "")
+                                self.assertEqual(wrapped.stdout, direct.stdout)
+                                self.assertFalse((ro_cargo_home / "nsh-target").exists())
+                                self.assertFalse((ro_home_cargo / "nsh-target").exists())
+
+            # 即使回退到旧版带急切 mkdir -p 的 with-ci-env.sh，直接调用 nsh.sh --version 仍只读不写。
+            run_readonly_matrix("legacy-with-ci-env", check_wrapped=False)
+
+            # 本机存在真实 .agents/scripts/with-ci-env.sh 时，验证直接调用与外层包装在只读 HOME/CARGO_HOME 下均不创建 nsh-target。
+            real_wrapper = ROOT / ".agents/scripts/with-ci-env.sh"
+            if real_wrapper.is_file():
+                shutil.copy2(real_wrapper, wrapper_path)
+                wrapper_path.chmod(0o755)
+                run_readonly_matrix("real-with-ci-env", check_wrapped=True)
+        finally:
+            ro_home.chmod(0o755)
+            ro_home_cargo.chmod(0o755)
+            ro_cargo_home.chmod(0o755)
+
+    def test_nsh_sh_bootstraps_canonical_ci_env_and_matches_wrapper(self):
+        repo = Path(self.temp.name) / "nsh-ci-env-repo"
+        nsh_dir = repo / "clients/nsh"
+        home_dir = repo / "home"
+        cargo_home = repo / "cargo-home"
+        stock_bin = repo / "stock-bin"
+        tool_bin = repo / "tool-bin"
+        huacnlee_bin = home_dir / ".local/share/huacnlee-cargo/bin"
+        nsh_bins_dir = home_dir / ".local/share/areal-nsh-bins"
+        pinned_nsh_root = nsh_bins_dir / "0.11.1"
+        pinned_nsh_bin = pinned_nsh_root / "bin"
+        agents_scripts = repo / ".agents/scripts"
+        for sub in (
+            nsh_dir,
+            home_dir,
+            cargo_home,
+            stock_bin,
+            tool_bin,
+            huacnlee_bin,
+            pinned_nsh_bin,
+            agents_scripts,
+        ):
+            sub.mkdir(parents=True, exist_ok=True)
+
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "init",
+            ],
+            check=True,
+        )
+
+        prepare_nsh_patch(nsh_dir, cargo_home)
+        (nsh_dir / "nsh-toolchain.json").write_text(
+            '{\n  "version": "0.11.1"\n}\n', encoding="utf-8"
+        )
+
+        for stub_name in ("local-linker-wrapper.sh", "local-test-runner.sh"):
+            stub = agents_scripts / stub_name
+            stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            stub.chmod(0o755)
+
+        stock_cargo = stock_bin / "cargo"
+        stock_cargo.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "args = sys.argv[1:]\n"
+            "if args == ['--version']:\n"
+            "    print('cargo 1.100.0 (stock)')\n"
+            "    raise SystemExit(0)\n"
+            "if 'metadata' in args:\n"
+            "    macos_src = os.environ.get('NSH_MACOS_SOURCE', '')\n"
+            "    print(json.dumps({'packages': [\n"
+            "        {'name': 'nsh-core', 'version': '0.11.1',\n"
+            "         'source': 'registry+https://github.com/rust-lang/crates.io-index'},\n"
+            "        {'name': 'nsh-platform-macos', 'version': '0.11.1',\n"
+            "         'manifest_path': os.path.join(macos_src, 'Cargo.toml')},\n"
+            "    ]}))\n"
+            "    raise SystemExit(0)\n",
+            encoding="utf-8",
+        )
+        stock_cargo.chmod(0o755)
+        stock_rustc = stock_bin / "rustc"
+        stock_rustc.write_text(
+            '#!/bin/sh\nif [ "${1:-}" = "--version" ]; then echo "rustc 1.100.0 (stock)"; exit 0; fi\nexit 0\n',
+            encoding="utf-8",
+        )
+        stock_rustc.chmod(0o755)
+        rustup_stub = stock_bin / "rustup"
+        rustup_stub.write_text(
+            f'#!/bin/sh\nif [ "${{1:-}}" = "which" ] && [ "${{2:-}}" = "cargo" ]; then echo "{stock_cargo}"; exit 0; fi\nexit 1\n',
+            encoding="utf-8",
+        )
+        rustup_stub.chmod(0o755)
+        huacnlee_cargo = huacnlee_bin / "cargo"
+        huacnlee_cargo.write_text(
+            '#!/bin/sh\nif [ "${1:-}" = "--version" ]; then echo "cargo 1.102.0 (huacnlee/cargo 0.103.0-5)"; exit 0; fi\nexit 1\n',
+            encoding="utf-8",
+        )
+        huacnlee_cargo.chmod(0o755)
+
+        probe_script = (
+            "#!/usr/bin/env python3\n"
+            "import json, os, shutil\n"
+            "keys = [\n"
+            "    'PATH',\n"
+            "    'CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER',\n"
+            "    'CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER',\n"
+            "    'CARGO_PROFILE_DEV_STRIP',\n"
+            "    'CARGO_PROFILE_TEST_STRIP',\n"
+            "    'CARGO_PROFILE_RELEASE_LOCAL_STRIP',\n"
+            "    'CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP',\n"
+            "    'NSH_HELPER_IDENTITY',\n"
+            "    'NSH_HOME',\n"
+            "    'CARGO_BUILD_JOBS',\n"
+            "    'GIT_TRACE2_EVENT',\n"
+            "    'TMPDIR',\n"
+            "    'CARGO_TARGET_DIR',\n"
+            "    'AREAL_WITH_CI_ENV_ACTIVE',\n"
+            "    'AREAL_USE_RUSTUP_CARGO',\n"
+            "]\n"
+            "payload = {k: os.environ.get(k) for k in keys}\n"
+            "payload['CARGO_BIN'] = shutil.which('cargo')\n"
+            "payload['NSH_BIN'] = shutil.which('nsh')\n"
+            "print(json.dumps(payload, sort_keys=True))\n"
+        )
+        for nsh_bin in (tool_bin / "nsh", pinned_nsh_bin / "nsh"):
+            nsh_bin.write_text(probe_script, encoding="utf-8")
+            nsh_bin.chmod(0o755)
+
+        test_sign_id = "0123456789abcdef0123456789abcdef01234567"
+        calls_log = repo / "with-ci-env-calls.log"
+        synthetic_wrapper = agents_scripts / "with-ci-env.sh"
+        synthetic_wrapper.write_text(
+            "#!/usr/bin/env bash\n"
+            "_areal_setup_ci_env() {\n"
+            f'  printf "called:%s\\n" "${{AREAL_USE_RUSTUP_CARGO:-0}}" >> "{calls_log}"\n'
+            "  local root primary nsh_root nsh_bin_dir huacnlee_bin\n"
+            "  root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)\n"
+            '  primary=$(git -C "$root" worktree list --porcelain 2>/dev/null | sed -n "1s/^worktree //p" || true)\n'
+            "  primary=${primary:-$root}\n"
+            '  nsh_root="${AREAL_NSH_BINS_DIR:-$HOME/.local/share/areal-nsh-bins}/0.11.1"\n'
+            '  nsh_bin_dir="$nsh_root/bin"\n'
+            '  if [ -x "$nsh_bin_dir/nsh" ]; then\n'
+            '    case ":$PATH:" in ":$nsh_bin_dir:"*) ;; *) export PATH="$nsh_bin_dir:$PATH" ;; esac\n'
+            '    [ -n "${NSH_HOME:-}" ] || export NSH_HOME="$nsh_root"\n'
+            "  fi\n"
+            '  if [ -n "${TMPDIR:-}" ] && [ "${#TMPDIR}" -gt 50 ]; then export TMPDIR="/tmp"; fi\n'
+            '  huacnlee_bin="$HOME/.local/share/huacnlee-cargo/bin"\n'
+            "  local in_nsh=0\n"
+            '  case "$PWD" in */clients/nsh|*/clients/nsh/*) in_nsh=1 ;; esac\n'
+            '  if [ "$in_nsh" = "0" ] && [ $# -gt 0 ]; then\n'
+            "    local nsh_arg\n"
+            '    for nsh_arg in "$@"; do\n'
+            '      case "$nsh_arg" in\n'
+            "        nsh|*/nsh|clients/nsh|clients/nsh/*|*/clients/nsh|*/clients/nsh/*|*ext/areal-nsh-native*)\n"
+            "          in_nsh=1; break ;;\n"
+            "      esac\n"
+            "    done\n"
+            "  fi\n"
+            '  local nsh_cargo_home="${CARGO_HOME:-${HOME:+$HOME/.cargo}}"\n'
+            '  local nsh_target_dir="${nsh_cargo_home:+$nsh_cargo_home/nsh-target}"\n'
+            '  if [ "${AREAL_USE_RUSTUP_CARGO:-0}" != "1" ]; then\n'
+            '    if [ -x "$huacnlee_bin/cargo" ]; then\n'
+            '      local p_rem="$PATH:" p_entry p_trimmed p_filtered="" p_sep=""\n'
+            '      while [ -n "$p_rem" ]; do\n'
+            '        p_entry=${p_rem%%:*}; p_rem=${p_rem#*:}; p_trimmed="${p_entry%/}"\n'
+            '        [ "$p_trimmed" = "$huacnlee_bin" ] && continue\n'
+            '        p_filtered="$p_filtered$p_sep$p_entry"; p_sep=:\n'
+            "      done\n"
+            '      export PATH="$huacnlee_bin${p_filtered:+:$p_filtered}"\n'
+            '    elif [ "$in_nsh" = "1" ] && [ -z "${CARGO_TARGET_DIR:-}" ] && [ -n "$nsh_target_dir" ]; then\n'
+            '      export CARGO_TARGET_DIR="$nsh_target_dir"\n'
+            "    fi\n"
+            "  else\n"
+            '    if [ -z "${CARGO_TARGET_DIR:-}" ] && [ -n "$nsh_target_dir" ]; then\n'
+            '      export CARGO_TARGET_DIR="$nsh_target_dir"\n'
+            "    fi\n"
+            '    case ":$PATH:" in\n'
+            '      *":$huacnlee_bin:"*)\n'
+            '        local r_rem="$PATH:" r_entry r_trimmed r_filtered="" r_sep="" has_other=0\n'
+            '        while [ -n "$r_rem" ]; do\n'
+            '          r_entry=${r_rem%%:*}; r_rem=${r_rem#*:}; r_trimmed="${r_entry%/}"\n'
+            '          [ "$r_trimmed" = "$huacnlee_bin" ] && continue\n'
+            '          [ -n "$r_trimmed" ] && [ -x "$r_trimmed/cargo" ] && has_other=1\n'
+            '          r_filtered="$r_filtered$r_sep$r_entry"; r_sep=:\n'
+            "        done\n"
+            '        [ "$has_other" = "1" ] && export PATH="$r_filtered"\n'
+            "        ;;\n"
+            "    esac\n"
+            "  fi\n"
+            '  export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER="$primary/.agents/scripts/local-test-runner.sh"\n'
+            '  export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="$primary/.agents/scripts/local-linker-wrapper.sh"\n'
+            '  export CARGO_PROFILE_DEV_STRIP="${CARGO_PROFILE_DEV_STRIP:-none}"\n'
+            '  export CARGO_PROFILE_TEST_STRIP="${CARGO_PROFILE_TEST_STRIP:-none}"\n'
+            '  export CARGO_PROFILE_RELEASE_LOCAL_STRIP="${CARGO_PROFILE_RELEASE_LOCAL_STRIP:-none}"\n'
+            '  export CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP="${CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP:-none}"\n'
+            '  export NSH_HELPER_IDENTITY="${NSH_HELPER_IDENTITY:-${AREAL_LOCAL_SIGN_IDENTITY}}"\n'
+            '  export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}"\n'
+            '  export GIT_TRACE2_EVENT="${GIT_TRACE2_EVENT:-0}"\n'
+            "  export AREAL_WITH_CI_ENV_ACTIVE=1\n"
+            "}\n"
+            "_areal_is_sourced=0\n"
+            "if (return 0 2>/dev/null); then _areal_is_sourced=1; fi\n"
+            'if [ "$_areal_is_sourced" = "1" ]; then _areal_setup_ci_env; else _areal_setup_ci_env "$@"; fi\n'
+            "unset -f _areal_setup_ci_env\n"
+            'if [ "$_areal_is_sourced" = "1" ]; then unset _areal_is_sourced; return 0; fi\n'
+            "unset _areal_is_sourced\n"
+            'exec "$@"\n',
+            encoding="utf-8",
+        )
+        synthetic_wrapper.chmod(0o755)
+
+        long_tmpdir = "/tmp/" + ("areal-long-tmpdir-" * 4)
+        base_env = {
+            "HOME": str(home_dir),
+            "CARGO_HOME": str(cargo_home),
+            "PATH": f"{tool_bin}:{huacnlee_bin}:{stock_bin}:{Path(sys.executable).parent}:/usr/bin:/bin",
+            "TMPDIR": long_tmpdir,
+            "AREAL_LOCAL_SIGN_IDENTITY": test_sign_id,
+            "AREAL_RELAY_NODE_BIN": "/bin/sh",
+        }
+        expected_primary = repo.resolve()
+        home_nsh_target = home_dir / ".cargo/nsh-target"
+        cargo_home_nsh_target = cargo_home / "nsh-target"
+
+        def assert_converged(
+            checkout_root: Path, wrapper_path: Path, nsh_script: Path, *, check_call_count: bool
+        ):
+            for mode in (None, "0", "1"):
+                with self.subTest(
+                    checkout=checkout_root.name,
+                    synthetic=check_call_count,
+                    use_rustup=mode,
+                ):
+                    env = dict(base_env)
+                    if mode is not None:
+                        env["AREAL_USE_RUSTUP_CARGO"] = mode
+
+                    calls_log.unlink(missing_ok=True)
+                    shutil.rmtree(home_nsh_target, ignore_errors=True)
+                    shutil.rmtree(cargo_home_nsh_target, ignore_errors=True)
+                    direct = subprocess.run(
+                        ["bash", str(nsh_script), "--version"],
+                        cwd=nsh_script.parents[1],
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(direct.returncode, 0, direct.stdout + direct.stderr)
+                    self.assertEqual(direct.stderr, "")
+                    direct_env = json.loads(direct.stdout)
+                    self.assertFalse(home_nsh_target.exists())
+                    self.assertFalse(cargo_home_nsh_target.exists())
+
+                    shutil.rmtree(home_nsh_target, ignore_errors=True)
+                    shutil.rmtree(cargo_home_nsh_target, ignore_errors=True)
+                    wrapped = subprocess.run(
+                        [str(wrapper_path), "bash", str(nsh_script), "--version"],
+                        cwd=checkout_root,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(wrapped.returncode, 0, wrapped.stdout + wrapped.stderr)
+                    self.assertEqual(wrapped.stderr, "")
+                    wrapped_env = json.loads(wrapped.stdout)
+                    self.assertFalse(home_nsh_target.exists())
+                    self.assertFalse(cargo_home_nsh_target.exists())
+
+                    self.assertEqual(direct_env, wrapped_env)
+                    if check_call_count or (
+                        sys.platform == "darwin" and platform.machine() == "arm64"
+                    ):
+                        self.assertEqual(
+                            direct_env["CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER"],
+                            str(expected_primary / ".agents/scripts/local-linker-wrapper.sh"),
+                        )
+                        self.assertEqual(direct_env["CARGO_PROFILE_DEV_STRIP"], "none")
+                        self.assertEqual(direct_env["CARGO_PROFILE_TEST_STRIP"], "none")
+                        self.assertEqual(direct_env["CARGO_PROFILE_RELEASE_LOCAL_STRIP"], "none")
+                        self.assertEqual(
+                            direct_env["CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP"], "none"
+                        )
+                        self.assertEqual(direct_env["NSH_HELPER_IDENTITY"], test_sign_id)
+                    self.assertEqual(direct_env["NSH_HOME"], str(pinned_nsh_root))
+                    self.assertEqual(direct_env["NSH_BIN"], str(pinned_nsh_bin / "nsh"))
+                    self.assertEqual(direct_env["GIT_TRACE2_EVENT"], "0")
+                    if check_call_count or sys.platform == "darwin":
+                        self.assertEqual(direct_env["CARGO_BUILD_JOBS"], "8")
+                        self.assertEqual(direct_env["TMPDIR"], "/tmp")
+                    self.assertEqual(direct_env["AREAL_WITH_CI_ENV_ACTIVE"], "1")
+                    self.assertEqual(direct_env["AREAL_USE_RUSTUP_CARGO"], mode)
+
+                    path_entries = direct_env["PATH"].split(":")
+                    if mode == "1":
+                        self.assertEqual(direct_env["CARGO_BIN"], str(stock_cargo))
+                        self.assertNotIn(str(huacnlee_bin), path_entries)
+                        self.assertEqual(direct_env["CARGO_TARGET_DIR"], str(cargo_home_nsh_target))
+                    else:
+                        self.assertIn(str(huacnlee_bin), path_entries)
+                        if sys.platform == "darwin":
+                            self.assertEqual(direct_env["CARGO_BIN"], str(stock_cargo))
+                            self.assertEqual(path_entries[0], str(stock_bin))
+                            self.assertEqual(
+                                direct_env["CARGO_TARGET_DIR"], str(cargo_home_nsh_target)
+                            )
+                        else:
+                            self.assertEqual(direct_env["CARGO_BIN"], str(huacnlee_cargo))
+                            self.assertEqual(path_entries[0], str(huacnlee_bin))
+                            self.assertIsNone(direct_env["CARGO_TARGET_DIR"])
+
+                    if check_call_count:
+                        expected_tag = "1" if mode == "1" else "0"
+                        self.assertEqual(
+                            calls_log.read_text(encoding="utf-8").splitlines(),
+                            [f"called:{expected_tag}", f"called:{expected_tag}"],
+                        )
+
+            # AREAL_NSH_SKIP_CI_ENV_BOOTSTRAP=1 显式跳过自动装配，且不污染调用方环境。
+            calls_log.unlink(missing_ok=True)
+            skipped = subprocess.run(
+                ["bash", str(nsh_script), "--version"],
+                cwd=nsh_script.parents[1],
+                env={**base_env, "AREAL_NSH_SKIP_CI_ENV_BOOTSTRAP": "1"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(skipped.returncode, 0, skipped.stdout + skipped.stderr)
+            self.assertEqual(skipped.stderr, "")
+            skipped_env = json.loads(skipped.stdout)
+            self.assertIsNone(skipped_env["AREAL_WITH_CI_ENV_ACTIVE"])
+            self.assertIsNone(skipped_env["CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER"])
+            self.assertIsNone(skipped_env["CARGO_PROFILE_DEV_STRIP"])
+            self.assertIsNone(skipped_env["NSH_HELPER_IDENTITY"])
+            self.assertEqual(skipped_env["NSH_BIN"], str(tool_bin / "nsh"))
+            if check_call_count:
+                self.assertFalse(calls_log.exists())
+
+            # verify-graph 在默认、显式 rustup 开关与 CI=true 下 stdout/stderr 保持干净。
+            if sys.platform == "darwin":
+                for extra in (
+                    {},
+                    {"AREAL_USE_RUSTUP_CARGO": "0"},
+                    {"AREAL_USE_RUSTUP_CARGO": "1"},
+                    {"CI": "true"},
+                ):
+                    vg = subprocess.run(
+                        ["bash", str(nsh_script), "verify-graph", "Cargo.toml"],
+                        cwd=nsh_script.parents[1],
+                        env={**base_env, **extra},
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(vg.returncode, 0, vg.stdout + vg.stderr)
+                    self.assertEqual(vg.stderr, "")
+                    lines = vg.stdout.splitlines()
+                    self.assertEqual(len(lines), 1, vg.stdout)
+                    self.assertIn("nsh-platform-macos-0.11.1", lines[0])
+
+        assert_converged(repo, synthetic_wrapper, nsh_dir / "scripts/nsh.sh", check_call_count=True)
+
+        # 链接 worktree 自身缺少 .agents/scripts/with-ci-env.sh 时回退到主检出 $primary。
+        linked_wt = Path(self.temp.name) / "nsh-ci-env-wt"
+        subprocess.run(
+            ["git", "-C", str(repo), "worktree", "add", "-q", "-b", "wt-bootstrap", str(linked_wt)],
+            check=True,
+        )
+        wt_nsh_dir = linked_wt / "clients/nsh"
+        shutil.copytree(nsh_dir, wt_nsh_dir)
+        self.assertFalse((linked_wt / ".agents/scripts/with-ci-env.sh").exists())
+        assert_converged(
+            linked_wt, synthetic_wrapper, wt_nsh_dir / "scripts/nsh.sh", check_call_count=True
+        )
+
+        # 本机存在真实 .agents/scripts/with-ci-env.sh 时，用真实脚本做一次端到端收敛验证。
+        real_wrapper = ROOT / ".agents/scripts/with-ci-env.sh"
+        if real_wrapper.is_file():
+            shutil.copy2(real_wrapper, synthetic_wrapper)
+            synthetic_wrapper.chmod(0o755)
+            assert_converged(
+                repo, synthetic_wrapper, nsh_dir / "scripts/nsh.sh", check_call_count=False
+            )
 
     def test_record_rejects_nonexecutable_artifact_and_preserves_previous_receipt(self):
         previous = (self.source / verification.RECEIPT).read_bytes()

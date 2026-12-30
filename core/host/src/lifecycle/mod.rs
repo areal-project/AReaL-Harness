@@ -50,6 +50,12 @@ pub struct Request {
     pub timeout: Duration,
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static INTERRUPT_HANDOVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static TEST_HANDOVER_LAUNCH_ARGS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+}
+
 fn unknown(item: Option<&Anchor>) -> Value {
     item.map_or_else(
         || json!({"outcome":"UNKNOWN","settled":false,"stopped":false}),
@@ -303,6 +309,7 @@ async fn run(
             )
         );
     }
+    let pending_ids: Vec<_> = pending.iter().map(|item| item.request_id).collect();
     let items = if let Some(item) = requested.clone() {
         vec![item]
     } else if request.request_id.is_some() && matches!(request.command, Command::Status) {
@@ -323,8 +330,37 @@ async fn run(
     if !plain {
         live = connect(&home).await?;
     }
+    // V2 has no pending list. Only the unacknowledged stop pointer may select a
+    // handover for recovery, never an arbitrary historical request.
+    let may_launch = matches!(
+        request.command,
+        Command::Ensure {
+            attach_only: false,
+            ..
+        } | Command::Settle {
+            intent: Intent::StopHost,
+            strategy: StopStrategy::IfIdle,
+            check_only: false,
+            ..
+        }
+    );
+    let latched_handover = if tracked
+        && may_launch
+        && live.is_none()
+        && areal_local_service::inventory::load(&home)?.latched()
+    {
+        anchor::last_stop(&home)?.filter(|item| handover(item).is_some())
+    } else {
+        None
+    };
     // Main 丢失 CLI 最后一次响应时，原停止指针仍能定位已经归档的请求。
     let mut items = items;
+    if ensure
+        && items.is_empty()
+        && let Some(item) = &latched_handover
+    {
+        items.push(item.clone());
+    }
     if items.is_empty()
         && live.is_none()
         && request.request_id.is_none()
@@ -358,6 +394,34 @@ async fn run(
             }
             Err(e) => return Err(e),
         };
+        if may_launch
+            && live.is_none()
+            && (pending_ids.contains(&item.request_id) || latched_handover.as_ref() == Some(item))
+            && let Some(update) = stopped_handover(item, &result)
+            && request.request_id.is_none_or(|id| id == item.request_id)
+            && request
+                .expected
+                .is_none_or(|pair| pair == (item.target_host_id, item.target_generation))
+            && (ensure
+                || request
+                    .update
+                    .as_ref()
+                    .is_some_and(|(v, d)| v == &update.version && d == &update.digest))
+        {
+            if writer.is_none() {
+                writer = Some(Writer::acquire(&home).await?);
+            }
+            complete_first_transition_launch(item, update).await?;
+            live = connect(&home).await?;
+            result = receipt::reconcile(item, live.as_ref(), None).await?;
+            if !ensure && result["settled"] == true {
+                writer
+                    .as_ref()
+                    .context("missing lifecycle writer")?
+                    .retire(item)?;
+                return Ok(result);
+            }
+        }
         if ensure
             && live.is_none()
             && (result["resumeControlled"] == true
@@ -592,15 +656,67 @@ async fn settle(
         }),
         wire::error("CAPABILITY_UNAVAILABLE", "Host lacks lifecycle capability")
     );
+    let use_prepare = if let Some((target_ver, target_dig)) = &request.update {
+        // Only an explicit unstaged identity permits a first-transition stop.
+        // Hosts without this metadata retain their original prepare/apply protocol.
+        let prepare = live.staged()? || live.hello["stagedRuntime"] != false;
+        if prepare {
+            live.attachable().await?;
+        } else {
+            ensure!(
+                strategy == StopStrategy::IfIdle,
+                wire::error("invalidUpdateTarget", "first transition requires ifIdle")
+            );
+            // `C2` Branch 2: Older un-staged app-bundled running Host (`Resources/areal-core/bin/areal`,
+            // no `ACTIVE` staged digest, where `host.update prepare` rejects `"unmanaged executable layout"`).
+            // Enforce external-owner, version, and staged `payload/areal-core/bin/areal` verification BEFORE issuing stop!
+            if let Err(err) = live.attachable_for_first_transition().await {
+                if err
+                    .downcast_ref::<wire::Error>()
+                    .is_some_and(|w| w.code == "invalidUpdateTarget")
+                {
+                    let mut blocked = json!({
+                        "outcome": "blocked",
+                        "settled": true,
+                        "stopped": false,
+                        "code": "invalidUpdateTarget",
+                        "blocker": { "reason": if live.managed { "managedService" } else { "externalDesktopOwner" } }
+                    });
+                    if let Some(req_id) = request.request_id {
+                        blocked["requestId"] = json!(req_id);
+                    }
+                    return Ok(blocked);
+                }
+                return Err(err);
+            }
+            if crate::server::updates::compare_versions(
+                target_ver,
+                &live.client.identity().executable_version,
+            )? != std::cmp::Ordering::Greater
+            {
+                return Err(wire::error(
+                    "invalidUpdateTarget",
+                    "target version must be strictly newer than running Host",
+                ));
+            }
+            crate::staged_runtime::Upgrade::prepare_first_transition(home, target_ver, target_dig)
+                .await
+                .map_err(|e| wire::error("invalidUpdateTarget", e.to_string()))?;
+        }
+        prepare
+    } else {
+        false
+    };
     let update = request.update.as_ref().map(|(version, digest)| Update {
         version: version.clone(),
         digest: digest.clone(),
         prepare_id: Uuid::new_v4(),
-        action: "prepare".into(),
+        action: if use_prepare {
+            "prepare".into()
+        } else {
+            "handover".into()
+        },
     });
-    if update.is_some() {
-        live.attachable().await?;
-    }
     let mut item = Anchor {
         request_id,
         home: home.to_owned(),
@@ -639,7 +755,11 @@ async fn settle(
     let result = dispatch(&writer, &mut item, &live).await;
     *active = Some(item.clone());
     let view = match result {
-        Ok(value) if item.update.is_none() => {
+        Ok(value)
+            if item.update.is_none()
+                || (item.update.as_ref().is_some_and(|u| u.action == "handover")
+                    && crate::settled_refusal(&value)) =>
+        {
             receipt::reconcile(&item, Some(&live), Some(value)).await?
         }
         Ok(value) if item.update.as_ref().is_some_and(|u| u.action == "prepare") => {
@@ -676,7 +796,18 @@ async fn settle(
     Ok(view)
 }
 
+fn handover(item: &Anchor) -> Option<&Update> {
+    item.update
+        .as_ref()
+        .filter(|u| u.action == "handover" && item.strategy == StopStrategy::IfIdle)
+}
+
+fn stopped_handover<'a>(item: &'a Anchor, view: &Value) -> Option<&'a Update> {
+    handover(item).filter(|_| view["settled"] == false && crate::completed_stop(&view["receipt"]))
+}
+
 async fn recover_dispatch(item: &Anchor) -> Result<Value> {
+    let mut handover_launched = false;
     loop {
         // 切代中仅等待原回执和后继。断线后绝不重新调用 stop 或 apply。
         let next = Live::connect(&item.home).await.ok();
@@ -685,13 +816,73 @@ async fn recover_dispatch(item: &Anchor) -> Result<Value> {
         {
             return recovered;
         }
-        if let Ok(result) = recovered
-            && result["settled"] == true
-        {
-            return Ok(result);
+        if let Ok(result) = recovered {
+            if result["settled"] == true {
+                return Ok(result);
+            }
+            if !handover_launched && let Some(update) = stopped_handover(item, &result) {
+                complete_first_transition_launch(item, update).await?;
+                handover_launched = true;
+                continue;
+            }
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
+}
+
+async fn complete_first_transition_launch(item: &Anchor, update: &Update) -> Result<()> {
+    let stop_id = item.request_id.to_string();
+    crate::wait_released_for_stop(
+        &item.home,
+        item.target_generation,
+        &item.target_host_id.to_string(),
+        Some(&stop_id),
+    )
+    .await?;
+    loop {
+        if unsafe { libc::kill(item.pid as i32, 0) } == -1
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        {
+            break;
+        }
+        if let Ok(instance) = anchor::process_instance(item.pid).await
+            && instance != item.process_instance
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    #[cfg(test)]
+    if INTERRUPT_HANDOVER.with(|flag| flag.replace(false)) {
+        anyhow::bail!("simulated interruption after stop");
+    }
+    let upgrade = crate::staged_runtime::Upgrade::prepare_first_transition(
+        &item.home,
+        &update.version,
+        &update.digest,
+    )
+    .await?;
+    let Some(lock) = crate::service_run::acquire_host_lock(&item.home, false).await? else {
+        // Another caller already acquired `host.lock`; outer `recover_dispatch` will authenticate it.
+        return Ok(());
+    };
+    let staged_exe = upgrade.commit_first_transition(&item.home, &lock)?;
+    drop(lock);
+    #[cfg(test)]
+    if let Some(custom_args) = TEST_HANDOVER_LAUNCH_ARGS.with(|cell| cell.borrow().clone()) {
+        let arg_refs: Vec<&str> = custom_args.iter().map(String::as_str).collect();
+        let _ = Client::launch_executable_with_args_at(
+            item.home.clone(),
+            &staged_exe,
+            &arg_refs,
+            Duration::from_secs(30),
+        )
+        .await?;
+        return Ok(());
+    }
+    let _ = Client::launch_executable_at(item.home.clone(), &staged_exe, Duration::from_secs(30))
+        .await?;
+    Ok(())
 }
 
 async fn dispatch(writer: &Writer<'_>, item: &mut Anchor, live: &Live) -> Result<Value> {
@@ -700,6 +891,9 @@ async fn dispatch(writer: &Writer<'_>, item: &mut Anchor, live: &Live) -> Result
     let Some(update) = &item.update else {
         return live.client.stop(&id, &generation, item.strategy).await;
     };
+    if update.action == "handover" {
+        return live.client.stop(&id, &generation, item.strategy).await;
+    }
     let result = live
         .client
         .prepare_update(&update.prepare_id.to_string(), &generation, &update.version)

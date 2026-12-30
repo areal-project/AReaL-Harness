@@ -18,7 +18,7 @@ pub async fn stage_update(home: &Path) -> Result<Value> {
     channel_version(&channel, version)?;
     let resources = exe.ancestors().nth(3).context("missing resources")?;
     ensure!(!cache.starts_with(resources), "nested runtime cache");
-    let team = signature::team(&exe).await?;
+    let team = resolve_verify_team(&exe).await?;
     let inventory = bundle::inspect(resources, version)?;
     if let Some(pin) = std::env::var_os("AREAL_STAGED_RUNTIME_SHA256") {
         ensure!(
@@ -26,12 +26,24 @@ pub async fn stage_update(home: &Path) -> Result<Value> {
             "untrusted runtime digest"
         );
     }
-    signature::source(resources, &team).await?;
+    if let Some(team) = &team {
+        signature::source(resources, team).await?;
+    }
     let runtime = lease(&cache, home, inventory.candidate.clone(), true)?;
     let candidate = bundle::stage(&cache, resources, inventory)?;
-    signature::staged(&runtime.root, &team).await?;
+    if let Some(team) = &team {
+        signature::staged(&runtime.root, team).await?;
+    }
     bundle::verify(&runtime.root, &candidate)?;
     publish_offer(home, &channel, candidate)
+}
+
+async fn resolve_verify_team(exe: &Path) -> Result<Option<String>> {
+    #[cfg(test)]
+    if ALLOW_TEST_ADHOC_CODESIGN.with(std::cell::Cell::get) {
+        return Ok(None);
+    }
+    signature::team(exe).await.map(Some)
 }
 
 pub(super) fn publish_offer(home: &Path, channel: &str, candidate: Candidate) -> Result<Value> {
@@ -55,8 +67,9 @@ pub async fn verify_runtime(home: &Path) -> Result<Value> {
     storage::check_private_dir(home)?;
     let (cache, channel) = cache_channel(home)?.context("missing runtime cache")?;
     let runtime = choose(&cache, home, &channel, None, false)?;
-    let team = signature::team(&std::env::current_exe()?).await?;
-    signature::staged(&runtime.root, &team).await?;
+    if let Some(team) = resolve_verify_team(&std::env::current_exe()?).await? {
+        signature::staged(&runtime.root, &team).await?;
+    }
     Ok(
         json!({"version":runtime.candidate.version,"bundleDigest":runtime.candidate.digest,"executable":runtime.root.join(EXE)}),
     )
@@ -81,9 +94,85 @@ impl Upgrade {
         let channel = runtime_channel();
         let upgrade = Self::read_offer(home, cache, channel, version)?;
         let runtime = lease(&upgrade.cache, home, upgrade.candidate.clone(), false)?;
-        let team = signature::team(&std::env::current_exe()?).await?;
-        signature::staged(&runtime.root, &team).await?;
+        if let Some(team) = resolve_verify_team(&std::env::current_exe()?).await? {
+            signature::staged(&runtime.root, &team).await?;
+        }
         Ok(upgrade)
+    }
+
+    /// Stages (if invoked directly from an un-staged standalone `payload/areal-core/bin/areal`
+    /// distribution) and strictly verifies the candidate bundle *before* stopping an un-staged
+    /// older running Host (`C2` Branch 2).
+    pub(crate) async fn prepare_first_transition(
+        home: &Path,
+        target_version: &str,
+        target_digest: &str,
+    ) -> Result<Self> {
+        storage::check_private_dir(home)?;
+        eligible(home)?;
+        let (cache, channel) = cache_channel_for_version(home, target_version)?;
+        if !offer(home, &channel, target_version).try_exists()? {
+            let exe = std::env::current_exe()?.canonicalize()?;
+            if exe.ends_with(EXE)
+                && !exe.starts_with(&cache)
+                && env!("CARGO_PKG_VERSION") == target_version
+            {
+                let staged = stage_update(home).await?;
+                ensure!(
+                    staged["version"] == target_version && staged["bundleDigest"] == target_digest,
+                    "staged offer does not match requested target"
+                );
+            }
+        }
+        let upgrade = Self::read_offer(home, cache, channel.clone(), target_version)?;
+        ensure!(
+            upgrade.candidate.digest == target_digest,
+            "staged runtime offer digest mismatch"
+        );
+        let selector = Selector::read(home)?;
+        ensure!(
+            decide(
+                selector.channels.get(&channel),
+                Some(&upgrade.candidate),
+                &channel
+            )? == upgrade.candidate,
+            "runtime rollback"
+        );
+        let runtime = lease(&upgrade.cache, home, upgrade.candidate.clone(), true)?;
+        if let Some(team) = resolve_verify_team(&std::env::current_exe()?).await? {
+            signature::staged(&runtime.root, &team).await?;
+        }
+        let core_manifest = upgrade.verified_core(&upgrade.executable(), target_version)?;
+        let state_ver = core_manifest["stateVersion"]
+            .as_u64()
+            .filter(|v| (1..=u64::from(u32::MAX)).contains(v))
+            .context("missing or invalid target stateVersion")?;
+        ensure!(
+            state_ver >= u64::from(areal_engine::state_version()),
+            "target stateVersion is older than current reader"
+        );
+        Ok(upgrade)
+    }
+
+    /// Commits the verified candidate into `runtime-selector.json` under an exclusive `host.lock`
+    /// right after the older un-staged Host cleanly stops and before spawning from `payload/areal-core/bin/areal` (`C2`).
+    pub(crate) fn commit_first_transition(&self, home: &Path, lock: &File) -> Result<PathBuf> {
+        storage::check_lock_identity(lock, &home.join("host.lock"))?;
+        eligible_with_lease(home, Some(lock))?;
+        let exe = self.executable();
+        self.verify(&exe, &self.candidate.version)?;
+        let runtime = choose_eligible(
+            &self.cache,
+            home,
+            &self.channel,
+            Some(&self.candidate),
+            true,
+        )?;
+        ensure!(
+            runtime.candidate == self.candidate && runtime.root.join(EXE) == exe,
+            "staged runtime selection mismatch"
+        );
+        Ok(exe)
     }
     pub(super) fn read_offer(
         home: &Path,

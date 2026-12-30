@@ -136,15 +136,33 @@ impl Client {
     }
 
     pub(crate) async fn launch_at(home: PathBuf, budget: Duration) -> Result<Self> {
-        let home = storage::prepare_host_home(&home)?;
         let binary = std::env::current_exe()?.canonicalize()?;
+        Self::launch_executable_with_args_at(home, &binary, &["host", "run"], budget).await
+    }
+
+    pub(crate) async fn launch_executable_at(
+        home: PathBuf,
+        binary: &Path,
+        budget: Duration,
+    ) -> Result<Self> {
+        Self::launch_executable_with_args_at(home, binary, &["host", "run"], budget).await
+    }
+
+    pub(crate) async fn launch_executable_with_args_at(
+        home: PathBuf,
+        binary: &Path,
+        args: &[&str],
+        budget: Duration,
+    ) -> Result<Self> {
+        let home = storage::prepare_host_home(&home)?;
+        let binary = binary.canonicalize()?;
         let mut command = TrustedCommand::persistent(&binary)?;
         command.env_clear();
         for (name, value) in host_spawn_environment(&home, std::env::vars_os()) {
             command.env(name, value);
         }
         command
-            .args(["host", "run"])
+            .args(args)
             .env(crate::service_run::AUTOMATIC_START, "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())

@@ -272,7 +272,8 @@ export function journeys(cfg: Config) {
             await shown("composer.queueBar");
             await press("composer.interrupt");
             await text("Interrupted");
-            await shown("composer.queue.pausedBadge");
+            await shown("composer.queueBar");
+            check(count("composer.queue.pauseToggle") === 0, "queue pause toggle should stay removed");
             await gone("composer.interrupt");
 
             await send("composer", "[fast-retry] J1 retry");

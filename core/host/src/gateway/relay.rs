@@ -118,6 +118,7 @@ struct Endpoint {
     output_bytes: usize,
     reader: AtomicWaker,
     closer: AtomicWaker,
+    drained: Arc<Notify>,
 }
 impl Endpoint {
     fn close(&mut self, counters: &Counters, discard_input: bool) {
@@ -135,6 +136,75 @@ impl Endpoint {
         }
         self.reader.wake();
         self.closer.wake();
+        self.drained.notify_waiters();
+    }
+}
+
+/// Read-only view of a Relay channel's live encoded outbound queue so `domainsV1` watches
+/// reserve headroom strictly below the 1 MiB `SEND_BYTES` cliff (`D2`).
+#[derive(Clone)]
+pub(crate) struct RelayHeadroom {
+    endpoint: Arc<Mutex<Endpoint>>,
+    counters: Arc<Counters>,
+    chunk_bytes: usize,
+    drained: Arc<Notify>,
+}
+
+impl RelayHeadroom {
+    pub(crate) fn estimate_encoded_bytes(&self, plaintext_json_len: usize) -> usize {
+        // Account for Noise AEAD framing + length varint overhead (~64 bytes).
+        let raw = plaintext_json_len.saturating_add(64);
+        let chunk = self.chunk_bytes.max(1);
+        raw.div_ceil(3) * 4 + raw.div_ceil(chunk) * 128
+    }
+
+    pub(crate) fn queued_channel_bytes(&self) -> usize {
+        self.endpoint.lock().unwrap().output_bytes
+    }
+
+    pub(crate) fn can_emit_domain_watch(&self, plaintext_json_len: usize) -> bool {
+        let reserved = crate::domains::watch::DOMAIN_WATCH_RELAY_HEADROOM_BYTES;
+        let needed = self.estimate_encoded_bytes(plaintext_json_len);
+        let ep_bytes = self.queued_channel_bytes();
+        let host_bytes = self.counters.send.load(Ordering::SeqCst);
+        ep_bytes.saturating_add(needed) <= SEND_BYTES.saturating_sub(reserved)
+            && host_bytes.saturating_add(needed) <= HOST_BYTES.saturating_sub(reserved)
+    }
+
+    pub(crate) async fn wait_drained(&self) {
+        self.drained.notified().await;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_fixture(initial_queued_bytes: usize) -> (Self, impl Fn(usize)) {
+        let drained = Arc::new(Notify::new());
+        let endpoint = Arc::new(Mutex::new(Endpoint {
+            phase: Phase::Open,
+            input: VecDeque::new(),
+            input_offset: 0,
+            input_bytes: 0,
+            output: VecDeque::new(),
+            output_bytes: initial_queued_bytes,
+            reader: AtomicWaker::new(),
+            closer: AtomicWaker::new(),
+            drained: drained.clone(),
+        }));
+        let counters = Arc::new(Counters::default());
+        let ep_ctrl = endpoint.clone();
+        let drained_ctrl = drained.clone();
+        let set_queued = move |bytes: usize| {
+            ep_ctrl.lock().unwrap().output_bytes = bytes;
+            drained_ctrl.notify_waiters();
+        };
+        (
+            Self {
+                endpoint,
+                counters,
+                chunk_bytes: 16 * 1024,
+                drained,
+            },
+            set_queued,
+        )
     }
 }
 
@@ -143,6 +213,17 @@ pub(crate) struct RelayStream {
     endpoint: Arc<Mutex<Endpoint>>,
     counters: Arc<Counters>,
     chunk_bytes: usize,
+}
+impl RelayStream {
+    pub(crate) fn headroom(&self) -> RelayHeadroom {
+        let drained = self.endpoint.lock().unwrap().drained.clone();
+        RelayHeadroom {
+            endpoint: self.endpoint.clone(),
+            counters: self.counters.clone(),
+            chunk_bytes: self.chunk_bytes,
+            drained,
+        }
+    }
 }
 impl AsyncRead for RelayStream {
     fn poll_read(
@@ -673,6 +754,7 @@ impl RelayOwner {
                                     let size = endpoint.output.pop_front().unwrap().size;
                                     endpoint.output_bytes -= size;
                                     self.handle.counters.send.fetch_sub(size, Ordering::SeqCst);
+                                    endpoint.drained.notify_waiters();
                                 }
                             }
                         }
@@ -727,6 +809,7 @@ impl RelayOwner {
                     output_bytes: 0,
                     reader: AtomicWaker::new(),
                     closer: AtomicWaker::new(),
+                    drained: Arc::new(Notify::new()),
                 }));
                 state.channels.insert(id.to_owned(), endpoint.clone());
                 let stream = RelayStream {
