@@ -903,11 +903,15 @@ function createReferenceDomainsBackend({
                     generation: svc.generation,
                   },
                 });
+              } else if (req.method === "host.shellSettings.read") {
+                sendRes({
+                  sourceId: hostId,
+                });
               } else if (req.method === "remote.read") {
                 sendRes({
                   revision: remoteRevision,
                   owner: remoteOwner,
-                  sourceId: remoteOwner ? "harness" : null,
+                  sourceId: remoteOwner ? hostId : null,
                   config: remoteConfig,
                 });
               } else if (req.method === "remote.replace") {

@@ -1989,6 +1989,13 @@ export function createRealHostBackend(options = {}) {
           return null;
         };
 
+        // Ensure the initial Host generation is booted and accepting local UDS requests before `prepare()` returns
+        // so `warmDurationMs` measures warm contract execution rather than cold binary startup.
+        const initialReadyConn = await connectLocalHostUds(home, [], 15000, {
+          abortCheck: checkChildAlive,
+        });
+        initialReadyConn.close();
+
         return {
           backendMode: "product",
           binarySha256: sha256Hex(await readFile(bins.coreBinary)),
@@ -2509,7 +2516,13 @@ async function runHostLoopbackSurface(env, projectA) {
 
 async function configureHostRemoteRelay(local, relay) {
   const { createIdentity, identityId } = await loadRemoteRelayDeps();
-  const sourceId = `harness-${randomUUID()}`;
+  const { sourceId } = await local.request("host.shellSettings.read", {
+    expectedGeneration: local.generation,
+  });
+  assert.ok(
+    typeof sourceId === "string" && sourceId.length > 0,
+    "Host host.shellSettings.read must return a non-empty sourceId",
+  );
   let saved = await local.request("remote.read", {});
   if (saved.owner !== "native") {
     if (!saved.config) {
@@ -2535,12 +2548,16 @@ async function configureHostRemoteRelay(local, relay) {
     });
   }
   const control = async (request) => {
-    return local.request("remote.gateway.control", {
-      requestId: randomUUID(),
-      expectedGeneration: local.generation,
-      sourceId,
-      request,
-    });
+    return local.request(
+      "remote.gateway.control",
+      {
+        requestId: randomUUID(),
+        expectedGeneration: local.generation,
+        sourceId,
+        request,
+      },
+      15000,
+    );
   };
   await control({
     operation: "enable",
@@ -2557,15 +2574,26 @@ async function configureHostRemoteRelay(local, relay) {
     sourceId,
     room: latest.config.room,
     hostPeerId: identityId(latest.config.identity),
-    control,
   };
 }
 
-async function runRelayGatewaySurface(env, projectA, projectB) {
+async function runRelayGatewaySurface(env, projectA, projectB, preconfiguredRemote = null) {
   const probes = [];
   const local = await env.connectLocal();
   try {
-    const remoteAdmin = await configureHostRemoteRelay(local, env.relay);
+    const remoteMeta = preconfiguredRemote ?? (await configureHostRemoteRelay(local, env.relay));
+    const control = (request) =>
+      local.request(
+        "remote.gateway.control",
+        {
+          requestId: randomUUID(),
+          expectedGeneration: local.generation,
+          sourceId: remoteMeta.sourceId,
+          request,
+        },
+        15000,
+      );
+    const remoteAdmin = { ...remoteMeta, control };
     const pairInvite = async () => {
       const paired = await remoteAdmin.control({ operation: "pair", transport: "relay" });
       return new URLSearchParams(new URL(paired.payload).hash.slice(1)).get("invite");
@@ -3671,6 +3699,7 @@ export async function runLegacyElectronCoexistenceSurface(
 function buildLoopbackSlotTransportAdapter(wsClient) {
   const openSubs = new Set();
   const handlers = new Map();
+  const pendingUnsubscribes = new Set();
   wsClient.ws.on("message", (raw) => {
     try {
       const msg = JSON.parse(raw.toString("utf8"));
@@ -3689,10 +3718,17 @@ function buildLoopbackSlotTransportAdapter(wsClient) {
       handlers.set(res.subscriptionId, onDelta);
       return res;
     },
-    async unsubscribe(subscriptionId) {
+    unsubscribe(subscriptionId) {
       handlers.delete(subscriptionId);
       openSubs.delete(subscriptionId);
-      return wsClient.call("domain.unsubscribe", { subscriptionId });
+      const pending = wsClient
+        .call("domain.unsubscribe", { subscriptionId })
+        .finally(() => pendingUnsubscribes.delete(pending));
+      pendingUnsubscribes.add(pending);
+      return pending;
+    },
+    async flushPending() {
+      await Promise.allSettled([...pendingUnsubscribes]);
     },
     isSubscriptionOpen(subscriptionId) {
       return openSubs.has(subscriptionId);
@@ -3729,13 +3765,15 @@ export async function runDomainContractHarness(options = {}) {
   const backendMode = backend.backendMode === "product" ? "product" : "reference_fixture";
   const env = await backend.prepare();
   env.backendMode = backendMode;
-  const warmStarted = performance.now();
+  let warmStarted = performance.now();
+  let warmDurationMs = 0;
   const surfacesReport = {};
 
   try {
     const localSetup = await env.connectLocal();
     const projectA = "domain-proj-a";
     const projectB = "domain-proj-b";
+    let preconfiguredRemote = null;
     try {
       for (const [pid, wsDir, isDefault] of [
         [projectA, env.workspaceA, true],
@@ -3753,19 +3791,30 @@ export async function runDomainContractHarness(options = {}) {
           },
         });
       }
+      if (selectedSurfaces.includes("relay")) {
+        preconfiguredRemote = await configureHostRemoteRelay(localSetup, env.relay);
+      }
     } finally {
       localSetup.close();
     }
+
+    warmStarted = performance.now();
 
     if (selectedSurfaces.includes("host")) {
       surfacesReport.host = await runHostLoopbackSurface(env, projectA);
     }
     if (selectedSurfaces.includes("relay")) {
-      surfacesReport.relay = await runRelayGatewaySurface(env, projectA, projectB);
+      surfacesReport.relay = await runRelayGatewaySurface(
+        env,
+        projectA,
+        projectB,
+        preconfiguredRemote,
+      );
     }
     if (selectedSurfaces.includes("nsh_slot")) {
       const slotLocal = await env.connectLocal();
       let slotWs = null;
+      let slotTransport = null;
       try {
         const ticket = await slotLocal.request("web.ticket", {
           ownerNonce: slotLocal.ownerNonce,
@@ -3776,19 +3825,20 @@ export async function runDomainContractHarness(options = {}) {
         if (!slotWs.negotiated.negotiatedCapabilities.includes("domainsV1")) {
           throw new Error("Host Loopback WS did not negotiate domainsV1 for nsh_slot probe");
         }
-        surfacesReport.nsh_slot = await runHeadlessNshSlotProbes(
-          buildLoopbackSlotTransportAdapter(slotWs),
-          {
-            projectA,
-            projectB,
-            repoRoot,
-            backendMode,
-            productSlotModulePath: options.productSlotModulePath ?? null,
-            allowReferenceSlotFixture: backendMode !== "product",
-            allowUnverifiedMissingProduct: options.allowUnverifiedMissingProduct === true,
-          },
-        );
+        slotTransport = buildLoopbackSlotTransportAdapter(slotWs);
+        surfacesReport.nsh_slot = await runHeadlessNshSlotProbes(slotTransport, {
+          projectA,
+          projectB,
+          repoRoot,
+          backendMode,
+          productSlotModulePath: options.productSlotModulePath ?? null,
+          allowReferenceSlotFixture: backendMode !== "product",
+          allowUnverifiedMissingProduct: options.allowUnverifiedMissingProduct === true,
+        });
       } finally {
+        if (slotTransport) {
+          await slotTransport.flushPending().catch(() => {});
+        }
         slotWs?.close();
         slotLocal.close();
       }
@@ -3807,11 +3857,11 @@ export async function runDomainContractHarness(options = {}) {
         },
       );
     }
+    warmDurationMs = Math.round(performance.now() - warmStarted);
   } finally {
     await env.close();
   }
 
-  const warmDurationMs = Math.round(performance.now() - warmStarted);
   const totalDurationMs = Math.round(performance.now() - totalStarted);
 
   if (options.requireProductReceipt && backendMode !== "product") {
