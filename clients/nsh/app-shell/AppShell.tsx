@@ -508,6 +508,9 @@ export function createThreadPersistenceStore(
       const prev = ensureDraftChain(key, projectId, threadId);
       // 无论组件是否已卸载，所有正文/附件/引用变更都串联在按线程持久链上，合并完再落盘。
       const next = prev.then(async (current) => {
+        if (mutation.kind === "set_attachments" && mutation.current && !mutation.current()) {
+          return current ?? {text:"", revision:0};
+        }
         const updated = applyThreadDraftMutation(current, mutation);
         // 发送前必须先持久化原命令号，失败时保持原稿和串行链可用。
         if (
@@ -525,10 +528,9 @@ export function createThreadPersistenceStore(
         memoryDrafts.set(key, updated);
         return updated;
       });
-      draftChains.set(
-        key,
-        next.catch(() => prev),
-      );
+      const tail = next.catch(() => prev);
+      draftChains.set(key, tail);
+      void tail.then(() => { if (draftChains.get(key) === tail) draftChains.delete(key); });
       return track(next);
     },
   };
@@ -760,6 +762,7 @@ export function AppShell(props: AppShellProps) {
   let confirmedFork: { target: Target; nav: number; serviceGeneration: string } | undefined;
   let nextChatInstanceId = 0;
   let activeChatInstanceId = 0;
+  let composerMountGen = 0;
   let activateBrowser: (() => Promise<boolean>) | undefined;
   let browserActivation: Promise<boolean> | undefined;
   const browserConnecting = signal(false);
@@ -3241,6 +3244,7 @@ export function AppShell(props: AppShellProps) {
                 if (activeChatInstanceId === chatInstanceId) activateBrowser = activate;
               }}
               onComposerObserver={(handle) => {
+                if (activeChatInstanceId === chatInstanceId) composerMountGen++;
                 if (handle && activeChatInstanceId === chatInstanceId)
                   activeComposer = { instance: chatInstanceId, key: keyOf(target), handle };
                 else if (!handle && activeComposer?.instance === chatInstanceId)
@@ -3710,6 +3714,19 @@ export function AppShell(props: AppShellProps) {
                 </View>
                 ) : (
                   <BrowserSlot
+                    reveal={() => void showBrowser()}
+                    preparePick={() => {
+                      const owner = activeComposer, target = active(), mount = composerMountGen;
+                      if (!owner || !target || owner.key !== keyOf(target) || owner.instance !== activeChatInstanceId) return;
+                      return async (png, citation, viewCurrent) => {
+                        const current = () => viewCurrent() && mount === composerMountGen && activeComposer === owner &&
+                          activeChatInstanceId === owner.instance && !!active() && owner.key === keyOf(active()!);
+                        if (!current()) return false;
+                        const {x,y,width,height} = citation.rect;
+                        const rect = Math.max(0,Math.floor(x))+","+Math.max(0,Math.floor(y))+" "+Math.ceil(width)+"×"+Math.ceil(height);
+                        return await owner.handle.attachBrowserPick?.(png,{...citation,rect},current) ?? false;
+                      };
+                    }}
                     projectId={() => active()?.projectId ?? null}
                     serviceGeneration={currentSlotServiceGeneration}
                     visible={() => inspectorOpen() && browserOpen() && surfaceOwner() === "chat" && !draftTarget()}
