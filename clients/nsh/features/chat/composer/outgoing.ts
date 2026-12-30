@@ -1,7 +1,8 @@
 import {
-  acceptedDraft, captureSteer, draftTarget, enqueueDraft, nextDraft, retryFailedDraft, settleDraft,
+  acceptedDraft, activeDraftStop, captureSteer, draftTarget, enqueueDraft, nextDraft, retryFailedDraft, settleDraft,
   type AcceptedDraft, type OutgoingDraft,
 } from "../../../../client-ts/src/composer-session/index.ts";
+import type { RemoteCommandResult } from "../../../../client-ts/generated/host-protocol";
 import type { Attachment, ReadingSnapshot, ReceiptCheckResult } from "../types";
 import type { Message } from "./controller";
 
@@ -18,7 +19,95 @@ export function threadOutbox(key: string) {
   return owner;
 }
 
-class ThreadOutbox {
+export class ThreadOutbox {
+  private stop?: { turnId: string; commandId?: string; unknown?: boolean };
+  private terminal = new Set<string>();
+  private direct?: { requestId: string; stopOnAcceptance?: boolean };
+  private stopError?: string;
+
+  takeStopError() {
+    const message = this.stopError;
+    this.stopError = undefined;
+    return message;
+  }
+
+  beginDirect(requestId: string) {
+    this.direct = { requestId };
+    this.publish(this.rows);
+  }
+  endDirect(requestId: string) {
+    if (this.direct?.requestId !== requestId) return;
+    this.direct = undefined;
+    this.publish(this.rows);
+  }
+  get pendingStart() {
+    return this.direct ?? this.activeRow;
+  }
+  private get activeRow() {
+    return this.rows.find(row => !row.steer && (row.status === "active" || row.status === "unknown"));
+  }
+  get stoppingTurn() {
+    return this.stop?.turnId;
+  }
+  get unknownStop() {
+    return this.stop?.unknown ? this.stop : undefined;
+  }
+  turnStoppingSnapshot() {
+    return Boolean(this.stop || this.pendingStart?.stopOnAcceptance);
+  }
+  requestStop(turnId?: string) {
+    if (this.turnStoppingSnapshot()) return;
+    this.stopError = undefined;
+    if (turnId) {
+      if (this.terminal.has(turnId)) return;
+      this.stop = { turnId };
+      this.publish(this.rows);
+      return;
+    }
+    if (this.direct) {
+      this.direct.stopOnAcceptance = true;
+      this.publish(this.rows);
+      return;
+    }
+    const job = this.activeRow;
+    if (!job) return;
+    const marked = activeDraftStop(this.rows, job.requestId, job.id);
+    if (marked) this.publish(marked);
+    else if (job.status === "unknown") this.publish(this.rows.map(row =>
+      row === job ? { ...row, stopOnAcceptance: true } : row));
+  }
+  started(draftId: string, turnId: string, stop = false) {
+    if (this.terminal.has(turnId)) return this.publish(this.rows);
+    this.prior = { draftId, turnId };
+    if (stop) this.stop = { turnId };
+    this.publish(this.rows);
+  }
+  dispatchStop(interrupt: (turn: string, commandId: string) => Promise<void>) {
+    const stop = this.stop;
+    if (!stop || stop.commandId) return;
+    const id = crypto.randomUUID();
+    stop.commandId = id;
+    void interrupt(stop.turnId, id).catch(cause => {
+      if (this.stop !== stop) return;
+      if (cause?.notDispatched === true || (cause?.submissionUnknown === false && cause.commandId === id))
+        this.stop = undefined;
+      else stop.unknown = true;
+      this.stopError = cause instanceof Error ? cause.message : String(cause);
+      this.publish(this.rows);
+    });
+  }
+  async checkStop(threadId: string, read: (id: string) => Promise<unknown>) {
+    const stop = this.unknownStop;
+    if (!stop?.commandId) return;
+    const r = await read(stop.commandId) as RemoteCommandResult | undefined;
+    if (this.stop !== stop || r?.commandId !== stop.commandId || r.method !== "turn.stop" ||
+        r.target?.threadId !== threadId || r.target.expectedTurnId !== stop.turnId || r.submissionUnknown !== false) return;
+    if (r.admissionState === "rejected") this.stop = undefined;
+    else if (r.admissionState === "accepted") stop.unknown = false;
+    else return;
+    this.stopError = undefined;
+    this.publish(this.rows);
+  }
   rows: readonly Row[] = [];
   private prior?: AcceptedDraft;
   private steeredTurn?: string;
@@ -34,17 +123,32 @@ class ThreadOutbox {
   }
   private publish(rows: readonly Row[]) {
     this.rows = rows;
+    if (!this.pendingStart) this.terminal.clear();
     for (const update of this.listeners) update();
   }
   project(snapshot: ReadingSnapshot) {
-    if (this.prior && snapshot.turns.some(t => t.id === this.prior?.turnId && t.status !== "inProgress"))
-      this.prior = undefined;
+    const prior = this.prior, stop = this.stop;
+    if (snapshot.freshness === "fresh") {
+      const terminal = (id: string) => snapshot.turns.some(t => t.id === id &&
+        ["completed", "failed", "interrupted"].includes(t.status));
+      // 仅在等待首发回执时需要识别抢先到达的终态，不为每个历史会话保留整份轮次索引。
+      if (this.pendingStart) {
+        for (const t of snapshot.turns) {
+          if (["completed", "failed", "interrupted"].includes(t.status)) this.terminal.add(t.id);
+        }
+      } else this.terminal.clear();
+      if (prior && terminal(prior.turnId)) this.prior = undefined;
+      if (stop && terminal(stop.turnId)) {
+        this.stop = undefined;
+        this.stopError = undefined;
+      }
+    }
     const queue = snapshot.desktop?.queue;
     const remaining = this.rows.filter(row => !row.queueItemId || !(
       queue?.items.some(item => item.id === row.queueItemId) ||
       snapshot.turns.some(turn => turn.items.some(item => "queueItemId" in item && item.queueItemId === row.queueItemId))
     ));
-    if (remaining.length !== this.rows.length) this.publish(remaining);
+    if (remaining.length !== this.rows.length || prior !== this.prior || stop !== this.stop) this.publish(remaining);
   }
   enqueue(message: Message, revision: number, steer: boolean, running?: string) {
     const { text, attachments, draftRevision, conversationQuotes } = message;
@@ -55,6 +159,7 @@ class ThreadOutbox {
     }));
   }
   take(running?: string) {
+    if (this.turnStoppingSnapshot()) return;
     const row = nextDraft(this.rows);
     if (!row) return;
     const target = draftTarget(row, running, this.prior);
@@ -80,12 +185,23 @@ class ThreadOutbox {
   accept(id: string, result: Admission) {
     const job = this.rows.find(row => row.id === id);
     if (!job) return;
-    this.prior = acceptedDraft(job, this.steeredTurn, result) ?? this.prior;
+    const accepted = acceptedDraft(job, this.steeredTurn, result);
+    if (accepted && !this.terminal.has(accepted.turnId)) {
+      this.prior = accepted;
+      if (job.stopOnAcceptance) this.stop = { turnId: accepted.turnId };
+    }
     this.publish(result.queueItemId
       ? settleDraft(this.rows, id, "queued", { queueItemId: result.queueItemId })
       : this.rows.filter(row => row.id !== id));
   }
   reconcile(requestId: string, result: ReceiptCheckResult) {
+    if (this.direct?.requestId === requestId && result.outcome !== "stillUnknown") {
+      const stop = this.direct.stopOnAcceptance;
+      this.direct = undefined;
+      if (result.outcome === "accepted" && result.turnId) this.started(requestId, result.turnId, stop);
+      else this.publish(this.rows);
+      return;
+    }
     const job = this.rows.find(row => row.requestId === requestId && (row.status === "active" || row.status === "unknown"));
     if (!job) return;
     if (result.outcome === "accepted") this.accept(job.id, result);

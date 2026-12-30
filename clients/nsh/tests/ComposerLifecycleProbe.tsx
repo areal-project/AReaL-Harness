@@ -8,6 +8,15 @@ import { COMPOSER_PROJECT, createActiveComposerFixture } from "./visual/composer
 
 const fixture = createActiveComposerFixture({ threadId: "meter", running: true });
 const read = fixture.host.workbenchRead!;
+const event = signal("");
+const actions = fixture.host.actions!;
+fixture.host.actions = id => ({ ...actions(id), interrupt: async turn => { event.set("stop:" + turn); } });
+const write = fixture.host.workbenchWrite!;
+fixture.host.workbenchWrite = async <T,>(...args: Parameters<typeof write>) => {
+  const request = args[1].request as { expectedTurnId: string; expectedConfigRevision: number };
+  event.set([args[1].command, request.expectedTurnId, request.expectedConfigRevision].join(":"));
+  return { ...await write<T>(...args), receipt: { requestId: args[2].commandId, threadId: "meter", turn: { id: "resumed" } } as T };
+};
 const reads = signal(0);
 const opens = signal(0);
 const openThread = fixture.host.openThread;
@@ -48,6 +57,10 @@ mount(() => {
     <Window id="main" title="Composer lifecycle" defaultSize={{ width: 1120, height: 860 }}>
       <View style={{ flex: 1 }}>
         <View style={{ flexDirection: "row", gap: 4 }}>
+          <Text>{event}</Text>
+          <Button testID="paused" onPress={() => fixture.patch({
+            turns: [{ id: "turn-c-running", head: { id: "turn-c-running", status: "interrupted", interruption: "userPause" }, items: [] }],
+          })}>Pause</Button>
           <Text>{() => "reads:" + reads()}</Text>
           <Text>{() => "opens:" + opens()}</Text>
           <Button testID="inspect" onPress={() => releaseInspect?.()}>Inspect</Button>

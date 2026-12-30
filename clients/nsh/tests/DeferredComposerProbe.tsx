@@ -131,6 +131,8 @@ function chat(id: string) {
                       return { commandId: request, receiptSequence: 4, outcome: "cancelled" };
                   },
               };
+    const actions = host.actions!;
+    host.actions = owner => ({ ...actions(owner), async interrupt(turn) { record("stopped/" + turn); } });
     const control = host.composerControl!;
     host.composerControl = async (...args) => {
         record("live-control");

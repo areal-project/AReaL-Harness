@@ -3454,6 +3454,7 @@ export function AppShell(props: AppShellProps) {
             return (
               <DraftComposerView
                 host={host}
+                healthyConnection={() => connectionPhase() === "connected" ? connection : undefined}
                 project={currentDraft.project}
                 currentGeneration={() => {
                   const id = currentDraft.project.projectId;

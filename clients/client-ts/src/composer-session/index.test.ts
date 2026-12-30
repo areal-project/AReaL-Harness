@@ -1,6 +1,6 @@
 import { transportError } from "../host-errors/transport.ts";
 import {
-  creationNotice, firstMessagePreview, previewEditor, previewMatches, nonGitFolder, selectWorktree,
+  creationMissing, creationNotice, firstMessagePreview, previewEditor, previewMatches, nonGitFolder, selectWorktree,
   activeDraftStop, specificStopTarget, composerReceipt, isConfirmedDefiniteRejection,
   nextDraft, nextUnknownRequest, pendingDraftStop, recoveredComposerOutcome,
   retryFailedDraft, unprojectedStopTarget, recoverableSendId, type OutgoingDraft,
@@ -203,4 +203,16 @@ test("a steer burst follows only its originating draft, including idle fallback"
   equal(draftTarget(follow, undefined, fallback)?.mode, "queue");
   equal(acceptedDraft(follow, "T", { turnId: "B", messageId: "u" }), undefined);
   equal(acceptedDraft(follow, "T", { queueItemId: "q" }), undefined);
+});
+
+test("a negative create lookup must be bare and on a new healthy connection", () => {
+  const miss = { commandId: "create", admissionState: "notFound", submissionUnknown: true };
+  equal(creationMissing(miss, "create", "a", "b"), true);
+  equal(creationMissing({ ...miss, submissionUnknown: false }, "create", "a", "b"), true);
+  equal(creationMissing({ ...miss, submissionUnknown: false }, "create", "a", "a"), false);
+  equal(creationMissing(miss, "create", "a", "a"), false);
+  equal(creationMissing(miss, "create", "a"), false);
+  equal(creationMissing(miss, "other", "a", "b"), false);
+  for (const extra of [{ threadId: "existing" }, { operationId: "op" }, { admissionState: "unknown" }])
+    equal(creationMissing({ ...miss, ...extra }, "create", "a", "b"), false);
 });

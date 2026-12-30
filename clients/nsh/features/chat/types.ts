@@ -433,6 +433,7 @@ export type ChatHostAdapter = {
     isCurrent?: () => boolean,
   ): Promise<{ connectionId: string; serviceGeneration: string }>;
   readFrozenReceipt?(projectId: string, commandId: string): Promise<unknown>;
+  interruptAccepted?(projectId: string, threadId: string, serviceGeneration: string, expectedTurnId: string, commandId: string): Promise<void>;
   openThread(
     projectId: string,
     threadId: string,
@@ -812,7 +813,7 @@ export type SessionActions = {
   decisionReceipt(commandId: string, target: Target): Promise<"accepted" | "rejected" | "unknown">;
   history(cursor: string, sequence: number): Promise<HistoryPage>;
   fragment(cursor: string, sequence: number): Promise<HistoryFragmentPage>;
-  interrupt(expectedTurnId: string): Promise<void>;
+  interrupt(expectedTurnId: string, commandId?: string): Promise<void>;
   review(target: Target): Promise<Review>;
   denyPending?(target: Target, argumentsDigest: string, commandId: string): Promise<void>;
   respond(review: Review, answer: Answer, commandId?: string): Promise<void>;

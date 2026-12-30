@@ -87,8 +87,10 @@ async function transport(t, ticket = {}, options, handshake = hello, replyError,
       async close() {
         deliver(null);
       },
+      get closeCode() { return options?.closeCode ?? null; },
       write(raw) {
         const frame = JSON.parse(raw);
+        if (frame.method === "session.create" && options?.failCreate) throw Error("socket closed");
         if (frame.method === "session.sendDeferred" && options?.failWrite) throw Error("closed");
         return this.respond(frame);
       },
@@ -1156,3 +1158,70 @@ for (const native of [false, true]) {
     await assert.rejects(pending, /Session changed/);
   });
 }
+
+for (const failure of ["closed transport", "closed socket", "sync write failure"]) {
+  test("session.create before dispatch is definite on " + failure, async t => {
+    const { host, frames } = await transport(t, {}, {
+      failCreate: failure === "sync write failure", closeCode: failure === "closed socket" ? 1006 : null,
+    });
+    if (failure === "closed transport") host.close();
+    await assert.rejects(host.command("session.create", context), error => {
+      assert.equal(error.submissionUnknown, false);
+      assert.equal(error.notDispatched, true);
+      assert.equal(error.clientCode, "DISCONNECTED");
+      assert.equal(error.transportError, error.message);
+      return true;
+    });
+    assert.deepEqual(frames, []);
+  });
+}
+
+test("session.create allows Host refresh without extending ordinary writes", async t => {
+  const { host } = await transport(t);
+  const timer = t.mock.method(globalThis, "setTimeout");
+  await host.command("session.create", context);
+  await host.openThread(context.projectId, "thread");
+  await host.command("turn.stop", { threadId: "thread", expectedTurnId: "a" });
+  assert.deepEqual(timer.mock.calls.map(c => c.arguments[1]).filter(ms => ms >= 30000), [45000, 30000, 30000]);
+});
+
+test("a same-socket timeout retains creation and restores first and later input only on a confirmed reconnect miss", async () => {
+  let connectionId = "first";
+  let fail;
+  const model = { providerId: "provider", modelId: "model" };
+  const host = {
+    authority: () => ({ hostId: "timeout", principal: "owner" }),
+    connectionIdentity: () => ({ connectionId, generation: "gateway" }),
+    command: () => new Promise((_, reject) => { fail = reject; }),
+    readFrozenReceipt: async (_, commandId) => ({ commandId, admissionState: "notFound", submissionUnknown: true }),
+  };
+  const draft = new DraftComposer(host, context, "/root");
+  draft.change({ text: "first", model, permission: "autoReview" });
+  const sending = draft.submit({ ...context, features: { permissionPresets: true }, models: [{ ...model, available: true }] });
+  draft.change({ text: "second" });
+  fail(Object.assign(Error("timeout"), { clientCode: "TIMEOUT", submissionUnknown: true }));
+  await assert.rejects(sending, /timeout/);
+  await draft.check();
+  assert.equal(draft.phase, "unknown");
+  connectionId = "second";
+  await draft.check();
+  assert.equal(draft.phase, "editing");
+  assert.equal(draft.editor.text, "first\n\nsecond");
+  assert.equal(draft.submissions.pending, undefined);
+});
+
+test("the first accepted turn can be stopped before session.open, with a schema-valid pinned target", async t => {
+  const { host, frames } = await transport(t, {}, undefined, hello, undefined, undefined, frame => {
+    if (frame.method === "turn.stop") return {
+      commandId: frame.commandId, method: frame.method, admissionState: "accepted",
+      submissionUnknown: false, target: frame.params,
+    };
+  });
+  const commandId = crypto.randomUUID();
+  await host.interruptAccepted(context.projectId, "new", context.serviceGeneration, "original", commandId);
+  assert.equal(frames.length, 1);
+  checkFrame(frames[0], "turn.stop");
+  assert.equal(frames[0].commandId, commandId);
+  assert.deepEqual(frames[0].context, context);
+  assert.deepEqual(frames[0].params, { threadId: "new", expectedTurnId: "original" });
+});

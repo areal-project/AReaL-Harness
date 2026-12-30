@@ -26,13 +26,21 @@ export function sessionActions(
   async function admit(method: string, params: Fields) {
     const result = await command<{
       admissionState: string;
+      commandId?: string;
+      method?: string;
+      target?: { threadId?: string; expectedTurnId?: string };
       submissionUnknown?: boolean;
       error?: { code: string };
     }>(method, { threadId, ...params });
+    if (method === "turn.stop" && params.commandId &&
+        (result.commandId !== params.commandId || result.method !== method ||
+         result.target?.threadId !== threadId || result.target.expectedTurnId !== params.expectedTurnId))
+      throw Error("UNKNOWN");
     if (result.admissionState !== "accepted" || result.submissionUnknown !== false)
       throw Object.assign(
         Error(result.submissionUnknown ? "UNKNOWN" : (result.error?.code ?? "UNKNOWN")),
         {
+          commandId: result.commandId,
           submissionUnknown:
             result.submissionUnknown !== false || result.admissionState !== "rejected",
         },
@@ -70,7 +78,7 @@ export function sessionActions(
     ...detailReads(owner, query, readPage<HistoryFragmentPage>),
     history: readPage<HistoryPage>,
     fragment: readPage<HistoryFragmentPage>,
-    interrupt: (expectedTurnId) => admit("turn.stop", { expectedTurnId }),
+    interrupt: (expectedTurnId, commandId) => admit("turn.stop", { expectedTurnId, ...(commandId && { commandId }) }),
     async review({ turnId, interactionId }) {
       const target = { turnId, interactionId };
       const key = reviewKey(target);

@@ -76,3 +76,11 @@ export function composerReceipt(p: Submission, r: unknown) {
     return;
   return "accepted";
 }
+
+// command.read 未找到日志只说明读取时尚未准入。同一连接的原请求仍可能在等待 Host 刷新。
+export function creationMissing(receipt: unknown, commandId: string, original?: string, current?: string) {
+  return Boolean(original && current && original !== current && isPlainObject(receipt) &&
+    ownProp(receipt, "commandId") === commandId && ownProp(receipt, "admissionState") === "notFound" &&
+    typeof ownProp(receipt, "submissionUnknown") === "boolean" &&
+    Object.keys(receipt).every(key => ["commandId", "admissionState", "submissionUnknown"].includes(key)));
+}

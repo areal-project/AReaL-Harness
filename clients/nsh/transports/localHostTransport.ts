@@ -84,6 +84,13 @@ export function prepareDesktopCommandWriteParams(
   };
 }
 
+function unsentCreation(cause: unknown) {
+  const message = cause instanceof Error ? cause.message : "Host unavailable";
+  return Object.assign(transportError("HOST_CONNECTION_CLOSED", message, "beforeSend"), {
+    submissionUnknown: false, transportError: message,
+  });
+}
+
 export function interpretDesktopCommandWriteResponse<T = Record<string, unknown>>(
   raw: unknown,
   commandId: string,
@@ -200,7 +207,7 @@ export function chatWriteCapabilities(
   };
 }
 
-type Socket = Pick<Awaited<ReturnType<typeof connect>>, "write" | "read" | "close">;
+type Socket = Pick<Awaited<ReturnType<typeof connect>>, "write" | "read" | "close"> & { readonly closeCode?: number | null };
 type OpenSocket = (...args: Parameters<typeof connect>) => Promise<Socket>;
 type Fields = Record<string, unknown>;
 
@@ -270,7 +277,8 @@ export function createOrdinaryHostWsAdapter(
   let eventsTimer: ReturnType<typeof setTimeout> | undefined;
   let stopMonitor: ReturnType<typeof hostStopMonitor> | undefined;
   let stopListener: ((state: string) => void) | undefined;
-  const rpcTimeoutMs = options?.rpcTimeoutMs ?? 30000;
+  // refresh_gui may itself take 30 seconds before creation admission.
+  const rpcTimeoutMs = (method: string) => options?.rpcTimeoutMs ?? (method === "session.create" ? 45_000 : 30_000);
   const shellRecoveryDelayMs = options?.shellRecoveryDelayMs ?? 150;
   let browser: Viewport | undefined;
   // 断连只记当前页的订阅地址。旧像素、控制权、导航和标签列表不得跨连接复用。
@@ -575,7 +583,7 @@ export function createOrdinaryHostWsAdapter(
             });
           }
           reject(transportError("HOST_REQUEST_TIMEOUT", `Host timeout (${method})`, phase));
-        }, rpcTimeoutMs);
+        }, rpcTimeoutMs(method));
         const done = () => {
           clearTimeout(timer);
           pending.delete(id);
@@ -637,12 +645,15 @@ export function createOrdinaryHostWsAdapter(
           },
         });
         try {
-          if (closed || socket !== ws) throw preDispatchError("Host unavailable");
+          if (closed || socket !== ws || (method === "session.create" && ws.closeCode != null))
+            throw preDispatchError("Host unavailable");
           void ws.write(JSON.stringify({ version: 1, id, method, params, ...extra })).catch(() => {
             pending.get(id)?.reject(Error("Host communication failed. Try again."));
           });
         } catch (error) {
-          pending.get(id)?.reject(method === "session.sendDeferred" || method === "command.cancel" ? notSent() : error instanceof Error ? error : Error("Host unavailable"));
+          pending.get(id)?.reject(method === "session.create" ? unsentCreation(error) :
+            method === "session.sendDeferred" || method === "command.cancel" ? notSent() :
+              error instanceof Error ? error : Error("Host unavailable"));
         }
       });
     }
@@ -1137,7 +1148,7 @@ export function createOrdinaryHostWsAdapter(
     const ownsTarget = () => selected === target || (!write && method === "session.history" &&
       !!target && fields.subscriptionId === target.subscriptionId && watched.get(target.subscriptionId) === target);
     if (!active || closed || socket !== active.ws || !ownsTarget() || !authority)
-      throw preDispatchError("Host unavailable");
+      throw method === "session.create" ? unsentCreation(Error("Host unavailable")) : preDispatchError("Host unavailable");
     const { projectId = target?.projectId, serviceGeneration, commandId, ...params } = fields;
     const create = method === "session.create";
     const generation =
@@ -1453,6 +1464,21 @@ export function createOrdinaryHostWsAdapter(
       )
         throw preDispatchError("RESYNC_REQUIRED");
       return { connectionId: active.connectionId, serviceGeneration };
+    },
+    async interruptAccepted(projectId, threadId, serviceGeneration, expectedTurnId, commandId) {
+      // 建会首发和延迟发送可能先于 session.open 返回确切的轮次。
+      const active = current && await current;
+      if (!active || closed || socket !== active.ws || !authority?.capabilities.canInterrupt ||
+          !active.permitted("turn.stop")) throw preDispatchError("Stop unavailable");
+      resolveServiceGeneration(projectId, serviceGeneration);
+      const result = await active.rpc<RemoteCommandResult>("turn.stop", { threadId, expectedTurnId }, {
+        commandId, context: { projectId, serviceGeneration, gatewayGeneration: active.generation, grantRevision: 0 },
+      });
+      if (result.commandId !== commandId || result.method !== "turn.stop" || result.submissionUnknown !== false ||
+          result.target?.threadId !== threadId || result.target.expectedTurnId !== expectedTurnId) throw Error("UNKNOWN");
+      if (result.admissionState !== "accepted") throw Object.assign(Error(result.error?.code ?? "UNKNOWN"), {
+        commandId, submissionUnknown: result.admissionState !== "rejected",
+      });
     },
     async readFrozenReceipt(projectId, commandId) {
       const active = await ready();
