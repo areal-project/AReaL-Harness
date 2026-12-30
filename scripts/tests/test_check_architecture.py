@@ -173,6 +173,24 @@ class ArchitectureTests(unittest.TestCase):
                 2,
             ),
             (
+                "clients/nsh/features/notes/native_leak.tsx",
+                'import { SessionBridge } from "areal-nsh-native";',
+                "nsh-feature-isolation",
+                1,
+            ),
+            (
+                "clients/nsh/features/notes/ext_leak.ts",
+                'import { ModeAWindow } from "../../ext/areal-nsh-native/modeA";',
+                "nsh-feature-isolation",
+                1,
+            ),
+            (
+                "clients/nsh/features/notes/transport_leak.ts",
+                'import { createOrdinaryHostWsAdapter } from "../../transports/localHostTransport";',
+                "nsh-feature-isolation",
+                1,
+            ),
+            (
                 "runtime/example/src/f.rs",
                 "use crate::model_strategy;",
                 "runtime-product-boundary",

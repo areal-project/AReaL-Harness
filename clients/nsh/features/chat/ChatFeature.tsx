@@ -7,7 +7,7 @@ import type { ReviewBatch } from "../diff/reviewComments";
 import { composerSuggestions } from "./composer/suggestions";
 import { browserCitationPrefix } from "./projection";
 import { statusText, tr } from "../../shared/i18n";
-import { SessionBridge } from "areal-nsh-native";
+import { SessionBridge } from "../../shared/sessionStateRuntime";
 import { SessionControls } from "./SessionControls";
 import {
   ComposerEffortPopoverPanel,
