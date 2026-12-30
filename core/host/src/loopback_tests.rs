@@ -5142,6 +5142,37 @@ async fn native_existing_turn_releases_on_drop_and_rejection_then_desktop_binds_
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn create_core_connection_errors_require_proof_of_non_admission() {
+    tokio::task::LocalSet::new().run_until(async {
+        let fixture = Fixture::start().await;
+        let host = &fixture.host;
+        register_runtime_project(host);
+        let local = super::super::gateway_owner::LocalSession::new(host.clone(), "local".into()).unwrap();
+        for code in ["CORE_UNAVAILABLE", "CORE_CONNECTION_TIMEOUT"] {
+            let command = uuid::Uuid::new_v4().to_string();
+            for (project, unknown) in [("project", false), ("project", true), ("missing", true)] {
+                let raw = json!({"method":"session.create", "commandId":command, "context":{"projectId":project}});
+                let error = anyhow::anyhow!(code);
+                let mut reply = loopback_error_with_host(Some(host), &raw, &error);
+                local.annotate_submission_rejection(&raw, &error, &mut reply).await;
+                assert_eq!(reply["code"], code);
+                assert_eq!(reply["submissionUnknown"], unknown, "{reply}");
+                assert_eq!(reply["commandId"], command);
+                if !unknown {
+                    let (revision, mut snapshot) = host.journal.native_snapshot("project").await.unwrap();
+                    snapshot["pending"].as_array_mut().unwrap().push(json!({
+                        "method":"areal/thread/start", "operationId":command, "params":{"requestId":command},
+                        "remote":{"hostId":host.identity.host_id,"devicePeerId":"local-desktop",
+                            "projectId":"project","method":"session.create","commandId":command}
+                    }));
+                    host.journal.native_replace("project", revision, snapshot).await.unwrap();
+                }
+            }
+        }
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn local_create_rejects_before_admission_with_matching_command() {
     tokio::task::LocalSet::new().run_until(async {
         let fixture = Fixture::start().await;

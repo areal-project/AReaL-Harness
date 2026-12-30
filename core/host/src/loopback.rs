@@ -276,8 +276,7 @@ impl Drop for ClientConnection {
             .sessions
             .borrow_mut()
             .remove(&self.connection);
-        self.host.clients.borrow_mut().remove(&self.connection);
-        self.host.changed();
+        self.host.disconnect_client(&self.connection);
         self.host
             .gateway
             .workbench
@@ -985,7 +984,7 @@ async fn connection(
         if let Some(mut accepted) = attempt.take() {
             accepted.1 = None;
         }
-        host.clients.borrow_mut().insert(connection.clone(), None);
+        host.connect_client(connection.clone(), None);
         let _guard = ClientConnection {
             host: host.clone(),
             connection: connection.clone(),
@@ -1043,9 +1042,7 @@ async fn connection(
     let connection_id = uuid::Uuid::new_v4().to_string();
     // 同一 WebSocket 连接上的 Query / Control / Mutation 会话共享 token_key，确保 reviewToken / cursor 可跨通道校验。
     let token_key = super::gateway_owner::LocalSession::random_token_key()?;
-    host.clients
-        .borrow_mut()
-        .insert(connection_id.clone(), None);
+    host.connect_client(connection_id.clone(), None);
     let surface_v2 = negotiated
         && hello.capabilities.iter().any(|c| c == "gui-write-v1")
         && device_id.is_none()

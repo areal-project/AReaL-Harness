@@ -41,6 +41,13 @@ async fn authenticated_service_ready_while_mcp_initialize_is_held() -> Result<()
             "startupTimeoutMs": 20000}}
     }))?;
     let stopping = tokio_util::sync::CancellationToken::new();
+    let events = root.join("startup.jsonl");
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_max_level(tracing::Level::INFO)
+        .with_writer(fs::File::create(&events)?)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
     let server = serve(
         Args {
             workspace: Some(workspace),
@@ -50,6 +57,7 @@ async fn authenticated_service_ready_while_mcp_initialize_is_held() -> Result<()
         },
         config.clone(),
         ExecutionSetup {
+            started: std::time::Instant::now(),
             model: reload::model(&config.model, &inputs, &config.data_dir, true)?,
             model_document: None,
             execution_error: None,
@@ -96,5 +104,32 @@ async fn authenticated_service_ready_while_mcp_initialize_is_held() -> Result<()
         }
     }
     assert!(!ready.exists());
+    let summaries = fs::read_to_string(events)?
+        .lines()
+        .map(serde_json::from_str::<serde_json::Value>)
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter(|event| event["fields"]["message"] == "Core listener ready")
+        .collect::<Vec<_>>();
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0]["level"], "INFO");
+    let fields = &summaries[0]["fields"];
+    let phases = [
+        "preflight_ms",
+        "engine_open_ms",
+        "skills_ms",
+        "models_ms",
+        "plugins_ms",
+        "default_model_recovery_ms",
+        "workgroup_ms",
+        "total_ms",
+    ];
+    for key in phases {
+        let elapsed = fields[key]
+            .as_f64()
+            .unwrap_or_else(|| panic!("missing {key}"));
+        assert!(elapsed >= 0. && elapsed <= fields["total_ms"].as_f64().unwrap());
+    }
+    assert_eq!(fields.as_object().unwrap().len(), phases.len() + 1);
     Ok(())
 }

@@ -1,6 +1,9 @@
 //! 自动休眠只回收执行实例，不改变用户调度意图。
 use super::*;
 use std::time::Instant;
+use tokio::time::Instant as Deadline;
+
+const RECONNECT_GRACE: Duration = Duration::from_secs(10);
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -13,7 +16,39 @@ impl Host {
     pub(super) fn has_external_clients(&self) -> bool {
         !self.clients.borrow().is_empty()
     }
+    pub(super) fn connect_client(&self, id: String, pid: Option<u32>) {
+        self.clients.borrow_mut().insert(id, pid);
+        if self.stop_admission.reconnect_until.take().is_some() {
+            self.changed();
+        }
+    }
+    pub(super) fn disconnect_client(&self, id: &str) {
+        self.clients.borrow_mut().remove(id);
+        if !self.has_external_clients() && self.stop_admission.release.borrow().is_some() {
+            self.start_reconnect_grace();
+        }
+        self.changed();
+    }
+    fn start_reconnect_grace(&self) {
+        let grace = RECONNECT_GRACE;
+        #[cfg(test)]
+        let grace = self.stop_admission.reconnect_grace.unwrap_or(grace);
+        self.stop_admission
+            .reconnect_until
+            .set(Some(Deadline::now() + grace));
+    }
+    pub(super) fn release_deadline(&self) -> Option<Deadline> {
+        self.stop_admission
+            .reconnect_until
+            .get()
+            .filter(|_| !self.has_external_clients())
+    }
+    fn reconnect_pending(&self) -> Option<Deadline> {
+        self.release_deadline()
+            .filter(|deadline| *deadline > Deadline::now())
+    }
     pub(super) fn retain_for_gui(&self) -> Result<()> {
+        self.stop_admission.reconnect_until.set(None);
         self.stop_admission.release.borrow_mut().take();
         Ok(())
     }
@@ -22,10 +57,14 @@ impl Host {
         self.admission()?;
         self.inventory()?;
         let (digest, _) = self.accepted(&input.request_id, "host.release", &input, "")?;
-        self.stop_admission
-            .release
-            .borrow_mut()
-            .get_or_insert_with(|| uuid::Uuid::new_v4().to_string());
+        if self.stop_admission.release.borrow().is_none() {
+            self.stop_admission
+                .release
+                .replace(Some(uuid::Uuid::new_v4().to_string()));
+            if !self.has_external_clients() {
+                self.start_reconnect_grace();
+            }
+        }
         self.save(&input.request_id, &digest, &json!({"version":VERSION,"requestId":input.request_id,"method":"host.release","hostId":self.identity.host_id,"generation":self.identity.generation,"state":"completed"}))?;
         self.changed();
         Ok(
@@ -60,7 +99,12 @@ pub(super) async fn release_unused(host: Rc<Host>) {
             }
             reported = reason;
         }
-        let delay = if transient_retries > 0 {
+        let delay = if let Some(deadline) = host
+            .release_deadline()
+            .filter(|_| reported == "reconnectGrace")
+        {
+            deadline.saturating_duration_since(Deadline::now())
+        } else if transient_retries > 0 {
             transient_release_delay(transient_retries - 1)
         } else {
             Duration::from_secs(30)
@@ -85,6 +129,9 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
     }
     if host.has_external_clients() {
         return Ok("externalClients");
+    }
+    if host.reconnect_pending().is_some() {
+        return Ok("reconnectGrace");
     }
     if let Some(receipt) = host.reconcile(&request_id).await? {
         if receipt["state"] == "completed" {
@@ -123,6 +170,7 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
     if seq != host.schedules.demand()?.0
         || epoch != *host.changes.borrow()
         || host.has_external_clients()
+        || host.reconnect_pending().is_some()
         || host.stop_admission.release.borrow().as_ref() != Some(&request_id)
     {
         return Ok("policyWithdrawn");
@@ -241,13 +289,14 @@ pub(super) async fn run(host: Rc<Host>) {
     let mut pending = BTreeMap::<String, String>::new();
     let mut changes = host.changes.subscribe();
     loop {
+        let grace = host.reconnect_pending();
         let changed = tokio::select! {
             _ = interval.tick() => false,
             _ = changes.changed() => true,
+            _ = async { tokio::time::sleep_until(grace.unwrap()).await }, if grace.is_some() => true,
         };
-        let release =
-            host.stop_admission.release.borrow().is_some() && !host.has_external_clients();
-        if changed && !release {
+        let release = host.release_deadline();
+        if host.reconnect_pending().is_some() || (changed && release.is_none()) {
             continue;
         }
         if host.admission().is_err() {
@@ -303,7 +352,11 @@ pub(super) async fn run(host: Rc<Host>) {
                 slot.idle.observe(
                     idle,
                     Instant::now(),
-                    if release { Duration::ZERO } else { TTL },
+                    if release.is_some() {
+                        Duration::ZERO
+                    } else {
+                        TTL
+                    },
                 )
             };
             if !due {
@@ -318,19 +371,22 @@ pub(super) async fn run(host: Rc<Host>) {
                 }
                 continue;
             }
-            if release && host.has_external_clients() {
+            if release != host.release_deadline() {
                 continue;
             }
             let request = uuid::Uuid::new_v4().to_string();
             let result = host
-                .stop_project(Stop {
-                    request_id: request.clone(),
-                    expected_generation: host.identity.generation.clone(),
-                    strategy: StopStrategy::IfIdle,
-                    suppress_scheduling: false,
-                    project_id: Some(id.clone()),
-                    service_generation: Some(service.identity.generation),
-                })
+                .stop_project_inner(
+                    Stop {
+                        request_id: request.clone(),
+                        expected_generation: host.identity.generation.clone(),
+                        strategy: StopStrategy::IfIdle,
+                        suppress_scheduling: false,
+                        project_id: Some(id.clone()),
+                        service_generation: Some(service.identity.generation),
+                    },
+                    release,
+                )
                 .await;
             if host
                 .receipt(&request)
@@ -360,6 +416,7 @@ mod tests {
         let lease = Arc::new(storage::open_private(&host.home.join("host.lock"), true).unwrap());
         fs2::FileExt::try_lock_exclusive(&*lease).unwrap();
         host.recovery = recovery_index::Recovery::new(&lease);
+        host.stop_admission.reconnect_grace = Some(Duration::ZERO);
         (host, lease)
     }
 
@@ -476,18 +533,121 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn reconnect_grace_keeps_released_host_alive_and_restarts_on_disconnect() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut host, _lease) = locked_fixture(root.path());
+        host.stop_admission.reconnect_grace = None;
+        let host = Rc::new(host);
+        host.slots.borrow_mut().clear();
+        tokio::time::pause();
+        host.dispatch("host.release", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation})).await.unwrap();
+        tokio::time::advance(Duration::from_secs(4)).await;
+        assert_eq!(try_release(&host).await.unwrap(), "reconnectGrace");
+        host.connect_client("gui".into(), None);
+        tokio::time::advance(Duration::from_secs(12)).await;
+        assert_eq!(try_release(&host).await.unwrap(), "externalClients");
+        drop(ConnectionGuard {
+            host: host.clone(),
+            id: "gui".into(),
+        });
+        tokio::time::advance(Duration::from_secs(9)).await;
+        assert_eq!(try_release(&host).await.unwrap(), "reconnectGrace");
+        assert!(host.stop.borrow().is_none());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert_eq!(try_release(&host).await.unwrap(), "stopDispatched");
+        assert_eq!(host.stop.borrow().as_ref().unwrap()["state"], "completed");
+    }
+
+    #[tokio::test]
+    async fn reconnect_grace_preserves_ready_project_until_last_disconnect_expires() {
+        let root = tempfile::tempdir().unwrap();
+        let host = Rc::new(schedules::tests::fixture(root.path()));
+        let service = crate::server::tests::activation_recovery::cleaned_service(&host);
+        {
+            let mut slots = host.slots.borrow_mut();
+            let slot = slots.get_mut("project").unwrap();
+            slot.state = "ready".into();
+            slot.service = Some(service.clone());
+            slot.idle.observe_idle(Instant::now() - TTL);
+        }
+        tokio::time::pause();
+        host.dispatch("host.release", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation})).await.unwrap();
+        let worker = run(host.clone());
+        tokio::pin!(worker);
+        assert!(futures_util::poll!(&mut worker).is_pending());
+        tokio::time::advance(Duration::from_secs(4)).await;
+        assert!(futures_util::poll!(&mut worker).is_pending());
+        host.connect_client("gui".into(), None);
+        tokio::time::advance(Duration::from_secs(7)).await;
+        assert!(futures_util::poll!(&mut worker).is_pending());
+        assert_eq!(
+            host.slots.borrow()["project"]
+                .service
+                .as_ref()
+                .unwrap()
+                .identity,
+            service.identity
+        );
+        drop(ConnectionGuard {
+            host: host.clone(),
+            id: "gui".into(),
+        });
+        assert!(futures_util::poll!(&mut worker).is_pending());
+        tokio::time::advance(Duration::from_secs(10)).await;
+        tokio::time::resume();
+        tokio::select! {
+            _ = &mut worker => panic!("idle worker exited"),
+            _ = async { while host.slots.borrow()["project"].state != "stopped" { tokio::task::yield_now().await; } } => (),
+            _ = tokio::time::sleep(Duration::from_secs(2)) => panic!("idle stop did not settle"),
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn reconnect_invalidates_waiting_release_but_does_not_delay_explicit_project_stop() {
+        let root = tempfile::tempdir().unwrap();
+        let host = schedules::tests::fixture(root.path());
+        let service = crate::server::tests::activation_recovery::cleaned_service(&host);
+        let stop = || Stop {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            expected_generation: host.identity.generation.clone(),
+            strategy: StopStrategy::IfIdle,
+            suppress_scheduling: false,
+            project_id: Some("project".into()),
+            service_generation: Some(service.identity.generation.clone()),
+        };
+        tokio::time::pause();
+        host.dispatch("host.release", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation})).await.unwrap();
+        tokio::time::advance(RECONNECT_GRACE).await;
+        let gate = host.gate("project").unwrap();
+        let guard = gate.read().await;
+        let automatic = stop();
+        let request_id = automatic.request_id.clone();
+        let waiting = host.stop_project_inner(automatic, host.release_deadline());
+        tokio::pin!(waiting);
+        assert!(futures_util::poll!(&mut waiting).is_pending());
+        host.connect_client("gui".into(), None);
+        host.disconnect_client("gui");
+        drop(guard);
+        assert!(waiting.await.is_err());
+        assert!(host.receipt(&request_id).unwrap().is_none());
+        assert_eq!(
+            host.stop_project(stop()).await.unwrap()["state"],
+            "completed"
+        );
+        assert!(host.reconnect_pending().is_some());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn release_preserves_another_client_and_stops_only_after_the_last_disconnect() {
         let root = tempfile::tempdir().unwrap();
         let (host, _lease) = locked_fixture(root.path());
         let host = Rc::new(host);
         host.slots.borrow_mut().clear();
         host.dispatch("host.release", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation})).await.unwrap();
-        host.clients
-            .borrow_mut()
-            .insert("other-client".into(), None);
+        host.connect_client("other-client".into(), None);
         try_release(&host).await.unwrap();
         assert!(host.stop.borrow().is_none());
-        host.clients.borrow_mut().remove("other-client");
+        host.disconnect_client("other-client");
         try_release(&host).await.unwrap();
         assert_eq!(host.stop.borrow().as_ref().unwrap()["state"], "completed");
     }
