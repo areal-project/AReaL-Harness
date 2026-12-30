@@ -16,6 +16,7 @@ import { Badge, Button, Card, CardContent, Input, Tooltip } from "nsh-longbridge
 import { iconClassFor } from "../../ui-kit/design";
 import { elevationLadder, hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import type { Edit, Queue } from "./composer/controller";
+import type { OutgoingDraft } from "../../../client-ts/src/composer-session/index.ts";
 import {
   canInlineEditQueueItem,
   queueItemHasAttachments,
@@ -36,6 +37,9 @@ export function ComposerQueueBar(props: {
   /** `#424` 融合模式：直接内嵌于 `composer.card` 顶部并由 0.5pt 细线分隔，避免双外框堆叠。 */
   fused?: boolean;
   onEdit: (edit: Edit) => Promise<boolean> | void;
+  localRows?: () => readonly OutgoingDraft[];
+  onRetry?: (id: string) => void;
+  onRemove?: (id: string) => void;
 }) {
   const editingId = signal<string | null>(null);
   const editingRevision = signal<number | undefined>(undefined);
@@ -55,9 +59,11 @@ export function ComposerQueueBar(props: {
 
   return () => {
     const q = props.queue();
-    if (!q) return null;
+    const local = props.localRows?.() ?? [];
+    if (!q && local.length === 0) return null;
+    if (!q) return <LocalRows rows={local} onRetry={props.onRetry} onRemove={props.onRemove} />;
     const pending = q.items.filter((item) => item.status === "pending");
-    if (pending.length === 0) return null;
+    if (pending.length === 0 && local.length === 0) return null;
 
     const scheme = colorScheme();
     const palette = surfacePalette(scheme);
@@ -126,6 +132,7 @@ export function ComposerQueueBar(props: {
             </Button>
           </View>
 
+          <LocalRows rows={local} onRetry={props.onRetry} onRemove={props.onRemove} />
           <View style={{ gap: 4 }}>
             {pending.map((item, idx) => {
               const preview = queueItemPreviewText(item);
@@ -378,4 +385,18 @@ export function ComposerQueueBar(props: {
       </Card>
     );
   };
+}
+
+function LocalRows(props: { rows: readonly OutgoingDraft[]; onRetry?: (id: string) => void; onRemove?: (id: string) => void }) {
+  if (!props.rows.length) return null;
+  return <View testID="composer.localRows" class="gap-1">{props.rows.map(row => (
+    <View testID={`composer.local.${row.status}`} key={row.id} class="flex-row items-center gap-2 px-2 py-1 rounded-sm bg-muted">
+      <Text>{row.status === "failed" ? tr("Failed") : row.status === "unknown" ? tr("Unknown") : row.status === "queued" ? tr("Queued") : tr("Waiting")}</Text>
+      <Text class="flex-1" numberOfLines={1}>{row.text}</Text>
+      {row.status === "failed" ? <>
+        <Button variant="ghost" size="xs" onPress={() => props.onRetry?.(row.id)}>{tr("Retry")}</Button>
+        <Button variant="ghost" size="xs" onPress={() => props.onRemove?.(row.id)}>{tr("Remove")}</Button>
+      </> : null}
+    </View>
+  ))}</View>;
 }

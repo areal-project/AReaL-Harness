@@ -73,6 +73,8 @@ import {
 } from "./advancedController";
 import { FirstMessageBubble } from "./DraftComposerView";
 import { sentPreview } from "./composer/draft";
+import { threadOutbox } from "./composer/outgoing";
+import { messageReceipt } from "./composer/controller";
 import { previewMatches } from "../../../client-ts/src/composer-session/index.ts";
 import { promptText, type Selection, type TranscriptAnchor } from "./advancedProjection";
 import { ForkErrorNotice, ForkUnknownNotice } from "./ForkActionAndInheritedHeader";
@@ -307,6 +309,13 @@ export function ChatFeature(props: ChatFeatureProps) {
       : undefined);
   const first = shellHost?.authority?.() && sentPreview(shellHost, props.projectId, props.threadId);
   const preview = signal(first?.preview);
+  const outgoing = shellHost?.authority?.() && threadOutbox(scopeKey(shellHost, props, props.threadId));
+  const localRows = signal(outgoing?.rows ?? []);
+  const unsubscribeRows = outgoing?.subscribe(() => {
+    localRows.set(outgoing.rows);
+    queueMicrotask(() => void drain());
+  });
+  workflow.onMessageReceipt = (id, receipt) => outgoing?.reconcile(id, receipt);
   const prefs = new Preferences();
   const catalogState = signal<CatalogLoadState>({ kind: "idle" });
   const inspectedConfig = signal<Config | null>(null);
@@ -701,6 +710,7 @@ export function ChatFeature(props: ChatFeatureProps) {
       preview.set(undefined);
     }
     reading.set(next);
+    outgoing?.project(next);
     if (next.freshness === "stale" && openOverlay() !== activatingPanel) openOverlay.set("none");
     void refreshUsage(false);
     const prev = benchmark();
@@ -939,6 +949,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     void retryUploads();
     if (state.pendingUnknownCount && props.capabilities.canCheckReceipt)
       await workflow.reconcileUnknown(() => clearSubmittedDraft(), syncSnapshot);
+    void drain();
   };
   if (local()) void refreshCatalog();
   const restored = restore().catch((e) => {
@@ -961,6 +972,7 @@ export function ChatFeature(props: ChatFeatureProps) {
   });
   cleanup(() => {
     disposed = true;
+    unsubscribeRows?.();
     unsubscribeDeferred?.();
     unsubscribeIdentity();
     unsubscribeSubmissions?.();
@@ -1215,6 +1227,8 @@ export function ChatFeature(props: ChatFeatureProps) {
     void ctrl
       .check()
       .then((receipt) => {
+        if (receipt && pendingBefore.outboxId)
+          outgoing?.accept(pendingBefore.outboxId, messageReceipt(receipt));
         if (disposed) return;
         if (receipt) {
           // 查回执确认已接受后，仅当草稿修订未变更时清掉已提交原文，防止留原稿二发。
@@ -1224,6 +1238,8 @@ export function ChatFeature(props: ChatFeatureProps) {
         }
       })
       .catch((e) => {
+        if (pendingBefore.outboxId && !ctrl.submissions.pending)
+          outgoing?.reject(pendingBefore.outboxId, String(e));
         if (!disposed) error.set(e instanceof Error ? e.message : String(e));
       })
       .finally(() => {
@@ -1620,13 +1636,14 @@ export function ChatFeature(props: ChatFeatureProps) {
     }
   };
 
+  const pipelineActive = () => Boolean(submissionPending()?.outboxId && submissionPending()?.sending);
   const available = () => {
     if (deferredBusy() || snapshot().desktop?.archived) return false;
     const state = cold();
     if (
       state &&
       (state.readOnly ||
-        (shellHost?.authority?.() && Submissions.busy(scopeKey(shellHost, props, props.threadId))))
+        (!pipelineActive() && shellHost?.authority?.() && Submissions.busy(scopeKey(shellHost, props, props.threadId))))
     )
       return false;
     return snapshot().canSend || state?.local === true;
@@ -1639,9 +1656,42 @@ export function ChatFeature(props: ChatFeatureProps) {
     picking() ||
     configuring() ||
     snapshot().pendingUnknownCount ||
-    submissionPending() ||
+    (submissionPending() && !pipelineActive()) ||
+    localRows().some(row => row.status === "unknown") ||
     sidePending() ||
     compactPending();
+
+  const drain = async () => {
+    if (!outgoing || disposed || !stageAComposer || sendBlocked() || submissionPending()) return;
+    const job = outgoing.take(runningTurn()?.id);
+    if (!job) return;
+    const { row, target } = job;
+    const { revision, draftRevision, conversationQuotes } = row.context;
+    let current = stageAComposer;
+    let ledgerId: string | undefined;
+    try {
+      current = (await liveConfiguration(revision)).current;
+      if (!target && !conversationQuotes?.length) {
+        // 保留普通空闲发送的原生持久账本，清稿权已经在入队时消费。
+        ledgerId = crypto.randomUUID();
+        outgoing.pending(row.id, ledgerId);
+        await workflow.submit(ledgerId, row.text, () => {}, syncSnapshot, row.files, draftRevision);
+        if (outgoing.rows.some(item => item.id === row.id && item.status === "active"))
+          outgoing.reject(row.id, "", ledgerId);
+      } else {
+        const result = await current.send(revision, {
+          text: row.text, attachments: row.files, conversationQuotes, draftRevision,
+        }, target, row.id);
+        outgoing.accept(row.id, messageReceipt(result));
+      }
+      if (!disposed) outgoing.project(snapshot());
+    } catch (cause) {
+      const pending = current.submissions.pending;
+      const unknown = pending?.outboxId === row.id ? pending.commandId :
+        workflow.bridge.pendingUnknownCount ? ledgerId : undefined;
+      outgoing.reject(row.id, cause instanceof Error ? cause.message : String(cause), unknown);
+    }
+  };
 
   const submitMessage = (
     message: Parameters<Composer["send"]>[1],
@@ -1854,6 +1904,18 @@ export function ChatFeature(props: ChatFeatureProps) {
       return;
     }
     if (blockFallback()) return;
+    const config = effectiveConfig();
+    const shouldPipeline = Boolean(runningTurn() || hasQuotes || overrideBusyMode || localRows().length);
+    if (outgoing && config && stageAComposer && !props.demo && shouldPipeline) {
+      outgoing.enqueue({ text: messageText, attachments: filesToSend, draftRevision: draftRev,
+        ...(hasQuotes && { conversationQuotes: capturedQuotes!.conversationQuotes }),
+      }, config.revision, (overrideBusyMode ?? busyMode()) === "steer" && !/^\/[A-Za-z0-9_-]/.test(messageText.trimStart()), runningTurn()?.id);
+      if (hasQuotes) advancedChat?.consumeReferences(capturedQuotes!.ids);
+      clearSubmittedDraft(draftRev);
+      error.set("");
+      void drain();
+      return;
+    }
     if (runningTurn() || hasQuotes) {
       const started = submitMessage(
         {
@@ -2710,7 +2772,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         {/* 跨重挂载 Stage A UNKNOWN 提交锁（仅查原 commandId，严禁重发） */}
         {() => {
           const pending = submissionPending();
-          if (!pending) return null;
+          if (!pending || pipelineActive()) return null;
           return (
             <Alert variant="warning" icon="triangle-alert" testID="composer.submissionLock">
               <AlertTitle>{tr("Previous action status unconfirmed")}</AlertTitle>
@@ -2949,6 +3011,9 @@ export function ChatFeature(props: ChatFeatureProps) {
           {/* #424 融合非阻塞 FIFO 排队管理栏 */}
           <ComposerQueueBar
             fused
+            localRows={localRows}
+            onRetry={id => outgoing?.retry(id)}
+            onRemove={id => outgoing?.remove(id)}
             queue={() => snapshot().desktop?.queue}
             runningTurnId={() => runningTurn()?.id}
             disabled={() => Boolean(configuring() || submissionPending() || !composerReady())}
@@ -3046,7 +3111,7 @@ export function ChatFeature(props: ChatFeatureProps) {
               if (moved !== draft) handleDraftChange(moved, moved.length, true);
             }}
             sendShortcut={sendShortcut()}
-            busy={runningTurn() ? busyMode() : undefined}
+            busy={runningTurn() || localRows().some(row => row.status === "active") ? busyMode() : undefined}
             submit={handleSend}
           />
 
@@ -3223,7 +3288,8 @@ export function ChatFeature(props: ChatFeatureProps) {
                     picking() ||
                     configuring() ||
                     snapshot().pendingUnknownCount > 0 ||
-                    Boolean(submissionPending() || sidePending() || compactPending()) ||
+                    Boolean((submissionPending() && !pipelineActive()) || sidePending() || compactPending()) ||
+                    localRows().some(row => row.status === "unknown") ||
                     missingAttachments(attachments()).length > 0;
 
                   const hasDraft = Boolean(
