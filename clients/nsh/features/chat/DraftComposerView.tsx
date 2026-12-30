@@ -428,10 +428,23 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     const trig = activeTrigger();
     if (trig) dismissedTrigger.set(`${trig.symbol}:${trig.start}:${trig.query}`);
   };
+  const draftAgentProfile = () => {
+    const cat = currentCatalog();
+    if (!cat) return undefined;
+    if (cat.defaultProfile?.id && cat.defaultProfile?.revision) {
+      return { id: cat.defaultProfile.id, revision: cat.defaultProfile.revision };
+    }
+    const first = cat.profiles?.[0];
+    return first?.id && first?.revision ? { id: first.id, revision: first.revision } : undefined;
+  };
   const suggestions = composerSuggestions({
     trigger: activeTrigger,
     menuOpen: () => openOverlay() === "mode",
-    target: () => ({ host: props.host, project: { ...props.project, serviceGeneration: props.currentGeneration?.() ?? props.project.serviceGeneration } }),
+    target: () => ({
+      host: props.host,
+      project: { ...props.project, serviceGeneration: props.currentGeneration?.() ?? props.project.serviceGeneration },
+      agentProfile: draftAgentProfile(),
+    }),
     threads: () => props.projectThreads ?? [],
     accept: item => handleSelectCandidate(item),
     dismiss: dismissSuggestions,

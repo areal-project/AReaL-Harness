@@ -330,6 +330,9 @@ struct Slot {
 #[derive(Default)]
 struct StopAdmission {
     release: RefCell<Option<String>>,
+    reconnect_until: Cell<Option<tokio::time::Instant>>,
+    #[cfg(test)]
+    reconnect_grace: Option<Duration>,
     inventory_required: bool,
     published: Cell<bool>,
     fences: RefCell<Vec<std::fs::File>>,
@@ -420,8 +423,7 @@ impl Drop for ConnectionGuard {
             .revoke(&self.host, &self.id);
         self.host.loopback.revoke_native(&self.id);
         self.host.browsers().router.disconnect(&self.id);
-        self.host.clients.borrow_mut().remove(&self.id);
-        self.host.changed();
+        self.host.disconnect_client(&self.id);
         self.host
             .gateway
             .workbench
@@ -879,6 +881,8 @@ async fn run_local_mode_inner(
         recovery: recovery_index::Recovery::new(&lock),
         host_stop_gate: Mutex::new(()),
         stop_admission: StopAdmission {
+            #[cfg(test)]
+            reconnect_grace: Some(Duration::from_millis(100)),
             inventory_required: true,
             managed,
             app_run_id: desktop.map(|d| d.app_run_id.to_string()),
@@ -1606,7 +1610,7 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
         host.gateway.workbench.desktop.connect(&connection.id);
     }
     let mut shell_events: Option<tokio::sync::broadcast::Receiver<Value>> = None;
-    host.clients.borrow_mut().insert(
+    host.connect_client(
         connection.id.clone(),
         credentials.pid().and_then(|pid| u32::try_from(pid).ok()),
     );
@@ -4702,6 +4706,13 @@ impl Host {
         receipt
     }
     async fn stop_project(&self, input: Stop) -> Result<Value> {
+        self.stop_project_inner(input, None).await
+    }
+    async fn stop_project_inner(
+        &self,
+        input: Stop,
+        release: Option<tokio::time::Instant>,
+    ) -> Result<Value> {
         self.generation(&input.expected_generation)?;
         let id = input
             .project_id
@@ -4746,6 +4757,12 @@ impl Host {
             .is_none();
         let swarm_busy =
             matches!(input.strategy, StopStrategy::IfIdle) && self.swarm_demand(Some(id))?;
+        // 等待项目锁或读取服务状态时，客户端可能已经重连甚至再次断开。
+        if let Some(deadline) = release
+            && self.release_deadline() != Some(deadline)
+        {
+            return Err(error("policyWithdrawn", "automatic release withdrawn"));
+        }
         let (digest, _) = self.accepted(&input.request_id, "project.stop", &input, id)?;
         self.apply_scheduling_intent(&input.request_id)?;
         if swarm_busy

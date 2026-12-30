@@ -6,6 +6,7 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::{Read, Write},
     os::unix::{ffi::OsStringExt, fs::MetadataExt},
@@ -18,7 +19,10 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
@@ -59,6 +63,8 @@ pub(crate) enum Request {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Authority {
     #[serde(skip)]
+    unreaped_writers: Arc<Mutex<BTreeMap<String, Child>>>,
+    #[serde(skip)]
     executable: Option<(PathBuf, u64, u64)>,
     #[serde(skip)]
     build: Option<(PathBuf, Vec<u8>)>,
@@ -67,6 +73,18 @@ pub(crate) struct Authority {
     token: String,
 }
 impl Authority {
+    // 线程返回不代表助手已退出。仅在内核确认退出后才允许根据该条目的缺失结算。
+    fn writer_exited(&self, entry: &str) -> bool {
+        let mut children = self.unreaped_writers.lock().unwrap();
+        if let Some(child) = children.get_mut(entry) {
+            if !matches!(child.try_wait(), Ok(Some(_))) {
+                return false;
+            }
+            children.remove(entry);
+        }
+        true
+    }
+
     pub(crate) fn new(identity: &crate::HostIdentity, token: &str) -> Self {
         let executable = std::env::current_exe().ok().and_then(|path| {
             let stat = path.metadata().ok()?;
@@ -78,6 +96,7 @@ impl Authority {
             Some((path, identity))
         });
         Self {
+            unreaped_writers: Default::default(),
             executable,
             build,
             host_id: identity.host_id.clone(),
@@ -414,6 +433,12 @@ pub(crate) fn execute_with_options(
         )
     })?;
     let is_write = matches!(request, Request::Write { .. });
+    if let Request::Read { entry, .. } | Request::Write { entry, .. } = &request {
+        ensure!(
+            authority.writer_exited(entry),
+            error("outcomeUnknown", "credential writer exit unconfirmed")
+        );
+    }
     // 覆盖安装后旧 Host 不再派生新版凭据助手，包括等待用户确认重启期间。
     if crate::staged_runtime::verify_group("areal-core/bin/areal").is_err()
         || !authority
@@ -439,15 +464,11 @@ pub(crate) fn execute_with_options(
     let deadline = Instant::now() + timeout;
 
     let mut stage = "send";
-    let response = match send_with_deadline(
-        &mut channel,
-        &Invocation {
-            authority: authority.clone(),
-            request,
-        },
-        deadline,
-        cancel,
-    ) {
+    let invocation = Invocation {
+        authority: authority.clone(),
+        request,
+    };
+    let response = match send_with_deadline(&mut channel, &invocation, deadline, cancel) {
         Ok(true) => receive_with_deadline::<Reply>(&mut channel, deadline, cancel, &mut stage),
         Ok(false) => Ok(None),
         Err(cause) => Err(cause),
@@ -461,6 +482,15 @@ pub(crate) fn execute_with_options(
         deadline
     };
     let exit = reap_helper_with_deadline(&mut child, exit_deadline, cancel);
+    if exit.is_err()
+        && let Request::Write { entry, .. } = invocation.request
+    {
+        authority
+            .unreaped_writers
+            .lock()
+            .unwrap()
+            .insert(entry, child);
+    }
     finish_helper(response, exit, stage, is_write, cancel)
 }
 
@@ -1074,7 +1104,7 @@ fn master_key_service(home: &Path) -> String {
     )
 }
 
-fn sealed_path(home: &Path, entry: &str) -> PathBuf {
+pub(crate) fn sealed_path(home: &Path, entry: &str) -> PathBuf {
     home.join("host/vault-sealed").join(format!("{entry}.bin"))
 }
 
@@ -1532,6 +1562,37 @@ mod tests {
     }
 
     #[test]
+    fn unverified_writer_blocks_only_its_own_entry_until_exit() {
+        let fixture = Fixture::new();
+        let (child, mut channel) = spawn(Some(&fixture.owner)).unwrap();
+        let authority = fixture.authority;
+        send(
+            &mut channel,
+            &Invocation {
+                authority: authority.clone(),
+                request: Request::Hold,
+            },
+        )
+        .unwrap();
+        let _: Reply = receive(&mut channel).unwrap();
+        authority
+            .unreaped_writers
+            .lock()
+            .unwrap()
+            .insert("pending".into(), child);
+        assert!(authority.writer_exited("other"));
+        assert!(!authority.clone().writer_exited("pending"));
+        send(&mut channel, &Value::Null).unwrap();
+        let _: Reply = receive(&mut channel).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !authority.writer_exited("pending") {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(authority.unreaped_writers.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn helper_retains_inherited_owner_until_io_ends() {
         let Fixture {
             root,
@@ -1822,6 +1883,7 @@ fn executable_mismatch_replies_over_channel_instead_of_exiting_empty() {
         &mut parent,
         &Invocation {
             authority: Authority {
+                unreaped_writers: Default::default(),
                 executable: None,
                 build: None,
                 host_id: "host".into(),

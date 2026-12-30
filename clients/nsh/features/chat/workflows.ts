@@ -238,6 +238,12 @@ export class ExistingThreadWorkflow {
     const turns: TimelineTurn[] = [];
     for (const [key, row] of next.rows) if (key !== "desktop") turns.push(row as TimelineTurn);
     this.publishedTurns = turns;
+    if (this.receipt?.outcome === "accepted") {
+      const acceptedTurnId = this.receipt.turnId;
+      if (!acceptedTurnId || turns.some((t) => t.id === acceptedTurnId)) {
+        this.receipt = undefined;
+      }
+    }
     publish(
       this.describe({
         thread: {
@@ -669,7 +675,11 @@ export class ExistingThreadWorkflow {
       throw Error("Could not save receipt");
     }
     if (this.disposed) return;
-    this.receipt = receipt;
+    // 已确认接受且对应轮次已进入时间线时不再保留临时回执，避免在输入框上方长期滞留。
+    const acceptedVisible =
+      receipt.outcome === "accepted" &&
+      Boolean(receipt.turnId && this.publishedTurns?.some((t) => t.id === receipt.turnId));
+    this.receipt = acceptedVisible ? undefined : receipt;
     this.onMessageReceipt?.(requestId, receipt);
     this.applyClearDraftEffects(effects, onClearDraft);
     onChange(this.readSnapshot());

@@ -1,4 +1,6 @@
 import { Notifications, type NotificationPermission, type ShowNotificationOptions } from "nsh";
+import { statusText, tr } from "../shared/i18n";
+import type { HostNotice } from "../transports/nativeDesktop";
 
 export type NotificationTarget = {
   projectId: string;
@@ -162,4 +164,86 @@ export class NotificationDispatcher {
       }
     }
   }
+}
+
+export type NotificationSettingsSnapshot = {
+  taskNotifications?: boolean;
+  turnNotifications?: "always" | "unfocused" | "never";
+  permissionNotifications?: boolean;
+  questionNotifications?: boolean;
+  notificationSound?: string;
+};
+
+export type HostNoticeContext = {
+  focused: boolean;
+  activeTarget: { projectId: string; threadId: string } | null;
+  settings: NotificationSettingsSnapshot;
+};
+
+function hostNoticeKindLabel(kind: string | undefined): string {
+  switch (kind) {
+    case "completion":
+      return tr("Reply completed");
+    case "approval":
+      return tr("Approval required");
+    case "question":
+      return tr("Answer needed");
+    case "recovery":
+      return "AReaL Harness";
+    default:
+      return "";
+  }
+}
+
+/** 将结构化 host.notice 格式化为带上下文的本地化文案，绝不在活跃对话上裸露无上下文标题。 */
+export function formatHostNotice(notice: HostNotice): string {
+  const title = notice.title?.trim() ? statusText(notice.title.trim()) : hostNoticeKindLabel(notice.kind);
+  const body = notice.body?.trim() ? statusText(notice.body.trim()) : "";
+  if (title && body && title !== body) return `${title} · ${body}`;
+  return body || title;
+}
+
+/**
+ * 对齐 Electron `nativeNotificationDelivery()` 的主机通知门控：
+ * - 按 `notice.id` 去重（上限 4096 条，含被策略静默拦截的事件）；
+ * - 遵守 `taskNotifications`、`turnNotifications`（默认 `"unfocused"`）、`permissionNotifications`、`questionNotifications`；
+ * - 用户正在聚焦窗口查看对应 `(projectId, threadId)` 时，始终静默该线程的 `completion` 提示。
+ */
+export function createHostNoticeGate() {
+  const seen = new Set<string>();
+  return {
+    evaluate(notice: string | HostNotice, ctx: HostNoticeContext): (() => string) | null {
+      if (typeof notice === "string") {
+        const trimmed = notice.trim();
+        return trimmed ? () => statusText(trimmed) : null;
+      }
+      if (notice.id) {
+        if (seen.has(notice.id)) return null;
+        seen.add(notice.id);
+        if (seen.size > 4096) {
+          const oldest = seen.values().next().value;
+          if (oldest !== undefined) seen.delete(oldest);
+        }
+      }
+      if (notice.kind !== "recovery" && ctx.settings.taskNotifications === false) return null;
+      if (notice.kind === "completion") {
+        const policy = ctx.settings.turnNotifications ?? "unfocused";
+        if (policy === "never" || (policy === "unfocused" && ctx.focused)) return null;
+        if (
+          ctx.focused &&
+          ctx.activeTarget &&
+          notice.projectId &&
+          notice.threadId &&
+          ctx.activeTarget.projectId === notice.projectId &&
+          ctx.activeTarget.threadId === notice.threadId
+        ) {
+          return null;
+        }
+      }
+      if (notice.kind === "approval" && ctx.settings.permissionNotifications === false) return null;
+      if (notice.kind === "question" && ctx.settings.questionNotifications === false) return null;
+      if (!formatHostNotice(notice)) return null;
+      return () => formatHostNotice(notice);
+    },
+  };
 }

@@ -284,6 +284,7 @@ pub(super) async fn write(
     host: &std::rc::Rc<Host>,
     source: &str,
     command: &str,
+    owner: &str,
     request: &Value,
 ) -> Result<Value> {
     ensure!(native_write(request), "INVALID_PARAMS");
@@ -442,23 +443,6 @@ pub(super) async fn write(
         }
         _ => anyhow::bail!("INVALID_PARAMS"),
     }
-    if let Some((reference, key)) = credential {
-        let receipt = host.registry.vault.dispatch_async("vault.replace", json!({
-            "requestId":command,"expectedGeneration":host.identity.generation,"expectedRevision":0,
-            "slot":{"kind":"providerCredential","sourceId":source,"reference":reference},"value":key,
-        }), &host.identity.generation, &host.registry).await?;
-        match receipt["state"].as_str() {
-            Some("completed") => {}
-            Some("blocked") => {
-                return Err(super::provider_probe::failure(
-                    "PROVIDER_CREDENTIAL_UNAVAILABLE",
-                    "供应商凭据未能保存，请检查系统安全存储后重试。",
-                ));
-            }
-            // 只有尚未结算的原 Vault 写入保留 UNKNOWN，不能重新写入凭据。
-            _ => anyhow::bail!("SUBMISSION_UNKNOWN"),
-        }
-    }
     host.admission()?;
     ensure!(
         host.gateway.workbench.backend_has_source(source),
@@ -468,16 +452,20 @@ pub(super) async fn write(
     for (name, value) in host.gateway.workbench.environment_credentials(source) {
         inputs.env.insert(name.into(), value.into());
     }
-    let references = host
+    let mut references = host
         .registry
         .vault
         .provider_references(source)?
         .into_iter()
         .collect::<Vec<_>>();
+    if let Some((reference, _)) = &credential {
+        references.push(reference.clone());
+    }
     for reference in &references {
         inputs.env.remove(std::ffi::OsStr::new(reference));
     }
-    let written = areal_config::models::write(
+    // 在同一配置锁内取得将要发布的精确版本。Vault 完成只能证明凭据写入。
+    let prepared = areal_config::models::prepare_write(
         &inputs,
         ModelConfigurationUpdate {
             expected_revision: current["revision"]
@@ -491,9 +479,66 @@ pub(super) async fn write(
     )
     .map_err(|error| match error.kind {
         areal_config::ConfigErrorKind::Conflict => anyhow::anyhow!("TARGET_CHANGED"),
+        areal_config::ConfigErrorKind::Io if credential.is_some() => {
+            anyhow::anyhow!("RESOURCE_UNAVAILABLE")
+        }
         areal_config::ConfigErrorKind::Io => error.into(),
         _ => anyhow::anyhow!("INVALID_PARAMS"),
     })?;
+    if let Some((reference, key)) = credential {
+        let slot = crate::vault::Slot::model(source, &reference);
+        let result = host
+            .registry
+            .vault
+            .replace_provider(
+                command,
+                slot,
+                key,
+                owner,
+                prepared.revision(),
+                &host.registry,
+            )
+            .await;
+        match result {
+            Ok(receipt) if receipt["state"] == "completed" => {}
+            Ok(receipt) if receipt["state"] == "blocked" => {
+                return Err(credential_rejection(&receipt));
+            }
+            Err(cause)
+                if !cause.is::<tokio::task::JoinError>()
+                    && cause
+                        .downcast_ref::<crate::wire::Error>()
+                        .is_none_or(|e| e.code != "outcomeUnknown") =>
+            {
+                return Err(super::provider_probe::storage_failure(cause));
+            }
+            // 未确认写入结果或工作线程异常退出时，只能核对原命令。
+            _ => anyhow::bail!("SUBMISSION_UNKNOWN"),
+        }
+        host.admission()?;
+        ensure!(
+            host.gateway.workbench.backend_has_source(source),
+            "FORBIDDEN"
+        );
+    }
+    let written = prepared.commit().map_err(|error| match error.kind {
+        areal_config::ConfigErrorKind::Conflict => anyhow::anyhow!("TARGET_CHANGED"),
+        _ => error.into(),
+    })?;
     host.changed();
     workbench_utility::unchecked_catalog(written)
+}
+
+pub(super) fn credential_rejection(receipt: &Value) -> anyhow::Error {
+    if receipt.get("providerSave").is_some()
+        && let Some(reason) = receipt["error"]["code"]
+            .as_str()
+            .and_then(super::provider_probe::storage_reason)
+    {
+        return reason;
+    }
+    super::provider_probe::failure(
+        "PROVIDER_CREDENTIAL_UNAVAILABLE",
+        "供应商凭据未能保存，请检查系统安全存储后重试。",
+    )
 }

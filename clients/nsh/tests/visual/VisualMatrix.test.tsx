@@ -811,15 +811,16 @@ test("production prod-combined-side-terminal-light", async () => {
   assertNoDebugLeak(app.texts(), name);
   assertProdChromeGeometry(app, flatten(app.layoutTree()), 1440, 900, name);
   await app.screenshot(".nsh/visual/capture/" + name + ".png");
-  // 验证生产模式发送真实回执（带 UUID turnId）时不泄露原始 UUID，仅展示干净的 "Accepted" 状态。
+  // 验证生产模式发送真实回执（带 UUID turnId）时不泄露原始 UUID，且不在输入框上方滞留原始 "Accepted" 内部状态。
   await app.type("id:composer.input", "Confirm clean accepted status");
   await app.press("id:composer.send");
-  await app.waitFor("Accepted");
+  await app.waitUntil(() => !app.texts().some((t) => t.includes("Confirm clean accepted status")));
   const afterSendTexts = app.texts();
   assertNoDebugLeak(afterSendTexts, name + ":after-send");
   expect(afterSendTexts.some((t) => t.includes("15650dc3-f533-4df6-8460-0123de9cca1e"))).toBe(
     false,
   );
+  expect(afterSendTexts.some((t) => t.trim() === "Accepted" || t.trim() === "Queued")).toBe(false);
 });
 
 // ─── 22. settings-kit 独立多态 Gallery（Light & Dark，全原语无底部裁切） ───

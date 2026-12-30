@@ -504,6 +504,7 @@ async fn run_configured(
         args,
         config,
         ExecutionSetup {
+            started,
             model,
             model_document,
             execution_error,
@@ -546,6 +547,7 @@ fn canonicalize_pending(path: &std::path::Path) -> Result<PathBuf> {
 }
 
 struct ExecutionSetup {
+    started: std::time::Instant,
     model: Arc<dyn areal_engine::model::Model>,
     model_document: Option<areal_config::models::ModelConfiguration>,
     execution_error: Option<String>,
@@ -560,11 +562,12 @@ async fn serve(
     inputs: ConfigInputs,
 ) -> Result<()> {
     let ExecutionSetup {
+        started,
         model,
         model_document,
         mut execution_error,
     } = execution;
-    let started = std::time::Instant::now();
+    let runtime_started = std::time::Instant::now();
     let mcp_env = inputs.env.clone();
     let homedir = inputs.homedir.clone();
     let startup_model = model.clone();
@@ -613,7 +616,7 @@ async fn serve(
     } else {
         None
     };
-    let runtime_ms = started.elapsed().as_secs_f64() * 1000.;
+    let runtime_ms = runtime_started.elapsed().as_secs_f64() * 1000.;
     let mut mcp = None;
     let mut prewarm = None;
     let mut plugins = Vec::new();
@@ -678,8 +681,9 @@ async fn serve(
                 limits: areal_runtime_protocol::LimitRequest { wall_time_ms: Some(timeout), ..Default::default() },
             }).await?)
         } else { None };
-        let plugins_ms = plugin_started.elapsed().as_secs_f64() * 1000.;
+        tracing::debug!(runtime_ms, deployment_plugins_ms = plugin_started.elapsed().as_secs_f64() * 1000., "Core startup dependencies");
         let engine_started = std::time::Instant::now();
+        let preflight_ms = engine_started.duration_since(started).as_secs_f64() * 1000.;
         let opened = Engine::open_with_plugins(
             &config.data_dir,
             model.clone(),
@@ -698,8 +702,12 @@ async fn serve(
             plugins.iter().flat_map(|host| host.tools()).collect(),
         );
         let engine = opened?;
-        let engine_ms = engine_started.elapsed().as_secs_f64() * 1000.;
+        let engine_open_ms = engine_started.elapsed().as_secs_f64() * 1000.;
         let mut skills_ms = 0.;
+        let mut models_ms = 0.;
+        let mut plugins_ms = 0.;
+        let mut default_model_recovery_ms = 0.;
+        let mut workgroup_ms = 0.;
         let workspace = PathBuf::from(engine.default_cwd());
         engine.set_permissions(config.permissions.clone(), config.sources.get("permissions.mode").cloned())?;
         let mut reload = None;
@@ -732,19 +740,26 @@ async fn serve(
                 engine.register_credential(reference.into(), value.into())?;
             }
         }
+        let models_started = std::time::Instant::now();
         preparation_phase = "configured_models";
         let (configured, credentials) = configured_models(&config, &mcp_env)?;
         preparation_phase = "model_credentials";
         for (reference, value) in credentials { engine.register_credential(reference, value)?; }
         preparation_phase = "model_catalog";
         engine.install_configured_models(configured)?;
+        models_ms = models_started.elapsed().as_secs_f64() * 1000.;
+        let store_started = std::time::Instant::now();
         preparation_phase = "plugin_store";
         engine.install_startup_plugin_store(Arc::new(areal_plugins::Store::open(
             config.home.join("plugins"), args.workspace.clone().unwrap_or(workspace.clone()).canonicalize()?, homedir.clone(),
         )?), defer_mcp)?;
+        plugins_ms = store_started.elapsed().as_secs_f64() * 1000.;
+        let recovery_started = std::time::Instant::now();
         preparation_phase = "recover_default_models";
         engine.recover_desktop_default_models().await?;
+        default_model_recovery_ms = recovery_started.elapsed().as_secs_f64() * 1000.;
         }
+        let workgroup_started = std::time::Instant::now();
         if let Some(policy_path) = &args.workgroup_policy && execution_error.is_none() {
             preparation_phase = "workgroup";
             use areal_engine::workgroup::service::{NativeFactory, Policy, Service};
@@ -812,6 +827,7 @@ async fn serve(
                 }
             }
         }
+        workgroup_ms = workgroup_started.elapsed().as_secs_f64() * 1000.;
         Ok(())
         }.await;
         match preparation {
@@ -884,8 +900,12 @@ async fn serve(
             std::fs::rename(pending, path)?;
         }
         eprintln!("AReaL Core listening on ws://{address}");
-        tracing::debug!(runtime_ms, plugins_ms, engine_ms, skills_ms, elapsed_ms = started.elapsed().as_secs_f64() * 1000., "Core startup ready");
-        tracing::info!(%address, "Core listener ready");
+        tracing::info!(
+            preflight_ms, engine_open_ms, skills_ms, models_ms, plugins_ms,
+            default_model_recovery_ms, workgroup_ms,
+            total_ms = started.elapsed().as_secs_f64() * 1000.,
+            "Core listener ready"
+        );
         let stop = tokio_util::sync::CancellationToken::new();
         let identity = if let Some(path) = &args.service_info {
             let identity: areal_protocol::service::Identity = serde_json::from_slice(&std::fs::read(path)?)?;

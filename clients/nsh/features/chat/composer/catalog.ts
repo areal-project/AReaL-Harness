@@ -309,20 +309,25 @@ export function workspaceParams(p: Project) {
     ...(p.alias && { sourceId: p.alias.sourceId }),
   };
 }
+export type AgentProfileRef = { id: string; revision: string };
 export async function loadEntries(
   host: ShellHostAdapter,
   p: Project,
   threads: { threadId: string; title: string }[],
   threadId?: string,
   symbol?: string,
+  agentProfile?: AgentProfileRef,
 ) {
   const params = workspaceParams(p);
+  const canReadSkills = Boolean(threadId || (agentProfile?.id && agentProfile?.revision));
   const [skills, plugins] = await Promise.allSettled([
-    symbol === "@" ? undefined : host.workbenchRead!<WorkbenchManagedSkillsResult>("manage.read", {
-      ...params,
-      operation: "skills",
-      threadId,
-    }),
+    symbol === "@" || !canReadSkills
+      ? undefined
+      : host.workbenchRead!<WorkbenchManagedSkillsResult>("manage.read", {
+          ...params,
+          operation: "skills",
+          ...(threadId ? { threadId } : { agentProfile }),
+        }),
     symbol && symbol !== "@" ? undefined : host.workbenchRead!<WorkbenchManagedPluginsResult>("plugins.read", {
       operation: "plugins",
       projectId: p.projectId,

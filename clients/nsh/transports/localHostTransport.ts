@@ -2,7 +2,7 @@ import { canDefer, deferredCommands, notSent, parseReceipt } from "./deferred";
 import { LOWERCASE_UUID_PATTERN, requireLowerUuid, requireNonEmptyId } from "../shared/commandIdentity";
 import { validateSideDesktopCommand } from "../features/side/command";
 import { terminalWindow } from "./windowTerminal";
-import { nativeGateway, desktopEvents, type ShellSettings } from "./nativeDesktop";
+import { nativeGateway, desktopEvents, type HostNotice, type ShellSettings } from "./nativeDesktop";
 import { hostRpcError, isPlainRecord, localSettingsError, preDispatchError, settledReceiptError, sentPhase, transportError } from "../shared/hostRpcError";
 export { hostRpcError, isNotDispatchedError, preDispatchError, type PreDispatchRejectionError } from "../shared/hostRpcError";
 import { hostStopMonitor } from "./hostStopMonitor";
@@ -254,7 +254,7 @@ export function createOrdinaryHostWsAdapter(
   openSocket: OpenSocket = connect,
   options?: {
     settingsLocalCall?: LocalSettingsCall;
-    onNotice?: (body: string) => void;
+    onNotice?: (notice: string | HostNotice) => void;
     onShellSettings?: (snapshot: ShellSettings) => void;
     rpcTimeoutMs?: number;
     shellRecoveryDelayMs?: number;
@@ -1046,7 +1046,7 @@ export function createOrdinaryHostWsAdapter(
         }
         if(canSideRead && hello.methods.includes("side.openOwned"))await native.read("side.openOwned");
         const accept = desktopEvents(ticket.shellSettings, () => localCall("host.shellSettings.read"),
-          snapshot => options?.onShellSettings?.(snapshot), body => options?.onNotice?.(body));
+          snapshot => options?.onShellSettings?.(snapshot), notice => options?.onNotice?.(notice));
         const poll = async () => {
           if (closed || socket !== ws) return;
           try {

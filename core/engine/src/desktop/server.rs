@@ -605,6 +605,7 @@ impl Engine {
             return Ok(());
         }
         let mut candidate = state.thread.clone();
+        let mut changed = false;
         if let Some(goal) = &mut candidate.goals.goal
             && goal.status == areal_protocol::goals::GoalStatus::Active
         {
@@ -612,6 +613,7 @@ impl Engine {
             goal.reason = Some("serverDraining".into());
             candidate.goals.revision += 1;
             candidate.goals.event_sequence += 1;
+            changed = true;
             if let Some(budget) = self.goals.budget(&candidate) {
                 budget.configure(
                     candidate.goals.goal.as_ref().and_then(|g| g.token_budget),
@@ -623,9 +625,12 @@ impl Engine {
             && set_queue_pause(&mut d.queue, Some("serverDraining".into()))
         {
             d.queue.revision += 1;
+            changed = true;
         }
-        self.persist(&candidate).await?;
-        state.thread = candidate;
+        if changed {
+            self.persist(&candidate).await?;
+            state.thread = candidate;
+        }
         self.goal_emit(cell, &state.thread);
         if strategy == "cancel"
             && let Some(active) = &mut state.active

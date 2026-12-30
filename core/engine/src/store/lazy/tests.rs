@@ -404,6 +404,41 @@ async fn corrupt_cache_is_preserved_rebuilt_and_never_rewrites_facts() {
 }
 
 #[tokio::test]
+async fn drain_if_idle_leaves_unchanged_thread_files_untouched() {
+    for mode in [
+        SessionCatalog::Memory,
+        SessionCatalog::MemoryLazy,
+        SessionCatalog::SqliteLazy,
+    ] {
+        let (root, threads) = fixture(3, 1024).await;
+        let paths = threads
+            .iter()
+            .map(|thread| root.path().join(format!("{}.json", thread.id)))
+            .collect::<Vec<_>>();
+        // 固定旧时间，避免文件系统时间精度掩盖同一时刻的等内容重写。
+        for path in &paths {
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(std::time::SystemTime::UNIX_EPOCH)
+                .unwrap();
+        }
+        let engine = open(root.path(), mode);
+        let status = engine.drain("ifIdle".into(), 5000).await.unwrap();
+        assert_eq!(status["draining"], true);
+        for path in paths {
+            assert_eq!(
+                path.metadata().unwrap().modified().unwrap(),
+                std::time::SystemTime::UNIX_EPOCH,
+                "{mode:?}"
+            );
+        }
+        engine.shutdown().await;
+    }
+}
+
+#[tokio::test]
 async fn drain_materializes_before_persistence_and_keeps_complete_turns() {
     for mode in [SessionCatalog::MemoryLazy, SessionCatalog::SqliteLazy] {
         let (root, mut original) = fixture(2, 1024).await;

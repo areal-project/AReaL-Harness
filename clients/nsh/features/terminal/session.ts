@@ -68,18 +68,34 @@ export class InputQueue {
   private timer?: ReturnType<typeof setTimeout>;
   private size?: { cols: number; rows: number };
   private stopped = false;
+  private writeFenced = false;
+  private writeEpoch = 0;
   constructor(
     private send: (value: Input) => Promise<void>,
-    private failed: () => void,
+    private failed: (error: unknown, value: Input) => void,
+    private succeeded?: (value: Input) => void,
   ) {}
+  get isWriteFenced() {
+    return this.writeFenced;
+  }
   private enqueue(value: Input) {
+    const isWrite = "dataBase64" in value;
+    const epoch = this.writeEpoch;
     this.tail = this.tail
       .then(async () => {
-        if (!this.stopped) await this.send(value);
+        if (this.stopped) return;
+        if (isWrite && (this.writeFenced || epoch !== this.writeEpoch)) return;
+        await this.send(value);
+        if (!this.stopped) this.succeeded?.(value);
       })
-      .catch(() => {
-        this.close();
-        this.failed();
+      .catch((error) => {
+        if (this.stopped) return;
+        if (isWrite) {
+          // 写入失败后立即丢弃同代剩余片段并阻断后续写入，防止半截命令或分片粘贴被单独执行。
+          this.writeFenced = true;
+          this.writeEpoch += 1;
+        }
+        this.failed(error, value);
       });
   }
   private flush() {
@@ -94,14 +110,20 @@ export class InputQueue {
     this.timer = setTimeout(() => this.flush(), 50);
   }
   write(data: string) {
-    if (this.stopped) return;
+    if (this.stopped || this.writeFenced) return;
     this.flush();
     const bytes = new TextEncoder().encode(data);
     for (let i = 0; i < bytes.length; i += 8192)
       this.enqueue({ dataBase64: btoa(String.fromCharCode(...bytes.subarray(i, i + 8192))) });
   }
+  resumeWrites() {
+    if (this.stopped) return;
+    this.writeFenced = false;
+  }
   close() {
     this.stopped = true;
+    this.writeFenced = false;
+    this.writeEpoch += 1;
     clearTimeout(this.timer);
     this.size = undefined;
   }
@@ -273,7 +295,15 @@ export class Session {
     async (value) => {
       await this.rpc("dataBase64" in value ? "processWrite" : "processResize", value);
     },
-    () => this.stop(),
+    (error, value) => {
+      const operation = "dataBase64" in value ? "processWrite" : "processResize";
+      const detail = error instanceof Error ? error.message : String(error);
+      this.onInputError?.(operation, detail);
+    },
+    (value) => {
+      const operation = "dataBase64" in value ? "processWrite" : "processResize";
+      this.onInputSuccess?.(operation);
+    },
   );
   constructor(
     private store: Store,
@@ -288,6 +318,8 @@ export class Session {
       gap: boolean;
       closed: boolean;
     }) => void,
+    private onInputError?: (operation: "processWrite" | "processResize", detail: string) => void,
+    private onInputSuccess?: (operation: "processWrite" | "processResize") => void,
   ) {}
   private async rpc(operation: string, fields: object) {
     if (!this.channel) throw Error("Disconnected");

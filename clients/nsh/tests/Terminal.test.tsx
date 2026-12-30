@@ -118,6 +118,110 @@ test("terminal serializes writes and merges only adjacent resize events", async 
     await delay(70);
     expect(calls.length).toBe(4);
 });
+test("terminal discards queued suffixes on write failure, fences further writes across resize, and resumes only on explicit recovery", async () => {
+    const writes: string[] = [];
+    const resizes: number[] = [];
+    const errors: Array<{ op: string; detail: string }> = [];
+    const successes: string[] = [];
+    let rejectPrefix!: (error: Error) => void;
+    let firstWrite = true;
+    const session = new Session(
+        { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} },
+        "write-fence",
+        { projectId: "p", threadId: "t" },
+        () => ({
+            async call(operation: string, raw: string) {
+                const params = JSON.parse(raw);
+                if (operation === "processStart") {
+                    return JSON.stringify({ leaseId: "l1", streamGeneration: "g1" });
+                }
+                if (operation === "processRead") {
+                    await new Promise<void>(() => {});
+                }
+                if (operation === "processWrite") {
+                    const decoded = atob(params.dataBase64);
+                    writes.push(decoded);
+                    if (firstWrite) {
+                        firstWrite = false;
+                        await new Promise<void>((_, reject) => {
+                            rejectPrefix = reject;
+                        });
+                    }
+                    return '{"accepted":true}';
+                }
+                if (operation === "processResize") {
+                    resizes.push(params.cols);
+                    return '{"accepted":true}';
+                }
+                return '{"accepted":true}';
+            },
+            close() {},
+        }),
+        () => {},
+        () => {},
+        undefined,
+        (operation, detail) => errors.push({ op: operation, detail }),
+        (operation) => successes.push(operation ?? "unknown"),
+    );
+
+    await session.start();
+    // 1. Queue prefix "echo " (in-flight) followed by already-queued suffix "pwd\n"
+    session.input.write("echo ");
+    session.input.write("pwd\n");
+    await delay(10);
+    expect(writes).toEqual(["echo "]);
+
+    // Reject only the prefix: queued suffix "pwd\n" must be discarded and never dispatched
+    rejectPrefix(new Error("PTY write EPIPE"));
+    await delay(20);
+    expect(writes).toEqual(["echo "]);
+    expect(errors).toEqual([{ op: "processWrite", detail: "PTY write EPIPE" }]);
+
+    // Further writes while fenced must be blocked
+    session.input.write("whoami\n");
+    await delay(10);
+    expect(writes).toEqual(["echo "]);
+
+    // 2. An unrelated successful processResize must NOT lift the input fence
+    session.input.resize({ cols: 120, rows: 32 });
+    await delay(70);
+    expect(resizes).toEqual([120]);
+    expect(successes).toEqual(["processResize"]);
+    session.input.write("still-blocked\n");
+    await delay(10);
+    expect(writes).toEqual(["echo "]);
+
+    // 3. Explicit user recovery lifts the fence and allows subsequent fresh input
+    session.input.resumeWrites();
+    await delay(10);
+    expect(writes).toEqual(["echo "]);
+    session.input.write("date\n");
+    await delay(20);
+    expect(writes).toEqual(["echo ", "date\n"]);
+
+    // 4. Multi-chunk (>8192B) paste: if chunk 1 fails, chunk 2 must never dispatch
+    const chunkCalls: number[] = [];
+    const chunkQueue = new InputQueue(
+        async (value) => {
+            if ("dataBase64" in value) {
+                chunkCalls.push(atob(value.dataBase64).length);
+                if (chunkCalls.length === 1) throw new Error("chunk 1 failed");
+            }
+        },
+        () => {},
+    );
+    chunkQueue.write("x".repeat(9000));
+    await delay(20);
+    expect(chunkCalls).toEqual([8192]);
+    chunkQueue.resumeWrites();
+    await delay(20);
+    expect(chunkCalls).toEqual([8192]);
+    chunkQueue.write("ok");
+    await delay(20);
+    expect(chunkCalls).toEqual([8192, 2]);
+    chunkQueue.close();
+    await session.stop();
+});
 test("terminal persists before dispatch and reconnect only checks original cleanup", async () => {
     const target = { projectId: "p", threadId: "t" };
     let pending: string | null = null;
