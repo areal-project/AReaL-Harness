@@ -1251,15 +1251,16 @@ test("the first accepted turn can be stopped before session.open, with a schema-
   assert.deepEqual(frames[0].params, { threadId: "new", expectedTurnId: "original" });
 });
 
-test("trajectory serializes schema-valid read frames and binds media chunks to the active project", async t => {
+test("trajectory uses the workbench alias for manage queries and the canonical project for media", async t => {
   const uri = "areal://blob/" + "a".repeat(64);
+  const alias = { sourceId: "gui", projectId: "saved-project" };
   const target = { projectId: "project", threadId: "thread" };
   const execution = { ...target, executionId: "child", workerThreadId: "worker" };
   const requests = [];
   const { host } = await transport(t, {}, undefined, {
     ...hello, writeMethods: [...hello.writeMethods, "manage.read", "desktop.command", "attachment.read"],
   }, undefined, undefined, frame => {
-    if (frame.method === "shell.subscribe") return { ...connection, subscriptionId: "shell", snapshot: { projects: [context] } };
+    if (frame.method === "shell.subscribe") return { ...connection, subscriptionId: "shell", snapshot: { projects: [{ ...context, alias }] } };
     if (frame.method === "hello") return;
     requests.push(frame);
     if (frame.method === "attachment.read") {
@@ -1279,7 +1280,8 @@ test("trajectory serializes schema-valid read frames and binds media chunks to t
   assert.equal(media.bytes.length, 262145);
   assert.equal(media.bytes.at(-1), 66);
   assert.deepEqual(requests.map(f => f.method), ["manage.read", "manage.read", "desktop.command", "attachment.read", "attachment.read"]);
-  assert.deepEqual(requests.map(f => f.params), [trace, list, { command: "manage", request: result },
+  const manage = params => ({ ...params, projectId: alias.projectId });
+  assert.deepEqual(requests.map(f => f.params), [manage(trace), manage(list), { command: "manage", request: manage(result) },
     { threadId: "thread", uri, offset: 0 }, { threadId: "thread", uri, offset: 262144 }]);
   for (const { version, ...request } of requests) {
     assert.equal(version, 1);
@@ -1290,9 +1292,43 @@ test("trajectory serializes schema-valid read frames and binds media chunks to t
   assert.deepEqual(requests.at(-1).context, context);
 });
 
+test("trajectory fences alias reads by canonical generation and rejects ambiguous shell aliases", async t => {
+  const project = { ...context, alias: { sourceId: "gui", projectId: "saved-project" } };
+  const requests = [];
+  const pending = Promise.withResolvers();
+  const { host, push } = await transport(t, {}, undefined, {
+    ...hello, writeMethods: [...hello.writeMethods, "manage.read", "desktop.command"],
+  }, undefined, undefined, frame => {
+    if (frame.method === "shell.subscribe") return { ...connection, subscriptionId: "shell", snapshot: { projects: [project] } };
+    if (frame.method === "hello") return;
+    requests.push(frame);
+    return pending.promise;
+  });
+  const update = async projects => {
+    push({ version: 1, method: "shell.updated", params: { ...connection, subscriptionId: "shell", event: "shell.updated", delta: { projects } } });
+    await new Promise(setImmediate);
+  };
+  const target = { projectId: context.projectId, threadId: "thread" };
+  const late = host.readExecutionTrace(target);
+  await new Promise(setImmediate);
+  assert.equal(requests.length, 1);
+  await update({ upsert: [{ ...project, serviceGeneration: "new-service" }] });
+  pending.resolve({ data: [] });
+  await assert.rejects(late, /RESYNC_REQUIRED/);
+  await update({ upsert: [{ projectId: "other", alias: project.alias }] });
+  await assert.rejects(host.readExecutionTrace(target), /RESYNC_REQUIRED/);
+  await assert.rejects(host.readExecutionTraceResult({ ...target, executionId: "child" }), /RESYNC_REQUIRED/);
+  assert.equal(requests.length, 1);
+  await update({ remove: ["other"] });
+  await host.readExecutionTrace(target);
+  assert.equal(requests[1].params.projectId, project.alias.projectId);
+});
+
 test("trajectory does not convert failed reads into empty history", async t => {
   const { host } = await transport(t, {}, undefined, { ...hello, writeMethods: [...hello.writeMethods, "manage.read", "desktop.command"] },
-    frame => ["manage.read", "desktop.command"].includes(frame.method) && { code: "RESYNC_REQUIRED" });
+    frame => ["manage.read", "desktop.command"].includes(frame.method) && { code: "RESYNC_REQUIRED" },
+    undefined, frame => frame.method === "shell.subscribe"
+      ? { ...connection, subscriptionId: "shell", snapshot: { projects: [context] } } : undefined);
   for (const method of ["readExecutionTrace", "readExecutions", "readExecutionTraceResult"]) {
     await assert.rejects(host[method]({ projectId: "project" }), e => e.code === "RESYNC_REQUIRED");
   }
