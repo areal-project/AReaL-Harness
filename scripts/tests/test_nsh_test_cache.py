@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1246,7 +1247,55 @@ raise SystemExit(0)
 
     def test_digest_stable_across_nsh_home_patch_cache_root_lock_profile_env_and_linker_path(self):
         pkg = "nsh-app-areal-nsh-native-e9ecc04b-describe"
-        # Create two distinct NSH_HOME trees with identical nsh-icon 0.2.5 sources
+        # Build a real primary git repo + linked git worktree so local-linker-wrapper.sh
+        # canonicalization is exercised end-to-end (both keying and child execution path).
+        primary_root = self.tmp / "git-primary"
+        linked_root = self.tmp / "git-linked"
+        primary_root.mkdir()
+        git_env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "test@example.com",
+        }
+        subprocess.run(
+            ["git", "init", "-b", "main"],
+            cwd=primary_root,
+            env=git_env,
+            check=True,
+            capture_output=True,
+        )
+        (primary_root / ".gitkeep").write_text("init\n", encoding="utf-8")
+        subprocess.run(
+            ["git", "add", ".gitkeep"],
+            cwd=primary_root,
+            env=git_env,
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            ["git", "commit", "-m", "init"],
+            cwd=primary_root,
+            env=git_env,
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            ["git", "worktree", "add", "-b", "wt-linked", str(linked_root)],
+            cwd=primary_root,
+            env=git_env,
+            check=True,
+            capture_output=True,
+        )
+        git_wt_a = _create_worktree_fixture(
+            primary_root, platform_source=self.platform_source, fake_bin=self.bin_dir
+        )
+        git_wt_b = _create_worktree_fixture(
+            linked_root, platform_source=self.platform_source, fake_bin=self.bin_dir
+        )
+
+        # Create two distinct NSH_HOME trees with identical nsh-icon 0.2.5 sources + icon.svg asset
         nsh_home_a = self.tmp / "nsh-home-bins/0.11.1"
         nsh_home_b = self.tmp / "nsh-home-dot-nsh"
         for nh in (nsh_home_a, nsh_home_b):
@@ -1255,10 +1304,13 @@ raise SystemExit(0)
             (icon_dir / "Cargo.toml").write_text(
                 '[package]\nname = "nsh-icon"\nversion = "0.2.5"\n', encoding="utf-8"
             )
-            (icon_dir / "src/lib.rs").write_text("pub fn icon() -> u32 { 42 }\n", encoding="utf-8")
+            (icon_dir / "icon.svg").write_text("<svg>same</svg>\n", encoding="utf-8")
+            (icon_dir / "src/lib.rs").write_text(
+                'pub const ICON: &str = include_str!("../icon.svg");\n', encoding="utf-8"
+            )
 
         # Write app-crates/nsh-icon/Cargo.toml pointing to each worktree's NSH_HOME
-        for wt, nh in ((self.wt_a, nsh_home_a), (self.wt_b, nsh_home_b)):
+        for wt, nh in ((git_wt_a, nsh_home_a), (git_wt_b, nsh_home_b)):
             icon_manifest = wt["ws"] / "app-crates/nsh-icon/Cargo.toml"
             icon_manifest.parent.mkdir(parents=True, exist_ok=True)
             icon_manifest.write_text(
@@ -1288,28 +1340,29 @@ raise SystemExit(0)
                 encoding="utf-8",
             )
 
-        # Create identical local-linker-wrapper.sh at two distinct paths (primary vs worktree)
-        linker_a = _write_executable(
-            self.tmp / "primary-checkout/.agents/scripts/local-linker-wrapper.sh",
+        # Create identical local-linker-wrapper.sh at primary and linked git worktree paths
+        linker_primary = _write_executable(
+            primary_root / ".agents/scripts/local-linker-wrapper.sh",
             '#!/bin/sh\nexec /usr/bin/cc "$@"\n',
         )
-        linker_b = _write_executable(
-            self.wt_b["worktree"] / ".agents/scripts/local-linker-wrapper.sh",
+        linker_linked = _write_executable(
+            linked_root / ".agents/scripts/local-linker-wrapper.sh",
             '#!/bin/sh\nexec /usr/bin/cc "$@"\n',
         )
 
         # Mutate unrelated repo-root Cargo.lock in worktree B (NSH uses .nsh/rust/Cargo.lock!)
-        (self.wt_b["worktree"] / "Cargo.lock").write_text(
+        (linked_root / "Cargo.lock").write_text(
             "# root lock bumped by unrelated host crate\nversion = 4\n", encoding="utf-8"
         )
 
-        # Warm Worktree A with NSH_HOME A, linker A, and unrelated release-local/test profile vars
+        # Warm linked worktree first using its own worktree linker path -> child Cargo MUST receive
+        # the canonicalized primary linker path!
         res_a = self._run_nsh_cargo(
-            self.wt_a,
+            git_wt_b,
             package=pkg,
             env_extra={
-                "NSH_HOME": str(nsh_home_a),
-                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_a),
+                "NSH_HOME": str(nsh_home_b),
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_linked),
                 "CARGO_PROFILE_DEV_STRIP": "none",
                 "CARGO_PROFILE_TEST_STRIP": "none",
                 "CARGO_PROFILE_RELEASE_LOCAL_STRIP": "none",
@@ -1318,16 +1371,17 @@ raise SystemExit(0)
         )
         self.assertEqual(res_a.returncode, 0, res_a.stderr)
         self.assertEqual(len(self._cargo_calls()), 1)
+        self.assertEqual(self._cargo_calls()[-1]["linker"], str(linker_primary.resolve()))
 
-        # Worktree B has different NSH_HOME, different retargeted patch-cache dir hash,
-        # different linker path (identical bytes), different repo-root Cargo.lock, and lacks
+        # Primary worktree has different NSH_HOME, different retargeted patch-cache dir hash,
+        # primary linker path (canonicalized match), different repo-root Cargo.lock, and lacks
         # unrelated CARGO_PROFILE_RELEASE_LOCAL_* / CARGO_PROFILE_TEST_* vars -> MUST HIT!
         res_b = self._run_nsh_cargo(
-            self.wt_b,
+            git_wt_a,
             package=pkg,
             env_extra={
-                "NSH_HOME": str(nsh_home_b),
-                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_b),
+                "NSH_HOME": str(nsh_home_a),
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_primary),
                 "CARGO_PROFILE_DEV_STRIP": "none",
             },
         )
@@ -1335,52 +1389,251 @@ raise SystemExit(0)
         self.assertEqual(
             len(self._cargo_calls()),
             1,
-            "identical native inputs with different NSH_HOME/linker path/root Cargo.lock must hit",
+            "identical native inputs with different NSH_HOME/canonical linker/root Cargo.lock must hit",
         )
 
-        # Fail-closed counterexample 1: 1-byte edit to nsh-icon/src/lib.rs -> MUST MISS!
-        (nsh_home_b / "nshms/nsh-icon/0.2.5/src/lib.rs").write_text(
-            "pub fn icon() -> u32 { 43 }\n", encoding="utf-8"
+        # Fail-closed counterexample 1: 1-byte edit to external compile-time asset icon.svg -> MUST MISS!
+        (nsh_home_a / "nshms/nsh-icon/0.2.5/icon.svg").write_text(
+            "<svg>changed</svg>\n", encoding="utf-8"
         )
-        res_miss1 = self._run_nsh_cargo(
-            self.wt_b,
+        res_miss_asset = self._run_nsh_cargo(
+            git_wt_a,
             package=pkg,
             env_extra={
-                "NSH_HOME": str(nsh_home_b),
-                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_b),
+                "NSH_HOME": str(nsh_home_a),
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_primary),
+                "CARGO_PROFILE_DEV_STRIP": "none",
+            },
+        )
+        self.assertEqual(res_miss_asset.returncode, 0, res_miss_asset.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()), 2, "external nshms compile-time asset edit must miss cache"
+        )
+
+        # Fail-closed counterexample 2: 1-byte edit to nsh-icon/src/lib.rs -> MUST MISS!
+        (nsh_home_a / "nshms/nsh-icon/0.2.5/src/lib.rs").write_text(
+            'pub const ICON: &str = "v2";\n', encoding="utf-8"
+        )
+        res_miss1 = self._run_nsh_cargo(
+            git_wt_a,
+            package=pkg,
+            env_extra={
+                "NSH_HOME": str(nsh_home_a),
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_primary),
                 "CARGO_PROFILE_DEV_STRIP": "none",
             },
         )
         self.assertEqual(res_miss1.returncode, 0, res_miss1.stderr)
-        self.assertEqual(len(self._cargo_calls()), 2, "external nshms source edit must miss cache")
+        self.assertEqual(len(self._cargo_calls()), 3, "external nshms source edit must miss cache")
 
-        # Fail-closed counterexample 2: 1-byte edit to linker script -> MUST MISS!
-        linker_b.write_text('#!/bin/sh\n# modified\nexec /usr/bin/cc "$@"\n', encoding="utf-8")
+        # Fail-closed counterexample 3: 1-byte edit to linked worktree linker script -> MUST MISS
+        # AND child Cargo must run the modified linked linker (NOT primary)!
+        linker_linked.write_text('#!/bin/sh\n# modified\nexec /usr/bin/cc "$@"\n', encoding="utf-8")
         res_miss2 = self._run_nsh_cargo(
-            self.wt_b,
+            git_wt_b,
             package=pkg,
             env_extra={
                 "NSH_HOME": str(nsh_home_b),
-                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_b),
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_linked),
                 "CARGO_PROFILE_DEV_STRIP": "none",
             },
         )
         self.assertEqual(res_miss2.returncode, 0, res_miss2.stderr)
-        self.assertEqual(len(self._cargo_calls()), 3, "linker script edit must miss cache")
+        self.assertEqual(len(self._cargo_calls()), 4, "linker script edit must miss cache")
+        self.assertEqual(self._cargo_calls()[-1]["linker"], str(linker_linked))
 
-        # Fail-closed counterexample 3: active profile env change (CARGO_PROFILE_DEV_STRIP) -> MISS!
+        # Fail-closed counterexample 4: active profile env change (CARGO_PROFILE_DEV_STRIP) -> MISS!
         res_miss3 = self._run_nsh_cargo(
-            self.wt_b,
+            git_wt_a,
             package=pkg,
             env_extra={
-                "NSH_HOME": str(nsh_home_b),
-                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_b),
+                "NSH_HOME": str(nsh_home_a),
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_primary),
                 "CARGO_PROFILE_DEV_STRIP": "symbols",
             },
         )
         self.assertEqual(res_miss3.returncode, 0, res_miss3.stderr)
         self.assertEqual(
-            len(self._cargo_calls()), 4, "active CARGO_PROFILE_DEV_STRIP edit must miss cache"
+            len(self._cargo_calls()), 5, "active CARGO_PROFILE_DEV_STRIP edit must miss cache"
+        )
+
+    def test_profile_inheritance_and_custom_profile_env_fail_closed(self):
+        pkg = "nsh-app-areal-nsh-native-e9ecc04b-describe"
+        ws_toml = self.wt_a["ws"] / "Cargo.toml"
+        ws_toml.write_text(
+            ws_toml.read_text(encoding="utf-8")
+            + textwrap.dedent(
+                """\
+
+                [profile.describe]
+                inherits = "dev"
+
+                [profile.test-fast]
+                inherits = "dev"
+                """
+            ),
+            encoding="utf-8",
+        )
+
+        # Pair 1: --profile describe with [profile.describe] inherits = "dev" -> toggling
+        # CARGO_PROFILE_DEV_DEBUG_ASSERTIONS MUST miss cache!
+        res1 = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            extra_args=["--profile", "describe"],
+            env_extra={"CARGO_PROFILE_DEV_DEBUG_ASSERTIONS": "true"},
+        )
+        self.assertEqual(res1.returncode, 0, res1.stderr)
+        self.assertEqual(len(self._cargo_calls()), 1)
+
+        res2 = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            extra_args=["--profile", "describe"],
+            env_extra={"CARGO_PROFILE_DEV_DEBUG_ASSERTIONS": "false"},
+        )
+        self.assertEqual(res2.returncode, 0, res2.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()),
+            2,
+            "CARGO_PROFILE_DEV_DEBUG_ASSERTIONS must invalidate --profile describe when inherits=dev",
+        )
+
+        # Pair 2: --profile test-fast with [profile.test-fast] inherits = "dev" -> toggling
+        # CARGO_PROFILE_TEST_FAST_DEBUG_ASSERTIONS MUST NOT collide with TEST and MUST miss cache!
+        res3 = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            extra_args=["--profile", "test-fast"],
+            env_extra={"CARGO_PROFILE_TEST_FAST_DEBUG_ASSERTIONS": "true"},
+        )
+        self.assertEqual(res3.returncode, 0, res3.stderr)
+        self.assertEqual(len(self._cargo_calls()), 3)
+
+        res4 = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            extra_args=["--profile", "test-fast"],
+            env_extra={"CARGO_PROFILE_TEST_FAST_DEBUG_ASSERTIONS": "false"},
+        )
+        self.assertEqual(res4.returncode, 0, res4.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()),
+            4,
+            "CARGO_PROFILE_TEST_FAST_DEBUG_ASSERTIONS must invalidate --profile test-fast",
+        )
+
+        # Config override fail-closed: when .cargo/config.toml defines [profile.*], retain ALL
+        # CARGO_PROFILE_* env vars so even seemingly inactive profile vars miss cache.
+        dot_cargo = self.wt_a["ws"] / ".cargo"
+        dot_cargo.mkdir(parents=True, exist_ok=True)
+        (dot_cargo / "config.toml").write_text(
+            '[profile.describe]\ninherits = "release"\n', encoding="utf-8"
+        )
+        res5 = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            extra_args=["--profile", "describe"],
+            env_extra={"CARGO_PROFILE_TEST_STRIP": "none"},
+        )
+        self.assertEqual(res5.returncode, 0, res5.stderr)
+        self.assertEqual(len(self._cargo_calls()), 5)
+
+        res6 = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            extra_args=["--profile", "describe"],
+            env_extra={"CARGO_PROFILE_TEST_STRIP": "symbols"},
+        )
+        self.assertEqual(res6.returncode, 0, res6.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()),
+            6,
+            ".cargo/config.toml profile override must retain all CARGO_PROFILE_* fail-closed",
+        )
+
+    def test_arbitrary_linker_paths_with_identical_bytes_do_not_collide(self):
+        pkg = "nsh-app-areal-nsh-native-e9ecc04b-describe"
+        wrapper = '#!/bin/sh\nexec /usr/bin/cc "-Wl,-rpath,$(dirname "$0")/lib" "$@"\n'
+        linker_a = _write_executable(self.tmp / "opt/a/cc", wrapper)
+        linker_b = _write_executable(self.tmp / "opt/b/cc", wrapper)
+
+        res_a = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            env_extra={"CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_a)},
+        )
+        self.assertEqual(res_a.returncode, 0, res_a.stderr)
+        self.assertEqual(len(self._cargo_calls()), 1)
+        self.assertEqual(self._cargo_calls()[-1]["linker"], str(linker_a))
+
+        res_b = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            env_extra={"CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_b)},
+        )
+        self.assertEqual(res_b.returncode, 0, res_b.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()),
+            2,
+            "arbitrary linkers with same basename and bytes at different paths must miss cache",
+        )
+        self.assertEqual(self._cargo_calls()[-1]["linker"], str(linker_b))
+
+    def test_nsh_home_never_rewrites_rustflags_or_rust_source_literals(self):
+        pkg = "nsh-app-areal-nsh-native-e9ecc04b-describe"
+        home_a = str(self.tmp / "sdk/a")
+        home_b = str(self.tmp / "sdk/b")
+
+        # Pair 4: RUSTFLAGS containing NSH_HOME rpath must stay distinct!
+        res_rf_a = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            env_extra={
+                "NSH_HOME": home_a,
+                "RUSTFLAGS": f"-C link-arg=-Wl,-rpath,{home_a}/lib",
+            },
+        )
+        self.assertEqual(res_rf_a.returncode, 0, res_rf_a.stderr)
+        self.assertEqual(len(self._cargo_calls()), 1)
+
+        res_rf_b = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            env_extra={
+                "NSH_HOME": home_b,
+                "RUSTFLAGS": f"-C link-arg=-Wl,-rpath,{home_b}/lib",
+            },
+        )
+        self.assertEqual(res_rf_b.returncode, 0, res_rf_b.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()),
+            2,
+            "RUSTFLAGS containing distinct NSH_HOME operands must miss cache",
+        )
+
+        # Pair 5: Rust source literal containing NSH_HOME must stay distinct!
+        main_rs = self.wt_a["ws"] / "describe/main.rs"
+        main_rs.write_text(f'fn main() {{ println!("{home_a}/lib"); }}\n', encoding="utf-8")
+        res_lit_a = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            env_extra={"NSH_HOME": home_a},
+        )
+        self.assertEqual(res_lit_a.returncode, 0, res_lit_a.stderr)
+        self.assertEqual(len(self._cargo_calls()), 3)
+
+        main_rs.write_text(f'fn main() {{ println!("{home_b}/lib"); }}\n', encoding="utf-8")
+        res_lit_b = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            env_extra={"NSH_HOME": home_b},
+        )
+        self.assertEqual(res_lit_b.returncode, 0, res_lit_b.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()),
+            4,
+            "Rust source literal containing distinct NSH_HOME values must miss cache",
         )
 
     def test_sccache_env_sets_deterministic_uds_disables_incremental_and_handles_existing_wrapper(
@@ -1419,6 +1672,12 @@ raise SystemExit(0)
         self.assertEqual(call1["cargo_incremental"], "0")
         self.assertIsNotNone(call1["sccache_server_uds"])
         self.assertLessEqual(len(call1["sccache_server_uds"].encode("utf-8")), 96)
+        uds_parent = Path(call1["sccache_server_uds"]).parent
+        uds_st = uds_parent.lstat()
+        self.assertTrue(stat.S_ISDIR(uds_st.st_mode))
+        self.assertEqual(stat.S_IMODE(uds_st.st_mode), 0o700)
+        if hasattr(os, "getuid"):
+            self.assertEqual(uds_st.st_uid, os.getuid())
 
         # 2) Second worktree with same SCCACHE_DIR gets the EXACT same SCCACHE_SERVER_UDS!
         res2 = self._run_nsh_cargo(
@@ -1469,60 +1728,124 @@ raise SystemExit(0)
         self.assertEqual(call4["sccache_server_port"], "4299")
         self.assertIsNone(call4["sccache_server_uds"])
 
+    def test_sccache_uds_dir_fails_closed_on_insecure_mode_or_symlink(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "nsh_test_cache_uds_test", SCRIPTS_DIR / "nsh_test_cache.py"
+        )
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        uid = os.getuid() if hasattr(os, "getuid") else 0
+        base = self.tmp / "uds-base"
+        base.mkdir()
+        bad_mode = base / "areal-sccache-badmode"
+        bad_mode.mkdir(mode=0o755)
+        os.chmod(bad_mode, 0o755)
+        self.assertIsNone(mod._ensure_private_uds_dir(base, bad_mode.name, uid))
+
+        real_dir = base / "real-target"
+        real_dir.mkdir(mode=0o700)
+        os.chmod(real_dir, 0o700)
+        sym_dir = base / "areal-sccache-symlink"
+        sym_dir.symlink_to(real_dir)
+        self.assertIsNone(mod._ensure_private_uds_dir(base, sym_dir.name, uid))
+
+        good_dir = mod._ensure_private_uds_dir(base, "areal-sccache-good", uid)
+        self.assertEqual(good_dir, base / "areal-sccache-good")
+        st = good_dir.lstat()
+        self.assertTrue(stat.S_ISDIR(st.st_mode))
+        self.assertEqual(stat.S_IMODE(st.st_mode), 0o700)
+
     def test_same_target_dir_concurrent_misses_do_not_consume_second_global_build_slot(self):
         # Two concurrent cold misses against the SAME CARGO_TARGET_DIR for DIFFERENT packages
         # (-describe and -test) must serialize on target_dir BEFORE acquiring a global build slot,
         # leaving the 2nd local-cargo.py slot completely free for unrelated heavy builds!
-        sig_started = self.tmp / "slot-test-build1-started.sig"
-        go_resume = self.tmp / "slot-test-build1-go.sig"
+        # Block Build 2's fake Cargo on entry too so removing target serialization reliably fails
+        # BOTH the sig2 check AND the slot availability probe.
+        sig1_started = self.tmp / "slot-test-build1-started.sig"
+        go1_resume = self.tmp / "slot-test-build1-go.sig"
+        sig2_started = self.tmp / "slot-test-build2-started.sig"
+        go2_resume = self.tmp / "slot-test-build2-go.sig"
         with ThreadPoolExecutor(max_workers=2) as pool:
-            fut1 = pool.submit(
-                self._run_nsh_cargo,
-                self.wt_a,
-                package="nsh-app-areal-nsh-native-e9ecc04b-describe",
-                env_extra={
-                    "AREAL_BUILD_SLOTS": "2",
-                    "TEST_CARGO_BEFORE_READ_SIGNAL": str(sig_started),
-                    "TEST_CARGO_BEFORE_READ_WAIT": str(go_resume),
-                },
-            )
-            deadline = time.monotonic() + 10.0
-            while not sig_started.exists() and time.monotonic() < deadline:
-                time.sleep(0.02)
-            self.assertTrue(sig_started.exists(), "Build 1 never reached Cargo")
+            try:
+                fut1 = pool.submit(
+                    self._run_nsh_cargo,
+                    self.wt_a,
+                    package="nsh-app-areal-nsh-native-e9ecc04b-describe",
+                    env_extra={
+                        "AREAL_BUILD_SLOTS": "2",
+                        "TEST_CARGO_BEFORE_READ_SIGNAL": str(sig1_started),
+                        "TEST_CARGO_BEFORE_READ_WAIT": str(go1_resume),
+                    },
+                )
+                deadline = time.monotonic() + 10.0
+                while not sig1_started.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(sig1_started.exists(), "Build 1 never reached Cargo")
 
-            # Launch Build 2 (-test, same CARGO_TARGET_DIR) while Build 1 is paused inside Cargo.
-            fut2 = pool.submit(
-                self._run_nsh_cargo,
-                self.wt_b,
-                package="nsh-app-areal-nsh-native-e9ecc04b-test",
-                env_extra={"AREAL_BUILD_SLOTS": "2"},
-            )
-            time.sleep(0.25)
+                # Launch Build 2 (-test, same CARGO_TARGET_DIR) while Build 1 holds target lock.
+                fut2 = pool.submit(
+                    self._run_nsh_cargo,
+                    self.wt_b,
+                    package="nsh-app-areal-nsh-native-e9ecc04b-test",
+                    env_extra={
+                        "AREAL_BUILD_SLOTS": "2",
+                        "TEST_CARGO_BEFORE_READ_SIGNAL": str(sig2_started),
+                        "TEST_CARGO_BEFORE_READ_WAIT": str(go2_resume),
+                    },
+                )
+                observe_until = time.monotonic() + 0.35
+                while time.monotonic() < observe_until:
+                    if sig2_started.exists():
+                        break
+                    time.sleep(0.02)
+                self.assertFalse(
+                    sig2_started.exists(),
+                    "Build 2 entered Cargo while Build 1 still held the shared target_dir lock",
+                )
 
-            # While Build 1 holds Slot 0 and Build 2 is waiting on target_dir lock, Slot 1 MUST
-            # remain immediately available for an independent local-cargo.py caller!
-            started = time.monotonic()
-            probe = subprocess.run(
-                [
-                    sys.executable,
-                    str(self.wt_a["worktree"] / "scripts/local-cargo.py"),
-                    "--lock-exec",
-                    "--",
-                    sys.executable,
-                    "-c",
-                    "print('slot-free')",
-                ],
-                env=self._env(AREAL_BUILD_SLOTS="2"),
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
-            probe_elapsed = time.monotonic() - started
-            go_resume.write_text("go\n", encoding="utf-8")
+                # While Build 1 holds Slot 0 and Build 2 is waiting on target_dir lock, Slot 1 MUST
+                # remain immediately available for an independent local-cargo.py caller!
+                started = time.monotonic()
+                probe = subprocess.run(
+                    [
+                        sys.executable,
+                        str(self.wt_a["worktree"] / "scripts/local-cargo.py"),
+                        "--lock-exec",
+                        "--",
+                        sys.executable,
+                        "-c",
+                        "print('slot-free')",
+                    ],
+                    env=self._env(AREAL_BUILD_SLOTS="2"),
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                probe_elapsed = time.monotonic() - started
+                self.assertFalse(
+                    sig2_started.exists(),
+                    "Build 2 reached Cargo before Build 1 released the target_dir lock",
+                )
 
-            res1 = fut1.result(timeout=20)
-            res2 = fut2.result(timeout=20)
+                # Release Build 1; Build 2 must then acquire target_dir lock and enter Cargo.
+                go1_resume.write_text("go\n", encoding="utf-8")
+                res1 = fut1.result(timeout=20)
+                deadline2 = time.monotonic() + 10.0
+                while not sig2_started.exists() and time.monotonic() < deadline2:
+                    time.sleep(0.02)
+                self.assertTrue(
+                    sig2_started.exists(),
+                    "Build 2 never entered Cargo after Build 1 released the target_dir lock",
+                )
+                go2_resume.write_text("go\n", encoding="utf-8")
+                res2 = fut2.result(timeout=20)
+            finally:
+                go1_resume.write_text("go\n", encoding="utf-8")
+                go2_resume.write_text("go\n", encoding="utf-8")
 
         self.assertEqual(probe.returncode, 0, probe.stdout + probe.stderr)
         self.assertIn("slot-free", probe.stdout)
@@ -1536,15 +1859,61 @@ raise SystemExit(0)
         self.assertEqual(len(self._cargo_calls()), 2)
 
     def test_preheld_build_lock_skips_target_lock_without_deadlock(self):
-        # Verify an outer caller that already holds the sole build slot (_AREAL_BUILD_LOCK_HELD=1)
-        # completes cleanly without deadlocking against target-dir serialization.
-        res = self._run_nsh_cargo(
-            self.wt_a,
-            package="nsh-app-areal-nsh-native-e9ecc04b-describe",
-            env_extra={"AREAL_BUILD_SLOTS": "1", "_AREAL_BUILD_LOCK_HELD": "1"},
+        # Actively hold the target_dir lock from a second process and verify that a caller with
+        # _AREAL_BUILD_LOCK_HELD=1 skips target_dir lock acquisition without blocking or deadlocking.
+        self.shared_target.mkdir(parents=True, exist_ok=True)
+        lock_file = self.shared_target / ".nsh-test-cache-target-build.lock"
+        ready_sig = self.tmp / "target-holder-ready.sig"
+        stop_sig = self.tmp / "target-holder-stop.sig"
+        holder_code = textwrap.dedent(
+            """\
+            import fcntl, os, pathlib, sys, time
+            lock_path, ready_path, stop_path = sys.argv[1:4]
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            pathlib.Path(ready_path).write_text("held\\n", encoding="utf-8")
+            deadline = time.monotonic() + 20.0
+            while not pathlib.Path(stop_path).exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+            """
         )
-        self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertEqual(len(self._cargo_calls()), 1)
+        holder = subprocess.Popen(
+            [sys.executable, "-c", holder_code, str(lock_file), str(ready_sig), str(stop_sig)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            deadline = time.monotonic() + 5.0
+            while not ready_sig.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(ready_sig.exists(), "target lock holder process never acquired lock")
+            self.assertIsNone(holder.poll(), "target lock holder exited unexpectedly")
+
+            res = self._run_nsh_cargo(
+                self.wt_a,
+                package="nsh-app-areal-nsh-native-e9ecc04b-describe",
+                env_extra={"AREAL_BUILD_SLOTS": "1", "_AREAL_BUILD_LOCK_HELD": "1"},
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(len(self._cargo_calls()), 1)
+            self.assertIsNone(
+                holder.poll(),
+                "target lock holder should still be alive while preheld build succeeded",
+            )
+        finally:
+            stop_sig.write_text("stop\n", encoding="utf-8")
+            try:
+                holder.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                holder.kill()
+                holder.wait(timeout=5)
+            if holder.stdout:
+                holder.stdout.close()
+            if holder.stderr:
+                holder.stderr.close()
 
 
 if __name__ == "__main__":
