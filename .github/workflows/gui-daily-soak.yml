@@ -93,7 +93,7 @@ jobs:
           size=1600M
           if [ "$RUNNER_OS" = Linux ]; then
             tools+=(mold)
-            size=3500M
+            size=2600M
           fi
           python3 scripts/ci-rust-tools.py install --tools "${tools[@]}" --dest "$RUNNER_TEMP/ci-rust-tools" --add-to-github-path
           echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"

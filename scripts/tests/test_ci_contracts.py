@@ -4289,9 +4289,9 @@ class CiContracts(unittest.TestCase):
         self.assertNotIn("Swatinem/rust-cache@", ci_text)
         self.assertNotIn("Swatinem/rust-cache@", gui_text)
         self.assertNotIn("Swatinem/rust-cache@", release_text)
-        # ci.yml 的 host (Linux static and lint) 改用 clippy-target-v1 缓存，其余 3 个 Linux Rust 编译作业与 gui.yml 的 2 个 Linux 作业统一使用 3500M sccache。
+        # ci.yml 的 host (Linux static and lint) 改用 clippy-target-v1 缓存，其余 3 个 Linux Rust 编译作业与 gui.yml 的 2 个 Linux 作业统一使用 2600M sccache。
         for workflow, linux_count in ((ci_text, 3), (gui_text, 2)):
-            self.assertEqual(workflow.count("SCCACHE_CACHE_SIZE=3500M"), linux_count)
+            self.assertEqual(workflow.count("SCCACHE_CACHE_SIZE=2600M"), linux_count)
             self.assertEqual(workflow.count("SCCACHE_CACHE_SIZE=1600M"), 1)
             self.assertIn("prune-caches --max-bytes 8000000000 --include-closed-prs", workflow)
             self.assertIn("pull-requests: read", workflow)
@@ -4311,7 +4311,7 @@ class CiContracts(unittest.TestCase):
         producer = job_blocks["linux-rust-build"]
         self.assertIn("python3 scripts/ci-rust-tools.py verify-linux-mold", producer)
         self.assertIn("SCCACHE_DIR=$RUNNER_TEMP/sccache", producer)
-        self.assertIn("SCCACHE_CACHE_SIZE=3500M", producer)
+        self.assertIn("SCCACHE_CACHE_SIZE=2600M", producer)
         self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang", producer)
         self.assertIn(
             "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold", producer

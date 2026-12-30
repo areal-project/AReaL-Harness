@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import runpy
 from pathlib import Path
 import subprocess
@@ -340,7 +341,7 @@ class CachePruningTests(unittest.TestCase):
             entry(2, "sccache-v1-Linux-X64-old", 2000),
             entry(3, "sccache-v1-Linux-X64-new", 2000),
             entry(4, "sccache-v1-macOS-ARM64-new", 1600),
-            entry(5, "nsh-sccache-Linux-X64-lock", 1200),
+            entry(5, "nsh-sccache-Linux-X64-lock", 200),
             entry(6, "node-cache-Linux-x64-pnpm-lock", 500),
             entry(7, "gui-deps-macOS-ARM64-lock", 500),
             entry(8, "core-prebuilt-v2-Linux-X64-current", 100),
@@ -405,8 +406,34 @@ class CachePruningTests(unittest.TestCase):
         self.assertTrue(result["truncated"])
         self.assertEqual(result["totalBytesAfter"], 100 * (len(caches) - tools.MAX_CACHE_DELETIONS))
 
+    def _configured_ci_sccache_sizes_mib(self) -> tuple[int, int]:
+        """从 .github/workflows/ci.yml 直接读取实际配置的 Linux 与 macOS sccache 上限（MiB）。"""
+        ci_text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        job_blocks: dict[str, str] = {}
+        matches = list(re.finditer(r"^  ([a-z0-9-]+):\n", ci_text, re.MULTILINE))
+        for idx, match in enumerate(matches):
+            start = match.end()
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(ci_text)
+            job_blocks[match.group(1)] = ci_text[start:end]
+
+        def parse_job_mib(job_name: str) -> int:
+            block = job_blocks[job_name]
+            found = re.findall(r"SCCACHE_CACHE_SIZE=(\d+)([MG])\b", block)
+            self.assertEqual(
+                len(found), 1, f"{job_name} expected 1 SCCACHE_CACHE_SIZE, got {found}"
+            )
+            value, unit = found[0]
+            return int(value) * (1024 if unit == "G" else 1)
+
+        linux_mib = parse_job_mib("linux-nextest-build")
+        for job_name in ("linux-rust-build", "linux-native-schema-build"):
+            self.assertEqual(parse_job_mib(job_name), linux_mib, job_name)
+        macos_mib = parse_job_mib("native-macos")
+        return linux_mib, macos_mib
+
     def test_next_pair_of_full_sccache_saves_fits_before_post_save_pruning(self):
         mib = 1024**2
+        linux_mib, macos_mib = self._configured_ci_sccache_sizes_mib()
         entries = [
             self._entry(1, "gui-deps-macOS-ARM64-current", 400 * mib, "2026-04-01T00:00:00Z"),
             self._entry(2, "node-cache-Linux-current", 250 * mib, "2026-04-01T00:00:00Z"),
@@ -418,8 +445,8 @@ class CachePruningTests(unittest.TestCase):
         for day in range(1, 6):
             for offset, (prefix, size) in enumerate(
                 [
-                    ("sccache-v1-Linux-X64-", 2000),
-                    ("sccache-v1-macOS-ARM64-", 1600),
+                    ("sccache-v1-Linux-X64-", linux_mib),
+                    ("sccache-v1-macOS-ARM64-", macos_mib),
                     ("core-prebuilt-v2-Linux-X64-", 80),
                     ("core-prebuilt-v1-macOS-ARM64-", 90),
                 ]
@@ -434,42 +461,43 @@ class CachePruningTests(unittest.TestCase):
                 )
             plan = tools.plan_cache_pruning(entries)
             self.assertLess(plan["totalBytesBefore"], 10 * 1024**3, day)
+            self.assertGreaterEqual(10 * 1024**3 - plan["totalBytesBefore"], 500 * mib, day)
             self.assertLess(plan["totalBytesAfter"], tools.DEFAULT_MAX_CACHE_BYTES)
             deleted = {x["id"] for x in plan["toDelete"]}
             self.assertTrue(deleted.isdisjoint({1, 2, *range(day * 100, day * 100 + 4)}))
             entries = [x for x in entries if x["id"] not in deleted]
 
-    def test_linux_3500m_sccache_cycles_stay_under_budget_with_pruning(self):
+    def test_paired_sccache_and_clippy_cycles_stay_under_budget_with_pruning(self):
         mib = 1024**2
+        linux_mib, macos_mib = self._configured_ci_sccache_sizes_mib()
         entries = [
-            self._entry(1, "node-cache-Linux-current", 350 * mib, "2026-04-01T00:00:00Z"),
-            self._entry(2, "pnpm-Linux-X64-lock1", 300 * mib, "2026-04-01T00:00:00Z"),
-            self._entry(3, "clippy-target-v1-Linux-X64-lock1", 400 * mib, "2026-04-01T00:00:00Z"),
+            self._entry(1, "gui-deps-macOS-ARM64-current", 400 * mib, "2026-04-01T00:00:00Z"),
+            self._entry(2, "node-cache-Linux-current", 250 * mib, "2026-04-01T00:00:00Z"),
         ]
         for day in range(1, 6):
-            entries.append(
-                self._entry(
-                    100 * day,
-                    f"sccache-v1-Linux-X64-lock1-d{day}",
-                    3500 * mib,
-                    f"2026-04-0{day}T12:00:00Z",
+            for offset, (prefix, size) in enumerate(
+                [
+                    ("sccache-v1-Linux-X64-lock1-d", linux_mib),
+                    ("sccache-v1-macOS-ARM64-lock1-d", macos_mib),
+                    ("clippy-target-v1-Linux-X64-lock1-d", 400),
+                    ("core-prebuilt-v2-Linux-X64-sha", 80),
+                    ("core-prebuilt-v1-macOS-ARM64-sha", 90),
+                ]
+            ):
+                entries.append(
+                    self._entry(
+                        100 * day + offset,
+                        f"{prefix}{day}",
+                        size * mib,
+                        f"2026-04-0{day}T12:00:00Z",
+                    )
                 )
-            )
-            entries.append(
-                self._entry(
-                    100 * day + 1,
-                    f"core-prebuilt-v2-Linux-X64-sha{day}",
-                    120 * mib,
-                    f"2026-04-0{day}T12:00:00Z",
-                )
-            )
             plan = tools.plan_cache_pruning(entries)
             self.assertLess(plan["totalBytesBefore"], 10 * 1024**3, day)
             self.assertLess(plan["totalBytesAfter"], tools.DEFAULT_MAX_CACHE_BYTES, day)
             deleted = {x["id"] for x in plan["toDelete"]}
-            # 最新一代 Linux sccache 与最新 Core 必须始终保留。
-            self.assertNotIn(100 * day, deleted)
-            self.assertNotIn(100 * day + 1, deleted)
+            # 最新一代 Linux/macOS sccache、clippy 与双平台 Core 必须始终保留。
+            self.assertTrue(deleted.isdisjoint({1, 2, *range(day * 100, day * 100 + 5)}))
             entries = [x for x in entries if x["id"] not in deleted]
 
     def test_page_limit_aborts_before_deletion(self):
