@@ -1052,7 +1052,14 @@ def pr_comparison(root, pr, revision, comparison):
         reason = "pr-ref-mismatch"
     elif os.environ.get("GITHUB_SHA") != revision:
         reason = "checkout-mismatch"
-    elif len(parents) != 2 or parents[1] != head or first == head or not commit_exists(root, head):
+    elif (
+        len(parents) != 2
+        or not first
+        or parents[1] != head
+        or first == head
+        or not commit_exists(root, first)
+        or not commit_exists(root, head)
+    ):
         reason = "pr-parents-mismatch"
     elif changed_paths(root, revision):
         reason = "dirty-checkout"
@@ -1292,11 +1299,16 @@ def repository_plan(
                     selection_mode = "conservative-full"
                     paths = sorted(set(paths) | set(all_tracked_paths(root)))
             elif comparison != pr_info["firstParent"]:
-                # 只用真实第一父判定 PR 归属，保留原差异触发的审计、Linux 和容器检查。
-                comparison = comparison_base = pr_info["firstParent"]
-                safety_paths = paths
-                paths = changed_paths(root, comparison)
-                safety_paths = sorted(set(safety_paths) | set(paths))
+                # 已通过 pr_comparison 校验第一父属于 origin/main 且 eventBase 为其祖先；
+                # 仅以 firstParent..HEAD 作为本 PR 的影响路径，避免 main 上已合并提交膨胀 PR 计划。
+                try:
+                    comparison = comparison_base = pr_info["firstParent"]
+                    paths = changed_paths(root, comparison)
+                except subprocess.CalledProcessError:
+                    selection_mode, fallback = "error-fallback", True
+                    comparison, comparison_base = revision, None
+                    paths = all_tracked_paths(root)
+                    pr_info = {**pr_info, "fallbackReason": "comparison-unavailable"}
     elif event_name == "push" or ("before" in event and not pr):
         event_after = event.get("after")
         if event_after and event_after != revision:
@@ -1409,9 +1421,9 @@ def repository_plan(
         if not routine_pr:
             plan["linuxShadow"] = linux_web_core_matrix(plan, manifest)
         omitted = set(ALL_MACOS_GROUPS)
-        if event_name == "pull_request":
+        if event_name in {"pull_request", "merge_group", "push"}:
             omitted.add("audit")
-            plan["prAdvisory"] = any(item["group"] == "audit" for item in plan["items"])
+            plan["advisoryAudit"] = any(item["group"] == "audit" for item in plan["items"])
         plan["tiering"].update(tier="local-macos", reason="pre-release", fallbackReason=None)
         plan["localMacOS"] = [
             item["id"] for item in plan["items"] if item["group"] in ALL_MACOS_GROUPS
@@ -2668,7 +2680,7 @@ if __name__ == "__main__":
         for name in set().union(*WORKFLOW_GROUPS.values())
     }
     outputs.update(
-        pr_audit=str(plan.get("prAdvisory", False)).lower(),
+        advisory_audit=str(plan.get("advisoryAudit", False)).lower(),
         gui=str(bool(active_groups & WORKFLOW_GROUPS["gui"])).lower(),
         release=str(applicable("release", plan.get("safetyPaths", plan["paths"]))).lower(),
         smoke_matrix=json.dumps(matrix, separators=(",", ":")),

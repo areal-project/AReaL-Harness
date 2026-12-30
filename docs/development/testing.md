@@ -121,7 +121,7 @@ NSH_ARCHIVE=/absolute/path/nsh-macos-arm64.tar.gz make release-macos-checks SHA=
 
 每次在 `target/ci/release-macos/<SHA>/<attempt>/` 生成独立的 `plan.json`、`report.json` 与 `verdict.json`。全量计划选取 Harness 原生检查、GUI 依赖构建、原生合同和全部适用冒烟，另跑六个文件严格验签、六轮桌面 soak 与 NSH。候选已登记跨平台 `test:host-matrix` 时也在 Mac 上验证暂存 Host。核对候选、计划和逐项结果，缺项、错版、阻塞或缺少最终通过裁决均不得视为完成。此入口只做源码验收。下述可选队列延期模式不在日常工作流生效。
 
-两种延期策略都要求目标仓库 main 的干净测试合并检出。引用必须匹配 `refs/pull/<编号>/merge`，HEAD 等于 `GITHUB_SHA`，恰有两个父提交且第二父等于 PR head。事件基线落后于第一父时，需证明前者是后者的祖先，且第一父属于从目标仓库完整检出的 `refs/remotes/origin/main` 历史。验证通过后以第一父为固定比较基点，main 再次前进也不改变本次差异。`paths` 保留改名前后路径。发生偏移时，`safetyPaths` 取新旧差异并集选择检查，保留依赖审计和容器等覆盖。`source.prComparison` 将事件基线与父列表绑定到输入哈希。
+两种延期策略都要求目标仓库 main 的干净测试合并检出。引用必须匹配 `refs/pull/<编号>/merge`，HEAD 等于 `GITHUB_SHA`，恰有两个父提交且第二父等于 PR head。事件基线落后于第一父时，需证明前者是后者的祖先，且第一父属于从目标仓库完整检出的 `refs/remotes/origin/main` 历史。验证通过后以第一父为固定比较基点，按 `firstParent..HEAD` 选择本 PR 检查（不再用 `eventBase..HEAD` 混入 main 已合并的无关提交），main 再次前进也不改变本次差异；第一父不可用或校验失败时保守回退全量。`paths` 保留改名前后路径。`source.prComparison` 将事件基线与父列表绑定到输入哈希。
 
 两套计划在检出前读取 [main 生效规则](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch)和对应仓库规则集详情。两者须一致，要求 PR、禁止删除与强推、强制 ALLGREEN，并将 `GUI gate`、`Linux checks and container Runtime`、`Release gate`、`Validate workflow definitions` 绑定到 GitHub Actions。规则集必须生效、精确且只覆盖 `refs/heads/main`，明确返回空数组 `bypass_actors`。名单不可见、存在绕过者、差异不可信、出现未知路径或门禁自改时，保留原生检查。计划哈希覆盖 `tiering.reason`、`fallbackReason` 与 `governanceProof`，门禁摘要显示比较依据、分支精确匹配和绕过名单可见性。最终门禁独立复读规则并重算计划，已延期后证明失效会阻断本轮，需完整重跑验证。
 
@@ -141,7 +141,7 @@ GUI 的产物 job 完成必要构建后即可发布同一源码的输入包（�
 
 `scripts/ci-scope.py` 是本地与 CI 共用的检查计划所有者；`check-changed` 解析一次 merge-base，合并暂存、未暂存与未跟踪路径，重命名两侧均纳入，部分暂存相互抵消也保留选检。计划登记命令、依赖、环境能力、平台和 manifest 子测试全集，并绑定 base/source/head 与输入摘要。共享 Rust、schema、锁文件、构建与 CI 变化扩大范围，未知代码保守扩大；比较基准不可用时不得放行。
 
-当选检范围（基线偏移时取 `safetyPaths`）仅含 `clients/cli/` 和可选的 `docs/`，且未触发依赖审计或登记旅程时，GUI 保留使用真实 `areal` 的 Web、Electron、Core 和 Relay 检查及完整构建归档。静态健康、纯前端测试和基于夹具的 macOS 合同跳过。Verify 与发布选检照常执行。日常工作流只在本机发版前执行原生项。
+当选检范围仅含 `clients/cli/` 和可选的 `docs/`，且未触发依赖审计或登记旅程时，GUI 保留使用真实 `areal` 的 Web、Electron、Core 和 Relay 检查及完整构建归档。静态健康、纯前端测试和基于夹具的 macOS 合同跳过。Verify 与发布选检照常执行。日常工作流只在本机发版前执行原生项。
 
 `clients/gui/scripts/journey-manifest.json` 把共享边界映射到关键旅程：Host/Core 请求准入与传输关联提交和 UNKNOWN 恢复；Host 生命周期关联恢复和显式停止／重开；Core 历史在客户端的投影关联提交后阅读与恢复；Host/工作台的模型配置关联提交旅程。修改这些共享路径会复用现有 smoke job 选入 `test:web-journeys`、`test:service-reopen`、`test:stop-reopen` 等已登记 runner，其余既有 smoke 保留。矩阵从同一计划生成；旅程的 `checks` 必须是准确的计划 ID，例如 `smoke:test:web-journeys`，未登记、重复或无法执行的映射会报错。`python3 scripts/check-journeys.py [路径…]` 校验登记并查看影响范围。
 
@@ -714,7 +714,7 @@ macOS 消费者校验 checkout SHA、计划、run 与产物摘要，tar 保留�
 
 Verify 汇总要求 host、container 和独立依赖审计全部成功。GUI gate / Release gate 对每个 PR 运行：Release gate 检查本地打包契约，完整打包及发布由本地发行流程执行；GUI 路径判定明确不适用时才允许对应任务 skipped；失败、取消、意外 skip 均失败。建议将这三个汇总检查设为 required，取消把条件矩阵名称设为 required；需维护者另行确认并配置，本仓库不修改分支保护。
 
-依赖审计独立扫描 Cargo、三个 npm 和 GUI pnpm 锁文件，区分漏洞命中与扫描错误，两者均失败。RustSec revision 与扫描报告保存 7 天；npm 实时数据库无不可变 revision。PR 审计仅提示，定时、手动和发布审计必须通过。工具版本和锁文件指纹不包含凭据或环境变量。
+依赖审计独立扫描 Cargo、三个 npm 和 GUI pnpm 锁文件，区分漏洞命中与扫描错误，两者均失败。RustSec revision 与扫描报告保存 7 天；npm 实时数据库无不可变 revision。PR、合并队列（`merge_group`）与 `main` 推送上的实时上游漏洞审计仅作非阻断提示，避免第三方 CVE 披露冻结无关 PR 合并；定时巡检（喂入 `ci-red-main.yml`）、手动运行和发布审计保持强阻断。工具版本和锁文件指纹不包含凭据或环境变量。
 
 ## Codex 插件 P0
 
