@@ -37,7 +37,7 @@ export function TraceButton(p: {
             loading={p.busy}
             testID={"trace." + p.id}
             accessibilityLabel={p.label}
-            tooltip={<Tooltip>{p.label}</Tooltip>}
+            tooltip={<Tooltip placement="bottom">{p.label}</Tooltip>}
             onPress={() => p.press()}
         >
             <Icon
@@ -222,9 +222,10 @@ export function TrajectoryToolbar(p: { state: Trajectory; chrome: WorkspaceProps
                                 />
                                 <If when={s.threshold() === "custom"}>
                                     <Input
-                                        inputTestID="trace.custom"
+                                        testID="trace.custom"
+                                        inputTestID="trace.custom.input"
                                         accessibilityLabel={t("custom")}
-                                        class="w-16"
+                                        class="w-20"
                                         size="xs"
                                         value={s.custom()}
                                         onChange={(e) => {

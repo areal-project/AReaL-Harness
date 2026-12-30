@@ -189,6 +189,7 @@ export function TrajectoryTimeline(p: { state: Trajectory }) {
                         double: e.clickCount > 1,
                     };
                 }}
+                onPress={(e) => finish(e.position.x)}
                 onPressUp={(e) => finish(e.position.x)}
                 onMouseUp={(e) => finish(e.position.x)}
                 onMouseMove={(e) => move(e.position, e.pressedButton === "right")}

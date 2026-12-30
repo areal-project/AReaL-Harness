@@ -419,6 +419,7 @@ export function TrajectoryLedger(p: { state: Trajectory }) {
                             else if (r.turnStart) toggle(true, r.turnKey);
                             return;
                         }
+                        ref?.focus();
                         if (s.focusIds() && !s.focusIds()?.has(r.id)) s.range.set(null);
                         s.selection.set({ type: "record", id: r.id });
                     }}

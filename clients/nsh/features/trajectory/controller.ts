@@ -93,7 +93,12 @@ export function additionalSettlementMessages(turn: Data): TraceMessage[] {
   return [...notices];
 }
 
-export const duration = (ms?: number) => formatTraceDuration(ms, uiLocale(), t("unrecorded"));
+export function duration(ms?: number) {
+  // Some QuickJS builds format Intl seconds in the system locale even for zh-CN.
+  if (uiLocale() === "zh-CN" && ms != null && ms >= 0 && ms < 60000)
+    return Number((ms / 1000).toFixed(ms < 10000 ? 1 : 0)) + " 秒";
+  return formatTraceDuration(ms, uiLocale(), t("unrecorded"));
+}
 export const status = (value?: string) => {
   const keys: Record<string, TraceMessage> = {
     running: "running",

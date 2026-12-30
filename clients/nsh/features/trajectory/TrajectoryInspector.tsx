@@ -1,4 +1,4 @@
-import { cleanup, colorScheme, computed, effect, signal, Text, View } from "nsh";
+import { cleanup, colorScheme, computed, linkedSignal, signal, Text, View } from "nsh";
 import { Collapsible, TextView } from "nsh/base";
 import {
     Badge,
@@ -81,23 +81,20 @@ function Raw(p: { text: string; query: string }) {
     );
 }
 function OriginalResultLoader(p: { state: Trajectory; record: LedgerRecord }) {
-    const s = p.state,
-        text = signal<string | undefined>(undefined),
-        busy = signal(false),
-        error = signal(""),
-        query = signal("");
+    const s = p.state;
     const key = computed(() =>
         JSON.stringify([p.record.node.target, p.record.node.threadId, p.record.rawResultUri]),
     );
+    const reset = <T,>(initial: T) =>
+        linkedSignal<T>(() => {
+            key();
+            return initial;
+        });
+    const text = reset<string | undefined>(undefined),
+        busy = reset(false),
+        error = reset(""),
+        query = reset("");
     let generation = 0;
-    effect(() => {
-        key();
-        generation++;
-        text.set(undefined);
-        error.set("");
-        query.set("");
-        busy.set(false);
-    });
     cleanup(() => {
         generation++;
     });
@@ -106,7 +103,9 @@ function OriginalResultLoader(p: { state: Trajectory; record: LedgerRecord }) {
             target = node.target,
             projectId = s.projectId;
         if (!uri || busy()) return;
-        const request = ++generation;
+        const request = ++generation,
+            identity = key();
+        const valid = () => request === generation && identity === key();
         busy.set(true);
         error.set("");
         try {
@@ -126,12 +125,11 @@ function OriginalResultLoader(p: { state: Trajectory; record: LedgerRecord }) {
                       uri,
                   });
             if (!result) throw Error(t("rawMissing"));
-            if (request === generation)
-                text.set(new TextDecoder().decode(new Uint8Array(result.bytes)));
+            if (valid()) text.set(new TextDecoder().decode(new Uint8Array(result.bytes)));
         } catch (e) {
-            if (request === generation) error.set(errorMessage(e));
+            if (valid()) error.set(errorMessage(e));
         } finally {
-            if (request === generation) busy.set(false);
+            if (valid()) busy.set(false);
         }
     }
     const filtered = computed(() => {
@@ -191,8 +189,14 @@ function Markdown(p: { text: string }) {
 export function TrajectoryInspector(p: { state: Trajectory }) {
     const s = p.state,
         unix = signal(false),
-        thinking = signal(true),
-        current = signal<Tab>("summary");
+        thinking = linkedSignal(() => {
+            s.selection();
+            return true;
+        }),
+        current = linkedSignal<Tab>(() => {
+            s.selection();
+            return "summary";
+        });
     const record = computed(() =>
         s.selected()?.type === "record"
             ? s.projection().recordsById.get(s.selected()!.id)
@@ -208,11 +212,6 @@ export function TrajectoryInspector(p: { state: Trajectory }) {
     );
     const tabs = computed(() => tabsFor(record(), request()));
     const tab = computed(() => (tabs().includes(current()) ? current() : "summary"));
-    effect(() => {
-        s.selection();
-        current.set("summary");
-        thinking.set(true);
-    });
     const copy = () => {
         const m = turn();
         return m
@@ -469,7 +468,7 @@ export function TrajectoryInspector(p: { state: Trajectory }) {
             " #" +
             (m?.turnNumber ?? r?.turnNumber) +
             " · " +
-            (m ? status(m.status) : (r?.toolName ?? r?.label ?? ""))
+            (m ? status(m.status) : (r?.toolName ?? r?.kind.toUpperCase() ?? ""))
         );
     };
     return (
