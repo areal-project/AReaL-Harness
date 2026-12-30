@@ -131,10 +131,23 @@ import {
 import {
   NATIVE_SETTINGS_WINDOW_ID,
   NativeSettingsWindow,
+  type ActiveSettingsPageId,
   type NativeSettingsSnapshot,
   type SkillDraftBinding,
 } from "../features/settings";
 import type { SettingsPageId } from "../features/settings/copy";
+import { keymap } from "nsh";
+import {
+  createScopedSlotContext,
+  type ManagedSlotContext,
+  type SlotContext,
+} from "../shared/slotContext";
+import {
+  resolveDeclarativeSlots,
+  type FeaturePluginModule,
+  type ResolvedCommandActionSlot,
+  type ResolvedSettingsSectionSlot,
+} from "../shared/slotRegistry";
 import { NativeTasksWorkspace } from "../features/tasks";
 import { NativeBotsAuthView, type PendingBotCommand } from "../features/surfaces/NativeBotsAuthView";
 import { createProjectlessDraft, ProjectlessEmptyComposer } from "../features/chat/ProjectlessEmptyComposer";
@@ -237,6 +250,22 @@ export type AppShellSideObserver = SidePaneObserver & {
   }) => void;
 };
 
+export type AppShellSlotObserver = {
+  onSlotContextCreated?: (ctx: SlotContext, handle: ManagedSlotContext) => void;
+  onCommandActionInvoked?: (actionId: string, ctx: SlotContext) => void;
+  onSlotControlsReady?: (controls: {
+    openRightPaneTab: (slotKey: `plugin:${string}`) => void;
+    closeWorkbench: () => void;
+    openSettingsSection: (slotKey: `plugin:${string}`) => Promise<void>;
+    closeSettings: () => void;
+    invokeCommandAction: (actionId: string) => Promise<boolean>;
+    dispatchShortcut: (shortcut: string) => boolean;
+    setComposerComposing: (composing: boolean) => void;
+    selectThread: (target: Target) => Promise<void>;
+    openPalette: () => void;
+  }) => void;
+};
+
 export type AppShellProps = {
   slots?: Partial<
     Record<
@@ -253,6 +282,10 @@ export type AppShellProps = {
   manageObserver?: AppShellManageObserver;
   browserObserver?: AppShellBrowserObserver;
   sideObserver?: AppShellSideObserver;
+  slotObserver?: AppShellSlotObserver;
+  /** 可选覆盖数据清单与插件模块表（默认解析 `clients/nsh/features/registry.json`）。 */
+  featureRegistryManifest?: unknown;
+  featureModules?: Readonly<Record<string, FeaturePluginModule>>;
   /** 可选注入持久化草稿/账本存储（测试延迟读盘与切换线程合并时使用）。 */
   store?: ReturnType<typeof createThreadPersistenceStore>;
   /** 可选注入独立 Side-chat 草稿与 journal 恢复存储。 */
@@ -1091,10 +1124,14 @@ export function AppShell(props: AppShellProps) {
     },
     focusGuard,
   );
+  const resolvedPluginSlots = resolveDeclarativeSlots({
+    manifest: props.featureRegistryManifest,
+    modules: props.featureModules,
+  });
   // 独立管理窗承载 Settings（以及显式选择的 child_window 回退路径），与主窗口受控管理槽完全并行共存。
   const manageSession = signal<ManageWindowSession | null>(null);
   const nativeSettingsOpen = signal(false);
-  const nativeSettingsInitialPage = signal<SettingsPageId>("general");
+  const nativeSettingsInitialPage = signal<ActiveSettingsPageId>("general");
   const nativeSettingsReadOnly = signal(false);
   const settingsLocale = uiLocale;
   if (props.nativeLocale) settingsLocale.set(props.nativeLocale);
@@ -2016,7 +2053,7 @@ export function AppShell(props: AppShellProps) {
     setActiveSlotSession("tasks", null);
   }
 
-  async function openNativeSettingsWindow(initialPage: SettingsPageId = "general") {
+  async function openNativeSettingsWindow(initialPage: ActiveSettingsPageId = "general") {
     const seq = manageFocusCoordinator.nextSequence();
     returning = undefined;
     const session = bound();
@@ -2506,6 +2543,7 @@ export function AppShell(props: AppShellProps) {
     const disconnectNav = ++navEpoch;
     cancelPendingCoreJump();
     openedThreadIdentity = null;
+    disposeAllPluginSlots();
     void leaveWorkspaceSlot("parent_disconnect", false, disconnectNav, false);
     void closeManageSession("parent_disconnect", false);
     closeNativeSettings(false);
@@ -2551,6 +2589,9 @@ export function AppShell(props: AppShellProps) {
   });
   cleanup(() => {
     cancelPendingCoreJump();
+    disposeAllPluginSlots();
+    unbindCommandShortcuts.forEach((unbind) => unbind());
+    resolvedPluginSlots.disposeI18n();
     void leaveWorkspaceSlot("unmount", false);
     void closeManageSession("unmount", false);
     closeNativeSettings(false);
@@ -2648,6 +2689,225 @@ export function AppShell(props: AppShellProps) {
   const mountedBrowser = signal(false);
   const mountedSide = signal(false);
   const mountedSwarm = signal(false);
+  const mountedPluginTabs = signal<ReadonlySet<string>>(new Set());
+  const pluginTabContexts = new Map<string, ManagedSlotContext>();
+  const activeCommandContexts = new Set<ManagedSlotContext>();
+  let activeSettingsSlotContext: ManagedSlotContext | null = null;
+  let pluginPaneEpoch = 0;
+  let pluginCommandEpoch = 0;
+  let pluginSettingsEpoch = 0;
+
+  const currentSlotProjectId = (): string | null =>
+    active()?.projectId ?? draftTarget()?.project.projectId ?? null;
+  const currentSlotServiceGeneration = (pid: string | null = currentSlotProjectId()): string | null => {
+    const projected = pid
+      ? (projects().find((p) => p.projectId === pid)?.serviceGeneration ?? null)
+      : null;
+    if (!pid) return null;
+    return host.liveServiceGeneration ? host.liveServiceGeneration(pid) : projected;
+  };
+
+  const disposePluginTabContexts = () => {
+    pluginPaneEpoch += 1;
+    for (const handle of [...pluginTabContexts.values()]) {
+      handle.dispose();
+    }
+    pluginTabContexts.clear();
+  };
+  const disposeCommandContexts = () => {
+    pluginCommandEpoch += 1;
+    for (const handle of [...activeCommandContexts]) {
+      handle.dispose();
+    }
+    activeCommandContexts.clear();
+  };
+  const disposeSettingsPluginContext = () => {
+    pluginSettingsEpoch += 1;
+    const prev = activeSettingsSlotContext;
+    activeSettingsSlotContext = null;
+    prev?.dispose();
+  };
+  const disposeAllPluginSlots = () => {
+    disposePluginTabContexts();
+    disposeCommandContexts();
+    disposeSettingsPluginContext();
+  };
+
+  const canRunPluginSlot = (req: { requiresProject: boolean; requiresLiveService: boolean }) => {
+    const pid = currentSlotProjectId();
+    if (req.requiresProject && !pid) return false;
+    if (req.requiresLiveService && !currentSlotServiceGeneration(pid)) return false;
+    return true;
+  };
+
+  const invokePluginCommandAction = async (
+    action: ResolvedCommandActionSlot,
+    viaShortcut = false,
+  ): Promise<boolean> => {
+    if (disposed) return false;
+    if (viaShortcut) {
+      if (focusGuard.isComposing()) return false;
+      if (!focusGuard.canDispatchAction("create", focusGuard.getWindowGeneration()).allowed) {
+        return false;
+      }
+    }
+    if (!canRunPluginSlot(action)) return false;
+    const pid = currentSlotProjectId();
+    const svcGen = currentSlotServiceGeneration(pid);
+    const epoch = ++pluginCommandEpoch + navEpoch;
+    const currentEpochRef = () => pluginCommandEpoch + navEpoch;
+    const expectedCombinedEpoch = currentEpochRef();
+    const managed = createScopedSlotContext({
+      featureId: action.featureId,
+      slotKind: "CommandAction",
+      slotId: action.id,
+      projectId: pid,
+      navigationEpoch: epoch,
+      serviceGeneration: svcGen,
+      focusGuard,
+      getCurrentProjectId: currentSlotProjectId,
+      getCurrentNavigationEpoch: () =>
+        currentEpochRef() === expectedCombinedEpoch ? epoch : epoch + 1,
+      getCurrentServiceGeneration: (p) => currentSlotServiceGeneration(p),
+      isShellDisposed: () => disposed,
+      requestComposerFocus: () => requestComposerFocus(focusGuard.captureToken()),
+      baseTransport: host.domainTransport,
+      i18nCatalog: action.i18nCatalog,
+    });
+    activeCommandContexts.add(managed);
+    managed.context.onDispose(() => {
+      activeCommandContexts.delete(managed);
+    });
+    props.slotObserver?.onSlotContextCreated?.(managed.context, managed);
+    props.slotObserver?.onCommandActionInvoked?.(action.id, managed.context);
+    await action.run(managed.context);
+    return true;
+  };
+
+  const commandActionShortcutHandlers = new Map<string, () => void>();
+  const unbindCommandShortcuts: Array<() => void> = [];
+  for (const action of resolvedPluginSlots.commandActions) {
+    if (!action.shortcut) continue;
+    const normalized = action.shortcut.trim().toLowerCase();
+    const trigger = () => {
+      void invokePluginCommandAction(action, true);
+    };
+    commandActionShortcutHandlers.set(normalized, trigger);
+    try {
+      unbindCommandShortcuts.push(
+        keymap.bind(action.shortcut.trim(), trigger, { when: "always" }),
+      );
+    } catch {
+      // Headless environment without root keymap falls back to slotObserver.dispatchShortcut.
+    }
+  }
+
+  const dispatchAnyPluginShortcut = (shortcut: string): boolean => {
+    const normalized = shortcut.trim().toLowerCase();
+    let handled = false;
+    for (const handle of [...pluginTabContexts.values()]) {
+      if (handle.dispatchShortcut(normalized)) handled = true;
+    }
+    if (activeSettingsSlotContext?.dispatchShortcut(normalized)) {
+      handled = true;
+    }
+    for (const handle of [...activeCommandContexts]) {
+      if (handle.dispatchShortcut(normalized)) handled = true;
+    }
+    const cmdTrigger = commandActionShortcutHandlers.get(normalized);
+    if (cmdTrigger) {
+      if (
+        !focusGuard.isComposing() &&
+        focusGuard.canDispatchAction("create", focusGuard.getWindowGeneration()).allowed
+      ) {
+        cmdTrigger();
+        handled = true;
+      }
+    }
+    return handled;
+  };
+
+  const combinedPaletteActions = () => [
+    ...actions,
+    ...resolvedPluginSlots.commandActions
+      .filter((action) => canRunPluginSlot(action))
+      .map((action) => ({
+        get label() {
+          return action.label();
+        },
+        shortcut: action.shortcut ?? "",
+        onSelect: () => {
+          void invokePluginCommandAction(action, false);
+        },
+      })),
+  ];
+
+  const createSettingsPluginSlotContext = (
+    section: ResolvedSettingsSectionSlot,
+  ): ManagedSlotContext => {
+    disposeSettingsPluginContext();
+    const pid = active()?.projectId ?? null;
+    const svcGen = currentSlotServiceGeneration(pid);
+    const mySettingsEpoch = ++pluginSettingsEpoch;
+    const baseNav = navEpoch;
+    const managed = createScopedSlotContext({
+      featureId: section.featureId,
+      slotKind: "SettingsSection",
+      slotId: section.id,
+      projectId: pid,
+      navigationEpoch: baseNav + mySettingsEpoch,
+      serviceGeneration: svcGen,
+      focusGuard,
+      getCurrentProjectId: () => active()?.projectId ?? null,
+      getCurrentNavigationEpoch: () =>
+        nativeSettingsOpen() && pluginSettingsEpoch === mySettingsEpoch
+          ? baseNav + mySettingsEpoch
+          : baseNav + mySettingsEpoch + 1,
+      getCurrentServiceGeneration: (p) => currentSlotServiceGeneration(p),
+      isShellDisposed: () => disposed,
+      requestComposerFocus: () => requestComposerFocus(focusGuard.captureToken()),
+      baseTransport: host.domainTransport,
+      i18nCatalog: section.i18nCatalog,
+    });
+    activeSettingsSlotContext = managed;
+    props.slotObserver?.onSlotContextCreated?.(managed.context, managed);
+    return managed;
+  };
+
+  let prevCommandScopeSignature = "";
+  effect(() => {
+    const pid = currentSlotProjectId();
+    const gen = currentSlotServiceGeneration(pid);
+    const threadKey = active() ? keyOf(active()!) : "";
+    const sig = JSON.stringify([threadKey, pid, gen, surfaceOwner()]);
+    if (prevCommandScopeSignature && prevCommandScopeSignature !== sig) {
+      untracked(() => {
+        disposeCommandContexts();
+        if (activeSettingsSlotContext) {
+          disposeSettingsPluginContext();
+        }
+      });
+    }
+    prevCommandScopeSignature = sig;
+  });
+
+  effect(() => {
+    if (!nativeSettingsOpen()) {
+      untracked(() => {
+        if (activeSettingsSlotContext) disposeSettingsPluginContext();
+      });
+    }
+  });
+
+  const pluginPaneScopeKey = computed(() => {
+    const base = paneScopeKey();
+    if (!base) return "";
+    const pid = active()?.projectId ?? null;
+    const gen = currentSlotServiceGeneration(pid);
+    return JSON.stringify([base, pid, gen]);
+  });
+  const retainedPluginOwner = signal("");
+
   const resetMountedTabs = () => {
     mountedFiles.set(false);
     mountedChanges.set(false);
@@ -2655,15 +2915,28 @@ export function AppShell(props: AppShellProps) {
     mountedSide.set(false);
     mountedSwarm.set(false);
   };
+  const resetMountedPluginTabs = () => {
+    disposePluginTabContexts();
+    mountedPluginTabs.set(new Set());
+  };
   const markTabMounted = (mode: RightWorkbenchMode) => {
     if (mode === "files") mountedFiles.set(true);
     else if (mode === "changes") mountedChanges.set(true);
     else if (mode === "browser") mountedBrowser.set(true);
     else if (mode === "side") mountedSide.set(true);
     else if (mode === "swarm") mountedSwarm.set(true);
+    else if (mode.startsWith("plugin:")) {
+      const currentSet = mountedPluginTabs();
+      if (!currentSet.has(mode)) {
+        const next = new Set(currentSet);
+        next.add(mode);
+        mountedPluginTabs.set(next);
+      }
+    }
   };
   effect(() => {
     const scope = paneScopeKey();
+    const pluginScope = pluginPaneScopeKey();
     const mode = inspectorMode();
     untracked(() => {
       batch(() => {
@@ -2671,11 +2944,34 @@ export function AppShell(props: AppShellProps) {
           retainedOwner.set(scope);
           resetMountedTabs();
         }
+        if (retainedPluginOwner() !== pluginScope) {
+          retainedPluginOwner.set(pluginScope);
+          resetMountedPluginTabs();
+        }
         if (scope) {
           markTabMounted(mode);
         }
       });
     });
+  });
+
+  props.slotObserver?.onSlotControlsReady?.({
+    openRightPaneTab: (slotKey) => {
+      inspectorMode.set(slotKey);
+      inspectorOpen.set(true);
+    },
+    closeWorkbench: () => closeWorkbenchWithFocusReturn(),
+    openSettingsSection: (slotKey) => openNativeSettingsWindow(slotKey),
+    closeSettings: () => closeNativeSettings(true),
+    invokeCommandAction: async (actionId) => {
+      const found = resolvedPluginSlots.commandActions.find((a) => a.id === actionId);
+      if (!found) return false;
+      return invokePluginCommandAction(found, false);
+    },
+    dispatchShortcut: (shortcut) => dispatchAnyPluginShortcut(shortcut),
+    setComposerComposing: (composing) => focusGuard.setComposing(composing, "composer"),
+    selectThread: (target) => select(target),
+    openPalette: () => openSearchPalette(),
   });
 
   const swarmPatchVisible = () => swarmVisible() && swarm.wide();
@@ -3032,7 +3328,7 @@ export function AppShell(props: AppShellProps) {
             groups={groups()}
             active={draftTarget() ? null : active()}
             select={select}
-            actions={actions}
+            actions={combinedPaletteActions()}
             onSearch={openSearchPalette}
             newConversation={newConversation}
             onNewProjectConversation={openProjectDraft}
@@ -3879,6 +4175,8 @@ export function AppShell(props: AppShellProps) {
               locale={settingsLocale()}
               initialPage={nativeSettingsInitialPage()}
               readOnly={nativeSettingsReadOnly()}
+              pluginSections={resolvedPluginSlots.settingsSections}
+              createSettingsSlotContext={createSettingsPluginSlotContext}
               onAppearanceChange={(pref) =>
                 applySettingsAppearance(pref, {
                   persist: true,
@@ -4035,6 +4333,12 @@ export function AppShell(props: AppShellProps) {
                 expanded={inspectorExpanded}
                 swarmPatchVisible={swarmPatchVisible}
                 panelWidth={() => Math.min(inspectorDefaultWidth(), inspectorMaxWidth())}
+                pluginTabs={resolvedPluginSlots.rightPaneTabs.map((tab) => ({
+                  slotKey: tab.slotKey,
+                  iconName: tab.iconName,
+                  label: tab.label,
+                  disabled: () => !canRunPluginSlot(tab),
+                }))}
                 onSelectMode={selectWorkbenchMode}
                 onToggleExpand={() => inspectorExpanded.set(!inspectorExpanded())}
                 onClose={closeWorkbenchWithFocusReturn}
@@ -4232,6 +4536,59 @@ export function AppShell(props: AppShellProps) {
                     return <Sidecar swarm={swarm} collapse={closeWorkbench} />;
                   }}
                 </View>
+                {resolvedPluginSlots.rightPaneTabs.map((tab) => {
+                  const tabMountKey = computed(() => {
+                    const pluginScope = retainedPluginOwner();
+                    if (!pluginScope || !mountedPluginTabs().has(tab.slotKey)) return "";
+                    if (!canRunPluginSlot(tab)) return "";
+                    return pluginScope;
+                  });
+                  return (
+                    <View
+                      testID={"workbench.slot." + tab.slotKey}
+                      class="flex-1 min-h-0"
+                      classList={{ hidden: inspectorMode() !== tab.slotKey }}
+                    >
+                      {() => {
+                        const pluginScope = tabMountKey();
+                        if (!pluginScope) return null;
+                        return untracked(() => {
+                          let managed = pluginTabContexts.get(tab.slotKey);
+                          if (!managed || managed.isDisposed()) {
+                            const pid = active()?.projectId ?? null;
+                            const svcGen = currentSlotServiceGeneration(pid);
+                            const myPaneEpoch = ++pluginPaneEpoch;
+                            const baseNav = navEpoch;
+                            managed = createScopedSlotContext({
+                              featureId: tab.featureId,
+                              slotKind: "RightPaneTab",
+                              slotId: tab.id,
+                              projectId: pid,
+                              navigationEpoch: baseNav + myPaneEpoch,
+                              serviceGeneration: svcGen,
+                              focusGuard,
+                              getCurrentProjectId: () => active()?.projectId ?? null,
+                              getCurrentNavigationEpoch: () =>
+                                retainedPluginOwner() === pluginScope &&
+                                pluginTabContexts.get(tab.slotKey) === managed
+                                  ? baseNav + myPaneEpoch
+                                  : baseNav + myPaneEpoch + 1,
+                              getCurrentServiceGeneration: (p) => currentSlotServiceGeneration(p),
+                              isShellDisposed: () => disposed,
+                              requestComposerFocus: () =>
+                                requestComposerFocus(focusGuard.captureToken()),
+                              baseTransport: host.domainTransport,
+                              i18nCatalog: tab.i18nCatalog,
+                            });
+                            pluginTabContexts.set(tab.slotKey, managed);
+                            props.slotObserver?.onSlotContextCreated?.(managed.context, managed);
+                          }
+                          return tab.render(managed.context);
+                        });
+                      }}
+                    </View>
+                  );
+                })}
               </View>
             </View>
           );

@@ -20,7 +20,7 @@ import {
 } from "../../ui-kit/design";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { ContextMeterTrigger } from "./ComposerControls";
-import { SessionBridge } from "areal-nsh-native";
+import { SessionBridge } from "../../shared/sessionStateRuntime";
 import { effortLabel, MAX_ATTACHMENTS } from "./composer/uiHelpers";
 import type { Draft } from "./composer/draft";
 import { isPlainRecord } from "../../shared/hostRpcError";

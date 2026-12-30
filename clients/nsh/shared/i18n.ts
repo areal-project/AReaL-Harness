@@ -2087,3 +2087,11 @@ export function hostDiagnosticText(value?: { diagnostic?: string; restartGuidanc
     .filter(Boolean)
     .join(" ");
 }
+
+export {
+  createFeatureI18n,
+  registerFeatureI18n,
+  translateFeatureKey,
+  translateWithCatalog,
+  type FeatureLocaleCatalog,
+} from "./featureI18n";

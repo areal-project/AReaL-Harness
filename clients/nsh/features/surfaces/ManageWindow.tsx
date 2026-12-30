@@ -6,7 +6,7 @@ import { Window, isAvailable as desktopWindowsAvailable } from "nsh/desktop";
 import { Icon } from "nsh-icon";
 import { Folder, RefreshCw, X } from "nsh-icon-lucide";
 import { Button } from "nsh-longbridge";
-import { ModeAWindow, registerModeA, type ModeAPolicy, type ModeAWindowClass } from "../../ext/areal-nsh-native/modeA";
+import { ModeAWindow, registerModeA, type ModeAPolicy, type ModeAWindowClass } from "../../shared/modeARuntime";
 import type {
   SurfaceBootstrapClient,
   SurfaceMintParams,

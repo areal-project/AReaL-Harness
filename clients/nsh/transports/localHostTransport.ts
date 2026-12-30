@@ -5,6 +5,12 @@ import { terminalWindow } from "./windowTerminal";
 import { nativeGateway, desktopEvents, type HostNotice, type ShellSettings } from "./nativeDesktop";
 import { hostRpcError, isPlainRecord, localSettingsError, preDispatchError, settledReceiptError, sentPhase, transportError } from "../shared/hostRpcError";
 export { hostRpcError, isNotDispatchedError, preDispatchError, type PreDispatchRejectionError } from "../shared/hostRpcError";
+import {
+  LoopbackWsTransport,
+  type DomainTransport,
+  type DomainWireContext,
+  type LoopbackDomainActiveSession,
+} from "../shared/domainTransport";
 import { hostStopMonitor } from "./hostStopMonitor";
 import { isOlderManagementHost } from "../shared/managementHost";
 import { settingsRoute, type SettingsTransport, type LocalSettingsCall } from "../features/settings/controls/wire";
@@ -278,8 +284,11 @@ export function createOrdinaryHostWsAdapter(
     shellRecoveryDelayMs?: number;
     stopClock?: Pick<typeof globalThis, "setTimeout" | "clearTimeout">;
     lifecycle?: Pick<typeof SessionBridge, "observeHostStop" | "restartHostWhenIdle">;
+    expectedHostId?: string;
+    requireNativeParent?: boolean;
   },
 ): ShellHostAdapter & SettingsTransport & {
+  domainTransport: LoopbackWsTransport;
   readFrozenReceipt(projectId: string, commandId: string): Promise<unknown>;
   browser(project: string, thread: string): Viewport | undefined;
 } {
@@ -458,6 +467,9 @@ export function createOrdinaryHostWsAdapter(
   const selectSession = switchGeneration();
   let swarm: SwarmTransport | undefined;
   let shell: ShellFrame | undefined;
+  const domainTransport = new LoopbackWsTransport({
+    ensureConnected: async () => (await ready()).domainSession,
+  });
   function receipt(
     value: unknown,
     id: string,
@@ -489,6 +501,12 @@ export function createOrdinaryHostWsAdapter(
   }
   async function attach(ticket: LocalTicket, release: () => void) {
     if (closed) throw transportError("HOST_CONNECTION_CLOSED", "Host connection closed", "beforeSend");
+    if (options?.expectedHostId && ticket.hostId !== options.expectedHostId) {
+      throw Error(`Expected isolated Host ${options.expectedHostId}, got ${ticket.hostId || "<empty>"}`);
+    }
+    if (options?.requireNativeParent && !ticket.nativeParent) {
+      throw Error("Native parent connection required");
+    }
     const key = JSON.stringify([ticket.hostId, ticket.principal]);
     if (
       !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(ticket.origin) ||
@@ -506,6 +524,7 @@ export function createOrdinaryHostWsAdapter(
       throw transportError("HOST_CONNECTION_CLOSED", "Host connection closed", "beforeSend");
     }
     socket = ws;
+    const domainEpoch = domainTransport.allocateConnectionEpoch();
     const swarmListeners = new Set<(push: Push) => void>();
     let established = false;
     let sequence = 0;
@@ -736,6 +755,8 @@ export function createOrdinaryHostWsAdapter(
             }
             if (frame.error) waiter?.reject(hostRpcError(waiter.method, frame.error));
             else waiter?.resolve(frame.result);
+          } else if (frame.method === "domain.event" || frame.method === "domain.invalidated") {
+            domainTransport.handlePushFrame(frame.method, frame.params, domainEpoch);
           } else if (frame.params?.event === frame.method) {
             const event = frame.params;
             if (frame.method === "swarm.updated" || frame.method === "swarm.board.posted" ||
@@ -847,6 +868,7 @@ export function createOrdinaryHostWsAdapter(
           origin = null;
           selectSession();
           swarm = undefined;
+          domainTransport.notifyDisconnected();
           if (established) for (const notify of disconnectListeners) notify();
         }
         await ws.close().catch(() => {});
@@ -870,6 +892,7 @@ export function createOrdinaryHostWsAdapter(
         "browserPageV1",
         ...(ticket.nativeParent ? ["browserInteractiveV1", "surfaceV2"] : []),
         "browserAnnotationV1",
+        "domainsV1",
       ];
       const hello = await rpc<{
         version: number;
@@ -1101,8 +1124,34 @@ export function createOrdinaryHostWsAdapter(
         };
       }
       shellListener?.(first);
+      const domainSession: LoopbackDomainActiveSession = {
+        connectionEpoch: domainEpoch,
+        hostId: hello.hostId,
+        hostGeneration: hello.generation,
+        connectionId: hello.connectionId,
+        domainsV1Negotiated: hello.negotiatedCapabilities.includes("domainsV1"),
+        nativeParent: Boolean(ticket.nativeParent),
+        readOnly: blocked || (!submit && !localDesktop),
+        rpc: <T>(
+          method: string,
+          params: Record<string, unknown>,
+          extra?: { context?: DomainWireContext; commandId?: string },
+        ) => {
+          if (closed || socket !== ws) {
+            throw preDispatchError("Host connection changed");
+          }
+          const wireExtra: Fields = {};
+          if (extra?.context) wireExtra.context = extra.context;
+          if (extra?.commandId) wireExtra.commandId = extra.commandId;
+          return rpc<T>(method, params, wireExtra);
+        },
+        resolveServiceGeneration: (projectId, explicit) =>
+          resolveServiceGeneration(projectId, explicit),
+      };
+      domainTransport.notifyConnected(domainSession);
       return {
         rpc,
+        domainSession,
         native, localCall,
         adoptShell,
         scheduleShellRecovery,
@@ -1426,6 +1475,7 @@ export function createOrdinaryHostWsAdapter(
     }
   }
   return {
+    domainTransport,
     schedules,
     async activateProject(projectId, isCurrent) {
       const active = current && (await current);
@@ -2841,6 +2891,7 @@ export function createOrdinaryHostWsAdapter(
       origin = null;
       selected = undefined;
       swarm = undefined;
+      domainTransport.notifyDisconnected();
       live = shell = authority = shellListener = undefined;
       staged.clear();
       watched.clear();

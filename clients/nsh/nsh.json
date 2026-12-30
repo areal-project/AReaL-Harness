@@ -57,6 +57,7 @@
     },
     "process": {
       "env": [
+        "AREAL_EXPECTED_HOST_ID",
         "AREAL_NSH_TICKET_FILE",
         "AREAL_NSH_LEGACY_WEBVIEW_SURFACES"
       ]

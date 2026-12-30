@@ -284,3 +284,231 @@ fn shared_client_decisions() {
         }
     }
 }
+
+#[test]
+fn domain_command_locator_cross_repo_vectors() {
+    let fixture: Value = serde_json::from_str(include_str!("domain-command-locator-vectors.json"))
+        .expect("valid domain command locator vectors");
+    let cases = fixture["vectors"].as_array().expect("non-empty vectors");
+    assert!(!cases.is_empty());
+
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let raw_locator = &case["locator"];
+        let scope: DomainCommandScope =
+            serde_json::from_value(raw_locator["scope"].clone()).unwrap();
+        let mut locator = DomainCommandLocator::new(
+            raw_locator["hostId"].as_str().unwrap(),
+            raw_locator["domain"].as_str().unwrap(),
+            raw_locator["method"].as_str().unwrap(),
+            raw_locator["commandId"].as_str().unwrap(),
+            scope,
+        );
+        if let Some(target) = raw_locator["target"].as_str() {
+            locator = locator.with_target(target);
+        }
+        if let Some(digest) = raw_locator["payloadSha256"].as_str() {
+            locator = locator.with_payload_sha256(digest);
+        }
+        if let Some(rev) = raw_locator["revision"].as_u64() {
+            locator = locator.with_revision(rev);
+        }
+
+        let mut ledger = DomainCommandLedger::new();
+        assert!(ledger.begin(locator.clone()), "{name}: initial begin");
+        assert!(
+            !ledger.begin(locator.clone()),
+            "{name}: duplicate begin rejected"
+        );
+
+        match case["interruption"].as_str().unwrap() {
+            "disconnect" => {
+                locator.mark_transport_lost("socket_closed");
+                assert_eq!(
+                    ledger.mark_transport_lost("socket_closed"),
+                    vec![locator.command_id.clone()],
+                    "{name}"
+                );
+            }
+            "restart" => {
+                let persisted = serde_json::to_string(&ledger).unwrap();
+                ledger = serde_json::from_str::<DomainCommandLedger>(&persisted)
+                    .unwrap()
+                    .restore_after_restart();
+                locator = serde_json::from_value::<DomainCommandLocator>(json!(locator))
+                    .unwrap()
+                    .restore_after_restart();
+            }
+            other => panic!("unexpected interruption {other}"),
+        }
+
+        let connected_host = case["connectedHostId"].as_str().unwrap();
+        assert!(
+            locator.domain_receipt_request("foreign-host").is_none(),
+            "{name}: foreign host must not poll receipt"
+        );
+        assert_eq!(
+            json!(locator.domain_receipt_request(connected_host)),
+            case["expectedReceiptRequest"],
+            "{name}: receipt request"
+        );
+        assert_eq!(
+            ledger.reconcile_effects(connected_host),
+            vec![DomainRecoveryEffect::CheckDomainReceipt {
+                request: serde_json::from_value(case["expectedReceiptRequest"].clone()).unwrap(),
+            }],
+            "{name}: ledger reconcile effects"
+        );
+
+        let auth_scope: DomainCommandScope =
+            serde_json::from_value(case["authenticatedScope"].clone()).unwrap();
+        let current_rev = case["currentRevision"].as_u64();
+
+        let effects = if !case["lookupError"].is_null() {
+            let code = case["lookupError"]["code"].as_str().unwrap();
+            let message = case["lookupError"]["message"].as_str().unwrap();
+            let _ = locator.on_receipt_lookup_error(connected_host, code, message);
+            ledger.on_receipt_lookup_error(&locator.command_id, connected_host, code, message)
+        } else {
+            let wire: DomainReceiptWire =
+                serde_json::from_value(case["receiptWire"].clone()).unwrap();
+            let _ = locator.settle_receipt(connected_host, &auth_scope, &wire, current_rev);
+            ledger.settle_receipt(
+                &locator.command_id,
+                connected_host,
+                &auth_scope,
+                &wire,
+                current_rev,
+            )
+        };
+
+        let stored = ledger.get(&locator.command_id).unwrap();
+        assert_eq!(
+            stored, &locator,
+            "{name}: ledger and standalone locator parity"
+        );
+        let state_json = json!(stored.state);
+        assert_eq!(state_json["kind"], case["expectedState"], "{name}: state");
+        assert_eq!(
+            json!(stored.recovery_halted_reason),
+            case["expectedHalted"],
+            "{name}: halted reason"
+        );
+
+        if let Some(expected_rev) = case["expectedClearRevision"].as_u64() {
+            assert_eq!(
+                effects,
+                vec![DomainRecoveryEffect::ClearPendingIfRevisionMatches {
+                    command_id: locator.command_id.clone(),
+                    domain: locator.domain.clone(),
+                    method: locator.method.clone(),
+                    scope: locator.scope.clone(),
+                    expected_revision: expected_rev,
+                }],
+                "{name}: clear revision effect"
+            );
+        } else if let Some(halted_code) = case["expectedHalted"].as_str() {
+            assert_eq!(
+                effects,
+                vec![DomainRecoveryEffect::HaltRecoveryForRevokedPeer {
+                    command_id: locator.command_id.clone(),
+                    code: halted_code.to_owned(),
+                }],
+                "{name}: halt effect"
+            );
+            // Once peer is revoked, automatic reconnect must not spin polling domain.receipt.
+            assert!(
+                ledger.reconcile_effects(connected_host).is_empty(),
+                "{name}: revoked peer halts auto polling"
+            );
+        } else {
+            assert!(effects.is_empty(), "{name}: no unexpected effects");
+        }
+
+        if state_json["kind"] == "rejected" {
+            assert_eq!(
+                state_json["code"], case["expectedRejectedCode"],
+                "{name}: rejected code"
+            );
+            assert_eq!(
+                state_json["noMutation"], case["expectedNoMutation"],
+                "{name}: noMutation"
+            );
+        }
+    }
+}
+
+#[test]
+fn domain_command_locator_rejects_stale_mismatched_and_late_local_errors() {
+    let mut local = DomainCommandLocator::new(
+        "host-1",
+        "bookmarks",
+        "pin",
+        "4d3f9c10-6a21-4e77-9b14-100000000099",
+        DomainCommandScope::Project {
+            project_id: "proj-a".into(),
+        },
+    )
+    .with_target("bm-1")
+    .with_payload_sha256("aaaa");
+
+    // Pre-enqueue failure settles locally with no_mutation=true.
+    let mut not_sent = local.clone();
+    not_sent.local_not_sent("socket_closed_before_write".into());
+    assert!(matches!(
+        not_sent.state,
+        SubmissionState::Rejected {
+            no_mutation: true,
+            ..
+        }
+    ));
+    assert!(not_sent.domain_receipt_request("host-1").is_none());
+
+    // Once uncertain, late local_not_sent must NEVER overwrite Unknown!
+    local.mark_transport_lost("eof_after_flush");
+    local.local_not_sent("late_local_error".into());
+    assert!(matches!(local.state, SubmissionState::Unknown { .. }));
+
+    let valid = json!({
+        "commandId": "4d3f9c10-6a21-4e77-9b14-100000000099",
+        "domain": "bookmarks",
+        "method": "pin",
+        "scope": { "kind": "project", "projectId": "proj-a" },
+        "target": "bm-1",
+        "payloadSha256": "aaaa",
+        "admissionState": "accepted",
+        "submissionUnknown": false,
+        "result": { "ok": true }
+    });
+    for (field, bad_val) in [
+        ("commandId", json!("other-id")),
+        ("domain", json!("other-domain")),
+        ("method", json!("unpin")),
+        ("scope", json!({"kind": "host"})),
+        ("scope", json!({"kind": "project", "projectId": "proj-b"})),
+        ("projectId", json!("proj-b")),
+        ("target", json!("bm-wrong")),
+        ("target", Value::Null),
+        ("payloadSha256", json!("bbbb")),
+        ("submissionUnknown", json!(true)),
+        ("admissionState", json!("pending")),
+        ("admissionState", json!("notFound")),
+        ("admissionState", json!("rejected")),
+    ] {
+        let mut mutated = valid.clone();
+        mutated[field] = bad_val;
+        let wire: DomainReceiptWire = serde_json::from_value(mutated).unwrap();
+        assert_eq!(
+            domain_receipt_outcome(
+                &local,
+                "host-1",
+                &DomainCommandScope::Project {
+                    project_id: "proj-a".into()
+                },
+                &wire
+            ),
+            DomainReceiptOutcome::StillUnknown,
+            "mismatched {field} must stay StillUnknown"
+        );
+    }
+}
