@@ -22,6 +22,9 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+#[path = "support/history_store.rs"]
+mod history_store;
+
 fn frame(value: Value) -> String {
     format!("data: {value}\n\n")
 }
@@ -1065,13 +1068,12 @@ async fn protocol_error_distinguishes_unobserved_usage_from_observed_zero() {
 
 #[tokio::test]
 async fn unspecified_budgets_allow_long_tool_runs_and_large_durable_history() {
-    // 每轮请求会重放此前所有推理，夹具也会保留请求。把大块放在后段，
-    // 保留 140 轮和 2240 KiB 推理，避免前缀反复序列化、持久化和解析。
-    let sizes = [1; 128]
-        .into_iter()
-        .chain([176; 12])
-        .map(|kib| kib * 1024)
-        .collect::<Vec<_>>();
+    // 每轮都会持久化并重放整个前缀。保持 140 次非空推理、合计 2240 KiB，
+    // 只在末尾用多次各不足 1 MiB 的响应跨过累计历史门槛。
+    let mut sizes = vec![1; 137];
+    sizes.extend([704 * 1024 - 137, 768 * 1024, 768 * 1024]);
+    assert_eq!(sizes.len(), 140);
+    assert_eq!(sizes.iter().sum::<usize>(), 2240 * 1024);
     let calls = sizes.len();
     let bodies = sizes
         .iter()
@@ -1083,7 +1085,7 @@ async fn unspecified_budgets_allow_long_tool_runs_and_large_durable_history() {
         .chain([finished()])
         .collect();
     let fixture = Fixture::start(bodies, None).await;
-    let data = tempfile::tempdir().unwrap();
+    let data = history_store::tempdir(512);
     let limits = Limits {
         // 本用例单独检查累计预算；压缩和溢出恢复由上下文用例覆盖。
         context_window_bytes: 8 * 1024 * 1024,

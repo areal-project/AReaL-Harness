@@ -283,14 +283,17 @@ impl Snapshot {
     }
 
     fn write_leaf(&self, value: &impl Serialize) -> Result<String> {
-        let bytes = serde_json::to_vec(value).map_err(storage)?;
+        self.write_encoded_leaf(&serde_json::to_vec(value).map_err(storage)?)
+    }
+
+    fn write_encoded_leaf(&self, bytes: &[u8]) -> Result<String> {
         if bytes.len() > FILE_BYTES {
             return Err(storage("task ledger leaf exceeds read limit"));
         }
         #[cfg(test)]
         self.check_fault(TaskCommitFault::BeforeLeaf)?;
         let digest =
-            crate::store::write_immutable_staged(&self.root.join("desktop/task-ledger"), &bytes)
+            crate::store::write_immutable_staged(&self.root.join("desktop/task-ledger"), bytes)
                 .map_err(storage)?;
         #[cfg(test)]
         self.check_fault(TaskCommitFault::AfterLeaf)?;
@@ -1372,22 +1375,22 @@ impl Snapshot {
                 )));
             }
             let task = &self.tasks[id];
-            let previous_head = previous.and_then(|s| s.catalog.tasks.get(&task_key));
-            let settlement = previous
-                .and_then(|s| s.tasks.get(id))
-                .is_some_and(|old| settlement_only(old, task));
-            if growth_blocked
-                && previous.is_some()
-                && (!settlement || previous_head.is_none_or(|h| bytes.len() > h.settlement_limit))
-            {
-                return Err(Error::Exhausted("task hot-state capacity reached; settle or cancel existing work before adding work".into()));
-            }
-            let digest = self.write_leaf(task)?;
-            let limit = if growth_blocked && previous.is_some() {
-                previous_head.unwrap().settlement_limit
+            // Only over-capacity updates need the full run/message settlement comparison.
+            let limit = if let Some(old) = previous.filter(|_| growth_blocked) {
+                let Some(head) = old.catalog.tasks.get(&task_key).filter(|head| {
+                    bytes.len() <= head.settlement_limit
+                        && old
+                            .tasks
+                            .get(id)
+                            .is_some_and(|prior| settlement_only(prior, task))
+                }) else {
+                    return Err(Error::Exhausted("task hot-state capacity reached; settle or cancel existing work before adding work".into()));
+                };
+                head.settlement_limit
             } else {
                 settlement_limit(task, bytes.len())
             };
+            let digest = self.write_encoded_leaf(bytes)?;
             let head = self
                 .catalog
                 .tasks
@@ -1449,7 +1452,7 @@ impl Snapshot {
             if self.catalog.preparations.as_ref() == Some(&digest) {
                 Some(digest)
             } else {
-                Some(self.write_leaf(&self.preparations)?)
+                Some(self.write_encoded_leaf(&preparation_bytes)?)
             }
         };
         let mut summary_changed = self.catalog.schedules.is_none();
@@ -1488,7 +1491,7 @@ impl Snapshot {
                     "Task summary pack exceeds capacity".into(),
                 ));
             }
-            let digest = self.write_leaf(&pack)?;
+            let digest = self.write_encoded_leaf(&packed)?;
             self.catalog.schedules = Some(SummaryRef {
                 digest,
                 bytes: packed.len(),
@@ -1527,6 +1530,53 @@ impl Snapshot {
         self.check_fault(TaskCommitFault::AfterRootSync)?;
         Ok(())
     }
+}
+
+#[test]
+fn encoded_task_at_capacity_only_allows_settlement_beyond_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let task: Task = serde_json::from_value(json!({
+        "id":"fixture", "owner":"owner", "revision":1, "channelSequence":0,
+        "mode":"scheduled", "interactionMode":"interactive", "objective":"before",
+        "schedule":{"at":4102444800_i64,"intervalSeconds":1}, "nextRunAt":4102444800_i64,
+        "paused":false, "cancelled":false, "runs":[], "messages":[]
+    }))
+    .unwrap();
+    let mut original = Snapshot {
+        root: dir.path().into(),
+        tasks: BTreeMap::from([(task.id.clone(), task)]),
+        ..Default::default()
+    };
+    original.persist(None, None).unwrap();
+    let mut at_limit = original.clone();
+    at_limit.tasks.get_mut("fixture").unwrap().objective = "change".into();
+    let bytes = serde_json::to_vec(&at_limit.tasks["fixture"]).unwrap();
+    // Account for the other retained bodies without allocating a 32 MiB fixture.
+    at_limit
+        .corrupted_verified_bytes
+        .insert(key("other"), MAX_BYTES - bytes.len() - b"{}".len());
+    at_limit.persist(Some(&original), Some("fixture")).unwrap();
+    let head = &at_limit.catalog.tasks[&key("fixture")];
+    assert_eq!(head.hot_bytes, bytes.len());
+    assert_eq!(
+        std::fs::read(at_limit.leaf_path(&head.body).unwrap()).unwrap(),
+        bytes
+    );
+    let mut over = at_limit.clone();
+    over.tasks.get_mut("fixture").unwrap().objective.push('!');
+    assert!(matches!(
+        over.persist(Some(&at_limit), Some("fixture")),
+        Err(Error::Exhausted(_))
+    ));
+    let mut paused = at_limit.clone();
+    let task = paused.tasks.get_mut("fixture").unwrap();
+    task.paused = true;
+    task.revision = 100; // Two more digits offset the shorter boolean and exceed capacity by one.
+    paused.persist(Some(&at_limit), Some("fixture")).unwrap();
+    assert_eq!(
+        paused.catalog.tasks[&key("fixture")].settlement_limit,
+        head.settlement_limit
+    );
 }
 
 fn settlement_limit(task: &Task, bytes: usize) -> usize {
