@@ -349,6 +349,7 @@ test("late creation retains edited text and cannot create twice", async () => {
         method: "session.create",
         target: { requestId: commandId },
         threadId: "created",
+        turnId: "first-turn",
         submissionUnknown: false,
         admissionState: "accepted",
       };
@@ -578,6 +579,15 @@ test("[R1 P2-2] settle rejects inherited target.requestId, non-string threadId, 
   };
   expect(await d.submissions.check()).toBe(undefined);
   expect(d.submissions.pending?.commandId).toBe(capturedId);
+  // 仅有建会确认时，不能把首条消息视为已送达。
+  receipt = { commandId: capturedId, method: "session.create", target: { requestId: capturedId },
+    threadId: "t-real", submissionUnknown: false, admissionState: "accepted" };
+  expect(await d.check()).toBe(undefined);
+  expect(d.submissions.pending?.commandId).toBe(capturedId);
+  receipt = { ...receipt as object, receipt: { result: { turnId: "confirmed" } } };
+  await d.check();
+  expect(d.phase).toBe("sent");
+  expect(d.pendingHandoff()).toBe(undefined);
 });
 
 test("[R1 P2-3] queueControl forbids inline edit when preview exceeds 1024 UTF-8 bytes even without explicit truncated flag", () => {

@@ -224,7 +224,7 @@ test("draft firstMessage is a single schema-valid create and hands off only subs
     if (frame.method !== "session.create") return;
     return new Promise(resolve => {
       finish = () => resolve({ commandId: frame.commandId, method: frame.method,
-        admissionState: "accepted", submissionUnknown: false, threadId: "new-thread",
+        admissionState: "accepted", submissionUnknown: false, threadId: "new-thread", turnId: "first-turn",
         target: { requestId: frame.commandId, projectId: context.projectId } });
       received.resolve();
     });

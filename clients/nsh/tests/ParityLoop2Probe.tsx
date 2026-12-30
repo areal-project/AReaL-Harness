@@ -151,7 +151,8 @@ const fixture: Partial<ShellHostAdapter> = {
       sent = true;
     }
     return { method, commandId: params?.commandId, admissionState: "accepted", submissionUnknown: false,
-      threadId: "first", target: { projectId, requestId: params?.requestId }, receipt: { result: { executionProjectId: projectId } } } as T;
+      threadId: "first", ...(params?.firstMessage && { turnId: "turn-first" }),
+      target: { projectId, requestId: params?.requestId }, receipt: { result: { executionProjectId: projectId } } } as T;
   },
   async openThread(id, threadId) {
     const result = await openThread(id, threadId);
