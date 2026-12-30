@@ -226,6 +226,18 @@ bootstrap_ci_env() {
   fi
   [[ -n "$ci_env" ]] || return 0
 
+  # 若命中 with-ci-env.sh 的 NSH/rustup 回退分支（显式 AREAL_USE_RUSTUP_CARGO=1 或本机无 huacnlee-cargo），
+  # 在 source 前先按 CARGO_HOME（回退 $HOME/.cargo）延迟导出 CARGO_TARGET_DIR（不创建目录）：
+  # 即使回退到旧版 $primary/.agents/scripts/with-ci-env.sh，也不会触发其对 $HOME/.cargo/nsh-target 的急切 mkdir -p，
+  # 同时与新版 with-ci-env.sh 外层包装调用保持完全一致的 CARGO_TARGET_DIR。
+  if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
+    local huacnlee_bin="$HOME/.local/share/huacnlee-cargo/bin"
+    if [[ "${AREAL_USE_RUSTUP_CARGO:-0}" == "1" || ! -x "$huacnlee_bin/cargo" ]]; then
+      local cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+      export CARGO_TARGET_DIR="$cargo_home/nsh-target"
+    fi
+  fi
+
   # 按调用方原始 AREAL_USE_RUSTUP_CARGO 与 CARGO_TARGET_DIR 直接 source with-ci-env.sh，
   # 保证直接调用与外层包装调用在 Darwin/Linux 下产出完全一致的 PATH/Cargo/目标目录。
   # shellcheck disable=SC1090
