@@ -39,6 +39,19 @@ static BOOL loopback(NSString *host) {
                                     v6.s6_addr[14] == 0 && v6.s6_addr[15] == 0))));
 }
 
+// The network denylist above deliberately covers aliases and unspecified
+// addresses. Only the exact loopback set approved by Core can inherit a plan.
+static BOOL agentLoopback(NSString *host) {
+    if (!host.length) return NO;
+    if ([host.lowercaseString isEqual:@"localhost"]) return YES;
+    NSString *ip = [host stringByTrimmingCharactersInSet:
+        [NSCharacterSet characterSetWithCharactersInString:@"[]"]];
+    struct in_addr v4;
+    struct in6_addr v6;
+    if (inet_pton(AF_INET, ip.UTF8String, &v4) == 1) return (ntohl(v4.s_addr) >> 24) == 127;
+    return inet_pton(AF_INET6, ip.UTF8String, &v6) == 1 && IN6_IS_ADDR_LOOPBACK(&v6);
+}
+
 static BOOL safeURL(NSURL *url) {
     if (!url.host.length || url.user || url.password || url.absoluteString.length > 4096) return NO;
     BOOL tls = [url.scheme.lowercaseString isEqual:@"https"];
@@ -296,7 +309,7 @@ static NSArray *observed(void) {
     decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     NSURL *url = action.request.URL;
     if (_agent && web == _web && (!action.targetFrame || action.targetFrame.mainFrame)) {
-        if (!action.targetFrame || !safeURL(url) || ([_agent[@"loopbackOnly"] boolValue] && !loopback(url.host))) {
+        if (!action.targetFrame || !safeURL(url) || ([_agent[@"loopbackOnly"] boolValue] && !agentLoopback(url.host))) {
             decide(WKNavigationActionPolicyCancel); [self blockedTransition]; return;
         }
         if ([_agent[@"op"] isEqual:@"act"]) _expectNavigation = YES;
@@ -309,7 +322,7 @@ static NSArray *observed(void) {
 
 - (void)webView:(WKWebView *)web decidePolicyForNavigationResponse:(WKNavigationResponse *)response
     decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
-    if (web == _web && response.isForMainFrame && [_agent[@"loopbackOnly"] boolValue] && !loopback(response.response.URL.host)) {
+    if (web == _web && response.isForMainFrame && [_agent[@"loopbackOnly"] boolValue] && !agentLoopback(response.response.URL.host)) {
         decide(WKNavigationResponsePolicyCancel); [self blockedTransition]; return;
     }
     BOOL allowed = self.ready && safeURL(response.response.URL);
@@ -324,7 +337,7 @@ static NSArray *observed(void) {
     if (_agentNavigation && nav != _agentNavigation) [self abortAgent];
 }
 - (void)webView:(WKWebView *)web didReceiveServerRedirectForProvisionalNavigation:(WKNavigation *)nav {
-    if (web == _web && nav == _agentNavigation && [_agent[@"loopbackOnly"] boolValue] && !loopback(web.URL.host)) {
+    if (web == _web && nav == _agentNavigation && [_agent[@"loopbackOnly"] boolValue] && !agentLoopback(web.URL.host)) {
         [web stopLoading]; [self blockedTransition];
     }
 }

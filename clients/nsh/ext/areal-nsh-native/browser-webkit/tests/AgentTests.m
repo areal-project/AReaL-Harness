@@ -47,6 +47,8 @@ static void assertMasked(NSDictionary *reply) {
 }
 int main(int argc,char **argv){
     @autoreleasepool {
+        assert(agentLoopback(@"localhost") && agentLoopback(@"[::1]") && agentLoopback(@"127.0.0.2"));
+        assert(!agentLoopback(@"0.0.0.0") && !agentLoopback(@"app.localhost") && !agentLoopback(nil));
         [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]; [NSApp finishLaunching];
         const char *raw="{\"slotToken\":\"areal.browser.slot.agent\",\"viewGen\":1,\"inspectable\":false,\"storePolicy\":\"ephemeral\"}";
         assert(areal_browser_register(raw)==1);

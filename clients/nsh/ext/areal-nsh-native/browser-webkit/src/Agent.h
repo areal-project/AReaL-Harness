@@ -39,7 +39,7 @@
 - (void)abortAgent {
     if (!_agentReply) return;
     if ([_agent[@"op"] isEqual:@"capture"] || [_agent[@"op"] isEqual:@"pick"]) {
-        [self world:@{@"op":@"unlock"} done:^(NSDictionary *ignored){}];
+        [self world:@{@"op":@"unlock"} done:^(__unused NSDictionary *ignored){}];
         [self settle:@{@"phase":@"refused_not_sent",@"code":@"CAPTURE_PRIVACY_UNVERIFIED"}];
     } else {
         [self invalidateDocument];
@@ -55,7 +55,7 @@
 }
 - (void)blackout:(NSDictionary *)cmd {
     NSUInteger epoch = _docEpoch;
-    Reply refused = ^(NSDictionary *ignored) {
+    Reply refused = ^(__unused NSDictionary *ignored) {
         if (self.agent == cmd) [self settle:@{@"phase":@"refused_not_sent",@"code":@"CAPTURE_PRIVACY_UNVERIFIED"}];
     };
     [self world:cmd done:^(NSDictionary *pre) {
