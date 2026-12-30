@@ -152,7 +152,11 @@ impl Engine {
                     "GC requires completed drain with no unresolved resources",
                 ));
             }
-            engine.store.collect_blobs().await.map_err(invalid)
+            engine
+                .store
+                .collect_blobs(&engine.task_modes)
+                .await
+                .map_err(invalid)
         })
         .await
     }

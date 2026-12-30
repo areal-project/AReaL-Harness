@@ -581,7 +581,15 @@ impl Engine {
                     let _ = engine.close_managed(cell, None).await;
                 }
             }
-            Ok(engine.server_status().await)
+            let status = engine.server_status().await;
+            // 只在无未决资源的空闲排空完成后回收，维护失败不改变已受理的停机结果。
+            if strategy == "ifIdle"
+                && status["restartSafe"] == true
+                && let Err(error) = engine.store.collect_ledger(&engine.task_modes).await
+            {
+                tracing::warn!(%error, "skipped Task ledger collection after idle drain");
+            }
+            Ok(status)
         })
         .await
         .map_err(|_| invalid("drain task failed"))?

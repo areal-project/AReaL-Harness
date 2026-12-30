@@ -949,8 +949,15 @@ impl Store {
         Ok((reclaimed.files, reclaimed.bytes))
     }
 
-    pub(crate) async fn collect_blobs(&self) -> Result<serde_json::Value> {
-        self.collect_blob_files().await
+    pub(crate) async fn collect_blobs(
+        &self,
+        tasks: &crate::task_mode::Tasks,
+    ) -> Result<serde_json::Value> {
+        let mut report = self.collect_blob_files().await?;
+        let (files, bytes) = self.collect_ledger(tasks).await?;
+        report["deletedLedgerFiles"] = serde_json::json!(files);
+        report["reclaimedLedgerBytes"] = serde_json::json!(bytes);
+        Ok(report)
     }
 
     pub(crate) async fn collect_blob_files(&self) -> Result<serde_json::Value> {
