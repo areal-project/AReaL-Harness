@@ -398,17 +398,25 @@ impl Invocation<'_> {
                     let mut error =
                         invalid(format!("browser prepare {code}; dispatch is not_sent"));
                     // 只透传宿主诊断枚举，不把页面内容或任意异常详情带入模型上下文。
-                    let reason = prepared["reason"].as_str().filter(|reason| {
-                        matches!(
-                            *reason,
-                            "ax_target_invalid"
-                                | "content_quads_unavailable"
-                                | "target_outside_viewport"
-                                | "hit_target_mismatch"
-                                | "target_unavailable"
-                                | "action_not_sent"
-                        )
-                    });
+                    let reason = prepared["details"]["reason"]
+                        .as_str()
+                        .or_else(|| prepared["reason"].as_str())
+                        .filter(|reason| {
+                            matches!(
+                                *reason,
+                                "ax_target_invalid"
+                                    | "content_quads_unavailable"
+                                    | "target_outside_viewport"
+                                    | "hit_target_mismatch"
+                                    | "target_unavailable"
+                                    | "action_not_sent"
+                                    | "browser_capacity_busy"
+                                    | "capture_not_granted"
+                                    | "invalid_observation"
+                                    | "stale_snapshot"
+                                    | "unsupported_operation"
+                            )
+                        });
                     error.details = Some(json!({"dispatch":"not_sent", "reason":reason}));
                     return Err(error);
                 }

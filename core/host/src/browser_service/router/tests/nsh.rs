@@ -370,13 +370,16 @@ async fn deadline_and_unknown() {
             peer.settle(
                 &cmd,
                 0,
-                json!({"phase":"refused_not_sent","code":"BROWSER_CAPACITY_BUSY"})
+                json!({"phase":"refused_not_sent","code":"browser_capacity_busy"})
             )
             .await
         );
         assert_eq!(peer.next().await["op"], "releaseTab");
     });
-    assert_eq!(busy["error"], "BROWSER_CAPACITY_BUSY");
+    assert_eq!(
+        busy,
+        json!({"error":"CONTROL_BUSY","details":{"reason":"browser_capacity_busy"}})
+    );
     let (plan, ()) = tokio::join!(prepare(&host, "thread"), async {
         let cmd = peer.next().await;
         assert!(peer.settle(&cmd, 2, json!({})).await);
@@ -410,4 +413,37 @@ async fn deadline_and_unknown() {
         "not_sent"
     );
     assert!(peer.next().await.is_null());
+}
+
+#[tokio::test]
+async fn nsh_browser_exposes_registered_codes_with_specific_reasons() {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let host = start(root.path()).await;
+        let mut peer = Peer::connect(&host, "areal-nsh://app").await;
+        peer.register().await;
+        admit(&host, &peer.id, "thread");
+        let (plan, ()) = tokio::join!(prepare(&host, "thread"), async {
+            let cmd = peer.next().await;
+            assert!(peer.settle(&cmd, 1, json!({})).await);
+        });
+        for (op, code, reason) in [
+            ("capture", "FORBIDDEN", "capture_not_granted"),
+            ("wait", "CONFLICT", "stale_snapshot"),
+            ("newPage", "INVALID_PARAMS", "unsupported_operation"),
+        ] {
+            let req = call(op, json!({"pageId":plan["pageId"],"scope":"viewport"}));
+            let result = browser_callback(&host,"project","g",Some("lease"),PREPARE,&req,||true).await.unwrap();
+            assert_eq!(result,json!({"error":code,"details":{"reason":reason}}));
+        }
+        let mut req = call("observe", json!({"pageId":plan["pageId"],"budget":{"textBytes":512}}));
+        let observe = browser_callback(&host,"project","g",Some("lease"),PREPARE,&req,||true).await.unwrap();
+        req["browserApproval"]=json!({"plan":observe});
+        let (result, ()) = tokio::join!(browser_callback(&host,"project","g",Some("lease"),CALL,&req,||true), async {
+            let cmd = peer.next().await;
+            assert_eq!(cmd["op"], "observe");
+            assert!(peer.settle(&cmd,1,json!({"phase":"completed"})).await);
+        });
+        assert_eq!(result.unwrap()["structuredContent"],json!({"code":"INVALID_PARAMS","details":{"reason":"invalid_observation"},"dispatch":"confirmed"}));
+    }).await;
 }

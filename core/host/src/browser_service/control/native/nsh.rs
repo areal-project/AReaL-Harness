@@ -14,8 +14,23 @@ fn valid_origin(origin: &str) -> bool {
     origin == "about:blank"
         || target(origin).is_ok_and(|url| url.origin().ascii_serialization() == origin)
 }
-fn failure(code: &str, dispatch: &str) -> Value {
-    json!({"success":false,"contentItems":[],"structuredContent":{"code":code,"dispatch":dispatch}})
+fn diagnostic(field: &str, reason: &str) -> Value {
+    let code = match reason {
+        "browser_capacity_busy" => "CONTROL_BUSY",
+        "capture_not_granted" => "FORBIDDEN",
+        "stale_snapshot" => "CONFLICT",
+        "invalid_observation" | "unsupported_operation" => "INVALID_PARAMS",
+        _ => return json!({(field):reason}),
+    };
+    json!({(field):code,"details":{"reason":reason}})
+}
+fn prepare_error(reason: &str) -> Value {
+    diagnostic("error", reason)
+}
+fn failure(reason: &str, dispatch: &str) -> Value {
+    let mut content = diagnostic("code", reason);
+    content["dispatch"] = json!(dispatch);
+    json!({"success":false,"contentItems":[],"structuredContent":content})
 }
 struct Acquisition<'a>(&'a Channel, Option<BrowserRequest>);
 impl Drop for Acquisition<'_> {
@@ -37,14 +52,14 @@ impl NativePage {
         if op == "describe" {
             return Ok(());
         }
-        ensure!(p["pageId"] == self.page, "STALE_SNAPSHOT");
+        ensure!(p["pageId"] == self.page, "stale_snapshot");
         match op {
             "navigate" => {
                 target(p["url"].as_str().context("INVALID_PARAMS")?)?;
             }
             "capture" => ensure!(
                 view.capture.get() && p["scope"] == "viewport",
-                "CAPTURE_NOT_GRANTED"
+                "capture_not_granted"
             ),
             "observe" => ensure!(
                 p["budget"]["textBytes"]
@@ -54,7 +69,7 @@ impl NativePage {
             ),
             "act" | "wait" => {
                 let snap = self.snapshot.borrow();
-                let snap = snap.as_ref().context("STALE_SNAPSHOT")?;
+                let snap = snap.as_ref().context("stale_snapshot")?;
                 let action = &p["action"];
                 ensure!(
                     snap["revision"] == view.revision.get()
@@ -62,7 +77,7 @@ impl NativePage {
                         && snap["nodes"]
                             .as_array()
                             .is_some_and(|nodes| nodes.iter().any(|n| n["ref"] == action["ref"])),
-                    "STALE_SNAPSHOT"
+                    "stale_snapshot"
                 );
                 ensure!(
                     op == "wait"
@@ -72,14 +87,14 @@ impl NativePage {
                                 "click" | "fill" | "type" | "press" | "select" | "scroll" | "wait"
                             )
                         ),
-                    "UNSUPPORTED_OPERATION"
+                    "unsupported_operation"
                 );
                 ensure!(
                     action["value"].as_str().is_none_or(|s| s.len() <= 4096),
                     "INVALID_PARAMS"
                 );
             }
-            _ => anyhow::bail!("UNSUPPORTED_OPERATION"),
+            _ => anyhow::bail!("unsupported_operation"),
         }
         Ok(())
     }
@@ -112,7 +127,7 @@ impl NativePage {
                 "describe" | "navigate" | "observe" | "capture" | "act" | "wait"
             )
         {
-            return Ok(json!({"error":"UNSUPPORTED_OPERATION"}));
+            return Ok(prepare_error("unsupported_operation"));
         }
         let base = BrowserRequest {
             exec: uuid(),
@@ -147,8 +162,8 @@ impl NativePage {
                     .context("PROVIDER_LOST")?;
                 ensure!(live(), "STALE_GENERATION");
                 ensure!(
-                    reply.code.as_deref() != Some("BROWSER_CAPACITY_BUSY"),
-                    "BROWSER_CAPACITY_BUSY"
+                    reply.code.as_deref() != Some("browser_capacity_busy"),
+                    "browser_capacity_busy"
                 );
                 ensure!(
                     reply.phase == "acquired"
@@ -168,15 +183,15 @@ impl NativePage {
             .await;
             match result {
                 Ok(Ok(())) => {}
-                Ok(Err(e)) => return Ok(json!({"error":e.to_string()})),
+                Ok(Err(e)) => return Ok(prepare_error(&e.to_string())),
                 Err(_) => return Ok(json!({"error":"BROWSER_ACQUIRE_TIMEOUT"})),
             }
         }
         if view.id.get() == 0 || view.busy.get() || !live() {
             return Ok(if preparing {
-                json!({"error":"BROWSER_CAPACITY_BUSY"})
+                prepare_error("browser_capacity_busy")
             } else {
-                failure("STALE_SNAPSHOT", "not_sent")
+                failure("stale_snapshot", "not_sent")
             });
         }
         let origin = view.origin.borrow().clone();
@@ -213,7 +228,7 @@ impl NativePage {
         if preparing {
             ensure!(approval.is_none(), "FORBIDDEN");
             if let Err(e) = self.check_nsh(view, op, p) {
-                return Ok(json!({"error":e.to_string()}));
+                return Ok(prepare_error(&e.to_string()));
             }
             let plan = json!({"preparedActionId":uuid(),"providerKind":"native_webview","canonicalOp":op,"currentOrigin":origin,
                 "resolvedTargetOrigin":destination,"origin":origin,"parameters":p,"operation":op,"pageId":self.page,
@@ -237,7 +252,7 @@ impl NativePage {
                 .is_some()
         };
         if !consumed || self.check_nsh(view, op, p).is_err() {
-            return Ok(failure("STALE_SNAPSHOT", "not_sent"));
+            return Ok(failure("stale_snapshot", "not_sent"));
         }
         if op == "describe" {
             return Ok(success(
@@ -288,7 +303,7 @@ impl NativePage {
         }
         if reply.phase == "refused_not_sent" {
             return Ok(failure(
-                reply.code.as_deref().unwrap_or("STALE_SNAPSHOT"),
+                reply.code.as_deref().unwrap_or("stale_snapshot"),
                 "not_sent",
             ));
         }
@@ -319,22 +334,22 @@ impl NativePage {
             return Ok(value);
         }
         if matches!(op, "observe" | "capture") && rev != view.revision.get() {
-            return Ok(failure("STALE_SNAPSHOT", "confirmed"));
+            return Ok(failure("stale_snapshot", "confirmed"));
         }
         if op == "observe" {
-            let nonce = reply.nonce.context("INVALID_OBSERVATION")?;
-            ensure!(
-                !nonce.is_empty()
-                    && reply.nodes.len() <= 3000
-                    && reply
-                        .nodes
-                        .iter()
-                        .enumerate()
-                        .all(|(i, n)| n.reference == format!("r{}", i + 1))
-                    && reply.nodes.iter().map(|n| n.name.len()).sum::<usize>()
-                        <= p["budget"]["textBytes"].as_u64().unwrap_or_default() as usize,
-                "INVALID_OBSERVATION"
-            );
+            let nonce = reply.nonce.unwrap_or_default();
+            let valid = !nonce.is_empty()
+                && reply.nodes.len() <= 3000
+                && reply
+                    .nodes
+                    .iter()
+                    .enumerate()
+                    .all(|(i, n)| n.reference == format!("r{}", i + 1))
+                && reply.nodes.iter().map(|n| n.name.len()).sum::<usize>()
+                    <= p["budget"]["textBytes"].as_u64().unwrap_or_default() as usize;
+            if !valid {
+                return Ok(failure("invalid_observation", "confirmed"));
+            }
             let mut snap = json!({"pageId":self.page,"snapshotId":nonce,"nodes":reply.nodes,"diagnostics":reply.diagnostics.into_iter().take(12).collect::<Vec<_>>()});
             let result = success(snap.clone());
             snap["revision"] = json!(rev);
