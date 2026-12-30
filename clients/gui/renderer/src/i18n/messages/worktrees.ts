@@ -220,14 +220,9 @@ export const worktreeMessages = {
     "zh-CN": "保留原结果，返回草稿",
     en: "Keep original result and return to draft",
   },
-  "worktree.leavePendingConfirm": {
-    "zh-CN":
-      "原创建结果仍待核查，工作区可能已存在。返回后不会重发请求或发送草稿；新请求会另建一份。继续？",
-    en: "The original creation is still being checked and the workspace may exist. Returning won't resend the request or draft; a new request creates a separate one. Continue?",
-  },
   "worktree.recoveryMismatch": {
-    "zh-CN": "原创建请求记录不匹配，请检查原工作树；未重新创建。",
-    en: "The saved creation request does not match. Inspect the original worktree. No replacement was created.",
+    "zh-CN": "原请求与当前对话不匹配，已保留草稿。请检查原对话。",
+    en: "The saved request doesn’t match this chat. Your draft is safe. Check the original chat.",
   },
   "worktree.configure": { "zh-CN": "新会话工作区", en: "New conversation workspace" },
   "worktree.new": { "zh-CN": "新工作树", en: "New worktree" },

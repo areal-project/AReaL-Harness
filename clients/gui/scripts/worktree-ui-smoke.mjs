@@ -75,7 +75,7 @@ function Fixture(){
  if(params.has('inline'))return <main className='p-6'><FeedbackNotice tone='warning' message='附件状态待确认' /></main>;
  if(params.has('toast'))return <main className='p-6'><button onClick={()=>setEvents(events=>[...events,{}])}>更新快照</button><FeedbackNotice transient requestId='same-request' tone={events.length>2?'error':'warning'} message='正在核对操作' actions={<button onClick={()=>window.fixtureCalls.push({name:'check'})}>核对通知</button>}/><FeedbackNotice transient requestId='same-request' tone={events.length>2?'error':'warning'} message='正在核对操作' actions={<button onClick={()=>window.fixtureCalls.push({name:'check'})}>核对通知</button>}/></main>;
  if(params.has('unrelated-pending'))return <main className='p-6'><DraftComposer project={project} backendReady draftKey='fixture-draft' action={action} readAction={action} onOpen={async()=>{}} onPanel={()=>{}} /></main>;
- if(window.fixtureRecovery)return <main className='p-6'><DraftComposer project={{...project,state:{connected:false}}} draftKey='fixture-draft' action={action} readAction={action} onOpen={async(pid,tid)=>window.fixtureCalls.push({name:'opened',params:{projectId:pid,threadId:tid}})} onPanel={()=>{}} /></main>;
+ if(window.fixtureRecovery)return <main className='p-6'><DraftComposer project={project} backendReady draftKey='fixture-draft' action={action} readAction={action} onOpen={async(pid,tid)=>window.fixtureCalls.push({name:'opened',params:{projectId:pid,threadId:tid}})} onPanel={()=>{}} /></main>;
  if(params.has('settings'))return <main className='h-full bg-background text-foreground'><UnsavedChangesProvider><SettingsPage title='Worktrees'><WorktreesSettings action={action} projects={listing.projects} onAddProject={async()=>{window.fixtureCalls.push({name:'addProject',params:{}});return undefined;}}/></SettingsPage></UnsavedChangesProvider></main>;
  if(params.has('sidebar'))return <main className='w-80 max-w-full p-3'><ul><MemoTaskItem id='ordinary' title='Ordinary conversation' active={false} pinned={false} running={false} attention={false} archived={false} disabled={false} onSelect={()=>{}} onRename={()=>{}} onPin={()=>{}} onArchive={()=>{}}/><MemoTaskItem id='bound' title='A long conversation title remains the primary sidebar content' worktree={{branch:'areal/a-very-long-branch-name',directory:'/fixture/new-trees/task-proof',state:'ready'}} active={true} pinned={false} unread={true} running={false} attention={false} archived={false} disabled={false} onSelect={()=>{}} onRename={()=>{}} onPin={()=>{}} onArchive={()=>{}}/><MemoTaskItem id='running' title='Running worktree conversation' worktree={{branch:'areal/gui-proof',directory:'/fixture/new-trees/task-proof',state:'settingUp'}} active={false} pinned={false} running={true} attention={false} archived={false} disabled={false} onSelect={()=>{}} onRename={()=>{}} onPin={()=>{}} onArchive={()=>{}}/></ul></main>;
  if(params.has('actions'))return <main className='p-6'><WorktreeActions projectId='logical' threadId='bound' worktree={{branch:'areal/gui-proof',directory:'/fixture/new-trees/task-proof'}} action={action}/></main>;
@@ -913,19 +913,21 @@ try {
       "same-request notices deduplicate into one actionable toast, expire and do not reappear on unrelated snapshots",
     );
     await page.goto(base + "?recovery=1");
-    await page.getByRole("button", { name: "检查操作状态", exact: true }).click();
-    await page.getByRole("button", { name: "操作待确认", exact: true }).click();
-    const recover = page.getByRole("menuitem", { name: "保留原结果，返回草稿", exact: true });
-    await recover.waitFor();
-    page.once("dialog", (dialog) => dialog.dismiss());
-    await recover.click();
+    await page.waitForFunction(() =>
+      window.fixtureCalls.some((call) => call.params.operation === "worktreeRead"),
+    );
     assert.notEqual(
       await page.evaluate(() => localStorage.getItem("fixture-draft:pending-create")),
       null,
     );
-    page.once("dialog", (dialog) => dialog.accept());
-    await page.getByRole("button", { name: "操作待确认", exact: true }).click();
-    await recover.click();
+    await capture("unknown-before-return");
+    const dialogs = [];
+    page.on("dialog", async (dialog) => {
+      dialogs.push(dialog.type());
+      await dialog.dismiss();
+    });
+    await page.getByRole("button", { name: "保留原结果，返回草稿", exact: true }).click();
+    assert.deepEqual(dialogs, []);
     assert.equal(
       await page.evaluate(() => localStorage.getItem("fixture-draft:pending-create")),
       null,
