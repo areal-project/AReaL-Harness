@@ -286,7 +286,7 @@ type SharedDraftSession = {
   phase: DraftPhase;
   preview?: FirstMessagePreview;
   pendingFirstMessage?: FirstMessagePreview;
-  followUp?: boolean;
+  contentEdit?: "followUp" | "replacement";
   created?: { projectId: string; threadId: string };
   first?: Composer;
   submitting: boolean;
@@ -373,7 +373,7 @@ export class DraftComposer {
   }
   get editor() {
     const pending = this.shared.pendingFirstMessage;
-    const revision = pending && !this.shared.followUp ? pending.draftRevision : this.revision;
+    const revision = pending && !this.shared.contentEdit ? pending.draftRevision : this.revision;
     return previewEditor(this.shared.draft, revision, this.preview);
   }
   get draft(): Draft {
@@ -526,7 +526,8 @@ export class DraftComposer {
   change(next: Partial<Draft>) {
     const contentChanged = "text" in next || "pastedBlocks" in next || "files" in next || "attachments" in next;
     this.shared.draft = { ...(contentChanged ? this.editor : this.draft), ...next };
-    if (contentChanged && this.shared.preview && this.shared.pendingFirstMessage) this.shared.followUp = true;
+    if (contentChanged && this.shared.pendingFirstMessage && !this.shared.contentEdit)
+      this.shared.contentEdit = this.shared.preview ? "followUp" : "replacement";
     this.shared.revision++;
     if (draftSessions.get(this.stateKey) === this.shared) {
       this.persistShared();
@@ -562,7 +563,7 @@ export class DraftComposer {
     if (first && first.requestId === result.commandId) {
       this.acceptTurn(result);
       this.shared.pendingFirstMessage = undefined;
-      this.settleFirstSend(this.shared.followUp ? first.draftRevision : this.revision, first);
+      this.settleFirstSend(this.shared.contentEdit ? first.draftRevision : this.revision, first);
     } else if (!this.shared.submitting) this.shared.phase = "created";
     this.persistShared();
     return this.shared.created;
@@ -586,13 +587,8 @@ export class DraftComposer {
     this.shared.revision++;
   }
 
-  private restoreFirst() {
-    const first = this.shared.pendingFirstMessage;
-    if (first && first.draftRevision !== this.revision && this.shared.followUp) {
-      const draft = this.shared.draft;
-      this.shared.draft = { ...draft, text: [first.text, draft.text].filter(Boolean).join("\n\n") };
-      this.shared.revision++;
-    }
+  private clearFirst() {
+    this.shared.contentEdit = undefined;
     this.shared.preview = undefined;
     this.shared.pendingFirstMessage = undefined;
     this.shared.stopOnAcceptance = undefined;
@@ -603,7 +599,14 @@ export class DraftComposer {
     if (this.stopOnAcceptance || this.disposed || this.shared.submitting || this.phase !== "unknown" ||
         this.created || this.hasPendingFirstSend || this.tree.requestId || this.tree.cancelCommandId ||
         !this.submissions.dismissCreation(commandId)) return;
-    this.restoreFirst();
+    // 只合并预览期间另起的后续输入。原文回到编辑框后的修改由用户决定。
+    const first = this.shared.pendingFirstMessage;
+    if (first && this.shared.contentEdit === "followUp") {
+      const draft = this.shared.draft;
+      this.shared.draft = { ...draft, text: [first.text, draft.text].filter(Boolean).join("\n\n") };
+      this.shared.revision++;
+    }
+    this.clearFirst();
     this.shared.phase = "editing";
     this.shared.stopped = false;
     this.persistShared();
@@ -653,7 +656,7 @@ export class DraftComposer {
         !this.shared.first?.submissions.pending &&
         !this.tree.cancelCommandId
       ) {
-        this.restoreFirst();
+        this.clearFirst();
         this.shared.phase = this.shared.created
           ? "created"
           : this.tree.record?.state === "cancelled"
@@ -752,7 +755,7 @@ export class DraftComposer {
         },
         (commandId) => {
           this.shared.preview = firstMessagePreview(commandId, revision, submitText, draft);
-          this.shared.followUp = false;
+          this.shared.contentEdit = undefined;
           this.shared.pendingFirstMessage = firstMessage ? this.shared.preview : undefined;
           if (params.worktree) {
             trackedWorktreeId = commandId;
@@ -818,7 +821,7 @@ export class DraftComposer {
       ) {
         this.tree.clearNotDispatched(trackedWorktreeId);
       }
-      if (!this.submissions.pending && !this.hasPendingFirstSend) this.restoreFirst();
+      if (!this.submissions.pending && !this.hasPendingFirstSend) this.clearFirst();
       this.shared.phase =
         this.submissions.pending ||
         this.shared.first?.submissions.pending ||
@@ -833,7 +836,7 @@ export class DraftComposer {
       throw error;
     } finally {
       if (this.phase !== "sent") {
-        if (this.phase !== "unknown" || !this.shared.pendingFirstMessage) this.shared.preview = undefined;
+        this.shared.preview = undefined;
         if (this.shared.created && this.phase === "creating") this.shared.phase = "created";
       }
       this.shared.submitting = false;
