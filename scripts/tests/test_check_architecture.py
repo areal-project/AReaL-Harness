@@ -410,6 +410,23 @@ const url = "https://example.invalid"; export * from "./allowed";
         ]
         self.assertCountEqual([(r["path"], r["rule"], r["dependency"]) for r in rows], expected)
 
+    def test_nsh_packaging_cannot_reimport_gui_tools(self):
+        paths = [
+            "scripts/package-nsh-local.mjs",
+            "scripts/nsh-fast-pack.mjs",
+            "scripts/nsh-pack-resources.mjs",
+            "scripts/nsh-local-cache.mjs",
+            "scripts/browser-runtime.mts",
+            "scripts/macos-signing-paths.mjs",
+        ]
+        for path in paths:
+            self.write(path, 'import "../clients/gui/scripts/macos-signing-paths.mjs";')
+        rows = architecture.check_sources(self.root, self.manifest["rules"])
+        self.assertCountEqual(
+            [(r["path"], r["rule"]) for r in rows],
+            [(path, "nsh-packaging-no-gui-imports") for path in paths],
+        )
+
     def test_nsh_former_gui_exceptions_are_rejected(self):
         for path, source in {
             "tests/localHostTransport.test.mjs": 'createRequire(new URL("../../gui/package.json", import.meta.url))("ajv")',

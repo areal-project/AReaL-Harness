@@ -152,6 +152,21 @@
       "reason": "NSH must consume shared contracts via clients/client-ts. GUI imports are forbidden even when type-only or used by verification tools."
     },
     {
+      "id": "nsh-packaging-no-gui-imports",
+      "owner": "scripts",
+      "appliesTo": [
+        "scripts/package-nsh-local.mjs",
+        "scripts/nsh-fast-pack.mjs",
+        "scripts/nsh-pack-resources.mjs",
+        "scripts/nsh-local-cache.mjs",
+        "scripts/browser-runtime.mts",
+        "scripts/macos-signing-paths.mjs"
+      ],
+      "forbiddenImportSubstrings": ["clients/gui", "../gui"],
+      "forbiddenPackages": ["@areal/ui-web", "@areal/harness-ui", "@areal/client", "@areal/workbench"],
+      "reason": "NSH packaging and shared browser and signing tools must work independently of the Electron checkout."
+    },
+    {
       "id": "nsh-no-gui-config-or-script-refs",
       "owner": "clients/nsh",
       "appliesTo": ["clients/nsh/**/*"],
