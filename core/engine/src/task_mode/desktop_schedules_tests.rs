@@ -1,5 +1,7 @@
 //! 先固定桌面准入与忙碌跳过的可观察行为。
 use super::*;
+#[path = "../../tests/support/history_store.rs"]
+mod history_store;
 mod toolset_tests;
 struct Pending;
 #[async_trait::async_trait]
@@ -1223,7 +1225,8 @@ async fn settled_schedule_history_does_not_stop_the_129th_trigger() {
         .map(|n| n.parse::<usize>().unwrap())
         .unwrap_or(130);
     assert!((130..=2000).contains(&run_count));
-    let dir = tempfile::tempdir().unwrap();
+    // The optional stress run retains immutable ledger leaves for up to 2,000 runs.
+    let dir = history_store::tempdir(4 * run_count as u64);
     let engine = Engine::open(
         dir.path(),
         Arc::new(Complete(AtomicUsize::new(0))),
@@ -1235,7 +1238,19 @@ async fn settled_schedule_history_does_not_stop_the_129th_trigger() {
     .unwrap();
     engine.task_modes.started.store(true, Ordering::Release);
     let anchor = engine.create("/workspace".into()).await.unwrap();
-    let value=engine.task_create("fixture".into(),serde_json::from_value(json!({"requestId":"long-schedule","mode":"scheduled","objective":"inspect","threadId":anchor.id,"schedule":{"at":now()+3600,"intervalSeconds":1},"tokenBudget":100000})).unwrap()).await.unwrap();
+    let first_at = now() + 3600;
+    let value = engine
+        .task_create(
+            "fixture".into(),
+            serde_json::from_value(json!({
+                "requestId":"long-schedule", "mode":"scheduled", "objective":"inspect",
+                "threadId":anchor.id, "schedule":{"at":first_at,"intervalSeconds":1},
+                "tokenBudget":100000
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
     let task_id = value["id"].as_str().unwrap();
     engine
         .register_schedule_host(Arc::new(Host {
@@ -1245,14 +1260,19 @@ async fn settled_schedule_history_does_not_stop_the_129th_trigger() {
         .unwrap();
     let mut first = None;
     for n in 0..run_count {
-        engine
-            .edit_task(task_id, |task| task.next_run_at = Some(now() - 1))
-            .await
-            .unwrap();
+        // 逐次走到真实计划的下一秒，避免每轮为调整时间额外提交两份完整账本。
+        let at = first_at + n as i64;
+        engine.set_schedule_time(at).unwrap();
         engine.advance_task(task_id).await.unwrap();
         let task = engine.task_read(task_id).await.unwrap();
         assert!(!task.paused, "trigger {n} must remain admitted");
+        assert_eq!(task.run_count, n as u64 + 1);
+        assert_eq!(task.next_run_at, Some(at + 1));
+        if n > 0 {
+            assert_eq!(task.runs[task.runs.len() - 2].status, RunStatus::Completed);
+        }
         let run = task.runs.last().unwrap().clone();
+        assert_eq!(run.scheduled_at, at);
         let thread_id = run.thread_id.as_ref().unwrap();
         if n == 0 {
             first = Some(run.clone());
@@ -1270,13 +1290,11 @@ async fn settled_schedule_history_does_not_stop_the_129th_trigger() {
         })
         .await
         .unwrap();
-        engine
-            .edit_task(task_id, |task| task.next_run_at = Some(now() + 3600))
-            .await
-            .unwrap();
-        engine.advance_task(task_id).await.unwrap();
     }
+    // 每次到期先结算上一轮再准入新一轮，只有最后一轮需要单独推进结算。
+    engine.advance_task(task_id).await.unwrap();
     let task = engine.task_read(task_id).await.unwrap();
+    assert_eq!(task.runs.last().unwrap().status, RunStatus::Completed);
     assert_eq!(task.run_count, run_count as u64);
     assert_eq!(task.archived_run_count, run_count as u64 - 128);
     assert_eq!(task.runs.len(), 128);
