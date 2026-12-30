@@ -56,6 +56,28 @@ test("Bug 2: terminal receives focus after composer focus and surfaces processWr
   // PTY must NOT be silently torn down on a write error
   expect(app.texts("id:probe.terminateCount").join("")).toBe("0");
   expect(app.count("id:terminal.statusDot")).toBe(1);
+
+  // Input fence must block further writes and survive an unrelated successful processResize
+  const writesAtError = Number(app.texts("id:probe.writeCount").join(""));
+  const resizesAtError = Number(app.texts("id:probe.resizeCount").join(""));
+  await app.press("id:probe.resizeTerminal");
+  await app.waitUntil(() => Number(app.texts("id:probe.resizeCount").join("")) > resizesAtError);
+  expect(app.count("id:terminal.inputError")).toBe(1);
+  let blockedByReadOnly = false;
+  try {
+    await app.type("id:terminal.pane", "x");
+  } catch {
+    blockedByReadOnly = true;
+  }
+  expect(blockedByReadOnly).toBe(true);
+  expect(Number(app.texts("id:probe.writeCount").join(""))).toBe(writesAtError);
+  expect(app.count("id:terminal.inputError")).toBe(1);
+
+  // Explicit user recovery clears the error banner and allows fresh input
+  await app.press("id:terminal.inputError.dismiss");
+  await app.waitUntil(() => app.count("id:terminal.inputError") === 0);
+  await app.type("id:terminal.pane", "b");
+  await app.waitUntil(() => Number(app.texts("id:probe.writeCount").join("")) > writesAtError);
 });
 
 test("Bug 3: normal production send hides raw Accepted banner while rejected/unknown receipts still surface", async () => {

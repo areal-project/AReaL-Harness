@@ -122,7 +122,9 @@ function TerminalFocusAndWriteErrorScene() {
   focusGuard.setFirstResponder("composer");
 
   const open = signal(false);
+  const narrow = signal(false);
   const writeCount = signal(0);
+  const resizeCount = signal(0);
   const terminateCount = signal(0);
   const responderLabel = signal(focusGuard.getFirstResponder());
 
@@ -175,6 +177,7 @@ function TerminalFocusAndWriteErrorScene() {
           return JSON.stringify({ accepted: true });
         }
         if (operation === "processResize") {
+          resizeCount.set(resizeCount() + 1);
           return JSON.stringify({ accepted: true });
         }
         if (operation === "processTerminate") {
@@ -214,21 +217,30 @@ function TerminalFocusAndWriteErrorScene() {
         >
           Focus Composer
         </Button>
+        <Button
+          testID="probe.resizeTerminal"
+          onPress={() => narrow.set(!narrow())}
+        >
+          Resize Terminal
+        </Button>
         <Text testID="probe.responder">{() => responderLabel()}</Text>
         <Text testID="probe.writeCount">{() => String(writeCount())}</Text>
+        <Text testID="probe.resizeCount">{() => String(resizeCount())}</Text>
         <Text testID="probe.terminateCount">{() => String(terminateCount())}</Text>
       </View>
       {() =>
         open() ? (
-          <TerminalPane
-            hostId="host-term"
-            principal="local"
-            projectId="proj-term"
-            threadId="thread-term"
-            focusGuard={focusGuard}
-            connectChannel={makeChannel}
-            close={() => open.set(false)}
-          />
+          <View class={narrow() ? "w-[640px]" : "w-full"}>
+            <TerminalPane
+              hostId="host-term"
+              principal="local"
+              projectId="proj-term"
+              threadId="thread-term"
+              focusGuard={focusGuard}
+              connectChannel={makeChannel}
+              close={() => open.set(false)}
+            />
+          </View>
         ) : null
       }
     </View>

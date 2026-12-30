@@ -200,7 +200,7 @@ function TerminalSession(options: {
   const reconcileAllowed = signal(false);
   const lastExitCode = tab.exitCode;
   const partialOutput = signal(Boolean(props.initialPreview?.truncated));
-  const inputError = signal("");
+  const inputError = signal<{ operation: "processWrite" | "processResize"; message: string } | null>(null);
   const visible = () => !lifetime.signal.aborted && (props.visible?.() ?? true);
   let autoStarted = false;
   let checks = 0;
@@ -255,7 +255,7 @@ function TerminalSession(options: {
     reconcileAllowed.set(false);
     lastExitCode.set(null);
     partialOutput.set(false);
-    inputError.set("");
+    inputError.set(null);
     tab.ref?.reset();
     const current = new Session(
       Storage,
@@ -276,12 +276,19 @@ function TerminalSession(options: {
       },
       (operation, detail) => {
         if (lifetime.signal.aborted || session !== current) return;
+        // 写入围栏激活期间，不让后续尺寸调整错误覆盖写入失败告警。
+        if (operation === "processResize" && inputError()?.operation === "processWrite") return;
         const prefix = tr(operation === "processWrite" ? "Terminal input failed" : "Terminal resize failed");
-        inputError.set(detail ? `${prefix} · ${statusText(detail)}` : prefix);
+        inputError.set({
+          operation,
+          message: detail ? `${prefix} · ${statusText(detail)}` : prefix,
+        });
       },
-      () => {
-        if (!lifetime.signal.aborted && session === current && inputError()) {
-          inputError.set("");
+      (operation) => {
+        if (lifetime.signal.aborted || session !== current) return;
+        // 仅尺寸调整成功可清除尺寸告警；写入失败须由用户显式恢复后才能解除输入围栏。
+        if (operation === "processResize" && inputError()?.operation === "processResize") {
+          inputError.set(null);
         }
       },
     );
@@ -351,6 +358,17 @@ function TerminalSession(options: {
     }
   };
 
+  const resumeInput = () => {
+    const currentError = inputError();
+    inputError.set(null);
+    if (currentError?.operation === "processWrite") {
+      session?.input.resumeWrites();
+      if (visible() && options.selected() && state() === "Running") {
+        props.focusGuard.restoreIfSafe(props.focusGuard.captureToken(), () => tab.ref?.focus(), "terminal");
+      }
+    }
+  };
+
   return (
     <View style={{ flex: 1, display: options.selected() ? "flex" : "none" }}>
       {/* 非故障态仅在输出被截断时显示克制中性提示；启动失败与清理未决改入正文区静默呈现 */}
@@ -385,25 +403,25 @@ function TerminalSession(options: {
         );
       }}
 
-      {/* 写入或尺寸调整失败时于顶栏下方显式提示，保留运行中的 PTY 供重试 */}
+      {/* 写入或尺寸调整失败时于顶栏下方显式提示，保留运行中的 PTY 供显式恢复 */}
       {() => {
-        const message = inputError();
-        if (!message || showFailureBody()) return null;
+        const error = inputError();
+        if (!error || showFailureBody()) return null;
         return (
           <View
             testID="terminal.inputError"
             class="flex-row items-center justify-between gap-2 px-3 py-1 border-b border-border bg-muted"
           >
             <Text role="alert" class="flex-1 text-xs text-destructive">
-              {message}
+              {error.message}
             </Text>
             <Button
               variant="ghost"
               size="xs"
               testID="terminal.inputError.dismiss"
-              onPress={() => inputError.set("")}
+              onPress={resumeInput}
             >
-              {tr("Dismiss")}
+              {error.operation === "processWrite" ? tr("Resume") : tr("Dismiss")}
             </Button>
           </View>
         );
@@ -495,7 +513,7 @@ function TerminalSession(options: {
             style={{ flex: 1 }}
             accessibilityLabel={tr("Local terminal")}
             sendComposing={terminalOptions.sendComposing}
-            readOnly={!options.selected() || state() !== "Running"}
+            readOnly={!options.selected() || state() !== "Running" || inputError()?.operation === "processWrite"}
             onData={({ data }) => {
               if (options.selected() && state() === "Running") session?.input.write(data);
             }}
