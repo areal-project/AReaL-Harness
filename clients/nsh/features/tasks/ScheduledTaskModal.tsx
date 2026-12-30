@@ -18,7 +18,6 @@ import {
 } from "nsh-longbridge";
 import {
   budgetUsageState,
-  displayTaskTitle,
   formatCompactTokens,
   isOverBudgetTask,
   scheduleChanged,
@@ -71,7 +70,7 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
 
   const initialForm = signal<ScheduleForm>(makeInitialForm(props.task, props.initialObjective));
   const form = signal<ScheduleForm>({ ...initialForm() });
-  const initialTitle = signal<string>(props.task ? displayTaskTitle(props.task) : "");
+  const initialTitle = signal<string>(props.task?.title ?? "");
   const title = signal<string>(initialTitle());
   const projectId = signal<string>(props.task?.projectId ?? "global_internal");
   const advancedOpen = signal<boolean>(Boolean(props.initialAdvancedOpen));
@@ -89,7 +88,7 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
     const nextForm = makeInitialForm(nextTask);
     initialForm.set(nextForm);
     form.set({ ...nextForm });
-    const nextTitle = displayTaskTitle(nextTask);
+    const nextTitle = nextTask.title;
     initialTitle.set(nextTitle);
     title.set(nextTitle);
     projectId.set(nextTask.projectId ?? "global_internal");
@@ -512,6 +511,16 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
             );
           }}
 
+          {() => {
+            const rule = baseTask()?.scheduleV2.rule;
+            if (!rule || !scheduleChanged(initialForm(), form())) return null;
+            const previous = rule.kind === "calendar" ? rule.frequency : rule.kind;
+            return previous !== form().repeat ? (
+              <Text testID="tasks.modal.replaceRule" class="text-[12px] text-muted-foreground">
+                {copy().replaceRule}
+              </Text>
+            ) : null;
+          }}
           {() =>
             error() ? (
               <Text testID="tasks.modal.error" class="text-[12.5px] text-destructive">

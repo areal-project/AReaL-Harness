@@ -71,7 +71,7 @@ export function scheduleForm(
     };
   }
 
-  if (rule?.kind === "calendar" && rule.frequency === "daily" && (rule.interval ?? 1) === 1) {
+  if (rule?.kind === "calendar" && rule.frequency === "daily") {
     return { ...base, repeat: "daily", time: rule.localTime };
   }
 
@@ -117,6 +117,7 @@ export function scheduleIntent(
     overlap: "skip",
   });
 
+  const original = task.scheduleV2?.rule;
   const seconds = Math.floor(now / 1000);
   if (form.repeat === "interval") {
     const every = Math.floor(form.every);
@@ -124,7 +125,7 @@ export function scheduleIntent(
     const intervalSeconds = every * (form.unit === "hours" ? 3600 : 60);
     return definition({
       kind: "interval",
-      anchorAt: seconds + intervalSeconds,
+      anchorAt: original?.kind === "interval" ? original.anchorAt : seconds + intervalSeconds,
       intervalSeconds,
     });
   }
@@ -142,6 +143,9 @@ export function scheduleIntent(
       .filter((day) => Number.isInteger(day) && day >= 1 && day <= 7)
       .sort((a, b) => a - b);
     if (weekdays.length === 0) return null;
+    if (original?.kind === "calendar" && original.frequency === "weekly") {
+      return definition({ ...original, localTime: form.time, weekdays });
+    }
     return definition({
       kind: "calendar",
       timeZone: zone,
@@ -152,6 +156,9 @@ export function scheduleIntent(
     });
   }
 
+  if (original?.kind === "calendar" && original.frequency === "daily") {
+    return definition({ ...original, localTime: form.time });
+  }
   return definition({
     kind: "calendar",
     timeZone: zone,

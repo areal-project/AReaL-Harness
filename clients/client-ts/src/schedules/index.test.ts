@@ -231,10 +231,11 @@ test("scheduleForm, scheduleChanged, and scheduleIntent round-trip all 4 repeat 
     version: 1,
     rule: {
       kind: "calendar",
-      timeZone: "Asia/Shanghai",
       frequency: "daily",
       interval: 1,
       localTime: "10:30",
+      timeZone: "Asia/Shanghai",
+      anchorDate: "2026-12-01",
     },
     misfire: { kind: "skip", maxLatenessSeconds: 300 },
     overlap: "skip",
@@ -493,4 +494,21 @@ test("tokens, budget, duration, timestamp, schedule/moment descriptors, state, a
       { kind: "flag", text: "--strict" },
     ],
   );
+});
+
+test("editing time retains the biweekly Tuesday cadence and local anchor", () => {
+  const rule = {
+    kind: "calendar" as const,
+    timeZone: "America/New_York",
+    frequency: "weekly" as const,
+    interval: 2,
+    localTime: "09:00",
+    weekdays: [2],
+    anchorDate: "2026-12-01",
+  };
+  const task = scheduleRow(makeRecord({ schedule: { ...makeRecord().schedule, rule } }));
+  const initial = scheduleForm(task);
+  const edited = { ...initial, time: "09:30" };
+  eq(scheduleChanged(initial, edited), true);
+  deq(scheduleIntent(edited, task)?.rule, { ...rule, localTime: "09:30" });
 });

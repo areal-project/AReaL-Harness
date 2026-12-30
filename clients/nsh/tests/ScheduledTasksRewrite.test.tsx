@@ -5,6 +5,7 @@ function readStats(texts: string[]): {
   listCalls: number;
   readCalls: number;
   editCalls: number;
+  editedTitle?: string;
   createCalls: number;
   receiptCalls: number;
   runHistoryCalls: number;
@@ -280,4 +281,16 @@ test("11. In-thread ScheduledTriggerNotice & ScheduledTaskCard render cleanly in
   );
   expect(app.texts().some((t) => t.includes("已启用"))).toBe(true);
   expect(app.texts().some((t) => t.includes("已暂停"))).toBe(true);
+});
+
+test("editing only the objective preserves all 68 characters of the title", async () => {
+  const app = await open("./ScheduledTasksRewriteProbe.tsx", { ...mac, storage: { scenario: "long-title" } });
+  await app.waitFor("id:tasks.row.task-active");
+  await app.press("id:tasks.row.task-active");
+  await app.waitFor("id:tasks.inspector.edit");
+  await app.press("id:tasks.inspector.edit");
+  await app.type("id:tasks.modal.objective", "updated instructions");
+  await app.press("id:tasks.modal.submit");
+  await app.waitFor("id:tasks.modal.dialog", { state: "gone" });
+  expect(readStats(app.texts()).editedTitle).toBe("a".repeat(68));
 });

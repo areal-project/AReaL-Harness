@@ -95,6 +95,7 @@ function mountApp() {
     listCalls: 0,
     readCalls: 0,
     editCalls: 0,
+    editedTitle: "",
     createCalls: 0,
     receiptCalls: 0,
     runHistoryCalls: 0,
@@ -162,7 +163,7 @@ function mountApp() {
       }
       if (method === "schedules.edit") {
         const p = params as { taskId: string; title: string; objective: string; expectedRevision: number };
-        bumpStat({ editCalls: stats().editCalls + 1 });
+        bumpStat({ editCalls: stats().editCalls + 1, editedTitle: p.title });
         if (editConflictArmed) {
           editConflictArmed = false;
           records = records.map((r) =>
@@ -243,6 +244,8 @@ function mountApp() {
     scenario.set(mode);
     if (mode === "with-global-and-running") {
       records = [...makeAuditRecords(), makeGlobalTaskWithRun(), makeActiveRunningTask()];
+    } else if (mode === "long-title") {
+      records[0].title = "a".repeat(68);
     } else if (mode === "conflict") {
       editConflictArmed = true;
     } else if (mode === "drop-create") {

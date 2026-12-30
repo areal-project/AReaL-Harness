@@ -68,6 +68,7 @@ export type SchedulesCopy = {
   saving: string;
   cancel: string;
   timeRequired: string;
+  replaceRule: string;
   invalidEdit: string;
   conflict: string;
   readFailed: string;
@@ -208,6 +209,7 @@ const ZH_COPY: SchedulesCopy = {
   saving: "正在保存…",
   cancel: "取消",
   timeRequired: "请选择执行时间。",
+  replaceRule: "保存后，新计划将替换原有的重复规则和起始日期。",
   invalidEdit: "请填写指令，并选择有效的时间。",
   conflict: "任务已在别处修改，已载入最新版本，请确认后再保存。",
   readFailed: "读取失败",
@@ -366,6 +368,7 @@ const EN_COPY: SchedulesCopy = {
   saving: "Saving…",
   cancel: "Cancel",
   timeRequired: "Choose a time to run this task.",
+  replaceRule: "Saving will replace the existing recurrence and its start date.",
   invalidEdit: "Enter instructions and choose a valid time.",
   conflict: "The task changed elsewhere. The latest version is loaded; review it and save again.",
   readFailed: "Read failed",
