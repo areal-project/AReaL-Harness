@@ -1105,6 +1105,328 @@ async fn submit_channel(
     Ok(response)
 }
 
+/// Authoritative `Host.journal` domain namespace (`B2`) keyed by
+/// `(authenticated_principal_id, canonical_host_or_project_scope, request_id)`.
+pub(crate) mod domain_journal {
+    use super::*;
+    use crate::domains::schema::DomainGrant;
+    use crate::journal::DomainJournalLookup;
+
+    #[derive(Clone, Debug)]
+    pub(crate) struct DomainSubmissionKey {
+        pub principal_id: String,
+        pub canonical_scope: String,
+        pub request_id: String,
+    }
+
+    impl DomainSubmissionKey {
+        pub fn new(
+            principal_id: impl Into<String>,
+            canonical_scope: impl Into<String>,
+            raw_request_id: &str,
+        ) -> Result<Self> {
+            let principal_id = principal_id.into();
+            let canonical_scope = canonical_scope.into();
+            ensure!(
+                !principal_id.is_empty() && !canonical_scope.is_empty(),
+                "INVALID_PARAMS"
+            );
+            let parsed = uuid::Uuid::parse_str(raw_request_id).context("INVALID_PARAMS")?;
+            Ok(Self {
+                principal_id,
+                canonical_scope,
+                request_id: parsed.to_string(),
+            })
+        }
+
+        pub fn record_scope_key(&self) -> String {
+            format!("domainsV1:{}:{}", self.principal_id, self.canonical_scope)
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    pub(crate) struct DomainSubmissionBinding {
+        pub domain: String,
+        pub method: String,
+        pub target: Option<String>,
+        pub canonical_payload_sha256: String,
+        pub required_grant: DomainGrant,
+        pub execution_identity: Value,
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub(crate) enum DomainAdmissionOutcome {
+        /// Newly admitted in `Host.journal` as `unknown` prior to handler side effects.
+        Admitted,
+        /// Existing key had a different `(domain, method, target, canonical_payload_sha256)` -> `CONFLICT` (0 execution).
+        Conflict,
+        /// Existing key had identical `(domain, method, target, canonical_payload_sha256)` -> `reject_known` (0 execution).
+        RejectKnown { settled: bool },
+    }
+
+    #[derive(Clone, Debug)]
+    pub(crate) enum DomainSettlement {
+        Accepted {
+            result: Value,
+        },
+        Rejected {
+            code: String,
+            message: String,
+            no_mutation: bool,
+        },
+    }
+
+    #[derive(Clone, Debug)]
+    pub(crate) enum DomainReceiptLookup {
+        NotFound,
+        UnknownIncomplete,
+        Record {
+            domain: String,
+            method: String,
+            required_grant: DomainGrant,
+            target: Option<String>,
+            canonical_payload_sha256: String,
+            entry: Value,
+        },
+    }
+
+    /// Recursively canonicalizes JSON object key ordering before hashing so semantically identical
+    /// JSON payloads produce the exact same SHA-256 while any field mutation alters the digest.
+    fn canonicalize_json(value: &Value) -> Value {
+        match value {
+            Value::Object(map) => {
+                let sorted: serde_json::Map<String, Value> = map
+                    .iter()
+                    .map(|(k, v)| (k.clone(), canonicalize_json(v)))
+                    .collect();
+                Value::Object(sorted)
+            }
+            Value::Array(items) => Value::Array(items.iter().map(canonicalize_json).collect()),
+            other => other.clone(),
+        }
+    }
+
+    pub(crate) fn canonical_payload_sha256(payload: &Value) -> Result<String> {
+        let canonical = canonicalize_json(payload);
+        Ok(areal_local_service::storage::digest(&serde_json::to_vec(
+            &canonical,
+        )?))
+    }
+
+    type CompleteBinding = (String, String, DomainGrant, Option<String>, String);
+
+    fn has_complete_binding(entry: &Value) -> Option<CompleteBinding> {
+        let domain = entry["domain"].as_str()?.to_owned();
+        let method = entry["method"].as_str()?.to_owned();
+        let grant = DomainGrant::from_name(entry["requiredGrant"].as_str()?)?;
+        let target = match entry.get("target")? {
+            Value::Null => None,
+            value => Some(value.as_str()?.to_owned()),
+        };
+        let sha = entry["canonicalPayloadSha256"].as_str()?.to_owned();
+        if !entry["executionIdentity"].is_object()
+            || sha.len() != 64
+            || !sha.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        Some((domain, method, grant, target, sha))
+    }
+
+    /// Enforces `readOnly` rejection at admission BEFORE touching `Host.journal`, then atomically
+    /// admits or post-lookup compares `(domain, method, target, canonical_payload_sha256)` (`B2`).
+    pub(crate) async fn admit_domain_mutation(
+        host: &Host,
+        read_only: bool,
+        key: &DomainSubmissionKey,
+        binding: &DomainSubmissionBinding,
+    ) -> Result<DomainAdmissionOutcome> {
+        if read_only {
+            return Err(crate::wire::staged_error(
+                "FORBIDDEN",
+                "readOnly",
+                "readOnly connection cannot execute domain mutations",
+                Some("readOnly".into()),
+                false,
+            ));
+        }
+        host.admission()?;
+        let pending_entry = json!({
+            "requestId": key.request_id,
+            "operationId": key.request_id,
+            "domainNamespace": "domainsV1",
+            "rustOwner": true,
+            "domain": binding.domain,
+            "method": binding.method,
+            "params": {},
+            "target": binding.target,
+            "safeSensitiveLocator": binding.target,
+            "canonicalPayloadSha256": binding.canonical_payload_sha256,
+            "requiredGrant": binding.required_grant.as_str(),
+            "executionIdentity": binding.execution_identity,
+            "admissionState": "unknown",
+            "submissionUnknown": true,
+        });
+        let scope_key = key.record_scope_key();
+        let existing = host
+            .journal
+            .admit_domain_entry(&scope_key, &key.request_id, pending_entry)
+            .await?;
+        let Some(existing) = existing else {
+            host.changed();
+            return Ok(DomainAdmissionOutcome::Admitted);
+        };
+        let Some((ex_domain, ex_method, _, ex_target, ex_sha)) = has_complete_binding(&existing)
+        else {
+            return Ok(DomainAdmissionOutcome::Conflict);
+        };
+        if ex_domain != binding.domain
+            || ex_method != binding.method
+            || ex_target != binding.target
+            || ex_sha != binding.canonical_payload_sha256
+        {
+            return Ok(DomainAdmissionOutcome::Conflict);
+        }
+        let settled = matches!(
+            existing["admissionState"].as_str(),
+            Some("accepted" | "rejected")
+        ) && existing["submissionUnknown"] == false;
+        Ok(DomainAdmissionOutcome::RejectKnown { settled })
+    }
+
+    pub(crate) async fn settle_domain_mutation(
+        host: &Host,
+        key: &DomainSubmissionKey,
+        binding: &DomainSubmissionBinding,
+        settlement: DomainSettlement,
+    ) -> Result<Value> {
+        let mut entry = json!({
+            "requestId": key.request_id,
+            "operationId": key.request_id,
+            "domainNamespace": "domainsV1",
+            "rustOwner": true,
+            "domain": binding.domain,
+            "method": binding.method,
+            "params": {},
+            "target": binding.target,
+            "safeSensitiveLocator": binding.target,
+            "canonicalPayloadSha256": binding.canonical_payload_sha256,
+            "requiredGrant": binding.required_grant.as_str(),
+            "executionIdentity": binding.execution_identity,
+            "submissionUnknown": false,
+        });
+        match settlement {
+            DomainSettlement::Accepted { result } => {
+                entry["admissionState"] = json!("accepted");
+                entry["result"] = result;
+            }
+            DomainSettlement::Rejected {
+                code,
+                message,
+                no_mutation,
+            } => {
+                entry["admissionState"] = json!("rejected");
+                entry["error"] = json!({
+                    "code": code,
+                    "message": message,
+                    "noMutation": no_mutation,
+                });
+            }
+        }
+        let settled = host
+            .journal
+            .settle_domain_entry(
+                &key.record_scope_key(),
+                &key.request_id,
+                &binding.method,
+                &binding.canonical_payload_sha256,
+                entry,
+            )
+            .await?;
+        host.changed();
+        Ok(settled)
+    }
+
+    pub(crate) async fn lookup_domain_receipt(
+        host: &Host,
+        key: &DomainSubmissionKey,
+    ) -> Result<DomainReceiptLookup> {
+        match host
+            .journal
+            .read_domain_entry(&key.record_scope_key(), &key.request_id)
+            .await?
+        {
+            DomainJournalLookup::NotFound => Ok(DomainReceiptLookup::NotFound),
+            DomainJournalLookup::IncompleteEvidence => Ok(DomainReceiptLookup::UnknownIncomplete),
+            DomainJournalLookup::Found(entry) => {
+                let Some((domain, method, required_grant, target, canonical_payload_sha256)) =
+                    has_complete_binding(&entry)
+                else {
+                    return Ok(DomainReceiptLookup::UnknownIncomplete);
+                };
+                Ok(DomainReceiptLookup::Record {
+                    domain,
+                    method,
+                    required_grant,
+                    target,
+                    canonical_payload_sha256,
+                    entry,
+                })
+            }
+        }
+    }
+
+    pub(crate) fn format_receipt_view(command_id: &str, lookup: &DomainReceiptLookup) -> Value {
+        match lookup {
+            DomainReceiptLookup::NotFound => json!({
+                "commandId": command_id,
+                "admissionState": "notFound",
+                "submissionUnknown": true,
+            }),
+            DomainReceiptLookup::UnknownIncomplete => json!({
+                "commandId": command_id,
+                "admissionState": "unknown",
+                "submissionUnknown": true,
+            }),
+            DomainReceiptLookup::Record {
+                domain,
+                method,
+                target,
+                canonical_payload_sha256,
+                entry,
+                ..
+            } => {
+                let state = match entry["admissionState"].as_str() {
+                    Some("accepted") if entry["submissionUnknown"] == false => "accepted",
+                    Some("rejected") if entry["submissionUnknown"] == false => "rejected",
+                    _ => "unknown",
+                };
+                let unknown = state == "unknown";
+                let mut view = json!({
+                    "commandId": command_id,
+                    "admissionState": state,
+                    "submissionUnknown": unknown,
+                    "domain": domain,
+                    "method": method,
+                    "target": target,
+                    "payloadSha256": canonical_payload_sha256,
+                });
+                if state == "accepted"
+                    && let Some(res) = entry.get("result")
+                {
+                    view["result"] = res.clone();
+                }
+                if state == "rejected"
+                    && let Some(err) = entry.get("error")
+                {
+                    view["error"] = err.clone();
+                }
+                view
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

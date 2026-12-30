@@ -3,6 +3,8 @@ use super::*;
 mod alias_isolation_tests;
 #[path = "domain_isolation_tests.rs"]
 mod domain_isolation_tests;
+#[path = "domains_integration_tests.rs"]
+mod domains_integration_tests;
 #[path = "scoped_surface_tests.rs"]
 mod scoped_surface_tests;
 #[path = "stop_relaunch_tests.rs"]

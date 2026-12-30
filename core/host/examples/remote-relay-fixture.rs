@@ -1,4 +1,5 @@
 //! 真实 WSS + Noise 传输夹具。应用层仅提供 echo/read，不模拟授权或 Gateway 业务。
+use areal_host::domains;
 // 夹具只消费这几个传输模块的部分接口，不编译生产 Direct 入口。
 #[expect(dead_code, reason = "协议夹具仅使用生产模块的部分接口")]
 #[path = "../src/gateway/relay.rs"]

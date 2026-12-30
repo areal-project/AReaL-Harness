@@ -148,8 +148,23 @@ impl Transition {
             self.managed,
         )?;
         let mut cmd = Command::new(target.executable());
-        cmd.args(["host", "run"])
-            .env(crate::service_run::AUTOMATIC_START, "1")
+        #[cfg(test)]
+        let use_test_entry = std::env::var_os("AREAL_TEST_STAGED_HOST_ENTRY").as_deref()
+            == Some(std::ffi::OsStr::new("1"));
+        #[cfg(not(test))]
+        let use_test_entry = false;
+        if use_test_entry {
+            cmd.args([
+                "--exact",
+                "staged_runtime::tests::c2_host_entry",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env_remove("AREAL_TEST_PINNED_OLD_VERSION");
+        } else {
+            cmd.args(["host", "run"]);
+        }
+        cmd.env(crate::service_run::AUTOMATIC_START, "1")
             .env_remove("AREAL_STAGED_RUNTIME_CACHE")
             .env("AREAL_HARNESS_HOME", home)
             .env("AREAL_HARNESS_SERVICE_HOME", home);
