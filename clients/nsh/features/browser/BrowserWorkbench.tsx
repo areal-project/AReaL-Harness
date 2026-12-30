@@ -1,0 +1,429 @@
+import { cleanup, colorScheme, computed, effect, signal, Text, untracked, View, WebView } from "nsh";
+import { Input } from "nsh/base";
+import { Button, Tooltip } from "nsh-longbridge";
+import { Icon } from "nsh-icon";
+import {
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  CodeXml,
+  ExternalLink,
+  Glasses,
+  Plus,
+  RotateCw,
+  Trash2,
+  X,
+} from "nsh-icon-lucide";
+import { iconClassFor } from "../../ui-kit/design";
+import { createFeatureI18n } from "../../shared/featureI18n";
+import { tr } from "../../shared/i18n";
+import type { SlotContext } from "../../shared/slotContext";
+import { displayBrowserHost, normalizeBrowserAddress } from "./address";
+import { BrowserPool, type Tab } from "./pool";
+import type { BrowserCommand, BrowserPort, ViewIdentity } from "./port";
+
+const { t } = createFeatureI18n("browser", {
+  "zh-CN": {
+    "New Incognito Tab": "新建隐私标签页",
+    "New Tab": "新建标签页",
+    Stop: "停止",
+    "Clear Data": "清除数据",
+    "Open in External Browser": "在外部浏览器打开",
+    "Clear this site": "清除此站点数据",
+    "Clear all sites": "清除全部站点数据",
+    "This page stopped responding.": "页面已停止响应。",
+    OK: "确定",
+  },
+});
+
+type Props = {
+  context: () => SlotContext | undefined;
+  visible: () => boolean;
+  port: BrowserPort;
+  onFocus(): void;
+  onMount?(): void;
+};
+
+function Action(props: { id: string; label: string; icon: string; press(): void; disabled?: boolean }) {
+  return (
+    <Button
+      testID={"browser." + props.id}
+      variant="ghost"
+      size="xs"
+      iconOnly
+      accessibilityLabel={props.label}
+      tooltip={<Tooltip>{props.label}</Tooltip>}
+      disabled={props.disabled}
+      onPress={props.press}
+    >
+      <Icon icon={props.icon} size={14} class={iconClassFor(colorScheme(), "muted")} />
+    </Button>
+  );
+}
+
+export function BrowserWorkbench(props: Props) {
+  const pool = new BrowserPool(props.port);
+  const project = computed(() => props.context()?.projectId ?? "");
+  const list = signal<Tab[]>([]);
+  const live = signal<{ tab: Tab; view: ViewIdentity }[]>([]);
+  const selected = signal<Tab | undefined>(undefined);
+  const version = signal(0);
+  const message = signal("");
+  const menu = signal<"add" | "clear" | "">("");
+  const prompt = signal("");
+  const touch = () => version.update((v) => v + 1);
+  const state = (tab = selected()) => {
+    version();
+    return tab?.state ?? {};
+  };
+  const address = () => {
+    version();
+    return selected()?.draft ?? selected()?.pendingUrl ?? state().url ?? "";
+  };
+  const visible = () => props.visible() && !!project();
+  const refresh = () => {
+    const pid = project();
+    selected.set(pool.current(pid));
+    list.set(pool.tabs.filter((t) => t.projectId === pid));
+    live.set(pool.tabs.flatMap((tab) => (tab.view ? [{ tab, view: tab.view }] : [])));
+    menu.set("");
+    prompt.set(selected()?.state.dialog?.initial ?? "");
+    touch();
+  };
+  const change = (fn: () => void) => {
+    message.set("");
+    try {
+      fn();
+    } catch (e) {
+      message.set(e instanceof Error ? e.message : tr("Browser unavailable"));
+    }
+    refresh();
+  };
+  const open = (ephemeral = false, url?: string) => change(() => pool.open(project(), ephemeral, url));
+  effect(() => {
+    const pid = project();
+    const show = visible();
+    untracked(() => {
+      if (show && props.context()?.isCurrent()) {
+        const tab = pool.current(pid);
+        if (tab) change(() => pool.activate(tab));
+        else open();
+      } else refresh();
+    });
+  });
+  cleanup(() => pool.dispose());
+
+  async function send(tab: Tab | undefined, command: BrowserCommand) {
+    const view = tab?.view;
+    if (!tab || !view) return;
+    tab.busy = true;
+    try {
+      const reply = await props.port.send(view, command);
+      if (view === tab.view && reply.error) {
+        if (reply.error === "SLOT_UNAVAILABLE" && command.op === "navigate") tab.pendingUrl = command.url;
+        else tab.state.error = reply.error;
+      }
+    } catch {
+      if (view === tab.view) tab.state.error = tr("Browser unavailable");
+    } finally {
+      if (view === tab.view) {
+        tab.busy = false;
+        touch();
+      }
+    }
+  }
+  function submit() {
+    const tab = selected();
+    if (!tab || !props.context()?.isCurrent()) return;
+    const parsed = normalizeBrowserAddress(address());
+    if (!parsed.ok) {
+      message.set(parsed.reason);
+      return;
+    }
+    message.set("");
+    tab.draft = undefined;
+    tab.restoreScroll = undefined;
+    if (tab.state.error && tab.state.ready === false) {
+      message.set(tab.state.error);
+      return;
+    }
+    tab.pendingUrl = parsed.url;
+    tab.state.error = undefined;
+    touch();
+  }
+  function close(tab: Tab) {
+    change(() => {
+      pool.close(tab);
+      if (!pool.current(project())) pool.open(project());
+    });
+  }
+
+  // Each owns exactly one immutable view identity. KVO snapshots update the
+  // chrome without replacing the holder or rerunning registration.
+  function Holder({ tab, view }: { tab: Tab; view: ViewIdentity }) {
+    props.onMount?.();
+    const hidden = () => !visible() || tab !== selected();
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let parked: boolean | undefined;
+    let misses = 0;
+    const current = () => !disposed && tab.view === view;
+    const syncVisibility = (hide: boolean) => {
+      if (parked === hide) return;
+      parked = hide;
+      void props.port.send(view, { op: "park", hidden: hide }).then(
+        (r) => {
+          if (r.error) parked = undefined;
+        },
+        () => {
+          parked = undefined;
+        },
+      );
+    };
+    effect(() => syncVisibility(hidden()));
+    async function poll() {
+      try {
+        const next = await props.port.send(view, { op: "state" });
+        if (!current()) return;
+        if (next.error === "SLOT_UNAVAILABLE") {
+          if (++misses === 25) {
+            tab.state.error = tr("Browser unavailable");
+            touch();
+          }
+          return;
+        }
+        if (!next.ready && next.error) {
+          tab.pendingUrl = undefined;
+          tab.restoreScroll = undefined;
+        }
+        misses = 0;
+        syncVisibility(hidden());
+        if (next.dialog && !tab.state.dialog && !hidden()) prompt.set(next.dialog.initial);
+        if (JSON.stringify(tab.state) !== JSON.stringify(next)) {
+          tab.state = next;
+          touch();
+        }
+        if (next.onNewWindow && !hidden() && props.context()?.isCurrent()) {
+          const parsed = normalizeBrowserAddress(next.onNewWindow);
+          if (parsed.ok) open(tab.ephemeral, parsed.url);
+        }
+        if (next.ready && tab.pendingUrl) {
+          const url = tab.pendingUrl;
+          tab.pendingUrl = undefined;
+          tab.state.url = url;
+          touch();
+          await send(tab, { op: "navigate", url });
+        } else if (tab.restoreScroll && next.url && !next.loading && next.estimatedProgress === 1) {
+          const y = tab.restoreScroll;
+          tab.restoreScroll = undefined;
+          await send(tab, { op: "evaluate", script: "scrollTo(0," + Number(y) + ")" });
+        }
+      } catch {
+        if (current()) {
+          tab.state.error = tr("Browser unavailable");
+          touch();
+        }
+      } finally {
+        if (current()) timer = setTimeout(poll, hidden() ? 900 : 120);
+      }
+    }
+    void poll();
+    cleanup(() => {
+      disposed = true;
+      if (timer !== undefined) clearTimeout(timer);
+    });
+    return (
+      <View class="flex-1 min-h-0" classList={{ hidden: hidden() }}>
+        <WebView testID={view.slotToken} incognito={tab.ephemeral} class="flex-1 min-h-0" />
+      </View>
+    );
+  }
+  const run = (command: BrowserCommand) => {
+    menu.set("");
+    void send(selected(), command);
+  };
+  const error = () => message() || state().error;
+  const terminated = () => error() === "ERR_NSH_WEBVIEW_TERMINATED";
+  const label = (tab: Tab) =>
+    state(tab).title ||
+    displayBrowserHost(state(tab).url) ||
+    (tab.ephemeral ? t("New Incognito Tab") : t("New Tab"));
+
+  return (
+    <View class="flex-1 min-h-0" classList={{ hidden: !visible() }} testID="workbench.slot.browser">
+      {() =>
+        visible() ? (
+          <View testID="browser.pane" class="gap-1 p-1">
+            <View testID="browser.tabs" class="flex-row items-center gap-1">
+              <Each of={list()} key={(tab) => tab.id}>
+                {(tab) => (
+                  <View
+                    class="flex-1 min-w-0 flex-row items-center rounded-md"
+                    classList={{ "bg-muted": selected() === tab() }}
+                  >
+                    <View
+                      testID={"browser.tab." + tab().id}
+                      class="flex-1 min-w-0 flex-row items-center px-1"
+                      role="button"
+                      accessibilityLabel={label(tab())}
+                      onPress={() => change(() => pool.activate(tab()))}
+                    >
+                      {tab().ephemeral && (
+                        <Icon icon={Glasses} size={13} class={iconClassFor(colorScheme(), "muted")} />
+                      )}
+                      <Text class="text-xs text-foreground flex-1 truncate">
+                        {() => (state(tab()).loading ? "… " : "") + label(tab())}
+                      </Text>
+                    </View>
+                    <Action
+                      id={"close." + tab().id}
+                      label={tr("Close tab")}
+                      icon={X}
+                      press={() => close(tab())}
+                    />
+                  </View>
+                )}
+              </Each>
+              <Action
+                id="add"
+                label={t("New Tab")}
+                icon={Plus}
+                press={() => menu.set(menu() === "add" ? "" : "add")}
+              />
+            </View>
+            <View class="flex-row items-center gap-1" testID="browser.toolbar">
+              <Action
+                id="back"
+                icon={ChevronLeft}
+                label={tr("Back")}
+                disabled={!state().canGoBack}
+                press={() => run({ op: "back" })}
+              />
+              <Action
+                id="forward"
+                icon={ChevronRight}
+                label={tr("Forward")}
+                disabled={!state().canGoForward}
+                press={() => run({ op: "forward" })}
+              />
+              <Action
+                id="reload"
+                icon={state().loading ? X : RotateCw}
+                label={state().loading ? t("Stop") : tr("Reload")}
+                press={() => run({ op: state().loading ? "stop" : "reload" })}
+              />
+              <Input
+                testID="browser.url"
+                role="textbox"
+                accessibilityLabel={tr("Browser URL")}
+                class="flex-1 min-w-0 text-xs text-foreground bg-muted rounded-md px-2 h-7"
+                value={address()}
+                placeholder={tr("Enter URL or domain")}
+                onFocus={props.onFocus}
+                onChange={(e) => {
+                  const t = selected();
+                  if (t) t.draft = e.value;
+                  message.set("");
+                  touch();
+                }}
+                onSubmit={submit}
+              />
+              <Action id="go" icon={ArrowRight} label={tr("Go")} press={submit} />
+              <Action
+                id="clear"
+                icon={Trash2}
+                label={t("Clear Data")}
+                disabled={!!selected()?.ephemeral}
+                press={() => menu.set(menu() === "clear" ? "" : "clear")}
+              />
+              <Action
+                id="inspect"
+                icon={CodeXml}
+                label={tr("Inspect")}
+                press={() => run({ op: "inspect" })}
+              />
+              <Action
+                id="external"
+                icon={ExternalLink}
+                label={t("Open in External Browser")}
+                press={() => run({ op: "external" })}
+              />
+            </View>
+            {() =>
+              menu() === "add" ? (
+                <View class="flex-row gap-1">
+                  <Button testID="browser.new" variant="ghost" size="xs" onPress={() => open()}>
+                    {t("New Tab")}
+                  </Button>
+                  <Button testID="browser.private" variant="ghost" size="xs" onPress={() => open(true)}>
+                    {t("New Incognito Tab")}
+                  </Button>
+                </View>
+              ) : menu() === "clear" ? (
+                <View class="flex-row gap-1">
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onPress={() => run({ op: "clearSiteData", scope: "domain" })}
+                  >
+                    {t("Clear this site")}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onPress={() => run({ op: "clearSiteData", scope: "all" })}
+                  >
+                    {t("Clear all sites")}
+                  </Button>
+                </View>
+              ) : null
+            }
+            {() =>
+              error() ? (
+                <View class="flex-row items-center gap-1">
+                  <Text testID="browser.error" class="text-xs text-muted-foreground flex-1">
+                    {terminated() ? t("This page stopped responding.") : error()}
+                  </Text>
+                  {terminated() && (
+                    <Button size="xs" onPress={() => run({ op: "reload" })}>
+                      {tr("Reload")}
+                    </Button>
+                  )}
+                </View>
+              ) : null
+            }
+            {() =>
+              state().dialog ? (
+                <View class="gap-1 p-1 bg-muted rounded-md">
+                  <Text class="text-xs text-foreground truncate">{state().dialog?.message}</Text>
+                  {state().dialog?.kind === "prompt" && (
+                    <Input value={prompt()} onChange={(e) => prompt.set(e.value)} />
+                  )}
+                  <View class="flex-row gap-1">
+                    <Button size="xs" onPress={() => run({ op: "dialog", accept: true, text: prompt() })}>
+                      {t("OK")}
+                    </Button>
+                    {state().dialog?.kind !== "alert" && (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onPress={() => run({ op: "dialog", accept: false, text: "" })}
+                      >
+                        {tr("Cancel")}
+                      </Button>
+                    )}
+                  </View>
+                </View>
+              ) : null
+            }
+          </View>
+        ) : null
+      }
+      <View testID="browser.viewport" class="flex-1 min-h-0">
+        <Each of={live()} key={(item) => item.view.slotToken}>
+          {(item) => <Holder tab={item().tab} view={item().view} />}
+        </Each>
+      </View>
+    </View>
+  );
+}
