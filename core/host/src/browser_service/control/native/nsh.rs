@@ -157,7 +157,7 @@ impl NativePage {
                 view.id.set(reply.view);
                 view.epoch.set(reply.epoch);
                 view.origin.replace(reply.origin);
-                view.capture.set(reply.capture);
+                view.capture.set(false);
                 view.invalidate();
                 pending.1 = None;
                 Ok(())

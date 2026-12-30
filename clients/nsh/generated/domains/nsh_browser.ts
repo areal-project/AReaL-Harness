@@ -64,9 +64,24 @@ export type Ack = {
   readonly accepted: boolean;
 };
 
+export type CaptureGrant = {
+  readonly pageId: string;
+  readonly viewGen: number;
+  readonly docEpoch: number;
+  readonly origin: string;
+  readonly enabled: boolean;
+};
+
 export const NSH_BROWSER_DOMAIN = "nsh_browser" as const;
 
 export const NSH_BROWSER_METHODS = {
+  captureGrant: {
+    method: "domain.nsh_browser.captureGrant",
+    kind: "query",
+    scope: "host",
+    requiredGrant: "nativeOwnerOnly",
+    surfaces: ["nativeDesktopLoopback"],
+  },
   register: {
     method: "domain.nsh_browser.register",
     kind: "query",
@@ -105,6 +120,12 @@ export const NSH_BROWSER_METHODS = {
 } as const;
 
 export interface NshBrowserDomain {
+  readonly "domain.nsh_browser.captureGrant": {
+    readonly kind: "query";
+    readonly scope: "host";
+    readonly params: CaptureGrant;
+    readonly result: Ack;
+  };
   readonly "domain.nsh_browser.register": {
     readonly kind: "query";
     readonly scope: "host";

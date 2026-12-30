@@ -87,6 +87,13 @@ const fn rpc(
         watch_replaceable: false,
     }
 }
+crate::domain_struct! {pub struct CaptureGrant {
+    #[wire("pageId")] pub page: String,
+    #[wire("viewGen")] pub view: u32,
+    #[wire("docEpoch")] pub epoch: u32,
+    #[wire("origin")] pub origin: String,
+    #[wire("enabled")] pub enabled: bool,
+}}
 pub const SPEC: DomainSpec = DomainSpec {
     domain: "nsh_browser",
     ts_const_prefix: "NSH_BROWSER",
@@ -99,8 +106,15 @@ pub const SPEC: DomainSpec = DomainSpec {
         BrowserReply::DECL,
         BrowserView::DECL,
         Ack::DECL,
+        CaptureGrant::DECL,
     ],
     methods: &[
+        rpc(
+            "captureGrant",
+            "domain.nsh_browser.captureGrant",
+            "CaptureGrant",
+            "Ack",
+        ),
         rpc("register", "domain.nsh_browser.register", "Parent", "Ack"),
         rpc("next", "domain.nsh_browser.next", "Parent", "Delivery"),
         rpc("settle", "domain.nsh_browser.settle", "BrowserReply", "Ack"),
@@ -227,6 +241,22 @@ impl Channel {
                     page == &reply.page && (*view == 0 || *view == reply.view)
                 }) {
                     pending.remove(&reply.exec)?.2.send(reply).is_ok()
+                } else {
+                    false
+                }
+            }
+            "captureGrant" => {
+                let grant: CaptureGrant = serde_json::from_value(raw.clone()).ok()?;
+                let view = self.views.borrow().get(&grant.page)?.upgrade()?;
+                if grant.view != 0
+                    && view.id.get() == grant.view
+                    && view.epoch.get() == grant.epoch
+                    && grant.origin == *view.origin.borrow()
+                    && !view.busy.get()
+                {
+                    view.capture.set(grant.enabled);
+                    view.invalidate();
+                    true
                 } else {
                     false
                 }
