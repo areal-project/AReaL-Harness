@@ -104,3 +104,85 @@ test("private, busy and dialog tabs remain live at capacity and are erased on cl
   expect(live.size).toBe(4);
   pool.dispose();
 });
+
+test("agent admission preserves human tabs and waits for revoke before replacing an idle view", async () => {
+  const { pool, live } = fixture();
+  const human = pool.open("p");
+  const secret = pool.open("p",true);
+  const owner = (threadId:string) => ({pageId:threadId, threadId, acquisition:threadId, serviceGen:"g"});
+  const a = await pool.acquire("p",owner("a"),async () => false);
+  const b = await pool.acquire("p",owner("b"),async () => false);
+  expect(a.ownerKind).toBe("agent");
+  expect(a.view === b.view).toBe(false);
+  const before = a.view;
+  let code = "";
+  try { await pool.acquire("p",owner("c"),async () => true); }
+  catch (e) { code = (e as Error).message; }
+  expect(code).toBe("BROWSER_CAPACITY_BUSY");
+  a.pinned = false;
+  const c = await pool.acquire("p",owner("c"),async (victim) => {
+    expect(victim === a).toBe(true);
+    expect(live.has(before!.slotToken)).toBe(true);
+    expect(victim.pinned).toBe(true);
+    return true;
+  });
+  expect(a.view).toBe(undefined);
+  expect(c.view?.viewGen === before?.viewGen).toBe(false);
+  expect(live.size).toBe(4);
+  expect(human.view !== undefined && secret.view !== undefined && b.view !== undefined).toBe(true);
+  pool.dispose();
+});
+
+import { createThreadPersistenceStore } from "../app-shell/AppShell";
+
+test("picker discards a queued attachment after switch and releases the stale draft chain", async () => {
+  const disk = new Map<string, string>();
+  let unblock!: () => void;
+  let reads = 0;
+  const store = createThreadPersistenceStore("picker-fence", {
+    async getItem(key) {
+      if (++reads === 1) await new Promise<void>(resolve => { unblock = resolve; });
+      return disk.get(key) ?? null;
+    },
+    async setItem(key, value) { disk.set(key,value); },
+  });
+  let mount = 1;
+  const pending = store.mutateDraft!("project","a",{
+    kind:"set_attachments",
+    attachments:[{type:"image",name:"picked.png",mimeType:"image/png",url:"areal://blob/"+"a".repeat(64)}],
+    current:() => mount === 1,
+  });
+  mount++;
+  await store.mutateDraft!("project","b",{kind:"set_text",text:"draft b"});
+  unblock();
+  await pending;
+  await store.flush();
+  expect(disk.size).toBe(1);
+  expect((await store.loadDraft("project","b"))?.text).toBe("draft b");
+  expect(await store.loadDraft("project","a")).toBe(null);
+  expect(reads).toBe(3);
+});
+
+test("evicting a selected agent leaves its project's human tab hibernated", async () => {
+  const { pool, live } = fixture();
+  const owner = (threadId: string) => ({ pageId: threadId, threadId, acquisition: threadId, serviceGen: "g" });
+  const human = pool.open("a");
+  const agent = await pool.acquire("a", owner("old"), async () => false);
+  agent.pinned = false;
+  for (let i = 0; i < 3; i++) pool.open("b");
+  expect(human.view).toBe(undefined);
+  expect(pool.current("a") === agent).toBe(true);
+  let revoked = 0;
+  const next = await pool.acquire("b", owner("new"), async (victim) => {
+    expect(victim === agent).toBe(true);
+    revoked++;
+    return true;
+  });
+  expect(revoked).toBe(1);
+  expect(pool.current("a") === human).toBe(true);
+  expect(human.view).toBe(undefined);
+  expect(pool.tabs.includes(agent)).toBe(false);
+  expect(live.has(next.view!.slotToken)).toBe(true);
+  expect(live.size).toBe(4);
+  pool.dispose();
+});

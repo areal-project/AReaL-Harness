@@ -35,7 +35,8 @@ test("projectless remount shows a removed explicit choice and blocks send", asyn
   await app.press("id:projectless.model.anthropic.claude-opus-4-6");
   await app.type("id:projectless.composer.input", "preserve this");
   await app.press("id:surface.tasks");
-  await app.press("id:tasks.backToChat");
+  await app.waitFor("id:native.tasks.root");
+  await app.press("id:sidebar.nav.back");
   await app.waitFor("id:projectless.modelLabel");
   expect(app.accessibility("id:projectless.composer.send")?.disabled).toBe(true);
   expect(app.texts()).toContain("claude-opus-4-6");

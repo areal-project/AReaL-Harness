@@ -84,6 +84,17 @@ fn validate(raw: &str) -> Result<(), String> {
             "park" => v["hidden"].is_boolean(),
             "dialog" => v["accept"].is_boolean() && v["text"].is_string(),
             "clearSiteData" => matches!(string("scope"), "domain" | "all"),
+            "agent" => {
+                let cmd = &v["command"];
+                cmd["docEpoch"].is_u64()
+                    && cmd["origin"].is_string()
+                    && matches!(
+                        cmd["op"].as_str(),
+                        Some("pick" | "capture" | "observe" | "navigate" | "act" | "wait")
+                    )
+                    && (cmd["op"] != "navigate"
+                        || cmd["url"].as_str().is_some_and(|url| url.len() <= 4096))
+            }
             "evaluate" => v["script"].is_string(),
             "takeSnapshot" => {
                 v["afterScreenUpdates"].is_boolean()

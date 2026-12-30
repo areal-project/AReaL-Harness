@@ -104,7 +104,8 @@ test("terminal cleanup respects hidden and unmounted owners", async () => {
     await app.press("id:release");
     expect(app.texts()).toContain("checking");
     if (!close) {
-      await app.press("id:tasks.backToChat");
+      await app.waitFor("id:native.tasks.root");
+      await app.press("id:sidebar.nav.back");
       await app.waitFor("checking,start/proj-areal/thread-main");
     }
   }
@@ -138,8 +139,9 @@ test("zh-CN renders localized tool panes, approval and settings, with nested Esc
   expect(app.accessibility("id:side.close")?.label).toBe("关闭侧边聊天");
   await verify("review", "review.empty", "无更改");
   expect(app.accessibility("id:review.refresh")?.label).toBe("刷新更改");
-  await verify("browser", "browser.toolbar", "浏览器");
-  expect(app.accessibility("id:browser.hide")?.label).toBe("关闭浏览器");
+  await verify("browser", "browser.toolbar", "新建标签页");
+  expect(app.accessibility("id:browser.pick")?.label).toBe("选取元素");
+  expect(app.accessibility("id:browser.url")?.label).toBe("浏览器地址");
   await verify("approval", "composer.permission.autoReview", "由审批模型审核额外请求");
   await verify("settings", "settings.appearance.theme.system", "外观");
   expect(app.texts()).toContain("阅读示例。清晨的阳光穿过树叶。");

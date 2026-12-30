@@ -557,6 +557,12 @@ impl BrowserService {
         method: &str,
         params: &Value,
     ) -> Result<Value> {
+        if method == "areal/browser/prepare"
+            && params["arguments"]["operation"] == "describe"
+            && params.get("itemId").is_none()
+        {
+            return Ok(json!({"providerKind":"legacy_browser","skipPlanToken":true}));
+        }
         let page = self
             .pages
             .borrow()

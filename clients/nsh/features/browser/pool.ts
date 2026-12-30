@@ -5,6 +5,10 @@ export type Tab = {
   id: number;
   projectId: string;
   ephemeral: boolean;
+  ownerKind: "human" | "ephemeral" | "agent";
+  agent?: { pageId: string; threadId: string; serviceGen: string; acquisition: string };
+  pinned?: boolean;
+  captureGranted?: boolean;
   lastUsed: number;
   view?: ViewIdentity;
   state: BrowserState;
@@ -39,6 +43,7 @@ export class BrowserPool {
       id: ++serial,
       projectId,
       ephemeral,
+      ownerKind: ephemeral ? "ephemeral" : "human",
       lastUsed: 0,
       state: {},
       pendingUrl: url,
@@ -47,12 +52,33 @@ export class BrowserPool {
     this.tabs.push(tab);
     return tab;
   }
+  async acquire(projectId: string, agent: NonNullable<Tab["agent"]>, revoke: (tab: Tab) => Promise<boolean>) {
+    const live = this.tabs.filter(t => t.view);
+    if (live.length >= 4) {
+      const victim = live.filter(t => t.agent && !t.pinned && !t.busy && !t.state.pinned && !t.state.loading)
+        .sort((a,b) => a.lastUsed - b.lastUsed)[0];
+      if (!victim) throw Error("BROWSER_CAPACITY_BUSY");
+      victim.pinned = true;
+      try {
+        if (!(await revoke(victim))) throw Error("BROWSER_CAPACITY_BUSY");
+        this.close(victim, false);
+      } finally {
+        victim.pinned = false;
+      }
+    }
+    if (this.tabs.filter(t => t.view).length >= 4) throw Error("BROWSER_CAPACITY_BUSY");
+    const tab = this.open(projectId);
+    tab.ownerKind = "agent";
+    tab.agent = agent;
+    tab.pinned = true;
+    return tab;
+  }
   activate(tab: Tab) {
     if (!tab.view) {
       const live = this.tabs.filter((t) => t.view);
       if (live.length >= 4) {
         const victim = live
-          .filter((t) => !t.ephemeral && !t.busy && !t.state.pinned && !t.state.loading && !t.pendingUrl)
+          .filter((t) => t.ownerKind === "human" && !t.pinned && !t.busy && !t.state.pinned && !t.state.loading && !t.pendingUrl)
           .sort((a, b) => a.lastUsed - b.lastUsed)[0];
         if (!victim) throw Error("Close a busy or private tab to make room.");
         this.release(victim);
@@ -77,7 +103,7 @@ export class BrowserPool {
     if (tab.view) this.port.release(tab.view);
     tab.view = undefined;
   }
-  close(tab: Tab) {
+  close(tab: Tab, activateNext = true) {
     this.release(tab);
     const index = this.tabs.indexOf(tab);
     if (index < 0) return;
@@ -87,7 +113,10 @@ export class BrowserPool {
       const next = this.tabs
         .filter((t) => t.projectId === tab.projectId)
         .sort((a, b) => b.lastUsed - a.lastUsed)[0];
-      if (next) this.activate(next);
+      if (next) {
+        if (activateNext) this.activate(next);
+        else this.selected.set(tab.projectId, next);
+      }
     }
   }
   dispose() {

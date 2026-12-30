@@ -515,7 +515,13 @@ test("production prod-unknown-receipt-dark", async () => {
   await app.waitFor("id:composer.checkReceipt");
   const texts = app.texts();
   assertNoDebugLeak(texts, name);
-  expect(app.value("id:composer.input")).toContain("Verify deployment rollback checklist");
+  // Outgoing queue owns the unconfirmed text. The editor belongs to the next draft.
+  await app.waitFor("id:composer.local.unknown");
+  expect(app.count("id:composer.local.unknown")).toBe(1);
+  const pendingText = app.texts("id:composer.local.unknown").join("");
+  expect(pendingText).toBe("Submission status unconfirmedVerify deployment rollback checklist");
+  expect(app.value("id:composer.input")).toBe("");
+  expect(pendingText.includes("Retry")).toBe(false);
   const checkBtn = app.layout("id:composer.checkReceipt")!;
   expect(checkBtn.width > 0 && checkBtn.width < SPEC_MAX_ACTION_BUTTON_WIDTH_PT).toBe(true);
   assertProdChromeGeometry(app, flatten(app.layoutTree()), 1120, 740, name);
@@ -707,6 +713,8 @@ test("production prod-browser-normalized-light", async () => {
   await app.press("id:workbench.tab.browser");
   await app.waitFor("id:browser.pane");
   await app.waitFor("id:browser.toolbar");
+  await app.waitFor("id:browser.pick");
+  expect(app.count("id:browser.captureGrant")).toBe(0);
   await app.waitFor("id:browser.tabs");
   await app.press("id:browser.add");
   await app.press("id:browser.new");
@@ -748,6 +756,8 @@ test("production prod-browser-invalid-dark", async () => {
   await app.waitFor("id:browser.pane");
   await app.waitFor("id:browser.tabs");
   await app.waitFor("id:browser.toolbar");
+  await app.waitFor("id:browser.pick");
+  expect(app.count("id:browser.captureGrant")).toBe(0);
   await app.type("id:browser.url", "javascript:alert(1)");
   await app.press("id:browser.go");
   await app.waitFor("id:browser.error");

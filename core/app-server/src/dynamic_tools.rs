@@ -135,6 +135,22 @@ impl DynamicToolHost for ToolHost {
         params: Value,
         cancel: CancellationToken,
     ) -> anyhow::Result<Option<Value>> {
+        let mut params = params;
+        if let Some(marker) = params
+            .as_object_mut()
+            .and_then(|p| p.remove("discoverProvider"))
+        {
+            anyhow::ensure!(
+                marker == true && params["arguments"]["operation"] == "describe",
+                "invalid browser discovery"
+            );
+            // Legacy direct owners wait for approval and cannot answer discovery.
+            if !self.callback_item_id.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            // Discovery carries no execution ledger item. Preset prepare keeps its item.
+            params.as_object_mut().unwrap().remove("itemId");
+        }
         Ok(Some(
             tokio::time::timeout(
                 std::time::Duration::from_secs(12),

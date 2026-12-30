@@ -618,7 +618,7 @@ export type ThreadDraftMutation =
   | { kind: "handoff"; draft: Omit<ThreadDraftPayload, "revision"> }
   | { kind: "finish_upload"; file: Upload; attachment?: Attachment }
   | { kind: "set_text"; text: string }
-  | { kind: "set_attachments"; attachments: Attachment[] }
+  | { kind: "set_attachments"; attachments: Attachment[]; current?: () => boolean }
   | { kind: "set_pasted_blocks"; pastedBlocks: PersistedPastedBlock[] }
   | { kind: "set_content"; text: string; pastedBlocks: PersistedPastedBlock[] }
   | { kind: "clear"; expectedRevision?: number };
@@ -649,7 +649,7 @@ export type Attachment = {
   name: string;
   url: string;
   mimeType: string;
-  browserCitation?: { rect: string; source?: string };
+  browserCitation?: { rect: string; source?: string; snippet?: string; rules?: Record<string,string>[] };
 };
 export type Upload = Omit<Attachment, "url"> & { sizeBytes: number; chunks: string[] };
 export type Model = { providerId: string; modelId: string };

@@ -19,11 +19,6 @@ import { settingsRoute, type SettingsTransport, type LocalSettingsCall } from ".
 import { swarmAccess, switchGeneration, type Push, type SwarmTransport } from "../../client-ts/src/swarm/index.ts";
 import { continuedTurnId } from "../../client-ts/src/composer-session/receipt.ts";
 import { readModelCatalog } from "../../client-ts/src/model-catalog/index.ts";
-import {
-  Viewport,
-  type PendingBrowserCommand,
-  type Request,
-} from "../features/browser/viewport";
 import type {
   RemoteMethodMap,
   RemoteProjectActivateResult,
@@ -32,9 +27,6 @@ import type {
   RemoteCommandResult,
   RemoteTaskQuestionReadResult,
   RemoteSessionSendParams,
-  BrowserPage,
-  BrowserState,
-  BrowserTarget,
   SessionCapabilities,
 } from "../../client-ts/generated/host-protocol";
 import { validateDesktopCommandReceipt, validateSideCreateReceipt } from "../../client-ts/generated/host-protocol.ts";
@@ -279,7 +271,6 @@ export function createOrdinaryHostWsAdapter(
 ): ShellHostAdapter & SettingsTransport & {
   domainTransport: LoopbackWsTransport;
   readFrozenReceipt(projectId: string, commandId: string): Promise<unknown>;
-  browser(project: string, thread: string): Viewport | undefined;
 } {
   const lifecycle = options?.lifecycle ?? SessionBridge;
   const stopClock = options?.stopClock ?? globalThis;
@@ -289,30 +280,6 @@ export function createOrdinaryHostWsAdapter(
   // refresh_gui may itself take 30 seconds before creation admission.
   const rpcTimeoutMs = (method: string) => options?.rpcTimeoutMs ?? (method === "session.create" ? 45_000 : 30_000);
   const shellRecoveryDelayMs = options?.shellRecoveryDelayMs ?? 150;
-  let browser: Viewport | undefined;
-  // 断连只记当前页的订阅地址。旧像素、控制权、导航和标签列表不得跨连接复用。
-  let disconnectedPage: { key: string; page: BrowserPage } | undefined;
-  const pendingBrowserCommands = new Map<string, PendingBrowserCommand>();
-  let browserKey = "";
-  function remember() {
-    if (browser?.view.pendingCommand) {
-      pendingBrowserCommands.set(browserKey, { ...browser.view.pendingCommand, state: "unknown" });
-      if (pendingBrowserCommands.size > 32) {
-        pendingBrowserCommands.delete(pendingBrowserCommands.keys().next().value!);
-      }
-    } else if (browser) {
-      pendingBrowserCommands.delete(browserKey);
-    }
-  }
-  function detach() {
-    remember();
-    const old = browser;
-    browser = undefined;
-    if (old) {
-      void old.hide().catch(() => {});
-      old.disconnect();
-    }
-  }
   const listeners = new Set<(event: string) => void>();
   const disconnectListeners = new Set<() => void>();
   // 旁聊独立槽：按 subscriptionId 路由 session.watch 事件，绝不触碰主对话 selected/live/reader。
@@ -688,10 +655,7 @@ export function createOrdinaryHostWsAdapter(
           const raw = await ws.read();
           if (closed || socket !== ws) break;
           if (raw === null) break;
-          if (typeof raw !== "string") {
-            browser?.frame(raw);
-            continue;
-          }
+          if (typeof raw !== "string") continue;
           const frame = JSON.parse(raw);
           if (frame.method === "command.updated") {
             // 推送不含订阅身份，按本连接的命令与目标核对。坏帧只丢弃本次提示，查询仍可继续。
@@ -761,10 +725,6 @@ export function createOrdinaryHostWsAdapter(
             }
             if (frame.method === "schedules.changed") {
               for (const listener of scheduleListeners) listener(event);
-              continue;
-            }
-            if (frame.method === "browser.updated" || frame.method === "browser.invalidated") {
-              browser?.event(event);
               continue;
             }
             if (
@@ -842,11 +802,6 @@ export function createOrdinaryHostWsAdapter(
           clearTimeout(eventsTimer);
           stopMonitor?.dispose();
           stopMonitor = undefined;
-          remember();
-          const page = browser?.view.state?.fence.page;
-          disconnectedPage = page && !closed ? { key: browserKey, page } : undefined;
-          browser?.disconnect();
-          browser = undefined;
           current = undefined;
           deferred = undefined;
           socket = undefined;
@@ -1637,11 +1592,6 @@ export function createOrdinaryHostWsAdapter(
         return { status: "stillUnknown" };
       }
     },
-    browser(project, thread) {
-      return browser?.target.projectId === project && browser.target.threadId === thread
-        ? browser
-        : undefined;
-    },
     httpOrigin: () => origin,
     connectionIdentity: () =>
       !closed && socket && shell
@@ -2319,7 +2269,6 @@ export function createOrdinaryHostWsAdapter(
           throw Error("Project serviceGeneration mismatch");
         }
       }
-      detach();
       const previous = selected;
       selected = live = undefined;
       if (previous) {
@@ -2391,74 +2340,8 @@ export function createOrdinaryHostWsAdapter(
         closeOpenedSubscription(identity.subscriptionId, identity.serviceGeneration);
         throw Error("Foreign session snapshot");
       }
-      const resume = disconnectedPage;
-      disconnectedPage = undefined;
       selected = identity;
       live = access && access.kind !== "live" ? undefined : identity;
-      if (
-        live &&
-        methods.includes("browser.session.subscribe") &&
-        permitted("browser.session.open")
-      ) {
-        const context = { projectId, serviceGeneration: identity.serviceGeneration };
-        const request: Request = async <T>(method: string, params: Fields, commandId?: string) => {
-          const close = method === "subscription.close",
-            receipt = method === "command.read";
-          if (closed || socket !== ws || (!close && live !== identity))
-            throw Error("Browser disconnected");
-          const runtimeRead = method === "browser.runtime.status" && methods.includes(method);
-          if (
-            !close &&
-            !runtimeRead &&
-            method !== "browser.session.subscribe" &&
-            !permitted(method)
-          )
-            throw Error("Permission required");
-          const result = await rpc<T>(method, params, {
-            commandId,
-            context: close
-              ? context
-              : receipt
-                ? { projectId }
-                : { ...context, gatewayGeneration: generation, grantRevision: 0 },
-          });
-          if (!close && (closed || socket !== ws || live !== identity)) {
-            if (method === "browser.session.subscribe" && ws === socket && !closed)
-              await rpc(
-                "subscription.close",
-                { subscriptionId: (result as Fields).subscriptionId },
-                { context },
-              );
-            throw Error("Browser disconnected");
-          }
-          return result;
-        };
-        browserKey = JSON.stringify([
-          owner,
-          generation,
-          projectId,
-          identity.serviceGeneration,
-          threadId,
-        ]);
-        const browserInteractiveV1 = negotiatedCapabilities.includes("browserInteractiveV1");
-        const hostSupportsRecoveryAction =
-          browserInteractiveV1 ||
-          authority?.nativeDesktop === true ||
-          (isPlainRecord(shell?.snapshot) &&
-            isPlainRecord(shell.snapshot.browserProviderEffective));
-        const pendingCommand = pendingBrowserCommands.get(browserKey);
-        browser = new Viewport(
-          { ...context, threadId },
-          request,
-          undefined,
-          pendingCommand ? { pages: [], pendingCommand } : undefined,
-          methods.includes("browser.runtime.status"),
-          browserInteractiveV1,
-          { principal: owner, gatewayGeneration: generation, connectionId: identity.connectionId },
-          hostSupportsRecoveryAction,
-          resume?.key === browserKey ? resume.page : undefined,
-        );
-      }
       return {
         snapshot,
         writable: writable && (live !== undefined || permitted("project.activate") || !!deferred),
@@ -2798,7 +2681,6 @@ export function createOrdinaryHostWsAdapter(
       clearTimeout(eventsTimer);
       stopMonitor?.dispose();
       stopMonitor = undefined;
-      detach();
       if (socket && shell) {
         const release = (method: string, subscriptionId: string, context?: Fields) =>
           void socket

@@ -467,7 +467,7 @@ export function ComposerModelPopoverPanel(props: {
                   <AlertTitle>{tr("Could not load model catalog")}</AlertTitle>
                   <AlertDescription>{statusText(state.message)}</AlertDescription>
                   <AlertAction>
-                    <Button variant="outline" size="xs" onPress={props.onRetry}>
+                    <Button variant="outline" size="xs" testID="composer.retryCatalog" onPress={props.onRetry}>
                       {tr("Retry")}
                     </Button>
                   </AlertAction>
