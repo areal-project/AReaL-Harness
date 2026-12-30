@@ -941,7 +941,19 @@ impl Store {
         let thread = self.read_thread_record(id).await?;
         self.hydrate(thread).await
     }
+    pub(crate) async fn collect_ledger(
+        &self,
+        tasks: &crate::task_mode::Tasks,
+    ) -> Result<(u64, u64)> {
+        let reclaimed = tasks.collect_ledger(self._lock.try_clone()?).await?;
+        Ok((reclaimed.files, reclaimed.bytes))
+    }
+
     pub(crate) async fn collect_blobs(&self) -> Result<serde_json::Value> {
+        self.collect_blob_files().await
+    }
+
+    pub(crate) async fn collect_blob_files(&self) -> Result<serde_json::Value> {
         let serial = self.blob_write.clone().lock_owned().await;
         let root = self.root.clone();
         tokio::task::spawn_blocking(move||->Result<_>{

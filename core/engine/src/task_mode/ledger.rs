@@ -1,5 +1,6 @@
 use super::*;
 mod binding_pins;
+mod gc;
 pub(super) use binding_pins::PinnedBinding;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -167,6 +168,13 @@ struct Binding {
     segment: String,
 }
 
+fn valid_digest(digest: &str) -> bool {
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 fn storage(error: impl ToString) -> Error {
     Error::Storage(error.to_string())
 }
@@ -243,11 +251,7 @@ impl Snapshot {
     }
 
     fn leaf_path(&self, digest: &str) -> Result<std::path::PathBuf> {
-        if digest.len() != 64
-            || !digest
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
+        if !valid_digest(digest) {
             return Err(storage("invalid task ledger reference"));
         }
         Ok(self.root.join("desktop/task-ledger").join(digest))
