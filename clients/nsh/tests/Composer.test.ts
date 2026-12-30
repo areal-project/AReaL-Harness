@@ -1414,6 +1414,57 @@ test("Context distinguishes the last single request from cumulative or changed u
   expect(projectUsage(response, { ...last, id: "old" }).kind).toBe("unavailable");
   expect(projectUsage(response, { ...last, configuration: { revision: 3 } }).kind).toBe("unavailable");
   expect(projectUsage(response, { ...last, items: [{ id: "call", type: "toolCall", text: "" }] }).kind).toBe("unavailable");
+
+  // Multi-tool turn with trace.activities falls back to last completed model activity on awaitingRequest
+  const awaiting = {
+    contextUsage: {
+      kind: "unavailable",
+      reason: "awaitingRequest",
+      basis: { provider: "p", model: "m", turnId: "t-multi", configurationRevision: 2 },
+      budget: { windowTokens: 200_000 },
+    },
+  } as Parameters<typeof projectUsage>[0];
+  const multiToolTurn = {
+    id: "t-multi",
+    status: "completed",
+    items: [
+      { id: "u1", type: "userMessage", text: "fix" },
+      { id: "c1", type: "toolCall", text: "" },
+      { id: "a1", type: "agentMessage", text: "done" },
+    ],
+    configuration: { revision: 2, model: { providerId: "p", modelId: "m" } },
+    generation: {
+      usageRequests: 4,
+      missingUsageRequests: 0,
+      measuredRequests: 4,
+      unmeasuredRequests: 0,
+      outputTokens: 1500,
+      durationMs: 2000,
+    },
+    usage: { inputTokens: 60_000, outputTokens: 1500 },
+    trace: {
+      activities: [
+        { id: "m1", kind: "model", status: "completed", usage: { inputTokens: 10_000, outputTokens: 300 } },
+        { id: "t1", kind: "tool", status: "completed" },
+        { id: "m2", kind: "model", status: "completed", usage: { inputTokens: 20_500, outputTokens: 1_000 } },
+        { id: "m3", kind: "model", status: "failed", usage: { inputTokens: 99_000, outputTokens: 100 } },
+      ],
+    },
+  };
+  const multi = projectUsage(awaiting, multiToolTurn);
+  expect(multi.kind).toBe("ready");
+  expect(multi.kind === "ready" && "historical" in multi && multi.historical).toBe(true);
+  expect(multi.kind === "ready" && multi.used).toBe(21_500);
+  expect(multi.kind === "ready" && multi.window).toBe(200_000);
+
+  // modelUnavailable never falls back to historical usage
+  const modelUnavailable = {
+    contextUsage: {
+      ...awaiting.contextUsage,
+      reason: "modelUnavailable",
+    },
+  } as Parameters<typeof projectUsage>[0];
+  expect(projectUsage(modelUnavailable, multiToolTurn).kind).toBe("unavailable");
 });
 
 test("Usage and trajectory labels resolve catalog names without internal IDs", () => {

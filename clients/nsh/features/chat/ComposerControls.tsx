@@ -1259,9 +1259,9 @@ const RING_START_ANGLE = -Math.PI / 2;
 const FULL_TURN = Math.PI * 2;
 
 /**
- * 纯几何计算上下文圆环弧度（零虚构占位弧、零人为下限、零重叠）：
+ * 纯几何计算上下文圆环弧度（零虚构空态弧、零重叠、大窗口微弧可读下限）：
  * - `idle` / `loading` / `error` / `unavailable` / `unlimited (window <= 0)` / 真实 `0%`：返回 `{ primary: null, reserve: null }`，仅绘制底环轨道；
- * - 真实 `used > 0`：按精确占比 `clamp(used / window, 0, 1)` 从 `-π/2` 顺时针绘制主弧；
+ * - 真实 `used > 0`：视觉弧占比取 `Math.max(usedFraction, 0.05)` 以保证大上下文窗口下依然可见；百分比文案与 `warning (>= 0.85)` 严格使用精确占比；
  * - 预留输出弧严格从主弧实际终点起画，总占比夹紧至 `1.0`。
  */
 export function computeContextRingArcs(usage: UsageViewState): ContextRingGeometry {
@@ -1276,16 +1276,17 @@ export function computeContextRingArcs(usage: UsageViewState): ContextRingGeomet
   if (usedFraction <= 0) {
     return { primary: null, reserve: null };
   }
-  const primaryEnd = RING_START_ANGLE + usedFraction * FULL_TURN;
+  const visualFraction = Math.max(usedFraction, 0.05);
+  const primaryEnd = RING_START_ANGLE + visualFraction * FULL_TURN;
   const primary = {
     startAngle: RING_START_ANGLE,
     endAngle: primaryEnd,
-    fraction: usedFraction,
+    fraction: visualFraction,
     warning: usedFraction >= 0.85,
   };
   const reserveFraction =
     Number.isFinite(reserve) && reserve > 0
-      ? Math.min(Math.max(0, 1 - usedFraction), reserve / win)
+      ? Math.min(Math.max(0, 1 - visualFraction), reserve / win)
       : 0;
   const reserveArc =
     reserveFraction > 0
@@ -1375,15 +1376,24 @@ export function ContextMeterTrigger(props: {
   const labels = computed(() => {
     const state = props.usage();
     const ready = state.kind === "ready" && state.value.kind === "ready" ? state.value : null;
+    const pct = ready && ready.window > 0 ? Math.min(100, Math.round((ready.used / ready.window) * 100)) : null;
     const value = state.kind === "loading"
       ? "…"
       : !ready
         ? tr("Context")
         : ready.window === 0
           ? `${formatTokenCount(ready.used)} · ∞`
-          : `${Math.min(100, Math.round((ready.used / ready.window) * 100))}%`;
+          : `${pct}%`;
     const name = tr("Context usage {0}", value);
-    return { name, tooltip: ready ? name : tr("Context usage · Click to inspect") };
+    const tooltip =
+      ready && ready.window > 0 && ready.used > 0
+        ? tr("{0}% · {1} / {2} tokens", String(pct), formatTokenCount(ready.used), formatTokenCount(ready.window))
+        : ready && ready.window === 0
+          ? name
+          : state.kind === "idle" || (ready && ready.used === 0)
+            ? tr("Context · 0%")
+            : tr("Context usage · Click to inspect");
+    return { name, tooltip };
   });
   return (
     <View ref={(node) => props.anchorRef?.(node)}>
@@ -1396,7 +1406,16 @@ export function ContextMeterTrigger(props: {
         accessibilityLabel={labels().name}
         tooltip={<Tooltip>{() => labels().tooltip}</Tooltip>}
         onPress={props.onToggle}
-        style={{ width: 28, height: 28, paddingLeft: 0, paddingRight: 0 }}
+        style={{
+          width: 28,
+          height: 28,
+          paddingTop: 0,
+          paddingBottom: 0,
+          paddingLeft: 0,
+          paddingRight: 0,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
       >
         <Canvas
           testID="composer.contextRing"
@@ -1435,6 +1454,8 @@ export function ContextMeterPopoverPanel(props: {
   open: () => boolean;
   usage: () => UsageViewState;
   anchor?: () => ViewRef | undefined;
+  canCompact?: () => boolean;
+  onCompact?: () => void;
   onRefresh: () => void;
   onClose: () => void;
 }) {
@@ -1666,6 +1687,22 @@ export function ContextMeterPopoverPanel(props: {
                   );
                 })()
               ) : null}
+
+              {props.canCompact?.() && props.onCompact ? (
+                <View class="pt-1 gap-1.5">
+                  <Separator />
+                  <View class="flex-row justify-end">
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      testID="composer.contextPopover.compact"
+                      onPress={props.onCompact}
+                    >
+                      {tr("Compact context")}
+                    </Button>
+                  </View>
+                </View>
+              ) : null}
             </CardContent>
           </Card>
         );
@@ -1676,7 +1713,7 @@ export function ContextMeterPopoverPanel(props: {
           <Overlay
             anchor={anchorNode}
             placement="top"
-            align="center"
+            align="end"
             offset={8}
             margin={12}
             onPressOutside={props.onClose}
