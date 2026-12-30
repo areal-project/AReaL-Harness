@@ -310,7 +310,8 @@ export function ChatFeature(props: ChatFeatureProps) {
       : undefined);
   const first = shellHost?.authority?.() && sentPreview(shellHost, props.projectId, props.threadId);
   const preview = signal(first?.preview);
-  const outgoing = shellHost?.authority?.() && threadOutbox(scopeKey(shellHost, props, props.threadId));
+  const threadScope = shellHost?.authority?.() && scopeKey(shellHost, props, props.threadId);
+  const outgoing = threadScope ? threadOutbox(threadScope) : undefined;
   const turns = outgoing ?? new ThreadOutbox();
   const localRows = signal(turns.rows);
   const stoppingTurn = () => {
@@ -674,6 +675,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     lastMergedHistoryId = "";
     if (boundOwner && openOverlay() !== activatingPanel) openOverlay.set("none");
     boundOwner = owner;
+    turns.opening = undefined;
     stageAComposer = new Composer(shellHost, owner, props.projectAlias, props.store);
     unsubscribeSubmissions = stageAComposer.submissions.subscribe(onSubmission);
     // 严禁浅拷贝 owner.identity；传入 host.authority()、alias 与原始 identity 引用。
@@ -1679,6 +1681,10 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
 
   const pipelineActive = () => Boolean(submissionPending()?.outboxId && submissionPending()?.sending);
+  const openingCreation = () => !composerReady() && !!outgoing?.opening && !!shellHost?.authority?.() &&
+    threadScope === scopeKey(shellHost, props, props.threadId) && !props.demo &&
+    !fileCount() && !goalMode() && !props.swarm?.direct(props) &&
+    !/^\/(?:side|btw|compact)(?:\s|$)/.test(composerState().draft.trimStart());
   const available = () => {
     if (deferredBusy() || snapshot().desktop?.archived) return false;
     const state = cold();
@@ -1688,6 +1694,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         (!pipelineActive() && shellHost?.authority?.() && Submissions.busy(scopeKey(shellHost, props, props.threadId))))
     )
       return false;
+    if (!composerReady() && outgoing?.opening) return openingCreation();
     return snapshot().canSend || state?.local === true;
   };
   const sendBlocked = () =>
@@ -1705,7 +1712,8 @@ export function ChatFeature(props: ChatFeatureProps) {
     compactPending();
 
   const drain = async () => {
-    if (!outgoing || disposed || !stageAComposer || sendBlocked() || submissionPending()) return;
+    if (!outgoing || disposed || !stageAComposer || sendBlocked() || submissionPending() ||
+        !shellHost?.authority?.() || scopeKey(shellHost, stageAComposer.owner, stageAComposer.owner.threadId) !== threadScope) return;
     outgoing.project(snapshot());
     const job = outgoing.take(runningTurn()?.id);
     if (!job) return;
@@ -1779,6 +1787,12 @@ export function ChatFeature(props: ChatFeatureProps) {
     if (sendBlocked()) return;
     const state = composer.snapshot();
     if (state.isComposing) return;
+    if (openingCreation()) {
+      const revision = workflow.currentDraftRevision();
+      const text = composeFinalMessageText(state.draft, pastedBlocks(), chips());
+      if (outgoing?.enqueueOpening(text, revision)) clearSubmittedDraft(revision);
+      return;
+    }
     if (canContinue()) return continueExecution();
     if (pendingUploads().length) {
       void retryUploads();
@@ -2240,7 +2254,7 @@ export function ChatFeature(props: ChatFeatureProps) {
       });
       return;
     }
-    if (!workflow.actions()) return;
+    if (!workflow.actions() && !turns.opening) return;
     actionHysteresis.commitImmediate(true);
     turns.requestStop(runningTurn()?.id ?? turns.acceptedTurn);
   };
@@ -3414,7 +3428,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                         <BaseButton
                           testID="composer.interrupt"
                           accessibilityLabel={tr("Stop response")}
-                          disabled={(!workflow.actions() && !outbox?.canStop) || stoppingTurn()}
+                          disabled={(!workflow.actions() && !outbox?.canStop && !turns.opening) || stoppingTurn()}
                           onPress={handleInterrupt}
                           style={{
                             width: COMPOSER_CLUSTER_GAPS.actionButtonSize,
@@ -3425,7 +3439,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                             borderWidth: 1,
                             borderColor: actionHysteresis.visualRunning() ? palette.borderStrong : palette.border,
                             backgroundColor: palette.surfaceElevated,
-                            opacity: (!workflow.actions() && !outbox?.canStop) || stoppingTurn() ? 0.45 : 1,
+                            opacity: (!workflow.actions() && !outbox?.canStop && !turns.opening) || stoppingTurn() ? 0.45 : 1,
                           }}
                         >
                           <Icon icon={Square} size={12} class={iconClassFor(scheme, "default")} />

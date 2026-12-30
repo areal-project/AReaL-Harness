@@ -1,5 +1,6 @@
 import { rememberImage } from "./thumbnails";
-import { firstMessagePreview, previewEditor, selectWorktree, nonGitFolder, type FirstMessagePreview, isConfirmedDefiniteRejection } from "../../../../client-ts/src/composer-session/index.ts";
+import { tr } from "../../../shared/i18n";
+import { CreationOutbox, firstMessagePreview, previewEditor, selectWorktree, nonGitFolder, type FirstMessagePreview, isConfirmedDefiniteRejection } from "../../../../client-ts/src/composer-session/index.ts";
 import { finishUpload } from "../drafts";
 import type {
   RemoteCommandResult,
@@ -286,6 +287,9 @@ type SharedDraftSession = {
   phase: DraftPhase;
   preview?: FirstMessagePreview;
   pendingFirstMessage?: FirstMessagePreview;
+  followUps?: CreationOutbox;
+  createdOutbox?: ReturnType<typeof threadOutbox>;
+  rewriteHandoff?: boolean;
   contentEdit?: "followUp" | "replacement";
   created?: { projectId: string; threadId: string };
   first?: Composer;
@@ -300,6 +304,7 @@ type SharedDraftSession = {
 };
 
 // 进程会话级按主体+项目保留新会话创建、首发未决与草稿修订直至移交完成，防重挂载重建第二线程。
+const rejectedRows = new Map<string, CreationOutbox["rows"]>();
 const draftSessions = new Map<string, SharedDraftSession>();
 // 工作台切换到目标线程可能晚于草稿卸载，按同一授权主体和目标保留首发预览。
 const sentPreviews = new Map<string, FirstMessagePreview>();
@@ -323,6 +328,7 @@ function notifyDraftKey(key: string) {
 
 export function clearSharedDraftSessions() {
   draftSessions.clear();
+  rejectedRows.clear();
   sentPreviews.clear();
   draftListeners.clear();
 }
@@ -411,7 +417,44 @@ export class DraftComposer {
     const id = this.stoppableRequest;
     if (!id || this.disposed || this.stopOnAcceptance) return;
     this.shared.stopOnAcceptance = id;
+    this.shared.followUps?.fail({ scope: this.stateKey, creationCommandId: id }, tr("Stopped"));
     this.persistShared();
+  }
+  get followUps() {
+    return this.shared.createdOutbox?.rows ?? this.shared.followUps?.rows ?? [];
+  }
+  get rejected() {
+    return rejectedRows.get(this.stateKey) ?? [];
+  }
+  review(id: string, restore: boolean) {
+    const row = this.rejected.find(item => item.id === id);
+    if (!row || this.disposed || this.shared.submitting || this.submissions.pending || this.created) return;
+    const remaining = this.rejected.filter(item => item !== row);
+    if (remaining.length) rejectedRows.set(this.stateKey, remaining);
+    else rejectedRows.delete(this.stateKey);
+    if (restore) this.change({ text: [this.editor.text, row.text].filter(Boolean).join("\n\n") });
+    this.persistShared();
+  }
+  private get creationKey() {
+    const pending = this.submissions.pending;
+    if (this.phase === "creating" && pending?.firstMessage && pending.sending &&
+        this.shared.pendingFirstMessage?.requestId === pending.commandId)
+      return { scope: this.stateKey, creationCommandId: pending.commandId };
+  }
+  get canQueue() {
+    if (this.disposed || this.stopOnAcceptance || !this.host.authority?.()?.capabilities.canSend ||
+        scopeKey(this.host, this.project) !== this.stateKey) return false;
+    const key = this.creationKey;
+    return key ? !!this.shared.followUps?.canEnqueue(key) : this.phase === "sent" && !!this.shared.createdOutbox?.opening;
+  }
+  enqueueFollowUp(text: string, draftRevision: number) {
+    if (!this.canQueue || draftRevision !== this.revision || !text.trim() || this.editor.goal ||
+        this.editor.files?.length || this.editor.attachments?.length) return false;
+    const key = this.creationKey;
+    const added = key ? this.shared.followUps?.enqueue(key, { id: crypto.randomUUID(), text, draftRevision })
+      : this.shared.createdOutbox?.enqueueOpening(text, draftRevision);
+    if (added && this.revision === draftRevision) this.change({ text: "", pastedBlocks: [] });
+    return !!added;
   }
   get hasPendingFirstSend(): boolean {
     return Boolean(this.shared.first?.submissions.pending);
@@ -465,7 +508,7 @@ export class DraftComposer {
     const hasBlocks = (d.pastedBlocks?.length ?? 0) > 0;
     const hasFiles = (d.files?.length ?? 0) > 0;
     const hasAttachments = (d.attachments?.length ?? 0) > 0;
-    if (!hasText && !hasBlocks && !hasFiles && !hasAttachments) return undefined;
+    if (!this.shared.rewriteHandoff && !hasText && !hasBlocks && !hasFiles && !hasAttachments) return undefined;
     return {
       text: d.text,
       ...(hasBlocks ? { pastedBlocks: [...(d.pastedBlocks ?? [])] } : {}),
@@ -499,7 +542,8 @@ export class DraftComposer {
       return true;
     } finally {
       this.shared.claiming = false;
-      if (this.phase === "created" && this.canHandoff) notifyDraftKey(this.stateKey);
+      if (this.revision !== revision && this.canHandoff) this.shared.rewriteHandoff = true;
+      if (this.canHandoff && (this.phase === "created" || this.revision !== revision)) notifyDraftKey(this.stateKey);
     }
   }
 
@@ -550,11 +594,12 @@ export class DraftComposer {
     this.shared.stopOnAcceptance = undefined;
   }
 
-  private accept(result: RemoteCommandResult) {
+  private accept(result: RemoteCommandResult, fromReceiptLookup = false) {
+    if (scopeKey(this.host, this.project) !== this.stateKey) throw Error("Authority changed");
     if (typeof result.threadId !== "string" || !result.threadId) throw Error("Missing thread");
     const receipt = (
       result.receipt && "result" in result.receipt ? result.receipt.result : undefined
-    ) as { executionProjectId?: string } | undefined;
+    ) as { executionProjectId?: string; configRevision?: number } | undefined;
     this.shared.created = {
       threadId: result.threadId,
       projectId: receipt?.executionProjectId || this.project.projectId,
@@ -563,6 +608,27 @@ export class DraftComposer {
     const first = this.shared.pendingFirstMessage;
     if (first && first.requestId === result.commandId) {
       this.acceptTurn(result);
+      const batch = this.shared.followUps;
+      if (batch) {
+        const key = { scope: this.stateKey, creationCommandId: result.commandId };
+        const revision = result.configRevision ?? receipt?.configRevision ??
+          (result.receipt && "configRevision" in result.receipt ? result.receipt.configRevision : undefined);
+        const { turnId, queueItemId } = messageReceipt(result);
+        const rows = turnId && !queueItemId && revision !== undefined
+          ? batch.handoff(key, revision, fromReceiptLookup) : undefined;
+        const outgoing = threadOutbox(scopeKey(this.host, this.shared.created, result.threadId));
+        if (rows) {
+          this.shared.createdOutbox = outgoing;
+          outgoing.adoptCreation(result.commandId, revision, rows);
+        } else {
+          batch.fail(key, tr("Message not sent. Review settings and send again."));
+          // Failed rows can only be retried explicitly, with the live configuration.
+          outgoing.adoptCreation(result.commandId, undefined, batch.rows.map(row => ({
+            ...row, context: { ...row.context, revision: revision ?? 0 },
+          })));
+        }
+        this.shared.followUps = undefined;
+      }
       this.shared.pendingFirstMessage = undefined;
       this.settleFirstSend(this.shared.contentEdit ? first.draftRevision : this.revision, first);
     } else if (!this.shared.submitting) this.shared.phase = "created";
@@ -591,6 +657,12 @@ export class DraftComposer {
   private restoreFollowUpAndClearFirst() {
     // 只合并预览期间另起的后续输入。原文回到编辑框后的修改由用户决定。
     const first = this.shared.pendingFirstMessage;
+    const batch = this.shared.followUps;
+    if (first && batch) {
+      batch.fail({ scope: this.stateKey, creationCommandId: first.requestId }, tr("Failed"));
+      if (batch.rows.length) rejectedRows.set(this.stateKey, [...this.rejected, ...batch.rows]);
+      this.shared.followUps = undefined;
+    }
     if (!this.shared.created && first && this.shared.contentEdit === "followUp") {
       const draft = this.shared.draft;
       this.shared.draft = { ...draft, text: [first.text, draft.text].filter(Boolean).join("\n\n") };
@@ -604,8 +676,8 @@ export class DraftComposer {
   }
 
   // 已建线程、首发、停止和工作树各有独立副作用，不能靠保留草稿解锁。
-  dismissCreation(commandId: string) {
-    if (this.stopOnAcceptance || this.disposed || this.shared.submitting || this.phase !== "unknown" ||
+  dismissCreation(commandId: string, confirmedMissing = false) {
+    if ((!confirmedMissing && this.followUps.length) || this.stopOnAcceptance || this.disposed || this.shared.submitting || this.phase !== "unknown" ||
         this.created || this.hasPendingFirstSend || this.tree.requestId || this.tree.cancelCommandId ||
         !this.submissions.dismissCreation(commandId)) return;
     this.restoreFollowUpAndClearFirst();
@@ -634,8 +706,8 @@ export class DraftComposer {
         return this.shared.created;
       }
       if (this.submissions.pending) {
-        const r = await this.submissions.check(id => this.dismissCreation(id));
-        if (r) return this.accept(r);
+        const r = await this.submissions.check(id => this.dismissCreation(id, true));
+        if (r) return this.accept(r, true);
       }
       if (
         !this.submissions.pending &&
@@ -759,6 +831,7 @@ export class DraftComposer {
           this.shared.preview = firstMessagePreview(commandId, revision, submitText, draft);
           this.shared.contentEdit = undefined;
           this.shared.pendingFirstMessage = firstMessage ? this.shared.preview : undefined;
+          if (firstMessage) this.shared.followUps = new CreationOutbox({ scope: this.stateKey, creationCommandId: commandId });
           if (params.worktree) {
             trackedWorktreeId = commandId;
             this.tree.track(commandId);
@@ -824,6 +897,9 @@ export class DraftComposer {
         this.tree.clearNotDispatched(trackedWorktreeId);
       }
       if (!this.submissions.pending && !this.hasPendingFirstSend) this.restoreFollowUpAndClearFirst();
+      else if (this.shared.pendingFirstMessage) this.shared.followUps?.freeze({
+        scope: this.stateKey, creationCommandId: this.shared.pendingFirstMessage.requestId,
+      });
       this.shared.phase =
         this.submissions.pending ||
         this.shared.first?.submissions.pending ||
