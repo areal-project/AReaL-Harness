@@ -46,6 +46,7 @@ const store: ThreadPersistenceStore = {
 const actions = chat.host.actions!;
 chat.host.actions = (id) => ({
   ...actions(id),
+  async interrupt(turn) { result.set("stop:" + turn); },
   async upload() {
     throw Error("offline");
   },

@@ -9,6 +9,7 @@ import {
   History,
   Preferences,
   queueControl,
+  scopeKey,
   promptHistory,
   enterAction,
   type Queue,
@@ -41,6 +42,7 @@ import {
 } from "../features/chat/composer/uiHelpers";
 import { decodeBase64Chunks, modelUsageLabel } from "../features/chat/chatFormat";
 import { applyThreadDraftMutation } from "../features/chat/drafts";
+import { threadOutbox, ThreadOutbox } from "../features/chat/composer/outgoing";
 import { ExistingThreadWorkflow } from "../features/chat/workflows";
 import type { ReadingSnapshot, ShellHostAdapter, ThreadDraftPayload } from "../features/chat/types";
 
@@ -1545,4 +1547,103 @@ test("idle Send now pins idle or resumes only a confirmed reorder revision", asy
   receipt = { revision: 3 };
   await fails(() => composer.edit(paused, edit), "revision");
   expect(calls.length).toBe(6);
+});
+
+test("a recovered Stop never switches to a different running turn or replays on an unknown receipt", async () => {
+  const outbox = new ThreadOutbox();
+  outbox.enqueue({ text: "first", draftRevision: 1 }, 3, false);
+  const { row } = outbox.take()!;
+  outbox.pending(row.id, "send-a");
+  outbox.requestStop();
+  outbox.reject(row.id, "timeout", "send-a");
+  outbox.reconcile("send-b", { outcome: "accepted", turnId: "b" });
+  expect(outbox.turnStoppingSnapshot()).toBe(true);
+  outbox.reconcile("send-a", { outcome: "accepted", turnId: "a" });
+  const calls: string[] = [];
+  const interrupt = async (turn: string) => { calls.push(turn); throw Error("lost"); };
+  outbox.dispatchStop(interrupt);
+  await Promise.resolve();
+  outbox.dispatchStop(interrupt);
+  expect(calls).toEqual(["a"]);
+  const read = (expectedTurnId: string) => outbox.checkStop("thread", async commandId => ({
+    commandId, method: "turn.stop", admissionState: "rejected", submissionUnknown: false,
+    target: { threadId: "thread", expectedTurnId },
+  }));
+  await read("b");
+  expect(outbox.turnStoppingSnapshot()).toBe(true);
+  await read("a");
+  expect(outbox.turnStoppingSnapshot()).toBe(false);
+});
+
+test("Continue reconciles only the original turn submission without a second write", async () => {
+  let writes = 0, requestId = "", threadId = "foreign";
+  const ctrl = new Composer(adapter({
+    workbenchWrite: async (_: string, params: { request: { requestId: string } }) => {
+      writes++;
+      requestId = params.request.requestId;
+      throw Error("lost");
+    },
+    workbenchRead: async () => ({ outcomes: { [requestId]: {
+      operation: { method: "areal/turn/submit", requestId, target: { kind: "thread", threadId } },
+      accepted: true, status: "completed", threadId, turnId: "continued",
+    } } }),
+  }), { ...owner, threadId: "paused" });
+  await fails(() => ctrl.continueExecution("paused-turn", 3), "lost");
+  expect(await ctrl.check()).toBe(undefined);
+  expect(ctrl.submissions.pending?.commandId).toBe(requestId);
+  threadId = "paused";
+  expect((await ctrl.check())?.turnId).toBe("continued");
+  expect(ctrl.submissions.pending).toBe(undefined);
+  expect(writes).toBe(1);
+});
+
+for (const check of [false, true]) {
+  test("definite creation rejection preserves the first message and follow-up on " + (check ? "check" : "submit"), async () => {
+    clearSharedDraftSessions();
+    const host = adapter({
+      command: async () => {
+        if (check) throw Error("timeout");
+        throw Object.assign(Error("offline"), { notDispatched: true });
+      },
+      readFrozenReceipt: async (_: string, commandId: string) => ({
+        commandId, method: "session.create", target: { requestId: commandId },
+        admissionState: "rejected", submissionUnknown: false,
+      }),
+    });
+    const draft = new DraftComposer(host, owner, "/");
+    draft.change({ text: "first" });
+    const pending = draft.submit(catalog);
+    draft.change({ text: "later" });
+    await fails(() => pending, check ? "timeout" : "offline");
+    if (check) await fails(() => draft.check(), "Rejected");
+    expect(draft.editor.text).toBe("first\n\nlater");
+    expect(draft.phase).toBe("failed");
+    draft.dispose();
+  });
+}
+
+test("accepted Stop survives a pre-dispatch disconnect until the created thread opens", async () => {
+  clearSharedDraftSessions();
+  const host = adapter({
+    command: async () => { throw Error("timeout"); },
+    readFrozenReceipt: async (_: string, commandId: string) => ({
+      commandId, method: "session.create", target: { requestId: commandId },
+      admissionState: "accepted", submissionUnknown: false, threadId: "created", turnId: "original",
+    }),
+    interruptAccepted: async () => { throw Object.assign(Error("offline"), { notDispatched: true }); },
+  });
+  const draft = new DraftComposer(host, owner, "/");
+  draft.change({ text: "first" });
+  const pending = draft.submit(catalog);
+  draft.requestStop();
+  await fails(() => pending, "timeout");
+  await draft.check();
+  const outbox = threadOutbox(scopeKey(host, owner, "created"));
+  const turns: string[] = [];
+  const interrupt = async (turn: string) => { turns.push(turn); };
+  outbox.dispatchStop(interrupt);
+  outbox.dispatchStop(interrupt);
+  expect(turns).toEqual(["original"]);
+  draft.completeHandoff();
+  draft.dispose();
 });

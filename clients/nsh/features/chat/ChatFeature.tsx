@@ -32,6 +32,7 @@ import {
   isPlan,
   loadCatalog,
   modelGroups,
+  modelAvailable,
   missingAttachments,
   paste,
   displayedPermission,
@@ -73,7 +74,7 @@ import {
 } from "./advancedController";
 import { FirstMessageBubble } from "./DraftComposerView";
 import { sentPreview } from "./composer/draft";
-import { threadOutbox } from "./composer/outgoing";
+import { ThreadOutbox, threadOutbox } from "./composer/outgoing";
 import { messageReceipt } from "./composer/controller";
 import { previewMatches } from "../../../client-ts/src/composer-session/index.ts";
 import { promptText, type Selection, type TranscriptAnchor } from "./advancedProjection";
@@ -95,7 +96,7 @@ import type { Anchor } from "./rows";
 import type { Attachment, Permission, ShellHostAdapter, Upload } from "./types";
 import type { FirstResponderKind, FocusRequest, WindowFocusGuard } from "../../shared/focusGuard";
 import { Icon } from "nsh-icon";
-import { ArrowUp, Send, Square, X } from "nsh-icon-lucide";
+import { ArrowUp, Play, Send, Square, X } from "nsh-icon-lucide";
 import { batch, computed, effect, Text, View, type ViewRef, cleanup, colorScheme, signal } from "nsh";
 import { windowState } from "nsh/desktop";
 import { Button as BaseButton } from "nsh/base";
@@ -310,11 +311,40 @@ export function ChatFeature(props: ChatFeatureProps) {
   const first = shellHost?.authority?.() && sentPreview(shellHost, props.projectId, props.threadId);
   const preview = signal(first?.preview);
   const outgoing = shellHost?.authority?.() && threadOutbox(scopeKey(shellHost, props, props.threadId));
-  const localRows = signal(outgoing?.rows ?? []);
-  const unsubscribeRows = outgoing?.subscribe(() => {
-    localRows.set(outgoing.rows);
+  const turns = outgoing ?? new ThreadOutbox();
+  const localRows = signal(turns.rows);
+  const stoppingTurn = () => {
+    localRows();
+    return turns.turnStoppingSnapshot() || !!outbox?.stopping;
+  };
+  const dispatchStop = () => {
+    if (!turns.stoppingTurn || !props.capabilities.canInterrupt) return;
+    const actions = workflow.actions();
+    if (actions) turns.dispatchStop((id, commandId) => actions.interrupt(id, commandId), {
+      connectionId: workflow.sessionIdentity()?.connectionId,
+    });
+  };
+  const unsubscribeRows = turns.subscribe(() => {
+    localRows.set([...turns.rows]);
+    const message = turns.takeStopError();
+    if (message) error.set(message);
+    dispatchStop();
   });
-  workflow.onMessageReceipt = (id, receipt) => outgoing?.reconcile(id, receipt);
+  const stopProject = props.projectId, stopThread = props.threadId;
+  const dispatchAcceptedStop = (originalGeneration?: string) => {
+    const generation = shellHost?.liveServiceGeneration?.(stopProject) ?? originalGeneration;
+    if (!turns.stoppingTurn || !generation || !shellHost?.interruptAccepted) return;
+    turns.dispatchStop((id, key) => shellHost.interruptAccepted!(stopProject, stopThread, generation, id, key), {
+      connectionId: shellHost.connectionIdentity?.()?.connectionId, keepIfUnsent: true,
+    });
+  };
+  workflow.onMessageReceipt = (id, receipt) => turns.reconcile(id, receipt);
+  workflow.onTurnAccepted = (id, turnId, generation) => {
+    const pending = turns.pendingStart;
+    if (!pending?.stopOnAcceptance || pending.requestId !== id) return;
+    turns.reconcile(id, { outcome: "accepted", turnId });
+    dispatchAcceptedStop(generation);
+  };
   const prefs = new Preferences();
   const catalogState = signal<CatalogLoadState>({ kind: "idle" });
   const inspectedConfig = signal<Config | null>(null);
@@ -393,13 +423,16 @@ export function ChatFeature(props: ChatFeatureProps) {
     if (inspected && projected) {
       if (inspected.revision > projected.revision) return inspected;
       if (inspected.revision === projected.revision) {
+        // 隐式默认由 Host 解析，不能把旧显式模型的参数或权限带到新投影。
+        if (projected.model !== undefined && (projected.model?.providerId !== inspected.model?.providerId ||
+            projected.model?.modelId !== inspected.model?.modelId)) return projected;
         return {
           ...projected,
           contextWindow: inspected.contextWindow ?? projected.contextWindow,
           parameters: inspected.parameters ?? projected.parameters,
           permissions: inspected.permissions ?? projected.permissions,
-          profile: inspected.profile ?? projected.profile,
-          options: { ...projected.options, ...inspected.options },
+          profile: projected.profile?.readOnly ? projected.profile : inspected.profile ?? projected.profile,
+          options: { ...inspected.options, ...projected.options },
         };
       }
       return projected;
@@ -429,7 +462,13 @@ export function ChatFeature(props: ChatFeatureProps) {
     );
   };
   const local = () => !!cold()?.local;
-  const pickerModel = () => (local() ? cold()?.model : (effectiveConfig()?.model ?? undefined));
+  const pickerModel = () => {
+    if (local()) return cold()?.model;
+    const model = effectiveConfig()?.model;
+    if (model !== null) return model;
+    const fallback = currentCatalog()?.models.find(row => row.isDefault && modelAvailable(row));
+    return fallback?.providerId ? { providerId: fallback.providerId, modelId: fallback.modelId } : undefined;
+  };
   const pickerEffort = () =>
     ((local() ? cold()?.effort : effectiveConfig()?.parameters?.reasoningEffort) ?? "default") as
       Effort | "default";
@@ -709,7 +748,10 @@ export function ChatFeature(props: ChatFeatureProps) {
       preview.set(undefined);
     }
     reading.set(next);
-    outgoing?.project(next);
+    turns.project(next);
+    const stopError = turns.takeStopError();
+    if (stopError) error.set(stopError);
+    dispatchStop();
     if (next.freshness === "stale" && openOverlay() !== activatingPanel) openOverlay.set("none");
     void refreshUsage(false);
     const prev = benchmark();
@@ -1225,6 +1267,8 @@ export function ChatFeature(props: ChatFeatureProps) {
     void ctrl
       .check()
       .then((receipt) => {
+        if (pendingBefore.method === "desktop.command" && receipt?.turnId)
+          turns.started(pendingBefore.commandId, receipt.turnId);
         if (receipt && pendingBefore.outboxId)
           outgoing?.accept(pendingBefore.outboxId, messageReceipt(receipt));
         if (disposed) return;
@@ -1648,6 +1692,7 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
   const sendBlocked = () =>
     disposed ||
+    stoppingTurn() ||
     !props.capabilities.canSend ||
     !available() ||
     sending() ||
@@ -1670,6 +1715,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     let ledgerId: string | undefined;
     try {
       current = (await liveConfiguration(revision)).current;
+      if (turns.turnStoppingSnapshot()) throw Error(tr("Message not sent. Review settings and send again."));
       if (!target && !conversationQuotes?.length) {
         // 保留普通空闲发送的原生持久账本，清稿权已经在入队时消费。
         ledgerId = crypto.randomUUID();
@@ -1682,6 +1728,7 @@ export function ChatFeature(props: ChatFeatureProps) {
           text: row.text, attachments: row.files, conversationQuotes, draftRevision,
         }, target, row.id);
         outgoing.accept(row.id, messageReceipt(result));
+        if (disposed) dispatchAcceptedStop(current.owner.serviceGeneration);
       }
       if (!disposed) outgoing.project(snapshot());
     } catch (cause) {
@@ -1704,16 +1751,15 @@ export function ChatFeature(props: ChatFeatureProps) {
     onAccepted?: () => void,
   ) => {
     const cfg = effectiveConfig();
-    if (blockFallback() || !stageAComposer || !cfg) return false;
+    if (stoppingTurn() || blockFallback() || !stageAComposer || !cfg) return false;
     const activeTurn = runningTurn();
     sending.set(true);
     error.set("");
     void liveConfiguration(cfg.revision)
-      .then(({ current, config }) => current.send(
-        config.revision,
-        message,
-        activeTurn ? { turnId: activeTurn.id, mode } : undefined,
-      ))
+      .then(({ current, config }) => {
+        if (turns.turnStoppingSnapshot()) throw Error(tr("Message not sent. Review settings and send again."));
+        return current.send(config.revision, message, activeTurn ? { turnId: activeTurn.id, mode } : undefined);
+      })
       .then(() => {
         if (!disposed) onAccepted?.();
       })
@@ -1733,6 +1779,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     if (sendBlocked()) return;
     const state = composer.snapshot();
     if (state.isComposing) return;
+    if (canContinue()) return continueExecution();
     if (pendingUploads().length) {
       void retryUploads();
       return;
@@ -1943,9 +1990,11 @@ export function ChatFeature(props: ChatFeatureProps) {
 
     // 普通空闲发送沿用既有 Rust 跨进程账本路径，一个动作仅调用一条发送路径。
     sending.set(true);
+    const requestId = crypto.randomUUID();
+    if (!props.demo) turns.beginDirect(requestId);
     void workflow
       .submit(
-        crypto.randomUUID(),
+        requestId,
         messageText,
         () => {
           clearSubmittedDraft(draftRev);
@@ -1988,7 +2037,10 @@ export function ChatFeature(props: ChatFeatureProps) {
         filesToSend,
       )
       .catch((e) => error.set(e instanceof Error ? e.message : String(e)))
-      .finally(() => sending.set(false));
+      .finally(() => {
+        if (!workflow.bridge.pendingUnknownCount) turns.endDirect(requestId);
+        if (!disposed) sending.set(false);
+      });
   };
 
   const handleDraftChange = (
@@ -2168,22 +2220,55 @@ export function ChatFeature(props: ChatFeatureProps) {
       .catch(() => error.set(tr("Could not check receipt")));
   };
 
-  const stoppingTurn = signal("");
   const runningTurn = computed(() => snapshot().turns.find((t) => t.status === "inProgress"));
+  const canStop = () => {
+    localRows();
+    changes();
+    return props.capabilities.canInterrupt && Boolean(runningTurn() || turns.pendingStart || turns.acceptedTurn ||
+      outbox?.canStop || stoppingTurn());
+  };
   const actionHysteresis = createActionHysteresis(Boolean(runningTurn()));
   effect(() => {
     actionHysteresis.sync(Boolean(runningTurn()));
   });
   const handleInterrupt = () => {
-    const turn = runningTurn();
-    if (!turn || !props.capabilities.canInterrupt || !workflow.actions() || stoppingTurn()) return;
+    if (!canStop() || stoppingTurn()) return;
+    if (outbox?.canStop && !runningTurn()) {
+      outbox.requestStop((commandId, turn) => {
+        turns.started(commandId, turn, true);
+        dispatchAcceptedStop(workflow.sessionIdentity()?.serviceGeneration);
+      });
+      return;
+    }
+    if (!workflow.actions()) return;
     actionHysteresis.commitImmediate(true);
-    stoppingTurn.set(turn.id);
-    void workflow
-      .actions()!
-      .interrupt(turn.id)
-      .catch((e) => error.set(e instanceof Error ? e.message : String(e)))
-      .finally(() => stoppingTurn.set(""));
+    turns.requestStop(runningTurn()?.id ?? turns.acceptedTurn);
+  };
+  const canContinue = () => {
+    const snap = snapshot(), config = effectiveConfig(), last = snap.turns.at(-1);
+    return last?.status === "interrupted" && !runningTurn() && !turns.acceptedTurn && !stoppingTurn() &&
+      snap.freshness === "fresh" && snap.writable !== false && !snap.desktop?.archived && !snap.desktop?.task &&
+      !snap.desktop?.taskRun && !snap.parentThreadId && !snap.goals?.goal && !goalMode() &&
+      snap.source !== "nativeTaskAgent" && !config?.options?.appendInstructions?.startsWith("AREAL_TASK_DRAFT_V1") &&
+      (!snap.conversation?.kind || ["ordinary", "main", "fork"].includes(snap.conversation.kind)) &&
+      currentCatalog()?.features?.ordinaryTurnSubmit === true && config && !config.readOnly &&
+      !config.profile?.readOnly && !config.options?.readOnly && !local() && !fileCount() && !pastedBlocks().length &&
+      !chips().length && !composerState().draft.trim() && !advancedChat?.captureReferences().conversationQuotes.length &&
+      !localRows().some(row => row.status === "active" || row.status === "waiting") && props.capabilities.canSend;
+  };
+  const continueExecution = () => {
+    const ctrl = stageAComposer, config = effectiveConfig(), turn = snapshot().turns.at(-1);
+    if (!ctrl || !config || !turn || !canContinue() || sendBlocked() || blockFallback()) return;
+    sending.set(true);
+    error.set("");
+    void ctrl.continueExecution(turn.id, config.revision).then(receipt => {
+      if (receipt.turnId) turns.started(receipt.commandId, receipt.turnId);
+      if (!disposed) turns.project(snapshot());
+    }).catch(cause => {
+      if (!disposed) error.set(cause instanceof Error ? cause.message : String(cause));
+    }).finally(() => {
+      if (!disposed) sending.set(false);
+    });
   };
 
   const paneWidth = signal(0);
@@ -2790,11 +2875,18 @@ export function ChatFeature(props: ChatFeatureProps) {
         }
 
         {preparationNotice}
+        {() => stoppingTurn() && turns.unknownStop && shellHost?.readFrozenReceipt ? (
+          <Button variant="ghost" size="xs" testID="composer.checkStop" onPress={() => {
+            void turns.checkStop(props.threadId, id => shellHost.readFrozenReceipt!(props.projectId, id),
+              () => shellHost.connectionIdentity?.()?.connectionId)
+              .catch(cause => error.set(cause instanceof Error ? cause.message : String(cause)));
+          }}>{tr("Check status")}</Button>
+        ) : null}
 
         {/* 跨重挂载 Stage A UNKNOWN 提交锁（仅查原 commandId，严禁重发） */}
         {() => {
           const pending = submissionPending();
-          if (!pending || pipelineActive()) return null;
+          if (!pending || pipelineActive() || (pending.method === "desktop.command" && pending.sending)) return null;
           return (
             <Alert variant="warning" icon="triangle-alert" testID="composer.submissionLock">
               <AlertTitle>{tr("Previous action status unconfirmed")}</AlertTitle>
@@ -3306,32 +3398,23 @@ export function ChatFeature(props: ChatFeatureProps) {
                   const turn = runningTurn();
                   const scheme = colorScheme();
                   const palette = surfacePalette(scheme);
-                  const sendDisabled =
-                    !props.capabilities.canSend ||
-                    composerState().isComposing ||
-                    !available() ||
-                    sending() ||
-                    picking() ||
-                    configuring() ||
-                    snapshot().pendingUnknownCount > 0 ||
-                    Boolean((submissionPending() && !pipelineActive()) || sidePending() || compactPending()) ||
-                    localRows().some(row => row.status === "unknown") ||
-                    missingAttachments(attachments()).length > 0;
+                  const resume = canContinue();
+                  const sendDisabled = Boolean(sendBlocked() || composerState().isComposing || missingAttachments(attachments()).length);
 
                   const hasDraft = Boolean(
                     composerState().draft.trim() ||
                       attachments().length > 0 ||
                       pastedBlocks().length > 0,
                   );
-                  const sendVisuallyMuted = sendDisabled || !hasDraft;
+                  const sendVisuallyMuted = sendDisabled || (!hasDraft && !resume);
                   return (
                     <View class="w-[62px] flex-row items-center justify-end gap-1.5">
                       {/* 预留两个 28pt 操作位和 6pt 间距。迟滞只影响视觉强调，停止始终立即可用。 */}
-                      {turn && props.capabilities.canInterrupt ? (
+                      {canStop() ? (
                         <BaseButton
                           testID="composer.interrupt"
                           accessibilityLabel={tr("Stop response")}
-                          disabled={!workflow.actions() || Boolean(stoppingTurn())}
+                          disabled={(!workflow.actions() && !outbox?.canStop) || stoppingTurn()}
                           onPress={handleInterrupt}
                           style={{
                             width: COMPOSER_CLUSTER_GAPS.actionButtonSize,
@@ -3342,7 +3425,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                             borderWidth: 1,
                             borderColor: actionHysteresis.visualRunning() ? palette.borderStrong : palette.border,
                             backgroundColor: palette.surfaceElevated,
-                            opacity: !workflow.actions() || stoppingTurn() ? 0.45 : 1,
+                            opacity: (!workflow.actions() && !outbox?.canStop) || stoppingTurn() ? 0.45 : 1,
                           }}
                         >
                           <Icon icon={Square} size={12} class={iconClassFor(scheme, "default")} />
@@ -3350,16 +3433,16 @@ export function ChatFeature(props: ChatFeatureProps) {
                       ) : null}
 
                       <BaseButton
-                        testID="composer.send"
+                        testID={resume ? "composer.continue" : "composer.send"}
                         accessibilityLabel={
-                          turn
+                          resume ? tr("Continue") : turn
                             ? busyMode() === "steer"
                               ? tr("Steer turn")
                               : tr("Queue message")
                             : tr("Send")
                         }
                         disabled={sendDisabled}
-                        onPress={() => handleSend()}
+                        onPress={() => resume ? continueExecution() : handleSend()}
                         style={{
                           width: COMPOSER_CLUSTER_GAPS.actionButtonSize,
                           height: COMPOSER_CLUSTER_GAPS.actionButtonSize,
@@ -3371,7 +3454,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                         }}
                       >
                         <Icon
-                          icon={ArrowUp}
+                          icon={resume ? Play : ArrowUp}
                           size={16}
                           class={iconClassFor(scheme, sendVisuallyMuted ? "muted" : "inverted")}
                         />

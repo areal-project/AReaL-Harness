@@ -33,16 +33,24 @@ for (const mode of ["reject", "missing", "unknown", "wrong", "edited"]) {
   test("delayed create preserves the draft and shows one actionable notice: " + mode, async () => {
     const app = await probe(mode);
     await send(app);
-    if (mode === "edited") await app.type("id:draft.composer.input", "New draft");
+    if (mode === "edited") {
+      expect(app.value("id:draft.composer.input")).toBe("");
+      await app.type("id:draft.composer.input", "New draft");
+    }
     await app.press("id:release");
     const rejected = mode === "reject" || mode === "edited";
     await app.waitFor(rejected ? "id:draft.error" : "id:draft.phase.unknown");
     expect(app.count("id:draft.error") + app.count("id:draft.phase.unknown")).toBe(1);
     expect(app.texts().join(" ")).toContain("The project service is unavailable.");
     expect(app.count("id:draft.preview")).toBe(0);
-    expect(app.value("id:draft.composer.input")).toBe(mode === "edited" ? "New draft" : "First question");
-    if (mode === "wrong") await app.press("id:draft.dismissCreate");
-    else if (!rejected) {
+    expect(app.value("id:draft.composer.input")).toBe(mode === "edited" ? "First question\n\nNew draft" : "First question");
+    if (mode === "wrong") {
+      // 用户在原文已恢复后主动替换正文，保留草稿时不应再拼回原文。
+      await app.clear("id:draft.composer.input");
+      await app.type("id:draft.composer.input", "New draft");
+      await app.press("id:draft.dismissCreate");
+      expect(app.value("id:draft.composer.input")).toBe("New draft");
+    } else if (!rejected) {
       await app.press("id:draft.checkStatus");
       await app.waitFor("id:composer.input");
       expect(app.value("id:composer.input") ?? "").toBe("");

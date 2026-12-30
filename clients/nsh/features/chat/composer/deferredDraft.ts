@@ -30,6 +30,18 @@ class DeferredDraft {
   private disconnect?: () => void;
   private host?: ChatHostAdapter;
   private pending?: PendingSend;
+  private stopIntent?: (commandId: string, turnId: string) => void;
+  get stopping() {
+    return Boolean(this.pending && this.stopIntent);
+  }
+  get canStop() {
+    return !!this.pending && !this.settling && !this.stopIntent;
+  }
+  requestStop(accepted: (commandId: string, turnId: string) => void) {
+    if (!this.canStop) return;
+    this.stopIntent = accepted;
+    this.notify();
+  }
   private settling = false;
   private saving = false;
   preparation?: Preparation;
@@ -199,6 +211,8 @@ class DeferredDraft {
     this.settling = true;
     this.stop();
     const commandId = this.pending!.commandId;
+    if (result.kind === "accepted" && result.turnId) this.stopIntent?.(commandId, result.turnId);
+    this.stopIntent = undefined;
     let draft: ThreadDraftPayload;
     try {
       draft = await this.write({ kind: "settle", commandId, accepted: result.kind === "accepted" });

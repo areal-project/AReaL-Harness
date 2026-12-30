@@ -626,6 +626,7 @@ export function createActiveComposerFixture(options?: {
           calls.push({ method, params });
           return {
             commandId: String(params.commandId ?? ""),
+            method, target: { threadId: params.threadId, expectedTurnId: params.expectedTurnId },
             admissionState: "accepted",
             submissionUnknown: false,
           } as T;

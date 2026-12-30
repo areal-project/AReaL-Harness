@@ -38,6 +38,7 @@ activeFix.host.actions = identity => {
   } };
 };
 
+let holdActivation = false, resumeActivation: (() => void) | undefined;
 function archive(planMode = false) {
   const persisted = createActiveComposerFixture({ threadId: "archived", planMode });
   const liveOpen = persisted.host.openThread;
@@ -62,6 +63,10 @@ function archive(planMode = false) {
   };
   persisted.host.composerLive = id => activated && liveCheck(id);
   persisted.host.activateProject = async () => {
+    if (holdActivation) {
+      pushLog("activating");
+      await new Promise<void>(resolve => { resumeActivation = resolve; });
+    }
     pushLog("activated");
     activated = true;
     return { connectionId: "conn-comp-1", serviceGeneration: COMPOSER_PROJECT.serviceGeneration };
@@ -270,6 +275,10 @@ mount(() => (
         }}>Pause/resume upload</Button>
       </View>
 
+      {() => mode() === "persisted" ? <Button testID="probe.activation" onPress={() => {
+        holdActivation = !holdActivation;
+        if (!holdActivation) resumeActivation?.();
+      }}>Pause/resume activation</Button> : null}
       <Text testID="probe.log">{() => log().join(" | ")}</Text>
 
       <View style={{ flex: 1 }}>

@@ -9,7 +9,7 @@ import { Text, View, cleanup, colorScheme, computed, effect, signal, untracked, 
 import { windowState } from "nsh/desktop";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "nsh-icon";
-import { ArrowUp, Folder, GitFork, Laptop } from "nsh-icon-lucide";
+import { ArrowUp, Folder, GitFork, Laptop, Square } from "nsh-icon-lucide";
 import {
   Alert,
   AlertAction,
@@ -81,6 +81,7 @@ export type DraftComposerViewProps = {
   host: ShellHostAdapter;
   project: Project;
   currentGeneration?: () => string | null;
+  healthyConnection?: () => string | undefined;
   projectName: string;
   sourceRoot: string;
   projectThreads?: { threadId: string; title: string }[];
@@ -568,6 +569,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
         ctrl.change({ text: textWithRefs });
       }
     }
+    restored.set(false);
     error.set("");
     bump();
     try {
@@ -586,13 +588,16 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     }
   };
 
+  const restored = signal(false);
   const handleCheck = async () => {
     if (disposed || checking()) return;
     checking.set(true);
     error.set("");
     try {
-      await ctrl.check();
+      const created = await ctrl.check();
       if (disposed) return;
+      if (ctrl.phase === "editing") restored.set(true);
+      if (created && ctrl.phase === "created" && ctrl.canHandoff) void handoffCreatedThread(created, true);
       bump();
     } catch (e) {
       if (!disposed) {
@@ -606,6 +611,20 @@ export function DraftComposerView(props: DraftComposerViewProps) {
       }
     }
   };
+
+  let lastLookup: string | undefined;
+  effect(() => {
+    tick();
+    const connection = props.healthyConnection ? props.healthyConnection() : props.host.connectionIdentity?.()?.connectionId;
+    const pending = ctrl.submissions.pending;
+    if (!connection || checking() || ctrl.phase !== "unknown" || pending?.method !== "session.create" || pending.sending) return;
+    const key = JSON.stringify([pending.commandId, connection]);
+    if (lastLookup === key) return;
+    lastLookup = key;
+    queueMicrotask(() => {
+      if (!disposed && ctrl.submissions.pending?.commandId === pending.commandId) void handleCheck();
+    });
+  });
 
   const handleCheckWorktreeCancel = async () => {
     worktreeError.set("");
@@ -715,7 +734,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             hasPendingWorktreeCancel: ctrl.hasPendingWorktreeCancel,
           }, err);
           const dismissible = phase === "unknown" && pending?.method === "session.create" &&
-            !pending.worktree && !pending.sending && !ctrl.created && !ctrl.hasPendingWorktreeCancel;
+            !ctrl.stopOnAcceptance && !pending.worktree && !pending.sending && !ctrl.created && !ctrl.hasPendingWorktreeCancel;
           const blocked = phase === "editing" || phase === "failed" ? sendBlock() : "";
           const scheme = colorScheme();
           return (
@@ -737,6 +756,16 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                 </Alert>
               ) : null}
 
+              {restored() && phase === "editing" ? (
+                <Alert variant="info" testID="draft.restored">
+                  <AlertTitle>{tr("Draft restored. Review it before sending.")}</AlertTitle>
+                  <AlertAction>
+                    <Button variant="ghost" size="xs" testID="draft.dismissRestored" onPress={() => restored.set(false)}>
+                      {tr("Dismiss")}
+                    </Button>
+                  </AlertAction>
+                </Alert>
+              ) : null}
               {notice === "unknown" ? (
                 <Alert variant="warning" testID="draft.phase.unknown">
                   <AlertTitle>{tr("Creation status unconfirmed")}</AlertTitle>
@@ -749,7 +778,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                       {dismissible ? (
                         <Button testID="draft.dismissCreate" variant="ghost" size="xs" disabled={checking()}
                           onPress={() => { ctrl.dismissCreation(pending.commandId); error.set(""); bump(); }}>
-                          {tr("Dismiss & retry")}
+                          {tr("Keep draft")}
                         </Button>
                       ) : null}
                       <Button
@@ -1234,7 +1263,10 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             composing={active => isComposing.set(active)}
             onSelection={selectionChanged}
             suggestions={{ open: () => Boolean(activeTrigger()), press: suggestions.press, cursor: cursorPos }}
-            onEscape={() => openOverlay.set("none")}
+            onEscape={() => {
+              if (openOverlay() !== "none") openOverlay.set("none");
+              else if (props.host.authority?.()?.capabilities.canInterrupt) ctrl.requestStop();
+            }}
             onFoldPaste={text => {
               const next: PastedBlock[] = [...pastedBlocks(), { kind: "pasted-text", text, id: createPastedBlockId() }];
               pastedBlocks.set(next);
@@ -1382,8 +1414,9 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                   (ctrl.draft.files?.length ?? 0) > 0 ||
                   (ctrl.draft.attachments?.length ?? 0) > 0,
               );
-              const reason = ctrl.created ? "" : sendBlock();
-              const disabled =
+              const stop = ctrl.stoppableRequest && props.host.authority?.()?.capabilities.canInterrupt;
+              const reason = ctrl.created || stop ? "" : sendBlock();
+              const disabled = stop ? Boolean(ctrl.stopOnAcceptance) :
                 isComposing() ||
                 picking() ||
                 checking() ||
@@ -1397,15 +1430,16 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                 (ctrl.phase !== "created" && ctrl.phase !== "sent" && (!hasContent || !!reason));
               return (
                 <BaseButton
-                  testID="draft.composer.send"
+                  testID={stop ? "draft.composer.stop" : "draft.composer.send"}
                   accessibilityHint={reason || undefined}
                   accessibilityLabel={
-                    ctrl.phase === "created" || ctrl.phase === "sent"
+                    stop ? tr("Stop response") : ctrl.phase === "created" || ctrl.phase === "sent"
                       ? tr("Open created thread")
                       : tr("Send")
                   }
                   disabled={disabled}
                   onPress={() => {
+                    if (stop) return ctrl.requestStop();
                     inputRef?.blur();
                     void handleSubmit();
                   }}
@@ -1419,7 +1453,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                     opacity: disabled ? 0.38 : 1,
                   }}
                 >
-                  <Icon icon={ArrowUp} size={16} class={iconClassFor(scheme, "inverted")} />
+                  <Icon icon={stop ? Square : ArrowUp} size={16} class={iconClassFor(scheme, "inverted")} />
                 </BaseButton>
               );
             }}

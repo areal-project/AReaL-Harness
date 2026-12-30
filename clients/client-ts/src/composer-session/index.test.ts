@@ -1,7 +1,7 @@
 import { transportError } from "../host-errors/transport.ts";
 import {
-  creationNotice, firstMessagePreview, previewEditor, previewMatches, nonGitFolder, selectWorktree,
-  activeDraftStop, specificStopTarget, composerReceipt, isConfirmedDefiniteRejection,
+  creationMissing, creationNotice, firstMessagePreview, previewEditor, previewMatches, nonGitFolder, selectWorktree,
+  activeDraftStop, specificStopTarget, composerReceipt, continuedTurnId, isConfirmedDefiniteRejection,
   nextDraft, nextUnknownRequest, pendingDraftStop, recoveredComposerOutcome,
   retryFailedDraft, unprojectedStopTarget, recoverableSendId, type OutgoingDraft,
   enqueueDraft, settleDraft, captureSteer, acceptedDraft, draftTarget,
@@ -67,6 +67,18 @@ test("only a definite refusal settles this mutation", () => {
   equal(isConfirmedDefiniteRejection(rpc, "A"), true);
   equal(isConfirmedDefiniteRejection(rpc, "B"), false);
   equal(isConfirmedDefiniteRejection(Object.create(rpc), "A"), false);
+});
+
+test("Continue accepts only an admitted turn bound to the original request", () => {
+  const read = (receipt: unknown) => continuedTurnId(receipt, "A", "thread", "paused");
+  const turn = { id: "new" };
+  equal(read({ turn }), "new");
+  equal(read({ turn, requestId: "A", commandId: "A", threadId: "thread" }), "new");
+  for (const invalid of [null, { turnId: "new" }, { turn: { id: " " } }, { turn: { id: 42 } },
+    { turn, submissionUnknown: true }, { turn, admissionState: "rejected" }, { turn, turnId: "foreign" },
+    { turn, receipt: { commandId: "foreign" } }, { turn: { ...turn, continuedFromTurnId: null } }]) {
+    equal(read(invalid), undefined);
+  }
 });
 
 test("only a matching terminal receipt can settle a send", () => {
@@ -203,4 +215,16 @@ test("a steer burst follows only its originating draft, including idle fallback"
   equal(draftTarget(follow, undefined, fallback)?.mode, "queue");
   equal(acceptedDraft(follow, "T", { turnId: "B", messageId: "u" }), undefined);
   equal(acceptedDraft(follow, "T", { queueItemId: "q" }), undefined);
+});
+
+test("a negative create lookup must be bare and on a new healthy connection", () => {
+  const miss = { commandId: "create", admissionState: "notFound", submissionUnknown: true };
+  equal(creationMissing(miss, "create", "a", "b"), true);
+  equal(creationMissing({ ...miss, submissionUnknown: false }, "create", "a", "b"), true);
+  equal(creationMissing({ ...miss, submissionUnknown: false }, "create", "a", "a"), false);
+  equal(creationMissing(miss, "create", "a", "a"), false);
+  equal(creationMissing(miss, "create", "a"), false);
+  equal(creationMissing(miss, "other", "a", "b"), false);
+  for (const extra of [{ threadId: "existing" }, { operationId: "op" }, { admissionState: "unknown" }])
+    equal(creationMissing({ ...miss, ...extra }, "create", "a", "b"), false);
 });

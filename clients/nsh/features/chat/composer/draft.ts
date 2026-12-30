@@ -16,7 +16,8 @@ import type {
   Attachment,
   PersistedPastedBlock,
 } from "../types";
-import { Composer, Submissions, scopeKey } from "./controller";
+import { threadOutbox } from "./outgoing";
+import { Composer, Submissions, scopeKey, messageReceipt } from "./controller";
 import {
   type Effort,
   type Project,
@@ -285,11 +286,13 @@ type SharedDraftSession = {
   phase: DraftPhase;
   preview?: FirstMessagePreview;
   pendingFirstMessage?: FirstMessagePreview;
+  contentEdit?: "followUp" | "replacement";
   created?: { projectId: string; threadId: string };
   first?: Composer;
   submitting: boolean;
   claiming?: boolean;
   stopped: boolean;
+  stopOnAcceptance?: string;
   worktreeRequestId?: string;
   worktreeSelection?: RemoteCreationWorktree;
   worktreeRecord?: WorkbenchWorktreeOperation;
@@ -369,7 +372,9 @@ export class DraftComposer {
     return this.shared.preview;
   }
   get editor() {
-    return previewEditor(this.shared.draft, this.revision, this.preview);
+    const pending = this.shared.pendingFirstMessage;
+    const revision = pending && !this.shared.contentEdit ? pending.draftRevision : this.revision;
+    return previewEditor(this.shared.draft, revision, this.preview);
   }
   get draft(): Draft {
     return this.shared.draft;
@@ -394,6 +399,19 @@ export class DraftComposer {
   }
   set created(value: { projectId: string; threadId: string } | undefined) {
     this.shared.created = value;
+  }
+  get stopOnAcceptance() {
+    return this.shared.stopOnAcceptance;
+  }
+  get stoppableRequest() {
+    const pending = this.submissions.pending ?? this.shared.first?.submissions.pending;
+    return pending && (pending.firstMessage || pending.method === "session.send") ? pending.commandId : undefined;
+  }
+  requestStop() {
+    const id = this.stoppableRequest;
+    if (!id || this.disposed || this.stopOnAcceptance) return;
+    this.shared.stopOnAcceptance = id;
+    this.persistShared();
   }
   get hasPendingFirstSend(): boolean {
     return Boolean(this.shared.first?.submissions.pending);
@@ -508,10 +526,28 @@ export class DraftComposer {
   change(next: Partial<Draft>) {
     const contentChanged = "text" in next || "pastedBlocks" in next || "files" in next || "attachments" in next;
     this.shared.draft = { ...(contentChanged ? this.editor : this.draft), ...next };
+    if (contentChanged && this.shared.pendingFirstMessage && !this.shared.contentEdit)
+      this.shared.contentEdit = this.shared.preview ? "followUp" : "replacement";
     this.shared.revision++;
     if (draftSessions.get(this.stateKey) === this.shared) {
       this.persistShared();
     }
+  }
+
+  private acceptTurn(result: RemoteCommandResult) {
+    const created = this.shared.created!;
+    const { turnId, queueItemId } = messageReceipt(result);
+    if (!turnId || queueItemId) return;
+    const outgoing = threadOutbox(scopeKey(this.host, created, created.threadId));
+    const stop = this.stopOnAcceptance === result.commandId;
+    outgoing.started(result.commandId, turnId, stop);
+    if (stop && this.host.interruptAccepted && created.projectId === this.project.projectId) {
+      const interrupt = this.host.interruptAccepted;
+      const generation = this.host.liveServiceGeneration?.(created.projectId) ?? this.project.serviceGeneration;
+      outgoing.dispatchStop((target, commandId) => interrupt(created.projectId, created.threadId,
+        generation, target, commandId), { connectionId: this.host.connectionIdentity?.()?.connectionId, keepIfUnsent: true });
+    }
+    this.shared.stopOnAcceptance = undefined;
   }
 
   private accept(result: RemoteCommandResult) {
@@ -526,8 +562,9 @@ export class DraftComposer {
     // 同一创建回执已包含首发。先结算原修订，再允许订阅者认领下一份草稿。
     const first = this.shared.pendingFirstMessage;
     if (first && first.requestId === result.commandId) {
+      this.acceptTurn(result);
       this.shared.pendingFirstMessage = undefined;
-      this.settleFirstSend(first.draftRevision, first);
+      this.settleFirstSend(this.shared.contentEdit ? first.draftRevision : this.revision, first);
     } else if (!this.shared.submitting) this.shared.phase = "created";
     this.persistShared();
     return this.shared.created;
@@ -551,12 +588,27 @@ export class DraftComposer {
     this.shared.revision++;
   }
 
-  // 用户仅放弃等待原创建回执。已建线程、首发和工作树有独立副作用，不允许由此解锁。
+  private restoreFollowUpAndClearFirst() {
+    // 只合并预览期间另起的后续输入。原文回到编辑框后的修改由用户决定。
+    const first = this.shared.pendingFirstMessage;
+    if (!this.shared.created && first && this.shared.contentEdit === "followUp") {
+      const draft = this.shared.draft;
+      this.shared.draft = { ...draft, text: [first.text, draft.text].filter(Boolean).join("\n\n") };
+      this.shared.revision++;
+    }
+
+    this.shared.contentEdit = undefined;
+    this.shared.preview = undefined;
+    this.shared.pendingFirstMessage = undefined;
+    this.shared.stopOnAcceptance = undefined;
+  }
+
+  // 已建线程、首发、停止和工作树各有独立副作用，不能靠保留草稿解锁。
   dismissCreation(commandId: string) {
-    if (this.disposed || this.shared.submitting || this.phase !== "unknown" ||
+    if (this.stopOnAcceptance || this.disposed || this.shared.submitting || this.phase !== "unknown" ||
         this.created || this.hasPendingFirstSend || this.tree.requestId || this.tree.cancelCommandId ||
         !this.submissions.dismissCreation(commandId)) return;
-    this.shared.pendingFirstMessage = undefined;
+    this.restoreFollowUpAndClearFirst();
     this.shared.phase = "editing";
     this.shared.stopped = false;
     this.persistShared();
@@ -576,12 +628,13 @@ export class DraftComposer {
           this.persistShared();
           return;
         }
+        this.acceptTurn(accepted);
         this.settleFirstSend(revision);
         this.persistShared();
         return this.shared.created;
       }
       if (this.submissions.pending) {
-        const r = await this.submissions.check();
+        const r = await this.submissions.check(id => this.dismissCreation(id));
         if (r) return this.accept(r);
       }
       if (
@@ -605,6 +658,7 @@ export class DraftComposer {
         !this.shared.first?.submissions.pending &&
         !this.tree.cancelCommandId
       ) {
+        this.restoreFollowUpAndClearFirst();
         this.shared.phase = this.shared.created
           ? "created"
           : this.tree.record?.state === "cancelled"
@@ -697,9 +751,13 @@ export class DraftComposer {
     let trackedWorktreeId: string | undefined;
     try {
       const result = await this.submissions.dispatch(
-        { method: "session.create", draftRevision: revision, worktree: !!params.worktree, firstMessage: !!firstMessage },
+        {
+          method: "session.create", connectionId: this.host.connectionIdentity?.()?.connectionId,
+          draftRevision: revision, worktree: !!params.worktree, firstMessage: !!firstMessage,
+        },
         (commandId) => {
           this.shared.preview = firstMessagePreview(commandId, revision, submitText, draft);
+          this.shared.contentEdit = undefined;
           this.shared.pendingFirstMessage = firstMessage ? this.shared.preview : undefined;
           if (params.worktree) {
             trackedWorktreeId = commandId;
@@ -752,6 +810,7 @@ export class DraftComposer {
             attachments,
             draftRevision: revision,
           });
+      if (!draft.goal) this.acceptTurn(sent);
       this.settleFirstSend(revision);
       return sent;
     } catch (error) {
@@ -764,6 +823,7 @@ export class DraftComposer {
       ) {
         this.tree.clearNotDispatched(trackedWorktreeId);
       }
+      if (!this.submissions.pending && !this.hasPendingFirstSend) this.restoreFollowUpAndClearFirst();
       this.shared.phase =
         this.submissions.pending ||
         this.shared.first?.submissions.pending ||

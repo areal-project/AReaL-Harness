@@ -21,7 +21,7 @@ export type Preparation = {
   receiptSequence: number;
   cancelRequested: boolean;
 };
-export type Outcome = { kind: "accepted" | "cancelled" } | { kind: "rejected"; code: string };
+export type Outcome = { kind: "accepted"; turnId?: string } | { kind: "cancelled" } | { kind: "rejected"; code: string };
 
 // 命令只在新提交时写一次。推送、查询和取消共享同一个落盘时间与序号，重启只查原命令。
 export function trackDeferred(
@@ -79,6 +79,7 @@ export function trackDeferred(
     cancelRequested ||= !!r.cancelRequested;
     switch (r.preparationPhase) {
       case "accepted":
+        return finish({ kind: "accepted", turnId: "turnId" in r ? r.turnId : undefined });
       case "cancelled":
         return finish({ kind: r.preparationPhase });
       case "rejected":

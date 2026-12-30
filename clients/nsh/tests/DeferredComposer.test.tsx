@@ -279,3 +279,16 @@ test("cold send omits absent attachment names", async () => {
     await app.waitFor(cancel);
     expect(app.texts().join(" ")).toContain("name/false");
 });
+
+test("Stop before deferred acceptance follows the receipt through live hydration", async () => {
+    const app = await probe();
+    await app.type(input, "cold first");
+    await app.press(send);
+    await app.waitFor(cancel);
+    await app.press("id:composer.interrupt");
+    expect(app.accessibility("id:composer.interrupt")?.disabled).toBe(true);
+    await app.press("id:accepted");
+    await app.press("id:warm");
+    await app.waitUntil(() => app.texts().join(" ").includes("stopped/turn"));
+    expect(app.enabled(send)).toBe(false);
+});

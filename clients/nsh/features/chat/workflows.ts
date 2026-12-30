@@ -80,6 +80,7 @@ export class ExistingThreadWorkflow {
   private complete = false;
   private receipt?: ReceiptCheckResult;
   onMessageReceipt?: (requestId: string, receipt: ReceiptCheckResult) => void;
+  onTurnAccepted?: (requestId: string, turnId: string, generation: string) => void;
   private draftRevision = 1;
   private ledgerHydrated = false;
   private resubscribing = false;
@@ -650,6 +651,9 @@ export class ExistingThreadWorkflow {
       await this.persistLedger();
       return;
     }
+    // 视图离开不会撤销已派发的发送，精确的 Stop 交接也不能等待本地账本落盘。
+    if (result.outcome === "accepted" && result.turnId)
+      this.onTurnAccepted?.(requestId, result.turnId, original.identity.serviceGeneration);
     if (this.disposed) return;
     await this.settle(requestId, result, onClearDraft, onChange);
   }

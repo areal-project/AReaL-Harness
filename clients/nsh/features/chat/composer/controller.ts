@@ -1,7 +1,7 @@
 import { recordUnknownReviewSubmission, reconcileReviewSubmission, reviewContextParts,
   type ReviewBatch } from "../../diff/reviewComments";
 import {
-  composerReceipt, isConfirmedDefiniteRejection, recoverableSendId,
+  composerReceipt, continuedTurnId, creationMissing, isConfirmedDefiniteRejection, recoverableSendId, recoveredOutcome,
 } from "../../../../client-ts/src/composer-session/index.ts";
 import { Storage } from "nsh";
 import type {
@@ -45,10 +45,11 @@ export type Config = RemoteConfiguration & {
 type Pending = {
   projectId: string;
   firstMessage?: boolean;
+  connectionId?: string;
   outboxId?: string;
   worktree?: boolean;
   commandId: string;
-  method: "session.control" | "session.send" | "session.create";
+  method: "session.control" | "session.send" | "session.create" | "desktop.command";
   threadId?: string;
   operation?: Control["operation"];
   revision?: number;
@@ -198,7 +199,9 @@ export class Submissions {
       if (!confirmed) throw Error("UNKNOWN");
       return confirmed;
     } catch (error) {
-      if (locks.get(this.key) === p && isConfirmedDefiniteRejection(error, p.commandId)) {
+      if (locks.get(this.key) === p && (isConfirmedDefiniteRejection(error, p.commandId) ||
+          (p.method === "desktop.command" && error instanceof Error && "commandId" in error &&
+           error.commandId === p.commandId && "submissionUnknown" in error && error.submissionUnknown === false))) {
         if (p.review) reconcileReviewSubmission(p.review.key, p.commandId, false);
         locks.delete(this.key);
       }
@@ -216,17 +219,38 @@ export class Submissions {
     notifyKey(this.key);
     return true;
   }
-  async check() {
+  async check(onMissing?: (commandId: string) => void) {
     const p = locks.get(this.key);
     if (!p) return;
     const commandId = recoverableSendId(p);
     if (!commandId) return;
     if (scopeKey(this.host, this.project, p.threadId) !== this.key)
       throw Error("Authority changed");
+    if (p.method === "desktop.command" && p.threadId) {
+      const { projectId, sourceId } = workspaceParams(this.project);
+      const result = await this.host.workbenchRead!<Parameters<typeof recoveredOutcome>[0]>("desktop.command", {
+        sourceId, command: "reconcile", request: { projectId, requestId: commandId },
+      });
+      const outcome = recoveredOutcome(result, commandId, p.threadId, {
+        method: "areal/turn/submit", requestId: commandId, target: { kind: "thread", threadId: p.threadId },
+      });
+      if (!outcome || scopeKey(this.host, this.project, p.threadId) !== this.key) return;
+      const rejected = outcome.status === "failed" || outcome.accepted === false;
+      if (!rejected && !(outcome.accepted === true && outcome.turnId)) return;
+      return settle(this.key, p, { method: p.method, commandId, submissionUnknown: false,
+        admissionState: rejected ? "rejected" : "accepted", target: { threadId: p.threadId }, turnId: outcome.turnId });
+    }
+    const connection = this.host.connectionIdentity?.()?.connectionId;
     const r = (await this.host.readFrozenReceipt!(
       this.project.projectId,
       commandId,
     )) as RemoteCommandResult;
+    if (locks.get(this.key) !== p || scopeKey(this.host, this.project, p.threadId) !== this.key ||
+        connection !== this.host.connectionIdentity?.()?.connectionId) return;
+    if (p.method === "session.create" && !p.worktree && creationMissing(r, commandId, p.connectionId, connection)) {
+      onMissing?.(commandId);
+      return;
+    }
     return settle(this.key, p, r);
   }
 }
@@ -323,7 +347,7 @@ export class Composer {
     private alias?: Project["alias"],
     private store?: Pick<ThreadPersistenceStore, "mutateDraft">,
   ) {
-    this.submissions = new Submissions(host, owner, scopeKey(host, owner, owner.threadId));
+    this.submissions = new Submissions(host, { ...owner, alias }, scopeKey(host, owner, owner.threadId));
   }
   private async clear(revision?: number) {
     if (revision !== undefined)
@@ -513,6 +537,22 @@ export class Composer {
   get pendingCompact() {
     const p = compactLocks.get(this.submissions.key);
     return p && { ...p };
+  }
+  async continueExecution(expectedTurnId: string, expectedConfigRevision: number) {
+    this.requireLive();
+    const { threadId, connectionId } = this.owner;
+    const { sourceId, projectId } = this.target;
+    return this.submissions.dispatch({ method: "desktop.command", threadId }, async commandId => {
+      const result = await this.host.workbenchWrite!<unknown>(
+        "desktop.command", { sourceId, command: "continue", request: {
+          projectId, threadId, expectedTurnId, expectedConfigRevision, requestId: commandId,
+        } }, { commandId, expectedConnectionId: connectionId },
+      );
+      const turnId = continuedTurnId(result.receipt, commandId, threadId, expectedTurnId);
+      if (result.commandId !== commandId || result.submissionUnknown !== false || result.admissionState !== "accepted" ||
+          !turnId) throw Error("UNKNOWN");
+      return { ...result, receipt: undefined, target: { threadId }, turnId };
+    });
   }
   async compact(draftRevision?: number) {
     this.requireLive();
