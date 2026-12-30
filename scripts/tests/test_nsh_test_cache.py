@@ -1410,6 +1410,78 @@ raise SystemExit(0)
             len(self._cargo_calls()), 2, "external nshms compile-time asset edit must miss cache"
         )
 
+        # Fail-closed counterexample 1b: edit to file under node_modules/ in external crate -> MUST MISS!
+        nm_icon = nsh_home_a / "nshms/nsh-icon/0.2.5/node_modules/icons/logo.svg"
+        nm_icon.parent.mkdir(parents=True, exist_ok=True)
+        nm_icon.write_text("<svg>nm-a</svg>\n", encoding="utf-8")
+        res_nm_a = self._run_nsh_cargo(
+            git_wt_a,
+            package=pkg,
+            env_extra={
+                "NSH_HOME": str(nsh_home_a),
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_primary),
+                "CARGO_PROFILE_DEV_STRIP": "none",
+            },
+        )
+        self.assertEqual(res_nm_a.returncode, 0, res_nm_a.stderr)
+        self.assertEqual(len(self._cargo_calls()), 3)
+
+        nm_icon.write_text("<svg>nm-b</svg>\n", encoding="utf-8")
+        res_nm_b = self._run_nsh_cargo(
+            git_wt_a,
+            package=pkg,
+            env_extra={
+                "NSH_HOME": str(nsh_home_a),
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_primary),
+                "CARGO_PROFILE_DEV_STRIP": "none",
+            },
+        )
+        self.assertEqual(res_nm_b.returncode, 0, res_nm_b.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()),
+            4,
+            "external nshms node_modules compile-time asset edit must miss cache",
+        )
+
+        # Fail-closed counterexample 1c: external crate reading CARGO_MANIFEST_DIR/Cargo.toml
+        # across two homes MUST decline normalization and miss cache!
+        for nh in (nsh_home_a, nsh_home_b):
+            (nh / "nshms/nsh-icon/0.2.5/src/lib.rs").write_text(
+                'pub const ICON: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));\n',
+                encoding="utf-8",
+            )
+            (nh / "nshms/nsh-icon/0.2.5/icon.svg").write_text("<svg>same</svg>\n", encoding="utf-8")
+            nm_copy = nh / "nshms/nsh-icon/0.2.5/node_modules/icons/logo.svg"
+            nm_copy.parent.mkdir(parents=True, exist_ok=True)
+            nm_copy.write_text("<svg>nm-same</svg>\n", encoding="utf-8")
+        res_manifest_a = self._run_nsh_cargo(
+            git_wt_a,
+            package=pkg,
+            env_extra={
+                "NSH_HOME": str(nsh_home_a),
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_primary),
+                "CARGO_PROFILE_DEV_STRIP": "none",
+            },
+        )
+        self.assertEqual(res_manifest_a.returncode, 0, res_manifest_a.stderr)
+        self.assertEqual(len(self._cargo_calls()), 5)
+
+        res_manifest_b = self._run_nsh_cargo(
+            git_wt_b,
+            package=pkg,
+            env_extra={
+                "NSH_HOME": str(nsh_home_b),
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_linked),
+                "CARGO_PROFILE_DEV_STRIP": "none",
+            },
+        )
+        self.assertEqual(res_manifest_b.returncode, 0, res_manifest_b.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()),
+            6,
+            "external crate referencing CARGO_MANIFEST_DIR/Cargo.toml must not collide across homes",
+        )
+
         # Fail-closed counterexample 2: 1-byte edit to nsh-icon/src/lib.rs -> MUST MISS!
         (nsh_home_a / "nshms/nsh-icon/0.2.5/src/lib.rs").write_text(
             'pub const ICON: &str = "v2";\n', encoding="utf-8"
@@ -1424,7 +1496,7 @@ raise SystemExit(0)
             },
         )
         self.assertEqual(res_miss1.returncode, 0, res_miss1.stderr)
-        self.assertEqual(len(self._cargo_calls()), 3, "external nshms source edit must miss cache")
+        self.assertEqual(len(self._cargo_calls()), 7, "external nshms source edit must miss cache")
 
         # Fail-closed counterexample 3: 1-byte edit to linked worktree linker script -> MUST MISS
         # AND child Cargo must run the modified linked linker (NOT primary)!
@@ -1439,7 +1511,7 @@ raise SystemExit(0)
             },
         )
         self.assertEqual(res_miss2.returncode, 0, res_miss2.stderr)
-        self.assertEqual(len(self._cargo_calls()), 4, "linker script edit must miss cache")
+        self.assertEqual(len(self._cargo_calls()), 8, "linker script edit must miss cache")
         self.assertEqual(self._cargo_calls()[-1]["linker"], str(linker_linked))
 
         # Fail-closed counterexample 4: active profile env change (CARGO_PROFILE_DEV_STRIP) -> MISS!
@@ -1454,7 +1526,7 @@ raise SystemExit(0)
         )
         self.assertEqual(res_miss3.returncode, 0, res_miss3.stderr)
         self.assertEqual(
-            len(self._cargo_calls()), 5, "active CARGO_PROFILE_DEV_STRIP edit must miss cache"
+            len(self._cargo_calls()), 9, "active CARGO_PROFILE_DEV_STRIP edit must miss cache"
         )
 
     def test_profile_inheritance_and_custom_profile_env_fail_closed(self):
@@ -1579,6 +1651,36 @@ raise SystemExit(0)
             "arbitrary linkers with same basename and bytes at different paths must miss cache",
         )
         self.assertEqual(self._cargo_calls()[-1]["linker"], str(linker_b))
+
+        # Parent-directory symlink aliases pointing to the exact same regular linker script
+        # must also preserve distinct raw invocation paths because $(dirname "$0") differs.
+        real_linker = _write_executable(self.tmp / "opt/real/cc", wrapper)
+        alias_a = self.tmp / "opt/alias-a"
+        alias_b = self.tmp / "opt/alias-b"
+        alias_a.symlink_to(real_linker.parent, target_is_directory=True)
+        alias_b.symlink_to(real_linker.parent, target_is_directory=True)
+
+        res_alias_a = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            env_extra={"CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(alias_a / "cc")},
+        )
+        self.assertEqual(res_alias_a.returncode, 0, res_alias_a.stderr)
+        self.assertEqual(len(self._cargo_calls()), 3)
+        self.assertEqual(self._cargo_calls()[-1]["linker"], str(alias_a / "cc"))
+
+        res_alias_b = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            env_extra={"CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(alias_b / "cc")},
+        )
+        self.assertEqual(res_alias_b.returncode, 0, res_alias_b.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()),
+            4,
+            "arbitrary linkers via distinct symlinked parent directories must miss cache",
+        )
+        self.assertEqual(self._cargo_calls()[-1]["linker"], str(alias_b / "cc"))
 
     def test_nsh_home_never_rewrites_rustflags_or_rust_source_literals(self):
         pkg = "nsh-app-areal-nsh-native-e9ecc04b-describe"

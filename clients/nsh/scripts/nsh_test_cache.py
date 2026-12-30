@@ -79,6 +79,8 @@ CARGO_PROFILE_SETTINGS = frozenset(
     }
 )
 EXCLUDED_TREE_DIRS = frozenset({"target", ".git", ".nsh", "node_modules", "__pycache__"})
+EXTERNAL_UNSUPPORTED_TREE_DIRS = frozenset({".git", "target"})
+EXTERNAL_PATH_DEPENDENT_TOKENS = ("CARGO_MANIFEST_DIR", "Cargo.toml", "file!")
 UNSUPPORTED_CACHE_FLAGS = frozenset(
     {
         "--target-dir",
@@ -531,16 +533,18 @@ def _canonical_external_crate_label(
     crate_dir: Path,
     patch_cache_dirs: set[Path],
     nsh_home_dirs: list[Path],
+    normalizable_external_roots: set[Path],
 ) -> str:
-    if crate_dir.parent in patch_cache_dirs:
-        match = PATCH_CACHE_CRATE_RE.fullmatch(crate_dir.name)
-        if match:
-            return f"patch-cache:{match.group(1)}"
-    for home_dir in nsh_home_dirs:
-        nshms_root = home_dir / "nshms"
-        if _is_under_root(crate_dir, nshms_root):
-            return f"nshms:{crate_dir.relative_to(nshms_root).as_posix()}"
-    return crate_dir.name
+    if crate_dir in normalizable_external_roots:
+        if crate_dir.parent in patch_cache_dirs:
+            match = PATCH_CACHE_CRATE_RE.fullmatch(crate_dir.name)
+            if match:
+                return f"patch-cache:{match.group(1)}"
+        for home_dir in nsh_home_dirs:
+            nshms_root = home_dir / "nshms"
+            if _is_under_root(crate_dir, nshms_root):
+                return f"nshms:{crate_dir.relative_to(nshms_root).as_posix()}"
+    return str(crate_dir)
 
 
 def _resolve_external_crate_dir(path: Path) -> Path:
@@ -553,30 +557,27 @@ def _resolve_external_crate_dir(path: Path) -> Path:
     return path
 
 
-def _hash_external_crate_tree(
+def _scan_external_crate_tree(
     crate_dir: Path,
     *,
-    platform_source: Path,
-    nsh_root: Path,
-    repo_root: Path | None,
-    patch_cache_dirs: set[Path],
-    nsh_home_dirs: list[Path],
-    hashed_external_roots: set[Path],
     stat_tracker: list[tuple[str, int, int, int]] | None = None,
-) -> list[list]:
-    """Hash the entire external crate root tree fail-closed (including compile-time resources)."""
+) -> tuple[list[tuple[str, int, str, str | None]], bool]:
+    """Walk the entire external crate root fail-closed and verify path independence."""
     if crate_dir.is_symlink():
         raise UnsafeInputError(f"symlink external crate root: {crate_dir}")
     if not crate_dir.is_dir():
         raise UnsafeInputError(f"non-directory external crate root: {crate_dir}")
 
-    rows: list[list] = []
+    entries: list[tuple[str, int, str, str | None]] = []
+    path_independent = True
     for dirpath, dirnames, filenames in os.walk(crate_dir, followlinks=False):
-        dirnames[:] = sorted(d for d in dirnames if d not in EXCLUDED_TREE_DIRS)
+        dirnames.sort()
         filenames.sort()
         base = Path(dirpath)
         for dname in dirnames:
             dpath = base / dname
+            if dname in EXTERNAL_UNSUPPORTED_TREE_DIRS:
+                raise UnsafeInputError(f"unsupported directory in external crate input: {dpath}")
             if dpath.is_symlink():
                 raise UnsafeInputError(f"symlink directory in external crate input: {dpath}")
         for fname in filenames:
@@ -588,25 +589,32 @@ def _hash_external_crate_tree(
                 raise UnsafeInputError(f"non-regular file in external crate input: {fpath}")
             _record_stat(fpath, st, stat_tracker)
             rel = fpath.relative_to(crate_dir).as_posix()
+            mode = stat.S_IMODE(st.st_mode)
+            manifest_text: str | None = None
             if fname == "Cargo.toml":
                 try:
-                    raw_text = fpath.read_text(encoding="utf-8")
+                    manifest_text = fpath.read_text(encoding="utf-8")
                 except UnicodeDecodeError as exc:
                     raise UnsafeInputError(f"non-utf8 external manifest: {fpath}") from exc
-                norm = _normalize_manifest_text(
-                    raw_text,
-                    platform_source=platform_source,
-                    nsh_root=nsh_root,
-                    repo_root=repo_root,
-                    patch_cache_dirs=patch_cache_dirs,
-                    nsh_home_dirs=nsh_home_dirs,
-                    hashed_external_roots=hashed_external_roots,
-                )
-                file_sha = _sha256_bytes(norm.encode("utf-8"))
-            else:
-                file_sha = _sha256_file(fpath)
-            rows.append([rel, stat.S_IMODE(st.st_mode), file_sha])
-    return rows
+                if tomllib is not None:
+                    try:
+                        pkg_build = tomllib.loads(manifest_text).get("package", {}).get("build")
+                        if isinstance(pkg_build, str) and pkg_build.strip():
+                            path_independent = False
+                    except Exception:
+                        path_independent = False
+            elif fname == "build.rs":
+                path_independent = False
+            elif fpath.suffix == ".rs":
+                try:
+                    rs_text = fpath.read_text(encoding="utf-8")
+                except UnicodeDecodeError:
+                    path_independent = False
+                else:
+                    if any(tok in rs_text for tok in EXTERNAL_PATH_DEPENDENT_TOKENS):
+                        path_independent = False
+            entries.append((rel, mode, _sha256_file(fpath), manifest_text))
+    return entries, path_independent
 
 
 def _collect_external_path_deps(
@@ -623,10 +631,11 @@ def _collect_external_path_deps(
     home_dir_set: set[Path] = set(nsh_home_dirs or [])
     discovered: dict[Path, str] = {}
     scanned_crates: set[Path] = set()
-    pending_texts = list(manifest_texts)
+    crate_deps: dict[Path, set[Path]] = {}
+    pending_items: list[tuple[Path | None, str]] = [(None, text) for text in manifest_texts]
 
-    while pending_texts:
-        text = pending_texts.pop(0)
+    while pending_items:
+        source_crate, text = pending_items.pop(0)
         for found in NSHMS_ROOT_RE.findall(text):
             if found:
                 try:
@@ -648,6 +657,8 @@ def _collect_external_path_deps(
                 raise UnsafeInputError(f"symlink external crate directory: {crate_dir}")
             if not crate_dir.is_dir():
                 continue
+            if source_crate is not None and source_crate != crate_dir:
+                crate_deps.setdefault(source_crate, set()).add(crate_dir)
             if crate_dir not in scanned_crates:
                 scanned_crates.add(crate_dir)
                 manifest = crate_dir / "Cargo.toml"
@@ -655,31 +666,54 @@ def _collect_external_path_deps(
                     raise UnsafeInputError(f"symlink external crate manifest: {manifest}")
                 if manifest.is_file():
                     try:
-                        pending_texts.append(manifest.read_text(encoding="utf-8"))
+                        pending_items.append((crate_dir, manifest.read_text(encoding="utf-8")))
                     except UnicodeDecodeError as exc:
                         raise UnsafeInputError(f"non-utf8 external manifest: {manifest}") from exc
 
+    scanned_entries: dict[Path, list[tuple[str, int, str, str | None]]] = {}
+    path_independent: set[Path] = set()
+    for crate_dir in scanned_crates:
+        entries, independent = _scan_external_crate_tree(crate_dir, stat_tracker=stat_tracker)
+        scanned_entries[crate_dir] = entries
+        if independent:
+            path_independent.add(crate_dir)
+
+    changed = True
+    while changed:
+        changed = False
+        for src, deps in crate_deps.items():
+            if src in path_independent and any(dep not in path_independent for dep in deps):
+                path_independent.remove(src)
+                changed = True
+
     home_dirs = sorted(home_dir_set, key=lambda p: len(str(p)), reverse=True)
+    normalizable_external_roots = path_independent
     for crate_dir in scanned_crates:
         discovered[crate_dir] = _canonical_external_crate_label(
-            crate_dir, patch_cache_dirs, home_dirs
+            crate_dir, patch_cache_dirs, home_dirs, normalizable_external_roots
         )
 
-    hashed_external_roots = set(discovered.keys())
     results: list[list] = []
     for crate_dir, label in sorted(discovered.items(), key=lambda pair: (pair[1], str(pair[0]))):
-        rows = _hash_external_crate_tree(
-            crate_dir,
-            platform_source=platform_source,
-            nsh_root=nsh_root,
-            repo_root=repo_root,
-            patch_cache_dirs=patch_cache_dirs,
-            nsh_home_dirs=home_dirs,
-            hashed_external_roots=hashed_external_roots,
-            stat_tracker=stat_tracker,
-        )
+        normalize_crate = crate_dir in normalizable_external_roots
+        rows: list[list] = []
+        for rel, mode, raw_sha, manifest_text in scanned_entries[crate_dir]:
+            if manifest_text is not None and normalize_crate:
+                norm = _normalize_manifest_text(
+                    manifest_text,
+                    platform_source=platform_source,
+                    nsh_root=nsh_root,
+                    repo_root=repo_root,
+                    patch_cache_dirs=patch_cache_dirs,
+                    nsh_home_dirs=home_dirs,
+                    hashed_external_roots=normalizable_external_roots,
+                )
+                file_sha = _sha256_bytes(norm.encode("utf-8"))
+            else:
+                file_sha = raw_sha
+            rows.append([rel, mode, file_sha])
         results.append([label, rows])
-    return results, hashed_external_roots, home_dirs
+    return results, normalizable_external_roots, home_dirs
 
 
 def _parse_cargo_config_toml(text: str, source: str) -> dict:
@@ -902,22 +936,23 @@ def _collect_relevant_env(
             continue
         val = env[key]
         if key.startswith("CARGO_TARGET_") and key.endswith("_LINKER") and val:
-            canonical = _canonicalize_linker_path(key, val, nsh_root, env)
+            canonical = _canonicalize_linker_path(key, val.strip(), nsh_root, env)
             if canonical is not None:
-                raw_path = Path(val).resolve()
+                raw_path = Path(val.strip()).resolve()
                 if raw_path != canonical and raw_path.is_file() and not raw_path.is_symlink():
                     _record_stat(raw_path, raw_path.lstat(), stat_tracker)
                 _record_stat(canonical, canonical.lstat(), stat_tracker)
                 rows.append([key, "file", str(canonical), _sha256_file(canonical)])
                 continue
             candidate = Path(val)
-            if candidate.is_file() and not candidate.is_symlink():
+            if candidate.is_file():
                 resolved_candidate = candidate.resolve()
-                _record_stat(resolved_candidate, resolved_candidate.lstat(), stat_tracker)
-                rows.append(
-                    [key, "file", str(resolved_candidate), _sha256_file(resolved_candidate)]
-                )
-                continue
+                if resolved_candidate.is_file() and not resolved_candidate.is_symlink():
+                    _record_stat(resolved_candidate, resolved_candidate.lstat(), stat_tracker)
+                    rows.append(
+                        [key, "file", val, str(resolved_candidate), _sha256_file(resolved_candidate)]
+                    )
+                    continue
         rows.append([key, val])
     return rows
 
