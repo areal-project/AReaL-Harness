@@ -730,30 +730,28 @@ test("quit during startup waits for source registration before disconnect", asyn
   assert.deepEqual(await result, { stopped: false, quitting: true });
   assert.equal(f.counts().shutdownCalls, 1);
 });
-test("external runtime can be handed off only after package proof and draft approval", async () => {
-  const opts = { immediateReady: true, target: { bundleDigest: "digest" }, stop: assert.fail };
-  const f = quitFixture({ ...opts, releasePackageForInstall: async () => {} });
+test("staged Host stops only after draft approval and uses an atomic idle stop", async () => {
+  const target = { bundleDigest: "digest", generation: "staged" };
+  const stops = [];
+  const opts = {
+    immediateReady: true,
+    target,
+    stop: async (input) => {
+      stops.push(input);
+      return { stopped: true, operation };
+    },
+  };
+  const drafts = quitFixture({ ...opts, rendererReply: { allowed: false } });
+  assert.deepEqual(await drafts.context.requestQuit("install"), { canceled: true });
+  assert.deepEqual(stops, []);
+  const f = quitFixture(opts);
   assert.deepEqual(await f.context.requestQuit("install"), {
-    stopped: false,
+    stopped: true,
     quitting: true,
     clientQuitPrepared: true,
-    packageUsersReleased: true,
-    hostStopped: false,
+    hostStopped: true,
   });
-  const blocked = quitFixture({
-    ...opts,
-    releasePackageForInstall: async () => {
-      throw new Error("other profile");
-    },
-  });
-  await assert.rejects(blocked.context.requestQuit("install"), /other profile/);
-  assert.equal(blocked.counts().shutdownCalls, 0);
-  const drafts = quitFixture({
-    ...opts,
-    rendererReply: { allowed: false },
-    releasePackageForInstall: assert.fail,
-  });
-  assert.deepEqual(await drafts.context.requestQuit("install"), { canceled: true });
+  assert.deepEqual(stops, [{ strategy: "ifIdle", expectedTarget: target, install: false }]);
 });
 test("install cannot borrow a regular quit while renderer approval is pending", async () => {
   const f = quitFixture({ activity: idle, immediateReady: true });
@@ -762,22 +760,6 @@ test("install cannot borrow a regular quit while renderer approval is pending", 
   assert.deepEqual(await install, { canceled: true });
   assert.deepEqual(await quit, { stopped: false, quitting: true });
   assert.equal(f.counts().shutdownCalls, 1);
-});
-
-test("only install reports preparation after package users are released", async () => {
-  let released = false;
-  const f = quitFixture({
-    activity: idle,
-    immediateReady: true,
-    releasePackageForInstall: async () => {
-      released = true;
-    },
-  });
-  const result = await f.coordinator.requestQuit("install");
-  assert.equal(released, true);
-  assert.equal(result.clientQuitPrepared, true);
-  assert.equal(result.packageUsersReleased, true);
-  assert.equal(result.hostStopped, true);
 });
 
 function quitClock(t) {
@@ -867,17 +849,13 @@ test("explicit stop confirmation excludes human time and preserves the remaining
   assert.deepEqual(await pending, { stopped: false, quitting: true });
 });
 
-test("offline install still requires draft approval and bundle checks, never claims a Host stop", async () => {
+test("offline install still requires draft approval and local cleanup, never claims a Host stop", async () => {
   const calls = [];
   const opts = {
     installReadiness: async () => "offline",
     stop: assert.fail,
     releaseWhenUnused: assert.fail,
-    releasePackageForInstall: async ({ offline }) => {
-      assert.equal(offline, true);
-      calls.push("package");
-      return async () => calls.push("recheck");
-    },
+    beforePackageRelease: async () => calls.push("helpers"),
     onShutdown: (options) => calls.push(options),
   };
   const canceled = quitFixture({ ...opts, rendererReply: { allowed: false } });
@@ -887,8 +865,7 @@ test("offline install still requires draft approval and bundle checks, never cla
   const admission = await f.context.requestQuit("install");
   assert.equal(admission.hostStopped, false);
   assert.equal(f.counts().settleWindowCalls, 0);
-  await admission.recheckPackage();
-  assert.deepEqual(calls, ["package", { offlineInstall: true }, "recheck"]);
+  assert.deepEqual(calls, ["helpers", { offlineInstall: true }]);
   const busy = quitFixture({ ...opts, installReadiness: async () => "blocked" });
   await assert.rejects(busy.context.requestQuit("install"), { code: "LIFECYCLE_BLOCKED" });
   assert.equal(busy.counts().shutdownCalls, 0);
@@ -1082,7 +1059,7 @@ test("a previous exit receipt cannot bypass admission while a new connection sta
   const f = quitFixture({
     serviceExited: true,
     installReadiness: async () => "blocked",
-    releasePackageForInstall: assert.fail,
+    beforePackageRelease: assert.fail,
   });
   await assert.rejects(f.context.requestQuit("install"), { code: "LIFECYCLE_BLOCKED" });
   assert.equal(f.counts().shutdownCalls, 0);
@@ -1131,63 +1108,39 @@ test("a rejected escape prompt is observed and a subsequent timeout can still de
   await pending;
 });
 
-test("busy install confirms CLI work and cancels only on explicit choice", async () => {
-  for (const response of [0, 1]) {
-    const stops = [];
-    const f = quitFixture({
-      immediateReady: true,
-      activity: active,
-      installReadiness: async () => "busy",
-      dialogResponses: [response],
-      stop: async (input) => {
-        stops.push(input);
-        return { stopped: true, operation };
-      },
-      releasePackageForInstall: async () => {},
-    });
-    const result = await f.context.requestQuit("install");
-    assert.equal(f.dialogs.length, 1);
-    assert.equal(f.dialogs[0].buttons.length, 2);
-    assert.match(f.dialogs[0].detail, /1/);
-    assert.doesNotMatch(f.dialogs[0].detail, /Host/);
-    if (response === 0) {
-      assert.deepEqual(result, { canceled: true });
-      assert.deepEqual(stops, []);
-    } else {
-      assert.equal(stops[0].strategy, "cancel");
-      assert.equal(stops[0].expectedTarget.generation, "gen");
-      assert.equal(result.hostStopped, true);
-    }
-  }
-});
-
-test("failed install records only safe package blocker identities on disk", async (t) => {
-  const fs = require("node:fs/promises");
-  const { join } = require("node:path");
-  const diagnostics = require("@areal/workbench/node/diagnostics");
-  const root = await fs.mkdtemp(join(require("node:os").tmpdir(), "quit-test-"));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
-  diagnostics.start({ role: "main", root, version: "1.0.0" });
-  const code = "LIFECYCLE_BLOCKED";
-  const blockers = [
-    { pid: 43, name: "areal" },
-    { pid: 44, name: "/private/SECRET" },
-  ];
-  const f = quitFixture({
-    immediateReady: true,
-    diagnostics,
-    releasePackageForInstall: async () => {
-      throw Object.assign(new Error("/private/SECRET"), { code, blockers });
+for (const activity of [active, { ...idle, totalActiveTasks: 1 }])
+  test(
+    "busy install requires confirmation for " + (activity.totalActiveTasks ? "tasks" : "turns"),
+    async () => {
+      for (const response of [0, 1]) {
+        const stops = [];
+        const f = quitFixture({
+          immediateReady: true,
+          activity,
+          target: { generation: "gen", bundleDigest: "staged" },
+          installReadiness: async () => "busy",
+          dialogResponses: [response],
+          stop: async (input) => {
+            stops.push(input);
+            return { stopped: true, operation };
+          },
+        });
+        const result = await f.context.requestQuit("install");
+        assert.equal(f.dialogs.length, 1);
+        assert.equal(f.dialogs[0].buttons.length, 2);
+        assert.match(f.dialogs[0].detail, /1/);
+        assert.doesNotMatch(f.dialogs[0].detail, /Host/);
+        if (response === 0) {
+          assert.deepEqual(result, { canceled: true });
+          assert.deepEqual(stops, []);
+        } else {
+          assert.equal(stops[0].strategy, "cancel");
+          assert.equal(stops[0].expectedTarget.generation, "gen");
+          assert.equal(result.hostStopped, true);
+        }
+      }
     },
-  });
-  await assert.rejects(f.context.requestQuit("install"), { code });
-  const log = await fs.readFile(join(root, (await fs.readdir(root))[0], "events-0.ndjson"), "utf8");
-  assert.doesNotMatch(log, /SECRET/);
-  const events = log.trim().split("\n").map(JSON.parse);
-  const failed = events.find((e) => e.type === "quit-stage" && e.stage === "failed");
-  assert.equal(failed.code, code);
-  assert.deepEqual(failed.blockers, [blockers[0], { pid: 44, name: "other" }]);
-});
+  );
 
 test(
   "install waits for active and standby SnapShot exits and resumes only on cancellation",
@@ -1247,15 +1200,15 @@ test(
         await draining;
       },
       afterPackageReleaseCanceled: resume,
-      releasePackageForInstall: async () => {
+      onShutdown: () => {
         pool.warm();
         assert.equal(children.length, 2);
         assert.equal(children[0].signalCode, "SIGKILL");
         assert.equal(children[1].signalCode, "SIGTERM");
-        throw new Error("other profile");
+        throw new Error("shutdown failed");
       },
     });
-    await assert.rejects(f.coordinator.requestQuit("install"), /other profile/);
+    await assert.rejects(f.coordinator.requestQuit("install"), /shutdown failed/);
     assert.equal(await active.result, undefined);
     assert.equal(resume.mock.callCount(), 1);
     assert.equal(children.length, 3);
@@ -1263,7 +1216,7 @@ test(
       immediateReady: true,
       beforePackageRelease: () => pool.suspendForInstall(),
       afterPackageReleaseCanceled: resume,
-      releasePackageForInstall: async () => assert.ok(children[2].signalCode),
+      onShutdown: () => assert.ok(children[2].signalCode),
     });
     assert.equal((await next.coordinator.requestQuit("install")).clientQuitPrepared, true);
     pool.warm();
@@ -1272,19 +1225,38 @@ test(
   },
 );
 
-test("failed suspension skips package scan and preserves the original rejection if resume throws", async (t) => {
-  const resume = t.mock.fn(() => {
-    throw new Error("resume failed");
-  });
+test("a helper that has already exited cannot block install", async () => {
   const f = quitFixture({
     immediateReady: true,
     beforePackageRelease: async () => {
-      throw new Error("suspend failed");
+      throw new Error("already gone");
     },
-    afterPackageReleaseCanceled: resume,
-    releasePackageForInstall: assert.fail,
   });
-  await assert.rejects(f.coordinator.requestQuit("install"), /suspend failed/);
-  assert.equal(resume.mock.callCount(), 1);
-  assert.equal(f.coordinator.isBusy(), false);
+  assert.equal((await f.coordinator.requestQuit("install")).clientQuitPrepared, true);
+  assert.equal(f.counts().shutdownCalls, 1);
 });
+
+for (const intent of ["application", "install"]) {
+  test(intent + " bounds a stalled helper after requesting shutdown", async (t) => {
+    const tick = quitClock(t);
+    const events = [];
+    const f = quitFixture({
+      immediateReady: true,
+      now: Date.now,
+      beforePackageRelease: () => {
+        events.push("helper");
+        return new Promise(() => {});
+      },
+      onShutdown: () => events.push("shutdown"),
+    });
+    const pending = f.context.requestQuit(intent);
+    await tick(0);
+    assert.deepEqual(events, ["helper"]);
+    await tick(2000);
+    assert.deepEqual(events, ["helper", "shutdown"]);
+    assert.equal((await pending).quitting, true);
+    await new Promise(setImmediate);
+    assert.equal(f.counts().quitCalls, intent === "application" ? 1 : 0);
+    assert.deepEqual(f.dialogs, []);
+  });
+}

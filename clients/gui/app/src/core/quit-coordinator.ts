@@ -23,9 +23,7 @@ export type QuitResult =
       stopped: boolean;
       quitting: true;
       clientQuitPrepared?: true;
-      packageUsersReleased?: true;
       hostStopped?: boolean;
-      recheckPackage?: () => Promise<void>;
     };
 
 export interface QuitAttempt {
@@ -49,7 +47,7 @@ export interface QuitAttempt {
 }
 
 export interface QuitCoordinatorOptions {
-  app: Pick<import("electron").App, "isPackaged" | "getPath" | "quit" | "relaunch" | "exit">;
+  app: Pick<import("electron").App, "quit" | "relaunch" | "exit">;
   dialog: Pick<import("electron").Dialog, "showMessageBox">;
   diagnostics: Pick<typeof import("@areal/workbench/node/diagnostics"), "record">;
   showMessageBox: (options: MessageBoxOptions) => Promise<MessageBoxReturnValue>;
@@ -72,12 +70,6 @@ export interface QuitCoordinatorOptions {
     | undefined;
   beforePackageRelease?: () => Promise<void> | undefined;
   afterPackageReleaseCanceled?: () => void;
-  releasePackageForInstall?: (params: {
-    backend: unknown;
-    offline: boolean;
-    packaged: boolean;
-    profile: string;
-  }) => Promise<void | (() => Promise<void>)>;
   platform?: string;
 }
 
@@ -402,12 +394,13 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       return budget ? budget.confirm(ask) : ask();
     };
 
-    let releasingPackage = false;
+    let helpersSuspended = false;
     const runQuit = async (): Promise<QuitResult> => {
       const backend = options.getBackend();
       if (!backend) {
         if (intent === "install") throw new Error(nativeText("lifecycle.preparing"));
         beginQuit("finishing");
+        await wait(suspendHelpers());
         exitReady = true;
         recordQuitStage(attempt, "exit-ready");
         if (intent === "relaunch") {
@@ -493,12 +486,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
         throw Object.assign(new Error(nativeText("lifecycle.activeWork")), {
           code: "CONFIRMATION_STALE",
         });
-      if (
-        intent === "install" &&
-        !offline &&
-        !stopped &&
-        !backend.desktopOwner.target?.bundleDigest
-      ) {
+      if (intent === "install" && !offline && !stopped) {
         const target = backend.desktopOwner.target;
         if (
           !target ||
@@ -506,7 +494,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
             await backend.requestHostStop({
               strategy: cancelTarget ? "cancel" : "ifIdle",
               expectedTarget: target,
-              install: !cancelTarget,
+              install: !cancelTarget && !target.bundleDigest,
             })
           ).stopped
         )
@@ -521,22 +509,8 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       if (!offline) {
         await wait(backend.prepareQuit());
       }
-      let recheckPackage;
-      if (intent === "install") {
-        releasingPackage = true;
-        await options.beforePackageRelease?.();
-        const release =
-          options.releasePackageForInstall ??
-          (require("../../update/package-users.cjs").releasePackageForInstall as NonNullable<
-            QuitCoordinatorOptions["releasePackageForInstall"]
-          >);
-        recheckPackage = await release({
-          backend,
-          offline,
-          packaged: options.app.isPackaged,
-          profile: options.app.getPath("userData"),
-        });
-      }
+      helpersSuspended = true;
+      await wait(suspendHelpers());
       recordQuitStage(attempt, "finalizing");
       recordQuitStage(attempt, "disconnect");
       if (intent === "application")
@@ -560,9 +534,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
           stopped,
           quitting: true,
           clientQuitPrepared: true,
-          packageUsersReleased: true,
           hostStopped: stopped,
-          ...(recheckPackage ? { recheckPackage } : {}),
         };
       return { stopped, quitting: true };
     };
@@ -572,7 +544,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       resolveForce = undefined;
       deadline = undefined;
       if (!exitReady && quitAttempt === attempt) {
-        if (releasingPackage) resumePackageUsers();
+        if (helpersSuspended) resumeHelpers();
         options.announceWindowOpened();
         if (attempt.approved) quitting = false;
         setQuitProgress(attempt, null);
@@ -599,11 +571,29 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     return promise;
   }
 
-  function resumePackageUsers() {
+  async function suspendHelpers() {
+    if (!options.beforePackageRelease) return;
+    // 工作进程在一秒后升级终止信号。即使系统丢失退出通知，也不阻塞交接。
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        options.beforePackageRelease(),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 2000);
+        }),
+      ]);
+    } catch {
+      console.warn("Desktop helper cleanup unavailable");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function resumeHelpers() {
     try {
       options.afterPackageReleaseCanceled?.();
     } catch {
-      console.warn("Unable to resume package users after canceled install");
+      console.warn("Unable to resume desktop helpers after canceled quit");
     }
   }
 
@@ -617,7 +607,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     quitting = false;
     lastQuitIntent = null;
     quitAttempt = null;
-    resumePackageUsers();
+    resumeHelpers();
     const window = options.getWindow();
     if (window && !window.isDestroyed()) {
       options.sendDesktopEvent(window.webContents, "areal-core:quit-progress", { state: "idle" });

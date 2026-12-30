@@ -475,7 +475,6 @@ function startDesktop() {
             settingsError,
             setupUpdater,
             retryNetworkPolicy: retryDesktopNetworkPolicies,
-            releasePackage: require("../update/package-users.cjs").releasePackageForInstall,
           });
           if (!serviceOptions) return;
           app.on("before-quit", quitCoordinator.handleBeforeQuit);
@@ -587,7 +586,7 @@ function startDesktop() {
           };
           const updater = (updates = setupUpdater({
             recoverInstall,
-            // 本端准备与包占用检查已经完成。原生交接结果不明时只退出，不与 Squirrel 争抢重启。
+            // 本端准备已经完成。原生交接结果不明时只退出，不与 Squirrel 争抢重启。
             recoverAfterInstallFailure: async () => {
               if (quitCoordinator.isExitReady()) app.quit();
             },
@@ -595,7 +594,7 @@ function startDesktop() {
               await networkRefresh;
             },
             hasWork: () => installBlocked() || serviceBackend.hasUpdateWork(),
-            onState: (state, blockers) => {
+            onState: (state) => {
               const blocked = state?.diagnosticCode === "LIFECYCLE_BLOCKED";
               if (state?.status === "error" || blocked) {
                 diagnostics.record({
@@ -603,7 +602,6 @@ function startDesktop() {
                   name: "updater",
                   outcome: "failed",
                   code: blocked ? "LIFECYCLE_BLOCKED" : "UPDATER_ERROR",
-                  blockers,
                 });
               }
               const window = windowController.getWindow();
@@ -623,7 +621,6 @@ function startDesktop() {
               if (
                 !("clientQuitPrepared" in result) ||
                 !result.clientQuitPrepared ||
-                !result.packageUsersReleased ||
                 typeof result.hostStopped !== "boolean"
               )
                 throw Object.assign(new Error(nativeText("lifecycle.installCanceled")), {

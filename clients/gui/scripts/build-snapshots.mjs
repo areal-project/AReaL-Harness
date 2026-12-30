@@ -60,7 +60,11 @@ results.push(
   await build({
     metafile: true,
     absWorkingDir: gui,
-    entryPoints: ["app/src/core/native-parent.ts", "app/src/core/shell-prefs.ts"],
+    entryPoints: [
+      "app/src/core/native-parent.ts",
+      "app/src/core/shell-prefs.ts",
+      { in: "app/src/update/install-fence.ts", out: "install-fence" },
+    ],
     outdir: "app/src/core/generated",
     outExtension: { ".js": ".cjs" },
     bundle: true,

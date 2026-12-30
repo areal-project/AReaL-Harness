@@ -14,7 +14,6 @@ const baseline = new Map<string, number>([
   ["app/src/core/snapshots/SnapShotAccessibility.ts", 4],
   ["app/src/core/snapshots/SnapShotAccessibilityWorker.ts", 1],
   ["app/src/core/snapshots/SnapShotTransition.ts", 4],
-  ["app/src/update/package-users.cjs", 1],
   ["../../packages/browser-automation/src/features/annotation.ts", 5],
   ["../../packages/browser-automation/src/features/nativeSave.ts", 4],
   ["../../packages/browser-automation/src/features/transfer.ts", 8],

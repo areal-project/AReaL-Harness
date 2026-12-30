@@ -9,7 +9,6 @@ const {
   applyDesktopSessionNetworkPolicySafe,
   createDesktopNetworkPolicyCoordinator,
 } = require("@areal/workbench/node/desktop-network");
-const { isProvablyUnrelatedPsLine } = require("../update/package-users.cjs");
 const { createUpdater } = require("../update/controller.cjs");
 const { BugReports } = require("./bug-reports.cjs");
 /** @type {typeof import("./window-controller.js")} */
@@ -161,55 +160,6 @@ test("network policy coordinator serializes updates so a stale CA policy cannot 
   assert.ok(statuses.some((s) => s.code === "ca_cert_invalid"));
 });
 
-test("package-users re-queries unparseable ps lines for stat and canonical path before skipping", async () => {
-  const bundle = "/Applications/AReaL Harness.app";
-  const otherUid = (process.getuid?.() ?? 501) + 1000;
-  // 其他 UID 通过别名运行共享应用包时绝不能仅凭 UID 不同而跳过。
-  assert.equal(
-    await isProvablyUnrelatedPsLine(
-      `  123   1  ${otherUid}  malformed-date  /var/custom/my-alias`,
-      bundle,
-      async () => `  123   1  ${otherUid}  S  Thu Dec  3 10:00:00 2026 /var/custom/my-alias`,
-      async () => `${bundle}/Contents/MacOS/AReaL Harness`,
-    ),
-    false,
-  );
-  // 真实解析路径位于应用包外时可安全跳过。
-  assert.equal(
-    await isProvablyUnrelatedPsLine(
-      `  124   1  ${otherUid}  malformed-date  /usr/sbin/unrelated-daemon`,
-      bundle,
-      async () => `  124   1  ${otherUid}  S  Thu Dec  3 10:00:00 2026 /usr/sbin/unrelated-daemon`,
-      async () => "/usr/sbin/unrelated-daemon",
-    ),
-    true,
-  );
-  // 依据真实 stat= 列确认为僵尸进程时可安全跳过。
-  assert.equal(
-    await isProvablyUnrelatedPsLine(
-      `  456   1  ${process.getuid?.() ?? 501}  weird  (some-tool)`,
-      bundle,
-      async () =>
-        `  456   1  ${process.getuid?.() ?? 501}  Z+  Thu Dec  3 10:00:00 2026 (some-tool)`,
-      async () => null,
-    ),
-    true,
-  );
-  // 二次查询本身非正常退出（非 code===1）或无法解析 PID 时保守阻断。
-  assert.equal(
-    await isProvablyUnrelatedPsLine(
-      `  789   1  ${process.getuid?.() ?? 501}  malformed`,
-      bundle,
-      async () => {
-        throw Object.assign(new Error("ps failed"), { code: 2, stderr: "permission denied" });
-      },
-      async () => null,
-    ),
-    false,
-  );
-  assert.equal(await isProvablyUnrelatedPsLine("??? unparseable line ???", bundle), false);
-});
-
 test("updater invokes dedicated recoverAfterInstallFailure instead of recoverInstall when prepareNativeInstall fails", async () => {
   let recoverInstallCalled = 0;
   let recoverAfterInstallFailureCalled = 0;
@@ -255,7 +205,6 @@ test("updater invokes dedicated recoverAfterInstallFailure instead of recoverIns
     hasWork: () => false,
     prepareInstall: async () => ({
       clientQuitPrepared: true,
-      packageUsersReleased: true,
       hostStopped: false,
     }),
     prepareNativeInstall: async () => {
@@ -641,7 +590,6 @@ test("quit-coordinator recoverFromInstallFailure clears exitReady and sends idle
         shutdown: async () => {},
         reportLifecycleError() {},
       }),
-    releasePackageForInstall: async () => {},
   });
   await coordinator.requestQuit("install");
   assert.equal(coordinator.isExitReady(), true);

@@ -28,7 +28,7 @@ function desktopNetworkSessions() {
   ];
 }
 
-// Squirrel 原生准备会安排退出安装，必须在安全停止和占用检查通过后调用。
+// Squirrel 原生准备会安排退出安装，必须在本端清理完成后调用。
 /** @param {import('./controller.cjs').UpdateLifecycle} options */
 function setupUpdater(options) {
   let config;

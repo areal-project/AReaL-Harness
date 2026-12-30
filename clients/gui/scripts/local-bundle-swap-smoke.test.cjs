@@ -9,7 +9,6 @@ const { dirname, join } = require("node:path");
 const { createInterface } = require("node:readline");
 const { test } = require("node:test");
 
-// ps 可能只给出进程名。保留包内 CLI 的查询契约，对机器上的未知路径逐个查内核。
 const source = String.raw`
 #import <Foundation/Foundation.h>
 #include <libproc.h>
@@ -33,15 +32,7 @@ int main(int argc, char **argv) {
     }
     return 0;
   }
-  if (argc < 4 || strcmp(argv[1], "host") || strcmp(argv[2], "executable-paths")) return 2;
-  @autoreleasepool {
-    NSMutableDictionary *paths = [NSMutableDictionary dictionary];
-    for (int i = 3; i < argc; ++i) {
-      if (proc_pidpath(atoi(argv[i]), path, sizeof path) > 0) paths[@(argv[i])] = @(path);
-    }
-    NSData *json = [NSJSONSerialization dataWithJSONObject:paths options:0 error:NULL];
-    return !json || fwrite(json.bytes, 1, json.length, stdout) != json.length;
-  }
+  return 2;
 }
 `;
 
@@ -117,10 +108,6 @@ test(
   "local ad-hoc signed bundle swap",
   { skip: process.platform !== "darwin", timeout: 15000 },
   async (t) => {
-    const {
-      assertPackageUsersReleased,
-      releasePackageForInstall,
-    } = require("../app/src/update/package-users.cjs");
     const { prepareNativeInstall } = require("../app/src/update/native-ready.cjs");
     const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "areal-bundle-swap-")));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -135,38 +122,19 @@ test(
       });
     const installed = join(root, "AReaL Smoke.app");
     const candidate = join(root, "Candidate.app");
-    const scan = { packaged: true, executable: executable(installed) };
+    const current = executable(installed);
     makeBundle(run, installed, "0.1.33");
     makeBundle(run, candidate, "0.1.34");
     verifyBundle(run, installed, "0.1.33");
     verifyBundle(run, candidate, "0.1.34");
 
-    await t.test("a live bundle occupant blocks installation until clean exit", async (t) => {
-      const occupant = await hold(t, scan.executable, options);
-      await assert.rejects(assertPackageUsersReleased(scan), {
-        code: "LIFECYCLE_BLOCKED",
-        message: new RegExp(`其他应用会话.*进程 ${occupant.pid}$`),
-      });
-      await occupant.stop();
-      await assertPackageUsersReleased(scan);
-    });
-
-    await t.test("the detached staged Host survives preparation, swap and v2 launch", async (t) => {
-      const digest = createHash("sha256").update(fs.readFileSync(scan.executable)).digest("hex");
+    await t.test("native staging proceeds with a live unrelated bundle user", async (t) => {
+      const occupant = await hold(t, current, options);
+      const digest = createHash("sha256").update(fs.readFileSync(current)).digest("hex");
       const staged = join(root, "staged_runtime", digest, "areal-host-fixture");
       fs.mkdirSync(dirname(staged), { recursive: true });
-      fs.copyFileSync(scan.executable, staged);
+      fs.copyFileSync(current, staged);
       const host = await hold(t, staged, options, true);
-      const runtime = { pid: host.pid, executable: staged, generation: "smoke-v1" };
-      const rescan = await releasePackageForInstall({
-        ...scan,
-        backend: {
-          serviceExited: false,
-          packageRuntime: async () => runtime,
-          status: { connected: true },
-          desktopOwner: { target: { generation: runtime.generation } },
-        },
-      });
       const prepared = join(root, "Prepared.app");
       const updater = new EventEmitter();
       updater.checkForUpdates = () => {
@@ -174,13 +142,14 @@ test(
         updater.emit("update-downloaded");
       };
       await prepareNativeInstall(updater);
-      await rescan();
+      await occupant.ping();
       run(staged, ["swap", installed, prepared]);
       await host.ping();
       verifyBundle(run, installed, "0.1.34");
       verifyBundle(run, prepared, "0.1.33");
-      assert.equal(run(scan.executable, []).trim(), "0.1.34");
+      assert.equal(run(current, []).trim(), "0.1.34");
       await host.ping();
+      await occupant.stop();
       await host.stop();
     });
   },

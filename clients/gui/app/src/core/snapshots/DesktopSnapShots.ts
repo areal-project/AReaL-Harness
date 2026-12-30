@@ -43,6 +43,7 @@ export class DesktopSnapShots {
   private shortcutMessage: string | null = null;
   private message: string | null = null;
   private suppressed = false;
+  private suspended = false;
   private capture: Promise<void> | undefined;
   private lastCapture = 0;
   private closed = false;
@@ -85,7 +86,12 @@ export class DesktopSnapShots {
       this.registration = undefined;
       this.shortcutMessage = null;
       this.verified = false;
-      if (!settings.snapShotEnabled || this.suppressed || process.platform !== "darwin") {
+      if (
+        this.suspended ||
+        !settings.snapShotEnabled ||
+        this.suppressed ||
+        process.platform !== "darwin"
+      ) {
         this.changed();
         return;
       }
@@ -103,7 +109,7 @@ export class DesktopSnapShots {
               this.changed();
             },
           );
-          if (this.closed) stop();
+          if (this.closed || this.suspended) stop();
           else this.registration = { stop };
         } else {
           const conflict = snapShotShortcutSystemConflict(shortcut);
@@ -137,13 +143,18 @@ export class DesktopSnapShots {
   }
 
   suspendForInstall(): Promise<void> {
-    return this.accessibility.suspendForInstall();
+    this.suspended = true;
+    const draining = this.accessibility.suspendForInstall();
+    this.registration?.stop();
+    this.registration = undefined;
+    return draining;
   }
 
   resumeAfterInstall(): void {
     if (this.closed) return;
+    this.suspended = false;
     this.accessibility.resumeAfterInstall();
-    this.syncAccessibility();
+    void this.configure(this.settings, true);
   }
 
   private changed(): void {
@@ -240,7 +251,7 @@ export class DesktopSnapShots {
   }
 
   captureSnapShot(): Promise<void> {
-    if (this.closed || !this.settings.snapShotEnabled)
+    if (this.closed || this.suspended || !this.settings.snapShotEnabled)
       return Promise.reject(new Error("SnapShots is disabled."));
     if (process.platform !== "darwin")
       return Promise.reject(new Error("SnapShots is not available on this platform."));
