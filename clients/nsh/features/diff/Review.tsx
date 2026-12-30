@@ -3,6 +3,8 @@ import { Scroll, Storage, Text, View, cleanup, colorScheme, effect, signal, untr
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {
+  Check,
+  ChevronDown,
   FileText,
   GitCompareArrows,
   RefreshCw,
@@ -19,10 +21,11 @@ import {
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
+  Popover,
   Tooltip,
 } from "nsh-longbridge";
 
-import { EDGE_FADE, TITLE_BAR_HEIGHT, iconClassFor, navSelectedFill } from "../../ui-kit/design";
+import { TITLE_BAR_HEIGHT, iconClassFor, navSelectedFill } from "../../ui-kit/design";
 import {
   elevationLadder,
   hairlineTokens,
@@ -67,9 +70,54 @@ export function matchReviewFile<T extends { path: string }>(files: T[], path: st
   return suffix.length === 1 ? suffix[0] : undefined;
 }
 
+export type ReviewTurnSummary = {
+  id: string;
+  number?: number;
+  prompt?: string;
+  fileCount?: number;
+  additions?: number;
+  deletions?: number;
+  hasChanges?: boolean;
+};
+
+type TurnProbeStats = {
+  fileCount: number;
+  additions: number;
+  deletions: number;
+};
+
+type TurnProbeState =
+  | { kind: "ready"; stats: TurnProbeStats }
+  | { kind: "error"; message: string };
+
+const TURN_PROBE_BATCH = 20;
+const TURN_PROBE_AUTO_LIMIT = 100;
+
+function normalizeTurnEntry(entry: string | ReviewTurnSummary, fallbackNumber: number): ReviewTurnSummary {
+  if (typeof entry === "string") {
+    return { id: entry, number: fallbackNumber };
+  }
+  return {
+    ...entry,
+    number: entry.number ?? fallbackNumber,
+  };
+}
+
+function summarizeReviewFiles(files: readonly FileChange[]): TurnProbeStats {
+  let additions = 0;
+  let deletions = 0;
+  for (const file of files) {
+    if (!file.binary) {
+      additions += file.additions;
+      deletions += file.deletions;
+    }
+  }
+  return { fileCount: files.length, additions, deletions };
+}
+
 export function ReviewPane(
   props: Scope & {
-    turns: string[];
+    turns: readonly (string | ReviewTurnSummary)[];
     close: () => void;
     targetReview?: StreamReviewTarget | null | (() => StreamReviewTarget | null);
     onSendComments?: (batch: ReviewBatch) => boolean;
@@ -162,6 +210,10 @@ export function ReviewPane(
   const patch = signal("");
   const selected = signal("");
   const activeTurnId = signal<string | undefined>(undefined);
+  const scopeMenuOpen = signal(false);
+  const turnProbes = signal<Record<string, TurnProbeState>>({});
+  const probingIds = signal<Record<string, true>>({});
+  let autoProbedThisOpen = 0;
   let epoch = 0;
   cleanup(
     observeReviewComments((id, value) => {
@@ -196,6 +248,10 @@ export function ReviewPane(
       const review = await readReview(props, turnId ? { turnId } : "detail", tree());
       if (id !== epoch) return;
       data.set(review);
+      if (turnId) {
+        const stats = summarizeReviewFiles(review.files);
+        turnProbes.set({ ...turnProbes(), [turnId]: { kind: "ready", stats } });
+      }
       draft.set(readReviewComments(key()));
       if (!turnId && props.project.alias && review.git !== false && props.host.command) {
         void readGitState(props).then(
@@ -293,6 +349,114 @@ export function ReviewPane(
   const totalDeletions = () =>
     (data()?.files ?? []).reduce((sum, f) => sum + (f.binary ? 0 : f.deletions), 0);
 
+  function probeTurnsForDropdown() {
+    if (!props.host.request || disposed) return;
+    const normalized = props.turns.map((entry, i) =>
+      normalizeTurnEntry(entry, props.turns.length - i),
+    );
+    const cached = turnProbes();
+    const inFlight = probingIds();
+    const candidates = normalized
+      .filter(
+        (t) =>
+          t.hasChanges !== false &&
+          typeof t.fileCount !== "number" &&
+          !Object.hasOwn(cached, t.id) &&
+          !Object.hasOwn(inFlight, t.id),
+      )
+      .slice(0, TURN_PROBE_BATCH);
+    if (candidates.length === 0) return;
+
+    autoProbedThisOpen += candidates.length;
+    const nextInFlight = { ...inFlight };
+    for (const candidate of candidates) nextInFlight[candidate.id] = true;
+    probingIds.set(nextInFlight);
+
+    let remainingInBatch = candidates.length;
+    const finishOne = (turnId: string) => {
+      if (disposed) return;
+      const currentInFlight = { ...probingIds() };
+      delete currentInFlight[turnId];
+      probingIds.set(currentInFlight);
+      remainingInBatch -= 1;
+      if (
+        remainingInBatch === 0 &&
+        scopeMenuOpen() &&
+        autoProbedThisOpen < TURN_PROBE_AUTO_LIMIT
+      ) {
+        probeTurnsForDropdown();
+      }
+    };
+
+    for (const candidate of candidates) {
+      void readReview(props, { turnId: candidate.id }, tree())
+        .then((review) => {
+          if (disposed) return;
+          const stats = summarizeReviewFiles(review.files);
+          turnProbes.set({ ...turnProbes(), [candidate.id]: { kind: "ready", stats } });
+        })
+        .catch((cause) => {
+          if (disposed) return;
+          const message = cause instanceof Error ? cause.message : String(cause);
+          turnProbes.set({ ...turnProbes(), [candidate.id]: { kind: "error", message } });
+        })
+        .finally(() => {
+          finishOne(candidate.id);
+        });
+    }
+  }
+
+  function retryFailedTurnProbes() {
+    const current = turnProbes();
+    const next: Record<string, TurnProbeState> = {};
+    let hadError = false;
+    for (const [id, state] of Object.entries(current)) {
+      if (state.kind === "error") {
+        hadError = true;
+      } else {
+        next[id] = state;
+      }
+    }
+    if (!hadError) return;
+    turnProbes.set(next);
+    autoProbedThisOpen = 0;
+    probeTurnsForDropdown();
+  }
+
+  function probeMoreTurns() {
+    autoProbedThisOpen = 0;
+    probeTurnsForDropdown();
+  }
+
+  function handleScopeMenuOpenChange(event: { open: boolean }) {
+    scopeMenuOpen.set(event.open);
+    if (event.open) {
+      autoProbedThisOpen = 0;
+      probeTurnsForDropdown();
+    }
+  }
+
+  function workingTreeCount(scopeValue: TreeScope): number | undefined {
+    const state = git();
+    if (state) {
+      if (scopeValue === "unstaged") return state.unstaged.length;
+      if (scopeValue === "staged") return state.staged.length;
+      return new Set([...state.unstaged, ...state.staged]).size;
+    }
+    if (!activeTurnId() && tree() === scopeValue && !loading() && !errorText()) {
+      return data()?.files.length;
+    }
+    return undefined;
+  }
+
+  function scopeLabel(scopeValue: TreeScope): string {
+    return scopeValue === "unstaged"
+      ? tr("Unstaged")
+      : scopeValue === "staged"
+        ? tr("Staged")
+        : tr("Uncommitted");
+  }
+
   return (
     <View
       testID="review.pane"
@@ -383,126 +547,376 @@ export function ReviewPane(
         </Button>
       </View>
 
-      {/* 紧凑范围与统计工具条（对齐 Electron GitPane review-toolbar） */}
+      {/* 单行统一范围选择器工具条（Option 3A：对齐 Electron GitPane） */}
       <View
         testID="review.toolbar"
-        style={{
-          paddingLeft: 10,
-          paddingRight: 10,
-          paddingTop: 6,
-          paddingBottom: 6,
-          borderBottomWidth: 1,
-          borderColor: surfacePalette(colorScheme()).border,
-          gap: 4,
-        }}
+        class="flex-row items-center justify-between gap-2 px-2.5 py-1.5 border-b border-border"
       >
-        <Scroll horizontal fadingEdgeLength={EDGE_FADE} class="h-7">
-          <View class="flex-row items-center gap-1">
-            {(["unstaged", "staged", "uncommitted"] as const).map((value) => {
-              const label =
-                value === "unstaged"
-                  ? tr("Unstaged")
-                  : value === "staged"
-                    ? tr("Staged")
-                    : tr("Uncommitted");
-              return (
-                <Button
-                  size="xs"
-                  testID={"review.scope." + value}
-                  disabled={busy()}
-                  variant={tree() === value && !activeTurnId() ? "secondary" : "ghost"}
-                  accessibilityLabel={value === "unstaged" ? tr("Unstaged changes") : label}
-                  accessibilityState={{ selected: tree() === value && !activeTurnId() }}
-                  onPress={() => {
-                    tree.set(value);
-                    void load();
-                  }}
-                >
-                  {label}
-                </Button>
-              );
-            })}
-          </View>
-        </Scroll>
-        <View class="flex-row items-center gap-1">
-          <Scroll horizontal fadingEdgeLength={EDGE_FADE} style={{ flex: 1, height: props.turns.length ? 28 : 0 }}>
-            <View class="flex-row items-center gap-1">
-              {() =>
-                props.turns.map((id, i) => {
-                  const activeTurn = data()?.turnId === id || activeTurnId() === id;
-                  const turnLabel = tr("Turn {0}", props.turns.length - i);
-                  return (
-                    <BaseButton
-                      testID={`review.scope.turn.${id}`}
-                      accessibilityLabel={turnLabel}
-                      accessibilityState={{ selected: activeTurn }}
+        {() => {
+          const scheme = colorScheme();
+          const palette = surfacePalette(scheme);
+          const currentTurnId = activeTurnId();
+          const currentTree = tree();
+          const probes = turnProbes();
+          const normalizedTurns = props.turns.map((entry, i) =>
+            normalizeTurnEntry(entry, props.turns.length - i),
+          );
+          const activeTurnEntry = currentTurnId
+            ? normalizedTurns.find((t) => t.id === currentTurnId)
+            : undefined;
+          const activeProbe = currentTurnId ? probes[currentTurnId] : undefined;
+          const activeTurnStats = currentTurnId
+            ? data()?.turnId === currentTurnId
+              ? summarizeReviewFiles(data()?.files ?? [])
+              : typeof activeTurnEntry?.fileCount === "number"
+                ? {
+                    fileCount: activeTurnEntry.fileCount,
+                    additions: activeTurnEntry.additions ?? 0,
+                    deletions: activeTurnEntry.deletions ?? 0,
+                  }
+                : activeProbe?.kind === "ready"
+                  ? activeProbe.stats
+                  : undefined
+            : undefined;
+
+          const activeWorkingCount = workingTreeCount(currentTree);
+          const triggerText = currentTurnId
+            ? activeTurnEntry?.number !== undefined
+              ? activeTurnStats && activeTurnStats.fileCount > 0
+                ? tr(
+                    "Turn {0} · {1}",
+                    activeTurnEntry.number,
+                    activeTurnStats.fileCount === 1
+                      ? tr("1 file")
+                      : tr("{0} files", activeTurnStats.fileCount),
+                  )
+                : tr("Turn {0}", activeTurnEntry.number)
+              : currentTurnId
+            : typeof activeWorkingCount === "number" && activeWorkingCount > 0
+              ? `${scopeLabel(currentTree)} (${activeWorkingCount})`
+              : scopeLabel(currentTree);
+
+          const visibleTurns = normalizedTurns.filter((t) => {
+            if (t.hasChanges === false) return false;
+            if (typeof t.fileCount === "number") return t.fileCount > 0;
+            const probed = probes[t.id];
+            return probed?.kind === "ready" && probed.stats.fileCount > 0;
+          });
+          const failedTurns = normalizedTurns.filter(
+            (t) =>
+              t.hasChanges !== false &&
+              typeof t.fileCount !== "number" &&
+              probes[t.id]?.kind === "error",
+          );
+          const unprobedTurns = normalizedTurns.filter(
+            (t) =>
+              t.hasChanges !== false &&
+              typeof t.fileCount !== "number" &&
+              !Object.hasOwn(probes, t.id),
+          );
+          const isProbing = Object.keys(probingIds()).length > 0;
+          const canProbeMore = Boolean(props.host.request) && !isProbing && unprobedTurns.length > 0;
+
+          const files = data()?.files ?? [];
+          const showStats = !loading() && !errorText() && files.length > 0;
+
+          return (
+            <>
+              <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
+                <Popover
+                  open={scopeMenuOpen()}
+                  onOpenChange={handleScopeMenuOpenChange}
+                  placement="bottom"
+                  align="start"
+                  class="w-72 p-1.5"
+                  trigger={
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      testID="review.scope.trigger"
                       disabled={busy()}
-                      onPress={() => void load(id)}
-                      style={{
-                        paddingLeft: 8,
-                        paddingRight: 8,
-                        paddingTop: 4,
-                        paddingBottom: 4,
-                        borderRadius: 999,
-                        backgroundColor: activeTurn ? navSelectedFill(colorScheme()) : "transparent",
-                      }}
+                      accessibilityLabel={tr("Change scope")}
                     >
-                      <Text
-                        style={{
-                          fontSize: tokens.typography.meta,
-                          fontWeight: activeTurn ? "500" : "400",
-                          color: activeTurn
-                            ? surfacePalette(colorScheme()).text
-                            : surfacePalette(colorScheme()).muted,
-                        }}
-                      >
-                        {turnLabel}
+                      <Text class="text-xs font-medium text-foreground truncate">
+                        {triggerText}
                       </Text>
-                    </BaseButton>
-                  );
-                })
-              }
-            </View>
-          </Scroll>
-          {() => {
-            const files = data()?.files ?? [];
-            if (loading() || errorText() || files.length === 0) return null;
-            const palette = surfacePalette(colorScheme());
-            return (
-              <View
-                testID="review.stats"
-                class="flex-row justify-end pr-1.5 items-center gap-1.5"
-              >
-                <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
-                  {files.length === 1 ? tr("1 file") : tr("{0} files", files.length)}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: tokens.typography.micro,
-                    fontWeight: "500",
-                    color: palette.successText,
-                  }}
+                      <Icon
+                        icon={ChevronDown}
+                        size={12}
+                        class={iconClassFor(scheme, "muted")}
+                      />
+                    </Button>
+                  }
                 >
-                  {`+${totalAdditions()}`}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: tokens.typography.micro,
-                    fontWeight: "500",
-                    color: palette.warningText,
-                  }}
-                >
-                  {`−${totalDeletions()}`}
-                </Text>
+                  <Scroll testID="review.scope.menu" class="max-h-72">
+                    <View class="gap-0.5">
+                      <Text class="px-2 pt-1 pb-0.5 text-[11px] font-semibold text-muted-foreground">
+                        {tr("Working Tree")}
+                      </Text>
+                      {(["unstaged", "staged", "uncommitted"] as const).map((value) => {
+                        const isSelected = !currentTurnId && currentTree === value;
+                        const count = workingTreeCount(value);
+                        const label = scopeLabel(value);
+                        return (
+                          <BaseButton
+                            testID={"review.scope." + value}
+                            disabled={busy()}
+                            accessibilityLabel={
+                              value === "unstaged" ? tr("Unstaged changes") : label
+                            }
+                            accessibilityState={{ selected: isSelected }}
+                            class={
+                              isSelected
+                                ? "w-full flex-row items-center justify-between gap-2 rounded-md px-2 py-1.5 bg-accent"
+                                : "w-full flex-row items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-muted/60"
+                            }
+                            onPress={() => {
+                              scopeMenuOpen.set(false);
+                              tree.set(value);
+                              void load();
+                            }}
+                          >
+                            <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
+                              <View class="w-3.5 items-center justify-center">
+                                {isSelected ? (
+                                  <Icon
+                                    icon={Check}
+                                    size={12}
+                                    class={iconClassFor(scheme, "default")}
+                                  />
+                                ) : null}
+                              </View>
+                              <Text class="text-xs font-medium text-foreground truncate">
+                                {label}
+                              </Text>
+                            </View>
+                            {typeof count === "number" ? (
+                              <Text class="text-[11px] text-muted-foreground">
+                                {count === 1 ? tr("1 file") : tr("{0} files", count)}
+                              </Text>
+                            ) : null}
+                          </BaseButton>
+                        );
+                      })}
+
+                      <View class="my-1 border-b border-border" />
+
+                      <Text class="px-2 pt-1 pb-0.5 text-[11px] font-semibold text-muted-foreground">
+                        {tr("Turns with changes")}
+                      </Text>
+                      {visibleTurns.length === 0 ? (
+                        isProbing ? (
+                          <Text
+                            testID="review.scope.probing"
+                            class="px-2 py-1.5 text-xs text-muted-foreground"
+                          >
+                            {tr("Checking turns…")}
+                          </Text>
+                        ) : failedTurns.length === 0 && !canProbeMore ? (
+                          <Text
+                            testID="review.scope.noTurns"
+                            class="px-2 py-1.5 text-xs text-muted-foreground"
+                          >
+                            {tr("No turns with recorded changes")}
+                          </Text>
+                        ) : null
+                      ) : (
+                        visibleTurns.map((turn) => {
+                          const isSelected =
+                            data()?.turnId === turn.id || currentTurnId === turn.id;
+                          const turnLabel = tr("Turn {0}", turn.number ?? 1);
+                          const probed = probes[turn.id];
+                          const stats =
+                            typeof turn.fileCount === "number"
+                              ? {
+                                  fileCount: turn.fileCount,
+                                  additions: turn.additions ?? 0,
+                                  deletions: turn.deletions ?? 0,
+                                }
+                              : probed?.kind === "ready"
+                                ? probed.stats
+                                : undefined;
+                          return (
+                            <BaseButton
+                              testID={`review.scope.turn.${turn.id}`}
+                              disabled={busy()}
+                              accessibilityLabel={turnLabel}
+                              accessibilityState={{ selected: isSelected }}
+                              class={
+                                isSelected
+                                  ? "w-full rounded-md px-2 py-1.5 bg-accent gap-0.5"
+                                  : "w-full rounded-md px-2 py-1.5 hover:bg-muted/60 gap-0.5"
+                              }
+                              onPress={() => {
+                                scopeMenuOpen.set(false);
+                                void load(turn.id);
+                              }}
+                            >
+                              <View class="w-full flex-row items-center justify-between gap-2">
+                                <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
+                                  <View class="w-3.5 items-center justify-center">
+                                    {isSelected ? (
+                                      <Icon
+                                        icon={Check}
+                                        size={12}
+                                        class={iconClassFor(scheme, "default")}
+                                      />
+                                    ) : null}
+                                  </View>
+                                  <Text class="text-xs font-medium text-foreground truncate">
+                                    {turnLabel}
+                                  </Text>
+                                </View>
+                                {stats ? (
+                                  <View class="flex-row items-center gap-1 shrink-0">
+                                    <Text class="text-[11px] text-muted-foreground">
+                                      {stats.fileCount === 1
+                                        ? tr("1 file")
+                                        : tr("{0} files", stats.fileCount)}
+                                    </Text>
+                                    {stats.additions > 0 || stats.deletions > 0 ? (
+                                      <>
+                                        <Text
+                                          style={{
+                                            fontSize: tokens.typography.micro,
+                                            fontWeight: "500",
+                                            color: palette.successText,
+                                          }}
+                                        >
+                                          {`+${stats.additions}`}
+                                        </Text>
+                                        <Text
+                                          style={{
+                                            fontSize: tokens.typography.micro,
+                                            fontWeight: "500",
+                                            color: palette.warningText,
+                                          }}
+                                        >
+                                          {`−${stats.deletions}`}
+                                        </Text>
+                                      </>
+                                    ) : null}
+                                  </View>
+                                ) : null}
+                              </View>
+                              {turn.prompt ? (
+                                <Text class="pl-5 text-[11px] text-muted-foreground truncate">
+                                  {turn.prompt}
+                                </Text>
+                              ) : null}
+                            </BaseButton>
+                          );
+                        })
+                      )}
+                      {isProbing && visibleTurns.length > 0 ? (
+                        <Text
+                          testID="review.scope.probing"
+                          class="px-2 py-1 text-[11px] text-muted-foreground"
+                        >
+                          {tr("Checking older turns…")}
+                        </Text>
+                      ) : null}
+                      {failedTurns.length > 0 ? (
+                        <View
+                          testID="review.scope.probeError"
+                          class="mt-1 flex-row items-center justify-between gap-2 rounded-md bg-muted/60 px-2 py-1.5"
+                        >
+                          <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
+                            <Icon
+                              icon={TriangleAlert}
+                              size={12}
+                              class={iconClassFor(scheme, "muted")}
+                            />
+                            <Text class="text-[11px] text-muted-foreground truncate">
+                              {failedTurns.length === 1
+                                ? tr("Could not check 1 turn.")
+                                : tr("Could not check {0} turns.", failedTurns.length)}
+                            </Text>
+                          </View>
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            testID="review.scope.retryProbes"
+                            disabled={isProbing}
+                            onPress={retryFailedTurnProbes}
+                          >
+                            {tr("Retry")}
+                          </Button>
+                        </View>
+                      ) : null}
+                      {canProbeMore ? (
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          testID="review.scope.probeMore"
+                          class="w-full justify-start"
+                          onPress={probeMoreTurns}
+                        >
+                          {tr("Check older turns ({0})", unprobedTurns.length)}
+                        </Button>
+                      ) : null}
+                    </View>
+                  </Scroll>
+                </Popover>
+
+                {currentTurnId ? (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    testID="review.scope.backToUnstaged"
+                    disabled={busy()}
+                    onPress={() => {
+                      tree.set("unstaged");
+                      void load();
+                    }}
+                  >
+                    {tr("Back to Unstaged")}
+                  </Button>
+                ) : null}
               </View>
-            );
-          }}
-        </View>
+
+              {showStats ? (
+                <View
+                  testID="review.stats"
+                  class="flex-row justify-end items-center gap-1.5 shrink-0"
+                >
+                  <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                    {files.length === 1 ? tr("1 file") : tr("{0} files", files.length)}
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: tokens.typography.micro,
+                      fontWeight: "500",
+                      color: palette.successText,
+                    }}
+                  >
+                    {`+${totalAdditions()}`}
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: tokens.typography.micro,
+                      fontWeight: "500",
+                      color: palette.warningText,
+                    }}
+                  >
+                    {`−${totalDeletions()}`}
+                  </Text>
+                </View>
+              ) : null}
+            </>
+          );
+        }}
       </View>
 
       {() => {
         const state = git();
-        return state ? (
+        if (!state || activeTurnId()) return null;
+        const hasWorkingTreeChanges =
+          state.unstaged.length > 0 ||
+          state.staged.length > 0 ||
+          (data()?.files.length ?? 0) > 0;
+        if (!hasWorkingTreeChanges) return null;
+        return (
           <GitActions
             state={state}
             busy={busy()}
@@ -510,7 +924,7 @@ export function ReviewPane(
             setMessage={(v) => message.set(v)}
             run={(action) => void run(action)}
           />
-        ) : null;
+        );
       }}
       {receipt() ? (
         <Text
