@@ -12,6 +12,8 @@ export function BrowserSlot(props: {
   focusGuard: WindowFocusGuard;
   transport?: DomainTransport;
   onMount?(): void;
+  reveal(): void;
+  preparePick?: Parameters<typeof BrowserWorkbench>[0]["preparePick"];
   observer?(ctx: SlotContext, handle: ManagedSlotContext): void;
 }) {
   // The transport has a project/generation lease. The window owns the pool,
@@ -49,6 +51,12 @@ export function BrowserSlot(props: {
   cleanup(() => managed?.dispose());
   return (
     <BrowserWorkbench
+      currentProject={props.projectId}
+      serviceGeneration={props.serviceGeneration}
+      composing={() => props.focusGuard.isComposing()}
+      reveal={props.reveal}
+      preparePick={props.preparePick}
+      transport={props.transport}
       context={context}
       visible={props.visible}
       port={nativeBrowserPort}

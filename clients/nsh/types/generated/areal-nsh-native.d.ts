@@ -182,8 +182,6 @@ export declare class SessionBridge {
   static browserReleaseSlot(token: string, generation: number): void;
   /** 在 AppKit 主队列按请求标识、视图代际及期限执行浏览器操作。 */
   static browserSlotCommand(request: string): Promise<string>;
-  /** 后台核验本代 JPEG/PNG，返回含 CSS viewport 的帧头，像素由调用方按订阅生命周期持有。 */
-  static browserFrame(bytes: Uint8Array, subscription: string, last: number): Promise<string | null>;
   /** 仅允许本机设置控制请求，不回传包含请求参数的错误信息。 */
   static localSettings(host: string, generation: string, connection: string, method: string, params: string): Promise<string>;
   /** 发现同用户 Host 并无状态签发本次连接的单次票据。 */

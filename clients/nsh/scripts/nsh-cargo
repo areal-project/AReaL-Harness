@@ -43,6 +43,7 @@ retarget_generated(manifest.parent, platform_source)
 if args[:1] == ["build"]:
     from nsh_test_cache import (
         acquire_local_cargo_slot,
+        acquire_target_build_lock,
         enforce_shared_target_dir,
         prepare_miss_build_env,
         run_cached_build,
@@ -65,9 +66,10 @@ if args[:1] == ["build"]:
 if not ((identity or record) and args[:1] == ["build"]
         and re.fullmatch(r"nsh-app-[\w-]+-(describe|test|macos-host)", package)):
     if args[:1] == ["build"]:
-        with acquire_local_cargo_slot(root, os.environ):
-            build_env = prepare_miss_build_env(os.environ, root)
-            sys.exit(sp.run(cargo + args, env=build_env).returncode)
+        with acquire_target_build_lock(root, os.environ):
+            with acquire_local_cargo_slot(root, os.environ):
+                build_env = prepare_miss_build_env(os.environ, root)
+                sys.exit(sp.run(cargo + args, env=build_env).returncode)
     os.execvp("cargo", cargo + args)
 
 
@@ -92,9 +94,10 @@ if record and package.endswith("-describe"):
             "-C", f"metadata={time.time_ns()}"]
 else:
     args.append("--message-format=json-render-diagnostics")
-with acquire_local_cargo_slot(root, os.environ):
-    build_env = prepare_miss_build_env(os.environ, root)
-    result = sp.run(cargo + args, env=build_env, stdout=sp.PIPE)
+with acquire_target_build_lock(root, os.environ):
+    with acquire_local_cargo_slot(root, os.environ):
+        build_env = prepare_miss_build_env(os.environ, root)
+        result = sp.run(cargo + args, env=build_env, stdout=sp.PIPE)
 if result.returncode:
     sys.exit(result.returncode)
 messages = [json.loads(line) for line in result.stdout.splitlines() if line.startswith(b"{")]

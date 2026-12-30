@@ -9,7 +9,7 @@ import {
 } from "../components/settings-kit";
 import { SETTINGS_CONTENT_MAX_WIDTH, SETTINGS_NAV_WIDTH } from "../ui-kit/design";
 import { WindowFocusGuard } from "../shared/focusGuard";
-import { BrowserPane } from "../features/browser/BrowserPane";
+import { NativeBrowserFixture } from "./NativeBrowserFixture";
 import { SidePane } from "../features/side/SidePane";
 import { TerminalPane } from "../features/terminal/TerminalPane";
 import type { ShellHostAdapter } from "../features/chat/types";
@@ -137,7 +137,7 @@ mount(() => {
             );
           }
           if (tab === "browser") {
-            return <BrowserPane close={() => {}} />;
+            return <NativeBrowserFixture />;
           }
           return (
             <TerminalPane

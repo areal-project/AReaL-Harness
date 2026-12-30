@@ -5,7 +5,6 @@ import { hostDiagnosticText, statusText, tr, uiLocale } from "../shared/i18n";
 import { restartConnectedHost } from "./hostRestart";
 import type { StopDiagnostic } from "../shared/stopDiagnostic";
 import { BrowserSlot } from "./BrowserSlot";
-import type { BrowserPane, BrowserPaneObserver } from "../features/browser/BrowserPane";
 import { applyThreadDraftMutation, receiveCreatedDraft } from "../features/chat/drafts";
 import type { DeferredMessage, PendingSend, ThreadDraftMutation } from "../features/chat/types";
 import { LOWERCASE_UUID_PATTERN } from "../shared/commandIdentity";
@@ -215,7 +214,8 @@ export type ShellSlotProps = {
   active: { projectId: string; threadId: string } | null;
   select(target: { projectId: string; threadId: string }): void;
 };
-export type AppShellBrowserObserver = BrowserPaneObserver & {
+export type AppShellBrowserObserver = {
+  onPaneReady?: () => void;
   onShellControlsReady?: (controls: {
     openBrowser: () => void;
     closeBrowser: () => void;
@@ -263,7 +263,7 @@ export type AppShellProps = {
       "sidebar" | "diff" | "surfaces",
       (props: ShellSlotProps) => ReturnType<typeof ChatFeature>
     >
-  > & { chat?: typeof ChatFeature; browser?: typeof BrowserPane };
+  > & { chat?: typeof ChatFeature };
   adapter: ShellHostAdapter;
   demo: boolean;
   pickUploads?: () => Promise<string>;
@@ -508,6 +508,9 @@ export function createThreadPersistenceStore(
       const prev = ensureDraftChain(key, projectId, threadId);
       // 无论组件是否已卸载，所有正文/附件/引用变更都串联在按线程持久链上，合并完再落盘。
       const next = prev.then(async (current) => {
+        if (mutation.kind === "set_attachments" && mutation.current && !mutation.current()) {
+          return current ?? {text:"", revision:0};
+        }
         const updated = applyThreadDraftMutation(current, mutation);
         // 发送前必须先持久化原命令号，失败时保持原稿和串行链可用。
         if (
@@ -525,10 +528,9 @@ export function createThreadPersistenceStore(
         memoryDrafts.set(key, updated);
         return updated;
       });
-      draftChains.set(
-        key,
-        next.catch(() => prev),
-      );
+      const tail = next.catch(() => prev);
+      draftChains.set(key, tail);
+      void tail.then(() => { if (draftChains.get(key) === tail) draftChains.delete(key); });
       return track(next);
     },
   };
@@ -621,15 +623,7 @@ export function AppShell(props: AppShellProps) {
   };
   const rawError = signal("");
   const detailsOpen = signal<string[]>([]);
-  const LegacyPane = props.slots?.browser;
-  const browserSession = signal("");
   const browserProviderEffective = signal<BrowserProviderEffective | null>(null);
-  const activeRouteABrowser = () => {
-    const target = active();
-    return target && browserSession()
-      ? host.browser?.(target.projectId, target.threadId)
-      : undefined;
-  };
   const syncActiveThreadGuard = (threadKey: string | null) =>
     threadKey ? focusGuard.setActiveThread(threadKey) : focusGuard.invalidateThread();
   // 按主线程持有跨面板 SideParentOwner（保存选中态、New 模式与可管理 V2 列表），卸载面板/重连均不丢 V2 结果。
@@ -760,52 +754,10 @@ export function AppShell(props: AppShellProps) {
   let confirmedFork: { target: Target; nav: number; serviceGeneration: string } | undefined;
   let nextChatInstanceId = 0;
   let activeChatInstanceId = 0;
-  let activateBrowser: (() => Promise<boolean>) | undefined;
-  let browserActivation: Promise<boolean> | undefined;
-  const browserConnecting = signal(false);
-  const browserActivationError = signal("");
-  let reopenForBrowser = 0;
-  async function showBrowser() {
+  let composerMountGen = 0;
+  function showBrowser() {
     inspectorMode.set("browser");
     inspectorOpen.set(true);
-    if (!LegacyPane || activeRouteABrowser() || browserActivation) return;
-    if (!activateBrowser) {
-      browserActivationError.set(tr("Could not open this conversation."));
-      return;
-    }
-    browserActivationError.set("");
-    if (reopenForBrowser === activeChatInstanceId) {
-      // 首次打开失败时没有可激活的会话。用户重试才重新挂载原会话。
-      const target = active();
-      reopenForBrowser = 0;
-      chatOpenNonce.update(n => n + 1);
-      await Promise.resolve();
-      if (target !== active() || !browserOpen() || !inspectorOpen() || !activateBrowser || browserActivation) return;
-    }
-    const pending = activateBrowser();
-    browserActivation = pending;
-    browserConnecting.set(true);
-    try {
-      const live = await pending;
-      if (browserActivation === pending && !activeRouteABrowser()) {
-        if (!live) reopenForBrowser = activeChatInstanceId;
-        browserActivationError.set(live ? tr("Browser unavailable") : tr("Could not open this conversation."));
-      }
-    } catch (error) {
-      if (browserActivation !== pending) return;
-      const reason = error instanceof Error ? error.message : "";
-      if (reason === "session.open/LIVE_UNAVAILABLE") {
-        reopenForBrowser = activeChatInstanceId;
-        browserActivationError.set(tr("The project service is unavailable."));
-      } else {
-        browserActivationError.set(reason.split("/").pop() || tr("Could not open this conversation."));
-      }
-    } finally {
-      if (browserActivation === pending) {
-        browserActivation = undefined;
-        browserConnecting.set(false);
-      }
-    }
   }
   // 仅绑定于当前仍存活且已通过 ChatFeature.onSessionOpened 安装成功的实例；卸载或进入主槽时立即失效。
   let openedThreadIdentity: {
@@ -879,7 +831,6 @@ export function AppShell(props: AppShellProps) {
     if (!active() || keyOf(active()!) !== keyOf(target)) {
       openedThreadIdentity = null;
       turns.set([]);
-      browserSession.set("");
       swarm.reply.set(undefined);
       swarm.error.set("");
       active.set(target);
@@ -1760,7 +1711,6 @@ export function AppShell(props: AppShellProps) {
           projects.set(rows);
           // 轨迹页等外部入口切换项目代际时，旧会话仍需重新订阅。仅标题、排序等变化不影响会话。
           if (shouldReopenChat) {
-            browserSession.set("");
             chatOpenNonce.set(untracked(chatOpenNonce) + 1);
           }
           if (targetLost) {
@@ -1857,7 +1807,6 @@ export function AppShell(props: AppShellProps) {
       missing.set([]);
       diagnostic.set({ diagnostic: tr("Host disconnected or stopped.") });
       terminalOpen.set(false);
-      browserSession.set("");
       browserProviderEffective.set(null);
       if (untracked(browserOpen)) {
         inspectorOpen.set(false);
@@ -1939,7 +1888,7 @@ export function AppShell(props: AppShellProps) {
 
   const selectWorkbenchMode = (mode: RightWorkbenchMode) => {
     if (mode === "browser") {
-      void showBrowser();
+      showBrowser();
       return;
     }
     inspectorMode.set(mode);
@@ -1979,7 +1928,6 @@ export function AppShell(props: AppShellProps) {
   const retainedOwner = signal("");
   const mountedFiles = signal(false);
   const mountedChanges = signal(false);
-  const mountedBrowser = signal(false);
   const mountedSide = signal(false);
   const mountedSwarm = signal(false);
   const mountedPluginTabs = signal<ReadonlySet<string>>(new Set());
@@ -2204,7 +2152,6 @@ export function AppShell(props: AppShellProps) {
   const resetMountedTabs = () => {
     mountedFiles.set(false);
     mountedChanges.set(false);
-    mountedBrowser.set(false);
     mountedSide.set(false);
     mountedSwarm.set(false);
   };
@@ -2215,7 +2162,6 @@ export function AppShell(props: AppShellProps) {
   const markTabMounted = (mode: RightWorkbenchMode) => {
     if (mode === "files") mountedFiles.set(true);
     else if (mode === "changes") mountedChanges.set(true);
-    else if (mode === "browser") mountedBrowser.set(true);
     else if (mode === "side") mountedSide.set(true);
     else if (mode === "swarm") mountedSwarm.set(true);
     else if (mode.startsWith("plugin:")) {
@@ -3237,10 +3183,8 @@ export function AppShell(props: AppShellProps) {
               }
               projectId={target.projectId}
               threadId={target.threadId}
-              onBrowserActivationReady={(activate) => {
-                if (activeChatInstanceId === chatInstanceId) activateBrowser = activate;
-              }}
               onComposerObserver={(handle) => {
+                if (activeChatInstanceId === chatInstanceId) composerMountGen++;
                 if (handle && activeChatInstanceId === chatInstanceId)
                   activeComposer = { instance: chatInstanceId, key: keyOf(target), handle };
                 else if (!handle && activeComposer?.instance === chatInstanceId)
@@ -3254,10 +3198,6 @@ export function AppShell(props: AppShellProps) {
                 if (activeChatInstanceId === chatInstanceId) {
                   openedThreadKey.set("");
                   activeChatInstanceId = 0;
-                  activateBrowser = undefined;
-                  browserActivation = undefined;
-                  browserActivationError.set("");
-                  browserConnecting.set(false);
                 }
               }}
               onSessionOpened={(res) => {
@@ -3266,7 +3206,6 @@ export function AppShell(props: AppShellProps) {
                   activeChatInstanceId === chatInstanceId &&
                   surfaceOwner() === "chat"
                 ) {
-                  browserSession.set(res.ok ? res.subscriptionId ?? "" : "");
                   openedThreadKey.set(
                     res.ok ? keyOf({ projectId: res.projectId, threadId: res.threadId }) : "",
                   );
@@ -3636,91 +3575,29 @@ export function AppShell(props: AppShellProps) {
                     );
                   }}
                 </View>
-                {LegacyPane ? (
-                <View
-                  testID="workbench.slot.browser"
-                  class="flex-1 min-h-0"
-                  classList={{ hidden: inspectorMode() !== "browser" }}
-                >
-                  {() => {
-                    const scope = retainedOwner();
-                    if (!scope || !mountedBrowser()) return null;
-                    // 仅从冻结选区取得引用位置，捕获后视口会清空选区。
-                    return (
-                      <LegacyPane
-                        active={() => inspectorOpen() && browserOpen() && retainedOwner() === scope}
-                        browser={activeRouteABrowser()}
-                        prepareCitation={(vp) => {
-                          const owner = activeComposer;
-                          if (
-                            !owner ||
-                            owner.instance !== activeChatInstanceId ||
-                            owner.key !== keyOf(vp.target) ||
-                            activeRouteABrowser() !== vp
-                          ) {
-                            return;
-                          }
-                          const rect = vp.view.picture?.rect;
-                          if (!rect) return;
-                          const location = vp.view.navigation?.url;
-                          let source: string | undefined;
-                          if (location) {
-                            try {
-                              const page = new URL(location);
-                              if (page.protocol === "http:" || page.protocol === "https:") {
-                                source = (page.origin + page.pathname).slice(0, 2048);
-                              }
-                            } catch {
-                              /* 无有效地址时仍可引用捕获的区域。 */
-                            }
-                          }
-                          const citation = {
-                            source,
-                            rect: rect.x + "," + rect.y + " " + rect.width + "×" + rect.height,
-                          };
-                          return (uri) =>
-                            activeComposer === owner &&
-                            owner.instance === activeChatInstanceId &&
-                            activeRouteABrowser() === vp &&
-                            owner.handle.attachBrowserElement(uri, citation);
-                        }}
-                        conversationKey={active() ? keyOf(active()!) : ""}
-                        activationError={browserActivationError()}
-                        connecting={browserConnecting()}
-                        onReconnect={() => void showBrowser()}
-                        providerEffective={browserProviderEffective()}
-                        onRestartHostWhenIdle={
-                          host.authority?.()?.capabilities.canRestartHostWhenIdle
-                            ? () => void restartHostWhenIdle()
-                            : undefined
-                        }
-                        close={closeWorkbench}
-                        observer={props.browserObserver}
-                        onFocusAreaChange={(area) => focusGuard.setFirstResponder(area)}
-                        onCloseFocusReturn={() => {
-                          // 仅在 Find / Palette 未激活时回焦输入框，绝不强行抹除 Find 第一响应者。
-                          const currentResponder = focusGuard.getFirstResponder();
-                          if (currentResponder !== "find" && currentResponder !== "palette") {
-                            requestComposerFocus(focusGuard.captureToken());
-                          }
-                        }}
-                      />
-                    );
+                <BrowserSlot
+                  reveal={showBrowser}
+                  preparePick={() => {
+                    const owner = activeComposer, target = active(), mount = composerMountGen;
+                    if (!owner || !target || owner.key !== keyOf(target) || owner.instance !== activeChatInstanceId) return;
+                    return async (png, citation, viewCurrent) => {
+                      const current = () => viewCurrent() && mount === composerMountGen && activeComposer === owner &&
+                        activeChatInstanceId === owner.instance && !!active() && owner.key === keyOf(active()!);
+                      if (!current()) return false;
+                      const { x, y, width, height } = citation.rect;
+                      const rect = [Math.max(0, Math.floor(x)), Math.max(0, Math.floor(y))].join(",") +
+                        " " + Math.ceil(width) + "×" + Math.ceil(height);
+                      return await owner.handle.attachBrowserPick?.(png, { ...citation, rect }, current) ?? false;
+                    };
                   }}
-                </View>
-                ) : (
-                  <BrowserSlot
-                    projectId={() => active()?.projectId ?? null}
-                    serviceGeneration={currentSlotServiceGeneration}
-                    visible={() => inspectorOpen() && browserOpen() && surfaceOwner() === "chat" && !draftTarget()}
-                    focusGuard={focusGuard}
-                    transport={host.domainTransport}
-                    observer={props.slotObserver?.onSlotContextCreated}
-                    onMount={() => props.browserObserver?.onPaneReady?.({
-                      triggerClose: closeWorkbench, getViewport: () => undefined, getInputAdapter: () => null,
-                    })}
-                  />
-                )}
+                  projectId={() => active()?.projectId ?? null}
+                  serviceGeneration={currentSlotServiceGeneration}
+                  visible={() => inspectorOpen() && browserOpen() && surfaceOwner() === "chat" && !draftTarget()}
+                  focusGuard={focusGuard}
+                  transport={host.domainTransport}
+                  observer={props.slotObserver?.onSlotContextCreated}
+                  onMount={props.browserObserver?.onPaneReady}
+                />
                 <View
                   testID="workbench.slot.side"
                   class="flex-1 min-h-0"

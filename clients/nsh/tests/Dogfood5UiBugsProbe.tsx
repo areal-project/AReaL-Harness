@@ -2,8 +2,7 @@ import { host, mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "nsh-longbridge";
 import { AppShell } from "../app-shell/AppShell";
-import { BrowserPane } from "../features/browser/BrowserPane";
-import { Viewport, type Request } from "../features/browser/viewport";
+import { NativeBrowserFixture } from "./NativeBrowserFixture";
 import { ComposerQueueBar } from "../features/chat/ComposerQueueBar";
 import type { Edit, Queue } from "../features/chat/composer/controller";
 import type { ShellHostAdapter } from "../features/chat/types";
@@ -11,7 +10,6 @@ import { Sidebar } from "../features/sidebar/Sidebar";
 import type { Group } from "../features/sidebar/index";
 import { uiLocale } from "../shared/i18n";
 import { createProductionAdapter } from "./visual/ProductionMatrixApp";
-import type { BrowserRuntimeStatus } from "../../client-ts/generated/host-protocol";
 
 function readScene(): string {
   return String(host.params?.scene ?? "browser-clean");
@@ -19,49 +17,10 @@ function readScene(): string {
 
 function BrowserCleanScene() {
   uiLocale.set("en");
-  const statusWithOlderVersion: BrowserRuntimeStatus = {
-    phase: "ready",
-    version: "136.0.0",
-    digest: "sha256:current-v2",
-    canManage: true,
-    installedVersions: [
-      { digest: "sha256:current-v2", version: "136.0.0", expandedBytes: 420_000_000 },
-      { digest: "sha256:older-v1", version: "135.0.0", expandedBytes: 410_000_000 },
-    ],
-    expandedBytes: 830_000_000,
-    bytes: 0,
-    received: 0,
-    restartRequired: false,
-    schedulePreflight: false,
-  };
-  const rpc: Request = async <T,>(method: string) => {
-    if (method === "browser.runtime.status") return statusWithOlderVersion as T;
-    if (method === "browser.provider.status") {
-      return {
-        configured: "builtin",
-        effective: "builtin",
-        agentToolsEnabled: true,
-        manualPreviewAvailable: true,
-        diskConfigInvalid: false,
-        restartRequired: false,
-      } as T;
-    }
-    throw new Error(`Unexpected browser RPC: ${method}`);
-  };
-  const viewport = new Viewport(
-    { projectId: "proj-areal", serviceGeneration: "svc-1", threadId: "thread-1" },
-    rpc,
-    undefined,
-    undefined,
-    true,
-    false,
-    undefined,
-    true,
-  );
   return (
     <View class="flex-1 bg-background p-4">
       <View class="flex-1 w-[460px] border border-border rounded-lg overflow-hidden">
-        <BrowserPane browser={viewport} close={() => {}} />
+        <NativeBrowserFixture />
       </View>
     </View>
   );

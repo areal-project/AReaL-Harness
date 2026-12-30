@@ -135,6 +135,7 @@ import type {
 import { ExistingThreadWorkflow } from "./workflows";
 
 export type ChatComposerHandle = {
+  attachBrowserPick?: (png: string, citation: NonNullable<Attachment["browserCitation"]>, current: () => boolean) => Promise<boolean>;
   attachBrowserElement: (url: string, citation: NonNullable<Attachment["browserCitation"]>) => boolean;
   setDraft: (text: string) => void;
   pasteText: (text: string) => void;
@@ -203,7 +204,6 @@ export type ChatFeatureProps = {
   onAnchorChange?: (anchor: Anchor) => void;
   restoreAnchor?: (Anchor & { threadId: string }) | null;
   initialDraft?: string;
-  onBrowserActivationReady?: (activate: () => Promise<boolean>) => void;
   onComposerObserver?: (handle: ChatComposerHandle | null) => void;
   /** 当本次会话打开完成或失败时回报实际权威三元组，供外层结算点击回跳回执。 */
   onSessionOpened?: (result: {
@@ -1040,15 +1040,6 @@ export function ChatFeature(props: ChatFeatureProps) {
       catalog: currentCatalog(),
       usage: usageState(),
     });
-  });
-  props.onBrowserActivationReady?.(async () => {
-    if (disposed) return false;
-    await restored;
-    if (disposed) return false;
-    const live = await workflow.ensureLive(syncSnapshot);
-    if (!live || disposed) return false;
-    publishOpened();
-    return true;
   });
   // 冷历史激活后订阅和 Composer 会同时换代，不能在 await 前捕获旧 Composer。
   const liveComposer = async () => {
@@ -1963,7 +1954,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     const filesToSend = attachments().map(({ browserCitation, ...file }) => {
       if (browserCitation) {
         const block = browserCitationPrefix +
-          JSON.stringify({ image: file.url, source: browserCitation.source, rect: browserCitation.rect });
+          JSON.stringify({ image: file.url, source: browserCitation.source, rect: browserCitation.rect, snippet:browserCitation.snippet, rules:browserCitation.rules });
         if (!text.includes(block)) citations.push(block);
       }
       return file;
@@ -2500,6 +2491,20 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
 
   props.onComposerObserver?.({
+    async attachBrowserPick(png, browserCitation, current) {
+      const actions = workflow.actions();
+      const live = () => !disposed && current() && !sendBlocked() && !composer.snapshot().isComposing && fileCount() < MAX_ATTACHMENTS;
+      if (!actions || !live() || !png.startsWith("iVBOR") || png.length > 4*1024*1024) return false;
+      const chunks: string[] = [];
+      for (let i=0; i<png.length; i+=131072) chunks.push(png.slice(i,i+131072));
+      const sizeBytes = png.length / 4 * 3 - (png.endsWith("==") ? 2 : png.endsWith("=") ? 1 : 0);
+      const uploaded = await actions.upload({ type:"image", name:"element.png", mimeType:"image/png", chunks, sizeBytes });
+      if (!live()) return false;
+      const next = [...attachments(), { ...uploaded, name:tr("⌖ Untrusted element · {0}", browserCitation.rect), browserCitation }];
+      if (!props.store?.mutateDraft) { saveFiles(next); return true; }
+      await commitDraftMutation({kind:"set_attachments",attachments:next,current},composer.snapshot().draft);
+      return !disposed && current();
+    },
     attachBrowserElement: (url, browserCitation) => {
       if (sendBlocked() || composer.snapshot().isComposing || !/^areal:\/\/blob\/[0-9a-f]{64}$/.test(url))
         return false;

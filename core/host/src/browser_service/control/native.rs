@@ -1,4 +1,5 @@
 use super::*;
+mod nsh;
 use router::NativePage;
 use tokio::sync::mpsc;
 
@@ -82,6 +83,11 @@ impl NativePage {
         params: &Value,
         current: impl Fn() -> bool,
     ) -> Result<Value> {
+        let router::Transport::V1(events) = &self.transport else {
+            return self
+                .nsh_tool(host, generation, lease, method, params, current)
+                .await;
+        };
         ensure!(
             self.alive()
                 && self.lease.borrow().as_deref() == Some(lease)
@@ -139,7 +145,7 @@ impl NativePage {
             event.to_string().len() < crate::wire::MAX_FRAME && current(),
             "STALE_GENERATION"
         );
-        self.events
+        events
             .try_send(event)
             .map_err(|_| anyhow::anyhow!("PROVIDER_LOST"))?;
         self.inflight.replace(Some((exec, tx)));

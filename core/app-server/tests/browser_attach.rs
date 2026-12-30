@@ -496,6 +496,9 @@ async fn connected(url: &str) -> Socket {
     connected_with(url, "desktop-owner-test-token-1234567890").await
 }
 async fn connected_with(url: &str, token: &str) -> Socket {
+    client(url, token, false).await
+}
+async fn client(url: &str, token: &str, negotiate: bool) -> Socket {
     let mut request = url.into_client_request().unwrap();
     request
         .headers_mut()
@@ -510,7 +513,13 @@ async fn connected_with(url: &str, token: &str) -> Socket {
     assert!(reply.get("result").is_some(), "{reply}");
     socket
         .send(Wire::Text(
-            json!({"method":"initialized"}).to_string().into(),
+            if negotiate {
+                json!({"method":"initialized","params":{"toolCallbackItemId":true}})
+            } else {
+                json!({"method":"initialized"})
+            }
+            .to_string()
+            .into(),
         ))
         .await
         .unwrap();
@@ -1001,3 +1010,88 @@ async fn browser_attach_conflict_reports_typed_rejected_outcome() {
     task.await.unwrap().unwrap();
 }
 mod swarm;
+
+#[tokio::test]
+async fn first_describe_requires_thread_attestation_and_honors_explicit_rules() {
+    for rule in ["native", "legacy", "ask", "deny"] {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(dir.path(), Arc::new(ModelFixture), Limits::default()).unwrap();
+        let mut policy = engine.permission_config();
+        match rule {
+            "deny" => policy.deny.push("browser_v1".into()),
+            "ask" => policy.ask.push("browser_v1".into()),
+            _ => {}
+        }
+        engine.set_permissions(policy, None).unwrap();
+        let (url, stop, task) = server(engine.clone()).await;
+        let mut owner = client(&url, "desktop-owner-test-token-1234567890", true).await;
+        let thread = call(&mut owner, "thread/start", json!({"cwd":"/workspace"})).await;
+        let id = thread["result"]["thread"]["id"].as_str().unwrap();
+        let attached = call(
+            &mut owner,
+            "areal/thread/tools/attach",
+            attach(id, "discovery", 0),
+        )
+        .await;
+        assert_eq!(attached["result"]["threadId"], id);
+        engine.start(id, vec![Input::text("read")]).await.unwrap();
+        let mut prepared = false;
+        loop {
+            let msg = next(&mut owner).await;
+            match msg["method"].as_str() {
+                Some("areal/browser/prepare") => {
+                    assert!(!prepared && rule != "deny");
+                    prepared = true;
+                    let p = &msg["params"];
+                    assert_eq!(p["threadId"], id);
+                    assert!(p.get("discoverProvider").is_none() && p.get("itemId").is_none());
+                    let plan = if rule == "legacy" {
+                        json!({"providerKind":"legacy_browser","skipPlanToken":true})
+                    } else {
+                        json!({"providerKind":"native_webview","preparedActionId":"single-use","fingerprint":"f",
+                            "pageId":"page","browserHostId":"host","hostGeneration":p["hostGeneration"],
+                            "pageGeneration":1,"controlEpoch":1,"operation":"describe","canonicalOp":"describe",
+                            "origin":"about:blank","currentOrigin":"about:blank","resolvedTargetOrigin":"about:blank",
+                            "parameters":{}})
+                    };
+                    owner
+                        .send(Wire::Text(
+                            json!({"id":msg["id"],"result":plan}).to_string().into(),
+                        ))
+                        .await
+                        .unwrap();
+                    if matches!(rule, "ask" | "legacy") {
+                        let req = approved_browser_call(&mut owner).await;
+                        assert_eq!(req["params"]["browserApproval"].is_object(), rule == "ask");
+                        finish_discovery(&mut owner, &req).await;
+                        break;
+                    }
+                }
+                Some("areal/interaction/requested") => panic!("unexpected prompt for {rule}"),
+                Some("item/tool/call") => {
+                    assert!(prepared && rule == "native");
+                    assert_eq!(
+                        msg["params"]["browserApproval"]["plan"]["preparedActionId"],
+                        "single-use"
+                    );
+                    finish_discovery(&mut owner, &msg).await;
+                    break;
+                }
+                Some("turn/completed") => {
+                    assert_eq!(rule, "deny");
+                    assert!(!prepared);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        engine.wait(id).await.unwrap();
+        owner.close(None).await.unwrap();
+        stop.cancel();
+        task.await.unwrap().unwrap();
+        engine.shutdown().await;
+    }
+}
+async fn finish_discovery(owner: &mut Socket, req: &Value) {
+    owner.send(Wire::Text(json!({"id":req["id"],"result":{"success":true,"contentItems":[{"type":"inputText","text":"page"}]}}).to_string().into())).await.unwrap();
+}
