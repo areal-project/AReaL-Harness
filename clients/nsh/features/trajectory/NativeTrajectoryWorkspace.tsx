@@ -85,7 +85,7 @@ export function NativeTrajectoryWorkspace(props: WorkspaceProps) {
                         role="button"
                         focusable
                         class="h-full w-1"
-                        accessibilityLabel={t("resizeInspector")}
+                        accessibilityLabel={t("resizeInspector") + " (←/→)"}
                         onPress={(e) => {
                             if (e.clickCount > 1) resize(390);
                         }}

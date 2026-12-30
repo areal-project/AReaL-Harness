@@ -265,10 +265,11 @@ export function trajectoryController(props: WorkspaceProps) {
     const record = projection().recordsById.get(id);
     if (!agent && !record) return;
     if (agent) sort.set("chronological");
-    if (matches() && (agent || !matches()?.has(id))) {
-      filter.set("all");
-      query.set("");
-    }
+    const visible = matches();
+    let keepFilter = !visible || (!agent && visible.has(id));
+    const hasMatch = (node: TraceNode): boolean =>
+      projection().allRecords.some((r) => r.node === node && visible?.has(r.id)) ||
+      node.children.some((child) => child.nodes.some(hasMatch));
     const turns = new Set(collapsedTurns()),
       calls = new Set(collapsedCalls()),
       agents = new Map(openAgents());
@@ -284,6 +285,7 @@ export function trajectoryController(props: WorkspaceProps) {
       for (const child of node.children) {
         const key = child.execution.executionId;
         if ((agent && key === id) || child.nodes.some(visit)) {
+          if (agent && key === id && visible) keepFilter = child.nodes.some(hasMatch);
           agents.set(key, true);
           show(
             projection().allRecords.find(
@@ -297,6 +299,10 @@ export function trajectoryController(props: WorkspaceProps) {
       return false;
     };
     visit(tree());
+    if (!keepFilter) {
+      filter.set("all");
+      query.set("");
+    }
     collapsedTurns.set(turns);
     collapsedCalls.set(calls);
     openAgents.set(agents);

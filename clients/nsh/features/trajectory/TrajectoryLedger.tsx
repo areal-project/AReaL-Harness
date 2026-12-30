@@ -1,6 +1,7 @@
 import {
     computed,
     effect,
+    keymap,
     List,
     signal,
     Text,
@@ -205,18 +206,29 @@ export function TrajectoryLedger(p: { state: Trajectory }) {
     });
     function move(id: string, delta: number) {
         const items = rows();
-        for (
-            let i = items.findIndex((r) => r.key === "record:" + id) + delta;
-            i >= 0 && i < items.length;
-            i += delta
-        ) {
+        const index = items.findIndex((r) => r.key === "record:" + id);
+        if (index < 0) return;
+        for (let i = index + delta; i >= 0 && i < items.length; i += delta) {
             const row = items[i];
             if (row.type === "record") {
-                s.reveal(row.record.id);
+                // These two rows are already visible. Rebuilding the expansion maps would
+                // recycle the newly focused row before the next keyboard event.
+                s.selection.set({ type: "record", id: row.record.id });
+                s.focus.set({ key: row.key });
                 return;
             }
         }
     }
+    // macOS pointer clicks do not give the row keyboard focus. Keep traversal
+    // scoped to an inspected record and leave text editing and popovers alone.
+    effect(() => {
+        const target = s.selected();
+        if (target?.type !== "record") return;
+        return keymap.bind(
+            { up: () => move(target.id, -1), down: () => move(target.id, 1) },
+            { when: "notEditing" },
+        );
+    });
     function render(line: Line) {
         if (line.type === "note")
             return (
@@ -408,10 +420,6 @@ export function TrajectoryLedger(p: { state: Trajectory }) {
                     testID={"trace.row." + r.id}
                     class="flex-1 min-w-0 flex-row items-center gap-2 h-[31px] pr-2 focus:bg-nav-selected"
                     accessibilityLabel={r.kind.toUpperCase() + " " + text}
-                    onKeyDown={(e) => {
-                        if (e.key === "ArrowDown" || e.key === "ArrowUp")
-                            move(r.id, e.key === "ArrowDown" ? 1 : -1);
-                    }}
                     onPress={(e) => {
                         if (e.clickCount > 1 && s.sort() !== "duration") {
                             if (s.collapsedTurns().has(r.turnKey)) toggle(true, r.turnKey);
