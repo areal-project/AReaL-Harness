@@ -126,6 +126,13 @@ async fn nsh_browser_parent_isolation_lazy_acquisition_and_shared_project_legacy
         let router=&host.browsers().router;
         admit(&host,&a.id,"a");admit(&host,&a.id,"b");admit(&host,"legacy","l");
         assert!(matches!(router.bound("project","g","l"),Some(HostChromium)));
+        let NativeWebView(bound)=router.bound("project","g","a").unwrap() else{panic!()};
+        // Deferred dispatch has only a command UUID. A second window has its own channel.
+        for caller in [uuid(), b.id.clone()] {
+            let NativeWebView(followup)=router.choose("project","g",Some("a"),&caller).unwrap() else{panic!()};
+            assert!(Rc::ptr_eq(&followup,&bound));
+            assert_eq!(followup.connection,a.id);
+        }
         let mut legacy=call("describe",json!({}));
         legacy.as_object_mut().unwrap().remove("itemId");
         let skip=host.browsers().tool(&host,"project","lease",PREPARE,&legacy).await.unwrap();

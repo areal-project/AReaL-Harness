@@ -359,7 +359,9 @@ impl Router {
                 && page.alive()
             {
                 ensure!(
-                    page.parent == connection && page.enabled(self),
+                    page.enabled(self)
+                        && (matches!(page.transport, Transport::Nsh { .. })
+                            || page.parent == connection),
                     "STALE_EPOCH"
                 );
             }
