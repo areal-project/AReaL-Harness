@@ -52,6 +52,7 @@ pub struct Request {
 
 #[cfg(test)]
 thread_local! {
+    pub(crate) static INTERRUPT_HANDOVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static TEST_HANDOVER_LAUNCH_ARGS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -308,6 +309,7 @@ async fn run(
             )
         );
     }
+    let pending_ids: Vec<_> = pending.iter().map(|item| item.request_id).collect();
     let items = if let Some(item) = requested.clone() {
         vec![item]
     } else if request.request_id.is_some() && matches!(request.command, Command::Status) {
@@ -328,8 +330,37 @@ async fn run(
     if !plain {
         live = connect(&home).await?;
     }
+    // V2 has no pending list. Only the unacknowledged stop pointer may select a
+    // handover for recovery, never an arbitrary historical request.
+    let may_launch = matches!(
+        request.command,
+        Command::Ensure {
+            attach_only: false,
+            ..
+        } | Command::Settle {
+            intent: Intent::StopHost,
+            strategy: StopStrategy::IfIdle,
+            check_only: false,
+            ..
+        }
+    );
+    let latched_handover = if tracked
+        && may_launch
+        && live.is_none()
+        && areal_local_service::inventory::load(&home)?.latched()
+    {
+        anchor::last_stop(&home)?.filter(|item| handover(item).is_some())
+    } else {
+        None
+    };
     // Main 丢失 CLI 最后一次响应时，原停止指针仍能定位已经归档的请求。
     let mut items = items;
+    if ensure
+        && items.is_empty()
+        && let Some(item) = &latched_handover
+    {
+        items.push(item.clone());
+    }
     if items.is_empty()
         && live.is_none()
         && request.request_id.is_none()
@@ -363,6 +394,34 @@ async fn run(
             }
             Err(e) => return Err(e),
         };
+        if may_launch
+            && live.is_none()
+            && (pending_ids.contains(&item.request_id) || latched_handover.as_ref() == Some(item))
+            && let Some(update) = stopped_handover(item, &result)
+            && request.request_id.is_none_or(|id| id == item.request_id)
+            && request
+                .expected
+                .is_none_or(|pair| pair == (item.target_host_id, item.target_generation))
+            && (ensure
+                || request
+                    .update
+                    .as_ref()
+                    .is_some_and(|(v, d)| v == &update.version && d == &update.digest))
+        {
+            if writer.is_none() {
+                writer = Some(Writer::acquire(&home).await?);
+            }
+            complete_first_transition_launch(item, update).await?;
+            live = connect(&home).await?;
+            result = receipt::reconcile(item, live.as_ref(), None).await?;
+            if !ensure && result["settled"] == true {
+                writer
+                    .as_ref()
+                    .context("missing lifecycle writer")?
+                    .retire(item)?;
+                return Ok(result);
+            }
+        }
         if ensure
             && live.is_none()
             && (result["resumeControlled"] == true
@@ -737,6 +796,16 @@ async fn settle(
     Ok(view)
 }
 
+fn handover(item: &Anchor) -> Option<&Update> {
+    item.update
+        .as_ref()
+        .filter(|u| u.action == "handover" && item.strategy == StopStrategy::IfIdle)
+}
+
+fn stopped_handover<'a>(item: &'a Anchor, view: &Value) -> Option<&'a Update> {
+    handover(item).filter(|_| view["settled"] == false && crate::completed_stop(&view["receipt"]))
+}
+
 async fn recover_dispatch(item: &Anchor) -> Result<Value> {
     let mut handover_launched = false;
     loop {
@@ -751,10 +820,7 @@ async fn recover_dispatch(item: &Anchor) -> Result<Value> {
             if result["settled"] == true {
                 return Ok(result);
             }
-            if !handover_launched
-                && result["handoverStopCompleted"] == true
-                && let Some(update) = item.update.as_ref().filter(|u| u.action == "handover")
-            {
+            if !handover_launched && let Some(update) = stopped_handover(item, &result) {
                 complete_first_transition_launch(item, update).await?;
                 handover_launched = true;
                 continue;
@@ -785,6 +851,10 @@ async fn complete_first_transition_launch(item: &Anchor, update: &Update) -> Res
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    #[cfg(test)]
+    if INTERRUPT_HANDOVER.with(|flag| flag.replace(false)) {
+        anyhow::bail!("simulated interruption after stop");
     }
     let upgrade = crate::staged_runtime::Upgrade::prepare_first_transition(
         &item.home,

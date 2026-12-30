@@ -244,15 +244,11 @@ pub(super) async fn reconcile(
             if !crate::completed_stop(&op) {
                 return Ok(view(item, &op, "UNKNOWN"));
             }
-            // Exact stop receipt is completed. Wait until a verified staged successor generation is live;
-            // while offline (between `host.lock` release and successor launch), report `handoverReady`
-            // (`settled == false`) so `recover_dispatch` performs the staged launch.
+            // A completed stop alone cannot prove the successor launched.
             let Some(next) = live
                 .filter(|l| l.client.identity().generation != item.target_generation.to_string())
             else {
-                let mut pending_view = view(item, &op, "UNKNOWN");
-                pending_view["handoverStopCompleted"] = json!(true);
-                return Ok(pending_view);
+                return Ok(view(item, &op, "UNKNOWN"));
             };
             ensure!(
                 next.client.identity().generation != item.target_generation.to_string()

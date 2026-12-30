@@ -813,6 +813,12 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
             .await???
             .success()
     );
+    for retry_ensure in [false, true] {
+        let home =
+            storage::prepare_host_home(&base.join(if retry_ensure { "ensure" } else { "settle" }))?;
+        publish(&home)?;
+        recover_interrupted_handover(&home, &bundled_exe, &candidate, retry_ensure).await?;
+    }
     let home = storage::prepare_host_home(&base.join("upgrade"))?;
 
     // The optional release fixture is the arm64 executable extracted from gui-v0.1.44.
@@ -961,6 +967,125 @@ async fn c2_branch2_unstaged_app_bundled_host_stages_verifies_and_hands_over_pre
     )
     .await;
     assert_eq!(stop_new["outcome"], "stopped", "{stop_new}");
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+async fn recover_interrupted_handover(
+    home: &Path,
+    bundled_exe: &Path,
+    candidate: &Candidate,
+    retry_ensure: bool,
+) -> Result<()> {
+    use crate::lifecycle::{Command, Intent, Request, execute};
+    use std::time::Duration;
+    let mut child = tokio::process::Command::new(bundled_exe)
+        .args([
+            "--exact",
+            "staged_runtime::tests::c2_host_entry",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env_clear()
+        .env("HOME", home)
+        .env("AREAL_HARNESS_HOME", home)
+        .env("AREAL_HARNESS_SERVICE_HOME", home)
+        .env("AREAL_TEST_PINNED_OLD_VERSION", "0.1.0")
+        .kill_on_drop(true)
+        .spawn()?;
+    let old = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Ok(c) = crate::Client::connect_at(home.to_owned()).await {
+                return Ok::<_, anyhow::Error>(c.identity().clone());
+            }
+            assert!(child.try_wait()?.is_none());
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await??;
+    let reaper = tokio::spawn(async move { child.wait().await });
+    let id = uuid::Uuid::new_v4();
+    let settle = Command::Settle {
+        intent: Intent::StopHost,
+        strategy: crate::StopStrategy::IfIdle,
+        check_only: false,
+        verify_runtime: false,
+    };
+    let request = || Request {
+        command: settle,
+        profile: None,
+        expected: None,
+        request_id: Some(id),
+        update: Some((candidate.version.clone(), candidate.digest.clone())),
+        timeout: Duration::from_secs(30),
+    };
+    crate::lifecycle::INTERRUPT_HANDOVER.with(|flag| flag.set(true));
+    let interrupted = execute(home, request()).await;
+    assert_eq!(interrupted["outcome"], "UNKNOWN", "{interrupted}");
+    assert!(reaper.await??.success());
+    let status = execute(
+        home,
+        Request {
+            command: Command::Status,
+            ..request()
+        },
+    )
+    .await;
+    assert_eq!(status["receipt"]["state"], "completed", "{status}");
+    assert_eq!(status["settled"], false);
+    assert!(status.get("handoverStopCompleted").is_none());
+    assert!(crate::Client::connect_at(home.to_owned()).await.is_err());
+    let retry = if retry_ensure {
+        Request {
+            command: Command::Ensure {
+                attach_only: false,
+                automatic: false,
+            },
+            request_id: None,
+            update: None,
+            ..request()
+        }
+    } else {
+        request()
+    };
+    let recovered = execute(home, retry).await;
+    assert_eq!(
+        recovered["outcome"],
+        if retry_ensure {
+            "attached"
+        } else {
+            "restarted"
+        },
+        "{recovered}"
+    );
+    let next = crate::Client::connect_at(home.to_owned()).await?;
+    assert_ne!(next.identity().generation, old.generation);
+    assert_eq!(
+        next.lifecycle_hello().await?["bundleDigest"],
+        candidate.digest
+    );
+    assert_eq!(
+        execute(
+            home,
+            Request {
+                command: Command::Status,
+                ..request()
+            }
+        )
+        .await["outcome"],
+        "restarted"
+    );
+    assert!(!areal_local_service::inventory::load(home)?.latched());
+    let stop = execute(
+        home,
+        Request {
+            request_id: Some(uuid::Uuid::new_v4()),
+            update: None,
+            ..request()
+        },
+    )
+    .await;
+    assert_eq!(stop["outcome"], "stopped", "{stop}");
     Ok(())
 }
 
