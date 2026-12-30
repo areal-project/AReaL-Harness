@@ -29,7 +29,7 @@ fn invoke(b: &mut SessionBridge, v: &Value) -> Result<Value, String> {
     let num = |n: usize| v[n].as_u64().unwrap().try_into().unwrap();
     Ok(match v[0].as_str().unwrap() {
         "connectHost" => json!(wait(SessionBridge::connect_host())?),
-        "confirmSurfaceParent" => json!(SessionBridge::confirm_surface_parent(arg(1), arg(2))),
+        "confirmNativeParent" => json!(SessionBridge::confirm_native_parent(arg(1), arg(2))),
         "releaseNativeParent" => {
             SessionBridge::release_native_parent(arg(1));
             Value::Null

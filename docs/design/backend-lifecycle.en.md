@@ -8,7 +8,7 @@ This document defines the target and acceptance boundaries. Implementation and b
 
 Host is the only client entry and owns project registration, activation, and cross-project configuration. Core retains execution, Store, and business receipt authority; the project service proves child exit and resource release. Clients keep projections and unsent input. One upgrade coordinator handles short downtime for the backend set; business views do not independently replace services.
 
-NSH Mode A uses a process-owned read-only loopback snapshot when the native parent negotiates `surfaceV2`. Closing the last view or losing the parent disarms the listener. A new connection binds a fresh document to its Host port. Ordinary Web stays on the Host snapshot and Electron keeps its packaged scheme. See [Mode A](../api/host.en.md#mode-a-management-windows).
+NSH renders Settings, Tasks and Trajectory natively over the Host connection. It ships no renderer assets and runs no loopback asset server. Web clients still use the Host snapshot and Electron uses its packaged scheme.
 
 For one-time space retirement, stop authenticated Hosts with `ifIdle`. Verify original receipts, generation-bound clean exit and project cleanup. Keep named Host and project locks in place through copy and verification. Archive `~/Library/Application Support/AReaL Harness Spaces` (Linux `~/.local/share/areal-spaces`) and `~/.areal/spaces` as private numbered files under `~/.areal/spaces-backup-*`. Verify both source and backup against the manifest, seal old Host locks (0400) and publication directories (0500), then atomically rename `active.json` for archival. A busy lock, managed service or missing proof blocks the cutover.
 

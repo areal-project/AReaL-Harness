@@ -131,7 +131,7 @@ test("unified right-pane tab bar switches modes, opens files at ~620px, expands,
   expect(swarmApp.accessibility("id:workbench.tab.swarm")?.selected).toBe(true);
 });
 
-test("switching Explorer -> Side Chat -> Browser -> Changes -> Explorer retains state within same thread and resets across thread switch", async () => {
+test("switching Explorer -> Side Chat -> Browser -> Changes -> Explorer retains project Browser while resetting thread-scoped panes", async () => {
   const app = await open("./RightPaneWorkbenchProbe.tsx", {
     platform: "macos",
     width: 1440,
@@ -191,7 +191,7 @@ test("switching Explorer -> Side Chat -> Browser -> Changes -> Explorer retains 
     .filter((entry) => entry === "browser.mount").length;
   expect(browserMountsBeforeSwitch).toBe(1);
 
-  // 6. Switch to Explorer and then switch active thread to thread-bench: all previous thread panes MUST reset cleanly!
+  // 6. Switch to Explorer and then switch active thread to thread-bench: only thread-scoped panes reset.
   await app.press("id:workbench.tab.files");
   await app.setViewport(1480, 900);
   await app.press("id:sidebar.thread/proj-areal/thread-bench");
@@ -204,15 +204,26 @@ test("switching Explorer -> Side Chat -> Browser -> Changes -> Explorer retains 
       .filter((entry) => entry === "side.unmount").length,
   ).toBe(1);
 
-  // Switching to Side Chat and Browser on thread-bench starts clean with zero cross-thread bleed.
+  // Side Chat starts clean. Browser retains the same project holder across A → B → A.
   await app.press("id:workbench.tab.side");
   await app.waitFor("id:side.composer.input");
   expect(app.value("id:side.composer.input")).toBe("");
 
   await app.press("id:workbench.tab.browser");
   await app.waitFor("id:browser.url");
+  expect(app.value("id:browser.url")).toBe("https://example.org/");
+  expect(app.count("id:browser.viewport")).toBe(1);
+  await app.press("id:sidebar.thread/proj-areal/thread-chrome");
+  await app.waitFor("id:chat.turn/turn-1/a1");
+  await app.press("id:workbench.tab.browser");
+  expect(app.value("id:browser.url")).toBe("https://example.org/");
+  expect(eventLog().split(",").filter(e => e === "browser.mount")).toHaveLength(1);
+  await app.press("id:browser.add");
+  await app.press("id:browser.private");
   expect(app.value("id:browser.url")).toBe("");
-  expect(app.count("id:browser.viewport")).toBe(0);
+  expect(app.texts().includes("New Incognito Tab")).toBe(true);
+  expect(app.count("id:browser.control.toggle")).toBe(0);
+  expect(app.count("id:browser.runtime.install")).toBe(0);
 });
 
 test("retained Files and Changes preserve rename but refresh for the new service generation", async () => {
@@ -288,4 +299,27 @@ test("Explorer loads the root even when the initial chat target is blocked", asy
   expect(app.count("Empty folder")).toBe(0);
   await app.waitFor("src");
   expect(app.texts("id:probe.events").join()).not.toContain("etc/passwd");
+});
+
+test("native Browser isolates project strips and retains the original address on A → B → A", async () => {
+  const app = await open("./SlotPluginRegistryProbe.tsx", {
+    platform: "macos", width: 1440, height: 900,
+  });
+  await app.waitFor("Loaded proj-a/thread-a");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
+  await app.waitFor("id:browser.url");
+  await app.type("id:browser.url", "localhost:3000");
+  await app.submit("id:browser.url");
+  await app.press("id:sidebar.thread/proj-b/thread-b");
+  await app.waitFor("Loaded proj-b/thread-b");
+  await app.press("id:workbench.tab.browser");
+  expect(app.value("id:browser.url")).toBe("");
+  await app.type("id:browser.url", "example.com");
+  await app.submit("id:browser.url");
+  await app.press("id:sidebar.thread/proj-a/thread-a");
+  await app.waitFor("Loaded proj-a/thread-a");
+  await app.press("id:workbench.tab.browser");
+  expect(app.value("id:browser.url")).toBe("http://localhost:3000/");
+  expect(app.count("id:browser.runtime.install")).toBe(0);
 });

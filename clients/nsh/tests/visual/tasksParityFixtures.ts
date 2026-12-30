@@ -9,7 +9,7 @@ import type {
   WorkbenchManagedTaskSchedulePreviewResult,
   WorkbenchTasksReadResult,
 } from "../../../client-ts/generated/host-protocol";
-import type { TaskChannelResponse } from "../../../gui/packages/workbench/client/desktop-contract/generated/management-tasks-protocol";
+import type { TaskChannelResponse } from "../../../client-ts/src/management-protocol";
 import { sessionActions } from "../../features/chat/actions";
 import type { ShellHostAdapter } from "../../features/chat/types";
 import type { NativeTaskProjectRef, TaskDraftView } from "../../features/tasks";

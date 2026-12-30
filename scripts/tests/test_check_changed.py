@@ -2157,7 +2157,13 @@ class ChangedChecks(unittest.TestCase):
             (
                 "nsh-app-shell",
                 ["clients/nsh/app-shell/AppShell.tsx"],
-                {"push-public-hygiene", "architecture-boundary", "nsh-version"},
+                {
+                    "push-public-hygiene",
+                    "architecture-boundary",
+                    "nsh-version",
+                    "push-nsh-typecheck",
+                    "push-nsh-lint",
+                },
             ),
             (
                 "gui-renderer",
@@ -2171,6 +2177,7 @@ class ChangedChecks(unittest.TestCase):
                     "push-public-hygiene",
                     "push-references",
                     "push-python-static",
+                    "push-script-unit",
                     "workflow",
                     "journey-registry",
                 },
@@ -2220,6 +2227,153 @@ class ChangedChecks(unittest.TestCase):
             }
             <= proto_full
         )
+
+    def test_push_option_a_selects_targeted_script_tests_nsh_checks_and_zero_cargo(self):
+        # 1. scripts/*.py 与 scripts/tests/test_*.py 仅触发对应快速 unittest（重型套件收敛为快速子集），不扩散到无关套件或 cargo。
+        local_cargo = self.push(["scripts/local-cargo.py"])
+        self.assertIn("push-python-static", local_cargo)
+        self.assertIn("push-script-unit", local_cargo)
+        self.assertEqual(
+            local_cargo["push-script-unit"]["command"],
+            ["python3", "-m", "unittest", "scripts.tests.test_local_cargo"],
+        )
+        self.assertFalse(any("cargo" in item["command"] for item in local_cargo.values()))
+
+        check_changed = self.push(["scripts/check-changed.py"])
+        self.assertIn("push-python-static", check_changed)
+        self.assertIn("push-script-unit", check_changed)
+        self.assertEqual(
+            check_changed["push-script-unit"]["command"],
+            [
+                "python3",
+                "-m",
+                "unittest",
+                *checks.PUSH_HEAVY_SCRIPT_TEST_TARGETS["scripts.tests.test_check_changed"],
+            ],
+        )
+        self.assertNotIn(
+            "scripts.tests.test_ci_contracts", check_changed["push-script-unit"]["command"]
+        )
+        self.assertFalse(any("cargo" in item["command"] for item in check_changed.values()))
+
+        git_hooks = self.push(["scripts/git-hooks.py"])
+        self.assertIn("push-script-unit", git_hooks)
+        self.assertEqual(
+            git_hooks["push-script-unit"]["command"],
+            [
+                "python3",
+                "-m",
+                "unittest",
+                *checks.PUSH_HEAVY_SCRIPT_TEST_TARGETS["scripts.tests.test_git_hooks"],
+            ],
+        )
+
+        # 重型或调用 cargo metadata / generate-lockfile 的套件在 push 阶段收敛为纯 Python 零 Cargo 子集或交由远端 CI。
+        ci_rust_tools = self.push(["scripts/ci-rust-tools.py"])
+        self.assertIn("push-script-unit", ci_rust_tools)
+        self.assertEqual(
+            ci_rust_tools["push-script-unit"]["command"],
+            [
+                "python3",
+                "-m",
+                "unittest",
+                *checks.PUSH_HEAVY_SCRIPT_TEST_TARGETS["scripts.tests.test_ci_rust_tools"],
+            ],
+        )
+        self.assertNotIn(
+            "scripts.tests.test_ci_rust_tools.NextestPartitionVerificationTests",
+            ci_rust_tools["push-script-unit"]["command"],
+        )
+
+        desktop_schemas = self.push(["scripts/desktop-schemas.py"])
+        self.assertIn("push-script-unit", desktop_schemas)
+        self.assertEqual(
+            desktop_schemas["push-script-unit"]["command"],
+            [
+                "python3",
+                "-m",
+                "unittest",
+                *checks.PUSH_HEAVY_SCRIPT_TEST_TARGETS["scripts.tests.test_desktop_schemas"],
+            ],
+        )
+
+        for skipped_path in (
+            "scripts/tests/test_make.py",
+            "scripts/check-architecture.py",
+            "scripts/tests/test_architecture_journeys.py",
+        ):
+            with self.subTest(skipped_path=skipped_path):
+                skipped = self.push([skipped_path])
+                self.assertIn("push-python-static", skipped)
+                self.assertNotIn("push-script-unit", skipped)
+
+        # 2. clients/nsh/**/*.ts(x) 触发零编译 push-nsh-typecheck (tsc --noEmit) 与 push-nsh-lint，不触发 nsh smoke / cargo。
+        for nsh_path in (
+            "clients/nsh/app-shell/AppShell.tsx",
+            "clients/nsh/shared/domainTransport.ts",
+        ):
+            with self.subTest(nsh_path=nsh_path):
+                nsh = self.push([nsh_path])
+                self.assertIn("push-nsh-typecheck", nsh)
+                self.assertEqual(
+                    nsh["push-nsh-typecheck"]["command"],
+                    ["python3", "scripts/sync-nsh-types.py", "--typecheck"],
+                )
+                self.assertIn("push-nsh-lint", nsh)
+                self.assertEqual(
+                    nsh["push-nsh-lint"]["command"],
+                    ["npm", "--prefix", "clients/nsh", "run", "lint"],
+                )
+                self.assertNotIn("nsh-typecheck", nsh)
+                self.assertNotIn("push-smoke:nsh", nsh)
+                self.assertFalse(any("cargo" in item["command"] for item in nsh.values()))
+
+        # 非 .ts/.tsx 的 NSH 文本/文档改动不触发 push-nsh-typecheck 或 push-nsh-lint。
+        nsh_doc = self.push(["clients/nsh/README.md"])
+        self.assertNotIn("push-nsh-typecheck", nsh_doc)
+        self.assertNotIn("push-nsh-lint", nsh_doc)
+
+        # 3. core/host/tests/fixture.rs 仍保持零 cargo 且零 desktop-ipc-freeze。
+        host_fixture = self.push(["core/host/tests/fixture.rs"])
+        self.assertNotIn("desktop-ipc-freeze", host_fixture)
+        self.assertNotIn("push-nsh-typecheck", host_fixture)
+        self.assertNotIn("push-nsh-lint", host_fixture)
+        self.assertNotIn("push-script-unit", host_fixture)
+        self.assertFalse(any("cargo" in item["command"] for item in host_fixture.values()))
+        self.assertFalse(any(name.startswith("push-test:") for name in host_fixture))
+
+    def test_push_script_unit_executes_with_zero_cargo_invocations(self):
+        # 真实 PATH 哨兵回归测试：在 PATH 最前放置始终以 exit 91 失败的 cargo 替身，
+        # 运行 push-script-unit 计划命令并证明 exit 0 且零 cargo 调用。
+        with tempfile.TemporaryDirectory() as sentinel_dir:
+            sentinel_cargo = Path(sentinel_dir) / "cargo"
+            sentinel_cargo.write_text('#!/bin/sh\necho "SENTINEL_CARGO_INVOKED: $*" >&2\nexit 91\n')
+            sentinel_cargo.chmod(0o755)
+            sentinel_env = dict(os.environ)
+            sentinel_env["PATH"] = f"{sentinel_dir}:{sentinel_env.get('PATH', '')}"
+
+            for changed in (
+                ["scripts/ci-rust-tools.py"],
+                ["scripts/tests/test_ci_rust_tools.py"],
+                ["scripts/desktop-schemas.py"],
+                ["scripts/check-changed.py"],
+            ):
+                with self.subTest(changed=changed):
+                    selected = self.push(changed)
+                    self.assertIn("push-script-unit", selected)
+                    command = list(selected["push-script-unit"]["command"])
+                    if command[0] == "python3":
+                        command[0] = sys.executable
+                    result = subprocess.run(
+                        command,
+                        cwd=ROOT,
+                        env=sentinel_env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    combined = result.stdout + result.stderr
+                    self.assertNotIn("SENTINEL_CARGO_INVOKED", combined)
+                    self.assertEqual(result.returncode, 0, combined)
 
 
 if __name__ == "__main__":

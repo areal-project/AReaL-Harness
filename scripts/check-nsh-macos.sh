@@ -12,7 +12,7 @@ if [[ "${1:-}" == --local ]]; then
   export PATH="$dest/nsh/bin:$PATH"
   export CARGO_TARGET_DIR="$PWD/target"
 fi
-pnpm --dir "$ROOT/clients/gui" --filter @areal/ui-tokens build
+npm --prefix "$ROOT/packages/ui-tokens" run build
 node "$ROOT"/scripts/sync-nsh-tokens.mjs --check
 rustup show
 [[ "$(nsh --version)" == "nsh 0.11.1 ("* ]]
@@ -21,10 +21,8 @@ bash scripts/smoke.sh
 scripts/nsh.sh build-macos-backend
 if [[ -x "$ROOT/clients/nsh/node_modules/.bin/tsc" ]]; then
   env PATH="$ROOT/clients/nsh/node_modules/.bin:$PATH" tsc --noEmit -p tsconfig.json
-elif [[ -x "$ROOT/clients/gui/node_modules/.bin/tsc" ]]; then
-  env PATH="$ROOT/clients/gui/node_modules/.bin:$PATH" tsc --noEmit -p tsconfig.json
 else
-  echo "[check-nsh-macos] ERROR: tsc not found in clients/nsh/node_modules/.bin or clients/gui/node_modules/.bin" >&2
+  echo "[check-nsh-macos] ERROR: tsc not found in clients/nsh/node_modules/.bin" >&2
   exit 1
 fi
 python3 "$ROOT/scripts/sync-nsh-types.py" --check --require-live --typecheck

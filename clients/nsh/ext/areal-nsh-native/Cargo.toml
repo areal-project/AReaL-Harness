@@ -6,11 +6,10 @@ publish = false
 
 # 独立于根目录 Cargo workspace，避免实验性 NSH 探索轨道阻塞主干默认 CI。
 [workspace]
-exclude = ["mode-a"]
 
 [dependencies]
+areal-browser-webkit = { path = "browser-webkit" }
 areal-protocol = { path = "../../../../core/protocol" }
-areal-mode-a = { path = "mode-a" }
 areal-client-core = { path = "../../../client-core" }
 areal-client-transport = { path = "../../../client-transport", default-features = false, features = ["uds"] }
 nsh-core = "=0.11.1"

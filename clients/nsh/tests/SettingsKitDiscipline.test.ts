@@ -194,60 +194,20 @@ async function pathExists(target: string): Promise<boolean> {
   }
 }
 
-async function resolvePrimaryWorktreeRoot(): Promise<string | null> {
-  try {
-    const gitMeta = (await readFile("../../.git", "utf8")).trim();
-    const match = /^gitdir:\s*(.+)$/m.exec(gitMeta);
-    if (!match) return null;
-    const gitDir = match[1].trim();
-    const idx = gitDir.indexOf("/.git/worktrees/");
-    if (idx > 0) return gitDir.slice(0, idx);
-  } catch {
-    // 当前目录即主检出（.git 为目录而非文件）时忽略。
-  }
-  return null;
-}
-
 async function loadTypeScriptApi(): Promise<TsApi> {
   if (cachedTs) return cachedTs;
   const moduleSpecifier = ["node", "module"].join(":");
   const nodeMod = (await import(moduleSpecifier)) as {
     createRequire: (filename: string) => (id: string) => unknown;
   };
-  const candidates: string[] = [
-    "../gui/renderer/package.json",
-    "../gui/package.json",
-    "../../package.json",
-  ];
-  const primary = await resolvePrimaryWorktreeRoot();
-  if (primary) {
-    candidates.push(
-      `${primary}/clients/gui/renderer/package.json`,
-      `${primary}/clients/gui/package.json`,
-      `${primary}/package.json`,
-    );
-  }
   const pathSpecifier = ["node", "path"].join(":");
   const nodePath = (await import(pathSpecifier)) as {
     resolve: (...parts: string[]) => string;
   };
-  for (const candidate of candidates) {
-    const abs = nodePath.resolve(candidate);
-    if (!(await pathExists(abs))) continue;
-    try {
-      const req = nodeMod.createRequire(abs);
-      const loaded = req("typescript") as TsApi;
-      if (
-        loaded &&
-        typeof loaded.createSourceFile === "function" &&
-        typeof loaded.createProgram === "function"
-      ) {
-        cachedTs = loaded;
-        return loaded;
-      }
-    } catch {
-      // 尝试下一个候选根路径。
-    }
+  const loaded = nodeMod.createRequire(nodePath.resolve("package.json"))("typescript") as TsApi;
+  if (typeof loaded.createSourceFile === "function" && typeof loaded.createProgram === "function") {
+    cachedTs = loaded;
+    return loaded;
   }
   throw new Error(
     "Unable to load TypeScript compiler API for AST/TypeChecker discipline checks.",

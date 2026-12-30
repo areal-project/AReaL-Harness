@@ -525,7 +525,8 @@ class PreReviewRoutingTests(unittest.TestCase):
         skip = [["bash", "clients/nsh/scripts/smoke.sh", "--skip-visual"]]
         full_p = (
             "design/tokens/focus.css packages/ui-tokens/scripts/nsh-export.mts "
-            "clients/gui/scripts/sync-nsh-tokens.mjs clients/nsh/shared/hostRpcError.ts "
+            "clients/gui/scripts/sync-nsh-tokens.mjs scripts/sync-nsh-tokens.mjs "
+            "clients/nsh/shared/hostRpcError.ts "
             "clients/nsh/transports/unknown.ts clients/client-ts/src/unknown.ts "
             "clients/client-ts/src/task-center-filter/filter.ts "
             "clients/client-ts/src/task-center-filter/predicates.ts "
@@ -556,6 +557,25 @@ class PreReviewRoutingTests(unittest.TestCase):
             self.assertEqual(pre_review.main(["--plan", *bad]), 2)
         with patch.object(pre_review, "detect_default_base", return_value=None):
             self.assertEqual(pre_review.main(["--plan"]), 2)
+
+    def test_relocated_sync_nsh_tokens_and_domain_contract_trigger_unit_steps(self):
+        for path in ("scripts/sync-nsh-tokens.mjs", "scripts/tests/test_sync_nsh_tokens.mjs"):
+            steps = pre_review.build_steps(ROOT, [path], scoped_files=True, base="HEAD")
+            self.assertIn(
+                ["node", "--test", "scripts/tests/test_sync_nsh_tokens.mjs"],
+                [s["cmd"] for s in steps],
+                path,
+            )
+        for path in (
+            "scripts/verify-domain-contract.mjs",
+            "scripts/tests/test_verify_domain_contract.mjs",
+        ):
+            steps = pre_review.build_steps(ROOT, [path], scoped_files=True, base="HEAD")
+            self.assertIn(
+                ["node", "--test", "scripts/tests/test_verify_domain_contract.mjs"],
+                [s["cmd"] for s in steps],
+                path,
+            )
 
 
 if __name__ == "__main__":

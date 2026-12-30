@@ -6,8 +6,12 @@ import type {
   WorkbenchCommandMethod,
   WorkbenchWriteMethod,
 } from "../chat/types";
-import type { ScopedAppearancePreference } from "../surfaces/ManageWindow";
 import type { SettingsLocale } from "../../components/settings-kit/types";
+
+export type ScopedAppearancePreference = {
+  theme: "light" | "dark" | "system";
+  uiFontSize: number;
+};
 
 // 按页面实际使用的写接口提示升级。混合页面仅禁用缺失接口对应的控件。
 const pageMethods: Record<SettingsPageId, string[]> = {
@@ -62,7 +66,7 @@ export function resolveNativeSettingsCapabilities(params: {
   const hostReadOnly =
     params.readOnly === true ||
     !caps ||
-    (caps.canManageSurface === false && caps.canSettingsReadOnlyBootstrap === true) ||
+    (caps.canManageSurface === false && caps.canReadOnlySettings === true) ||
     (caps.canManage === false && caps.canManageSurface === false);
 
   if (hostReadOnly) {

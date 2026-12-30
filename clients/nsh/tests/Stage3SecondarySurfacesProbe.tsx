@@ -32,7 +32,6 @@ mount(() => {
         canCheckReceipt: false,
         canManage: true,
         canManageSurface: true,
-        canSurfaceBootstrap: true,
         canSideRead: true,
         canSideSubmit: true,
         canWatchSide: true,

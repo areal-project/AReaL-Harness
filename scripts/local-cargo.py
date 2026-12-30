@@ -3,14 +3,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import errno
 import importlib.util
+import json
+import math
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -23,8 +28,34 @@ except ImportError:  # pragma: no cover - Windows 回退为无锁执行
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUILD_SLOTS = 2
 DEFAULT_LOCK_PREFIX = "/tmp/areal-heavy-build.lock"
+DEFAULT_BUILD_LOCK_TIMEOUT_SECS = 1500.0
+DEFAULT_TEARDOWN_GRACE_SECS = 2.0
+DEFAULT_WAIT_REPORT_INTERVAL_SECS = 30.0
+MAX_CMD_SUMMARY_CHARS = 120
 LOCK_HELD_ENV = "_AREAL_BUILD_LOCK_HELD"
 TRIVIAL_CARGO_ARGS = frozenset({"--version", "-V", "--help", "-h"})
+TIMEOUT_EXIT_CODE = 124
+ORPHAN_EXIT_CODE = 128 + getattr(signal, "SIGHUP", 1)
+_CARGO_SUBCMD_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
+_CARGO_TOOLCHAIN_RE = re.compile(r"^\+[A-Za-z0-9_.-]+$")
+_CARGO_PKG_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+_UNSAFE_BASENAME_CHARS_RE = re.compile(r"[^A-Za-z0-9_.-]")
+_PYTHON_VERSIONED_RE = re.compile(r"^python3\.\d+$")
+_INTERPRETER_BASENAMES = frozenset({"bash", "sh", "zsh", "python", "python3"})
+_INTERPRETER_SAFE_BOOL_FLAGS = frozenset(
+    {"-e", "-u", "-x", "-eu", "-ex", "-ux", "-eux", "-B", "-E", "-I", "-O", "-S", "-s"}
+)
+_LOCK_EXEC_SUBCMD_TOOLS = frozenset({"nsh", "nsh.sh", "cargo", "npm", "pnpm"})
+_LOCK_EXEC_ALLOWED_SUBCMDS = frozenset(
+    {"test", "build", "check", "clippy", "doc", "run", "dev", "lint", "typecheck"}
+)
+
+
+class _SlotWaitAborted(Exception):
+    def __init__(self, returncode: int, message: str | None = None) -> None:
+        super().__init__(f"build slot wait aborted with exit code {returncode}")
+        self.returncode = returncode
+        self.message = message
 
 
 def _load_desktop_schemas():
@@ -56,6 +87,379 @@ def build_lock_prefix(env: Mapping[str, str] | None = None) -> str:
     return raw or DEFAULT_LOCK_PREFIX
 
 
+def parse_build_lock_timeout(env: Mapping[str, str] | None = None) -> float | None:
+    """解析受锁构建的最大运行秒数；0 表示显式关闭上限，非法值回退默认值。"""
+    source = os.environ if env is None else env
+    raw = (source.get("AREAL_BUILD_LOCK_TIMEOUT_SECS") or "").strip()
+    if not raw:
+        return DEFAULT_BUILD_LOCK_TIMEOUT_SECS
+    try:
+        value = float(raw)
+    except ValueError:
+        return DEFAULT_BUILD_LOCK_TIMEOUT_SECS
+    if not math.isfinite(value) or value < 0:
+        return DEFAULT_BUILD_LOCK_TIMEOUT_SECS
+    if value == 0:
+        return None
+    return value
+
+
+def parse_teardown_grace_secs(env: Mapping[str, str] | None = None) -> float:
+    source = os.environ if env is None else env
+    raw = (source.get("AREAL_BUILD_LOCK_GRACE_SECS") or "").strip()
+    if not raw:
+        return DEFAULT_TEARDOWN_GRACE_SECS
+    try:
+        value = float(raw)
+    except ValueError:
+        return DEFAULT_TEARDOWN_GRACE_SECS
+    if not math.isfinite(value) or value < 0:
+        return DEFAULT_TEARDOWN_GRACE_SECS
+    return value
+
+
+def _write_stderr(message: str) -> None:
+    """以非阻塞且容错的方式写 stderr，确保对端关闭或管道已满绝不阻塞或中断清理流程。"""
+    line = message if message.endswith("\n") else f"{message}\n"
+    payload = line.encode("utf-8", errors="backslashreplace")
+    try:
+        if sys.stderr is None:
+            return
+        fd = sys.stderr.fileno()
+    except (AttributeError, OSError, ValueError):
+        if sys.stderr is None:
+            return
+        try:
+            sys.stderr.write(line)
+            sys.stderr.flush()
+        except (AttributeError, OSError, ValueError):
+            pass
+        return
+
+    if os.name == "posix" and fcntl is not None and hasattr(os, "O_NONBLOCK"):
+        orig_flags: int | None = None
+        toggled = False
+        try:
+            orig_flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+            if not (orig_flags & os.O_NONBLOCK):
+                fcntl.fcntl(fd, fcntl.F_SETFL, orig_flags | os.O_NONBLOCK)
+                toggled = True
+            view = memoryview(payload)
+            offset = 0
+            while offset < len(view):
+                written = os.write(fd, view[offset:])
+                if written <= 0:
+                    return
+                offset += written
+        except (BlockingIOError, BrokenPipeError, OSError):
+            return
+        finally:
+            if toggled and orig_flags is not None:
+                try:
+                    fcntl.fcntl(fd, fcntl.F_SETFL, orig_flags)
+                except OSError:
+                    pass
+        return
+
+    try:
+        os.write(fd, payload)
+    except OSError:
+        return
+
+
+def _sanitize_text(value: str) -> str:
+    # 将 POSIX surrogateescape 等孤立代理项转为安全 ASCII 转义，并折叠控制字符。
+    normalized = value.encode("utf-8", errors="backslashreplace").decode("utf-8")
+    cleaned = "".join(" " if (ord(ch) < 0x20 or ord(ch) == 0x7F) else ch for ch in normalized)
+    return " ".join(cleaned.split())
+
+
+def _sanitize_basename(token: str) -> str:
+    normalized = token.encode("utf-8", errors="ignore").decode("utf-8")
+    name = Path(normalized).name
+    cleaned = _UNSAFE_BASENAME_CHARS_RE.sub("", name).lstrip("-")
+    if not cleaned or cleaned in {".", ".."}:
+        return ""
+    return cleaned
+
+
+def _is_shell_or_interpreter(basename: str) -> bool:
+    return basename in _INTERPRETER_BASENAMES or bool(_PYTHON_VERSIONED_RE.fullmatch(basename))
+
+
+def _truncate_summary(summary: str, max_len: int) -> str:
+    if len(summary) <= max_len:
+        return summary
+    if max_len <= 3:
+        return summary[:max_len]
+    return summary[: max_len - 3].rstrip() + "..."
+
+
+def _summarize_cargo_command(cmd: Sequence[str]) -> str:
+    tokens = ["cargo"]
+    idx = 1
+    total = len(cmd)
+    if idx < total:
+        first = _sanitize_text(str(cmd[idx]))
+        if _CARGO_TOOLCHAIN_RE.fullmatch(first):
+            idx += 1
+    if idx >= total:
+        return "cargo"
+
+    subcmd = _sanitize_text(str(cmd[idx]))
+    if not _CARGO_SUBCMD_RE.fullmatch(subcmd):
+        return "cargo"
+    tokens.append(subcmd)
+    idx += 1
+
+    while idx < total:
+        arg = _sanitize_text(str(cmd[idx]))
+        if arg == "--":
+            break
+        if arg in {"-p", "--package"}:
+            if idx + 1 < total:
+                pkg = _sanitize_text(str(cmd[idx + 1]))
+                if _CARGO_PKG_RE.fullmatch(pkg):
+                    tokens.extend(["-p", pkg])
+                    break
+                idx += 2
+                continue
+        elif arg.startswith("--package="):
+            pkg = arg.split("=", 1)[1]
+            if _CARGO_PKG_RE.fullmatch(pkg):
+                tokens.extend(["-p", pkg])
+                break
+        idx += 1
+
+    return " ".join(tokens)
+
+
+def _summarize_lock_exec_command(cmd: Sequence[str]) -> str:
+    exec_basename = _sanitize_basename(str(cmd[0])) or "unknown"
+    resolved_tool = exec_basename
+    subcmd_idx = 1
+
+    if _is_shell_or_interpreter(exec_basename):
+        idx = 1
+        total = len(cmd)
+        while idx < total:
+            raw_arg = str(cmd[idx])
+            normalized_arg = raw_arg.encode("utf-8", errors="ignore").decode("utf-8")
+            if normalized_arg in _INTERPRETER_SAFE_BOOL_FLAGS:
+                idx += 1
+                continue
+            if (
+                normalized_arg
+                and not normalized_arg.startswith("-")
+                and "=" not in normalized_arg
+                and "://" not in normalized_arg
+                and normalized_arg.endswith((".sh", ".py"))
+            ):
+                script_name = _sanitize_basename(normalized_arg)
+                if script_name.endswith((".sh", ".py")) and len(script_name) > 3:
+                    resolved_tool = script_name
+                    subcmd_idx = idx + 1
+            break
+
+    tokens = ["lock-exec", resolved_tool]
+    if resolved_tool in _LOCK_EXEC_SUBCMD_TOOLS and subcmd_idx < len(cmd):
+        candidate = _sanitize_text(str(cmd[subcmd_idx]))
+        if candidate in _LOCK_EXEC_ALLOWED_SUBCMDS:
+            tokens.append(candidate)
+    return " ".join(tokens)
+
+
+def summarize_command(
+    cmd: Sequence[str] | None,
+    *,
+    max_len: int = MAX_CMD_SUMMARY_CHARS,
+    lock_exec: bool = False,
+) -> str:
+    """严格白名单命令摘要，杜绝任意参数或凭据值进入锁元数据与 stderr。"""
+    if not cmd:
+        return ""
+    exec_basename = _sanitize_basename(str(cmd[0]))
+    if not lock_exec and exec_basename in {"cargo", "cargo.exe"}:
+        summary = _summarize_cargo_command(cmd)
+    else:
+        summary = _summarize_lock_exec_command(cmd)
+    return _truncate_summary(summary, max_len)
+
+
+def build_slot_metadata(
+    cmd: Sequence[str] | None = None,
+    *,
+    lock_exec: bool = False,
+    now: float | None = None,
+    cwd: Path | None = None,
+) -> dict[str, object]:
+    now_epoch = time.time() if now is None else now
+    try:
+        worktree = _sanitize_text((Path.cwd() if cwd is None else cwd).name)
+    except OSError:
+        worktree = ""
+    pgid = os.getpgrp() if hasattr(os, "getpgrp") else os.getpid()
+    return {
+        "pid": os.getpid(),
+        "pgid": pgid,
+        "ppid": os.getppid(),
+        "worktree": worktree,
+        "started_at": round(now_epoch, 3),
+        "started_at_iso": datetime.fromtimestamp(now_epoch, tz=timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        ),
+        "cmd": summarize_command(cmd, lock_exec=lock_exec),
+    }
+
+
+def _is_safe_lock_fd(fd: int) -> bool:
+    """校验已打开的锁/元数据 FD：必须为当前用户私有、单链接的普通文件。"""
+    try:
+        st = os.fstat(fd)
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode):
+        return False
+    if hasattr(os, "geteuid") and st.st_uid != os.geteuid():
+        return False
+    if os.name == "posix" and (stat.S_IMODE(st.st_mode) & 0o7077) != 0:
+        return False
+    if st.st_nlink != 1:
+        return False
+    return True
+
+
+def _write_slot_metadata(fd: int, metadata: Mapping[str, object]) -> None:
+    if not _is_safe_lock_fd(fd):
+        return
+    try:
+        payload = (json.dumps(metadata, ensure_ascii=True, separators=(",", ":")) + "\n").encode(
+            "ascii", errors="backslashreplace"
+        )
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.ftruncate(fd, 0)
+        view = memoryview(payload)
+        written = 0
+        while written < len(view):
+            n = os.write(fd, view[written:])
+            if n <= 0:
+                break
+            written += n
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def _clear_slot_metadata(fd: int) -> None:
+    if not _is_safe_lock_fd(fd):
+        return
+    try:
+        os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
+    except OSError:
+        pass
+
+
+def read_slot_metadata(path: str) -> dict[str, object] | None:
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd: int | None = None
+    try:
+        fd = os.open(path, flags)
+        if not _is_safe_lock_fd(fd):
+            return None
+        raw = os.read(fd, 4096)
+    except OSError:
+        return None
+    finally:
+        _close_quietly(fd)
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _format_active_holders(
+    prefix: str, slots: int, *, now: float | None = None
+) -> tuple[str, bool]:
+    current_now = time.time() if now is None else now
+    parts: list[str] = []
+    has_any_metadata = False
+    for idx in range(slots):
+        meta = read_slot_metadata(f"{prefix}.{idx}")
+        if meta is None:
+            parts.append(f"slot {idx}: busy (no metadata)")
+            continue
+        has_any_metadata = True
+        started_at = meta.get("started_at")
+        if isinstance(started_at, (int, float)):
+            elapsed_str = f"{max(0.0, current_now - float(started_at)):.1f}s"
+        else:
+            elapsed_str = "?"
+        worktree = _sanitize_text(str(meta.get("worktree") or "")) or "?"
+        cmd = _sanitize_text(str(meta.get("cmd") or "")) or "?"
+        parts.append(
+            f"slot {idx}: pid={meta.get('pid', '?')} pgid={meta.get('pgid', '?')} "
+            f"ppid={meta.get('ppid', '?')} worktree={worktree} elapsed={elapsed_str} "
+            f"cmd={cmd!r}"
+        )
+    return "; ".join(parts), has_any_metadata
+
+
+def _is_parent_lost(initial_ppid: int) -> bool:
+    return os.name == "posix" and initial_ppid > 1 and os.getppid() != initial_ppid
+
+
+def _signal_name(signum: int) -> str:
+    try:
+        return signal.Signals(signum).name
+    except ValueError:
+        return f"signal {signum}"
+
+
+def _managed_signals() -> tuple[int, ...]:
+    sigs: list[int] = []
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+        sig = getattr(signal, name, None)
+        if sig is not None:
+            sigs.append(sig)
+    return tuple(sigs)
+
+
+@contextmanager
+def _install_signal_recorder(
+    existing: list[int] | None = None,
+) -> Iterator[list[int]]:
+    if existing is not None:
+        yield existing
+        return
+    received: list[int] = []
+    previous_handlers: dict[int, object] = {}
+
+    def _record(signum: int, _frame: object) -> None:
+        received.append(signum)
+
+    for sig in _managed_signals():
+        try:
+            previous_handlers[sig] = signal.signal(sig, _record)
+        except (ValueError, OSError):
+            pass
+    try:
+        yield received
+    finally:
+        for sig, handler in previous_handlers.items():
+            try:
+                signal.signal(sig, handler)
+            except (ValueError, OSError):
+                pass
+
+
 def should_use_build_lock(env: Mapping[str, str] | None = None) -> bool:
     """仅在本地非嵌套 POSIX 环境下启用构建槽位信号量；CI=true 与 AREAL_BUILD_LOCK=0 自动跳过。"""
     if fcntl is None:
@@ -76,9 +480,21 @@ def should_use_build_lock(env: Mapping[str, str] | None = None) -> bool:
 
 
 def _open_lock_fd(path: str) -> int:
-    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_CREAT
+        | os.O_RDWR
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
     fd = os.open(path, flags, 0o600)
-    os.set_inheritable(fd, False)
+    try:
+        os.set_inheritable(fd, False)
+        if not _is_safe_lock_fd(fd):
+            raise OSError(errno.EPERM, f"unsafe lock file: {path}")
+    except BaseException:
+        _close_quietly(fd)
+        raise
     return fd
 
 
@@ -96,6 +512,11 @@ def acquire_build_slot(
     env: Mapping[str, str] | None = None,
     *,
     poll_interval_s: float = 0.05,
+    cmd: Sequence[str] | None = None,
+    lock_exec: bool = False,
+    initial_ppid: int | None = None,
+    received_signals: list[int] | None = None,
+    wait_report_interval_s: float = DEFAULT_WAIT_REPORT_INTERVAL_SECS,
 ) -> Iterator[int | None]:
     """双阶段非饥饿 N 槽 flock 信号量：queue 锁保证 FIFO 队头不饥饿，slot 锁随进程退出/SIGKILL 由内核自动回收。"""
     if not should_use_build_lock(env):
@@ -105,47 +526,103 @@ def acquire_build_slot(
     slots = parse_build_slots(env)
     prefix = build_lock_prefix(env)
     queue_path = f"{prefix}.queue"
+    tracked_ppid = os.getppid() if initial_ppid is None else initial_ppid
     queue_fd: int | None = None
+    queue_locked = False
     slot_fd: int | None = None
     slot_index: int | None = None
-    try:
-        try:
-            queue_fd = _open_lock_fd(queue_path)
-            fcntl.flock(queue_fd, fcntl.LOCK_EX)
-            while slot_fd is None:
-                for idx in range(slots):
-                    candidate_fd = _open_lock_fd(f"{prefix}.{idx}")
-                    try:
-                        fcntl.flock(candidate_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except OSError as exc:
-                        _close_quietly(candidate_fd)
-                        if exc.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
-                            continue
-                        raise
-                    slot_fd = candidate_fd
-                    slot_index = idx
-                    break
-                if slot_fd is None:
-                    time.sleep(poll_interval_s)
-        except OSError as exc:
-            print(
-                f"local-cargo: build semaphore unavailable ({exc}); continuing unlocked",
-                file=sys.stderr,
+    unavailable_message: str | None = None
+    wait_started = time.monotonic()
+    first_wait_logged = False
+    last_wait_log = 0.0
+
+    def _maybe_report_wait() -> None:
+        nonlocal first_wait_logged, last_wait_log
+        now_mono = time.monotonic()
+        waited_s = now_mono - wait_started
+        if first_wait_logged and (now_mono - last_wait_log) < wait_report_interval_s:
+            return
+        summary, has_meta = _format_active_holders(prefix, slots)
+        if not first_wait_logged and not has_meta and waited_s < 0.2:
+            return
+        _write_stderr(
+            f"local-cargo: waiting for build slot (waited {waited_s:.1f}s, slots={slots}): "
+            f"{summary}"
+        )
+        first_wait_logged = True
+        last_wait_log = now_mono
+
+    def _check_wait_abort(sigs: list[int]) -> None:
+        if sigs:
+            sig = sigs[0]
+            raise _SlotWaitAborted(
+                128 + sig,
+                f"local-cargo: received {_signal_name(sig)} while waiting for build slot; aborting",
             )
-            _close_quietly(slot_fd)
-            slot_fd = None
-            slot_index = None
-        finally:
-            if queue_fd is not None:
-                try:
-                    fcntl.flock(queue_fd, fcntl.LOCK_UN)
-                except OSError:
-                    pass
-                _close_quietly(queue_fd)
-                queue_fd = None
+        if _is_parent_lost(tracked_ppid):
+            raise _SlotWaitAborted(
+                ORPHAN_EXIT_CODE,
+                f"local-cargo: invoking parent pid={tracked_ppid} exited "
+                f"(reparented to ppid={os.getppid()}) while waiting for build slot; aborting",
+            )
+
+    try:
+        with _install_signal_recorder(received_signals) as sigs:
+            try:
+                queue_fd = _open_lock_fd(queue_path)
+                while not queue_locked:
+                    _check_wait_abort(sigs)
+                    try:
+                        fcntl.flock(queue_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        queue_locked = True
+                    except OSError as exc:
+                        if exc.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                            raise
+                        time.sleep(poll_interval_s)
+                        _check_wait_abort(sigs)
+                        _maybe_report_wait()
+
+                while slot_fd is None:
+                    _check_wait_abort(sigs)
+                    for idx in range(slots):
+                        candidate_fd = _open_lock_fd(f"{prefix}.{idx}")
+                        try:
+                            fcntl.flock(candidate_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except OSError as exc:
+                            _close_quietly(candidate_fd)
+                            if exc.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                                continue
+                            raise
+                        slot_fd = candidate_fd
+                        slot_index = idx
+                        _write_slot_metadata(slot_fd, build_slot_metadata(cmd, lock_exec=lock_exec))
+                        break
+                    if slot_fd is None:
+                        time.sleep(poll_interval_s)
+                        _check_wait_abort(sigs)
+                        _maybe_report_wait()
+            except OSError as exc:
+                unavailable_message = (
+                    f"local-cargo: build semaphore unavailable ({exc}); continuing unlocked"
+                )
+                _close_quietly(slot_fd)
+                slot_fd = None
+                slot_index = None
+            finally:
+                if queue_fd is not None:
+                    if queue_locked:
+                        try:
+                            fcntl.flock(queue_fd, fcntl.LOCK_UN)
+                        except OSError:
+                            pass
+                    _close_quietly(queue_fd)
+                    queue_fd = None
+            if unavailable_message:
+                _write_stderr(unavailable_message)
         yield slot_index
     finally:
         if slot_fd is not None:
+            _clear_slot_metadata(slot_fd)
             try:
                 fcntl.flock(slot_fd, fcntl.LOCK_UN)
             except OSError:
@@ -153,42 +630,204 @@ def acquire_build_slot(
             _close_quietly(slot_fd)
 
 
-def _run_with_forwarded_signals(cmd: list[str], env: dict[str, str]) -> int:
-    """父进程持有非继承 flock FD，防止 sccache 等常驻后台守护进程继承并泄漏构建槽位。"""
-    proc = subprocess.Popen(cmd, env=env)
-    previous_handlers: dict[int, object] = {}
+def _pgid_has_members(pgid: int) -> bool:
+    if os.name != "posix":
+        return False
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
 
-    def _forward(signum: int, _frame: object) -> None:
+
+def _terminate_process_group(
+    proc: subprocess.Popen[bytes] | subprocess.Popen[str], grace_s: float
+) -> None:
+    if os.name != "posix":
         if proc.poll() is None:
             try:
-                proc.send_signal(signum)
+                proc.terminate()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=grace_s)
+                return
+            except subprocess.TimeoutExpired:
+                pass
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            pass
+        return
+
+    pgid = proc.pid
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+
+    deadline = time.monotonic() + max(0.0, grace_s)
+    while True:
+        if proc.poll() is not None and not _pgid_has_members(pgid):
+            return
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.02)
+
+    if proc.poll() is None or _pgid_has_members(pgid):
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            try:
+                proc.kill()
             except OSError:
                 pass
 
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
-            previous_handlers[sig] = signal.signal(sig, _forward)
-        except (ValueError, OSError):
-            pass
-
     try:
-        while True:
-            try:
-                returncode = proc.wait()
-                break
-            except KeyboardInterrupt:
-                if proc.poll() is None:
-                    try:
-                        proc.send_signal(signal.SIGINT)
-                    except OSError:
-                        pass
-    finally:
-        for sig, handler in previous_handlers.items():
-            try:
-                signal.signal(sig, handler)
-            except (ValueError, OSError):
-                pass
-    return 128 + (-returncode) if returncode < 0 else returncode
+        proc.wait(timeout=5.0)
+    except subprocess.TimeoutExpired:
+        pass
+
+    settle_deadline = time.monotonic() + 0.5
+    while _pgid_has_members(pgid) and time.monotonic() < settle_deadline:
+        time.sleep(0.02)
+
+
+def _run_with_forwarded_signals(
+    cmd: list[str],
+    env: dict[str, str],
+    *,
+    lock_exec: bool = False,
+    initial_ppid: int | None = None,
+    received_signals: list[int] | None = None,
+    poll_interval_s: float = 0.05,
+) -> tuple[int, str | None]:
+    """父进程持有非继承 flock FD，在独立进程组运行子进程，并在信号/父进程丢失/超时时整组回收。
+
+    返回 (returncode, teardown_message)，由调用方在释放 flock 与清理元数据后再写 stderr。
+    """
+    tracked_ppid = os.getppid() if initial_ppid is None else initial_ppid
+    timeout_s = parse_build_lock_timeout(env)
+    grace_s = parse_teardown_grace_secs(env)
+    cmd_summary = summarize_command(cmd, lock_exec=lock_exec)
+
+    with _install_signal_recorder(received_signals) as sigs:
+        if sigs:
+            sig = sigs[0]
+            return (
+                128 + sig,
+                f"local-cargo: received {_signal_name(sig)} before starting cmd={cmd_summary!r}; aborting",
+            )
+        if _is_parent_lost(tracked_ppid):
+            return (
+                ORPHAN_EXIT_CODE,
+                f"local-cargo: invoking parent pid={tracked_ppid} exited "
+                f"(reparented to ppid={os.getppid()}) before starting cmd={cmd_summary!r}; aborting",
+            )
+
+        popen_kwargs: dict[str, object] = {"env": env}
+        if os.name == "posix":
+            popen_kwargs["start_new_session"] = True
+        proc = subprocess.Popen(cmd, **popen_kwargs)
+        started = time.monotonic()
+        deadline = None if timeout_s is None else (started + timeout_s)
+
+        try:
+            while True:
+                returncode = proc.poll()
+                now = time.monotonic()
+
+                if sigs:
+                    sig = sigs[0]
+                    _terminate_process_group(proc, grace_s=grace_s)
+                    return (
+                        128 + sig,
+                        f"local-cargo: received {_signal_name(sig)}; terminating process group "
+                        f"{proc.pid} for cmd={cmd_summary!r}",
+                    )
+
+                if _is_parent_lost(tracked_ppid):
+                    elapsed = now - started
+                    _terminate_process_group(proc, grace_s=grace_s)
+                    return (
+                        ORPHAN_EXIT_CODE,
+                        f"local-cargo: invoking parent pid={tracked_ppid} exited "
+                        f"(reparented to ppid={os.getppid()}); terminating orphaned process group "
+                        f"{proc.pid} after {elapsed:.1f}s for cmd={cmd_summary!r}",
+                    )
+
+                if returncode is not None:
+                    if _pgid_has_members(proc.pid):
+                        _terminate_process_group(proc, grace_s=grace_s)
+                    return (128 + (-returncode) if returncode < 0 else returncode), None
+
+                if deadline is not None and now >= deadline:
+                    elapsed = now - started
+                    _terminate_process_group(proc, grace_s=grace_s)
+                    return (
+                        TIMEOUT_EXIT_CODE,
+                        f"local-cargo: build timed out after {elapsed:.1f}s (limit {timeout_s:g}s; "
+                        f"set AREAL_BUILD_LOCK_TIMEOUT_SECS=0 to disable); terminating process group "
+                        f"{proc.pid} for cmd={cmd_summary!r}",
+                    )
+
+                wait_s = poll_interval_s
+                if deadline is not None:
+                    remaining = deadline - now
+                    if remaining <= 0.0:
+                        continue
+                    wait_s = min(wait_s, remaining)
+                try:
+                    proc.wait(timeout=wait_s)
+                except subprocess.TimeoutExpired:
+                    pass
+                except KeyboardInterrupt:
+                    sigs.append(signal.SIGINT)
+        finally:
+            if proc.poll() is None or _pgid_has_members(proc.pid):
+                _terminate_process_group(proc, grace_s=grace_s)
+
+
+def _run_locked_command(cmd: list[str], *, lock_exec: bool = False) -> int:
+    initial_ppid = os.getppid()
+    teardown_message: str | None = None
+    with _install_signal_recorder() as received_signals:
+        try:
+            with acquire_build_slot(
+                os.environ,
+                cmd=cmd,
+                lock_exec=lock_exec,
+                initial_ppid=initial_ppid,
+                received_signals=received_signals,
+            ):
+                child_env = {**os.environ, LOCK_HELD_ENV: "1"}
+                returncode, teardown_message = _run_with_forwarded_signals(
+                    cmd,
+                    child_env,
+                    lock_exec=lock_exec,
+                    initial_ppid=initial_ppid,
+                    received_signals=received_signals,
+                )
+        except _SlotWaitAborted as exc:
+            if exc.message:
+                _write_stderr(exc.message)
+            return exc.returncode
+    if teardown_message:
+        _write_stderr(teardown_message)
+    return returncode
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -198,25 +837,21 @@ def main(argv: list[str] | None = None) -> int:
         if rest[:1] == ["--"]:
             rest = rest[1:]
         if not rest:
-            print("local-cargo: --lock-exec requires a command", file=sys.stderr)
+            _write_stderr("local-cargo: --lock-exec requires a command")
             return 2
         if not should_use_build_lock(os.environ):
             os.environ[LOCK_HELD_ENV] = "1"
             os.execvp(rest[0], rest)
-        with acquire_build_slot(os.environ):
-            child_env = {**os.environ, LOCK_HELD_ENV: "1"}
-            return _run_with_forwarded_signals(rest, child_env)
+        return _run_locked_command(rest, lock_exec=True)
 
     _load_desktop_schemas().configure_local_sccache(ROOT)
     cargo = shutil.which("cargo")
     if not cargo:
-        print("local-cargo: cargo not found on PATH", file=sys.stderr)
+        _write_stderr("local-cargo: cargo not found on PATH")
         return 127
     if (args and args[0] in TRIVIAL_CARGO_ARGS) or not should_use_build_lock(os.environ):
         os.execvp(cargo, [cargo, *args])
-    with acquire_build_slot(os.environ):
-        child_env = {**os.environ, LOCK_HELD_ENV: "1"}
-        return _run_with_forwarded_signals([cargo, *args], child_env)
+    return _run_locked_command([cargo, *args], lock_exec=False)
 
 
 if __name__ == "__main__":

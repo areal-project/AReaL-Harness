@@ -1,6 +1,6 @@
 # AReaL Harness NSH（实验性探索目录）
 
-本目录是 Host V2 的 **macOS NSH 桌面探索工作区**（`longbridge/nsh` 0.11.1 / `9b9260c`），物理隔离于 `clients/gui/` 且不进入主干默认发布 CI 阻断。
+本目录是 Host V2 的 **macOS NSH 桌面探索工作区**（`longbridge/nsh` 0.11.1 / `9b9260c`），物理隔离于 Electron 客户端，且不进入主干默认发布 CI 阻断。
 
 ## 本机非显性约束
 
@@ -59,7 +59,7 @@ cargo build --locked -p areal-cli -p areal-runtime -p areal-runtime-fs -p areal-
 python3 scripts/prepare-runtime-shell.py --profile debug
 cargo test --locked -p areal-host --lib --no-run --message-format=json > clients/nsh/.nsh/host-build.log
 cargo build --locked --manifest-path clients/nsh/ext/areal-nsh-native/Cargo.toml --example gate0
-node --experimental-transform-types clients/nsh/verification/gate0.cjs
+npm run test:nsh-host
 ```
 
 自定义 Cargo 输出目录时，设置 `NSH_GATE_BRIDGE` 为 gate0 示例程序的绝对路径，`AREAL_TEST_BIN_DIR` 指向 CLI 所在目录。执行 `scripts/nsh.sh test .` 时，Rust 和逻辑测试先运行，截图测试和窗口矩阵随后使用 macOS 离屏后端。矩阵由 `verification/visual.sh` 在本地启动受控网页。
@@ -122,7 +122,7 @@ bash verification/verify.sh media "$ABSOLUTE_WINDOW_MP4"
 
 `tests/Window.test.tsx` 使用官方 id: 选择器，动态段为编码后的项目、会话、回合和条目键。sidebar.resize 对应 Widen，composer.stop 仅停止离线演示流，不代表 Host 支持取消。官方 accessibility、layout 和 viewStyle 提供角色、禁用状态、边界、裁切、背景和透明度。代理未提供的 AXIdentifier、焦点和选区仍记为 null。release 入口另外按 PID、可执行文件和窗口读取系统 AX，检查八个标识、原生文本角色、聚焦、选区和切换会话。向签名应用提供相同开发服务器地址，确认其运行期间没有监听端口且同一 attach 驱动明确报告无宿主。检查需要本机辅助功能权限。实际 VoiceOver 朗读和物理拼音需另验。
 
-媒体入口需要 ffprobe 和 GUI 的 pnpm 依赖，仅传入本次隔离窗口的连续录像。每次生成独立的 .nsh/video-*/media-manifest.json，调用 audit:video 时同时指定 R-FLOW-015、任务、输出目录和 --dry-run。离线 fallback 的 verified:false 只证明格式兼容，不上传或认定视觉验收通过。
+媒体入口需要 ffprobe 和仓库根目录的 npm 依赖，仅传入本次隔离窗口的连续录像。每次生成独立的 .nsh/video-*/media-manifest.json，调用 scripts/video-qa-runner.mts 时同时指定 R-FLOW-015、任务、输出目录和 --dry-run。离线 fallback 的 verified:false 只证明格式兼容，不上传或认定视觉验收通过。
 
 ## 会话工作台
 
@@ -157,7 +157,7 @@ bash verification/verify.sh media "$ABSOLUTE_WINDOW_MP4"
 
 移除条目或撤销设备后，Host 会在重新核权时断开订阅连接。换代后需重新授权。远端 PeerId 不能使用本机设备授权。外置提供方沿用其自己的 providerGeneration 策略。
 
-在仓库根执行 make build、cargo build --locked -p areal-runtime-exec-native --bin areal-browser-worker 和 pnpm --dir clients/gui --filter @areal/browser-automation build。安装匹配的 Playwright Chromium。按上文设置 AREAL_TEST_BIN_DIR 并执行全套验证后，另跑 bash clients/nsh/verification/verify.sh browser。此入口使用隔离 Host、配对设备与有窗调试 worker，验证 JPEG、接管、冻结、坐标、归还、退订和关闭。不会替生产包批准钥匙串弹窗。
+在仓库根执行 make build、cargo build --locked -p areal-runtime-exec-native --bin areal-browser-worker 和 npm --prefix packages/browser-automation run build。安装匹配的 Playwright Chromium。按上文设置 AREAL_TEST_BIN_DIR 并执行全套验证后，另跑 bash clients/nsh/verification/verify.sh browser。此入口使用隔离 Host、配对设备与有窗调试 worker，验证 JPEG、接管、冻结、坐标、归还、退订和关闭。不会替生产包批准钥匙串弹窗。
 
 ### 离线 Mermaid
 

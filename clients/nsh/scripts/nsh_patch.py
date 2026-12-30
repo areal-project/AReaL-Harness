@@ -34,14 +34,7 @@ def cached_crate(cache, crate, inputs, prepare):
 def platform_source(name, version, checksum, patch_file):
     crate = f"{name}-{version}"
     patch = Path(patch_file).read_bytes()
-    mode = Path("ext/areal-nsh-native/mode-a")
-    snapshot = {"Cargo.toml": (mode / "Cargo.toml").read_bytes()}
-    for path in (mode / "src").rglob("*"):
-        if path.is_file():
-            snapshot[str(path.relative_to(mode))] = path.read_bytes()
-    if "src/lib.rs" not in snapshot:
-        sys.exit(f"missing source: {mode}/src/lib.rs")
-    inputs = {**snapshot, crate: checksum.encode(), "patch": patch}
+    inputs = {crate: checksum.encode(), "patch": patch}
     xdg = Path(os.getenv("XDG_CACHE_HOME") or Path.home() / ".cache")
     cache = Path(os.getenv("AREAL_NSH_PATCH_CACHE_DIR") or xdg / "areal-nsh/patches").resolve()
 
@@ -59,24 +52,12 @@ def platform_source(name, version, checksum, patch_file):
         subprocess.run(
             ["patch", "-s", "-p1"], cwd=stage, input=patch, check=True, stdout=sys.stderr
         )
-        # AppKit 和原生扩展必须引用同一份注册表，不能在共享目录里反向链接某个工作树。
-        manifest = stage / "Cargo.toml"
-        original = manifest.read_bytes()
-        local = b'path = "../../ext/areal-nsh-native/mode-a"'
-        if original.count(local) != 1:
-            sys.exit("unexpected areal-mode-a dependency in patched platform")
-        manifest.write_bytes(original.replace(local, b'path = "mode-a"'))
-        for rel, content in snapshot.items():
-            target = stage / "mode-a" / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(content)
-
     return cached_crate(cache, crate, inputs, prepare)
 
 
 def retarget_generated(workspace, platform):
     app = workspace / "app-crates"
-    paths = {"areal-mode-a": platform / "mode-a"}
+    paths = {}
     for name in ("nsh-icon", "nsh-icon-lucide", "nsh-longbridge"):
         manifest = app / name / "Cargo.toml"
         if not manifest.is_file():

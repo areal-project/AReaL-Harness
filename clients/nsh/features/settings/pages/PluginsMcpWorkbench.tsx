@@ -1,6 +1,6 @@
 import { statusText, tr } from "../../../shared/i18n";
 import { Text, View, cleanup, colorScheme, signal } from "nsh";
-import { openExternalUrl, validateHttpUrl } from "../../surfaces/launch";
+import { openExternalUrl, validateHttpUrl } from "../../../shared/urls";
 import { Icon } from "nsh-icon";
 import {
   ArrowLeft,

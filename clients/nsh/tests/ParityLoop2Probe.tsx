@@ -206,7 +206,6 @@ mount(() => (
         ])}
         demo={false}
         terminalChannelFactory={failingTerminal}
-        supportsIsolatedStore={async () => false}
         pickProjectlessDirectory={async () => {
           calls.set([...calls(), "picker"]);
           return null;

@@ -18,7 +18,7 @@ import {
 } from "../features/chat/readingAnchor";
 import { Rows } from "../features/chat/rows";
 import type { ReadingSnapshot } from "../features/chat/types";
-import { openExternalUrl } from "../features/surfaces/launch";
+import { openExternalUrl } from "../shared/urls";
 import {
   BREAKPOINTS,
   MACOS_TRAFFIC_LIGHT_SAFE_INSET,

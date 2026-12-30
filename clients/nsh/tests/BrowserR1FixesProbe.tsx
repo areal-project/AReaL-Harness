@@ -292,7 +292,6 @@ export function mountBrowserR1FixesProbe() {
         canCheckReceipt: true,
         canManage: true,
         canManageSurface: true,
-        canSurfaceBootstrap: true,
         canSideRead: true,
         canSideSubmit: true,
         canWatchSide: true,
@@ -772,7 +771,7 @@ export function mountBrowserR1FixesProbe() {
         {() => {
           const m = mode();
           if (m === "agent-shell") {
-            return <AppShell adapter={shellHost} demo={false} browserObserver={{ onPaneReady: () => pushLog("pane.mount") }} />;
+            return <AppShell slots={{ browser: BrowserPane }} adapter={shellHost} demo={false} browserObserver={{ onPaneReady: () => pushLog("pane.mount") }} />;
           }
           if (m === "crash-older") {
             return (

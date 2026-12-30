@@ -48,7 +48,7 @@ import { copyToClipboard } from "../chat/copy";
 import { fetchHostWorkspaceMedia } from "../chat/hostMedia";
 import { offlineWebView } from "../chat/MermaidProvider";
 import { StreamImageModal, type LightboxImage } from "../chat/StreamImageModal";
-import { openExternalUrl } from "../surfaces/launch";
+import { openExternalUrl } from "../../shared/urls";
 import type { Scope } from "../diff/workspace";
 import {
   buildChangedTreeItems,

@@ -110,7 +110,6 @@ export function createProductionAdapter(scenario: ProdScenario): WorkbenchHost {
       canCheckReceipt: true,
       canManage: !isDiagnostic,
       canManageSurface: !isDiagnostic,
-      canSurfaceBootstrap: !isDiagnostic,
       canSideRead: !isDiagnostic,
       canSideSubmit: !isDiagnostic,
       canWatchSide: !isDiagnostic,

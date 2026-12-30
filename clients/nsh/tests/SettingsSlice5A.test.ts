@@ -507,7 +507,7 @@ test("mobile gatewayStatus tolerates null response from unconfigured local Host"
   expect(mobile.snapshot().errors).toEqual({});
 });
 
-test("browser prefetch follows Host policy, is attempted once and stays distinct from user installs", async () => {
+test("NSH never prefetches missing Chromium even when allowed and keeps explicit installs", async () => {
   const calls: SettingsCall[] = [];
   let canPrefetch = false;
   const controller = createBrowserController(fixture("prefetch", async call => {
@@ -515,18 +515,12 @@ test("browser prefetch follows Host policy, is attempted once and stays distinct
     return {phase:"missing", received:0, bytes:100, digest:"a".repeat(64), canManage:true, canPrefetch};
   }));
   await controller.refresh();
-  await controller.prefetch();
   expect(calls.length).toBe(1);
   canPrefetch = true;
   await controller.refresh();
-  controller.preferences.update({browserPrefetch:false});
-  await controller.prefetch();
-  expect(calls.length).toBe(2);
-  controller.preferences.update({browserPrefetch:true});
-  await controller.prefetch();
-  await controller.prefetch();
-  expect(calls.length).toBe(3);
-  expect(calls[2].params).toEqual({trigger:"desktopPrefetch"});
+  await controller.refresh();
+  expect(calls.map(call => call.method)).toEqual(Array(3).fill("browser.runtime.status"));
+  expect("prefetch" in controller).toBe(false);
   await controller.install();
   expect(calls[3].params).toEqual({userIntent:true});
 });

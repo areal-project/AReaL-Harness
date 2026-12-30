@@ -8,7 +8,7 @@
 
 Host 是客户端唯一入口，持有项目登记、唤醒与跨项目配置。Core 保留执行、Store 与业务回执权威，项目服务证明子进程退出与资源释放。客户端只保存投影与未发送输入。升级协调器负责整套后台的短暂停机交接，不允许业务页面各自替换后台。
 
-原生父连接协商 `surfaceV2` 后，NSH 模式 A 从客户端进程持有的只读回环快照加载。关闭最后一个视图或父连接断开即停止提供资源，重连后新文档绑定新连接的 Host 端口。普通 Web 仍使用 Host 内快照，Electron 沿用包内协议。详见[模式 A](../api/host.md#模式-a-独立管理页)。
+NSH 通过 Host 连接原生显示设置、任务和轨迹，不再打包网页资源或启动回环静态服务。普通 Web 仍使用 Host 内快照，Electron 沿用包内协议。
 
 一次性封存空间时，对已认证的 Host 请求 `ifIdle` 停机，核对原回执、同代干净退出和项目清理证明。复制和校验期间在原路径持有 Host 与项目命名锁。将 `~/Library/Application Support/AReaL Harness Spaces`（Linux 为 `~/.local/share/areal-spaces`）和 `~/.areal/spaces` 备份到 `~/.areal/spaces-backup-*`，用私有编号文件保存内容。按清单核对原件和备份后，将旧 Host 锁设为只读（0400），禁止向旧 Host 发布目录写入（0500），再把 `active.json` 原子改名归档。锁忙、托管服务或证据缺失均阻断切换。
 

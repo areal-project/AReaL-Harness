@@ -11,7 +11,7 @@ import {
   stageBrowser,
   verifyBrowserPins,
   verifyDescriptor,
-} from "../clients/gui/scripts/browser-runtime.mts";
+} from "./browser-runtime.mts";
 import { bundledInputHashes, cloneTree, sha } from "./nsh-local-cache.mjs";
 import { signCore, signBrowser } from "./package-nsh-local.mjs";
 
@@ -86,11 +86,6 @@ export async function buildResources({
     );
     if (identity) await signCore(out, identity);
   });
-  await materialize("areal-gui", (out) => {
-    run(env, "pnpm", "--dir", "clients/gui", "build");
-    cloneTree(join(root, "clients/gui/renderer/dist"), out);
-    fs.rmSync(join(out, "bundle-analysis.json"), { force: true });
-  });
   if (args["skip-browser"]) return;
   if (!options.bundled) {
     const reference = join(stage, "reference");
@@ -132,16 +127,7 @@ export async function buildResources({
   }
   refreshPins();
   await materialize("areal-browser", async (out) => {
-    run(
-      env,
-      "pnpm",
-      "--dir",
-      "clients/gui",
-      "--filter",
-      "@areal/browser-automation",
-      "run",
-      "build",
-    );
+    run(env, "npm", "--prefix", "packages/browser-automation", "run", "build");
     // stageBrowser invokes Cargo; pass it exactly the same profile and flags as Core.
     run(
       env,

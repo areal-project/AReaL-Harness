@@ -1,7 +1,7 @@
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
-import { rawErrors, mixedLanguage } from "../../gui/scripts/ux-checks.mjs";
+import { rawErrors, mixedLanguage } from "../../../scripts/ux-checks.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { once } from "node:events";

@@ -137,7 +137,7 @@ Host 发布包内与 Electron 相同的 Renderer。`areal web` 打开公开 orig
 
 公开 GET 路径为 `/settings`、`/tasks`、`/bots` 和 `/trajectory?projectId=P&threadId=T`。P、T 仅允许 ASCII 字母、数字、连字符与下划线。静态壳无授权，不设置 Cookie。主壳必须在首次导航前安装逐跳守卫并使用独立非持久网页存储。
 
-只有经同用户控制套接字认证、仍在线且已协商 GUI 读写的原生 NSH 父连接才能协商 `surfaceV2`。NSH 在挂载 WebView 前登记本机只读静态源的精确路由和导航策略。父连接在签发时以 `pageOrigin` 指定与 Host 不同的规范 IPv4 回环源，只能通过原 WebSocket 兑换。结果保留 Host 的 `origin` 和 `websocketUrl`，另带 `pageOrigin` 和 `surfaceProtocol: "surface-v2"`。拒绝 HTTP 兑换与 Cookie。仅有待消费票的页面源可升级。子连接只发送 `["gui-read-v1","gui-write-v1","surface-v2"]`，只接受唯一回显 `surface-v2`。四个独立连接名额，握手限三秒。同源连续失败三次，清除未消费授权和票据并冷却十五秒，已建立的连接不受影响。
+只有经同用户控制套接字认证、仍在线且已协商 GUI 读写的原生 NSH 父连接才能协商 `surfaceV2`。当前 NSH 已使用原生界面，不再请求此能力。旧版 NSH 在挂载 WebView 前登记本机只读静态源的精确路由和导航策略。父连接在签发时以 `pageOrigin` 指定与 Host 不同的规范 IPv4 回环源，只能通过原 WebSocket 兑换。结果保留 Host 的 `origin` 和 `websocketUrl`，另带 `pageOrigin` 和 `surfaceProtocol: "surface-v2"`。拒绝 HTTP 兑换与 Cookie。仅有待消费票的页面源可升级。子连接只发送 `["gui-read-v1","gui-write-v1","surface-v2"]`，只接受唯一回显 `surface-v2`。四个独立连接名额，握手限三秒。同源连续失败三次，清除未消费授权和票据并冷却十五秒，已建立的连接不受影响。
 
 父连接未收到能力回显时，按下述同源 v1 流程处理，省略两个扩展字段。v2 失败不得自动降级。
 

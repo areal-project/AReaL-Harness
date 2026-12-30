@@ -12,7 +12,7 @@ import type {
   RemoteSessionSendParams,
 } from "../../../../client-ts/generated/host-protocol";
 import type { ChatTurn } from "../advancedProjection";
-import type { ContextUsageResponse } from "../../../../gui/packages/runtime-client/core";
+import type { ContextUsageResponse } from "../../../../client-ts/src/usage";
 import type {
   ShellHostAdapter,
   OpenSessionResult,

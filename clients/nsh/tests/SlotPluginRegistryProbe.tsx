@@ -150,8 +150,6 @@ const adapter: ShellHostAdapter = {
       canLoadHistory: true,
       canManage: true,
       canManageSurface: true,
-      canSurfaceBootstrap: true,
-      canSurfaceV2: true,
       readMethods: ["session.open", "shell.subscribe", "project.models"],
       writeMethods: ["session.send", "session.create", "command.read", "manage.command"],
     },

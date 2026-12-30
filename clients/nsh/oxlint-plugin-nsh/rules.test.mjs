@@ -180,6 +180,8 @@ test("Oxlint bans imports from clients/gui, ../gui and GUI packages", (t) => {
       import { App } from "clients/gui/renderer/src/App";
       import { helper } from "../gui/scripts/ux-checks.mjs";
       import { catalog } from "../../gui/packages/client/src/model-catalog";
+      import type { TaskChannelResponse } from "../../../gui/packages/workbench/client/desktop-contract/generated/management-tasks-protocol";
+      import type { ContextUsageResponse } from "../../../gui/packages/runtime-client/core";
       import type { RendererState } from "../../gui/renderer/src/state";
       import { runtimeValue } from "../../gui/packages/client/generated/host-protocol";
       import type { GatewayControl } from "../../gui/packages/client/generated/host-protocol";
@@ -193,8 +195,8 @@ test("Oxlint bans imports from clients/gui, ../gui and GUI packages", (t) => {
       import { readModelCatalog } from "../../client-ts/src/model-catalog/index";
       import { DEFAULT_THEME_INPUTS } from "../../../packages/ui-tokens/src/generated/theme-defaults";
       import type { GatewayControl } from "../../client-ts/generated/host-protocol";
-      import type { TaskChannelResponse } from "../../../gui/packages/workbench/client/desktop-contract/generated/management-tasks-protocol";
-      import type { ContextUsageResponse } from "../../../gui/packages/runtime-client/core";
+      import type { TaskChannelResponse } from "../../../client-ts/src/management-protocol";
+      import type { ContextUsageResponse } from "../../../client-ts/src/usage";
       export type { GatewayControl, TaskChannelResponse, ContextUsageResponse };
       export { readModelCatalog, DEFAULT_THEME_INPUTS };
     `,
@@ -207,7 +209,7 @@ test("Oxlint bans imports from clients/gui, ../gui and GUI packages", (t) => {
   const codes = (name) => results.filter((d) => d.filename === name).map((d) => d.code);
   assert.deepEqual(
     codes("features/ForbiddenGuiImports.ts"),
-    Array(16).fill("areal-nsh(no-gui-imports)"),
+    Array(18).fill("areal-nsh(no-gui-imports)"),
   );
   assert.deepEqual(codes("features/AllowedImports.ts"), []);
 });
@@ -284,7 +286,7 @@ test("Oxlint bans feature imports of transports, areal-nsh-native, ext/, and app
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const files = {
     "features/notes/NativeLeak.ts": `import { SessionBridge } from "areal-nsh-native";\nexport const x = SessionBridge;\n`,
-    "features/notes/ExtLeak.ts": `import { ModeAWindow } from "../../ext/areal-nsh-native/modeA";\nexport const x = ModeAWindow;\n`,
+    "features/notes/ExtLeak.ts": `import { NativeBridge } from "../../ext/areal-nsh-native/bridge";\nexport const x = NativeBridge;\n`,
     "features/notes/TransportLeak.ts": `import { createOrdinaryHostWsAdapter } from "../../transports/localHostTransport";\nexport const x = createOrdinaryHostWsAdapter;\n`,
     "features/notes/ShellLeak.ts": `import { AppShell } from "../../app-shell/AppShell";\nexport const x = AppShell;\n`,
     "features/notes/AllowedShared.ts": `import type { DomainTransport } from "../../shared/domainTransport";\nimport type { SlotContext } from "../../shared/slotContext";\nexport type Ok = [DomainTransport, SlotContext];\n`,
