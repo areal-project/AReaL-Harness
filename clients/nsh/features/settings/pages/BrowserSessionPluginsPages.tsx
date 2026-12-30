@@ -299,7 +299,9 @@ export function BrowserPage(props: {
           testID="settings.browser.runtimePhase"
           title={props.ctx.copy().browser.runtimePhase}
           description={
-            runtime()?.reason
+            runtime()?.phase === "missing"
+              ? undefined
+              : runtime()?.reason
               ? label(runtime()?.reason)
               : runtime()?.recoveryAction
                 ? props.ctx.copy().browser.recoveryAction(String(runtime()!.recoveryAction))

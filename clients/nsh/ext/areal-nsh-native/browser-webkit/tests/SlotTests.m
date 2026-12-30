@@ -11,7 +11,7 @@ static void waitFor(BOOL (^condition)(void)) {
     assert(condition());
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     @autoreleasepool {
         if (@available(macOS 14, *)) {
             [NSApplication sharedApplication];
@@ -43,6 +43,25 @@ int main(void) {
             waitFor(^BOOL { return requiredPolicyGen > prior && slot.ready; });
             assert(!safeURL([NSURL URLWithString:@"https://localhost:41671"]));
             assert(!safeURL([NSURL URLWithString:@"http://127.0.0.1:41672"]));
+            if (argc == 3) {
+                uint64_t generation = requiredPolicyGen;
+                areal_browser_port(atoi(argv[1]));
+                NSString *url = [NSString stringWithFormat:@"http://127.0.0.1:%s/", argv[2]];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    assert(requiredPolicyGen > generation && !slot.ready);
+                    [slot execute:@{@"op":@"navigate", @"url":url} reply:^(NSDictionary *reply) {
+                        assert(!reply[@"error"]);
+                    }];
+                    assert(slot.deferredLoad && !view.URL);
+                });
+                waitFor(^BOOL { return [view.title isEqual:@"settled"]; });
+                assert(slot.ready && !slot.deferredLoad);
+                __block BOOL evaluated = NO;
+                [slot execute:@{@"op":@"evaluate", @"script":@"document.title"} reply:^(NSDictionary *reply) {
+                    evaluated = [reply[@"value"] isEqual:@"settled"];
+                }];
+                waitFor(^BOOL { return evaluated; });
+            }
             __block int calls = 0;
             [slot show:@"alert" text:@"hello" initial:nil done:^(BOOL ok, NSString *value) { calls++; }];
             void (^late)(BOOL, NSString *) = slot.dialog;
