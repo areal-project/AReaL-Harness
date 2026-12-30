@@ -3,7 +3,7 @@ import { Window } from "nsh/desktop";
 import { Button } from "nsh-longbridge";
 import { DesktopShell } from "../app-shell/DesktopShell";
 import registry from "../features/registry.json" with { type: "json" };
-import { type AppShellSlotObserver } from "../app-shell/AppShell";
+import type { AppShellSlotObserver } from "../app-shell/AppShell";
 import type { ShellFrame, ShellHostAdapter } from "../features/chat/types";
 import {
   LoopbackWsTransport,
@@ -98,6 +98,7 @@ const domainTransport = new LoopbackWsTransport({
 });
 
 const bookmarks = new Map<string, { revision: number; bookmarks: Record<string, unknown>[] }>();
+let dropped: { commandId: string; bookmarkId: string; revision: number } | undefined;
 const epoch = domainTransport.allocateConnectionEpoch();
 domainTransport.notifyConnected({
   connectionEpoch: epoch,
@@ -114,6 +115,14 @@ domainTransport.notifyConnected({
     params: Record<string, unknown>,
     extra?: { context?: DomainWireContext; commandId?: string },
   ): Promise<T> {
+    if (method === "domain.receipt" && dropped && params.commandId === dropped.commandId) {
+      log("bookmarks.receipt");
+      return {
+        commandId: dropped.commandId, admissionState: "accepted", submissionUnknown: false,
+        domain: "bookmarks", method: "upsert", target: "bookmark:" + dropped.bookmarkId,
+        result: { bookmarkId: dropped.bookmarkId, revision: dropped.revision },
+      } as T;
+    }
     if (method.startsWith("domain.bookmarks.")) {
       const project = extra!.context!.projectId;
       const state = bookmarks.get(project) ?? { revision: 0, bookmarks: [] };
@@ -128,6 +137,11 @@ domainTransport.notifyConnected({
       else if (method !== "domain.bookmarks.remove") throw Error(method);
       bookmarks.set(project, { revision, bookmarks: rows });
       log(method + ":" + project);
+      // The Host committed, but the first write response was lost.
+      if (method === "domain.bookmarks.upsert" && !dropped) {
+        dropped = { commandId: extra!.commandId!, bookmarkId: String(params.bookmarkId), revision };
+        throw new Error("connection lost after admission");
+      }
       return { bookmarkId: params.bookmarkId, revision } as T;
     }
     if (method === "domain._ping.watch") {

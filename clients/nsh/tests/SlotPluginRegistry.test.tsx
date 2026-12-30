@@ -156,5 +156,8 @@ test("Bookmarks command, IME guard, add, filter, jump, A -> B -> A, remove and c
   await app.waitUntil(() => app.count("id:bookmarks.pane") === 0);
   await app.press("id:probe.bookmarks");
   await app.waitFor("为文件或代码行添加书签，方便下次跳回。");
-  expect(app.texts("id:probe.log").join("")).toContain("domain.bookmarks.remove:proj-a");
+  const events = app.texts("id:probe.log").join("").split(",");
+  expect(events.filter(event => event === "domain.bookmarks.upsert:proj-a").length).toBe(1);
+  expect(events).toContain("bookmarks.receipt");
+  expect(events).toContain("domain.bookmarks.remove:proj-a");
 });
