@@ -39,11 +39,11 @@ test("Stage 3B: SettingsShell enforces 224/740 geometry, Tasks sheet wires layer
   await app.waitFor("id:side.pane");
   await app.waitFor("id:side.composer.card");
 
-  // 4. BrowserPane Route A+ 极简两行壳与显式 ⌖ 选区按钮。
+  // 4. Native Browser 极简两行壳与显式 ⌖ 选区按钮。
   await app.press("id:stage3b.tab.browser");
   await app.waitFor("id:browser.pane");
   await app.waitFor("id:browser.toolbar");
-  await app.waitFor("id:browser.picker");
+  await app.waitFor("id:browser.pick");
 
   // 5. TerminalPane 顶栏、状态圆点、清屏与关闭控件。
   await app.press("id:stage3b.tab.terminal");

@@ -3,7 +3,7 @@ import { Window } from "nsh/desktop";
 import { Button } from "nsh-longbridge";
 import { uiLocale } from "../shared/i18n";
 import { SidePane } from "../features/side/SidePane";
-import { BrowserPane } from "../features/browser/BrowserPane";
+import { NativeBrowserFixture } from "./NativeBrowserFixture";
 import { ReviewPane } from "../features/diff/Review";
 import { NativeSettingsView } from "../features/settings";
 import { ComposerPermissionPanel } from "../features/chat/ComposerControls";
@@ -30,7 +30,7 @@ mount(() => {
             case "review": return <ReviewPane host={{ async request<T>() {
               return { token: "snapshot", files: [] } as T;
             } }} project={{ projectId: "p" }} target={target} turns={[]} close={close} />;
-            case "browser": return <BrowserPane close={close} />;
+            case "browser": return <NativeBrowserFixture />;
             case "approval": return <ComposerPermissionPanel open={() => true} value={() => "autoReview"}
               menu={() => permissionMenu(makeComposerCatalog({ fullAccessAvailable: true }).features)}
               onSelect={close} onClose={close} />;
