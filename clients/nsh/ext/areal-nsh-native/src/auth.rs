@@ -159,8 +159,19 @@ impl Control {
                     break;
                 }
             }
+            // Wake pending RPCs before taking the control mutex. A retired
+            // reader must never suspend its successor's network policy.
+            drop(tx);
             if let Ok(mut q) = queue.lock() {
                 q.push_back(json!({"method":"disconnected"}));
+            }
+            let parents = lock_parents();
+            for (control, parent) in parents.values() {
+                if !parent.connection.is_empty()
+                    && control.lock().is_ok_and(|c| Arc::ptr_eq(&c.events, &queue))
+                {
+                    super::browser_slot::host_port(0);
+                }
             }
         });
         Ok(Self {
@@ -250,6 +261,7 @@ fn lock_parents() -> std::sync::MutexGuard<'static, Parents> {
     PARENTS.lock().unwrap_or_else(|poison| {
         let mut parents = poison.into_inner();
         super::assets::disarm(None);
+        super::browser_slot::host_port(0);
         parents.clear();
         PARENTS.clear_poison();
         parents
@@ -258,13 +270,25 @@ fn lock_parents() -> std::sync::MutexGuard<'static, Parents> {
 
 pub fn confirm(handle: &str, connection: String) -> bool {
     let mut parents = lock_parents();
-    let Some((_, parent)) = parents.get_mut(handle) else {
+    let Some((control, parent)) = parents.get_mut(handle) else {
         return false;
     };
     if !parent.connection.is_empty() || connection.is_empty() {
         return false;
     }
+    let Ok(control) = control.lock() else {
+        return false;
+    };
+    if !control.events.lock().is_ok_and(|events| {
+        events
+            .back()
+            .is_none_or(|event| event["method"] != "disconnected")
+    }) {
+        return false;
+    }
+    drop(control);
     parent.connection = connection;
+    super::browser_slot::host_port(parent.port);
     super::assets::disarm(None);
     parents.retain(|key, (_, p)| key == handle || p.connection.is_empty());
     true
@@ -294,12 +318,18 @@ pub fn lease(
 pub fn release_parent(handle: &str) {
     let mut parents = lock_parents();
     super::assets::disarm(Some(handle));
-    parents.remove(handle);
+    if parents
+        .remove(handle)
+        .is_some_and(|(_, p)| !p.connection.is_empty())
+    {
+        super::browser_slot::host_port(0);
+    }
 }
 
 pub fn close_parents() {
     let mut parents = lock_parents();
     super::assets::disarm(None);
+    super::browser_slot::host_port(0);
     parents.clear();
 }
 

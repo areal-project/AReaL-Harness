@@ -47,6 +47,58 @@
 
 --- a/src/native.rs
 +++ b/src/native.rs
+@@ -572,4 +572,22 @@
+             return false;
+         }
++        // The holder now has ViewProps. A reserved token never falls through
++        // to SpareWeb, stock configuration, page-world JS or stock commands.
++        let token = view.state().props().test_id.clone();
++        if let Some(token) = token.filter(|s| s.starts_with("areal.browser.slot.")) {
++            web.browser_slot = true;
++            if let Some(bridge) = class(c"ARealBrowserSlot") {
++                // SAFETY: mountSlot: consumes a registration on the AppKit thread.
++                let mounted: Option<Retained<AnyObject>> = unsafe {
++                    msg_send![bridge, mountSlot: &*NSString::from_str(&token)]
++                };
++                if let Some(wk) = mounted {
++                    // SAFETY: mountSlot: returns WKWebView or nil.
++                    crate::surface::quiet(|| fill(view, unsafe { as_view(&wk) }));
++                    web.web = Some(wk);
++                }
++            }
++            return false;
++        }
+         if web.config.is_none() {
+             // No props were sent (the core sends them with the view): made
+@@ -781,5 +799,5 @@
+         let responds: bool = msg_send![web, respondsToSelector: objc2::sel!(setInspectable:)];
+         if responds {
+-            let _: () = msg_send![web, setInspectable: Bool::new(cfg!(feature = "dev"))];
++            let _: () = msg_send![web, setInspectable: Bool::NO];
+         }
+     }
+@@ -804,4 +822,5 @@
+             let _: () =
+                 msg_send![&web, setValue: &*no, forKey: &*NSString::from_str("drawsBackground")];
++            set_inspectable(&web);
+             Some(SpareWeb { config, web })
+         })()
+@@ -846,5 +865,5 @@
+             video.set(surface, p, base.as_ref());
+         }
+-        (Some(Host::Web(web)), NativeProps::WebView(p)) => web.set(p),
++        (Some(Host::Web(web)), NativeProps::WebView(p)) if !web.browser_slot => web.set(p),
+         _ => log::debug!("native: props for a view of another kind"),
+     }
+@@ -912,4 +931,8 @@
+ /// Carries out `command` on the control of `view`.
+ fn apply_command(surface: &Rc<Surface>, view: &NshView, command: &Command) {
++    if matches!(surface.native.hosts.borrow().get(&view.id()),
++        Some(Host::Web(web)) if web.browser_slot) {
++        return;
++    }
+     match command {
+         Command::Seek(seconds) => {
 @@ -2172,2 +2172,3 @@
      allow_navigation: RefCell<Option<nsh_core::access::WebHosts>>,
 +    mode_a: RefCell<areal_mode_a::Guard>,
@@ -109,6 +161,18 @@
 +            ("code", PayloadValue::Str(nsh_core::element::codes::ACCESS_DENIED.into())),
 +        ]));
      }
+@@ -2644,4 +2667,5 @@
+ /// made with its first props (`incognito` picks its website data store).
+ struct WebHost {
++    browser_slot: bool,
+     /// The node's view, which hosts the web view.
+     holder: objc2::rc::Weak<ViewObj>,
+@@ -2714,4 +2738,5 @@
+         );
+         WebHost {
++            browser_slot: false,
+             holder: objc2::rc::Weak::new(&**view),
+             web: None,
 @@ -2938,4 +2970,7 @@
          self.handler.set_allow_origin(p.allow_origin.clone());
 -        self.handler
@@ -119,3 +183,15 @@
 +        );
 +        self.handler.set_allow_navigation(p.allow_navigation.clone());
          if self.props.is_none() && self.web.is_none() {
+@@ -3061,4 +3086,11 @@
+ impl Drop for WebHost {
+     fn drop(&mut self) {
++        if self.browser_slot {
++            if let (Some(web), Some(bridge)) = (&self.web, class(c"ARealBrowserSlot")) {
++                // SAFETY: disposeView: only releases the exact mounted view.
++                unsafe { let _: () = msg_send![bridge, disposeView: &**web]; }
++            }
++            return;
++        }
+         // A transfer still writing keeps the transport (and its events)
+         // alive until WebKit confirms it stopped, so the core can clean

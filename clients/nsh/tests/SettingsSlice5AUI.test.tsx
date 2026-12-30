@@ -67,12 +67,12 @@ test("Slice 5A UI: 14-page grouped navigation renders all pages and honest nativ
   await app.waitFor("id:settings.snapshots.accessibility.unavailable");
   await app.waitFor("id:settings.snapshots.previewSound.unavailable");
 
-  // Browser: runtime install progress, profile & prefetch controls.
+  // Browser: runtime install progress, profile and explicit installs only.
   await app.press("id:settings.nav.browser");
   await app.waitFor("id:settings.page.browser");
   await app.waitFor("id:settings.browser.runtimeProgress");
   await app.waitFor("id:settings.browser.profile");
-  await app.waitFor("id:settings.browser.prefetch");
+  expect(app.count("id:settings.browser.prefetch")).toBe(0);
 
   // Cloud: masked token placeholder and URL-change-requires-new-token validation.
   await app.press("id:settings.nav.cloud");

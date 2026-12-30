@@ -1801,7 +1801,37 @@ for (const failures of [1, 2]) {
   });
 }
 
-test("[R6a] BrowserPane UI normalizes bare domains via Enter and Go, shows inline error on invalid URL, and has zero Native WebView or Untrusted citation", async () => {
+test("Native Browser keeps command failures across state polls until the next command", async () => {
+  const app = await open("./visual/ProdChatApp.tsx", {
+    platform: "macos",
+    width: 1120,
+    height: 740,
+    host: { params: { browserFixture: true } },
+  });
+  await app.waitFor("id:chat.turn/turn-1/a1");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
+  await app.waitFor("id:browser.tabs");
+  for (const [op, error] of [
+    ["inspect", "Use Safari’s Develop menu to inspect this tab"],
+    ["external", "Cannot open URL"],
+    ["clearSiteData", "Invalid site"],
+    ["reload", "Browser unavailable"],
+  ]) {
+    if (op === "clearSiteData") {
+      await app.press("id:browser.clear");
+      await app.press("Clear this site");
+    } else await app.press("id:browser." + op);
+    await app.waitFor(op + " polled");
+    expect(app.texts().includes(error)).toBe(true);
+  }
+  await app.type("id:browser.url", ":5173");
+  await app.submit("id:browser.url");
+  await app.waitFor("AReaL Local Fixture");
+  expect(app.count("id:browser.error")).toBe(0);
+});
+
+test("Native Browser validates URLs without Chromium recovery, takeover, or untrusted citations", async () => {
   const app = await open("./visual/ProdChatApp.tsx", {
     platform: "macos",
     width: 1120,
@@ -1811,30 +1841,32 @@ test("[R6a] BrowserPane UI normalizes bare domains via Enter and Go, shows inlin
   await app.press("id:workbench.toggle");
   await app.press("id:workbench.tab.browser");
   await app.waitFor("id:browser.pane");
-  await app.waitFor("id:browser.empty");
+  await app.waitFor("id:browser.tabs");
 
   const texts = app.texts();
   expect(texts.some((t) => t.includes("Built-in Browser"))).toBe(false);
   expect(texts.some((t) => t.includes("Untrusted citation"))).toBe(false);
   expect(app.count("id:browser.cite")).toBe(0);
-  expect(app.count("id:browser.webview")).toBe(0);
+  expect(app.count("id:browser.runtime.install")).toBe(0);
 
   // 1. 非法协议 -> 行内报错并保留空态。
   await app.type("id:browser.url", "javascript:alert(1)");
   await app.press("id:browser.go");
   await app.waitFor("id:browser.error");
-  expect(app.count("id:browser.empty")).toBe(1);
+  expect(app.count("id:browser.tabs")).toBe(1);
 
-  // 2. 失败后重试裸域名 google.com（点击 Go）-> 归一化为 https://google.com/ 且打开 Host Chromium 预览并清除报错。
+  // 2. 失败后重试裸域名 google.com（点击 Go）-> 归一化为 https://google.com/ 且保留原生标签并清除报错。
   await app.clear("id:browser.url");
   await app.type("id:browser.url", "google.com");
   await app.press("id:browser.go");
   await app.waitFor("id:browser.viewport");
-  await app.waitUntil(
-    () => app.accessibility("id:browser.security.icon")?.label === "HTTPS secure",
-  );
+  expect(app.value("id:browser.url")).toBe("https://google.com/");
   expect(app.count("id:browser.error")).toBe(0);
-  expect(app.accessibility("id:browser.security.icon")?.label).toBe("HTTPS secure");
+  expect(app.count("id:browser.control.toggle")).toBe(0);
+  await app.clear("id:browser.url");
+  await app.type("id:browser.url", ":5173");
+  await app.submit("id:browser.url");
+  expect(app.value("id:browser.url")).toBe("http://localhost:5173/");
 });
 
 test("[R6a] BrowserPane Enter enforces exact Open page / Go admission checks and emits zero RPCs when runtime missing or selection frozen", async () => {

@@ -772,7 +772,7 @@ export function mountBrowserR1FixesProbe() {
         {() => {
           const m = mode();
           if (m === "agent-shell") {
-            return <AppShell adapter={shellHost} demo={false} browserObserver={{ onPaneReady: () => pushLog("pane.mount") }} />;
+            return <AppShell slots={{ browser: BrowserPane }} adapter={shellHost} demo={false} browserObserver={{ onPaneReady: () => pushLog("pane.mount") }} />;
           }
           if (m === "crash-older") {
             return (

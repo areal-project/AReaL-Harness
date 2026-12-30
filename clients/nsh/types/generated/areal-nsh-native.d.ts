@@ -195,6 +195,12 @@ export declare class SessionBridge {
   get shellProjectsJson(): string;
   /** 只读启动器指定的私有短期票据，每次重连重新打开文件以支持原子轮换。 */
   readLocalHostTicket(): string;
+  /** 在挂载前保留唯一浏览器视图及其数据存储策略。 */
+  static browserPreRegisterSlot(config: string): boolean;
+  /** 释放匹配的视图代际并取消未完成请求。 */
+  static browserReleaseSlot(token: string, generation: number): void;
+  /** 在 AppKit 主队列按请求标识、视图代际及期限执行浏览器操作。 */
+  static browserSlotCommand(request: string): Promise<string>;
   /** 后台核验本代 JPEG/PNG，返回含 CSS viewport 的帧头，像素由调用方按订阅生命周期持有。 */
   static browserFrame(bytes: Uint8Array, subscription: string, last: number): Promise<string | null>;
   /** 仅允许本机设置控制请求，不回传包含请求参数的错误信息。 */
