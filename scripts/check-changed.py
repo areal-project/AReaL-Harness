@@ -382,6 +382,75 @@ FAST_CONTRACTS = {
     "nsh-typecheck",
 }
 
+# 本地 pre-push（--phase push）永久限定为零编译静态守卫（<10s）；所有编译、打包与重型冒烟由远端 CI / Merge Queue 或显式 pre-review/preflight 执行。
+PUSH_REFERENCES_PREFIXES = (
+    "scripts/",
+    "clients/gui/scripts/",
+    ".github/workflows/",
+    ".githooks/",
+    "docs/development/",
+    "tests/guides/",
+    ".agents/skills/",
+)
+PUSH_REFERENCES_EXACT = frozenset(
+    {
+        "Makefile",
+        "package.json",
+        "clients/gui/package.json",
+        "clients/gui/vite.config.mts",
+        "AGENTS.md",
+        "CLAUDE.md",
+    }
+)
+PUSH_NSH_VERSION_EXACT = frozenset(
+    {
+        "scripts/check-nsh-version.py",
+        "scripts/set-version.py",
+        "Cargo.toml",
+        "Cargo.lock",
+        "package.json",
+        "clients/gui/package.json",
+    }
+)
+PUSH_HOST_PROTOCOL_GEN_PREFIXES = (
+    "core/host-protocol/generated/",
+    "clients/gui/packages/client/generated/",
+    "clients/client-ts/generated/",
+)
+PUSH_HOST_PROTOCOL_GEN_EXACT = frozenset(
+    {
+        "schemas/areal-host-protocol-v1.json",
+        "schemas/areal-core-v1.json",
+        "scripts/generate-host-protocol.py",
+    }
+)
+PUSH_MANAGEMENT_CONTRACTS_GEN_PREFIXES = (
+    "clients/gui/packages/workbench/client/desktop-contract/generated/",
+)
+PUSH_MANAGEMENT_CONTRACTS_GEN_EXACT = frozenset(
+    {
+        "schemas/areal-core-v1.json",
+        "clients/gui/scripts/generate-management-contracts.py",
+    }
+)
+PUSH_STATIC_CHECK_IDS = frozenset(
+    {
+        "push-public-hygiene",
+        "push-references",
+        "push-python-static",
+        "push-host-protocol-gen",
+        "push-management-contracts-gen",
+        "workflow",
+        "architecture-boundary",
+        "nsh-version",
+        "journey-registry",
+        "docs",
+        "gate-delta",
+        "oracle-escalation",
+        "desktop-ipc-freeze",
+    }
+)
+
 
 def add_cache_contract(plan):
     paths = plan.get("safetyPaths", plan["paths"])
@@ -493,60 +562,130 @@ def scope_push_rust_lint(root, plan):
             item["command"] = command
 
 
+def _push_paths(plan):
+    return sorted(set(plan.get("paths", ())).union(plan.get("safetyPaths", ())))
+
+
+def _is_push_fallback(plan):
+    return bool(plan.get("selectionFallback")) or plan.get("selectionMode", "diff") != "diff"
+
+
+def _needs_push_references(paths, fallback):
+    return fallback or any(
+        path in PUSH_REFERENCES_EXACT
+        or path.startswith(PUSH_REFERENCES_PREFIXES)
+        or (
+            path.endswith("/package.json")
+            and path.startswith(("clients/gui/", "packages/", "services/"))
+        )
+        for path in paths
+    )
+
+
+def _needs_push_nsh_version(paths, fallback):
+    return fallback or any(
+        path in PUSH_NSH_VERSION_EXACT or path.startswith(("clients/nsh/", ".github/workflows/"))
+        for path in paths
+    )
+
+
+def _ruff_prefix(root):
+    venv_ruff = root / ".venv/bin/ruff"
+    if venv_ruff.is_file():
+        return [str(venv_ruff)]
+    if shutil.which("ruff"):
+        return ["ruff"]
+    return ["uv", "run", "--locked", "--only-group", "dev", "ruff"]
+
+
+def _push_python_command(root, paths, fallback):
+    prefix = _ruff_prefix(root)
+    if fallback or any(
+        Path(path).name in {"pyproject.toml", "ruff.toml", ".ruff.toml"} for path in paths
+    ):
+        return [*prefix, "check", "scripts", "tests"]
+    py_files = [
+        path
+        for path in paths
+        if path.startswith(("scripts/", "tests/"))
+        and path.endswith((".py", ".pyi"))
+        and (root / path).is_file()
+    ]
+    if py_files:
+        return [*prefix, "check", *py_files]
+    return None
+
+
+def _push_public_hygiene_command(paths, fallback):
+    if fallback or "scripts/check-public-hygiene.py" in paths or len(paths) > 200:
+        return ["python3", "scripts/check-public-hygiene.py"]
+    if paths:
+        return ["python3", "scripts/check-public-hygiene.py", *paths]
+    return ["python3", "-c", "print('public hygiene: no changed files')"]
+
+
 def prepare_push(root, plan):
-    nsh = [p for p in plan["paths"] if p.startswith("clients/nsh/")]
-    if nsh:
-        command = nsh_push_command()
-        # 强制全量时不可复用仅跑过无头测试的推送回执。
+    add_push_tests(root, plan)
+
+
+def add_push_tests(root, plan):
+    """为本地 --phase push 仅追加零编译静态守卫（绝不拉起 cargo/pnpm/vp/nsh 编译或冒烟）。"""
+    paths = _push_paths(plan)
+    fallback = _is_push_fallback(plan)
+    existing_ids = {item["id"] for item in plan["items"]}
+
+    def append_local(check_id, command, reasons):
+        if check_id in existing_ids:
+            return
+        existing_ids.add(check_id)
         plan["items"].append(
             dict(
-                id="push-smoke:nsh" if "--skip-visual" in command else "push-smoke:nsh-visual",
+                id=check_id,
                 command=command,
                 phase="push",
                 group="local",
                 dependsOn=[],
                 requires=["python3"],
                 platforms=["darwin", "linux"],
-                reasons=nsh,
+                reasons=reasons,
             )
         )
-    plan["items"].append(
-        dict(
-            id="push-guardrails",
-            command=[
-                "make",
-                "check-refs",
-                "check-transitional",
-                "check-rust-size",
-                "check-public-hygiene",
-            ],
-            phase="push",
-            group="local",
-            dependsOn=[],
-            requires=["python3"],
-            platforms=["darwin", "linux"],
-            reasons=plan["paths"],
-        )
-    )
-    add_push_tests(root, plan)
 
-
-def add_push_tests(root, plan):
-    add_cache_contract(plan)
-    scope_push_rust_lint(root, plan)
-    local = (
-        ci_scope.integration_test_crates(root, plan.get("safetyPaths", plan["paths"]))
-        if plan.get("selectionMode", "diff") == "diff"
-        else set()
-    )
-    if local:
-        plan["pushTestCrates"] = sorted(local)
-        add_rust_tests(
-            plan, local, plan["paths"], push_targets(root, plan, local, integration=True)
+    append_local("push-public-hygiene", _push_public_hygiene_command(paths, fallback), paths)
+    if _needs_push_references(paths, fallback):
+        append_local("push-references", ["python3", "scripts/check-references.py"], paths)
+    py_cmd = _push_python_command(root, paths, fallback)
+    if py_cmd:
+        py_reasons = [
+            path
+            for path in paths
+            if path.startswith(("scripts/", "tests/"))
+            or Path(path).name in {"pyproject.toml", "ruff.toml", ".ruff.toml"}
+        ] or paths
+        append_local("push-python-static", py_cmd, py_reasons)
+    host_proto_reasons = [
+        path
+        for path in paths
+        if path in PUSH_HOST_PROTOCOL_GEN_EXACT or path.startswith(PUSH_HOST_PROTOCOL_GEN_PREFIXES)
+    ]
+    if fallback or host_proto_reasons:
+        append_local(
+            "push-host-protocol-gen",
+            ["python3", "scripts/generate-host-protocol.py", "--check"],
+            host_proto_reasons or paths,
         )
-    else:
-        add_downstream_tests(root, plan)
-        add_push_smokes(plan)
+    mgmt_reasons = [
+        path
+        for path in paths
+        if path in PUSH_MANAGEMENT_CONTRACTS_GEN_EXACT
+        or path.startswith(PUSH_MANAGEMENT_CONTRACTS_GEN_PREFIXES)
+    ]
+    if fallback or mgmt_reasons:
+        append_local(
+            "push-management-contracts-gen",
+            ["python3", "clients/gui/scripts/generate-management-contracts.py", "--check"],
+            mgmt_reasons or paths,
+        )
     plan["planHash"] = ci_scope.canonical_plan_hash(plan)
 
 
@@ -684,43 +823,40 @@ def add_rust_tests(plan, packages, paths, targets):
         )
 
 
-def select_checks(plan, phase, failures):
-    push_checks = FAST_CONTRACTS | {
-        "push-check:rust-tests",
-        "push-guardrails",
-        "desktop-ipc-freeze",
-        "host-protocol",
-        "format",
-        "workflow",
-        "docs",
-        "schema",
-        "workbench-core-boundary",
-        "manifest",
-        "architecture-boundary",
-        "journey-registry",
+def _push_item_selected(item, paths, fallback):
+    name = item["id"]
+    if name not in PUSH_STATIC_CHECK_IDS:
+        return False
+    if name in {
+        "push-public-hygiene",
+        "push-references",
+        "push-python-static",
+        "push-host-protocol-gen",
+        "push-management-contracts-gen",
         "gate-delta",
         "oracle-escalation",
-        "gui-check",
-        "rust-lint",
-    }
-    if needs_push_bundle(plan):
-        push_checks.add("portable:bundle")
-    if plan.get("pushTestCrates"):
-        push_checks -= GUI_CHECKS | {"host-protocol", "schema"}
+        "desktop-ipc-freeze",
+    }:
+        return True
+    if fallback:
+        return True
+    if name == "nsh-version":
+        return _needs_push_nsh_version(paths, fallback)
+    if name in {"workflow", "architecture-boundary", "journey-registry", "docs"}:
+        return any(check_input(name, path, None) for path in paths)
+    return False
+
+
+def select_checks(plan, phase, failures):
+    paths = _push_paths(plan)
+    fallback = _is_push_fallback(plan)
     names = {
         item["id"]
         for item in plan["items"]
         if phase == "full"
         or (phase == "contracts" and item["id"] in FAST_CONTRACTS)
         or (phase == "commit" and item["phase"] == "commit")
-        or (
-            phase == "push"
-            and (
-                item["id"] in push_checks
-                or (item["id"] == "scripts" and item["phase"] == "commit")
-                or item["id"].startswith(("push-test:", "push-smoke:"))
-            )
-        )
+        or (phase == "push" and _push_item_selected(item, paths, fallback))
     }
     if phase not in {"push", "contracts"}:
         names.update(failures)
@@ -934,6 +1070,22 @@ def check_input(name, path, crates):
             or (path.startswith("scripts/ci-") and path.endswith(".py"))
             or path in {"scripts/check-workflows.py", "Makefile"}
         )
+    if name == "push-references":
+        return _needs_push_references([path], False)
+    if name == "push-host-protocol-gen":
+        return path in PUSH_HOST_PROTOCOL_GEN_EXACT or path.startswith(
+            PUSH_HOST_PROTOCOL_GEN_PREFIXES
+        )
+    if name == "push-management-contracts-gen":
+        return path in PUSH_MANAGEMENT_CONTRACTS_GEN_EXACT or path.startswith(
+            PUSH_MANAGEMENT_CONTRACTS_GEN_PREFIXES
+        )
+    if name == "nsh-version":
+        return _needs_push_nsh_version([path], False)
+    if name == "push-python-static":
+        return filename in RUFF_OR_IGNORE_CONFIG_FILES or (
+            path.startswith(("scripts/", "tests/")) and path.endswith((".py", ".pyi"))
+        )
     if name == "architecture-boundary":
         return (
             cargo
@@ -1034,62 +1186,102 @@ class ShadowReceipts:
                 self.index[raw] = self.index.get(raw, b"") + metadata + b"\0"
         self.tracked = b"\0".join(sorted(self.index))
         self.workbench_exists = (root / "services/workbench").exists()
-        root_resolved = root.resolve()
+        self._root_resolved = root.resolve()
         self.unresolved_symlinks = set()
         self.unresolved_items = set()
-        existing = hashlib.sha256()
         others = ci_scope.git(root, "ls-files", "--others", "--exclude-standard", "-z")
-        for raw in sorted(set(self.index).union(others.split(b"\0")) - {b""}):
-            name = os.fsdecode(raw)
-            path = root / name
-            if path.is_symlink():
-                link_digest = hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
-                try:
-                    resolved = path.resolve(strict=False)
-                except OSError:
-                    resolved = None
-                inside_root = resolved is not None and (
-                    resolved == root_resolved or root_resolved in resolved.parents
-                )
-                if inside_root and resolved.is_file():
-                    content = f"symlink:{link_digest}:{preflight.digest(resolved)}"
-                    existing.update(raw + b"\0")
-                else:
-                    self.unresolved_symlinks.add(name)
-                    kind = (
-                        "external"
-                        if not inside_root
-                        else ("dir" if resolved.is_dir() else "missing")
-                    )
-                    content = f"symlink:{link_digest}:{kind}"
-                    if path.exists():
-                        existing.update(raw + b"\0")
-            elif path.is_file():
-                content = preflight.digest(path)
-                existing.update(raw + b"\0")
-            else:
-                content = "missing"
-            self.inputs[name] = raw + b"\0" + content.encode() + b"\0"
-        self.existing_paths = existing.digest()
+        self._candidates = [
+            (os.fsdecode(raw), raw)
+            for raw in sorted(set(self.index).union(others.split(b"\0")) - {b""})
+        ]
+        self._plan_paths = set(_push_paths(plan))
+        self._plan_fallback = _is_push_fallback(plan)
+        self._existing_paths = None
         self.digests = {}
+
+    def _entry(self, name, raw):
+        cached = self.inputs.get(name)
+        if cached is not None:
+            return cached
+        path = self.root / name
+        if path.is_symlink():
+            link_digest = hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+            try:
+                resolved = path.resolve(strict=False)
+            except OSError:
+                resolved = None
+            inside_root = resolved is not None and (
+                resolved == self._root_resolved or self._root_resolved in resolved.parents
+            )
+            if inside_root and resolved.is_file():
+                content = f"symlink:{link_digest}:{preflight.digest(resolved)}"
+            else:
+                self.unresolved_symlinks.add(name)
+                kind = (
+                    "external" if not inside_root else ("dir" if resolved.is_dir() else "missing")
+                )
+                content = f"symlink:{link_digest}:{kind}"
+        elif path.is_file():
+            content = preflight.digest(path)
+        else:
+            content = "missing"
+        entry = raw + b"\0" + content.encode() + b"\0"
+        self.inputs[name] = entry
+        return entry
+
+    def _existing_paths_digest(self):
+        if self._existing_paths is None:
+            existing = hashlib.sha256()
+            for name, raw in self._candidates:
+                path = self.root / name
+                if path.is_symlink():
+                    try:
+                        resolved = path.resolve(strict=False)
+                    except OSError:
+                        resolved = None
+                    inside_root = resolved is not None and (
+                        resolved == self._root_resolved or self._root_resolved in resolved.parents
+                    )
+                    if (inside_root and resolved.is_file()) or path.exists():
+                        existing.update(raw + b"\0")
+                elif path.is_file():
+                    existing.update(raw + b"\0")
+            self._existing_paths = existing.digest()
+        return self._existing_paths
+
+    def _item_uses_path(self, item, name, path, crates):
+        if name == "push-public-hygiene":
+            cmd = item.get("command", [])
+            if len(cmd) == 2 and cmd[1] == "scripts/check-public-hygiene.py":
+                return True
+            return path == "scripts/check-public-hygiene.py" or path in self._plan_paths
+        if name == "push-python-static":
+            filename = path.rsplit("/", 1)[-1]
+            if filename in RUFF_OR_IGNORE_CONFIG_FILES:
+                return True
+            if self._plan_fallback:
+                return path.startswith(("scripts/", "tests/")) and path.endswith((".py", ".pyi"))
+            return path in self._plan_paths
+        return check_input(name, path, crates)
 
     def input_digest(self, item):
         name = item["id"]
         if name not in self.digests:
             digest = hashlib.sha256()
             crates = crate_inputs(name, self.packages)
-            for path, entry in self.inputs.items():
-                if check_input(name, path, crates):
+            for path, raw in self._candidates:
+                if self._item_uses_path(item, name, path, crates):
+                    entry = self._entry(path, raw)
                     if path in self.unresolved_symlinks:
                         self.unresolved_items.add(name)
                     digest.update(entry)
                     if item.get("requiresComparisonBase"):
-                        digest.update(self.index.get(os.fsencode(path), b"untracked\0"))
-            if name in {"docs", "journey-registry", "push-guardrails"}:
+                        digest.update(self.index.get(raw, b"untracked\0"))
+            if name in {"docs", "journey-registry", "push-guardrails", "push-references"}:
                 digest.update(self.tracked)
-            if name in {"docs", "push-guardrails"}:
+            if name in {"docs", "push-guardrails", "push-references"}:
                 # 非 Markdown 链接与引用校验检查目标存在性，未暂存删除不会改变 Git 清单。
-                digest.update(self.existing_paths)
+                digest.update(self._existing_paths_digest())
             if name == "workbench-core-boundary":
                 digest.update(bytes([self.workbench_exists]))
             self.digests[name] = digest.hexdigest()
