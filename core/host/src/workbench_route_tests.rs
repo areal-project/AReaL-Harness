@@ -2713,7 +2713,10 @@ async fn configured_cloud_handshake_cannot_publish_after_token_revision_changes(
             let (release, resume) = tokio::sync::oneshot::channel();
             let server = tokio::task::spawn_local(async move {
                 let (stream, _) = listener.accept().await.unwrap();
-                #[allow(clippy::result_large_err)]
+                #[expect(
+                    clippy::result_large_err,
+                    reason = "tungstenite 握手回调要求按值返回 HTTP 错误响应"
+                )]
                 let mut socket = tokio_tungstenite::accept_hdr_async(
                     stream,
                     |request: &Request, response: Response| {
@@ -2816,7 +2819,7 @@ async fn native_cloud_sessions_create_and_submit_without_node_or_local_core() {
         let creation_id=uuid::Uuid::new_v4().to_string();let requested_id=creation_id.clone();
         let server=tokio::task::spawn_local(async move {
             let (stream,_)=listener.accept().await.unwrap();
-            #[allow(clippy::result_large_err)]
+            #[expect(clippy::result_large_err, reason = "tungstenite 握手回调要求按值返回 HTTP 错误响应")]
             let mut socket=tokio_tungstenite::accept_hdr_async(stream,move|request:&Request,response:Response|{
                 assert_eq!(request.headers().get("authorization").unwrap(),"Bearer synthetic-cloud-token");
                 assert_eq!(request.uri().path(),format!("/app-server/{requested_id}/"));Ok(response)
@@ -2969,7 +2972,7 @@ async fn cold_persisted_cloud_session_opens_atomically_and_classifies_remote_htt
             let record_id = uuid::Uuid::new_v4().to_string();
             let auth_server = tokio::task::spawn_local(async move {
                 let (stream, _) = auth_listener.accept().await.unwrap();
-                #[allow(clippy::result_large_err)]
+                #[expect(clippy::result_large_err, reason = "tungstenite 握手回调要求按值返回 HTTP 错误响应")]
                 let reject = |_req: &Request,
                               _resp: Response|
                  -> std::result::Result<Response, ErrorResponse> {

@@ -1,5 +1,5 @@
 use areal_protocol::host as generated;
-#[allow(dead_code)]
+#[expect(dead_code, reason = "协议夹具仅使用生产模块的部分接口")]
 #[path = "../src/wire.rs"]
 mod wire;
 

@@ -182,7 +182,6 @@ pub(crate) fn record_and_log(
     diag
 }
 
-#[allow(dead_code)]
 pub(crate) fn snapshot() -> Vec<FaultEvent> {
     ring()
         .lock()

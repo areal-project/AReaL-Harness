@@ -979,7 +979,10 @@ async fn serve(
     result
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "插件启动按部署能力、环境和 MCP 工具清单注册扩展"
+)]
 async fn launch_deployment_plugins(
     extensions: &mut areal_engine::tools::ToolExtensions,
     has_runtime: bool,

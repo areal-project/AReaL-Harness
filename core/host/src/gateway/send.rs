@@ -170,7 +170,10 @@ impl NativeSession<'_> {
         }
         result
     }
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "首条消息按创建标识、代际和请求摘要准入"
+    )]
     async fn admit_send_bound_to_creation(
         &self,
         project: &str,

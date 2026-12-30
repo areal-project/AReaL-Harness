@@ -1067,7 +1067,6 @@ impl Engine {
             Err(error) => Err(error.into()),
         }
     }
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn start_tool(
         self: &Arc<Self>,
         cell: &Arc<Cell>,
@@ -1156,7 +1155,10 @@ impl Engine {
         }
         Ok(received)
     }
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "独立任务接管嵌套调用、版本基线及准入结果"
+    )]
     async fn tool_owned(
         self: &Arc<Self>,
         cell: &Arc<Cell>,
@@ -1245,7 +1247,10 @@ impl Engine {
         result
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "执行阶段按原版本基线和剩余预算处理嵌套调用"
+    )]
     async fn tool_inner(
         self: &Arc<Self>,
         cell: &Arc<Cell>,

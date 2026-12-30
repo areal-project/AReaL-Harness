@@ -2667,7 +2667,10 @@ impl ManageService {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "变更日志按来源、作用域和命令标识去重"
+    )]
     async fn execute_journaled_mutation(
         &self,
         host: &Rc<Host>,

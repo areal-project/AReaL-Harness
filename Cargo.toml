@@ -17,6 +17,8 @@ repository = "https://github.com/areal-project/AReaL-Harness"
 await_holding_lock = "warn"
 await_holding_refcell_ref = "warn"
 large_futures = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
 
 [workspace.dependencies]
 chrono-tz = "=0.10.4"

@@ -509,7 +509,7 @@ fn summary_input(history: &[Message]) -> Vec<Message> {
     ]
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 fn fit_summary_input(input: &mut [Message], input_limit: usize) -> anyhow::Result<()> {
     fit_summary_input_with_limits(input, Some(input_limit), None)
 }
@@ -1206,7 +1206,7 @@ impl Engine {
         .await?
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) async fn compact_context(
         self: &Arc<Self>,
         cell: &Arc<Cell>,
@@ -1241,7 +1241,10 @@ impl Engine {
         .map(|_| ())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "堆上压缩入口透传请求预算、触发源与上限"
+    )]
     pub(crate) async fn compact_context_with_ceiling(
         self: &Arc<Self>,
         cell: &Arc<Cell>,
@@ -1265,7 +1268,10 @@ impl Engine {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "压缩需同时遵守调用方预算、触发源与取消信号"
+    )]
     async fn compact_context_with_trigger_inner(
         self: &Arc<Self>,
         cell: &Arc<Cell>,

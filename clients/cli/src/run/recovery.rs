@@ -306,7 +306,10 @@ fn retryable_completion_read_error(error: &anyhow::Error) -> bool {
             .is_some_and(|v| v["data"]["reason"] == "HISTORY_CURSOR_STALE")
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "重新观察需保留原轮次锚点和累计重连预算"
+)]
 pub(super) async fn completed_turn_with_reobserve(
     rpc: &mut Rpc,
     local: &local::Local,

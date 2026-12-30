@@ -149,10 +149,15 @@ def needs_nsh_visual(changed: list[str]) -> bool:
     return False
 
 
+def _verification_env(overrides: dict[str, str] | None = None) -> dict[str, str]:
+    return {**os.environ, **(overrides or {}), "GIT_TRACE2_EVENT": "0"}
+
+
 def _git_lines(root: Path, *args: str) -> list[str]:
     proc = subprocess.run(
         ["git", *args],
         cwd=root,
+        env=_verification_env(),
         text=True,
         capture_output=True,
         check=False,
@@ -167,8 +172,13 @@ def _git_lines(root: Path, *args: str) -> list[str]:
 
 
 def detect_default_base(root: Path) -> str | None:
+    env = _verification_env()
     configured = subprocess.run(
-        ["git", "config", "--get", "areal.ciBase"], cwd=root, text=True, capture_output=True
+        ["git", "config", "--get", "areal.ciBase"],
+        cwd=root,
+        env=env,
+        text=True,
+        capture_output=True,
     )
     ci_base = (configured.stdout or "").strip() if configured.returncode == 0 else None
     for ref in (ci_base, "@{upstream}", "origin/main", "upstream-readonly/main", "main"):
@@ -177,6 +187,7 @@ def detect_default_base(root: Path) -> str | None:
         proc = subprocess.run(
             ["git", "rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}"],
             cwd=root,
+            env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
@@ -214,6 +225,102 @@ def collect_changed_files(root: Path, base: str | None = None) -> list[str]:
         _git_lines(root, "diff", "--no-renames", "--name-only", "-z", f"{resolved_base}...HEAD")
     )
     return sorted(changed)
+
+
+def production_source(path: str) -> bool:
+    file = Path(path)
+    return (
+        path.startswith(("core/", "runtime/", "clients/", "scripts/"))
+        and file.suffix
+        in {".rs", ".py", ".sh", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".swift", ".css"}
+        and {
+            "test",
+            "tests",
+            "__tests__",
+            "fixture",
+            "fixtures",
+            "__fixtures__",
+            "docs",
+            "generated",
+        }.isdisjoint(file.parts)
+        and not re.search(r"(?:^|[._-])(?:tests?|spec|fixtures?)(?:[._-]|$)", file.stem)
+    )
+
+
+def comment_violation(path: str, line: str) -> str | None:
+    if not production_source(path):
+        return None
+    if path.endswith(".rs") and re.match(r"\s*#!?\[allow\(", line):
+        if not re.search(r'\breason\s*=\s*"\s*[^"\s]', line):
+            return "allow requires reason = ..."
+        return None
+    # Ignore quoted examples and URLs before looking for a trailing comment.
+    code = re.sub(r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`""", "_", line)
+    marker = r"#" if path.endswith((".py", ".sh")) else r"//|/\*"
+    match = re.search(marker, code)
+    if not match:
+        return None
+    comment = code[match.end() :].removesuffix("*/").strip()
+    if re.match(r"(?:={3,}|-{3,})", comment):
+        return "section banner"
+    if re.search(
+        r"\b(?:PR-\d+|(?:Wave|Phase)\s+\d+)\b"
+        r"|(?<![#\w-])(?=[a-f0-9]*[a-f])(?=[a-f0-9]*\d)[a-f0-9]{7,40}(?![\w-])",
+        comment,
+    ):
+        return "describe the current constraint instead of change history"
+    if re.match(r"(?:eslint|oxlint)-disable\b", comment) and not re.search(r"\s--\s+\S", comment):
+        return "lint suppression requires -- reason"
+    if re.fullmatch(r"@ts-ignore[\s:-]*", comment):
+        return "@ts-ignore requires an explanation"
+    if re.match(r"(?i)noqa\b(?!\s*:\s*[a-z]+\d+)", comment):
+        return "noqa requires a rule code"
+    return None
+
+
+def review_comments(root: Path, base: str, changed: list[str]) -> list[str]:
+    paths = {
+        p
+        for p in changed
+        if production_source(p) and (root / p).is_file() and not (root / p).is_symlink()
+    }
+    if not paths:
+        return []
+    errors = []
+    # Zero-context hunk ranges refer to the worktree, including staged edits.
+    diff = _git_lines(
+        root,
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--dst-prefix=b/",
+        "-U0",
+        base,
+        "--",
+        *sorted(paths),
+    )
+    untracked = _git_lines(root, "ls-files", "--others", "--exclude-standard", "-z", "--", *paths)
+    additions: dict[str, list[int]] = {path: [] for path in untracked}
+    path = ""
+    for line in diff:
+        if line.startswith("+++ b/"):
+            path = line[6:]
+        elif hunk := re.match(r"@@ -[0-9,]+ \+(\d+)(?:,(\d+))? @@", line):
+            start = int(hunk[1])
+            additions.setdefault(path, []).extend(range(start, start + int(hunk[2] or 1)))
+    for path, numbers in additions.items():
+        if path not in paths:
+            continue
+        lines = (root / path).read_text().splitlines()
+        for number in range(1, len(lines) + 1) if path in untracked else numbers:
+            line = lines[number - 1]
+            if line.lstrip().startswith(("#[allow(", "#![allow(")) and ")]" not in line:
+                line = " ".join(lines[number - 1 :]).partition(")]")[0]
+            if issue := comment_violation(path, line):
+                errors.append(f"{path}:{number}: {issue}")
+    return errors
 
 
 def crate_name_for_path(root: Path, rel_path: str) -> str | None:
@@ -535,7 +642,18 @@ def build_steps(
         steps.append(
             {
                 "id": "python-ruff-check",
-                "cmd": ["uv", "run", "--locked", "--only-group", "dev", "ruff", "check", *py_files],
+                "cmd": [
+                    "uv",
+                    "run",
+                    "--locked",
+                    "--only-group",
+                    "dev",
+                    "ruff",
+                    "check",
+                    "--extend-select",
+                    "RUF100",
+                    *py_files,
+                ],
             }
         )
         steps.append(
@@ -622,13 +740,19 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"changed": changed, "steps": steps}, ensure_ascii=False, indent=2))
         return 0
 
+    if comparison := resolve_design_base(ROOT, base):
+        issues = review_comments(ROOT, comparison, changed)
+        if issues:
+            print(*issues, sep="\n", file=sys.stderr)
+            return 1
+
     schemas_path = ROOT / "scripts/desktop-schemas.py"
     if schemas_path.is_file():
         runpy.run_path(str(schemas_path))["configure_local_sccache"](ROOT)
 
     for step in steps:
         cmd = [str(part) for part in step["cmd"]]
-        env = {**os.environ, **step.get("env", {}), "GIT_TRACE2_EVENT": "0"}
+        env = _verification_env(step.get("env"))
         print(f"[pre-review] {step['id']}: {' '.join(cmd)}", flush=True)
         result = subprocess.run(cmd, cwd=ROOT, env=env, check=False)
         if result.returncode != 0:

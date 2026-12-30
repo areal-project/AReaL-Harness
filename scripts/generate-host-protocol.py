@@ -796,7 +796,7 @@ class Emitter:
         lanes += ["        _ => None,", "    }", "}"]
         rust_output = (
             header
-            + "#![allow(dead_code)]\n\n"
+            + "\n"
             + constants
             + "\n\n"
             + "\n".join(lanes)

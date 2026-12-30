@@ -141,7 +141,10 @@ impl GatewayHttpClient {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "网关请求分别传入 API 认证、会话认证和超时覆盖"
+    )]
     pub(crate) fn build_request(
         &self,
         method: Method,
@@ -223,7 +226,10 @@ impl GatewayHttpClient {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "发送时沿用构建器的独立认证和超时参数"
+    )]
     pub(crate) async fn request(
         &self,
         method: Method,

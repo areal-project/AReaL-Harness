@@ -8,8 +8,6 @@ use error_classification::{
     HttpFailure, StreamError, audit_http_error, correlation_id, http_failure, stream_outcome,
 };
 pub(super) use error_classification::{IncompleteStreamAttempt, ProviderProtocolError};
-#[allow(unused_imports, reason = "保留原有的 crate 内错误标签分类入口")]
-pub(super) use error_classification::{is_permanent_error_label, is_transient_error_label};
 mod response_output;
 use decoder::{ChatDecoder, Decoder, ResponsesDecoder};
 pub(crate) use response_output::ResponseStructure;

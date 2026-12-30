@@ -297,14 +297,9 @@ pub(crate) struct RelayHandle {
 }
 impl RelayHandle {
     pub(crate) fn stop(&self) {
-        let mut state = self.local.borrow_mut();
-        state.stopped = true;
-        state.generation += 1;
-        state.clear(&self.counters);
-        self.counters.changed.notify_one();
+        self.local.borrow_mut().stopped = true;
+        self.reconnect();
     }
-    // 真实传输夹具用它验证原连接撤销后的重连。
-    #[allow(dead_code, reason = "由独立传输夹具调用")]
     pub(crate) fn reconnect(&self) {
         let mut state = self.local.borrow_mut();
         state.generation += 1;

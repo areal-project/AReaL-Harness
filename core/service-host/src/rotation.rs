@@ -241,7 +241,10 @@ impl Rotation {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "换代需同时持有原子进程、服务槽和停机状态"
+    )]
     pub(super) async fn execute(
         &mut self,
         spec: &LaunchSpec,

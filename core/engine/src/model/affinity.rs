@@ -267,7 +267,10 @@ pub(super) fn websocket_affinity_headers(
 }
 
 impl Pool {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "租约按模型、协议、会话身份和请求用途隔离"
+    )]
     pub(super) fn begin(
         &self,
         model: uuid::Uuid,
@@ -290,7 +293,10 @@ impl Pool {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "租约过期判定需在相同会话维度下注入时钟"
+    )]
     fn begin_at(
         &self,
         model: uuid::Uuid,

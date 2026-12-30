@@ -148,7 +148,10 @@ fn read_service_run_nonblocking(home: &Path) -> ServiceRunSnapshot {
 }
 
 /// 仅对本机 `local && gui_write && manage` 放行的完整诊断采集方法（不在 Remote 公共 `METHODS` 列表内）。
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "generate-host-protocol.py 从源码提取本地诊断方法清单"
+)]
 pub(crate) const METHODS: &[&str] = &["diagnostics.collect"];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
