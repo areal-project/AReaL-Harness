@@ -256,9 +256,30 @@ function ReceiptAndToastScene() {
   let noticeHandler: ((notice: string | HostNotice) => void) | undefined;
 
   const baseAdapter = createProductionAdapter("chat");
+  let publish: ((event: string) => void) | undefined;
+  let sequence = 1;
   const adapter: ShellHostAdapter = {
     ...baseAdapter,
-    sendTurn: async () => nextReceipt,
+    onSessionEvent(listener) {
+      publish = listener;
+      return () => { if (publish === listener) publish = undefined; };
+    },
+    sendTurn: async ({ connectionId, gatewayGeneration, subscriptionId, projectId, serviceGeneration, threadId }) => {
+      // 首轮完成后才能继续测试空闲发送的拒绝和未知回执，否则后续消息会排入首轮队列。
+      if (nextReceipt.outcome === "accepted" && nextReceipt.turnId) {
+        const id = nextReceipt.turnId;
+        publish?.(JSON.stringify({
+          event: "session.updated", view: "conversation",
+          identity: { connectionId, gatewayGeneration, subscriptionId, projectId, serviceGeneration, threadId, sequence: ++sequence },
+          patch: {
+            order: ["turn-1", "turn-2", id],
+            turns: [{ id, head: { id, status: "completed" }, order: ["reply"],
+              items: [{ id: "reply", value: { id: "reply", type: "agentMessage", text: "Clean send complete" } }] }],
+          },
+        }));
+      }
+      return nextReceipt;
+    },
   };
 
   return (

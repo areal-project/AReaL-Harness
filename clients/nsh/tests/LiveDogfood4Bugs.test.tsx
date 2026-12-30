@@ -94,6 +94,7 @@ test("Bug 3: normal production send hides raw Accepted banner while rejected/unk
   await app.type("id:composer.input", "Hello clean send");
   await app.press("id:composer.send");
   await app.waitUntil(() => !app.texts().some((t) => t.includes("Hello clean send")));
+  await app.waitFor("Clean send complete");
   const afterAccepted = app.texts();
   expect(afterAccepted.some((t) => t.trim() === "Accepted" || t.trim() === "Queued")).toBe(false);
   expect(afterAccepted.some((t) => t.includes("15650dc3-f533-4df6-8460-0123de9cca1e"))).toBe(false);

@@ -16,6 +16,7 @@ import { Badge, Button, Card, CardContent, Input, Tooltip } from "nsh-longbridge
 import { iconClassFor } from "../../ui-kit/design";
 import { elevationLadder, hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import type { Edit, Queue } from "./composer/controller";
+import type { OutgoingDraft } from "../../../client-ts/src/composer-session/index.ts";
 import {
   canInlineEditQueueItem,
   queueItemHasAttachments,
@@ -36,6 +37,9 @@ export function ComposerQueueBar(props: {
   /** `#424` 融合模式：直接内嵌于 `composer.card` 顶部并由 0.5pt 细线分隔，避免双外框堆叠。 */
   fused?: boolean;
   onEdit: (edit: Edit) => Promise<boolean> | void;
+  localRows?: () => readonly OutgoingDraft[];
+  onRetry?: (id: string) => void;
+  onRemove?: (id: string) => void;
 }) {
   const editingId = signal<string | null>(null);
   const editingRevision = signal<number | undefined>(undefined);
@@ -55,10 +59,14 @@ export function ComposerQueueBar(props: {
 
   return () => {
     const q = props.queue();
-    if (!q) return null;
-    const pending = q.items.filter((item) => item.status === "pending");
-    if (pending.length === 0) return null;
-
+    const local = props.localRows?.() ?? [];
+    if (!q?.items.some(item => item.status === "pending")) {
+      if (!local.length) return null;
+      return <View testID="composer.queueBar" class="px-3 py-2 border-b border-border">
+        <LocalRows rows={local} onRetry={props.onRetry} onRemove={props.onRemove} />
+      </View>;
+    }
+    const pending = q.items.filter(item => item.status === "pending");
     const scheme = colorScheme();
     const palette = surfacePalette(scheme);
     const ladder = elevationLadder(scheme);
@@ -126,6 +134,7 @@ export function ComposerQueueBar(props: {
             </Button>
           </View>
 
+          <LocalRows rows={local} onRetry={props.onRetry} onRemove={props.onRemove} />
           <View style={{ gap: 4 }}>
             {pending.map((item, idx) => {
               const preview = queueItemPreviewText(item);
@@ -310,25 +319,23 @@ export function ComposerQueueBar(props: {
                         >
                           <Icon icon={Pencil} size={12} class={iconClassFor(scheme, "muted")} />
                         </Button>
-                        {turnId ? (
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            testID={`composer.queue.steer.${item.id}`}
-                            disabled={locked}
-                            tooltip={<Tooltip>{tr("Steer current turn with this message now")}</Tooltip>}
-                            onPress={() =>
-                              props.onEdit({ kind: "steer", id: item.id, turnId })
-                            }
-                          >
-                            <Icon
-                              icon={CornerDownLeft}
-                              size={12}
-                              class={iconClassFor(scheme, "default")}
-                            />
-                            {tr("Steer")}
-                          </Button>
-                        ) : null}
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          testID={`composer.queue.steer.${item.id}`}
+                          disabled={locked}
+                          tooltip={<Tooltip>{turnId ? tr("Steer current turn with this message now") : tr("Send now")}</Tooltip>}
+                          onPress={() =>
+                            props.onEdit(turnId ? { kind: "steer", id: item.id, turnId } : { kind: "sendNow", id: item.id })
+                          }
+                        >
+                          <Icon
+                            icon={CornerDownLeft}
+                            size={12}
+                            class={iconClassFor(scheme, "default")}
+                          />
+                          {turnId ? tr("Steer") : tr("Send now")}
+                        </Button>
                         <Button
                           variant="ghost"
                           size="xs"
@@ -380,4 +387,37 @@ export function ComposerQueueBar(props: {
       </Card>
     );
   };
+}
+
+function LocalRows(props: {
+  rows: readonly OutgoingDraft[];
+  onRetry?: (id: string) => void;
+  onRemove?: (id: string) => void;
+}) {
+  if (!props.rows.length) return null;
+  const labels = {
+    failed: tr("Failed"), unknown: tr("Submission status unconfirmed"),
+    queued: tr("Queued"), waiting: tr("Waiting"), active: tr("Sending…"),
+  };
+  return (
+    <View testID="composer.localRows" class="gap-1">
+      {props.rows.map(row => (
+        <View testID={"composer.local." + row.status} class="flex-row items-center gap-2 px-2 py-1 rounded-sm bg-muted">
+          <Badge variant={row.status === "failed" ? "warning" : "outline"}>{labels[row.status]}</Badge>
+          <View class="flex-1">
+            <Text class="truncate text-xs text-foreground">{row.text || tr("Attachment")}</Text>
+            {row.status === "failed" && row.reason ? (
+              <Text class="text-xs text-muted-foreground">{row.reason}</Text>
+            ) : null}
+          </View>
+          {row.status === "failed" ? (
+            <View class="flex-row gap-1">
+              <Button variant="ghost" size="xs" onPress={() => props.onRetry?.(row.id)}>{tr("Retry")}</Button>
+              <Button variant="ghost" size="xs" onPress={() => props.onRemove?.(row.id)}>{tr("Remove")}</Button>
+            </View>
+          ) : null}
+        </View>
+      ))}
+    </View>
+  );
 }

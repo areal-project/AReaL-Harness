@@ -747,6 +747,7 @@ export function createDraftWorktreeFixture(options?: {
           admissionState: "accepted",
           submissionUnknown: false,
           threadId: createdThreadId,
+          turnId: "created-turn",
           target: { projectId: COMPOSER_PROJECT.projectId, requestId: createdCommandId },
           receipt: { result: { executionProjectId: COMPOSER_PROJECT.projectId } },
         } as T;
@@ -761,6 +762,7 @@ export function createDraftWorktreeFixture(options?: {
         admissionState: "accepted",
         submissionUnknown: false,
         threadId: createdThreadId,
+        turnId: "created-turn",
         target: { projectId: COMPOSER_PROJECT.projectId, requestId: commandId },
         receipt: { result: { executionProjectId: COMPOSER_PROJECT.projectId } },
       };

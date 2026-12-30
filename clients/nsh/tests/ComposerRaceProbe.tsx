@@ -46,11 +46,13 @@ const store = createThreadPersistenceStore("composer-race", {
     if (value.includes('"text":""')) record("cleared");
   },
 });
-const firstSend = draft.host.composerSend!;
-draft.host.composerSend = async (...args) => {
-  record("sending");
-  await wait();
-  return firstSend(...args);
+const create = draft.host.command!;
+draft.host.command = async <T,>(method: string, fields?: Record<string, unknown>) => {
+  if (fields?.firstMessage) {
+    record("sending");
+    await wait();
+  }
+  return create<T>(method, fields);
 };
 let ctrl: DraftComposer;
 const draftActions = draft.host.actions!;
@@ -70,12 +72,17 @@ chat.host.actions = (id) => ({
   },
 });
 const queueSend = chat.host.composerSend!;
+let refused = false;
 chat.host.composerSend = async (...args) => {
   record("queue-send");
+  if (args[2].text === "remove me" || (args[2].text === "retry me" && !refused)) {
+    refused = true;
+    throw Object.assign(Error("refused"), { notDispatched: true });
+  }
   await wait();
   const result = await queueSend(...args);
   record("accepted");
-  return result;
+  return { ...result, receipt: { queueItemId: "queued-" + args[1] } };
 };
 let releaseOpen: (() => void) | undefined;
 let blockOpen = false;
@@ -154,6 +161,7 @@ mount(() => (
               }}
               onCreated={async (created, preserved, isCurrent) => {
                 record("handoff-" + ++count);
+                if (typeof preserved === "string") record("preserved-" + preserved);
                 if (preserved && typeof preserved !== "string") {
                   blockWrite = true;
                   await receiveCreatedDraft(store, created, preserved);
@@ -187,7 +195,7 @@ mount(() => (
             <ComposerQueueBar
               queue={() => ({
                 revision: 1,
-                paused: false,
+                paused: true,
                 items: [
                   {
                     id: "q",
@@ -201,6 +209,7 @@ mount(() => (
               })}
               runningTurnId={() => undefined}
               onEdit={(edit) => {
+                if (edit.kind === "sendNow") record("sendNow:" + edit.id);
                 if (edit.kind === "edit")
                   record(
                     edit.text === " " + "a".repeat(511) + "b".repeat(511) + " "

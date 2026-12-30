@@ -349,6 +349,7 @@ test("late creation retains edited text and cannot create twice", async () => {
         method: "session.create",
         target: { requestId: commandId },
         threadId: "created",
+        turnId: "first-turn",
         submissionUnknown: false,
         admissionState: "accepted",
       };
@@ -416,9 +417,11 @@ test("[R1 P1-1] DraftComposer preserves created target, first-send UNKNOWN lock,
     },
   });
 
-  // 场景 A：创建在途卸载后成功 -> 重挂载的新实例必须看到 created 与原草稿，绝不再建第二线程
+  // 附件需要创建后再发送，创建在途卸载不能清除尚未发送的原稿。
   const firstInst = new DraftComposer(host, project, "/root");
-  firstInst.change({ text: "initial draft text" });
+  firstInst.change({ text: "initial draft text", attachments: [
+    { type: "file", name: "a.txt", mimeType: "text/plain", url: "areal://blob/" + "a".repeat(64) },
+  ] });
   const pendingCreate = firstInst.submit(projectCatalog);
   firstInst.dispose();
   finishCreate();
@@ -576,6 +579,15 @@ test("[R1 P2-2] settle rejects inherited target.requestId, non-string threadId, 
   };
   expect(await d.submissions.check()).toBe(undefined);
   expect(d.submissions.pending?.commandId).toBe(capturedId);
+  // 仅有建会确认时，不能把首条消息视为已送达。
+  receipt = { commandId: capturedId, method: "session.create", target: { requestId: capturedId },
+    threadId: "t-real", submissionUnknown: false, admissionState: "accepted" };
+  expect(await d.check()).toBe(undefined);
+  expect(d.submissions.pending?.commandId).toBe(capturedId);
+  receipt = { ...receipt as object, receipt: { result: { turnId: "confirmed" } } };
+  await d.check();
+  expect(d.phase).toBe("sent");
+  expect(d.pendingHandoff()).toBe(undefined);
 });
 
 test("[R1 P2-3] queueControl forbids inline edit when preview exceeds 1024 UTF-8 bytes even without explicit truncated flag", () => {
@@ -988,7 +1000,9 @@ test("[R2 P1-1] DraftComposer first-send completes after unmount: remounted view
   });
 
   const d1 = new DraftComposer(host, proj, "/root");
-  d1.change({ text: "hello first" });
+  d1.change({ text: "hello first", attachments: [
+    { type: "file", name: "a.txt", mimeType: "text/plain", url: "areal://blob/" + "a".repeat(64) },
+  ] });
   const pendingSubmit = d1.submit({ ...catalog, projectId: proj.projectId });
   await new Promise((r) => setTimeout(r, 10));
   // 首发在途时卸载旧视图
@@ -1503,4 +1517,32 @@ test("review-only steer omits blank text and consumes the batch on admission", a
   await new Composer(host, owner).send(2, { review: { key, comments } }, { turnId: "active", mode: "steer" });
   expect(sent).toEqual({ ...target, values: { expectedTurnId: "active", contextParts: reviewContextParts(comments) } });
   expect(readReviewComments(key).comments).toHaveLength(0);
+});
+
+test("idle Send now pins idle or resumes only a confirmed reorder revision", async () => {
+  const calls: unknown[] = [];
+  let receipt: { revision?: number; queueRevision?: number } | undefined;
+  const composer = new Composer(adapter({
+    composerControl: async (_: unknown, commandId: string, params: { operation: string; expectedRevision: number }) => {
+      calls.push(params);
+      return { commandId, method: "session.control", admissionState: "accepted", submissionUnknown: false,
+        target: { threadId: owner.threadId, operation: params.operation, expectedRevision: params.expectedRevision },
+        receipt: params.operation === "queueReorder" ? receipt : undefined };
+    },
+  }), owner);
+  const paused = { ...queue, paused: true };
+  const edit = { kind: "sendNow", id: "b" } as const;
+  await composer.edit(paused, edit, true);
+  await composer.edit(paused, edit, false);
+  expect(calls).toEqual([
+    { threadId: "thread", operation: "queueSteer", expectedRevision: 3, values: { queueItemId: "b", expectedTurnId: "idle" } },
+    { threadId: "thread", operation: "queueReorder", expectedRevision: 3, values: { queueItemIds: ["b", "a"] } },
+    { threadId: "thread", operation: "queueResume", expectedRevision: 4, values: {} },
+  ]);
+  receipt = { queueRevision: 8 };
+  await composer.edit(paused, edit);
+  expect(calls.at(-1)).toEqual({ threadId: "thread", operation: "queueResume", expectedRevision: 8, values: {} });
+  receipt = { revision: 3 };
+  await fails(() => composer.edit(paused, edit), "revision");
+  expect(calls.length).toBe(6);
 });

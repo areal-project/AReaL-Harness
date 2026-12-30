@@ -223,17 +223,17 @@ test("Composer busy queue, dual Stop+Send, @ trigger, pasted-text expand, and cr
   await app.press("id:composer.submissionCheck");
   await app.waitUntil(() => app.count("id:composer.submissionLock") === 0);
 
-  // [R2 P1-4] 旧视图发送 Queue 途中卸载、新视图恢复旧稿后迟到成功即清输入框
+  // 重挂载只显示原提交行，不能把已消费的正文还给编辑器。
   await app.press("id:probe.mode.lateClear");
   await app.waitFor("id:composer.input");
   await app.type("id:composer.input", "queued before remount");
   await app.press("id:composer.send");
-  await app.waitFor("id:composer.submissionLock");
+  await app.waitFor("id:composer.local.active");
   await app.press("id:probe.remount");
-  await app.waitFor("id:composer.submissionLock");
-  await app.waitUntil(() => (app.value("id:composer.input") ?? "") === "queued before remount");
+  await app.waitFor("id:composer.local.active");
+  expect(app.value("id:composer.input") ?? "").toBe("");
   await app.press("id:probe.releaseLateSend");
-  await app.waitUntil(() => app.count("id:composer.submissionLock") === 0);
+  await app.waitUntil(() => app.count("id:composer.local.active") === 0);
   await app.waitUntil(() => (app.value("id:composer.input") ?? "") === "");
 });
 
@@ -244,7 +244,7 @@ test("DraftComposer + WorktreeStarter: branch/env choose, UNKNOWN check -> creat
     height: 860,
   });
 
-  // 1. Draft UNKNOWN -> 锁死提交，点 Check status 核对原 commandId 转为 created 并保留草稿跳转（绝不重建）
+  // 1. 创建回执也确认首发，切换时不能把已发送的原稿带入新线程。
   await app.press("id:probe.mode.draftUnknown");
   await app.waitFor("id:draft.composer.view");
   await app.type("id:draft.composer.input", "Launch draft with unknown recovery");
@@ -254,10 +254,8 @@ test("DraftComposer + WorktreeStarter: branch/env choose, UNKNOWN check -> creat
   expect(app.accessibility("id:draft.composer.send")?.disabled).toBe(true);
 
   await app.press("id:draft.checkStatus");
-  await app.waitFor("id:draft.phase.created");
-  await app.press("id:draft.openCreated");
   await app.waitUntil(() =>
-    app.texts().some((t) => t.includes("created:thread-draft-new-1:Launch draft with unknown recovery")),
+    app.texts().some((t) => t === "created:thread-draft-new-1:"),
   );
 
   // 2. WorktreeStarter：分支搜索、选择分支与 Environment、查看进度、确认取消与 fallback 回原目录
@@ -326,9 +324,11 @@ test("[R3 P1-1b] remount before first receipt claims once and next creation rema
   await app.press("id:draft.composer.send");
   await app.waitUntil(() => logged("sending"));
   await app.press("id:remount");
-  await app.waitUntil(() => logged("mount-sending"));
+  await app.waitUntil(() => logged("mount-creating"));
+  await app.type("id:draft.composer.input", "next draft");
   await app.press("id:release");
   await app.waitUntil(() => logged("handoff-1"));
+  expect(logged("preserved-next draft")).toBe(true);
   await app.press("id:remount");
   expect(logged("handoff-2")).toBe(false);
   expect(app.value("id:draft.composer.input") ?? "").toBe("");
@@ -347,13 +347,13 @@ for (const edit of [false, true]) {
     await app.waitUntil(() => logged("queue-send"));
     await app.press("id:remount");
     await app.waitUntil(() => logged("opening"));
-    expect(app.value("id:composer.input")).toBe("old queue");
+    expect(app.value("id:composer.input") ?? "").toBe("");
     if (edit) await app.type("id:composer.input", " newer");
     await app.press("id:release");
     await app.waitUntil(() => logged("accepted"));
     await app.press("id:open");
     await app.waitFor("id:composer.interrupt");
-    expect(app.value("id:composer.input") ?? "").toBe(edit ? "old queue newer" : "");
+    expect(app.value("id:composer.input") ?? "").toBe(edit ? " newer" : "");
     if (!edit) {
       await app.press("id:composer.send");
       expect(app.texts().join("|").split("queue-send").length).toBe(2);
@@ -393,6 +393,24 @@ for (const dropped of [false, true]) {
     check();
   });
 }
+
+test("steer burst pins the first admission and never redirects to an idle fallback", async () => {
+  const app = await openChatSettings();
+  await app.waitFor("id:composer.input");
+  for (const text of ["first", "second", "third"]) {
+    await app.type("id:composer.input", text);
+    await app.keyboard.press(text === "first" ? "enter" : "mod+enter");
+    expect(app.value("id:composer.input") ?? "").toBe("");
+  }
+  expect(app.count("id:composer.local.waiting")).toBe(2);
+  await app.press("id:release.first");
+  await app.waitFor("steered-turn-sent-1");
+  await app.press("id:release.steer");
+  await app.waitFor("queued-fallback");
+  await app.type("id:composer.input", "fourth");
+  await app.keyboard.press("mod+enter");
+  await app.waitFor("steered-fallback");
+});
 
 test("General Cmd+Enter updates mounted chat and survives reopening", async () => {
   const app = await openChatSettings();
@@ -633,4 +651,60 @@ test("slash menu hover and keyboard share one selected command and separate skil
   expect(selected()).toEqual([true, false]);
   expect(app.texts().join(" ")).toContain("Alias for /side");
   await app.waitFor("id:composer.candidate.skillsHeading");
+});
+
+test("a burst clears immediately and failed rows can retry or be removed", async () => {
+  const app = await openRace();
+  await app.press("id:chat");
+  await app.waitFor("id:composer.interrupt");
+  for (const text of ["one", "retry me"]) {
+    await app.type("id:composer.input", text);
+    expect(app.enabled("id:composer.send")).toBe(true);
+    await app.press("id:composer.send");
+    expect(app.value("id:composer.input") ?? "").toBe("");
+  }
+  expect(app.count("id:composer.local.waiting")).toBe(1);
+  await app.press("id:release");
+  await app.waitFor("id:composer.local.failed");
+  expect(app.count("id:composer.local.queued")).toBe(1);
+  expect(app.texts()).toContain("refused");
+  await app.press("text:Retry");
+  await app.waitFor("id:composer.local.active");
+  expect(app.texts().includes("refused")).toBe(false);
+  await app.press("id:release");
+  await app.waitUntil(() => app.count("id:composer.local.queued") === 2);
+  await app.type("id:composer.input", "remove me");
+  await app.press("id:composer.send");
+  await app.waitFor("id:composer.local.failed");
+  await app.press("text:Remove");
+  expect(app.count("id:composer.local.failed")).toBe(0);
+});
+
+test("explicit Retry uses the new model revision after a failed send", async () => {
+  const app = await openRace();
+  await app.press("id:chat");
+  await app.waitFor("id:composer.interrupt");
+  await app.type("id:composer.input", "retry me");
+  await app.press("id:composer.send");
+  await app.waitFor("id:composer.local.failed");
+  await app.press("id:composer.modelMenu");
+  await app.waitFor("id:composer.modelOption.openai.gpt-5.4-mini");
+  await app.press("id:composer.modelOption.openai.gpt-5.4-mini");
+  await app.waitUntil(() => app.accessibility("id:composer.modelMenu")?.name.includes("Mini") === true);
+  const sends = () => app.texts().join("|").split("queue-send").length - 1;
+  expect(sends()).toBe(1);
+  await app.press("text:Retry");
+  await app.waitUntil(() => sends() === 2);
+  await app.press("id:release");
+  await app.waitFor("id:composer.local.queued");
+  expect(app.count("id:composer.local.failed")).toBe(0);
+});
+
+test("paused queue offers Send now without a running turn", async () => {
+  const app = await openRace();
+  await app.press("id:queue");
+  await app.waitFor("id:composer.queue.item.q");
+  expect(app.count("id:composer.queue.steer.q")).toBe(1);
+  await app.press("id:composer.queue.steer.q");
+  expect(app.texts().includes("sendNow:q")).toBe(true);
 });
