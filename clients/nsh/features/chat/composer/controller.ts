@@ -228,6 +228,7 @@ export type Edit =
   | { kind: "delete"; id: string }
   | { kind: "edit"; id: string; text: string; expectedRevision?: number }
   | { kind: "steer"; id: string; turnId: string }
+  | { kind: "sendNow"; id: string }
   | { kind: "reorder"; ids: string[] }
   | { kind: "pause" | "resume" };
 export function queueControl(threadId: string, queue: Queue, edit: Edit): Control {
@@ -236,6 +237,8 @@ export function queueControl(threadId: string, queue: Queue, edit: Edit): Contro
   const item = "id" in edit ? items.find((i) => i.id === edit.id) : undefined;
   if ("id" in edit && !item) throw Error("Queue changed");
   switch (edit.kind) {
+    case "sendNow":
+      return { ...base, operation: "queueSteer", values: { queueItemId: edit.id, expectedTurnId: "idle" } };
     case "pause":
       return { ...base, operation: "queuePause", values: {} };
     case "resume":
@@ -684,7 +687,24 @@ export class Composer {
     // 仅有 confirmed=true 但缺少明确 threadId 或失败终态时绝不解锁。
     return { confirmed: false, requestId: entry.requestId };
   }
-  edit(queue: Queue, edit: Edit) {
+  async edit(queue: Queue, edit: Edit, idleQueueSteer = false): Promise<RemoteCommandResult> {
+    if (edit.kind === "sendNow" && !idleQueueSteer) {
+      const ids = queue.items.filter(item => item.status === "pending").map(item => item.id);
+      let revision = queue.revision;
+      if (ids[0] !== edit.id) {
+        const result = await this.edit(queue, {
+          kind: "reorder", ids: [edit.id, ...ids.filter(id => id !== edit.id)],
+        });
+        // 旧服务只支持从队首恢复。没有已确认的新修订号时，不能猜测队首。
+        const receipt = result.receipt;
+        const next = receipt && ("revision" in receipt ? receipt.revision :
+          "queueRevision" in receipt ? receipt.queueRevision : undefined);
+        if (typeof next !== "number" || !Number.isSafeInteger(next) || next <= revision)
+          throw Error("Queue revision unconfirmed");
+        revision = next;
+      }
+      return this.control({ threadId: this.owner.threadId, operation: "queueResume", expectedRevision: revision, values: {} });
+    }
     return this.control(queueControl(this.owner.threadId, queue, edit));
   }
   send(revision: number, message: Message | { review: ReviewBatch }, busy?: { turnId: string; mode: "queue" | "steer" }) {

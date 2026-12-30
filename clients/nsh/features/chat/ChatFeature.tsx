@@ -1481,7 +1481,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     configuring.set(true);
     error.set("");
     try {
-      await ctrl.edit(queue, edit);
+      await ctrl.edit(queue, edit, currentCatalog()?.features?.idleQueueSteer === true);
       return true;
     } catch (e) {
       if (!disposed) error.set(e instanceof Error ? e.message : String(e));

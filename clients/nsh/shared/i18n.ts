@@ -750,6 +750,7 @@ const zhCN = {
   "Enter queues while running (click to switch to Steer)": "运行时按回车加入队列（点击切换为引导）",
   "Enter steers running turn (click to switch to Queue)": "按回车引导当前轮次（点击切换为排队）",
   "Steer": "引导",
+  "Send now": "立即发送",
   "Queue": "排队",
   "Stop response": "停止回复",
   "Steer turn": "引导当前轮次",

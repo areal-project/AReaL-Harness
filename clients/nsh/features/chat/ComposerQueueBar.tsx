@@ -310,25 +310,23 @@ export function ComposerQueueBar(props: {
                         >
                           <Icon icon={Pencil} size={12} class={iconClassFor(scheme, "muted")} />
                         </Button>
-                        {turnId ? (
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            testID={`composer.queue.steer.${item.id}`}
-                            disabled={locked}
-                            tooltip={<Tooltip>{tr("Steer current turn with this message now")}</Tooltip>}
-                            onPress={() =>
-                              props.onEdit({ kind: "steer", id: item.id, turnId })
-                            }
-                          >
-                            <Icon
-                              icon={CornerDownLeft}
-                              size={12}
-                              class={iconClassFor(scheme, "default")}
-                            />
-                            {tr("Steer")}
-                          </Button>
-                        ) : null}
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          testID={`composer.queue.steer.${item.id}`}
+                          disabled={locked}
+                          tooltip={<Tooltip>{turnId ? tr("Steer current turn with this message now") : tr("Send now")}</Tooltip>}
+                          onPress={() =>
+                            props.onEdit(turnId ? { kind: "steer", id: item.id, turnId } : { kind: "sendNow", id: item.id })
+                          }
+                        >
+                          <Icon
+                            icon={CornerDownLeft}
+                            size={12}
+                            class={iconClassFor(scheme, "default")}
+                          />
+                          {turnId ? tr("Steer") : tr("Send now")}
+                        </Button>
                         <Button
                           variant="ghost"
                           size="xs"
