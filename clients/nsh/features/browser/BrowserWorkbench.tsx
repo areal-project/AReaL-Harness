@@ -40,6 +40,14 @@ const { t } = createFeatureI18n("browser", {
     "Keychain access was denied. No cookies were imported.": "钥匙串授权已拒绝，未导入任何登录状态。",
     "Browser cookie database is busy. Try again shortly.": "外部浏览器数据库正忙，请稍后重试。",
     "Cookie import was cancelled because the page changed.": "页面已变化，已取消导入登录状态。",
+    "Cookie import was cancelled because the page changed after writing {count} cookies into the shared NSH profile.":
+      "页面已变化，已取消导入登录状态，但已向共享配置写入 {count} 项登录状态。",
+    "Cookie import timed out after writing {count} cookies into the shared NSH profile.":
+      "导入登录状态超时，已向共享配置写入 {count} 项登录状态。",
+    "Cookie import was cancelled after writing {count} cookies into the shared NSH profile.":
+      "导入登录状态已取消，已向共享配置写入 {count} 项登录状态。",
+    "Cookie import failed ({reason}) after writing {count} cookies into the shared NSH profile.":
+      "导入登录状态失败（{reason}），已向共享配置写入 {count} 项登录状态。",
     "Cookie import is not available for this site.": "当前站点不支持导入登录状态。",
     "Regular tabs share sign-in cookies across all NSH projects.": "普通标签页的登录状态会在所有项目间共享。",
     "This incognito tab keeps its cookies separate.": "此隐私标签页的登录状态与其他标签页隔离。",
@@ -243,12 +251,22 @@ export function BrowserWorkbench(props: Props) {
         expectedOrigin,
       });
       if (view !== tab.view || selected() !== tab) return;
+      const written = typeof reply.written === "number" && reply.written > 0 ? reply.written : 0;
       if (reply.error) {
-        message.set(reply.error);
+        if (written > 0) {
+          const template =
+            reply.error === "TIMEOUT"
+              ? t("Cookie import timed out after writing {count} cookies into the shared NSH profile.")
+              : reply.error === "CANCELLED"
+                ? t("Cookie import was cancelled after writing {count} cookies into the shared NSH profile.")
+                : t("Cookie import failed ({reason}) after writing {count} cookies into the shared NSH profile.");
+          message.set(template.replace("{reason}", reply.error).replace("{count}", String(written)));
+        } else {
+          message.set(reply.error);
+        }
         return;
       }
       if (reply.status === "ok") {
-        const written = reply.written ?? 0;
         importNotice.set(
           written > 0
             ? t("Imported {count} cookies for this site into the shared NSH profile.").replace(
@@ -262,7 +280,14 @@ export function BrowserWorkbench(props: Props) {
       } else if (reply.status === "busy") {
         importNotice.set(t("Browser cookie database is busy. Try again shortly."));
       } else if (reply.status === "cancelled") {
-        importNotice.set(t("Cookie import was cancelled because the page changed."));
+        importNotice.set(
+          written > 0
+            ? t("Cookie import was cancelled because the page changed after writing {count} cookies into the shared NSH profile.").replace(
+                "{count}",
+                String(written),
+              )
+            : t("Cookie import was cancelled because the page changed."),
+        );
       } else {
         importNotice.set(t("Cookie import is not available for this site."));
       }

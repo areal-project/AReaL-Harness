@@ -10,6 +10,19 @@ static const NSUInteger limit = 4 * 1024 * 1024;
 typedef void (*Completion)(void *, const char *);
 typedef void (^Reply)(NSDictionary *);
 static NSDictionary *failure(NSString *code) { return @{@"error":code}; }
+@interface ARealPendingReply : NSObject
+@property (nonatomic, copy) Reply reply;
+@property (nonatomic) BOOL tracksWritten;
+@property (nonatomic) NSUInteger written;
+@end
+@implementation ARealPendingReply
+@end
+static NSDictionary *terminalFailure(NSString *code, ARealPendingReply *pending) {
+    if (pending && pending.tracksWritten) {
+        return @{@"error":code, @"written":@(pending.written)};
+    }
+    return failure(code);
+}
 static NSDictionary *decode(const char *raw) {
     NSData *data = [NSData dataWithBytes:raw length:strlen(raw)];
     return [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
@@ -164,7 +177,7 @@ API_AVAILABLE(macos(14.0))
 @property NSMutableArray *diagnostics;
 - (void)abortAgent;
 @property uint64_t policyReadyGen;
-@property NSMutableDictionary<NSString *, Reply> *pending;
+@property NSMutableDictionary<NSString *, ARealPendingReply *> *pending;
 @property NSMutableDictionary *state;
 @property NSDictionary *deferredLoad;
 @property (copy) void (^dialog)(BOOL, NSString *);
@@ -571,7 +584,9 @@ static NSArray *observed(void) {
     [self park:YES];
     [self webViewDidClose:_child];
     if (_dialog) _dialog(NO, nil);
-    for (Reply reply in _pending.allValues) reply(failure(@"CANCELLED"));
+    for (ARealPendingReply *entry in _pending.allValues) {
+        entry.reply(terminalFailure(@"CANCELLED", entry));
+    }
     _deferredLoad = nil;
     for (NSString *key in observed()) [_web removeObserver:self forKeyPath:key];
     _web.navigationDelegate = nil;
@@ -705,6 +720,12 @@ static NSArray *observed(void) {
     NSString *frozenOrigin = [self.origin copy];
     NSUUID *frozenStoreId = [store.identifier copy];
     NSString *frozenRequestId = [request[@"requestId"] copy];
+    ARealPendingReply *pendingEntry = frozenRequestId ? _pending[frozenRequestId] : nil;
+    if (pendingEntry && pendingEntry.reply == reply) {
+        pendingEntry.tracksWritten = YES;
+    } else {
+        pendingEntry = nil;
+    }
     uint64_t frozenAllClearGen = mainStoreAllClearGen;
     uint64_t frozenDomainClearSeq = domainClearSeqForScope(scope);
     __weak ARealBrowserSlot *weak = self;
@@ -720,7 +741,7 @@ static NSArray *observed(void) {
         if (live.docEpoch != frozenDocEpoch) return nil;
         if (![live.origin isEqual:frozenOrigin]) return nil;
         if (hasClearInvalidatedScope(scope, frozenAllClearGen, frozenDomainClearSeq)) return nil;
-        if (frozenRequestId && live.pending[frozenRequestId] != reply) return nil;
+        if (frozenRequestId && (!pendingEntry || live.pending[frozenRequestId] != pendingEntry)) return nil;
         WKWebsiteDataStore *liveStore = live.web.configuration.websiteDataStore;
         if (!liveStore.persistent || ![liveStore.identifier isEqual:frozenStoreId]) return nil;
         return liveStore;
@@ -780,12 +801,14 @@ static NSArray *observed(void) {
                     NSHTTPCookie *cookie = items[index];
                     [liveStore.httpCookieStore setCookie:cookie completionHandler:^{
                         void (^advance)(void) = ^{
+                            NSUInteger nextWritten = written + 1;
+                            if (pendingEntry) pendingEntry.written = nextWritten;
                             void (^proceed)(void) = ^{
                                 void (^nextStep)(NSUInteger, NSUInteger) = weakWriteNext;
                                 if (nextStep) {
-                                    nextStep(index + 1, written + 1);
+                                    nextStep(index + 1, nextWritten);
                                 } else {
-                                    finishBatch(@{@"status":@"cancelled", @"written":@(written + 1),
+                                    finishBatch(@{@"status":@"cancelled", @"written":@(nextWritten),
                                                   @"skipped":@(skippedCount), @"failed":@(failedCount)});
                                 }
                             };
@@ -918,13 +941,16 @@ void areal_browser_command(const char *raw, void *context, Completion done) {
                     [weak.pending removeObjectForKey:key];
                     finish(context, done, response);
                 };
-                slot.pending[key] = reply;
+                ARealPendingReply *pendingEntry = [ARealPendingReply new];
+                pendingEntry.reply = reply;
+                pendingEntry.tracksWritten = [request[@"op"] isEqual:@"importChromeCookies"];
+                slot.pending[key] = pendingEntry;
                 [slot execute:request reply:reply];
                 if (!completed) {
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
                         [request[@"timeoutMs"] longLongValue] * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
                             if (!completed && slot.agentReply == reply) [slot abortAgent];
-                            reply(failure(@"TIMEOUT"));
+                            reply(terminalFailure(@"TIMEOUT", pendingEntry));
                         });
                 }
             });

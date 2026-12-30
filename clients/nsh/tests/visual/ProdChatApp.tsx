@@ -27,9 +27,13 @@ if (host?.params?.browserFixture) {
             ? "AReaL Denied Fixture"
             : url.includes("/stale")
               ? "AReaL Stale Fixture"
-              : url
-                ? "AReaL Local Fixture"
-                : "";
+              : url.includes("/partial-timeout")
+                ? "AReaL Partial Timeout Fixture"
+                : url.includes("/partial-cancelled")
+                  ? "AReaL Partial Cancelled Fixture"
+                  : url
+                    ? "AReaL Local Fixture"
+                    : "";
       return {
         ready: true,
         url,
@@ -66,6 +70,8 @@ if (host?.params?.browserFixture) {
         return { status: "cancelled", written: 0, skipped: 0, failed: 0 };
       }
       if (url.includes("/denied")) return { status: "denied", written: 0, skipped: 0, failed: 0 };
+      if (url.includes("/partial-timeout")) return { error: "TIMEOUT", written: 1 };
+      if (url.includes("/partial-cancelled")) return { error: "CANCELLED", written: 1 };
       return { status: "ok", written: 2, skipped: 1, failed: 0 };
     }
     if (command.op === "reload") throw Error("disconnected");

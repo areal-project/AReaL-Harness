@@ -134,6 +134,21 @@ test("Browser toolbar imports site cookies with shared-profile disclosure and di
   await app.press("id:browser.importCookies");
   await app.waitFor("Cookie import was cancelled because the page changed.");
 
+  // Timeout/cancellation after partial commit surfaces the exact partial written count.
+  await app.clear("id:browser.url");
+  await app.type("id:browser.url", ":5173/partial-timeout");
+  await app.submit("id:browser.url");
+  await app.waitFor("AReaL Partial Timeout Fixture");
+  await app.press("id:browser.importCookies");
+  await app.waitFor("Cookie import timed out after writing 1 cookies into the shared NSH profile.");
+
+  await app.clear("id:browser.url");
+  await app.type("id:browser.url", ":5173/partial-cancelled");
+  await app.submit("id:browser.url");
+  await app.waitFor("AReaL Partial Cancelled Fixture");
+  await app.press("id:browser.importCookies");
+  await app.waitFor("Cookie import was cancelled after writing 1 cookies into the shared NSH profile.");
+
   // Incognito tab keeps import disabled even after loading an http URL.
   await app.press("id:browser.add");
   await app.press("id:browser.private");
