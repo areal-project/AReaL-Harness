@@ -1006,11 +1006,27 @@ if keep.contains(&name){retained+=e.metadata()?.len();}else{reclaimed+=e.metadat
         tokio::task::spawn_blocking(move || write_metadata(&root, &name, &bytes)).await?
     }
     pub(crate) fn save_metadata_sync(&self, name: &str, value: &impl Serialize) -> Result<()> {
-        write_metadata(
-            &self.root.join("desktop"),
-            name,
-            &serde_json::to_vec(value)?,
-        )
+        let root = self.root.join("desktop");
+        let bytes = serde_json::to_vec(value)?;
+        if name == "catalog" {
+            use std::os::unix::fs::OpenOptionsExt;
+            let existing = OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(root.join("catalog.json"));
+            if let Ok(mut file) = existing
+                && let Ok(meta) = file.metadata()
+                && meta.is_file()
+                && meta.len() == bytes.len() as u64
+            {
+                use std::io::Read;
+                let mut previous = vec![0; bytes.len()];
+                if file.read_exact(&mut previous).is_ok() && previous == bytes {
+                    return Ok(());
+                }
+            }
+        }
+        write_metadata(&root, name, &bytes)
     }
 
     fn thread_write_lock(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
