@@ -120,6 +120,8 @@ export function browserProvider(options: Options) {
           ? error.message : "STALE_SNAPSHOT";
         reply = sent ? { ...reply, phase:"dispatched_unknown", code:null } : { ...reply, code };
       }
+      if (reply.code === "BROWSER_CAPACITY_BUSY" || reply.code === "STALE_SNAPSHOT" ||
+          reply.code === "UNSUPPORTED_OPERATION") reply.code = reply.code.toLowerCase();
       if (current()) accepted = (await call<Ack>("settle",reply)).accepted;
     } finally {
       if (owned) {

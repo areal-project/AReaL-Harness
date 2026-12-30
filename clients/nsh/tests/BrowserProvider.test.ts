@@ -61,7 +61,8 @@ test("native provider binds only a writable desktop parent, fences calls and dro
   viewGen = acquired.viewGen;
   expect(pool.tabs.length).toBe(2);
   expect(pool.current("p")?.ownerKind).toBe("agent");
-  expect((await exchange("act","other")).code).toBe("STALE_SNAPSHOT");
+  expect((await exchange("act","other")).code).toBe("stale_snapshot");
+  expect((await exchange("acquireTab")).code).toBe("browser_capacity_busy");
   composing = true;
   expect((await exchange("act")).code).toBe("USER_COMPOSING");
   expect(effects).toBe(0);
