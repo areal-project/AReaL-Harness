@@ -25,7 +25,7 @@ endif
 	setup setup-node sdk-build script-test launcher-test workgroup-smoke unified-execution-smoke delegation-permissions-smoke capacity-workgroup local-service-smoke upgrade-smoke tui-upgrade-smoke \
 	verify-native release-macos-checks integration-boundaries ci-preflight ci-gui-static ci-gui-health \
 	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed pre-review baseline-diff agent-setup check-refs check-transitional check-rust-size check-public-hygiene check-gate-delta fault-matrix check-fault-isolation-gates check-nsh-version nsh-typecheck release-acceptance-summary \
-	training-export training-check training-smoke verification-evidence compare-journey-triage host-protocol-static core-cache-key
+	training-export training-check training-smoke verification-evidence compare-journey-triage host-protocol-static core-cache-key verify-scripts-test verify-p0-scorecard
 
 verification-evidence: ## 校验一份 ci-preflight 结构化 evidence 报告；REPORT=<report.json>
 	@test -n "$(REPORT)" || { echo 'REPORT is required' >&2; exit 2; }
@@ -244,7 +244,7 @@ integration-boundaries: ## 检查独立构建、发行与产品代码不依赖�
 launcher-test: $(CORE_BUILD_DEP) ## 构建后验证真实 Rust launcher；缺二进制必须失败
 	python3 -m unittest discover -s scripts/launcher-tests
 
-script-test: host-release-soak-test host-canary-sweep-test integration-boundaries check-public-hygiene ## 无需产品二进制的脚本、perf 与文档离线回归
+script-test: host-release-soak-test host-canary-sweep-test verify-scripts-test integration-boundaries check-public-hygiene ## 无需产品二进制的脚本、perf 与文档离线回归
 	python3 scripts/check-docs.py
 	node --test scripts/local-service-wait.test.mjs
 	node --test scripts/persisted-state-fixture.test.mjs
@@ -398,6 +398,12 @@ host-release-soak: $(CORE_BUILD_DEP) ## 隔离独立 Host 多代浸泡，参数�
 
 host-release-soak-test:
 	node --test scripts/tests/test_host_release_soak.mjs
+
+verify-scripts-test: ## 离线单测 scripts/verify/*.test.mjs
+	node --test scripts/verify/*.test.mjs
+
+verify-p0-scorecard: ## 运行隔离 P0 对话与 Composer UX Scorecard（ARGS 透传参数）
+	node scripts/verify/p0-ux-scorecard.mjs $(ARGS)
 
 .PHONY: packaged-terminal-smoke
 packaged-terminal-smoke: ## 在指定的 macOS 发行目录验证 CLI 会话的 NSH 窗口终端

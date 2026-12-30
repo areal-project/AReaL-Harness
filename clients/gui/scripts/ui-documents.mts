@@ -249,8 +249,6 @@ export async function buildDocuments(check = false) {
   const components = [];
   const documents = new Map([
     [resolve(root, "agent-guide.md"), "agent-guide.md"],
-    [resolve(root, "skills/areal-ui-guide/SKILL.md"), "areal-ui-guide.md"],
-    [resolve(root, "skills/areal-ui-critique/SKILL.md"), "areal-ui-critique.md"],
     [resolve(root, "README.md"), "README.md"],
     [resolve(root, "README.en.md"), "README.en.md"],
     [resolve(tokens, "token-reference.md"), "token-reference.md"],
@@ -373,8 +371,6 @@ export async function buildDocuments(check = false) {
     "## Start Here",
     "",
     "- [Agent guide](docs/ui/agent-guide.md): adoption order, source owners and verification.",
-    "- [Skill: areal-ui-guide](docs/ui/areal-ui-guide.md): Step 0 UX brief, component decision tree, override-your-priors and migration steps.",
-    "- [Skill: areal-ui-critique](docs/ui/areal-ui-critique.md): evidence-first visual review, blind cognitive walkthrough and interaction checks.",
     "- [Token reference](docs/ui/tokens.md): semantic CSS variables with default value and purpose.",
     "",
     "## Component Selection Decision Tree",

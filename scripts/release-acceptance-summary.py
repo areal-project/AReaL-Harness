@@ -60,7 +60,7 @@ ITEMS = (
         "l4-blind-critique",
         "L4 视觉与失忆交互盲审（Release 级）",
         "visual-ux",
-        "按 areal-ui-critique Skill 的 Release 级清单完成明暗多视口实拍与独立失忆盲审",
+        "按 DESIGN.md 与 scripts/verify/oracle-verdict.mjs 完成明暗多视口实拍与独立失忆盲审",
     ),
     (
         "mobile-client",

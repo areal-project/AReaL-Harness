@@ -21,24 +21,47 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
-const REPO_ROOT = resolve(dirname(SCRIPT_PATH), "../../../..");
+const REPO_ROOT = resolve(dirname(SCRIPT_PATH), "../..");
 const GUI_ROOT = join(REPO_ROOT, "clients/gui");
 
-function usage() {
-  console.error(
+function usage(exitCode = 2) {
+  const write = exitCode === 0 ? console.log : console.error;
+  write(
     [
-      "Usage: verify-env.mjs <command> [options]",
+      "Usage: node scripts/verify/verify-env.mjs <command> [options]",
+      "",
+      "Isolated verification environment helper (never touches ~/.areal or live GUI data).",
+      "",
       "Commands:",
-      "  launch       [--mode web|desktop|host] [--name <id>] [--evidence <dir>] [--no-model] [--extra-models m1,m2] [--live-config <toml> | --live-endpoint <url> --live-model <id> [--live-provider <name>] [--live-protocol <proto>] [--live-api-key-env <ENV>]]",
-      "  doctor       --session <session.json> [--skip-build-check]",
-      "  approve-web  --session <session.json> <requestId> [--scope observe,submit,approve,manage]",
-      "  cli          --session <session.json> -- <areal-args...>",
-      "  core-thread  --session <session.json> --thread <threadId> [--workspace <dir>] [--out <file>]",
-      "  model-log    --session <session.json>",
-      "  cleanup      --session <session.json>",
+      "  launch       Start isolated Host (+ optional headless web parent, Electron desktop, or local SSE model)",
+      "               [--mode web|desktop|host] [--name <id>] [--evidence <dir>]",
+      "               [--no-model] [--extra-models m1,m2]",
+      "               [--live-config <toml> | --live-endpoint <url> --live-model <id>",
+      "                [--live-provider <name>] [--live-protocol <proto>] [--live-api-key-env <ENV>]]",
+      "  doctor       Read-only check of build receipts, Host identity/generation, HTTP readiness, devices, services",
+      "               --session <session.json> [--skip-build-check]",
+      "  approve-web  Approve a browser device pairing request on the isolated Host",
+      "               --session <session.json> <requestId> [--scope observe,submit,approve,manage]",
+      "  cli          Run any `areal` CLI subcommand inside the isolated environment",
+      "               --session <session.json> -- <areal-args...>",
+      "  core-thread  Read authoritative Core thread state via clients/gui/scripts/support/core-observation.mjs",
+      "               --session <session.json> --thread <threadId> [--workspace <dir>] [--out <file>]",
+      "  model-log    Print outbound request metadata recorded by the local deterministic model server",
+      "               --session <session.json>",
+      "  cleanup      Stop owned processes by recorded identity/PID, delete scratch, preserve evidenceDir",
+      "               --session <session.json>",
+      "",
+      "Companion scripts under scripts/verify/:",
+      "  p0-ux-scorecard.mjs           End-to-end P0 conversation & composer UX scorecard",
+      "  live-gui-hunter.mjs           Exploratory live GUI sweep + Action-Delta evidence packs",
+      "  real-model-gui-scenarios.mjs  Multi-step tool/approval/streaming/pause-resume scenarios",
+      "  long-task-soak.mjs            Multi-cycle desktop/web disconnect, UNKNOWN, and leak soak",
+      "  patrol-runner.mjs             Orchestrated patrol (hunter + scenarios + soak + oracle brief)",
+      "  oracle-verdict.mjs            Zero-source defect oracle brief preparation and validation",
+      "  features/*.md                 Feature recipes and stable semantic handles",
     ].join("\n"),
   );
-  process.exit(2);
+  process.exit(exitCode);
 }
 
 function parseFlags(argv) {
@@ -1128,7 +1151,8 @@ async function cmdCleanup(flags) {
 
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
-  if (!command || command === "-h" || command === "--help") usage();
+  if (command === "-h" || command === "--help") usage(0);
+  if (!command) usage(2);
   if (command === "_serve-model") {
     await runInternalModelServer(rest[0], rest[1], rest[2] ?? "");
     return;

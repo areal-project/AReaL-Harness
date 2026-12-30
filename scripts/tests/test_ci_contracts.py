@@ -1252,7 +1252,7 @@ class CiContracts(unittest.TestCase):
             "REVIEW.md",
             ".gitignore",
             ".worktreeinclude",
-            ".agents/skills/testing/SKILL.md",
+            ".agents/skills/design-principles/SKILL.md",
             ".claude/skills",
             ".codex/hooks.json",
             ".mbx.toml",
@@ -1271,7 +1271,7 @@ class CiContracts(unittest.TestCase):
 
     def test_product_security_and_agent_guidance_only_select_early_checks(self):
         paths = [
-            ".agents/skills/verify/SKILL.md",
+            ".agents/skills/code-review/SKILL.md",
             "PRODUCT.md",
             "PRODUCT.en.md",
             "SECURITY.md",
@@ -3062,7 +3062,7 @@ class CiContracts(unittest.TestCase):
             ("core/engine/tests/http_model.rs", set()),
             ("clients/cli/tests/host_lifecycle.rs", set()),
             ("PRODUCT.md", set()),
-            (".agents/skills/testing/SKILL.md", set()),
+            (".agents/skills/design-principles/SKILL.md", set()),
             ("clients/gui/renderer/src/Composer.tsx", full),
             ("clients/gui/AGENTS.md", full),
             ("core/host/src/gateway/send.rs", full),

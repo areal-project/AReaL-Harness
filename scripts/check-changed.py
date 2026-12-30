@@ -957,7 +957,7 @@ def check_input(name, path, crates):
             "clients/gui/scripts/journey-manifest.json",
             "clients/gui/scripts/test-manifest.json",
             "docs/design/recovery-verification-map.md",
-        } or path.startswith(".agents/skills/verify-areal-harness/features/")
+        } or path.startswith("scripts/verify/features/")
     # gate-delta 的 git diff -M 在全仓匹配重命名，候选不限于 Rust 文件。
     return True
 

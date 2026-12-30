@@ -99,7 +99,7 @@ def candidate_plan(root, sha):
             "desktop-soak",
             [
                 "node",
-                ".agents/skills/verify-areal-harness/scripts/patrol-runner.mjs",
+                "scripts/verify/patrol-runner.mjs",
                 "--suites",
                 "soak",
                 "--soak-mode",

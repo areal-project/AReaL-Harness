@@ -23,11 +23,11 @@ Preconditions:
 - Isolated instance launched via `verify-env.mjs launch --mode host --name <runId> --evidence <evidenceDir>` (or default `--mode web`).
 - `verify-env.mjs doctor --session <sessionFile>` reports `"passed": true`.
 
-- **Check Host status and Web endpoint.** Run `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs cli --session <sessionFile> -- host status --json` and `... -- web --json`. Both exit `0`; `hostId`, `generation`, and `origin` match `session.json`.
+- **Check Host status and Web endpoint.** Run `.agents/scripts/with-ci-env.sh scripts/verify/verify-env.mjs cli --session <sessionFile> -- host status --json` and `... -- web --json`. Both exit `0`; `hostId`, `generation`, and `origin` match `session.json`.
 - **Inspect browser devices.** Run `... cli --session <sessionFile> -- host web devices`. Exit code is `0` and stdout is a JSON array (initially `[]`, and includes the approved device after `approve-web`).
-- **Run non-interactive `areal exec`.** Run `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs cli --session <sessionFile> -- exec --output-format json --no-session-name --workspace <projectDir> "[direct] verify cli exec"`. Exit code is `0`, stdout is valid JSON containing `"VERIFIED_DIRECT_OK:fixture"` and a real session/thread ID.
+- **Run non-interactive `areal exec`.** Run `.agents/scripts/with-ci-env.sh scripts/verify/verify-env.mjs cli --session <sessionFile> -- exec --output-format json --no-session-name --workspace <projectDir> "[direct] verify cli exec"`. Exit code is `0`, stdout is valid JSON containing `"VERIFIED_DIRECT_OK:fixture"` and a real session/thread ID.
 - **Verify outbound model request and service inventory.** Run `verify-env.mjs model-log --session <sessionFile>` and confirm the `[direct] verify cli exec` request hit model `fixture`. Run `... cli --session <sessionFile> -- service list --json` and confirm exit code `0` with structured service records belonging strictly to `<scratch>`.
-- **Verify receipt-backed teardown.** Run `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs cleanup --session <sessionFile>`. Exit code is `0`, `cleanup.json` shows `hostAlive: false`, `modelAlive: false`, `remainingServices: []`, `scratchRemoved: true`, and `evidencePreserved: true`.
+- **Verify receipt-backed teardown.** Run `.agents/scripts/with-ci-env.sh scripts/verify/verify-env.mjs cleanup --session <sessionFile>`. Exit code is `0`, `cleanup.json` shows `hostAlive: false`, `modelAlive: false`, `remainingServices: []`, `scratchRemoved: true`, and `evidencePreserved: true`.
 - **Proof.** Persist stdout/stderr and exit codes for `host status`, `web --json`, `exec --output-format json`, `service list --json`, `model-log`, plus `doctor-status.json`, `host-stop.json`, and `cleanup.json` inside `<evidenceDir>`, and confirm all files survive after `cleanup`.
 
 ## Gotchas

@@ -7,7 +7,7 @@ import { buildIsolatedEnv, checkBuildIdentity, readHostIdentity } from "./verify
 
 const staleCore = "Core/Runtime build inputs differ from checkout; rebuild and deploy";
 const staleGui = "Renderer build inputs differ from checkout; run make gui-build";
-const root = resolve(import.meta.dirname, "../../../..");
+const root = resolve(import.meta.dirname, "../..");
 
 for (const [coreBin, message, command] of [
   ["target/debug/areal", staleGui, "make gui-build"],
@@ -79,4 +79,15 @@ test("verification waits for the authenticated binding even with stale V1 metada
   const identity = { ...stale, generation: "current", pid: 42 };
   await writeFile(binding, JSON.stringify({ identity }));
   assert.deepEqual(await readHostIdentity(home), identity);
+});
+
+test("verify-env --help exits 0 and documents all subcommands", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const out = execFileSync(process.execPath, [resolve(import.meta.dirname, "verify-env.mjs"), "--help"], {
+    encoding: "utf8",
+  });
+  for (const subcmd of ["launch", "doctor", "approve-web", "cli", "core-thread", "model-log", "cleanup"]) {
+    assert.match(out, new RegExp(`\\b${subcmd}\\b`));
+  }
+  assert.match(out, /scripts\/verify\/verify-env\.mjs/);
 });

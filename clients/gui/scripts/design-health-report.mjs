@@ -197,8 +197,7 @@ export async function collectDesignHealth(root = gui) {
     generatedAt: new Date().toISOString(),
     humanEntries: [
       "DESIGN.md（审美宪法 + Taste Log）",
-      ".agents/skills/areal-ui-guide/SKILL.md（开工指南）",
-      ".agents/skills/areal-ui-critique/SKILL.md（视觉验收）",
+      "clients/gui/packages/ui-web/README.md（组件与 Token 入口）",
     ],
     tokens: {
       lines: tokensRaw.trimEnd().split("\n").length,

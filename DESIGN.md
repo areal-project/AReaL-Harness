@@ -58,7 +58,7 @@ components:
 
 本文件是 **人唯一需要感知与维护的设计系统宪法**（视觉北极星、语义角色与品味纠偏记录）。人机协作分工如下：
 
-- **人只关注两处入口**：本文件（审美意图与 Taste Log）与 `areal-ui-guide` / `areal-ui-critique` Skills（教 Agent 怎么用、怎么审）。历史 `design/` 与 `clients/gui/design-system/` 散文仅作存量归档参考，**不再新增无机器检查的纸面规则**。
+- **人只关注两处入口**：本文件（审美意图与 Taste Log）与 `@areal/ui-web` 组件契约（[包说明](clients/gui/packages/ui-web/README.md) + `pnpm --dir clients/gui verify:design` 确定性门禁）。历史 `design/` 与 `clients/gui/design-system/` 散文仅作存量归档参考，**不再新增无机器检查的纸面规则**。
 - **已沉淀的设计系统全部代码化**：唯一数值源只在 [tokens.json](packages/ui-tokens/tokens.json)，复用件只在 `@areal/ui-web`（[组件目录](clients/gui/packages/ui-web/README.md)），上层 UI 零魔法值与禁穿透由 `pnpm --dir clients/gui verify:design` 确定性 Lint 守门。
 - **实时现状永不手写**：随时运行 `pnpm --dir clients/gui run design:health` 查看所有生效 Lint 规则、当前存量债与组件毕业进度。
 

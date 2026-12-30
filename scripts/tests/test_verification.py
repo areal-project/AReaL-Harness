@@ -1051,6 +1051,43 @@ class VerificationTests(unittest.TestCase):
                 )
                 self.assertIn("nsh.sh test tests/Sample.test.ts", recorded)
 
+        # Missing nsh CLI: local warns loudly, CI fails unless --manifest-only is explicit.
+        no_nsh_bin = fake / "no-nsh-bin"
+        no_nsh_bin.mkdir()
+        no_nsh_env = {"HOME": str(fake), "PATH": f"{no_nsh_bin}:{common_path}"}
+        local_missing = subprocess.run(
+            ["bash", str(fake / "scripts/smoke.sh")],
+            env=no_nsh_env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(local_missing.returncode, 0, local_missing.stdout + local_missing.stderr)
+        self.assertIn(
+            "WARNING: NSH_CLI_MISSING (manifest-only, NOT a native journey pass)",
+            local_missing.stderr,
+        )
+        for ci_var in ({"CI": "true"}, {"GITHUB_ACTIONS": "true"}):
+            ci_missing = subprocess.run(
+                ["bash", str(fake / "scripts/smoke.sh")],
+                env={**no_nsh_env, **ci_var},
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(ci_missing.returncode, 0, ci_missing.stdout + ci_missing.stderr)
+            self.assertIn(
+                "WARNING: NSH_CLI_MISSING (manifest-only, NOT a native journey pass)",
+                ci_missing.stderr,
+            )
+            ci_manifest_only = subprocess.run(
+                ["bash", str(fake / "scripts/smoke.sh"), "--manifest-only"],
+                env={**no_nsh_env, **ci_var},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(
+                ci_manifest_only.returncode, 0, ci_manifest_only.stdout + ci_manifest_only.stderr
+            )
+
     @unittest.skipUnless(sys.platform == "darwin", "macOS-only NSH rustup cargo routing")
     def test_nsh_scripts_prefer_rustup_cargo_and_isolate_target_dir(self):
         fake = Path(self.temp.name) / "nsh-rustup-fixture"

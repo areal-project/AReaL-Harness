@@ -14,15 +14,15 @@
  *
  * 用法：
  *   # 本机 macOS Electron 日常长任务验证（默认 8 轮，约 8~12 分钟）
- *   .agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/long-task-soak.mjs \
+ *   .agents/scripts/with-ci-env.sh scripts/verify/long-task-soak.mjs \
  *     --mode desktop --cycles 8 --name daily-mac --evidence /tmp/areal-soak-daily --strict
  *
  *   # 快速冒烟（2 轮稳态 + 1 轮预热，约 1~2 分钟）
- *   .agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/long-task-soak.mjs \
+ *   .agents/scripts/with-ci-env.sh scripts/verify/long-task-soak.mjs \
  *     --mode desktop --cycles 2 --warmup 1 --name soak-fast --evidence /tmp/areal-soak-fast --strict
  *
  *   # Linux / 无头共享 Web 工作台模式（覆盖断连 + UNKNOWN + 全栈内存/句柄）
- *   .agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/long-task-soak.mjs \
+ *   .agents/scripts/with-ci-env.sh scripts/verify/long-task-soak.mjs \
  *     --mode web --cycles 8 --name daily-linux --evidence /tmp/areal-soak-web --strict
  */
 import assert from "node:assert/strict";
@@ -39,7 +39,7 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const SCRIPTS_DIR = dirname(SCRIPT_PATH);
-const REPO_ROOT = resolve(SCRIPTS_DIR, "../../../..");
+const REPO_ROOT = resolve(SCRIPTS_DIR, "../..");
 const GUI_ROOT = join(REPO_ROOT, "clients/gui");
 
 function parseFlags(argv) {

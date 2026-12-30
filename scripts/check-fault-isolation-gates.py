@@ -864,8 +864,14 @@ def check_script_isolation(root: Path) -> list[str]:
         PID_RULE: "stop only owned PIDs",
         DATA_RULE: "use isolated data directories; never link to live user data",
     }
-    for folder in ("scripts", "clients/gui/scripts"):
-        for path in sorted((root / folder).rglob("*")):
+    for folder in ("scripts", "scripts/verify", "clients/gui/scripts"):
+        target_dir = root / folder
+        if not target_dir.is_dir():
+            continue
+        for path in sorted(target_dir.rglob("*")):
+            # Avoid scanning scripts/verify twice when walking scripts/.
+            if folder == "scripts" and "verify" in path.relative_to(target_dir).parts[:1]:
+                continue
             if not path.is_file() or path.is_symlink() or "node_modules" in path.parts:
                 continue
             if path.suffix == ".py":
@@ -961,6 +967,11 @@ def self_test() -> None:
         (root / "scripts/bad-smoke.sh").write_text(
             'pkill app\nln -s "$HOME/.areal" "$tmp/link"\n', encoding="utf-8"
         )
+        (root / "scripts/verify").mkdir()
+        (root / "scripts/verify/bad-verify.mjs").write_text(
+            'spawn("pkill", ["-f", "areal"]);\nwriteFileSync(join(homedir(), ".areal", "x"), "1");\n',
+            encoding="utf-8",
+        )
         found = run_checks(root, baseline={})
         tags = {item.split("]", 1)[0].lstrip("[") for item in found}
         expected = {
@@ -987,6 +998,11 @@ def self_test() -> None:
         if len(read_dir_hits) != 1:
             raise AssertionError(
                 f"Expected exactly 1 read_dir violation after cfg(test), got: {read_dir_hits}"
+            )
+        verify_hits = [v for v in found if "scripts/verify/bad-verify.mjs:" in v]
+        if len(verify_hits) != 2:
+            raise AssertionError(
+                f"Expected 2 violations in scripts/verify/bad-verify.mjs (PID + live-home), got: {verify_hits}"
             )
     print(
         "fault-isolation-gates self-test passed (8/8 rules triggered, incl. post-cfg(test) and multiline)"

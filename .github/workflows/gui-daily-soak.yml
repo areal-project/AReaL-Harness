@@ -159,7 +159,7 @@ jobs:
         run: |
           out_dir="${GITHUB_WORKSPACE}/target/ci/daily-soak/macos"
           mkdir -p "$out_dir"
-          node .agents/skills/verify-areal-harness/scripts/patrol-runner.mjs \
+          node scripts/verify/patrol-runner.mjs \
             --suites soak \
             --soak-mode desktop \
             --soak-cycles "$SOAK_CYCLES" \
@@ -257,7 +257,7 @@ jobs:
         run: |
           out_dir="${GITHUB_WORKSPACE}/target/ci/daily-soak/linux"
           mkdir -p "$out_dir"
-          node .agents/skills/verify-areal-harness/scripts/patrol-runner.mjs \
+          node scripts/verify/patrol-runner.mjs \
             --suites soak \
             --soak-mode web \
             --soak-cycles "$SOAK_CYCLES" \

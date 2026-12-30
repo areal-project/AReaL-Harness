@@ -23,9 +23,9 @@ Preconditions:
 - Baseline isolated instance is healthy (`verify-env.mjs doctor` passed), with the seeded Git repository at `<projectDir>` (on branch `main`) opened in the Workbench.
 
 - **Inspect Worktree starter in UI.** On a new draft for project `demo`, click `button[aria-label="新会话工作区"]`. The Worktree configuration popover opens showing branch selector (`button` matching `/^起始分支/`) with `main` available.
-- **Inspect Worktree CLI.** Run `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs cli --session <sessionFile> -- worktree list`. Exit code is `0` and output reports the isolated Host worktree inventory without referencing `~/.areal/worktrees`.
+- **Inspect Worktree CLI.** Run `.agents/scripts/with-ci-env.sh scripts/verify/verify-env.mjs cli --session <sessionFile> -- worktree list`. Exit code is `0` and output reports the isolated Host worktree inventory without referencing `~/.areal/worktrees`.
 - **Open Scheduled Tasks in UI.** Click `button[aria-label="定时任务"]` in `nav[aria-label="应用导航"]`. The Scheduled Tasks workspace renders cleanly (showing either `尚无定时任务` with creation templates or existing `已开启` / `已暂停` groups) with no uncaught page errors.
-- **Inspect Scheduled Tasks CLI.** Run `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs cli --session <sessionFile> -- tasks list`. Exit code is `0` and stdout reflects the same isolated Host task catalog.
+- **Inspect Scheduled Tasks CLI.** Run `.agents/scripts/with-ci-env.sh scripts/verify/verify-env.mjs cli --session <sessionFile> -- tasks list`. Exit code is `0` and stdout reflects the same isolated Host task catalog.
 - **Proof.** Capture `<evidenceDir>/worktree-starter.png`, `<evidenceDir>/scheduled-tasks.png`, their `.aria.txt` snapshots, and the CLI stdout/exit codes for `areal worktree list` and `areal tasks list`.
 
 ## Gotchas

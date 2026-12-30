@@ -11,12 +11,12 @@
  *
  * 用法：
  *   # 本地确定性慢流式自测（0 外部费用）
- *   .agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/real-model-gui-scenarios.mjs \
+ *   .agents/scripts/with-ci-env.sh scripts/verify/real-model-gui-scenarios.mjs \
  *     --name real-gui-fixture --evidence /tmp/areal-real-gui-fixture --strict
  *
  *   # 真实外部模型验证（凭据仅通过环境变量透传，绝不写入日志或报告）
  *   LIVE_API_KEY=... .agents/scripts/with-ci-env.sh \
- *     .agents/skills/verify-areal-harness/scripts/real-model-gui-scenarios.mjs \
+ *     scripts/verify/real-model-gui-scenarios.mjs \
  *     --model-mode live --live-config /abs/model.toml --live-api-key-env LIVE_API_KEY \
  *     --name real-gui-live --evidence /tmp/areal-real-gui-live --strict
  */
@@ -29,7 +29,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const VERIFY_ENV = join(dirname(SCRIPT_PATH), "verify-env.mjs");
-const REPO_ROOT = resolve(dirname(SCRIPT_PATH), "../../../..");
+const REPO_ROOT = resolve(dirname(SCRIPT_PATH), "../..");
 const GUI_ROOT = join(REPO_ROOT, "clients/gui");
 
 function parseFlags(argv) {
