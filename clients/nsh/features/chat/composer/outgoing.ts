@@ -24,6 +24,10 @@ class ThreadOutbox {
   private steeredTurn?: string;
   private listeners = new Set<() => void>();
 
+  get acceptedTurn() {
+    return this.prior?.turnId;
+  }
+
   subscribe(update: () => void) {
     this.listeners.add(update);
     return () => this.listeners.delete(update);

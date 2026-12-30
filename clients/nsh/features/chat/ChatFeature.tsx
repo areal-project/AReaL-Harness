@@ -313,7 +313,6 @@ export function ChatFeature(props: ChatFeatureProps) {
   const localRows = signal(outgoing?.rows ?? []);
   const unsubscribeRows = outgoing?.subscribe(() => {
     localRows.set(outgoing.rows);
-    queueMicrotask(() => void drain());
   });
   workflow.onMessageReceipt = (id, receipt) => outgoing?.reconcile(id, receipt);
   const prefs = new Preferences();
@@ -949,7 +948,6 @@ export function ChatFeature(props: ChatFeatureProps) {
     void retryUploads();
     if (state.pendingUnknownCount && props.capabilities.canCheckReceipt)
       await workflow.reconcileUnknown(() => clearSubmittedDraft(), syncSnapshot);
-    void drain();
   };
   if (local()) void refreshCatalog();
   const restored = restore().catch((e) => {
@@ -1663,6 +1661,7 @@ export function ChatFeature(props: ChatFeatureProps) {
 
   const drain = async () => {
     if (!outgoing || disposed || !stageAComposer || sendBlocked() || submissionPending()) return;
+    outgoing.project(snapshot());
     const job = outgoing.take(runningTurn()?.id);
     if (!job) return;
     const { row, target } = job;
@@ -1677,7 +1676,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         outgoing.pending(row.id, ledgerId);
         await workflow.submit(ledgerId, row.text, () => {}, syncSnapshot, row.files, draftRevision);
         if (outgoing.rows.some(item => item.id === row.id && item.status === "active"))
-          outgoing.reject(row.id, "", ledgerId);
+          outgoing.reject(row.id, tr("Session unavailable"), workflow.bridge.pendingUnknownCount || disposed ? ledgerId : undefined);
       } else {
         const result = await current.send(revision, {
           text: row.text, attachments: row.files, conversationQuotes, draftRevision,
@@ -1692,6 +1691,12 @@ export function ChatFeature(props: ChatFeatureProps) {
       outgoing.reject(row.id, cause instanceof Error ? cause.message : String(cause), unknown);
     }
   };
+
+  // 附件选择、配置变更及断线恢复都可能暂时阻塞队首。只在准入条件恢复后继续。
+  effect(() => {
+    if (composerReady() && localRows().some(row => row.status === "waiting") && !sendBlocked() && !submissionPending())
+      queueMicrotask(() => void drain());
+  });
 
   const submitMessage = (
     message: Parameters<Composer["send"]>[1],
@@ -1744,6 +1749,8 @@ export function ChatFeature(props: ChatFeatureProps) {
     outbox?.dismissRejection();
 
     const direct = props.swarm?.direct(props);
+    if (localRows().some(row => row.status === "active" || row.status === "waiting") &&
+        (direct || goalMode() || /^\/(?:side|btw|compact)(?:\s|$)/.test(text))) return;
     if (direct) {
       const identity = workflow.sessionIdentity();
       if (!identity || !shellHost?.composerLive?.(identity)) {
@@ -1906,9 +1913,11 @@ export function ChatFeature(props: ChatFeatureProps) {
     if (blockFallback()) return;
     const config = effectiveConfig();
     if (outgoing && config && stageAComposer && !props.demo) {
-      outgoing.enqueue({ text: messageText, attachments: filesToSend, draftRevision: draftRev,
+      const steer = (overrideBusyMode ?? busyMode()) === "steer" && !/^\/[A-Za-z0-9_-]/.test(messageText.trimStart());
+      outgoing.enqueue({
+        text: messageText, attachments: filesToSend, draftRevision: draftRev,
         ...(hasQuotes && { conversationQuotes: capturedQuotes!.conversationQuotes }),
-      }, config.revision, (overrideBusyMode ?? busyMode()) === "steer" && !/^\/[A-Za-z0-9_-]/.test(messageText.trimStart()), runningTurn()?.id);
+      }, config.revision, steer, runningTurn()?.id);
       if (hasQuotes) advancedChat?.consumeReferences(capturedQuotes!.ids);
       clearSubmittedDraft(draftRev);
       error.set("");
@@ -2214,7 +2223,8 @@ export function ChatFeature(props: ChatFeatureProps) {
     pasteText: handlePasteText,
     selectText,
     send: handleSend,
-    sendReview: (review) => !props.swarm?.direct(props) && !sendBlocked() && submitMessage({ review }, busyMode()),
+    sendReview: (review) => !props.swarm?.direct(props) && !sendBlocked() &&
+      !localRows().some(row => row.status === "active" || row.status === "waiting") && submitMessage({ review }, busyMode()),
     checkReceipt: handleReconcile,
     draftRevision: () => workflow.currentDraftRevision(),
     sending: () => sending(),
@@ -3110,7 +3120,7 @@ export function ChatFeature(props: ChatFeatureProps) {
               if (moved !== draft) handleDraftChange(moved, moved.length, true);
             }}
             sendShortcut={sendShortcut()}
-            busy={runningTurn() || localRows().some(row => row.status === "active") ? busyMode() : undefined}
+            busy={runningTurn() || localRows().some(row => row.status === "active") || outgoing?.acceptedTurn ? busyMode() : undefined}
             submit={handleSend}
           />
 

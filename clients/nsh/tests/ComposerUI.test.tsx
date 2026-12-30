@@ -394,7 +394,7 @@ for (const dropped of [false, true]) {
   });
 }
 
-test("steer burst clears each local draft before admission", async () => {
+test("steer burst pins the first admission and never redirects to an idle fallback", async () => {
   const app = await openChatSettings();
   await app.waitFor("id:composer.input");
   for (const text of ["first", "second", "third"]) {
@@ -405,6 +405,11 @@ test("steer burst clears each local draft before admission", async () => {
   expect(app.count("id:composer.local.waiting")).toBe(2);
   await app.press("id:release.first");
   await app.waitFor("steered-turn-sent-1");
+  await app.press("id:release.steer");
+  await app.waitFor("queued-fallback");
+  await app.type("id:composer.input", "fourth");
+  await app.keyboard.press("mod+enter");
+  await app.waitFor("steered-fallback");
 });
 
 test("General Cmd+Enter updates mounted chat and survives reopening", async () => {
