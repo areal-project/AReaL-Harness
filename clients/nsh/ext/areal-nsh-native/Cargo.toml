@@ -9,6 +9,7 @@ publish = false
 exclude = ["mode-a"]
 
 [dependencies]
+areal-browser-webkit = { path = "browser-webkit" }
 areal-protocol = { path = "../../../../core/protocol" }
 areal-mode-a = { path = "mode-a" }
 areal-client-core = { path = "../../../client-core" }

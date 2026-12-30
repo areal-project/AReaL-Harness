@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 mod assets;
 mod auth;
 mod browser;
+mod browser_slot;
 mod mode_a;
 mod stream;
 mod updater;
@@ -304,6 +305,16 @@ impl SessionBridge {
             return Err("Invalid Host ticket".into());
         }
         Ok(raw)
+    }
+
+    pub fn browser_pre_register_slot(config: String) -> Result<bool, String> {
+        browser_slot::register(config).map(|()| true)
+    }
+    pub fn browser_release_slot(token: String, generation: f64) {
+        browser_slot::release(token, generation)
+    }
+    pub async fn browser_slot_command(request: String) -> Result<String, String> {
+        browser_slot::command(request).await
     }
 
     /// 后台核验本代 JPEG/PNG，返回含 CSS viewport 的帧头，像素由调用方按订阅生命周期持有。
