@@ -4,11 +4,13 @@ import { SessionBridge } from "areal-nsh-native";
 import { WINDOW_BACKDROP } from "./ui-kit/design";
 import { MermaidProvider } from "./features/chat/MermaidProvider";
 import { AppShell } from "./app-shell/AppShell";
+import { createHostNoticeGate } from "./app-shell/notifications";
 import { RepairModeView } from "./app-shell/RepairModeView";
 import { createAppQuitCoordinator } from "./app-shell/quitCoordinator";
 import { probeStartupIntegrity } from "./app-shell/repairMode";
 import { createMainWindowLifecycle } from "./app-shell/windowLifecycle";
 import { callLocalSettings, createOrdinaryHostWsAdapter } from "./transports/localHostTransport";
+import type { HostNotice } from "./transports/nativeDesktop";
 
 import { notify } from "./ui-kit/Workbench";
 
@@ -23,6 +25,8 @@ function App() {
     if (!verdict.ok) {
       return <RepairModeView report={verdict.report} onRetry={recheck} onReverify={recheck} />;
     }
+    let handleHostNotice: ((notice: string | HostNotice) => void) | undefined;
+    const fallbackNoticeGate = createHostNoticeGate();
     const adapter = createOrdinaryHostWsAdapter(
       async () => {
         if (process.env.AREAL_NSH_TICKET_FILE)
@@ -31,7 +35,19 @@ function App() {
       },
       undefined,
       {
-        onNotice: body => notify(() => body),
+        onNotice(notice) {
+          if (handleHostNotice) {
+            handleHostNotice(notice);
+            return;
+          }
+          const focused = Window.get("main")?.state()?.focused ?? true;
+          const formatted = fallbackNoticeGate.evaluate(notice, {
+            focused,
+            activeTarget: null,
+            settings: {},
+          });
+          if (formatted) notify(formatted);
+        },
         onShellSettings(snapshot) {
           const changed=shellGeneration===snapshot.generation&&snapshot.revision>shellRevision;
           shellGeneration=snapshot.generation;
@@ -45,7 +61,16 @@ function App() {
     );
     const managePresentation =
       process.env.AREAL_NSH_MANAGE_PRESENTATION === "child_window" ? "child_window" : "main_slot";
-    return <AppShell adapter={adapter} demo={false} managePresentation={managePresentation} />;
+    return (
+      <AppShell
+        adapter={adapter}
+        demo={false}
+        managePresentation={managePresentation}
+        registerNoticeHandler={(handler) => {
+          handleHostNotice = handler;
+        }}
+      />
+    );
   };
 }
 

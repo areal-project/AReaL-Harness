@@ -64,7 +64,12 @@ import { commands } from "./commands";
 import { keyOf, type Anchor, type ChatActions, type WorkbenchHost, type Target } from "./contracts";
 import { WindowFocusGuard, type FocusRequest, type FocusToken } from "../shared/focusGuard";
 import { createDesktopChrome } from "./desktopChrome";
-import { NotificationDispatcher, notificationThreadKey } from "./notifications";
+import {
+  NotificationDispatcher,
+  createHostNoticeGate,
+  notificationThreadKey,
+} from "./notifications";
+import type { HostNotice } from "../transports/nativeDesktop";
 import { Sidebar, RestartNotice } from "../features/sidebar/Sidebar";
 import {
   locate,
@@ -263,6 +268,8 @@ export type AppShellProps = {
   /** 可选测试/隔离注入：覆盖隔离非持久仓检测与 G1 策略注册（生产默认真实原生守卫）。 */
   supportsIsolatedStore?: () => Promise<boolean>;
   registerModeAPolicy?: (policy: ModeAPolicy) => ModeABinding;
+  /** 可选：接收 Host 推送的 host.notice 并经统一门控过滤后路由至壳层提示。 */
+  registerNoticeHandler?: (handler: (notice: string | HostNotice) => void) => void;
 };
 
 export type SurfaceRuntimeMode = "native" | "mode_a_webview";
@@ -690,6 +697,7 @@ export function AppShell(props: AppShellProps) {
   const focusRequest = signal<FocusRequest | undefined>(undefined);
   const focusGuard = new WindowFocusGuard("main");
   const notifications = new NotificationDispatcher();
+  const hostNoticeGate = createHostNoticeGate();
   const turns = signal<string[]>([]);
   const anchors = new Map<string, Anchor>();
   let connection = "",
@@ -860,6 +868,42 @@ export function AppShell(props: AppShellProps) {
     initialSkillBinding?: SkillDraftBinding;
   } | null>(null);
   const threadVisible = () => surfaceOwner() === "chat" && !draftTarget() && !!active();
+  if (props.registerNoticeHandler) {
+    props.registerNoticeHandler((notice) => {
+      if (disposed) return;
+      const focused = Window.get("main")?.state()?.focused ?? true;
+      const currentTarget = threadVisible() ? active() : null;
+      const navList = navigation() as Array<{ settings?: Record<string, unknown> }>;
+      const rawSettings = (navList[0]?.settings ?? {}) as Record<string, unknown>;
+      const formatted = hostNoticeGate.evaluate(notice, {
+        focused,
+        activeTarget: currentTarget
+          ? { projectId: currentTarget.projectId, threadId: currentTarget.threadId }
+          : null,
+        settings: {
+          taskNotifications:
+            typeof rawSettings.taskNotifications === "boolean" ? rawSettings.taskNotifications : undefined,
+          turnNotifications:
+            rawSettings.turnNotifications === "always" ||
+            rawSettings.turnNotifications === "unfocused" ||
+            rawSettings.turnNotifications === "never"
+              ? rawSettings.turnNotifications
+              : undefined,
+          permissionNotifications:
+            typeof rawSettings.permissionNotifications === "boolean"
+              ? rawSettings.permissionNotifications
+              : undefined,
+          questionNotifications:
+            typeof rawSettings.questionNotifications === "boolean"
+              ? rawSettings.questionNotifications
+              : undefined,
+          notificationSound:
+            typeof rawSettings.notificationSound === "string" ? rawSettings.notificationSound : undefined,
+        },
+      });
+      if (formatted) notify(formatted);
+    });
+  }
   effect(() => {
     const current = active();
     const nextKey = current ? keyOf(current) : "";
@@ -3307,7 +3351,16 @@ export function AppShell(props: AppShellProps) {
                         host.authority?.()?.capabilities.canTerminal === false ||
                         missing().includes("Terminal")
                       }
-                      onPress={() => terminalOpen.set(!terminalOpen())}
+                      onPress={() => {
+                        const next = !terminalOpen();
+                        if (next && !focusGuard.isComposing()) {
+                          const current = focusGuard.getFirstResponder();
+                          if (current !== "palette" && current !== "find") {
+                            focusGuard.setFirstResponder("other");
+                          }
+                        }
+                        terminalOpen.set(next);
+                      }}
                     >
                       <Icon
                         icon={Terminal}

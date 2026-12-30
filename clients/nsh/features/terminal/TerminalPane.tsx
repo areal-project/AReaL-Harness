@@ -75,6 +75,16 @@ function ScopedTerminalPane(props: TerminalProps) {
   function enqueue(work: () => Promise<void>) {
     starts = starts.then(work).catch(() => console.warn("Terminal startup interrupted"));
   }
+  function focusTerminalTab(tab: TerminalTab) {
+    if (props.focusGuard.isComposing()) return;
+    const current = props.focusGuard.getFirstResponder();
+    if (current !== "palette" && current !== "find") {
+      props.focusGuard.setFirstResponder("other");
+    }
+    if (tab.state() === "Running") {
+      props.focusGuard.restoreIfSafe(props.focusGuard.captureToken(), () => tab.ref?.focus(), "terminal");
+    }
+  }
   function add() {
     if (tabs().length >= maxTabs) return;
     const available = Array.from({ length: maxTabs }, (_, i) => i + 1)
@@ -110,7 +120,10 @@ function ScopedTerminalPane(props: TerminalProps) {
                 accessibilityLabel={tr("Terminal") + " " + tab().slot}
                 style={{ flexDirection: "row", height: 24, paddingLeft: 6, paddingRight: 6, alignItems: "center", gap: 4 }}
                 class="hover:bg-muted focus-visible:border-foreground focus-visible:border"
-                onPress={() => active.set(tab())}>
+                onPress={() => {
+                  active.set(tab());
+                  focusTerminalTab(tab());
+                }}>
                 <Icon icon={TerminalIcon} size={13} class={iconClassFor(colorScheme(), "muted")} />
                 <Text style={{ fontSize: tokens.typography.meta, fontWeight: active() === tab() ? "600" : "400",
                   color: active() === tab() ? surfacePalette(colorScheme()).text : surfacePalette(colorScheme()).muted }}>
@@ -187,6 +200,7 @@ function TerminalSession(options: {
   const reconcileAllowed = signal(false);
   const lastExitCode = tab.exitCode;
   const partialOutput = signal(Boolean(props.initialPreview?.truncated));
+  const inputError = signal<{ operation: "processWrite" | "processResize"; message: string } | null>(null);
   const visible = () => !lifetime.signal.aborted && (props.visible?.() ?? true);
   let autoStarted = false;
   let checks = 0;
@@ -241,6 +255,7 @@ function TerminalSession(options: {
     reconcileAllowed.set(false);
     lastExitCode.set(null);
     partialOutput.set(false);
+    inputError.set(null);
     tab.ref?.reset();
     const current = new Session(
       Storage,
@@ -258,6 +273,23 @@ function TerminalSession(options: {
         if (lifetime.signal.aborted) return;
         if (meta.truncated || meta.gap) partialOutput.set(true);
         if (meta.closed && meta.exitCode !== null) lastExitCode.set(meta.exitCode);
+      },
+      (operation, detail) => {
+        if (lifetime.signal.aborted || session !== current) return;
+        // 写入围栏激活期间，不让后续尺寸调整错误覆盖写入失败告警。
+        if (operation === "processResize" && inputError()?.operation === "processWrite") return;
+        const prefix = tr(operation === "processWrite" ? "Terminal input failed" : "Terminal resize failed");
+        inputError.set({
+          operation,
+          message: detail ? `${prefix} · ${statusText(detail)}` : prefix,
+        });
+      },
+      (operation) => {
+        if (lifetime.signal.aborted || session !== current) return;
+        // 仅尺寸调整成功可清除尺寸告警；写入失败须由用户显式恢复后才能解除输入围栏。
+        if (operation === "processResize" && inputError()?.operation === "processResize") {
+          inputError.set(null);
+        }
       },
     );
     session = current;
@@ -326,6 +358,17 @@ function TerminalSession(options: {
     }
   };
 
+  const resumeInput = () => {
+    const currentError = inputError();
+    inputError.set(null);
+    if (currentError?.operation === "processWrite") {
+      session?.input.resumeWrites();
+      if (visible() && options.selected() && state() === "Running") {
+        props.focusGuard.restoreIfSafe(props.focusGuard.captureToken(), () => tab.ref?.focus(), "terminal");
+      }
+    }
+  };
+
   return (
     <View style={{ flex: 1, display: options.selected() ? "flex" : "none" }}>
       {/* 非故障态仅在输出被截断时显示克制中性提示；启动失败与清理未决改入正文区静默呈现 */}
@@ -356,6 +399,30 @@ function TerminalSession(options: {
             >
               {tr("Output truncated or gapped")}
             </Text>
+          </View>
+        );
+      }}
+
+      {/* 写入或尺寸调整失败时于顶栏下方显式提示，保留运行中的 PTY 供显式恢复 */}
+      {() => {
+        const error = inputError();
+        if (!error || showFailureBody()) return null;
+        return (
+          <View
+            testID="terminal.inputError"
+            class="flex-row items-center justify-between gap-2 px-3 py-1 border-b border-border bg-muted"
+          >
+            <Text role="alert" class="flex-1 text-xs text-destructive">
+              {error.message}
+            </Text>
+            <Button
+              variant="ghost"
+              size="xs"
+              testID="terminal.inputError.dismiss"
+              onPress={resumeInput}
+            >
+              {error.operation === "processWrite" ? tr("Resume") : tr("Dismiss")}
+            </Button>
           </View>
         );
       }}
@@ -446,7 +513,7 @@ function TerminalSession(options: {
             style={{ flex: 1 }}
             accessibilityLabel={tr("Local terminal")}
             sendComposing={terminalOptions.sendComposing}
-            readOnly={!options.selected() || state() !== "Running"}
+            readOnly={!options.selected() || state() !== "Running" || inputError()?.operation === "processWrite"}
             onData={({ data }) => {
               if (options.selected() && state() === "Running") session?.input.write(data);
             }}

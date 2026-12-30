@@ -118,6 +118,7 @@ export function candidateKindLabel(kind: Candidate["kind"]): string {
 const CANDIDATE_ERROR_MESSAGES: Record<string, string> = {
   get "optional-marketplace-offline"() { return tr("Marketplace catalog is offline; local plugins remain available."); },
   get "plugins-unavailable"() { return tr("Plugin catalog is temporarily unavailable."); },
+  get "skills-unavailable"() { return tr("Skills catalog is temporarily unavailable."); },
 };
 
 export function candidateErrorMessage(raw: string): string {
