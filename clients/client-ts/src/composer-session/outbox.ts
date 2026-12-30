@@ -150,3 +150,62 @@ export function activeDraftStop<T extends OutgoingDraft>(items: readonly T[], co
 export function pendingDraftStop(row: Pick<OutgoingDraft, "requestId" | "steer" | "stopOnAcceptance">, commandId: string) {
   return row.requestId === commandId && !row.steer && !row.stopOnAcceptance;
 }
+
+type CreationKey = { scope: string; creationCommandId: string };
+type CreationRow = OutgoingDraft<never, { draftRevision: number }>;
+
+// A first message has no thread owner yet. Only its own receipt may release this FIFO.
+export class CreationOutbox {
+  private readonly key: CreationKey;
+  private state: "creating" | "unknown" | "failed" | "transferred" = "creating";
+  private items: CreationRow[] = [];
+
+  constructor(key: CreationKey) {
+    this.key = { ...key };
+  }
+
+  get rows(): readonly CreationRow[] {
+    return this.items;
+  }
+
+  private matches(key: CreationKey) {
+    return key.scope === this.key.scope && key.creationCommandId === this.key.creationCommandId;
+  }
+
+  canEnqueue(key: CreationKey) {
+    return this.matches(key) && this.state === "creating";
+  }
+
+  enqueue(key: CreationKey, input: { id: string; text: string; draftRevision: number }) {
+    const { id, text, draftRevision } = input;
+    if (!this.canEnqueue(key) || !text.trim() || !id || id === key.creationCommandId ||
+        this.items.some(row => row.id === id || row.context.draftRevision === draftRevision)) return false;
+    this.items = enqueueDraft<CreationRow>(this.items, {
+      id, text, creationCommandId: key.creationCommandId, context: { draftRevision },
+      files: [], steer: false, status: "waiting",
+    });
+    return true;
+  }
+
+  freeze(key: CreationKey) {
+    if (!this.canEnqueue(key)) return;
+    this.state = "unknown";
+    this.items = this.items.map(row => ({ ...row, status: "unknown" }));
+  }
+
+  fail(key: CreationKey, reason: string) {
+    if (!this.matches(key) || this.state === "failed" || this.state === "transferred") return;
+    this.state = "failed";
+    const pending: CreationRow[] = this.items.map(row => ({ ...row, status: "waiting" }));
+    this.items = failedCreationDrafts(pending, key.creationCommandId, reason) ?? this.items;
+  }
+
+  handoff(key: CreationKey, revision: number, fromReceiptLookup = false) {
+    if (!this.matches(key) || !Number.isSafeInteger(revision) || revision < 0 ||
+        !(this.state === "creating" || (this.state === "unknown" && fromReceiptLookup))) return;
+    this.state = "transferred";
+    const rows = this.items;
+    this.items = [];
+    return rows.map(row => ({ ...row, status: "waiting" as const, context: { ...row.context, revision } }));
+  }
+}
