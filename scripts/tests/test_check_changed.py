@@ -1835,9 +1835,7 @@ class ChangedChecks(unittest.TestCase):
                     "workflow",
                     "push-guardrails",
                     "architecture-boundary",
-                    "nsh-typecheck",
                     "gui-types",
-                    "gui-design-contracts",
                 }
             ),
         )
@@ -2004,6 +2002,140 @@ class ChangedChecks(unittest.TestCase):
                 checks.add_push_tests(ROOT, plan)
                 ids = {i["id"] for i in checks.select_checks(plan, "push", {})}
                 self.assertEqual("push-check:rust-tests" not in ids, expect_skipped)
+
+    def test_shadow_receipt_invalidates_on_tracked_symlink_target_mutation(self):
+        (self.root / "note.txt").write_text("# Clean\n")
+        (self.root / "note.md").symlink_to("note.txt")
+        self.git("add", "note.txt", "note.md")
+        self.git("commit", "-qm", "tracked symlink fixture")
+
+        docs_item = self.item("docs")
+        calls = []
+
+        def run_docs():
+            env = {"CI": "", "GITHUB_ACTIONS": ""}
+
+            def runner(command, **kwargs):
+                calls.append(command[0])
+                return subprocess.CompletedProcess(command, 0)
+
+            plan = self.plan(["note.md"])
+            plan["items"] = [docs_item]
+            self.serial += 1
+            output = self.root / "target/ci" / str(self.serial)
+            with patch.dict(os.environ, env), redirect_stdout(io.StringIO()):
+                observer = checks.ShadowReceipts(self.root, plan, [docs_item], mode="reuse")
+                return checks.preflight.run_plan(
+                    plan, self.root, [docs_item], output, runner=runner, shadow=observer
+                )
+
+        run_docs()
+        self.assertEqual(calls, ["docs"])
+
+        calls.clear()
+        second = run_docs()
+        self.assertEqual(calls, [])
+        self.assertEqual(second["shadowSummary"]["reusedCount"], 1)
+
+        # 修改符号链接目标内容后，即使链接文本未变，也必须令 docs 回执失效并重跑。
+        (self.root / "note.txt").write_text("[broken](missing.md)\n")
+        self.git("add", "note.txt")
+        self.git("commit", "-qm", "mutate symlink target")
+        calls.clear()
+        third = run_docs()
+        self.assertEqual(calls, ["docs"])
+        self.assertEqual(third["shadowSummary"]["reusedCount"], 0)
+
+        # 指向仓库外部的符号链接必须拒绝复用。
+        with tempfile.TemporaryDirectory(prefix="areal-outside-symlink-") as outside:
+            ext = Path(outside) / "ext.txt"
+            ext.write_text("# Outside\n")
+            (self.root / "external.md").symlink_to(ext)
+            self.git("add", "external.md")
+            self.git("commit", "-qm", "external symlink")
+            calls.clear()
+            run_docs()
+            self.assertEqual(calls, ["docs"])
+            calls.clear()
+            fourth = run_docs()
+            self.assertEqual(calls, ["docs"])
+            self.assertEqual(fourth["shadowSummary"]["reusedCount"], 0)
+
+    def test_composite_unit_test_commands_never_reuse_receipts(self):
+        self.assertNotIn("gui-design-contracts", checks.PURE_STATIC_REUSE_ALLOWLIST)
+        self.assertNotIn("nsh-typecheck", checks.PURE_STATIC_REUSE_ALLOWLIST)
+
+        items = [self.item("gui-design-contracts"), self.item("nsh-typecheck")]
+        calls = []
+
+        def run_once():
+            env = {"CI": "", "GITHUB_ACTIONS": ""}
+
+            def runner(command, **kwargs):
+                calls.append(command[0])
+                return subprocess.CompletedProcess(command, 0)
+
+            plan = self.plan(["clients/nsh/App.tsx"])
+            plan["items"] = items
+            self.serial += 1
+            output = self.root / "target/ci" / str(self.serial)
+            with patch.dict(os.environ, env), redirect_stdout(io.StringIO()):
+                observer = checks.ShadowReceipts(self.root, plan, items, mode="reuse")
+                return checks.preflight.run_plan(
+                    plan, self.root, items, output, runner=runner, shadow=observer
+                )
+
+        run_once()
+        self.assertEqual(calls, ["gui-design-contracts", "nsh-typecheck"])
+        calls.clear()
+        second = run_once()
+        self.assertEqual(calls, ["gui-design-contracts", "nsh-typecheck"])
+        self.assertEqual(second["shadowSummary"]["reusedCount"], 0)
+
+    def test_no_receipt_reuse_bypasses_warm_push_receipt_fast_path(self):
+        self.enterContext(patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}))
+        self.enterContext(patch.object(checks, "ROOT", self.root))
+        for name in checks.PUSH_SCRIPTS:
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_text("fixture")
+        (self.root / "clients/nsh").mkdir(parents=True, exist_ok=True)
+        (self.root / "clients/nsh/App.tsx").write_text("export const App = () => null;\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "warm push fixture")
+
+        args = ["--phase", "push", "--base", self.base]
+        observed_modes = []
+
+        def execute(plan, root, selected, *a, shadow=None, **kw):
+            observed_modes.append(shadow.mode if shadow is not None else None)
+            return {
+                "status": "passed",
+                "overallStatus": "pending-full",
+                "results": [{"id": item["id"], "status": "passed"} for item in selected],
+            }
+
+        with (
+            patch.object(checks.preflight, "run_plan", side_effect=execute) as runner,
+            redirect_stdout(io.StringIO()) as log,
+        ):
+            # 首次运行写热 push 回执。
+            self.assertEqual(checks.main(args), 0)
+            self.assertEqual(runner.call_count, 1)
+
+            # 第二次默认参数命中快路径。
+            self.assertEqual(checks.main(args), 0)
+            self.assertEqual(runner.call_count, 1)
+            self.assertIn("Verified push receipt hit", log.getvalue())
+
+            # 显式 --no-receipt-reuse 必须绕过 push 回执快路径并以 shadow 模式真实执行计划。
+            runner.reset_mock()
+            observed_modes.clear()
+            with redirect_stdout(io.StringIO()) as optout_log:
+                self.assertEqual(checks.main([*args, "--no-receipt-reuse"]), 0)
+            self.assertEqual(runner.call_count, 1)
+            self.assertEqual(observed_modes, ["shadow"])
+            self.assertNotIn("Verified push receipt hit", optout_log.getvalue())
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 import errno
@@ -19,7 +20,9 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
+import sys
 
 try:
     import fcntl
@@ -58,18 +61,89 @@ def _within(path: Path, root: Path) -> bool:
     return path == root or root in path.parents
 
 
+def parse_build_slots(env: Mapping[str, str] | None = None) -> int:
+    source = os.environ if env is None else env
+    raw = (source.get("AREAL_BUILD_SLOTS") or "").strip()
+    if not raw:
+        return DEFAULT_BUILD_SLOTS
+    try:
+        slots = int(raw)
+    except ValueError:
+        return DEFAULT_BUILD_SLOTS
+    return slots if slots >= 1 else DEFAULT_BUILD_SLOTS
+
+
+def _first_symlink_component(path: Path) -> Path | None:
+    """从文件系统根逐级检查路径是否存在符号链接祖先（仅豁免 macOS 系统根级 /var -> private/var 与 /tmp -> private/tmp）。"""
+    abs_path = Path(os.path.abspath(os.fspath(path)))
+    cur = Path(abs_path.anchor)
+    for part in abs_path.parts[1:]:
+        cur = cur / part
+        if os.path.islink(cur):
+            if (
+                sys.platform == "darwin"
+                and str(cur) in {"/var", "/tmp"}
+                and os.readlink(cur) == f"private{cur}"
+            ):
+                continue
+            return cur
+    return None
+
+
 def _is_protected_cargo_subdir(path: Path) -> bool:
     resolved = path.resolve()
     home = Path.home().resolve()
+    if resolved == Path(resolved.anchor) or resolved == home:
+        return True
     protected = (
         home / ".areal",
         home / ".cargo" / "registry",
         home / ".cargo" / "bin",
         home / ".cargo" / "git",
+        home / "Documents",
+        home / "Desktop",
+        home / "Downloads",
         home / "Library" / "Application Support" / "AReaL Harness GUI",
         home / "Library" / "Application Support" / "AReaL Harness GUI Dev",
     )
     return any(_within(resolved, prefix) for prefix in protected)
+
+
+def _validate_approved_cargo_home(raw_cargo_home: Path) -> tuple[Path | None, str | None]:
+    expanded = raw_cargo_home.expanduser()
+    if ".." in expanded.parts:
+        return None, "skipped-unapproved-root"
+    if _first_symlink_component(expanded) is not None:
+        return None, "skipped-symlink"
+    resolved = expanded.resolve()
+    if _is_protected_cargo_subdir(resolved):
+        return None, "skipped-protected"
+    return resolved, None
+
+
+def _validate_target_root(
+    raw_root: Path,
+    *,
+    approved_root: Path | None,
+    approved_error: str | None,
+) -> tuple[Path | None, str]:
+    expanded = raw_root.expanduser()
+    if ".." in expanded.parts:
+        return None, "skipped-unapproved-root"
+    if _first_symlink_component(expanded) is not None:
+        return None, "skipped-symlink"
+    if approved_error is not None or approved_root is None:
+        return None, approved_error or "skipped-unapproved-root"
+    if not expanded.exists():
+        return None, "missing"
+    if not expanded.is_dir():
+        return None, "not-a-directory"
+    resolved_root = expanded.resolve()
+    if _is_protected_cargo_subdir(resolved_root):
+        return None, "skipped-protected"
+    if not _within(resolved_root, approved_root):
+        return None, "skipped-unapproved-root"
+    return resolved_root, "ok"
 
 
 def directory_size_bytes(path: Path) -> int:
@@ -128,8 +202,10 @@ def _latest_activity_mtime(path: Path) -> float:
     return latest
 
 
-def _find_profile_lock_files(profile_dir: Path, root: Path) -> list[Path]:
-    locks: list[Path] = []
+def _find_profile_lock_files(
+    profile_dir: Path, root: Path, unit_path: Path | None = None
+) -> list[Path]:
+    found: set[Path] = set()
     current = profile_dir
     root_resolved = root.resolve()
     while True:
@@ -137,39 +213,57 @@ def _find_profile_lock_files(profile_dir: Path, root: Path) -> list[Path]:
             for name in CARGO_LOCK_NAMES:
                 candidate = current / name
                 if os.path.lexists(candidate):
-                    locks.append(candidate)
+                    found.add(candidate)
         if current.resolve() == root_resolved or current.parent == current:
             break
         current = current.parent
-    return locks
+    if unit_path is not None and unit_path.is_dir() and not unit_path.is_symlink():
+        for dirpath, dirnames, filenames in os.walk(unit_path, followlinks=False):
+            base = Path(dirpath)
+            dirnames[:] = [d for d in dirnames if not (base / d).is_symlink()]
+            for name in filenames:
+                if name in CARGO_LOCK_NAMES:
+                    found.add(base / name)
+    return sorted(found, key=str)
 
 
-def _probe_build_semaphore_busy(lock_prefix: str | None, slots: int) -> str | None:
-    if fcntl is None or not lock_prefix:
-        return None
-    candidates = [f"{lock_prefix}.queue", *(f"{lock_prefix}.{idx}" for idx in range(max(1, slots)))]
-    for path_str in candidates:
-        path = Path(path_str)
-        if not os.path.lexists(path):
-            continue
-        if path.is_symlink():
-            return f"symlink build semaphore lock refused: {path}"
-        fd = None
+def _discover_build_semaphore_paths(lock_prefix: str, slots: int) -> list[Path]:
+    prefix_path = Path(lock_prefix)
+    queue_path = Path(f"{lock_prefix}.queue")
+    slot_indices: set[int] = set(range(max(1, slots)))
+    pattern = re.compile(rf"^{re.escape(prefix_path.name)}\.(\d+)$")
+    if prefix_path.parent.is_dir():
         try:
-            fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            fcntl.flock(fd, fcntl.LOCK_UN)
-        except OSError as exc:
-            if exc.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
-                return f"active build semaphore lock: {path}"
-            return f"unable to probe build semaphore lock {path}: {exc}"
-        finally:
-            if fd is not None:
-                try:
-                    os.close(fd)
-                except OSError:
-                    pass
-    return None
+            for entry in prefix_path.parent.iterdir():
+                match = pattern.match(entry.name)
+                if match:
+                    slot_indices.add(int(match.group(1)))
+        except OSError:
+            pass
+    return [queue_path, *(Path(f"{lock_prefix}.{idx}") for idx in sorted(slot_indices))]
+
+
+def _open_and_lock_exclusive(path: Path, *, create: bool) -> tuple[int | None, str | None]:
+    if path.is_symlink():
+        return None, f"symlink lock refused: {path}"
+    flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    if create:
+        flags |= os.O_CREAT
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError as exc:
+        return None, f"cannot open lock {path}: {exc}"
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        if exc.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+            return None, f"active lock: {path}"
+        return None, f"lock error on {path}: {exc}"
+    return fd, None
 
 
 @contextmanager
@@ -178,40 +272,41 @@ def acquire_unit_locks(
     *,
     build_lock_prefix: str | None,
     build_slots: int,
+    create_shared_locks: bool = False,
 ):
-    """获取目录所属构建锁；若锁正被活跃构建持有，返回 (False, reason) 而不阻塞。"""
+    """获取并持续持有目录所属构建锁或共享信号量排他锁直到删除完成；锁被占用时非阻塞跳过。"""
     if fcntl is None:
         yield True, None
         return
-    lock_files = _find_profile_lock_files(unit.profile_dir, unit.root)
-    if not lock_files:
-        busy_reason = _probe_build_semaphore_busy(build_lock_prefix, build_slots)
-        if busy_reason:
-            yield False, busy_reason
-            return
-        yield True, None
-        return
-
+    lock_files = _find_profile_lock_files(unit.profile_dir, unit.root, unit.path)
     fds: list[int] = []
     try:
-        for lock_path in lock_files:
-            if lock_path.is_symlink():
-                yield False, f"symlink cargo lock refused: {lock_path}"
-                return
-            try:
-                fd = os.open(lock_path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
-            except OSError as exc:
-                yield False, f"cannot open cargo lock {lock_path}: {exc}"
-                return
-            fds.append(fd)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError as exc:
-                if exc.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
-                    yield False, f"active cargo lock: {lock_path}"
+        if lock_files:
+            for lock_path in lock_files:
+                fd, err = _open_and_lock_exclusive(lock_path, create=False)
+                if err is not None:
+                    yield False, err.replace("lock", "cargo lock", 1)
                     return
-                yield False, f"cargo lock error on {lock_path}: {exc}"
-                return
+                assert fd is not None
+                fds.append(fd)
+            yield True, None
+            return
+
+        if build_lock_prefix:
+            sem_paths = _discover_build_semaphore_paths(build_lock_prefix, build_slots)
+            parent_exists = Path(build_lock_prefix).parent.is_dir()
+            for sem_path in sem_paths:
+                exists = os.path.lexists(sem_path)
+                if not exists and not (create_shared_locks and parent_exists):
+                    continue
+                fd, err = _open_and_lock_exclusive(
+                    sem_path, create=(create_shared_locks and parent_exists and not exists)
+                )
+                if err is not None:
+                    yield False, err.replace("lock", "build semaphore lock", 1)
+                    return
+                assert fd is not None
+                fds.append(fd)
         yield True, None
     finally:
         for fd in reversed(fds):
@@ -292,52 +387,49 @@ def _collect_profile_units(root_name: str, root: Path, profile_dir: Path) -> lis
     return units
 
 
+def _is_profile_dir(path: Path) -> bool:
+    return any(
+        (path / name).is_dir() and not (path / name).is_symlink() for name in CACHE_SUBDIR_NAMES
+    )
+
+
+def _walk_profile_units(
+    root_name: str, root_resolved: Path, current: Path, units: list[ArtifactUnit]
+) -> None:
+    is_profile = current != root_resolved and _is_profile_dir(current)
+    if is_profile:
+        units.extend(_collect_profile_units(root_name, root_resolved, current))
+    try:
+        children = sorted(current.iterdir())
+    except OSError:
+        return
+    for child in children:
+        if child.name in PRESERVED_METADATA_NAMES or child.is_symlink():
+            continue
+        if is_profile and child.name in CACHE_SUBDIR_NAMES:
+            continue
+        if not child.is_dir():
+            continue
+        try:
+            resolved_child = child.resolve()
+        except OSError:
+            continue
+        if not _within(resolved_child, root_resolved):
+            continue
+        _walk_profile_units(root_name, root_resolved, child, units)
+
+
 def collect_cargo_units(root_name: str, root: Path) -> list[ArtifactUnit]:
-    """收集指定 Cargo target 根目录下的可回收构建单元（绝不穿越符号链接或根外路径）。"""
-    if root.is_symlink() or not root.is_dir() or _is_protected_cargo_subdir(root):
+    """收集指定 Cargo target 根目录下的可回收构建单元（发现任意深度 profile，跳过未分类目录与符号链接）。"""
+    if (
+        _first_symlink_component(root) is not None
+        or not root.is_dir()
+        or _is_protected_cargo_subdir(root)
+    ):
         return []
     root_resolved = root.resolve()
     units: list[ArtifactUnit] = []
-    for child in sorted(root_resolved.iterdir()):
-        if child.name in PRESERVED_METADATA_NAMES or child.is_symlink():
-            continue
-        if not child.is_dir() or not _within(child.resolve(), root_resolved):
-            continue
-        # 既支持 <root>/<profile>/{build,incremental,deps,...}（如 nsh-target/debug），
-        # 也支持 <root>/<project>/<profile>/{build,incremental,deps,...}（如 targets/AReaL-Harness-xxx/release）。
-        has_direct_cache = any(
-            (child / name).is_dir() and not (child / name).is_symlink()
-            for name in CACHE_SUBDIR_NAMES
-        ) or any(os.path.lexists(child / lock_name) for lock_name in CARGO_LOCK_NAMES)
-        child_units: list[ArtifactUnit] = []
-        if has_direct_cache:
-            child_units.extend(_collect_profile_units(root_name, root_resolved, child))
-        for sub in sorted(child.iterdir()):
-            if sub.name in PRESERVED_METADATA_NAMES or sub.name in CACHE_SUBDIR_NAMES:
-                continue
-            if sub.is_symlink() or not sub.is_dir():
-                continue
-            if any(
-                (sub / name).is_dir() and not (sub / name).is_symlink()
-                for name in CACHE_SUBDIR_NAMES
-            ) or any(os.path.lexists(sub / lock_name) for lock_name in CARGO_LOCK_NAMES):
-                child_units.extend(_collect_profile_units(root_name, root_resolved, sub))
-        if child_units:
-            units.extend(child_units)
-        else:
-            # 顶层缓存子目录（如 tmp/ 或无标准子目录的陈旧目标目录）按整体作为单元参与预算淘汰。
-            size = directory_size_bytes(child)
-            if size > 0:
-                units.append(
-                    ArtifactUnit(
-                        root_name=root_name,
-                        root=root_resolved,
-                        profile_dir=child,
-                        path=child,
-                        size_bytes=size,
-                        last_activity=_latest_activity_mtime(child),
-                    )
-                )
+    _walk_profile_units(root_name, root_resolved, root_resolved, units)
     return units
 
 
@@ -345,14 +437,31 @@ def enforce_cargo_budget(
     *,
     targets_dir: Path | None,
     nsh_target_dir: Path | None,
+    cargo_home: Path | None = None,
     max_cargo_gib: float = DEFAULT_MAX_CARGO_GIB,
     apply: bool = False,
     build_lock_prefix: str | None = DEFAULT_BUILD_LOCK_PREFIX,
-    build_slots: int = DEFAULT_BUILD_SLOTS,
+    build_slots: int | None = None,
 ) -> dict[str, object]:
     if not math.isfinite(max_cargo_gib) or max_cargo_gib < 0:
         raise ValueError("--max-cargo-gib must be finite and nonnegative")
     max_bytes = int(max_cargo_gib * GIB)
+    effective_slots = parse_build_slots() if build_slots is None else build_slots
+
+    raw_cargo_home = (
+        cargo_home
+        if cargo_home is not None
+        else Path(os.environ.get("CARGO_HOME") or (Path.home() / ".cargo"))
+    )
+    approved_cargo_home, cargo_home_error = _validate_approved_cargo_home(raw_cargo_home)
+    approved_map: dict[str, Path | None] = {
+        "cargo-targets": (approved_cargo_home / "targets").resolve()
+        if approved_cargo_home is not None
+        else None,
+        "cargo-nsh-target": (approved_cargo_home / "nsh-target").resolve()
+        if approved_cargo_home is not None
+        else None,
+    }
 
     named_roots: list[tuple[str, Path]] = []
     if targets_dir is not None:
@@ -364,31 +473,13 @@ def enforce_cargo_budget(
     all_units: list[ArtifactUnit] = []
     before_bytes = 0
     for name, raw_root in named_roots:
-        if raw_root.is_symlink():
-            root_reports.append(
-                {"name": name, "path": str(raw_root), "status": "skipped-symlink", "bytes": 0}
-            )
-            continue
-        if not raw_root.exists():
-            root_reports.append(
-                {"name": name, "path": str(raw_root), "status": "missing", "bytes": 0}
-            )
-            continue
-        if not raw_root.is_dir():
-            root_reports.append(
-                {"name": name, "path": str(raw_root), "status": "not-a-directory", "bytes": 0}
-            )
-            continue
-        resolved_root = raw_root.resolve()
-        if _is_protected_cargo_subdir(resolved_root):
-            root_reports.append(
-                {
-                    "name": name,
-                    "path": str(resolved_root),
-                    "status": "skipped-protected",
-                    "bytes": 0,
-                }
-            )
+        resolved_root, status = _validate_target_root(
+            raw_root,
+            approved_root=approved_map[name],
+            approved_error=cargo_home_error,
+        )
+        if status != "ok" or resolved_root is None:
+            root_reports.append({"name": name, "path": str(raw_root), "status": status, "bytes": 0})
             continue
         root_bytes = directory_size_bytes(resolved_root)
         before_bytes += root_bytes
@@ -416,11 +507,18 @@ def enforce_cargo_budget(
         if remaining_bytes <= max_bytes:
             retained.append(entry)
             continue
-        if unit.path.is_symlink() or not _within(unit.path.resolve(), unit.root):
+        if (
+            unit.path.is_symlink()
+            or _first_symlink_component(unit.path) is not None
+            or not _within(unit.path.resolve(), unit.root)
+        ):
             skipped_locked.append({**entry, "reason": "unsafe-or-symlink"})
             continue
         with acquire_unit_locks(
-            unit, build_lock_prefix=build_lock_prefix, build_slots=build_slots
+            unit,
+            build_lock_prefix=build_lock_prefix,
+            build_slots=effective_slots,
+            create_shared_locks=apply,
         ) as (acquired, reason):
             if not acquired:
                 skipped_locked.append({**entry, "reason": reason})
@@ -493,8 +591,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--build-slots",
         type=int,
-        default=DEFAULT_BUILD_SLOTS,
-        help="local-cargo.py 构建信号量槽位数",
+        default=parse_build_slots(),
+        help="local-cargo.py 构建信号量槽位数（默认读取 AREAL_BUILD_SLOTS 或 2）",
     )
     parser.add_argument("--apply", action="store_true", help="实际删除超额的最旧未使用构建产物")
     parser.add_argument("--dry-run", action="store_true", help="仅预览计划，不删除任何文件（默认）")
@@ -525,6 +623,7 @@ def main(argv: list[str] | None = None) -> int:
     report = enforce_cargo_budget(
         targets_dir=targets_dir,
         nsh_target_dir=nsh_target_dir,
+        cargo_home=cargo_home,
         max_cargo_gib=args.max_cargo_gib,
         apply=args.apply,
         build_lock_prefix=args.build_lock_prefix,

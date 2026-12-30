@@ -872,9 +872,7 @@ PURE_STATIC_REUSE_ALLOWLIST = frozenset(
         "workflow",
         "push-guardrails",
         "architecture-boundary",
-        "nsh-typecheck",
         "gui-types",
-        "gui-design-contracts",
     }
 )
 SHADOW_RECEIPT_TTL = 24 * 60 * 60
@@ -939,15 +937,36 @@ class ShadowReceipts:
                 self.index[raw] = self.index.get(raw, b"") + metadata + b"\0"
         self.tracked = b"\0".join(sorted(self.index))
         self.workbench_exists = (root / "services/workbench").exists()
+        root_resolved = root.resolve()
+        self.unresolved_symlinks = set()
+        self.unresolved_items = set()
         existing = hashlib.sha256()
         others = ci_scope.git(root, "ls-files", "--others", "--exclude-standard", "-z")
         for raw in sorted(set(self.index).union(others.split(b"\0")) - {b""}):
             name = os.fsdecode(raw)
             path = root / name
             if path.is_symlink():
-                content = hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
-                if path.exists():
+                link_digest = hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+                try:
+                    resolved = path.resolve(strict=False)
+                except OSError:
+                    resolved = None
+                inside_root = resolved is not None and (
+                    resolved == root_resolved or root_resolved in resolved.parents
+                )
+                if inside_root and resolved.is_file():
+                    content = f"symlink:{link_digest}:{preflight.digest(resolved)}"
                     existing.update(raw + b"\0")
+                else:
+                    self.unresolved_symlinks.add(name)
+                    kind = (
+                        "external"
+                        if not inside_root
+                        else ("dir" if resolved.is_dir() else "missing")
+                    )
+                    content = f"symlink:{link_digest}:{kind}"
+                    if path.exists():
+                        existing.update(raw + b"\0")
             elif path.is_file():
                 content = preflight.digest(path)
                 existing.update(raw + b"\0")
@@ -964,6 +983,8 @@ class ShadowReceipts:
             crates = crate_inputs(name, self.packages)
             for path, entry in self.inputs.items():
                 if check_input(name, path, crates):
+                    if path in self.unresolved_symlinks:
+                        self.unresolved_items.add(name)
                     digest.update(entry)
                     if item.get("requiresComparisonBase"):
                         digest.update(self.index.get(os.fsencode(path), b"untracked\0"))
@@ -1020,6 +1041,7 @@ class ShadowReceipts:
         return (
             hit
             and item["id"] in PURE_STATIC_REUSE_ALLOWLIST
+            and item["id"] not in self.unresolved_items
             and not item.get("expectedTests")
             and not item.get("journeyEvidence")
         )
@@ -1244,6 +1266,7 @@ def main(argv=None):
     elif args.phase == "contracts":
         add_cache_contract(plan)
         plan["planHash"] = ci_scope.canonical_plan_hash(plan)
+    receipt_mode = "shadow" if (args.no_receipt_reuse or schemas.in_ci()) else args.receipt_mode
     identity = None
     if args.phase == "push" and not args.plan and not args.failure_report:
         try:
@@ -1251,7 +1274,7 @@ def main(argv=None):
             if identity:
                 path = receipt_path(ROOT, identity["tree_sha"])
                 required = {item["id"] for item in select_checks(plan, "push", {})}
-                if receipt_matches(path, identity, required):
+                if receipt_mode == "reuse" and receipt_matches(path, identity, required):
                     print(
                         f"Verified push receipt hit: {path} ({len(required)} checks, HEAD {identity['head_sha']})"
                     )
@@ -1282,7 +1305,6 @@ def main(argv=None):
     if args.plan:
         return 0
     output = ROOT / "target/ci/changed" / str(time.time_ns())
-    receipt_mode = "shadow" if (args.no_receipt_reuse or schemas.in_ci()) else args.receipt_mode
     try:
         shadow = ShadowReceipts(ROOT, plan, selected, mode=receipt_mode)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

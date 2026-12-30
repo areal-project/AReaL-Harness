@@ -40,18 +40,32 @@ class DiskGcBudgetTests(unittest.TestCase):
         self.nsh_target.mkdir(parents=True)
         self.lock_prefix = str(self.root / "build.lock")
 
-    def run_cli(self, *args: str) -> dict[str, object]:
+    def run_cli(
+        self,
+        *args: str,
+        include_cargo_home: bool = True,
+        env_override: dict[str, str | None] | None = None,
+    ) -> dict[str, object]:
+        cmd = [
+            sys.executable,
+            str(SCRIPT),
+            "--build-lock-prefix",
+            self.lock_prefix,
+            "--json",
+        ]
+        if include_cargo_home:
+            cmd.extend(["--cargo-home", str(self.cargo_home)])
+        cmd.extend(args)
+        env = dict(os.environ)
+        if env_override:
+            for key, value in env_override.items():
+                if value is None:
+                    env.pop(key, None)
+                else:
+                    env[key] = value
         proc = subprocess.run(
-            [
-                sys.executable,
-                str(SCRIPT),
-                "--cargo-home",
-                str(self.cargo_home),
-                "--build-lock-prefix",
-                self.lock_prefix,
-                "--json",
-                *args,
-            ],
+            cmd,
+            env=env,
             capture_output=True,
             text=True,
             check=True,
@@ -195,6 +209,190 @@ class DiskGcBudgetTests(unittest.TestCase):
         report = self.run_cli("--max-cargo-gib", "0", "--apply")
         self.assertEqual(report["pruned"], [])
         self.assertTrue(sentinel.exists())
+
+    def test_symlink_cargo_home_ancestor_never_deletes_outside_files(self):
+        fake_home = self.root / "fake-home"
+        fake_home.mkdir()
+        outside = self.root / "outside-cargo"
+        sentinel_doc = outside / "targets/docs/keep.txt"
+        sentinel_rlib = outside / "targets/proj-a/debug/deps/liba.rlib"
+        _write_sized(sentinel_doc, 4096, time.time() - 5000)
+        _write_sized(sentinel_rlib, 4096, time.time() - 5000)
+        (fake_home / ".cargo").symlink_to(outside)
+
+        report = self.run_cli(
+            "--max-cargo-gib",
+            "0",
+            "--apply",
+            include_cargo_home=False,
+            env_override={"HOME": str(fake_home), "CARGO_HOME": None},
+        )
+        self.assertEqual(report["pruned"], [])
+        self.assertTrue(sentinel_doc.exists())
+        self.assertTrue(sentinel_rlib.exists())
+        targets_root = next(r for r in report["roots"] if r["name"] == "cargo-targets")
+        self.assertEqual(targets_root["status"], "skipped-symlink")
+
+    def test_dotdot_escaping_targets_dir_never_deletes_documents(self):
+        fake_home = self.root / "home-dotdot"
+        (fake_home / ".cargo/targets").mkdir(parents=True)
+        docs_file = fake_home / "Documents/userdata.txt"
+        docs_rlib = fake_home / "Documents/proj/debug/deps/lib.rlib"
+        _write_sized(docs_file, 4096, time.time() - 5000)
+        _write_sized(docs_rlib, 4096, time.time() - 5000)
+
+        escaped = str(fake_home / ".cargo/targets/../../Documents")
+        report = self.run_cli(
+            "--targets-dir",
+            escaped,
+            "--max-cargo-gib",
+            "0",
+            "--apply",
+            include_cargo_home=False,
+            env_override={"HOME": str(fake_home), "CARGO_HOME": None},
+        )
+        self.assertEqual(report["pruned"], [])
+        self.assertTrue(docs_file.exists())
+        self.assertTrue(docs_rlib.exists())
+        targets_root = next(r for r in report["roots"] if r["name"] == "cargo-targets")
+        self.assertNotEqual(targets_root["status"], "scanned")
+
+    def test_unclassified_children_inside_targets_are_never_deleted(self):
+        sentinel = self.targets / "docs/keep.txt"
+        _write_sized(sentinel, 4096, time.time() - 5000)
+
+        report = self.run_cli("--max-cargo-gib", "0", "--apply")
+        self.assertEqual(report["pruned"], [])
+        self.assertTrue(sentinel.exists())
+
+    def test_target_triple_three_level_cargo_lock_protects_live_build(self):
+        now = time.time()
+        locked_profile = self.targets / "project/aarch64-apple-darwin/debug"
+        locked_profile.mkdir(parents=True)
+        lock_file = locked_profile / ".cargo-lock"
+        lock_file.touch()
+        active_deps = locked_profile / "deps"
+        _write_sized(active_deps / "active.rlib", 4096, now - 9000)
+
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import fcntl, os, sys; "
+                "fd = os.open(sys.argv[1], os.O_RDWR); "
+                "fcntl.flock(fd, fcntl.LOCK_EX); "
+                "print('LOCKED', flush=True); "
+                "sys.stdin.readline()",
+                str(lock_file),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), "LOCKED")
+            report = self.run_cli("--max-cargo-gib", "0", "--apply")
+            self.assertEqual(report["pruned"], [])
+            self.assertEqual(
+                [item["path"] for item in report["skippedLocked"]],
+                [str(active_deps)],
+            )
+            self.assertTrue(lock_file.exists())
+            self.assertTrue((active_deps / "active.rlib").exists())
+        finally:
+            if holder.stdin:
+                holder.stdin.write("\n")
+                holder.stdin.flush()
+                holder.stdin.close()
+            if holder.stdout:
+                holder.stdout.close()
+            holder.wait(timeout=10)
+
+    def test_areal_build_slots_env_protects_slot_two_and_holds_lock_through_delete(self):
+        now = time.time()
+        lockless = self.targets / "proj-nolock/release/build/crate/hash-1"
+        _write_sized(lockless / "blob.o", 4096, now - 5000)
+        _write_sized(lockless / ".cargo-last-use", 0, now - 5000)
+
+        slot2 = Path(f"{self.lock_prefix}.2")
+        slot2.touch()
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import fcntl, os, sys; "
+                "fd = os.open(sys.argv[1], os.O_RDWR); "
+                "fcntl.flock(fd, fcntl.LOCK_EX); "
+                "print('LOCKED', flush=True); "
+                "sys.stdin.readline()",
+                str(slot2),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), "LOCKED")
+            report = self.run_cli(
+                "--max-cargo-gib",
+                "0",
+                "--apply",
+                env_override={"AREAL_BUILD_SLOTS": "3"},
+            )
+            self.assertEqual(report["pruned"], [])
+            self.assertEqual(
+                [item["path"] for item in report["skippedLocked"]],
+                [str(lockless)],
+            )
+            self.assertTrue(lockless.exists())
+        finally:
+            if holder.stdin:
+                holder.stdin.write("\n")
+                holder.stdin.flush()
+                holder.stdin.close()
+            if holder.stdout:
+                holder.stdout.close()
+            holder.wait(timeout=10)
+
+        # 验证删除执行期间确实持续持有共享构建排他锁（绝不在 rmtree 前释放）。
+        lock_observations: list[int] = []
+        real_rmtree = disk_gc.shutil.rmtree
+
+        def checked_rmtree(path, *args, **kwargs):
+            probe = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import errno, fcntl, os, sys\n"
+                    "fd = os.open(sys.argv[1], os.O_RDWR)\n"
+                    "try:\n"
+                    "  fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+                    "  sys.exit(0)\n"
+                    "except OSError as e:\n"
+                    "  sys.exit(42 if e.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK) else 1)\n"
+                    "finally:\n"
+                    "  os.close(fd)\n",
+                    str(slot2),
+                ],
+                check=False,
+            )
+            lock_observations.append(probe.returncode)
+            return real_rmtree(path, *args, **kwargs)
+
+        from unittest.mock import patch
+
+        with patch.object(disk_gc.shutil, "rmtree", side_effect=checked_rmtree):
+            report = disk_gc.enforce_cargo_budget(
+                targets_dir=self.targets,
+                nsh_target_dir=self.nsh_target,
+                cargo_home=self.cargo_home,
+                max_cargo_gib=0,
+                apply=True,
+                build_lock_prefix=self.lock_prefix,
+                build_slots=3,
+            )
+        self.assertEqual(len(report["pruned"]), 1)
+        self.assertEqual(lock_observations, [42])
 
 
 if __name__ == "__main__":

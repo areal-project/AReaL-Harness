@@ -1507,6 +1507,8 @@ def build_plan(
         if journey["id"] in affected_journeys and "evidenceCheck" in journey
     }
 
+    seen_ids: set[str] = set()
+
     def add(
         name,
         command,
@@ -1518,6 +1520,9 @@ def build_plan(
         expected=None,
         requires_comparison_base=False,
     ):
+        if name in seen_ids:
+            return
+        seen_ids.add(name)
         if command[0] in {"make", "python3"}:
             requires = (*requires, "python3")
         item = {
@@ -1678,8 +1683,6 @@ def build_plan(
             requires=("node-24.22.1",),
             phase="commit",
         )
-    if affected["script_tests"] and not affected["verify"]:
-        add("scripts", ["make", "script-test"], "verify", phase="commit")
     if affected["verify"]:
         # CI 中由并行生产者 linux-native-schema-build 复用预编译 desktop-schema / service-schema 二进制执行（AREAL_SCHEMA_BIN_DIR），
         # 避免阻塞 linux-rust-build 关键路径；本地 push 检查仍通过默认 make desktop-schema-check 编译校验。

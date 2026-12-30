@@ -17,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import tempfile
 import time
@@ -25,6 +26,25 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BASE = "origin/main"
 DEFAULT_CMD = ["bash", "clients/nsh/scripts/smoke.sh", "--skip-visual"]
 MAX_CANDIDATES = 3
+GIT_REPO_LOCAL_ENV_VARS = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_PREFIX",
+)
+NSH_SKIP_MARKERS = (
+    "[nsh-smoke] nsh CLI not installed",
+    "skipping nsh check/test",
+)
+NSH_REQUIRED_EXECUTION_MARKER = "[nsh-smoke] running nsh test"
+NSH_INFRA_ERROR_MARKERS = (
+    "NSH lint needs TypeScript",
+    "NSH lint needs oxlint",
+    "nsh CLI not found",
+)
 
 
 @dataclass(frozen=True)
@@ -58,16 +78,126 @@ class TrialResult:
         return payload
 
 
+def _sanitized_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = dict(os.environ)
+    for key in GIT_REPO_LOCAL_ENV_VARS:
+        env.pop(key, None)
+    env["GIT_TRACE2_EVENT"] = "0"
+    if extra:
+        env.update(extra)
+    return env
+
+
 def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "GIT_TRACE2_EVENT": "0"}
     return subprocess.run(
         ["git", "--no-optional-locks", *args],
         cwd=repo,
-        env=env,
+        env=_sanitized_env(),
         capture_output=True,
         text=True,
         check=check,
     )
+
+
+def _verify_owned_worktree(repo: Path, worktree: Path) -> None:
+    """在执行破坏性 checkout/reset/clean 前核对目标确为受管临时 detached worktree，而非调用方仓库。"""
+    expected_repo = repo.resolve()
+    expected_wt = worktree.resolve()
+    if expected_wt == expected_repo:
+        raise RuntimeError(f"refusing destructive git operation on caller repo: {expected_wt}")
+    git_pointer = expected_wt / ".git"
+    if not git_pointer.is_file():
+        raise RuntimeError(f"expected linked worktree .git file at {git_pointer}")
+    probe = _git(
+        expected_wt,
+        "rev-parse",
+        "--show-toplevel",
+        "--absolute-git-dir",
+        "--git-common-dir",
+        check=True,
+    )
+    lines = probe.stdout.strip().splitlines()
+    if len(lines) != 3:
+        raise RuntimeError(f"unexpected git rev-parse output for worktree {expected_wt}")
+    toplevel = Path(lines[0]).resolve()
+    git_dir = Path(lines[1]).resolve()
+    common_dir = Path(lines[2]).resolve()
+    if toplevel != expected_wt:
+        raise RuntimeError(
+            f"worktree toplevel mismatch: resolved {toplevel}, expected {expected_wt}"
+        )
+    worktrees_dir = common_dir / "worktrees"
+    if (
+        git_dir == expected_repo / ".git"
+        or git_dir == common_dir
+        or worktrees_dir not in git_dir.parents
+    ):
+        raise RuntimeError(
+            f"worktree git-dir {git_dir} is not an owned linked worktree under {worktrees_dir}"
+        )
+
+
+def _prepare_default_nsh_env(
+    repo: Path, worktree: Path, base_env: dict[str, str]
+) -> tuple[dict[str, str], str | None]:
+    """为默认 NSH 无头验收准备 NODE_PATH 并前置校验 nsh/node/typescript/oxlint 工具链。"""
+    env = dict(base_env)
+    path_var = env.get("PATH") or ""
+    if not shutil.which("nsh", path=path_var):
+        return env, "missing required toolchain: nsh CLI not found on PATH"
+    node_bin = shutil.which("node", path=path_var)
+    if not node_bin:
+        return env, "missing required toolchain: node not found on PATH"
+
+    node_paths: list[str] = []
+    raw_node_path = env.get("NODE_PATH") or ""
+    if raw_node_path:
+        node_paths.extend(part for part in raw_node_path.split(os.pathsep) if part)
+    for candidate_dir in (
+        repo / "clients/nsh/node_modules",
+        repo / "clients/gui/node_modules",
+        repo / "node_modules",
+    ):
+        resolved_dir = str(candidate_dir.resolve())
+        if candidate_dir.is_dir() and resolved_dir not in node_paths:
+            node_paths.append(resolved_dir)
+    if node_paths:
+        env["NODE_PATH"] = os.pathsep.join(node_paths)
+
+    probe_env = dict(env)
+    if shutil.which("oxlint", path=path_var):
+        probe_env["_AREAL_OXLINT_ON_PATH"] = "1"
+    else:
+        probe_env.pop("_AREAL_OXLINT_ON_PATH", None)
+    probe_script = (
+        "const { createRequire } = require('node:module');"
+        "const { dirname, join } = require('node:path');"
+        "const req = createRequire(join(process.cwd(), 'clients/nsh/package.json'));"
+        "try { req.resolve('typescript'); } catch { console.error('missing typescript'); process.exit(11); }"
+        "let hasOxlint = Boolean(process.env._AREAL_OXLINT_ON_PATH);"
+        "if (!hasOxlint) { try { req.resolve('oxlint/package.json'); hasOxlint = true; } catch {} }"
+        "if (!hasOxlint) { try {"
+        "  const vp = dirname(req.resolve('vite-plus/package.json'));"
+        "  req.resolve('oxlint/package.json', { paths: [vp] });"
+        "  hasOxlint = true;"
+        "} catch {} }"
+        "if (!hasOxlint) { console.error('missing oxlint'); process.exit(12); }"
+    )
+    probe = subprocess.run(
+        [node_bin, "-e", probe_script],
+        cwd=worktree,
+        env=probe_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if probe.returncode != 0:
+        detail = probe.stderr.strip() or probe.stdout.strip() or f"exit {probe.returncode}"
+        return (
+            env,
+            f"missing required NSH lint toolchain ({detail}); install clients/nsh or clients/gui node_modules or set NODE_PATH",
+        )
+    return env, None
 
 
 def resolve_commit(repo: Path, ref: str) -> str:
@@ -125,7 +255,8 @@ def _tail_text(stdout: str, stderr: str, max_lines: int = 20) -> str:
     return "\n".join(lines[-max_lines:])
 
 
-def _reset_worktree(worktree: Path, base_sha: str) -> None:
+def _reset_worktree(repo: Path, worktree: Path, base_sha: str) -> None:
+    _verify_owned_worktree(repo, worktree)
     _git(worktree, "merge", "--abort", check=False)
     _git(worktree, "checkout", "--force", "--detach", base_sha, check=True)
     _git(worktree, "reset", "--hard", base_sha, check=True)
@@ -133,16 +264,19 @@ def _reset_worktree(worktree: Path, base_sha: str) -> None:
 
 
 def _evaluate_subset_in_worktree(
+    repo: Path,
     worktree: Path,
     base_sha: str,
     subset: tuple[Candidate, ...],
     command: list[str],
     *,
     timeout_s: float,
+    command_env: dict[str, str] | None = None,
+    require_nsh_execution: bool = False,
 ) -> TrialResult:
     started = time.monotonic()
     labels = tuple(item.ref for item in subset)
-    _reset_worktree(worktree, base_sha)
+    _reset_worktree(repo, worktree, base_sha)
 
     for candidate in subset:
         merged = _git(
@@ -172,7 +306,7 @@ def _evaluate_subset_in_worktree(
                 output_tail=_tail_text(merged.stdout, merged.stderr),
             )
 
-    env = {**os.environ, "GIT_TRACE2_EVENT": "0"}
+    env = dict(command_env) if command_env is not None else _sanitized_env()
     try:
         proc = subprocess.run(
             command,
@@ -205,6 +339,38 @@ def _evaluate_subset_in_worktree(
         )
 
     duration_ms = round((time.monotonic() - started) * 1000)
+    combined = "\n".join(part for part in (proc.stdout, proc.stderr) if part)
+    if require_nsh_execution:
+        if any(marker in combined for marker in NSH_SKIP_MARKERS):
+            return TrialResult(
+                refs=labels,
+                passed=False,
+                reason="infra-error",
+                exit_code=proc.returncode,
+                duration_ms=duration_ms,
+                output_tail=_tail_text(proc.stdout, proc.stderr)
+                or "default NSH smoke skipped headless nsh test execution",
+            )
+        if proc.returncode == 0 and NSH_REQUIRED_EXECUTION_MARKER not in combined:
+            return TrialResult(
+                refs=labels,
+                passed=False,
+                reason="infra-error",
+                exit_code=proc.returncode,
+                duration_ms=duration_ms,
+                output_tail=_tail_text(proc.stdout, proc.stderr)
+                or "default NSH smoke exited 0 without executing headless nsh test",
+            )
+        if proc.returncode != 0 and any(marker in combined for marker in NSH_INFRA_ERROR_MARKERS):
+            return TrialResult(
+                refs=labels,
+                passed=False,
+                reason="infra-error",
+                exit_code=proc.returncode,
+                duration_ms=duration_ms,
+                output_tail=_tail_text(proc.stdout, proc.stderr),
+            )
+
     passed = proc.returncode == 0
     return TrialResult(
         refs=labels,
@@ -225,18 +391,37 @@ def bisect_candidates(
     history: list[TrialResult] = []
     by_ref = {item.ref: item for item in candidates}
 
+    class _InfraAbort(Exception):
+        def __init__(self, trial: TrialResult):
+            self.trial = trial
+
     def run_subset(refs: list[str]) -> TrialResult:
         key = tuple(refs)
         cached = cache.get(key)
         if cached is not None:
+            if cached.reason == "infra-error":
+                raise _InfraAbort(cached)
             return cached
         result = evaluator(tuple(by_ref[ref] for ref in refs))
         cache[key] = result
         history.append(result)
+        if result.reason == "infra-error":
+            raise _InfraAbort(result)
         return result
 
     all_refs = [item.ref for item in candidates]
-    full = run_subset(all_refs)
+    try:
+        full = run_subset(all_refs)
+    except _InfraAbort as abort:
+        return {
+            "status": "infra_error",
+            "error": abort.trial.output_tail or "NSH premerge infrastructure failure",
+            "mergedRefs": [],
+            "cleanRefs": [],
+            "culprits": [],
+            "collisions": [],
+            "trials": [trial.to_dict() for trial in history],
+        }
     if full.passed:
         return {
             "status": "pass",
@@ -270,85 +455,96 @@ def bisect_candidates(
             bad.extend(find_individual_failures(right))
         return bad
 
-    individual_bad = find_individual_failures(all_refs)
-    bad_set = set(individual_bad)
-    surviving = [ref for ref in all_refs if ref not in bad_set]
+    try:
+        individual_bad = find_individual_failures(all_refs)
+        bad_set = set(individual_bad)
+        surviving = [ref for ref in all_refs if ref not in bad_set]
 
-    if not surviving:
+        if not surviving:
+            return {
+                "status": "fail",
+                "mergedRefs": [],
+                "cleanRefs": [],
+                "culprits": individual_bad,
+                "collisions": [],
+                "trials": [trial.to_dict() for trial in history],
+            }
+
+        if run_subset(surviving).passed:
+            return {
+                "status": "fail",
+                "mergedRefs": [],
+                "cleanRefs": surviving,
+                "culprits": individual_bad,
+                "collisions": [],
+                "trials": [trial.to_dict() for trial in history],
+            }
+
+        # 仅在 surviving 集合中存在交互/语义碰撞时进一步识别最小碰撞组。
+        # 先确认未单独验证过的成员本身单独可通过，防止某个单坏提交被漏在通过的半区（理论上不会，但显式兜底）。
+        confirmed_clean_singles: list[str] = []
+        for ref in surviving:
+            if run_subset([ref]).passed:
+                confirmed_clean_singles.append(ref)
+            else:
+                individual_bad.append(ref)
+
+        if not confirmed_clean_singles:
+            return {
+                "status": "fail",
+                "mergedRefs": [],
+                "cleanRefs": [],
+                "culprits": individual_bad,
+                "collisions": [],
+                "trials": [trial.to_dict() for trial in history],
+            }
+
+        if len(confirmed_clean_singles) >= 2 and run_subset(confirmed_clean_singles).passed:
+            return {
+                "status": "fail",
+                "mergedRefs": [],
+                "cleanRefs": confirmed_clean_singles,
+                "culprits": individual_bad,
+                "collisions": [],
+                "trials": [trial.to_dict() for trial in history],
+            }
+
+        collisions: list[list[str]] = []
+        for pair in combinations(confirmed_clean_singles, 2):
+            if not run_subset(list(pair)).passed:
+                collisions.append(list(pair))
+        if not collisions and len(confirmed_clean_singles) >= 3:
+            collisions.append(list(confirmed_clean_singles))
+
+        # 按批次顺序贪心保留最大无碰撞可合集，仅剔除引入碰撞的较晚候选。
+        clean_refs: list[str] = []
+        ejected: list[str] = []
+        for ref in confirmed_clean_singles:
+            candidate_group = [*clean_refs, ref]
+            if run_subset(candidate_group).passed:
+                clean_refs.append(ref)
+            else:
+                ejected.append(ref)
+
+        culprits = [ref for ref in all_refs if ref in set(individual_bad) | set(ejected)]
         return {
             "status": "fail",
+            "mergedRefs": [],
+            "cleanRefs": clean_refs,
+            "culprits": culprits,
+            "collisions": collisions,
+            "trials": [trial.to_dict() for trial in history],
+        }
+    except _InfraAbort as abort:
+        return {
+            "status": "infra_error",
+            "error": abort.trial.output_tail or "NSH premerge infrastructure failure",
             "mergedRefs": [],
             "cleanRefs": [],
-            "culprits": individual_bad,
+            "culprits": [],
             "collisions": [],
             "trials": [trial.to_dict() for trial in history],
         }
-
-    if run_subset(surviving).passed:
-        return {
-            "status": "fail",
-            "mergedRefs": [],
-            "cleanRefs": surviving,
-            "culprits": individual_bad,
-            "collisions": [],
-            "trials": [trial.to_dict() for trial in history],
-        }
-
-    # 仅在 surviving 集合中存在交互/语义碰撞时进一步识别最小碰撞组。
-    # 先确认未单独验证过的成员本身单独可通过，防止某个单坏提交被漏在通过的半区（理论上不会，但显式兜底）。
-    confirmed_clean_singles: list[str] = []
-    for ref in surviving:
-        if run_subset([ref]).passed:
-            confirmed_clean_singles.append(ref)
-        else:
-            individual_bad.append(ref)
-
-    if not confirmed_clean_singles:
-        return {
-            "status": "fail",
-            "mergedRefs": [],
-            "cleanRefs": [],
-            "culprits": individual_bad,
-            "collisions": [],
-            "trials": [trial.to_dict() for trial in history],
-        }
-
-    if len(confirmed_clean_singles) >= 2 and run_subset(confirmed_clean_singles).passed:
-        return {
-            "status": "fail",
-            "mergedRefs": [],
-            "cleanRefs": confirmed_clean_singles,
-            "culprits": individual_bad,
-            "collisions": [],
-            "trials": [trial.to_dict() for trial in history],
-        }
-
-    collisions: list[list[str]] = []
-    for pair in combinations(confirmed_clean_singles, 2):
-        if not run_subset(list(pair)).passed:
-            collisions.append(list(pair))
-    if not collisions and len(confirmed_clean_singles) >= 3:
-        collisions.append(list(confirmed_clean_singles))
-
-    # 按批次顺序贪心保留最大无碰撞可合集，仅剔除引入碰撞的较晚候选。
-    clean_refs: list[str] = []
-    ejected: list[str] = []
-    for ref in confirmed_clean_singles:
-        candidate_group = [*clean_refs, ref]
-        if run_subset(candidate_group).passed:
-            clean_refs.append(ref)
-        else:
-            ejected.append(ref)
-
-    culprits = [ref for ref in all_refs if ref in set(individual_bad) | set(ejected)]
-    return {
-        "status": "fail",
-        "mergedRefs": [],
-        "cleanRefs": clean_refs,
-        "culprits": culprits,
-        "collisions": collisions,
-        "trials": [trial.to_dict() for trial in history],
-    }
 
 
 def run_premerge_check(
@@ -370,10 +566,38 @@ def run_premerge_check(
             detail = added.stderr.strip() or added.stdout.strip() or f"exit {added.returncode}"
             raise RuntimeError(f"failed to create detached worktree: {detail}")
         worktree_created = True
+        _verify_owned_worktree(repo, worktree)
+
+        is_default_command = list(command) == list(DEFAULT_CMD)
+        command_env = _sanitized_env()
+        if is_default_command:
+            command_env, infra_error = _prepare_default_nsh_env(repo, worktree, command_env)
+            if infra_error is not None:
+                return {
+                    "baseRef": base_ref,
+                    "baseSha": base_sha,
+                    "command": command,
+                    "candidates": [{"ref": item.ref, "sha": item.sha} for item in candidates],
+                    "status": "infra_error",
+                    "error": infra_error,
+                    "mergedRefs": [],
+                    "cleanRefs": [],
+                    "culprits": [],
+                    "collisions": [],
+                    "trials": [],
+                }
+
         summary = bisect_candidates(
             candidates,
             lambda subset: _evaluate_subset_in_worktree(
-                worktree, base_sha, subset, command, timeout_s=timeout_s
+                repo,
+                worktree,
+                base_sha,
+                subset,
+                command,
+                timeout_s=timeout_s,
+                command_env=command_env,
+                require_nsh_execution=is_default_command,
             ),
         )
         return {
@@ -389,8 +613,6 @@ def run_premerge_check(
             _git(repo, "worktree", "prune", check=False)
         if temp_root.exists():
             # 兜底清理，防止 git worktree remove 残留空父目录。
-            import shutil
-
             shutil.rmtree(temp_root, ignore_errors=True)
 
 
@@ -452,7 +674,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if result["status"] == "pass" else 1
+    if result["status"] == "pass":
+        return 0
+    if result["status"] == "infra_error":
+        return 2
+    return 1
 
 
 if __name__ == "__main__":

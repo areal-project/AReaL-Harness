@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shlex
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -55,9 +58,19 @@ class NshPremergeCheckTests(unittest.TestCase):
         self.git("checkout", "-q", "main")
         return sha
 
-    def run_cli(self, *args: str) -> tuple[int, dict[str, object]]:
+    def run_cli(
+        self, *args: str, env_override: dict[str, str | None] | None = None
+    ) -> tuple[int, dict[str, object]]:
+        env = dict(os.environ)
+        if env_override:
+            for key, value in env_override.items():
+                if value is None:
+                    env.pop(key, None)
+                else:
+                    env[key] = value
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), "--repo", str(self.root), "--base", "main", *args],
+            env=env,
             capture_output=True,
             text=True,
             check=False,
@@ -187,6 +200,150 @@ class NshPremergeCheckTests(unittest.TestCase):
         self.assertEqual(payload["status"], "fail")
         self.assertEqual(payload["trials"][0]["reason"], "timeout")
         self.assertEqual(self.active_worktrees(), [str(self.root)])
+
+    def test_inherited_git_env_vars_never_mutate_caller_worktree(self):
+        candidate = self.make_branch_commit(
+            "pr-env-isolation",
+            {"features/base.txt": "candidate-version\n", "features/new.txt": "added\n"},
+        )
+        # 在调用方工作区留下未提交的已跟踪修改与未跟踪文件。
+        (self.root / "features/base.txt").write_text("caller-dirty-edit\n")
+        untracked = self.root / "caller-untracked.txt"
+        untracked.write_text("do-not-delete\n")
+
+        cmd = f"{shlex.quote(sys.executable)} -c " + shlex.quote(
+            "import os, sys; from pathlib import Path; "
+            "leaked = [k for k in ('GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE','GIT_OBJECT_DIRECTORY','GIT_ALTERNATE_OBJECT_DIRECTORIES','GIT_COMMON_DIR','GIT_PREFIX') if k in os.environ]; "
+            "assert not leaked, f'leaked git env: {leaked}'; "
+            "assert Path('features/new.txt').exists(); "
+            "sys.exit(0)"
+        )
+        rc, payload = self.run_cli(
+            "--refs",
+            candidate,
+            "--cmd",
+            cmd,
+            env_override={
+                "GIT_DIR": str(self.root / ".git"),
+                "GIT_WORK_TREE": str(self.root),
+                "GIT_INDEX_FILE": str(self.root / ".git/index"),
+                "GIT_COMMON_DIR": str(self.root / ".git"),
+                "GIT_PREFIX": "features/",
+            },
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(payload["status"], "pass")
+        self.assertEqual(self.git("symbolic-ref", "--short", "HEAD").strip(), "main")
+        self.assertEqual(self.git("rev-parse", "HEAD").strip(), self.base_sha)
+        self.assertEqual((self.root / "features/base.txt").read_text(), "caller-dirty-edit\n")
+        self.assertTrue(untracked.exists())
+        self.assertEqual(untracked.read_text(), "do-not-delete\n")
+        self.assertFalse((self.root / "features/new.txt").exists())
+        self.assertEqual(self.active_worktrees(), [str(self.root)])
+
+    def _make_isolated_bin_dir(self, *, include_nsh: bool) -> Path:
+        bin_dir = Path(self.temp.name).resolve() / f"bin-nsh-{int(include_nsh)}"
+        bin_dir.mkdir(exist_ok=True)
+        for tool in ("bash", "git", "node", "npm", "python3", "sh", "env", "mktemp", "rm", "uname"):
+            found = shutil.which(tool)
+            if found:
+                link = bin_dir / tool
+                if not link.exists():
+                    link.symlink_to(found)
+        if include_nsh:
+            fake_nsh = bin_dir / "nsh"
+            fake_nsh.write_text("#!/bin/sh\necho 'nsh 0.11.1'\n")
+            fake_nsh.chmod(fake_nsh.stat().st_mode | stat.S_IXUSR)
+        return bin_dir
+
+    def _make_fake_node_path(self) -> Path:
+        node_modules = Path(self.temp.name).resolve() / "fake-node-modules"
+        ts_dir = node_modules / "typescript"
+        ts_dir.mkdir(parents=True, exist_ok=True)
+        (ts_dir / "package.json").write_text('{"name":"typescript","main":"index.js"}\n')
+        (ts_dir / "index.js").write_text("module.exports = {};\n")
+        ox_dir = node_modules / "oxlint"
+        (ox_dir / "bin").mkdir(parents=True, exist_ok=True)
+        (ox_dir / "package.json").write_text('{"name":"oxlint"}\n')
+        (ox_dir / "bin/oxlint").write_text("#!/usr/bin/env node\n")
+        return node_modules
+
+    def test_default_command_missing_nsh_and_missing_node_path_report_infra_error(self):
+        # 复刻 smoke.sh --skip-visual 在缺 nsh 时静默退出 0、缺 NODE_PATH 时报缺 TypeScript 的行为。
+        smoke_script = (
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            'node -e \'require("typescript")\' >/dev/null 2>&1 || { echo "NSH lint needs TypeScript" >&2; exit 1; }\n'
+            "if ! command -v nsh >/dev/null 2>&1; then\n"
+            '  echo "[nsh-smoke] nsh CLI not installed; manifest check passed, skipping nsh check/test"\n'
+            "  exit 0\n"
+            "fi\n"
+            'echo "[nsh-smoke] running nsh test (headless/unit only; visual matrices skipped)"\n'
+            'echo "[nsh-smoke] passed"\n'
+        )
+        candidate = self.make_branch_commit(
+            "pr-nsh-smoke",
+            {"clients/nsh/scripts/smoke.sh": smoke_script},
+        )
+        self.git("checkout", "-q", "main")
+        (self.root / "clients/nsh/scripts").mkdir(parents=True, exist_ok=True)
+        (self.root / "clients/nsh/scripts/smoke.sh").write_text(smoke_script)
+        self.git("add", "clients/nsh/scripts/smoke.sh")
+        self.git("commit", "-qm", "add stub smoke.sh")
+        self.base_sha = self.git("rev-parse", "HEAD").strip()
+
+        fake_node_path = self._make_fake_node_path()
+
+        # 1. 缺 nsh 二进制时，默认命令不得静默返回 pass，必须报非零 infra_error 且不归咎候选。
+        bin_no_nsh = self._make_isolated_bin_dir(include_nsh=False)
+        rc, payload = self.run_cli(
+            "--refs",
+            candidate,
+            env_override={"PATH": str(bin_no_nsh), "NODE_PATH": str(fake_node_path)},
+        )
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(payload["status"], "infra_error")
+        self.assertEqual(payload["culprits"], [])
+        self.assertEqual(payload["mergedRefs"], [])
+        self.assertEqual(payload["cleanRefs"], [])
+
+        # 2. 有 nsh 但缺 NODE_PATH / TypeScript 时，不得把环境缺失错判为 HEAD/候选 culprit。
+        bin_with_nsh = self._make_isolated_bin_dir(include_nsh=True)
+        rc, payload = self.run_cli(
+            "--refs",
+            self.base_sha,
+            env_override={"PATH": str(bin_with_nsh), "NODE_PATH": None},
+        )
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(payload["status"], "infra_error")
+        self.assertEqual(payload["culprits"], [])
+        self.assertEqual(payload["mergedRefs"], [])
+
+        # 3. 工具链齐全且真正打印无头 nsh test 标记时才允许通过。
+        rc, payload = self.run_cli(
+            "--refs",
+            candidate,
+            env_override={"PATH": str(bin_with_nsh), "NODE_PATH": str(fake_node_path)},
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(payload["status"], "pass")
+        self.assertEqual(payload["mergedRefs"], [candidate])
+
+        # 4. 即便工具链齐全，若 smoke.sh 退出 0 却未实际执行 headless nsh test，也必须报 infra_error。
+        silent_skip = self.make_branch_commit(
+            "pr-silent-skip",
+            {
+                "clients/nsh/scripts/smoke.sh": "#!/usr/bin/env bash\necho '[nsh-smoke] manifest capabilities OK'\nexit 0\n"
+            },
+        )
+        rc, payload = self.run_cli(
+            "--refs",
+            silent_skip,
+            env_override={"PATH": str(bin_with_nsh), "NODE_PATH": str(fake_node_path)},
+        )
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(payload["status"], "infra_error")
+        self.assertEqual(payload["culprits"], [])
 
 
 if __name__ == "__main__":

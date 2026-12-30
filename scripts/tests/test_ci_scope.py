@@ -325,3 +325,54 @@ class JourneySelection(unittest.TestCase):
         self.assertTrue(unlisted["shared"])
         self.assertTrue(unlisted["verify"])
         self.assertTrue(unlisted["gui"])
+
+    def test_pure_script_and_mixed_nsh_plans_have_unique_ids_and_pass_preflight(self):
+        import subprocess
+        import tempfile
+
+        preflight_spec = importlib.util.spec_from_file_location(
+            "ci_preflight_unique_test", ROOT / "scripts/ci-preflight.py"
+        )
+        preflight = importlib.util.module_from_spec(preflight_spec)
+        preflight_spec.loader.exec_module(preflight)
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+
+        for paths in (
+            ["scripts/check-architecture.py"],
+            ["scripts/check-architecture.py", "clients/nsh/App.tsx"],
+        ):
+            with self.subTest(paths=paths):
+                plan = scope.build_plan(
+                    paths,
+                    {
+                        "baseRevision": "base",
+                        "sourceRevision": "head",
+                        "headRevision": "head",
+                        "inputHash": "test-hash",
+                    },
+                    manifest,
+                    trusted_pr=True,
+                )
+                ids = [item["id"] for item in plan["items"]]
+                self.assertEqual(len(ids), len(set(ids)), f"duplicate check ids: {ids}")
+                self.assertEqual(ids.count("scripts"), 1)
+                with tempfile.TemporaryDirectory(prefix="areal-ci-scope-preflight-") as tmp:
+                    for platform in ("linux", "darwin"):
+                        selected = [
+                            item
+                            for item in plan["items"]
+                            if platform in item["platforms"] and item["id"] == "scripts"
+                        ]
+                        report = preflight.run_plan(
+                            plan,
+                            ROOT,
+                            selected,
+                            Path(tmp) / platform,
+                            runner=lambda command, **kwargs: subprocess.CompletedProcess(
+                                command, 0
+                            ),
+                            capability_probe=lambda *args: {"python3", "node-24.22.1", "git"},
+                            input_probe=lambda: "test-hash",
+                            platform=platform,
+                        )
+                        self.assertEqual(report["status"], "passed")
