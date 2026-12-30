@@ -32,6 +32,7 @@ import {
   Paperclip,
   FolderOpen,
   MessageSquare,
+  Users,
   Sparkles,
   Target,
   TriangleAlert,
@@ -1105,6 +1106,8 @@ export function ComposerModeMenuPanel(props: {
                       () => props.choose?.({ kind: "command", label: title, id })) : null;
                   const entries = props.entries?.() ?? [];
                   const side = !props.draft && command("side", MessageSquare, tr("/side"), tr("New chat on the right"));
+                  const swarm = entries.some(item => item.kind === "command" && item.id === "swarm") &&
+                    command("swarm", Users, tr("/swarm <task>"), tr("Coordinate parallel workers on this task"));
                   const actions = [
                     command("upload", Paperclip, tr("Upload file"), tr("Add images, documents or other files")),
                     command("files", FolderOpen, tr("Workspace files and folders"), tr("Choose a file or folder to reference")),
@@ -1127,15 +1130,16 @@ export function ComposerModeMenuPanel(props: {
                   const recent = choices("conversation");
                   return (
                     <View>
-                      {side ? group(tr("Commands")) : null}
+                      {side || swarm ? group(tr("Commands")) : null}
                       {side || null}
+                      {swarm || null}
                       {actions.length ? group(tr("Features")) : null}
                       {actions}
                       {skills.length ? group(tr("Skills")) : null}
                       {skills}
                       {recent.length ? group(tr("Recent conversations")) : null}
                       {recent}
-                      {!side && !actions.length && !skills.length && !recent.length
+                      {!side && !swarm && !actions.length && !skills.length && !recent.length
                         ? group(tr("No matches for \"{0}{1}\"", "", query())) : null}
                     </View>
                   );

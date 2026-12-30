@@ -3180,7 +3180,7 @@ export function AppShell(props: AppShellProps) {
         throw Error("Draft unavailable");
       }
       ctrl.change(submitted.draft);
-      const completion = ctrl.submit(catalog, { preserveText: true }).then(result => !!result, () => false).finally(() => ctrl.dispose());
+      const completion = ctrl.submit(catalog, { preserveText: true, swarm }).then(result => !!result, () => false).finally(() => ctrl.dispose());
       if (!ctrl.submissions.pending) throw Error("Submission unavailable");
       const remainder = projectless.remainder(submitted);
       batch(() => {
@@ -3832,6 +3832,7 @@ export function AppShell(props: AppShellProps) {
             );
             return (
               <DraftComposerView
+                swarm={swarm}
                 host={host}
                 healthyConnection={() => connectionPhase() === "connected" ? connection : undefined}
                 project={currentDraft.project}
@@ -3852,7 +3853,7 @@ export function AppShell(props: AppShellProps) {
                 onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
                 onOpenWorktreeSettings={() => void openNativeSettingsWindow("worktree")}
                 onCancel={() => draftTarget.set(null)}
-                onCreated={async (created, preservedDraft, isCurrent) => {
+                onCreated={async (created, preservedDraft, isCurrent, revealSwarm) => {
                   if (disposed) return false;
                   const remainder = currentDraft.initialSubmission?.remainder;
                   if (remainder) {
@@ -3863,6 +3864,7 @@ export function AppShell(props: AppShellProps) {
                   if (!isCurrent()) return false;
                   if (disposed || draftTarget() !== currentDraft) return true;
                   if (navEpoch === currentDraft.navEpoch && surfaceOwner() === "chat") {
+                    if (revealSwarm) expandSwarm();
                     if (locate(groups(), created)) {
                       void select(created);
                       return true;
@@ -3927,6 +3929,7 @@ export function AppShell(props: AppShellProps) {
                 lastComposerChrome = chrome;
               }}
               swarm={swarm}
+              swarmAvailable={swarmAvailable}
               expandSwarm={expandSwarm}
               swarmVisible={swarmVisible}
               coldProject={host.deferred?.() ? {

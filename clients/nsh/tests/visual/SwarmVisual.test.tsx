@@ -72,3 +72,33 @@ for (const colorScheme of ["light", "dark"] as const) {
         await app.screenshot(path + "-strip.png");
     });
 }
+
+for (const colorScheme of ["light", "dark"] as const) {
+    test("Swarm entry and native communication graph · " + colorScheme, async () => {
+        const app = await open("./SwarmApp.tsx", { width: 1440, height: 900, colorScheme, storage: { scene: "graph" } });
+        await app.waitFor("id:composer.input");
+        await app.type("id:composer.input", "/swarm Check both routes");
+        await app.press("id:composer.send");
+        await app.waitFor("id:swarm.entry");
+        const pill = app.layout("id:swarm.entry")!;
+        expect(pill.y + pill.height < app.layout("id:composer.card")!.y).toBe(true);
+        await app.screenshot(".nsh/visual/swarm-pill-" + colorScheme + ".png");
+        await app.press("id:swarm.entry");
+        await app.waitFor("id:swarm.tab.Graph");
+        expect(app.count("id:swarm.entry")).toBe(0);
+        await app.press("id:swarm.tab.Graph");
+        await app.waitFor("id:swarm.replay");
+        await app.waitFor("id:swarm.node.reader");
+        assertNoInternalIdOrNoiseLeak(app.texts("id:swarm.graph"), "graph");
+        for (const layout of ["layered", "radial"]) {
+            await app.press("id:swarm.layout." + layout);
+            const canvas = app.layout("id:swarm.edges")!;
+            for (const name of ["you", "coordinator", "reader", "builder", "tester", "audit", "writer"]) {
+                const node = app.layout("id:swarm.node." + name)!;
+                expect(node.width > 0 && node.height > 0 && node.x >= canvas.x && node.y >= canvas.y &&
+                    node.x + node.width <= canvas.x + canvas.width && node.y + node.height <= canvas.y + canvas.height).toBe(true);
+            }
+            await app.screenshot(".nsh/visual/swarm-" + layout + "-" + colorScheme + ".png");
+        }
+    });
+}

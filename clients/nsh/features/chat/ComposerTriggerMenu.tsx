@@ -12,6 +12,7 @@ import {
   Sparkles,
   Terminal,
   TriangleAlert,
+  Users,
   X,
 } from "nsh-icon-lucide";
 import {
@@ -45,6 +46,7 @@ import type { Attachment, Preview, Upload } from "./types";
 function candidateIcon(kind: Candidate["kind"], dir?: boolean, id?: string) {
   switch (kind) {
     case "command":
+      if (id === "swarm") return Users;
       return id === "side" || id === "btw" ? MessageSquare : id === "upload" ? Paperclip
         : id === "files" ? FolderOpen : id === "plan" ? Lightbulb
         : id === "goal" ? Target : id === "compact" ? Archive : Terminal;
@@ -253,7 +255,7 @@ export function ComposerCandidateMenu(props: {
                                     color: palette.text,
                                   }}
                                 >
-                                  {item.kind === "command" ? `/${item.label}` : item.label.replace(/\s+/g, " ")}
+                                  {item.kind === "command" && item.id === "swarm" ? tr("/swarm <task>") : item.kind === "command" ? `/${item.label}` : item.label.replace(/\s+/g, " ")}
                                 </Text>
                                 {detail ? (
                                   <Text

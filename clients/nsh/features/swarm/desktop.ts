@@ -71,12 +71,13 @@ export function createDesktopSwarm(
       tab.set("Overview");
     });
   }
-  async function attach(id?: string, reopen = false, resuming = false) {
+  async function attach(id?: string, reopen = false, resuming = false, created?: Target) {
     const transport = api(),
-      parent = active();
+      previous = active(),
+      parent = created ?? previous;
     if (!transport || (!parent && !id)) return;
     const valid = next();
-    const stale = () => !valid() || (!resuming && active() !== parent);
+    const stale = () => !valid() || (!resuming && active() !== previous);
     const swarmId =
       id ??
       (
@@ -107,7 +108,7 @@ export function createDesktopSwarm(
       snapshot = candidate.read().snapshot!;
     }
     const coordinator = snapshot.members.find((m) => m.memberId === "coordinator");
-    const switchParent = !resuming && !memberAt(snapshot, active());
+    const switchParent = !resuming && !memberAt(snapshot, parent);
     const target = coordinator && destination(coordinator);
     if (switchParent && (!id || !target)) {
       await candidate.stop();
@@ -122,6 +123,34 @@ export function createDesktopSwarm(
     // 重连只恢复订阅，不能抢占用户现在选中的会话。
     if (switchParent && target) await select(target);
     if (!needsHistory) await candidate.refresh();
+  }
+  function available(target?: Target) {
+    const m = target && member(target);
+    return Boolean(api()?.allows("swarm.open") && (!m || (m.memberId === "coordinator" && !m.target.readOnly && !reply())));
+  }
+  // Draft creation leaves the previous thread selected until its first send is settled.
+  async function ensureCoordinator(target: Target, created = false) {
+    const previous = active();
+    const transport = api();
+    if (!created && (previous?.projectId !== target.projectId || previous.threadId !== target.threadId))
+      throw Error(tr("Session unavailable"));
+    if (!available(target) || busy()) throw Error(tr("Swarm is unavailable for this conversation."));
+    busy.set(true);
+    error.set("");
+    try {
+      if (!member(target)?.target.bound || state().snapshot?.status !== "open")
+        await attach(undefined, false, false, created ? target : undefined);
+      else if (state().error) await session?.refresh();
+      const m = member(target);
+      if (previous !== active() || transport !== api() || state().error || state().snapshot?.status !== "open" ||
+          m?.memberId !== "coordinator" || !m.target.bound || m.target.readOnly)
+        throw Error(state().error?.message ?? tr("Session unavailable"));
+    } catch (cause) {
+      const detail = failure(cause);
+      throw Error(tr("Could not open Swarm. {0}", detail.message || detail.code));
+    } finally {
+      if (transport === api()) busy.set(false);
+    }
   }
   function connect(transport?: SwarmTransport) {
     if (transport === api()) return;
@@ -181,6 +210,8 @@ export function createDesktopSwarm(
     run,
     connect,
     attach,
+    available,
+    ensureCoordinator,
     drill,
     direct,
     readOnly,
