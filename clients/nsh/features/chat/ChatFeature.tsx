@@ -1711,7 +1711,7 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
 
   const pipelineActive = () => Boolean(submissionPending()?.outboxId && submissionPending()?.sending);
-  const openingCreation = () => !composerReady() && !!outgoing?.opening && !!shellHost?.authority?.() &&
+  const openingCreation = () => !composerReady() && !!outgoing?.opening && !outbox?.delta && !!shellHost?.authority?.() &&
     threadScope === scopeKey(shellHost, props, props.threadId) && !props.demo &&
     !fileCount() && !goalMode() && !props.swarm?.direct(props) &&
     !/^\/(?:side|btw|compact)(?:\s|$)/.test(composerState().draft.trimStart());
@@ -1748,7 +1748,8 @@ export function ChatFeature(props: ChatFeatureProps) {
     const job = outgoing.take(runningTurn()?.id);
     if (!job) return;
     const { row, target } = job;
-    const { revision, draftRevision, conversationQuotes } = row.context;
+    // 线程草稿修订从 1 开始。创建阶段已清稿的行用 0，避免账本回退到当前输入框修订。
+    const { revision, draftRevision = 0, conversationQuotes } = row.context;
     let current = stageAComposer;
     let ledgerId: string | undefined;
     try {
@@ -1820,7 +1821,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     if (openingCreation()) {
       const revision = workflow.currentDraftRevision();
       const text = composeFinalMessageText(state.draft, pastedBlocks(), chips());
-      if (outgoing?.enqueueOpening(text, revision)) clearSubmittedDraft(revision);
+      if (outgoing?.enqueueOpening(text)) clearSubmittedDraft(revision);
       return;
     }
     if (canContinue()) return continueExecution();

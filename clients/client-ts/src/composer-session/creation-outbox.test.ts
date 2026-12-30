@@ -14,13 +14,16 @@ const third = { id: "row-3", text: "3", draftRevision: 6 };
 {
   const batch = new CreationOutbox(creation);
   assert(!batch.enqueue(other, second) && !batch.enqueue(later, second));
-  assert(batch.enqueue(creation, second) && batch.enqueue(creation, third));
+  assert(batch.enqueue(creation, second));
+  assert(!batch.enqueue(creation, { ...second, id: "duplicate-revision" }));
+  assert(batch.enqueue(creation, third));
   assert(!batch.enqueue(creation, third));
+  assert(batch.rows[0].context.draftRevision === 4 && batch.rows[1].context.draftRevision === 6);
   assert(nextDraft(batch.rows)?.text === "2");
   assert(!batch.handoff(other, 9) && !batch.handoff(later, 9));
   const rows = batch.handoff(creation, 9);
   assert(rows?.length === 2 && rows[0].id === "row-2" && rows[1].id === "row-3");
-  assert(rows[0].context.draftRevision === 4 && rows[1].context.draftRevision === 6);
+  assert(rows.every(row => !("draftRevision" in row.context)));
   assert(rows.every(row => row.context.revision === 9 && row.creationCommandId === "create" && !row.requestId));
   assert(!batch.handoff(creation, 9) && !batch.enqueue(creation, second));
 }

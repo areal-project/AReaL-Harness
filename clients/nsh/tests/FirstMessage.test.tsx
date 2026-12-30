@@ -191,6 +191,54 @@ test("delayed session.open accepts local sends and leaves later edits alone", as
   expect(app.value("id:composer.input")).toBe("23");
 });
 
+test("an accepted creation follow-up cannot clear a matching thread draft revision on recovery", async () => {
+  const app = await probe("collision");
+  await startOne(app);
+  await queueTwo(app);
+  await app.press("id:release");
+  await app.waitFor("id:composer.input");
+  await app.type("id:composer.input", "h");
+  await app.type("id:composer.input", "i");
+  await app.press("id:release");
+  await app.waitFor("id:composer.local.unknown");
+  expect(app.texts()).toContain("sent 2@3 with draft hi@3");
+  await app.press("id:switch");
+  await app.press("id:switch");
+  await app.waitUntil(() => app.value("id:composer.input") === "hi");
+  await app.press("id:release");
+  await app.waitUntil(() => counts(app).checks === 1 && !app.count("id:composer.local.unknown"));
+  expect(app.value("id:composer.input")).toBe("hi");
+  await app.press("id:switch");
+  await app.press("id:switch");
+  await app.waitFor("id:composer.input");
+  expect(app.value("id:composer.input")).toBe("hi");
+  expect(counts(app).sends).toBe(1);
+});
+
+test("cold session.open cannot queue through pending model and permission edits", async () => {
+  const app = await probe("cold");
+  await startOne(app);
+  await app.press("id:release");
+  await app.waitFor("id:composer.input");
+  await app.type("id:composer.input", "safe");
+  await app.press("id:composer.modelMenu");
+  await app.press("id:composer.modelOption.openai.gpt-5.4-mini");
+  await app.keyboard.press("escape");
+  await app.press("id:composer.permissionMenu");
+  await app.press("id:composer.permission.ask");
+  await app.keyboard.press("enter");
+  expect(app.count("id:composer.local.waiting")).toBe(0);
+  expect(app.enabled("id:composer.send")).toBe(false);
+  expect(app.value("id:composer.input")).toBe("safe");
+  expect(counts(app).sends).toBe(0);
+  await app.press("id:release");
+  await app.waitUntil(() => app.count("id:chat.opening") === 0 && app.enabled("id:composer.send"));
+  await app.press("id:composer.send");
+  await app.waitFor("id:composer.deferredCancel");
+  expect(app.texts()).toContain("safe/gpt-5.4-mini/ask/1");
+  expect(counts(app).sends).toBe(1);
+});
+
 test("unsubmitted text stays a draft across creation and open", async () => {
   const app = await probe("success");
   await startOne(app);

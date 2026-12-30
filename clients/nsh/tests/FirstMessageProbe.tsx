@@ -32,7 +32,38 @@ let requestId = "";
 let firstText = "";
 let holdDraft = mode === "handoff";
 const alternate = mode === "other-project" || mode === "other-thread";
-const success = mode === "success" || mode === "handoff" || alternate;
+const collision = mode === "collision";
+let queuedRevision: () => number | undefined;
+let creationRevision: number | undefined;
+const cold = mode === "cold";
+const success = mode === "success" || mode === "handoff" || alternate || collision || cold;
+if (collision) {
+  let pending = "";
+  adapter.sendTurn = async ({ requestId, text, projectId, threadId }) => {
+    pending = requestId;
+    const draft = await store.loadDraft(projectId, threadId);
+    selection.set(`sent ${text}@${creationRevision} with draft ${draft?.text}@${draft?.revision}`);
+    count("sends");
+    return { outcome: "stillUnknown" };
+  };
+  adapter.checkCommandReceipt = async id => {
+    if (!pending || id !== pending) throw Error("Wrong follow-up receipt");
+    count("checks");
+    return { outcome: "accepted", turnId: "second-turn" };
+  };
+}
+if (cold) adapter.deferred = () => ({
+  connectionId: "conn-draft-1",
+  watch: () => () => {},
+  async send(_project, commandId, params) {
+    count("sends");
+    selection.set([params.text, params.model?.modelId, params.options?.permissionPreset, params.expectedConfigRevision].join("/"));
+    return { commandId, threadId: params.threadId, executionProjectId: params.executionProjectId,
+      storedAtMs: 1, receiptSequence: 1, preparationPhase: "stored" };
+  },
+  async read() { throw Error("Unexpected read"); },
+  async cancel() { throw Error("Unexpected cancel"); },
+});
 adapter.liveServiceGeneration = id => id === project.projectId ? project.serviceGeneration : null;
 adapter.interruptAccepted = async (id, thread, generation, turn) => {
   if (id !== project.projectId || thread !== "thread-draft-new-1" ||
@@ -49,6 +80,7 @@ adapter.command = async <T,>(method: string, params?: Record<string, unknown>) =
   const tree = params?.worktree as { ref: string; environmentId: string } | undefined;
   if (tree) selection.set(tree.ref + "/" + tree.environmentId);
   await new Promise<void>(resolve => { release = resolve; });
+  if (collision) creationRevision = queuedRevision();
   if (!success) throw Object.assign(Error("CORE_UNAVAILABLE"), {
     rpcError: true, commandId: mode === "wrong" ? "other" : requestId,
     ...(mode === "missing" ? {} : { submissionUnknown: mode === "unknown" }),
@@ -84,7 +116,7 @@ adapter.openThread = async (...args) => {
       { id: "answer", type: "agentMessage", text: "Answer" },
     ] }] });
   } else if (success || mode === "unknown") {
-    if (visible() && child()) Object.assign(opened.snapshot.thread, { turns: [{ id: "created-turn", status: firstText === "1" ? "inProgress" : "completed",
+    if (visible() && child()) Object.assign(opened.snapshot.thread, { turns: [{ id: "created-turn", status: firstText === "1" && !collision && !cold ? "inProgress" : "completed",
       items: [{ id: "user", type: "userMessage", text: firstText }] }] });
   } else {
     Object.assign(opened.snapshot.thread, { conversation: { kind: "fork", historySeed: { snapshotId: "seed" } } });
@@ -126,6 +158,7 @@ mount(() => (
             canLoadHistory: true, canCheckReceipt: true }} />
       ) : null : child() ? (
         <ChatFeature store={store} adapter={adapter} host={adapter} projectId={project.projectId} projectAlias={project.alias}
+          coldProject={cold ? { logicalProjectId: project.projectId } : undefined}
           onOpenForkThread={async handoff => {
             if (handoff.threadId !== "confirmed-child") throw Error("Wrong child");
             count("opens");
@@ -135,6 +168,7 @@ mount(() => (
             canLoadHistory: true, canCheckReceipt: true }} />
       ) : (
         <DraftComposerView host={adapter} project={project} sourceRoot="/workspace" projectName="Test"
+          observer={{ onControllerReady(ctrl) { queuedRevision = () => ctrl.followUps[0]?.context.draftRevision; } }}
           onOpenWorktreeSettings={() => count("settings")}
           onCreated={async (created, draft, current) => {
             if (draft) await receiveCreatedDraft(store, created, draft);

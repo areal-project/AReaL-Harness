@@ -212,6 +212,7 @@ export class CreationOutbox {
     this.state = "transferred";
     const rows = this.items;
     this.items = [];
-    return rows.map(row => ({ ...row, status: "waiting" as const, context: { ...row.context, revision } }));
+    // Creation revisions only deduplicate edits in the original editor. The thread owns a separate counter.
+    return rows.map(row => ({ ...row, status: "waiting" as const, context: { revision } }));
   }
 }

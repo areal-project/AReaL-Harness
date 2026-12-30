@@ -7,7 +7,7 @@ import type { Attachment, ReadingSnapshot, ReceiptCheckResult } from "../types";
 import { tr } from "../../../shared/i18n";
 import type { Message } from "./controller";
 
-type Row = OutgoingDraft<Attachment, Pick<Message, "conversationQuotes" | "draftRevision"> & { revision: number }>;
+type Row = OutgoingDraft<Attachment, Pick<Message, "conversationQuotes"> & { revision: number; draftRevision?: number }>;
 type Admission = { turnId?: string; queueItemId?: string; messageId?: string };
 
 // 同一主体、项目和线程共享在途行。挂载只替换派发入口，原回执仍由原请求结算。
@@ -31,12 +31,12 @@ export class ThreadOutbox {
     if (revision !== undefined) this.opening = { creationCommandId, revision };
     this.publish([...this.rows, ...rows]);
   }
-  enqueueOpening(text: string, draftRevision: number) {
+  enqueueOpening(text: string) {
     const opening = this.opening;
     if (!opening || !text.trim() || this.turnStoppingSnapshot()) return false;
     this.publish(enqueueDraft<Row>(this.rows, {
       id: crypto.randomUUID(), text, files: [], status: "waiting", steer: false,
-      creationCommandId: opening.creationCommandId, context: { revision: opening.revision, draftRevision },
+      creationCommandId: opening.creationCommandId, context: { revision: opening.revision },
     }));
     return true;
   }

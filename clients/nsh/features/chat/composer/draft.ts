@@ -469,7 +469,7 @@ export class DraftComposer {
         this.editor.files?.length || this.editor.attachments?.length) return false;
     const key = this.creationKey;
     const added = key ? this.shared.followUps?.enqueue(key, { id: crypto.randomUUID(), text, draftRevision })
-      : this.shared.createdOutbox?.enqueueOpening(text, draftRevision);
+      : this.shared.createdOutbox?.enqueueOpening(text);
     if (added && this.revision === draftRevision) this.change({ text: "", pastedBlocks: [] });
     return !!added;
   }
@@ -645,7 +645,7 @@ export class DraftComposer {
           batch.fail(key, tr("Message not sent. Review settings and send again."));
           // Failed rows can only be retried explicitly, with the live configuration.
           outgoing.adoptCreation(result.commandId, undefined, batch.rows.map(row => ({
-            ...row, context: { ...row.context, revision: revision ?? 0 },
+            ...row, context: { revision: revision ?? 0 },
           })));
         }
         this.shared.followUps = undefined;
