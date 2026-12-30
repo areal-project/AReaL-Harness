@@ -103,6 +103,32 @@ const TYPES: &[TsTypeDecl] = &[
     PingWatchDelta::DECL,
 ];
 
+// Read-only probes exercise the same surface and grant checks as product methods.
+const fn probe(
+    name: &'static str,
+    wire_method: &'static str,
+    grant: DomainGrant,
+) -> DomainMethodSpec {
+    DomainMethodSpec {
+        domain: "_ping",
+        name,
+        wire_method,
+        kind: DomainMethodKind::Query,
+        target_scope: DomainTargetScope::ProjectScope {
+            require_live_service: false,
+        },
+        required_grant: grant,
+        surfaces: match grant {
+            DomainGrant::NativeOwnerOnly => &[DomainSurface::NativeDesktopLoopback],
+            _ => DomainSurface::ALL,
+        },
+        params_type: "PingEchoParams",
+        result_type: "PingEchoResult",
+        watch_delta_type: None,
+        watch_replaceable: false,
+    }
+}
+
 const METHODS: &[DomainMethodSpec] = &[
     DomainMethodSpec {
         domain: "_ping",
@@ -162,6 +188,24 @@ const METHODS: &[DomainMethodSpec] = &[
         watch_delta_type: Some("PingWatchDelta"),
         watch_replaceable: true,
     },
+    probe(
+        "interrupt",
+        "domain._ping.interrupt",
+        DomainGrant::Interrupt,
+    ),
+    probe("answer", "domain._ping.answer", DomainGrant::Answer),
+    probe(
+        "pauseTask",
+        "domain._ping.pauseTask",
+        DomainGrant::PauseTask,
+    ),
+    probe("review", "domain._ping.review", DomainGrant::Review),
+    probe("manage", "domain._ping.manage", DomainGrant::Manage),
+    probe(
+        "nativeOwnerOnly",
+        "domain._ping.nativeOwnerOnly",
+        DomainGrant::NativeOwnerOnly,
+    ),
 ];
 
 pub const SPEC: DomainSpec = DomainSpec {
@@ -231,7 +275,7 @@ pub async fn handle_query(
     raw_params: &Value,
 ) -> Result<Value, DomainHandlerError> {
     match method_name {
-        "echo" => {
+        "echo" | "interrupt" | "answer" | "pauseTask" | "review" | "manage" | "nativeOwnerOnly" => {
             let typed: PingEchoParams =
                 serde_json::from_value(raw_params.clone()).map_err(|_| {
                     DomainHandlerError::Rejected {

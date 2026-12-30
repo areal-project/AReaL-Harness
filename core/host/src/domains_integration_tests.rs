@@ -148,10 +148,8 @@ async fn domains_v1_keeps_legacy_arrays_untouched_and_control_lane_beats_command
             let (pause_tx, pause_rx) = oneshot::channel();
             *fixture.host.loopback.pause_domain_mutation.borrow_mut() = Some(pause_tx);
 
-            let mut sat_ids = Vec::new();
             for i in 0..MAX_PENDING_COMMANDS {
                 let cid = uuid::Uuid::new_v4().to_string();
-                sat_ids.push(format!("sat-{i}"));
                 write(
                     &mut s_dom,
                     json!({
@@ -512,8 +510,7 @@ async fn domains_journal_enforces_readonly_conflict_reject_known_unknown_and_gra
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn domains_remote_session_enforces_grants_project_aliases_post_await_recheck_and_relay_headroom()
- {
+async fn domains_remote_grants_aliases_revoke_and_relay_headroom() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = Rc::new(tempfile::tempdir().unwrap());
@@ -535,75 +532,74 @@ async fn domains_remote_session_enforces_grants_project_aliases_post_await_reche
             .unwrap();
             let host_identity = Rc::new(remote_wire::Identity::from_base64(&host_id_b64).unwrap());
 
-let host = &fixture.host;
-        let source = crate::workbench_owner::Source {
-            profile: root.path().join("profile"),
-            core_home: root.path().join("legacy-core"),
-            legacy_service_home: root.path().join("legacy-service"),
-        };
-        storage::private_dir(&source.profile).unwrap();
-        storage::private_dir(&source.core_home).unwrap();
+            let host = &fixture.host;
+            let source = crate::workbench_owner::Source {
+                profile: root.path().join("profile"),
+                core_home: root.path().join("legacy-core"),
+                legacy_service_home: root.path().join("legacy-service"),
+            };
+            storage::private_dir(&source.profile).unwrap();
+            storage::private_dir(&source.core_home).unwrap();
 
-        host.registry.register_fixture(&source);
-        let source = host.registry.source(source, &[]).unwrap()["sourceId"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-let alias_for = |id:&str| {
-let registration = host.slots.borrow()[id].registration.clone();
-        let launch_dir = host
-            .home
-            .join("host/launch")
-            .join(storage::digest(id.as_bytes()));
-        storage::private_dir(&launch_dir).unwrap();
-        storage::write(
-            &launch_dir.join("inputs.json"),
-            &crate::LaunchInputs {
-                workspace: registration.workspace.clone(),
-                cwd: registration.workspace.clone(),
-                config_home: host.home.clone(),
-                homedir: None,
-                config_path: None,
-                deployment_path: None,
-                schedule_preparation: None,
-                environment: Default::default(),
-                credential_names: vec![],
-                options: Default::default(),
-            },
-        )
-        .unwrap();
-        host
-            .registry
-            .remote_projects(&source, &[registration])
-            .unwrap()
-            .remove(0)
-};
-let alias_a=alias_for("canonical-proj-a");
-let alias_b=alias_for("canonical-proj-b");
-let aliases=vec![alias_a.clone(),alias_b.clone()];
-let config=json!({"identity":host_id_b64,"directEnabled":true,"deviceGrants":[{"devicePeerId":peer_id_str,"status":"active","revision":1,"capabilities":["observe","submit"],"projectIds":[alias_a]}]});
-        host.remote
-            .dispatch(
-                "remote.acquire",
-                json!({"sourceId":source}),
-                "fixture",
-                &host.identity.generation,
-                &host.registry,
-                &aliases,
-            )
-            .unwrap();
-        host.remote.dispatch("remote.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"expectedRevision":0,"sourceId":source,"config":config}), "fixture", &host.identity.generation, &host.registry, &aliases).unwrap();
-        host.remote.disconnect("fixture");
-        host.remote.handoff(json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"sourceId":source,"expectedRevision":1}), &host.identity, &host.registry).unwrap();
+            host.registry.register_fixture(&source);
+            let source = host.registry.source(source, &[]).unwrap()["sourceId"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let alias_for = |id: &str| {
+                let registration = host.slots.borrow()[id].registration.clone();
+                let launch_dir = host
+                    .home
+                    .join("host/launch")
+                    .join(storage::digest(id.as_bytes()));
+                storage::private_dir(&launch_dir).unwrap();
+                storage::write(
+                    &launch_dir.join("inputs.json"),
+                    &crate::LaunchInputs {
+                        workspace: registration.workspace.clone(),
+                        cwd: registration.workspace.clone(),
+                        config_home: host.home.clone(),
+                        homedir: None,
+                        config_path: None,
+                        deployment_path: None,
+                        schedule_preparation: None,
+                        environment: Default::default(),
+                        credential_names: vec![],
+                        options: Default::default(),
+                    },
+                )
+                .unwrap();
+                host.registry
+                    .remote_projects(&source, &[registration])
+                    .unwrap()
+                    .remove(0)
+            };
+            let alias_a = alias_for("canonical-proj-a");
+            let alias_b = alias_for("canonical-proj-b");
+            let aliases = vec![alias_a.clone(), alias_b.clone()];
+            let config = json!({"identity":host_id_b64,"directEnabled":true,"deviceGrants":[{"devicePeerId":peer_id_str,"status":"active","revision":1,"capabilities":["observe","submit"],"projectIds":[alias_a]}]});
+            host.remote
+                .dispatch(
+                    "remote.acquire",
+                    json!({"sourceId":source}),
+                    "fixture",
+                    &host.identity.generation,
+                    &host.registry,
+                    &aliases,
+                )
+                .unwrap();
+            host.remote.dispatch("remote.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"expectedRevision":0,"sourceId":source,"config":config}), "fixture", &host.identity.generation, &host.registry, &aliases).unwrap();
+            host.remote.disconnect("fixture");
+            host.remote.handoff(json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"sourceId":source,"expectedRevision":1}), &host.identity, &host.registry).unwrap();
 
-*host.gateway.generation.borrow_mut() = "gw-gen-1".into();
-let set_remote_grant=move |host:&Host, revision:u64, caps:Vec<&str>| {
-let snapshot=host.remote.snapshot(&host.registry).unwrap();
-let mut config=snapshot["config"].clone();
-config["deviceGrants"][0]["revision"]=json!(revision);
-config["deviceGrants"][0]["capabilities"]=json!(caps);
-host.remote.dispatch("remote.gateway.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"expectedRevision":snapshot["revision"],"sourceId":source,"config":config}),"fixture",&host.identity.generation,&host.registry,&aliases).unwrap();
-};
+            *host.gateway.generation.borrow_mut() = "gw-gen-1".into();
+            let set_remote_grant = move |host: &Host, revision: u64, caps: Vec<&str>| {
+                let snapshot = host.remote.snapshot(&host.registry).unwrap();
+                let mut config = snapshot["config"].clone();
+                config["deviceGrants"][0]["revision"] = json!(revision);
+                config["deviceGrants"][0]["capabilities"] = json!(caps);
+                host.remote.dispatch("remote.gateway.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"expectedRevision":snapshot["revision"],"sourceId":source,"config":config}),"fixture",&host.identity.generation,&host.registry,&aliases).unwrap();
+            };
             let connect_remote = |host: Rc<Host>, caps: Vec<&'static str>| {
                 let host_identity = host_identity.clone();
                 let peer_identity = remote_wire::Identity::from_base64(
@@ -613,7 +609,7 @@ host.remote.dispatch("remote.gateway.replace",json!({"requestId":uuid::Uuid::new
                 .unwrap();
                 async move {
                     let snap = host.remote.snapshot(&host.registry).unwrap();
-                    let kind = crate::server::gateway_owner::TransportKind::Relay;
+                    let kind = crate::server::gateway_owner::TransportKind::Direct;
                     let transport =
                         crate::server::gateway_owner::transport_key(&snap["config"], kind);
                     let admission = crate::server::gateway_owner::Admission {
@@ -708,6 +704,11 @@ host.remote.dispatch("remote.gateway.replace",json!({"requestId":uuid::Uuid::new
             .await;
             assert_eq!(set_ok["result"]["value"], "synced", "{set_ok}");
 
+            for method in ["interrupt", "answer", "pauseTask", "review", "manage", "nativeOwnerOnly"] {
+                let denied = remote_rpc(&mut remote,json!({"id":method,"method":format!("domain._ping.{method}"),"params":{"message":"probe"},"context":{"projectId":alias_a}})).await;
+                assert_eq!(denied["error"]["code"],"FORBIDDEN","{method}: {denied}");
+            }
+
             // Stale `serviceGeneration` rejected with `RESYNC_REQUIRED`.
             let stale_gen = remote_rpc(
                 &mut remote,
@@ -736,8 +737,8 @@ host.remote.dispatch("remote.gateway.replace",json!({"requestId":uuid::Uuid::new
 
             // 2. Post-`await` live recheck: revoke grant mid-`await` during a query and prove response is blocked!
             let host_for_hook = fixture.host.clone();
-let revoke=set_remote_grant.clone();
-let set_revoked=move || revoke(&host_for_hook,2,vec!["observe"]);
+            let revoke = set_remote_grant.clone();
+            let set_revoked = move || revoke(&host_for_hook, 2, vec!["observe"]);
             *fixture.host.gateway.domains.after_await_hook.borrow_mut() =
                 Some(Box::new(set_revoked));
             let mid_revoked = remote_rpc(
@@ -967,8 +968,7 @@ fn c1_persisted_v17_session_json_schema_stays_unchanged_alongside_domain_sqlite_
         (Some("on".into()), 1)
     );
 
-    // Verify the v17 session JSON file on disk was completely untouched, and after a legacy metadata
-    // edit (`preview` updated) still rereads cleanly at `version == 17` through `areal_engine::Store`!
+    // Reread through the same persisted conversation reader used by Host history.
     assert_eq!(storage::read::<Value>(&session_path).unwrap(), v17_json);
     let loaded = areal_engine::PersistedConversation::read(
         &store_dir,

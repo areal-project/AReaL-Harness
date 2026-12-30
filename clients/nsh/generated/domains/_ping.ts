@@ -78,6 +78,48 @@ export const PING_METHODS = {
     surfaces: ["nativeDesktopLoopback", "webLoopback", "remoteDirect", "remoteRelay"],
     replaceable: true,
   },
+  interrupt: {
+    method: "domain._ping.interrupt",
+    kind: "query",
+    scope: "project",
+    requiredGrant: "interrupt",
+    surfaces: ["nativeDesktopLoopback", "webLoopback", "remoteDirect", "remoteRelay"],
+  },
+  answer: {
+    method: "domain._ping.answer",
+    kind: "query",
+    scope: "project",
+    requiredGrant: "answer",
+    surfaces: ["nativeDesktopLoopback", "webLoopback", "remoteDirect", "remoteRelay"],
+  },
+  pauseTask: {
+    method: "domain._ping.pauseTask",
+    kind: "query",
+    scope: "project",
+    requiredGrant: "pauseTask",
+    surfaces: ["nativeDesktopLoopback", "webLoopback", "remoteDirect", "remoteRelay"],
+  },
+  review: {
+    method: "domain._ping.review",
+    kind: "query",
+    scope: "project",
+    requiredGrant: "review",
+    surfaces: ["nativeDesktopLoopback", "webLoopback", "remoteDirect", "remoteRelay"],
+  },
+  manage: {
+    method: "domain._ping.manage",
+    kind: "query",
+    scope: "project",
+    requiredGrant: "manage",
+    surfaces: ["nativeDesktopLoopback", "webLoopback", "remoteDirect", "remoteRelay"],
+  },
+  nativeOwnerOnly: {
+    method: "domain._ping.nativeOwnerOnly",
+    kind: "query",
+    scope: "project",
+    requiredGrant: "nativeOwnerOnly",
+    surfaces: ["nativeDesktopLoopback"],
+  },
 } as const;
 
 export interface PingDomainContract {
@@ -105,5 +147,41 @@ export interface PingDomainContract {
     readonly params: PingWatchParams;
     readonly snapshot: PingWatchSnapshot;
     readonly delta: PingWatchDelta;
+  };
+  readonly "domain._ping.interrupt": {
+    readonly kind: "query";
+    readonly scope: "project";
+    readonly params: PingEchoParams;
+    readonly result: PingEchoResult;
+  };
+  readonly "domain._ping.answer": {
+    readonly kind: "query";
+    readonly scope: "project";
+    readonly params: PingEchoParams;
+    readonly result: PingEchoResult;
+  };
+  readonly "domain._ping.pauseTask": {
+    readonly kind: "query";
+    readonly scope: "project";
+    readonly params: PingEchoParams;
+    readonly result: PingEchoResult;
+  };
+  readonly "domain._ping.review": {
+    readonly kind: "query";
+    readonly scope: "project";
+    readonly params: PingEchoParams;
+    readonly result: PingEchoResult;
+  };
+  readonly "domain._ping.manage": {
+    readonly kind: "query";
+    readonly scope: "project";
+    readonly params: PingEchoParams;
+    readonly result: PingEchoResult;
+  };
+  readonly "domain._ping.nativeOwnerOnly": {
+    readonly kind: "query";
+    readonly scope: "project";
+    readonly params: PingEchoParams;
+    readonly result: PingEchoResult;
   };
 }

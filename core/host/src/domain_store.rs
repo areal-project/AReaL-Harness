@@ -153,12 +153,9 @@ pub fn sync_domain_contracts_dir(
     fs::create_dir_all(out_dir)?;
     let mut actual = BTreeMap::new();
     collect_actual_dir(out_dir, out_dir, &mut actual)?;
-    for rel in actual.keys() {
-        if let Some(dir_rel) = rel.strip_suffix('/') {
-            let _ = fs::remove_dir_all(out_dir.join(dir_rel));
-        } else if !expected.contains_key(rel) {
-            fs::remove_file(out_dir.join(rel))?;
-        }
+    // Never delete unregistered files in a caller-supplied output directory.
+    if let Some(stale) = actual.keys().find(|key| !expected.contains_key(*key)) {
+        anyhow::bail!("stale unregistered file {stale} in generated contracts directory");
     }
 
     let mut written = Vec::with_capacity(expected.len());
