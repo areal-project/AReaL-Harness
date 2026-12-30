@@ -5,9 +5,9 @@ This directory is the maintained source for verifying the user-facing behavior o
 ## Baseline preconditions
 
 - Build receipts for Core/Runtime and Renderer match the current checkout (`make build` and `make gui-build` if inputs changed).
-- Launch an isolated instance with `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs launch --name <runId> --evidence /tmp/areal-verify-evidence-<runId>`.
+- Launch an isolated instance with `.agents/scripts/with-ci-env.sh scripts/verify/verify-env.mjs launch --name <runId> --evidence /tmp/areal-verify-evidence-<runId>`.
 - The disposable scratch directory `/tmp/areal-v-<runId>/` contains the seeded Git workspace `demo/` (`README.md`, `src/math.ts`), `config.toml` configured with local deterministic models `fixture` and `fixture-alt`, and `session.json`.
-- Run `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs doctor --session /tmp/areal-v-<runId>/session.json` and require `"passed": true` with the expected `origin`, `hostId`, and `generation`.
+- Run `.agents/scripts/with-ci-env.sh scripts/verify/verify-env.mjs doctor --session /tmp/areal-v-<runId>/session.json` and require `"passed": true` with the expected `origin`, `hostId`, and `generation`.
 - Never drive a Host instance that was not started by the current verification run, and never touch `~/.areal` or `~/Library/Application Support/AReaL Harness GUI`.
 
 ## Driving conventions

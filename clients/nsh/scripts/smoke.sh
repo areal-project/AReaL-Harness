@@ -70,6 +70,11 @@ if ! command -v nsh >/dev/null 2>&1; then
     echo "[nsh-smoke] ERROR: nsh CLI not found on PATH (--require-nsh set)" >&2
     exit 1
   fi
+  echo "[nsh-smoke] WARNING: NSH_CLI_MISSING (manifest-only, NOT a native journey pass)" >&2
+  if [ "${CI:-}" = "true" ] || [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    echo "[nsh-smoke] ERROR: refusing silent manifest-only pass in CI without --manifest-only" >&2
+    exit 1
+  fi
   echo "[nsh-smoke] nsh CLI not installed; manifest check passed, skipping nsh check/test"
   exit 0
 fi

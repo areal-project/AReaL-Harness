@@ -9,7 +9,7 @@
  * - 无障碍扫描：@axe-core/playwright
  *
  * 用法：
- *   .agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/p0-ux-scorecard.mjs \
+ *   .agents/scripts/with-ci-env.sh scripts/verify/p0-ux-scorecard.mjs \
  *     [--name <runId>] [--evidence <dir>] [--strict-a11y]
  */
 import assert from "node:assert/strict";
@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const VERIFY_ENV = join(dirname(SCRIPT_PATH), "verify-env.mjs");
-const REPO_ROOT = resolve(dirname(SCRIPT_PATH), "../../../..");
+const REPO_ROOT = resolve(dirname(SCRIPT_PATH), "../..");
 const GUI_ROOT = join(REPO_ROOT, "clients/gui");
 
 function parseFlags(argv) {

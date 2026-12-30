@@ -35,8 +35,6 @@ test("public UI Skills retain content scanning and do not admit private Skills",
       "THIRD-PARTY-NOTICES.md",
       "packages/workbench/assets/builtin-skills/openai-skill-creator/LICENSE.txt",
       "packages/workbench/assets/builtin-skills/openai-skill-creator/SKILL.md",
-      "packages/ui-web/skills/areal-ui-guide/SKILL.md",
-      "packages/ui-web/skills/areal-ui-critique/SKILL.md",
     ])
       await put(path, "Public distribution content\n");
     const accepted = check();
@@ -53,12 +51,15 @@ test("public UI Skills retain content scanning and do not admit private Skills",
     assert.notEqual(rejected.status, 0);
     assert.match(rejected.stderr, /Private artifact: packages\/ui-web\/skills\/private\/SKILL\.md/);
     await rm(join(gui, unexpected));
-    await put("packages/ui-web/skills/areal-ui-guide/SKILL.md", "/" + "Users/private/workspace");
+    await put(
+      "packages/workbench/assets/builtin-skills/openai-skill-creator/SKILL.md",
+      "/" + "Users/private/workspace",
+    );
     const privateValue = check();
     assert.notEqual(privateValue.status, 0);
     assert.match(
       privateValue.stderr,
-      /Private source value: packages\/ui-web\/skills\/areal-ui-guide\/SKILL\.md/,
+      /Private source value: packages\/workbench\/assets\/builtin-skills\/openai-skill-creator\/SKILL\.md/,
     );
   } finally {
     await rm(root, { recursive: true, force: true });

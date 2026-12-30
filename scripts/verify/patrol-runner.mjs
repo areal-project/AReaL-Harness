@@ -10,12 +10,12 @@
  *
  * 用法：
  *   # 本地 0 外部费用完整巡检（推荐日常/PR/夜间基线）
- *   .agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/patrol-runner.mjs \
+ *   .agents/scripts/with-ci-env.sh scripts/verify/patrol-runner.mjs \
  *     --name nightly-fixture --out /tmp/areal-patrol-nightly --strict
  *
  *   # 接入真实外部模型巡检（凭据仅通过环境变量透传，绝不写入日志或报告）
  *   LIVE_API_KEY=... .agents/scripts/with-ci-env.sh \
- *     .agents/skills/verify-areal-harness/scripts/patrol-runner.mjs \
+ *     scripts/verify/patrol-runner.mjs \
  *     --model-mode live --live-endpoint https://... --live-model gpt-6.1-terra \
  *     --live-protocol responses --live-api-key-env LIVE_API_KEY \
  *     --scenarios 2,3,4 --name nightly-live --out /tmp/areal-patrol-live --strict
@@ -29,7 +29,7 @@ import { parseScenarioSelection, scanDirectoryForSecretLeak } from "./real-model
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const SCRIPTS_DIR = dirname(SCRIPT_PATH);
-const REPO_ROOT = resolve(SCRIPTS_DIR, "../../../..");
+const REPO_ROOT = resolve(SCRIPTS_DIR, "../..");
 const HUNTER_SCRIPT = join(SCRIPTS_DIR, "live-gui-hunter.mjs");
 const SCENARIOS_SCRIPT = join(SCRIPTS_DIR, "real-model-gui-scenarios.mjs");
 const SOAK_SCRIPT = join(SCRIPTS_DIR, "long-task-soak.mjs");

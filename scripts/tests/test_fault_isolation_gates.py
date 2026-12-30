@@ -99,6 +99,24 @@ spawn("echo", ["pkill"]);
         ]:
             self.check(suffix, source)
 
+    def test_verify_scripts_directory_is_scanned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad = root / "scripts/verify/probe.mjs"
+            bad.parent.mkdir(parents=True)
+            bad.write_text(
+                'spawnSync("killall", ["areal"]);\nrmSync(process.env.HOME + "/.areal/state");\n',
+                encoding="utf-8",
+            )
+            found = gates.run_checks(root)
+            self.assertEqual(len(found), 2, found)
+            self.assertTrue(
+                any(v.startswith("[owned-pid-only] scripts/verify/probe.mjs:") for v in found)
+            )
+            self.assertTrue(
+                any(v.startswith("[isolated-data-dir] scripts/verify/probe.mjs:") for v in found)
+            )
+
     def test_all_repository_gates(self):
         baseline = json.loads(gates.BASELINE_PATH.read_text())["rendererRawLocalStorage"]
         self.assertEqual(gates.run_checks(gates.ROOT, baseline), [])

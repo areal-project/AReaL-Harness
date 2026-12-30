@@ -26,7 +26,7 @@ Preconditions:
 - **Test model connection.** Locate the test button for model `fixture` (accessible label matching `测试.*fixture` or `Test.*fixture`) and click it. The local SSE server receives `Reply with OK.` and returns `OK`, and the UI displays a passing connection result without errors.
 - **Inspect Appearance settings.** Click the navigation item named `外观`. Verify theme and font-size controls render cleanly without horizontal overflow.
 - **Return to Workbench.** Click `button[aria-label="返回应用"]` (or press `Escape`). The Settings dialog closes and `[data-testid="chat-input"]` is active again.
-- **CLI configuration check.** Run `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs cli --session <sessionFile> -- config show`. Exit code is `0` and stdout is JSON showing `model.provider === "fixture"` and `model.name === "fixture"` with no plaintext secret values.
+- **CLI configuration check.** Run `.agents/scripts/with-ci-env.sh scripts/verify/verify-env.mjs cli --session <sessionFile> -- config show`. Exit code is `0` and stdout is JSON showing `model.provider === "fixture"` and `model.name === "fixture"` with no plaintext secret values.
 - **Proof.** Capture `<evidenceDir>/settings-models.png`, `<evidenceDir>/settings-models.aria.txt`, CLI `areal config show` stdout/exit code, and `verify-env.mjs model-log` showing the `Reply with OK.` probe.
 
 ## Gotchas

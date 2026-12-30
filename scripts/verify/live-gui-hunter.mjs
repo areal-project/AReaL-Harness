@@ -12,7 +12,7 @@
  * 3. 输出结构化 JSON 报告与中性命名截图集（blind-screens/），可直接喂给零上下文失忆盲审子代理。
  *
  * 用法：
- *   .agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/live-gui-hunter.mjs \
+ *   .agents/scripts/with-ci-env.sh scripts/verify/live-gui-hunter.mjs \
  *     [--name <runId>] [--evidence <dir>] [--session <existing-session.json>] [--strict] [--record-video]
  */
 import { execFileSync } from "node:child_process";
@@ -24,7 +24,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const VERIFY_ENV = join(dirname(SCRIPT_PATH), "verify-env.mjs");
-const REPO_ROOT = resolve(dirname(SCRIPT_PATH), "../../../..");
+const REPO_ROOT = resolve(dirname(SCRIPT_PATH), "../..");
 const GUI_ROOT = join(REPO_ROOT, "clients/gui");
 
 function parseFlags(argv) {

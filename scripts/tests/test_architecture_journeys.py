@@ -224,9 +224,7 @@ class ArchitectureAndJourneys(unittest.TestCase):
             ["conversation-submit", "shell-transitions"],
         )
         self.assertEqual(
-            journeys.affected(
-                [".agents/skills/verify-areal-harness/features/conversation-chat.md"]
-            ),
+            journeys.affected(["scripts/verify/features/conversation-chat.md"]),
             ["conversation-submit"],
         )
         self.assertEqual(
@@ -244,8 +242,8 @@ class ArchitectureAndJourneys(unittest.TestCase):
         tests = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
         tracked = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
         for bad_ref in (
-            ".agents/skills/verify-areal-harness/features/nonexistent.md",
-            ".agents/skills/verify-areal-harness/features/conversation-chat.md#missing-anchor",
+            "scripts/verify/features/nonexistent.md",
+            "scripts/verify/features/conversation-chat.md#missing-anchor",
         ):
             broken = copy.deepcopy(manifest)
             broken["journeys"][0]["recipes"] = [bad_ref]

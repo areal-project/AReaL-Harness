@@ -19,7 +19,7 @@ import { Command } from "@areal/ui-web/command";
 | Common variable names and purposes | [Token entry](../../../../packages/ui-tokens/token-reference.md) (generated); use the [full reference](../../../../packages/ui-tokens/src/generated/tokens.md) for values |
 | Which components exist and which entry exports them | build output `../harness-ui/dist/components.json`, `dist/llms.txt`, or the design site `design-system.html?ui-library` |
 | When to use a component, its states, keyboard and rules | the Markdown contract next to the component |
-| How agents change and review UI | skills [areal-ui-guide](skills/areal-ui-guide/SKILL.md), [areal-ui-critique](skills/areal-ui-critique/SKILL.md) |
+| Agent design principles and taste constitution | [DESIGN.md](../../../../DESIGN.md), [design-principles](../../../../.agents/skills/design-principles/SKILL.md) |
 | System changes, admission, evidence and rule ownership | [Maintainer entry](../../design-system/README.md#开工顺序) |
 | Layer and maturity rules | [Components](../../../../design/components/README.md#分层) |
 

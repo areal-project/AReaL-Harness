@@ -10,13 +10,8 @@ const creatorManifest = JSON.parse(
   await readFile(join(root, `${creatorRoot}.source.json`), "utf8"),
 );
 const creatorSkill = `${creatorRoot}/SKILL.md`;
-// 仓库根目录与 UI 包随包分发的指引文档是公开产品/开发文档，继续参与下方内容扫描。
-const publicDocs = new Set([
-  "AGENTS.md",
-  creatorSkill,
-  "packages/ui-web/skills/areal-ui-guide/SKILL.md",
-  "packages/ui-web/skills/areal-ui-critique/SKILL.md",
-]);
+// 仓库根目录与内置产品 Skill 文档是公开文档，继续参与下方内容扫描。
+const publicDocs = new Set(["AGENTS.md", creatorSkill]);
 for (const entry of creatorManifest.files) {
   assert.ok(!entry.path.startsWith("/") && !entry.path.split("/").includes(".."));
   const bytes = await readFile(join(root, creatorRoot, entry.path));
