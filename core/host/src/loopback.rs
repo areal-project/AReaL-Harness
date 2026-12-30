@@ -1045,13 +1045,13 @@ async fn connection(
     // 同一 WebSocket 连接上的 Query / Control / Mutation 会话共享 token_key，确保 reviewToken / cursor 可跨通道校验。
     let token_key = super::gateway_owner::LocalSession::random_token_key()?;
     host.connect_client(connection_id.clone(), None);
-    let surface_v2 = negotiated
+    let nsh_desktop = negotiated
         && hello.capabilities.iter().any(|c| c == "gui-write-v1")
         && device_id.is_none()
         && !cookie
         && origin == NSH_ORIGIN
-        && hello.capabilities.iter().any(|c| c == "surfaceV2")
         && matches!(&desktop,Some(DesktopTicketKind::Native{parent,..}) if host.clients.borrow().contains_key(parent));
+    let surface_v2 = nsh_desktop && hello.capabilities.iter().any(|c| c == "surfaceV2");
     if let Some(DesktopTicketKind::Native { parent, .. }) = &desktop {
         host.loopback.native.borrow_mut().insert(
             connection_id.clone(),
@@ -1914,7 +1914,7 @@ async fn connection(
                                                     // provide pages. Never accept a parent identifier on the wire.
                                                     let channel = match desktop_ticket.as_ref().map(|ticket| &ticket.kind) {
                                                         Some(DesktopTicketKind::Native { parent, desktop: true })
-                                                            if native_live && surface_v2 && writable
+                                                            if native_live && nsh_desktop && writable
                                                                 && host.gateway.workbench.desktop.parent(parent)
                                                                 && matches!(&resolved.target, crate::domains::DomainCallTarget::Method(spec) if spec.domain=="nsh_browser")
                                                             => Some(host.browsers().router.channel(&connection,parent)),

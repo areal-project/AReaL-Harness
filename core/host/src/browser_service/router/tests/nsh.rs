@@ -38,7 +38,7 @@ impl Peer {
             socket,
             id: String::new(),
         };
-        let response=peer.rpc("hello",json!({"protocolVersions":[1],"expectedGeneration":host.identity.generation,"ticket":ticket["result"]["ticket"],"capabilities":["gui-read-v1","gui-write-v1","domainsV1","surfaceV2"]})).await;
+        let response=peer.rpc("hello",json!({"protocolVersions":[1],"expectedGeneration":host.identity.generation,"ticket":ticket["result"]["ticket"],"capabilities":["gui-read-v1","gui-write-v1","domainsV1"]})).await;
         peer.id = response["result"]["connectionId"]
             .as_str()
             .expect("handshake")
