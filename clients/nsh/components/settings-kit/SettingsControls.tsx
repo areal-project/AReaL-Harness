@@ -15,7 +15,12 @@ import indicators from "./indicatorTokens.json";
 
 export const settingsIndicators = (scheme: "light" | "dark") => indicators[scheme];
 
-export function SettingsSwitch(props: Omit<SwitchProps, "trackStyle" | "thumbStyle">) {
+type SettingsSwitchProps = Pick<
+  SwitchProps,
+  "checked" | "disabled" | "size" | "accessibilityLabel" | "testID" | "onChange"
+>;
+
+export function SettingsSwitch(props: SettingsSwitchProps) {
   const colors = () => settingsIndicators(colorScheme());
   return <Switch {...props} trackStyle={{
     backgroundColor: props.checked ? colors().track : surfacePalette(colorScheme()).borderStrong,
@@ -25,7 +30,12 @@ export function SettingsSwitch(props: Omit<SwitchProps, "trackStyle" | "thumbSty
   }} thumbStyle={{ backgroundColor: colors().thumb }} />;
 }
 
-export function SettingsSearchInput(props: Omit<InputProps, "role">) {
+type SettingsSearchInputProps = Pick<
+  InputProps,
+  "value" | "placeholder" | "disabled" | "size" | "accessibilityLabel" | "testID" | "onChange"
+>;
+
+export function SettingsSearchInput(props: SettingsSearchInputProps) {
   return (
     <InputGroup size={props.size ?? "sm"}>
       <InputGroupAddon align="inlineStart">

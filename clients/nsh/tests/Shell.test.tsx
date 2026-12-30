@@ -226,6 +226,8 @@ test("native review opens a file on demand, clears it for binary and shows Turn 
   await app.press("image.png · Binary");
   await app.waitFor("Binary file · no text diff");
   expect(app.count("id:review.patch")).toBe(0);
+  await app.press("id:review.scope.trigger");
+  await app.waitFor("id:review.scope.turn.original");
   await app.press("Turn 1");
   await app.waitFor("original.ts +1 −1");
   expect(app.texts().some((line) => line.includes("Truncated"))).toBe(true);

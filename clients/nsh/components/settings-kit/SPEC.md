@@ -61,6 +61,20 @@
 | `testID` | string | 否 | 测试标识 |
 | `onChange` | SwitchProps["onChange"] | 否 | 通知新的选中状态 |
 
+## SettingsSearchInput
+
+带搜索图标的受控输入框，统一使用搜索角色。
+
+| Prop | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `value` | string | 否 | 当前搜索词 |
+| `placeholder` | string | 否 | 空输入提示 |
+| `disabled` | boolean | 否 | 禁用交互 |
+| `size` | InputProps["size"] | 否 | 尺寸，默认 sm |
+| `accessibilityLabel` | string | 否 | 朗读名称 |
+| `testID` | string | 否 | 测试标识 |
+| `onChange` | InputProps["onChange"] | 否 | 通知搜索词变化 |
+
 ## SettingsRow
 
 左侧标题与次级说明、右侧控件槽、可选下方展开详情槽与一致的细分隔线。
