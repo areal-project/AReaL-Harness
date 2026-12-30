@@ -394,6 +394,19 @@ for (const dropped of [false, true]) {
   });
 }
 
+test("steer burst clears each local draft before admission", async () => {
+  const app = await openChatSettings();
+  await app.waitFor("id:composer.input");
+  for (const text of ["first", "second", "third"]) {
+    await app.type("id:composer.input", text);
+    await app.keyboard.press(text === "first" ? "enter" : "mod+enter");
+    expect(app.value("id:composer.input") ?? "").toBe("");
+  }
+  expect(app.count("id:composer.local.waiting")).toBe(2);
+  await app.press("id:release.first");
+  await app.waitFor("steered-turn-sent-1");
+});
+
 test("General Cmd+Enter updates mounted chat and survives reopening", async () => {
   const app = await openChatSettings();
   await app.waitFor("id:composer.input");

@@ -19,6 +19,17 @@ const mounted = signal(true);
 const general = signal(false);
 const result = signal("");
 const sends = signal(0);
+let releaseFirst: (() => void) | undefined;
+let releaseSteer: (() => void) | undefined;
+const control = chat.host.composerControl!;
+chat.host.composerControl = async (...args) => {
+  const request = args[2];
+  const reply = await control(...args);
+  if (request.operation !== "steer") return reply;
+  result.set("steered-" + request.values.expectedTurnId);
+  if (request.values.text === "second") await new Promise<void>(resolve => { releaseSteer = resolve; });
+  return { ...reply, turnId: "fallback" };
+};
 let handle: ChatComposerHandle | null = null;
 let drop = false;
 let draft: ThreadDraftPayload | null = null;
@@ -52,10 +63,12 @@ const send = chat.host.sendTurn;
 const enqueue = chat.host.composerSend!;
 chat.host.composerSend = (...args) => {
   if (args[2].enqueue && args[2].expectedTurnId === "turn-sent-1") sends.set(sends() + 1);
+  if (args[2].enqueue && args[2].text === "third") result.set("queued-" + args[2].expectedTurnId);
   return enqueue(...args);
 };
-chat.host.sendTurn = (...args) => {
+chat.host.sendTurn = async (...args) => {
   sends.set(sends() + 1);
+  if (args[0].text === "first") await new Promise<void>(resolve => { releaseFirst = resolve; });
   return send(...args);
 };
 const remount = () => {
@@ -120,6 +133,8 @@ mount(() => (
         </Button>
         <Text>{result}</Text>
         <Text>{() => "sends-" + sends()}</Text>
+        <Button testID="release.first" onPress={() => releaseFirst?.()}>First</Button>
+        <Button testID="release.steer" onPress={() => releaseSteer?.()}>Steer</Button>
       </View>
       {() =>
         general() ? (
