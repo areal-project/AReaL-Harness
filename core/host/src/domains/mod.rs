@@ -603,17 +603,32 @@ pub(crate) async fn dispatch_mutation(
     }
 }
 
-pub(crate) async fn dispatch_watch_baseline(
+pub(crate) enum PreparedWatch {
+    Ping { project_id: String, key: String },
+}
+
+pub(crate) fn prepare_watch(
     spec: &DomainMethodSpec,
-    ctx: &DomainExecutionContext<'_>,
+    project_id: Option<&str>,
     raw_params: &Value,
-) -> Result<(String, u32, Value), DomainHandlerError> {
-    match spec.domain {
-        "_ping" => ping::handle_watch_baseline(ctx, spec.name, raw_params).await,
+) -> Result<(String, PreparedWatch), DomainHandlerError> {
+    match (spec.domain, spec.name) {
+        ("_ping", "watch") => ping::prepare_watch(project_id, raw_params),
         _ => Err(DomainHandlerError::Rejected {
             code: "methodNotFound",
-            message: "unknown domain".to_owned(),
+            message: "unknown domain watch".to_owned(),
         }),
+    }
+}
+
+pub(crate) async fn dispatch_watch_baseline(
+    watch: PreparedWatch,
+    ctx: &DomainExecutionContext<'_>,
+) -> Result<(u32, Value), DomainHandlerError> {
+    match watch {
+        PreparedWatch::Ping { project_id, key } => {
+            ping::handle_watch_baseline(ctx, &project_id, key).await
+        }
     }
 }
 

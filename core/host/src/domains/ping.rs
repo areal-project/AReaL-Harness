@@ -372,45 +372,42 @@ pub async fn handle_mutation(
     }
 }
 
+pub(crate) fn prepare_watch(
+    project_id: Option<&str>,
+    raw_params: &Value,
+) -> Result<(String, super::PreparedWatch), DomainHandlerError> {
+    let typed: PingWatchParams =
+        serde_json::from_value(raw_params.clone()).map_err(|_| DomainHandlerError::Rejected {
+            code: "INVALID_PARAMS",
+            message: "invalid parameters".to_owned(),
+        })?;
+    validate_key(&typed.key)?;
+    let project_id = project_id.ok_or_else(|| DomainHandlerError::Rejected {
+        code: "INVALID_PARAMS",
+        message: "missing project scope".to_owned(),
+    })?;
+    Ok((
+        watch_topic(project_id, &typed.key),
+        super::PreparedWatch::Ping {
+            project_id: project_id.to_owned(),
+            key: typed.key,
+        },
+    ))
+}
+
 pub async fn handle_watch_baseline(
     ctx: &DomainExecutionContext<'_>,
-    method_name: &str,
-    raw_params: &Value,
-) -> Result<(String, u32, Value), DomainHandlerError> {
-    match method_name {
-        "watch" => {
-            let typed: PingWatchParams =
-                serde_json::from_value(raw_params.clone()).map_err(|_| {
-                    DomainHandlerError::Rejected {
-                        code: "INVALID_PARAMS",
-                        message: "invalid parameters".to_owned(),
-                    }
-                })?;
-            validate_key(&typed.key)?;
-            let project_id =
-                ctx.canonical_project_id
-                    .ok_or_else(|| DomainHandlerError::Rejected {
-                        code: "INVALID_PARAMS",
-                        message: "missing project scope".to_owned(),
-                    })?;
-            let (value, revision) = ctx
-                .store
-                .ping_get(project_id, &typed.key)
-                .map_err(DomainHandlerError::Indeterminate)?;
-            let snap = PingWatchSnapshot {
-                key: typed.key.clone(),
-                value,
-                revision,
-            };
-            Ok((
-                watch_topic(project_id, &typed.key),
-                revision,
-                serde_json::to_value(snap).unwrap(),
-            ))
-        }
-        _ => Err(DomainHandlerError::Rejected {
-            code: "methodNotFound",
-            message: "unknown domain watch".to_owned(),
-        }),
-    }
+    project_id: &str,
+    key: String,
+) -> Result<(u32, Value), DomainHandlerError> {
+    let (value, revision) = ctx
+        .store
+        .ping_get(project_id, &key)
+        .map_err(DomainHandlerError::Indeterminate)?;
+    let snap = PingWatchSnapshot {
+        key,
+        value,
+        revision,
+    };
+    Ok((revision, serde_json::to_value(snap).unwrap()))
 }

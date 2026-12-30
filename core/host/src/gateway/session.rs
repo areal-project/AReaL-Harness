@@ -3155,10 +3155,29 @@ impl Session {
                         }
                     }
                     DomainMethodKind::Watch => {
+                        let (topic, watch) = match crate::domains::prepare_watch(
+                            spec,
+                            fence.canonical_project_id(),
+                            &resolved.params,
+                        ) {
+                            Ok(prepared) => prepared,
+                            Err(DomainHandlerError::Rejected { code, message }) => {
+                                return err_reply(code, &message, None, None, Some(false));
+                            }
+                            Err(DomainHandlerError::Indeterminate(_)) => {
+                                return err_reply(
+                                    "RESOURCE_UNAVAILABLE",
+                                    "Host domain watch unavailable",
+                                    None,
+                                    None,
+                                    Some(false),
+                                );
+                            }
+                        };
                         let mut pending = match self.host.gateway.domains.watches.reserve(
                             feed,
                             spec,
-                            String::new(),
+                            topic,
                             fence.to_watch_scope(),
                         ) {
                             Ok(p) => p,
@@ -3207,7 +3226,7 @@ impl Session {
                             caller_project_id: fence.caller_project_id(),
                             service_generation: fence.service_generation(),
                         };
-                        let baseline = dispatch_watch_baseline(spec, &ctx, &resolved.params).await;
+                        let baseline = dispatch_watch_baseline(watch, &ctx).await;
                         if let Err(err) = self.recheck_domain_fence(
                             &fence,
                             surface,
@@ -3218,8 +3237,8 @@ impl Session {
                             let (code, msg, reason) = Self::map_domain_auth_error(&err);
                             return err_reply(code, msg, reason.as_deref(), None, Some(false));
                         }
-                        let (topic_key, baseline_seq, snapshot) = match baseline {
-                            Ok(triple) => triple,
+                        let (baseline_seq, snapshot) = match baseline {
+                            Ok(snapshot) => snapshot,
                             Err(DomainHandlerError::Rejected { code, message }) => {
                                 return err_reply(code, &message, None, None, Some(false));
                             }
@@ -3233,10 +3252,7 @@ impl Session {
                                 );
                             }
                         };
-                        if pending
-                            .bind_topic_and_baseline_seq(topic_key, baseline_seq)
-                            .is_err()
-                        {
+                        if pending.bind_baseline_seq(baseline_seq).is_err() {
                             return err_reply(
                                 "RESYNC_REQUIRED",
                                 "stale generation",
