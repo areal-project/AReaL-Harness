@@ -1,5 +1,5 @@
 import { statusText, tr } from "../../shared/i18n";
-import { MarkdownDocument } from "areal-nsh-native";
+import { MarkdownDocument } from "../../shared/markdownRuntime";
 import { Clipboard, Scroll, Text, View, cleanup, colorScheme, effect, signal } from "nsh";
 import {
   Button as BaseButton,

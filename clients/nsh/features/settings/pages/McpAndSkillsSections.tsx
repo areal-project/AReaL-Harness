@@ -1,5 +1,5 @@
 import { statusText, tr } from "../../../shared/i18n";
-import { MarkdownDocument } from "areal-nsh-native";
+import { MarkdownDocument } from "../../../shared/markdownRuntime";
 import { Text, View, cleanup, colorScheme, signal } from "nsh";
 import { TextView } from "nsh/base";
 import { Icon } from "nsh-icon";

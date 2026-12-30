@@ -1,5 +1,5 @@
 import { displayThreadTitle, statusText, tr } from "../../shared/i18n";
-import { MarkdownDocument } from "areal-nsh-native";
+import { MarkdownDocument } from "../../shared/markdownRuntime";
 import { Text, View, colorScheme, signal } from "nsh";
 import {
   TextView,

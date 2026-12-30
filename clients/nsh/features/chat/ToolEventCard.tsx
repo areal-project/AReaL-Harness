@@ -1,7 +1,7 @@
 import type { PreviewCache } from "./previewCache";
 import { statusText, tr } from "../../shared/i18n";
 import { Scroll, Text, View, colorScheme } from "nsh";
-import { MarkdownDocument } from "areal-nsh-native";
+import { MarkdownDocument } from "../../shared/markdownRuntime";
 import { Button as BaseButton, DiffView, TextView, type TextViewDocument } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {

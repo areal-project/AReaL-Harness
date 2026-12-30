@@ -14,6 +14,7 @@ export {
   SETTINGS_TITLEBAR_SAFE_HEIGHT,
   NativeSettingsView,
   NativeSettingsWindow,
+  type ActiveSettingsPageId,
   type NativeSettingsViewProps,
   type NativeSettingsWindowProps,
 } from "./NativeSettingsWindow";

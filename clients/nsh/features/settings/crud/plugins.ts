@@ -1,5 +1,5 @@
 import { tr } from "../../../shared/i18n";
-import { SessionBridge } from "areal-nsh-native";
+import { SessionBridge } from "../../../shared/sessionStateRuntime";
 import type { ShellHostAdapter } from "../../chat/types";
 import type {
   WorkbenchManagedPluginsResult as Catalog,
