@@ -126,8 +126,9 @@ class CiContracts(unittest.TestCase):
                         groups & scope.ALL_MACOS_GROUPS,
                         {"gui-native-checks", "smoke", "native", "gui-build"} if native else set(),
                     )
-                    self.assertEqual("audit" in groups, name != "pull_request")
-                    self.assertEqual(bool(plan.get("prAdvisory")), name == "pull_request")
+                    advisory_event = name in {"pull_request", "merge_group", "push"}
+                    self.assertEqual("audit" in groups, not advisory_event)
+                    self.assertEqual(bool(plan.get("advisoryAudit")), advisory_event)
                     self.assertEqual(sum(i["group"] == "verify-tests" for i in plan["items"]), 6)
                     self.assertTrue({"gui-browser", "gui-unit", "gui-web-core", "relay"} <= groups)
                     for workflow, jobs in scope.JOB_GROUPS.items():
@@ -153,6 +154,16 @@ class CiContracts(unittest.TestCase):
                                 else ["failure", "success"]
                             ):
                                 broken = {**needs, job: {"result": bad}}
+                                self.assertTrue(
+                                    gate.validate_jobs(plan, workflow, broken, event_name=name)
+                                )
+                        if workflow == "verify":
+                            for bad in (
+                                ["failure", "cancelled"]
+                                if advisory_event
+                                else ["failure", "skipped", "cancelled"]
+                            ):
+                                broken = {**needs, "dependencies": {"result": bad}}
                                 self.assertTrue(
                                     gate.validate_jobs(plan, workflow, broken, event_name=name)
                                 )
@@ -674,7 +685,17 @@ class CiContracts(unittest.TestCase):
         ci = (workflows / "ci.yml").read_text()
         self.assertIn("- &container-npm-cache\n        uses: ./.github/actions/shared-cache", ci)
         self.assertIn("- *container-node\n      - *container-npm-cache", ci)
-        self.assertIn("name: PR dependency advisories (non-blocking)", ci)
+        self.assertIn("name: Dependency advisories (non-blocking)", ci)
+        self.assertIn(
+            "if: (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') && needs.plan.outputs.advisory_audit == 'true'",
+            ci,
+        )
+        self.assertIn("name: Linux checks and container Runtime", ci)
+        self.assertIn("name: GUI gate", (workflows / "gui.yml").read_text())
+        self.assertIn("name: Release gate", (workflows / "release.yml").read_text())
+        self.assertIn(
+            "name: Validate workflow definitions", (workflows / "workflow-lint.yml").read_text()
+        )
         action = (ROOT / ".github/actions/shared-cache/action.yml").read_text()
         for op, suffix in (("!=", "/restore"), ("==", "")):
             self.assertRegex(
@@ -682,7 +703,7 @@ class CiContracts(unittest.TestCase):
                 rf"if: github.ref {op} 'refs/heads/main'\n      uses: actions/cache{suffix}@[a-f0-9]{{40}}\n",
             )
         self.assertIn(
-            "continue-on-error: ${{ github.event_name == 'pull_request' }}",
+            "continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push' }}",
             (workflows / "dependency-audit.yml").read_text(),
         )
         self.assertIn("needs: [scope, dependencies]", (workflows / "release.yml").read_text())
@@ -4557,7 +4578,7 @@ class CiContracts(unittest.TestCase):
             "MERGE_QUEUE_RULESET": json.dumps(self.queue_detail()),
         }
 
-    def test_stale_pr_base_requires_trusted_first_parent_and_preserves_audit(self):
+    def test_stale_pr_base_uses_trusted_first_parent_and_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = self._init_temp_repo(Path(directory) / "repo")
             event = Path(directory) / "event.json"
@@ -4595,10 +4616,10 @@ class CiContracts(unittest.TestCase):
             self.assertEqual(
                 actual["paths"], ["core/engine/src/lib.rs", "core/engine/src/renamed.rs"]
             )
+            self.assertNotIn("safetyPaths", actual)
             self.assertEqual(actual["tiering"]["tier"], "pr-all-macos")
-            self.assertIn("dependency-audit", {i["id"] for i in actual["items"]})
+            self.assertNotIn("dependency-audit", {i["id"] for i in actual["items"]})
             self.assertEqual(actual["tiering"]["reason"], "pr-all-macos")
-            self.assertIn("clients/gui/pnpm-lock.yaml", actual["safetyPaths"])
             self.assertTrue(gate.tiering_permitted(actual, event_name="pull_request"))
             hidden = self.queue_detail()
             del hidden["bypass_actors"]
@@ -4607,7 +4628,7 @@ class CiContracts(unittest.TestCase):
             self.assertEqual(full["tiering"]["tier"], "full-native")
             self.assertEqual(full["paths"], actual["paths"])
             self.assertNotEqual(full["planHash"], actual["planHash"])
-            self.assertIn("dependency-audit", {i["id"] for i in full["items"]})
+            self.assertNotIn("dependency-audit", {i["id"] for i in full["items"]})
             # 全量回退的 gate 不带分层参数，也必须重建同一计划。
             with patch.dict(os.environ, {**env, "MERGE_QUEUE_RULESET": json.dumps(hidden)}):
                 self.assertEqual(scope.repository_plan(root), full)
@@ -4664,6 +4685,176 @@ class CiContracts(unittest.TestCase):
             for parents in ((head, first), (first, base, head), (first,)):
                 revision = self.merge_checkout(root, *parents)
                 denied(plan(GITHUB_SHA=revision), "pr-parents-mismatch")
+
+    def test_stale_pr_base_non_rust_pr_avoids_rust_and_container_inflation(self):
+        rust_container_groups = {
+            "verify-build",
+            "verify-tests",
+            "verify-native-schema",
+            "verify-doc-tests",
+            "verify-integration",
+            "container",
+        }
+        cases = (
+            ("nsh-only", "clients/nsh/App.tsx", {"nsh-typecheck"}, False),
+            (
+                "gui-only",
+                "clients/gui/renderer/src/App.tsx",
+                {"gui-unit", "gui-browser", "gui-portable"},
+                True,
+            ),
+        )
+        for label, pr_path, expected_groups, expects_gui in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as directory:
+                root = self._init_temp_repo(Path(directory) / "repo")
+                event = Path(directory) / "event.json"
+                base = scope.git(root, "rev-parse", "HEAD").decode().strip()
+
+                # PR 分支只修改非 Rust 文件（NSH 或 GUI）。
+                scope.git(root, "checkout", "-qb", "topic")
+                target = root / pr_path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("export const changed = true;\n")
+                scope.git(root, "add", pr_path)
+                scope.git(root, "commit", "-qm", label)
+                head = scope.git(root, "rev-parse", "HEAD").decode().strip()
+
+                # main 在 PR 分叉后推进了一个无关的 Rust 提交。
+                scope.git(root, "checkout", "-q", "main")
+                (root / "core/engine/src/lib.rs").write_text("pub fn main_advance() {}\n")
+                scope.git(root, "add", "core/engine/src/lib.rs")
+                scope.git(root, "commit", "-qm", "unrelated main rust commit")
+                first = scope.git(root, "rev-parse", "HEAD").decode().strip()
+                scope.git(root, "remote", "add", "origin", "https://github.com/owner/repo.git")
+                scope.git(root, "update-ref", "refs/remotes/origin/main", first)
+
+                # GitHub 为 PR 构造测试合并提交 refs/pull/42/merge，parents=[first, head]，
+                # 但 event payload 中的 base.sha 仍是陈旧的 base。
+                scope.git(root, "merge", "--no-ff", "-qm", "test merge", head)
+                merge = scope.git(root, "rev-parse", "HEAD").decode().strip()
+                env = self.pr_environment(event, merge)
+                pr_payload = {
+                    "pull_request": {
+                        "number": 42,
+                        "base": {"sha": base, "ref": "main", "repo": {"full_name": "owner/repo"}},
+                        "head": {"sha": head},
+                    }
+                }
+                event.write_text(json.dumps(pr_payload))
+                with patch.dict(os.environ, env):
+                    pr_plan = scope.repository_plan(root, local_macos=True)
+
+                pr_groups = {item["group"] for item in pr_plan["items"]}
+                self.assertEqual(pr_plan["selectionMode"], "diff")
+                self.assertEqual(pr_plan["comparisonBase"], first)
+                self.assertEqual(pr_plan["paths"], [pr_path])
+                self.assertNotIn("safetyPaths", pr_plan)
+                self.assertTrue(expected_groups <= pr_groups)
+                self.assertFalse(rust_container_groups & pr_groups)
+                self.assertEqual(bool(scope.WORKFLOW_GROUPS["gui"] & pr_groups), expects_gui)
+
+                # merge_group 严格按精确 base_sha..head_sha 判定：包含 Rust 提交时必须触发完整 Rust/容器。
+                event.write_text(json.dumps({"merge_group": {"base_sha": base, "head_sha": merge}}))
+                with patch.dict(os.environ, {**env, "GITHUB_EVENT_NAME": "merge_group"}):
+                    mq_with_rust = scope.repository_plan(root, local_macos=True)
+                self.assertTrue(
+                    rust_container_groups <= {item["group"] for item in mq_with_rust["items"]}
+                )
+                self.assertEqual(mq_with_rust["paths"], sorted([pr_path, "core/engine/src/lib.rs"]))
+
+                # merge_group 精确范围为 first..merge（仅非 Rust 改动）时同样不触发 Rust/容器。
+                event.write_text(
+                    json.dumps({"merge_group": {"base_sha": first, "head_sha": merge}})
+                )
+                with patch.dict(os.environ, {**env, "GITHUB_EVENT_NAME": "merge_group"}):
+                    mq_non_rust = scope.repository_plan(root, local_macos=True)
+                self.assertFalse(
+                    rust_container_groups & {item["group"] for item in mq_non_rust["items"]}
+                )
+                self.assertEqual(mq_non_rust["paths"], [pr_path])
+
+                # firstParent 不可用或非两父合并提交时必须 fail-closed 到全量检查。
+                event.write_text(json.dumps(pr_payload))
+                real_changed_paths = scope.changed_paths
+                calls = []
+
+                def fail_first_parent_diff(repo_root, ref):
+                    calls.append(ref)
+                    if ref == first:
+                        raise subprocess.CalledProcessError(128, ["git", "diff", ref])
+                    return real_changed_paths(repo_root, ref)
+
+                with (
+                    patch.dict(os.environ, env),
+                    patch.object(scope, "changed_paths", side_effect=fail_first_parent_diff),
+                ):
+                    missing_parent_plan = scope.repository_plan(root, local_macos=True)
+                self.assertEqual(missing_parent_plan["selectionMode"], "error-fallback")
+                self.assertIn("selectionFallback", missing_parent_plan)
+                self.assertEqual(
+                    missing_parent_plan["source"]["prComparison"]["fallbackReason"],
+                    "comparison-unavailable",
+                )
+                self.assertTrue(
+                    rust_container_groups
+                    <= {item["group"] for item in missing_parent_plan["items"]}
+                )
+
+                # 单父非合并检出（缺少第一父合并基线）同样 fail-closed。
+                scope.git(root, "checkout", "--quiet", "--detach", head)
+                with patch.dict(os.environ, {**env, "GITHUB_SHA": head}):
+                    unmerged_plan = scope.repository_plan(root, local_macos=True)
+                self.assertEqual(unmerged_plan["selectionMode"], "conservative-full")
+                self.assertEqual(
+                    unmerged_plan["source"]["prComparison"]["fallbackReason"],
+                    "pr-parents-mismatch",
+                )
+                self.assertTrue(
+                    rust_container_groups <= {item["group"] for item in unmerged_plan["items"]}
+                )
+
+        # PR 自身修改工作流/安全检查文件时，即使基线陈旧也必须保留完整门禁与 gate-change 阻断。
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._init_temp_repo(Path(directory) / "repo")
+            event = Path(directory) / "event.json"
+            base = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            scope.git(root, "checkout", "-qb", "wf-change")
+            wf = root / ".github/workflows/ci.yml"
+            wf.parent.mkdir(parents=True, exist_ok=True)
+            wf.write_text("name: Verify\n")
+            scope.git(root, "add", ".github/workflows/ci.yml")
+            scope.git(root, "commit", "-qm", "edit workflow")
+            head = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            scope.git(root, "checkout", "-q", "main")
+            (root / "docs/features.md").parent.mkdir(parents=True, exist_ok=True)
+            (root / "docs/features.md").write_text("# Docs\n")
+            scope.git(root, "add", "docs/features.md")
+            scope.git(root, "commit", "-qm", "main docs")
+            first = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            scope.git(root, "remote", "add", "origin", "https://github.com/owner/repo.git")
+            scope.git(root, "update-ref", "refs/remotes/origin/main", first)
+            scope.git(root, "merge", "--no-ff", "-qm", "test merge", head)
+            merge = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            event.write_text(
+                json.dumps(
+                    {
+                        "pull_request": {
+                            "number": 42,
+                            "base": {
+                                "sha": base,
+                                "ref": "main",
+                                "repo": {"full_name": "owner/repo"},
+                            },
+                            "head": {"sha": head},
+                        }
+                    }
+                )
+            )
+            with patch.dict(os.environ, self.pr_environment(event, merge)):
+                wf_plan = scope.repository_plan(root, merge_queue_all_macos=True)
+            self.assertEqual(wf_plan["paths"], [".github/workflows/ci.yml"])
+            self.assertEqual(wf_plan["tiering"]["fallbackReason"], "gate-change")
+            self.assertTrue(rust_container_groups <= {item["group"] for item in wf_plan["items"]})
 
     def test_queue_detail_must_explicitly_prove_no_bypass_for_exact_main(self):
         raw = json.dumps(self.queue_rules())

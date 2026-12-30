@@ -55,7 +55,7 @@ jobs:
       container: ${{ steps.plan.outputs.container }}
       container_full: ${{ steps.plan.outputs.container_full }}
       audit: ${{ steps.plan.outputs.audit }}
-      pr_audit: ${{ steps.plan.outputs.pr_audit }}
+      advisory_audit: ${{ steps.plan.outputs.advisory_audit }}
       plan_hash: ${{ steps.plan.outputs.plan_hash }}
       input_hash: ${{ steps.plan.outputs.input_hash }}
       comparison_base: ${{ steps.plan.outputs.comparison_base }}
@@ -1334,10 +1334,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000 --include-closed-prs
 
-  pr-advisories:
-    name: PR dependency advisories (non-blocking)
+  advisories:
+    name: Dependency advisories (non-blocking)
     needs: plan
-    if: github.event_name == 'pull_request' && needs.plan.outputs.pr_audit == 'true'
+    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') && needs.plan.outputs.advisory_audit == 'true'
     uses: ./.github/workflows/dependency-audit.yml
 
   dependencies:
