@@ -139,10 +139,15 @@ def needs_nsh_visual(changed: list[str]) -> bool:
     return False
 
 
+def _verification_env(overrides: dict[str, str] | None = None) -> dict[str, str]:
+    return {**os.environ, **(overrides or {}), "GIT_TRACE2_EVENT": "0"}
+
+
 def _git_lines(root: Path, *args: str) -> list[str]:
     proc = subprocess.run(
         ["git", *args],
         cwd=root,
+        env=_verification_env(),
         text=True,
         capture_output=True,
         check=False,
@@ -157,8 +162,13 @@ def _git_lines(root: Path, *args: str) -> list[str]:
 
 
 def detect_default_base(root: Path) -> str | None:
+    env = _verification_env()
     configured = subprocess.run(
-        ["git", "config", "--get", "areal.ciBase"], cwd=root, text=True, capture_output=True
+        ["git", "config", "--get", "areal.ciBase"],
+        cwd=root,
+        env=env,
+        text=True,
+        capture_output=True,
     )
     ci_base = (configured.stdout or "").strip() if configured.returncode == 0 else None
     for ref in (ci_base, "@{upstream}", "origin/main", "upstream-readonly/main", "main"):
@@ -167,6 +177,7 @@ def detect_default_base(root: Path) -> str | None:
         proc = subprocess.run(
             ["git", "rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}"],
             cwd=root,
+            env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
@@ -731,7 +742,7 @@ def main(argv: list[str] | None = None) -> int:
 
     for step in steps:
         cmd = [str(part) for part in step["cmd"]]
-        env = {**os.environ, **step.get("env", {}), "GIT_TRACE2_EVENT": "0"}
+        env = _verification_env(step.get("env"))
         print(f"[pre-review] {step['id']}: {' '.join(cmd)}", flush=True)
         result = subprocess.run(cmd, cwd=ROOT, env=env, check=False)
         if result.returncode != 0:
