@@ -1,5 +1,5 @@
 import { permissionLabelText } from "../../chat/composer/uiHelpers";
-import { statusText, tr } from "../../../shared/i18n";
+import { displayThreadTitle, statusText, tr } from "../../../shared/i18n";
 import { Text, View, cleanup, colorScheme, effect, signal } from "nsh";
 import {
   AlertDialog,
@@ -652,6 +652,12 @@ type SessionInspectPayload = {
   };
 };
 
+function formatSessionTargetLabel(projectName: string, threadTitle: string): string {
+  const cleanTitle = displayThreadTitle(threadTitle).replace(/\s+/g, " ").trim();
+  const full = `${projectName} / ${cleanTitle}`;
+  return full.length > 64 ? `${full.slice(0, 63).trimEnd()}…` : full;
+}
+
 export function SessionConfigPage(props: {
   ctx: SharedSettingsPageContext;
   projects: () => readonly NativeSettingsProjectItem[];
@@ -665,7 +671,7 @@ export function SessionConfigPage(props: {
         serviceGeneration: activeServiceGeneration(project),
         alias: project.alias,
         threadId: thread.threadId,
-        label: `${project.name} / ${thread.title}`,
+        label: formatSessionTargetLabel(project.name, thread.title),
       })),
     );
 
@@ -942,22 +948,25 @@ export function SessionConfigPage(props: {
                 testID="settings.session.target"
                 title={props.ctx.copy().session.targetTitle}
                 control={
-                  <Select
-                    testID="settings.session.target.select"
-                    size="sm"
-                    value={effectiveKey()}
-                    items={targets().map((t) => ({ value: t.key, title: t.label }))}
-                    onChange={(e) => {
-                      if (e.value && e.value !== effectiveKey()) {
-                        errorText.set("");
-                        savedNotice.set("");
-                        roundsInput.set(null);
-                        tempInput.set(null);
-                        maxTokensInput.set(null);
-                        selectedKey.set(e.value);
-                      }
-                    }}
-                  />
+                  <View class="w-[360px] max-w-full min-w-0">
+                    <Select
+                      testID="settings.session.target.select"
+                      class="w-full min-w-0"
+                      size="sm"
+                      value={effectiveKey()}
+                      items={targets().map((t) => ({ value: t.key, title: t.label }))}
+                      onChange={(e) => {
+                        if (e.value && e.value !== effectiveKey()) {
+                          errorText.set("");
+                          savedNotice.set("");
+                          roundsInput.set(null);
+                          tempInput.set(null);
+                          maxTokensInput.set(null);
+                          selectedKey.set(e.value);
+                        }
+                      }}
+                    />
+                  </View>
                 }
               />
               {() => {

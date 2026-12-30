@@ -73,6 +73,8 @@ export function ReviewPane(
     close: () => void;
     targetReview?: StreamReviewTarget | null | (() => StreamReviewTarget | null);
     onSendComments?: (batch: ReviewBatch) => boolean;
+    /** 当前会话是否已完成 Host 订阅；未就绪前不派发 workspace review，避免切换/分叉瞬间误报 Changes unavailable。 */
+    threadReady?: () => boolean;
   },
 ) {
   const tree = signal<TreeScope>("unstaged");
@@ -173,7 +175,9 @@ export function ReviewPane(
 
   const readTargetReview = (): StreamReviewTarget | null | undefined =>
     typeof props.targetReview === "function" ? props.targetReview() : props.targetReview;
+  const isThreadReady = () => (props.threadReady ? props.threadReady() : true);
   let lastTargetRequestId = -1;
+  let startedLoad = false;
 
   async function load(turnId?: string, confirmation = "", preferredPath?: string) {
     receipt.set(confirmation);
@@ -225,6 +229,10 @@ export function ReviewPane(
       );
     } catch {
       if (id === epoch) {
+        if (!isThreadReady()) {
+          startedLoad = false;
+          return;
+        }
         loading.set(false);
         errorText.set("Review unavailable or stale. Refresh to retry.");
         status.set("Review unavailable or stale. Refresh to retry.");
@@ -254,17 +262,26 @@ export function ReviewPane(
     }
   }
 
-  const initialTarget = untracked(readTargetReview);
-  if (initialTarget) {
-    lastTargetRequestId = initialTarget.requestId;
-    void load(initialTarget.turnId, "", initialTarget.path);
-  } else {
-    void load();
-  }
+  effect(() => {
+    if (!isThreadReady()) return;
+    untracked(() => {
+      if (startedLoad) return;
+      startedLoad = true;
+      const pending = readTargetReview();
+      if (pending) {
+        lastTargetRequestId = pending.requestId;
+        void load(pending.turnId, "", pending.path);
+      } else {
+        void load();
+      }
+    });
+  });
 
   effect(() => {
     const next = readTargetReview();
     if (!next || next.requestId === lastTargetRequestId) return;
+    if (!untracked(isThreadReady)) return;
+    startedLoad = true;
     lastTargetRequestId = next.requestId;
     untracked(() => {
       void load(next.turnId, "", next.path);

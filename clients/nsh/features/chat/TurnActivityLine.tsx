@@ -1,4 +1,4 @@
-import { statusText, tr } from "../../shared/i18n";
+import { interruptionLabel, statusText, tr } from "../../shared/i18n";
 import { Scroll, Text, View, colorScheme } from "nsh";
 import { Icon } from "nsh-icon";
 import {
@@ -143,7 +143,7 @@ export function TurnActivityLine(props: TurnActivityLineProps) {
                 ) : null}
 
                 {activity.interruption ? (
-                  <Badge variant="outline">{tr("Interrupted · {0}", activity.interruption)}</Badge>
+                  <Badge variant="outline">{tr("Interrupted · {0}", interruptionLabel(activity.interruption))}</Badge>
                 ) : null}
 
               </View>

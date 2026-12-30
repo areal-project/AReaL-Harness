@@ -3,7 +3,14 @@ import { Button as BaseButton, Input } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import { Icon } from "nsh-icon";
 import { ArrowUp, Check, ChevronDown, FolderPlus, Plus, ShieldCheck, X } from "nsh-icon-lucide";
-import { Button, DropdownMenu, DropdownMenuItem, Spinner } from "nsh-longbridge";
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  Spinner,
+} from "nsh-longbridge";
 import { statusText, tr } from "../../shared/i18n";
 import {
   BREAKPOINTS,
@@ -20,8 +27,20 @@ import { isPlainRecord } from "../../shared/hostRpcError";
 import { modelAvailable, resolveDraftModel, type NewConversationCatalog } from "./composer/catalog";
 import type { Model, ShellHostAdapter, Upload } from "./types";
 
-type Choice = Model & { label: string };
+type Choice = Model & { label: string; providerName?: string };
 type CatalogState = "loading" | "error" | (NewConversationCatalog & { choices: Choice[] });
+
+const INTERNAL_PROVIDER_ID_RE = /^(?:(?:app|prov|provider)_[a-f0-9]{8,}|[a-f0-9]{8}-[a-f0-9-]{27,}|[a-f0-9]{16,})$/i;
+
+export function formatProjectlessProviderName(providerId: string, providerName?: string): string {
+  const named = providerName?.trim();
+  if (named) return named;
+  if (INTERNAL_PROVIDER_ID_RE.test(providerId)) return "";
+  if (providerId === "areal_openai" || providerId === "openai") return "OpenAI";
+  if (providerId === "anthropic") return "Anthropic";
+  if (providerId === "google_gemini" || providerId === "gemini") return "Google Gemini";
+  return providerId;
+}
 
 function rememberedModel(raw: unknown): NewConversationCatalog["lastAcceptedModel"] {
   if (raw == null) return null;
@@ -126,7 +145,13 @@ export function ProjectlessEmptyComposer(props: {
         rows.push(item);
         if (row.providerId && modelAvailable(item)) {
           const label = typeof row.displayName === "string" ? row.displayName.trim() : "";
-          choices.push({ providerId: row.providerId, modelId: row.modelId, label: label || row.modelId });
+          const providerName = typeof row.providerName === "string" ? row.providerName.trim() : "";
+          choices.push({
+            providerId: row.providerId,
+            modelId: row.modelId,
+            label: label || row.modelId,
+            providerName: formatProjectlessProviderName(row.providerId, providerName) || undefined,
+          });
         }
       }
       catalog.set({ models: rows, choices, lastAcceptedModel: rememberedModel(raw.lastAcceptedModel) });
@@ -481,17 +506,24 @@ export function ProjectlessEmptyComposer(props: {
                       </Button>
                     }
                   >
-                    {models().map((model) => (
-                      <DropdownMenuItem
-                        testID={"projectless.model." + model.providerId + "." + model.modelId}
-                        onSelect={() => {
-                          const { effort } = resolveDraftModel(loaded(), { model, effort: value().effort });
-                          change({ model: { providerId: model.providerId, modelId: model.modelId }, effort });
-                        }}
-                      >
-                        {model.label + " · " + model.providerId}
-                      </DropdownMenuItem>
-                    ))}
+                    <DropdownMenuRadioGroup
+                      value={selected() ? `${selected()!.providerId}\0${selected()!.modelId}` : ""}
+                      onChange={(e) => {
+                        const hit = models().find((m) => `${m.providerId}\0${m.modelId}` === e.value);
+                        if (!hit) return;
+                        const { effort } = resolveDraftModel(loaded(), { model: hit, effort: value().effort });
+                        change({ model: { providerId: hit.providerId, modelId: hit.modelId }, effort });
+                      }}
+                    >
+                      {models().map((model) => (
+                        <DropdownMenuRadioItem
+                          value={`${model.providerId}\0${model.modelId}`}
+                          testID={"projectless.model." + model.providerId + "." + model.modelId}
+                        >
+                          {model.providerName ? `${model.label} · ${model.providerName}` : model.label}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
                   </DropdownMenu>
                 ) : null
               }

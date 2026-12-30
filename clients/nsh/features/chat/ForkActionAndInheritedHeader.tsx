@@ -1,4 +1,4 @@
-import { statusText, tr } from "../../shared/i18n";
+import { displayThreadTitle, statusText, tr } from "../../shared/i18n";
 import { MarkdownDocument } from "areal-nsh-native";
 import { Text, View, colorScheme, signal } from "nsh";
 import {
@@ -321,7 +321,7 @@ export function InheritedTurnsHeader(props: InheritedTurnsHeaderProps) {
                           labelClass="truncate"
                         >
                           <Icon icon={GitBranch} size={11} class={iconClassFor(scheme, "muted")} />
-                          {tr("From {0}", originLabel)}
+                          {tr("From {0}", displayThreadTitle(originLabel))}
                         </Badge>
                       ) : null}
                       <Badge variant="secondary" testID="chat.inherited.readonlyBadge">

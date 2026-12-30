@@ -1,4 +1,4 @@
-import { tr } from "../../shared/i18n";
+import { displayThreadTitle, tr } from "../../shared/i18n";
 import { SessionBridge } from "areal-nsh-native";
 import { computeProjectLabels, isTemporaryProjectLeaf } from "./projectLabels";
 export type Target = { projectId: string; threadId: string };
@@ -85,8 +85,9 @@ export function projectIndex(projects: ShellProjectRow[], navigation: Navigation
           const target = { projectId: project.projectId, threadId: summary.id };
           const key = owner.id + ":" + summary.id;
           const info = nav?.threads?.[key];
-          const title =
+          const rawTitle =
             info?.title?.trim() || summary.name?.trim() || summary.preview?.trim() || tr("New conversation");
+          const title = displayThreadTitle(rawTitle);
           return {
             target,
             id: keyOf(target),

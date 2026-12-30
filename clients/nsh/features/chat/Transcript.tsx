@@ -1566,6 +1566,8 @@ export function Transcript(props: {
                       );
                     }
                     if (loadedView.kind === "agentMessage") {
+                      const hasLoadedText = loadedView.text.trim().length > 0;
+                      if (!hasLoadedText) return null;
                       return (
                         <View testID={`deferred.loaded.${r.key}`} style={{ width: "100%", gap: 4 }}>
                           <TextView
@@ -1848,6 +1850,7 @@ export function Transcript(props: {
                 }
 
                 if (view.kind === "agentMessage") {
+                  if (row().text.trim().length === 0) return null;
                   const adv = props.advanced;
                   const durationLabel = formatDurationMs(
                     r.turn?.durationMs ??

@@ -65,8 +65,14 @@ export function resolveDraftModel(
     ? { model: draft.model, modelId: draft.model.modelId, reasoningEffort: draft.effort }
     : last;
   // 共享选择器允许展示检查中的模型。NSH 只用可发送项参与匹配，另保留草稿中的原始选择。
+  // 无显式偏好时优先 config.toml 标记的 isDefault 默认模型，避免盲选首项。
   const ready = catalog !== null;
-  const models = (catalog?.models ?? []).filter(modelAvailable).map(row => ({
+  const availableRows = (catalog?.models ?? []).filter(modelAvailable);
+  const orderedRows = [
+    ...availableRows.filter((row) => row.isDefault === true),
+    ...availableRows.filter((row) => row.isDefault !== true),
+  ];
+  const models = orderedRows.map(row => ({
     providerId: row.providerId,
     modelId: row.modelId,
     capabilities: { reasoningEffortOptions: allowedEfforts(row) },
