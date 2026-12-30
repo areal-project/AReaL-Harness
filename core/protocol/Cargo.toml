@@ -5,6 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+# 合并集成测试为单入口二进制，避免每个测试文件重复链接。
+autotests = false
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
 
 [features]
 # 引擎在运行时仅为定时任务的输入生成 schema。

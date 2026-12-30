@@ -5,24 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-# 公共边界用例共用一个入口，避免每个模块单独链接 Host。
+# 合并集成测试为单入口二进制，避免每个测试文件重复链接。
 autotests = false
 
 [[test]]
-name = "host_protocol_conformance"
-path = "tests/host_protocol_conformance.rs"
-
-[[test]]
-name = "lifecycle_contract_vectors"
-path = "tests/lifecycle_contract_vectors.rs"
-
-[[test]]
-name = "native_desktop"
-path = "tests/native_desktop.rs"
-
-[[test]]
-name = "uuid_contract_vectors"
-path = "tests/uuid_contract_vectors.rs"
+name = "integration"
+path = "tests/integration.rs"
 
 [dependencies]
 areal-http.workspace = true

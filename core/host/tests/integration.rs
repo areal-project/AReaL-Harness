@@ -1,4 +1,8 @@
-//! Host 公开边界的聚合入口。保留原测试全名，供精确筛选和子进程调用。
+//! Host 集成测试入口。保留进程测试的全名，供子进程精确调用。
+mod host_protocol_conformance;
+mod lifecycle_contract_vectors;
+mod uuid_contract_vectors;
+
 #[path = "host_boundary/history_snapshot"]
 mod history_snapshot {
     mod tests;
