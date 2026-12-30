@@ -66,7 +66,8 @@ export type ScheduleInspectorPaneProps = {
   onTogglePause: (task: NormalizedScheduleTask) => void;
   onRequestDelete: (task: NormalizedScheduleTask) => void;
   onResumeProjectScheduling: (projectId: string) => void;
-  onOpenThread: (projectId: string, threadId: string, runId?: string) => void;
+  onOpenThread: (runId: string) => void;
+  canResolveRun: boolean;
   onReadInternalHistory: (taskId: string, runId: string) => Promise<string[]>;
 };
 
@@ -401,13 +402,7 @@ export function ScheduleInspectorPane(props: ScheduleInspectorPaneProps) {
                               testID="tasks.inspector.openChat"
                               disabled={!props.connected}
                               class="self-start px-1.5 -ml-1.5"
-                              onPress={() =>
-                                props.onOpenThread(
-                                  task.projectId,
-                                  latestThreadRun.threadId!,
-                                  latestThreadRun.runId,
-                                )
-                              }
+                              onPress={() => props.onOpenThread(latestThreadRun.runId)}
                             >
                               <View class="flex-row items-center gap-1">
                                 <Text class="text-[13px] text-muted-foreground">
@@ -438,6 +433,7 @@ export function ScheduleInspectorPane(props: ScheduleInspectorPaneProps) {
                             locale={props.locale}
                             connected={props.connected}
                             onOpenThread={props.onOpenThread}
+                            canResolveRun={props.canResolveRun}
                             onReadInternalHistory={props.onReadInternalHistory}
                           />
                         </View>

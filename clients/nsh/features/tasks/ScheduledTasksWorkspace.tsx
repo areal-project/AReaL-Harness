@@ -36,7 +36,7 @@ import {
   hasHostSchedules,
   recoveryNoticeKey,
 } from "./schedulesStore";
-import type { NativeTaskProjectRef, NativeTaskRunJumpOutcome } from "./tasksController";
+import { resolveNativeTaskRunJump, type NativeTaskProjectRef, type NativeTaskRunJumpOutcome } from "./tasksController";
 
 export type ScheduledTasksWorkspaceProps = {
   host: ShellHostAdapter;
@@ -109,6 +109,7 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
   const store = createSchedulesStore({
     host: props.host,
     getProjects: scheduleProjects,
+    getNativeProject: (id) => props.projects.find((p) => p.projectId === id),
     initialSelectedTaskId: props.initial?.selectedTaskId,
     staticSnapshot: props.initial?.staticSnapshot,
   });
@@ -132,60 +133,26 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
     });
   }
 
+  let disposed = false;
   cleanup(() => {
+    disposed = true;
     store.dispose();
   });
 
-  const handleOpenThread = async (projectId: string, threadId: string, runId?: string) => {
-    const navEpoch = props.navigation.allocateNavEpoch();
-    let targetProjectId = projectId;
-    let targetThreadId = threadId;
-    let serviceGeneration = props.navigation.getLiveServiceGeneration(projectId) ?? "";
-
-    if (props.host.resolveTaskRunThread && runId && store.selectedTaskId()) {
-      const connId = props.host.connectionIdentity?.()?.connectionId ?? "";
-      try {
-        const resolved = await props.host.resolveTaskRunThread(
-          { sourceProjectId: projectId, taskId: store.selectedTaskId(), runId },
-          connId,
-        );
-        if (props.navigation.getCurrentNavEpoch() !== navEpoch) {
-          props.navigation.onJumpResolved?.({
-            outcome: "rejected_stale",
-            reason: "stale_navigation",
-          });
-          return;
-        }
-        if (resolved.kind === "inspectorOnly") {
-          props.navigation.onJumpResolved?.({
-            outcome: "inspector_only",
-            reason: resolved.reason,
-          });
-          return;
-        }
-        targetProjectId = resolved.projectId;
-        targetThreadId = resolved.threadId;
-        serviceGeneration = resolved.serviceGeneration;
-      } catch (cause) {
-        store.setFailure(cause instanceof Error ? cause.message : String(cause));
-        return;
-      }
-    }
-
-    const ok = await props.navigation.openResolvedThread({
-      projectId: targetProjectId,
-      serviceGeneration,
-      threadId: targetThreadId,
-      expectedNavEpoch: navEpoch,
+  const handleOpenThread = async (runId: string) => {
+    const task = store.detail();
+    const run = task?.runs.find((entry) => entry.runId === runId);
+    if (!task || !run || task.id !== store.selectedTaskId() || task.scopeKind !== "project") return;
+    const outcome = await resolveNativeTaskRunJump({
+      ...props.navigation,
+      host: props.host,
+      sourceProjectId: task.projectId,
+      taskId: task.id,
+      scheduleRun: run,
+      isDisposed: () => disposed,
     });
-    if (ok) {
-      props.navigation.onJumpResolved?.({
-        outcome: "navigated",
-        projectId: targetProjectId,
-        serviceGeneration,
-        threadId: targetThreadId,
-      });
-    }
+    if (!disposed && outcome.outcome === "rpc_error") store.setFailure(outcome.error);
+    props.navigation.onJumpResolved?.(outcome);
   };
 
   const runMutation = async (
@@ -456,9 +423,8 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
                   onResumeProjectScheduling={(pid) =>
                     void store.resumeProjectScheduling(pid)
                   }
-                  onOpenThread={(projectId, threadId, runId) =>
-                    void handleOpenThread(projectId, threadId, runId)
-                  }
+                  onOpenThread={(runId) => void handleOpenThread(runId)}
+                  canResolveRun={Boolean(props.host.resolveTaskRunThread)}
                   onReadInternalHistory={(taskId, runId) =>
                     store.readInternalRunHistory(taskId, runId)
                   }

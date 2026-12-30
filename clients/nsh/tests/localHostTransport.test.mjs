@@ -13,7 +13,7 @@ const hooks = registerHooks({
   resolve(name, context, next) {
     if (name === "areal-nsh-native" || name === "websocket" || name === "nsh") {
       const source =
-        "export class SessionBridge { static confirmSurfaceParent() { return true; } static releaseNativeParent() {} static async localSettings() { throw Error(this.failure); } sendReceipt() { return '{}'; } } export const Storage = {}, connect = undefined, signal = value => () => value";
+        "export class SessionBridge { static confirmSurfaceParent() { return true; } static releaseNativeParent() {} static async localSettings() { throw Error(this.failure); } sendReceipt() { return '{}'; } } export const Storage = {}, connect = undefined, signal = value => Object.assign(() => value, { set: next => { value = next; } })";
       return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(source) };
     }
     return next(name.startsWith(".") && !name.endsWith(".ts") ? name + ".ts" : name, context);
@@ -30,6 +30,8 @@ const { Session } = await import("../features/terminal/session");
 const { localizedStatus } = await import("../shared/i18n");
 const { SessionBridge } = await import("areal-nsh-native");
 const { DraftComposer } = await import("../features/chat/composer/draft");
+const { createSchedulesStore } = await import("../features/tasks/schedulesStore");
+const { resolveNativeTaskRunJump } = await import("../features/tasks/tasksController");
 hooks.deregister();
 
 const context = {
@@ -1249,4 +1251,81 @@ test("the first accepted turn can be stopped before session.open, with a schema-
   assert.equal(frames[0].commandId, commandId);
   assert.deepEqual(frames[0].context, context);
   assert.deepEqual(frames[0].params, { threadId: "new", expectedTurnId: "original" });
+});
+
+test("resume scheduling sends a source-aware connect command and adopts only a ready project", async t => {
+  const project = { projectId: "canonical", name: "App", alias: { sourceId: "source", projectId: "legacy" } };
+  const writes = [];
+  let suppressed = true;
+  let observed = true;
+  let response;
+  const { host } = await transport(t, {}, undefined, {
+    ...hello, writeMethods: [...hello.writeMethods, "desktop.command", "schedules.list"],
+  }, undefined, undefined, frame => {
+    if (frame.method === "desktop.command") {
+      writes.push(frame.params);
+      if (response.state === "ready" && response.projectId === project.projectId) suppressed = false;
+      return response;
+    }
+    if (frame.method === "shell.subscribe") return {
+      ...connection, subscriptionId: "shell", snapshot: {
+        projects: [{ projectId: project.projectId, scheduleActivationSuppressed: suppressed }],
+      },
+    };
+    if (frame.method === "schedules.list") return { tasks: [], warnings: [] };
+  });
+  await host.subscribeShell(frame => { observed = frame.snapshot.projects[0].scheduleActivationSuppressed; });
+  const store = createSchedulesStore({
+    host, getProjects: () => [{ id: project.projectId }], getNativeProject: id => id === project.projectId ? project : undefined,
+  });
+  t.after(() => store.dispose());
+  for (response of [
+    { projectId: "canonical", state: "pending", reason: "activationIncomplete" },
+    { projectId: "canonical", state: "blocked", reason: "unavailable" },
+    { projectId: "other", state: "ready" },
+    { projectId: "canonical", state: "ready", serviceGeneration: "svc" },
+  ]) {
+    await store.resumeProjectScheduling(project.projectId);
+    assert.deepEqual(writes.at(-1), {
+      command: "connect", sourceId: "source", request: { projectId: "legacy", resumeScheduling: true },
+    });
+    assert.equal(Boolean(store.failure()), suppressed);
+    assert.equal(observed, suppressed);
+  }
+  assert.equal(writes.length, 4);
+  assert.equal(observed, false);
+});
+
+test("Host schedule run with a thread bypasses the Core taskRun resolver", async t => {
+  const taskId = "88f50183-6096-4267-9376-9bed2897930f";
+  const calls = [];
+  const { host } = await transport(t, {}, undefined, {
+    ...hello, writeMethods: [...hello.writeMethods, "manage.read", "schedules.read"],
+  }, undefined, undefined, frame => {
+    if (frame.method === "schedules.read") return {
+      task: { taskId, projectId: "canonical", runs: [{ runId: "run-1", threadId: "run-thread" }] },
+    };
+    if (frame.method === "manage.read") {
+      calls.push(frame.params);
+      return {};
+    }
+  });
+  const { task } = await host.schedules.call("schedules.read", { taskId });
+  const opened = [];
+  const input = {
+    host, sourceProjectId: task.projectId, taskId, scheduleRun: task.runs[0],
+    allocateNavEpoch: () => 5, getCurrentNavEpoch: () => 5, isDisposed: () => false,
+    getLiveServiceGeneration: id => id === "canonical" ? "svc" : null,
+    openResolvedThread: async target => { opened.push(target); return true; },
+  };
+  assert.equal((await resolveNativeTaskRunJump(input)).outcome, "navigated");
+  assert.deepEqual(opened, [{
+    projectId: "canonical", threadId: "run-thread", serviceGeneration: "svc", expectedNavEpoch: 5,
+  }]);
+  assert.equal((await resolveNativeTaskRunJump({ ...input, getLiveServiceGeneration: () => null })).outcome, "rejected_stale");
+  assert.equal((await resolveNativeTaskRunJump({ ...input, getCurrentNavEpoch: () => 6 })).outcome, "rejected_stale");
+  assert.equal(opened.length, 1);
+  assert.deepEqual(calls, []);
+  await resolveNativeTaskRunJump({ ...input, scheduleRun: { runId: "legacy-run", threadId: null } });
+  assert.deepEqual(calls, [{ operation: "taskRun", projectId: "canonical", taskId, runId: "legacy-run" }]);
 });

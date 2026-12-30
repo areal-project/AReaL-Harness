@@ -4,6 +4,7 @@ export { watchSchedules } from "./hostSchedules";
 import { isOlderManagementHost } from "../../shared/managementHost";
 import { taskRunsPage } from "./details";
 import type {
+  ScheduleRunRecord,
   WorkbenchManagedTask,
   WorkbenchManagedTaskRun,
 } from "../../../client-ts/generated/host-protocol";
@@ -940,17 +941,13 @@ export async function mutateNativeTask(params: {
   }
 }
 
-/**
- * 原生 Tasks 点击运行回跳 Chat（复用 R5b 统一 navEpoch + 权威 resolveTaskRunThread + serviceGeneration 守卫）：
- * - 严格按源对象定位键（sourceProjectId, taskId, runId）调用 Host 只读 resolveTaskRunThread；
- * - 跨 await 强制复验 navEpoch、父连接与项目代次，任何迟到响应立即丢弃为 rejected_stale；
- * - 若 Host 返回 inspectorOnly，留在原生 Tasks 并返回 inspector_only 交由 TaskDetailSheet 展示。
- */
+// Host schedules bind a project and a thread directly. Only legacy runs need a Core lookup.
 export async function resolveNativeTaskRunJump(params: {
   host: ShellHostAdapter;
   sourceProjectId: string;
   taskId: string;
   run?: NativeTaskRunItem;
+  scheduleRun?: Pick<ScheduleRunRecord, "runId" | "threadId">;
   allocateNavEpoch: () => number;
   getCurrentNavEpoch: () => number;
   isDisposed: () => boolean;
@@ -963,26 +960,34 @@ export async function resolveNativeTaskRunJump(params: {
   }) => Promise<boolean>;
 }): Promise<NativeTaskRunJumpOutcome> {
   const startIdentity = params.host.connectionIdentity?.();
-  if (params.isDisposed() || !startIdentity || !params.host.resolveTaskRunThread) {
+  if (params.isDisposed() || !startIdentity) {
     return { outcome: "rpc_error", error: "resolveTaskRunThread unavailable" };
   }
   const expectedNavEpoch = params.allocateNavEpoch();
 
   let resolution: HostThreadResolution;
-  try {
-    resolution = await params.host.resolveTaskRunThread(
-      {
-        sourceProjectId: params.sourceProjectId,
-        taskId: params.taskId,
-        ...(params.run?.id ? { runId: params.run.id } : {}),
-      },
-      startIdentity.connectionId,
-    );
-  } catch (error) {
-    return {
-      outcome: "rpc_error",
-      error: error instanceof Error ? error.message : String(error),
+  if (params.scheduleRun?.threadId) {
+    const serviceGeneration = params.getLiveServiceGeneration(params.sourceProjectId);
+    if (!serviceGeneration) return { outcome: "rejected_stale", reason: "service_generation_mismatch" };
+    resolution = {
+      kind: "coreThread",
+      projectId: params.sourceProjectId,
+      threadId: params.scheduleRun.threadId,
+      serviceGeneration,
     };
+  } else {
+    if (!params.host.resolveTaskRunThread) {
+      return { outcome: "rpc_error", error: "resolveTaskRunThread unavailable" };
+    }
+    const runId = params.scheduleRun?.runId ?? params.run?.id;
+    try {
+      resolution = await params.host.resolveTaskRunThread(
+        { sourceProjectId: params.sourceProjectId, taskId: params.taskId, ...(runId ? { runId } : {}) },
+        startIdentity.connectionId,
+      );
+    } catch (error) {
+      return { outcome: "rpc_error", error: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   const afterIdentity = params.host.connectionIdentity?.();

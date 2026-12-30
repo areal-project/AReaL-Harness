@@ -43,7 +43,8 @@ export type ScheduleRunHistoryProps = {
   task: NormalizedScheduleTask;
   locale: SettingsLocale;
   connected: boolean;
-  onOpenThread: (projectId: string, threadId: string, runId?: string) => void;
+  onOpenThread: (runId: string) => void;
+  canResolveRun: boolean;
   onReadInternalHistory: (taskId: string, runId: string) => Promise<string[]>;
 };
 
@@ -86,7 +87,9 @@ export function ScheduleRunHistory(props: ScheduleRunHistoryProps) {
         const runs = [...props.task.runs].reverse();
         const zone = scheduleTimeZone(props.task);
         const isGlobal = props.task.scopeKind === "global_internal";
-        const hasThreadAction = !isGlobal && runs.some((entry) => Boolean(entry.threadId));
+        const hasTarget = (run: (typeof runs)[number]) =>
+          Boolean(run.threadId || (props.canResolveRun && run.status === "completed"));
+        const hasThreadAction = !isGlobal && runs.some(hasTarget);
 
         if (!runs.length) {
           return (
@@ -110,7 +113,7 @@ export function ScheduleRunHistory(props: ScheduleRunHistoryProps) {
                 typeof run.summary === "string" && run.summary.trim()
                   ? run.summary.trim()
                   : status.label;
-              const canOpenProjectThread = Boolean(run.threadId && !isGlobal && props.connected);
+              const canOpenProjectThread = hasTarget(run) && !isGlobal && props.connected;
               const actionLabel =
                 run.status === "running" ? copy.viewCurrentRun : copy.viewConversation;
               const internalState = internalStates()[run.runId];
@@ -142,7 +145,7 @@ export function ScheduleRunHistory(props: ScheduleRunHistoryProps) {
                   ) : null}
                   {hasThreadAction ? (
                     <View class="w-[82px] shrink-0 flex-row items-center justify-end gap-1">
-                      {run.threadId ? (
+                      {hasTarget(run) ? (
                         <>
                           <Text class="text-[12.5px] text-muted-foreground">{actionLabel}</Text>
                           <Icon
@@ -159,16 +162,14 @@ export function ScheduleRunHistory(props: ScheduleRunHistoryProps) {
 
               return (
                 <View testID={`tasks.run.${run.runId}`} class="flex-col">
-                  {canOpenProjectThread && run.threadId ? (
+                  {canOpenProjectThread ? (
                     <Button
                       variant="ghost"
                       size="sm"
                       testID={`tasks.run.open.${run.runId}`}
                       accessibilityLabel={`${timestamp} ${summaryText} ${actionLabel}`}
                       class="w-full px-2 -mx-2 rounded-md justify-start h-auto"
-                      onPress={() =>
-                        props.onOpenThread(props.task.projectId, run.threadId!, run.runId)
-                      }
+                      onPress={() => props.onOpenThread(run.runId)}
                     >
                       {rowInner}
                     </Button>

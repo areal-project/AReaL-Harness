@@ -13,12 +13,14 @@ import {
 } from "../../../client-ts/src/schedules/index.ts";
 import type { ScheduleApi, ShellHostAdapter } from "../chat/types";
 import {
+  type NativeTaskProjectRef,
   beginScheduleCreate,
   checkPendingTaskCreateReceipt,
   getPendingTaskCreate,
   resolvePendingTaskCreateHostKey,
   subscribePendingTaskCreate,
 } from "./tasksController";
+import { connectProjectScheduling } from "./catalog";
 
 export const RECOVERY_DISMISSAL_STORAGE_KEY = "areal-dismissed-schedules-recovery";
 
@@ -145,6 +147,7 @@ export function recoveryNoticeKey(notice: SchedulesRecoveryNotice | undefined): 
 export type SchedulesStoreOptions = {
   host: ShellHostAdapter;
   getProjects: () => readonly ScheduleProjectRef[];
+  getNativeProject: (id: string) => NativeTaskProjectRef | undefined;
   initialSelectedTaskId?: string | null;
   staticSnapshot?: {
     tasks: readonly ScheduleRecord[];
@@ -455,24 +458,17 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
     resumingProjectId.set(projectId);
     failure.set("");
     try {
-      if (options.host.workbenchWrite) {
-        await options.host.workbenchWrite(
-          "desktop.command",
-          { operation: "connect", projectId, resumeScheduling: true },
-          {
-            commandId: crypto.randomUUID(),
-            expectedConnectionId: options.host.connectionIdentity?.()?.connectionId,
-          },
-        );
-      } else if (options.host.activateProject) {
-        await options.host.activateProject(projectId);
-      } else {
-        throw new Error("Project scheduling resume unavailable on this Host");
+      const project = options.getNativeProject(projectId);
+      if (!project) throw Error("Project unavailable");
+      const response = await connectProjectScheduling(options.host, project);
+      if (disposed) return;
+      if (response.state !== "ready") {
+        throw Error(response.reason || response.state);
       }
-      await refreshListAndDetail();
+      await options.host.refreshShell?.();
+      if (!disposed) await refreshListAndDetail();
     } catch (cause) {
       if (!disposed) failure.set(errorMessageOf(cause));
-      throw cause;
     } finally {
       if (!disposed) resumingProjectId.set("");
     }
