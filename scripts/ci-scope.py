@@ -1227,6 +1227,66 @@ def is_main_cache_warm_item(item):
     return item["group"] in MAIN_CACHE_WARM_GROUPS or item["id"] in MAIN_CACHE_WARM_ITEM_IDS
 
 
+def merge_group_active_items(
+    paths,
+    source,
+    manifest,
+    *,
+    selection_mode="diff",
+    comparison_base=_UNSET,
+    root=ROOT,
+):
+    """计算相同差异在 merge_group（local_macos=True）下必然活跃执行的检查映射。"""
+    mg_source = {key: value for key, value in source.items() if key != "prComparison"}
+    mg_plan = build_plan(
+        sorted(set(paths)),
+        mg_source,
+        manifest,
+        selection_mode=selection_mode,
+        comparison_base=comparison_base,
+        merge_queue_tiering=False,
+        queue_governance=None,
+        root=root,
+        trusted_pr=False,
+        same_repo_pr=False,
+        require_native=False,
+        safety_paths=None,
+    )
+    omitted = set(ALL_MACOS_GROUPS) | {"audit"}
+    return {item["id"]: item for item in mg_plan["items"] if item["group"] not in omitted}
+
+
+def deferred_items_covered_by_merge_group(
+    deferrable,
+    paths,
+    source,
+    manifest,
+    *,
+    selection_mode="diff",
+    comparison_base=_UNSET,
+    root=ROOT,
+):
+    """证明每个推迟的 PR 检查及其 Linux 预期子测试都必然在同差异 merge_group 中活跃执行。"""
+    mg_items = merge_group_active_items(
+        paths,
+        source,
+        manifest,
+        selection_mode=selection_mode,
+        comparison_base=comparison_base,
+        root=root,
+    )
+    for item in deferrable:
+        mg_item = mg_items.get(item["id"])
+        if mg_item is None:
+            return False
+        expected_linux = item.get("expectedTests", {}).get("linux")
+        if expected_linux is not None:
+            mg_expected_linux = mg_item.get("expectedTests", {}).get("linux", [])
+            if not (set(expected_linux) <= set(mg_expected_linux)):
+                return False
+    return True
+
+
 def cargo_local_inputs(root):
     """读取本地路径依赖，含重命名、构建、开发及条件依赖，不下载外部包。"""
     metadata = json.loads(
@@ -1604,17 +1664,29 @@ def repository_plan(
             blocker = pr_info["fallbackReason"]
             if not blocker and not same_repo_pr:
                 blocker = "fork-pr"
+            if not blocker and not routine_pr:
+                blocker = "pr-expanded-checks"
             if not blocker and (selection_mode != "diff" or fallback):
                 blocker = "non-diff-selection"
             if not blocker:
                 blocker = linux_tiering_blocker(paths, impact(paths))
             if not blocker and plan["fallbackPaths"]:
                 blocker = "unknown-path"
-            if not blocker and not verified_queue(governance, allow_unknown_bypass=True):
-                blocker = governance["reason"]
             deferrable = [item for item in plan["items"] if is_linux_deferred_item(item)]
             if not blocker and not deferrable:
                 blocker = "no-deferrable-linux-checks"
+            if not blocker and not deferred_items_covered_by_merge_group(
+                deferrable,
+                paths,
+                source,
+                manifest,
+                selection_mode=selection_mode,
+                comparison_base=comparison_base,
+                root=root,
+            ):
+                blocker = "pr-only-deferred-checks"
+            if not blocker and not verified_queue(governance, allow_unknown_bypass=True):
+                blocker = governance["reason"]
             if merge_queue_linux_tiering and not blocker:
                 for item in deferrable:
                     item["executionTier"] = "merge-queue"

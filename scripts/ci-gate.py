@@ -88,6 +88,17 @@ def tiering_permitted(plan, event_name=None):
         expected_deferred = [item for item in plan["items"] if scope.is_linux_deferred_item(item)]
         if not expected_deferred:
             return False
+        manifest_path = ROOT / "clients/gui/scripts/test-manifest.json"
+        if not manifest_path.is_file() or not scope.deferred_items_covered_by_merge_group(
+            expected_deferred,
+            paths,
+            plan.get("source") or {},
+            json.loads(manifest_path.read_text()),
+            selection_mode=plan.get("selectionMode", "diff"),
+            comparison_base=plan.get("comparisonBase"),
+            root=ROOT,
+        ):
+            return False
         expected_groups = sorted({item["group"] for item in expected_deferred})
         expected_item_ids = sorted(
             item["id"] for item in expected_deferred if item["id"] in scope.DEFERRED_LINUX_ITEM_IDS
@@ -381,6 +392,74 @@ def write_step_summary(workflow, payload):
         handle.write("\n".join(lines) + "\n")
 
 
+FULL_PLAN_DIAGNOSTIC_KEYS = frozenset({"reason", "fallbackReason", "governanceProof"})
+
+
+def is_full_plan(plan):
+    if not isinstance(plan, dict):
+        return False
+    tiering = plan.get("tiering")
+    items = plan.get("items")
+    if not isinstance(tiering, dict) or not isinstance(items, list):
+        return False
+    return (
+        tiering.get("enabled") is False
+        and tiering.get("tier") in {"local-macos", "full-native"}
+        and tiering.get("deferredGroups") == []
+        and not tiering.get("deferredItems")
+        and all(
+            isinstance(item, dict) and item.get("executionTier", "pr-push") == "pr-push"
+            for item in items
+        )
+    )
+
+
+def reconcile_full_plan_diagnostic(recomputed_plan, embedded_plan):
+    """全量计划允许保留规划时的治理诊断快照，前提是除诊断字段外全部义务与身份完全一致。"""
+    if not (is_full_plan(recomputed_plan) and is_full_plan(embedded_plan)):
+        return None
+    recomputed_tiering = recomputed_plan["tiering"]
+    embedded_tiering = embedded_plan["tiering"]
+    if not isinstance(recomputed_tiering.get("governanceProof"), dict) or not isinstance(
+        embedded_tiering.get("governanceProof"), dict
+    ):
+        return None
+    if set(embedded_tiering) != set(recomputed_tiering):
+        return None
+    if not isinstance(embedded_tiering.get("reason"), str):
+        return None
+    fallback_reason = embedded_tiering.get("fallbackReason")
+    if fallback_reason is not None and not isinstance(fallback_reason, str):
+        return None
+    recomputed_core_tiering = {
+        key: value
+        for key, value in recomputed_tiering.items()
+        if key not in FULL_PLAN_DIAGNOSTIC_KEYS
+    }
+    embedded_core_tiering = {
+        key: value
+        for key, value in embedded_tiering.items()
+        if key not in FULL_PLAN_DIAGNOSTIC_KEYS
+    }
+    if recomputed_core_tiering != embedded_core_tiering:
+        return None
+    reconciled = {
+        **recomputed_plan,
+        "tiering": {
+            **recomputed_core_tiering,
+            **{
+                key: embedded_tiering[key]
+                for key in FULL_PLAN_DIAGNOSTIC_KEYS
+                if key in embedded_tiering
+            },
+        },
+    }
+    reconciled["planHash"] = scope.canonical_plan_hash(reconciled)
+    if reconciled["planHash"] != embedded_plan.get("planHash"):
+        return None
+    return reconciled
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -459,10 +538,13 @@ def main():
         extra_failures.append("main cache-warm mode lost its eligibility or live queue proof")
     if args.merge_queue_tiering and not plan["tiering"]["enabled"]:
         extra_failures.append("renderer deferral lost its eligibility or live queue proof")
-    identity = evidence.current_identity(plan)
-    ci_run = (identity["ciRunId"], identity["ciAttempt"])
-    reports, failures = load_reports(args.reports, ci_run)
-    failures = extra_failures + failures
+    reduced_requested = bool(
+        args.merge_queue_tiering
+        or args.merge_queue_all_macos
+        or args.merge_queue_linux_tiering
+        or args.slim_main_push
+    )
+    failures = list(extra_failures)
     if args.plan_file or args.expected_plan_hash:
         recomputed = scope.canonical_plan_hash(plan)
         if plan["planHash"] != recomputed:
@@ -482,13 +564,26 @@ def main():
                         f"embedded planHash ({embedded_hash}) differs from canonical hash ({embedded_canonical})"
                     )
                 elif embedded_hash != recomputed:
-                    failures.append(
-                        f"embedded planHash ({embedded_hash}) differs from recomputed planHash ({recomputed})"
+                    reconciled = (
+                        None
+                        if reduced_requested
+                        else reconcile_full_plan_diagnostic(plan, embedded_plan)
                     )
+                    if reconciled is not None:
+                        plan = reconciled
+                        recomputed = plan["planHash"]
+                    else:
+                        failures.append(
+                            f"embedded planHash ({embedded_hash}) differs from recomputed planHash ({recomputed})"
+                        )
         if args.expected_plan_hash and recomputed != args.expected_plan_hash:
             failures.append(
                 f"recomputed planHash ({plan['planHash']}) differs from expected plan_hash ({args.expected_plan_hash})"
             )
+    identity = evidence.current_identity(plan)
+    ci_run = (identity["ciRunId"], identity["ciAttempt"])
+    reports, report_failures = load_reports(args.reports, ci_run)
+    failures += report_failures
     gate_event_name = event_name if event_name else None
     failures += validate(
         plan,
