@@ -187,7 +187,7 @@ mount(() => (
             <ComposerQueueBar
               queue={() => ({
                 revision: 1,
-                paused: false,
+                paused: true,
                 items: [
                   {
                     id: "q",
@@ -201,6 +201,7 @@ mount(() => (
               })}
               runningTurnId={() => undefined}
               onEdit={(edit) => {
+                if (edit.kind === "sendNow") record("sendNow:" + edit.id);
                 if (edit.kind === "edit")
                   record(
                     edit.text === " " + "a".repeat(511) + "b".repeat(511) + " "

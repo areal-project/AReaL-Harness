@@ -634,3 +634,12 @@ test("slash menu hover and keyboard share one selected command and separate skil
   expect(app.texts().join(" ")).toContain("Alias for /side");
   await app.waitFor("id:composer.candidate.skillsHeading");
 });
+
+test("paused queue offers Send now without a running turn", async () => {
+  const app = await openRace();
+  await app.press("id:queue");
+  await app.waitFor("id:composer.queue.item.q");
+  expect(app.count("id:composer.queue.steer.q")).toBe(1);
+  await app.press("id:composer.queue.steer.q");
+  expect(app.texts().includes("sendNow:q")).toBe(true);
+});
