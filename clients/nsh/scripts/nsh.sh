@@ -209,6 +209,58 @@ stage_home()
 PY
   exit 0
 fi
+# 直接调用 scripts/nsh.sh 时自动装配仓库 with-ci-env.sh，避免与外层包装调用出现 Cargo/缓存指纹分裂。
+bootstrap_ci_env() {
+  [[ "${AREAL_WITH_CI_ENV_ACTIVE:-0}" != "1" ]] || return 0
+  [[ "${AREAL_NSH_SKIP_CI_ENV_BOOTSTRAP:-0}" != "1" ]] || return 0
+  [[ -n "${HOME:-}" ]] || return 0
+
+  local ci_env="" primary=""
+  if [[ -r "../../.agents/scripts/with-ci-env.sh" ]]; then
+    ci_env="../../.agents/scripts/with-ci-env.sh"
+  elif [[ -f "../../.git" ]]; then
+    primary="$(git -C ../.. worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p' || true)"
+    if [[ -n "$primary" && -r "$primary/.agents/scripts/with-ci-env.sh" ]]; then
+      ci_env="$primary/.agents/scripts/with-ci-env.sh"
+    fi
+  fi
+  [[ -n "$ci_env" ]] || return 0
+
+  local had_use_rustup=0 prev_use_rustup=""
+  if [[ "${AREAL_USE_RUSTUP_CARGO+x}" == "x" ]]; then
+    had_use_rustup=1
+    prev_use_rustup="$AREAL_USE_RUSTUP_CARGO"
+  fi
+  local target_dir_state="set"
+  if [[ "${CARGO_TARGET_DIR+x}" != "x" ]]; then
+    target_dir_state="unset"
+  elif [[ -z "$CARGO_TARGET_DIR" ]]; then
+    target_dir_state="empty"
+  fi
+
+  # 在 rustup 模式下 source with-ci-env.sh，避免其前置 huacnlee-cargo 或输出 PATH 告警；
+  # 同时暂缓 CARGO_TARGET_DIR 赋值，交由后续 prefer_rustup_cargo 结合 CARGO_HOME 延迟收敛。
+  export AREAL_USE_RUSTUP_CARGO=1
+  if [[ "$target_dir_state" != "set" ]]; then
+    export CARGO_TARGET_DIR="__areal_nsh_bootstrap_defer__"
+  fi
+  # shellcheck disable=SC1090
+  source "$ci_env"
+
+  if [[ "$had_use_rustup" -eq 1 ]]; then
+    export AREAL_USE_RUSTUP_CARGO="$prev_use_rustup"
+  else
+    unset AREAL_USE_RUSTUP_CARGO
+  fi
+  if [[ "${CARGO_TARGET_DIR:-}" == "__areal_nsh_bootstrap_defer__" ]]; then
+    if [[ "$target_dir_state" == "unset" ]]; then
+      unset CARGO_TARGET_DIR
+    elif [[ "$target_dir_state" == "empty" ]]; then
+      export CARGO_TARGET_DIR=""
+    fi
+  fi
+}
+bootstrap_ci_env
 if [[ "$(uname)" == Darwin ]]; then
   unpack_crate() {
     python3 scripts/nsh_patch.py "$@"
