@@ -33,7 +33,7 @@
     out[@"diagnostics"] = [_diagnostics copy];
     if (!out[@"phase"]) out[@"phase"] = @"completed";
     _agentReply = nil; _agent = nil; _agentNavigation = nil; _dialogEffect = nil;
-    _dialogPolicy = nil; _dispatched = NO; _expectNavigation = NO;
+    _dialogPolicy = nil; _dispatched = NO; _expectNavigation = NO; _navigationCommitted = NO;
     reply(out);
 }
 - (void)abortAgent {

@@ -108,7 +108,7 @@ API_AVAILABLE(macos(14.0))
 @property NSDictionary *agent;
 @property (copy) Reply agentReply;
 @property WKNavigation *agentNavigation;
-@property BOOL dispatched, expectNavigation;
+@property BOOL dispatched, expectNavigation, navigationCommitted;
 @property NSString *dialogEffect;
 @property NSMutableArray *diagnostics;
 - (void)abortAgent;
@@ -364,8 +364,13 @@ static NSArray *observed(void) {
         [self invalidateDocument];
         _committedDocEpoch = _docEpoch;
         if (navigation && _dispatched && _agentNavigation == navigation)
-            [self settle:@{@"navigationCommitted":@YES}];
+            _navigationCommitted = YES;
     }
+}
+
+- (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)nav {
+    if (web == _web && nav && nav == _agentNavigation && _navigationCommitted)
+        [self settle:@{@"navigationCommitted":@YES}];
 }
 
 - (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)nav
@@ -379,7 +384,12 @@ static NSArray *observed(void) {
 }
 
 - (void)webView:(WKWebView *)web didFailNavigation:(WKNavigation *)nav withError:(NSError *)error {
-    if (web == _web && nav == _agentNavigation) [self abortAgent];
+    if (web == _web && nav && nav == _agentNavigation) {
+        if (_navigationCommitted)
+            [self settle:@{@"phase":@"failed_after_dispatch",@"code":@"NAVIGATION_FAILED",
+                           @"navigationCommitted":@YES,@"provisionalFailure":@NO}];
+        else [self abortAgent];
+    }
     if (error.code != NSURLErrorCancelled) _state[@"error"] = @"Page unavailable";
 }
 

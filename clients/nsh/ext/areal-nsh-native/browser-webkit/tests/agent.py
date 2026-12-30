@@ -7,11 +7,19 @@ import sys
 import subprocess
 import tempfile
 import threading
+import time
 
 effects = []
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/slow.js":
+            time.sleep(0.35)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript")
+            self.end_headers()
+            self.wfile.write(b'document.querySelector("button").textContent = "Dialog"')
+            return
         if self.path == "/redirect":
             self.send_response(302)
             self.send_header("Location","https://outside.invalid/")
@@ -25,11 +33,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.wfile.write(f"""<style>button{{width:120px;height:50px}}</style>
             <input id=otp autocomplete=one-time-code style="position:absolute;top:100px;left:0px" value=123456>
-            <button onclick="alert('hi')">Dialog</button><input id=safe>
+            <button onclick="alert('hi')">Loading</button><input id=safe>
             <form action=/commit method=post><button>Commit</button></form>
             <form action=/fail method=post><button>Fail</button></form>
             <a href="https://outside.invalid/">External</a>
-            <iframe id=frame style="position:absolute;top:220px;left:0px" src="http://127.0.0.1:{other.server_port}/frame"></iframe>""".encode())
+            <iframe id=frame style="position:absolute;top:220px;left:0px" src="http://127.0.0.1:{other.server_port}/frame"></iframe>
+            <script src="/slow.js"></script>""".encode())
 
     def do_POST(self):
         if self.path.startswith("/areal/blobs?"):

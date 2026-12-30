@@ -74,7 +74,6 @@ int main(int argc,char **argv){
                     __block NSDictionary *out;
                     [slot performAgent:cmd reply:^(NSDictionary *reply){ out = reply; }];
                     waitUntil(^BOOL{return out != nil;});
-                    if ([out[@"navigationCommitted"] boolValue]) waitUntil(^BOOL{return !web.loading;});
                     NSMutableDictionary *clean = [out mutableCopy];
                     [clean removeObjectForKey:@"dispatched"];
                     [clean removeObjectForKey:@"citation"];
@@ -86,7 +85,6 @@ int main(int argc,char **argv){
             return 0;
         }
         assert([run(@"navigate",@{@"url":url})[@"navigationCommitted"] boolValue]);
-        waitUntil(^BOOL{return !web.loading;});
         NSDictionary *obs=run(@"observe",@{});
         assert([obs[@"nodes"][0][@"name"] isEqual:@"Dialog"]);
         assert([obs[@"nodes"][0][@"ref"] isEqual:@"r1"]);
@@ -142,8 +140,10 @@ int main(int argc,char **argv){
             obs=run(@"observe",@{});
             NSDictionary *reply=run(@"act",@{@"kind":@"click",@"ref":i?@"r4":@"r3",@"obsNonce":obs[@"obsNonce"]});
             if (i) assert([reply[@"phase"] isEqual:@"failed_after_dispatch"] && ![reply[@"navigationCommitted"] boolValue]);
-            else assert([reply[@"navigationCommitted"] boolValue]);
-            waitUntil(^BOOL{return !web.loading;});
+            else {
+                assert([reply[@"navigationCommitted"] boolValue]);
+                assert([run(@"observe",@{})[@"nodes"][0][@"name"] isEqual:@"Dialog"]);
+            }
         }
         [ARealBrowserSlot disposeView:web]; [window orderOut:nil];
         puts("PASS native agent, dialog, protected refs, focus, composition, hidden ancestor, SPA, blackout and navigation");
