@@ -342,16 +342,66 @@ fn attach_definitions(snapshot: &mut Value) -> Result<()> {
 }
 
 impl Providers {
+    pub(super) async fn recover_save(
+        &self,
+        host: &Host,
+        command: &str,
+        owner: &str,
+        digest: &str,
+    ) -> Result<Option<Value>> {
+        let Ok(_guard) = self.writing.try_lock() else {
+            return Ok(None);
+        };
+        let Some(receipt) = host
+            .registry
+            .vault
+            .provider_save_receipt(command, owner)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let source = receipt["slot"]["sourceId"]
+            .as_str()
+            .context("INVALID_RESPONSE")?;
+        let method = "providers.command";
+        if receipt["state"] == "blocked" {
+            let cause = super::provider_config::credential_rejection(&receipt);
+            let error = super::provider_probe::rejection(&cause).context("INVALID_RESPONSE")?;
+            return Ok(Some(super::workbench_route::rejected_outcome(
+                command, method, source, digest, error,
+            )));
+        }
+        let options = super::project_inputs::options(host, source)?;
+        let saved = workbench_utility::models_catalog(host, source, &options)?;
+        if receipt["state"] != "completed"
+            || saved["revision"] != receipt["providerSave"]["catalogRevision"]
+            || !saved["data"].as_array().is_some_and(|rows| {
+                rows.iter()
+                    .any(|row| row["apiKeyEnv"] == receipt["slot"]["reference"])
+            })
+        {
+            return Ok(None);
+        }
+        let saved = Self::unconfirmed_application(saved)?;
+        Ok(Some(super::workbench_route::workbench_outcome(
+            command,
+            method,
+            digest,
+            Some(saved),
+        )))
+    }
+
     pub(super) async fn write(
         self: &Rc<Self>,
         host: &Rc<Host>,
         source: &str,
         command: &str,
+        owner: &str,
         request: &Value,
     ) -> Result<Value> {
         let _guard = self.writing.lock().await;
         let before = targets(host, source).context("RESOURCE_UNAVAILABLE")?;
-        let mut saved = super::provider_config::write(host, source, command, request).await?;
+        let saved = super::provider_config::write(host, source, command, owner, request).await?;
         let revision = saved["revision"].as_str().context("INVALID_RESPONSE")?;
         let mut recorded = 0;
         let mut apply = async |projects: Vec<Target>| {
@@ -413,7 +463,11 @@ impl Providers {
             )));
         }
         // 保留原命令已提交的版本，不能用后续配置或过期项目列表证明已应用。
-        saved["application"] = json!({"kind":"unknown","revision":revision});
+        Self::unconfirmed_application(saved)
+    }
+
+    fn unconfirmed_application(mut saved: Value) -> Result<Value> {
+        saved["application"] = json!({"kind":"unknown","revision":saved["revision"]});
         saved["pendingApply"] = json!(true);
         saved["projects"] = json!([]);
         attach_definitions(&mut saved)?;

@@ -190,6 +190,8 @@ pub(crate) struct Vault {
     #[cfg(test)]
     pub(crate) read_failure_once: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(test)]
+    pub(crate) write_failure: Option<(&'static str, bool)>,
+    #[cfg(test)]
     pub(crate) before_write: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     #[cfg(test)]
     backend_reads: Arc<std::sync::atomic::AtomicUsize>,
@@ -223,6 +225,8 @@ pub(crate) struct ProviderStorage {
     pub(crate) setup_entries: BTreeSet<String>,
 }
 
+#[path = "vault_provider.rs"]
+mod provider;
 #[path = "vault_reset.rs"]
 mod reset;
 
@@ -597,8 +601,10 @@ impl Vault {
         };
         let seed = registry.vault_seed(&input.slot)?;
         let intent = json!({"requestId":request_id,"slot":input.slot,"expectedRevision":expected_revision,"value":input.value});
-        self.run(intent, move |worker| worker.replace_seed(input, seed, true))
-            .await
+        self.run(intent, move |worker| {
+            worker.replace_seed(input, seed, true, None)
+        })
+        .await
     }
     pub(crate) async fn read_async(&self, entry: &str) -> Result<Option<Value>> {
         let entry = entry.to_owned();
@@ -1130,7 +1136,7 @@ impl Vault {
             }
         };
         for path in records {
-            let mut receipt: Value = match storage::read::<Value>(&path) {
+            let receipt: Value = match storage::read::<Value>(&path) {
                 Ok(receipt)
                     if receipt.is_object()
                         && matches!(
@@ -1215,32 +1221,37 @@ impl Vault {
                 );
                 continue;
             };
-            let value = self.read(&id)?;
-            let failure = if receipt["previousRevision"] != state.revision {
-                Some(("revisionConflict", "vault revision changed before recovery"))
-            } else if value.is_none() {
-                Some(("storageWriteNotApplied", "vault entry was not written"))
-            } else {
-                None
-            };
-            if let Some((code, message)) = failure {
-                receipt["state"] = json!("blocked");
-                receipt["error"] = json!({"code":code,"message":message});
-                self.save_operation(&receipt)?;
-                continue;
-            }
-            state.revision = state
-                .revision
-                .checked_add(1)
-                .ok_or_else(|| error("revisionConflict", "vault revision exhausted"))?;
-            state.entry_id = Some(id);
-            receipt["state"] = json!("completed");
-            receipt["revision"] = json!(state.revision);
-            state.receipt = Some(receipt.clone());
-            self.save_state(state)?;
-            self.save_operation(&receipt)?;
+            self.recover_pending(state, receipt, id)?;
         }
         Ok(unreadable_found)
+    }
+
+    fn recover_pending(&self, state: &mut SlotState, mut receipt: Value, id: String) -> Result<()> {
+        let value = self.read(&id)?;
+        let failure = if receipt["previousRevision"] != state.revision {
+            Some(("revisionConflict", "vault revision changed before recovery"))
+        } else if value.is_none() {
+            Some(("storageWriteNotApplied", "vault entry was not written"))
+        } else {
+            None
+        };
+        if let Some((code, message)) = failure {
+            receipt["state"] = json!("blocked");
+            receipt["error"] = json!({"code":code,"message":message});
+            self.save_operation(&receipt)?;
+            return Ok(());
+        }
+        state.revision = state
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| error("revisionConflict", "vault revision exhausted"))?;
+        state.entry_id = Some(id);
+        receipt["state"] = json!("completed");
+        receipt["revision"] = json!(state.revision);
+        state.receipt = Some(receipt.clone());
+        self.save_state(state)?;
+        self.save_operation(&receipt)?;
+        Ok(())
     }
     pub fn operation(&self, id: &str, registry: &WorkbenchOwner) -> Result<Option<Value>> {
         wire::request_id(id)?;
@@ -1346,7 +1357,7 @@ impl Vault {
         if input.expected_generation != generation {
             return Err(error("generationMismatch", "Host generation changed"));
         }
-        self.replace_seed(input, seed, false)
+        self.replace_seed(input, seed, false, None)
     }
     fn replace(
         &self,
@@ -1356,15 +1367,29 @@ impl Vault {
     ) -> Result<Value> {
         self.idle()?;
         let seed = registry.vault_seed(&input.slot)?;
-        self.replace_seed(input, seed, native_subscription)
+        self.replace_seed(input, seed, native_subscription, None)
     }
     fn replace_seed(
         &self,
         input: Replace,
         seed: Option<Receipt>,
         native_subscription: bool,
+        provider: Option<(&str, &str)>,
     ) -> Result<Value> {
         let mut state = self.state_seed(&input.slot, seed)?;
+        if provider.is_some()
+            && let Some(previous) = Self::operation_offline(&self.home, &input.request_id)?
+        {
+            // 工作台的副本只能查询，不能借用同 ID 的其他写入去提交配置。
+            ensure!(
+                previous["state"] == "blocked"
+                    && previous["slot"] == serde_json::to_value(&input.slot)?
+                    && previous["previousRevision"] == input.expected_revision
+                    && previous.get("providerSave").is_none(),
+                error("requestConflict", "vault requestId is already in use")
+            );
+            return Ok(previous);
+        }
         self.recover_for_write(&mut state)?;
         if let Some(previous) = Self::operation_offline(&self.home, &input.request_id)? {
             if previous["slot"] != serde_json::to_value(&input.slot)?
@@ -1432,16 +1457,43 @@ impl Vault {
             .ok_or_else(|| error("revisionConflict", "vault revision exhausted"))?;
         let entry_id = uuid::Uuid::new_v4().to_string();
         let mut receipt = json!({"requestId":input.request_id,"method":"vault.replace","slot":input.slot,"previousRevision":input.expected_revision,"entryId":entry_id,"state":"acceptedPending"});
+        if let Some((owner, target)) = provider {
+            receipt["providerSave"] = provider::binding(owner, target, &receipt);
+        }
         self.save_operation(&receipt)?;
-        self.write(&entry_id, &input.value)?;
-        state.revision = revision;
-        state.entry_id = Some(entry_id);
-        receipt["revision"] = json!(revision);
-        receipt["state"] = json!("completed");
-        state.receipt = Some(receipt.clone());
-        self.save_state(&state)?;
-        self.save_operation(&receipt)?;
-        Ok(receipt)
+        let apply = || -> Result<Value> {
+            if let Err(cause) = self.write(&entry_id, &input.value) {
+                if provider.is_some() && self.provider_write_rejected(&entry_id, &cause) {
+                    let code = cause
+                        .downcast_ref::<wire::Error>()
+                        .map_or("storageWriteNotApplied", |e| e.code);
+                    receipt["state"] = json!("blocked");
+                    receipt["error"] =
+                        json!({"code":code,"message":"provider credential was not stored"});
+                    self.save_operation(&receipt)?;
+                    return Ok(receipt);
+                }
+                return Err(cause);
+            }
+            state.revision = revision;
+            state.entry_id = Some(entry_id);
+            receipt["revision"] = json!(revision);
+            receipt["state"] = json!("completed");
+            state.receipt = Some(receipt.clone());
+            self.save_state(&state)?;
+            self.save_operation(&receipt)?;
+            Ok(receipt)
+        };
+        apply().map_err(|cause| {
+            if provider.is_some() {
+                error(
+                    "outcomeUnknown",
+                    "inspect original provider credential receipt",
+                )
+            } else {
+                cause
+            }
+        })
     }
     pub(crate) fn subscription_account(
         &self,
@@ -1561,6 +1613,8 @@ impl Vault {
             #[cfg(test)]
             read_failure_once: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             #[cfg(test)]
+            write_failure: None,
+            #[cfg(test)]
             before_write: None,
             #[cfg(test)]
             backend_reads: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -1598,6 +1652,8 @@ impl Vault {
             #[cfg(test)]
             read_failure_once: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             #[cfg(test)]
+            write_failure: None,
+            #[cfg(test)]
             before_write: None,
             backend_reads: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             #[cfg(test)]
@@ -1624,6 +1680,12 @@ impl Vault {
         }
         #[cfg(test)]
         if self.isolated_files {
+            if let Some((code, applied)) = self.write_failure {
+                if applied {
+                    self.write_file(entry, value)?;
+                }
+                return Err(error(code, "private storage diagnostic"));
+            }
             return self.write_file(entry, value);
         }
         #[cfg(target_os = "macos")]
