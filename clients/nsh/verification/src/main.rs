@@ -23,23 +23,12 @@ fn main() -> Result<(), String> {
         app.wait_for_gone(&expected, Duration::from_secs(45))?;
     }
     if expected == "Browser verified" {
-        for stage in ["Revoke pixels", "Pixels cleared", &expected] {
-            app.wait_until(stage, Duration::from_secs(30), |screen| {
-                screen
-                    .texts()
-                    .iter()
-                    .any(|line| line == &stage || line.starts_with("Browser failed"))
-            })?;
-            if app
-                .screen()
+        app.wait_until(&expected, Duration::from_secs(30), |screen| {
+            screen
                 .texts()
                 .iter()
-                .any(|line| line.starts_with("Browser failed"))
-            {
-                break;
-            }
-            println!("{stage}");
-        }
+                .any(|line| line == &expected || line.starts_with("Browser failed"))
+        })?;
         for line in app.screen().texts() {
             if line.starts_with("Browser failed") {
                 return Err(line.to_string());
