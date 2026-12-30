@@ -487,7 +487,7 @@ pub(super) async fn write(
     })?;
     if let Some((reference, key)) = credential {
         let slot = crate::vault::Slot::model(source, &reference);
-        let receipt = host
+        let result = host
             .registry
             .vault
             .replace_provider(
@@ -498,21 +498,21 @@ pub(super) async fn write(
                 prepared.revision(),
                 &host.registry,
             )
-            .await
-            .map_err(|cause| {
-                if cause.is::<tokio::task::JoinError>()
-                    || cause
+            .await;
+        match result {
+            Ok(receipt) if receipt["state"] == "completed" => {}
+            Ok(receipt) if receipt["state"] == "blocked" => {
+                return Err(credential_rejection(&receipt));
+            }
+            Err(cause)
+                if !cause.is::<tokio::task::JoinError>()
+                    && cause
                         .downcast_ref::<crate::wire::Error>()
-                        .is_some_and(|e| e.code == "outcomeUnknown")
-                {
-                    anyhow::anyhow!("SUBMISSION_UNKNOWN")
-                } else {
-                    super::provider_probe::storage_failure(cause)
-                }
-            })?;
-        match receipt["state"].as_str() {
-            Some("completed") => {}
-            Some("blocked") => return Err(credential_rejection(&receipt)),
+                        .is_none_or(|e| e.code != "outcomeUnknown") =>
+            {
+                return Err(super::provider_probe::storage_failure(cause));
+            }
+            // 未确认写入结果或工作线程异常退出时，只能核对原命令。
             _ => anyhow::bail!("SUBMISSION_UNKNOWN"),
         }
         host.admission()?;

@@ -225,7 +225,7 @@ pub(crate) struct ProviderStorage {
     pub(crate) setup_entries: BTreeSet<String>,
 }
 
-#[path = "vault_provider.rs"]
+#[path = "provider_vault.rs"]
 mod provider;
 #[path = "vault_reset.rs"]
 mod reset;
