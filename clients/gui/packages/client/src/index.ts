@@ -766,8 +766,7 @@ export class HostClient {
       if (!record(value)) throw new Error("Invalid Host command result");
       return { ...value, commandId };
     } catch (error) {
-      if (method === "session.create" && record(error) && error.submissionUnknown === false)
-        throw error;
+      if (method === "session.create" && hasDefiniteSubmission(error)) throw error;
       if (record(error) && typeof error.code === "string") {
         if (method !== "turn.stop") throw error;
         const uncertain = submissionFlag(error);

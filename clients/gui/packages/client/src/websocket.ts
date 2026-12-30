@@ -55,7 +55,7 @@ const ERROR_TEXT: Record<string, string> = {
 const clientError = (clientCode: "DISCONNECTED" | "TIMEOUT", message: string) =>
   Object.assign(new Error(message), { clientCode });
 
-function unsentCreate(error: Error) {
+function unsentWrite(error: Error) {
   return Object.assign(error, { submissionUnknown: false, transportError: error.message });
 }
 
@@ -204,13 +204,14 @@ export async function connectWebSocket(
     new Promise<unknown>((resolve, reject) => {
       if (!current() || socket.readyState !== WebSocket.OPEN) {
         const error = clientError("DISCONNECTED", "Connection unavailable");
-        if (method === "session.create") return reject(unsentCreate(error));
         // 与配对通道一致，只在调用 send 之前报告本次停止未发出。
         if (method === "turn.stop") return reject(Object.assign(error, { code: "LOCAL_NOT_SENT" }));
         // 只证明本次请求未发出；更早的附件分块仍由上传方核对。
         return reject(
-          method === "attachment.upload" || method === "session.sendDeferred"
-            ? Object.assign(error, { submissionUnknown: false })
+          method === "attachment.upload" ||
+            method === "session.sendDeferred" ||
+            method === "session.create"
+            ? unsentWrite(error)
             : error,
         );
       }
@@ -271,7 +272,7 @@ export async function connectWebSocket(
         clearTimeout(timer);
         pending.delete(id);
         const error = clientError("DISCONNECTED", "Host send failed");
-        reject(method === "session.create" ? unsentCreate(error) : error);
+        reject(method === "session.create" ? unsentWrite(error) : error);
       }
     });
   signal.addEventListener("abort", close, { once: true });
