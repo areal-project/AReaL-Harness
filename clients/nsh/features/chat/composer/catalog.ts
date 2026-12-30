@@ -259,16 +259,22 @@ export function candidates(trigger: ReturnType<typeof triggerAt>, entries: Candi
     ...matches.filter(item => item.kind === "file"),
   ];
 }
+export function swarmBrief(text: string) {
+  const command = /^\/swarm(?:\s+|$)/.exec(text.trim());
+  return command ? text.trim().slice(command[0].length).trim() : undefined;
+}
+
 export function catalogEntries(
   skills: WorkbenchManagedSkillsResult | undefined,
   plugins: WorkbenchManagedPluginsResult | undefined,
   threads: { threadId: string; title: string }[],
   current?: string,
+  swarmAvailable = false,
 ): Candidate[] {
   // NSH 当前无独立截图捕获面，按能力隐藏 /snapshot，避免空承诺命令。
-  const desc: Record<string, string> = { side: "New chat on the right", btw: "Alias for /side · New chat on the right", compact: "Compact the current context", plan: "Plan first, then execute", goal: "Continue until the goal is met", upload: "Add images, documents or other files", files: "Choose a file or folder to reference" };
+  const desc: Record<string, string> = { swarm: "Coordinate parallel workers on this task", side: "New chat on the right", btw: "Alias for /side · New chat on the right", compact: "Compact the current context", plan: "Plan first, then execute", goal: "Continue until the goal is met", upload: "Add images, documents or other files", files: "Choose a file or folder to reference" };
   return [
-    ...["side", "btw", "compact", "plan", "goal", "upload", "files"].map((id) => ({
+    ...["side", "btw", ...(swarmAvailable ? ["swarm"] : []), "compact", "plan", "goal", "upload", "files"].map((id) => ({
       kind: "command" as const,
       id,
       label: id,
@@ -317,6 +323,7 @@ export async function loadEntries(
   threadId?: string,
   symbol?: string,
   agentProfile?: AgentProfileRef,
+  swarmAvailable = false,
 ) {
   const params = workspaceParams(p);
   const canReadSkills = Boolean(threadId || (agentProfile?.id && agentProfile?.revision));
@@ -342,7 +349,7 @@ export async function loadEntries(
     entries: catalogEntries(
       skills.status === "fulfilled" ? skills.value : undefined,
       plugins.status === "fulfilled" ? plugins.value : undefined,
-      threads, threadId,
+      threads, threadId, swarmAvailable,
     ),
     errors,
   };

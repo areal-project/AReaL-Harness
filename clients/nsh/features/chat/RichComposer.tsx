@@ -21,7 +21,7 @@ export type RichComposerProps = {
   ref?: (ref: ComposerRef | undefined) => void;
   value: () => string;
   change: (value: string, cursor: number) => void;
-  suggestions?: { open: () => boolean; press: (key: string) => boolean; cursor: () => number };
+  suggestions?: { open: () => boolean; press: (key: string) => boolean; cursor: () => number; submitOnEnter?: () => boolean };
   onSelection?: (range: { start: number; end: number }) => void;
   composing: (active: boolean) => void;
   submit: (busy?: "queue" | "steer") => void;
@@ -110,7 +110,8 @@ export function RichComposer(props: RichComposerProps) {
       layerStack.dismissTop("escape-key");
       return true;
     }
-    if (props.suggestions?.open()) return props.suggestions.press(key === "Mod-Enter" ? "Enter" : key);
+    if (props.suggestions?.open() && !(key.endsWith("Enter") && props.suggestions.submitOnEnter?.()))
+      return props.suggestions.press(key === "Mod-Enter" ? "Enter" : key);
     if (key === "Escape") {
       if (!props.onEscape) return false;
       props.onEscape();

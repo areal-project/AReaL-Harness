@@ -10,7 +10,9 @@ test("Swarm is absent without negotiation", async () => {
     await app.waitFor("id:workbench.toggle");
     await app.press("id:workbench.toggle");
     expect(app.count("id:workbench.tab.swarm")).toBe(0);
-    for (const id of ["toggle", "strip", "breadcrumb", "sidecar"])
+    await app.type("id:composer.input", "/sw");
+    expect(app.count("id:composer.candidate.command.swarm")).toBe(0);
+    for (const id of ["toggle", "strip", "breadcrumb", "sidecar", "entry"])
         expect(app.count("id:swarm." + id)).toBe(0);
 });
 test("Swarm sidecar, explicit reply through live member Composer and diff", async () => {
@@ -209,3 +211,101 @@ test("Swarm patch owns its width without changing the next tab's expand state", 
     await app.press("id:workbench.expand");
     expect(app.layout("id:inspector.root")!.width).toBe(620);
 });
+
+async function composer(scene = "command", draft = false) {
+    const app = await open("./visual/SwarmApp.tsx", {
+        platform: "macos", width: 1440, height: 900, storage: { scene },
+    });
+    await app.waitFor("id:composer.input");
+    if (draft) await app.press("id:sidebar.newConversation");
+    const input = draft ? "id:draft.composer.input" : "id:composer.input";
+    const send = draft ? "id:draft.composer.send" : "id:composer.send";
+    await app.waitFor(input);
+    return { app, input, send };
+}
+
+for (const draft of [false, true]) {
+    const kind = draft ? "draft" : "chat";
+    test("Swarm command binds before sending the brief in " + kind, async () => {
+        const { app, input, send } = await composer("command", draft);
+        await app.type(input, "/sw");
+        await app.waitFor("id:composer.candidate.command.swarm");
+        await app.press("id:composer.candidate.command.swarm");
+        expect(app.value(input)).toBe("/swarm ");
+        await app.type(input, "Check both routes");
+        await app.waitUntil(() => app.accessibility(send)?.disabled === false);
+        await app.press(send);
+        await app.waitFor("id:swarm.entry");
+        expect(app.count("id:swarm.sidecar")).toBe(0);
+        await app.press("id:swarm.entry");
+        await app.waitFor("text:Coordinator received the brief");
+        await app.type("id:composer.input", "/swarm Check both routes");
+        await app.press("id:composer.send");
+        await app.waitFor("text:Coordinator received a second brief");
+        expect(app.count("id:swarm.entry")).toBe(0);
+        await app.press("id:swarm.tab.Members");
+        await app.press("id:swarm.open.reader");
+        await app.waitFor("id:swarm.breadcrumb");
+        await app.type("id:composer.input", "/sw");
+        expect(app.count("id:composer.candidate.command.swarm")).toBe(0);
+    });
+    test("Bare Swarm command opens the workbench in " + kind, async () => {
+        const { app, input, send } = await composer("command", draft);
+        await app.type(input, "/swarm");
+        await app.waitFor("id:composer.candidate.command.swarm");
+        await app.waitUntil(() => app.accessibility(send)?.disabled === false);
+        await app.keyboard.press("Enter");
+        await app.waitFor("id:swarm.overview");
+        expect(app.value("id:composer.input")).toBe("");
+        expect(app.count("id:chat.error")).toBe(0);
+    });
+    test("Failed Swarm open preserves the " + kind + " command", async () => {
+        const { app, input, send } = await composer("reopen", draft);
+        await app.type(input, "/swarm keep this");
+        await app.waitUntil(() => app.accessibility(send)?.disabled === false);
+        await app.press(send);
+        await app.waitFor(draft ? "id:draft.error" : "id:chat.error");
+        expect(app.texts().some(t => t.includes("This Swarm is closed."))).toBe(true);
+        expect(app.value(input)).toBe("/swarm keep this");
+    });
+}
+
+test("Graph loads messages, replays and opens member details", async () => {
+    const app = await sidecar("graph");
+    await app.press("id:swarm.tab.Graph");
+    await app.waitFor("id:swarm.replay");
+    await app.press("id:swarm.replay");
+    await app.press("id:swarm.next");
+    await app.press("id:swarm.layout.radial");
+    await app.press("id:swarm.node.reader");
+    await app.waitFor("text:Ship the patch?");
+    await app.press("id:swarm.changes.reader");
+    await app.waitFor("id:swarm.patch");
+});
+
+test("Board stays readable without post access", async () => {
+    const app = await sidecar("no-post");
+    await app.press("id:swarm.tab.Board");
+    await app.waitFor("text:Checked both routes.");
+    expect(app.count("id:swarm.post.text")).toBe(0);
+    expect(app.count("id:swarm.post")).toBe(0);
+});
+
+for (const failed of [false, true]) {
+    test("Board topic and mentions on " + (failed ? "failure" : "success"), async () => {
+        const app = await sidecar(failed ? "post-error" : "post");
+        await app.press("id:swarm.tab.Board");
+        await app.type("label:Post topic", "api");
+        await app.type("id:swarm.post.text", "Check @reader, @reader");
+        await app.press("id:swarm.post");
+        if (failed) {
+            await app.waitFor("id:swarm.error");
+            expect(app.texts().some(t => t.includes("Board post failed"))).toBe(true);
+            expect(app.value("id:swarm.post.text")).toBe("Check @reader, @reader");
+        } else {
+            await app.waitFor("text:Check @reader, @reader");
+            expect(app.value("id:swarm.post.text")).toBe("");
+            expect(app.accessibility("id:swarm.tab.Board")?.name).toBe("Board 2");
+        }
+    });
+}
