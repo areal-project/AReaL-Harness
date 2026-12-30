@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -79,4 +80,22 @@ test("syncNshTokens detects drift, regenerates identically, and fails closed if 
     () => syncNshTokens({ check: true, repoRoot: rootUrl }),
     /packages\/ui-tokens\/dist\/nsh-export\.js/,
   );
+});
+
+test("relocated B4 shared scripts and GUI forwarding shims expose identical exports", async () => {
+  const req = createRequire(import.meta.url);
+  assert.deepEqual(
+    req(join(repoRoot, "clients/gui/scripts/host-protocol-schema-registry.cjs")),
+    req(join(repoRoot, "scripts/host-protocol-schema-registry.cjs")),
+  );
+  assert.deepEqual(
+    req(join(repoRoot, "clients/gui/scripts/support/host-cleanup.cjs")),
+    req(join(repoRoot, "scripts/support/host-cleanup.cjs")),
+  );
+  const canonicalUx = await import(pathToFileURL(join(repoRoot, "scripts/ux-checks.mjs")).href);
+  const shimUx = await import(pathToFileURL(join(repoRoot, "clients/gui/scripts/ux-checks.mjs")).href);
+  assert.deepEqual(Object.keys(shimUx).sort(), Object.keys(canonicalUx).sort());
+  for (const key of Object.keys(canonicalUx)) {
+    assert.strictEqual(shimUx[key], canonicalUx[key], `ux-checks export mismatch for ${key}`);
+  }
 });

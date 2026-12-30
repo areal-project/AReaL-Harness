@@ -3,7 +3,8 @@
 // node scripts/assemble-nsh-release.mjs assemble --version X.Y.Z --base-url https://…/gui-vX.Y.Z|nsh-vX.Y.Z
 //   --out-dir DIR --zip FILE [--dmg FILE] [--track dual|nsh] [--arch arm64|x64] [--channel stable|beta]
 //   [--release-date ISO8601] [--state-version N]
-// verify 或 --verify --out-dir DIR [--track dual|nsh] [--zip FILE] [--dmg FILE]，默认在清单旁查找归档。
+// verify 或 --verify --out-dir DIR [--track dual|nsh] [--zip FILE] [--dmg FILE]，默认按 dual 轨道校验，
+// 仅在显式传 --track nsh 或 --base-url https://…/nsh-vX.Y.Z 时按 nsh 轨道仅校验 latest.json。
 // 仅本机夹具可在两种模式显式传 --allow-http-localhost。组装要求目标清单文件尚不存在。
 // dual 轨道同时产出并校验 latest-mac.yml + latest.json；nsh 轨道（nsh-v<ver> 或 --track nsh）仅产出并校验 latest.json。
 // latest.json 遵循 nsh-updater 的整包 Manifest / Asset。filename、sha512、dmg 和发行元数据
@@ -151,7 +152,12 @@ function buildNativeManifest(input, track) {
   const pinned = base.startsWith(releases + "/") || base === releases;
   if (track === "nsh") {
     if (pinned) {
-      assert(base === `${releases}/nsh-v${version}`, "invalid pinned NSH release tag");
+      assert(
+        base === `${releases}/nsh-v${version}` &&
+          zip.filename === `AReaLHarness-${version}-macos-${arch}.zip` &&
+          (!dmg || dmg.filename === `AReaLHarness-${version}-macos-${arch}.dmg`),
+        "invalid pinned NSH asset",
+      );
     }
   } else {
     // config.cjs validateUpdate 固定仓库、标签、arm64 ZIP 和 files.length === 1。
@@ -280,7 +286,8 @@ async function main() {
     if (key === "state-version") assert(/^[1-9]\d*$/.test(args[key]), "invalid stateVersion");
     metadata[field] = key === "state-version" ? Number(args[key]) : args[key];
   }
-  let latest, native, track;
+  const track = args.track ?? (isNshBaseUrl(metadata.baseUrl) ? "nsh" : "dual");
+  let latest, native;
   if (mode === "verify") {
     const raw = fs.readFileSync(join(dir, jsonName), "utf8");
     native = JSON.parse(raw);
@@ -288,13 +295,6 @@ async function main() {
       native && typeof native === "object" && !Array.isArray(native) && json(native) === raw,
       "noncanonical or duplicate JSON keys",
     );
-    const nativeUrl =
-      typeof native.arch === "string" && Object.hasOwn(targets, native.arch)
-        ? native.platforms?.[targets[native.arch]]?.url
-        : undefined;
-    const nativeBaseUrl =
-      typeof nativeUrl === "string" ? nativeUrl.slice(0, nativeUrl.lastIndexOf("/")) : undefined;
-    track = args.track ?? (isNshBaseUrl(metadata.baseUrl ?? nativeBaseUrl) ? "nsh" : "dual");
     if (track === "nsh") {
       assert(
         !fs.lstatSync(join(dir, yamlName), { throwIfNoEntry: false }),
@@ -311,8 +311,6 @@ async function main() {
       checkName(native.dmg.filename, "dmg");
       args.dmg ??= join(dirname(args.zip), native.dmg.filename);
     }
-  } else {
-    track = args.track ?? (isNshBaseUrl(metadata.baseUrl) ? "nsh" : "dual");
   }
   const zip = await hashFile(args.zip, "zip");
   const dmg = args.dmg !== undefined ? await hashFile(args.dmg, "dmg") : undefined;

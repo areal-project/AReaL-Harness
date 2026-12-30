@@ -221,7 +221,7 @@ test("standalone nsh-v0.2.0 track emits and verifies latest.json only (no latest
   });
   verifyNshManifest({ native, zip: expectedZip, dmg: expectedDmg });
 
-  // Verify passes with explicit archive paths and with inferred paths next to latest.json.
+  // Verify passes with explicit --base-url nsh-v... or explicit --track nsh (both explicit and inferred archive paths).
   const verifiedExplicit = exec(
     "verify",
     "--zip",
@@ -244,33 +244,48 @@ test("standalone nsh-v0.2.0 track emits and verifies latest.json only (no latest
   assert.equal(verifiedInferred.status, 0, verifiedInferred.stderr);
   assert.deepEqual(JSON.parse(verifiedInferred.stdout), { mode: "verify", manifests: ["latest.json"] });
 
+  // Verify MUST NOT infer weaker nsh track from untrusted latest.json when neither --track nsh nor --base-url nsh-v... is passed.
+  assert.equal(exec("verify").status, 1);
+  assert.equal(exec("verify", "--zip", nshZipName, "--dmg", nshDmgName).status, 1);
+
   // Verify rejects mismatched version, tag, or unexpected latest-mac.yml.
-  assert.equal(exec("verify", "--version", "0.2.1").status, 1);
+  assert.equal(exec("verify", "--track", "nsh", "--version", "0.2.1").status, 1);
   assert.equal(exec("verify", "--base-url", `${gui.githubReleaseUrl}/nsh-v0.2.1`).status, 1);
   assert.equal(exec("verify", "--base-url", `${gui.githubReleaseUrl}/gui-v${nshVer}`).status, 1);
   assert.equal(exec("verify", "--track", "nsh", "--base-url", `${gui.githubReleaseUrl}/gui-v${nshVer}`).status, 1);
   write("out/latest-mac.yml", "stale");
-  assert.equal(exec("verify").status, 1);
+  assert.equal(exec("verify", "--base-url", nshBase).status, 1);
   assert.equal(exec("verify", "--track", "nsh").status, 1);
 });
 
-test("standalone nsh track rejects version/tag mismatch and cross-track combinations", t => {
+test("standalone nsh track rejects version/tag mismatch, pinned filename mismatch, and cross-track combinations", t => {
   const { cwd, write, run } = fixture(t);
   const nshZip = "AReaLHarness-0.2.0-macos-arm64.zip";
+  const wrongVerZip = "AReaLHarness-0.1.41-macos-arm64.zip";
+  const wrongArchZip = "AReaLHarness-0.2.0-macos-x64.zip";
+  const wrongDmg = "AReaLHarness-0.1.41-macos-arm64.dmg";
   write(nshZip, "nsh-zip");
+  write(wrongVerZip, "nsh-zip");
+  write(wrongArchZip, "nsh-zip");
+  write(wrongDmg, "nsh-dmg");
   const nshBase = `${gui.githubReleaseUrl}/nsh-v0.2.0`;
   const guiBase = `${gui.githubReleaseUrl}/gui-v0.2.0`;
 
   // Mismatched version vs tag (auto-detected and explicit --track nsh).
   run(false, "assemble", "--version", "0.2.1", "--zip", nshZip, "--base-url", nshBase, "--release-date", releaseDate);
   run(false, "assemble", "--track", "nsh", "--version", "0.2.1", "--zip", nshZip, "--base-url", nshBase, "--release-date", releaseDate);
+  // Pinned production nsh-v<ver> rejects mismatched ZIP or DMG filenames.
+  run(false, "assemble", "--version", "0.2.0", "--zip", wrongVerZip, "--base-url", nshBase, "--release-date", releaseDate);
+  run(false, "assemble", "--version", "0.2.0", "--zip", wrongArchZip, "--base-url", nshBase, "--release-date", releaseDate);
+  run(false, "assemble", "--version", "0.2.0", "--zip", nshZip, "--dmg", "app.dmg", "--base-url", nshBase, "--release-date", releaseDate);
+  run(false, "assemble", "--version", "0.2.0", "--zip", nshZip, "--dmg", wrongDmg, "--base-url", nshBase, "--release-date", releaseDate);
   // Cross-track tag rejection and invalid --track rejection.
   run(false, "assemble", "--track", "nsh", "--version", "0.2.0", "--zip", nshZip, "--base-url", guiBase, "--release-date", releaseDate);
   run(false, "assemble", "--track", "dual", "--version", "0.2.0", "--zip", nshZip, "--base-url", nshBase, "--release-date", releaseDate);
   run(false, "assemble", "--track", "invalid", "--version", "0.2.0", "--zip", nshZip, "--base-url", nshBase, "--release-date", releaseDate);
   assert.deepEqual(readdirSync(join(cwd, "out")), []);
 
-  // API-level unit check for beta x64 and mismatched pinned tag.
+  // API-level unit check for beta x64 and mismatched pinned tag/filename.
   const betaZip = asset("AReaLHarness-0.2.0-beta.1-macos-x64.zip", "beta-zip");
   const betaManifest = assembleNshManifest({
     version: "0.2.0-beta.1",
@@ -288,6 +303,23 @@ test("standalone nsh track rejects version/tag mismatch and cross-track combinat
       releaseDate,
       baseUrl: nshBase,
       zip: asset(nshZip, "nsh-zip"),
+    }),
+  );
+  assert.throws(() =>
+    assembleNshManifest({
+      version: "0.2.0",
+      releaseDate,
+      baseUrl: nshBase,
+      zip: asset(wrongVerZip, "nsh-zip"),
+    }),
+  );
+  assert.throws(() =>
+    assembleNshManifest({
+      version: "0.2.0",
+      releaseDate,
+      baseUrl: nshBase,
+      zip: asset(nshZip, "nsh-zip"),
+      dmg: asset("app.dmg", "nsh-dmg"),
     }),
   );
 });
@@ -336,13 +368,13 @@ test("standalone nsh verify rejects swapped/corrupted ZIP or DMG bytes and malfo
       "--release-date",
       releaseDate,
     );
-    f.run(true, "verify", "--zip", nshZipName, "--dmg", nshDmgName);
+    f.run(true, "verify", "--track", "nsh", "--zip", nshZipName, "--dmg", nshDmgName);
     mutate(f);
-    f.run(false, "verify", "--zip", nshZipName, "--dmg", nshDmgName);
+    f.run(false, "verify", "--track", "nsh", "--zip", nshZipName, "--dmg", nshDmgName);
   }
 });
 
-test("gui-v0.1.45 dual track non-regression and fail-closed when latest-mac.yml is removed", t => {
+test("gui-v0.1.45 dual track non-regression and anti-downgrade when latest-mac.yml is removed", t => {
   const { cwd, read, write, run } = fixture(t);
   const guiVer = "0.1.45";
   const guiBase = `${gui.githubReleaseUrl}/gui-v${guiVer}`;
@@ -381,8 +413,12 @@ test("gui-v0.1.45 dual track non-regression and fail-closed when latest-mac.yml 
   gui.validateUpdate(parsedYaml, gui.githubFeedUrl, { engine: "electron" });
   run(true, "verify", "--zip", guiZipName, "--dmg", "app.dmg");
 
-  // Deleting latest-mac.yml from a dual release MUST NOT silently downgrade to nsh-only verify.
+  // Deleting latest-mac.yml from a dual release MUST NOT silently downgrade to nsh-only verify,
+  // even if an attacker also rewrites out/latest.json's URLs to .../nsh-v<ver>.
   rmSync(join(cwd, "out/latest-mac.yml"));
+  run(false, "verify", "--zip", guiZipName, "--dmg", "app.dmg");
+  const rewritten = read("latest.json").replaceAll(`/gui-v${guiVer}/`, `/nsh-v${guiVer}/`);
+  write("out/latest.json", rewritten);
   run(false, "verify", "--zip", guiZipName, "--dmg", "app.dmg");
   run(false, "verify", "--track", "dual", "--zip", guiZipName, "--dmg", "app.dmg");
 });
