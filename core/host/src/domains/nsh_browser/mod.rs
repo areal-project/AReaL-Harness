@@ -140,6 +140,8 @@ tokio::task_local! { pub(crate) static CHANNEL: Option<Rc<Channel>>; }
 #[derive(Default)]
 pub(crate) struct View {
     pub id: Cell<u32>,
+    pub last_id: Cell<u32>,
+    pub plans: RefCell<std::collections::VecDeque<String>>,
     pub epoch: Cell<u32>,
     pub origin: RefCell<String>,
     pub capture: Cell<bool>,
@@ -148,6 +150,7 @@ pub(crate) struct View {
 }
 impl View {
     pub fn invalidate(&self) {
+        self.plans.borrow_mut().clear();
         self.revision.set(self.revision.get() + 1);
     }
 }
@@ -211,7 +214,16 @@ impl Channel {
                 return None;
             }
             if name == "register" {
-                self.active.set(true);
+                // A replacement pump has dropped its physical tabs. Fence pending
+                // work and retain only the logical per-thread routing entries.
+                if self.active.replace(true) {
+                    self.pending.borrow_mut().clear();
+                    for view in self.views.borrow().values().filter_map(Weak::upgrade) {
+                        view.invalidate();
+                        view.id.set(0);
+                        view.capture.set(false);
+                    }
+                }
                 return Some(json!({"accepted":true}));
             }
         }
@@ -270,6 +282,11 @@ impl Channel {
                     || (name == "revokeView" && view.busy.get())
                 {
                     false
+                } else if name == "invalidated"
+                    && view.epoch.get() == msg.epoch
+                    && *view.origin.borrow() == msg.origin
+                {
+                    true
                 } else {
                     view.invalidate();
                     view.epoch.set(msg.epoch);

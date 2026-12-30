@@ -151,9 +151,12 @@ impl NativePage {
                     "BROWSER_CAPACITY_BUSY"
                 );
                 ensure!(
-                    reply.phase == "acquired" && reply.origin == "about:blank" && reply.view != 0,
+                    reply.phase == "acquired"
+                        && reply.origin == "about:blank"
+                        && reply.view > view.last_id.get(),
                     "PROVIDER_LOST"
                 );
+                view.last_id.set(reply.view);
                 view.id.set(reply.view);
                 view.epoch.set(reply.epoch);
                 view.origin.replace(reply.origin);
@@ -216,11 +219,24 @@ impl NativePage {
                 "resolvedTargetOrigin":destination,"origin":origin,"parameters":p,"operation":op,"pageId":self.page,
                 "hostGeneration":params["hostGeneration"],"browserHostId":host.identity.host_id,"pageGeneration":view.id.get(),
                 "controlEpoch":view.revision.get(),"documentGeneration":view.epoch.get(),"fingerprint":digest(&Value::Null)});
-            self.plan.replace(Some(digest(&plan)));
+            let mut plans = view.plans.borrow_mut();
+            if plans.len() >= 16 {
+                plans.pop_front();
+            }
+            plans.push_back(digest(&plan));
             return Ok(plan);
         }
         let plan = &approval.context("FORBIDDEN")?["plan"];
-        if self.plan.take() != Some(digest(plan)) || self.check_nsh(view, op, p).is_err() {
+        let consumed = {
+            let key = digest(plan);
+            let mut plans = view.plans.borrow_mut();
+            plans
+                .iter()
+                .position(|p| p == &key)
+                .and_then(|i| plans.remove(i))
+                .is_some()
+        };
+        if !consumed || self.check_nsh(view, op, p).is_err() {
             return Ok(failure("STALE_SNAPSHOT", "not_sent"));
         }
         if op == "describe" {
@@ -229,6 +245,7 @@ impl NativePage {
             ));
         }
         let action = &p["action"];
+        let start_epoch = view.epoch.get();
         let cmd = BrowserRequest {
             op: op.into(),
             view: view.id.get(),
@@ -278,7 +295,8 @@ impl NativePage {
         if !matches!(reply.phase.as_str(), "completed" | "failed_after_dispatch")
             || (reply.committed
                 && (reply.failed
-                    || reply.committed_epoch == 0
+                    || reply.committed_epoch <= start_epoch
+                    || reply.committed_epoch > reply.epoch
                     || (local && !loopback(&reply.origin))))
         {
             return Ok(unknown());
