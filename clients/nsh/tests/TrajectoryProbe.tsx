@@ -138,17 +138,20 @@ host.readExecutionTrace = async (params) => {
     if (scenario === "error" || (scenario === "poll" && reads() === 2))
         throw Error("History read failed");
     if (nested && scenario === "partial") throw Error("Worker history unavailable");
-    const data = scenario === "loading" ? [] : nested ? child : scenario === "live"
-        ? main.map((entry) => entry.item.type === "dynamicToolCall"
-            ? { ...entry, item: { ...entry.item, arguments: { options: { env: { mode: "live-value" } } } } }
-            : entry)
-        : main;
+    const data = scenario === "loading" ? [] : nested ? child : main;
+    const pageData = scenario === "live" && !nested
+        ? data.map((entry) => {
+              if (entry.sourceTurnId !== "one" || entry.item.type !== "dynamicToolCall") return entry;
+              const args = { options: { env: { mode: "live-value" } } };
+              return { ...entry, item: { ...entry.item, arguments: args } };
+          })
+        : data;
     return {
         title: "Release readiness",
         threadId: nested ? "worker" : params.threadId,
         readAtMs: start + 63000,
         stateConfirmed: scenario !== "poll" || reads() !== 1,
-        page: { data, complete: true, nextCursor: null, snapshotId: null },
+        page: { data: pageData, complete: true, nextCursor: null, snapshotId: null },
         activeTurn: null,
         parentThreadId: null,
         queue:

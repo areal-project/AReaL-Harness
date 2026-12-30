@@ -210,7 +210,21 @@ export function TrajectoryInspector(p: { state: Trajectory }) {
     const turn = computed(() =>
         s.selected()?.type === "turn" ? s.projection().turnsByKey.get(s.selected()!.id) : undefined,
     );
-    const tabs = computed(() => tabsFor(record(), request()));
+    const tabs = computed(() => tabsFor(record(), request()), {
+        equals: (a, b) => a.length === b.length && a.every((name, i) => name === b[i]),
+    });
+    // Live projections allocate new records and parsed JSON every second. Only replace
+    // a mounted document when its record or its own source text actually changes.
+    const recordId = computed(() => record()?.id);
+    const json = (args: boolean) => computed(() => {
+        const r = record();
+        return args
+            ? { raw: r?.toolArgsRaw, data: r?.toolArgsData }
+            : { raw: r?.toolResultRaw, data: r?.toolResultData };
+    }, { equals: (a, b) => a.raw === b.raw });
+    const payload = json(true), result = json(false);
+    const rawText = computed(() => record()?.rawText ?? "");
+    const thinkingText = computed(() => record()?.thinkingText);
     const tab = computed(() => (tabs().includes(current()) ? current() : "summary"));
     const copy = () => {
         const m = turn();
@@ -268,15 +282,16 @@ export function TrajectoryInspector(p: { state: Trajectory }) {
             </Button>
         );
     }
-    function preview(r: LedgerRecord) {
+    function preview() {
+        const thought = thinkingText(), text = rawText();
         return (
             <View class="gap-2">
-                {r.thinkingText ? (
+                {thought ? (
                     <Collapsible
                         open={thinking()}
                         content={
                             <View class="border-l-2 border-border pl-2">
-                                <Markdown text={r.thinkingText} />
+                                <Markdown text={thought} />
                             </View>
                         }
                     >
@@ -289,11 +304,13 @@ export function TrajectoryInspector(p: { state: Trajectory }) {
                         />
                     </Collapsible>
                 ) : null}
-                {r.rawText !== r.thinkingText ? <Markdown text={r.rawText} /> : null}
+                {text !== thought ? <Markdown text={text} /> : null}
             </View>
         );
     }
-    function summary(r: LedgerRecord) {
+    function summaryHeader() {
+        const r = record();
+        if (!r) return null;
         const source = r.requestId ? s.projection().requestsById.get(r.requestId) : undefined;
         return (
             <View class="gap-1">
@@ -325,16 +342,14 @@ export function TrajectoryInspector(p: { state: Trajectory }) {
                         {t("detailParent") + " · ASSISTANT"}
                     </Button>
                 ) : null}
-                {r.toolArgsRaw ? section("payload") : null}
-                {r.toolArgsRaw ? (
-                    <TrajectoryJsonTree data={r.toolArgsData} raw={r.toolArgsRaw} preview />
-                ) : null}
-                {r.toolResultRaw || r.rawResultUri ? section("result") : null}
-                {r.toolResultRaw ? (
-                    <TrajectoryJsonTree data={r.toolResultData} raw={r.toolResultRaw} preview />
-                ) : null}
-                {!r.toolName ? section("preview") : null}
-                {!r.toolName ? preview(r) : null}
+            </View>
+        );
+    }
+    function summaryLinks() {
+        const r = record();
+        if (!r || (!r.childToolRecordIds.length && !r.referencedExecutionIds.length)) return null;
+        return (
+            <View class="gap-1">
                 {r.childToolRecordIds.length ? (
                     <Text class="text-xs text-muted-foreground pt-2">{t("triggeredTools")}</Text>
                 ) : null}
@@ -367,15 +382,35 @@ export function TrajectoryInspector(p: { state: Trajectory }) {
         );
     }
     function content(name: Tab) {
+        if (recordId()) {
+            if (name === "payload" || name === "result") {
+                const value = name === "payload" ? payload() : result();
+                return <TrajectoryJsonTree data={value.data} raw={value.raw} />;
+            }
+            if (name === "preview") return preview();
+            if (name === "summary") return (
+                <View class="gap-1">
+                    {summaryHeader}
+                    <If when={payload().raw}>
+                        {section("payload")}
+                        <TrajectoryJsonTree data={payload().data} raw={payload().raw} preview />
+                    </If>
+                    <If when={result().raw || record()?.rawResultUri}>{section("result")}</If>
+                    <If when={result().raw}>
+                        <TrajectoryJsonTree data={result().data} raw={result().raw} preview />
+                    </If>
+                    <If when={!record()?.toolName}>
+                        {section("preview")}
+                        {preview}
+                    </If>
+                    {summaryLinks}
+                </View>
+            );
+        }
         const r = record(),
             q = request(),
             m = turn();
         if (r) {
-            if (name === "payload")
-                return <TrajectoryJsonTree data={r.toolArgsData} raw={r.toolArgsRaw} />;
-            if (name === "result")
-                return <TrajectoryJsonTree data={r.toolResultData} raw={r.toolResultRaw} />;
-            if (name === "preview") return preview(r);
             if (name === "raw")
                 return (
                     <Raw
@@ -387,8 +422,7 @@ export function TrajectoryInspector(p: { state: Trajectory }) {
                         query={s.query()}
                     />
                 );
-            if (name === "timing") return timing(r);
-            return summary(r);
+            return timing(r);
         }
         if (q) {
             if (name === "usage")

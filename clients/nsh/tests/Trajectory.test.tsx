@@ -153,11 +153,11 @@ test("trajectory retains nested JSON expansion and Wrap lines across live ticks 
     await app.waitFor(tool);
     await app.press(tool);
     await app.press("id:trace.tab.payload");
-    const wrap = "id:trace.wrap";
-    expect(app.accessibility(wrap)?.selected).toBe(true);
+    const wrap = "id:trace.wrap", node = "id:trace.json.node.2.env";
+    const state = () => [app.accessibility(wrap)?.selected, app.accessibility(node)?.expanded];
+    expect(state()).toEqual([true, false]);
     await app.press(wrap);
-    await app.press("id:trace.json.node.2.env");
-    const state = () => [app.accessibility(wrap)?.selected, app.texts().join(" ").includes("live-value")];
+    await app.press(node);
     expect(state()).toEqual([false, true]);
     const queue = () => app.texts().find((text) => text.includes("Verify artifacts"));
     const before = queue();
