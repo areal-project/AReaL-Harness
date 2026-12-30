@@ -328,6 +328,11 @@ with log_path.open("a", encoding="utf-8") as fh:
         "args": args,
         "sub": sub,
         "rustc_wrapper": os.environ.get("RUSTC_WRAPPER"),
+        "sccache_dir": os.environ.get("SCCACHE_DIR"),
+        "sccache_server_uds": os.environ.get("SCCACHE_SERVER_UDS"),
+        "sccache_server_port": os.environ.get("SCCACHE_SERVER_PORT"),
+        "cargo_incremental": os.environ.get("CARGO_INCREMENTAL"),
+        "linker": os.environ.get("CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER"),
         "lock_held": os.environ.get("_AREAL_BUILD_LOCK_HELD"),
         "target_dir": os.environ.get("CARGO_TARGET_DIR"),
     }}) + "\\n")
@@ -605,7 +610,9 @@ if sub in ("build", "rustc"):
         self.assertEqual(res2.returncode, 0, res2.stderr)
         self.assertEqual(len(self._cargo_calls()), 2, "AREAL_NSH_TEST_CACHE=0 must bypass cache")
 
-    def test_concurrent_flock_deduplicates_cold_build_and_retains_two_generations(self):
+    def test_concurrent_flock_deduplicates_cold_build_retains_lru_and_cleans_stale_locks(self):
+        import fcntl
+
         pkg = "nsh-app-areal-nsh-native-e9ecc04b-describe"
         # 4 concurrent cold builds for the exact same key across wt_a and wt_b -> only 1 cargo build!
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -627,20 +634,74 @@ if sub in ("build", "rustc"):
             f"concurrent same-key misses should coalesce via flock, got {self._cargo_calls()}",
         )
 
-        # Create 3 more distinct generations -> cache must retain at most 2 generations!
+        pkg_cache = self.cache_dir / pkg
+        warm_entries = [p for p in pkg_cache.iterdir() if p.is_dir() and len(p.name) == 64]
+        self.assertEqual(len(warm_entries), 1)
+        main_digest = warm_entries[0].name
+
+        # Inject two orphaned .lock files (no matching entry dir): one unheld, one actively locked.
+        orphan_unheld = pkg_cache / f".{'a' * 64}.lock"
+        orphan_held = pkg_cache / f".{'b' * 64}.lock"
+        orphan_unheld.write_text("", encoding="utf-8")
+        orphan_held.write_text("", encoding="utf-8")
+        held_fd = os.open(orphan_held, os.O_RDWR)
+        self.addCleanup(lambda: os.close(held_fd))
+        fcntl.flock(held_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        # Simulate 8 concurrent feature-branch native edits: warm main entry MUST survive (>=8 LRU)!
         lib_rs = self.wt_a["ext"] / "src/lib.rs"
-        for gen in ("gen2", "gen3", "gen4"):
+        orig_src = lib_rs.read_text(encoding="utf-8")
+        for idx in range(1, 9):
             lib_rs.write_text(
-                f'pub fn native_hello() -> &\'static str {{ "{gen}" }}\n', encoding="utf-8"
+                f'pub fn native_hello() -> &\'static str {{ "branch-{idx}" }}\n', encoding="utf-8"
             )
-            time.sleep(0.01)
+            time.sleep(0.005)
             res = self._run_nsh_cargo(self.wt_a, package=pkg)
             self.assertEqual(res.returncode, 0, res.stderr)
 
-        pkg_cache = self.cache_dir / pkg
+        self.assertTrue(
+            (pkg_cache / main_digest).is_dir(),
+            "warm main cache entry must not be evicted by 8 concurrent feature-branch builds",
+        )
+        # Worktree B (still on original main source) MUST still hit warm main entry with 0 cargo!
+        calls_before_hit = len(self._cargo_calls())
+        res_main_hit = self._run_nsh_cargo(self.wt_b, package=pkg)
+        self.assertEqual(res_main_hit.returncode, 0, res_main_hit.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()),
+            calls_before_hit,
+            "warm main entry must remain a cache hit after 8 branch builds",
+        )
+
+        # Create 3 more generations (12 total > default 10 cap) -> LRU retains exactly 10 entries,
+        # removes evicted & unheld orphaned .lock files, and NEVER deletes the actively held lock!
+        for idx in range(9, 12):
+            lib_rs.write_text(
+                f'pub fn native_hello() -> &\'static str {{ "branch-{idx}" }}\n', encoding="utf-8"
+            )
+            time.sleep(0.005)
+            res = self._run_nsh_cargo(self.wt_a, package=pkg)
+            self.assertEqual(res.returncode, 0, res.stderr)
+
+        lib_rs.write_text(orig_src, encoding="utf-8")
         generations = [p for p in pkg_cache.iterdir() if p.is_dir() and len(p.name) == 64]
         self.assertEqual(
-            len(generations), 2, f"expected 2-generation retention, found {generations}"
+            len(generations), 10, f"expected 10-generation LRU retention, found {len(generations)}"
+        )
+        self.assertTrue(
+            (pkg_cache / main_digest).is_dir(),
+            "recently touched main entry must stay protected by LRU recency",
+        )
+        self.assertFalse(orphan_unheld.exists(), "unheld orphaned .lock file must be cleaned up")
+        self.assertTrue(orphan_held.exists(), "actively held .lock file must NEVER be deleted")
+        live_names = {p.name for p in generations}
+        leftover_locks = [
+            p.name
+            for p in pkg_cache.glob(".*.lock")
+            if p != orphan_held and p.name[1:-5] not in live_names
+        ]
+        self.assertEqual(
+            leftover_locks, [], f"evicted generation .lock files must be removed: {leftover_locks}"
         )
 
     def _run_built_exe(self, exe: Path) -> str:
@@ -1182,6 +1243,308 @@ raise SystemExit(0)
             self.rustc_log.exists(), "pure-TSX edit in worktree B must run 0 rustc compiles"
         )
         self.assertLess(elapsed, 5.0, f"cross-path cache hit took {elapsed:.2f}s >= 5s")
+
+    def test_digest_stable_across_nsh_home_patch_cache_root_lock_profile_env_and_linker_path(self):
+        pkg = "nsh-app-areal-nsh-native-e9ecc04b-describe"
+        # Create two distinct NSH_HOME trees with identical nsh-icon 0.2.5 sources
+        nsh_home_a = self.tmp / "nsh-home-bins/0.11.1"
+        nsh_home_b = self.tmp / "nsh-home-dot-nsh"
+        for nh in (nsh_home_a, nsh_home_b):
+            icon_dir = nh / "nshms/nsh-icon/0.2.5"
+            (icon_dir / "src").mkdir(parents=True)
+            (icon_dir / "Cargo.toml").write_text(
+                '[package]\nname = "nsh-icon"\nversion = "0.2.5"\n', encoding="utf-8"
+            )
+            (icon_dir / "src/lib.rs").write_text("pub fn icon() -> u32 { 42 }\n", encoding="utf-8")
+
+        # Write app-crates/nsh-icon/Cargo.toml pointing to each worktree's NSH_HOME
+        for wt, nh in ((self.wt_a, nsh_home_a), (self.wt_b, nsh_home_b)):
+            icon_manifest = wt["ws"] / "app-crates/nsh-icon/Cargo.toml"
+            icon_manifest.parent.mkdir(parents=True, exist_ok=True)
+            icon_manifest.write_text(
+                textwrap.dedent(
+                    f"""\
+                    # Generated by nsh from {nh / "nshms/nsh-icon/0.2.5/Cargo.toml"}: do not edit.
+                    [package]
+                    name = "nsh-icon"
+                    version = "0.2.5"
+                    [lib]
+                    name = "nsh_icon"
+                    path = "{nh / "nshms/nsh-icon/0.2.5/src/lib.rs"}"
+                    """
+                ),
+                encoding="utf-8",
+            )
+            ws_toml = wt["ws"] / "Cargo.toml"
+            ws_toml.write_text(
+                ws_toml.read_text(encoding="utf-8")
+                + f'nsh-icon = {{ path = "{icon_manifest.parent}" }}\n',
+                encoding="utf-8",
+            )
+            desc_toml = wt["ws"] / "describe/Cargo.toml"
+            desc_toml.write_text(
+                desc_toml.read_text(encoding="utf-8")
+                + f'app_nsh_icon = {{ package = "nsh-icon", path = "{icon_manifest.parent}" }}\n',
+                encoding="utf-8",
+            )
+
+        # Create identical local-linker-wrapper.sh at two distinct paths (primary vs worktree)
+        linker_a = _write_executable(
+            self.tmp / "primary-checkout/.agents/scripts/local-linker-wrapper.sh",
+            '#!/bin/sh\nexec /usr/bin/cc "$@"\n',
+        )
+        linker_b = _write_executable(
+            self.wt_b["worktree"] / ".agents/scripts/local-linker-wrapper.sh",
+            '#!/bin/sh\nexec /usr/bin/cc "$@"\n',
+        )
+
+        # Mutate unrelated repo-root Cargo.lock in worktree B (NSH uses .nsh/rust/Cargo.lock!)
+        (self.wt_b["worktree"] / "Cargo.lock").write_text(
+            "# root lock bumped by unrelated host crate\nversion = 4\n", encoding="utf-8"
+        )
+
+        # Warm Worktree A with NSH_HOME A, linker A, and unrelated release-local/test profile vars
+        res_a = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            env_extra={
+                "NSH_HOME": str(nsh_home_a),
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_a),
+                "CARGO_PROFILE_DEV_STRIP": "none",
+                "CARGO_PROFILE_TEST_STRIP": "none",
+                "CARGO_PROFILE_RELEASE_LOCAL_STRIP": "none",
+                "CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP": "none",
+            },
+        )
+        self.assertEqual(res_a.returncode, 0, res_a.stderr)
+        self.assertEqual(len(self._cargo_calls()), 1)
+
+        # Worktree B has different NSH_HOME, different retargeted patch-cache dir hash,
+        # different linker path (identical bytes), different repo-root Cargo.lock, and lacks
+        # unrelated CARGO_PROFILE_RELEASE_LOCAL_* / CARGO_PROFILE_TEST_* vars -> MUST HIT!
+        res_b = self._run_nsh_cargo(
+            self.wt_b,
+            package=pkg,
+            env_extra={
+                "NSH_HOME": str(nsh_home_b),
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_b),
+                "CARGO_PROFILE_DEV_STRIP": "none",
+            },
+        )
+        self.assertEqual(res_b.returncode, 0, res_b.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()),
+            1,
+            "identical native inputs with different NSH_HOME/linker path/root Cargo.lock must hit",
+        )
+
+        # Fail-closed counterexample 1: 1-byte edit to nsh-icon/src/lib.rs -> MUST MISS!
+        (nsh_home_b / "nshms/nsh-icon/0.2.5/src/lib.rs").write_text(
+            "pub fn icon() -> u32 { 43 }\n", encoding="utf-8"
+        )
+        res_miss1 = self._run_nsh_cargo(
+            self.wt_b,
+            package=pkg,
+            env_extra={
+                "NSH_HOME": str(nsh_home_b),
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_b),
+                "CARGO_PROFILE_DEV_STRIP": "none",
+            },
+        )
+        self.assertEqual(res_miss1.returncode, 0, res_miss1.stderr)
+        self.assertEqual(len(self._cargo_calls()), 2, "external nshms source edit must miss cache")
+
+        # Fail-closed counterexample 2: 1-byte edit to linker script -> MUST MISS!
+        linker_b.write_text('#!/bin/sh\n# modified\nexec /usr/bin/cc "$@"\n', encoding="utf-8")
+        res_miss2 = self._run_nsh_cargo(
+            self.wt_b,
+            package=pkg,
+            env_extra={
+                "NSH_HOME": str(nsh_home_b),
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_b),
+                "CARGO_PROFILE_DEV_STRIP": "none",
+            },
+        )
+        self.assertEqual(res_miss2.returncode, 0, res_miss2.stderr)
+        self.assertEqual(len(self._cargo_calls()), 3, "linker script edit must miss cache")
+
+        # Fail-closed counterexample 3: active profile env change (CARGO_PROFILE_DEV_STRIP) -> MISS!
+        res_miss3 = self._run_nsh_cargo(
+            self.wt_b,
+            package=pkg,
+            env_extra={
+                "NSH_HOME": str(nsh_home_b),
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_b),
+                "CARGO_PROFILE_DEV_STRIP": "symbols",
+            },
+        )
+        self.assertEqual(res_miss3.returncode, 0, res_miss3.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()), 4, "active CARGO_PROFILE_DEV_STRIP edit must miss cache"
+        )
+
+    def test_sccache_env_sets_deterministic_uds_disables_incremental_and_handles_existing_wrapper(
+        self,
+    ):
+        fake_sccache = _write_executable(
+            self.bin_dir / "sccache",
+            f"""#!{sys.executable}
+import sys
+if sys.argv[1:2] == ["--version"]:
+    print("sccache 0.23.0")
+    raise SystemExit(0)
+if len(sys.argv) >= 3 and sys.argv[2] == "--version":
+    print("rustc 1.100.0")
+    raise SystemExit(0)
+raise SystemExit(0)
+""",
+        )
+        sccache_dir = self.tmp / "shared-sccache"
+
+        # 1) Auto-enabled sccache on cold miss sets deterministic short UDS + CARGO_INCREMENTAL=0
+        res1 = self._run_nsh_cargo(
+            self.wt_a,
+            package="nsh-app-areal-nsh-native-e9ecc04b-describe",
+            env_extra={
+                "AREAL_NSH_SCCACHE": "",
+                "AREAL_DISABLE_SCCACHE": "1",
+                "AREAL_WITH_CI_ENV_ACTIVE": "1",
+                "SCCACHE_DIR": str(sccache_dir),
+            },
+        )
+        self.assertEqual(res1.returncode, 0, res1.stderr)
+        call1 = self._cargo_calls()[-1]
+        self.assertEqual(call1["rustc_wrapper"], str(fake_sccache))
+        self.assertEqual(call1["sccache_dir"], str(sccache_dir))
+        self.assertEqual(call1["cargo_incremental"], "0")
+        self.assertIsNotNone(call1["sccache_server_uds"])
+        self.assertLessEqual(len(call1["sccache_server_uds"].encode("utf-8")), 96)
+
+        # 2) Second worktree with same SCCACHE_DIR gets the EXACT same SCCACHE_SERVER_UDS!
+        res2 = self._run_nsh_cargo(
+            self.wt_b,
+            package="nsh-app-areal-nsh-native-e9ecc04b-test",
+            env_extra={
+                "AREAL_NSH_SCCACHE": "",
+                "AREAL_WITH_CI_ENV_ACTIVE": "1",
+                "SCCACHE_DIR": str(sccache_dir),
+                "TMPDIR": str(self.tmp / "different-tmpdir"),
+            },
+        )
+        self.assertEqual(res2.returncode, 0, res2.stderr)
+        call2 = self._cargo_calls()[-1]
+        self.assertEqual(call2["sccache_server_uds"], call1["sccache_server_uds"])
+        self.assertEqual(call2["cargo_incremental"], "0")
+
+        # 3) Caller who ALREADY set RUSTC_WRAPPER=sccache still gets UDS + CARGO_INCREMENTAL=0
+        res3 = self._run_nsh_cargo(
+            self.wt_a,
+            package="nsh-app-areal-nsh-native-e9ecc04b-macos-host",
+            env_extra={
+                "AREAL_NSH_SCCACHE": "",
+                "RUSTC_WRAPPER": str(fake_sccache),
+                "SCCACHE_DIR": str(sccache_dir),
+            },
+        )
+        self.assertEqual(res3.returncode, 0, res3.stderr)
+        call3 = self._cargo_calls()[-1]
+        self.assertEqual(call3["rustc_wrapper"], str(fake_sccache))
+        self.assertEqual(call3["sccache_server_uds"], call1["sccache_server_uds"])
+        self.assertEqual(call3["cargo_incremental"], "0")
+
+        # 4) Explicit SCCACHE_SERVER_PORT is respected (never clobbered by auto UDS)
+        res4 = self._run_nsh_cargo(
+            self.wt_a,
+            package="nsh-app-areal-nsh-native-e9ecc04b-macos-host",
+            extra_args=["--features", "isolated-verification"],
+            env_extra={
+                "AREAL_NSH_SCCACHE": "",
+                "RUSTC_WRAPPER": str(fake_sccache),
+                "SCCACHE_DIR": str(sccache_dir),
+                "SCCACHE_SERVER_PORT": "4299",
+            },
+        )
+        self.assertEqual(res4.returncode, 0, res4.stderr)
+        call4 = self._cargo_calls()[-1]
+        self.assertEqual(call4["sccache_server_port"], "4299")
+        self.assertIsNone(call4["sccache_server_uds"])
+
+    def test_same_target_dir_concurrent_misses_do_not_consume_second_global_build_slot(self):
+        # Two concurrent cold misses against the SAME CARGO_TARGET_DIR for DIFFERENT packages
+        # (-describe and -test) must serialize on target_dir BEFORE acquiring a global build slot,
+        # leaving the 2nd local-cargo.py slot completely free for unrelated heavy builds!
+        sig_started = self.tmp / "slot-test-build1-started.sig"
+        go_resume = self.tmp / "slot-test-build1-go.sig"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fut1 = pool.submit(
+                self._run_nsh_cargo,
+                self.wt_a,
+                package="nsh-app-areal-nsh-native-e9ecc04b-describe",
+                env_extra={
+                    "AREAL_BUILD_SLOTS": "2",
+                    "TEST_CARGO_BEFORE_READ_SIGNAL": str(sig_started),
+                    "TEST_CARGO_BEFORE_READ_WAIT": str(go_resume),
+                },
+            )
+            deadline = time.monotonic() + 10.0
+            while not sig_started.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(sig_started.exists(), "Build 1 never reached Cargo")
+
+            # Launch Build 2 (-test, same CARGO_TARGET_DIR) while Build 1 is paused inside Cargo.
+            fut2 = pool.submit(
+                self._run_nsh_cargo,
+                self.wt_b,
+                package="nsh-app-areal-nsh-native-e9ecc04b-test",
+                env_extra={"AREAL_BUILD_SLOTS": "2"},
+            )
+            time.sleep(0.25)
+
+            # While Build 1 holds Slot 0 and Build 2 is waiting on target_dir lock, Slot 1 MUST
+            # remain immediately available for an independent local-cargo.py caller!
+            started = time.monotonic()
+            probe = subprocess.run(
+                [
+                    sys.executable,
+                    str(self.wt_a["worktree"] / "scripts/local-cargo.py"),
+                    "--lock-exec",
+                    "--",
+                    sys.executable,
+                    "-c",
+                    "print('slot-free')",
+                ],
+                env=self._env(AREAL_BUILD_SLOTS="2"),
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            probe_elapsed = time.monotonic() - started
+            go_resume.write_text("go\n", encoding="utf-8")
+
+            res1 = fut1.result(timeout=20)
+            res2 = fut2.result(timeout=20)
+
+        self.assertEqual(probe.returncode, 0, probe.stdout + probe.stderr)
+        self.assertIn("slot-free", probe.stdout)
+        self.assertLess(
+            probe_elapsed,
+            2.0,
+            f"second global build slot was hogged by waiting nsh-cargo ({probe_elapsed:.2f}s)",
+        )
+        self.assertEqual(res1.returncode, 0, res1.stderr)
+        self.assertEqual(res2.returncode, 0, res2.stderr)
+        self.assertEqual(len(self._cargo_calls()), 2)
+
+    def test_preheld_build_lock_skips_target_lock_without_deadlock(self):
+        # Verify an outer caller that already holds the sole build slot (_AREAL_BUILD_LOCK_HELD=1)
+        # completes cleanly without deadlocking against target-dir serialization.
+        res = self._run_nsh_cargo(
+            self.wt_a,
+            package="nsh-app-areal-nsh-native-e9ecc04b-describe",
+            env_extra={"AREAL_BUILD_SLOTS": "1", "_AREAL_BUILD_LOCK_HELD": "1"},
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(len(self._cargo_calls()), 1)
 
 
 if __name__ == "__main__":
