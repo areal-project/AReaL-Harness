@@ -163,6 +163,31 @@ async function desktopWrite(t, params, commandId, response) {
   return host.workbenchWrite(desktopMethod, params, { commandId, expectedConnectionId: hello.connectionId });
 }
 
+const continueParams = { command: "continue", request: {
+  projectId: "project", threadId: "thread", expectedTurnId: "paused", expectedConfigRevision: 3,
+} };
+const resumed = { id: "resumed", status: "inProgress", continuedFromTurnId: "paused" };
+test("desktop.command continue accepts Core turn admission without echoed IDs", async t => {
+  const commandId = crypto.randomUUID();
+  const receipt = { turn: resumed };
+  assert.deepEqual(await desktopWrite(t, continueParams, commandId, receipt), {
+    commandId, method: desktopMethod, admissionState: "accepted", submissionUnknown: false, receipt,
+  });
+});
+
+for (const [field, value] of Object.entries({
+  requestId: "foreign", commandId: "foreign", threadId: "foreign", accepted: false,
+  turn: { ...resumed, continuedFromTurnId: "other" },
+})) {
+  test(`desktop.command continue rejects conflicting ${field}`, async t => {
+    const commandId = crypto.randomUUID();
+    const receipt = { requestId: commandId, turn: resumed, [field]: value };
+    await assert.rejects(desktopWrite(t, continueParams, commandId, receipt), {
+      commandId, submissionUnknown: true, method: desktopMethod,
+    });
+  });
+}
+
 for (const [name, params, payload] of [
   ["empty receipt", directoryParams, () => ({ receipt: {} })],
   ["negative receipt", directoryParams, () => ({ receipt: { accepted: false } })],

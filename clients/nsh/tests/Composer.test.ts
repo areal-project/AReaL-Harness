@@ -9,6 +9,7 @@ import {
   History,
   Preferences,
   queueControl,
+  scopeKey,
   promptHistory,
   enterAction,
   type Queue,
@@ -41,7 +42,7 @@ import {
 } from "../features/chat/composer/uiHelpers";
 import { decodeBase64Chunks, modelUsageLabel } from "../features/chat/chatFormat";
 import { applyThreadDraftMutation } from "../features/chat/drafts";
-import { ThreadOutbox } from "../features/chat/composer/outgoing";
+import { threadOutbox, ThreadOutbox } from "../features/chat/composer/outgoing";
 import { ExistingThreadWorkflow } from "../features/chat/workflows";
 import type { ReadingSnapshot, ShellHostAdapter, ThreadDraftPayload } from "../features/chat/types";
 
@@ -1594,4 +1595,55 @@ test("Continue reconciles only the original turn submission without a second wri
   expect((await ctrl.check())?.turnId).toBe("continued");
   expect(ctrl.submissions.pending).toBe(undefined);
   expect(writes).toBe(1);
+});
+
+for (const check of [false, true]) {
+  test("definite creation rejection preserves the first message and follow-up on " + (check ? "check" : "submit"), async () => {
+    clearSharedDraftSessions();
+    const host = adapter({
+      command: async () => {
+        if (check) throw Error("timeout");
+        throw Object.assign(Error("offline"), { notDispatched: true });
+      },
+      readFrozenReceipt: async (_: string, commandId: string) => ({
+        commandId, method: "session.create", target: { requestId: commandId },
+        admissionState: "rejected", submissionUnknown: false,
+      }),
+    });
+    const draft = new DraftComposer(host, owner, "/");
+    draft.change({ text: "first" });
+    const pending = draft.submit(catalog);
+    draft.change({ text: "later" });
+    await fails(() => pending, check ? "timeout" : "offline");
+    if (check) await fails(() => draft.check(), "Rejected");
+    expect(draft.editor.text).toBe("first\n\nlater");
+    expect(draft.phase).toBe("failed");
+    draft.dispose();
+  });
+}
+
+test("accepted Stop survives a pre-dispatch disconnect until the created thread opens", async () => {
+  clearSharedDraftSessions();
+  const host = adapter({
+    command: async () => { throw Error("timeout"); },
+    readFrozenReceipt: async (_: string, commandId: string) => ({
+      commandId, method: "session.create", target: { requestId: commandId },
+      admissionState: "accepted", submissionUnknown: false, threadId: "created", turnId: "original",
+    }),
+    interruptAccepted: async () => { throw Object.assign(Error("offline"), { notDispatched: true }); },
+  });
+  const draft = new DraftComposer(host, owner, "/");
+  draft.change({ text: "first" });
+  const pending = draft.submit(catalog);
+  draft.requestStop();
+  await fails(() => pending, "timeout");
+  await draft.check();
+  const outbox = threadOutbox(scopeKey(host, owner, "created"));
+  const turns: string[] = [];
+  const interrupt = async (turn: string) => { turns.push(turn); };
+  outbox.dispatchStop(interrupt);
+  outbox.dispatchStop(interrupt);
+  expect(turns).toEqual(["original"]);
+  draft.completeHandoff();
+  draft.dispose();
 });

@@ -1,5 +1,5 @@
 import {
-  acceptedDraft, activeDraftStop, captureSteer, draftTarget, enqueueDraft, nextDraft, retryFailedDraft, settleDraft,
+  acceptedDraft, activeDraftStop, captureSteer, creationMissing, draftTarget, enqueueDraft, nextDraft, retryFailedDraft, settleDraft,
   type AcceptedDraft, type OutgoingDraft,
 } from "../../../../client-ts/src/composer-session/index.ts";
 import type { RemoteCommandResult } from "../../../../client-ts/generated/host-protocol";
@@ -20,7 +20,7 @@ export function threadOutbox(key: string) {
 }
 
 export class ThreadOutbox {
-  private stop?: { turnId: string; commandId?: string; unknown?: boolean };
+  private stop?: { turnId: string; commandId?: string; connectionId?: string; unknown?: boolean };
   private terminal = new Set<string>();
   private direct?: { requestId: string; stopOnAcceptance?: boolean };
   private stopError?: string;
@@ -82,29 +82,38 @@ export class ThreadOutbox {
     if (stop) this.stop = { turnId };
     this.publish(this.rows);
   }
-  dispatchStop(interrupt: (turn: string, commandId: string) => Promise<void>) {
+  dispatchStop(interrupt: (turn: string, commandId: string) => Promise<void>,
+    options?: { connectionId?: string; keepIfUnsent?: boolean }) {
     const stop = this.stop;
     if (!stop || stop.commandId) return;
     const id = crypto.randomUUID();
     stop.commandId = id;
+    stop.connectionId = options?.connectionId;
     void interrupt(stop.turnId, id).catch(cause => {
       if (this.stop !== stop) return;
-      if (cause?.notDispatched === true || (cause?.submissionUnknown === false && cause.commandId === id))
+      // 首发可能早于线程打开。只有确认未发出的 Stop 才可交给实时订阅派发。
+      if (cause?.notDispatched === true && options?.keepIfUnsent) stop.commandId = undefined;
+      else if (cause?.notDispatched === true || (cause?.submissionUnknown === false && cause.commandId === id))
         this.stop = undefined;
       else stop.unknown = true;
       this.stopError = cause instanceof Error ? cause.message : String(cause);
       this.publish(this.rows);
     });
   }
-  async checkStop(threadId: string, read: (id: string) => Promise<unknown>) {
+  async checkStop(threadId: string, read: (id: string) => Promise<unknown>, connection?: () => string | undefined) {
     const stop = this.unknownStop;
     if (!stop?.commandId) return;
+    const current = connection?.();
     const r = await read(stop.commandId) as RemoteCommandResult | undefined;
-    if (this.stop !== stop || r?.commandId !== stop.commandId || r.method !== "turn.stop" ||
-        r.target?.threadId !== threadId || r.target.expectedTurnId !== stop.turnId || r.submissionUnknown !== false) return;
-    if (r.admissionState === "rejected") this.stop = undefined;
-    else if (r.admissionState === "accepted") stop.unknown = false;
-    else return;
+    if (this.unknownStop !== stop || current !== connection?.()) return;
+    if (creationMissing(r, stop.commandId, stop.connectionId, current)) this.stop = undefined;
+    else {
+      if (r?.commandId !== stop.commandId || r.method !== "turn.stop" || r.target?.threadId !== threadId ||
+          r.target.expectedTurnId !== stop.turnId || r.submissionUnknown !== false) return;
+      if (r.admissionState === "rejected") this.stop = undefined;
+      else if (r.admissionState === "accepted") stop.unknown = false;
+      else return;
+    }
     this.stopError = undefined;
     this.publish(this.rows);
   }

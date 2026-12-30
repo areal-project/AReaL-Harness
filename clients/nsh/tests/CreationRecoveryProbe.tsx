@@ -15,6 +15,7 @@ host.authority = () => {
   return { ...owner, capabilities: { ...owner.capabilities, canInterrupt: true } };
 };
 host.connectionIdentity = () => ({ connectionId: connection(), generation: "gw" });
+host.liveServiceGeneration = () => accepted ? "new-core" : COMPOSER_PROJECT.serviceGeneration;
 host.command = () => {
   writes.set(writes() + 1);
   return new Promise((_, reject) => {
@@ -28,7 +29,7 @@ host.readFrozenReceipt = async (_, commandId) => {
     admissionState: "accepted", submissionUnknown: false, threadId: "created", turnId: "original",
   } : { commandId, admissionState: "notFound", submissionUnknown: true };
 };
-host.interruptAccepted = async (_, thread, _generation, turn) => { stop.set(thread + "/" + turn); };
+host.interruptAccepted = async (_, thread, generation, turn) => { stop.set(thread + "/" + turn + "/" + generation); };
 mount(() => (
   <Window id="main" title="Draft recovery">
     <View class="flex-1">

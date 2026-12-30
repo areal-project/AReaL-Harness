@@ -1,7 +1,7 @@
 import { transportError } from "../host-errors/transport.ts";
 import {
   creationMissing, creationNotice, firstMessagePreview, previewEditor, previewMatches, nonGitFolder, selectWorktree,
-  activeDraftStop, specificStopTarget, composerReceipt, isConfirmedDefiniteRejection,
+  activeDraftStop, specificStopTarget, composerReceipt, continuedTurnId, isConfirmedDefiniteRejection,
   nextDraft, nextUnknownRequest, pendingDraftStop, recoveredComposerOutcome,
   retryFailedDraft, unprojectedStopTarget, recoverableSendId, type OutgoingDraft,
   enqueueDraft, settleDraft, captureSteer, acceptedDraft, draftTarget,
@@ -67,6 +67,18 @@ test("only a definite refusal settles this mutation", () => {
   equal(isConfirmedDefiniteRejection(rpc, "A"), true);
   equal(isConfirmedDefiniteRejection(rpc, "B"), false);
   equal(isConfirmedDefiniteRejection(Object.create(rpc), "A"), false);
+});
+
+test("Continue accepts only an admitted turn bound to the original request", () => {
+  const read = (receipt: unknown) => continuedTurnId(receipt, "A", "thread", "paused");
+  const turn = { id: "new" };
+  equal(read({ turn }), "new");
+  equal(read({ turn, requestId: "A", commandId: "A", threadId: "thread" }), "new");
+  for (const invalid of [null, { turnId: "new" }, { turn: { id: " " } }, { turn: { id: 42 } },
+    { turn, submissionUnknown: true }, { turn, admissionState: "rejected" }, { turn, turnId: "foreign" },
+    { turn, receipt: { commandId: "foreign" } }, { turn: { ...turn, continuedFromTurnId: null } }]) {
+    equal(read(invalid), undefined);
+  }
 });
 
 test("only a matching terminal receipt can settle a send", () => {

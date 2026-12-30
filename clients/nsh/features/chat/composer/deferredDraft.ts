@@ -31,6 +31,9 @@ class DeferredDraft {
   private host?: ChatHostAdapter;
   private pending?: PendingSend;
   private stopIntent?: (commandId: string, turnId: string) => void;
+  get stopping() {
+    return Boolean(this.pending && this.stopIntent);
+  }
   get canStop() {
     return !!this.pending && !this.settling && !this.stopIntent;
   }

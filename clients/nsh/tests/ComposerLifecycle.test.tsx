@@ -145,6 +145,9 @@ test("Continue uses the interrupted turn and revision only from the empty compos
   await app.clear("id:composer.input");
   await app.press("id:composer.continue");
   await app.waitFor("text:continue:turn-c-running:3");
+  expect(app.count("id:composer.submissionLock")).toBe(0);
+  await app.press("id:composer.interrupt");
+  await app.waitFor("text:stop:resumed");
 });
 
 test("Escape during an unprojected send stops only its accepted turn", async () => {
@@ -181,7 +184,7 @@ for (const outcome of ["missing", "accepted", "stop", "retain"]) {
       await app.press("id:accept");
       await app.waitFor("created/later");
       await app.waitFor(outcome === "stop" ? "requests/1/3" : "requests/1/2");
-      if (outcome === "stop") await app.waitFor("created/original");
+      if (outcome === "stop") await app.waitFor("created/original/new-core");
     } else {
       await app.press(outcome === "missing" ? "id:miss" : "id:draft.dismissCreate");
       await app.waitUntil(() => app.enabled("id:draft.composer.send"));
@@ -194,3 +197,43 @@ for (const outcome of ["missing", "accepted", "stop", "retain"]) {
     }
   });
 }
+
+test("Stop during activation aborts the queued message before dispatch", async () => {
+  const app = await open("./ComposerUIProbe.tsx", desktop);
+  await app.press("id:probe.archive.catalog");
+  await app.press("id:probe.mode.persisted");
+  await app.waitFor("id:composer.modelMenu");
+  await app.press("id:probe.activation");
+  await app.press("id:probe.archive.quote");
+  await app.press("id:chat.quote.toComposer");
+  await app.type("id:composer.input", "do not send");
+  await app.press("id:composer.send");
+  await app.waitFor("text:activating");
+  await app.press("id:composer.interrupt");
+  await app.press("id:probe.activation");
+  await app.waitUntil(() => app.count("id:composer.local.active") === 0);
+  expect(app.texts()).toContain("activating | activated");
+  expect(app.count("id:composer.local.failed")).toBe(1);
+  expect(app.texts()).toContain("Message not sent. Review settings and send again.");
+});
+
+test("lost Stop unlocks Stop and Send only after a new connection confirms notFound", async () => {
+  const app = await probe();
+  await app.waitFor("id:composer.interrupt");
+  await app.keyboard.press("mod+4");
+  await app.press("id:composer.interrupt");
+  await app.waitFor("id:composer.checkStop");
+  await app.type("id:composer.input", "later");
+  await app.press("id:composer.checkStop");
+  await app.waitFor("text:missing:conn-comp-1:1");
+  expect(app.enabled("id:composer.interrupt")).toBe(false);
+  expect(app.enabled("id:composer.send")).toBe(false);
+  await app.keyboard.press("mod+5");
+  await app.press("id:composer.checkStop");
+  await app.waitFor("text:missing:next:1");
+  expect(app.enabled("id:composer.interrupt")).toBe(true);
+  expect(app.enabled("id:composer.send")).toBe(true);
+  expect(app.count("id:composer.checkStop")).toBe(0);
+  await app.press("id:composer.interrupt");
+  await app.waitFor("text:stop:turn-c-running");
+});

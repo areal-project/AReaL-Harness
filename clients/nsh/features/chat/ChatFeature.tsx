@@ -315,12 +315,14 @@ export function ChatFeature(props: ChatFeatureProps) {
   const localRows = signal(turns.rows);
   const stoppingTurn = () => {
     localRows();
-    return turns.turnStoppingSnapshot();
+    return turns.turnStoppingSnapshot() || !!outbox?.stopping;
   };
   const dispatchStop = () => {
     if (!turns.stoppingTurn || !props.capabilities.canInterrupt) return;
     const actions = workflow.actions();
-    if (actions) turns.dispatchStop((id, commandId) => actions.interrupt(id, commandId));
+    if (actions) turns.dispatchStop((id, commandId) => actions.interrupt(id, commandId), {
+      connectionId: workflow.sessionIdentity()?.connectionId,
+    });
   };
   const unsubscribeRows = turns.subscribe(() => {
     localRows.set([...turns.rows]);
@@ -329,9 +331,12 @@ export function ChatFeature(props: ChatFeatureProps) {
     dispatchStop();
   });
   const stopProject = props.projectId, stopThread = props.threadId;
-  const dispatchAcceptedStop = (generation?: string) => {
+  const dispatchAcceptedStop = (originalGeneration?: string) => {
+    const generation = shellHost?.liveServiceGeneration?.(stopProject) ?? originalGeneration;
     if (!turns.stoppingTurn || !generation || !shellHost?.interruptAccepted) return;
-    turns.dispatchStop((id, key) => shellHost.interruptAccepted!(stopProject, stopThread, generation, id, key));
+    turns.dispatchStop((id, key) => shellHost.interruptAccepted!(stopProject, stopThread, generation, id, key), {
+      connectionId: shellHost.connectionIdentity?.()?.connectionId, keepIfUnsent: true,
+    });
   };
   workflow.onMessageReceipt = (id, receipt) => turns.reconcile(id, receipt);
   workflow.onTurnAccepted = (id, turnId, generation) => {
@@ -1710,7 +1715,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     let ledgerId: string | undefined;
     try {
       current = (await liveConfiguration(revision)).current;
-      if (turns.stoppingTurn) throw Error(tr("Message not sent. Review settings and send again."));
+      if (turns.turnStoppingSnapshot()) throw Error(tr("Message not sent. Review settings and send again."));
       if (!target && !conversationQuotes?.length) {
         // 保留普通空闲发送的原生持久账本，清稿权已经在入队时消费。
         ledgerId = crypto.randomUUID();
@@ -2231,7 +2236,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     if (outbox?.canStop && !runningTurn()) {
       outbox.requestStop((commandId, turn) => {
         turns.started(commandId, turn, true);
-        dispatchAcceptedStop(shellHost?.liveServiceGeneration?.(stopProject) ?? undefined);
+        dispatchAcceptedStop(workflow.sessionIdentity()?.serviceGeneration);
       });
       return;
     }
@@ -2872,7 +2877,8 @@ export function ChatFeature(props: ChatFeatureProps) {
         {preparationNotice}
         {() => stoppingTurn() && turns.unknownStop && shellHost?.readFrozenReceipt ? (
           <Button variant="ghost" size="xs" testID="composer.checkStop" onPress={() => {
-            void turns.checkStop(props.threadId, id => shellHost.readFrozenReceipt!(props.projectId, id))
+            void turns.checkStop(props.threadId, id => shellHost.readFrozenReceipt!(props.projectId, id),
+              () => shellHost.connectionIdentity?.()?.connectionId)
               .catch(cause => error.set(cause instanceof Error ? cause.message : String(cause)));
           }}>{tr("Check status")}</Button>
         ) : null}

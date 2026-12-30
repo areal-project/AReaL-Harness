@@ -77,6 +77,21 @@ export function composerReceipt(p: Submission, r: unknown) {
   return "accepted";
 }
 
+// Core 的 continue 直接返回 TurnAdmission。请求身份由 RPC 绑定，回显字段若存在必须一致。
+export function continuedTurnId(receipt: unknown, commandId: string, threadId: string, expectedTurnId: string) {
+  if (!isPlainObject(receipt) || Object.hasOwn(receipt, "receipt")) return;
+  const turn = ownProp(receipt, "turn");
+  if (!isPlainObject(turn)) return;
+  const id = ownProp(turn, "id");
+  if (typeof id !== "string" || !id.trim()) return;
+  const matches = (obj: Record<string, unknown>, key: string, expected: unknown) =>
+    !Object.hasOwn(obj, key) || obj[key] === expected;
+  if (matches(receipt, "requestId", commandId) && matches(receipt, "commandId", commandId) &&
+      matches(receipt, "threadId", threadId) && matches(receipt, "turnId", id) &&
+      matches(receipt, "accepted", true) && matches(receipt, "admissionState", "accepted") &&
+      matches(receipt, "submissionUnknown", false) && matches(turn, "continuedFromTurnId", expectedTurnId)) return id;
+}
+
 // command.read 未找到日志只说明读取时尚未准入。同一连接的原请求仍可能在等待 Host 刷新。
 export function creationMissing(receipt: unknown, commandId: string, original?: string, current?: string) {
   return Boolean(original && current && original !== current && isPlainObject(receipt) &&

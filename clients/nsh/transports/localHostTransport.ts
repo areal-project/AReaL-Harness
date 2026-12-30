@@ -9,6 +9,7 @@ import { hostStopMonitor } from "./hostStopMonitor";
 import { isOlderManagementHost } from "../shared/managementHost";
 import { settingsRoute, type SettingsTransport, type LocalSettingsCall } from "../features/settings/controls/wire";
 import { swarmAccess, switchGeneration, type Push, type SwarmTransport } from "../../client-ts/src/swarm/index.ts";
+import { continuedTurnId } from "../../client-ts/src/composer-session/receipt.ts";
 import { readModelCatalog } from "../../client-ts/src/model-catalog/index.ts";
 import {
   Viewport,
@@ -97,6 +98,16 @@ export function interpretDesktopCommandWriteResponse<T = Record<string, unknown>
   method: WorkbenchWriteMethod,
   preparedParams?: Record<string, unknown>,
 ): WorkbenchWriteResult<T> {
+  if (method === "desktop.command" && preparedParams?.command === "continue") {
+    const request = preparedParams.request;
+    if (!isPlainRecord(request) || typeof request.threadId !== "string" || typeof request.expectedTurnId !== "string" ||
+        !continuedTurnId(raw, commandId, request.threadId, request.expectedTurnId)) {
+      throw Object.assign(Error("Invalid continuation receipt"), {
+        commandId, method, code: "RECEIPT_RESULT_INVALID", submissionUnknown: true,
+      });
+    }
+    return { commandId, method, admissionState: "accepted", submissionUnknown: false, receipt: raw as T };
+  }
   const verified = validateDesktopCommandReceipt<T>(raw, commandId, method, preparedParams);
   return { ...verified, method };
 }

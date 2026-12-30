@@ -1,7 +1,7 @@
 import { recordUnknownReviewSubmission, reconcileReviewSubmission, reviewContextParts,
   type ReviewBatch } from "../../diff/reviewComments";
 import {
-  composerReceipt, creationMissing, isConfirmedDefiniteRejection, recoverableSendId, recoveredOutcome,
+  composerReceipt, continuedTurnId, creationMissing, isConfirmedDefiniteRejection, recoverableSendId, recoveredOutcome,
 } from "../../../../client-ts/src/composer-session/index.ts";
 import { Storage } from "nsh";
 import type {
@@ -543,15 +543,15 @@ export class Composer {
     const { threadId, connectionId } = this.owner;
     const { sourceId, projectId } = this.target;
     return this.submissions.dispatch({ method: "desktop.command", threadId }, async commandId => {
-      const result = await this.host.workbenchWrite!<{ threadId: string; requestId: string; turn: { id: string } }>(
+      const result = await this.host.workbenchWrite!<unknown>(
         "desktop.command", { sourceId, command: "continue", request: {
           projectId, threadId, expectedTurnId, expectedConfigRevision, requestId: commandId,
         } }, { commandId, expectedConnectionId: connectionId },
       );
-      const { receipt } = result;
+      const turnId = continuedTurnId(result.receipt, commandId, threadId, expectedTurnId);
       if (result.commandId !== commandId || result.submissionUnknown !== false || result.admissionState !== "accepted" ||
-          receipt?.threadId !== threadId || receipt.requestId !== commandId || !receipt.turn?.id) throw Error("UNKNOWN");
-      return { ...result, receipt: undefined, target: { threadId }, turnId: receipt.turn.id };
+          !turnId) throw Error("UNKNOWN");
+      return { ...result, receipt: undefined, target: { threadId }, turnId };
     });
   }
   async compact(draftRevision?: number) {
