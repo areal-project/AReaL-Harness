@@ -95,7 +95,7 @@ struct ScheduleHost {
 
 pub(crate) struct Tasks {
     dispatch_gate: Mutex<()>,
-    state: Mutex<Snapshot>,
+    state: Arc<Mutex<Snapshot>>,
     creation: create::TaskCreation,
     pub(crate) directory: directory::OwnerDirectory,
     events: broadcast::Sender<Value>,
@@ -125,7 +125,7 @@ impl Tasks {
             desktop_tools: Mutex::new(BTreeMap::new()),
             dispatching: Arc::new(std::sync::Mutex::new(HashSet::new())),
             dispatch_gate: Mutex::new(()),
-            state: Mutex::new(state),
+            state: Arc::new(Mutex::new(state)),
             events: broadcast::channel(256).0,
             changed: Arc::new(tokio::sync::Notify::new()),
             started: AtomicBool::new(false),

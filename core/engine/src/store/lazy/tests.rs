@@ -1705,3 +1705,102 @@ async fn mismatched_lazy_catalog_source_key_rebuilds_cache_without_touching_fact
         engine.shutdown().await;
     }
 }
+
+#[tokio::test]
+async fn startup_default_catalog_reopens_a_hundred_sessions_without_body_reads() {
+    let (root, threads) = fixture(100, 8192).await;
+    let before = facts(root.path());
+    let mode = SessionCatalog::default();
+    assert!(!root.path().join("catalog/metadata.sqlite3").exists());
+    let first = open(root.path(), mode);
+    first.recover_desktop_default_models().await.unwrap();
+    assert_eq!(first.store.loading_metrics()["factsParsed"], 100);
+    first.shutdown().await;
+    drop(first);
+    assert!(root.path().join("catalog/metadata.sqlite3").is_file());
+    let start = std::time::Instant::now();
+    let engine = open(root.path(), mode);
+    // 恢复不能等待已建立投影的会话锁。
+    let cell = engine.lookup_cell(&threads[0].id).await.unwrap();
+    let guard = cell.state.lock().await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        engine.recover_desktop_default_models(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    drop(guard);
+    eprintln!("100 cached sessions: {:?}", start.elapsed());
+    assert_eq!(engine.store.preflight_bytes, 100 * 64);
+    let metrics = engine.store.loading_metrics();
+    assert_eq!(metrics["metadataBackend"], "sqlite");
+    assert_eq!(metrics["cacheHits"], 100);
+    assert_eq!(metrics["deferredSessions"], 100);
+    assert_eq!(metrics["factBytesParsed"], 0);
+    assert_eq!(metrics["historyMaterializations"], 0);
+    assert_eq!(before, facts(root.path()));
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn startup_unchanged_catalog_preserves_file_across_both_installers() {
+    let root = tempfile::tempdir().unwrap();
+    let first = open(root.path(), SessionCatalog::SqliteLazy);
+    first.install_default_skills(vec![]).unwrap();
+    first.install_configured_models(Default::default()).unwrap();
+    first.shutdown().await;
+    drop(first);
+    let path = root.path().join("desktop/catalog.json");
+    let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(100);
+    File::open(&path).unwrap().set_modified(stamp).unwrap();
+    let engine = open(root.path(), SessionCatalog::SqliteLazy);
+    engine.install_default_skills(vec![]).unwrap();
+    assert_eq!(path.metadata().unwrap().modified().unwrap(), stamp);
+    engine
+        .install_configured_models(Default::default())
+        .unwrap();
+    assert_eq!(path.metadata().unwrap().modified().unwrap(), stamp);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn startup_recovers_only_missing_default_model_revisions() -> anyhow::Result<()> {
+    let (root, mut threads) = fixture(2, 8).await;
+    for (n, thread) in threads.iter_mut().enumerate() {
+        let mut desktop = areal_protocol::desktop::DesktopState::default();
+        let mut last = desktop.configuration.clone();
+        last.default_model_revision = Some("last".into());
+        thread.turns[0].configuration = Some(last);
+        if n == 1 {
+            desktop.configuration.default_model_revision = Some("pinned".into());
+        }
+        thread.desktop = Some(desktop);
+        std::fs::write(
+            root.path().join(format!("{}.json", thread.id)),
+            encode(thread)?,
+        )?;
+    }
+    let engine = open(root.path(), SessionCatalog::SqliteLazy);
+    assert_eq!(engine.pending_default_models, [threads[0].id.clone()]);
+    engine.recover_desktop_default_models().await?;
+    assert_eq!(engine.store.loading_metrics()["historyMaterializations"], 0);
+    engine.shutdown().await;
+    drop(engine);
+    let engine = open(root.path(), SessionCatalog::SqliteLazy);
+    assert!(engine.pending_default_models.is_empty());
+    for (thread, revision) in threads.iter().zip(["last", "pinned"]) {
+        let saved = engine.store.read_thread_record(&thread.id).await?;
+        assert_eq!(
+            saved
+                .desktop
+                .unwrap()
+                .configuration
+                .default_model_revision
+                .as_deref(),
+            Some(revision)
+        );
+    }
+    engine.shutdown().await;
+    Ok(())
+}

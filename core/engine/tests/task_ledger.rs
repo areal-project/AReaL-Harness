@@ -1104,3 +1104,125 @@ fn empty_published_detail_needs_no_ledger_directory() {
         Err(areal_engine::Error::NotFound)
     ));
 }
+
+#[tokio::test]
+async fn startup_ledger_gc_preserves_published_graph_and_recent_files() -> anyhow::Result<()> {
+    use std::fs;
+    let dir = tempfile::tempdir()?;
+    legacy(dir.path(), 24, 132, 0);
+    let path = dir.path().join("desktop/task-mode.json");
+    let mut legacy: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    legacy["preparations"] = json!({"run-00131":{"requestId":"start"}});
+    fs::write(&path, serde_json::to_vec(&legacy)?)?;
+    let engine = open(dir.path());
+    let ledger = dir.path().join("desktop/task-ledger");
+    let catalog: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    for key in ["tasks", "receipts", "bindings"] {
+        assert!(!catalog[key].as_object().unwrap().is_empty());
+    }
+    assert!(catalog["preparations"].is_string());
+    assert!(catalog["schedules"]["digest"].is_string());
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(100);
+    let mut live = Vec::new();
+    for entry in fs::read_dir(&ledger)? {
+        let path = entry?.path();
+        fs::File::open(&path)?.set_modified(old)?;
+        live.push((path.clone(), fs::read(path)?));
+    }
+    let mut orphans = Vec::new();
+    let mut reclaimed = 0;
+    for n in 0..50 {
+        let bytes = serde_json::to_vec(&json!({"superseded": n}))?;
+        let path = ledger.join(crate::store::write_immutable_staged(&ledger, &bytes)?);
+        if n < 40 {
+            fs::File::open(&path)?.set_modified(old)?;
+            reclaimed += bytes.len();
+        }
+        orphans.push(path);
+    }
+    let extra = ledger.join(".staged");
+    fs::write(&extra, b"keep")?;
+    fs::File::open(&extra)?.set_modified(old)?;
+    let link = ledger.join("f".repeat(64));
+    std::os::unix::fs::symlink(&extra, &link)?;
+    let gc = engine.store.collect_blobs(&engine.task_modes).await?;
+    assert_eq!(gc["deletedLedgerFiles"], 40);
+    assert_eq!(gc["reclaimedLedgerBytes"], reclaimed);
+    assert_eq!(gc["deletedBlobs"], 0);
+    for (i, orphan) in orphans.iter().enumerate() {
+        assert_eq!(orphan.exists(), i >= 40);
+    }
+    assert!(link.is_symlink());
+    assert_eq!(fs::read(extra)?, b"keep");
+    for (path, bytes) in live {
+        assert_eq!(fs::read(path)?, bytes);
+    }
+    engine.shutdown().await;
+    drop(engine);
+    let reopened = open(dir.path());
+    assert_eq!(reopened.task_read("fixture").await?.run_count, 132);
+    assert_eq!(
+        reopened
+            .task_run_read(areal_protocol::tasks::TaskRunRead {
+                task_id: "fixture".into(),
+                run_id: "run-00000".into()
+            })
+            .await?
+            .id,
+        "run-00000"
+    );
+    assert_eq!(
+        reopened
+            .task_control("owner".into(), "pause".into(), control("old-0", 1, None))
+            .await?,
+        json!({"original":0})
+    );
+    reopened.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn startup_ledger_gc_fails_closed_and_runs_on_clean_idle_drain() -> anyhow::Result<()> {
+    use std::fs;
+    let dir = tempfile::tempdir()?;
+    legacy(dir.path(), 1, 0, 0);
+    let engine = open(dir.path());
+    let ledger = dir.path().join("desktop/task-ledger");
+    let orphan = ledger.join(crate::store::write_immutable_staged(&ledger, b"stale")?);
+    fs::File::open(&orphan)?.set_modified(std::time::UNIX_EPOCH)?;
+    let root: Value =
+        serde_json::from_slice(&fs::read(dir.path().join("desktop/task-mode.json"))?)?;
+    let receipt = ledger.join(
+        root["receipts"]
+            .as_object()
+            .unwrap()
+            .values()
+            .next()
+            .unwrap()["digest"]
+            .as_str()
+            .unwrap(),
+    );
+    let bytes = fs::read(&receipt)?;
+    fs::write(&receipt, b"damaged")?;
+    assert!(
+        engine
+            .store
+            .collect_ledger(&engine.task_modes)
+            .await
+            .is_err()
+    );
+    assert!(orphan.exists());
+    fs::write(&receipt, bytes)?;
+    let status = engine.drain("ifIdle".into(), 5000).await?;
+    assert_eq!(status["restartSafe"], true);
+    assert!(!orphan.exists());
+    let manual = ledger.join(crate::store::write_immutable_staged(&ledger, b"manual")?);
+    fs::File::open(&manual)?.set_modified(std::time::UNIX_EPOCH)?;
+    let report = engine.garbage_collect().await?;
+    assert_eq!(report["deletedLedgerFiles"], 1);
+    assert_eq!(report["reclaimedLedgerBytes"], 6);
+    assert_eq!(report["deletedBlobs"], 0);
+    assert!(!manual.exists());
+    engine.shutdown().await;
+    Ok(())
+}

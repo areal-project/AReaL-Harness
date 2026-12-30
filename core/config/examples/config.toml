@@ -9,8 +9,8 @@ mode = "YOLO"
 inspection_permissions = "read-only"
 
 [storage]
-# 默认 memory；sqlite 查询键索引；memory-lazy / sqlite-lazy 按需加载，后者用 SQLite 元数据缓存。
-session_catalog = "memory"
+# 默认 sqlite-lazy；sqlite 查询键索引；memory-lazy / sqlite-lazy 按需加载，后者用 SQLite 元数据缓存。
+session_catalog = "sqlite-lazy"
 
 [server]
 listen = "127.0.0.1:4500"

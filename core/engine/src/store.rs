@@ -941,7 +941,26 @@ impl Store {
         let thread = self.read_thread_record(id).await?;
         self.hydrate(thread).await
     }
-    pub(crate) async fn collect_blobs(&self) -> Result<serde_json::Value> {
+    pub(crate) async fn collect_ledger(
+        &self,
+        tasks: &crate::task_mode::Tasks,
+    ) -> Result<(u64, u64)> {
+        let reclaimed = tasks.collect_ledger(self._lock.try_clone()?).await?;
+        Ok((reclaimed.files, reclaimed.bytes))
+    }
+
+    pub(crate) async fn collect_blobs(
+        &self,
+        tasks: &crate::task_mode::Tasks,
+    ) -> Result<serde_json::Value> {
+        let mut report = self.collect_blob_files().await?;
+        let (files, bytes) = self.collect_ledger(tasks).await?;
+        report["deletedLedgerFiles"] = serde_json::json!(files);
+        report["reclaimedLedgerBytes"] = serde_json::json!(bytes);
+        Ok(report)
+    }
+
+    pub(crate) async fn collect_blob_files(&self) -> Result<serde_json::Value> {
         let serial = self.blob_write.clone().lock_owned().await;
         let root = self.root.clone();
         tokio::task::spawn_blocking(move||->Result<_>{
@@ -1006,11 +1025,27 @@ if keep.contains(&name){retained+=e.metadata()?.len();}else{reclaimed+=e.metadat
         tokio::task::spawn_blocking(move || write_metadata(&root, &name, &bytes)).await?
     }
     pub(crate) fn save_metadata_sync(&self, name: &str, value: &impl Serialize) -> Result<()> {
-        write_metadata(
-            &self.root.join("desktop"),
-            name,
-            &serde_json::to_vec(value)?,
-        )
+        let root = self.root.join("desktop");
+        let bytes = serde_json::to_vec(value)?;
+        if name == "catalog" {
+            use std::os::unix::fs::OpenOptionsExt;
+            let existing = OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(root.join("catalog.json"));
+            if let Ok(mut file) = existing
+                && let Ok(meta) = file.metadata()
+                && meta.is_file()
+                && meta.len() == bytes.len() as u64
+            {
+                use std::io::Read;
+                let mut previous = vec![0; bytes.len()];
+                if file.read_exact(&mut previous).is_ok() && previous == bytes {
+                    return Ok(());
+                }
+            }
+        }
+        write_metadata(&root, name, &bytes)
     }
 
     fn thread_write_lock(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {

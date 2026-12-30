@@ -45,6 +45,17 @@ pub struct InstalledSnapshot {
     pub components: Vec<InstalledComponents>,
 }
 impl Store {
+    /// 只投影已安装版本的变更通知字段，避免启动时枚举市场和打开已停用的包。
+    pub fn installed_wire_snapshot(&self) -> Result<std::collections::BTreeMap<String, Value>> {
+        let state = self.state()?;
+        Ok(state.installed.iter().map(|(id, detail)| {
+            (id.clone(), serde_json::json!({
+                "id":id, "digest":detail.review_digest(), "enabled":self.enabled(&state, id),
+                "components":detail.components, "componentChoices":self.component_choices(&state, id)
+            }))
+        }).collect())
+    }
+
     pub fn installed_snapshot(&self) -> Result<InstalledSnapshot> {
         let state = self.state()?;
         let mut enabled_ids = std::collections::BTreeSet::new();
@@ -70,16 +81,31 @@ impl Store {
         let components = state
             .installed
             .values()
+            .filter(|detail| self.enabled(&state, &detail.id))
             .map(|detail| self.installed_component(&state, detail))
             .collect::<Result<_>>()?;
         Ok(InstalledSnapshot {
-            retained_skills: state.history,
+            retained_skills: state
+                .history
+                .into_iter()
+                .filter(|skill| enabled_ids.contains(&skill.plugin_id))
+                .collect(),
             enabled_skills,
             eligible_skill_refs,
             enabled_ids,
             components,
         })
     }
+    /// 管理操作可按需审阅停用的包，不授予执行资格。
+    pub fn installed_component_for_review(&self, id: &str) -> Result<Option<InstalledComponents>> {
+        let state = self.state()?;
+        state
+            .installed
+            .get(id)
+            .map(|detail| self.installed_component(&state, detail))
+            .transpose()
+    }
+
     pub fn installed_components(&self) -> Result<Vec<InstalledComponents>> {
         self.components(false)
     }

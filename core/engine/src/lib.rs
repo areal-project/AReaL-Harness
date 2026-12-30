@@ -158,12 +158,14 @@ impl Default for Limits {
                     match std::env::var("AREAL_TEST_SESSION_CATALOG").as_deref() {
                         Ok("memory-lazy") => SessionCatalog::MemoryLazy,
                         Ok("sqlite-lazy") => SessionCatalog::SqliteLazy,
-                        _ => SessionCatalog::Memory,
+                        Ok("memory") => SessionCatalog::Memory,
+                        Ok("sqlite") => SessionCatalog::Sqlite,
+                        _ => SessionCatalog::default(),
                     }
                 }
                 #[cfg(not(any(test, feature = "test-support")))]
                 {
-                    SessionCatalog::Memory
+                    SessionCatalog::default()
                 }
             },
             inspection_permissions: areal_config::InspectionPermissions::ReadOnly,
@@ -460,6 +462,7 @@ type DerivationBarrier = (
 pub struct Engine {
     permissions: permissions::Permissions,
     default_models: std::sync::RwLock<default_model::DefaultModels>,
+    pending_default_models: Vec<String>,
     configuration_status: std::sync::RwLock<Value>,
     runtime_budget_sample: std::sync::RwLock<Option<generation::RuntimeBudgetSample>>,
     goals: goals::Goals,
@@ -864,8 +867,13 @@ impl Engine {
             Ordering::Release,
         );
         let task_modes = task_mode::Tasks::open(root, &store)?;
+        let mut pending_default_models = Vec::new();
         for cell in threads.values() {
             let state = cell.state.try_lock().expect("unpublished Thread state");
+            // 复用启动时已持有的锁。懒目录只会推迟无需修复的会话。
+            if default_model::missing_revision(&state.thread).is_some() {
+                pending_default_models.push(cell.id.clone());
+            }
             desktop.request_index.publish(&state.thread);
             task_modes.directory.publish_thread(
                 &state.thread.id,
@@ -884,6 +892,7 @@ impl Engine {
         let engine = Arc::new(Self {
             permissions,
             default_models: Default::default(),
+            pending_default_models,
             configuration_status: Default::default(),
             runtime_budget_sample: Default::default(),
             goals,

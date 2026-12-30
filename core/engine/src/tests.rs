@@ -439,7 +439,7 @@ async fn fork_creation_faults_recover_only_committed_targets() {
                 1
             }
         );
-        engine.store.collect_blobs().await.unwrap();
+        engine.store.collect_blob_files().await.unwrap();
         let retained_snapshots = std::fs::read_dir(dir.path().join("history"))
             .map(|entries| entries.count())
             .unwrap_or(0);
@@ -635,7 +635,7 @@ async fn inherited_media_survives_release_gc_and_restart() {
         engine.release_upload(source.id.clone(), unreferenced.uri).await,
         Err(Error::Invalid(message)) if message.starts_with("THREAD_ARCHIVED:")
     ));
-    engine.store.collect_blobs().await.unwrap();
+    engine.store.collect_blob_files().await.unwrap();
     engine.shutdown().await;
     drop(engine);
     let reopened = Engine::open(dir.path(), Arc::new(FileModel), Limits::default()).unwrap();

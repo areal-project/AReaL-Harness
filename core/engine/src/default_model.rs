@@ -8,6 +8,18 @@ pub(crate) struct DefaultModels {
     metadata: BTreeMap<String, (String, ModelParameters)>,
 }
 
+pub(super) fn missing_revision(thread: &Thread) -> Option<&str> {
+    let current = &thread.desktop.as_ref()?.configuration;
+    if current.model.is_some() || current.default_model_revision.is_some() {
+        return None;
+    }
+    let last = thread.turns.last()?.configuration.as_ref()?;
+    if last.model.is_some() {
+        return None;
+    }
+    last.default_model_revision.as_deref()
+}
+
 impl Engine {
     pub fn register_default_model(&self, revision: String, model: Arc<dyn Model>, current: bool) {
         let mut models = self.default_models.write().unwrap();
@@ -49,31 +61,15 @@ impl Engine {
     }
 
     pub async fn recover_desktop_default_models(&self) -> Result<()> {
-        let cells: Vec<_> = self.threads.read().await.values().cloned().collect();
-        for cell in cells {
+        for id in &self.pending_default_models {
+            let cell = self.lookup_cell(id).await?;
             let mut state = cell.state.lock().await;
-            let Some(desktop) = &state.thread.desktop else {
+            let Some(revision) = missing_revision(&state.thread) else {
                 continue;
             };
-            if desktop.configuration.model.is_some()
-                || desktop.configuration.default_model_revision.is_some()
-            {
-                continue;
-            }
-            let Some(configuration) = state
-                .thread
-                .turns
-                .last()
-                .and_then(|turn| turn.configuration.as_ref())
-            else {
-                continue;
-            };
-            if configuration.model.is_some() || configuration.default_model_revision.is_none() {
-                continue;
-            }
             let mut candidate = state.thread.clone();
             let previous = &mut candidate.desktop.as_mut().unwrap().configuration;
-            previous.default_model_revision = configuration.default_model_revision.clone();
+            previous.default_model_revision = Some(revision.to_owned());
             previous.revision += 1;
             if self
                 .default_model_metadata(previous.default_model_revision.as_deref())
