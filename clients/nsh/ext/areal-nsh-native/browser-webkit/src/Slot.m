@@ -227,9 +227,19 @@ static NSArray *observed(void) {
         WKUserContentController *controller = config.userContentController;
         WKContentWorld *world = WKContentWorld.defaultClientWorld;
         [controller addScriptMessageHandler:slot contentWorld:world name:@"arealScroll"];
+        [controller addScriptMessageHandler:slot contentWorld:world name:@"arealHistory"];
         [controller addUserScript:[[WKUserScript alloc] initWithSource:agentWorld
             injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:world]];
         [controller addScriptMessageHandler:slot name:@"arealDiagnostics"];
+        // KVO cannot see state-only history writes. This event can only revoke
+        // references. No page-provided data crosses into the execution channel.
+        NSString *historyScript = @"(()=>{const signal=dispatchEvent.bind(window), E=Event;"
+            "for(const key of ['pushState','replaceState']) {const fn=History.prototype[key];"
+            "History.prototype[key]=function(...args){const before=location.href;"
+            "const value=Reflect.apply(fn,this,args);"
+            "if(location.href===before)signal(new E('areal-history-change'));return value}}})()";
+        [controller addUserScript:[[WKUserScript alloc] initWithSource:historyScript
+            injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
         NSString *diagnostics = @"(()=>{let n=0;const log=k=>{if(n++<12)webkit.messageHandlers.arealDiagnostics.postMessage(k)};"
             "const error=console.error;console.error=(...a)=>{log('console.error');return error.apply(console,a)};"
             "addEventListener('unhandledrejection',()=>log('unhandledrejection'));"
@@ -296,6 +306,10 @@ static NSArray *observed(void) {
 
 - (void)userContentController:(WKUserContentController *)controller
       didReceiveScriptMessage:(WKScriptMessage *)message {
+    if ([message.name isEqual:@"arealHistory"] && message.webView == _web && message.frameInfo.mainFrame) {
+        [self invalidateDocument];
+        return;
+    }
     if ([message.name isEqual:@"arealDiagnostics"] && message.webView == _web && message.frameInfo.mainFrame &&
         [message.body isKindOfClass:NSString.class] && _diagnostics.count<12 &&
         [message.body rangeOfString:@"^(console[.]error|unhandledrejection|HTTP [45][0-9][0-9])$" options:NSRegularExpressionSearch].location != NSNotFound) {
@@ -494,6 +508,7 @@ static NSArray *observed(void) {
     _web.UIDelegate = nil;
     WKUserContentController *controller = _web.configuration.userContentController;
     [controller removeScriptMessageHandlerForName:@"arealScroll" contentWorld:WKContentWorld.defaultClientWorld];
+    [controller removeScriptMessageHandlerForName:@"arealHistory" contentWorld:WKContentWorld.defaultClientWorld];
     [controller removeScriptMessageHandlerForName:@"arealDiagnostics"];
     [controller removeAllUserScripts];
     [controller removeAllContentRuleLists];

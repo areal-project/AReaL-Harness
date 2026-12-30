@@ -116,6 +116,11 @@ int main(int argc,char **argv){
         obs=run(@"observe",@{});
         eval(@"history.pushState(null,'','/spa');");
         assert([run(@"act",(@{@"kind":@"click",@"ref":@"r1",@"obsNonce":obs[@"obsNonce"]}))[@"code"] isEqual:@"STALE_SNAPSHOT"]);
+        obs=run(@"observe",@{});
+        NSUInteger beforeReplace=slot.docEpoch;
+        eval(@"history.replaceState({step:2},'', location.href);");
+        assert([run(@"act",(@{@"kind":@"click",@"ref":@"r1",@"obsNonce":obs[@"obsNonce"]}))[@"code"] isEqual:@"STALE_SNAPSHOT"]);
+        assert(slot.docEpoch > beforeReplace);
         for (NSString *op in @[@"capture",@"pick"]) {
             eval(@"window.moved=false; window.watch=new MutationObserver(()=>{if(!otp.style.filter||moved)return;moved=true;otp.style.left='230px';frame.style.left='260px';otp.style.left='0px';frame.style.left='0px';});watch.observe(otp,{attributes:true})");
             if ([op isEqual:@"pick"]) {
