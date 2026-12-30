@@ -243,6 +243,7 @@ mount(() => (
         {() => calls().join(",")}
       </Text>
       <Button testID="probe.release" style={{ height: 2 }} onPress={() => release()} />
+      <Button testID="probe.disconnect" style={{ height: 2 }} onPress={() => { connected++; disconnect(); }} />
       <AppShell
         adapter={host}
         pickUploads={async () => JSON.stringify([
