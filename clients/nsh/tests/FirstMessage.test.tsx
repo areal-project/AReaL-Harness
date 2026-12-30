@@ -5,11 +5,12 @@ const probe = (mode: string) => open("./FirstMessageProbe.tsx", {
 });
 type App = Awaited<ReturnType<typeof probe>>;
 const counts = (app: App) => JSON.parse(app.texts().find(t => t.startsWith('{"creates"'))!);
-async function send(app: App) {
+async function send(app: App, expectedFirstMessages = 1) {
   await app.type("id:draft.composer.input", "First question");
   await app.waitUntil(() => app.accessibility("id:draft.composer.send")?.disabled === false);
   await app.press("id:draft.composer.send");
   expect(counts(app).creates).toBe(1);
+  expect(counts(app).firstMessages).toBe(expectedFirstMessages);
 }
 
 test("first frame and delayed thread open keep a single optimistic question until the authoritative turn", async () => {
@@ -26,7 +27,7 @@ test("first frame and delayed thread open keep a single optimistic question unti
   await app.press("id:release");
   await app.waitUntil(() => app.count("id:draft.preview") === 0);
   expect(app.texts().filter(t => t === "First question").length).toBe(1);
-  expect([counts(app).creates, counts(app).sends]).toEqual([1, 1]);
+  expect([counts(app).creates, counts(app).firstMessages, counts(app).sends]).toEqual([1, 1, 0]);
 });
 for (const mode of ["reject", "missing", "unknown", "wrong", "edited"]) {
   test("delayed create preserves the draft and shows one actionable notice: " + mode, async () => {
@@ -43,7 +44,9 @@ for (const mode of ["reject", "missing", "unknown", "wrong", "edited"]) {
     if (mode === "wrong") await app.press("id:draft.dismissCreate");
     else if (!rejected) {
       await app.press("id:draft.checkStatus");
-      await app.waitFor("id:draft.phase.created");
+      await app.waitFor("id:composer.input");
+      expect(app.value("id:composer.input") ?? "").toBe("");
+      expect(app.count("id:draft.preview")).toBe(1);
       expect(counts(app).checks).toBe(1);
     }
     expect([counts(app).creates, counts(app).sends]).toEqual([1, 0]);
@@ -67,7 +70,7 @@ test("right worktree trigger loads lazily, dismisses on Escape and outside, and 
   expect(app.texts()).toContain("Worktree · main");
   await app.press("id:draft.worktreeConfigureEnv");
   expect([counts(app).options, counts(app).settings]).toEqual([1, 1]);
-  await send(app);
+  await send(app, 0);
   expect(app.texts()).toContain("main/env-ci");
   expect(app.count("id:draft.busy.cancelWorktree")).toBe(1);
 });

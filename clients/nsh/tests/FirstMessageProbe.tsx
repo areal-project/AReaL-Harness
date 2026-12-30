@@ -9,7 +9,7 @@ import { COMPOSER_PROJECT as project, createDraftWorktreeFixture } from "./visua
 const mode = host.params?.mode;
 const { host: adapter } = createDraftWorktreeFixture();
 const { command, openThread, workbenchRead, readFrozenReceipt, composerSend } = adapter;
-const counters = signal({ creates: 0, settings: 0, options: 0, reads: 0, sends: 0, checks: 0, forks: 0, opens: 0 });
+const counters = signal({ creates: 0, firstMessages: 0, settings: 0, options: 0, reads: 0, sends: 0, checks: 0, forks: 0, opens: 0 });
 const count = (key: keyof ReturnType<typeof counters>) => counters.update(c => ({ ...c, [key]: c[key] + 1 }));
 const child = signal(mode === "fork" || mode === "retry" || mode === "reopen");
 const selection = signal("");
@@ -19,6 +19,8 @@ adapter.command = async <T,>(method: string, params?: Record<string, unknown>) =
   count("creates");
   requestId = String(params?.requestId);
   if (requestId !== params?.commandId) throw Error("Wrong original request");
+  if (method === "session.create" && (params?.firstMessage as { text?: string } | undefined)?.text === "First question")
+    count("firstMessages");
   const tree = params?.worktree as { ref: string; environmentId: string } | undefined;
   if (tree) selection.set(tree.ref + "/" + tree.environmentId);
   await new Promise<void>(resolve => { release = resolve; });
