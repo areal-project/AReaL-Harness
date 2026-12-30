@@ -2,23 +2,28 @@
 /**
  * Headless Real-Host + Remote-Relay + NSH SlotContext + Legacy-Electron Contract Harness.
  * Verifies `domainsV1` Loopback WS and Noise-encrypted Relay round-trips, capability/grant/scope/readOnly/idempotency
- * invariants, static rejection of forbidden Rust store/IO helpers, headless NSH SlotContext lifecycle probes,
- * and live legacy Electron 182-RPC handshake + unchanged-PID Host handover reattachment + turn smoke.
+ * invariants, static rejection of forbidden Rust store/IO helpers, headless product NSH SlotContext lifecycle probes,
+ * and persistent-process legacy Electron 182-RPC handshake + two-origin staged Host handover reattachment + turn smoke.
  */
 
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { on, once } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
+import { createHash, createPrivateKey, randomUUID, sign as cryptoSign } from "node:crypto";
+import { once } from "node:events";
+import { constants as fsConstants, existsSync, readFileSync } from "node:fs";
 import {
+  access,
+  chmod,
+  copyFile,
   lstat,
   mkdir,
   mkdtemp,
   open,
   readdir,
   readFile,
+  readlink,
   realpath,
+  rename,
   rm,
   unlink,
   writeFile,
@@ -27,141 +32,26 @@ import { createServer as createHttpServer } from "node:http";
 import { createRequire, registerHooks } from "node:module";
 import { connect as connectNet, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { createServer as createTlsServer } from "node:tls";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
-const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
+const SCRIPT_PATH = fileURLToPath(import.meta.url);
+const SCRIPT_DIR = dirname(SCRIPT_PATH);
 const REPO_ROOT = resolve(SCRIPT_DIR, "..");
 const GIT_BIN = existsSync("/Library/Developer/CommandLineTools/usr/bin/git")
   ? "/Library/Developer/CommandLineTools/usr/bin/git"
   : "git";
 
-function discoverWorktreeSearchRoots(repoRoot) {
-  const roots = [repoRoot];
-  try {
-    const out = execFileSync(GIT_BIN, ["worktree", "list", "--porcelain"], {
-      cwd: repoRoot,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    for (const line of out.split("\n")) {
-      if (line.startsWith("worktree ")) {
-        const candidate = resolve(line.slice("worktree ".length).trim());
-        if (!roots.includes(candidate)) roots.push(candidate);
-      }
-    }
-  } catch {
-    // Standalone archive without git worktrees uses repoRoot alone.
-  }
-  return roots;
-}
-
-const WORKTREE_ROOTS = discoverWorktreeSearchRoots(REPO_ROOT);
-
-function buildFallbackAnchorEntries() {
-  const entries = [];
-  for (const base of WORKTREE_ROOTS) {
-    for (const rel of [
-      "services/remote-relay/package.json",
-      "clients/gui/packages/remote/package.json",
-      "clients/gui/app/package.json",
-      "clients/gui/package.json",
-      "clients/nsh/package.json",
-      "package.json",
-    ]) {
-      const candidate = join(base, rel);
-      const nm = join(dirname(candidate), "node_modules");
-      if (existsSync(candidate) && existsSync(nm)) {
-        const url = pathToFileURL(candidate).href;
-        entries.push({ url, req: createRequire(url) });
-      }
-    }
-  }
-  return entries;
-}
-
-const FALLBACK_ANCHORS = buildFallbackAnchorEntries();
-const FALLBACK_REQUIRES = FALLBACK_ANCHORS.map((e) => e.req);
-
-let inFallbackResolve = false;
-
-registerHooks({
-  resolve(specifier, context, next) {
-    try {
-      return next(specifier, context);
-    } catch (err) {
-      if (
-        inFallbackResolve ||
-        specifier.startsWith(".") ||
-        specifier.startsWith("/") ||
-        specifier.startsWith("node:") ||
-        specifier.startsWith("file:") ||
-        specifier.startsWith("data:")
-      ) {
-        throw err;
-      }
-      inFallbackResolve = true;
-      try {
-        for (const anchor of FALLBACK_ANCHORS) {
-          try {
-            return next(specifier, { ...context, parentURL: anchor.url });
-          } catch {
-            // Try next workspace anchor.
-          }
-        }
-      } finally {
-        inFallbackResolve = false;
-      }
-      throw err;
-    }
-  },
-});
-
-function requireExternal(specifier) {
-  for (const req of FALLBACK_REQUIRES) {
-    try {
-      return req(specifier);
-    } catch {
-      // Continue searching available workspace anchors.
-    }
-  }
-  return createRequire(import.meta.url)(specifier);
-}
-
-const WebSocket = requireExternal("ws");
-const Ajv2020Module = requireExternal("ajv/dist/2020.js");
-const Ajv2020 = Ajv2020Module.default ?? Ajv2020Module;
-
-const { createIdentity, identityId, secureChannel } = await import(
-  pathToFileURL(join(REPO_ROOT, "clients/gui/packages/remote/src/channel.mjs")).href
-);
-const { createRemoteWire } = await import(
-  pathToFileURL(join(REPO_ROOT, "clients/gui/packages/remote/src/wire.mjs")).href
-);
-const { readConfig } = await import(
-  pathToFileURL(join(REPO_ROOT, "services/remote-relay/src/config.mjs")).href
-);
-const { openStore } = await import(
-  pathToFileURL(join(REPO_ROOT, "services/remote-relay/src/store.mjs")).href
-);
-const { serve: serveRelay } = await import(
-  pathToFileURL(join(REPO_ROOT, "services/remote-relay/src/server.mjs")).href
-);
-let cachedCoreWsConnect = null;
-async function getCoreWsConnect() {
-  if (!cachedCoreWsConnect) {
-    const mod = await import(pathToFileURL(join(REPO_ROOT, "scripts/core-ws-client.mjs")).href);
-    cachedCoreWsConnect = mod.connect;
-  }
-  return cachedCoreWsConnect;
-}
-const { respondToSessionName } = await import(
-  pathToFileURL(join(REPO_ROOT, "scripts/model-fixture.mjs")).href
-);
+export const NSH_DESKTOP_ORIGIN = "areal-nsh://app";
+export const LEGACY_ELECTRON_ORIGIN = "areal-ui://app";
+export const ALLOWED_DESKTOP_TICKET_ORIGINS = Object.freeze([
+  NSH_DESKTOP_ORIGIN,
+  LEGACY_ELECTRON_ORIGIN,
+]);
 
 export const ALL_SURFACES = Object.freeze(["host", "relay", "nsh_slot", "legacy_electron"]);
 export const EXPECTED_LEGACY_RPC_COUNTS = Object.freeze({
@@ -170,6 +60,145 @@ export const EXPECTED_LEGACY_RPC_COUNTS = Object.freeze({
   remote: 95,
   union: 182,
 });
+
+export const PRODUCT_NSH_SLOT_MODULE_CANDIDATES = Object.freeze([
+  "clients/nsh/app-shell/slotContext.ts",
+  "clients/nsh/app-shell/SlotContext.ts",
+  "clients/nsh/app-shell/slotContext.mjs",
+  "clients/nsh/shared/slotContext.ts",
+  "clients/nsh/shared/SlotContext.ts",
+  "clients/nsh/shared/slotContext.mjs",
+  "clients/nsh/features/slotContext.ts",
+]);
+
+// Strictly search ONLY the current checkout (`REPO_ROOT`) — never leak across sibling git worktrees.
+function buildRepoAnchorEntries(repoRoot) {
+  const entries = [];
+  for (const rel of [
+    "services/remote-relay/package.json",
+    "clients/gui/packages/remote/package.json",
+    "clients/gui/app/package.json",
+    "clients/gui/package.json",
+    "clients/nsh/package.json",
+    "core/sdk-typescript/package.json",
+    "runtime/sdk-typescript/package.json",
+    "package.json",
+  ]) {
+    const candidate = join(repoRoot, rel);
+    const nm = join(dirname(candidate), "node_modules");
+    if (existsSync(candidate) && existsSync(nm)) {
+      const url = pathToFileURL(candidate).href;
+      entries.push({ url, req: createRequire(url) });
+    }
+  }
+  return entries;
+}
+
+const REPO_ANCHORS = buildRepoAnchorEntries(REPO_ROOT);
+const REPO_REQUIRES = REPO_ANCHORS.map((e) => e.req);
+
+let inAnchorResolve = false;
+
+registerHooks({
+  resolve(specifier, context, next) {
+    try {
+      return next(specifier, context);
+    } catch (err) {
+      if (
+        inAnchorResolve ||
+        specifier.startsWith(".") ||
+        specifier.startsWith("/") ||
+        specifier.startsWith("node:") ||
+        specifier.startsWith("file:") ||
+        specifier.startsWith("data:")
+      ) {
+        throw err;
+      }
+      inAnchorResolve = true;
+      try {
+        for (const anchor of REPO_ANCHORS) {
+          try {
+            return next(specifier, { ...context, parentURL: anchor.url });
+          } catch {
+            // Try next repo-local package anchor.
+          }
+        }
+      } finally {
+        inAnchorResolve = false;
+      }
+      throw err;
+    }
+  },
+});
+
+function requireRepoExternal(specifier) {
+  for (const req of REPO_REQUIRES) {
+    try {
+      return req(specifier);
+    } catch {
+      // Continue searching repo-local package anchors.
+    }
+  }
+  return createRequire(import.meta.url)(specifier);
+}
+
+let cachedWebSocket = null;
+function getWebSocket() {
+  if (!cachedWebSocket) {
+    const mod = requireRepoExternal("ws");
+    cachedWebSocket = mod.WebSocket ?? mod.default ?? mod;
+  }
+  return cachedWebSocket;
+}
+
+let cachedAjv2020 = null;
+function getAjv2020() {
+  if (!cachedAjv2020) {
+    const mod = requireRepoExternal("ajv/dist/2020.js");
+    cachedAjv2020 = mod.default ?? mod;
+  }
+  return cachedAjv2020;
+}
+
+let cachedRemoteRelayDeps = null;
+async function loadRemoteRelayDeps() {
+  if (!cachedRemoteRelayDeps) {
+    const channelMod = await import(
+      pathToFileURL(join(REPO_ROOT, "clients/gui/packages/remote/src/channel.mjs")).href
+    );
+    const wireMod = await import(
+      pathToFileURL(join(REPO_ROOT, "clients/gui/packages/remote/src/wire.mjs")).href
+    );
+    const configMod = await import(
+      pathToFileURL(join(REPO_ROOT, "services/remote-relay/src/config.mjs")).href
+    );
+    const storeMod = await import(
+      pathToFileURL(join(REPO_ROOT, "services/remote-relay/src/store.mjs")).href
+    );
+    const serverMod = await import(
+      pathToFileURL(join(REPO_ROOT, "services/remote-relay/src/server.mjs")).href
+    );
+    cachedRemoteRelayDeps = {
+      createIdentity: channelMod.createIdentity,
+      identityId: channelMod.identityId,
+      secureChannel: channelMod.secureChannel,
+      createRemoteWire: wireMod.createRemoteWire,
+      readConfig: configMod.readConfig,
+      openStore: storeMod.openStore,
+      serveRelay: serverMod.serve,
+    };
+  }
+  return cachedRemoteRelayDeps;
+}
+
+let cachedModelFixture = null;
+async function getRespondToSessionName() {
+  if (!cachedModelFixture) {
+    const mod = await import(pathToFileURL(join(REPO_ROOT, "scripts/model-fixture.mjs")).href);
+    cachedModelFixture = mod.respondToSessionName;
+  }
+  return cachedModelFixture;
+}
 
 const sha256Hex = (buf) => createHash("sha256").update(buf).digest("hex");
 
@@ -231,17 +260,14 @@ export function verifyStaticRustForbiddenHelpers(repoRoot = REPO_ROOT) {
     return { passed: true, scannedFiles: 0, violations: [] };
   }
   const rsFiles = [];
-  const walk = (dir) => {
-    for (const entry of execFileSync("find", [dir, "-type", "f", "-name", "*.rs"], {
-      encoding: "utf8",
-    })
-      .split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean)) {
-      rsFiles.push(entry);
-    }
-  };
-  walk(domainsDir);
+  for (const entry of execFileSync("find", [domainsDir, "-type", "f", "-name", "*.rs"], {
+    encoding: "utf8",
+  })
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean)) {
+    rsFiles.push(entry);
+  }
   const violations = [];
   for (const file of rsFiles.sort()) {
     const proc = spawnSync(
@@ -271,10 +297,37 @@ export function verifyStaticRustForbiddenHelpers(repoRoot = REPO_ROOT) {
 
 const PROTOCOL_CONFORMANCE_CACHE = new Map();
 
-export function verifyFrozenLegacyProtocolSchema(repoRoot = REPO_ROOT) {
+function canonicalizeLegacyMethodTable(xCurrent) {
+  const normalizeTransport = (methodsObj) =>
+    Object.fromEntries(
+      Object.keys(methodsObj)
+        .sort()
+        .map((m) => {
+          const entry = methodsObj[m] ?? {};
+          return [
+            m,
+            {
+              request: entry.request ?? null,
+              result: entry.result ?? null,
+              capability: entry.capability ?? null,
+              lane: entry["x-lane"] ?? null,
+            },
+          ];
+        }),
+    );
+  return {
+    local: normalizeTransport(xCurrent.local.methods),
+    loopback: normalizeTransport(xCurrent.loopback.methods),
+    remote: normalizeTransport(xCurrent.remote.methods),
+  };
+}
+
+export function verifyFrozenLegacyProtocolSchema(repoRoot = REPO_ROOT, options = {}) {
   const resolvedRoot = resolve(repoRoot);
-  if (PROTOCOL_CONFORMANCE_CACHE.has(resolvedRoot)) {
-    return PROTOCOL_CONFORMANCE_CACHE.get(resolvedRoot);
+  const baseRefKey = options.baseRef ?? "";
+  const cacheKey = `${resolvedRoot}::${baseRefKey}`;
+  if (PROTOCOL_CONFORMANCE_CACHE.has(cacheKey)) {
+    return PROTOCOL_CONFORMANCE_CACHE.get(cacheKey);
   }
   const schema = JSON.parse(
     readFileSync(join(resolvedRoot, "schemas/areal-host-protocol-v1.json"), "utf8"),
@@ -303,6 +356,47 @@ export function verifyFrozenLegacyProtocolSchema(repoRoot = REPO_ROOT) {
     );
   }
 
+  const candidateTable = canonicalizeLegacyMethodTable(current);
+  const tableDigest = sha256Hex(JSON.stringify(candidateTable));
+
+  // Verify exact method-table equivalence (not just counts!) against trusted baseline schema in git when available.
+  const baseCandidates = options.baseRef
+    ? [options.baseRef]
+    : ["origin/main", "upstream-readonly/main", "main"];
+  let verifiedAgainstBaseRef = null;
+  for (const ref of baseCandidates) {
+    try {
+      const baseRaw = execFileSync(
+        GIT_BIN,
+        ["--no-optional-locks", "show", `${ref}:schemas/areal-host-protocol-v1.json`],
+        {
+          cwd: resolvedRoot,
+          encoding: "utf8",
+          maxBuffer: 16 * 1024 * 1024,
+          stdio: ["ignore", "pipe", "ignore"],
+        },
+      );
+      const baseSchema = JSON.parse(baseRaw);
+      const baseTable = canonicalizeLegacyMethodTable(baseSchema["x-current"]);
+      assert.deepEqual(
+        candidateTable,
+        baseTable,
+        `frozen 182 legacy RPC method table drifted from ${ref}:schemas/areal-host-protocol-v1.json`,
+      );
+      verifiedAgainstBaseRef = ref;
+      break;
+    } catch (err) {
+      if (
+        err?.code === "ERR_ASSERTION" ||
+        err instanceof assert.AssertionError ||
+        options.baseRef
+      ) {
+        throw err;
+      }
+    }
+  }
+
+  const Ajv2020 = getAjv2020();
   const ajv = new Ajv2020({ strict: false, allErrors: true, logger: false });
   const hyphenatedUuid = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
   const uuidRe = new RegExp(
@@ -346,6 +440,9 @@ export function verifyFrozenLegacyProtocolSchema(repoRoot = REPO_ROOT) {
     ["loopback", "hello", "result"],
     ["loopback", "host.status", "result"],
     ["loopback", "shell.subscribe", "result"],
+    ["loopback", "session.open", "request"],
+    ["remote", "session.create", "request"],
+    ["remote", "session.send", "request"],
   ]) {
     const ref = methodRef(tr, m, k);
     validators.set(ref, ajv.compile({ $ref: `${schema.$id}${ref}` }));
@@ -353,6 +450,8 @@ export function verifyFrozenLegacyProtocolSchema(repoRoot = REPO_ROOT) {
 
   const entry = {
     schema,
+    tableDigest,
+    verifiedAgainstBaseRef,
     counts: {
       local: localMethods.length,
       loopback: loopbackMethods.length,
@@ -362,7 +461,7 @@ export function verifyFrozenLegacyProtocolSchema(repoRoot = REPO_ROOT) {
     assertConforms,
     methodRef,
   };
-  PROTOCOL_CONFORMANCE_CACHE.set(resolvedRoot, entry);
+  PROTOCOL_CONFORMANCE_CACHE.set(cacheKey, entry);
   return entry;
 }
 
@@ -427,6 +526,7 @@ async function generateFastEcdsaTlsDir() {
 }
 
 export async function startInProcessRelayServer(tlsDir) {
+  const { readConfig, openStore, serveRelay } = await loadRemoteRelayDeps();
   const relayHome = await mkdtemp(join(tmpdir(), "areal-domain-relay-"));
   const reserve = createNetServer();
   await new Promise((r) => reserve.listen(0, "127.0.0.1", r));
@@ -569,6 +669,7 @@ async function connectLocalHostUds(homeDir, offers = []) {
 }
 
 async function openLoopbackWsClient(ticket, capabilities) {
+  const WebSocket = getWebSocket();
   const ws = new WebSocket(ticket.websocketUrl, {
     origin: ticket.pageOrigin ?? ticket.origin,
   });
@@ -601,7 +702,7 @@ async function openLoopbackWsClient(ticket, capabilities) {
 
   await withDeadline(once(ws, "open"), 3000, "Loopback WS open");
 
-  const sendRaw = (frame, timeoutMs = 4500) => {
+  const sendRaw = (frame, timeoutMs = 6000) => {
     const id = frame.id ?? randomUUID();
     const full = { version: 1, ...frame, id };
     const promise = new Promise((res, rej) => pending.set(id, { resolve: res, reject: rej }));
@@ -673,6 +774,9 @@ async function openRelayNoiseClient({
   capabilities = ["domainsV1"],
   approveCallback = null,
 }) {
+  const { createIdentity, identityId, secureChannel, createRemoteWire } =
+    await loadRemoteRelayDeps();
+  const WebSocket = getWebSocket();
   const clientIdentity = identity ?? (await createIdentity());
   const clientPeerId = identityId(clientIdentity);
   const wsUrl = relayOrigin.replace(/^https:/, "wss:").replace(/^http:/, "ws:") + "/remote/socket";
@@ -752,81 +856,177 @@ async function openRelayNoiseClient({
   };
 }
 
-export async function runHeadlessNshSlotProbes(
-  domainTransport,
-  { projectA = "project-a", projectB = "project-b" } = {},
-) {
-  const executedProbes = [];
+function createReferenceSlotFixtureRuntime() {
+  let navigationEpoch = 0;
+  let currentProjectId = null;
+  let mounted = true;
+  const disposers = [];
+  const shortcuts = new Map();
 
-  function createSlotRuntime() {
-    let navigationEpoch = 0;
-    let currentProjectId = null;
-    let currentServiceGen = null;
-    let mounted = true;
-    let disposers = [];
-    const shortcuts = new Map();
+  const flushDisposers = async () => {
+    const queue = disposers.splice(0, disposers.length);
+    for (const fn of queue) {
+      await fn();
+    }
+    shortcuts.clear();
+  };
 
-    const flushDisposers = async () => {
-      const queue = disposers.splice(0, disposers.length);
-      for (const fn of queue) {
-        await fn();
+  return {
+    async activateProject(projectId, serviceGeneration) {
+      await flushDisposers();
+      navigationEpoch += 1;
+      currentProjectId = projectId;
+      const boundEpoch = navigationEpoch;
+      const ctx = {
+        projectId,
+        navigationEpoch: boundEpoch,
+        serviceGeneration,
+        focusScope: `slot:${projectId}:${boundEpoch}`,
+        isCurrent: () =>
+          mounted && navigationEpoch === boundEpoch && currentProjectId === projectId,
+        onDispose(fn) {
+          if (!ctx.isCurrent()) {
+            void fn();
+            return;
+          }
+          disposers.push(fn);
+        },
+        registerShortcut(combo, handler) {
+          if (!ctx.isCurrent()) return () => {};
+          const entry = { epoch: boundEpoch, handler };
+          shortcuts.set(combo, entry);
+          const unregister = () => {
+            if (shortcuts.get(combo) === entry) shortcuts.delete(combo);
+          };
+          disposers.push(unregister);
+          return unregister;
+        },
+      };
+      return ctx;
+    },
+    dispatchKey(combo, eventInit = {}) {
+      if (!mounted) return false;
+      if (eventInit.isComposing || eventInit.keyCode === 229 || eventInit.which === 229) {
+        return false;
       }
-      shortcuts.clear();
-    };
+      const entry = shortcuts.get(combo);
+      if (!entry || entry.epoch !== navigationEpoch) return false;
+      entry.handler();
+      return true;
+    },
+    async unmount() {
+      mounted = false;
+      navigationEpoch += 1;
+      await flushDisposers();
+    },
+  };
+}
 
+export async function discoverProductNshSlotModule(repoRoot = REPO_ROOT, explicitRelPath = null) {
+  const resolvedRoot = resolve(repoRoot);
+  const candidates = explicitRelPath ? [explicitRelPath] : PRODUCT_NSH_SLOT_MODULE_CANDIDATES;
+  for (const relPath of candidates) {
+    const normalizedRel = relPath.replace(/\\/g, "/").replace(/^\.\//, "");
+    if (!normalizedRel.startsWith("clients/nsh/") || normalizedRel.includes("..")) {
+      throw new Error(`Product SlotContext module must reside under clients/nsh/: ${relPath}`);
+    }
+    const fullPath = join(resolvedRoot, normalizedRel);
+    if (!existsSync(fullPath)) continue;
+    let mod;
+    try {
+      mod = await import(`${pathToFileURL(fullPath).href}?t=${Date.now()}`);
+    } catch (directErr) {
+      const ts = requireRepoExternal("typescript");
+      const rawSource = await readFile(fullPath, "utf8");
+      const transpiled = ts.transpileModule(rawSource, {
+        fileName: fullPath,
+        compilerOptions: {
+          target: ts.ScriptTarget.ES2022,
+          module: ts.ModuleKind.ESNext,
+        },
+      });
+      const b64 = Buffer.from(transpiled.outputText, "utf8").toString("base64");
+      try {
+        mod = await import(`data:text/javascript;base64,${b64}`);
+      } catch {
+        throw directErr;
+      }
+    }
+    const factory =
+      mod.createSlotRuntime ??
+      mod.createSlotContextRuntime ??
+      mod.createSlotHost ??
+      mod.createSlotController ??
+      (typeof mod.default === "function" ? mod.default : null);
+    if (typeof factory !== "function") {
+      throw new Error(
+        `Product SlotContext module ${normalizedRel} does not export createSlotRuntime()`,
+      );
+    }
     return {
-      async activateProject(projectId, serviceGeneration) {
-        await flushDisposers();
-        navigationEpoch += 1;
-        currentProjectId = projectId;
-        currentServiceGen = serviceGeneration;
-        const boundEpoch = navigationEpoch;
-        const ctx = {
-          projectId,
-          navigationEpoch: boundEpoch,
-          serviceGeneration,
-          focusScope: `slot:${projectId}:${boundEpoch}`,
-          isCurrent: () =>
-            mounted && navigationEpoch === boundEpoch && currentProjectId === projectId,
-          onDispose(fn) {
-            if (!ctx.isCurrent()) {
-              void fn();
-              return;
-            }
-            disposers.push(fn);
-          },
-          registerShortcut(combo, handler) {
-            if (!ctx.isCurrent()) return () => {};
-            const entry = { epoch: boundEpoch, handler };
-            shortcuts.set(combo, entry);
-            const unregister = () => {
-              if (shortcuts.get(combo) === entry) shortcuts.delete(combo);
-            };
-            disposers.push(unregister);
-            return unregister;
-          },
-        };
-        return ctx;
-      },
-      dispatchKey(combo, eventInit = {}) {
-        if (!mounted) return false;
-        if (eventInit.isComposing || eventInit.keyCode === 229 || eventInit.which === 229) {
-          return false;
-        }
-        const entry = shortcuts.get(combo);
-        if (!entry || entry.epoch !== navigationEpoch) return false;
-        entry.handler();
-        return true;
-      },
-      async unmount() {
-        mounted = false;
-        navigationEpoch += 1;
-        await flushDisposers();
-      },
+      relPath: normalizedRel,
+      fullPath,
+      createRuntime: factory,
     };
   }
+  return null;
+}
 
-  const runtime = createSlotRuntime();
+export async function runHeadlessNshSlotProbes(
+  domainTransport,
+  {
+    projectA = "project-a",
+    projectB = "project-b",
+    repoRoot = REPO_ROOT,
+    backendMode = "product",
+    productSlotModulePath = null,
+    allowReferenceSlotFixture = false,
+    allowUnverifiedMissingProduct = false,
+  } = {},
+) {
+  const productModule = await discoverProductNshSlotModule(repoRoot, productSlotModulePath);
+  let runtime;
+  let effectiveBackendMode;
+  let slotModulePath = null;
+
+  if (productModule) {
+    runtime = await productModule.createRuntime({ domainTransport });
+    slotModulePath = productModule.relPath;
+    effectiveBackendMode = backendMode === "product" ? "product" : "reference_fixture";
+  } else if (backendMode !== "product" || allowReferenceSlotFixture) {
+    runtime = createReferenceSlotFixtureRuntime();
+    effectiveBackendMode = "reference_fixture";
+  } else if (allowUnverifiedMissingProduct) {
+    return {
+      backendMode: "unverified_missing_product_module",
+      status: "unverified_missing_product_module",
+      slotModule: null,
+      executed: 0,
+      passed: 0,
+      failed: 0,
+      skipped: 0,
+      probes: [],
+    };
+  } else {
+    const err = new Error(
+      `UNVERIFIED_MISSING_PRODUCT_MODULE: no product SlotContext module found under ${repoRoot}/clients/nsh/ (${PRODUCT_NSH_SLOT_MODULE_CANDIDATES.join(", ")})`,
+    );
+    err.code = "UNVERIFIED_MISSING_PRODUCT_MODULE";
+    throw err;
+  }
+
+  if (
+    !runtime ||
+    typeof runtime.activateProject !== "function" ||
+    typeof runtime.dispatchKey !== "function" ||
+    typeof runtime.unmount !== "function"
+  ) {
+    throw new Error(
+      "SlotContext runtime must expose activateProject(projectId, serviceGen), dispatchKey(combo, event), and unmount()",
+    );
+  }
+
+  const executedProbes = [];
   const stateByProject = new Map();
 
   // 1. Cold start slot mount + baseline hydration over DomainTransport.
@@ -849,7 +1049,6 @@ export async function runHeadlessNshSlotProbes(
   });
   ctxB.onDispose(() => domainTransport.unsubscribe(subB.subscriptionId));
 
-  // Late callback captured under ctxA1 must observe `isCurrent() === false` and not clobber state.
   let staleWriteCount = 0;
   if (ctxA1.isCurrent()) staleWriteCount += 1;
   assert.equal(staleWriteCount, 0);
@@ -890,6 +1089,8 @@ export async function runHeadlessNshSlotProbes(
   executedProbes.push("slot.unmount_dispose");
 
   return {
+    backendMode: effectiveBackendMode,
+    slotModule: slotModulePath,
     status: "passed",
     executed: executedProbes.length,
     passed: executedProbes.length,
@@ -900,6 +1101,7 @@ export async function runHeadlessNshSlotProbes(
 }
 
 async function resolveCoreAndIsolatedHostBinaries(repoRoot, options = {}) {
+  const resolvedRoot = resolve(repoRoot);
   const explicitCore =
     options.coreBinary ??
     process.env.AREAL_CORE_BIN ??
@@ -907,22 +1109,17 @@ async function resolveCoreAndIsolatedHostBinaries(repoRoot, options = {}) {
 
   let coreBinary = explicitCore ? resolve(explicitCore) : null;
   if (!coreBinary) {
-    for (const base of WORKTREE_ROOTS) {
-      const localBin = join(base, ".local/shared-host-bin/areal");
-      const debugBin = join(base, "target/debug/areal");
-      if (existsSync(debugBin)) {
-        coreBinary = debugBin;
-        break;
-      }
-      if (existsSync(localBin)) {
-        coreBinary = localBin;
+    for (const relCandidate of ["target/debug/areal", ".local/shared-host-bin/areal"]) {
+      const candidate = join(resolvedRoot, relCandidate);
+      if (existsSync(candidate)) {
+        coreBinary = candidate;
         break;
       }
     }
   }
   if (!coreBinary || !existsSync(coreBinary)) {
     throw new Error(
-      "Missing real areal Core/Host binary; pass --core-bin or set AREAL_CORE_BIN to a built areal executable",
+      "Missing real areal Core/Host binary in this checkout; pass --core-bin or set AREAL_CORE_BIN to a built areal executable",
     );
   }
 
@@ -956,7 +1153,7 @@ async function resolveCoreAndIsolatedHostBinaries(repoRoot, options = {}) {
   const { stdout } = await execFileAsync(
     "python3",
     [
-      join(repoRoot, "scripts/local-cargo.py"),
+      join(resolvedRoot, "scripts/local-cargo.py"),
       "test",
       "--locked",
       "-p",
@@ -965,7 +1162,7 @@ async function resolveCoreAndIsolatedHostBinaries(repoRoot, options = {}) {
       "--no-run",
       "--message-format=json-render-diagnostics",
     ],
-    { cwd: repoRoot, maxBuffer: 16 * 1024 * 1024 },
+    { cwd: resolvedRoot, maxBuffer: 16 * 1024 * 1024 },
   );
   for (const line of stdout.trim().split("\n")) {
     if (!line.startsWith("{")) continue;
@@ -985,6 +1182,236 @@ async function resolveCoreAndIsolatedHostBinaries(repoRoot, options = {}) {
     }
   }
   throw new Error("Cargo did not return the isolated areal_host test binary");
+}
+
+async function copyExecutableFast(src, dst) {
+  await mkdir(dirname(dst), { recursive: true, mode: 0o700 });
+  if (process.platform === "darwin") {
+    await execFileAsync("/bin/cp", ["-c", src, dst]).catch(async () => {
+      await copyFile(src, dst, fsConstants.COPYFILE_FICLONE);
+    });
+  } else {
+    await copyFile(src, dst, fsConstants.COPYFILE_FICLONE);
+  }
+  await chmod(dst, 0o700);
+}
+
+function signTestRuntimeManifest(manifestBytes) {
+  // Matches `core/host/src/staged_runtime/signature.rs::test_key` (`Ed25519KeyPair::from_seed_unchecked(&[37; 32])`).
+  const pkcs8Prefix = Buffer.from("302e020100300506032b657004220420", "hex");
+  const seed = Buffer.alloc(32, 37);
+  const privKey = createPrivateKey({
+    key: Buffer.concat([pkcs8Prefix, seed]),
+    format: "der",
+    type: "pkcs8",
+  });
+  return cryptoSign(null, manifestBytes, privKey);
+}
+
+function readCoreBuildInfo(coreBinary) {
+  const out = execFileSync(coreBinary, ["build-info"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return JSON.parse(out);
+}
+
+function readCoreCliVersion(coreBinary) {
+  const out = execFileSync(coreBinary, ["--version"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+  return out.replace(/^areal\s+/, "");
+}
+
+/**
+ * Materialize a canonical `<cache>/<digest>/payload/areal-core/bin/areal` staged runtime bundle
+ * matching `core/host/src/staged_runtime/bundle.rs` (`RES = "payload"`, `EXE = "payload/areal-core/bin/areal"`).
+ */
+export async function buildStagedRuntimePayloadBundle({
+  cacheDir,
+  homeDir,
+  hostExecutable,
+  coreBinary,
+  version,
+  channel = "stable",
+  salt = "v1",
+  commitSelector = true,
+  publishOffer = false,
+}) {
+  await mkdir(cacheDir, { recursive: true, mode: 0o700 });
+  const buildDir = join(cacheDir, `building.${process.pid}.${randomUUID()}`);
+  const payloadDir = join(buildDir, "payload");
+  await mkdir(payloadDir, { recursive: true, mode: 0o700 });
+
+  const fileEntries = new Map();
+  const writeAsset = async (relPath, content, executable = false) => {
+    const full = join(payloadDir, relPath);
+    await mkdir(dirname(full), { recursive: true, mode: 0o700 });
+    const buf = Buffer.isBuffer(content)
+      ? content
+      : Buffer.from(typeof content === "string" ? content : JSON.stringify(content), "utf8");
+    await writeFile(full, buf, { mode: executable ? 0o700 : 0o600 });
+    const digest = sha256Hex(buf);
+    fileEntries.set(relPath, { type: "file", sha256: digest, executable });
+    return digest;
+  };
+
+  const hostTarget = join(payloadDir, "areal-core/bin/areal");
+  await copyExecutableFast(hostExecutable, hostTarget);
+  const hostDigest = sha256Hex(await readFile(hostTarget));
+  fileEntries.set("areal-core/bin/areal", {
+    type: "file",
+    sha256: hostDigest,
+    executable: true,
+  });
+
+  const coreFiles = { "bin/areal": hostDigest };
+  for (const helper of ["areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"]) {
+    const helperSrc = join(dirname(coreBinary), helper);
+    const relInCore = `libexec/areal/${helper}`;
+    const fullHelper = join(payloadDir, "areal-core", relInCore);
+    if (existsSync(helperSrc)) {
+      await copyExecutableFast(helperSrc, fullHelper);
+      const d = sha256Hex(await readFile(fullHelper));
+      fileEntries.set(`areal-core/${relInCore}`, { type: "file", sha256: d, executable: true });
+      coreFiles[relInCore] = d;
+    } else {
+      coreFiles[relInCore] = await writeAsset(
+        `areal-core/${relInCore}`,
+        `#!/bin/sh\nexit 0\n`,
+        true,
+      );
+    }
+  }
+
+  let stateVersion = 1;
+  let sourceRevision = "harness";
+  let inputHash = "a".repeat(64);
+  try {
+    const info = readCoreBuildInfo(coreBinary);
+    if (Number.isInteger(info.stateVersion)) stateVersion = info.stateVersion;
+    if (typeof info.sourceRevision === "string") sourceRevision = info.sourceRevision;
+    if (typeof info.inputHash === "string") inputHash = info.inputHash;
+  } catch {
+    // Reference or synthetic binary without `build-info` CLI subcommand.
+  }
+
+  await writeAsset("areal-core/manifest.json", {
+    manifestVersion: 2,
+    apiVersion: "areal.core.v1",
+    files: coreFiles,
+    stateVersion,
+    coreBuild: {
+      stateVersion,
+      apiVersion: "areal.core.v1",
+      inputHash,
+      sourceRevision,
+      workingTree: "false",
+    },
+    sourceRevision,
+    workingTree: false,
+  });
+
+  const browserPins = {};
+  for (const [key, relBrowser] of [
+    ["runtime", "areal-browser-worker"],
+    ["node", "node"],
+    ["chromium", "Browser.app/Contents/MacOS/Google Chrome for Testing"],
+    ["provider", "dist/modeBProvider.cjs"],
+    ["worker", "dist/modeBWorker.cjs"],
+  ]) {
+    const digest = await writeAsset(`browser/${relBrowser}`, `#!/bin/sh\n# ${salt}\n`, true);
+    browserPins[key] = { path: relBrowser, sha256: digest };
+  }
+  await writeAsset("browser/manifest.json", browserPins);
+  await writeAsset("browser/versions.json", { salt });
+  await writeAsset("browser/package.json", { private: true });
+  await writeAsset("browser/playwright-core/package.json", { private: true });
+
+  const relayFiles = [];
+  for (const relRelay of ["src/host-runner.mjs", "node_modules/ws/package.json"]) {
+    const d = await writeAsset(`areal-relay/${relRelay}`, `// ${salt}\n`);
+    relayFiles.push({ path: relRelay, sha256: d });
+  }
+  await writeAsset("areal-relay/bundle.json", { version: "1", files: relayFiles });
+  await writeAsset("web/index.html", `<!doctype html><!-- ${salt} -->`);
+  await writeAsset("host-build.json", { salt });
+
+  // Ensure every parent directory inside `payload` has strict private 0o700 permissions.
+  const tightenDirs = async (dir) => {
+    await chmod(dir, 0o700);
+    for (const ent of await readdir(dir, { withFileTypes: true })) {
+      if (ent.isDirectory()) await tightenDirs(join(dir, ent.name));
+    }
+  };
+  await tightenDirs(payloadDir);
+
+  const rustOs = process.platform === "darwin" ? "macos" : process.platform;
+  const rustArch =
+    process.arch === "arm64" ? "aarch64" : process.arch === "x64" ? "x86_64" : process.arch;
+  const sortedFiles = Object.fromEntries(
+    [...fileEntries.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  );
+  const manifestObj = {
+    protocol: 1,
+    platform: `${rustOs}-${rustArch}`,
+    version,
+    files: sortedFiles,
+  };
+  const manifestBytes = Buffer.from(JSON.stringify(manifestObj), "utf8");
+  const bundleDigest = sha256Hex(manifestBytes);
+  const sigBytes = signTestRuntimeManifest(manifestBytes);
+
+  await writeFile(join(buildDir, "manifest.json"), manifestBytes, { mode: 0o600 });
+  await writeFile(join(buildDir, "manifest.sig"), sigBytes, { mode: 0o600 });
+  await chmod(buildDir, 0o700);
+
+  const finalRoot = join(cacheDir, bundleDigest);
+  await rm(finalRoot, { recursive: true, force: true });
+  await rename(buildDir, finalRoot);
+
+  const candidate = { version, digest: bundleDigest };
+  const homeReal = await realpath(homeDir);
+  const leaseDir = join(cacheDir, "leases", bundleDigest);
+  await mkdir(join(cacheDir, "leases"), { recursive: true, mode: 0o700 });
+  await mkdir(leaseDir, { recursive: true, mode: 0o700 });
+  const homeHash = sha256Hex(Buffer.from(homeReal, "utf8"));
+  await writeFile(join(leaseDir, `${homeHash}.lease`), JSON.stringify(candidate), { mode: 0o600 });
+
+  if (publishOffer) {
+    await writeFile(
+      join(homeReal, `runtime-offer-${channel}-${version}.json`),
+      JSON.stringify(candidate),
+      { mode: 0o600 },
+    );
+  }
+  if (commitSelector) {
+    const selectorPath = join(homeReal, "runtime-selector.json");
+    let prevRevision = 0;
+    let prevChannels = {};
+    if (existsSync(selectorPath)) {
+      const parsed = JSON.parse(await readFile(selectorPath, "utf8"));
+      prevRevision = Number.isInteger(parsed.selection_revision) ? parsed.selection_revision : 0;
+      prevChannels = parsed.channels ?? parsed;
+    }
+    await writeFile(
+      selectorPath,
+      JSON.stringify({
+        selection_revision: prevRevision + 1,
+        channels: { ...prevChannels, [channel]: candidate },
+      }),
+      { mode: 0o600 },
+    );
+  }
+
+  return {
+    bundleDigest,
+    version,
+    channel,
+    root: finalRoot,
+    executable: join(finalRoot, "payload/areal-core/bin/areal"),
+  };
 }
 
 async function cleanupIsolatedFileVault(homeDir) {
@@ -1012,12 +1439,25 @@ async function cleanupIsolatedFileVault(homeDir) {
   }
 }
 
+async function readRunningExecutablePath(pid, fallbackPath) {
+  if (process.platform === "linux") {
+    try {
+      return await readlink(`/proc/${pid}/exe`);
+    } catch {
+      return fallbackPath;
+    }
+  }
+  return fallbackPath;
+}
+
 export function createRealHostBackend(options = {}) {
-  const repoRoot = options.repoRoot ?? REPO_ROOT;
+  const repoRoot = resolve(options.repoRoot ?? REPO_ROOT);
   return {
     kind: "real-host",
+    backendMode: "product",
     async prepare() {
       const bins = await resolveCoreAndIsolatedHostBinaries(repoRoot, options);
+      const cliVersion = readCoreCliVersion(bins.coreBinary);
       const tlsDir = await generateFastEcdsaTlsDir();
       const relay = await startInProcessRelayServer(tlsDir);
       const caPem = await readFile(relay.caFile);
@@ -1027,23 +1467,79 @@ export function createRealHostBackend(options = {}) {
       const userHome = join(caseRoot, "user");
       const workspaceA = join(caseRoot, "workspace-a");
       const workspaceB = join(caseRoot, "workspace-b");
-      const payloadBinDir = join(caseRoot, "payload/areal-core/bin");
-      for (const dir of [home, certsDir, userHome, workspaceA, workspaceB, payloadBinDir]) {
+      const stagedCacheDir = join(caseRoot, "staged-cache");
+      const appBundledBinDir = join(caseRoot, "AReaL.app/Contents/Resources/areal-core/bin");
+      for (const dir of [
+        home,
+        certsDir,
+        userHome,
+        workspaceA,
+        workspaceB,
+        stagedCacheDir,
+        appBundledBinDir,
+      ]) {
         await mkdir(dir, { recursive: true, mode: 0o700 });
       }
 
-      // Stage standalone binary directory layout (`payload/areal-core/bin/areal`) for handover check.
-      const stagedCoreBin = join(payloadBinDir, "areal");
-      for (const helper of ["areal", "areal-runtime", "areal-runtime-fs"]) {
+      // Origin 1 starting layout: un-staged app-bundled executable (`.../AReaL.app/Contents/Resources/areal-core/bin/areal`).
+      const appBundledHostBin = join(appBundledBinDir, "areal");
+      await copyExecutableFast(bins.hostBinary, appBundledHostBin);
+      const appBundledCoreBin = bins.isolatedTestBinary
+        ? join(appBundledBinDir, "areal-core-cli")
+        : appBundledHostBin;
+      if (bins.isolatedTestBinary) {
+        await copyExecutableFast(bins.coreBinary, appBundledCoreBin);
+      }
+      for (const helper of ["areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"]) {
         const srcBin = join(dirname(bins.coreBinary), helper);
         if (existsSync(srcBin)) {
-          await writeFile(join(payloadBinDir, helper), await readFile(srcBin), { mode: 0o755 });
+          await copyExecutableFast(srcBin, join(appBundledBinDir, helper));
         }
       }
 
+      // `staged_runtime` (`.../payload/areal-core/bin/areal`) is enforced by Rust on macOS (`staged_runtime/mod.rs:310`)
+      // and verified via `test_key()` in `areal_host` test builds or release trust anchors in signed macOS builds.
+      const supportsMacosStagedRuntime =
+        process.platform === "darwin" &&
+        (bins.isolatedTestBinary || process.env.AREAL_SIGNED_HOST_BUNDLE === "1");
+
+      let stagedV1 = null;
+      let linuxInstalledV2Bin = null;
+      if (supportsMacosStagedRuntime) {
+        stagedV1 = await buildStagedRuntimePayloadBundle({
+          cacheDir: stagedCacheDir,
+          homeDir: home,
+          hostExecutable: bins.hostBinary,
+          coreBinary: bins.coreBinary,
+          version: cliVersion,
+          salt: "staged-v1",
+          commitSelector: false,
+          publishOffer: false,
+        });
+      } else {
+        const linuxInstalledDir = join(caseRoot, "installed-v2/areal/bin");
+        await mkdir(linuxInstalledDir, { recursive: true, mode: 0o700 });
+        linuxInstalledV2Bin = join(linuxInstalledDir, "areal");
+        await copyExecutableFast(bins.hostBinary, linuxInstalledV2Bin);
+        for (const helper of ["areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"]) {
+          const srcBin = join(dirname(bins.coreBinary), helper);
+          if (existsSync(srcBin)) {
+            await copyExecutableFast(srcBin, join(linuxInstalledDir, helper));
+          }
+        }
+      }
+
+      const explicitV2TargetBin =
+        options.stagedUpdateTargetBinary ?? process.env.AREAL_STAGED_UPDATE_TARGET_BIN ?? null;
+      const supportsSecondOriginUpdate = Boolean(
+        supportsMacosStagedRuntime && explicitV2TargetBin && existsSync(explicitV2TargetBin),
+      );
+
       let activeChild = null;
-      const spawnHostGeneration = async (coreBinForRun = bins.coreBinary) => {
-        const logHandle = await open(join(caseRoot, "host.log"), "a", 0o600);
+      let activeExecutablePath = null;
+      let activeSelectedDigest = null;
+
+      const buildHostEnv = (coreBinForRun, includeStagedCache = false) => {
         const env = { ...process.env };
         for (const k of Object.keys(env)) {
           if (/^(AREAL_|OPENAI_|ANTHROPIC_)/.test(k) || k === "ELECTRON_RUN_AS_NODE") {
@@ -1063,18 +1559,41 @@ export function createRealHostBackend(options = {}) {
           NO_PROXY: "127.0.0.1,localhost,::1",
           no_proxy: "127.0.0.1,localhost,::1",
         });
-        const child = spawn(bins.hostBinary, bins.hostArgs, {
+        if (includeStagedCache) {
+          env.AREAL_STAGED_RUNTIME_CACHE = stagedCacheDir;
+        }
+        return env;
+      };
+
+      const spawnHostExecutable = async ({
+        hostExecPath,
+        coreBinPath,
+        includeStagedCache = false,
+        expectedDigest = null,
+      }) => {
+        const logHandle = await open(join(caseRoot, "host.log"), "a", 0o600);
+        const env = buildHostEnv(coreBinPath, includeStagedCache);
+        const child = spawn(hostExecPath, bins.hostArgs, {
           env,
           stdio: ["ignore", "ignore", logHandle.fd],
         });
         await logHandle.close();
+        await once(child, "spawn");
         activeChild = child;
+        activeExecutablePath = await realpath(hostExecPath);
+        activeSelectedDigest = expectedDigest;
         return child;
       };
 
-      await spawnHostGeneration(bins.coreBinary);
+      await spawnHostExecutable({
+        hostExecPath: appBundledHostBin,
+        coreBinPath: bins.coreBinary,
+        includeStagedCache: false,
+        expectedDigest: null,
+      });
 
       return {
+        backendMode: "product",
         binarySha256: sha256Hex(await readFile(bins.coreBinary)),
         hostBinarySha256: sha256Hex(await readFile(bins.hostBinary)),
         home,
@@ -1082,9 +1601,18 @@ export function createRealHostBackend(options = {}) {
         userHome,
         workspaceA,
         workspaceB,
-        stagedCoreBin: existsSync(stagedCoreBin) ? stagedCoreBin : bins.coreBinary,
+        stagedCacheDir,
+        supportsStagedRuntime: supportsMacosStagedRuntime,
+        supportsSecondOriginUpdate,
         relay,
         caPem,
+        getActiveHostProcessInfo: async () => ({
+          pid: activeChild?.pid ?? null,
+          executablePath: activeChild?.pid
+            ? await readRunningExecutablePath(activeChild.pid, activeExecutablePath)
+            : activeExecutablePath,
+          expectedStagedDigest: activeSelectedDigest,
+        }),
         connectLocal: (offers = []) => connectLocalHostUds(home, offers),
         openLoopback: (ticket, caps) => openLoopbackWsClient(ticket, caps),
         openRelayClient: (params) =>
@@ -1093,25 +1621,172 @@ export function createRealHostBackend(options = {}) {
             caPem,
             ...params,
           }),
-        async stopCurrentHost(localConn, strategy = "ifIdle") {
+        async verifyNonMacosStagedRuntimeRejected() {
+          if (process.platform === "darwin") return false;
+          await assert.rejects(
+            execFileAsync(bins.coreBinary, ["host", "stage-runtime"], {
+              env: buildHostEnv(bins.coreBinary, true),
+              timeout: 5000,
+            }),
+            /staged runtime requires macOS/,
+          );
+          return true;
+        },
+        async stopCurrentHostAndVerifyRelease(localConn, strategy = "ifIdle") {
           const stopReqId = randomUUID();
+          const prevHostId = localConn.hostId;
+          const prevGen = localConn.generation;
+          const prevSocketPath = localConn.descriptor?.socketPath;
           const stopResult = await localConn.request("host.stop", {
             requestId: stopReqId,
-            expectedGeneration: localConn.generation,
+            expectedGeneration: prevGen,
             strategy,
           });
+          assert.equal(stopResult.state, "completed", "host.stop must complete cleanly");
           await pollUntil(
             () => activeChild.exitCode !== null || activeChild.signalCode !== null,
             "Host process clean exit on host.stop",
           );
           assert.equal(activeChild.exitCode, 0, "Host process must exit cleanly with code 0");
-          return { stopReqId, stopResult };
+
+          // Verify discovery & socket teardown, offline persisted stop receipt, and lock/lease release!
+          await assert.rejects(access(join(home, "host/auth-binding.json")), { code: "ENOENT" });
+          if (prevSocketPath) {
+            await assert.rejects(access(prevSocketPath), { code: "ENOENT" });
+          }
+
+          const opOut = await execFileAsync(
+            bins.coreBinary,
+            ["host", "operation", stopReqId, "--json"],
+            {
+              env: buildHostEnv(bins.coreBinary, false),
+              timeout: 10000,
+            },
+          );
+          const persistedOp = JSON.parse(opOut.stdout)?.operation;
+          assert.ok(persistedOp, "Offline host operation stop receipt must exist");
+          assert.equal(persistedOp.requestId, stopReqId);
+          assert.equal(persistedOp.hostId, prevHostId);
+          assert.equal(persistedOp.generation, prevGen);
+          assert.equal(persistedOp.state, "completed");
+
+          const releaseOut = await execFileAsync(
+            bins.coreBinary,
+            [
+              "host",
+              "wait-released",
+              "--generation",
+              prevGen,
+              "--host-id",
+              prevHostId,
+              "--stop-request-id",
+              stopReqId,
+            ],
+            {
+              env: buildHostEnv(bins.coreBinary, false),
+              timeout: 10000,
+            },
+          );
+          const releaseProof = JSON.parse(releaseOut.stdout);
+          assert.equal(releaseProof.released, true, "Original Host lock must be released");
+          assert.equal(releaseProof.generation, prevGen);
+
+          const serviceRun = JSON.parse(
+            await readFile(join(home, "host/service-run.json"), "utf8"),
+          );
+          assert.equal(serviceRun.active, false);
+          assert.equal(serviceRun.lastCleanExitHostId, prevHostId);
+          assert.equal(serviceRun.lastCleanExitGeneration, prevGen);
+
+          return { stopReqId, stopResult, persistedOp, releaseProof };
         },
-        spawnNextHostGeneration: (useStaged = true) =>
-          spawnHostGeneration(
-            useStaged && existsSync(stagedCoreBin) ? stagedCoreBin : bins.coreBinary,
-          ),
-        connectCoreWs: (...args) => getCoreWsConnect().then((fn) => fn(...args)),
+        async spawnStagedSuccessorGeneration() {
+          if (supportsMacosStagedRuntime && stagedV1) {
+            // Commit selector for Origin 1 -> Staged v1 handover and spawn actual `.../payload/areal-core/bin/areal`!
+            await writeFile(
+              join(home, "runtime-selector.json"),
+              JSON.stringify({
+                selection_revision: 1,
+                channels: {
+                  [stagedV1.channel]: { version: stagedV1.version, digest: stagedV1.bundleDigest },
+                },
+              }),
+              { mode: 0o600 },
+            );
+            await spawnHostExecutable({
+              hostExecPath: stagedV1.executable,
+              coreBinPath: bins.isolatedTestBinary ? bins.coreBinary : stagedV1.executable,
+              includeStagedCache: true,
+              expectedDigest: stagedV1.bundleDigest,
+            });
+            return {
+              stagedRuntimeExpected: true,
+              expectedDigest: stagedV1.bundleDigest,
+              executablePath: stagedV1.executable,
+            };
+          }
+          // Linux non-staged distinct successor bundle path (`.../installed-v2/areal/bin/areal`).
+          await spawnHostExecutable({
+            hostExecPath: linuxInstalledV2Bin,
+            coreBinPath: bins.isolatedTestBinary ? bins.coreBinary : linuxInstalledV2Bin,
+            includeStagedCache: false,
+            expectedDigest: null,
+          });
+          return {
+            stagedRuntimeExpected: false,
+            expectedDigest: null,
+            executablePath: linuxInstalledV2Bin,
+          };
+        },
+        async performStagedV1ToV2OfferPrepareApply(currentLocalConn) {
+          if (!supportsSecondOriginUpdate) return null;
+          const v2Bin = resolve(explicitV2TargetBin);
+          const v2Version = readCoreCliVersion(v2Bin);
+          const stagedV2 = await buildStagedRuntimePayloadBundle({
+            cacheDir: stagedCacheDir,
+            homeDir: home,
+            hostExecutable: v2Bin,
+            coreBinary: v2Bin,
+            version: v2Version,
+            salt: "staged-v2",
+            commitSelector: false,
+            publishOffer: true,
+          });
+          const prepReqId = randomUUID();
+          const prepRes = await currentLocalConn.request("host.update", {
+            requestId: prepReqId,
+            expectedGeneration: currentLocalConn.generation,
+            action: "prepare",
+            targetVersion: v2Version,
+          });
+          assert.equal(prepRes.state, "prepared");
+
+          const applyReqId = randomUUID();
+          const applyRes = await currentLocalConn.request("host.update", {
+            requestId: applyReqId,
+            expectedGeneration: currentLocalConn.generation,
+            action: "apply",
+            targetVersion: v2Version,
+            strategy: "ifIdle",
+          });
+          await pollUntil(
+            () => activeChild.exitCode !== null || activeChild.signalCode !== null,
+            "Host exit on host.update apply",
+          );
+          await spawnHostExecutable({
+            hostExecPath: stagedV2.executable,
+            coreBinPath: stagedV2.executable,
+            includeStagedCache: true,
+            expectedDigest: stagedV2.bundleDigest,
+          });
+          return {
+            prepReqId,
+            applyReqId,
+            applyRes,
+            expectedDigest: stagedV2.bundleDigest,
+            executablePath: stagedV2.executable,
+          };
+        },
         async close() {
           try {
             if (activeChild && activeChild.exitCode === null && activeChild.signalCode === null) {
@@ -1150,10 +1825,23 @@ async function runHostLoopbackSurface(env, projectA) {
   const probes = [];
   const local = await env.connectLocal();
   try {
+    // 0. Desktop `web.ticket` under `nativeDesktopV2` rejects arbitrary HTTP loopback origins with FORBIDDEN.
+    const { response: forbiddenOriginResp } = await local.rawRequest("web.ticket", {
+      ownerNonce: local.ownerNonce,
+      origin: "http://127.0.0.1:43110",
+      expectedGeneration: local.generation,
+    });
+    assert.ok(
+      forbiddenOriginResp.error,
+      "desktop web.ticket must reject http://127.0.0.1:43110 origin",
+    );
+    assert.equal(forbiddenOriginResp.error.code, "FORBIDDEN");
+    probes.push("host.invalid_ticket_origin_forbidden");
+
     // 1. Unnegotiated `domain.*` call on Loopback WS fails closed with CAPABILITY_UNAVAILABLE.
     const unnegotiatedTicket = await local.request("web.ticket", {
       ownerNonce: local.ownerNonce,
-      origin: "http://127.0.0.1:43110",
+      origin: NSH_DESKTOP_ORIGIN,
       expectedGeneration: local.generation,
     });
     const legacyWs = await env.openLoopback(unnegotiatedTicket, ["gui-read-v1", "gui-write-v1"]);
@@ -1177,7 +1865,7 @@ async function runHostLoopbackSurface(env, projectA) {
     // 2. Negotiated `domainsV1` happy path: echo + watch baseline-before-delta + set + receipt + get + unsubscribe.
     const rwTicket = await local.request("web.ticket", {
       ownerNonce: local.ownerNonce,
-      origin: "http://127.0.0.1:43110",
+      origin: NSH_DESKTOP_ORIGIN,
       expectedGeneration: local.generation,
     });
     const ws = await env.openLoopback(rwTicket, ["gui-read-v1", "gui-write-v1", "domainsV1"]);
@@ -1288,7 +1976,7 @@ async function runHostLoopbackSurface(env, projectA) {
     // 4. `readOnly` Loopback WS connection (without `gui-write-v1`) allows Query and rejects Mutation at admission.
     const roTicket = await local.request("web.ticket", {
       ownerNonce: local.ownerNonce,
-      origin: "http://127.0.0.1:43110",
+      origin: NSH_DESKTOP_ORIGIN,
       expectedGeneration: local.generation,
     });
     const roWs = await env.openLoopback(roTicket, ["gui-read-v1", "domainsV1"]);
@@ -1317,7 +2005,7 @@ async function runHostLoopbackSurface(env, projectA) {
     // 5. Abrupt Loopback WS disconnect + fresh ticket reconnect recovers committed `domain.receipt`.
     const beforeDropTicket = await local.request("web.ticket", {
       ownerNonce: local.ownerNonce,
-      origin: "http://127.0.0.1:43110",
+      origin: NSH_DESKTOP_ORIGIN,
       expectedGeneration: local.generation,
     });
     const dropWs = await env.openLoopback(beforeDropTicket, [
@@ -1335,7 +2023,7 @@ async function runHostLoopbackSurface(env, projectA) {
 
     const reconnectTicket = await local.request("web.ticket", {
       ownerNonce: local.ownerNonce,
-      origin: "http://127.0.0.1:43110",
+      origin: NSH_DESKTOP_ORIGIN,
       expectedGeneration: local.generation,
     });
     const recWs = await env.openLoopback(reconnectTicket, [
@@ -1362,6 +2050,7 @@ async function runHostLoopbackSurface(env, projectA) {
   }
 
   return {
+    backendMode: env.backendMode,
     status: "passed",
     executed: probes.length,
     passed: probes.length,
@@ -1372,6 +2061,7 @@ async function runHostLoopbackSurface(env, projectA) {
 }
 
 async function configureHostRemoteRelay(local, relay) {
+  const { createIdentity, identityId } = await loadRemoteRelayDeps();
   const sourceId = `harness-${randomUUID()}`;
   let saved = await local.request("remote.read", {});
   if (saved.owner !== "native") {
@@ -1398,13 +2088,12 @@ async function configureHostRemoteRelay(local, relay) {
     });
   }
   const control = async (request) => {
-    const res = await local.request("remote.gateway.control", {
+    return local.request("remote.gateway.control", {
       requestId: randomUUID(),
       expectedGeneration: local.generation,
       sourceId,
       request,
     });
-    return res;
   };
   await control({
     operation: "enable",
@@ -1523,7 +2212,9 @@ async function runRelayGatewaySurface(env, projectA, projectB) {
         context: { projectId: projectB },
       });
       assert.ok(projBSet.response.error, "Project-B Mutation must be denied for Project-A grant");
-      assert.ok(["FORBIDDEN", "NOT_FOUND"].includes(projBSet.response.error.code));
+      assert.ok(
+        ["FORBIDDEN", "NOT_FOUND"].includes(projBSet.response.code ?? projBSet.response.error.code),
+      );
       probes.push("relay.project_b_denial");
 
       // 3. Same-commandId mutated payload over Relay returns CONFLICT with 0 execution.
@@ -1617,6 +2308,7 @@ async function runRelayGatewaySurface(env, projectA, projectB) {
   }
 
   return {
+    backendMode: env.backendMode,
     status: "passed",
     executed: probes.length,
     passed: probes.length,
@@ -1626,9 +2318,345 @@ async function runRelayGatewaySurface(env, projectA, projectB) {
   };
 }
 
-async function runLegacyElectronCoexistenceSurface(env, conformance, projectA) {
+/**
+ * Persistent legacy Electron client child-process entrypoint (`--internal-legacy-electron-worker`).
+ * Holds ONE client session object + OS PID alive across Host generation handovers, reattaches via
+ * `areal-ui://app` Loopback WS, and drives `session.create` -> `session.send` -> `session.open` THROUGH Host!
+ */
+async function runPersistentLegacyElectronWorkerLoop() {
+  const session = {
+    sessionInstanceId: randomUUID(),
+    home: null,
+    localConn: null,
+    loopbackWs: null,
+    hostId: null,
+    generation: null,
+    connectionCount: 0,
+    disconnectCount: 0,
+    shellSubscriptionId: null,
+    legacyCaps: ["gui-read-v1", "gui-write-v1", "sessionOpenAutoV1", "conversationTextAppendV1"],
+  };
+
+  async function attachSessionToCurrentHost() {
+    session.localConn?.close();
+    const localConn = await connectLocalHostUds(session.home);
+    session.localConn = localConn;
+    if (session.hostId === null) {
+      session.hostId = localConn.hostId;
+    } else {
+      assert.equal(localConn.hostId, session.hostId, "Host ID must persist across handover");
+    }
+
+    const ticketEx = await localConn.rawRequest("web.ticket", {
+      ownerNonce: localConn.ownerNonce,
+      origin: LEGACY_ELECTRON_ORIGIN,
+      expectedGeneration: localConn.generation,
+    });
+    if (ticketEx.response.error) {
+      throw new Error(
+        `Legacy Electron web.ticket failed: ${JSON.stringify(ticketEx.response.error)}`,
+      );
+    }
+
+    const wsClient = await openLoopbackWsClient(ticketEx.response.result, session.legacyCaps);
+    wsClient.ws.once("close", () => {
+      session.disconnectCount += 1;
+      if (session.loopbackWs === wsClient) {
+        session.loopbackWs = null;
+      }
+    });
+    assert.equal(
+      wsClient.negotiated.negotiatedCapabilities.includes("domainsV1"),
+      false,
+      "Legacy Electron session must never negotiate domainsV1",
+    );
+
+    const statusEx = await wsClient.sendRaw({ method: "host.status", params: {} });
+    assert.equal(statusEx.response.error, undefined);
+
+    const subEx = await wsClient.sendRaw({ method: "shell.subscribe", params: {} });
+    assert.equal(subEx.response.error, undefined);
+
+    session.loopbackWs = wsClient;
+    session.generation = localConn.generation;
+    session.connectionCount += 1;
+    session.shellSubscriptionId = subEx.response.result.subscriptionId;
+
+    return {
+      pid: process.pid,
+      sessionInstanceId: session.sessionInstanceId,
+      hostId: session.hostId,
+      generation: session.generation,
+      connectionCount: session.connectionCount,
+      disconnectCount: session.disconnectCount,
+      shellSubscriptionId: session.shellSubscriptionId,
+      exchanges: {
+        webTicketRequest: ticketEx.request,
+        webTicketResult: ticketEx.response.result,
+        helloRequest: wsClient.helloRequest,
+        helloResult: wsClient.negotiated,
+        hostStatusResult: statusEx.response.result,
+        shellSubscribeResult: subEx.response.result,
+      },
+    };
+  }
+
+  const rl = createInterface({ input: process.stdin });
+  for await (const line of rl) {
+    if (!line.trim()) continue;
+    const cmd = JSON.parse(line);
+    try {
+      if (cmd.op === "connect_initial") {
+        session.home = cmd.home;
+        const info = await attachSessionToCurrentHost();
+        process.stdout.write(JSON.stringify({ id: cmd.id, ok: true, result: info }) + "\n");
+      } else if (cmd.op === "reattach_only") {
+        await pollUntil(
+          () => session.disconnectCount >= cmd.minDisconnects,
+          "Legacy Electron WS observed Host handover close",
+          4000,
+        );
+        if (cmd.simulateReattachFailure) {
+          throw new Error("SIMULATED_LEGACY_ELECTRON_REATTACH_FAILURE");
+        }
+        const info = await attachSessionToCurrentHost();
+        process.stdout.write(JSON.stringify({ id: cmd.id, ok: true, result: info }) + "\n");
+      } else if (cmd.op === "reattach_and_execute_turn") {
+        await pollUntil(
+          () => session.disconnectCount >= cmd.minDisconnects,
+          "Legacy Electron WS observed Host handover close",
+          4000,
+        );
+        if (cmd.simulateReattachFailure) {
+          throw new Error("SIMULATED_LEGACY_ELECTRON_REATTACH_FAILURE");
+        }
+        const reattached = await attachSessionToCurrentHost();
+        assert.ok(session.loopbackWs, "Persistent legacy Electron WS must be active");
+
+        // Ensure project via Electron Main UDS connection so Host manages Core service lifecycle.
+        const ensured = await session.localConn.request(
+          "project.ensure",
+          {
+            requestId: randomUUID(),
+            expectedGeneration: session.generation,
+            projectId: cmd.projectId,
+            launchInputs: cmd.launchInputs,
+          },
+          15000,
+        );
+        const serviceGeneration =
+          ensured?.service?.generation ?? ensured?.service?.identity?.generation;
+        assert.equal(
+          typeof serviceGeneration,
+          "string",
+          "Host project.ensure must return serviceGeneration",
+        );
+
+        const mutationContext = {
+          projectId: cmd.projectId,
+          serviceGeneration,
+          gatewayGeneration: session.generation,
+          grantRevision: 0,
+        };
+
+        // 1. Create thread THROUGH HOST Loopback WS (`session.create`) from the persistent legacy session!
+        const createCmdId = randomUUID();
+        const createReq = {
+          method: "session.create",
+          commandId: createCmdId,
+          params: {},
+          context: mutationContext,
+        };
+        const { request: rawCreateReq, response: createResp } = await session.loopbackWs.sendRaw(
+          createReq,
+          15000,
+        );
+        assert.equal(
+          createResp.error,
+          undefined,
+          `Host session.create failed: ${JSON.stringify(createResp.error)}`,
+        );
+        assert.equal(createResp.result?.admissionState, "accepted");
+        const threadId = createResp.result?.threadId;
+        assert.equal(typeof threadId, "string", "session.create must return threadId");
+
+        // 2. Dispatch turn THROUGH HOST Loopback WS (`session.send`) from the persistent legacy session!
+        const sendCmdId = randomUUID();
+        const { request: rawSendReq, response: sendResp } = await session.loopbackWs.sendRaw(
+          {
+            method: "session.send",
+            commandId: sendCmdId,
+            params: {
+              creationCommandId: createCmdId,
+              text: "Verify unchanged-PID legacy Electron reattach turn.",
+            },
+            context: mutationContext,
+          },
+          15000,
+        );
+        assert.equal(
+          sendResp.error,
+          undefined,
+          `Host session.send failed: ${JSON.stringify(sendResp.error)}`,
+        );
+        assert.equal(sendResp.result?.admissionState, "accepted");
+        const turnId = sendResp.result?.turnId ?? null;
+
+        // 3. Observe turn completion THROUGH HOST Loopback WS (`session.open` + `subscription.close`)!
+        let capturedOpenReq = null;
+        const completedTurn = await pollUntil(
+          async () => {
+            const { request: openReq, response: openResp } = await session.loopbackWs.sendRaw(
+              {
+                method: "session.open",
+                params: { threadId, view: "conversation" },
+                context: { projectId: cmd.projectId, serviceGeneration },
+              },
+              10000,
+            );
+            if (openResp.error) return null;
+            capturedOpenReq = openReq;
+            const openResult = openResp.result;
+            if (openResult?.subscriptionId) {
+              await session.loopbackWs
+                .sendRaw({
+                  method: "subscription.close",
+                  params: { subscriptionId: openResult.subscriptionId },
+                  context: { projectId: cmd.projectId, serviceGeneration },
+                })
+                .catch(() => {});
+            }
+            const threadSnap = openResult?.snapshot?.thread ?? openResult?.snapshot ?? {};
+            const turns = Array.isArray(threadSnap.turns) ? threadSnap.turns : [];
+            const match = turnId
+              ? turns.find((t) => t.id === turnId)
+              : turns.find((t) => t.status === "completed");
+            if (match?.status === "completed") {
+              const serialized = JSON.stringify(match);
+              return { turn: match, serialized };
+            }
+            return null;
+          },
+          "completed turn observed via Host session.open",
+          12000,
+          40,
+        );
+
+        process.stdout.write(
+          JSON.stringify({
+            id: cmd.id,
+            ok: true,
+            result: {
+              ...reattached,
+              threadId,
+              turnId: completedTurn.turn.id ?? turnId,
+              turnStatus: "completed",
+              containsExpectedOutput: completedTurn.serialized.includes("ELECTRON_COEXISTENCE_OK"),
+              turnExchanges: {
+                sessionCreateRequest: {
+                  id: rawCreateReq.id,
+                  method: "session.create",
+                  params: rawCreateReq.params,
+                  commandId: createCmdId,
+                  context: { projectId: cmd.projectId, serviceGeneration },
+                },
+                sessionSendRequest: {
+                  id: rawSendReq.id,
+                  method: "session.send",
+                  params: rawSendReq.params,
+                  commandId: sendCmdId,
+                  context: { projectId: cmd.projectId, serviceGeneration },
+                },
+                sessionOpenRequest: capturedOpenReq,
+              },
+            },
+          }) + "\n",
+        );
+      } else if (cmd.op === "shutdown") {
+        session.loopbackWs?.close();
+        session.localConn?.close();
+        process.stdout.write(
+          JSON.stringify({ id: cmd.id, ok: true, result: { closed: true } }) + "\n",
+        );
+        break;
+      } else {
+        throw new Error(`Unknown worker op: ${cmd.op}`);
+      }
+    } catch (err) {
+      process.stdout.write(
+        JSON.stringify({
+          id: cmd.id,
+          ok: false,
+          error: err?.message ?? String(err),
+        }) + "\n",
+      );
+    }
+  }
+  rl.close();
+}
+
+async function spawnPersistentLegacyElectronClient() {
+  const child = spawn(process.execPath, [SCRIPT_PATH, "--internal-legacy-electron-worker"], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  await once(child, "spawn");
+  const rl = createInterface({ input: child.stdout });
+  const pending = new Map();
+  let stderrBuf = "";
+  child.stderr.on("data", (chunk) => {
+    stderrBuf += chunk.toString("utf8");
+  });
+  rl.on("line", (line) => {
+    if (!line.trim()) return;
+    const msg = JSON.parse(line);
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve: res, reject: rej } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.ok) res(msg.result);
+      else rej(new Error(msg.error));
+    }
+  });
+  child.on("exit", (code, sig) => {
+    for (const { reject: rej } of pending.values()) {
+      rej(
+        new Error(
+          `Persistent legacy Electron client process exited unexpectedly (code=${code}, sig=${sig}): ${stderrBuf}`,
+        ),
+      );
+    }
+    pending.clear();
+  });
+
+  const sendOp = (op, payload = {}, timeoutMs = 20000) => {
+    const id = randomUUID();
+    const p = new Promise((res, rej) => pending.set(id, { resolve: res, reject: rej }));
+    child.stdin.write(JSON.stringify({ id, op, ...payload }) + "\n");
+    return withDeadline(p, timeoutMs, `legacy Electron worker ${op}`);
+  };
+
+  return {
+    pid: child.pid,
+    isAlive: () => child.exitCode === null && child.signalCode === null,
+    sendOp,
+    async close() {
+      if (child.exitCode === null && child.signalCode === null) {
+        await sendOp("shutdown", {}, 3000).catch(() => {});
+        child.kill("SIGTERM");
+      }
+      rl.close();
+    },
+  };
+}
+
+export async function runLegacyElectronCoexistenceSurface(
+  env,
+  conformance,
+  projectA,
+  options = {},
+) {
   const probes = [];
-  const clientPidBefore = process.pid;
+  const respondToSessionName = await getRespondToSessionName();
+  let modelCompletionHits = 0;
 
   // Mock SSE chat-completions server for live turn smoke after unchanged-PID Host handover.
   const modelServer = createHttpServer(async (req, res) => {
@@ -1636,6 +2664,7 @@ async function runLegacyElectronCoexistenceSurface(env, conformance, projectA) {
     for await (const chunk of req) body += chunk;
     const parsed = JSON.parse(body);
     if (respondToSessionName(parsed, res)) return;
+    modelCompletionHits += 1;
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.end(
       'data: {"choices":[{"index":0,"delta":{"content":"ELECTRON_COEXISTENCE_OK"},"finish_reason":null}]}\n\n' +
@@ -1645,6 +2674,14 @@ async function runLegacyElectronCoexistenceSurface(env, conformance, projectA) {
   });
   modelServer.listen(0, "127.0.0.1");
   await once(modelServer, "listening");
+
+  const electronWorker = await spawnPersistentLegacyElectronClient();
+  const initialWorkerPid = electronWorker.pid;
+  assert.notEqual(
+    initialWorkerPid,
+    process.pid,
+    "Persistent legacy Electron client must run in its own dedicated child process",
+  );
 
   try {
     const modelEndpoint = `http://127.0.0.1:${modelServer.address().port}/v1/chat/completions`;
@@ -1666,158 +2703,201 @@ async function runLegacyElectronCoexistenceSurface(env, conformance, projectA) {
       { mode: 0o600 },
     );
 
-    // 1. Live legacy Electron 182-RPC handshake (without `domainsV1`) + schema validation.
-    const gen1Local = await env.connectLocal();
+    // 1. Live legacy Electron 182-RPC handshake (without `domainsV1`) inside persistent client process.
+    const gen1Local = await env.connectLocal(["runtimeMetadataV1"]);
+    const gen1ProcInfo = await env.getActiveHostProcessInfo();
     const initialHostId = gen1Local.hostId;
     const gen1 = gen1Local.generation;
-    const legacyCaps = [
-      "gui-read-v1",
-      "gui-write-v1",
-      "sessionOpenAutoV1",
-      "conversationTextAppendV1",
-    ];
-
-    const ticketExchange1 = await gen1Local.rawRequest("web.ticket", {
-      ownerNonce: gen1Local.ownerNonce,
-      origin: "areal-ui://app",
-      expectedGeneration: gen1,
-    });
-    conformance.assertConforms(
-      conformance.methodRef("local", "web.ticket", "request"),
-      ticketExchange1.request,
-    );
-    conformance.assertConforms(
-      conformance.methodRef("local", "web.ticket", "result"),
-      ticketExchange1.response.result,
+    assert.notEqual(
+      gen1Local.hello.stagedRuntime,
+      true,
+      "Origin 1 starting Host must begin in un-staged layout",
     );
 
-    const legacyWs1 = await env.openLoopback(ticketExchange1.response.result, legacyCaps);
-    try {
+    const assertHandshakeExchangesConform = (ex) => {
+      conformance.assertConforms(
+        conformance.methodRef("local", "web.ticket", "request"),
+        ex.webTicketRequest,
+      );
+      conformance.assertConforms(
+        conformance.methodRef("local", "web.ticket", "result"),
+        ex.webTicketResult,
+      );
       conformance.assertConforms(
         conformance.methodRef("loopback", "hello", "request"),
-        legacyWs1.helloRequest,
+        ex.helloRequest,
       );
       conformance.assertConforms(
         conformance.methodRef("loopback", "hello", "result"),
-        legacyWs1.negotiated,
+        ex.helloResult,
       );
-      assert.equal(legacyWs1.negotiated.negotiatedCapabilities.includes("domainsV1"), false);
-
-      const statusEx = await legacyWs1.sendRaw({ method: "host.status", params: {} });
       conformance.assertConforms(
         conformance.methodRef("loopback", "host.status", "result"),
-        statusEx.response.result,
+        ex.hostStatusResult,
       );
-      const subEx = await legacyWs1.sendRaw({ method: "shell.subscribe", params: {} });
       conformance.assertConforms(
         conformance.methodRef("loopback", "shell.subscribe", "result"),
-        subEx.response.result,
+        ex.shellSubscribeResult,
       );
-      probes.push("electron.legacy_182_rpc_handshake");
-    } finally {
-      legacyWs1.close();
-    }
+    };
 
-    // 2. Host generation handover (`host.stop` `ifIdle` -> staged `payload/areal-core/bin/areal` launch)
-    //    followed by unchanged-PID legacy Electron client reattachment + live turn completion.
-    const { stopResult } = await env.stopCurrentHost(gen1Local, "ifIdle");
-    assert.equal(
-      stopResult.state,
-      "completed",
-      "ifIdle stop before handover must complete cleanly",
-    );
+    const initialClientState = await electronWorker.sendOp("connect_initial", {
+      home: env.home,
+    });
+    assertHandshakeExchangesConform(initialClientState.exchanges);
+    assert.equal(initialClientState.pid, initialWorkerPid);
+    assert.equal(initialClientState.hostId, initialHostId);
+    assert.equal(initialClientState.generation, gen1);
+    const persistentSessionId = initialClientState.sessionInstanceId;
+    probes.push("electron.legacy_182_rpc_handshake");
+
+    // 2. Origin 1 Handover: un-staged app-bundled Host -> staged successor binary + stop receipt & lock release.
+    await env.stopCurrentHostAndVerifyRelease(gen1Local, "ifIdle");
     gen1Local.close();
+    assert.equal(
+      electronWorker.isAlive(),
+      true,
+      "Persistent legacy Electron client process must survive Host stop",
+    );
 
-    await env.spawnNextHostGeneration(true);
-    const gen2Local = await env.connectLocal();
-    let coreConn = null;
+    const stagedGen2 = await env.spawnStagedSuccessorGeneration();
+    const gen2Local = await env.connectLocal(["runtimeMetadataV1"]);
+    let currentLocal = gen2Local;
+    let expectedMinDisconnects = 1;
     try {
-      assert.equal(
-        process.pid,
-        clientPidBefore,
-        "legacy Electron client PID must remain unchanged",
-      );
+      const gen2ProcInfo = await env.getActiveHostProcessInfo();
       assert.equal(gen2Local.hostId, initialHostId, "Host ID persists across generation handover");
       assert.notEqual(gen2Local.generation, gen1, "Successor Host mints a fresh generation");
-
-      const ticket2 = await gen2Local.request("web.ticket", {
-        ownerNonce: gen2Local.ownerNonce,
-        origin: "areal-ui://app",
-        expectedGeneration: gen2Local.generation,
-      });
-      const legacyWs2 = await env.openLoopback(ticket2, legacyCaps);
-      try {
-        assert.equal(legacyWs2.negotiated.generation, gen2Local.generation);
-        const status2 = await legacyWs2.call("host.status", {});
-        assert.equal(status2.generation, gen2Local.generation);
-
-        const dataDir = join(env.home, "projects", sha256Hex(projectA), "state");
-        const scratchDir = join(env.caseRoot, "scratch-a");
-        await mkdir(dataDir, { recursive: true, mode: 0o700 });
-        await mkdir(scratchDir, { recursive: true, mode: 0o700 });
-
-        const ensured = await gen2Local.request("project.ensure", {
-          requestId: randomUUID(),
-          expectedGeneration: gen2Local.generation,
-          projectId: projectA,
-          launchInputs: {
-            workspace: env.workspaceA,
-            cwd: env.workspaceA,
-            configHome: env.userHome,
-            homedir: env.userHome,
-            configPath,
-            environment: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
-            credentialNames: [],
-            options: {
-              workspace: env.workspaceA,
-              data_dir: dataDir,
-              scratch: scratchDir,
-              allow_write: true,
-              allow_network: false,
-              allow_concurrent_writes: false,
-              read_only_path: [],
-              task_credential_command: [],
-              no_deployment_mcp: false,
-              sandbox_profile: "native",
-            },
-          },
-        });
-        assert.ok(ensured?.service?.endpoint, "ensured Core service exposes WS endpoint");
-
-        coreConn = await env.connectCoreWs(ensured.service.endpoint, ensured.service.authFile);
-        const { thread } = await coreConn.call("areal/thread/start", {
-          requestId: randomUUID(),
-          cwd: env.workspaceA,
-        });
-        const { turn } = await coreConn.call("areal/turn/start", {
-          requestId: randomUUID(),
-          threadId: thread.id,
-          input: [{ type: "text", text: "Verify unchanged-PID legacy Electron reattach turn." }],
-        });
-        await pollUntil(async () => {
-          const { thread: latest } = await coreConn.call("thread/read", {
-            threadId: thread.id,
-            includeTurns: true,
-          });
-          const match = latest.turns.find((t) => t.id === turn.id);
-          return match?.status === "completed" ? match : null;
-        }, "post-reattach legacy turn completion");
-
-        assert.equal(process.pid, clientPidBefore, "client PID unchanged through turn completion");
-        probes.push("electron.unchanged_pid_reattach_and_turn_smoke");
-      } finally {
-        legacyWs2.close();
+      assert.notEqual(
+        gen2ProcInfo.executablePath,
+        gen1ProcInfo.executablePath,
+        "Successor Host must be spawned from distinct staged executable path, not initial binary",
+      );
+      if (stagedGen2.stagedRuntimeExpected) {
+        assert.ok(
+          gen2ProcInfo.executablePath.endsWith("/payload/areal-core/bin/areal"),
+          `Staged Host current_exe must end with payload/areal-core/bin/areal (got ${gen2ProcInfo.executablePath})`,
+        );
+        assert.equal(
+          gen2Local.hello.stagedRuntime,
+          true,
+          "Staged successor Host must activate staged_runtime (ACTIVE)",
+        );
+        assert.equal(
+          gen2Local.hello.bundleDigest,
+          stagedGen2.expectedDigest,
+          "Staged successor Host ACTIVE bundleDigest must match selected runtime-selector digest",
+        );
+      } else if (typeof env.verifyNonMacosStagedRuntimeRejected === "function") {
+        await env.verifyNonMacosStagedRuntimeRejected();
       }
+      probes.push("electron.origin1_unstaged_to_staged_handover");
+
+      // 3. Origin 2 Handover (already-staged v1 -> staged v2 via `offer -> prepare -> apply`) when supported!
+      if (env.supportsSecondOriginUpdate) {
+        const reattachMid = await electronWorker.sendOp("reattach_only", {
+          minDisconnects: expectedMinDisconnects,
+        });
+        assertHandshakeExchangesConform(reattachMid.exchanges);
+        assert.equal(reattachMid.pid, initialWorkerPid);
+        assert.equal(reattachMid.sessionInstanceId, persistentSessionId);
+        assert.equal(reattachMid.generation, gen2Local.generation);
+        expectedMinDisconnects += 1;
+
+        const gen2Id = gen2Local.generation;
+        const v2Outcome = await env.performStagedV1ToV2OfferPrepareApply(gen2Local);
+        assert.ok(v2Outcome, "Second-origin staged v1 -> v2 offer/prepare/apply must execute");
+        gen2Local.close();
+
+        const gen3Local = await env.connectLocal(["runtimeMetadataV1"]);
+        currentLocal = gen3Local;
+        const gen3ProcInfo = await env.getActiveHostProcessInfo();
+        assert.equal(gen3Local.hostId, initialHostId);
+        assert.notEqual(gen3Local.generation, gen2Id);
+        assert.ok(gen3ProcInfo.executablePath.endsWith("/payload/areal-core/bin/areal"));
+        assert.equal(gen3Local.hello.stagedRuntime, true);
+        assert.equal(gen3Local.hello.bundleDigest, v2Outcome.expectedDigest);
+        assert.notEqual(v2Outcome.expectedDigest, stagedGen2.expectedDigest);
+        probes.push("electron.origin2_staged_v1_to_v2_offer_prepare_apply");
+      }
+
+      // 4. Persistent legacy Electron client process reattaches and executes completed turn THROUGH HOST!
+      const dataDir = join(env.home, "projects", sha256Hex(projectA), "state");
+      const scratchDir = join(env.caseRoot, "scratch-a");
+      await mkdir(dataDir, { recursive: true, mode: 0o700 });
+      await mkdir(scratchDir, { recursive: true, mode: 0o700 });
+
+      const turnOutcome = await electronWorker.sendOp("reattach_and_execute_turn", {
+        minDisconnects: expectedMinDisconnects,
+        simulateReattachFailure: options.simulateLegacyReattachFailure === true,
+        projectId: projectA,
+        launchInputs: {
+          workspace: env.workspaceA,
+          cwd: env.workspaceA,
+          configHome: env.userHome,
+          homedir: env.userHome,
+          configPath,
+          environment: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
+          credentialNames: [],
+          options: {
+            workspace: env.workspaceA,
+            data_dir: dataDir,
+            scratch: scratchDir,
+            allow_write: true,
+            allow_network: false,
+            allow_concurrent_writes: false,
+            read_only_path: [],
+            task_credential_command: [],
+            no_deployment_mcp: false,
+            sandbox_profile: "native",
+          },
+        },
+      });
+
+      assertHandshakeExchangesConform(turnOutcome.exchanges);
+      conformance.assertConforms(
+        conformance.methodRef("remote", "session.create", "request"),
+        turnOutcome.turnExchanges.sessionCreateRequest,
+      );
+      conformance.assertConforms(
+        conformance.methodRef("remote", "session.send", "request"),
+        turnOutcome.turnExchanges.sessionSendRequest,
+      );
+      conformance.assertConforms(
+        conformance.methodRef("loopback", "session.open", "request"),
+        turnOutcome.turnExchanges.sessionOpenRequest,
+      );
+      assert.equal(
+        turnOutcome.pid,
+        initialWorkerPid,
+        "Persistent legacy Electron client OS PID must remain unchanged through turn completion",
+      );
+      assert.equal(
+        turnOutcome.sessionInstanceId,
+        persistentSessionId,
+        "Persistent legacy Electron client session instance must remain unchanged",
+      );
+      assert.equal(turnOutcome.generation, currentLocal.generation);
+      assert.equal(turnOutcome.turnStatus, "completed");
+      assert.equal(
+        turnOutcome.containsExpectedOutput,
+        true,
+        "Completed turn observed via Host session.open must contain model output",
+      );
+      assert.ok(modelCompletionHits >= 1, "Model fixture must be invoked by Core turn execution");
+      probes.push("electron.persistent_client_reattach_and_host_turn_smoke");
     } finally {
-      coreConn?.socket?.close();
-      gen2Local.close();
+      currentLocal.close();
     }
   } finally {
+    await electronWorker.close();
     modelServer.closeAllConnections();
     await new Promise((r) => modelServer.close(r));
   }
 
   return {
+    backendMode: env.backendMode,
+    clientPid: initialWorkerPid,
     status: "passed",
     executed: probes.length,
     passed: probes.length,
@@ -1881,9 +2961,13 @@ export async function runDomainContractHarness(options = {}) {
     throw err;
   }
 
-  const conformance = verifyFrozenLegacyProtocolSchema(repoRoot);
+  const conformance = verifyFrozenLegacyProtocolSchema(repoRoot, {
+    baseRef: options.baseRef ?? null,
+  });
   const backend = options.backend ?? createRealHostBackend({ repoRoot, ...options });
+  const backendMode = backend.backendMode === "product" ? "product" : "reference_fixture";
   const env = await backend.prepare();
+  env.backendMode = backendMode;
   const warmStarted = performance.now();
   const surfacesReport = {};
 
@@ -1924,13 +3008,24 @@ export async function runDomainContractHarness(options = {}) {
       try {
         const ticket = await slotLocal.request("web.ticket", {
           ownerNonce: slotLocal.ownerNonce,
-          origin: "http://127.0.0.1:43110",
+          origin: NSH_DESKTOP_ORIGIN,
           expectedGeneration: slotLocal.generation,
         });
         slotWs = await env.openLoopback(ticket, ["gui-read-v1", "gui-write-v1", "domainsV1"]);
+        if (!slotWs.negotiated.negotiatedCapabilities.includes("domainsV1")) {
+          throw new Error("Host Loopback WS did not negotiate domainsV1 for nsh_slot probe");
+        }
         surfacesReport.nsh_slot = await runHeadlessNshSlotProbes(
           buildLoopbackSlotTransportAdapter(slotWs),
-          { projectA, projectB },
+          {
+            projectA,
+            projectB,
+            repoRoot,
+            backendMode,
+            productSlotModulePath: options.productSlotModulePath ?? null,
+            allowReferenceSlotFixture: backendMode !== "product",
+            allowUnverifiedMissingProduct: options.allowUnverifiedMissingProduct === true,
+          },
         );
       } finally {
         slotWs?.close();
@@ -1942,6 +3037,11 @@ export async function runDomainContractHarness(options = {}) {
         env,
         conformance,
         projectA,
+        {
+          repoRoot,
+          baseRef: options.baseRef ?? null,
+          simulateLegacyReattachFailure: options.simulateLegacyReattachFailure === true,
+        },
       );
     }
   } finally {
@@ -1967,22 +3067,43 @@ export async function runDomainContractHarness(options = {}) {
     }
   }
 
+  if (options.requireProductReceipt && backendMode !== "product") {
+    throw new Error(`Refusing non-product backendMode=${backendMode} under --require-product`);
+  }
+  if (options.requireProductReceipt) {
+    for (const s of selectedSurfaces) {
+      if (surfacesReport[s].backendMode !== "product") {
+        throw new Error(
+          `Surface ${s} emitted non-product backendMode=${surfacesReport[s].backendMode}`,
+        );
+      }
+    }
+  }
+
   if (options.enforceBudgetMs && warmDurationMs > options.enforceBudgetMs) {
     throw new Error(
       `Domain contract harness warm duration ${warmDurationMs}ms exceeded ${options.enforceBudgetMs}ms budget`,
     );
   }
 
+  const effectiveTopBackendMode = selectedSurfaces.every(
+    (s) => surfacesReport[s]?.backendMode === "product",
+  )
+    ? backendMode
+    : "reference_fixture";
+
   const receipt = {
     schemaVersion: 1,
+    backendMode: effectiveTopBackendMode,
     status: "passed",
     headSha: gitIdentity.headSha,
     baseSha: gitIdentity.baseSha,
     treeSha: gitIdentity.treeSha,
     worktreeDirty: gitIdentity.worktreeDirty,
     binarySha256: env.binarySha256,
-    clientPid: process.pid,
+    clientPid: surfacesReport.legacy_electron?.clientPid ?? process.pid,
     legacyProtocolRpcCounts: conformance.counts,
+    legacyProtocolTableSha256: conformance.tableDigest,
     staticChecks: {
       rustForbiddenHelpers: staticRust,
     },
@@ -2010,6 +3131,7 @@ export function parseCliArgs(argv) {
     coreBinary: null,
     isolatedHostBinary: null,
     enforceBudgetMs: null,
+    requireProductReceipt: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -2031,6 +3153,8 @@ export function parseCliArgs(argv) {
       opts.isolatedHostBinary = argv[++i];
     } else if (arg === "--max-warm-ms") {
       opts.enforceBudgetMs = Number(argv[++i]);
+    } else if (arg === "--require-product") {
+      opts.requireProductReceipt = true;
     } else {
       throw new Error(`Unknown CLI argument: ${arg}`);
     }
@@ -2038,24 +3162,28 @@ export function parseCliArgs(argv) {
   return opts;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try {
-    const cliOpts = parseCliArgs(process.argv.slice(2));
-    const receipt = await runDomainContractHarness(cliOpts);
-    console.log(JSON.stringify(receipt, null, 2));
-  } catch (err) {
-    console.error(
-      JSON.stringify(
-        {
-          schemaVersion: 1,
-          status: "failed",
-          error: err?.message ?? String(err),
-          stack: err?.stack,
-        },
-        null,
-        2,
-      ),
-    );
-    process.exitCode = 1;
+if (process.argv[1] && resolve(process.argv[1]) === SCRIPT_PATH) {
+  if (process.argv[2] === "--internal-legacy-electron-worker") {
+    await runPersistentLegacyElectronWorkerLoop();
+  } else {
+    try {
+      const cliOpts = parseCliArgs(process.argv.slice(2));
+      const receipt = await runDomainContractHarness(cliOpts);
+      console.log(JSON.stringify(receipt, null, 2));
+    } catch (err) {
+      console.error(
+        JSON.stringify(
+          {
+            schemaVersion: 1,
+            status: "failed",
+            error: err?.message ?? String(err),
+            stack: err?.stack,
+          },
+          null,
+          2,
+        ),
+      );
+      process.exitCode = 1;
+    }
   }
 }

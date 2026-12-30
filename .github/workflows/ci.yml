@@ -964,12 +964,14 @@ jobs:
         with:
           path: pnpm-store
           key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
-      - name: Install locked Node packages without Electron binary or renderer build
-        run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
       - uses: ./.github/actions/shared-cache
         with:
           path: ~/.npm/_cacache
-          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('services/remote-relay/package-lock.json') }}
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'services/remote-relay/package-lock.json') }}
+      - name: Install locked Remote/Noise and root Node dependencies without Electron binary or renderer build
+        run: |
+          npm ci --ignore-scripts
+          pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
       - name: Restore cached bubblewrap packages
         uses: ./.github/actions/shared-cache
         with:

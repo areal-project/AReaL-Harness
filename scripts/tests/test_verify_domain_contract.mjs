@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
-import { createServer as createNetServer } from "node:net";
+import { connect as connectNet, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -13,8 +13,14 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
+  ALLOWED_DESKTOP_TICKET_ORIGINS,
   ALL_SURFACES,
   EXPECTED_LEGACY_RPC_COUNTS,
+  LEGACY_ELECTRON_ORIGIN,
+  NSH_DESKTOP_ORIGIN,
+  buildStagedRuntimePayloadBundle,
+  createRealHostBackend,
+  discoverProductNshSlotModule,
   parseCliArgs,
   runDomainContractHarness,
   runHeadlessNshSlotProbes,
@@ -28,43 +34,52 @@ const CLASSIFIER_PY = join(REPO_ROOT, "scripts/classify-fast-lane.py");
 
 const sha256Hex = (value) => createHash("sha256").update(value).digest("hex");
 
-const { createIdentity, identityId, secureChannel } = await import(
+const { byteChannel, createIdentity, identityId, secureChannel } = await import(
   pathToFileURL(join(REPO_ROOT, "clients/gui/packages/remote/src/channel.mjs")).href
 );
 const { createRemoteWire } = await import(
   pathToFileURL(join(REPO_ROOT, "clients/gui/packages/remote/src/wire.mjs")).href
 );
-const { decodeRelayData, decodeRelayMessage, encodeRelayData } = await import(
+const { decodeRelayData, encodeRelayData } = await import(
   pathToFileURL(join(REPO_ROOT, "clients/gui/packages/remote/src/relay-codec.mjs")).href
-);
-const { byteChannel } = await import(
-  pathToFileURL(join(REPO_ROOT, "clients/gui/packages/remote/src/channel.mjs")).href
 );
 const { secret: relaySecret, hash: relayHash } = await import(
   pathToFileURL(join(REPO_ROOT, "services/remote-relay/src/store.mjs")).href
 );
 
 /**
- * Reference `domainsV1` + Local UDS + Loopback WS + Real `services/remote-relay` Noise E2EE + Core WS backend.
- * Exercises the exact wire protocol, `services/remote-relay` TLS server, Noise E2EE handshake,
- * JSON Schema validators, and Host generation handover in <1.5s without requiring sibling branch Rust merge.
+ * Reference `domainsV1` + Local UDS + Loopback WS + Real `services/remote-relay` Noise E2EE backend.
+ * Stamps `backendMode: "reference_fixture"` (never accepted by `classify-fast-lane.py` as product evidence)
+ * while enforcing the exact same desktop origin allowlist, Loopback WS conversation RPCs, and two-origin
+ * `payload/areal-core/bin/areal` staged runtime handover contract as `areal-host`.
  */
 function createReferenceDomainsBackend({
-  omitSurface = null,
   breakConflict = false,
   relayConnectPollsBeforeReady = 0,
 } = {}) {
   return {
+    kind: "reference-fixture",
+    backendMode: "reference_fixture",
     async prepare() {
       const caseRoot = await mkdtemp(join(tmpdir(), "areal-domain-ref-"));
       const home = join(caseRoot, "registry");
       const userHome = join(caseRoot, "user");
       const workspaceA = join(caseRoot, "ws-a");
       const workspaceB = join(caseRoot, "ws-b");
-      await mkdir(join(home, "host"), { recursive: true, mode: 0o700 });
-      await mkdir(userHome, { recursive: true, mode: 0o700 });
-      await mkdir(workspaceA, { recursive: true, mode: 0o700 });
-      await mkdir(workspaceB, { recursive: true, mode: 0o700 });
+      const stagedCacheDir = join(caseRoot, "staged-cache");
+      const appBundledBinDir = join(caseRoot, "AReaL.app/Contents/Resources/areal-core/bin");
+      for (const dir of [
+        join(home, "host/operations"),
+        userHome,
+        workspaceA,
+        workspaceB,
+        stagedCacheDir,
+        appBundledBinDir,
+      ]) {
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+      }
+      const syntheticCoreBin = join(appBundledBinDir, "areal");
+      await writeFile(syntheticCoreBin, "#!/bin/sh\nprintf 'areal 0.1.45\\n'\n", { mode: 0o700 });
 
       const tlsDir = await mkdtemp(join(tmpdir(), "areal-ref-tls-"));
       await writeFile(
@@ -138,10 +153,19 @@ function createReferenceDomainsBackend({
 
       const hostId = randomUUID();
       let generation = randomUUID();
+      let executableVersion = "0.1.45";
+      let activeExecutablePath = syntheticCoreBin;
+      let activeBundleDigest = null;
+      let preparedUpdate = null;
+
       const registeredProjects = new Map();
-      const pingStore = new Map(); // `${projectId}:${key}` -> { value, revision }
-      const journal = new Map(); // `${principal}:${projectId}:${commandId}` -> entry
-      const watches = new Map(); // subId -> { projectId, key, emit }
+      const activeServices = new Map(); // projectId -> { serviceId, generation, modelEndpoint }
+      const threadsByCreationCmd = new Map(); // creationCommandId -> threadId
+      const threads = new Map(); // threadId -> { id, turns: [] }
+
+      const pingStore = new Map();
+      const journal = new Map();
+      const watches = new Map();
       let watchSeq = 0;
 
       // Remote Relay Host state
@@ -150,15 +174,16 @@ function createReferenceDomainsBackend({
       let remoteConfig = null;
       let remainingConnectPolls = relayConnectPollsBeforeReady;
       let activeInvite = null;
-      const pendingPeers = new Map(); // peerId -> { sendReady }
-      const approvedDevices = new Map(); // peerId -> { projects: Set, preset }
+      const pendingPeers = new Map();
+      const approvedDevices = new Map();
       const relayHostSockets = new Set();
 
       const schema = JSON.parse(
         await readFile(join(REPO_ROOT, "schemas/areal-host-protocol-v1.json"), "utf8"),
       );
       const baseRemoteMethods = Object.entries(schema["x-current"].remote.methods)
-        .filter(([m, entry]) => !entry.capability && m !== "project.models.page")
+        .filter(([, entry]) => !entry.capability && entry.source)
+        .filter(([m]) => m !== "project.models.page")
         .map(([m]) => m)
         .sort();
 
@@ -415,26 +440,36 @@ function createReferenceDomainsBackend({
         });
       }
 
-      // Loopback WS server + Core WS server + Local UDS server
+      // Loopback WS server enforcing strict Origin check + desktop conversation RPCs through Host!
       const issuedTickets = new Map();
       const wsHttpServer = createHttpServer();
-      const wss = new WebSocketServer({ server: wsHttpServer, path: "/host/socket" });
+      const wss = new WebSocketServer({
+        server: wsHttpServer,
+        path: "/host/socket",
+        verifyClient: ({ origin }) => ALLOWED_DESKTOP_TICKET_ORIGINS.includes(origin),
+      });
       await new Promise((r) => wsHttpServer.listen(0, "127.0.0.1", r));
       const wsPort = wsHttpServer.address().port;
 
-      wss.on("connection", (ws) => {
+      wss.on("connection", (ws, upgradeReq) => {
+        const upgradeOrigin = upgradeReq.headers.origin ?? "";
         let authed = false;
         let writable = false;
         let domainsNegotiated = false;
         const connId = randomUUID();
 
-        ws.on("message", (raw) => {
+        ws.on("message", async (raw) => {
           const frame = JSON.parse(raw.toString("utf8"));
           const reply = (obj) => ws.send(JSON.stringify({ version: 1, id: frame.id, ...obj }));
           if (!authed) {
             const ticketInfo = issuedTickets.get(frame.params?.ticket);
-            if (frame.method !== "hello" || !ticketInfo || ticketInfo.generation !== generation) {
-              reply({ error: { code: "UNAUTHORIZED", message: "invalid ticket" } });
+            if (
+              frame.method !== "hello" ||
+              !ticketInfo ||
+              ticketInfo.generation !== generation ||
+              ticketInfo.origin !== upgradeOrigin
+            ) {
+              reply({ error: { code: "UNAUTHORIZED", message: "invalid ticket or origin" } });
               ws.close();
               return;
             }
@@ -457,15 +492,32 @@ function createReferenceDomainsBackend({
                 version: 1,
                 hostId,
                 generation,
-                executableVersion: "0.1.45",
+                executableVersion,
                 capabilities: [],
-                methods: ["host.status", "shell.subscribe"],
+                methods: ["host.status", "shell.subscribe", "session.open", "subscription.close"],
                 transport: "loopback",
                 scopes: writable ? ["observe", "submit"] : ["observe"],
                 limits: { maxFrameBytes: 1048576 },
                 negotiatedCapabilities,
                 connectionId: connId,
                 gatewayGeneration: generation,
+                ...(writable
+                  ? {
+                      writeMethods: ["session.create", "session.send", "command.read"],
+                      writeLimits: {
+                        commandTextBytes: 65536,
+                        commandPendingBytes: 720896,
+                        attachments: 16,
+                        quotes: 8,
+                        quoteUnits: 16000,
+                        mcpBlocks: 32,
+                        mcpBlockBytes: 65536,
+                        mcpContentBytes: 524288,
+                        uploadChunkBytes: 262144,
+                        uploadBytes: 16777216,
+                      },
+                    }
+                  : {}),
               },
             });
             return;
@@ -496,6 +548,102 @@ function createReferenceDomainsBackend({
             });
             return;
           }
+          if (frame.method === "session.create") {
+            if (!writable || !frame.commandId) {
+              reply({ error: { code: "FORBIDDEN", message: "writable session required" } });
+              return;
+            }
+            const svc = activeServices.get(frame.context?.projectId);
+            if (!svc || frame.context?.serviceGeneration !== svc.generation) {
+              reply({ error: { code: "TARGET_CHANGED", message: "serviceGeneration mismatch" } });
+              return;
+            }
+            const threadId = randomUUID();
+            threads.set(threadId, { id: threadId, turns: [] });
+            threadsByCreationCmd.set(frame.commandId.toLowerCase(), threadId);
+            reply({
+              result: {
+                commandId: frame.commandId,
+                admissionState: "accepted",
+                submissionUnknown: false,
+                threadId,
+              },
+            });
+            return;
+          }
+          if (frame.method === "session.send") {
+            if (!writable || !frame.commandId) {
+              reply({ error: { code: "FORBIDDEN", message: "writable session required" } });
+              return;
+            }
+            const svc = activeServices.get(frame.context?.projectId);
+            if (!svc || frame.context?.serviceGeneration !== svc.generation) {
+              reply({ error: { code: "TARGET_CHANGED", message: "serviceGeneration mismatch" } });
+              return;
+            }
+            const resolvedThreadId = frame.params?.creationCommandId
+              ? threadsByCreationCmd.get(String(frame.params.creationCommandId).toLowerCase())
+              : frame.params?.threadId;
+            const thread = threads.get(resolvedThreadId);
+            if (!thread) {
+              reply({ error: { code: "NOT_FOUND", message: "unknown thread" } });
+              return;
+            }
+            let assistantText = "";
+            if (svc.modelEndpoint) {
+              const resp = await fetch(svc.modelEndpoint, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  model: "fixture",
+                  messages: [{ role: "user", content: frame.params?.text ?? "ping" }],
+                }),
+              });
+              assistantText = await resp.text();
+            }
+            const turnId = randomUUID();
+            thread.turns.push({
+              id: turnId,
+              status: "completed",
+              output: assistantText,
+            });
+            reply({
+              result: {
+                commandId: frame.commandId,
+                admissionState: "accepted",
+                submissionUnknown: false,
+                threadId: resolvedThreadId,
+                turnId,
+              },
+            });
+            return;
+          }
+          if (frame.method === "session.open") {
+            const svc = activeServices.get(frame.context?.projectId);
+            const thread = threads.get(frame.params?.threadId);
+            if (!svc || !thread) {
+              reply({ error: { code: "NOT_FOUND", message: "unknown session" } });
+              return;
+            }
+            reply({
+              result: {
+                connectionId: connId,
+                gatewayGeneration: generation,
+                subscriptionId: randomUUID(),
+                sequence: 0,
+                projectId: frame.context.projectId,
+                serviceGeneration: svc.generation,
+                threadId: thread.id,
+                view: "conversation",
+                snapshot: { thread },
+              },
+            });
+            return;
+          }
+          if (frame.method === "subscription.close") {
+            reply({ result: { closed: true } });
+            return;
+          }
           if (frame.method.startsWith("domain.")) {
             const outcome = evalDomainRpc({
               principal: "local-desktop",
@@ -518,60 +666,44 @@ function createReferenceDomainsBackend({
         });
       });
 
-      // Mock Core WS server for legacy Electron turn smoke
-      const coreAuthToken = randomUUID();
-      const coreAuthFile = join(caseRoot, "core-auth.json");
-      await writeFile(coreAuthFile, JSON.stringify(coreAuthToken), { mode: 0o600 });
-      const coreHttp = createHttpServer();
-      const coreWss = new WebSocketServer({ server: coreHttp });
-      await new Promise((r) => coreHttp.listen(0, "127.0.0.1", r));
-      const coreEndpoint = `ws://127.0.0.1:${coreHttp.address().port}`;
-      const threads = new Map();
-      let activeModelEndpoint = null;
-
-      coreWss.on("connection", (ws) => {
-        ws.on("message", async (raw) => {
-          const msg = JSON.parse(raw.toString("utf8"));
-          const reply = (result) => ws.send(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }));
-          if (msg.method === "initialize" || msg.method === "areal/authenticate") {
-            reply({ protocolVersion: 1, capabilities: {} });
-            return;
-          }
-          if (msg.method === "areal/thread/start") {
-            const tid = randomUUID();
-            threads.set(tid, { id: tid, turns: [] });
-            reply({ thread: { id: tid } });
-            return;
-          }
-          if (msg.method === "areal/turn/start") {
-            const turnId = randomUUID();
-            const thread = threads.get(msg.params.threadId);
-            if (activeModelEndpoint) {
-              const resp = await fetch(activeModelEndpoint, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  model: "fixture",
-                  messages: [{ role: "user", content: "ping" }],
-                }),
-              });
-              await resp.text();
-            }
-            thread.turns.push({ id: turnId, status: "completed" });
-            reply({ turn: { id: turnId, status: "inProgress" } });
-            return;
-          }
-          if (msg.method === "thread/read") {
-            reply({ thread: threads.get(msg.params.threadId) });
-          }
-        });
-      });
-
-      // Local UDS server supporting generation handover
+      // Local UDS server supporting strict desktop web.ticket allowlist + two-origin staged handover.
       let udsServer = null;
       const udsSockets = new Set();
       const socketPath = join(home, "host/host.sock");
       const authFile = join(home, "host/auth.token");
+
+      const persistStopReceiptAndTeardown = async (requestId, strategy) => {
+        const stopReceipt = {
+          version: 1,
+          requestId,
+          method: "host.stop",
+          hostId,
+          generation,
+          strategy,
+          state: "completed",
+          projects: [],
+        };
+        await writeFile(
+          join(home, "host/operations", `${requestId}.json`),
+          JSON.stringify({ digest: sha256Hex(requestId), receipt: stopReceipt, evidence: null }),
+          { mode: 0o600 },
+        );
+        await writeFile(
+          join(home, "host/service-run.json"),
+          JSON.stringify({
+            active: false,
+            lastCleanExitHostId: hostId,
+            lastCleanExitGeneration: generation,
+          }),
+          { mode: 0o600 },
+        );
+        await rm(join(home, "host/auth-binding.json"), { force: true });
+        for (const c of wss.clients) c.close();
+        for (const s of udsSockets) s.destroy();
+        if (udsServer?.listening) await new Promise((r) => udsServer.close(r));
+        await rm(socketPath, { force: true });
+        return stopReceipt;
+      };
 
       const startUdsGeneration = async () => {
         const authToken = "t".repeat(64);
@@ -581,23 +713,50 @@ function createReferenceDomainsBackend({
           udsSockets.add(sock);
           sock.once("close", () => udsSockets.delete(sock));
           const ownerNonce = randomUUID();
+          let nativeDesktopNegotiated = false;
           const rl = createInterface({ input: sock });
           rl.on("line", async (line) => {
             if (!line.trim()) return;
             const req = JSON.parse(line);
             const sendRes = (result) =>
               sock.write(`${JSON.stringify({ version: 1, id: req.id, result })}\n`);
+            const sendErr = (error) =>
+              sock.write(`${JSON.stringify({ version: 1, id: req.id, error })}\n`);
+
             if (req.method === "hello") {
+              const caps = Array.isArray(req.params?.capabilities) ? req.params.capabilities : [];
+              nativeDesktopNegotiated = caps.includes("nativeDesktopV2");
+              const wantMeta = caps.includes("runtimeMetadataV1");
               sendRes({
                 version: 1,
                 hostId,
                 generation,
-                capabilities: ["nativeDesktopV2"],
+                pid: process.pid,
+                executableVersion,
+                capabilities: ["nativeDesktopV2", ...(wantMeta ? ["runtimeMetadataV1"] : [])],
                 ownerNonce,
+                ...(wantMeta
+                  ? {
+                      runtimeVersion: executableVersion,
+                      stagedRuntime: activeBundleDigest !== null,
+                      ...(activeBundleDigest ? { bundleDigest: activeBundleDigest } : {}),
+                    }
+                  : {}),
               });
             } else if (req.method === "web.ticket") {
+              if (req.params?.ownerNonce !== ownerNonce) {
+                sendErr({ code: "FORBIDDEN", message: "FORBIDDEN" });
+                return;
+              }
+              if (
+                nativeDesktopNegotiated &&
+                !ALLOWED_DESKTOP_TICKET_ORIGINS.includes(req.params?.origin)
+              ) {
+                sendErr({ code: "FORBIDDEN", message: "FORBIDDEN" });
+                return;
+              }
               const ticket = "w".repeat(48) + randomUUID().replace(/-/g, "").slice(0, 16);
-              issuedTickets.set(ticket, { generation });
+              issuedTickets.set(ticket, { generation, origin: req.params.origin });
               sendRes({
                 version: 1,
                 hostId,
@@ -611,19 +770,24 @@ function createReferenceDomainsBackend({
               registeredProjects.set(req.params.registration.projectId, req.params.registration);
               sendRes({ state: "completed", requestId: req.params.requestId });
             } else if (req.method === "project.ensure") {
+              let modelEndpoint = null;
               const cfgPath = req.params.launchInputs?.configPath;
               if (cfgPath) {
                 const cfgText = await readFile(cfgPath, "utf8");
                 const m = /endpoint=\s*"([^"]+)"/.exec(cfgText);
-                if (m) activeModelEndpoint = m[1];
+                if (m) modelEndpoint = m[1];
               }
+              const svc = {
+                serviceId: randomUUID(),
+                generation: randomUUID(),
+                modelEndpoint,
+              };
+              activeServices.set(req.params.projectId, svc);
               sendRes({
                 project: { state: "ready" },
                 service: {
-                  serviceId: randomUUID(),
-                  generation: randomUUID(),
-                  endpoint: coreEndpoint,
-                  authFile: coreAuthFile,
+                  serviceId: svc.serviceId,
+                  generation: svc.generation,
                 },
               });
             } else if (req.method === "remote.read") {
@@ -660,10 +824,7 @@ function createReferenceDomainsBackend({
                 remainingConnectPolls -= 1;
                 connected = false;
               }
-              sendRes({
-                enabled,
-                connected,
-              });
+              sendRes({ enabled, connected });
             } else if (req.method === "remote.gateway.control") {
               const op = req.params.request;
               if (op.operation === "enable") {
@@ -690,10 +851,56 @@ function createReferenceDomainsBackend({
                 generation,
                 state: "completed",
               });
+            } else if (req.method === "host.update") {
+              if (req.params.action === "prepare") {
+                assert.ok(activeBundleDigest, "staged v1 -> v2 prepare requires active staged v1");
+                const offerPath = join(
+                  home,
+                  `runtime-offer-stable-${req.params.targetVersion}.json`,
+                );
+                const offered = JSON.parse(await readFile(offerPath, "utf8"));
+                preparedUpdate = {
+                  prepareRequestId: req.params.requestId,
+                  targetVersion: req.params.targetVersion,
+                  digest: offered.digest,
+                };
+                sendRes({
+                  version: 1,
+                  requestId: req.params.requestId,
+                  method: "host.update",
+                  hostId,
+                  generation,
+                  targetVersion: req.params.targetVersion,
+                  action: "prepare",
+                  state: "prepared",
+                });
+              } else if (req.params.action === "apply") {
+                assert.ok(
+                  preparedUpdate && preparedUpdate.targetVersion === req.params.targetVersion,
+                  "apply requires matching prepared offer",
+                );
+                const stopRequestId = randomUUID();
+                sendRes({
+                  version: 1,
+                  requestId: req.params.requestId,
+                  method: "host.update",
+                  hostId,
+                  generation,
+                  targetVersion: req.params.targetVersion,
+                  action: "apply",
+                  stopRequestId,
+                  state: "completed",
+                });
+              }
             }
           });
         });
         await new Promise((r) => udsServer.listen(socketPath, r));
+        await writeFile(
+          join(home, "host/service-run.json"),
+          JSON.stringify({ active: true, hostId, generation }),
+          { mode: 0o600 },
+        );
         await writeFile(
           join(home, "host/auth-binding.json"),
           JSON.stringify({
@@ -711,232 +918,314 @@ function createReferenceDomainsBackend({
 
       await startUdsGeneration();
 
-      const { connectLocal, openLoopback, openRelayClient } = await (async () => {
-        // Reuse the production client helpers by delegating to a temporary real-host-like env shape!
+      const stagedV1 = await buildStagedRuntimePayloadBundle({
+        cacheDir: stagedCacheDir,
+        homeDir: home,
+        hostExecutable: syntheticCoreBin,
+        coreBinary: syntheticCoreBin,
+        version: "0.1.45",
+        salt: "ref-v1",
+        commitSelector: false,
+        publishOffer: false,
+      });
+
+      const connectLocal = async (offers = []) => {
+        const binding = JSON.parse(
+          await readFile(join(home, "host/auth-binding.json"), "utf8"),
+        ).identity;
+        const token = JSON.parse(await readFile(binding.authFile, "utf8"));
+        const sock = connectNet(binding.socketPath);
+        await once(sock, "connect");
+        const rl = createInterface({ input: sock });
+        const pending = new Map();
+        rl.on("line", (l) => {
+          const m = JSON.parse(l);
+          if (m.id && pending.has(m.id)) {
+            pending.get(m.id)(m);
+            pending.delete(m.id);
+          }
+        });
+        const rawRequest = async (method, params = {}) => {
+          const id = randomUUID();
+          const request = { version: 1, id, method, params };
+          const p = new Promise((r) => pending.set(id, r));
+          sock.write(`${JSON.stringify(request)}\n`);
+          return { request, response: await p };
+        };
+        const request = async (method, params = {}) => {
+          const { response } = await rawRequest(method, params);
+          if (response.error) {
+            throw Object.assign(new Error(response.error.message), response.error);
+          }
+          return response.result;
+        };
+        const hello = await request("hello", {
+          protocolVersions: [1],
+          capabilities: ["nativeDesktopV2", ...offers],
+          authToken: token,
+        });
         return {
-          connectLocal: async (offers = []) => {
-            const binding = JSON.parse(
-              await readFile(join(home, "host/auth-binding.json"), "utf8"),
-            ).identity;
-            const token = JSON.parse(await readFile(binding.authFile, "utf8"));
-            const { connect } = await import("node:net");
-            const sock = connect(binding.socketPath);
-            await once(sock, "connect");
-            const rl = createInterface({ input: sock });
-            const pending = new Map();
-            rl.on("line", (l) => {
-              const m = JSON.parse(l);
-              if (m.id && pending.has(m.id)) {
-                pending.get(m.id)(m);
-                pending.delete(m.id);
-              }
-            });
-            const rawRequest = async (method, params = {}) => {
-              const id = randomUUID();
-              const request = { version: 1, id, method, params };
-              const p = new Promise((r) => pending.set(id, r));
-              sock.write(`${JSON.stringify(request)}\n`);
-              return { request, response: await p };
-            };
-            const request = async (method, params = {}) => {
-              const { response } = await rawRequest(method, params);
-              if (response.error)
-                throw Object.assign(new Error(response.error.message), response.error);
-              return response.result;
-            };
-            const hello = await request("hello", {
-              protocolVersions: [1],
-              capabilities: ["nativeDesktopV2", ...offers],
-              authToken: token,
-            });
-            return {
-              hostId: binding.hostId,
-              generation: binding.generation,
-              ownerNonce: hello.ownerNonce,
-              rawRequest,
-              request,
-              close() {
-                rl.close();
-                sock.destroy();
-              },
-            };
-          },
-          openLoopback: async (ticket, capabilities) => {
-            const ws = new WebSocket(ticket.websocketUrl, { origin: ticket.origin });
-            const pending = new Map();
-            const pushes = [];
-            const waiters = [];
-            ws.on("message", (d) => {
-              const m = JSON.parse(d.toString());
-              if (m.id && pending.has(m.id)) {
-                pending.get(m.id)(m);
-                pending.delete(m.id);
-                return;
-              }
-              pushes.push(m);
-              for (let i = waiters.length - 1; i >= 0; i--) {
-                if (waiters[i].pred(m)) waiters.splice(i, 1)[0].res(m);
-              }
-            });
-            await once(ws, "open");
-            const sendRaw = async (f) => {
-              const id = f.id ?? randomUUID();
-              const request = { version: 1, ...f, id };
-              const p = new Promise((r) => pending.set(id, r));
-              ws.send(JSON.stringify(request));
-              return { request, response: await p };
-            };
-            const call = async (method, params = {}, extra = {}) => {
-              const { response } = await sendRaw({ method, params, ...extra });
-              if (response.error)
-                throw Object.assign(new Error(response.error.message), response.error);
-              return response.result;
-            };
-            const waitForPush = (pred) => {
-              const idx = pushes.findIndex(pred);
-              if (idx !== -1) return Promise.resolve(pushes.splice(idx, 1)[0]);
-              return new Promise((res) => waiters.push({ pred, res }));
-            };
-            const h = await sendRaw({
-              method: "hello",
-              params: {
-                protocolVersions: [1],
-                capabilities,
-                ticket: ticket.ticket,
-                expectedGeneration: ticket.generation,
-              },
-            });
-            return {
-              ws,
-              helloRequest: h.request,
-              negotiated: h.response.result,
-              pushes,
-              sendRaw,
-              call,
-              waitForPush,
-              close: () => ws.terminate(),
-            };
-          },
-          openRelayClient: async ({
-            room,
-            hostPeerId,
-            identity,
-            inviteSecret,
-            capabilities,
-            approveCallback,
-          }) => {
-            const cid = identity ?? (await createIdentity());
-            const peerId = identityId(cid);
-            const ws = new WebSocket(relay.origin.replace(/^https:/, "wss:") + "/remote/socket", {
-              origin: relay.origin,
-              ca: caPem,
-            });
-            const { wire, ready } = createRemoteWire(ws, { room });
-            await ready;
-            const sec = await secureChannel(wire, cid, hostPeerId);
-            const iter = sec.messages();
-            const pushes = [];
-            sec.send({
-              method: "hello",
-              apiVersion: "areal.remote.v2",
-              clientVersion: "test",
-              displayName: "Test",
-              clientKind: "ios",
-              ...(inviteSecret ? { inviteSecret } : {}),
-              capabilities,
-            });
-            let active = (await iter.next()).value;
-            if (active.event === "pairing") {
-              await approveCallback(peerId);
-              active = (await iter.next()).value;
-            }
-            return {
-              identity: cid,
-              peerId,
-              ready: active,
-              async sendRaw(frame) {
-                const id = randomUUID();
-                const request = { ...frame, id };
-                sec.send(request);
-                for (;;) {
-                  const m = (await iter.next()).value;
-                  if (m.id === id) return { request, response: m };
-                  pushes.push(m);
-                }
-              },
-              async waitForPush(pred) {
-                const idx = pushes.findIndex(pred);
-                if (idx !== -1) return pushes.splice(idx, 1)[0];
-                for (;;) {
-                  const m = (await iter.next()).value;
-                  if (pred(m)) return m;
-                  pushes.push(m);
-                }
-              },
-              close: () => ws.terminate(),
-            };
+          descriptor: binding,
+          hello,
+          hostId: binding.hostId,
+          generation: binding.generation,
+          ownerNonce: hello.ownerNonce,
+          rawRequest,
+          request,
+          close() {
+            rl.close();
+            sock.destroy();
           },
         };
-      })();
+      };
+
+      const openLoopback = async (ticket, capabilities) => {
+        const ws = new WebSocket(ticket.websocketUrl, { origin: ticket.origin });
+        const pending = new Map();
+        const pushes = [];
+        const waiters = [];
+        ws.on("message", (d) => {
+          const m = JSON.parse(d.toString());
+          if (m.id && pending.has(m.id)) {
+            pending.get(m.id)(m);
+            pending.delete(m.id);
+            return;
+          }
+          pushes.push(m);
+          for (let i = waiters.length - 1; i >= 0; i--) {
+            if (waiters[i].pred(m)) waiters.splice(i, 1)[0].res(m);
+          }
+        });
+        await once(ws, "open");
+        const sendRaw = async (f) => {
+          const id = f.id ?? randomUUID();
+          const request = { version: 1, ...f, id };
+          const p = new Promise((r) => pending.set(id, r));
+          ws.send(JSON.stringify(request));
+          return { request, response: await p };
+        };
+        const call = async (method, params = {}, extra = {}) => {
+          const { response } = await sendRaw({ method, params, ...extra });
+          if (response.error) {
+            throw Object.assign(new Error(response.error.message), response.error);
+          }
+          return response.result;
+        };
+        const waitForPush = (pred) => {
+          const idx = pushes.findIndex(pred);
+          if (idx !== -1) return Promise.resolve(pushes.splice(idx, 1)[0]);
+          return new Promise((res) => waiters.push({ pred, res }));
+        };
+        const h = await sendRaw({
+          method: "hello",
+          params: {
+            protocolVersions: [1],
+            capabilities,
+            ticket: ticket.ticket,
+            expectedGeneration: ticket.generation,
+          },
+        });
+        if (h.response.error) {
+          throw new Error(`Loopback hello failed: ${JSON.stringify(h.response.error)}`);
+        }
+        return {
+          ws,
+          helloRequest: h.request,
+          negotiated: h.response.result,
+          pushes,
+          sendRaw,
+          call,
+          waitForPush,
+          close: () => ws.terminate(),
+        };
+      };
+
+      const openRelayClient = async ({
+        room,
+        hostPeerId,
+        identity,
+        inviteSecret,
+        capabilities,
+        approveCallback,
+      }) => {
+        const cid = identity ?? (await createIdentity());
+        const peerId = identityId(cid);
+        const ws = new WebSocket(relay.origin.replace(/^https:/, "wss:") + "/remote/socket", {
+          origin: relay.origin,
+          ca: caPem,
+        });
+        const { wire, ready } = createRemoteWire(ws, { room });
+        await ready;
+        const sec = await secureChannel(wire, cid, hostPeerId);
+        const iter = sec.messages();
+        const pushes = [];
+        sec.send({
+          method: "hello",
+          apiVersion: "areal.remote.v2",
+          clientVersion: "test",
+          displayName: "Test",
+          clientKind: "ios",
+          ...(inviteSecret ? { inviteSecret } : {}),
+          capabilities,
+        });
+        let active = (await iter.next()).value;
+        if (active.event === "pairing") {
+          await approveCallback(peerId);
+          active = (await iter.next()).value;
+        }
+        return {
+          identity: cid,
+          peerId,
+          ready: active,
+          async sendRaw(frame) {
+            const id = randomUUID();
+            const request = { ...frame, id };
+            sec.send(request);
+            for (;;) {
+              const m = (await iter.next()).value;
+              if (m.id === id) return { request, response: m };
+              pushes.push(m);
+            }
+          },
+          async waitForPush(pred) {
+            const idx = pushes.findIndex(pred);
+            if (idx !== -1) return pushes.splice(idx, 1)[0];
+            for (;;) {
+              const m = (await iter.next()).value;
+              if (pred(m)) return m;
+              pushes.push(m);
+            }
+          },
+          close: () => ws.terminate(),
+        };
+      };
 
       return {
+        backendMode: "reference_fixture",
         binarySha256: "f".repeat(64),
         home,
         caseRoot,
         userHome,
         workspaceA,
         workspaceB,
+        stagedCacheDir,
+        supportsStagedRuntime: true,
+        supportsSecondOriginUpdate: true,
         relay,
         caPem,
+        getActiveHostProcessInfo: async () => ({
+          pid: process.pid,
+          executablePath: activeExecutablePath,
+          expectedStagedDigest: activeBundleDigest,
+        }),
         connectLocal,
         openLoopback,
         openRelayClient,
-        async stopCurrentHost(localConn, strategy) {
+        async stopCurrentHostAndVerifyRelease(localConn, strategy = "ifIdle") {
+          const stopReqId = randomUUID();
+          const prevGen = localConn.generation;
           const stopResult = await localConn.request("host.stop", {
-            requestId: randomUUID(),
-            expectedGeneration: localConn.generation,
+            requestId: stopReqId,
+            expectedGeneration: prevGen,
             strategy,
           });
+          assert.equal(stopResult.state, "completed");
           localConn.close();
-          for (const s of udsSockets) s.destroy();
-          await new Promise((r) => udsServer.close(r));
-          return { stopResult };
+          const persisted = await persistStopReceiptAndTeardown(stopReqId, strategy);
+          await assert.rejects(access(join(home, "host/auth-binding.json")), { code: "ENOENT" });
+          await assert.rejects(access(socketPath), { code: "ENOENT" });
+          const ledger = JSON.parse(
+            await readFile(join(home, "host/operations", `${stopReqId}.json`), "utf8"),
+          );
+          assert.equal(ledger.receipt.generation, prevGen);
+          assert.equal(ledger.receipt.state, "completed");
+          return { stopReqId, stopResult: persisted };
         },
-        async spawnNextHostGeneration() {
+        async spawnStagedSuccessorGeneration() {
+          await writeFile(
+            join(home, "runtime-selector.json"),
+            JSON.stringify({
+              selection_revision: 1,
+              channels: {
+                stable: { version: stagedV1.version, digest: stagedV1.bundleDigest },
+              },
+            }),
+            { mode: 0o600 },
+          );
+          assert.equal(existsSync(stagedV1.executable), true);
           generation = randomUUID();
+          activeExecutablePath = stagedV1.executable;
+          activeBundleDigest = stagedV1.bundleDigest;
+          executableVersion = stagedV1.version;
           await startUdsGeneration();
-        },
-        async connectCoreWs(endpoint) {
-          const ws = new WebSocket(endpoint);
-          await once(ws, "open");
-          const pending = new Map();
-          ws.on("message", (d) => {
-            const m = JSON.parse(d.toString());
-            if (m.id && pending.has(m.id)) {
-              pending.get(m.id)(m.result);
-              pending.delete(m.id);
-            }
-          });
           return {
-            socket: ws,
-            call(method, params) {
-              const id = randomUUID();
-              const p = new Promise((r) => pending.set(id, r));
-              ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
-              return p;
-            },
+            stagedRuntimeExpected: true,
+            expectedDigest: stagedV1.bundleDigest,
+            executablePath: stagedV1.executable,
+          };
+        },
+        async performStagedV1ToV2OfferPrepareApply(currentLocalConn) {
+          const v2Version = "0.1.46";
+          const stagedV2 = await buildStagedRuntimePayloadBundle({
+            cacheDir: stagedCacheDir,
+            homeDir: home,
+            hostExecutable: syntheticCoreBin,
+            coreBinary: syntheticCoreBin,
+            version: v2Version,
+            salt: "ref-v2",
+            commitSelector: false,
+            publishOffer: true,
+          });
+          const prepReqId = randomUUID();
+          const prepRes = await currentLocalConn.request("host.update", {
+            requestId: prepReqId,
+            expectedGeneration: currentLocalConn.generation,
+            action: "prepare",
+            targetVersion: v2Version,
+          });
+          assert.equal(prepRes.state, "prepared");
+
+          const applyReqId = randomUUID();
+          const applyRes = await currentLocalConn.request("host.update", {
+            requestId: applyReqId,
+            expectedGeneration: currentLocalConn.generation,
+            action: "apply",
+            targetVersion: v2Version,
+            strategy: "ifIdle",
+          });
+          currentLocalConn.close();
+          await persistStopReceiptAndTeardown(applyRes.stopRequestId, "ifIdle");
+
+          await writeFile(
+            join(home, "runtime-selector.json"),
+            JSON.stringify({
+              selection_revision: 2,
+              channels: {
+                stable: { version: v2Version, digest: stagedV2.bundleDigest },
+              },
+            }),
+            { mode: 0o600 },
+          );
+          assert.equal(existsSync(stagedV2.executable), true);
+          generation = randomUUID();
+          activeExecutablePath = stagedV2.executable;
+          activeBundleDigest = stagedV2.bundleDigest;
+          executableVersion = v2Version;
+          await startUdsGeneration();
+          return {
+            prepReqId,
+            applyReqId,
+            applyRes,
+            expectedDigest: stagedV2.bundleDigest,
+            executablePath: stagedV2.executable,
           };
         },
         async close() {
           for (const s of relayHostSockets) s.terminate();
           for (const c of wss.clients) c.terminate();
-          for (const c of coreWss.clients) c.terminate();
           wsHttpServer.closeAllConnections();
-          coreHttp.closeAllConnections();
           await new Promise((r) => wss.close(r));
           await new Promise((r) => wsHttpServer.close(r));
-          await new Promise((r) => coreWss.close(r));
-          await new Promise((r) => coreHttp.close(r));
           for (const s of udsSockets) s.destroy();
           if (udsServer?.listening) await new Promise((r) => udsServer.close(r));
           await relay.close();
@@ -948,12 +1237,87 @@ function createReferenceDomainsBackend({
   };
 }
 
-test("frozen 182 legacy RPC schema inventory remains exact and parallel to domainsV1", () => {
-  const { counts } = verifyFrozenLegacyProtocolSchema(REPO_ROOT);
+const VALID_PRODUCT_SLOT_CONTEXT_TS = `
+export interface KeyEventInit {
+  isComposing?: boolean;
+  keyCode?: number;
+  which?: number;
+}
+
+export function createSlotRuntime() {
+  let navigationEpoch = 0;
+  let currentProjectId: string | null = null;
+  let mounted = true;
+  const disposers: Array<() => unknown | Promise<unknown>> = [];
+  const shortcuts = new Map<string, { epoch: number; handler: () => void }>();
+
+  async function flushDisposers() {
+    const queue = disposers.splice(0, disposers.length);
+    for (const fn of queue) {
+      await fn();
+    }
+    shortcuts.clear();
+  }
+
+  return {
+    async activateProject(projectId: string, serviceGeneration: string) {
+      await flushDisposers();
+      navigationEpoch += 1;
+      currentProjectId = projectId;
+      const boundEpoch = navigationEpoch;
+      const ctx = {
+        projectId,
+        navigationEpoch: boundEpoch,
+        serviceGeneration,
+        focusScope: \`slot:\${projectId}:\${boundEpoch}\`,
+        isCurrent: () =>
+          mounted && navigationEpoch === boundEpoch && currentProjectId === projectId,
+        onDispose(fn: () => unknown | Promise<unknown>) {
+          if (!ctx.isCurrent()) {
+            void fn();
+            return;
+          }
+          disposers.push(fn);
+        },
+        registerShortcut(combo: string, handler: () => void) {
+          if (!ctx.isCurrent()) return () => {};
+          const entry = { epoch: boundEpoch, handler };
+          shortcuts.set(combo, entry);
+          const unregister = () => {
+            if (shortcuts.get(combo) === entry) shortcuts.delete(combo);
+          };
+          disposers.push(unregister);
+          return unregister;
+        },
+      };
+      return ctx;
+    },
+    dispatchKey(combo: string, eventInit: KeyEventInit = {}) {
+      if (!mounted) return false;
+      if (eventInit.isComposing || eventInit.keyCode === 229 || eventInit.which === 229) {
+        return false;
+      }
+      const entry = shortcuts.get(combo);
+      if (!entry || entry.epoch !== navigationEpoch) return false;
+      entry.handler();
+      return true;
+    },
+    async unmount() {
+      mounted = false;
+      navigationEpoch += 1;
+      await flushDisposers();
+    },
+  };
+}
+`;
+
+test("frozen 182 legacy RPC schema inventory matches baseline method table and stays parallel to domainsV1", () => {
+  const { counts, tableDigest } = verifyFrozenLegacyProtocolSchema(REPO_ROOT);
   assert.deepEqual(counts, EXPECTED_LEGACY_RPC_COUNTS);
+  assert.match(tableDigest, /^[0-9a-f]{64}$/);
 });
 
-test("CLI parser validates flags and surface lists", () => {
+test("CLI parser validates flags, surface lists, and --require-product", () => {
   const parsed = parseCliArgs([
     "--surfaces",
     "host,relay",
@@ -963,24 +1327,39 @@ test("CLI parser validates flags and surface lists", () => {
     "origin/main",
     "--max-warm-ms",
     "4500",
+    "--require-product",
   ]);
   assert.deepEqual(parsed.surfaces, ["host", "relay"]);
   assert.equal(parsed.receiptOut, "/tmp/out.json");
   assert.equal(parsed.baseRef, "origin/main");
   assert.equal(parsed.enforceBudgetMs, 4500);
+  assert.equal(parsed.requireProductReceipt, true);
   assert.throws(() => parseCliArgs(["--unknown-flag"]), /Unknown CLI argument/);
 });
 
-test("full <5s contract harness passes across Loopback WS, real Remote-Relay Noise wire, SlotContext, and unchanged-PID Electron handover, and classifier accepts its SHA-bound receipt", async (t) => {
+test("reference fixture harness exercises <5s wire protocol, strict desktop origins, two-origin staged handover, and persistent Electron turn smoke, while classify-fast-lane.py REJECTS reference_fixture receipts fail-closed", async (t) => {
   const tmp = await mkdtemp(join(tmpdir(), "areal-receipt-test-"));
   t.after(() => rm(tmp, { recursive: true, force: true }));
-  const receiptPath = join(tmp, "domain-contract-receipt.json");
+  const receiptPath = join(tmp, "domain-contract-reference-receipt.json");
 
-  // Use deterministic clean git identity fixture so receipt integrates directly with classify-fast-lane.py.
   const fakeRepo = join(tmp, "repo");
   await mkdir(join(fakeRepo, "clients/nsh/features/notes"), { recursive: true });
   await mkdir(join(fakeRepo, "clients/nsh/verification"), { recursive: true });
   await mkdir(join(fakeRepo, "clients/nsh/generated/domains"), { recursive: true });
+  await mkdir(join(fakeRepo, "schemas"), { recursive: true });
+  await mkdir(join(fakeRepo, "scripts"), { recursive: true });
+  await writeFile(
+    join(fakeRepo, "schemas/areal-host-protocol-v1.json"),
+    await readFile(join(REPO_ROOT, "schemas/areal-host-protocol-v1.json")),
+  );
+  await writeFile(
+    join(fakeRepo, "schemas/areal-core-v1.json"),
+    await readFile(join(REPO_ROOT, "schemas/areal-core-v1.json")),
+  );
+  await writeFile(
+    join(fakeRepo, "scripts/host-protocol-schema-registry.cjs"),
+    await readFile(join(REPO_ROOT, "clients/gui/scripts/host-protocol-schema-registry.cjs")),
+  );
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: fakeRepo });
   execFileSync("git", ["config", "user.name", "Fixture"], { cwd: fakeRepo });
   execFileSync("git", ["config", "user.email", "fixture@example.invalid"], { cwd: fakeRepo });
@@ -1042,6 +1421,8 @@ test("full <5s contract harness passes across Loopback WS, real Remote-Relay Noi
   }).trim();
 
   const receipt = await runDomainContractHarness({
+    repoRoot: fakeRepo,
+    baseRef: "main",
     backend: createReferenceDomainsBackend({ relayConnectPollsBeforeReady: 2 }),
     gitIdentity: { headSha, treeSha, baseSha, worktreeDirty: false },
     receiptOut: receiptPath,
@@ -1049,19 +1430,54 @@ test("full <5s contract harness passes across Loopback WS, real Remote-Relay Noi
   });
 
   assert.equal(receipt.status, "passed");
+  assert.equal(receipt.backendMode, "reference_fixture");
+  assert.notEqual(
+    receipt.clientPid,
+    process.pid,
+    "receipt clientPid must record the dedicated persistent legacy Electron child process",
+  );
   assert.ok(
     receipt.warmDurationMs < 5000,
     `warm harness took ${receipt.warmDurationMs}ms (>= 5000ms)`,
   );
   for (const s of ALL_SURFACES) {
     assert.equal(receipt.surfaces[s].status, "passed");
+    assert.equal(receipt.surfaces[s].backendMode, "reference_fixture");
     assert.ok(receipt.surfaces[s].executed >= 2);
     assert.equal(receipt.surfaces[s].failed, 0);
     assert.equal(receipt.surfaces[s].skipped, 0);
   }
+  assert.ok(
+    receipt.surfaces.legacy_electron.probes.includes(
+      "electron.origin1_unstaged_to_staged_handover",
+    ),
+  );
+  assert.ok(
+    receipt.surfaces.legacy_electron.probes.includes(
+      "electron.origin2_staged_v1_to_v2_offer_prepare_apply",
+    ),
+  );
+  assert.ok(
+    receipt.surfaces.legacy_electron.probes.includes(
+      "electron.persistent_client_reattach_and_host_turn_smoke",
+    ),
+  );
 
-  // Round-trip verification: classify-fast-lane.py accepts the emitted SHA-bound receipt and grants 0-CR Fast Lane!
-  const classifyOut = execFileSync(
+  // P1-3 invariant: `--require-product` rejects `reference_fixture` backends fail-closed!
+  await assert.rejects(
+    runDomainContractHarness({
+      repoRoot: fakeRepo,
+      baseRef: "main",
+      surfaces: ["host"],
+      backend: createReferenceDomainsBackend(),
+      gitIdentity: { headSha, treeSha, baseSha, worktreeDirty: false },
+      requireProductReceipt: true,
+    }),
+    /Refusing non-product backendMode=reference_fixture/,
+  );
+
+  // P1-3 invariant: `classify-fast-lane.py` MUST reject `reference_fixture` receipts fail-closed!
+  const classifyProc = spawnSync(
     "python3",
     [
       CLASSIFIER_PY,
@@ -1077,13 +1493,21 @@ test("full <5s contract harness passes across Loopback WS, real Remote-Relay Noi
     ],
     { encoding: "utf8" },
   );
-  const verdict = JSON.parse(classifyOut);
-  assert.equal(verdict.fastLaneEligible, true);
-  assert.equal(verdict.lane, "0-cr-fast-lane");
-  assert.deepEqual(verdict.applicableSurfaces, ["host", "relay", "nsh_slot"]);
+  assert.notEqual(
+    classifyProc.status,
+    0,
+    "classify-fast-lane.py --require-fast-lane must reject reference_fixture receipts",
+  );
+  const verdict = JSON.parse(classifyProc.stdout);
+  assert.equal(verdict.fastLaneEligible, false);
+  assert.equal(verdict.lane, "1-round-guarded-cr");
+  assert.ok(
+    verdict.reasons.some((r) => r.startsWith("non-product-receipt:")),
+    `Expected non-product-receipt reason, got ${JSON.stringify(verdict.reasons)}`,
+  );
 });
 
-test("harness fails closed and never writes a passing receipt when conflict or static forbidden store invariant breaks", async (t) => {
+test("harness fails closed on conflict, static forbidden Rust store, or persistent legacy Electron reattach failure", async (t) => {
   const tmp = await mkdtemp(join(tmpdir(), "areal-failclosed-test-"));
   t.after(() => rm(tmp, { recursive: true, force: true }));
   const brokenReceiptPath = join(tmp, "must-not-exist.json");
@@ -1104,7 +1528,25 @@ test("harness fails closed and never writes a passing receipt when conflict or s
   );
   await assert.rejects(readFile(brokenReceiptPath, "utf8"), { code: "ENOENT" });
 
-  // Static Rust forbidden store check blocks execution before any backend runs.
+  // Injecting a failure into the persistent legacy Electron client reattachment MUST fail the surface!
+  await assert.rejects(
+    runDomainContractHarness({
+      surfaces: ["legacy_electron"],
+      backend: createReferenceDomainsBackend(),
+      gitIdentity: {
+        headSha: "a".repeat(40),
+        treeSha: "b".repeat(40),
+        baseSha: "c".repeat(40),
+        worktreeDirty: false,
+      },
+      simulateLegacyReattachFailure: true,
+      receiptOut: brokenReceiptPath,
+    }),
+    /SIMULATED_LEGACY_ELECTRON_REATTACH_FAILURE/,
+  );
+  await assert.rejects(readFile(brokenReceiptPath, "utf8"), { code: "ENOENT" });
+
+  // Static Rust forbidden store check blocks execution before any backend runs (including out-of-order aliases).
   const fakeRepo = join(tmp, "bad-rust-repo");
   await mkdir(join(fakeRepo, "core/host/src/domains"), { recursive: true });
   await mkdir(join(fakeRepo, "scripts"), { recursive: true });
@@ -1114,14 +1556,17 @@ test("harness fails closed and never writes a passing receipt when conflict or s
   );
   await writeFile(
     join(fakeRepo, "core/host/src/domains/bad_query.rs"),
-    "pub fn q() { if false { let _ = crate::schedule_store::ScheduleStore::open(todo!(), String::new()); } }\n",
+    'use t as v;\nuse std as t;\npub fn q() { if false { let _ = v::fs::read("x"); } }\n',
   );
   const scanRes = verifyStaticRustForbiddenHelpers(fakeRepo);
   assert.equal(scanRes.passed, false);
-  assert.equal(scanRes.violations[0].rule, "forbidden-schedule-store");
+  assert.equal(scanRes.violations[0].rule, "forbidden-std-io");
 });
 
-test("headless NSH SlotContext probe suite enforces A->B->A epoch fencing, CJK IME safety, and unmount teardown", async () => {
+test("product NSH SlotContext probe requires clients/nsh/ product module, stamps product backendMode when present, and fails on injected IME or epoch defects", async (t) => {
+  const tmp = await mkdtemp(join(tmpdir(), "areal-slot-product-test-"));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
   const subs = new Set();
   const mockTransport = {
     async watch(_projectId, key) {
@@ -1137,14 +1582,64 @@ test("headless NSH SlotContext probe suite enforces A->B->A epoch fencing, CJK I
       return subs.has(id);
     },
   };
-  const report = await runHeadlessNshSlotProbes(mockTransport);
-  assert.equal(report.status, "passed");
-  assert.equal(report.executed, 4);
-  assert.equal(report.skipped, 0);
-  assert.equal(subs.size, 0, "all slot subscriptions must be disposed after unmount");
+
+  // 1. Without a product `clients/nsh/.../slotContext.ts` module, product mode fails closed or records unverified!
+  const emptyRepo = join(tmp, "empty-nsh-repo");
+  await mkdir(join(emptyRepo, "clients/nsh/app-shell"), { recursive: true });
+  assert.equal(await discoverProductNshSlotModule(emptyRepo), null);
+
+  await assert.rejects(
+    runHeadlessNshSlotProbes(mockTransport, {
+      repoRoot: emptyRepo,
+      backendMode: "product",
+    }),
+    /UNVERIFIED_MISSING_PRODUCT_MODULE/,
+  );
+
+  const diagReport = await runHeadlessNshSlotProbes(mockTransport, {
+    repoRoot: emptyRepo,
+    backendMode: "product",
+    allowUnverifiedMissingProduct: true,
+  });
+  assert.equal(diagReport.status, "unverified_missing_product_module");
+  assert.equal(diagReport.backendMode, "unverified_missing_product_module");
+  assert.equal(diagReport.executed, 0);
+
+  // 2. With a real TypeScript product module `clients/nsh/app-shell/slotContext.ts`, product mode drives it!
+  const productRepo = join(tmp, "product-nsh-repo");
+  await mkdir(join(productRepo, "clients/nsh/app-shell"), { recursive: true });
+  await writeFile(
+    join(productRepo, "clients/nsh/app-shell/slotContext.ts"),
+    VALID_PRODUCT_SLOT_CONTEXT_TS,
+  );
+  const passReport = await runHeadlessNshSlotProbes(mockTransport, {
+    repoRoot: productRepo,
+    backendMode: "product",
+  });
+  assert.equal(passReport.status, "passed");
+  assert.equal(passReport.backendMode, "product");
+  assert.equal(passReport.slotModule, "clients/nsh/app-shell/slotContext.ts");
+  assert.equal(passReport.executed, 4);
+  assert.equal(subs.size, 0);
+
+  // 3. Fault injection: removing CJK IME guard from product `clients/nsh/app-shell/slotContext.ts` MUST fail probe!
+  const brokenImeRepo = join(tmp, "broken-ime-nsh-repo");
+  await mkdir(join(brokenImeRepo, "clients/nsh/app-shell"), { recursive: true });
+  const brokenImeSource = VALID_PRODUCT_SLOT_CONTEXT_TS.replace(
+    "if (eventInit.isComposing || eventInit.keyCode === 229 || eventInit.which === 229) {\n        return false;\n      }",
+    "// Injected defect: missing CJK IME composition guard!",
+  );
+  await writeFile(join(brokenImeRepo, "clients/nsh/app-shell/slotContext.ts"), brokenImeSource);
+  await assert.rejects(
+    runHeadlessNshSlotProbes(mockTransport, {
+      repoRoot: brokenImeRepo,
+      backendMode: "product",
+    }),
+    /CJK IME composition|false|AssertionError/,
+  );
 });
 
-test("real AREAL_CORE_BIN live binary probe runs automatically when provided by CI or caller", async (t) => {
+test("real AREAL_CORE_BIN live binary verifies desktop web.ticket allowlist, capability negotiation, full product legacy_electron handover + Host turn smoke, and fail-closed domainsV1 gating", async (t) => {
   const coreBin = process.env.AREAL_CORE_BIN;
   if (!coreBin) return;
   const canRunDirect =
@@ -1153,55 +1648,96 @@ test("real AREAL_CORE_BIN live binary probe runs automatically when provided by 
     Boolean(process.env.AREAL_ISOLATED_HOST_BIN);
   if (!canRunDirect) return;
 
-  const backend = (await import("../verify-domain-contract.mjs")).createRealHostBackend({
+  const backend = createRealHostBackend({
     repoRoot: REPO_ROOT,
     coreBinary: coreBin,
   });
   const env = await backend.prepare();
-  t.after(() => env.close());
+  let envClosed = false;
+  t.after(async () => {
+    if (!envClosed) await env.close();
+  });
 
-  const clientPidBefore = process.pid;
-  const local1 = await env.connectLocal();
+  // 1. Real `areal-host` under `nativeDesktopV2` rejects `http://127.0.0.1:43110` with FORBIDDEN,
+  //    and accepts `areal-nsh://app` + `areal-ui://app` reaching Loopback WS capability negotiation!
+  const local1 = await env.connectLocal(["runtimeMetadataV1"]);
   const initialHostId = local1.hostId;
   const gen1 = local1.generation;
-  const ticket1 = await local1.request("web.ticket", {
+
+  const { response: badTicketResp } = await local1.rawRequest("web.ticket", {
     ownerNonce: local1.ownerNonce,
     origin: "http://127.0.0.1:43110",
     expectedGeneration: gen1,
   });
-  const probeWs = await env.openLoopback(ticket1, ["gui-read-v1", "gui-write-v1", "domainsV1"]);
+  assert.ok(badTicketResp.error, "real areal-host must reject http://127.0.0.1:43110 origin");
+  assert.equal(badTicketResp.error.code, "FORBIDDEN");
+
+  const nshTicket = await local1.request("web.ticket", {
+    ownerNonce: local1.ownerNonce,
+    origin: NSH_DESKTOP_ORIGIN,
+    expectedGeneration: gen1,
+  });
+  const probeWs = await env.openLoopback(nshTicket, ["gui-read-v1", "gui-write-v1", "domainsV1"]);
+  assert.equal(probeWs.negotiated.hostId, initialHostId);
+  assert.equal(probeWs.negotiated.generation, gen1);
+  assert.equal(Array.isArray(probeWs.negotiated.negotiatedCapabilities), true);
   const supportsDomainsV1 = probeWs.negotiated.negotiatedCapabilities.includes("domainsV1");
   probeWs.close();
 
-  const { stopResult } = await env.stopCurrentHost(local1, "ifIdle");
-  assert.equal(stopResult.state, "completed");
+  const electronTicket = await local1.request("web.ticket", {
+    ownerNonce: local1.ownerNonce,
+    origin: LEGACY_ELECTRON_ORIGIN,
+    expectedGeneration: gen1,
+  });
+  const electronProbeWs = await env.openLoopback(electronTicket, ["gui-read-v1", "gui-write-v1"]);
+  assert.equal(electronProbeWs.negotiated.generation, gen1);
+  electronProbeWs.close();
   local1.close();
+  await env.close();
+  envClosed = true;
 
-  await env.spawnNextHostGeneration(true);
-  const local2 = await env.connectLocal();
-  try {
-    assert.equal(process.pid, clientPidBefore);
-    assert.equal(local2.hostId, initialHostId);
-    assert.notEqual(local2.generation, gen1);
-  } finally {
-    local2.close();
-  }
+  // 2. Always execute the full product `legacy_electron` surface against real `AREAL_CORE_BIN`
+  //    (persistent legacy Electron child process + distinct staged successor spawn + stop receipt/lock release + turn through Host!).
+  const legacyReceipt = await runDomainContractHarness({
+    coreBinary: coreBin,
+    surfaces: ["legacy_electron"],
+    requireProductReceipt: true,
+  });
+  assert.equal(legacyReceipt.status, "passed");
+  assert.equal(legacyReceipt.backendMode, "product");
+  assert.equal(legacyReceipt.surfaces.legacy_electron.backendMode, "product");
+  assert.notEqual(legacyReceipt.clientPid, process.pid);
 
+  // 3. Enforce fail-closed `domainsV1` & product `SlotContext` gating against real `AREAL_CORE_BIN`.
   const hasDomainsModule = existsSync(join(REPO_ROOT, "core/host/src/domains/mod.rs"));
+  const hasProductSlotModule = (await discoverProductNshSlotModule(REPO_ROOT)) !== null;
+
   if (hasDomainsModule) {
     assert.equal(
       supportsDomainsV1,
       true,
       "core/host/src/domains/mod.rs exists; AREAL_CORE_BIN must negotiate domainsV1",
     );
-  }
-
-  if (supportsDomainsV1) {
-    const fullReceipt = await runDomainContractHarness({
+    const hostRelaySurfaces = hasProductSlotModule
+      ? [...ALL_SURFACES]
+      : ["host", "relay", "legacy_electron"];
+    const productReceipt = await runDomainContractHarness({
       coreBinary: coreBin,
-      surfaces: [...ALL_SURFACES],
+      surfaces: hostRelaySurfaces,
+      requireProductReceipt: true,
       enforceBudgetMs: 5000,
     });
-    assert.equal(fullReceipt.status, "passed");
+    assert.equal(productReceipt.status, "passed");
+    assert.equal(productReceipt.backendMode, "product");
+  } else {
+    assert.equal(supportsDomainsV1, false);
+    await assert.rejects(
+      runDomainContractHarness({
+        coreBinary: coreBin,
+        surfaces: ["host"],
+        requireProductReceipt: true,
+      }),
+      /domainsV1/,
+    );
   }
 });

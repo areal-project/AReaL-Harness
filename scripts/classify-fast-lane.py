@@ -524,13 +524,62 @@ def _classify_forbidden_rust_segments(segments: tuple[str, ...]) -> tuple[str, s
     return None
 
 
+@dataclass
+class _RustScope:
+    scope_id: int
+    parent_id: int | None
+    is_module: bool
+    module_parent_id: int | None
+    raw_aliases: dict[str, list[tuple[tuple[str, ...], int]]]
+    raw_globs: list[tuple[tuple[str, ...], int]]
+    raw_uses: list[tuple[tuple[str, ...], int]]
+    child_modules: dict[str, int]
+
+
+def _extract_type_alias_target(
+    tokens: list[RustToken], start: int
+) -> tuple[tuple[str, ...] | None, int]:
+    """Parse `type Name[<...>][where ...] = TargetPath[<...>];` returning target path segments and next index."""
+    idx = start
+    n = len(tokens)
+    angle_depth = 0
+    while idx < n:
+        txt = tokens[idx].text
+        if txt == ";":
+            return None, idx + 1
+        if txt == "<":
+            angle_depth += 1
+        elif txt == ">":
+            angle_depth = max(0, angle_depth - 1)
+        elif txt == "=" and angle_depth == 0:
+            idx += 1
+            break
+        idx += 1
+    if idx >= n:
+        return None, idx
+
+    if tokens[idx].text == "::":
+        idx += 1
+    segs: list[str] = []
+    while idx < n:
+        tok = tokens[idx]
+        if tok.kind == "ident":
+            segs.append(tok.text)
+            idx += 1
+            if idx < n and tokens[idx].text == "::":
+                idx += 1
+                continue
+        break
+    while idx < n and tokens[idx].text != ";":
+        idx += 1
+    return (tuple(segs) if segs else None), (idx + 1 if idx < n else idx)
+
+
 def scan_rust_forbidden_helpers(source: str, path: str = "<memory>") -> list[dict[str, object]]:
-    """Statically reject forbidden Host store/IO helpers without executing code."""
+    """Statically reject forbidden Host store/IO helpers using multi-pass scoped fixed-point alias resolution."""
     tokens = tokenize_rust(source)
     violations: list[dict[str, object]] = []
     seen: set[tuple[str, int, str]] = set()
-    aliases: dict[str, tuple[str, ...]] = {}
-    glob_prefixes: list[tuple[str, ...]] = []
 
     def record(rule: str, line: int, detail: str) -> None:
         key = (rule, line, detail)
@@ -538,62 +587,298 @@ def scan_rust_forbidden_helpers(source: str, path: str = "<memory>") -> list[dic
             seen.add(key)
             violations.append({"path": path, "line": line, "rule": rule, "message": detail})
 
+    scopes: list[_RustScope] = [
+        _RustScope(
+            scope_id=0,
+            parent_id=None,
+            is_module=True,
+            module_parent_id=None,
+            raw_aliases={},
+            raw_globs=[],
+            raw_uses=[],
+            child_modules={},
+        )
+    ]
+    token_scopes: list[int] = [0] * len(tokens)
+    scope_stack: list[int] = [0]
+
+    def current_module_scope(sid: int) -> int:
+        cur = sid
+        while not scopes[cur].is_module and scopes[cur].parent_id is not None:
+            cur = scopes[cur].parent_id
+        return cur
+
+    def add_raw_alias(sid: int, name: str, target: tuple[str, ...], line: int) -> None:
+        entries = scopes[sid].raw_aliases.setdefault(name, [])
+        if not any(existing_segs == target for existing_segs, _ in entries):
+            entries.append((target, line))
+
+    # Pass 1: Build lexical scopes and collect all `extern crate`, `use`, `mod`, and `type` declarations
+    # before resolving any alias chains so declaration order (`use t as v; use std as t;`) never matters.
     idx = 0
-    while idx < len(tokens):
+    n = len(tokens)
+    pending_mod_name: str | None = None
+    while idx < n:
+        cur_sid = scope_stack[-1]
+        token_scopes[idx] = cur_sid
         tok = tokens[idx]
+
+        if tok.kind == "ident" and tok.text == "mod":
+            if idx + 1 < n and tokens[idx + 1].kind == "ident":
+                if idx + 2 < n and tokens[idx + 2].text == "{":
+                    pending_mod_name = tokens[idx + 1].text
+            idx += 1
+            continue
+
+        if tok.text == "{":
+            is_mod = pending_mod_name is not None
+            mod_name = pending_mod_name
+            pending_mod_name = None
+            enclosing_mod = current_module_scope(cur_sid)
+            new_sid = len(scopes)
+            scopes.append(
+                _RustScope(
+                    scope_id=new_sid,
+                    parent_id=cur_sid,
+                    is_module=is_mod,
+                    module_parent_id=enclosing_mod if is_mod else None,
+                    raw_aliases={},
+                    raw_globs=[],
+                    raw_uses=[],
+                    child_modules={},
+                )
+            )
+            if is_mod and mod_name is not None:
+                if mod_name in scopes[cur_sid].child_modules:
+                    record(
+                        "forbidden-ambiguous-rust-alias",
+                        tok.line,
+                        f"ambiguous duplicate inline module {mod_name!r} in same scope",
+                    )
+                scopes[cur_sid].child_modules[mod_name] = new_sid
+            scope_stack.append(new_sid)
+            token_scopes[idx] = new_sid
+            idx += 1
+            continue
+
+        if tok.text == "}":
+            pending_mod_name = None
+            if len(scope_stack) > 1:
+                scope_stack.pop()
+            idx += 1
+            continue
+
+        if tok.text == ";":
+            pending_mod_name = None
+
         if tok.kind == "ident" and tok.text == "extern":
-            if (
-                idx + 2 < len(tokens)
-                and tokens[idx + 1].text == "crate"
-                and tokens[idx + 2].kind == "ident"
-            ):
+            if idx + 2 < n and tokens[idx + 1].text == "crate" and tokens[idx + 2].kind == "ident":
                 crate_name = tokens[idx + 2].text
-                alias = crate_name
+                alias: str | None = crate_name
                 end_idx = idx + 3
-                if (
-                    end_idx + 1 < len(tokens)
-                    and tokens[end_idx].text == "as"
-                    and tokens[end_idx + 1].kind == "ident"
-                ):
-                    alias = tokens[end_idx + 1].text
-                    end_idx += 2
-                aliases[alias] = (crate_name,)
-                hit = _classify_forbidden_rust_segments((crate_name,))
-                if hit is not None:
-                    record(hit[0], tok.line, hit[1])
+                if end_idx + 1 < n and tokens[end_idx].text == "as":
+                    if tokens[end_idx + 1].kind == "ident":
+                        alias = tokens[end_idx + 1].text
+                        end_idx += 2
+                    elif tokens[end_idx + 1].text == "_":
+                        alias = None
+                        end_idx += 2
+                for k in range(idx, min(end_idx, n)):
+                    token_scopes[k] = cur_sid
+                if alias is not None:
+                    add_raw_alias(cur_sid, alias, (crate_name,), tok.line)
+                scopes[cur_sid].raw_uses.append(((crate_name,), tok.line))
                 idx = end_idx
                 continue
 
         if tok.kind == "ident" and tok.text == "use":
             expanded, next_idx = _expand_use_tree(tokens, idx + 1, ())
+            end_idx = max(next_idx, idx + 1)
+            for k in range(idx, min(end_idx, n)):
+                token_scopes[k] = cur_sid
             for segs, alias, use_line in expanded:
-                resolved = segs
-                if segs and segs[0] in aliases:
-                    resolved = aliases[segs[0]] + segs[1:]
-                if alias:
-                    aliases[alias] = resolved
-                if len(resolved) >= 2 and resolved[-1] == "*":
-                    prefix = resolved[:-1]
-                    if prefix not in glob_prefixes:
-                        glob_prefixes.append(prefix)
-                hit = _classify_forbidden_rust_segments(resolved)
-                if hit is not None:
-                    record(hit[0], use_line, hit[1])
-            idx = max(next_idx, idx + 1)
+                if not segs:
+                    continue
+                if len(segs) >= 2 and segs[-1] == "*":
+                    scopes[cur_sid].raw_globs.append((segs[:-1], use_line))
+                elif alias:
+                    add_raw_alias(cur_sid, alias, segs, use_line)
+                scopes[cur_sid].raw_uses.append((segs, use_line))
+            idx = end_idx
             continue
+
+        if tok.kind == "ident" and tok.text == "type":
+            if idx + 1 < n and tokens[idx + 1].kind == "ident":
+                alias_name = tokens[idx + 1].text
+                target_segs, next_idx = _extract_type_alias_target(tokens, idx + 2)
+                for k in range(idx, min(next_idx, n)):
+                    token_scopes[k] = cur_sid
+                if target_segs:
+                    add_raw_alias(cur_sid, alias_name, target_segs, tok.line)
+                    scopes[cur_sid].raw_uses.append((target_segs, tok.line))
+                idx = max(next_idx, idx + 1)
+                continue
+
         idx += 1
 
+    # Pass 2: Fail closed on same-scope alias ambiguities and define multi-hop fixed-point resolver
+    # with cycle detection across scopes and inline modules.
+    for sc in scopes:
+        for alias_name, targets in sc.raw_aliases.items():
+            if len(targets) > 1:
+                record(
+                    "forbidden-ambiguous-rust-alias",
+                    targets[1][1],
+                    f"ambiguous alias {alias_name!r} has multiple bindings in the same scope",
+                )
+
+    def lookup_alias_in_scope_chain(
+        sid: int, ident: str
+    ) -> tuple[int, tuple[str, ...], int] | None:
+        cur: int | None = sid
+        while cur is not None:
+            sc = scopes[cur]
+            if ident in sc.raw_aliases:
+                target_segs, decl_line = sc.raw_aliases[ident][0]
+                return cur, target_segs, decl_line
+            cur = sc.parent_id
+        return None
+
+    def lookup_child_module_in_scope_chain(sid: int, mod_name: str) -> int | None:
+        cur: int | None = sid
+        while cur is not None:
+            sc = scopes[cur]
+            if mod_name in sc.child_modules:
+                return sc.child_modules[mod_name]
+            cur = sc.parent_id
+        return None
+
+    def resolve_path_fixed_point(
+        sid: int, segs: tuple[str, ...], ref_line: int
+    ) -> list[tuple[str, ...]]:
+        """Resolve multi-hop `use`/`mod`/`type` aliases to fixed point, failing closed on cycles."""
+        results: list[tuple[str, ...]] = [segs]
+        cur_sid = sid
+        cur_segs = segs
+        visited: set[tuple[int, str]] = set()
+
+        for _ in range(64):
+            if not cur_segs:
+                break
+            navigated = False
+            if cur_segs[0] == "self" and len(cur_segs) > 1:
+                cur_sid = current_module_scope(cur_sid)
+                cur_segs = cur_segs[1:]
+                results.append(cur_segs)
+                navigated = True
+            elif cur_segs[0] == "super" and len(cur_segs) > 1:
+                mod_sid = current_module_scope(cur_sid)
+                parent_mod = scopes[mod_sid].module_parent_id
+                if parent_mod is not None:
+                    cur_sid = parent_mod
+                    cur_segs = cur_segs[1:]
+                    results.append(cur_segs)
+                    navigated = True
+            elif cur_segs[0] == "crate" and len(cur_segs) > 1:
+                if cur_segs[1] in scopes[0].raw_aliases or cur_segs[1] in scopes[0].child_modules:
+                    cur_sid = 0
+                    cur_segs = cur_segs[1:]
+                    results.append(cur_segs)
+                    navigated = True
+            if navigated:
+                continue
+
+            head = cur_segs[0]
+            child_mod_sid = (
+                lookup_child_module_in_scope_chain(cur_sid, head) if len(cur_segs) > 1 else None
+            )
+            if child_mod_sid is not None:
+                step_key = (child_mod_sid, f"mod:{head}")
+                if step_key in visited:
+                    record(
+                        "forbidden-cyclic-rust-alias",
+                        ref_line,
+                        f"cyclic Rust module/alias chain involving {head!r}",
+                    )
+                    break
+                visited.add(step_key)
+                cur_sid = child_mod_sid
+                cur_segs = cur_segs[1:]
+                results.append(cur_segs)
+                continue
+
+            found = lookup_alias_in_scope_chain(cur_sid, head)
+            if found is None:
+                break
+            decl_sid, target_segs, decl_line = found
+            step_key = (decl_sid, head)
+            if step_key in visited:
+                record(
+                    "forbidden-cyclic-rust-alias",
+                    min(ref_line, decl_line),
+                    f"cyclic Rust alias chain involving {head!r}",
+                )
+                break
+            if target_segs == (head,) and decl_sid == cur_sid:
+                break
+            visited.add(step_key)
+            cur_sid = decl_sid
+            cur_segs = target_segs + cur_segs[1:]
+            results.append(cur_segs)
+        else:
+            record(
+                "forbidden-cyclic-rust-alias",
+                ref_line,
+                f"Rust alias expansion exceeded fixed-point hop bound for {'::'.join(segs)!r}",
+            )
+
+        return results
+
+    # Validate every alias declaration itself so unused cyclic aliases (`use b as a; use a as b;`) also fail closed.
+    for sc in scopes:
+        for alias_name, targets in sc.raw_aliases.items():
+            for target_segs, decl_line in targets:
+                for candidate in resolve_path_fixed_point(sc.scope_id, (alias_name,), decl_line):
+                    hit = _classify_forbidden_rust_segments(candidate)
+                    if hit is not None:
+                        record(hit[0], decl_line, hit[1])
+                for candidate in resolve_path_fixed_point(sc.scope_id, target_segs, decl_line):
+                    hit = _classify_forbidden_rust_segments(candidate)
+                    if hit is not None:
+                        record(hit[0], decl_line, hit[1])
+        for raw_use_segs, use_line in sc.raw_uses:
+            for candidate in resolve_path_fixed_point(sc.scope_id, raw_use_segs, use_line):
+                hit = _classify_forbidden_rust_segments(candidate)
+                if hit is not None:
+                    record(hit[0], use_line, hit[1])
+
+    # Resolve glob prefixes (`use v::*;` where `v` aliases `std` or `tokio`) per scope to fixed point.
+    resolved_globs_by_scope: dict[int, list[tuple[str, ...]]] = {}
+    for sc in scopes:
+        globs: list[tuple[str, ...]] = []
+        cur: int | None = sc.scope_id
+        while cur is not None:
+            for raw_gp, gp_line in scopes[cur].raw_globs:
+                for expanded_gp in resolve_path_fixed_point(cur, raw_gp, gp_line):
+                    cleaned_gp = tuple(s for s in expanded_gp if s != "*")
+                    if cleaned_gp and cleaned_gp not in globs:
+                        globs.append(cleaned_gp)
+            cur = scopes[cur].parent_id
+        resolved_globs_by_scope[sc.scope_id] = globs
+
+    # Pass 3: Check every path reference across the token stream using resolved multi-hop aliases & globs.
     idx = 0
-    while idx < len(tokens):
-        if tokens[idx].text == "::" and idx + 1 < len(tokens) and tokens[idx + 1].kind == "ident":
+    while idx < n:
+        if tokens[idx].text == "::" and idx + 1 < n and tokens[idx + 1].kind == "ident":
             idx += 1
         if tokens[idx].kind != "ident":
             idx += 1
             continue
+        ref_sid = token_scopes[idx]
         chain = [tokens[idx].text]
         chain_line = tokens[idx].line
         j = idx + 1
-        while j + 1 < len(tokens) and tokens[j].text == "::":
+        while j + 1 < n and tokens[j].text == "::":
             if tokens[j + 1].kind == "ident":
                 chain.append(tokens[j + 1].text)
                 j += 2
@@ -602,21 +887,25 @@ def scan_rust_forbidden_helpers(source: str, path: str = "<memory>") -> list[dic
                 # Skip turbofish `::<...>` so `ScheduleStore::<T>::open` still resolves as `ScheduleStore::open`.
                 depth = 1
                 k = j + 2
-                while k < len(tokens) and depth > 0:
+                while k < n and depth > 0:
                     if tokens[k].text == "<":
                         depth += 1
                     elif tokens[k].text == ">":
                         depth -= 1
                     k += 1
-                if k + 1 < len(tokens) and tokens[k].text == "::" and tokens[k + 1].kind == "ident":
+                if k + 1 < n and tokens[k].text == "::" and tokens[k + 1].kind == "ident":
                     chain.append(tokens[k + 1].text)
                     j = k + 2
                     continue
             break
 
         segs = tuple(chain)
-        resolved = aliases[segs[0]] + segs[1:] if segs[0] in aliases else segs
-        candidates = [segs, resolved, *((*gp, *segs) for gp in glob_prefixes)]
+        candidates: list[tuple[str, ...]] = []
+        candidates.extend(resolve_path_fixed_point(ref_sid, segs, chain_line))
+        for gp in resolved_globs_by_scope.get(ref_sid, ()):
+            prefixed = (*gp, *segs)
+            candidates.append(prefixed)
+            candidates.extend(resolve_path_fixed_point(ref_sid, prefixed, chain_line))
         for candidate in candidates:
             hit = _classify_forbidden_rust_segments(candidate)
             if hit is not None:
@@ -641,259 +930,399 @@ def inspect_rust_domain_fast_lane_disqualifiers(source: str, path: str) -> list[
     return sorted(reasons)
 
 
-JS_TOKEN_RE = re.compile(
-    r"""\s+|//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|"(?:\\[\s\S]|[^"\\\n])*"|"""
-    r"""'(?:\\[\s\S]|[^'\\\n])*'|[\w$]+|=>|\?\?|\|\||&&|[!=]==?|[<>]=?|\+\+|--|\.\.\.|."""
-)
-JS_TEMPLATE_PART_RE = re.compile(r"(?:\\[\s\S]|[^`\\$]|\$(?!\{))*(?:`|\$\{|\Z)")
-JS_REGEXP_LITERAL_RE = re.compile(r"/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+/[a-zA-Z]*")
-JS_REGEX_PREFIX_TOKENS = frozenset(
-    {
-        "",
-        "=",
-        "(",
-        ":",
-        ",",
-        "return",
-        "[",
-        "!",
-        ";",
-        "=>",
-        "{",
-        "}",
-        "?",
-        "&&",
-        "||",
-        "??",
-        "+",
-        "-",
-        "*",
-        "%",
-        "&",
-        "|",
-        "^",
-        "~",
-        "<",
-        ">",
-        "<=",
-        ">=",
-        "==",
-        "!=",
-        "===",
-        "!==",
-        "typeof",
-        "void",
-        "delete",
-        "throw",
-        "case",
-        "in",
-        "of",
-        "yield",
-        "await",
+_TS_AST_ANALYZER_MJS = r"""
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+
+const payload = JSON.parse(readFileSync(0, "utf8"));
+const repoRoot = payload.repoRoot;
+function loadRepoTypeScript(root) {
+  const candidates = [
+    join(root, "clients/nsh/package.json"),
+    join(root, "core/sdk-typescript/package.json"),
+    join(root, "runtime/sdk-typescript/package.json"),
+    join(root, "clients/gui/package.json"),
+    join(root, "package.json"),
+  ];
+  for (const pkgPath of candidates) {
+    try {
+      const req = createRequire(pkgPath);
+      return req("typescript");
+    } catch {
+      // Try next repo-local package anchor.
     }
-)
-JS_TRIPLE_SLASH_REF_RE = re.compile(
-    r"""///\s*<reference\s+(?:types|path)\s*=\s*["']([^"']+)["']""",
-    flags=re.IGNORECASE,
-)
+  }
+  return createRequire(import.meta.url)("typescript");
+}
+
+const ts = loadRepoTypeScript(repoRoot);
+const layoutPropRe =
+  /^(?:gap|rowGap|columnGap|(?:min|max)(?:Width|Height)|width|height|top|right|bottom|left|inset\w*|(?:padding|margin)\w*|border\w*(?:Width|Radius)|flexBasis)$/;
+
+function scriptKindForFile(fileName) {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith(".tsx")) return ts.ScriptKind.TSX;
+  if (lower.endsWith(".jsx")) return ts.ScriptKind.JSX;
+  if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) {
+    return ts.ScriptKind.JS;
+  }
+  return ts.ScriptKind.TS;
+}
+
+// Exact AST style walk matching `clients/nsh/verification/style.mjs:98-126`.
+function measureStyles(sf) {
+  const counts = { styles: 0, layoutNumbers: 0, overlaps: 0 };
+  function visit(node) {
+    if (ts.isJsxAttributes(node)) {
+      const attrs = node.properties.filter(ts.isJsxAttribute);
+      const style = attrs.find((a) => a.name.text === "style")?.initializer;
+      if (style && ts.isJsxExpression(style)) {
+        counts.styles++;
+        if (attrs.some((a) => a.name.text === "class" || a.name.text === "classList")) {
+          counts.overlaps++;
+        }
+        const count = (child) => {
+          if (ts.isPropertyAssignment(child) && child.name && layoutPropRe.test(child.name.text ?? "")) {
+            const value = child.initializer;
+            if (
+              value &&
+              (ts.isNumericLiteral(value) ||
+                (ts.isPrefixUnaryExpression(value) && ts.isNumericLiteral(value.operand)))
+            ) {
+              counts.layoutNumbers++;
+            }
+          }
+          ts.forEachChild(child, count);
+        };
+        ts.forEachChild(style, count);
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sf);
+  return counts;
+}
+
+const NON_CONST_SENTINEL = Symbol("non-const");
+
+function collectBindingIdentifiers(nameNode, out) {
+  if (ts.isIdentifier(nameNode)) {
+    out.push(nameNode.text);
+  } else if (ts.isObjectBindingPattern(nameNode) || ts.isArrayBindingPattern(nameNode)) {
+    for (const el of nameNode.elements) {
+      if (!ts.isOmittedExpression(el)) collectBindingIdentifiers(el.name, out);
+    }
+  }
+}
+
+function isScopeBoundary(node) {
+  return (
+    ts.isSourceFile(node) ||
+    ts.isBlock(node) ||
+    ts.isModuleBlock(node) ||
+    ts.isCaseBlock(node) ||
+    ts.isFunctionLike(node) ||
+    ts.isForStatement(node) ||
+    ts.isForInStatement(node) ||
+    ts.isForOfStatement(node)
+  );
+}
+
+function evalConstStringExpr(expr, lookupBinding, depth = 0) {
+  if (!expr || depth > 32) return null;
+  if (ts.isParenthesizedExpression(expr)) {
+    return evalConstStringExpr(expr.expression, lookupBinding, depth + 1);
+  }
+  if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) {
+    return expr.text;
+  }
+  if (ts.isIdentifier(expr)) {
+    return lookupBinding(expr.text);
+  }
+  if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = evalConstStringExpr(expr.left, lookupBinding, depth + 1);
+    const right = evalConstStringExpr(expr.right, lookupBinding, depth + 1);
+    return left !== null && right !== null ? left + right : null;
+  }
+  if (ts.isTemplateExpression(expr)) {
+    let acc = expr.head.text;
+    for (const span of expr.templateSpans) {
+      const part = evalConstStringExpr(span.expression, lookupBinding, depth + 1);
+      if (part === null) return null;
+      acc += part + span.literal.text;
+    }
+    return acc;
+  }
+  return null;
+}
+
+function analyzeImports(sf) {
+  const imports = [];
+  const nonLiteralDynamic = [];
+  const lineOf = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
+
+  for (const ref of sf.referencedFiles ?? []) {
+    imports.push([ref.fileName, lineOf(ref.pos)]);
+  }
+  for (const ref of sf.typeReferenceDirectives ?? []) {
+    imports.push([ref.fileName, lineOf(ref.pos)]);
+  }
+
+  const scopeStack = [new Map()];
+  const lookupBinding = (name) => {
+    for (let i = scopeStack.length - 1; i >= 0; i--) {
+      if (scopeStack[i].has(name)) {
+        const val = scopeStack[i].get(name);
+        return typeof val === "string" ? val : null;
+      }
+    }
+    return null;
+  };
+
+  function populateScopeDeclarations(container, scopeMap) {
+    if (ts.isFunctionLike(container)) {
+      if (container.name && ts.isIdentifier(container.name)) {
+        scopeMap.set(container.name.text, NON_CONST_SENTINEL);
+      }
+      for (const param of container.parameters ?? []) {
+        const names = [];
+        collectBindingIdentifiers(param.name, names);
+        for (const n of names) scopeMap.set(n, NON_CONST_SENTINEL);
+      }
+    }
+
+    const statements =
+      "statements" in container && Array.isArray(container.statements)
+        ? container.statements
+        : ts.isCaseBlock(container)
+          ? container.clauses.flatMap((c) => c.statements)
+          : [];
+
+    for (const stmt of statements) {
+      if (ts.isFunctionDeclaration(stmt) && stmt.name) {
+        scopeMap.set(stmt.name.text, NON_CONST_SENTINEL);
+      } else if (ts.isClassDeclaration(stmt) && stmt.name) {
+        scopeMap.set(stmt.name.text, NON_CONST_SENTINEL);
+      } else if (ts.isImportDeclaration(stmt) && stmt.importClause) {
+        const ic = stmt.importClause;
+        if (ic.name) scopeMap.set(ic.name.text, NON_CONST_SENTINEL);
+        if (ic.namedBindings) {
+          if (ts.isNamespaceImport(ic.namedBindings)) {
+            scopeMap.set(ic.namedBindings.name.text, NON_CONST_SENTINEL);
+          } else if (ts.isNamedImports(ic.namedBindings)) {
+            for (const el of ic.namedBindings.elements) {
+              scopeMap.set(el.name.text, NON_CONST_SENTINEL);
+            }
+          }
+        }
+      } else if (ts.isVariableStatement(stmt)) {
+        const isConst = (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0;
+        for (const decl of stmt.declarationList.declarations) {
+          if (isConst && ts.isIdentifier(decl.name) && decl.initializer && !scopeMap.has(decl.name.text)) {
+            scopeMap.set(decl.name.text, NON_CONST_SENTINEL);
+            const folded = evalConstStringExpr(decl.initializer, lookupBinding);
+            scopeMap.set(decl.name.text, folded !== null ? folded : NON_CONST_SENTINEL);
+          } else {
+            const names = [];
+            collectBindingIdentifiers(decl.name, names);
+            for (const n of names) scopeMap.set(n, NON_CONST_SENTINEL);
+          }
+        }
+      }
+    }
+
+    if (
+      (ts.isForStatement(container) ||
+        ts.isForInStatement(container) ||
+        ts.isForOfStatement(container)) &&
+      container.initializer &&
+      ts.isVariableDeclarationList(container.initializer)
+    ) {
+      for (const decl of container.initializer.declarations) {
+        const names = [];
+        collectBindingIdentifiers(decl.name, names);
+        for (const n of names) scopeMap.set(n, NON_CONST_SENTINEL);
+      }
+    }
+  }
+
+  function visit(node, isRoot = false) {
+    let pushed = false;
+    if (!isRoot && isScopeBoundary(node)) {
+      const nextScope = new Map();
+      scopeStack.push(nextScope);
+      populateScopeDeclarations(node, nextScope);
+      pushed = true;
+    } else if (isRoot) {
+      populateScopeDeclarations(node, scopeStack[0]);
+    }
+
+    if (ts.isImportDeclaration(node) && node.moduleSpecifier) {
+      if (ts.isStringLiteral(node.moduleSpecifier)) {
+        imports.push([node.moduleSpecifier.text, lineOf(node.moduleSpecifier.getStart(sf))]);
+      } else {
+        nonLiteralDynamic.push(`line ${lineOf(node.getStart(sf))}: non-literal import specifier`);
+      }
+    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
+      if (ts.isStringLiteral(node.moduleSpecifier)) {
+        imports.push([node.moduleSpecifier.text, lineOf(node.moduleSpecifier.getStart(sf))]);
+      } else {
+        nonLiteralDynamic.push(`line ${lineOf(node.getStart(sf))}: non-literal export specifier`);
+      }
+    } else if (
+      ts.isImportEqualsDeclaration(node) &&
+      ts.isExternalModuleReference(node.moduleReference)
+    ) {
+      const expr = node.moduleReference.expression;
+      if (expr && ts.isStringLiteral(expr)) {
+        imports.push([expr.text, lineOf(expr.getStart(sf))]);
+      } else {
+        nonLiteralDynamic.push(`line ${lineOf(node.getStart(sf))}: non-literal import=require()`);
+      }
+    } else if (ts.isImportTypeNode(node)) {
+      const arg = node.argument;
+      if (ts.isLiteralTypeNode(arg) && ts.isStringLiteral(arg.literal)) {
+        imports.push([arg.literal.text, lineOf(arg.literal.getStart(sf))]);
+      } else {
+        nonLiteralDynamic.push(`line ${lineOf(node.getStart(sf))}: non-literal import() type`);
+      }
+    } else if (ts.isCallExpression(node)) {
+      const isDynamicImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
+      const isRequireCall =
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === "require" &&
+        lookupBinding("require") === null;
+      if (isDynamicImport || isRequireCall) {
+        const callLine = lineOf(node.getStart(sf));
+        const kindLabel = isDynamicImport ? "dynamic import()" : "require()";
+        if (node.arguments.length === 1 && !ts.isSpreadElement(node.arguments[0])) {
+          const arg0 = node.arguments[0];
+          if (ts.isStringLiteral(arg0) || ts.isNoSubstitutionTemplateLiteral(arg0)) {
+            imports.push([arg0.text, lineOf(arg0.getStart(sf))]);
+          } else {
+            // Any non-string-literal dynamic import(expr) / require(expr) routes to Guarded Lane,
+            // AND lexical-scope constant folding still detects shadowed forbidden targets!
+            nonLiteralDynamic.push(`line ${callLine}: non-literal ${kindLabel}`);
+            const folded = evalConstStringExpr(arg0, lookupBinding);
+            if (folded !== null) {
+              imports.push([folded, lineOf(arg0.getStart(sf))]);
+            }
+          }
+        } else {
+          nonLiteralDynamic.push(`line ${callLine}: non-literal ${kindLabel}`);
+        }
+      }
+    }
+
+    ts.forEachChild(node, (child) => visit(child, false));
+    if (pushed) scopeStack.pop();
+  }
+
+  visit(sf, true);
+  return { imports, nonLiteralDynamic };
+}
+
+const results = {};
+for (const item of payload.files) {
+  const sf = ts.createSourceFile(
+    item.fileName,
+    item.source,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKindForFile(item.fileName),
+  );
+  const entry = {};
+  if (item.wantImports) {
+    entry.imports = analyzeImports(sf);
+  }
+  if (item.wantStyles) {
+    entry.styles = measureStyles(sf);
+  }
+  results[item.key] = entry;
+}
+process.stdout.write(JSON.stringify(results));
+"""
+
+_TS_AST_CACHE: dict[tuple[str, str], dict[str, object]] = {}
 
 
-def _js_tokens_with_lines(source: str) -> list[tuple[str, int]]:
-    """Tokenize JS/TS handling regex literals (so quotes inside `/.../` do not swallow code) and `${...}` templates."""
-    toks: list[tuple[str, int]] = []
-    pos = 0
-    line = 1
-    prev = ""
-    interpolation: list[int] = []
-    n = len(source)
+def _analyze_ts_sources_batch(
+    items: list[tuple[str, str, str, bool, bool]],
+) -> dict[str, dict[str, object]]:
+    """Parse JS/TS/JSX/TSX sources with the real TypeScript compiler AST in a single batched Node call."""
+    out: dict[str, dict[str, object]] = {}
+    to_query: list[dict[str, object]] = []
+    pending_meta: list[tuple[str, tuple[str, str], bool, bool]] = []
 
-    while pos < n:
-        start = pos
-        m = JS_TOKEN_RE.match(source, start)
-        if m is None:
-            if source[pos] == "\n":
-                line += 1
-            pos += 1
+    for key, file_name, source, want_imports, want_styles in items:
+        ext = Path(file_name).suffix.lower() or ".tsx"
+        cache_key = (ext, source)
+        cached = _TS_AST_CACHE.get(cache_key)
+        if (
+            cached is not None
+            and (not want_imports or "imports" in cached)
+            and (not want_styles or "styles" in cached)
+        ):
+            out[key] = cached
             continue
-        tok = m.group(0)
-        tok_line = line
-        pos = m.end()
-        if tok.isspace() or tok.startswith(("//", "/*")):
-            line += tok.count("\n")
-            continue
-        if tok == "/" and prev in JS_REGEX_PREFIX_TOKENS:
-            rx = JS_REGEXP_LITERAL_RE.match(source, start)
-            if rx is not None:
-                pos = rx.end()
-                line += rx.group(0).count("\n")
-                tok = "<regexp>"
-                toks.append((tok, tok_line))
-                prev = tok
-                continue
-        if tok == "`" or (tok == "}" and interpolation and interpolation[-1] == 0):
-            was_backtick = tok == "`"
-            if tok == "}":
-                interpolation.pop()
-            part = JS_TEMPLATE_PART_RE.match(source, pos)
-            part_text = part.group(0) if part is not None else ""
-            pos = part.end() if part is not None else pos
-            line += part_text.count("\n")
-            if part_text.endswith("${"):
-                interpolation.append(0)
-                tok = "${"
-            elif was_backtick:
-                tok = source[start:pos]
-            else:
-                tok = "`"
-        else:
-            line += tok.count("\n")
-            if interpolation:
-                interpolation[-1] += (tok == "{") - (tok == "}")
-        toks.append((tok, tok_line))
-        prev = tok
+        to_query.append(
+            {
+                "key": key,
+                "fileName": file_name,
+                "source": source,
+                "wantImports": True,
+                "wantStyles": True,
+            }
+        )
+        pending_meta.append((key, cache_key, want_imports, want_styles))
 
-    return toks
+    if to_query:
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", _TS_AST_ANALYZER_MJS],
+            input=json.dumps({"repoRoot": str(ROOT), "files": to_query}),
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip() or f"exit {proc.returncode}"
+            raise ValueError(f"TypeScript AST analyzer failed: {detail}")
+        parsed = json.loads(proc.stdout)
+        for key, cache_key, _, _ in pending_meta:
+            res = parsed[key]
+            _TS_AST_CACHE[cache_key] = res
+            out[key] = res
+
+    return out
 
 
-def _unquote_js_string(token: str) -> str | None:
-    if len(token) >= 2 and token[0] in ('"', "'", "`") and token[-1] == token[0]:
-        body = token[1:-1]
-        if token[0] == "`" and "${" in body:
-            return None
-        return bytes(body, "utf-8").decode("unicode_escape", errors="replace")
-    return None
+def extract_js_imports(
+    source: str, file_name: str = "module.tsx"
+) -> tuple[list[tuple[str, int]], list[str]]:
+    """Extract decoded module specifiers and non-string-literal dynamic imports via TypeScript AST."""
+    res = _analyze_ts_sources_batch([("single", file_name, source, True, False)])["single"]
+    imp_data = res["imports"]
+    imports = [(str(spec), int(line)) for spec, line in imp_data["imports"]]
+    non_literal = [str(msg) for msg in imp_data["nonLiteralDynamic"]]
+    return imports, non_literal
 
 
-def _eval_js_string_expr(tokens: list[str], bindings: dict[str, str]) -> str | None:
-    cleaned = [t for t in tokens if t not in ("(", ")")]
-    if not cleaned:
-        return None
-    parts: list[list[str]] = [[]]
-    for tok in cleaned:
-        if tok == "+":
-            parts.append([])
-        else:
-            parts[-1].append(tok)
-    out: list[str] = []
-    for part in parts:
-        if len(part) != 1:
-            return None
-        atom = part[0]
-        lit = _unquote_js_string(atom)
-        if lit is not None:
-            out.append(lit)
-        elif atom in bindings:
-            out.append(bindings[atom])
-        else:
-            return None
-    return "".join(out)
-
-
-def extract_js_imports(source: str) -> tuple[list[tuple[str, int]], list[str]]:
-    """Extract all static, dynamic, require, and triple-slash module specifiers from JS/TS source."""
-    imports: list[tuple[str, int]] = []
-    unresolved_dynamic: list[str] = []
-
-    for match in JS_TRIPLE_SLASH_REF_RE.finditer(source):
-        line = source.count("\n", 0, match.start()) + 1
-        imports.append((match.group(1), line))
-
-    toks = _js_tokens_with_lines(source)
-
-    bindings: dict[str, str] = {}
-    i = 0
-    while i + 3 < len(toks):
-        if toks[i][0] == "const" and re.fullmatch(r"[\w$]+", toks[i + 1][0]):
-            name = toks[i + 1][0]
-            j = i + 2
-            if toks[j][0] == ":":
-                while j < len(toks) and toks[j][0] not in ("=", ";"):
-                    j += 1
-            if j < len(toks) and toks[j][0] == "=":
-                k = j + 1
-                expr: list[str] = []
-                while k < len(toks) and toks[k][0] not in (";", ","):
-                    expr.append(toks[k][0])
-                    k += 1
-                folded = _eval_js_string_expr(expr, bindings)
-                if folded is not None and name not in bindings:
-                    bindings[name] = folded
-                i = k + 1
-                continue
-        i += 1
-
-    n = len(toks)
-    for idx, (word, tok_line) in enumerate(toks):
-        if word == "from" and idx + 1 < n:
-            spec = _unquote_js_string(toks[idx + 1][0])
-            if spec is not None:
-                imports.append((spec, tok_line))
-        elif word == "import" and idx + 1 < n:
-            nxt = toks[idx + 1][0]
-            direct = _unquote_js_string(nxt)
-            if direct is not None:
-                imports.append((direct, tok_line))
-            elif nxt == "(":
-                depth = 1
-                k = idx + 2
-                arg_toks: list[str] = []
-                while k < n and depth > 0:
-                    if toks[k][0] == "(":
-                        depth += 1
-                    elif toks[k][0] == ")":
-                        depth -= 1
-                        if depth == 0:
-                            break
-                    elif depth == 1 and toks[k][0] == ",":
-                        break
-                    if depth >= 1:
-                        arg_toks.append(toks[k][0])
-                    k += 1
-                folded = _eval_js_string_expr(arg_toks, bindings)
-                if folded is not None:
-                    imports.append((folded, tok_line))
-                else:
-                    unresolved_dynamic.append(f"line {tok_line}: non-literal dynamic import()")
-        elif word == "require" and idx + 1 < n and toks[idx + 1][0] == "(":
-            if idx == 0 or toks[idx - 1][0] != ".":
-                k = idx + 2
-                arg_toks = []
-                depth = 1
-                while k < n and depth > 0:
-                    if toks[k][0] == "(":
-                        depth += 1
-                    elif toks[k][0] == ")":
-                        depth -= 1
-                        if depth == 0:
-                            break
-                    if depth >= 1:
-                        arg_toks.append(toks[k][0])
-                    k += 1
-                folded = _eval_js_string_expr(arg_toks, bindings)
-                if folded is not None:
-                    imports.append((folded, tok_line))
-                else:
-                    unresolved_dynamic.append(f"line {tok_line}: non-literal require()")
-
-    return imports, unresolved_dynamic
-
-
-def scan_nsh_feature_imports(source: str, rel_path: str) -> tuple[list[dict[str, object]], bool]:
-    """Scan a `clients/nsh/features/**` file for forbidden imports and domain-transport usage."""
-    imports, unresolved = extract_js_imports(source)
+def scan_nsh_feature_imports(
+    source: str, rel_path: str
+) -> tuple[list[dict[str, object]], list[str], bool]:
+    """Scan a `clients/nsh/features/**` file for forbidden imports, dynamic imports, and domain usage."""
+    imports, non_literal_dynamic = extract_js_imports(source, rel_path)
     violations: list[dict[str, object]] = []
+    guarded_reasons: list[str] = []
     uses_domains = False
     file_dir = posixpath.dirname(rel_path)
 
-    for msg in unresolved:
-        violations.append(
-            {
-                "path": rel_path,
-                "line": 1,
-                "rule": "forbidden-dynamic-import-in-feature",
-                "message": f"feature module cannot use unanalyzable dynamic import ({msg})",
-            }
-        )
+    for msg in non_literal_dynamic:
+        m_line = re.search(r"line (\d+):", msg)
+        line_no = int(m_line.group(1)) if m_line else 1
+        guarded_reasons.append(f"non-literal-dynamic-import:{rel_path}:{line_no}")
 
     for spec, line in imports:
         normalized_spec = spec.strip()
@@ -945,146 +1374,18 @@ def scan_nsh_feature_imports(source: str, rel_path: str) -> tuple[list[dict[str,
     if re.search(r"""["']domain\.[a-z_][a-z0-9_-]*\.[a-zA-Z]""", source):
         uses_domains = True
 
-    return violations, uses_domains
+    return violations, guarded_reasons, uses_domains
 
 
-def measure_jsx_styles(source: str) -> dict[str, int]:
-    """Measure JSX inline `style={{ ... }}` metrics matching `clients/nsh/verification/style.mjs`."""
-    counts = {"styles": 0, "layoutNumbers": 0, "overlaps": 0}
-    tag_re = re.compile(r"<([A-Za-z][\w.-]*)\b", flags=re.MULTILINE)
-    pos = 0
-    n = len(source)
-
-    def skip_balanced_braces(start: int) -> tuple[str, int]:
-        depth = 1
-        j = start + 1
-        while j < n and depth > 0:
-            c = source[j]
-            if c in ('"', "'", "`"):
-                quote = c
-                j += 1
-                while j < n:
-                    if source[j] == "\\":
-                        j += 2
-                        continue
-                    if source[j] == quote:
-                        j += 1
-                        break
-                    j += 1
-                continue
-            if source.startswith("//", j):
-                nl = source.find("\n", j + 2)
-                j = n if nl == -1 else nl + 1
-                continue
-            if source.startswith("/*", j):
-                end_c = source.find("*/", j + 2)
-                j = n if end_c == -1 else end_c + 2
-                continue
-            if c == "{":
-                depth += 1
-            elif c == "}":
-                depth -= 1
-            j += 1
-        return source[start + 1 : max(start + 1, j - 1)], j
-
-    def skip_balanced_angles(start: int) -> int:
-        depth = 1
-        j = start + 1
-        while j < n and depth > 0:
-            c = source[j]
-            if c in ('"', "'", "`"):
-                quote = c
-                j += 1
-                while j < n:
-                    if source[j] == "\\":
-                        j += 2
-                        continue
-                    if source[j] == quote:
-                        j += 1
-                        break
-                    j += 1
-                continue
-            if source.startswith("=>", j):
-                j += 2
-                continue
-            if source.startswith("//", j):
-                nl = source.find("\n", j + 2)
-                j = n if nl == -1 else nl + 1
-                continue
-            if source.startswith("/*", j):
-                end_c = source.find("*/", j + 2)
-                j = n if end_c == -1 else end_c + 2
-                continue
-            if c == "<":
-                depth += 1
-            elif c == ">":
-                depth -= 1
-            j += 1
-        return j
-
-    while pos < n:
-        m = tag_re.search(source, pos)
-        if m is None:
-            break
-        if m.start() > 0 and source[m.start() - 1] == "/":
-            pos = m.end()
-            continue
-        j = m.end()
-        while j < n and source[j].isspace():
-            j += 1
-        if j < n and source[j] == "<":
-            j = skip_balanced_angles(j)
-        has_class = False
-        style_exprs: list[str] = []
-        while j < n:
-            if source[j].isspace():
-                j += 1
-                continue
-            if source.startswith("/>", j):
-                j += 2
-                break
-            if source[j] == ">":
-                j += 1
-                break
-            if source[j] == "{":
-                _, j = skip_balanced_braces(j)
-                continue
-            attr_m = re.match(r"([A-Za-z_:][\w:.-]*)", source[j:])
-            if not attr_m:
-                j += 1
-                continue
-            attr_name = attr_m.group(1)
-            j += len(attr_name)
-            while j < n and source[j].isspace():
-                j += 1
-            if attr_name in ("class", "classList"):
-                has_class = True
-            if j < n and source[j] == "=":
-                j += 1
-                while j < n and source[j].isspace():
-                    j += 1
-                if j < n and source[j] == "{":
-                    expr, j = skip_balanced_braces(j)
-                    if attr_name == "style":
-                        style_exprs.append(expr)
-                elif j < n and source[j] in ('"', "'"):
-                    q = source[j]
-                    j += 1
-                    while j < n and source[j] != q:
-                        j += 2 if source[j] == "\\" else 1
-                    j += 1
-        for expr in style_exprs:
-            counts["styles"] += 1
-            if has_class:
-                counts["overlaps"] += 1
-            for prop_m in re.finditer(
-                r"\b([A-Za-z_]\w*)\s*:\s*(-?(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?))\b",
-                expr,
-            ):
-                if LAYOUT_STYLE_PROP_RE.fullmatch(prop_m.group(1)):
-                    counts["layoutNumbers"] += 1
-        pos = max(j, m.end() + 1)
-    return counts
+def measure_jsx_styles(source: str, file_name: str = "component.tsx") -> dict[str, int]:
+    """Measure JSX inline `style={{ ... }}` metrics via TypeScript AST matching `clients/nsh/verification/style.mjs`."""
+    res = _analyze_ts_sources_batch([("single", file_name, source, False, True)])["single"]
+    styles = res["styles"]
+    return {
+        "styles": int(styles["styles"]),
+        "layoutNumbers": int(styles["layoutNumbers"]),
+        "overlaps": int(styles["overlaps"]),
+    }
 
 
 def _validate_json_no_duplicate_or_proto_keys(raw_text: str) -> object:
@@ -1393,6 +1694,7 @@ def _check_style_budget_against_base(
         else:
             # Measure existing feature files on base_sha (0/0/0 for net-new features).
             feat_ceiling = {"styles": 0, "layoutNumbers": 0, "overlaps": 0}
+            base_style_batch: list[tuple[str, str, str, bool, bool]] = []
             for _, rel_path in _list_tree_files(repo, base_sha, f"clients/nsh/features/{feat_id}"):
                 if (
                     Path(rel_path).suffix in STYLE_EXTENSIONS
@@ -1400,11 +1702,16 @@ def _check_style_budget_against_base(
                     and ".test." not in rel_path
                 ):
                     src = _tree_blob_text(repo, base_sha, rel_path) or ""
-                    m_counts = measure_jsx_styles(src)
-                    for metric in STYLE_METRICS:
-                        feat_ceiling[metric] += m_counts[metric]
+                    base_style_batch.append((f"base:{rel_path}", rel_path, src, False, True))
+            if base_style_batch:
+                _analyze_ts_sources_batch(base_style_batch)
+            for _, rel_path, src, _, _ in base_style_batch:
+                m_counts = measure_jsx_styles(src, rel_path)
+                for metric in STYLE_METRICS:
+                    feat_ceiling[metric] += m_counts[metric]
 
         head_feat_counts = {"styles": 0, "layoutNumbers": 0, "overlaps": 0}
+        head_style_batch: list[tuple[str, str, str, bool, bool]] = []
         for _, rel_path in _list_tree_files(repo, target_tree, f"clients/nsh/features/{feat_id}"):
             if (
                 Path(rel_path).suffix in STYLE_EXTENSIONS
@@ -1413,9 +1720,13 @@ def _check_style_budget_against_base(
                 and "/tests/" not in rel_path
             ):
                 src = _tree_blob_text(repo, target_tree, rel_path) or ""
-                m_counts = measure_jsx_styles(src)
-                for metric in STYLE_METRICS:
-                    head_feat_counts[metric] += m_counts[metric]
+                head_style_batch.append((f"head:{rel_path}", rel_path, src, False, True))
+        if head_style_batch:
+            _analyze_ts_sources_batch(head_style_batch)
+        for _, rel_path, src, _, _ in head_style_batch:
+            m_counts = measure_jsx_styles(src, rel_path)
+            for metric in STYLE_METRICS:
+                head_feat_counts[metric] += m_counts[metric]
 
         if isinstance(feat_ceiling, dict):
             for metric in STYLE_METRICS:
@@ -1475,6 +1786,9 @@ def verify_probe_receipts(
         if payload.get("status") != "passed":
             errors.append(f"receipt-status-not-passed:{r_path}:{payload.get('status')}")
             continue
+        if payload.get("backendMode") != "product":
+            errors.append(f"non-product-receipt:{r_path}:{payload.get('backendMode')}")
+            continue
         surfaces = payload.get("surfaces")
         if not isinstance(surfaces, dict):
             errors.append(f"receipt-missing-surfaces:{r_path}")
@@ -1490,12 +1804,15 @@ def verify_probe_receipts(
         if surf is None:
             errors.append(f"missing-surface-probe:{req_surface}")
             continue
+        backend_mode = surf.get("backendMode")
         status = surf.get("status")
         executed = surf.get("executed")
         passed = surf.get("passed")
         failed = surf.get("failed", 0)
         skipped = surf.get("skipped", 0)
         probes = surf.get("probes")
+        if backend_mode != "product":
+            errors.append(f"non-product-surface-receipt:{req_surface}:{backend_mode}")
         if status != "passed":
             errors.append(f"surface-not-passed:{req_surface}:{status}")
         if not isinstance(executed, int) or isinstance(executed, bool) or executed < 1:
@@ -1704,6 +2021,17 @@ def classify_merge_diff(
         if ".." in Path(path).parts or path.startswith("/"):
             reasons.append(f"invalid-path:{path}")
             continue
+        if path.endswith(".rs"):
+            if path.startswith("core/host/src/domains/"):
+                rs_text = _tree_blob_text(repo, target_tree, path)
+                if rs_text is None:
+                    reasons.append(f"deleted-rust-domain-file:{path}")
+                else:
+                    disq = inspect_rust_domain_fast_lane_disqualifiers(rs_text, path)
+                    reasons.extend(disq or [f"rust-domain-source-edit:{path}"])
+            else:
+                reasons.append(f"rust-edit-outside-domains:{path}")
+            continue
         if path == "clients/nsh/features/registry.json":
             registry_touched = True
             continue
@@ -1721,9 +2049,9 @@ def classify_merge_diff(
                 if Path(path).suffix in STYLE_EXTENSIONS:
                     touched_nsh_style_files.append(path)
             continue
-        if (
-            path.startswith("core/host/src/domains/compositions/")
-            or path.startswith("schemas/domain-compositions/")
+        if posixpath.dirname(path) in (
+            "core/host/src/domains/compositions",
+            "schemas/domain-compositions",
         ) and path.endswith(".json"):
             stem = Path(path).stem
             if FEATURE_ID_RE.fullmatch(stem):
@@ -1732,24 +2060,17 @@ def classify_merge_diff(
             else:
                 reasons.append(f"invalid-composition-feature-name:{path}")
             continue
-        if path.startswith("clients/nsh/generated/domains/") and path.endswith(".ts"):
+        if path.startswith("clients/nsh/generated/"):
             stem = Path(path).stem
-            if FEATURE_ID_RE.fullmatch(stem):
+            if (
+                posixpath.dirname(path) == "clients/nsh/generated/domains"
+                and path == f"clients/nsh/generated/domains/{stem}.ts"
+                and FEATURE_ID_RE.fullmatch(stem)
+            ):
                 touched_features.add(stem)
                 generated_domain_paths.append(path)
             else:
                 reasons.append(f"outside-fast-lane-scope:{path}")
-            continue
-        if path.endswith(".rs"):
-            if path.startswith("core/host/src/domains/"):
-                rs_text = _tree_blob_text(repo, target_tree, path)
-                if rs_text is None:
-                    reasons.append(f"deleted-rust-domain-file:{path}")
-                else:
-                    disq = inspect_rust_domain_fast_lane_disqualifiers(rs_text, path)
-                    reasons.extend(disq or [f"rust-domain-source-edit:{path}"])
-            else:
-                reasons.append(f"rust-edit-outside-domains:{path}")
             continue
         reasons.append(f"outside-fast-lane-scope:{path}")
 
@@ -1822,8 +2143,10 @@ def classify_merge_diff(
 
     # Static check 2: scan all JS/TS files in touched `clients/nsh/features/<feat>/**` for native/transport imports.
     nsh_import_violations: list[dict[str, object]] = []
+    nsh_dynamic_import_reasons: list[str] = []
     feature_uses_domain_transport = False
     features_to_scan = sorted(touched_features)
+    feature_js_batch: list[tuple[str, str, str, bool, bool]] = []
     for fid in features_to_scan:
         for mode, rel_path in _list_tree_files(repo, target_tree, f"clients/nsh/features/{fid}"):
             if mode == "120000" or Path(rel_path).suffix not in JS_EXTENSIONS:
@@ -1831,21 +2154,41 @@ def classify_merge_diff(
             src = _tree_blob_text(repo, target_tree, rel_path)
             if src is None:
                 continue
-            v_list, uses_dom = scan_nsh_feature_imports(src, rel_path)
-            nsh_import_violations.extend(v_list)
-            if uses_dom:
-                feature_uses_domain_transport = True
+            feature_js_batch.append(
+                (
+                    f"imp:{rel_path}",
+                    rel_path,
+                    src,
+                    True,
+                    Path(rel_path).suffix in STYLE_EXTENSIONS,
+                )
+            )
+    if feature_js_batch:
+        _analyze_ts_sources_batch(feature_js_batch)
+    for _, rel_path, src, _, _ in feature_js_batch:
+        v_list, dyn_reasons, uses_dom = scan_nsh_feature_imports(src, rel_path)
+        nsh_import_violations.extend(v_list)
+        nsh_dynamic_import_reasons.extend(dyn_reasons)
+        if uses_dom:
+            feature_uses_domain_transport = True
 
     hard_violations.extend(nsh_import_violations)
     for v in nsh_import_violations:
         reasons.append(f"{v['rule']}:{v['path']}:{v['line']}")
+    reasons.extend(nsh_dynamic_import_reasons)
 
-    # Declarative composition + exact generated output verification.
+    # Declarative composition + exact canonical generated output verification.
     domain_policy_errors: list[str] = []
     if generated_domain_paths and not composition_paths:
         for gp in generated_domain_paths:
             domain_policy_errors.append(f"generated-domain-without-declarative-composition:{gp}")
+    if len(composition_paths) > 1:
+        domain_policy_errors.append(f"multiple-composition-manifests:{sorted(composition_paths)}")
     if composition_paths and feature_id:
+        expected_canonical_gen = f"clients/nsh/generated/domains/{feature_id}.ts"
+        for gp in generated_domain_paths:
+            if gp != expected_canonical_gen:
+                domain_policy_errors.append(f"unexpected-generated-domain-output:{gp}")
         for cp in composition_paths:
             domain_policy_errors.extend(
                 _validate_declarative_composition(

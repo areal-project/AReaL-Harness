@@ -113,6 +113,8 @@ class ClassifyFastLaneTests(unittest.TestCase):
         surfaces: tuple[str, ...] = ("nsh_slot",),
         *,
         status: str = "passed",
+        backend_mode: str = "product",
+        surface_backend_mode: str | None = None,
         worktree_dirty: bool = False,
         executed: int = 3,
         skipped: int = 0,
@@ -121,9 +123,11 @@ class ClassifyFastLaneTests(unittest.TestCase):
     ) -> Path:
         actual_tree = tree_sha or self.git("rev-parse", f"{head_sha}^{{tree}}").strip()
         surf_map = {}
+        eff_surf_mode = surface_backend_mode if surface_backend_mode is not None else backend_mode
         for s in surfaces:
             probes = [f"{s}.probe_{i}" for i in range(max(executed, 0))]
             surf_map[s] = {
+                "backendMode": eff_surf_mode,
                 "status": "passed" if failed == 0 and status == "passed" else "failed",
                 "executed": executed,
                 "passed": executed - failed,
@@ -131,12 +135,16 @@ class ClassifyFastLaneTests(unittest.TestCase):
                 "skipped": skipped,
                 "probes": probes,
             }
-        tag = f"{head_sha[:8]}-{len(surf_map)}-{status}-e{executed}-s{skipped}-f{failed}-d{int(worktree_dirty)}"
+        tag = (
+            f"{head_sha[:8]}-{len(surf_map)}-{status}-{backend_mode}-{eff_surf_mode}"
+            f"-e{executed}-s{skipped}-f{failed}-d{int(worktree_dirty)}"
+        )
         receipt_path = Path(self.temp.name).resolve() / f"receipt-{tag}.json"
         receipt_path.write_text(
             json.dumps(
                 {
                     "schemaVersion": 1,
+                    "backendMode": backend_mode,
                     "headSha": head_sha,
                     "treeSha": actual_tree,
                     "worktreeDirty": worktree_dirty,
@@ -658,6 +666,260 @@ class ClassifyFastLaneTests(unittest.TestCase):
             any("style-budget-ceiling-increase:measured.existing" in r for r in verdict["reasons"]),
             verdict["reasons"],
         )
+
+    def test_p1_3_non_product_reference_fixture_and_unverified_receipts_block_fast_lane(self):
+        self.git("checkout", "-q", "-b", "ref-receipt-reject", self.base_sha)
+        self._write("clients/nsh/features/notes/index.ts", "export const notes = 1;\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "notes")
+        head_sha = self.git("rev-parse", "HEAD").strip()
+
+        ref_receipt = self._make_receipt(head_sha, ("nsh_slot",), backend_mode="reference_fixture")
+        ref_verdict = classifier.classify_merge_diff(
+            self.root,
+            base_ref="main",
+            head_ref=head_sha,
+            receipt_paths=[ref_receipt],
+        )
+        self.assertFalse(ref_verdict["fastLaneEligible"])
+        self.assertEqual(ref_verdict["lane"], "1-round-guarded-cr")
+        self.assertTrue(
+            any("non-product-receipt:" in r for r in ref_verdict["reasons"]),
+            ref_verdict["reasons"],
+        )
+
+        mixed_surface_receipt = self._make_receipt(
+            head_sha,
+            ("nsh_slot",),
+            backend_mode="product",
+            surface_backend_mode="unverified_missing_product_module",
+        )
+        mixed_verdict = classifier.classify_merge_diff(
+            self.root,
+            base_ref="main",
+            head_ref=head_sha,
+            receipt_paths=[mixed_surface_receipt],
+        )
+        self.assertFalse(mixed_verdict["fastLaneEligible"])
+        self.assertEqual(mixed_verdict["lane"], "1-round-guarded-cr")
+        self.assertIn(
+            "non-product-surface-receipt:nsh_slot:unverified_missing_product_module",
+            mixed_verdict["reasons"],
+        )
+
+    def test_p1_5_rust_file_in_nsh_features_and_nested_extra_generated_domain_are_denied(self):
+        # 1. Handwritten `.rs` inside `clients/nsh/features/notes/hand.rs` must be rejected before feature allowlist.
+        self.git("checkout", "-q", "-b", "p1-5-rust-in-feature", self.base_sha)
+        self._write("clients/nsh/features/notes/hand.rs", "pub fn handler() {}\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "sneaky rust in feature")
+        rs_sha = self.git("rev-parse", "HEAD").strip()
+        rs_verdict = classifier.classify_merge_diff(
+            self.root,
+            base_ref="main",
+            head_ref=rs_sha,
+            receipt_paths=[self._make_receipt(rs_sha, ("nsh_slot",))],
+        )
+        self.assertFalse(rs_verdict["fastLaneEligible"])
+        self.assertEqual(rs_verdict["lane"], "1-round-guarded-cr")
+        self.assertIn(
+            "rust-edit-outside-domains:clients/nsh/features/notes/hand.rs",
+            rs_verdict["reasons"],
+        )
+
+        # 2. Valid composition + exact canonical generated `notes.ts` + nested `generated/domains/extra/notes.ts` bypass.
+        self.git("checkout", "-q", "-b", "p1-5-nested-generated", self.base_sha)
+        composition = {
+            "schemaVersion": 1,
+            "feature": "notes",
+            "steps": [{"id": "readPing", "operation": "domain._ping.get"}],
+        }
+        self._write(
+            "schemas/domain-compositions/notes.json",
+            json.dumps(composition, indent=2) + "\n",
+        )
+        self._write(
+            "clients/nsh/generated/domains/notes.ts",
+            classifier.render_declarative_composition_ts(composition),
+        )
+        self._write(
+            "clients/nsh/generated/domains/extra/notes.ts",
+            'import "areal-nsh-native";\n',
+        )
+        self.git("add", ".")
+        self.git("commit", "-qm", "nested extra generated file")
+        gen_sha = self.git("rev-parse", "HEAD").strip()
+        gen_verdict = classifier.classify_merge_diff(
+            self.root,
+            base_ref="main",
+            head_ref=gen_sha,
+            receipt_paths=[self._make_receipt(gen_sha, ("host", "relay", "nsh_slot"))],
+        )
+        self.assertFalse(gen_verdict["fastLaneEligible"])
+        self.assertEqual(gen_verdict["lane"], "1-round-guarded-cr")
+        self.assertIn(
+            "outside-fast-lane-scope:clients/nsh/generated/domains/extra/notes.ts",
+            gen_verdict["reasons"],
+        )
+
+    def test_p1_6_ts_ast_catches_unicode_escapes_shadowed_bindings_dynamic_imports_and_nested_jsx_styles(
+        self,
+    ):
+        # 1. ES6 `\u{6e}` code-point escape in module specifier.
+        self.git("checkout", "-q", "-b", "p1-6-unicode-escape", self.base_sha)
+        self._write(
+            "clients/nsh/features/notes/escape.ts",
+            'import "areal-nsh-\\u{6e}ative";\nexport const x = 1;\n',
+        )
+        self.git("add", ".")
+        self.git("commit", "-qm", "unicode escape native import")
+        esc_sha = self.git("rev-parse", "HEAD").strip()
+        esc_verdict = classifier.classify_merge_diff(
+            self.root,
+            base_ref="main",
+            head_ref=esc_sha,
+            receipt_paths=[self._make_receipt(esc_sha, ("nsh_slot",))],
+        )
+        self.assertEqual(esc_verdict["status"], "rejected")
+        self.assertFalse(esc_verdict["fastLaneEligible"])
+        self.assertIn(
+            "forbidden-areal-nsh-native-import",
+            {v["rule"] for v in esc_verdict["hardViolations"]},
+        )
+
+        # 2. Inner-scope shadowed `const dep` binding in `import(dep)`.
+        self.git("checkout", "-q", "-b", "p1-6-shadowed-dep", self.base_sha)
+        self._write(
+            "clients/nsh/features/notes/shadow.ts",
+            'const dep = "./safe";\n'
+            "export function render() {\n"
+            '  const dep = "areal-nsh-native";\n'
+            "  return import(dep);\n"
+            "}\n",
+        )
+        self.git("add", ".")
+        self.git("commit", "-qm", "shadowed dynamic import")
+        sh_sha = self.git("rev-parse", "HEAD").strip()
+        sh_verdict = classifier.classify_merge_diff(
+            self.root,
+            base_ref="main",
+            head_ref=sh_sha,
+            receipt_paths=[self._make_receipt(sh_sha, ("nsh_slot",))],
+        )
+        self.assertEqual(sh_verdict["status"], "rejected")
+        self.assertFalse(sh_verdict["fastLaneEligible"])
+        self.assertEqual(sh_verdict["lane"], "1-round-guarded-cr")
+        self.assertIn(
+            "forbidden-areal-nsh-native-import",
+            {v["rule"] for v in sh_verdict["hardViolations"]},
+        )
+
+        # Even a benign non-string-literal dynamic `import(expr)` or `require(expr)` routes to Guarded Lane!
+        self.git("checkout", "-q", "-b", "p1-6-benign-dyn", self.base_sha)
+        self._write(
+            "clients/nsh/features/notes/safe.ts",
+            "export const safe = 1;\n",
+        )
+        self._write(
+            "clients/nsh/features/notes/dyn.ts",
+            'const dep = "./safe";\nexport const load = () => import(dep);\n',
+        )
+        self.git("add", ".")
+        self.git("commit", "-qm", "benign dynamic import")
+        dyn_sha = self.git("rev-parse", "HEAD").strip()
+        dyn_verdict = classifier.classify_merge_diff(
+            self.root,
+            base_ref="main",
+            head_ref=dyn_sha,
+            receipt_paths=[self._make_receipt(dyn_sha, ("nsh_slot",))],
+        )
+        self.assertFalse(dyn_verdict["fastLaneEligible"])
+        self.assertEqual(dyn_verdict["lane"], "1-round-guarded-cr")
+        self.assertTrue(
+            any(r.startswith("non-literal-dynamic-import:") for r in dyn_verdict["reasons"]),
+            dyn_verdict["reasons"],
+        )
+
+        # 3. Nested JSX inside attribute expression `<div ref={() => <div style={{width: 20}} />} />`.
+        nested_jsx = "export const View = () => <div ref={() => <div style={{width: 20}} />} />;\n"
+        self.assertEqual(
+            classifier.measure_jsx_styles(nested_jsx, "View.tsx"),
+            {"styles": 1, "layoutNumbers": 1, "overlaps": 0},
+        )
+        self.git("checkout", "-q", "-b", "p1-6-nested-jsx", self.base_sha)
+        self._write("clients/nsh/features/notes/View.tsx", nested_jsx)
+        self.git("add", ".")
+        self.git("commit", "-qm", "nested jsx style in ref callback")
+        jsx_sha = self.git("rev-parse", "HEAD").strip()
+        jsx_verdict = classifier.classify_merge_diff(
+            self.root,
+            base_ref="main",
+            head_ref=jsx_sha,
+            receipt_paths=[self._make_receipt(jsx_sha, ("nsh_slot",))],
+        )
+        self.assertFalse(jsx_verdict["fastLaneEligible"])
+        self.assertEqual(jsx_verdict["lane"], "1-round-guarded-cr")
+        self.assertIn(
+            "style-budget-ceiling-increase:measured.notes.styles:1>0",
+            jsx_verdict["reasons"],
+        )
+        self.assertIn(
+            "style-budget-ceiling-increase:measured.notes.layoutNumbers:1>0",
+            jsx_verdict["reasons"],
+        )
+
+    def test_p1_7_out_of_order_multi_hop_rust_aliases_cycles_and_ambiguities_are_rejected(self):
+        # 1. Both declaration orders for `std` and `tokio` aliases must be rejected identically.
+        for label, src, expected_rule in (
+            (
+                "out-of-order-std",
+                'use t as v;\nuse std as t;\npub fn f() { let _ = v::fs::read("x"); }\n',
+                "forbidden-std-io",
+            ),
+            (
+                "in-order-std",
+                'use std as t;\nuse t as v;\npub fn f() { let _ = v::fs::read("x"); }\n',
+                "forbidden-std-io",
+            ),
+            (
+                "out-of-order-tokio",
+                'use b as c;\nuse a as b;\nuse tokio as a;\npub async fn f() { let _ = c::fs::read("x").await; }\n',
+                "forbidden-tokio-io",
+            ),
+            (
+                "in-order-tokio",
+                'use tokio as a;\nuse a as b;\nuse b as c;\npub async fn f() { let _ = c::fs::read("x").await; }\n',
+                "forbidden-tokio-io",
+            ),
+            (
+                "out-of-order-type-and-mod",
+                "type S = Inner;\n"
+                "type Inner = m::StoreAlias;\n"
+                "mod m { pub use crate::schedule_store::ScheduleStore as StoreAlias; }\n"
+                "pub fn f() { if false { let _ = S::open(todo!(), String::new()); } }\n",
+                "forbidden-schedule-store",
+            ),
+            (
+                "out-of-order-glob-alias",
+                'use v::*;\nuse t as v;\nuse std as t;\npub fn f() { let _ = fs::read("x"); }\n',
+                "forbidden-std-io",
+            ),
+            (
+                "cyclic-alias",
+                "use b as a;\nuse a as b;\npub struct Clean;\n",
+                "forbidden-cyclic-rust-alias",
+            ),
+            (
+                "ambiguous-same-scope-alias",
+                "use core as x;\nuse alloc as x;\npub struct Clean;\n",
+                "forbidden-ambiguous-rust-alias",
+            ),
+        ):
+            with self.subTest(case=label):
+                violations = classifier.scan_rust_forbidden_helpers(
+                    src, f"core/host/src/domains/{label}.rs"
+                )
+                self.assertIn(expected_rule, {v["rule"] for v in violations}, violations)
 
 
 if __name__ == "__main__":
