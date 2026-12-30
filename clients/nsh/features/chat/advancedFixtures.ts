@@ -116,6 +116,7 @@ const snapshot: AdvancedSnapshot = {
   history: undefined,
   handoff: undefined,
   forkable: ["turn"],
+  forkError: undefined,
   feedback: [
     {
       turnId: "turn",

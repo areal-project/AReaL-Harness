@@ -1,4 +1,4 @@
-import { tr } from "../../shared/i18n";
+import { statusText, tr } from "../../shared/i18n";
 import { MarkdownDocument } from "areal-nsh-native";
 import { Text, View, colorScheme, signal } from "nsh";
 import {
@@ -112,6 +112,42 @@ export function ForkUnknownNotice(props: ForkUnknownNoticeProps) {
               >
                 <Icon icon={RefreshCw} size={12} class={iconClassFor(scheme, "default")} />
                 {tr("Check status")}
+              </Button>
+            </AlertAction>
+          </Alert>
+        );
+      }}
+    </View>
+  );
+}
+
+export type ForkErrorNoticeProps = {
+  snapshot: () => AdvancedSnapshot;
+  onDismiss: () => void;
+};
+
+/** 分叉请求被 Host 明确拒绝且未发生变更时展示的可关闭错误提示。 */
+export function ForkErrorNotice(props: ForkErrorNoticeProps) {
+  return (
+    <View class="w-full">
+      {() => {
+        const snap = props.snapshot();
+        const isUnknown = snap.operations.some(
+          (entry) => entry.lane === "fork" && entry.state === "unknown",
+        );
+        if (isUnknown || !snap.forkError) return null;
+        return (
+          <Alert variant="destructive" testID="chat.fork.errorBanner">
+            <AlertTitle>{tr("Could not fork conversation")}</AlertTitle>
+            <AlertDescription>{statusText(snap.forkError)}</AlertDescription>
+            <AlertAction>
+              <Button
+                variant="ghost"
+                size="xs"
+                testID="chat.fork.dismissError"
+                onPress={props.onDismiss}
+              >
+                {tr("Dismiss")}
               </Button>
             </AlertAction>
           </Alert>

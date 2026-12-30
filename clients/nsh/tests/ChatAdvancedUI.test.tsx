@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { localizedStatus } from "../shared/i18n";
 import { retainedEditBadges } from "../features/chat/UserPromptEditPanel";
 import { feedbackUnavailableReason } from "../features/chat/UserFeedbackBar";
 import { quoteLimitNoticeText } from "../features/chat/SelectionQuoteBar";
@@ -95,6 +96,50 @@ test("fork disables inherited turns, displays read-only frozen prefix and perfor
   await app.waitFor("id:chat.fork.trigger.turn");
   await app.press("id:chat.fork.trigger.turn");
   await app.waitUntil(() => app.texts().some((t) => t.includes("handoff:forked-child-thread")));
+});
+
+test("fork definite Host rejection surfaces dismissible error without showing unconfirmed banner", async () => {
+  const app = await open("./visual/chatAdvancedScenes.tsx", {
+    platform: "macos",
+    width: 1120,
+    height: 860,
+    host: { params: { scene: "probe-fork-rejected" } },
+  });
+
+  await app.waitFor("id:chat.fork.trigger.turn");
+  await app.press("id:chat.fork.trigger.turn");
+  await app.waitFor("id:chat.fork.errorBanner");
+  expect(app.count("id:chat.fork.unknownBanner")).toBe(0);
+  expect(app.accessibility("id:chat.fork.trigger.turn")?.disabled).toBe(false);
+  expect(app.texts().some((t) => t.includes("Could not fork conversation"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("Command failed on Host."))).toBe(true);
+
+  await app.press("id:chat.fork.dismissError");
+  await app.waitUntil(() => app.count("id:chat.fork.errorBanner") === 0);
+  expect(localizedStatus("Could not fork conversation", "zh-CN")).toBe("无法创建会话分支");
+  expect(localizedStatus("Fork request was rejected.", "zh-CN")).toBe("分支请求已被拒绝。");
+  expect(localizedStatus("COMMAND_FAILED", "zh-CN")).toBe("命令执行失败。");
+});
+
+test("fork genuine UNKNOWN error preserves unconfirmed recovery banner without silent replay", async () => {
+  const app = await open("./visual/chatAdvancedScenes.tsx", {
+    platform: "macos",
+    width: 1120,
+    height: 860,
+    host: { params: { scene: "probe-fork-unknown" } },
+  });
+
+  await app.waitFor("id:chat.fork.trigger.turn");
+  await app.press("id:chat.fork.trigger.turn");
+  await app.waitFor("id:chat.fork.unknownBanner");
+  expect(app.count("id:chat.fork.errorBanner")).toBe(0);
+  expect(app.accessibility("id:chat.fork.trigger.turn")?.disabled).toBe(true);
+  expect(app.texts().some((t) => t.includes("writes=1;"))).toBe(true);
+
+  await app.press("id:chat.fork.checkStatus");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("handoff:forked-child-thread")));
+  expect(app.texts().some((t) => t.includes("writes=1;"))).toBe(true);
+  expect(app.count("id:chat.fork.unknownBanner")).toBe(0);
 });
 
 test("feedback degrades gracefully when not opted in, disables inherited turns, and reconciles UNKNOWN submit without replay", async () => {
@@ -246,4 +291,97 @@ test("rail uses live locale for continuation labels while keeping user prompts v
   expect(app.texts()).toContain("目标自动继续");
   expect(app.texts()).toContain("继续执行");
   expect(app.texts()).toContain("继续第 8 轮");
+});
+
+test("real localHostTransport fork rejection envelope renders specific bilingual reasons through ForkErrorNotice", async () => {
+  const app = await open("./ForkRejectionProbe.tsx", {
+    platform: "macos",
+    width: 900,
+    height: 640,
+  });
+  await app.waitFor("id:probe.ready");
+  await app.waitFor("id:chat.fork.trigger.turn");
+
+  const cases = [
+    {
+      reason: "MODEL_CONTEXT_INCOMPATIBLE",
+      en: "The selected model's context window is too small for this conversation.",
+      zh: "当前模型的上下文窗口不足，无法承载此会话。",
+    },
+    {
+      reason: "ANCHOR_NOT_FOUND",
+      en: "The selected turn could not be found. Refresh and try again.",
+      zh: "未找到所选轮次，请刷新后重试。",
+    },
+    {
+      reason: "THREAD_ARCHIVED",
+      en: "This conversation is archived and cannot be modified.",
+      zh: "当前会话已归档，无法继续操作。",
+    },
+  ] as const;
+
+  for (const item of cases) {
+    await app.press("id:probe.locale.en");
+    await app.press(`id:probe.reason.${item.reason}`);
+    await app.press("id:chat.fork.trigger.turn");
+    await app.waitFor("id:chat.fork.errorBanner");
+    expect(app.count("id:chat.fork.unknownBanner")).toBe(0);
+    expect(app.accessibility("id:chat.fork.trigger.turn")?.disabled).toBe(false);
+
+    const enTexts = app.texts();
+    expect(enTexts.some((t) => t.includes("Could not fork conversation"))).toBe(true);
+    expect(enTexts.some((t) => t.includes(item.en))).toBe(true);
+    expect(enTexts.some((t) => t.includes("Could not complete this operation."))).toBe(false);
+    expect(enTexts.some((t) => t === item.reason)).toBe(false);
+
+    await app.press("id:probe.locale.zh");
+    await app.waitUntil(() => app.texts().some((t) => t.includes(item.zh)));
+    const zhTexts = app.texts();
+    expect(zhTexts.some((t) => t.includes("无法创建会话分支"))).toBe(true);
+    expect(zhTexts.some((t) => t.includes(item.zh))).toBe(true);
+    expect(zhTexts.some((t) => t.includes("未能完成此操作。"))).toBe(false);
+
+    await app.press("id:chat.fork.dismissError");
+    await app.waitUntil(() => app.count("id:chat.fork.errorBanner") === 0);
+  }
+});
+
+test("all public Host workbench rejection reasons localize specifically in en and zh-CN while unknown codes keep generic fallback", () => {
+  const publicReasons = [
+    "THREAD_ARCHIVED",
+    "MODEL_CONTEXT_INCOMPATIBLE",
+    "MODEL_MODALITY_INCOMPATIBLE",
+    "SOURCE_KIND_UNSUPPORTED",
+    "ANCHOR_NOT_FOUND",
+    "TURN_NOT_TERMINAL",
+    "HISTORY_UNRESOLVED",
+    "HISTORY_INTEGRITY",
+    "PROFILE_NOT_SUPPORTED",
+    "WORKSPACE_READ_UNAVAILABLE",
+    "STALE_SELECTION",
+    "SELECTION_TOO_LARGE",
+    "SIDE_POLICY_VIOLATION",
+    "MODEL_REASONING_EFFORT_UNSUPPORTED",
+    "INPUT_LIMIT_EXCEEDED",
+    "EXECUTION_CONFIGURATION_UNAVAILABLE",
+    "CREDENTIAL_UNAVAILABLE",
+    "MODEL_CREDENTIAL_UNAVAILABLE",
+    "UNSUPPORTED_PROFILE",
+    "TOOL_HOST_UNAVAILABLE",
+    "SERVICE_BUSY",
+    "PERMISSION_DENIED",
+  ] as const;
+
+  for (const code of publicReasons) {
+    const en = localizedStatus(code, "en");
+    const zh = localizedStatus(code, "zh-CN");
+    expect(en).not.toBe("Could not complete this operation.");
+    expect(en).not.toBe(code);
+    expect(zh).not.toBe("未能完成此操作。");
+    expect(zh).not.toBe(code);
+    expect(/[\u4e00-\u9fff]/.test(zh)).toBe(true);
+  }
+
+  expect(localizedStatus("UNRECOGNIZED_FUTURE_CODE", "en")).toBe("Could not complete this operation.");
+  expect(localizedStatus("UNRECOGNIZED_FUTURE_CODE", "zh-CN")).toBe("未能完成此操作。");
 });

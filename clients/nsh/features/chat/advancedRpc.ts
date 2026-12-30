@@ -36,7 +36,7 @@ export type ChatWrite =
   | ({ kind: "submit"; id: string; rating: Rating; reason: string } & FeedbackTarget);
 export type Result =
   | { status: "unknown" }
-  | { status: "rejected" }
+  | { status: "rejected"; message?: string; code?: string }
   | { status: "confirmed"; threadId: string; turnId?: string; feedback?: WorkbenchFeedbackDraft };
 const unknown: Result = { status: "unknown" };
 type Fields = Record<string, unknown>;
@@ -55,6 +55,9 @@ type Outcome = {
   method: string;
   status: string;
   accepted: boolean;
+  message?: string;
+  error?: string;
+  code?: string;
 };
 
 // 普通工作台入口直接转发这些 Host 方法，现有 Shell 类型尚未列入反馈、轨迹和无 context 回执。
@@ -96,7 +99,19 @@ function interpret(response: Response, owner: ChatOwner, write: ChatWrite, id: s
     response.submissionUnknown !== false
   )
     return unknown;
-  if (response.admissionState === "rejected") return { status: "rejected" };
+  if (response.admissionState === "rejected") {
+    const body = response.receipt;
+    const message =
+      (typeof body?.message === "string" && body.message.trim()) ||
+      (typeof body?.reason === "string" && body.reason.trim()) ||
+      undefined;
+    const code = typeof body?.code === "string" && body.code.trim() ? body.code.trim() : undefined;
+    return {
+      status: "rejected",
+      ...(message ? { message } : {}),
+      ...(code ? { code } : {}),
+    };
+  }
   const body = response.receipt;
   if (
     response.admissionState !== "accepted" ||
@@ -303,7 +318,18 @@ export function advancedRpc(host: ShellHostAdapter, owner: ChatOwner) {
         (write.kind === "fork" ? o.sourceThreadId !== threadId : o.threadId !== threadId)
       )
         return unknown;
-      if (o.status === "failed" && o.accepted === false) return { status: "rejected" };
+      if (o.status === "failed" && o.accepted === false) {
+        const message =
+          (typeof o.message === "string" && o.message.trim()) ||
+          (typeof o.error === "string" && o.error.trim()) ||
+          undefined;
+        const code = typeof o.code === "string" && o.code.trim() ? o.code.trim() : undefined;
+        return {
+          status: "rejected",
+          ...(message ? { message } : {}),
+          ...(code ? { code } : {}),
+        };
+      }
       if (
         o.status !== "completed" ||
         o.accepted !== true ||

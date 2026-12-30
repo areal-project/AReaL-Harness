@@ -14,6 +14,7 @@ import { promptText } from "../../features/chat/advancedProjection";
 import type { ShellHostAdapter } from "../../features/chat/types";
 import {
   ForkActionButton,
+  ForkErrorNotice,
   ForkUnknownNotice,
   InheritedTurnsHeader,
 } from "../../features/chat/ForkActionAndInheritedHeader";
@@ -357,7 +358,10 @@ function InteractiveAdvancedProbe(props: { mode: string }) {
           return { outcomes: {} };
         }
         const reqId = String((params.request as Record<string, unknown>).requestId ?? "");
-        const isFork = props.mode === "probe-fork-inherited";
+        const isFork =
+          props.mode === "probe-fork-inherited" ||
+          props.mode === "probe-fork-rejected" ||
+          props.mode === "probe-fork-unknown";
         const rpcMethod = isFork ? "areal/thread/fork" : "areal/turn/submit";
         const targetThread = isFork ? "forked-child-thread" : "thread";
         return {
@@ -409,6 +413,17 @@ function InteractiveAdvancedProbe(props: { mode: string }) {
         throw Error("transport lost");
       }
       if (method === "desktop.command" && params.command === "fork") {
+        if (props.mode === "probe-fork-rejected") {
+          throw Object.assign(new Error("COMMAND_FAILED"), {
+            code: "COMMAND_FAILED",
+            submissionUnknown: false,
+            commandId: options.commandId,
+            method: "desktop.command",
+          });
+        }
+        if (props.mode === "probe-fork-unknown") {
+          throw Error("fork transport lost");
+        }
         return {
           commandId: options.commandId,
           method: "desktop.command",
@@ -516,16 +531,24 @@ function InteractiveAdvancedProbe(props: { mode: string }) {
         </View>
       ) : null}
 
-      {props.mode === "probe-fork-inherited" ? (
+      {props.mode === "probe-fork-inherited" ||
+      props.mode === "probe-fork-rejected" ||
+      props.mode === "probe-fork-unknown" ? (
         <View style={{ gap: tokens.spacing.sm }}>
-          <InheritedTurnsHeader
-            turns={() => snap().history?.turns ?? []}
-            readState={() => snap().reads.history}
-            defaultExpanded
-          />
+          {props.mode === "probe-fork-inherited" ? (
+            <InheritedTurnsHeader
+              turns={() => snap().history?.turns ?? []}
+              readState={() => snap().reads.history}
+              defaultExpanded
+            />
+          ) : null}
           <ForkUnknownNotice
             snapshot={snap}
             onCheckStatus={() => void controller.check("fork")}
+          />
+          <ForkErrorNotice
+            snapshot={snap}
+            onDismiss={() => controller.dismissForkError()}
           />
           <ForkActionButton
             turnId="previous"
