@@ -29,9 +29,13 @@ test("narrow review keeps comments on the correct scope and hands the selected v
   await app.press("new");
   await app.type("id:review.comment.draft", "change this");
   await app.press("id:review.comment.save");
+  await app.press("id:review.scope.trigger");
+  await app.waitFor("id:review.scope.staged");
   await app.press("id:review.scope.staged");
   await app.waitFor("staged.ts +1 −1");
   expect(app.count("id:review.comment.send")).toBe(0);
+  await app.press("id:review.scope.trigger");
+  await app.waitFor("id:review.scope.unstaged");
   await app.press("id:review.scope.unstaged");
   await app.waitFor("change this");
   await app.press("id:review.comment.send");
@@ -49,6 +53,8 @@ test("Git buttons read back the new state and review after each confirmed operat
   expect(app.count("id:review.git.receipt")).toBe(0);
   await app.press("id:review.git.unstage");
   await app.waitFor("Unstaged all changes");
+  await app.press("id:review.scope.trigger");
+  await app.waitFor("id:review.scope.uncommitted");
   await app.press("id:review.scope.uncommitted");
   await app.waitFor("uncommitted.ts +1 −1");
   expect(app.count("id:review.git.receipt")).toBe(0);
@@ -62,8 +68,11 @@ test("Git buttons read back the new state and review after each confirmed operat
   expect(app.value("id:review.git.branch")).toBe("topic");
   await app.press("id:review.git.confirm");
   await app.waitFor("Pushed head-3 to origin/topic");
-  await app.press("Turn 1");
+  await app.press("id:review.scope.trigger");
+  await app.waitFor("id:review.scope.turn.original");
+  await app.press("id:review.scope.turn.original");
   await app.waitFor("original.ts +1 −1");
+  await app.waitFor("id:review.scope.backToUnstaged");
   expect(app.count("id:review.git.stage")).toBe(0);
 });
 

@@ -81,7 +81,57 @@ import {
 } from "../features/sidebar/index";
 import { windowChannel } from "../features/terminal/windowChannel";
 import { TerminalPane, type TerminalChannelLike } from "../features/terminal/TerminalPane";
-import { ReviewPane } from "../features/diff/Review";
+import { ReviewPane, type ReviewTurnSummary } from "../features/diff/Review";
+import { toolCategory } from "../features/chat/projection";
+import type { TimelineItem } from "../features/chat/types";
+
+function extractTurnPrompt(items?: readonly TimelineItem[]): string | undefined {
+  if (!items) return undefined;
+  for (const item of items) {
+    if (item.type !== "userMessage") continue;
+    const raw =
+      (typeof item.text === "string" && item.text.trim()) ||
+      (Array.isArray(item.content)
+        ? item.content
+            .map((part) => (typeof part === "string" ? part : part.text ?? ""))
+            .filter(Boolean)
+            .join(" ")
+            .trim()
+        : "");
+    if (raw) return raw.replace(/\s+/g, " ").slice(0, 80);
+  }
+  return undefined;
+}
+
+function summarizeTurnForReview(
+  turn: { id: string; items?: readonly TimelineItem[] },
+  number: number,
+): ReviewTurnSummary {
+  const items = turn.items;
+  const prompt = extractTurnPrompt(items);
+  if (!items) {
+    return { id: turn.id, number, prompt };
+  }
+  let mayHaveChanges = false;
+  for (const item of items) {
+    const toolName =
+      item.type === "historyDeferred" && item.originalType === "dynamicToolCall"
+        ? (typeof item.preview === "object" ? item.preview?.tool : undefined) ?? item.tool
+        : item.tool;
+    if (!toolName) continue;
+    const cat = toolCategory(toolName);
+    if (cat === "fileEdit" || cat === "command") {
+      mayHaveChanges = true;
+      break;
+    }
+  }
+  return {
+    id: turn.id,
+    number,
+    prompt,
+    hasChanges: mayHaveChanges ? undefined : false,
+  };
+}
 import { FilesPane } from "../features/files/FilesPane";
 import type {
   ExternalFileOps,
@@ -734,7 +784,7 @@ export function AppShell(props: AppShellProps) {
   const focusGuard = new WindowFocusGuard("main");
   const notifications = new NotificationDispatcher();
   const hostNoticeGate = createHostNoticeGate();
-  const turns = signal<string[]>([]);
+  const turns = signal<ReviewTurnSummary[]>([]);
   const anchors = new Map<string, Anchor>();
   let connection = "",
     generation = "";
@@ -2269,8 +2319,32 @@ export function AppShell(props: AppShellProps) {
             return;
           }
           for (const turn of event.patch?.turns ?? []) {
-            if (turn.head?.id === turn.id && !turns().includes(turn.id))
-              turns.set([turn.id, ...turns()]);
+            const list = turns();
+            const existingIdx = list.findIndex((entry) => entry.id === turn.id);
+            if (turn.head?.id === turn.id && existingIdx < 0) {
+              const summary = summarizeTurnForReview(
+                { id: turn.id, items: turn.items },
+                list.length + 1,
+              );
+              turns.set([summary, ...list]);
+            } else if (existingIdx >= 0 && Array.isArray(turn.items) && turn.items.length > 0) {
+              const prev = list[existingIdx];
+              const nextSummary = summarizeTurnForReview(
+                { id: turn.id, items: turn.items },
+                prev.number ?? list.length - existingIdx,
+              );
+              const merged: ReviewTurnSummary = {
+                ...prev,
+                prompt: prev.prompt ?? nextSummary.prompt,
+                hasChanges:
+                  prev.hasChanges === false && nextSummary.hasChanges === false
+                    ? false
+                    : undefined,
+              };
+              const copy = list.slice();
+              copy[existingIdx] = merged;
+              turns.set(copy);
+            }
           }
         });
       },
@@ -2287,8 +2361,11 @@ export function AppShell(props: AppShellProps) {
           const opened = await host.openThread(projectId, threadId, jump?.serviceGeneration ?? expectedGeneration);
           if (!disposed && active() === target) {
             // 绝不在 installSession 之前提前写入 openedThreadIdentity；必须由 ChatFeature.onSessionOpened 在安装成功后唯一登记。
-            const thread = opened.snapshot.thread as { turns?: Array<{ id: string }> };
-            turns.set((thread.turns ?? []).map((t) => t.id).reverse());
+            const thread = opened.snapshot.thread as {
+              turns?: Array<{ id: string; items?: TimelineItem[] }>;
+            };
+            const rawTurns = thread.turns ?? [];
+            turns.set(rawTurns.map((t, idx) => summarizeTurnForReview(t, idx + 1)).reverse());
           }
           return opened;
         } catch (error) {
