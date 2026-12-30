@@ -1440,7 +1440,10 @@ fn attempt_slot<'a>(value: &'a mut Value, slot: &str, id: &str) -> &'a mut Value
         &mut value[slot]
     }
 }
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "环境脚本按工作目录、操作身份和只读观察模式执行"
+)]
 async fn environment_attempt(
     host: &Rc<Host>,
     source: &str,

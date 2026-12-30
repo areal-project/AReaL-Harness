@@ -113,7 +113,6 @@ impl TailSignature {
 }
 
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub(crate) struct StoredBaseline {
     pub(crate) thread_id: String,
     pub(crate) session_id: String,
@@ -124,7 +123,6 @@ pub(crate) struct StoredBaseline {
     pub(crate) tail_signature: TailSignature,
     pub(crate) boundary: BaselineBoundary,
     pub(crate) payload: Value,
-    pub(crate) payload_bytes: usize,
 }
 
 #[derive(Default)]
@@ -154,13 +152,6 @@ impl MemBaselineCache {
             } else {
                 break;
             }
-        }
-    }
-    #[allow(dead_code)]
-    fn remove(&mut self, id: &str) {
-        self.entries.remove(id);
-        if let Some(pos) = self.order.iter().position(|key| key == id) {
-            self.order.remove(pos);
         }
     }
     fn clear(&mut self) {
@@ -480,7 +471,6 @@ fn query_row(connection: &Connection, thread_id: &str) -> Result<Option<StoredBa
         tail_signature,
         boundary,
         payload,
-        payload_bytes: payload_json.len(),
     }))
 }
 
@@ -624,7 +614,6 @@ impl BaselineStore {
             tail_signature: slice.tail_signature.clone(),
             boundary,
             payload,
-            payload_bytes: payload_json.len(),
         });
         let thread_id = slice.thread.id.clone();
         self.with_writer(root, |conn| {
@@ -641,22 +630,6 @@ impl BaselineStore {
                 .unwrap()
                 .insert(thread_id.clone(), stored.clone());
             Ok(true)
-        })
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn remove(&self, root: &Path, thread_id: &str) -> Result<()> {
-        let path = root.join("baselines").join("baseline.sqlite3");
-        if !path.exists() {
-            self.mem.lock().unwrap().remove(thread_id);
-            return Ok(());
-        }
-        self.with_writer(root, |conn| {
-            let tx = conn.transaction()?;
-            tx.execute("DELETE FROM baseline WHERE thread_id = ?1", [thread_id])?;
-            tx.commit()?;
-            self.mem.lock().unwrap().remove(thread_id);
-            Ok(())
         })
     }
 

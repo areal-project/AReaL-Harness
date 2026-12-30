@@ -195,7 +195,6 @@ impl Engine {
     }
 
     // TaskRun 的独立 Session 也需复用创建与回滚边界，预检不能延后到首个工具。
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn create_inner(
         self: &Arc<Self>,
         cwd: String,
@@ -209,7 +208,10 @@ impl Engine {
             .await
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "子线程可复用预留的线程槽和执行许可"
+    )]
     pub(crate) async fn create_inner_with_slots<'a>(
         self: &'a Arc<Self>,
         cwd: String,
@@ -408,7 +410,10 @@ impl Engine {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "准备阶段借用父线程并单独控制执行检查与取消"
+    )]
     async fn prepare_thread(
         self: &Arc<Self>,
         cwd: String,
@@ -983,7 +988,10 @@ impl Engine {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "子代理继承父轮次身份、模型轮数和执行策略"
+    )]
     async fn spawn_child_with_policy(
         self: &Arc<Self>,
         parent_id: &str,

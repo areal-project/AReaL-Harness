@@ -34,7 +34,7 @@ BOT_GATEWAY_ENV = "AREAL_DEFAULT_BOT_GATEWAY_URL"
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 # 按 (target_os, target_arch) 声明唯一规范构建配方，避免由宿主环境隐式决定缓存键。
-# Linux X64 已在 PR-3 原子升级到 cacheGeneration="v2" 并绑定 clang + mold 链接配方，与 PR-2 的 v1 非 mold 产物隔离。
+# Linux X64 的 v2 缓存键绑定 clang + mold，避免复用其他链接配方的产物。
 TARGET_PROFILES: dict[tuple[str, str], dict[str, Any]] = {
     ("Linux", "X64"): {
         "targetOs": "Linux",

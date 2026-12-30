@@ -200,7 +200,10 @@ pub fn rotate_attached_stdio_log(path: &Path, max_bytes: u64, backups: usize) ->
             return false;
         }
         let st = unsafe { stat.assume_init() };
-        #[allow(clippy::unnecessary_cast)]
+        #[expect(
+            clippy::unnecessary_cast,
+            reason = "libc 的设备号在 Darwin 为 i32，在 Linux 可为 u64"
+        )]
         {
             st.st_dev as u64 == target_meta.dev() && st.st_ino as u64 == target_meta.ino()
         }

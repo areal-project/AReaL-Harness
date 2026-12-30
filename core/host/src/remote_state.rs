@@ -412,7 +412,10 @@ impl RemoteState {
         )
         .await
     }
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "异步派发绑定连接代际、项目范围和授权代际"
+    )]
     pub(crate) async fn dispatch_async_fenced(
         &self,
         method: &str,
@@ -982,7 +985,10 @@ impl RemoteState {
             None,
         )
     }
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "凭据派发需区分注册状态、项目范围和授权代际"
+    )]
     fn dispatch_inner(
         &self,
         method: &str,

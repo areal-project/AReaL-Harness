@@ -567,7 +567,10 @@ fn serialized_entry(
 }
 
 impl Store {
-    #[allow(clippy::too_many_arguments)] // 观察外壳和显示模式共用既有分页器，避免复制游标与字节预算逻辑。
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "观察和显示模式共用分页游标及字节预算"
+    )]
     pub(crate) async fn own_history_page(
         &self,
         thread: Thread,
@@ -617,7 +620,10 @@ impl Store {
     }
 }
 
-#[allow(clippy::too_many_arguments)] // 实时观察与持久只读快照复用同一分页合同。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "实时观察与只读快照复用分页缓存和游标校验"
+)]
 pub(crate) fn page(
     root: &Path,
     thread: &Thread,
@@ -808,7 +814,6 @@ fn initial_bounds(root: &Path, thread: &Thread) -> crate::Result<(Option<String>
 }
 
 /// 生成与读取身份解耦的纯历史首屏投影（不含可复用 wire cursor、队列、审批或收据）。
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_baseline(
     root: &Path,
     thread: &Thread,
@@ -1124,7 +1129,10 @@ fn shrink_unsealed_prefix(
     true
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "归档遍历和热切片共享条数、字节及边界约束"
+)]
 fn assemble_page(
     root: &Path,
     thread: &Thread,

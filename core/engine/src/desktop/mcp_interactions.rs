@@ -393,7 +393,10 @@ impl Engine {
         }
         Ok(result)
     }
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "扩展调用按线程、服务器代际和请求标识关联回执"
+    )]
     async fn extension_tool_turn(
         self: &Arc<Self>,
         identity: String,

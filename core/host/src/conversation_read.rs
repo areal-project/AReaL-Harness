@@ -188,7 +188,10 @@ pub(super) enum OpenMode {
 impl ConversationReader {
     /// 统一会话打开入口：由 Host 原子决策 Cloud 连接与观察、本地实时读取或持久化快照回退，
     /// 并在单个端到端总预算内结算（严格小于客户端超时，避免超时后遗留孤立订阅）。
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "打开会话需同时校验项目代际、重连模式和云端授权"
+    )]
     pub(super) async fn open_auto(
         host: &std::rc::Rc<Host>,
         project: &str,
@@ -240,7 +243,10 @@ impl ConversationReader {
         })?
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "本地与云端读取共用项目代际和重连约束"
+    )]
     async fn open_auto_inner(
         host: &std::rc::Rc<Host>,
         project: &str,

@@ -406,7 +406,10 @@ impl NativeSession<'_> {
         }
         outcome
     }
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "创建流程同时绑定作用域、首条消息和命令摘要"
+    )]
     async fn create_session_inner(
         &self,
         project: &str,

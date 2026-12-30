@@ -1,4 +1,4 @@
-//! 与 Wave 1 导出器一致，签名字节不含 signature，发布固定值覆盖完整的规范描述符。
+//! 签名字节不含 signature，发布固定值覆盖完整的规范描述符。
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ring::signature;

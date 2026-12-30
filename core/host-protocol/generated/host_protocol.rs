@@ -2,7 +2,6 @@
 // Schema SHA-256: 351e024d4bbd443e3c7d76ce8ad0f986a2be553c6626e1958090e675628e164c
 // Structural types only; schema and runtime enforce scalar and semantic constraints.
 // Referenced private transport aliases retain JSON projections; their owning schemas remain exact.
-#![allow(dead_code)]
 
 pub const LOCAL_MAX_FRAME_BYTES: u64 = 1048576;
 pub const REMOTE_ACTIVE_DEVICE_CONNECTIONS: u64 = 2;

@@ -1,5 +1,4 @@
 // Resource reads share the same caller-owned MRTR transport as tool calls.
-#![allow(deprecated)]
 use crate::*;
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct ResourceUpdate {
@@ -220,6 +219,7 @@ impl McpServer {
             "MCP subscriptions unsupported"
         );
         ensure!(uri.len() <= 8192, "resource URI exceeds budget");
+        #[expect(deprecated, reason = "协商旧版 MCP 时仍须发送资源订阅协议请求")]
         self.request(
             ClientRequest::SubscribeRequest(SubscribeRequest::new(SubscribeRequestParams::new(
                 uri,
@@ -231,6 +231,7 @@ impl McpServer {
     }
     pub async fn unsubscribe(&self, uri: &str, cancel: CancellationToken) -> Result<()> {
         ensure!(uri.len() <= 8192, "resource URI exceeds budget");
+        #[expect(deprecated, reason = "协商旧版 MCP 时仍须发送资源订阅协议请求")]
         self.request(
             ClientRequest::UnsubscribeRequest(UnsubscribeRequest::new(
                 UnsubscribeRequestParams::new(uri),

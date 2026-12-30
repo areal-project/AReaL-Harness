@@ -21,7 +21,10 @@ pub fn command_environment(path: &OsStr) -> CommandEnvironment {
     } else {
         &[]
     };
-    #[allow(unused_mut)]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(unused_mut, reason = "仅 macOS 追加系统 TLS 资源")
+    )]
     let mut environment = project_environment(path, defaults, &crate::deployment_environment());
     // macOS 的 libcurl/LibreSSL 在 cargo 等程序启动时读取系统公共 TLS 配置。
     // 不能因此开放整个 /etc；与第三方前缀使用相同的逐项公共资源规则。

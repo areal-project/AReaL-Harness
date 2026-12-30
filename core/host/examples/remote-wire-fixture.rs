@@ -1,9 +1,8 @@
 //! 仅用于跨语言 wire 验收。身份从 stdin 读取，不接入生产 Host 或持久状态。
 // 只编译 wire 夹具使用的传输模块，未消费接口保留给生产 Gateway。
-#[allow(dead_code)]
 #[path = "../src/gateway/relay_codec.rs"]
 mod relay_codec;
-#[allow(dead_code)]
+#[expect(dead_code, reason = "协议夹具仅使用生产模块的部分接口")]
 #[path = "../src/gateway/wire.rs"]
 mod wire;
 

@@ -1134,7 +1134,10 @@ async fn poll_launcher_signal(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "监督循环同时借用两个子进程和两路退出信号"
+)]
 async fn supervise(
     args: &Args,
     binary: &Path,

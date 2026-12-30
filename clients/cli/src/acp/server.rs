@@ -2315,7 +2315,10 @@ fn handle_session_prompt(
     });
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "ACP 事件需按连接代际更新会话和反向请求队列"
+)]
 fn handle_core_event(
     sessions: &mut HashMap<String, SessionState>,
     pending_reverse: &mut HashMap<String, PendingReverseRequest>,
