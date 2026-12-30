@@ -18,6 +18,7 @@ pub(in crate::model) struct ChatDecoder {
     calls: std::collections::BTreeMap<u64, ToolCall>,
     pub(in crate::model) tool_bytes: usize,
     budget: ToolCallBudget,
+    gemini: Option<gemini::GeminiCalls>,
     event_number: u64,
     pub(in crate::model) reasoning_bytes: usize,
 }
@@ -32,6 +33,13 @@ impl ChatDecoder {
         Self {
             budget: ToolCallBudget::new(limits),
             ..Self::default()
+        }
+    }
+
+    pub(in crate::model) fn for_endpoint(limits: ToolCallLimits, endpoint: &str) -> Self {
+        Self {
+            gemini: gemini::official_chat(endpoint).then(gemini::GeminiCalls::default),
+            ..Self::new(limits)
         }
     }
 
@@ -63,6 +71,9 @@ impl ChatDecoder {
             }
         })?;
         let mut output = Vec::new();
+        if let Some(gemini) = &mut self.gemini {
+            gemini.complete(&self.calls, &mut output);
+        }
         output.extend(
             std::mem::take(&mut self.calls)
                 .into_values()
@@ -215,13 +226,21 @@ impl ChatDecoder {
                     anyhow::ensure!(!self.finished, "tool data after completion");
                 }
                 for (position, fragment) in calls.iter().enumerate() {
-                    let index = tool_index(
-                        fragment,
-                        self.event_number,
-                        choice_position,
-                        position,
-                        self.calls.len(),
-                    )?;
+                    let inferred = self
+                        .gemini
+                        .as_ref()
+                        .and_then(|_| gemini::GeminiCalls::infer_index(fragment, &self.calls));
+                    let index = if let Some(index) = inferred {
+                        index
+                    } else {
+                        tool_index(
+                            fragment,
+                            self.event_number,
+                            choice_position,
+                            position,
+                            self.calls.len(),
+                        )?
+                    };
                     if let Some(kind) = fragment["type"].as_str() {
                         anyhow::ensure!(kind == "function", "unsupported tool type");
                     }
@@ -236,6 +255,9 @@ impl ChatDecoder {
                         }
                     }
                     let existing = self.calls.get(&index);
+                    if let Some(gemini) = &mut self.gemini {
+                        gemini.observe(index, fragment, existing, &mut parts, &mut self.budget)?;
+                    }
                     if parts.iter().any(|part| !part.is_empty()) {
                         self.progress = true;
                     }
@@ -296,7 +318,9 @@ impl ChatDecoder {
                     bail!("model stopped with reason: {reason}");
                 }
                 anyhow::ensure!(
-                    reject || (reason == "tool_calls") != self.calls.is_empty(),
+                    reject
+                        || (reason == "tool_calls") != self.calls.is_empty()
+                        || (self.gemini.is_some() && reason == "stop"),
                     "tool calls and finish reason disagree"
                 );
                 let mut ids = std::collections::HashSet::new();
@@ -312,9 +336,14 @@ impl ChatDecoder {
                         !call.name.is_empty() && call.name.len() <= 128 && call.name.is_ascii(),
                         "invalid tool name"
                     );
-                    // A complete transport response can contain invalid model
-                    // arguments. The tool layer journals a rejected call and
-                    // lets the model correct it; no operation is submitted.
+                    // Gemini 的 stop 无法单独证明分片完整。其他供应商仍由工具层记录参数拒绝回执。
+                    if self.gemini.is_some() {
+                        anyhow::ensure!(
+                            serde_json::from_str::<Value>(&call.arguments)
+                                .is_ok_and(|args| args.is_object()),
+                            "invalid Gemini tool arguments"
+                        );
+                    }
                 }
                 self.finished = true;
             }

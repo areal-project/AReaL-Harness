@@ -443,3 +443,5 @@ fn clean_eof_does_not_hide_pending_error_after_finish() {
             .contains("streaming error")
     );
 }
+
+mod gemini;

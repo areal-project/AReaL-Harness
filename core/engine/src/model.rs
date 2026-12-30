@@ -20,6 +20,7 @@ mod capacity;
 pub(crate) use capacity::{RequestCapacity, RequestPhase};
 mod context_windows;
 pub(crate) use context_windows::{known_context_window, subscription_context_window};
+mod gemini;
 mod history_thinking;
 #[cfg(test)]
 mod prompt_cache_tests;
@@ -1801,7 +1802,9 @@ impl Model for HttpModel {
             return Err(error);
         }
         let decoder = match self.protocol {
-            ModelProtocol::ChatCompletions => Decoder::Chat(ChatDecoder::new(limits)),
+            ModelProtocol::ChatCompletions => {
+                Decoder::Chat(ChatDecoder::for_endpoint(limits, &self.endpoint))
+            }
             ModelProtocol::Responses => {
                 Decoder::Responses(ResponsesDecoder::with_retain_limit(limits, response_limit))
             }

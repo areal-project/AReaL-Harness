@@ -156,6 +156,7 @@ impl HttpModel {
         let mut media_budget = request_budget::MediaBudget::new(self.materialization_limit());
         match self.protocol {
             ModelProtocol::ChatCompletions => {
+                let gemini = gemini::official_chat(&self.endpoint);
                 let mut output: Vec<Value> = Vec::with_capacity(messages.len());
                 let mut system_text = Vec::new();
                 for message in messages {
@@ -203,6 +204,16 @@ impl HttpModel {
                                 .map(|mut call| {
                                     if let Some(object) = call.as_object_mut() {
                                         object.remove("_responsesItem");
+                                        if let Some(Value::Object(mut metadata)) =
+                                            object.remove("_gemini")
+                                            && gemini
+                                        {
+                                            for key in ["extra_content", "thought_signature"] {
+                                                if let Some(value) = metadata.remove(key) {
+                                                    object.insert(key.into(), value);
+                                                }
+                                            }
+                                        }
                                     }
                                     call
                                 })

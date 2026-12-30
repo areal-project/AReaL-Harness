@@ -159,13 +159,18 @@ impl ToolCallBudget {
             .into_iter()
             .try_fold(0usize, |sum, n| sum.checked_add(n))
             .context("tool byte count overflow")?;
+        self.reserve_bytes(bytes)?;
+        self.calls += usize::from(new_call);
+        Ok(())
+    }
+
+    pub(super) fn reserve_bytes(&mut self, bytes: usize) -> Result<()> {
         check(
             "buffer_bytes",
             self.bytes,
             bytes,
             self.limits.max_buffer_bytes,
         )?;
-        self.calls += usize::from(new_call);
         self.bytes += bytes;
         Ok(())
     }

@@ -700,6 +700,7 @@ fn replay<'a>(
     let mut native_completion = false;
     let mut visuals = Vec::new();
     let mut response_calls = BTreeMap::<String, Value>::new();
+    let mut gemini_calls = None;
     let canonical_messages: HashSet<_> = items
         .iter()
         .skip(start)
@@ -739,6 +740,7 @@ fn replay<'a>(
         ) {
             messages.append(&mut visuals);
             assistant_index = None;
+            gemini_calls = None;
         }
         let message = match item {
             Item::UserMessage { content, .. } => Message {
@@ -763,6 +765,10 @@ fn replay<'a>(
                 continue;
             }
             Item::ModelContext { value, .. } => {
+                if value["type"] == "gemini_tool_calls" {
+                    gemini_calls = value["calls"].as_object();
+                    continue;
+                }
                 if value["type"] == "areal_response_output" {
                     let output = value["items"]
                         .as_array()
@@ -895,6 +901,9 @@ fn replay<'a>(
                         && v["arguments"] == projected["function"]["arguments"]
                 }) {
                     projected["_responsesItem"] = original.clone();
+                }
+                if let Some(metadata) = gemini_calls.and_then(|calls| calls.get(call_id)) {
+                    projected["_gemini"] = metadata.clone();
                 }
                 messages[index].tool_calls.push(projected);
                 let mut content = Vec::new();
