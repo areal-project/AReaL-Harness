@@ -63,12 +63,9 @@ async function pages(owner: Owner, query: Call, turnId: string, itemId?: string)
   return JSON.parse(raw) as unknown;
 }
 
-export function detailReads(
-  owner: Owner,
-  query: Call,
-  fragment: SessionActions["fragment"],
-): Pick<SessionActions, "body" | "files" | "preview" | "decisionReceipt"> {
-  const { threadId, serviceGeneration, subscriptionId } = owner;
+// Trajectory reads can target a legacy source without switching the active chat subscription.
+export function previewReader(owner: Owner | Pick<Owner, "projectId" | "threadId" | "serviceGeneration" | "connectionId">, query: Call): SessionActions["preview"] {
+  const { threadId, serviceGeneration } = owner;
   const readPreview: SessionActions["preview"] = async ({ uri, artifact }) => {
     if (!/^areal:\/\/blob\/[a-f0-9]{64}$/.test(uri)) throw Error("Invalid blob URI");
     const chunks: string[] = [],
@@ -97,7 +94,7 @@ export function detailReads(
         offset,
         ...(artifact && {
           view: "conversation",
-          subscriptionId,
+          subscriptionId: "subscriptionId" in owner ? owner.subscriptionId : undefined,
           serviceGeneration,
           turnId: artifact.turnId,
           itemId: artifact.itemId,
@@ -106,6 +103,7 @@ export function detailReads(
         }),
       });
       if (artifact) {
+        if (!("subscriptionId" in owner)) throw Error("Subscription required");
         checkOwner(owner, r, true);
         if (
           r.view !== "conversation" ||
@@ -161,6 +159,17 @@ export function detailReads(
       if (offset === total) return { mimeType: mime, totalBytes: total, chunks };
     }
   };
+  return (target) => target.artifact
+    ? readPreview(target)
+    : downloadAttachment(owner.connectionId, () => readPreview(target));
+}
+
+export function detailReads(
+  owner: Owner,
+  query: Call,
+  fragment: SessionActions["fragment"],
+): Pick<SessionActions, "body" | "files" | "preview" | "decisionReceipt"> {
+  const { threadId } = owner;
   return {
     async body(turnId, item) {
       if (item.type !== "historyDeferred") throw Error("History cursor required");
@@ -259,11 +268,7 @@ export function detailReads(
         }),
       };
     },
-    preview(target) {
-      return target.artifact
-        ? readPreview(target)
-        : downloadAttachment(owner.connectionId, () => readPreview(target));
-    },
+    preview: previewReader(owner, query),
     async decisionReceipt(commandId, target) {
       const r = await query<{
         commandId: string;

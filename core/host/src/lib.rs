@@ -23,6 +23,8 @@ mod credential_io;
 #[cfg(target_os = "macos")]
 pub use credential_io::run as run_credential_io;
 pub mod diagnostics;
+mod domain_store;
+pub mod domains;
 mod fault_events;
 mod gateway;
 mod history_snapshot;
@@ -297,6 +299,14 @@ pub fn operation_offline(
         return Ok(Some(receipt));
     }
     remote_state::RemoteState::operation_offline(home, request_id)
+}
+
+/// Generates or `--check`-verifies deterministic per-domain TypeScript contracts (`G2`).
+pub fn sync_domain_contracts(
+    out_dir: &std::path::Path,
+    check_only: bool,
+) -> anyhow::Result<Vec<PathBuf>> {
+    domain_store::sync_domain_contracts_dir(domains::REGISTERED_DOMAINS, out_dir, check_only)
 }
 
 /// 探测只用于区分尚未发布和可启动，最终准入仍由 run 持锁完成。

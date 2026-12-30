@@ -57,6 +57,11 @@
       "styles": 17,
       "layoutNumbers": 17,
       "overlaps": 1
+    },
+    "trajectory": {
+      "styles": 1,
+      "layoutNumbers": 0,
+      "overlaps": 0
     }
   }
 }
