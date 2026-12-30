@@ -1,8 +1,18 @@
 //! 路由身份来自连接和 Core 回执。每个原生视图只允许绑定一个线程。
 use super::*;
+use crate::domains::nsh_browser::{Channel, View};
 use areal_protocol::host as protocol;
 use std::{cell::Cell, collections::BTreeSet};
 use tokio::sync::mpsc;
+
+pub(super) enum Transport {
+    V1(mpsc::Sender<Value>),
+    Nsh {
+        channel: Rc<Channel>,
+        view: Rc<View>,
+        acquire: tokio::sync::Mutex<()>,
+    },
+}
 
 type Key = (String, String, String);
 
@@ -16,6 +26,7 @@ pub(in crate::server) enum BrowserProvider {
 #[derive(Default)]
 pub(in crate::server) struct Router {
     mode: OnceCell<Option<protocol::BrowserProviderMode>>,
+    channels: RefCell<BTreeMap<String, (String, Rc<Channel>)>>,
     parents: RefCell<BTreeMap<String, u64>>,
     views: RefCell<BTreeMap<String, Rc<NativePage>>>,
     bindings: RefCell<BTreeMap<Key, BrowserProvider>>,
@@ -30,7 +41,7 @@ pub(in crate::server) struct NativePage {
     pub(super) project: String,
     pub(super) generation: u64,
     pub(super) capture: bool,
-    pub(super) events: mpsc::Sender<Value>,
+    pub(super) transport: Transport,
     focused: Cell<bool>,
     reserved: Cell<bool>,
     pub(super) revoked: Cell<bool>,
@@ -56,7 +67,14 @@ impl NativePage {
     }
 
     pub(in crate::server) fn alive(&self) -> bool {
-        self.focused.get() && !self.revoked.get() && !self.events.is_closed()
+        !self.revoked.get()
+            && match &self.transport {
+                Transport::V1(tx) => self.focused.get() && !tx.is_closed(),
+                Transport::Nsh { channel, .. } => channel.live(),
+            }
+    }
+    fn enabled(&self, router: &Router) -> bool {
+        matches!(self.transport, Transport::Nsh { .. }) || router.write_ready()
     }
 }
 
@@ -82,7 +100,7 @@ impl PendingPageBind {
         router.bindings.borrow_mut().entry(key).or_insert_with(|| {
             if let BrowserProvider::NativeWebView(page) = &self.provider {
                 if page.alive()
-                    && router.write_ready()
+                    && page.enabled(router)
                     && let Some(lease) = lease
                 {
                     page.lease.replace(Some(lease.into()));
@@ -156,7 +174,35 @@ impl Router {
         self.parents.borrow_mut().insert(id.into(), 0);
     }
 
+    pub fn channel(&self, connection: &str, parent: &str) -> Rc<Channel> {
+        let mut channels = self.channels.borrow_mut();
+        let (_, channel) = channels
+            .entry(connection.into())
+            .or_insert_with(|| (parent.into(), Channel::new(connection)));
+        channel.clone()
+    }
+    pub fn offers_nsh(&self, connection: &str) -> bool {
+        !self.disabled()
+            && !matches!(
+                self.mode.get(),
+                Some(Some(protocol::BrowserProviderMode::Value2))
+            )
+            && self
+                .channels
+                .borrow()
+                .get(connection)
+                .is_some_and(|(_, c)| c.live())
+    }
+
     pub fn disconnect(&self, id: &str) {
+        self.channels.borrow_mut().retain(|ws, (parent, c)| {
+            if ws == id || parent == id {
+                c.close();
+                false
+            } else {
+                true
+            }
+        });
         self.parents.borrow_mut().remove(id);
         self.views.borrow_mut().retain(|_, p| {
             if p.connection == id || p.parent == id {
@@ -169,6 +215,13 @@ impl Router {
     }
 
     pub fn revoke_lease(&self, lease: &str) {
+        for provider in self.bindings.borrow().values() {
+            if let BrowserProvider::NativeWebView(page) = provider
+                && page.lease.borrow().as_deref() == Some(lease)
+            {
+                page.revoke();
+            }
+        }
         for page in self.views.borrow().values() {
             if page.lease.borrow().as_deref() == Some(lease) {
                 page.revoke();
@@ -236,7 +289,7 @@ impl Router {
                     project: r.project_id,
                     generation: view,
                     capture: r.capture_granted,
-                    events: events.clone(),
+                    transport: Transport::V1(events.clone()),
                     focused: Cell::new(false),
                     reserved: Cell::new(false),
                     revoked: Cell::new(false),
@@ -306,11 +359,43 @@ impl Router {
                 && page.alive()
             {
                 ensure!(
-                    page.parent == connection && self.write_ready(),
+                    page.parent == connection && page.enabled(self),
                     "STALE_EPOCH"
                 );
             }
             return Ok(provider);
+        }
+        if self.offers_nsh(connection) {
+            let channel = self.channels.borrow()[connection].1.clone();
+            let view = Rc::new(View::default());
+            let page = uuid();
+            channel
+                .views
+                .borrow_mut()
+                .insert(page.clone(), Rc::downgrade(&view));
+            return Ok(NativeWebView(Rc::new(NativePage {
+                connection: connection.into(),
+                parent: connection.into(),
+                project: project.into(),
+                page,
+                transport: Transport::Nsh {
+                    channel,
+                    view,
+                    acquire: Default::default(),
+                },
+                generation: 0,
+                capture: false,
+                focused: Cell::new(false),
+                reserved: Cell::new(false),
+                revoked: Cell::new(false),
+                lease: Default::default(),
+                origin: Default::default(),
+                epoch: Default::default(),
+                document: Default::default(),
+                plan: Default::default(),
+                snapshot: Default::default(),
+                inflight: Default::default(),
+            })));
         }
         if self.write_ready()
             && !matches!(
@@ -341,7 +426,7 @@ impl Router {
     ) -> Result<PendingPageBind> {
         if let BrowserProvider::NativeWebView(page) = &provider {
             ensure!(
-                self.write_ready()
+                page.enabled(self)
                     && page.alive()
                     && page.project == project
                     && !page.reserved.get()
@@ -401,7 +486,7 @@ impl BrowserService {
     pub fn check_provider(&self, project: &str, provider: &BrowserProvider) -> Result<()> {
         match provider {
             BrowserProvider::NativeWebView(p) => ensure!(
-                self.router.write_ready() && p.project == project && p.alive(),
+                p.enabled(&self.router) && p.project == project && p.alive(),
                 "STALE_EPOCH"
             ),
             BrowserProvider::HostChromium => {

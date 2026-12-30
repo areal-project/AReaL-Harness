@@ -1910,15 +1910,19 @@ async fn connection(
                                                         && desktop_ticket.as_ref().is_some_and(|t| {
                                                             t.local_desktop(&host) && t.bound(&host, &connection)
                                                         });
-                                                    let executed = local
-                                                        .domain_request(
-                                                            resolved,
-                                                            loopback_surface,
-                                                            !writable,
-                                                            native_live,
-                                                            &watches,
-                                                        )
-                                                        .await;
+                                                    // Only the WS that consumed this native desktop ticket can
+                                                    // provide pages. Never accept a parent identifier on the wire.
+                                                    let channel = match desktop_ticket.as_ref().map(|ticket| &ticket.kind) {
+                                                        Some(DesktopTicketKind::Native { parent, desktop: true })
+                                                            if native_live && surface_v2 && writable
+                                                                && host.gateway.workbench.desktop.parent(parent)
+                                                                && matches!(&resolved.target, crate::domains::DomainCallTarget::Method(spec) if spec.domain=="nsh_browser")
+                                                            => Some(host.browsers().router.channel(&connection,parent)),
+                                                        _ => None,
+                                                    };
+                                                    let executed = crate::domains::nsh_browser::CHANNEL.scope(channel,
+                                                        local.domain_request(resolved,loopback_surface,!writable,native_live,&watches)
+                                                    ).await;
                                                     match executed.payload {
                                                         Ok(res) => json!({"version":VERSION,"id":executed.id,"result":res}),
                                                         Err(err) => json!({"version":VERSION,"id":executed.id,"error":err}),
