@@ -129,6 +129,8 @@ export function ModelsPage(props: {
 
   const probeStatus = signal("");
   const probing = signal(false);
+  let selectionEpoch = 0;
+  let probeEpoch = 0;
   const discovering = signal(false);
   const discoveredResult = signal<{
     models: string[];
@@ -237,6 +239,9 @@ export function ModelsPage(props: {
       nextTarget.sourceId !== controller.target.sourceId ||
       nextTarget.projectId !== controller.target.projectId
     ) {
+      selectionEpoch += 1;
+      probeEpoch += 1;
+      probing.set(false);
       clearTransientSecret();
       invalidateDiscovery();
       unsubscribeCtrl();
@@ -269,7 +274,7 @@ export function ModelsPage(props: {
         }
       } else if (curSel?.kind === "provider") {
         const refreshed = st.data.find((p) => p.id === curSel.id);
-        if (refreshed && (!editor || !editor.dirty)) {
+        if (refreshed && (!editor || (!editor.dirty && secretInput().length === 0))) {
           openProviderEditor(refreshed, st.revision, false, configureExpanded());
         }
       }
@@ -417,14 +422,24 @@ export function ModelsPage(props: {
     );
   };
 
-  const saveCurrentProvider = async (keepConfigure = false): Promise<boolean> => {
+  type SaveProviderResult =
+    | { ok: false }
+    | { ok: true; providerId: string; controller: ModelsController; selectionEpoch: number };
+
+  const saveCurrentProvider = async (keepConfigure = false): Promise<SaveProviderResult> => {
     hidePreview();
     const st = currentStatus();
-    if (!editor || !st?.revision || !canFullCrud() || conflictsWithDefault(editor, st)) return false;
+    if (!editor || !st?.revision || !canFullCrud() || conflictsWithDefault(editor, st)) {
+      return { ok: false };
+    }
+    const startController = controller;
+    const startSelectionEpoch = selectionEpoch;
+    const savedEditor = editor;
     const auth = editor.authentication;
     const rawKey = secretInput().trim();
     const draftId = editor.draft.id;
     const draftName = editor.draft.name;
+    let savedProviderId = draftId;
     const payload: Extract<WorkbenchProviderCommandParams, { operation: "save" | "saveAndApply" }> = {
       operation: "save",
       expectedRevision: editor.expectedRevision,
@@ -433,18 +448,24 @@ export function ModelsPage(props: {
       ...(auth === "apiKey" && rawKey ? { apiKey: rawKey } : {}),
     };
     const target = controller.target;
-    return runProviderCommand(payload, tr("Provider saved."), async (res) => {
+    const ok = await runProviderCommand(payload, tr("Provider saved."), async (res) => {
       const updated = res as WorkbenchProviderStatus;
-      clearTransientSecret();
-      if (target !== controller.target) return;
+      if (target !== controller.target || startController !== controller) return;
+      savedProviderId = draftId ?? updated.data.find((p) => p.name === draftName)?.id;
       savedNotice.set(providerApplyNotice(updated, target.projectId));
-      const targetId = draftId ?? updated.data.find((p) => p.name === draftName)?.id;
-      editor = null;
-      await load(false);
-      if (targetId && currentStatus()) {
-        const found = currentStatus()!.data.find((p) => p.id === targetId);
-        if (found) openProviderEditor(found, currentStatus()!.revision, false, keepConfigure);
+      const sameDraft =
+        editor === savedEditor &&
+        startSelectionEpoch === selectionEpoch &&
+        secretInput().trim() === rawKey;
+      if (sameDraft) {
+        clearTransientSecret();
+        editor = null;
+        if (keepConfigure) configureExpanded.set(true);
+        if (!draftId && savedProviderId && activeSelection()?.kind === "new") {
+          activeSelection.set({ kind: "provider", id: savedProviderId });
+        }
       }
+      await load(false);
       props.ctx.onModelsChanged?.();
       if (props.ctx.onRefreshShell) {
         try {
@@ -454,48 +475,101 @@ export function ModelsPage(props: {
         }
       }
     });
+    if (!ok || !savedProviderId) return { ok: false };
+    return {
+      ok: true,
+      providerId: savedProviderId,
+      controller: startController,
+      selectionEpoch: startSelectionEpoch,
+    };
   };
 
-  const handleProbe = async () => {
-    if (!editor || editor.dirty || probing() || isControllerLocked()) return;
+  const handleProbe = async (bound?: {
+    providerId: string;
+    ownerController: ModelsController;
+    expectedSelectionEpoch: number;
+  }) => {
+    if (!editor || editor.dirty || secretInput().length > 0 || probing() || isControllerLocked()) {
+      return;
+    }
     const owner = editor;
+    const ownerController = bound?.ownerController ?? controller;
+    const ownerSelectionEpoch = bound?.expectedSelectionEpoch ?? selectionEpoch;
     const sel = activeSelection();
     if (!sel || sel.kind !== "provider") {
-      editorError.set(tr("Save the provider first before running a connection probe."));
+      if (!bound) editorError.set(tr("Save the provider first before running a connection probe."));
+      return;
+    }
+    const targetProviderId = bound?.providerId ?? sel.id;
+    if (
+      ownerController !== controller ||
+      ownerSelectionEpoch !== selectionEpoch ||
+      sel.id !== targetProviderId ||
+      owner.draft.id !== targetProviderId
+    ) {
       return;
     }
     const probeModel =
-      editor.draft.models.find((m) => m.enabled !== false)?.id ?? editor.draft.models[0]?.id;
+      owner.draft.models.find((m) => m.enabled !== false)?.id ?? owner.draft.models[0]?.id;
     if (!probeModel) {
       editorError.set(tr("Add at least one model to test connection."));
       return;
     }
+    const myProbeEpoch = ++probeEpoch;
+    const isStillCurrent = () => {
+      const currentSel = activeSelection();
+      return (
+        !disposed &&
+        myProbeEpoch === probeEpoch &&
+        ownerController === controller &&
+        ownerSelectionEpoch === selectionEpoch &&
+        owner === editor &&
+        !owner.dirty &&
+        secretInput().length === 0 &&
+        currentSel?.kind === "provider" &&
+        currentSel.id === targetProviderId
+      );
+    };
     probing.set(true);
     editorError.set("");
     probeStatus.set("");
     errorText.set("");
     try {
-      const res = await controller.command({
+      const res = await ownerController.command({
         operation: "probe",
-        id: sel.id,
+        id: targetProviderId,
         model: probeModel,
       });
-      if (!disposed && owner === editor && !owner.dirty) {
+      if (isStillCurrent()) {
         const route = res.networkRoute === "proxy" ? tr("via proxy") : tr("direct");
         probeStatus.set(tr("Connected ({0}) · {1}", route, probeModel));
       }
     } catch (error) {
-      if (!disposed && owner === editor && !owner.dirty) editorError.set(errMsg(error));
+      if (isStillCurrent()) editorError.set(errMsg(error));
     } finally {
-      if (!disposed) probing.set(false);
+      if (!disposed && myProbeEpoch === probeEpoch) probing.set(false);
     }
   };
 
   const handleSaveAndTest = async () => {
-    const ok = await saveCurrentProvider(true);
-    if (ok && !disposed) {
-      await handleProbe();
+    const saved = await saveCurrentProvider(true);
+    if (
+      !saved.ok ||
+      disposed ||
+      saved.controller !== controller ||
+      saved.selectionEpoch !== selectionEpoch
+    ) {
+      return;
     }
+    const sel = activeSelection();
+    if (!sel || sel.kind !== "provider" || sel.id !== saved.providerId) {
+      return;
+    }
+    await handleProbe({
+      providerId: saved.providerId,
+      ownerController: saved.controller,
+      expectedSelectionEpoch: saved.selectionEpoch,
+    });
   };
 
   const handleDiscover = async () => {
@@ -610,6 +684,9 @@ export function ModelsPage(props: {
   };
 
   const applySwitch = (next: SwitchTarget) => {
+    selectionEpoch += 1;
+    probeEpoch += 1;
+    probing.set(false);
     const st = currentStatus();
     templatePickerOpen.set(false);
     clearTransientSecret();

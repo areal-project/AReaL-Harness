@@ -144,3 +144,65 @@ test("R2 ChatGPT subscriptions row uses the OpenAI image", async () => {
   await app.waitFor(id("chatgptEntry"));
   expect(app.layout(id("chatgptEntry") + " >> " + id("openaiMark"))?.width).toBe(16);
 });
+
+test("delayed refresh after instant model toggle preserves replacement API key and unsaved connection edits", async () => {
+  const app = await settings();
+  await app.waitFor(id("configure"));
+  await app.press(id("configure"));
+  await app.waitFor(id("editor.apiKey"));
+
+  // Ordering 1: replacement key entered before toggle prevents auto-save write.
+  await app.type(id("editor.apiKey"), "replacement");
+  await app.waitFor(id("dirtyBadge"));
+  await app.press(id("modelToggle.gpt-5.4-mini"));
+  expect(app.texts()).toContain("ops");
+  expect(app.texts()).not.toContain("ops save");
+  expect(app.value(id("editor.apiKey"))).toBe("replacement");
+  await app.press(id("discard"));
+  await app.waitUntil(() => !app.count(id("dirtyBadge")));
+
+  // Ordering 2: delayed project.models after instant toggle must not overwrite newer draft edits.
+  await app.press("id:holdProjectModels");
+  await app.press(id("modelToggle.gpt-5.4-mini"));
+  await app.waitFor("project-models-held");
+  await app.type(id("editor.apiKey"), "replacement");
+  await app.type(id("editor.name"), " Pro");
+  await app.waitFor(id("dirtyBadge"));
+  expect(app.value(id("editor.apiKey"))).toBe("replacement");
+  await app.press("id:releaseProjectModels");
+  await app.waitFor("project-models-released");
+  expect(app.value(id("editor.apiKey"))).toBe("replacement");
+  expect(app.value(id("editor.name"))).toContain(" Pro");
+  expect(app.count(id("dirtyBadge"))).toBe(1);
+
+  // Preserved draft saves cleanly on the refreshed revision.
+  await app.waitUntil(() => !app.accessibility(id("saveProvider"))?.disabled);
+  await app.press(id("saveProvider"));
+  await app.waitFor("ops save save");
+});
+
+test("Save & Test cancels probe when switching provider while save refresh is in-flight", async () => {
+  const app = await settings();
+  await app.waitFor(id("configure"));
+  await app.press(id("configure"));
+  await app.waitFor(id("editor.name"));
+  await app.type(id("editor.name"), " Pro");
+  await app.waitFor(id("dirtyBadge"));
+
+  await app.press("id:holdShellRefresh");
+  await app.press(id("probe"));
+  await app.waitFor("shell-refresh-held");
+
+  // Switch to another provider via the enabled header while shell refresh is in-flight.
+  await app.press(id("provider.anthropic"));
+  await app.waitFor(id("modelRow.claude-sonnet-4"));
+
+  await app.press("id:releaseShellRefresh");
+  await app.waitFor("shell-refresh-released");
+  await app.waitUntil(() => !app.accessibility(id("refresh"))?.disabled);
+
+  expect(app.texts()).toContain("ops save");
+  expect(app.texts()).not.toContain("ops save probe");
+  expect(app.texts("id:probeTargets")).toEqual(["probed:"]);
+  expect(app.count(id("probeResult"))).toBe(0);
+});
