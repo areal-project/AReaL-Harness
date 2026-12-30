@@ -12,7 +12,7 @@ import {
   verifyBrowserPins,
   verifyDescriptor,
 } from "../clients/gui/scripts/browser-runtime.mts";
-import { cloneTree, sha } from "./nsh-local-cache.mjs";
+import { bundledInputHashes, cloneTree, sha } from "./nsh-local-cache.mjs";
 import { signCore, signBrowser } from "./package-nsh-local.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -57,9 +57,7 @@ function bundledInputs() {
     worker: join(automation, "dist/modeBWorker.cjs"),
     provider: join(automation, "dist/modeBProvider.cjs"),
   };
-  return Object.fromEntries(
-    Object.entries(paths).map(([key, path]) => [key, fs.existsSync(path) ? fileSha(path) : null]),
-  );
+  return bundledInputHashes(paths, library);
 }
 
 export async function buildResources({

@@ -3,7 +3,14 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { cloneTree, layerKeys, sha, snapshot, useLayer, withLock } from "./nsh-local-cache.mjs";
+import {
+  cloneTree,
+  layerKeys,
+  sha,
+  stageLongbridge,
+  useLayer,
+  withLock,
+} from "./nsh-local-cache.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const nsh = "clients/nsh/scripts/nsh.sh";
@@ -19,13 +26,13 @@ function prepareHome(env) {
   // --stage-home only accepts a new private directory outside the checkout.
   const fresh = fs.mkdtempSync(join(tmpdir(), "nsh-longbridge-"));
   try {
-    stageLongbridge(env, fresh);
+    prepareLongbridge(env, fresh);
   } finally {
     remove(fresh);
   }
 }
 
-function stageLongbridge(env, fresh) {
+function prepareLongbridge(env, fresh) {
   // Let NSH retarget the upstream requirement itself. Otherwise it skips app-crates
   // generation and the two paths to areal-mode-a collide in Cargo.lock.
   run({ ...env, NSH_HOME: fresh }, nsh, "prepare-longbridge", "--stage-home");
@@ -48,10 +55,7 @@ function stageLongbridge(env, fresh) {
     fs.realpathSync(dirname(dest)).startsWith(fs.realpathSync(env.NSH_HOME) + "/"),
     "unsafe NSH module path",
   );
-  if (fs.existsSync(dest) && JSON.stringify(snapshot(src)) === JSON.stringify(snapshot(dest)))
-    return;
-  remove(dest);
-  fs.cpSync(src, dest, { recursive: true });
+  stageLongbridge(src, dest);
 }
 
 async function shellLayer(dir, digest, noCache, env, stage, name, validate) {

@@ -272,6 +272,7 @@ async function cli() {
   const mode = positionals[0] ?? (args.verify ? "verify" : "assemble");
   assert(positionals.length <= 1, "unexpected arguments");
   if (["build", "fast-pack"].includes(mode)) {
+    assert(!args.verify, "invalid mode");
     args.build = true;
     assert(!args["skip-browser"], "build requires a pinned external or bundled browser");
     assert(args["sign-identity"] || process.env.NSH_HELPER_IDENTITY, "expected --sign-identity");

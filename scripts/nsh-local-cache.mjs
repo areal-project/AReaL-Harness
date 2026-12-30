@@ -2,12 +2,20 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 export const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const hash = (obj) => sha(JSON.stringify(obj));
 const exists = (path) => fs.lstatSync(path, { throwIfNoEntry: false });
 const remove = (path) => fs.rmSync(path, { recursive: true, force: true });
+
+export function bundledInputHashes(paths, library) {
+  const pins = {};
+  for (const [name, path] of Object.entries(paths))
+    pins[name] = fs.existsSync(path) ? sha(fs.readFileSync(path)) : null;
+  // The worker imports this tree at runtime. It can drift independently of the five pins.
+  return { ...pins, playwrightCore: hash(snapshot(library)) };
+}
 
 export function layerKeys(root, paths, inputs) {
   const shell = [],
@@ -87,8 +95,23 @@ export function layerKeys(root, paths, inputs) {
     if (path === "clients/gui/scripts/macos-signing-paths.mjs") targets.push(core, browser);
     if (
       inputs.bundled &&
-      (under("packages/browser-automation", "runtime/exec-native") ||
-        ["clients/gui/scripts/browser-jit.plist", "Cargo.lock"].includes(path))
+      (under(
+        "packages/browser-automation",
+        "runtime/exec-native",
+        "runtime/host-tools",
+        "runtime/protocol",
+        "runtime/supervisor",
+        ".cargo",
+        "clients/gui/patches",
+      ) ||
+        [
+          "clients/gui/scripts/browser-jit.plist",
+          "Cargo.lock",
+          "Cargo.toml",
+          "rust-toolchain.toml",
+          "clients/gui/pnpm-lock.yaml",
+          "clients/gui/pnpm-workspace.yaml",
+        ].includes(path))
     )
       targets.push(browser);
     if (!targets.length) continue;
@@ -116,7 +139,7 @@ export function layerKeys(root, paths, inputs) {
     "nsh-shell": hash([shell, arch, cli, nativeRust, flags, lsEnv]),
     "areal-core": hash([core, arch, rust, flags, identity, revision, host]),
     "areal-gui": hash([gui, node]),
-    "areal-browser": hash([browser, pins, inputs.bundled && identity]),
+    "areal-browser": hash([browser, pins, inputs.bundled && [identity, arch, rust, flags]]),
   };
 }
 
@@ -182,14 +205,48 @@ export function snapshot(root) {
   return rows;
 }
 
+// All callers hold the cache lock, so temporary directories can only be abandoned.
+function cleanInterrupted(dir) {
+  for (const name of fs.readdirSync(dir)) {
+    if (/^\.(building|trash)-[A-Za-z0-9]{6}$/.test(name)) remove(join(dir, name));
+  }
+}
+
+function discard(old) {
+  const trash = fs.mkdtempSync(join(dirname(old), ".trash-"));
+  fs.renameSync(old, join(trash, "old"));
+  remove(trash);
+}
+
+export function stageLongbridge(src, dest, run = execFileSync) {
+  const dir = dirname(dest);
+  cleanInterrupted(dir);
+  const expected = hash(snapshot(src));
+  if (exists(dest)?.isDirectory()) {
+    try {
+      if (hash(snapshot(dest)) === expected) return;
+    } catch {
+      // An interrupted or unsafe cached module is a miss.
+    }
+  }
+  const stage = fs.mkdtempSync(join(dir, ".building-"));
+  try {
+    const output = join(stage, "payload");
+    // Preserve modes even when the source was prepared under a different umask.
+    run("/bin/cp", ["-pR", src, output]);
+    assert.equal(hash(snapshot(output)), expected, "Longbridge staging mismatch");
+    if (exists(dest)) discard(dest);
+    fs.renameSync(output, dest);
+  } finally {
+    remove(stage);
+  }
+}
+
 export async function useLayer(dir, digest, noCache, build, finalDigest = () => digest) {
   assert(/^[a-f0-9]{64}$/.test(digest));
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   assert(fs.lstatSync(dir).isDirectory());
-  // All callers hold the cache lock, so temporary directories can only be abandoned.
-  for (const name of fs.readdirSync(dir)) {
-    if (/^\.(building|trash)-[A-Za-z0-9]{6}$/.test(name)) remove(join(dir, name));
-  }
+  cleanInterrupted(dir);
   let entry = join(dir, digest);
   const ready = join(entry, ".ready.json");
   let hit = false;
@@ -203,11 +260,6 @@ export async function useLayer(dir, digest, noCache, build, finalDigest = () => 
       /* A malformed or incomplete generation is a cache miss. */
     }
   }
-  const discard = (old) => {
-    const trash = fs.mkdtempSync(join(dir, ".trash-"));
-    fs.renameSync(old, join(trash, "old"));
-    remove(trash);
-  };
   if (!hit) {
     const stage = fs.mkdtempSync(join(dir, ".building-"));
     try {
