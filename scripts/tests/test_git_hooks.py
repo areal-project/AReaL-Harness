@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -501,6 +502,9 @@ class GitHooks(unittest.TestCase):
         # 改动时：完整回执命中，逐一移除任一新增 Option A 检查 ID 均必须拒绝复用并回落到 check-changed。
         import importlib.util
 
+        self.enterContext(patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}))
+        self.env["CI"] = ""
+        self.env["GITHUB_ACTIONS"] = ""
         self.env["PYTHONDONTWRITEBYTECODE"] = "1"
         for rel in (
             "scripts/check-changed.py",
