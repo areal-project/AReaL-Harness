@@ -8,9 +8,11 @@ export type PickCitation = {
   snippet: string;
   rules: Record<string, string>[];
 };
+export type CookieImportStatus = "ok" | "denied" | "busy" | "unsupported" | "cancelled";
 export type BrowserCommand =
   | { op: "agent"; command: BrowserRequest | { op: "pick"; origin: string; docEpoch: number } }
   | { op: "state" | "back" | "forward" | "stop" | "reload" | "external" | "inspect" }
+  | { op: "importChromeCookies"; expectedDocEpoch: number; expectedOrigin: string }
   | { op: "navigate"; url: string }
   | { op: "park"; hidden: boolean }
   | { op: "clearSiteData"; scope: "domain" | "all" }
@@ -37,13 +39,22 @@ export type BrowserState = {
   onNewWindow?: string;
   dialog?: { kind: "alert" | "confirm" | "prompt"; message: string; initial: string };
 };
+export type BrowserCommandReply = BrowserState & {
+  value?: unknown;
+  png?: string;
+  citation?: PickCitation;
+  result?: Partial<BrowserReply>;
+  phase?: string;
+  code?: string;
+  status?: CookieImportStatus;
+  written?: number;
+  skipped?: number;
+  failed?: number;
+};
 export interface BrowserPort {
   register(view: ViewIdentity, ephemeral: boolean): void;
   release(view: ViewIdentity): void;
-  send(
-    view: ViewIdentity,
-    command: BrowserCommand,
-  ): Promise<BrowserState & { value?: unknown; png?: string; citation?: PickCitation; result?: Partial<BrowserReply>; phase?: string; code?: string }>;
+  send(view: ViewIdentity, command: BrowserCommand): Promise<BrowserCommandReply>;
 }
 
 let request = 0;
@@ -60,14 +71,14 @@ export const nativeBrowserPort: BrowserPort = {
   release(view) {
     SessionBridge.browserReleaseSlot(view.slotToken, view.viewGen);
   },
-  async send(view, command) {
+  async send(view, command): Promise<BrowserCommandReply> {
     const reply = JSON.parse(
       await SessionBridge.browserSlotCommand(
         JSON.stringify({
           slotToken: view.slotToken,
           expectedViewGen: view.viewGen,
           requestId: String(++request),
-          timeoutMs: 10000,
+          timeoutMs: command.op === "importChromeCookies" ? 30000 : 10000,
           ...command,
         }),
       ),

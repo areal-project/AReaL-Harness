@@ -66,6 +66,100 @@ test("Per-thread persistence store survives component unmount during delayed loa
   expect(saved.attachments.length).toBe(1);
 });
 
+test("Browser discloses shared sign-ins and keeps shared data controls out of incognito", async () => {
+  const app = await open("./visual/ProdChatApp.tsx", {
+    platform: "macos",
+    width: 1120,
+    height: 740,
+    host: { params: { browserFixture: true } },
+  });
+  await app.waitFor("id:chat.turn/turn-1/a1");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
+  const shared = "Regular tabs share sign-in cookies across all NSH projects.";
+  await app.waitFor(shared);
+  await app.type("id:browser.url", ":5173");
+  await app.submit("id:browser.url");
+  await app.waitFor("AReaL Local Fixture");
+  expect(app.count("id:browser.profileNotice")).toBe(0);
+  await app.press("id:browser.clear");
+  await app.waitFor("Clearing site data can sign you out across all NSH projects.");
+  await app.press("id:browser.add");
+  await app.waitFor(shared);
+  await app.press("id:browser.private");
+  await app.waitFor("This incognito tab keeps its cookies separate.");
+  expect(app.enabled("id:browser.clear")).toBe(false);
+  expect(app.texts().includes(shared)).toBe(false);
+  await app.press("id:browser.add");
+  await app.press("id:browser.new");
+  await app.waitFor(shared);
+  expect(app.enabled("id:browser.clear")).toBe(true);
+});
+
+test("Browser toolbar imports site cookies with shared-profile disclosure and disables import on blank or incognito tabs", async () => {
+  const app = await open("./visual/ProdChatApp.tsx", {
+    platform: "macos",
+    width: 1120,
+    height: 740,
+    host: { params: { browserFixture: true } },
+  });
+  await app.waitFor("id:chat.turn/turn-1/a1");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
+  await app.waitFor("id:browser.toolbar");
+  // Blank persistent tab: import is disabled.
+  expect(app.enabled("id:browser.importCookies")).toBe(false);
+
+  // Navigate to a valid http URL: import becomes enabled and shows shared-profile status.
+  await app.type("id:browser.url", ":5173");
+  await app.submit("id:browser.url");
+  await app.waitFor("AReaL Local Fixture");
+  expect(app.enabled("id:browser.importCookies")).toBe(true);
+  await app.press("id:browser.importCookies");
+  await app.waitFor("Imported 2 cookies for this site into the shared NSH profile.");
+
+  // Keychain denial reports zero writes clearly.
+  await app.clear("id:browser.url");
+  await app.type("id:browser.url", ":5173/denied");
+  await app.submit("id:browser.url");
+  await app.waitFor("AReaL Denied Fixture");
+  await app.press("id:browser.importCookies");
+  await app.waitFor("Keychain access was denied. No cookies were imported.");
+
+  // A -> B navigation between UI poll and native admission cancels via bound (docEpoch, origin).
+  await app.clear("id:browser.url");
+  await app.type("id:browser.url", ":5173/stale");
+  await app.submit("id:browser.url");
+  await app.waitFor("AReaL Stale Fixture");
+  await app.press("id:browser.importCookies");
+  await app.waitFor("Cookie import was cancelled because the page changed.");
+
+  // Timeout/cancellation after partial commit surfaces the exact partial written count.
+  await app.clear("id:browser.url");
+  await app.type("id:browser.url", ":5173/partial-timeout");
+  await app.submit("id:browser.url");
+  await app.waitFor("AReaL Partial Timeout Fixture");
+  await app.press("id:browser.importCookies");
+  await app.waitFor("Cookie import timed out after writing 1 cookies into the shared NSH profile.");
+
+  await app.clear("id:browser.url");
+  await app.type("id:browser.url", ":5173/partial-cancelled");
+  await app.submit("id:browser.url");
+  await app.waitFor("AReaL Partial Cancelled Fixture");
+  await app.press("id:browser.importCookies");
+  await app.waitFor("Cookie import was cancelled after writing 1 cookies into the shared NSH profile.");
+
+  // Incognito tab keeps import disabled even after loading an http URL.
+  await app.press("id:browser.add");
+  await app.press("id:browser.private");
+  await app.waitFor("This incognito tab keeps its cookies separate.");
+  expect(app.enabled("id:browser.importCookies")).toBe(false);
+  await app.type("id:browser.url", ":5173");
+  await app.submit("id:browser.url");
+  await app.waitFor("AReaL Local Fixture");
+  expect(app.enabled("id:browser.importCookies")).toBe(false);
+});
+
 test("Native Browser keeps command failures across state polls until the next command", async () => {
   const app = await open("./visual/ProdChatApp.tsx", {
     platform: "macos",

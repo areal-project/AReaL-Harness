@@ -43,7 +43,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as protected, ThreadingHTTPS
     exe = Path(tmp) / "SlotTests"
     subprocess.run(
         ["xcrun", "clang", "-fobjc-arc", "-fblocks", "-framework", "AppKit",
-         "-framework", "WebKit", Path(__file__).with_name("SlotTests.m"), "-o", exe],
+         "-framework", "WebKit", "-framework", "Security", "-lsqlite3",
+         Path(__file__).with_name("SlotTests.m"), "-o", exe],
         check=True,
     )
     subprocess.run([exe, str(protected.server_port), str(dev.server_port), *hosts], check=True)

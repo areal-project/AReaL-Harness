@@ -1,5 +1,6 @@
 #import <WebKit/WebKit.h>
 #import <arpa/inet.h>
+#import "CookieImport.h"
 #import "World.h"
 
 // Only the reservation table crosses the JS/AppKit thread boundary. Everything
@@ -9,16 +10,32 @@ static const NSUInteger limit = 4 * 1024 * 1024;
 typedef void (*Completion)(void *, const char *);
 typedef void (^Reply)(NSDictionary *);
 static NSDictionary *failure(NSString *code) { return @{@"error":code}; }
+@interface ARealPendingReply : NSObject
+@property (nonatomic, copy) Reply reply;
+@property (nonatomic) BOOL tracksWritten;
+@property (nonatomic) NSUInteger written;
+@end
+@implementation ARealPendingReply
+@end
+static NSDictionary *terminalFailure(NSString *code, ARealPendingReply *pending) {
+    if (pending && pending.tracksWritten) {
+        return @{@"error":code, @"written":@(pending.written)};
+    }
+    return failure(code);
+}
 static NSDictionary *decode(const char *raw) {
     NSData *data = [NSData dataWithBytes:raw length:strlen(raw)];
     return [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
 }
 
 API_AVAILABLE(macos(14.0))
-static WKWebsiteDataStore *mainStore(void) {
+static NSUUID *mainStoreIdentifier(void) {
+#ifdef AREAL_SLOT_TEST_STORE
+    return AREAL_SLOT_TEST_STORE;
+#else
     static NSString *const BROWSER_MAIN_STORE_UUID = @"76B58D9B-51AF-4CFD-B671-70898B5E356B";
-    return [WKWebsiteDataStore dataStoreForIdentifier:
-        [[NSUUID alloc] initWithUUIDString:BROWSER_MAIN_STORE_UUID]];
+    return [[NSUUID alloc] initWithUUIDString:BROWSER_MAIN_STORE_UUID];
+#endif
 }
 
 static NSMutableSet<NSNumber *> *ports;
@@ -94,6 +111,52 @@ static __weak ARealBrowserSlot *popupOwner;
 static WKContentRuleList *suspension;
 static WKContentRuleList *activeRules;
 static BOOL compileFailed;
+static NSMutableArray<void (^)(void (^)(void))> *mainStoreQueue;
+static BOOL mainStoreBusy;
+static uint64_t mainStoreClearSeq;
+static uint64_t mainStoreAllClearGen;
+static NSMutableDictionary<NSString *, NSNumber *> *mainStoreDomainClearSeq;
+
+static uint64_t domainClearSeqForScope(AREALCookieScope *scope) {
+    if (!scope || !mainStoreDomainClearSeq) return 0;
+    if (scope.exactHostOnly) {
+        return [mainStoreDomainClearSeq[scope.activeUrlHost] unsignedLongLongValue];
+    }
+    uint64_t maxSeq = [mainStoreDomainClearSeq[scope.registrableDomain] unsignedLongLongValue];
+    NSArray<NSString *> *labels = [scope.activeUrlHost componentsSeparatedByString:@"."];
+    for (NSUInteger k = 2; k <= labels.count; k++) {
+        NSString *suffix = [[labels subarrayWithRange:NSMakeRange(labels.count - k, k)] componentsJoinedByString:@"."];
+        uint64_t seq = [mainStoreDomainClearSeq[suffix] unsignedLongLongValue];
+        if (seq > maxSeq) maxSeq = seq;
+    }
+    return maxSeq;
+}
+
+static BOOL hasClearInvalidatedScope(AREALCookieScope *scope, uint64_t frozenAllGen, uint64_t frozenDomainSeq) {
+    if (mainStoreAllClearGen != frozenAllGen) return YES;
+    return domainClearSeqForScope(scope) != frozenDomainSeq;
+}
+
+static void drainMainStoreQueue(void) {
+    if (mainStoreBusy || !mainStoreQueue.count) return;
+    void (^next)(void (^)(void)) = mainStoreQueue.firstObject;
+    [mainStoreQueue removeObjectAtIndex:0];
+    mainStoreBusy = YES;
+    __block BOOL finished = NO;
+    void (^done)(void) = ^{
+        if (finished) return;
+        finished = YES;
+        mainStoreBusy = NO;
+        drainMainStoreQueue();
+    };
+    next(done);
+}
+
+static void enqueueMainStoreOp(void (^op)(void (^done)(void))) {
+    if (!mainStoreQueue) mainStoreQueue = [NSMutableArray array];
+    [mainStoreQueue addObject:[op copy]];
+    drainMainStoreQueue();
+}
 
 API_AVAILABLE(macos(14.0))
 @interface ARealBrowserSlot : NSObject <WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler>
@@ -103,6 +166,7 @@ API_AVAILABLE(macos(14.0))
 @property WKWebView *child;
 @property NSPanel *panel;
 @property BOOL parked;
+@property NSUInteger parkEpoch;
 @property BOOL disposed;
 @property NSUInteger docEpoch, committedDocEpoch;
 @property NSDictionary *agent;
@@ -113,7 +177,7 @@ API_AVAILABLE(macos(14.0))
 @property NSMutableArray *diagnostics;
 - (void)abortAgent;
 @property uint64_t policyReadyGen;
-@property NSMutableDictionary<NSString *, Reply> *pending;
+@property NSMutableDictionary<NSString *, ARealPendingReply *> *pending;
 @property NSMutableDictionary *state;
 @property NSDictionary *deferredLoad;
 @property (copy) void (^dialog)(BOOL, NSString *);
@@ -222,7 +286,7 @@ static NSArray *observed(void) {
         slot.diagnostics = [NSMutableArray array];
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
         config.websiteDataStore = [cfg[@"storePolicy"] isEqual:@"ephemeral"]
-            ? WKWebsiteDataStore.nonPersistentDataStore : mainStore();
+            ? WKWebsiteDataStore.nonPersistentDataStore : [WKWebsiteDataStore dataStoreForIdentifier:mainStoreIdentifier()];
         [config.preferences setValue:cfg[@"inspectable"] forKey:@"developerExtrasEnabled"];
         WKUserContentController *controller = config.userContentController;
         WKContentWorld *world = WKContentWorld.defaultClientWorld;
@@ -493,6 +557,7 @@ static NSArray *observed(void) {
 }
 
 - (void)park:(BOOL)hidden {
+    if (hidden || _parked != hidden) _parkEpoch++;
     if (hidden) {
         for (WKWebView *view in (_child ? @[_web,_child] : @[_web])) {
             NSResponder *focus = view.window.firstResponder;
@@ -519,7 +584,9 @@ static NSArray *observed(void) {
     [self park:YES];
     [self webViewDidClose:_child];
     if (_dialog) _dialog(NO, nil);
-    for (Reply reply in _pending.allValues) reply(failure(@"CANCELLED"));
+    for (ARealPendingReply *entry in _pending.allValues) {
+        entry.reply(terminalFailure(@"CANCELLED", entry));
+    }
     _deferredLoad = nil;
     for (NSString *key in observed()) [_web removeObserver:self forKeyPath:key];
     _web.navigationDelegate = nil;
@@ -535,25 +602,231 @@ static NSArray *observed(void) {
 }
 
 - (void)clear:(NSString *)scope reply:(Reply)reply {
-    WKWebsiteDataStore *store = mainStore();
-    NSSet *types = WKWebsiteDataStore.allWebsiteDataTypes;
-    if ([scope isEqual:@"all"]) {
-        [store removeDataOfTypes:types modifiedSince:NSDate.distantPast completionHandler:^{ reply(@{}); }];
+    // A private slot must never operate on the shared profile, even on a direct command.
+    WKWebsiteDataStore *store = _web.configuration.websiteDataStore;
+    if (!store.persistent || ![store.identifier isEqual:mainStoreIdentifier()]) {
+        reply(failure(@"UNSUPPORTED_OPERATION"));
         return;
     }
+    BOOL clearAll = [scope isEqual:@"all"];
     NSString *host = _web.URL.host.lowercaseString;
-    if (!host.length || ![scope isEqual:@"domain"]) { reply(failure(@"Invalid site")); return; }
-    __weak ARealBrowserSlot *weak = self;
-    [store fetchDataRecordsOfTypes:types completionHandler:^(NSArray<WKWebsiteDataRecord *> *records) {
-        if (!weak || weak.disposed) return;
-        NSMutableArray *matching = [NSMutableArray array];
-        for (WKWebsiteDataRecord *record in records) {
-            NSString *name = record.displayName.lowercaseString;
-            if ([name isEqual:host] || [host hasSuffix:[@"." stringByAppendingString:name]])
-                [matching addObject:record];
+    if (!clearAll && (!host.length || ![scope isEqual:@"domain"])) {
+        reply(failure(@"Invalid site"));
+        return;
+    }
+    // Bump clear invalidation counters synchronously at main-queue admission so
+    // any in-flight importCookies paused in preparation or mid-batch cancels
+    // immediately and can never resurrect cleared cookies.
+    uint64_t seq = ++mainStoreClearSeq;
+    if (clearAll) {
+        mainStoreAllClearGen = seq;
+    } else {
+        if (!mainStoreDomainClearSeq) mainStoreDomainClearSeq = [NSMutableDictionary dictionary];
+        AREALCookieScope *clearScope = arealResolveCookieScope(host);
+        if (clearScope) {
+            mainStoreDomainClearSeq[clearScope.registrableDomain] = @(seq);
+            mainStoreDomainClearSeq[clearScope.activeUrlHost] = @(seq);
+        } else {
+            mainStoreAllClearGen = seq;
         }
-        [store removeDataOfTypes:types forDataRecords:matching completionHandler:^{ reply(@{}); }];
-    }];
+    }
+    __weak ARealBrowserSlot *weak = self;
+    enqueueMainStoreOp(^(void (^done)(void)) {
+        ARealBrowserSlot *live = weak;
+        if (!live || live.disposed) {
+            done();
+            reply(failure(@"CANCELLED"));
+            return;
+        }
+        WKWebsiteDataStore *liveStore = live.web.configuration.websiteDataStore;
+        if (!liveStore.persistent || ![liveStore.identifier isEqual:mainStoreIdentifier()]) {
+            done();
+            reply(failure(@"UNSUPPORTED_OPERATION"));
+            return;
+        }
+        NSSet *types = WKWebsiteDataStore.allWebsiteDataTypes;
+        if (clearAll) {
+            [liveStore removeDataOfTypes:types modifiedSince:NSDate.distantPast completionHandler:^{
+                done();
+                reply(@{});
+            }];
+            return;
+        }
+        [liveStore fetchDataRecordsOfTypes:types completionHandler:^(NSArray<WKWebsiteDataRecord *> *records) {
+            if (!weak || weak.disposed) {
+                done();
+                return;
+            }
+            NSMutableArray *matching = [NSMutableArray array];
+            for (WKWebsiteDataRecord *record in records) {
+                NSString *name = record.displayName.lowercaseString;
+                if ([name isEqual:host] || [host hasSuffix:[@"." stringByAppendingString:name]])
+                    [matching addObject:record];
+            }
+            [liveStore removeDataOfTypes:types forDataRecords:matching completionHandler:^{
+                done();
+                reply(@{});
+            }];
+        }];
+    });
+}
+
+- (void)importChromeCookies:(NSDictionary *)request reply:(Reply)reply {
+    WKWebsiteDataStore *store = _web.configuration.websiteDataStore;
+    if (!store.persistent || ![store.identifier isEqual:mainStoreIdentifier()]) {
+        reply(failure(@"UNSUPPORTED_OPERATION"));
+        return;
+    }
+    NSNumber *expectedDocEpoch = request[@"expectedDocEpoch"];
+    NSString *expectedOrigin = request[@"expectedOrigin"];
+    BOOL consentMatches =
+        !_disposed &&
+        self.ready &&
+        !_parked &&
+        !_web.isHiddenOrHasHiddenAncestor &&
+        !_web.loading &&
+        _state[@"error"] == nil &&
+        [expectedDocEpoch isKindOfClass:NSNumber.class] &&
+        expectedDocEpoch.unsignedIntegerValue == _docEpoch &&
+        [expectedOrigin isKindOfClass:NSString.class] &&
+        [expectedOrigin isEqual:self.origin];
+    if (!consentMatches) {
+        reply(@{@"status":@"cancelled", @"written":@0, @"skipped":@0, @"failed":@0});
+        return;
+    }
+    NSURL *activeURL = _web.URL;
+    NSString *scheme = activeURL.scheme.lowercaseString;
+    if (!activeURL || !activeURL.host.length ||
+        (![scheme isEqual:@"http"] && ![scheme isEqual:@"https"])) {
+        reply(@{@"status":@"unsupported", @"written":@0, @"skipped":@0, @"failed":@0});
+        return;
+    }
+    AREALCookieScope *scope = arealResolveCookieScope(activeURL.host);
+    if (!scope) {
+        reply(@{@"status":@"unsupported", @"written":@0, @"skipped":@0, @"failed":@0});
+        return;
+    }
+    NSString *frozenDbPath = [arealDefaultChromeCookiesPath() copy];
+    if (!frozenDbPath.length) {
+        reply(@{@"status":@"unsupported", @"written":@0, @"skipped":@0, @"failed":@0});
+        return;
+    }
+    // Freeze the complete identity, consent, scope and clear-generation tuple on
+    // the main queue before leaving for background SQLite/Keychain work.
+    NSString *frozenToken = [_token copy];
+    NSNumber *frozenViewGen = _generation;
+    NSUInteger frozenDocEpoch = _docEpoch;
+    NSUInteger frozenParkEpoch = _parkEpoch;
+    NSString *frozenOrigin = [self.origin copy];
+    NSUUID *frozenStoreId = [store.identifier copy];
+    NSString *frozenRequestId = [request[@"requestId"] copy];
+    ARealPendingReply *pendingEntry = frozenRequestId ? _pending[frozenRequestId] : nil;
+    if (pendingEntry && pendingEntry.reply == reply) {
+        pendingEntry.tracksWritten = YES;
+    } else {
+        pendingEntry = nil;
+    }
+    uint64_t frozenAllClearGen = mainStoreAllClearGen;
+    uint64_t frozenDomainClearSeq = domainClearSeqForScope(scope);
+    __weak ARealBrowserSlot *weak = self;
+
+    WKWebsiteDataStore *(^validatedStore)(void) = ^WKWebsiteDataStore * {
+        ARealBrowserSlot *live = slots[frozenToken];
+        ARealBrowserSlot *orig = weak;
+        if (!live || !orig || live != orig || live.disposed || !live.ready) return nil;
+        if (live.parked || live.web.isHiddenOrHasHiddenAncestor) return nil;
+        if (live.parkEpoch != frozenParkEpoch) return nil;
+        if (live.web.loading || live.state[@"error"] != nil) return nil;
+        if (![live.generation isEqual:frozenViewGen]) return nil;
+        if (live.docEpoch != frozenDocEpoch) return nil;
+        if (![live.origin isEqual:frozenOrigin]) return nil;
+        if (hasClearInvalidatedScope(scope, frozenAllClearGen, frozenDomainClearSeq)) return nil;
+        if (frozenRequestId && (!pendingEntry || live.pending[frozenRequestId] != pendingEntry)) return nil;
+        WKWebsiteDataStore *liveStore = live.web.configuration.websiteDataStore;
+        if (!liveStore.persistent || ![liveStore.identifier isEqual:frozenStoreId]) return nil;
+        return liveStore;
+    };
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        AREALCookieImportBatch *batch = arealPrepareChromeCookieImport(frozenDbPath, scope);
+#ifdef AREAL_SLOT_TEST_STORE
+        arealCookieImportInvokeBeforeWriteHook();
+#endif
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![batch.status isEqual:@"ok"]) {
+                reply(@{@"status":batch.status, @"written":@0,
+                        @"skipped":@(batch.skipped), @"failed":@(batch.failed)});
+                return;
+            }
+            if (!validatedStore()) {
+                reply(@{@"status":@"cancelled", @"written":@0,
+                        @"skipped":@(batch.skipped), @"failed":@(batch.failed)});
+                return;
+            }
+            enqueueMainStoreOp(^(void (^done)(void)) {
+                if (!validatedStore()) {
+                    done();
+                    reply(@{@"status":@"cancelled", @"written":@0,
+                            @"skipped":@(batch.skipped), @"failed":@(batch.failed)});
+                    return;
+                }
+                if (batch.cookies.count == 0) {
+                    done();
+                    reply(@{@"status":@"ok", @"written":@0,
+                            @"skipped":@(batch.skipped), @"failed":@(batch.failed)});
+                    return;
+                }
+                NSArray<NSHTTPCookie *> *items = batch.cookies;
+                NSUInteger skippedCount = batch.skipped;
+                NSUInteger failedCount = batch.failed;
+                __block void (^writeNext)(NSUInteger, NSUInteger);
+                __block __weak void (^weakWriteNext)(NSUInteger, NSUInteger);
+                void (^finishBatch)(NSDictionary *) = ^(NSDictionary *result) {
+                    writeNext = nil;
+                    done();
+                    reply(result);
+                };
+                writeNext = ^(NSUInteger index, NSUInteger written) {
+                    if (index >= items.count) {
+                        finishBatch(@{@"status":@"ok", @"written":@(written),
+                                      @"skipped":@(skippedCount), @"failed":@(failedCount)});
+                        return;
+                    }
+                    WKWebsiteDataStore *liveStore = validatedStore();
+                    if (!liveStore) {
+                        finishBatch(@{@"status":@"cancelled", @"written":@(written),
+                                      @"skipped":@(skippedCount), @"failed":@(failedCount)});
+                        return;
+                    }
+                    NSHTTPCookie *cookie = items[index];
+                    [liveStore.httpCookieStore setCookie:cookie completionHandler:^{
+                        void (^advance)(void) = ^{
+                            NSUInteger nextWritten = written + 1;
+                            if (pendingEntry) pendingEntry.written = nextWritten;
+                            void (^proceed)(void) = ^{
+                                void (^nextStep)(NSUInteger, NSUInteger) = weakWriteNext;
+                                if (nextStep) {
+                                    nextStep(index + 1, nextWritten);
+                                } else {
+                                    finishBatch(@{@"status":@"cancelled", @"written":@(nextWritten),
+                                                  @"skipped":@(skippedCount), @"failed":@(failedCount)});
+                                }
+                            };
+#ifdef AREAL_SLOT_TEST_STORE
+                            arealCookieImportInvokeAfterCookieWriteHook(index, proceed);
+#else
+                            proceed();
+#endif
+                        };
+                        if (NSThread.isMainThread) advance();
+                        else dispatch_async(dispatch_get_main_queue(), advance);
+                    }];
+                };
+                weakWriteNext = writeNext;
+                writeNext(0, 0);
+            });
+        });
+    });
 }
 
 - (void)snapshot:(NSDictionary *)options reply:(Reply)reply {
@@ -597,6 +870,9 @@ static NSArray *observed(void) {
         if (_dialog) _dialog([request[@"accept"] boolValue], request[@"text"]);
     } else if ([op isEqual:@"clearSiteData"]) {
         [self clear:request[@"scope"] reply:reply];
+        return;
+    } else if ([op isEqual:@"importChromeCookies"]) {
+        [self importChromeCookies:request reply:reply];
         return;
     } else if (!self.ready) {
         if (connected && !compileFailed && [@[@"navigate",@"back",@"forward",@"reload"] containsObject:op]) {
@@ -665,13 +941,16 @@ void areal_browser_command(const char *raw, void *context, Completion done) {
                     [weak.pending removeObjectForKey:key];
                     finish(context, done, response);
                 };
-                slot.pending[key] = reply;
+                ARealPendingReply *pendingEntry = [ARealPendingReply new];
+                pendingEntry.reply = reply;
+                pendingEntry.tracksWritten = [request[@"op"] isEqual:@"importChromeCookies"];
+                slot.pending[key] = pendingEntry;
                 [slot execute:request reply:reply];
                 if (!completed) {
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
                         [request[@"timeoutMs"] longLongValue] * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
                             if (!completed && slot.agentReply == reply) [slot abortAgent];
-                            reply(failure(@"TIMEOUT"));
+                            reply(terminalFailure(@"TIMEOUT", pendingEntry));
                         });
                 }
             });

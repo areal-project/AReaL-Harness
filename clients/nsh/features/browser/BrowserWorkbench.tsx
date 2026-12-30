@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CodeXml,
+  Cookie,
   ExternalLink,
   Glasses,
   Plus,
@@ -33,6 +34,24 @@ const { t } = createFeatureI18n("browser", {
     "Open in External Browser": "在外部浏览器打开",
     "Clear this site": "清除此站点数据",
     "Clear all sites": "清除全部站点数据",
+    "Import Cookies for This Site": "导入此站点登录状态",
+    "Imported {count} cookies for this site into the shared NSH profile.": "已为此站点导入 {count} 项登录状态到共享配置。",
+    "No matching cookies found for this site.": "未找到此站点的可导入登录状态。",
+    "Keychain access was denied. No cookies were imported.": "钥匙串授权已拒绝，未导入任何登录状态。",
+    "Browser cookie database is busy. Try again shortly.": "外部浏览器数据库正忙，请稍后重试。",
+    "Cookie import was cancelled because the page changed.": "页面已变化，已取消导入登录状态。",
+    "Cookie import was cancelled because the page changed after writing {count} cookies into the shared NSH profile.":
+      "页面已变化，已取消导入登录状态，但已向共享配置写入 {count} 项登录状态。",
+    "Cookie import timed out after writing {count} cookies into the shared NSH profile.":
+      "导入登录状态超时，已向共享配置写入 {count} 项登录状态。",
+    "Cookie import was cancelled after writing {count} cookies into the shared NSH profile.":
+      "导入登录状态已取消，已向共享配置写入 {count} 项登录状态。",
+    "Cookie import failed ({reason}) after writing {count} cookies into the shared NSH profile.":
+      "导入登录状态失败（{reason}），已向共享配置写入 {count} 项登录状态。",
+    "Cookie import is not available for this site.": "当前站点不支持导入登录状态。",
+    "Regular tabs share sign-in cookies across all NSH projects.": "普通标签页的登录状态会在所有项目间共享。",
+    "This incognito tab keeps its cookies separate.": "此隐私标签页的登录状态与其他标签页隔离。",
+    "Clearing site data can sign you out across all NSH projects.": "清除站点数据可能会让你在所有项目中退出登录。",
     "This page stopped responding.": "页面已停止响应。",
     OK: "确定",
     "Pick element": "选取元素",
@@ -80,6 +99,7 @@ export function BrowserWorkbench(props: Props) {
   const selected = signal<Tab | undefined>(undefined);
   const version = signal(0);
   const message = signal("");
+  const importNotice = signal("");
   const menu = signal<"add" | "clear" | "">("");
   const prompt = signal("");
   const touch = () => version.update((v) => v + 1);
@@ -109,6 +129,7 @@ export function BrowserWorkbench(props: Props) {
   cleanup(() => provider?.dispose());
   const change = (fn: () => void) => {
     message.set("");
+    importNotice.set("");
     try {
       fn();
     } catch (e) {
@@ -132,10 +153,21 @@ export function BrowserWorkbench(props: Props) {
   });
   cleanup(() => pool.dispose());
 
+  const busyOps = new WeakMap<Tab, number>();
+  const enterBusy = (tab: Tab) => {
+    busyOps.set(tab, (busyOps.get(tab) ?? 0) + 1);
+    tab.busy = true;
+  };
+  const leaveBusy = (tab: Tab) => {
+    const remaining = Math.max(0, (busyOps.get(tab) ?? 1) - 1);
+    busyOps.set(tab, remaining);
+    tab.busy = remaining > 0;
+  };
+
   async function send(tab: Tab | undefined, command: BrowserCommand) {
     const view = tab?.view;
     if (!tab || !view || tab.pinned) return;
-    tab.busy = true;
+    enterBusy(tab);
     try {
       const reply = await props.port.send(view, command);
       if (view === tab.view && reply.error) {
@@ -147,7 +179,7 @@ export function BrowserWorkbench(props: Props) {
       if (view === tab.view && tab === selected()) message.set(tr("Browser unavailable"));
     } finally {
       if (view === tab.view) {
-        tab.busy = false;
+        leaveBusy(tab);
         touch();
       }
     }
@@ -161,6 +193,7 @@ export function BrowserWorkbench(props: Props) {
       return;
     }
     message.set("");
+    importNotice.set("");
     tab.draft = undefined;
     tab.restoreScroll = undefined;
     if (tab.state.error && tab.state.ready === false) {
@@ -188,6 +221,83 @@ export function BrowserWorkbench(props: Props) {
     } finally {
       tab.pinned = false;
       touch();
+    }
+  }
+  async function importCookies() {
+    const tab = selected();
+    const view = tab?.view;
+    const expectedDocEpoch = tab?.state.docEpoch;
+    const expectedOrigin = tab?.state.origin;
+    if (
+      !tab ||
+      !view ||
+      tab.ephemeral ||
+      tab.pinned ||
+      tab.busy ||
+      expectedDocEpoch === undefined ||
+      !expectedOrigin
+    ) {
+      return;
+    }
+    message.set("");
+    importNotice.set("");
+    menu.set("");
+    enterBusy(tab);
+    touch();
+    try {
+      const reply = await props.port.send(view, {
+        op: "importChromeCookies",
+        expectedDocEpoch,
+        expectedOrigin,
+      });
+      if (view !== tab.view || selected() !== tab) return;
+      const written = typeof reply.written === "number" && reply.written > 0 ? reply.written : 0;
+      if (reply.error) {
+        if (written > 0) {
+          const template =
+            reply.error === "TIMEOUT"
+              ? t("Cookie import timed out after writing {count} cookies into the shared NSH profile.")
+              : reply.error === "CANCELLED"
+                ? t("Cookie import was cancelled after writing {count} cookies into the shared NSH profile.")
+                : t("Cookie import failed ({reason}) after writing {count} cookies into the shared NSH profile.");
+          message.set(template.replace("{reason}", reply.error).replace("{count}", String(written)));
+        } else {
+          message.set(reply.error);
+        }
+        return;
+      }
+      if (reply.status === "ok") {
+        importNotice.set(
+          written > 0
+            ? t("Imported {count} cookies for this site into the shared NSH profile.").replace(
+                "{count}",
+                String(written),
+              )
+            : t("No matching cookies found for this site."),
+        );
+      } else if (reply.status === "denied") {
+        importNotice.set(t("Keychain access was denied. No cookies were imported."));
+      } else if (reply.status === "busy") {
+        importNotice.set(t("Browser cookie database is busy. Try again shortly."));
+      } else if (reply.status === "cancelled") {
+        importNotice.set(
+          written > 0
+            ? t("Cookie import was cancelled because the page changed after writing {count} cookies into the shared NSH profile.").replace(
+                "{count}",
+                String(written),
+              )
+            : t("Cookie import was cancelled because the page changed."),
+        );
+      } else {
+        importNotice.set(t("Cookie import is not available for this site."));
+      }
+    } catch {
+      if (view === tab.view && selected() === tab) message.set(tr("Browser unavailable"));
+    } finally {
+      if (view === tab.view) {
+        leaveBusy(tab);
+        touch();
+      }
     }
   }
   async function close(tab: Tab) {
@@ -289,11 +399,46 @@ export function BrowserWorkbench(props: Props) {
   }
   const run = (command: BrowserCommand) => {
     message.set("");
+    importNotice.set("");
     menu.set("");
     void send(selected(), command);
   };
+  const canImportCookies = () => {
+    const tab = selected();
+    const st = state(tab);
+    if (
+      !tab ||
+      tab.ephemeral ||
+      tab.pinned ||
+      tab.busy ||
+      !st.ready ||
+      st.loading ||
+      st.error ||
+      !st.url ||
+      st.docEpoch === undefined ||
+      !st.origin ||
+      st.origin === "about:blank"
+    ) {
+      return false;
+    }
+    try {
+      const parsed = new URL(st.url);
+      return (parsed.protocol === "http:" || parsed.protocol === "https:") && !!parsed.hostname;
+    } catch {
+      return false;
+    }
+  };
   const error = () => message() || state().error;
   const terminated = () => error() === "ERR_NSH_WEBVIEW_TERMINATED";
+  const profileNotice = () => {
+    if (menu() === "clear") return t("Clearing site data can sign you out across all NSH projects.");
+    if (menu() === "add") return t("Regular tabs share sign-in cookies across all NSH projects.");
+    if (importNotice()) return importNotice();
+    if (!selected() || error() || state().loading || (state().url && state().url !== "about:blank")) return "";
+    return selected()?.ephemeral
+      ? t("This incognito tab keeps its cookies separate.")
+      : t("Regular tabs share sign-in cookies across all NSH projects.");
+  };
   const label = (tab: Tab) =>
     state(tab).title ||
     displayBrowserHost(state(tab).url) ||
@@ -388,6 +533,13 @@ export function BrowserWorkbench(props: Props) {
               ) : null}
               <Action id="go" icon={ArrowRight} label={tr("Go")} press={submit} />
               <Action
+                id="importCookies"
+                icon={Cookie}
+                label={t("Import Cookies for This Site")}
+                disabled={!canImportCookies()}
+                press={() => void importCookies()}
+              />
+              <Action
                 id="clear"
                 icon={Trash2}
                 label={t("Clear Data")}
@@ -407,6 +559,13 @@ export function BrowserWorkbench(props: Props) {
                 press={() => run({ op: "external" })}
               />
             </View>
+            {() =>
+              profileNotice() ? (
+                <Text testID="browser.profileNotice" class="text-xs text-muted-foreground px-1">
+                  {profileNotice()}
+                </Text>
+              ) : null
+            }
             {() =>
               menu() === "add" ? (
                 <View class="flex-row gap-1">
