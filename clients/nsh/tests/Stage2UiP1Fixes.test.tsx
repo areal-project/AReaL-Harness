@@ -27,7 +27,7 @@ test("P1-1: right workbench 5-tab strip fits Swarm cleanly at 1440pt and keeps a
   await app.press("id:workbench.tab.side");
   await app.waitFor("id:side.pane");
   await app.setViewport(840, 900);
-  await app.waitUntil(() => (app.layout("id:inspector.root")?.width ?? 0) <= 270);
+  await app.waitUntil(() => (app.layout("id:inspector.root")?.width ?? 0) <= 320);
 
   const tabBar840 = app.layout("id:workbench.tabbar")!;
   const expand840 = app.layout("id:workbench.expand")!;

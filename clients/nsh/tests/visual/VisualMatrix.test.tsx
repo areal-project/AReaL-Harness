@@ -365,6 +365,12 @@ for (const [label, width, height] of [
       const listAx = app.accessibility("id:chat.list");
       expect(listAx?.value).toBe("turns=2;completed=2;replies=2;gw=gen-prod;last=turn-2");
       const list = app.layout("id:chat.list")!;
+      // 生产模式下 chat.list 必须贴齐聊天主栏右缘，滚动条不内缩，且右对齐用户气泡与滚动条留足间距。
+      expect(Math.abs(list.x + list.width - width)).toBeLessThanOrEqual(2);
+      const userBubble = app.layout("id:chat.user.bubble.u2") ?? app.layout("id:chat.user.bubble.u1")!;
+      expect(list.x + list.width - (userBubble.x + userBubble.width)).toBeGreaterThanOrEqual(
+        label === "wide" ? 40 : 12,
+      );
       const codeRow = app.layout("id:chat.turn/turn-1/a1")!;
       expect(codeRow.x + codeRow.width <= list.x + list.width + 1).toBe(true);
       const composerCard = app.layout("id:composer.card")!;
@@ -416,6 +422,60 @@ test("production prod-inspector-side-light", async () => {
   expect(app.layout("id:workspace.titlebar")!.x).toBe(titleBar.x);
   expect(app.layout("id:chat.list")!.x).toBeGreaterThan(0);
 });
+
+// ─── 5b. 生产三栏独立开关（Sidebar + Chat + Explorer，1440×900 与 1280×800 互不顶掉） ───
+for (const [width, height, theme] of [
+  [1440, 900, "light"],
+  [1440, 900, "dark"],
+  [1280, 800, "light"],
+] as const) {
+  const name = `prod-3pane-explorer-${width}-${theme}`;
+  test("production " + name, async () => {
+    const app = await open(visualEntry("ProdChatApp.tsx"), {
+      width,
+      height,
+      colorScheme: theme,
+    });
+    await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
+    await app.press("id:workbench.toggle");
+    await app.waitFor("id:files.pane");
+    // Explorer 顶部不再渲染冗余的二级 Files × 标题栏。
+    expect(app.count("id:files.close")).toBe(0);
+    const sidebar = app.layout("id:sidebar.root")!;
+    const chatList = app.layout("id:chat.list")!;
+    const inspector = app.layout("id:inspector.root")!;
+    expect(sidebar.width).toBeGreaterThan(0);
+    expect(inspector.width).toBeGreaterThan(0);
+    expect(chatList.width).toBeGreaterThanOrEqual(380);
+    // 聊天滚动条贴齐右侧工作台分隔线，且三栏零重叠。
+    expect(Math.abs(chatList.x + chatList.width - inspector.x)).toBeLessThanOrEqual(2);
+    expect(intersectArea(sidebar, chatList)).toBe(0);
+    expect(intersectArea(chatList, inspector)).toBe(0);
+    expect(intersectArea(sidebar, inspector)).toBe(0);
+    const userBubble = app.layout("id:chat.user.bubble.u2") ?? app.layout("id:chat.user.bubble.u1")!;
+    expect(chatList.x + chatList.width - (userBubble.x + userBubble.width)).toBeGreaterThanOrEqual(12);
+    // 三栏并排下输入工具栏的权限与模型菜单绝不重叠。
+    const permission = app.layout("id:composer.permissionMenu")!;
+    const model = app.layout("id:composer.modelMenu")!;
+    expect(permission.x + permission.width <= model.x).toBe(true);
+    await app.screenshot(".nsh/visual/capture/" + name + ".png");
+
+    // 折叠与展开左侧栏绝不关闭右侧 Explorer；关闭与重开右侧栏绝不折叠左侧栏。
+    await app.press("id:sidebar.collapse");
+    await app.waitFor("id:sidebar.expand");
+    expect(app.count("id:inspector.root")).toBe(1);
+    await app.press("id:sidebar.expand");
+    await app.waitFor("id:sidebar.footer");
+    expect(app.count("id:inspector.root")).toBe(1);
+    expect(app.layout("id:sidebar.root")!.width).toBeGreaterThan(0);
+    await app.press("id:workbench.close");
+    await app.waitFor("id:workbench.tabbar", { state: "gone" });
+    expect(app.layout("id:sidebar.root")!.width).toBeGreaterThan(0);
+    await app.press("id:workbench.toggle");
+    await app.waitFor("id:files.pane");
+    expect(app.layout("id:sidebar.root")!.width).toBeGreaterThan(0);
+  });
+}
 
 // ─── 6. 生产全局 Toast 顶部居中态（严禁与侧栏/Footer 相交） ───
 test("production prod-toast-topcenter-light", async () => {

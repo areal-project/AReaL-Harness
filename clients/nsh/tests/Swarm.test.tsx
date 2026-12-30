@@ -196,7 +196,7 @@ test("Swarm patch owns its width without changing the next tab's expand state", 
     await app.press("id:workbench.tab.files");
     expect(app.layout("id:inspector.root")!.width).toBe(620);
     await app.press("id:workbench.expand");
-    expect(app.layout("id:inspector.root")!.width).toBe(820);
+    expect(app.layout("id:inspector.root")!.width).toBe(656);
     await app.press("id:workbench.tab.swarm");
     expect(app.count("id:workbench.expand")).toBe(0);
     await app.press("id:workbench.tab.files");

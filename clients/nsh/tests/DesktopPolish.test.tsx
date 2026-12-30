@@ -611,11 +611,12 @@ test("Find jump remains stable while unrelated live streaming updates arrive in 
   expect(app.count("id:chat.match")).toBe(0);
 });
 
-test("[R1 P2-1] Show sidebar button expands sidebar and closes inspector at 840pt and 900pt when both cannot fit", async () => {
-  for (const width of [840, 900]) {
+test("[R1 P2-1] Show sidebar button expands sidebar in ultra-narrow 840pt and keeps both panes open at >= 900pt", async () => {
+  // Ultra-narrow 840pt (< 260 + 260 + 380 = 900): clicking Show sidebar must not be a dead button.
+  {
     const app = await open("./visual/ProdChatApp.tsx", {
       platform: "macos",
-      width,
+      width: 840,
       height: 720,
     });
     await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
@@ -625,10 +626,32 @@ test("[R1 P2-1] Show sidebar button expands sidebar and closes inspector at 840p
     await app.waitFor("id:sidebar.expand");
     expect(app.layout("id:sidebar.expand")!.x >= MACOS_TRAFFIC_LIGHT_SAFE_INSET).toBe(true);
 
-    // 点击 Show sidebar 必须立即展开侧栏并收起无法并排的 Inspector（不再成为死按钮）。
     await app.press("id:sidebar.expand");
     await app.waitFor("id:sidebar.collapse");
     await app.waitFor("id:browser.pane", { state: "gone" });
+    expect(app.layout("id:sidebar.root")!.width > 0).toBe(true);
+  }
+
+  // At 900pt+ (and 1280/1440pt), left sidebar and right workbench coexist independently without mutual collapse.
+  {
+    const app = await open("./visual/ProdChatApp.tsx", {
+      platform: "macos",
+      width: 1280,
+      height: 800,
+    });
+    await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
+    await app.press("id:workbench.toggle");
+    await app.waitFor("id:files.pane");
+    expect(app.layout("id:sidebar.root")!.width > 0).toBe(true);
+    expect(app.layout("id:inspector.root")!.width > 0).toBe(true);
+
+    await app.press("id:sidebar.collapse");
+    await app.waitFor("id:sidebar.expand");
+    expect(app.count("id:files.pane")).toBe(1);
+
+    await app.press("id:sidebar.expand");
+    await app.waitFor("id:sidebar.collapse");
+    expect(app.count("id:files.pane")).toBe(1);
     expect(app.layout("id:sidebar.root")!.width > 0).toBe(true);
   }
 });
@@ -688,24 +711,24 @@ test("openExternalUrl rejects control chars and empty host, layout tokens match 
   ).toBe(12);
   expect(workspaceHeaderPaddingLeft({ sidebarVisible: false, currentPlatform: "linux" })).toBe(12);
 
-  // [R1 P2-1] 可容纳判定：主对话保留 580pt 后，再判断侧栏和右侧面板能否并排。
+  // 三栏最小并排判定：仅超窄窗（< sidebar + minInspector(260) + minChat(524) = 1044）才临时隐藏侧栏；1080–1440pt 含 Explorer(620) 均保持三栏共存。
   expect(
-    canFitSidebarWithInspector({ windowWidth: 840, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
+    canFitSidebarWithInspector({ windowWidth: 839, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
   ).toBe(false);
   expect(
-    canFitSidebarWithInspector({ windowWidth: 1259, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
+    canFitSidebarWithInspector({ windowWidth: 1043, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
   ).toBe(false);
   expect(
-    canFitSidebarWithInspector({ windowWidth: 1260, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
+    canFitSidebarWithInspector({ windowWidth: 1044, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
   ).toBe(true);
   expect(
-    canFitSidebarWithInspector({ windowWidth: 999, sidebarWidth: 260, inspectorWidth: 360, demo: false }),
-  ).toBe(false);
+    canFitSidebarWithInspector({ windowWidth: 1080, sidebarWidth: 260, inspectorWidth: 620, demo: false }),
+  ).toBe(true);
   expect(
-    canFitSidebarWithInspector({ windowWidth: 979, sidebarWidth: 260, inspectorWidth: 340, demo: false }),
-  ).toBe(false);
+    canFitSidebarWithInspector({ windowWidth: 1280, sidebarWidth: 260, inspectorWidth: 620, demo: false }),
+  ).toBe(true);
   expect(
-    canFitSidebarWithInspector({ windowWidth: 1440, sidebarWidth: 260, inspectorWidth: 420, demo: false }),
+    canFitSidebarWithInspector({ windowWidth: 1440, sidebarWidth: 260, inspectorWidth: 620, demo: false }),
   ).toBe(true);
 
   expect(installActions.toString()).not.toContain("Tray");

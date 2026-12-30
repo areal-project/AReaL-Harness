@@ -28,17 +28,24 @@ test("right workbench width helpers default files to ~620px and allow resizing u
       sidebarWidth: 260,
       sidebarVisible: false,
     }),
-  ).toBe(860);
+  ).toBe(916);
   expect(
     computeRightWorkbenchMaxWidth({
-      windowWidth: 1540,
+      windowWidth: 1440,
       sidebarWidth: 260,
-      sidebarVisible: false,
+      sidebarVisible: true,
     }),
-  ).toBe(960);
+  ).toBe(656);
   expect(
     computeRightWorkbenchMaxWidth({
-      windowWidth: 840,
+      windowWidth: 1280,
+      sidebarWidth: 260,
+      sidebarVisible: true,
+    }),
+  ).toBe(496);
+  expect(
+    computeRightWorkbenchMaxWidth({
+      windowWidth: 784,
       sidebarWidth: 260,
       sidebarVisible: false,
     }),
@@ -75,10 +82,13 @@ test("unified right-pane tab bar switches modes, opens files at ~620px, expands,
   expect(app.accessibility("id:workbench.tab.files")?.selected).toBe(true);
   const initialWidth = app.layout("id:inspector.root")!.width;
   expect(initialWidth).toBe(620);
+  // Opening Explorer at 1440pt must keep the left sidebar visible alongside chat + Explorer.
+  expect(app.layout("id:sidebar.root")!.width).toBeGreaterThan(0);
 
-  // Expand toggle widens the workbench and restores back to default width.
+  // Expand toggle widens the workbench (clamped to keep >= 524pt chat alongside open sidebar) and restores back.
   await app.press("id:workbench.expand");
-  expect(app.layout("id:inspector.root")!.width).toBe(820);
+  expect(app.layout("id:inspector.root")!.width).toBe(656);
+  expect(app.layout("id:sidebar.root")!.width).toBeGreaterThan(0);
   await app.press("id:workbench.expand");
   await app.waitUntil(() => {
     const w = app.layout("id:inspector.root")?.width ?? 0;

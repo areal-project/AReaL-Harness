@@ -47,10 +47,15 @@ const snapshot: SwarmSnapshot = {
     members: [
         {
             memberId: "coordinator",
-            role: "Lead",
+            role: "coordinator",
             runtimeKind: "areal-native",
             state: "working",
             target,
+            effectiveModel: {
+                providerId: "app_88e7de55481e4c378ca7c1b4627491fb",
+                modelId: "gpt-6.1-terra",
+            },
+            desiredModel: undefined,
         },
         {
             memberId: "reader",

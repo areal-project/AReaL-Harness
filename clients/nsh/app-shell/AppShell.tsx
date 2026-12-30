@@ -283,17 +283,21 @@ export type { ShellProjectRow };
 const MIN_SIDEBAR_WIDTH = 180;
 const MAX_SIDEBAR_WIDTH = 420;
 
-/** 统一判定当前窗口宽度能否同时容纳侧栏、最小主对话宽度与右侧 Inspector。 */
+/** 仅在超窄窗口物理上无法容纳三栏最小宽度时，临时隐藏侧栏而不改写用户折叠开关。 */
 export function canFitSidebarWithInspector(options: {
   windowWidth: number;
   sidebarWidth: number;
-  inspectorWidth: number;
+  inspectorWidth?: number;
   demo: boolean;
 }): boolean {
   if (options.demo) return options.windowWidth >= BREAKPOINTS.compactWidth;
+  const minInspector = Math.min(
+    options.inspectorWidth ?? RIGHT_WORKBENCH_WIDTHS.min,
+    RIGHT_WORKBENCH_WIDTHS.min,
+  );
   return (
     options.windowWidth >=
-    options.sidebarWidth + options.inspectorWidth + RIGHT_WORKBENCH_WIDTHS.minChat
+    options.sidebarWidth + minInspector + RIGHT_WORKBENCH_WIDTHS.minChat
   );
 }
 

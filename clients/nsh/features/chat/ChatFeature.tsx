@@ -2117,7 +2117,7 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
 
   const paneWidth = signal(0);
-  const tightPane = () => !props.demo && paneWidth() > 0 && paneWidth() < 520;
+  const tightPane = () => !props.demo && paneWidth() > 0 && paneWidth() < 580;
   const horizontalPadding = () => props.demo
     ? transcriptHorizontalPadding(windowState()?.contentBounds.size.width ?? 1120)
     : tightPane() ? BREAKPOINTS.compactHorizontalPadding : BREAKPOINTS.turnGutter;
@@ -2598,8 +2598,20 @@ export function ChatFeature(props: ChatFeatureProps) {
       }}
 
       <View onLayout={e => paneWidth.set(e.bounds.size.width)} style={{ flex: 1, flexDirection: "row" }}>
-        <View style={{ flex: 1, paddingLeft: props.demo || tightPane() ? 0 : horizontalPadding(), paddingRight: props.demo || tightPane() ? 0 : horizontalPadding() }}>
-          {() => preview() ? <FirstMessageBubble preview={preview()!} /> : null}
+        <View class="flex-1 min-w-0">
+          {() => preview() ? (
+            <View
+              style={{
+                width: "100%",
+                maxWidth: (props.demo ? BREAKPOINTS.readingMaxWidth : BREAKPOINTS.chatTrackWidth) + horizontalPadding() * 2,
+                alignSelf: "center",
+                paddingLeft: horizontalPadding(),
+                paddingRight: horizontalPadding(),
+              }}
+            >
+              <FirstMessageBubble preview={preview()!} />
+            </View>
+          ) : null}
           {() => !preview() && !props.demo && !composerReady() && !error() && !snapshot().turns.length ? (
             <Text testID="chat.opening" style={{ alignSelf: "center", padding: tokens.spacing.md,
               color: surfacePalette(colorScheme()).muted, fontSize: tokens.typography.meta }}>
@@ -2613,6 +2625,7 @@ export function ChatFeature(props: ChatFeatureProps) {
             publish={syncSnapshot}
             fail={(message) => error.set(message)}
             composerPopup={() => openOverlay() !== "none" || Boolean(activeTrigger())}
+            horizontalPadding={horizontalPadding}
             advanced={shellHost ? transcriptAdvanced : undefined}
           />
         </View>

@@ -1,6 +1,26 @@
 import { expect, open, test } from "nsh/test";
 import { surfacePalette } from "../../ui-kit/desktopTokens";
 
+const INTERNAL_ID_LEAK_RE =
+    /app_[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+function assertNoInternalIdOrNoiseLeak(texts: string[], context: string) {
+    const trimmed = texts.map((t) => t.trim()).filter(Boolean);
+    for (const text of trimmed) {
+        if (INTERNAL_ID_LEAK_RE.test(text)) {
+            throw Error(`${context}: leaked internal ID "${text}"`);
+        }
+        if (text.includes("Desired —")) {
+            throw Error(`${context}: leaked noisy "${text}"`);
+        }
+    }
+    for (let i = 1; i < trimmed.length; i++) {
+        if (trimmed[i].toLowerCase() === "coordinator" && trimmed[i - 1].toLowerCase() === "coordinator") {
+            throw Error(`${context}: consecutive duplicate "coordinator" lines`);
+        }
+    }
+}
+
 for (const colorScheme of ["light", "dark"] as const) {
     test("Swarm inspector, wide patch and 34pt summary · " + colorScheme, async () => {
         const app = await open("./SwarmApp.tsx", { width: 1440, height: 900, colorScheme });
@@ -18,12 +38,22 @@ for (const colorScheme of ["light", "dark"] as const) {
         );
         expect(app.accessibility("id:workbench.tab.swarm")?.selected).toBe(true);
         expect(app.texts("id:workbench.tab.swarm.badge")).toEqual(["1"]);
+        // Tab labels include live counts for Board and Members.
+        expect(app.accessibility("id:swarm.tab.Board")?.name).toBe("Board 1");
+        expect(app.accessibility("id:swarm.tab.Members")?.name).toBe("Members 2");
+        expect(app.texts("id:swarm.tab.Board").join("")).toBe("Board1");
+        expect(app.texts("id:swarm.tab.Members").join("")).toBe("Members2");
+        assertNoInternalIdOrNoiseLeak(app.texts("id:swarm.sidecar"), `swarm-${colorScheme}-overview`);
         await app.screenshot(path + "-overview.png");
         await app.press("id:swarm.tab.Board");
         await app.waitUntil(() => app.texts().includes("Checked both routes."));
+        assertNoInternalIdOrNoiseLeak(app.texts("id:swarm.sidecar"), `swarm-${colorScheme}-board`);
         await app.screenshot(path + "-board.png");
         await app.press("id:swarm.tab.Members");
         await app.waitFor("id:swarm.open.reader");
+        const memberTexts = app.texts("id:swarm.sidecar");
+        assertNoInternalIdOrNoiseLeak(memberTexts, `swarm-${colorScheme}-members`);
+        expect(memberTexts.some((t) => t.includes("gpt-6.1-terra"))).toBe(true);
         await app.screenshot(path + "-members.png");
         await app.press("id:swarm.changes.reader");
         await app.waitFor("id:swarm.patch");
