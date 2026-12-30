@@ -121,10 +121,11 @@ export function BrowserWorkbench(props: Props) {
       const reply = await props.port.send(view, command);
       if (view === tab.view && reply.error) {
         if (reply.error === "SLOT_UNAVAILABLE" && command.op === "navigate") tab.pendingUrl = command.url;
-        else tab.state.error = reply.error;
+        else if (reply.error === "SLOT_UNAVAILABLE") tab.state.error = reply.error;
+        else if (tab === selected()) message.set(reply.error);
       }
     } catch {
-      if (view === tab.view) tab.state.error = tr("Browser unavailable");
+      if (view === tab.view && tab === selected()) message.set(tr("Browser unavailable"));
     } finally {
       if (view === tab.view) {
         tab.busy = false;
@@ -239,6 +240,7 @@ export function BrowserWorkbench(props: Props) {
     );
   }
   const run = (command: BrowserCommand) => {
+    message.set("");
     menu.set("");
     void send(selected(), command);
   };

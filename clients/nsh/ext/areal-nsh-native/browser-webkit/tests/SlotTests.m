@@ -11,6 +11,58 @@ static void waitFor(BOOL (^condition)(void)) {
     assert(condition());
 }
 
+API_AVAILABLE(macos(14.0))
+static NSDictionary *snapshot(ARealBrowserSlot *slot) {
+    __block NSDictionary *state;
+    [slot execute:@{@"op":@"state"} reply:^(NSDictionary *reply) { state = reply; }];
+    assert(state);
+    return state;
+}
+
+API_AVAILABLE(macos(14.0))
+static void testTermination(ARealBrowserSlot *slot, BOOL reload) {
+    WKWebView *view = slot.web;
+    __block int cancellations = 0;
+    void (^cancel)(BOOL, NSString *) = ^(BOOL ok, NSString *value) {
+        assert(!ok && !value);
+        cancellations++;
+    };
+    for (int popup = 0; popup <= 1; popup++) {
+        if (popup) {
+            // Recreate an open child without bringing a test window to the foreground.
+            slot.child = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:view.configuration];
+            slot.panel = [NSPanel new];
+            slot.panel.contentView = slot.child;
+            popupOwner = slot;
+        }
+        [slot show:@"confirm" text:@"pending" initial:nil done:cancel];
+        NSDictionary *before = snapshot(slot);
+        assert(before[@"dialog"] && [before[@"pinned"] boolValue]);
+        void (^late)(BOOL, NSString *) = slot.dialog;
+        [slot webViewWebContentProcessDidTerminate:view];
+        NSDictionary *after = snapshot(slot);
+        assert([after[@"error"] isEqual:@"ERR_NSH_WEBVIEW_TERMINATED"]);
+        assert(!after[@"dialog"] && ![after[@"pinned"] boolValue] && !slot.dialog);
+        assert(!slot.child && !slot.panel && !popupOwner);
+        late(YES, nil);
+        assert(cancellations == popup + 1);
+    }
+
+    [slot show:@"alert" text:@"old document" initial:nil done:cancel];
+    if (reload) {
+        [slot execute:@{@"op":@"reload"} reply:^(NSDictionary *reply) { assert(!reply[@"error"]); }];
+        waitFor(^BOOL { return !slot.state[@"error"] && !view.loading && [view.title isEqual:@"settled"]; });
+    } else {
+        [slot webView:view didCommitNavigation:nil];
+    }
+    assert(cancellations == 3 && !slot.dialog && !snapshot(slot)[@"dialog"]);
+    __block BOOL accepted = NO;
+    [slot show:@"confirm" text:@"new document" initial:nil done:^(BOOL ok, NSString *value) { accepted = ok; }];
+    assert([snapshot(slot)[@"dialog"][@"message"] isEqual:@"new document"]);
+    [slot execute:@{@"op":@"dialog", @"accept":@YES} reply:^(NSDictionary *reply) { assert(!reply[@"error"]); }];
+    assert(accepted && ![snapshot(slot)[@"pinned"] boolValue]);
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (@available(macOS 14, *)) {
@@ -29,10 +81,24 @@ int main(int argc, char **argv) {
             assert(![ARealBrowserSlot mountSlot:token]);
             ARealBrowserSlot *slot = slots[token];
             assert(!slot.ready);
+            areal_browser_port(80);
+            areal_browser_port(443);
             areal_browser_port(41671);
             waitFor(^BOOL { return slot.ready || compileFailed; });
             assert(!compileFailed && slot.ready);
-            for (NSString *host in @[@"localhost",@"127.0.0.20",@"[::1]",@"[::ffff:127.0.0.1]"]) {
+            for (NSString *url in @[@"http://user@localhost/", @"wss://user@[::ffff:0:0]/"]) {
+                BOOL matched = NO;
+                for (NSDictionary *entry in rules()) {
+                    NSString *pattern = entry[@"trigger"][@"url-filter"];
+                    if ([url rangeOfString:pattern options:NSRegularExpressionSearch].location == 0) {
+                        matched = YES;
+                        break;
+                    }
+                }
+                assert(matched);
+            }
+            for (NSString *host in @[@"localhost",@"127.0.0.20",@"[::1]",@"[::ffff:127.0.0.1]",
+                                     @"[::ffff:0.0.0.0]",@"[::ffff:0:0]",@"a_b.localhost",@"a~b.localhost"]) {
                 assert(!safeURL([NSURL URLWithString:[NSString stringWithFormat:@"http://%@:41671/",host]]));
                 assert(safeURL([NSURL URLWithString:[NSString stringWithFormat:@"http://%@:5173/",host]]));
             }
@@ -43,7 +109,7 @@ int main(int argc, char **argv) {
             waitFor(^BOOL { return requiredPolicyGen > prior && slot.ready; });
             assert(!safeURL([NSURL URLWithString:@"https://localhost:41671"]));
             assert(!safeURL([NSURL URLWithString:@"http://127.0.0.1:41672"]));
-            if (argc == 3) {
+            if (argc >= 3) {
                 uint64_t generation = requiredPolicyGen;
                 areal_browser_port(atoi(argv[1]));
                 NSString *url = [NSString stringWithFormat:@"http://127.0.0.1:%s/", argv[2]];
@@ -61,7 +127,18 @@ int main(int argc, char **argv) {
                     evaluated = [reply[@"value"] isEqual:@"settled"];
                 }];
                 waitFor(^BOOL { return evaluated; });
+                for (int i = 3; i < argc; i++) {
+                    NSString *blocked = [NSString stringWithFormat:@"http://%s:%s/navigation", argv[i], argv[1]];
+                    assert(safeURL([NSURL URLWithString:[NSString stringWithFormat:@"http://%s:%s/", argv[i], argv[2]]]));
+                    __block BOOL rejected = NO;
+                    [slot execute:@{@"op":@"navigate", @"url":blocked} reply:^(NSDictionary *reply) {
+                        rejected = [reply[@"error"] isEqual:@"Navigation blocked"];
+                    }];
+                    assert(rejected && [view.URL.absoluteString isEqual:url]);
+                }
             }
+            testTermination(slot, argc >= 3);
+            puts("PASS termination cancels dialogs, releases popup ownership and permits dialogs after commit");
             __block int calls = 0;
             [slot show:@"alert" text:@"hello" initial:nil done:^(BOOL ok, NSString *value) { calls++; }];
             void (^late)(BOOL, NSString *) = slot.dialog;

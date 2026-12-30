@@ -1801,6 +1801,36 @@ for (const failures of [1, 2]) {
   });
 }
 
+test("Native Browser keeps command failures across state polls until the next command", async () => {
+  const app = await open("./visual/ProdChatApp.tsx", {
+    platform: "macos",
+    width: 1120,
+    height: 740,
+    host: { params: { browserFixture: true } },
+  });
+  await app.waitFor("id:chat.turn/turn-1/a1");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
+  await app.waitFor("id:browser.tabs");
+  for (const [op, error] of [
+    ["inspect", "Use Safari’s Develop menu to inspect this tab"],
+    ["external", "Cannot open URL"],
+    ["clearSiteData", "Invalid site"],
+    ["reload", "Browser unavailable"],
+  ]) {
+    if (op === "clearSiteData") {
+      await app.press("id:browser.clear");
+      await app.press("Clear this site");
+    } else await app.press("id:browser." + op);
+    await app.waitFor(op + " polled");
+    expect(app.texts().includes(error)).toBe(true);
+  }
+  await app.type("id:browser.url", ":5173");
+  await app.submit("id:browser.url");
+  await app.waitFor("AReaL Local Fixture");
+  expect(app.count("id:browser.error")).toBe(0);
+});
+
 test("Native Browser validates URLs without Chromium recovery, takeover, or untrusted citations", async () => {
   const app = await open("./visual/ProdChatApp.tsx", {
     platform: "macos",

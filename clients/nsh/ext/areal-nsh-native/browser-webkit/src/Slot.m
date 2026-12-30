@@ -33,7 +33,9 @@ static BOOL loopback(NSString *host) {
         return (ntohl(v4.s_addr) >> 24) == 127 || v4.s_addr == 0;
     return inet_pton(AF_INET6, name.UTF8String, &v6) == 1 &&
         (IN6_IS_ADDR_LOOPBACK(&v6) || IN6_IS_ADDR_UNSPECIFIED(&v6) ||
-         (IN6_IS_ADDR_V4MAPPED(&v6) && v6.s6_addr[12] == 127));
+         (IN6_IS_ADDR_V4MAPPED(&v6) &&
+          (v6.s6_addr[12] == 127 || (v6.s6_addr[12] == 0 && v6.s6_addr[13] == 0 &&
+                                    v6.s6_addr[14] == 0 && v6.s6_addr[15] == 0))));
 }
 
 static BOOL safeURL(NSURL *url) {
@@ -55,14 +57,15 @@ static NSArray *rules(void) {
     NSMutableArray *result = [NSMutableArray array];
     for (NSNumber *port in ports) {
         for (NSString *scheme in @[@"http", @"ws"]) {
-            for (NSString *host in @[@"localhost\\.?", @"[a-z0-9.-]+\\.localhost\\.?",
+            for (NSString *host in @[@"localhost\\.?", @"[^/:]+\\.localhost\\.?",
                  @"127\\.[0-9]+\\.[0-9]+\\.[0-9]+", @"0\\.0\\.0\\.0",
                  @"\\[[0:]+1\\]", @"\\[::\\]", @"\\[[0:]+ffff:7f[0-9a-f]+:[0-9a-f]+\\]",
+                 @"\\[[0:]+ffff:0+:0+\\]", @"\\[[0:]+ffff:0\\.0\\.0\\.0\\]",
                  @"\\[[0:]+ffff:127\\.[0-9]+\\.[0-9]+\\.[0-9]+\\]"]) {
                 NSString *prefix = [NSString stringWithFormat:@"^%@s?://([^/]*@)?%@", scheme, host];
                 [result addObject:rule([prefix stringByAppendingFormat:@":%@/", port])];
                 if (port.intValue == 80 || port.intValue == 443) {
-                    [result addObject:rule([NSString stringWithFormat:@"^%@%@://%@/",
+                    [result addObject:rule([NSString stringWithFormat:@"^%@%@://([^/]*@)?%@/",
                         scheme, port.intValue == 443 ? @"s" : @"", host])];
                 }
             }
@@ -277,6 +280,7 @@ static NSArray *observed(void) {
 
 - (void)webView:(WKWebView *)web didCommitNavigation:(WKNavigation *)navigation {
     if (web == _web) {
+        if (_dialog) _dialog(NO, nil);
         _state[@"error"] = nil;
         _state[@"scrollY"] = @0;
     }
@@ -293,7 +297,11 @@ static NSArray *observed(void) {
 
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {
     if (web == _child) [self webViewDidClose:web];
-    else _state[@"error"] = @"ERR_NSH_WEBVIEW_TERMINATED";
+    else {
+        if (_child) [self webViewDidClose:_child];
+        if (_dialog) _dialog(NO, nil);
+        _state[@"error"] = @"ERR_NSH_WEBVIEW_TERMINATED";
+    }
 }
 
 - (WKWebView *)webView:(WKWebView *)web createWebViewWithConfiguration:(WKWebViewConfiguration *)cfg
@@ -352,10 +360,12 @@ static NSArray *observed(void) {
     _dialog = ^(BOOL accepted, NSString *value) {
         if (resolved) return;
         resolved = YES;
+        // Clearing slot.dialog may release this block and its captured completion.
+        void (^finish)(BOOL, NSString *) = done;
         ARealBrowserSlot *slot = weak;
         slot.state[@"dialog"] = nil;
         slot.dialog = nil;
-        done(accepted, value);
+        finish(accepted, value);
     };
     if (_dialogPolicy) _dialogPolicy(description, _dialog);
     else _state[@"dialog"] = description;

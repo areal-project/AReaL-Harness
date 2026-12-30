@@ -692,11 +692,12 @@ test("production prod-manage-unavailable-dark", async () => {
   await app.screenshot(".nsh/visual/capture/" + name + ".png");
 });
 
-// ─── 15. Browser Host Chromium 裸域名归一化态（1440×900 Light，零原生 WebView 与不可信引用） ───
+// ─── 15. 原生 Browser 裸地址归一化态（1440×900 Light） ───
 test("production prod-browser-normalized-light", async () => {
   const name = "prod-browser-normalized-light";
   const { host, port } = resolveVisualBrowseTarget();
   const app = await open(visualEntry("ProdChatApp.tsx"), {
+    host: { params: { browserFixture: true } },
     width: 1440,
     height: 900,
     colorScheme: "light",
@@ -706,22 +707,24 @@ test("production prod-browser-normalized-light", async () => {
   await app.press("id:workbench.tab.browser");
   await app.waitFor("id:browser.pane");
   await app.waitFor("id:browser.toolbar");
-  const expectedHost = `${host}:${port}`;
-  await app.type("id:browser.url", `${expectedHost}/demo`);
+  await app.waitFor("id:browser.tabs");
+  await app.press("id:browser.add");
+  await app.press("id:browser.new");
+  const address = `${host}:${port}/demo`;
+  await app.type("id:browser.url", address);
   await app.press("id:browser.go");
   await app.waitFor("id:browser.viewport");
-  await app.waitUntil(() => app.value("id:browser.url") === expectedHost);
-  expect(app.value("id:browser.url")).toBe(`${host}:${port}`);
+  await app.waitFor("AReaL Local Fixture");
+  expect(app.texts().includes("New Tab")).toBe(true);
+  expect(app.value("id:browser.url")).toBe(`http://${address}`);
   expect(app.count("id:browser.error")).toBe(0);
-  expect(app.count("id:browser.webview")).toBe(0);
+  expect(app.count("id:browser.runtime.install")).toBe(0);
+  expect(app.count("id:browser.control.toggle")).toBe(0);
   expect(app.count("id:browser.cite")).toBe(0);
-  expect(app.accessibility("id:browser.security.icon")?.label).toBe(
-    "Unverified or non-HTTPS address",
-  );
   const toolbar = app.layout("id:browser.toolbar")!;
   expect(toolbar.height <= 44).toBe(true);
-  const controls = app.layout("id:browser.controls")!;
-  expect(controls.y + controls.height).toBeLessThanOrEqual(toolbar.y);
+  const tabs = app.layout("id:browser.tabs")!;
+  expect(tabs.y + tabs.height).toBeLessThanOrEqual(toolbar.y);
   const texts = app.texts();
   expect(texts.some((t) => t.includes("Built-in Browser"))).toBe(false);
   expect(texts.some((t) => t.includes("Untrusted citation"))).toBe(false);
@@ -730,10 +733,11 @@ test("production prod-browser-normalized-light", async () => {
   await app.screenshot(".nsh/visual/capture/" + name + ".png");
 });
 
-// ─── 16. Browser 非法地址态（840×720 Dark，行内报错 + 居中 Empty + Show sidebar 可恢复展开） ───
+// ─── 16. Browser 非法地址态（840×720 Dark，行内报错 + 保留视口 + Show sidebar 可恢复展开） ───
 test("production prod-browser-invalid-dark", async () => {
   const name = "prod-browser-invalid-dark";
   const app = await open(visualEntry("ProdChatApp.tsx"), {
+    host: { params: { browserFixture: true } },
     width: 840,
     height: 720,
     colorScheme: "dark",
@@ -742,10 +746,15 @@ test("production prod-browser-invalid-dark", async () => {
   await app.press("id:workbench.toggle");
   await app.press("id:workbench.tab.browser");
   await app.waitFor("id:browser.pane");
+  await app.waitFor("id:browser.tabs");
+  await app.waitFor("id:browser.toolbar");
   await app.type("id:browser.url", "javascript:alert(1)");
   await app.press("id:browser.go");
   await app.waitFor("id:browser.error");
-  await app.waitFor("id:browser.empty");
+  await app.waitFor("id:browser.viewport");
+  expect(app.value("id:browser.url")).toBe("javascript:alert(1)");
+  expect(app.count("id:browser.runtime.install")).toBe(0);
+  expect(app.count("id:browser.control.toggle")).toBe(0);
   await app.waitFor("id:sidebar.expand");
   expect(app.layout("id:sidebar.expand")!.x >= SPEC_TRAFFIC_LIGHT_SAFE_INSET_PT).toBe(true);
   assertNoDebugLeak(app.texts(), name);

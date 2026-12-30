@@ -75,6 +75,19 @@ test("cross-project four-view LRU restores GET location only with a new generati
   expect(live.size).toBe(0);
 });
 
+test("a terminated tab can be evicted once WebKit releases the dialog and popup pin", () => {
+  const { pool, live } = fixture();
+  const tab = pool.open("a");
+  tab.state = { pinned: true, dialog: { kind: "confirm", message: "pending", initial: "" } };
+  for (let i = 0; i < 3; i++) pool.open("a", true);
+  expect(() => pool.open("a")).toThrow("Close a busy or private tab");
+  tab.state = { pinned: false, error: "ERR_NSH_WEBVIEW_TERMINATED" };
+  pool.open("a");
+  expect(tab.view).toBe(undefined);
+  expect(live.size).toBe(4);
+  pool.dispose();
+});
+
 test("private, busy and dialog tabs remain live at capacity and are erased on close", () => {
   const { pool, live } = fixture();
   const secret = pool.open("a", true);
