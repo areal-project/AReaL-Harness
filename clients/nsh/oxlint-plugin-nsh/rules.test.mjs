@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { realpathSync, copyFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -88,11 +97,68 @@ test("ratchet counts JSX once and rejects any increase independently", () => {
   `,
   );
   assert.deepEqual(counts, { styles: 2, layoutNumbers: 2, overlaps: 1 });
-  checkBudget(counts, counts);
+  assert.deepEqual(checkBudget(counts, counts), { lowered: [], message: null });
   for (const key of Object.keys(counts)) {
     assert.throws(() => checkBudget({ ...counts, [key]: counts[key] + 1 }, counts), /increased/);
-    checkBudget({ ...counts, [key]: counts[key] - 1 }, counts);
+    const lowered = checkBudget({ ...counts, [key]: counts[key] - 1 }, counts);
+    assert.deepEqual(lowered.lowered, [key]);
+    assert.match(lowered.message, /Lower verification\/style-budget\.json/);
+    assert.throws(
+      () => checkBudget({ ...counts, [key]: counts[key] - 1 }, counts, { strictRatchet: true }),
+      /Lower verification\/style-budget\.json/,
+    );
   }
+});
+
+test("style CLI hard-fails increases, warns on decreases by default, and enforces or writes with ratchet flags", (t) => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "nsh-style-cli-")));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, "oxlint-plugin-nsh"));
+  copyFileSync(join(import.meta.dirname, "index.mjs"), join(cwd, "oxlint-plugin-nsh/index.mjs"));
+  copyFileSync(
+    join(import.meta.dirname, "../oxlint.nsh-style.json"),
+    join(cwd, "oxlint.nsh-style.json"),
+  );
+  writeFileSync(
+    join(cwd, "Sample.tsx"),
+    `<View style={{ gap: 4 }} class="bg-surface" />;\n`,
+    "utf8",
+  );
+  const styleScript = join(import.meta.dirname, "../verification/style.mjs");
+  const budgetPath = join(cwd, "style-budget.json");
+  const runCli = (...extraArgs) =>
+    spawnSync(process.execPath, [styleScript, "--root", cwd, "--budget", budgetPath, ...extraArgs], {
+      encoding: "utf8",
+    });
+
+  // 1. 超过上限仍然严格失败。
+  writeFileSync(budgetPath, JSON.stringify({ styles: 0, layoutNumbers: 1, overlaps: 1 }, null, 2));
+  const increased = runCli();
+  assert.notEqual(increased.status, 0);
+  assert.match(increased.stderr, /styles increased: 1 > 0/);
+
+  // 2. 低于上限时默认仅告警并退出 0，不修改 budget 文件。
+  const looseBudget = JSON.stringify({ styles: 3, layoutNumbers: 2, overlaps: 1 }, null, 2) + "\n";
+  writeFileSync(budgetPath, looseBudget);
+  const loweredDefault = runCli();
+  assert.equal(loweredDefault.status, 0, loweredDefault.stderr);
+  assert.match(loweredDefault.stderr, /WARN: Lower verification\/style-budget\.json/);
+  assert.equal(readFileSync(budgetPath, "utf8"), looseBudget);
+
+  // 3. 显式 --strict-ratchet 在上限陈旧时严格失败。
+  const loweredStrict = runCli("--strict-ratchet");
+  assert.notEqual(loweredStrict.status, 0);
+  assert.match(loweredStrict.stderr, /Lower verification\/style-budget\.json/);
+  assert.equal(readFileSync(budgetPath, "utf8"), looseBudget);
+
+  // 4. 显式 --write-ratchet 自动收紧 budget 文件并退出 0。
+  const tightened = runCli("--write-ratchet");
+  assert.equal(tightened.status, 0, tightened.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(budgetPath, "utf8")), {
+    styles: 1,
+    layoutNumbers: 1,
+    overlaps: 1,
+  });
 });
 
 test("Oxlint bans imports from clients/gui, ../gui and GUI packages", (t) => {

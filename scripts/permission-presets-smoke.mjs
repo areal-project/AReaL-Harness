@@ -27,18 +27,60 @@ await writeFile(config, 'schema_version = 1\n[tools]\nextensions_file = "tools.j
 const reviews = [];
 const requests = [];
 let reviewDecision = "allow";
-let holdNextSolve = false;
-let releaseHeld;
-let holdNextReview = false;
-let releaseReview;
+let solveHold;
+let reviewHold;
+let activeSolveBarrier;
+let activeReviewBarrier;
 let retryReviewFailures = 0;
 let retryReviewObserved = false;
+let retryReviewBarrier;
 const capacityFirstMarker = " [ ] ";
 const capacitySecondMarker = " [  ] ";
 let capacityFirstStarted;
 let capacitySecondStarted = false;
 let capacityGate;
 let releaseCapacity;
+/** 事件驱动屏障：替代固定短轮询，既消除 CI 负载抖动又严格证明请求已进入预期挂起点。 */
+function createHoldBarrier(label, timeoutMs = 15_000) {
+  let enteredResolve;
+  let releaseResolve;
+  let entered = false;
+  const enteredPromise = new Promise((resolve) => {
+    enteredResolve = resolve;
+  });
+  const gate = new Promise((resolve) => {
+    releaseResolve = resolve;
+  });
+  return {
+    waitUntilHeld() {
+      let timer;
+      return Promise.race([
+        enteredPromise.then(() => true),
+        new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`Timed out after ${timeoutMs}ms waiting for: ${label}`)),
+            timeoutMs,
+          );
+        }),
+      ]).finally(() => clearTimeout(timer));
+    },
+    markEntered() {
+      entered = true;
+      enteredResolve();
+    },
+    async hold() {
+      entered = true;
+      enteredResolve();
+      await gate;
+    },
+    release() {
+      releaseResolve();
+    },
+    get isHeld() {
+      return entered;
+    },
+  };
+}
 // 标记只在模型夹具生成响应时展开，不能把模型 ID 误放进用户意图或工具参数。
 const opaqueCallId = (bytes, suffix) => "x".repeat(bytes - suffix.length) + suffix;
 function event(response, delta, finish = null) {
@@ -63,6 +105,7 @@ const fixture = createServer(async (request, response) => {
     retryReviewFailures--;
     reviews.push(body);
     retryReviewObserved = true;
+    retryReviewBarrier?.markEntered();
     response.writeHead(503, { "retry-after": "2" });
     response.end("Temporary local review fixture failure");
     return;
@@ -71,9 +114,10 @@ const fixture = createServer(async (request, response) => {
   if (reviewing) {
     assert.ok(!body.tools?.length, "the reviewer cannot execute tools");
     reviews.push(body);
-    if (holdNextReview) {
-      holdNextReview = false;
-      await new Promise((resolve) => (releaseReview = resolve));
+    if (reviewHold) {
+      const barrier = reviewHold;
+      reviewHold = undefined;
+      await barrier.hold();
     }
     const packet = JSON.parse(body.messages.findLast((message) => message.role === "user").content);
     event(response, {
@@ -88,9 +132,10 @@ const fixture = createServer(async (request, response) => {
     });
     event(response, {}, "stop");
   } else {
-    if (holdNextSolve) {
-      holdNextSolve = false;
-      await new Promise((resolve) => (releaseHeld = resolve));
+    if (solveHold) {
+      const barrier = solveHold;
+      solveHold = undefined;
+      await barrier.hold();
     }
     const index = body.messages.findLastIndex((message) => message.role === "user");
     const content = body.messages[index].content;
@@ -457,17 +502,19 @@ try {
   const cancelId = await thread("autoReview");
   await mkdir(join(root, "cancelled-review"));
   const cancelledOutput = join(root, "cancelled-review/output.txt");
-  holdNextReview = true;
+  const reviewBarrier = createHoldBarrier("review is held before cancellation");
+  activeReviewBarrier = reviewBarrier;
+  reviewHold = reviewBarrier;
   turnId = await turn(cancelId, [
     command(`printf forbidden > '${cancelledOutput}'`, {
       permissionRequest: additional(cancelledOutput),
     }),
   ]);
-  for (let i = 0; i < 200 && !releaseReview; i++) await delay(10);
-  assert.ok(releaseReview, "review is held before cancellation");
+  await reviewBarrier.waitUntilHeld();
+  assert.ok(reviewBarrier.isHeld, "review is held before cancellation");
   await rpc.call("turn/interrupt", { threadId: cancelId, turnId });
-  releaseReview();
-  releaseReview = undefined;
+  reviewBarrier.release();
+  activeReviewBarrier = undefined;
   const cancelled = await rpc.waitEvent(
     "turn/completed",
     (params) => params.threadId === cancelId && params.turn.id === turnId,
@@ -508,10 +555,14 @@ try {
   checks.push({ coreRestartPreservesPreset: true });
 
   const queuedId = await thread("ask");
-  holdNextSolve = true;
+  const solveBarrier = createHoldBarrier(
+    "model fixture holds the active Turn before queue admission",
+  );
+  activeSolveBarrier = solveBarrier;
+  solveHold = solveBarrier;
   const activeTurn = await turn(queuedId, []);
-  for (let i = 0; i < 200 && !releaseHeld; i++) await delay(10);
-  assert.ok(releaseHeld, "model fixture holds the active Turn before queue admission");
+  await solveBarrier.waitUntilHeld();
+  assert.ok(solveBarrier.isHeld, "model fixture holds the active Turn before queue admission");
   const queuedOutside = join(root, "queued-outside.txt");
   const submitted = await rpc.call("areal/turn/enqueue", {
     requestId: randomUUID(),
@@ -524,8 +575,8 @@ try {
   const queue = await rpc.call("areal/queue/list", { threadId: queuedId });
   const queued = queue.items.find((item) => item.id === submitted.queueItemId);
   assert.equal(queued.configuration.options.permissionPreset, "ask");
-  releaseHeld();
-  releaseHeld = undefined;
+  solveBarrier.release();
+  activeSolveBarrier = undefined;
   await complete(queuedId, activeTurn);
   const next = await rpc.waitEvent(
     "turn/completed",
@@ -604,11 +655,13 @@ try {
   await mkdir(dirname(outside), { recursive: true });
   retryReviewFailures = 1;
   retryReviewObserved = false;
+  retryReviewBarrier = createHoldBarrier("the real HTTP reviewer entered retry backoff");
   const reviewAt = reviews.length;
   const waitingReview = await turn(retryId, [
     command(`printf forbidden > '${outside}'`, { permissionRequest: additional(outside) }),
   ]);
-  for (let i = 0; i < 500 && !retryReviewObserved; i++) await delay(10);
+  await retryReviewBarrier.waitUntilHeld();
+  retryReviewBarrier = undefined;
   assert.equal(retryReviewObserved, true, "the real HTTP reviewer entered retry backoff");
   const healthyStarted = new Promise((resolve) => {
     capacityFirstStarted = resolve;
@@ -666,8 +719,10 @@ try {
   passed = true;
   console.log(JSON.stringify({ checks, reviews: reviews.length, evidence }, null, 2));
 } finally {
-  releaseHeld?.();
-  releaseReview?.();
+  activeSolveBarrier?.release();
+  activeReviewBarrier?.release();
+  solveHold?.release();
+  reviewHold?.release();
   releaseCapacity?.();
   await stop();
   fixture.closeAllConnections();

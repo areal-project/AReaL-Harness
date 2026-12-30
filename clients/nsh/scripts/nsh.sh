@@ -2,6 +2,14 @@
 # 仅在本项目 CLI 生成的 Cargo 工作区替换 AppKit 后端。
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# 本地重构建/测试共用仓库 2 槽 flock 信号量，避免多 worktree 并行编译拖垮本机；CI=true 或 AREAL_BUILD_LOCK=0 自动跳过。
+if [[ "${_AREAL_BUILD_LOCK_HELD:-0}" != "1" ]] && [[ -f "../../scripts/local-cargo.py" ]]; then
+  case "${1:-}" in
+    build|test|build-macos-backend)
+      exec python3 "../../scripts/local-cargo.py" --lock-exec -- bash "$PWD/scripts/nsh.sh" "$@"
+      ;;
+  esac
+fi
 if [[ "${1:-}" == prepare-longbridge ]]; then
   # nsh-longbridge 锁定提交仍声明 nsh-core/nsh-base 0.10；与 nsh 0.11 CLI 的 write_retargeted 一致，
   # 为独立 verification 工作区生成重定向清单，保持单一 0.11.1 依赖图。

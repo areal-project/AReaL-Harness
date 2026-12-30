@@ -1675,18 +1675,18 @@ def build_plan(
             phase="commit",
         )
         desktop, ui, renderer = gui_builds("portable:", "gui-portable-build", phase="commit")
+        # preflight 已按摘要校验 desktop 和 ui。design-build 与消费端没有生产端的任务缓存，
+        # 直接执行目标任务，避免 Vite+ 递归重建并覆盖后续检查或归档要复用的产物。
+        suite = ["exec", "vp", "run", "--ignore-depends-on"]
         portable_design = "portable:design-build"
         add(
             portable_design,
-            ["pnpm", "--dir", "clients/gui", "design:build"],
+            ["pnpm", "--dir", "clients/gui", *suite, "design-build"],
             "gui-portable-build",
             (desktop, ui),
             ("node-24.22.1",),
             phase="full",
         )
-        # preflight 已按摘要校验 desktop 和 ui。消费端没有生产端的任务缓存，
-        # 直接执行检查，避免 Vite+ 递归重建并覆盖后续检查要复用的产物。
-        suite = ["exec", "vp", "run", "--ignore-depends-on"]
         for name, command, needs_base in (
             ("gui-check", ["run", "check"], True),
             ("gui-design-contracts", [*suite, "design-suite"], True),

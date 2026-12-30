@@ -12,7 +12,7 @@
 
 [nsh.json](nsh.json) 的 `theme` 指向生成的 shadcn `cssVars`。主窗口和设置子窗口共用同一套语义类。侧栏普通行与选中行分别使用 `hover:bg-nav-hover`、`hover:bg-nav-selected-hover`，Swarm 摘要用 `bg-surface hover:bg-muted` 和键盘焦点边框。悬停由原生状态切换，移出恢复底色，不改变几何或添加动画。
 
-`npm --prefix clients/nsh run lint` 运行 Oxlint 及 [存量检查](verification/style.mjs)。非测试 TS/TSX 按 JSX 的 `style={…}`、其中直接赋值的布局数字和同元素 `class` / `classList` 与 `style` 并用次数计数。减少时同步下调[上限](verification/style-budget.json)。颜色只在共享与桌面令牌中定义，设置控件的 [indicatorTokens.json](components/settings-kit/indicatorTokens.json) 单独维护开关与分段器配色。
+`npm --prefix clients/nsh run lint` 运行 Oxlint 及 [存量检查](verification/style.mjs)。非测试 TS/TSX 按 JSX 的 `style={…}`、其中直接赋值的布局数字和同元素 `class` / `classList` 与 `style` 并用次数计数。超过[上限](verification/style-budget.json)立即失败；减少时默认仅告警提示，由周期任务用 `--write-ratchet` 统一收紧（`--strict-ratchet` 用于严格校验）。颜色只在共享与桌面令牌中定义，设置控件的 [indicatorTokens.json](components/settings-kit/indicatorTokens.json) 单独维护开关与分段器配色。
 
 ### 1.1 表面与语义色（Light / Dark 对等）
 
