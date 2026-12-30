@@ -93,11 +93,11 @@ pub struct ConfigOverrides {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SessionCatalog {
-    #[default]
     Memory,
     Sqlite,
     #[serde(rename = "memory-lazy")]
     MemoryLazy,
+    #[default]
     #[serde(rename = "sqlite-lazy")]
     SqliteLazy,
 }

@@ -815,7 +815,10 @@ pub(crate) fn load_mode(
         ("goals.max_unreported_turns", "3"),
         ("goals.turn_model_rounds", "0"),
         ("limits.max_threads", "20000"),
-        ("storage.session_catalog", "memory"),
+        (
+            "storage.session_catalog",
+            crate::SessionCatalog::default().as_str(),
+        ),
         ("limits.max_active_turns", "256"),
         ("limits.max_side_turns_per_source", "2"),
         ("limits.max_side_turns_per_deployment", "8"),

@@ -18,10 +18,10 @@ fn catalog_is_explicit_validated_and_part_of_deployment_configuration() {
     let root = tempfile::tempdir().unwrap();
     let mut input = inputs(root.path());
     let defaults = load_config(&input).unwrap();
-    assert_eq!(defaults.session_catalog, SessionCatalog::Memory);
+    assert_eq!(defaults.session_catalog, SessionCatalog::SqliteLazy);
     assert_eq!(
         defaults.diagnostic(false)["storage"]["session_catalog"],
-        "memory"
+        "sqlite-lazy"
     );
     for schema in [1, 2] {
         let path = root.path().join("config.toml");
