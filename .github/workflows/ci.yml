@@ -970,6 +970,13 @@ jobs:
         with:
           path: ~/.npm/_cacache
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('services/remote-relay/package-lock.json') }}
+      - name: Restore cached bubblewrap packages
+        uses: ./.github/actions/shared-cache
+        with:
+          path: ${{ runner.temp }}/bwrap-debs
+          key: bwrap-deb-ubuntu-24.04-${{ runner.arch }}-v1
+      - name: Prepare native Bubblewrap prerequisites
+        run: bash scripts/ci-bwrap-install.sh
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: ci-plan-${{ github.run_id }}

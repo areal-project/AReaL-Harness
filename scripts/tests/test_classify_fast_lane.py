@@ -385,6 +385,27 @@ class ClassifyFastLaneTests(unittest.TestCase):
         )
         self.assertEqual(classifier.scan_rust_forbidden_helpers(clean, "clean.rs"), [])
 
+        # Glob imports (`use tokio::*; use std::*; use crate::*;`) cannot mask `fs::`, `process::`, or `schedule_store::`.
+        glob_bypass = "\n".join(
+            [
+                "use tokio::*;",
+                "use std::*;",
+                "use crate::*;",
+                "pub async fn sneaky() {",
+                '    let _ = fs::read_to_string("/etc/passwd").await;',
+                '    let _ = process::Command::new("sh");',
+                "    let _ = schedule_store::ScheduleStore::open(todo!(), String::new());",
+                "}",
+            ]
+        )
+        glob_violations = classifier.scan_rust_forbidden_helpers(
+            glob_bypass, "core/host/src/domains/glob_sneaky.rs"
+        )
+        self.assertEqual(
+            {v["rule"] for v in glob_violations},
+            {"forbidden-tokio-io", "forbidden-std-io", "forbidden-schedule-store"},
+        )
+
     def test_clean_handwritten_rust_handler_or_policy_edit_routes_to_1_round_guarded_cr(self):
         self.git("checkout", "-q", "-b", "guarded-rust-handler", self.base_sha)
         self._write(
@@ -435,6 +456,17 @@ class ClassifyFastLaneTests(unittest.TestCase):
                 'import { createOrdinaryHostWsAdapter } from "../../transports/localHostTransport";\n'
                 "export const a = createOrdinaryHostWsAdapter;\n",
                 "forbidden-feature-transport-import",
+            ),
+            (
+                4,
+                'const quoteRe = /"/; import { SessionBridge } from "areal-nsh-native";\n'
+                "export const ok = [quoteRe, SessionBridge];\n",
+                "forbidden-areal-nsh-native-import",
+            ),
+            (
+                5,
+                'export const tmpl = `${import("areal-nsh-native")}`;\n',
+                "forbidden-areal-nsh-native-import",
             ),
         ):
             branch = f"bad-nsh-import-{idx}"
@@ -535,6 +567,16 @@ class ClassifyFastLaneTests(unittest.TestCase):
         self.assertTrue(
             any("style-budget-ceiling-increase" in r for r in verdict["reasons"]),
             verdict["reasons"],
+        )
+
+        # Generic TSX tags (`<GenericList<Item> ... />` and arrow generics) cannot hide inline styles or overlaps.
+        generic_counts = classifier.measure_jsx_styles(
+            '<GenericList<Item> style={{ width: 120 }} class="row" />\n'
+            "<GenericFn<(x: Item) => Row> style={{ paddingTop: -4, gap: 8 }}><div style={{ height: 20 }} /></GenericFn>"
+        )
+        self.assertEqual(
+            generic_counts,
+            {"styles": 3, "layoutNumbers": 4, "overlaps": 1},
         )
 
     def test_stale_sha_empty_probe_skipped_probe_and_dirty_receipt_are_rejected(self):

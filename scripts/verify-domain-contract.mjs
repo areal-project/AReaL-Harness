@@ -1414,7 +1414,7 @@ async function configureHostRemoteRelay(local, relay) {
   });
   await pollUntil(async () => {
     const st = await local.request("remote.gateway.state", { sourceId });
-    return st.relayState === "connected" || st.relayConnected === true || st.enabled === true;
+    return st.connected === true;
   }, "Host Relay connection active");
   const latest = await local.request("remote.read", {});
   return {

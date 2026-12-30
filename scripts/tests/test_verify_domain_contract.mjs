@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
@@ -48,7 +49,11 @@ const { secret: relaySecret, hash: relayHash } = await import(
  * Exercises the exact wire protocol, `services/remote-relay` TLS server, Noise E2EE handshake,
  * JSON Schema validators, and Host generation handover in <1.5s without requiring sibling branch Rust merge.
  */
-function createReferenceDomainsBackend({ omitSurface = null, breakConflict = false } = {}) {
+function createReferenceDomainsBackend({
+  omitSurface = null,
+  breakConflict = false,
+  relayConnectPollsBeforeReady = 0,
+} = {}) {
   return {
     async prepare() {
       const caseRoot = await mkdtemp(join(tmpdir(), "areal-domain-ref-"));
@@ -143,6 +148,7 @@ function createReferenceDomainsBackend({ omitSurface = null, breakConflict = fal
       let remoteRevision = 0;
       let remoteOwner = null;
       let remoteConfig = null;
+      let remainingConnectPolls = relayConnectPollsBeforeReady;
       let activeInvite = null;
       const pendingPeers = new Map(); // peerId -> { sendReady }
       const approvedDevices = new Map(); // peerId -> { projects: Set, preset }
@@ -648,10 +654,15 @@ function createReferenceDomainsBackend({ omitSurface = null, breakConflict = fal
                 state: "completed",
               });
             } else if (req.method === "remote.gateway.state") {
+              const enabled = Boolean(remoteConfig?.enabled);
+              let connected = enabled;
+              if (enabled && remainingConnectPolls > 0) {
+                remainingConnectPolls -= 1;
+                connected = false;
+              }
               sendRes({
-                enabled: Boolean(remoteConfig?.enabled),
-                relayConnected: Boolean(remoteConfig?.enabled),
-                relayState: remoteConfig?.enabled ? "connected" : "disabled",
+                enabled,
+                connected,
               });
             } else if (req.method === "remote.gateway.control") {
               const op = req.params.request;
@@ -1031,7 +1042,7 @@ test("full <5s contract harness passes across Loopback WS, real Remote-Relay Noi
   }).trim();
 
   const receipt = await runDomainContractHarness({
-    backend: createReferenceDomainsBackend(),
+    backend: createReferenceDomainsBackend({ relayConnectPollsBeforeReady: 2 }),
     gitIdentity: { headSha, treeSha, baseSha, worktreeDirty: false },
     receiptOut: receiptPath,
     enforceBudgetMs: 5000,
@@ -1176,10 +1187,19 @@ test("real AREAL_CORE_BIN live binary probe runs automatically when provided by 
     local2.close();
   }
 
+  const hasDomainsModule = existsSync(join(REPO_ROOT, "core/host/src/domains/mod.rs"));
+  if (hasDomainsModule) {
+    assert.equal(
+      supportsDomainsV1,
+      true,
+      "core/host/src/domains/mod.rs exists; AREAL_CORE_BIN must negotiate domainsV1",
+    );
+  }
+
   if (supportsDomainsV1) {
     const fullReceipt = await runDomainContractHarness({
       coreBinary: coreBin,
-      surfaces: ["host", "relay", "nsh_slot"],
+      surfaces: [...ALL_SURFACES],
       enforceBudgetMs: 5000,
     });
     assert.equal(fullReceipt.status, "passed");

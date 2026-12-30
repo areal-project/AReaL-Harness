@@ -530,6 +530,7 @@ def scan_rust_forbidden_helpers(source: str, path: str = "<memory>") -> list[dic
     violations: list[dict[str, object]] = []
     seen: set[tuple[str, int, str]] = set()
     aliases: dict[str, tuple[str, ...]] = {}
+    glob_prefixes: list[tuple[str, ...]] = []
 
     def record(rule: str, line: int, detail: str) -> None:
         key = (rule, line, detail)
@@ -571,6 +572,10 @@ def scan_rust_forbidden_helpers(source: str, path: str = "<memory>") -> list[dic
                     resolved = aliases[segs[0]] + segs[1:]
                 if alias:
                     aliases[alias] = resolved
+                if len(resolved) >= 2 and resolved[-1] == "*":
+                    prefix = resolved[:-1]
+                    if prefix not in glob_prefixes:
+                        glob_prefixes.append(prefix)
                 hit = _classify_forbidden_rust_segments(resolved)
                 if hit is not None:
                     record(hit[0], use_line, hit[1])
@@ -611,7 +616,8 @@ def scan_rust_forbidden_helpers(source: str, path: str = "<memory>") -> list[dic
 
         segs = tuple(chain)
         resolved = aliases[segs[0]] + segs[1:] if segs[0] in aliases else segs
-        for candidate in (segs, resolved):
+        candidates = [segs, resolved, *((*gp, *segs) for gp in glob_prefixes)]
+        for candidate in candidates:
             hit = _classify_forbidden_rust_segments(candidate)
             if hit is not None:
                 record(hit[0], chain_line, hit[1])
@@ -637,12 +643,116 @@ def inspect_rust_domain_fast_lane_disqualifiers(source: str, path: str) -> list[
 
 JS_TOKEN_RE = re.compile(
     r"""\s+|//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|"(?:\\[\s\S]|[^"\\\n])*"|"""
-    r"'(?:\\[\s\S]|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`|[\w$]+|=>|."
+    r"""'(?:\\[\s\S]|[^'\\\n])*'|[\w$]+|=>|\?\?|\|\||&&|[!=]==?|[<>]=?|\+\+|--|\.\.\.|."""
+)
+JS_TEMPLATE_PART_RE = re.compile(r"(?:\\[\s\S]|[^`\\$]|\$(?!\{))*(?:`|\$\{|\Z)")
+JS_REGEXP_LITERAL_RE = re.compile(r"/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+/[a-zA-Z]*")
+JS_REGEX_PREFIX_TOKENS = frozenset(
+    {
+        "",
+        "=",
+        "(",
+        ":",
+        ",",
+        "return",
+        "[",
+        "!",
+        ";",
+        "=>",
+        "{",
+        "}",
+        "?",
+        "&&",
+        "||",
+        "??",
+        "+",
+        "-",
+        "*",
+        "%",
+        "&",
+        "|",
+        "^",
+        "~",
+        "<",
+        ">",
+        "<=",
+        ">=",
+        "==",
+        "!=",
+        "===",
+        "!==",
+        "typeof",
+        "void",
+        "delete",
+        "throw",
+        "case",
+        "in",
+        "of",
+        "yield",
+        "await",
+    }
 )
 JS_TRIPLE_SLASH_REF_RE = re.compile(
     r"""///\s*<reference\s+(?:types|path)\s*=\s*["']([^"']+)["']""",
     flags=re.IGNORECASE,
 )
+
+
+def _js_tokens_with_lines(source: str) -> list[tuple[str, int]]:
+    """Tokenize JS/TS handling regex literals (so quotes inside `/.../` do not swallow code) and `${...}` templates."""
+    toks: list[tuple[str, int]] = []
+    pos = 0
+    line = 1
+    prev = ""
+    interpolation: list[int] = []
+    n = len(source)
+
+    while pos < n:
+        start = pos
+        m = JS_TOKEN_RE.match(source, start)
+        if m is None:
+            if source[pos] == "\n":
+                line += 1
+            pos += 1
+            continue
+        tok = m.group(0)
+        tok_line = line
+        pos = m.end()
+        if tok.isspace() or tok.startswith(("//", "/*")):
+            line += tok.count("\n")
+            continue
+        if tok == "/" and prev in JS_REGEX_PREFIX_TOKENS:
+            rx = JS_REGEXP_LITERAL_RE.match(source, start)
+            if rx is not None:
+                pos = rx.end()
+                line += rx.group(0).count("\n")
+                tok = "<regexp>"
+                toks.append((tok, tok_line))
+                prev = tok
+                continue
+        if tok == "`" or (tok == "}" and interpolation and interpolation[-1] == 0):
+            was_backtick = tok == "`"
+            if tok == "}":
+                interpolation.pop()
+            part = JS_TEMPLATE_PART_RE.match(source, pos)
+            part_text = part.group(0) if part is not None else ""
+            pos = part.end() if part is not None else pos
+            line += part_text.count("\n")
+            if part_text.endswith("${"):
+                interpolation.append(0)
+                tok = "${"
+            elif was_backtick:
+                tok = source[start:pos]
+            else:
+                tok = "`"
+        else:
+            line += tok.count("\n")
+            if interpolation:
+                interpolation[-1] += (tok == "{") - (tok == "}")
+        toks.append((tok, tok_line))
+        prev = tok
+
+    return toks
 
 
 def _unquote_js_string(token: str) -> str | None:
@@ -688,21 +798,7 @@ def extract_js_imports(source: str) -> tuple[list[tuple[str, int]], list[str]]:
         line = source.count("\n", 0, match.start()) + 1
         imports.append((match.group(1), line))
 
-    toks: list[tuple[str, int]] = []
-    pos = 0
-    line = 1
-    while pos < len(source):
-        m = JS_TOKEN_RE.match(source, pos)
-        if m is None:
-            pos += 1
-            continue
-        tok = m.group(0)
-        tok_line = line
-        line += tok.count("\n")
-        pos = m.end()
-        if tok.isspace() or tok.startswith(("//", "/*")):
-            continue
-        toks.append((tok, tok_line))
+    toks = _js_tokens_with_lines(source)
 
     bindings: dict[str, str] = {}
     i = 0
@@ -891,11 +987,53 @@ def measure_jsx_styles(source: str) -> dict[str, int]:
             j += 1
         return source[start + 1 : max(start + 1, j - 1)], j
 
+    def skip_balanced_angles(start: int) -> int:
+        depth = 1
+        j = start + 1
+        while j < n and depth > 0:
+            c = source[j]
+            if c in ('"', "'", "`"):
+                quote = c
+                j += 1
+                while j < n:
+                    if source[j] == "\\":
+                        j += 2
+                        continue
+                    if source[j] == quote:
+                        j += 1
+                        break
+                    j += 1
+                continue
+            if source.startswith("=>", j):
+                j += 2
+                continue
+            if source.startswith("//", j):
+                nl = source.find("\n", j + 2)
+                j = n if nl == -1 else nl + 1
+                continue
+            if source.startswith("/*", j):
+                end_c = source.find("*/", j + 2)
+                j = n if end_c == -1 else end_c + 2
+                continue
+            if c == "<":
+                depth += 1
+            elif c == ">":
+                depth -= 1
+            j += 1
+        return j
+
     while pos < n:
         m = tag_re.search(source, pos)
         if m is None:
             break
+        if m.start() > 0 and source[m.start() - 1] == "/":
+            pos = m.end()
+            continue
         j = m.end()
+        while j < n and source[j].isspace():
+            j += 1
+        if j < n and source[j] == "<":
+            j = skip_balanced_angles(j)
         has_class = False
         style_exprs: list[str] = []
         while j < n:
