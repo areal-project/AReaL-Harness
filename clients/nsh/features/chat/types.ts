@@ -328,7 +328,7 @@ export type TraceActivity = {
 };
 export type TimelineTurn = {
   continuedFromTurnId?: string;
-  goal?: { origin?: string; goalId?: string; scheduledTaskName?: string };
+  goal?: { origin?: string; goalId?: string };
   configuration?: Configuration;
   modelRetry?: { retry: number; delayMs: number; message?: string; purpose?: string };
   trace?: { activities: TraceActivity[] };

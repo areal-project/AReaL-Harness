@@ -1,3 +1,4 @@
+import type { NormalizedScheduleTask } from "../../../client-ts/src/schedules/index.ts";
 import { expandInherited } from "../../../client-ts/src/history-projection/inherited.ts";
 import { statusText, tr, uiLocale } from "../../shared/i18n";
 import {
@@ -135,6 +136,7 @@ export type TranscriptAdvancedCallbacks = {
 
 export function Transcript(props: {
   chat: ChatFeatureProps;
+  scheduledTasks?: () => readonly NormalizedScheduleTask[];
   workflow: ExistingThreadWorkflow;
   snapshot: () => ReadingSnapshot;
   publish: (s: ReadingSnapshot) => void;
@@ -1481,7 +1483,7 @@ export function Transcript(props: {
 
                 if (view.kind === "dynamicToolCall") {
                   const savedSchedule = parseSavedScheduleToolItem(r.source);
-                  if (savedSchedule && savedSchedule.task.scheduleV2) {
+                  if (savedSchedule) {
                     return (
                       <ScheduledTaskCard
                         task={{
@@ -1783,7 +1785,7 @@ export function Transcript(props: {
                   )?.id;
                   const scheduledTriggerName =
                     firstUserItemId === r.itemId
-                      ? resolveScheduledTurnTaskName(r.turn, chat.scheduledTasks)
+                      ? resolveScheduledTurnTaskName(r.turn, props.scheduledTasks?.(), chat.threadId)
                       : undefined;
                   return (
                     <View style={{ alignItems: "flex-end", width: "100%", gap: 4 }}>

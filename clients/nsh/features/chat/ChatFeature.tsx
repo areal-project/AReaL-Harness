@@ -1,3 +1,4 @@
+import type { NormalizedScheduleTask } from "../../../client-ts/src/schedules/index.ts";
 import { rememberImage } from "./composer/thumbnails";
 import { RichComposer, type ComposerRef } from "./RichComposer";
 import { composerFileDrop, prepareFiles, type ComposerFiles } from "./composer/fileInput";
@@ -178,7 +179,7 @@ export type ChatFeatureProps = {
   /** 可选外部打开/访达定位注入（生产默认走 `nsh/desktop` 的 `openPath` / `revealPath`）。 */
   externalFileOps?: import("../files/fileRouting").ExternalFileOps;
   /** 可选项目定时任务列表，用于在会话流中渲染定时运行触发分隔提示。 */
-  scheduledTasks?: readonly import("../../../client-ts/src/schedules/index.ts").NormalizedScheduleTask[];
+  loadScheduledTasks?: () => Promise<NormalizedScheduleTask[]>;
   /** 点击会话内定时任务卡片时跳往定时任务详情。 */
   onOpenScheduledTask?: (taskId: string) => void;
   initialComposerOverlay?: "none" | "model" | "effort" | "permission" | "context" | "mode";
@@ -761,7 +762,28 @@ export function ChatFeature(props: ChatFeatureProps) {
     props.onBenchmarkMetrics?.(next);
   };
 
+  const scheduledTasks = signal<NormalizedScheduleTask[]>([]);
+  let scheduleGeneration: number | undefined;
+  let checkedTurnCount = 0;
+  let requestedSchedules = false;
   const syncSnapshot = (next: ReadingSnapshot) => {
+    if (props.loadScheduledTasks && next.threadId === props.threadId && next.freshness === "fresh") {
+      if (next.generation !== scheduleGeneration) {
+        scheduleGeneration = next.generation;
+        checkedTurnCount = 0;
+        requestedSchedules = false;
+        scheduledTasks.set([]);
+      }
+      if (!requestedSchedules && next.turns.length !== checkedTurnCount) {
+        checkedTurnCount = next.turns.length;
+        if (next.turns.some(turn => turn.goal?.origin === "initial")) {
+          requestedSchedules = true;
+          void props.loadScheduledTasks().then(tasks => {
+            if (!disposed && scheduleGeneration === next.generation) scheduledTasks.set(tasks);
+          }).catch(error => console.warn("Schedule association unavailable", error));
+        }
+      }
+    }
     if (snapshot().turns.at(-1)?.status === "inProgress" && next.turns.at(-1)?.status === "completed") void advancedChat?.readTrajectory();
     if (first && preview() && next.turns.some(turn => turn.items.some(item =>
       item.type === "userMessage" && previewMatches(first.preview, promptText(item))))) {
@@ -2466,6 +2488,7 @@ export function ChatFeature(props: ChatFeatureProps) {
 
         <Transcript
           chat={props}
+          scheduledTasks={scheduledTasks}
           workflow={workflow}
           snapshot={snapshot}
           publish={syncSnapshot}
@@ -2810,6 +2833,7 @@ export function ChatFeature(props: ChatFeatureProps) {
           ) : null}
           <Transcript
             chat={props}
+            scheduledTasks={scheduledTasks}
             workflow={workflow}
             snapshot={reading}
             publish={syncSnapshot}

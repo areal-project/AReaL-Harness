@@ -18,6 +18,7 @@ import {
   formatStateReason,
   schedulesCopy,
 } from "../tasks/schedulesCopy";
+import { isScheduleMutationTool } from "./projection";
 import type { TimelineItem, TimelineTurn } from "./types";
 
 export type SavedScheduleToolReceipt = {
@@ -31,19 +32,13 @@ export type SavedScheduleToolReceipt = {
     cancelled?: boolean;
     deletedAt?: number | null;
     nextRunAt?: number | null;
-    scheduleV2?: NormalizedScheduleTask["scheduleV2"];
+    scheduleV2: NormalizedScheduleTask["scheduleV2"];
   };
   receipt: {
     requestId: string;
     method: string;
   };
 };
-
-const SCHEDULE_TOOLS = new Set([
-  "scheduled_task_create",
-  "scheduled_task_update",
-  "scheduled_task_control",
-]);
 
 const RECEIPT_METHOD_RE =
   /^areal\/task\/(create|update|pause|resume|runNow|delete|stopRun)$/;
@@ -58,7 +53,7 @@ export function parseSavedScheduleToolItem(
     item.status !== "completed" ||
     item.success !== true ||
     !item.tool ||
-    !SCHEDULE_TOOLS.has(item.tool)
+    !isScheduleMutationTool(item.tool)
   ) {
     return undefined;
   }
@@ -68,18 +63,28 @@ export function parseSavedScheduleToolItem(
       const value = JSON.parse(content.text) as Record<string, unknown>;
       const task = value?.task as Record<string, unknown> | undefined;
       const receipt = value?.receipt as Record<string, unknown> | undefined;
+      const result = value?.result as Record<string, unknown> | undefined;
       if (
-        value &&
-        !value.error &&
-        task?.mode === "scheduled" &&
-        typeof task.id === "string" &&
-        typeof task.objective === "string" &&
-        typeof receipt?.requestId === "string" &&
-        typeof receipt.method === "string" &&
-        RECEIPT_METHOD_RE.test(receipt.method)
-      ) {
-        return value as unknown as SavedScheduleToolReceipt;
-      }
+        value?.error || result?.error ||
+        (result?.status !== undefined && result.status !== "completed") ||
+        typeof task?.id !== "string" || !task.id ||
+        (result?.taskId !== undefined && result.taskId !== task.id) ||
+        typeof task.objective !== "string" ||
+        typeof receipt?.requestId !== "string" || !receipt.requestId ||
+        typeof receipt.method !== "string" || !RECEIPT_METHOD_RE.test(receipt.method)
+      ) continue;
+      const hostSchedule = task.scopeKind === "project" || task.scopeKind === "global_internal";
+      const schedule = hostSchedule ? task.schedule : undefined;
+      const scheduleV2 = (schedule ?? (task.mode === "scheduled" ? task.scheduleV2 : undefined)) as
+        NormalizedScheduleTask["scheduleV2"] | undefined;
+      if (!scheduleV2?.rule || !["calendar", "once", "interval"].includes(scheduleV2.rule.kind)) continue;
+      return {
+        task: {
+          ...task, id: task.id, objective: task.objective, mode: "scheduled", scheduleV2,
+          cancelled: Boolean(task.cancelled || task.deleteRequested),
+        },
+        receipt: { requestId: receipt.requestId, method: receipt.method },
+      };
     } catch (cause) {
       if (!(cause instanceof SyntaxError)) throw cause;
     }
@@ -87,21 +92,17 @@ export function parseSavedScheduleToolItem(
   return undefined;
 }
 
-/** 由轮次的 `turn.goal` 定位发起本次运行的定时任务名。 */
+/** Host schedules expose the execution thread, distinct from the creation/source thread. */
 export function resolveScheduledTurnTaskName(
   turn: TimelineTurn | undefined,
   scheduledTasks: readonly NormalizedScheduleTask[] | undefined,
+  threadId: string,
 ): string | undefined {
-  if (turn?.goal?.origin !== "initial") return undefined;
-  if (typeof turn.goal.scheduledTaskName === "string" && turn.goal.scheduledTaskName.trim()) {
-    return scheduledTaskName({ title: turn.goal.scheduledTaskName });
-  }
-  const goalId = turn.goal.goalId;
-  if (!goalId || !scheduledTasks?.length) return undefined;
-  const matched = scheduledTasks.find((task) =>
-    task.runs.some((run) => run.goalId === goalId),
+  if (turn?.goal?.origin !== "initial" || !threadId) return undefined;
+  const matches = scheduledTasks?.filter((task) =>
+    task.runs.some((run) => run.threadId === threadId),
   );
-  return matched ? scheduledTaskName(matched) : undefined;
+  return matches?.length === 1 ? scheduledTaskName(matches[0]) : undefined;
 }
 
 /** 会话流内居中分割线提示：「由定时任务「{name}」触发」，1:1 对齐 Electron TimelineNotice。 */

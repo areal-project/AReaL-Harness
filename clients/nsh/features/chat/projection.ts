@@ -484,6 +484,10 @@ export type ExecutionGroup = {
   explored: number;
   commandsRun: number;
 };
+export function isScheduleMutationTool(tool: string) {
+  return tool === "scheduled_task_create" || tool === "scheduled_task_update" || tool === "scheduled_task_control";
+}
+
 export function groupTurnExecutionItems(source: readonly TimelineItem[]): ExecutionGroup[] {
   const groups: ExecutionGroup[] = [];
   let boundary = "start",
@@ -504,6 +508,7 @@ export function groupTurnExecutionItems(source: readonly TimelineItem[]): Execut
     const join =
       tool &&
       !item.historyActivityBreak &&
+      !isScheduleMutationTool(tool.toolName) &&
       tool.category !== "subagent" &&
       tool.category !== "plan";
     if (!join || !current) {

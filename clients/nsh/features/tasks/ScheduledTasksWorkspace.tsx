@@ -64,6 +64,7 @@ export type ScheduledTasksWorkspaceProps = {
       serviceGeneration: string;
       threadId: string;
       expectedNavEpoch: number;
+      scheduleTaskId?: string;
     }) => Promise<boolean>;
     onJumpResolved?: (outcome: NativeTaskRunJumpOutcome) => void;
   };
@@ -149,6 +150,7 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
       sourceProjectId: task.projectId,
       taskId: task.id,
       scheduleRun: run,
+      openResolvedThread: target => props.navigation.openResolvedThread({ ...target, scheduleTaskId: task.id }),
       isDisposed: () => disposed,
     });
     if (!disposed && outcome.outcome === "rpc_error") store.setFailure(outcome.error);

@@ -72,14 +72,13 @@ mount(() => (
         const normalized = records.map((r) =>
           scheduleRow(r, [{ id: "proj-areal", name: "AReaL-Harness" }]),
         );
-        normalized[0].runs[0].goalId = "goal-active-1";
         const turn: TimelineTurn = {
           id: "turn-sched-1",
           status: "completed",
-          goal: { origin: "initial", goalId: "goal-active-1" },
+          goal: { origin: "initial" },
           items: [{ id: "item-u1", type: "userMessage", text: "巡检" }],
         };
-        const triggerName = resolveScheduledTurnTaskName(turn, normalized) ?? "";
+        const triggerName = resolveScheduledTurnTaskName(turn, normalized, "thread-active-1") ?? "";
         const toolItem: TimelineItem = {
           id: "item-tool-1",
           type: "dynamicToolCall",
