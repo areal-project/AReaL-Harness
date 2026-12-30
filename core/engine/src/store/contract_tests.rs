@@ -761,7 +761,7 @@ async fn gc_retains_blob_referenced_only_by_retired_external_cua_tool_schema() {
             .dynamic_tools
             .is_empty()
     );
-    let gc = engine.store.collect_blobs().await.unwrap();
+    let gc = engine.store.collect_blob_files().await.unwrap();
     engine.shutdown().await;
 
     assert_eq!(gc["deletedBlobs"], 1);

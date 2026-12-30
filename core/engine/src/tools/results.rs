@@ -2034,7 +2034,7 @@ mod tests {
         drop(cell);
         drop(engine);
         let engine = Engine::open(directory.path(), Arc::new(NoModel), Limits::default()).unwrap();
-        engine.store.collect_blobs().await.unwrap();
+        engine.store.collect_blob_files().await.unwrap();
         let cell = engine.cell(&thread.id).await.unwrap();
         let mut args = json!({"resultId":"saved-call"});
         let mut collected = String::new();

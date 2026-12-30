@@ -807,7 +807,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        store.collect_blobs().await.unwrap();
+        store.collect_blob_files().await.unwrap();
         assert!(
             directory
                 .path()
