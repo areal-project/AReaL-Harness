@@ -11,14 +11,10 @@ import type {
   WorkbenchLocalMcpList as Direct,
 } from "../../../../client-ts/generated/host-protocol";
 import type {
-  RequestMap,
-  ResponseMap,
+  PluginRequestMap,
+  PluginResponseMap,
   PluginUserConfigSaveRequestValues,
-} from "../../../../gui/packages/workbench/client/desktop-contract/generated/management-plugins-protocol";
-import type {
-  PluginSetupRequest,
-  PluginSetupResponse,
-} from "../../../../gui/packages/workbench/client/desktop-contract/generated/management-plugin-setup-protocol";
+} from "../../../../client-ts/src/management-protocol";
 import {
   CrudSession,
   journalMethods,
@@ -226,21 +222,9 @@ export class PluginFields {
     };
   }
 }
-type Managed = Pick<
-  RequestMap,
-  | "pluginArchiveImport"
-  | "pluginHooksConfigure"
-  | "pluginConnection"
-  | "pluginAuthCredential"
-  | "pluginComponentConfigure"
-  | "pluginAuth"
-  | "pluginDevelopmentLink"
-  | "pluginDevelopmentUnlink"
-> & {
-  pluginSetup: PluginSetupRequest;
-  pluginUserConfigSave: RequestMap["pluginUserConfigSave"] & { secrets?: Record<string, string> };
+type Managed = Omit<PluginRequestMap, "pluginUserConfigSave"> & {
+  pluginUserConfigSave: PluginRequestMap["pluginUserConfigSave"] & { secrets?: Record<string, string> };
 };
-type Responses = ResponseMap & { pluginSetup: PluginSetupResponse };
 export type PluginMutation = {
   [K in keyof Managed]: Omit<Managed[K], "requestId" | "projectId" | "selectionToken">;
 }[keyof Managed];
@@ -399,7 +383,7 @@ export class PluginController extends CrudSession {
         (detailId ? v.id === detailId : Array.isArray(v.data) && Array.isArray(v.marketplaces)),
     );
   }
-  async manage<M extends PluginMutation>(input: M): Promise<Responses[M["operation"]]> {
+  async manage<M extends PluginMutation>(input: M): Promise<PluginResponseMap[M["operation"]]> {
     safeObject(input);
     const projectId = this.project(),
       op = input.operation;
@@ -471,7 +455,7 @@ export class PluginController extends CrudSession {
         ...(op !== "pluginAuth" && { requestId: id }),
       });
       requireValue(validResult(input, r, id), "Unconfirmed plugin operation");
-      return r as Responses[M["operation"]];
+      return r as PluginResponseMap[M["operation"]];
     };
     if (op === "pluginAuth" && input.authOperation === "status") return run();
     const reconcile =

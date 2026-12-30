@@ -216,6 +216,7 @@ test("source bytes invalidate only dependent layers", (t) => {
     "core/host/assets/builtin-skills/demo.md",
     "scripts/macos-signing-paths.mjs",
     "scripts/browser-runtime.mts",
+    "scripts/support/script-ajv.mjs",
   ];
   for (const path of paths) put(path);
   const keys = (extra = {}) => layerKeys(cwd, paths, { lsEnv: {}, ...extra });
@@ -238,6 +239,7 @@ test("source bytes invalidate only dependent layers", (t) => {
     core,
     core,
     [...core, ...browser],
+    browser,
     browser,
   ];
   for (const [i, path] of paths.entries()) {

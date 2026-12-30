@@ -1,4 +1,4 @@
-import type { GenerationStats, SessionUsage } from "../../../gui/packages/runtime-client/core";
+import type { GenerationStats, SessionUsage } from "../../../client-ts/src/usage";
 import type { HistoryEntry, TimelineItem, TimelineTurn, TraceActivity } from "./types";
 
 export type ChatTurn = TimelineTurn & {

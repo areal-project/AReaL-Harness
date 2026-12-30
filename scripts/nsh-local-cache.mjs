@@ -77,6 +77,7 @@ export function layerKeys(root, paths, inputs) {
         "schemas/areal-browser-runtime-v1.json",
         "schemas/browser-runtime-pin.json",
         "scripts/browser-runtime.mts",
+        "scripts/support/script-ajv.mjs",
       ].includes(path)
     )
       targets.push(browser);

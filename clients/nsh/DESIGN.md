@@ -8,7 +8,7 @@
 
 ## 1. 语义令牌映射（共享真源 → NSH 原生原语）
 
-`ui-kit/tokens.ts` 与 `theme.json` 由 `clients/gui/scripts/sync-nsh-tokens.mjs` 从 `@areal/ui-tokens` 生成并由 CI 校验一致性；[desktopTokens.ts](ui-kit/desktopTokens.ts) 在共享令牌之上提供原生色阶、细线和阴影。NSH 专属的 macOS 材质、滚动边缘渐隐、断点与 Markdown 排版常量集中在 [design.ts](ui-kit/design.ts)。
+`ui-kit/tokens.ts` 与 `theme.json` 由 `scripts/sync-nsh-tokens.mjs` 从 `@areal/ui-tokens` 生成并由 CI 校验一致性；[desktopTokens.ts](ui-kit/desktopTokens.ts) 在共享令牌之上提供原生色阶、细线和阴影。NSH 专属的 macOS 材质、滚动边缘渐隐、断点与 Markdown 排版常量集中在 [design.ts](ui-kit/design.ts)。
 
 [nsh.json](nsh.json) 的 `theme` 指向生成的 shadcn `cssVars`。主窗口和设置子窗口共用同一套语义类。侧栏普通行与选中行分别使用 `hover:bg-nav-hover`、`hover:bg-nav-selected-hover`，Swarm 摘要用 `bg-surface hover:bg-muted` 和键盘焦点边框。悬停由原生状态切换，移出恢复底色，不改变几何或添加动画。
 

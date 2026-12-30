@@ -154,7 +154,7 @@ def sync_snapshot(gen_dir: Path, expected: dict[str, str]) -> None:
 def resolve_tsc(
     root: Path, explicit: Path | None = None, path_env: str | None = None
 ) -> Path | None:
-    """按 clients/nsh 本地、PATH、仓库根与 GUI 回退顺序查找 TypeScript 编译器。"""
+    """按 clients/nsh 本地、PATH、仓库根回退顺序查找 TypeScript 编译器。"""
     if explicit is not None:
         return explicit
     nsh_tsc = root / "clients/nsh/node_modules/.bin/tsc"
@@ -168,9 +168,6 @@ def resolve_tsc(
     root_tsc = root / "node_modules/.bin/tsc"
     if root_tsc.is_file():
         return root_tsc
-    gui_tsc = root / "clients/gui/node_modules/.bin/tsc"
-    if gui_tsc.is_file():
-        return gui_tsc
     return None
 
 

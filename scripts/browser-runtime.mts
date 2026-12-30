@@ -23,7 +23,7 @@ import {
 } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { Ajv } from "ajv";
+import { Ajv } from "./support/script-ajv.mjs";
 import type { KeyObject } from "node:crypto";
 
 type Pin = { path: string; sha256: string };
