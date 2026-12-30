@@ -2,6 +2,7 @@
 //! fine-grained `Session` authorization (`B1`), `Host.journal` mutation orchestration (`B2`),
 //! and bounded domain watch fan-out (`D2`).
 
+pub mod bookmarks;
 pub mod codegen;
 pub mod nsh_browser;
 pub mod ping;
@@ -24,7 +25,7 @@ pub const METHOD_DOMAIN_RECEIPT: &str = "domain.receipt";
 pub const METHOD_DOMAIN_UNSUBSCRIBE: &str = "domain.unsubscribe";
 
 /// Authoritative registry of all compiled Host V2 domains (`G2`).
-pub const REGISTERED_DOMAINS: &[DomainSpec] = &[ping::SPEC, nsh_browser::SPEC];
+pub const REGISTERED_DOMAINS: &[DomainSpec] = &[ping::SPEC, nsh_browser::SPEC, bookmarks::SPEC];
 
 pub fn is_domain_wire_method(method: &str) -> bool {
     method == METHOD_DOMAIN_RECEIPT
@@ -568,6 +569,7 @@ pub(crate) fn dispatch_prepare_mutation(
     raw_params: &Value,
 ) -> Result<(Value, Option<String>), DomainHandlerError> {
     match spec.domain {
+        "bookmarks" => bookmarks::prepare_mutation_target(spec.name, raw_params),
         "_ping" => ping::prepare_mutation_target(spec.name, raw_params),
         _ => Err(DomainHandlerError::Rejected {
             code: "methodNotFound",
@@ -582,6 +584,7 @@ pub(crate) async fn dispatch_query(
     raw_params: &Value,
 ) -> Result<Value, DomainHandlerError> {
     match spec.domain {
+        "bookmarks" => bookmarks::list(ctx, raw_params),
         "nsh_browser" => nsh_browser::handle(ctx, spec.name, raw_params).await,
         "_ping" => ping::handle_query(ctx, spec.name, raw_params).await,
         _ => Err(DomainHandlerError::Rejected {
@@ -597,6 +600,7 @@ pub(crate) async fn dispatch_mutation(
     canonical_params: &Value,
 ) -> Result<Value, DomainHandlerError> {
     match spec.domain {
+        "bookmarks" => bookmarks::mutate(ctx, spec.name, canonical_params),
         "_ping" => ping::handle_mutation(ctx, spec.name, canonical_params).await,
         _ => Err(DomainHandlerError::Rejected {
             code: "methodNotFound",
@@ -606,6 +610,7 @@ pub(crate) async fn dispatch_mutation(
 }
 
 pub(crate) enum PreparedWatch {
+    Bookmarks,
     Ping { project_id: String, key: String },
 }
 
@@ -615,6 +620,7 @@ pub(crate) fn prepare_watch(
     raw_params: &Value,
 ) -> Result<(String, PreparedWatch), DomainHandlerError> {
     match (spec.domain, spec.name) {
+        ("bookmarks", "watch") => bookmarks::prepare_watch(project_id, raw_params),
         ("_ping", "watch") => ping::prepare_watch(project_id, raw_params),
         _ => Err(DomainHandlerError::Rejected {
             code: "methodNotFound",
@@ -628,6 +634,7 @@ pub(crate) async fn dispatch_watch_baseline(
     ctx: &DomainExecutionContext<'_>,
 ) -> Result<(u32, Value), DomainHandlerError> {
     match watch {
+        PreparedWatch::Bookmarks => bookmarks::snapshot(ctx),
         PreparedWatch::Ping { project_id, key } => {
             ping::handle_watch_baseline(ctx, &project_id, key).await
         }

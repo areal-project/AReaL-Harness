@@ -1,7 +1,8 @@
-import { Text, View, colorScheme, signal } from "nsh";
+import { Text, View, colorScheme, context, signal } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {
+  Bookmark,
   Folder,
   GitCompareArrows,
   Globe,
@@ -19,7 +20,11 @@ import { iconClassFor } from "../ui-kit/design";
 export type BuiltinRightWorkbenchMode = "files" | "changes" | "browser" | "side" | "swarm";
 export type RightWorkbenchMode = BuiltinRightWorkbenchMode | `plugin:${string}`;
 
+// The tab can stay mounted while another tab is selected. Commands need the live selection.
+export const ObserveWorkbenchMode = context<((mode: () => RightWorkbenchMode) => void) | null>(null);
+
 const PLUGIN_TAB_ICONS: Readonly<Record<string, string>> = {
+  Bookmark,
   Folder,
   GitCompareArrows,
   Globe,
@@ -143,13 +148,14 @@ const CORE_TABS: readonly TabSpec[] = [
  * 窄宽时自动退化为“当前页签带文字 + 其余紧凑图标”或全紧凑图标胶囊，确保所有页签零截断可达。
  */
 export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
+  ObserveWorkbenchMode()?.(() => props.activeMode());
   const measuredWidth = signal(0);
   const availableWidth = () => {
     const measured = measuredWidth();
     return measured > 0 ? measured : (props.panelWidth?.() ?? RIGHT_WORKBENCH_WIDTHS.browser);
   };
   const layoutDensity = (): "full" | "compact-full" | "active-only" | "icons-only" => {
-    const width = availableWidth();
+    const width = availableWidth() - (props.pluginTabs?.length ?? 0) * 80;
     const hasSwarm = props.swarmAvailable();
     const hasBadge = hasSwarm && props.swarmOpenAskCount() > 0;
     if (hasSwarm) {

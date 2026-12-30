@@ -1,7 +1,9 @@
 import { Text, View, mount, signal } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "nsh-longbridge";
-import { AppShell, type AppShellSlotObserver } from "../app-shell/AppShell";
+import { DesktopShell } from "../app-shell/DesktopShell";
+import registry from "../features/registry.json" with { type: "json" };
+import type { AppShellSlotObserver } from "../app-shell/AppShell";
 import type { ShellFrame, ShellHostAdapter } from "../features/chat/types";
 import {
   LoopbackWsTransport,
@@ -95,6 +97,8 @@ const domainTransport = new LoopbackWsTransport({
   },
 });
 
+const bookmarks = new Map<string, { revision: number; bookmarks: Record<string, unknown>[] }>();
+let dropped: { commandId: string; bookmarkId: string; revision: number } | undefined;
 const epoch = domainTransport.allocateConnectionEpoch();
 domainTransport.notifyConnected({
   connectionEpoch: epoch,
@@ -111,6 +115,35 @@ domainTransport.notifyConnected({
     params: Record<string, unknown>,
     extra?: { context?: DomainWireContext; commandId?: string },
   ): Promise<T> {
+    if (method === "domain.receipt" && dropped && params.commandId === dropped.commandId) {
+      log("bookmarks.receipt");
+      return {
+        commandId: dropped.commandId, admissionState: "accepted", submissionUnknown: false,
+        domain: "bookmarks", method: "upsert", target: "bookmark:" + dropped.bookmarkId,
+        result: { bookmarkId: dropped.bookmarkId, revision: dropped.revision },
+      } as T;
+    }
+    if (method.startsWith("domain.bookmarks.")) {
+      const project = extra!.context!.projectId;
+      const state = bookmarks.get(project) ?? { revision: 0, bookmarks: [] };
+      if (method === "domain.bookmarks.watch") {
+        return { subscriptionId: crypto.randomUUID(), hostGeneration: "gw-slot-1",
+          baselineSeq: state.revision, snapshot: state } as T;
+      }
+      if (method === "domain.bookmarks.list") return state as T;
+      const rows = state.bookmarks.filter(row => row.bookmarkId !== params.bookmarkId);
+      const revision = state.revision + 1;
+      if (method === "domain.bookmarks.upsert") rows.unshift({ ...params, revision, updatedAtMs: "1" });
+      else if (method !== "domain.bookmarks.remove") throw Error(method);
+      bookmarks.set(project, { revision, bookmarks: rows });
+      log(method + ":" + project);
+      // The Host committed, but the first write response was lost.
+      if (method === "domain.bookmarks.upsert" && !dropped) {
+        dropped = { commandId: extra!.commandId!, bookmarkId: String(params.bookmarkId), revision };
+        throw new Error("connection lost after admission");
+      }
+      return { bookmarkId: params.bookmarkId, revision } as T;
+    }
     if (method === "domain._ping.watch") {
       const subId = `00000000-0000-4000-8000-${String(++watchCounter).padStart(12, "0")}`;
       log(`watch.open:${extra?.context?.projectId ?? "host"}:${extra?.context?.serviceGeneration ?? "cold"}:${subId}`);
@@ -138,6 +171,14 @@ domainTransport.notifyConnected({
 
 const adapter: ShellHostAdapter = {
   domainTransport,
+  async request<T>(method: string, params?: Record<string, unknown>) {
+    if (method !== "desktop.command" || params?.command !== "workspace") throw Error(method);
+    const req = params.request as Record<string, unknown>;
+    if (req.operation === "status") return { available: false, entries: [] } as T;
+    if (req.operation === "list") return { path: req.path, truncated: false, total: 0, entries: [] } as T;
+    if (req.operation === "read") return { path: req.path, text: "one\ntwo\nthree", revision: "a".repeat(64) } as T;
+    throw Error(String(req.operation));
+  },
   authority: () => ({
     hostId: "host-slot-probe",
     principal: "local-desktop",
@@ -227,6 +268,7 @@ const mountedApp = signal(true);
 const registryManifest = {
   schemaVersion: 1,
   features: {
+    ...registry.features,
     notes: {
       id: "notes",
       enabled: true,
@@ -398,6 +440,8 @@ mount(() => (
     <Text testID="probe.unsubs" class="text-[1px] text-background">
       {() => unsubscribedWatchIds.length.toString()}
     </Text>
+    <SurfaceButton testID="probe.bookmarks" label="Toggle Bookmarks"
+      onPress={() => { void slotControls?.invokeCommandAction("toggle-bookmarks"); }} />
     <SurfaceButton
       testID="probe.activateA"
       label="Activate A"
@@ -474,7 +518,7 @@ mount(() => (
     />
     {() =>
       mountedApp() ? (
-        <AppShell
+        <DesktopShell
           adapter={adapter}
           demo={false}
           featureRegistryManifest={registryManifest}

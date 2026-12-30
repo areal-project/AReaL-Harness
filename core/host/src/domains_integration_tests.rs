@@ -660,7 +660,7 @@ async fn domains_remote_grants_aliases_revoke_and_relay_headroom() {
                 config["deviceGrants"][0]["capabilities"] = json!(caps);
                 host.remote.dispatch("remote.gateway.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"expectedRevision":snapshot["revision"],"sourceId":source,"config":config}),"fixture",&host.identity.generation,&host.registry,&aliases).unwrap();
             };
-            let connect_remote = |host: Rc<Host>, caps: Vec<&'static str>| {
+            let connect_remote = |host: Rc<Host>, kind| {
                 let host_identity = host_identity.clone();
                 let peer_identity = remote_wire::Identity::from_base64(
                     &base64::engine::general_purpose::STANDARD
@@ -669,7 +669,7 @@ async fn domains_remote_grants_aliases_revoke_and_relay_headroom() {
                 .unwrap();
                 async move {
                     let snap = host.remote.snapshot_async(&host.registry).await.unwrap();
-                    let kind = crate::server::gateway_owner::TransportKind::Direct;
+
                     let transport =
                         crate::server::gateway_owner::transport_key(&snap["config"], kind);
                     let admission = crate::server::gateway_owner::Admission {
@@ -699,7 +699,7 @@ async fn domains_remote_grants_aliases_revoke_and_relay_headroom() {
                         "clientVersion": "1.0",
                         "displayName": "iOS NSH",
                         "clientKind": "ios",
-                        "capabilities": caps,
+                        "capabilities": ["domainsV1"],
                     });
                     remote_wire::write_json(
                         &mut ch.stream,
@@ -725,7 +725,7 @@ async fn domains_remote_grants_aliases_revoke_and_relay_headroom() {
                 }
             };
 
-            let mut remote = connect_remote(fixture.host.clone(), vec!["domainsV1"]).await;
+            let mut remote = connect_remote(fixture.host.clone(), crate::server::gateway_owner::TransportKind::Direct).await;
             let remote_rpc = async |ch: &mut remote_wire::AuthenticatedChannel<
                 tokio_util::compat::Compat<tokio::io::DuplexStream>,
             >,
@@ -829,7 +829,7 @@ async fn domains_remote_grants_aliases_revoke_and_relay_headroom() {
             register_fixture_project(&fixture.host, "canonical-proj-b", Some("svc-b1"));
             *fixture.host.gateway.generation.borrow_mut() = "gw-gen-1".into();
             let mut observe_only =
-                connect_remote(fixture.host.clone(), vec!["domainsV1"]).await;
+                connect_remote(fixture.host.clone(), crate::server::gateway_owner::TransportKind::Direct).await;
             let get_ok = remote_rpc(
                 &mut observe_only,
                 json!({
@@ -868,6 +868,14 @@ async fn domains_remote_grants_aliases_revoke_and_relay_headroom() {
             assert_eq!(receipt_denied["error"]["code"], "FORBIDDEN");
 
             drop(observe_only);
+            let mut relay_reader = connect_remote(fixture.host.clone(), crate::server::gateway_owner::TransportKind::Relay).await;
+            let bookmark = json!({"id":"pin","method":"domain.bookmarks.upsert","context":{"projectId":alias_a},
+                "commandId":uuid::Uuid::new_v4(),"params":{"bookmarkId":"mobile","filePath":"README.md","label":"Read","note":""}});
+            let list = |alias: &str| json!({"id":"list","method":"domain.bookmarks.list","params":{},"context":{"projectId":alias}});
+            assert_eq!(remote_rpc(&mut relay_reader, list(&alias_a)).await["result"]["revision"], 0);
+            assert_eq!(remote_rpc(&mut relay_reader, list(&alias_b)).await["error"]["code"], "FORBIDDEN");
+            assert_eq!(remote_rpc(&mut relay_reader, bookmark.clone()).await["error"]["code"], "FORBIDDEN");
+            drop(relay_reader);
             // Re-grant `["observe", "submit"]` at revision 4 -> `domain.receipt` now succeeds!
             set_remote_grant(&fixture.host, 4, vec!["observe", "submit"]);
             let (headroom, set_queued_bytes) =
@@ -924,6 +932,10 @@ async fn domains_remote_grants_aliases_revoke_and_relay_headroom() {
                 assert_eq!(ready["event"], "ready");
                 ch
             };
+            let pinned = remote_rpc(&mut restored, bookmark).await;
+            assert_eq!(pinned["result"]["revision"], 1, "{pinned}");
+            let listed = remote_rpc(&mut restored, list(&alias_a)).await;
+            assert_eq!(listed["result"]["bookmarks"][0]["filePath"], "README.md");
             let receipt_ok = remote_rpc(
                 &mut restored,
                 json!({
@@ -1058,4 +1070,68 @@ fn c1_persisted_v17_session_json_schema_stays_unchanged_alongside_domain_sqlite_
     assert_eq!(reloaded.thread().preview, "legacy edited title");
     let raw_on_disk: Value = storage::read(&session_path).unwrap();
     assert_eq!(raw_on_disk["version"], 17);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn bookmarks_loopback_watch_read_only_and_reconnect_receipt() {
+    tokio::task::LocalSet::new().run_until(async {
+        let fixture = Fixture::start().await;
+        register_fixture_project(&fixture.host, "a", Some("svc-a"));
+        register_fixture_project(&fixture.host, "b", None);
+        let client = fixture.client().await;
+        let open = async |writable: bool| {
+            let ticket = client.web_ticket(NSH_ORIGIN).await.unwrap();
+            let mut socket = connect(&ticket, NSH_ORIGIN).await;
+            let mut request = hello(&ticket);
+            request["params"]["capabilities"] = if writable {
+                json!(["gui-read-v1", "gui-write-v1", "domainsV1"])
+            } else {
+                json!(["gui-read-v1", "domainsV1"])
+            };
+            write(&mut socket, request).await;
+            assert!(read(&mut socket).await["result"].is_object());
+            socket
+        };
+        let rpc = async |socket: &mut ClientSocket, req: Value| {
+            write(socket, req).await;
+            read(socket).await
+        };
+        let mut reader = open(false).await;
+        let mut writer = open(true).await;
+        let command = uuid::Uuid::new_v4();
+        let ctx = json!({"projectId":"a"});
+        let mut save = json!({"version":1,"id":"save","method":"domain.bookmarks.upsert","context":ctx,
+            "commandId":command,"params":{"bookmarkId":"b-1","filePath":"src/lib.rs","lineNumber":42,"label":"入口","note":"inspect"}});
+        let denied = rpc(&mut reader, save.clone()).await;
+        assert_eq!(denied["error"]["reason"], "readOnly", "{denied}");
+        let watch = rpc(&mut reader, json!({"version":1,"id":"watch","method":"domain.bookmarks.watch","context":ctx,"params":{}})).await;
+        assert_eq!(watch["result"]["snapshot"], json!({"bookmarks":[],"revision":0}), "{watch}");
+        let saved = rpc(&mut writer, save.clone()).await;
+        assert_eq!(saved["result"]["revision"], 1, "{saved}");
+        let event = read(&mut reader).await;
+        assert_eq!(event["method"], "domain.event");
+        assert_eq!(event["params"]["replaceable"], true);
+        assert_eq!(event["params"]["payload"]["bookmarks"][0]["lineNumber"], 42);
+        assert_eq!(rpc(&mut writer, save.clone()).await["error"]["reason"], "rejectKnown");
+        save["params"]["note"] = json!("different");
+        assert_eq!(rpc(&mut writer, save).await["error"]["code"], "CONFLICT");
+        drop(writer);
+        let mut writer = open(true).await;
+        let receipt = rpc(&mut writer, json!({"version":1,"id":"receipt","method":"domain.receipt","context":ctx,"params":{"commandId":command}})).await;
+        assert_eq!(receipt["result"]["admissionState"], "accepted", "{receipt}");
+        assert_eq!(receipt["result"]["target"], "bookmark:b-1");
+        assert_eq!(receipt["result"]["result"], saved["result"]);
+        assert_eq!(receipt["result"]["payloadSha256"].as_str().unwrap().len(), 64);
+        let list = |project: &str| json!({"version":1,"id":"list","method":"domain.bookmarks.list","context":{"projectId":project},"params":{}});
+        assert_eq!(rpc(&mut writer, list("b")).await["result"]["revision"], 0);
+        assert_eq!(rpc(&mut writer, list("a")).await["result"], event["params"]["payload"]);
+        for _ in 0..2 {
+            let removed = rpc(&mut writer, json!({"version":1,"id":"remove","method":"domain.bookmarks.remove","context":ctx,
+                "commandId":uuid::Uuid::new_v4(),"params":{"bookmarkId":"b-1"}})).await;
+            assert_eq!(removed["result"]["revision"], 2, "{removed}");
+        }
+        assert_eq!(read(&mut reader).await["params"]["payload"], json!({"bookmarks":[],"revision":2}));
+        let reopened = crate::domain_store::DomainStore::open(&fixture.host.home).unwrap();
+        assert_eq!(reopened.bookmarks("a").unwrap().revision, 2);
+    }).await;
 }
