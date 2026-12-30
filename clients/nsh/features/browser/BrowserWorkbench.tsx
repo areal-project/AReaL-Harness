@@ -119,9 +119,11 @@ export function BrowserWorkbench(props: Props) {
   const open = (ephemeral = false, url?: string) => change(() => pool.open(project(), ephemeral, url));
   effect(() => {
     const pid = project();
-    const show = visible();
+    // The pane can become visible before BrowserSlot has installed its lease.
+    // Track both signals so a late lease opens the initial tab exactly once.
+    const show = visible() && props.context()?.isCurrent();
     untracked(() => {
-      if (show && props.context()?.isCurrent()) {
+      if (show) {
         const tab = pool.current(pid);
         if (tab) change(() => pool.activate(tab));
         else open();
