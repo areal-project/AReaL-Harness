@@ -387,6 +387,156 @@ function ThreadSwitchNoFlashScene() {
   );
 }
 
+function CrossProjectCatalogScene() {
+  uiLocale.set("en");
+  const base = createProductionAdapter("chat");
+  const holdOpen = signal(false);
+  const catalogLog = signal<string[]>([]);
+  let releaseOpen: (() => void) | null = null;
+  let pendingCatalog: {
+    resolve: (value: Awaited<ReturnType<NonNullable<ShellHostAdapter["composerModels"]>>>) => void;
+    reject: (reason?: unknown) => void;
+  } | null = null;
+  let projBCatalogCalls = 0;
+
+  const makeCatalog = (projectId: string, modelId: string) => ({
+    projectId,
+    gatewayGeneration: "gen-prod-1",
+    grantRevision: 1,
+    features: {
+      permissionPresets: true,
+      permissionFullAccess: true,
+      reasoningEffort: true,
+    } as unknown as NonNullable<Awaited<ReturnType<NonNullable<ShellHostAdapter["composerModels"]>>>["features"]>,
+    models: [
+      {
+        providerId: "openai",
+        providerName: "OpenAI",
+        modelId,
+        label: modelId,
+        available: true,
+        isDefault: true,
+        efforts: ["low", "medium", "high"] as ("low" | "medium" | "high")[],
+        fast: false,
+      },
+    ],
+  });
+
+  const makeConfig = (projectId: string) => ({
+    revision: projectId === "proj-design" ? 20 : 10,
+    readOnly: false,
+    model: projectId === "proj-design" ? null : { providerId: "openai", modelId: "model-alpha-x" },
+    permissions: { fullAccessAvailable: true, reviewer: "model", resources: "deployment" },
+    parameters: {
+      reasoningEffort: "default",
+      serviceTier: "default",
+      contextWindowTokens: 200_000,
+    },
+    options: {
+      permissionPreset: "autoReview",
+      readOnly: false,
+    },
+  });
+
+  const adapter: ShellHostAdapter = {
+    ...base,
+    composerLive: () => true,
+    composerModels: async (projectId) => {
+      if (projectId === "proj-areal") {
+        return makeCatalog("proj-areal", "model-alpha-x");
+      }
+      projBCatalogCalls += 1;
+      const callNum = projBCatalogCalls;
+      catalogLog.set([...catalogLog(), `req:${callNum}`]);
+      if (callNum === 1) {
+        return await new Promise((resolve, reject) => {
+          pendingCatalog = { resolve, reject };
+        });
+      }
+      catalogLog.set([...catalogLog(), `ok:${callNum}`]);
+      return makeCatalog("proj-design", "model-beta-y");
+    },
+    openThread: async (projectId, threadId, expectedGeneration) => {
+      if (holdOpen()) {
+        await new Promise<void>((resolve) => {
+          releaseOpen = resolve;
+        });
+      }
+      const opened = await base.openThread(projectId, threadId, expectedGeneration);
+      const snap = opened.snapshot as { thread?: { desktop?: Record<string, unknown> } };
+      return {
+        ...opened,
+        snapshot: {
+          ...opened.snapshot,
+          thread: {
+            ...snap.thread,
+            desktop: {
+              ...snap.thread?.desktop,
+              configuration: makeConfig(projectId),
+            },
+          },
+        },
+      };
+    },
+    workbenchRead: async <T,>(
+      method: Parameters<NonNullable<ShellHostAdapter["workbenchRead"]>>[0],
+      params?: Record<string, unknown>,
+    ) => {
+      if (method === "desktop.command" && params?.command === "manage") {
+        const req = params.request as { operation: string; threadId?: string };
+        const projectId =
+          req.threadId === "thread-tokens" || req.threadId === "thread-empty"
+            ? "proj-design"
+            : "proj-areal";
+        if (req.operation === "inspect") {
+          return { configuration: makeConfig(projectId), activeTurnId: null } as T;
+        }
+      }
+      return (base.workbenchRead ? base.workbenchRead(method, params) : {}) as T;
+    },
+  };
+
+  return (
+    <View class="flex-1">
+      <View class="flex-row gap-2 px-3 py-1 bg-background border-b border-border items-center">
+        <Button testID="probe.holdSwitch" size="xs" variant="outline" onPress={() => holdOpen.set(true)}>
+          Hold open
+        </Button>
+        <Button
+          testID="probe.releaseSwitch"
+          size="xs"
+          variant="outline"
+          onPress={() => {
+            holdOpen.set(false);
+            const fn = releaseOpen;
+            releaseOpen = null;
+            fn?.();
+          }}
+        >
+          Release open
+        </Button>
+        <Button
+          testID="probe.rejectCatalog"
+          size="xs"
+          variant="outline"
+          onPress={() => {
+            const p = pendingCatalog;
+            pendingCatalog = null;
+            catalogLog.set([...catalogLog(), "rejected"]);
+            p?.reject(new Error("Project B catalog unavailable"));
+          }}
+        >
+          Reject catalog
+        </Button>
+        <Text testID="probe.catalogLog" class="text-xs text-muted-foreground">
+          {() => catalogLog().join("|")}
+        </Text>
+      </View>
+      <AppShell adapter={adapter} demo={false} />
+    </View>
+  );
+}
+
 mount(() => {
   const scene = readScene();
   return (
@@ -397,6 +547,8 @@ mount(() => {
         <QueueCleanScene />
       ) : scene === "sidebar-width" ? (
         <SidebarWidthScene />
+      ) : scene === "cross-project-catalog" ? (
+        <CrossProjectCatalogScene />
       ) : (
         <ThreadSwitchNoFlashScene />
       )}

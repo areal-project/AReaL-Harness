@@ -426,8 +426,9 @@ export function ChatFeature(props: ChatFeatureProps) {
     const s = catalogState();
     return s.kind === "ready" ? s.catalog : null;
   };
+  const isOpening = (): boolean => !effectiveConfig() || !composerReady() || !stageAComposer;
   const previewChrome = (): ComposerChromeSnapshot | undefined =>
-    !error() ? props.initialComposerChrome : undefined;
+    isOpening() && !error() ? props.initialComposerChrome : undefined;
   const displayCatalog = (): Catalog | null => currentCatalog() ?? previewChrome()?.catalog ?? null;
 
   const providerName = (id: string) =>
@@ -482,7 +483,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     if (local()) return cold()?.model;
     const model = effectiveConfig()?.model;
     if (model !== null) return model;
-    const fallback = displayCatalog()?.models.find(row => row.isDefault && modelAvailable(row));
+    const fallback = currentCatalog()?.models.find(row => row.isDefault && modelAvailable(row));
     return fallback?.providerId ? { providerId: fallback.providerId, modelId: fallback.modelId } : undefined;
   };
   const pickerEffort = () =>
@@ -3283,7 +3284,7 @@ export function ChatFeature(props: ChatFeatureProps) {
               {() => {
                 const cfg = effectiveConfig();
                 if (!props.capabilities.canSend) return null;
-                const opening = !cfg || !composerReady() || !stageAComposer;
+                const opening = isOpening();
                 const planActive = Boolean(cfg && isPlan(cfg));
                 const restrictions = currentModeRestrictions();
 
@@ -3311,7 +3312,7 @@ export function ChatFeature(props: ChatFeatureProps) {
 
                     <ComposerPermissionTrigger
                       value={() =>
-                        opening && !local() ? previewChrome()?.permission : pickerPermission()
+                        isOpening() && !local() ? previewChrome()?.permission : pickerPermission()
                       }
                       menu={() => local() ? cold()!.menu :
                         permissionMenu(
@@ -3359,7 +3360,7 @@ export function ChatFeature(props: ChatFeatureProps) {
               {() => {
                 const cfg = effectiveConfig();
                 if (!props.capabilities.canSend) return null;
-                const opening = !cfg || !composerReady() || !stageAComposer;
+                const opening = isOpening();
                 return (
                   <View
                     testID="composer.modelEffortPair"
@@ -3372,7 +3373,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                     <ComposerModelTrigger
                       catalog={displayCatalog}
                       selectedModel={() =>
-                        pickerModel() ?? (opening && !local() ? previewChrome()?.model : undefined)
+                        pickerModel() ?? (isOpening() && !local() ? previewChrome()?.model : undefined)
                       }
                       open={() => openOverlay() === "model"}
                       disabled={() => Boolean((opening && !local()) || cfg?.profile?.readOnly || deferredBusy() || submissionPending())}
@@ -3388,15 +3389,15 @@ export function ChatFeature(props: ChatFeatureProps) {
                       cold={local}
                       catalog={displayCatalog}
                       selectedModel={() =>
-                        pickerModel() ?? (opening && !local() ? previewChrome()?.model : undefined)
+                        pickerModel() ?? (isOpening() && !local() ? previewChrome()?.model : undefined)
                       }
                       selectedEffort={() =>
-                        (opening && !local() && !effectiveConfig()
+                        (isOpening() && !local() && !effectiveConfig()
                           ? previewChrome()?.effort
                           : undefined) ?? pickerEffort()
                       }
                       selectedTier={() =>
-                        (opening && !local() && !effectiveConfig()
+                        (isOpening() && !local() && !effectiveConfig()
                           ? previewChrome()?.tier
                           : undefined) ??
                         (effectiveConfig()?.parameters?.serviceTier === "fast" ? "fast" : "default")

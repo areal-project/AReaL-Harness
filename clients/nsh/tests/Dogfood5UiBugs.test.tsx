@@ -163,3 +163,51 @@ test("Mark #9: Thread switch preserves cached/last-known composer permission, mo
   await app.press("id:probe.releaseSwitch");
   await app.waitUntil(() => app.count("id:chat.opening") === 0);
 });
+
+test("Mark #9 R1 P1: Cross-project switch never leaks Project A default model after Project B opens with pending/failed catalog", async () => {
+  const app = await open("./Dogfood5UiBugsProbe.tsx", {
+    platform: "macos",
+    colorScheme: "dark",
+    width: 1280,
+    height: 820,
+    host: { params: { scene: "cross-project-catalog" } },
+  });
+
+  // Project A settles with default model X (model-alpha-x)
+  await app.waitUntil(() =>
+    (app.accessibility("id:composer.modelMenu")?.name ?? "").includes("model-alpha-x"),
+  );
+
+  // Switch to uncached Project B (implicit model=null, distinct default model Y) while holding open
+  await app.press("id:probe.holdSwitch");
+  await app.press("id:sidebar.thread/proj-design/thread-tokens");
+  await app.waitFor("id:chat.opening");
+
+  // Pending open still shows cached preview without placeholder flash, safely disabled
+  expect(app.texts().includes("Select model")).toBe(false);
+  expect(app.accessibility("id:composer.modelMenu")?.name).toContain("model-alpha-x");
+  expect(app.accessibility("id:composer.modelMenu")?.disabled).toBe(true);
+
+  // Release Project B open while Project B catalog is STILL pending
+  await app.press("id:probe.releaseSwitch");
+  await app.waitUntil(() => app.count("id:chat.opening") === 0);
+  await app.waitUntil(() => app.texts("id:probe.catalogLog").join("").includes("req:1"));
+  expect(app.accessibility("id:composer.modelMenu")?.disabled).toBe(false);
+  // Project A's model X MUST disappear immediately at Project B open completion
+  expect(app.accessibility("id:composer.modelMenu")?.name ?? "").not.toContain("model-alpha-x");
+
+  // Reject Project B catalog: model X must stay clear
+  await app.press("id:probe.rejectCatalog");
+  await app.waitUntil(() => app.texts("id:probe.catalogLog").join("").includes("rejected"));
+  expect(app.accessibility("id:composer.modelMenu")?.name ?? "").not.toContain("model-alpha-x");
+
+  // Open model menu, retry catalog, and verify Project B's own default model Y appears on recovery
+  await app.press("id:composer.modelMenu");
+  await app.waitFor("id:composer.retryCatalog");
+  await app.press("id:composer.retryCatalog");
+  await app.waitUntil(() => app.texts("id:probe.catalogLog").join("").includes("ok:2"));
+  await app.waitUntil(() =>
+    (app.accessibility("id:composer.modelMenu")?.name ?? "").includes("model-beta-y"),
+  );
+  expect(app.accessibility("id:composer.modelMenu")?.name ?? "").not.toContain("model-alpha-x");
+});
