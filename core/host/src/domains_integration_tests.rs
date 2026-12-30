@@ -416,7 +416,7 @@ async fn domains_journal_enforces_readonly_conflict_reject_known_unknown_and_gra
                 let binding = DomainSubmissionBinding {
                     domain: "_ping".into(),
                     method: "domain._ping.set".into(),
-                    target: json!({"kind":"pingKey","key":"crashed"}),
+                    target: Some("pingKey:crashed".into()),
                     canonical_payload_sha256: canonical_payload_sha256(
                         &json!({"key":"crashed","value":"v"}),
                     )
@@ -476,6 +476,13 @@ async fn domains_journal_enforces_readonly_conflict_reject_known_unknown_and_gra
             let rec_settled = read(&mut s_after).await;
             assert_eq!(rec_settled["result"]["admissionState"], "accepted");
             assert_eq!(rec_settled["result"]["submissionUnknown"], false);
+            let binding = &rec_settled["result"];
+            assert!(binding["target"].is_string());
+            assert_eq!(binding["target"], "pingKey:item");
+            let sha = binding["payloadSha256"].as_str().unwrap();
+            assert_eq!(sha.len(), 64);
+            assert!(sha.bytes().all(|b| b.is_ascii_hexdigit()));
+            assert_eq!(sha, storage::digest(br#"{"key":"item","value":"first"}"#));
 
             write(
                 &mut s_after,

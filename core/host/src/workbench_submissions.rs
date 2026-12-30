@@ -1148,7 +1148,7 @@ pub(crate) mod domain_journal {
     pub(crate) struct DomainSubmissionBinding {
         pub domain: String,
         pub method: String,
-        pub target: Value,
+        pub target: Option<String>,
         pub canonical_payload_sha256: String,
         pub required_grant: DomainGrant,
         pub execution_identity: Value,
@@ -1184,7 +1184,8 @@ pub(crate) mod domain_journal {
             domain: String,
             method: String,
             required_grant: DomainGrant,
-            target: Value,
+            target: Option<String>,
+            canonical_payload_sha256: String,
             entry: Value,
         },
     }
@@ -1212,13 +1213,21 @@ pub(crate) mod domain_journal {
         )?))
     }
 
-    fn has_complete_binding(entry: &Value) -> Option<(String, String, DomainGrant, Value, String)> {
+    type CompleteBinding = (String, String, DomainGrant, Option<String>, String);
+
+    fn has_complete_binding(entry: &Value) -> Option<CompleteBinding> {
         let domain = entry["domain"].as_str()?.to_owned();
         let method = entry["method"].as_str()?.to_owned();
         let grant = DomainGrant::from_name(entry["requiredGrant"].as_str()?)?;
-        let target = entry.get("target")?.clone();
+        let target = match entry.get("target")? {
+            Value::Null => None,
+            value => Some(value.as_str()?.to_owned()),
+        };
         let sha = entry["canonicalPayloadSha256"].as_str()?.to_owned();
-        if !entry["executionIdentity"].is_object() || sha.len() != 64 {
+        if !entry["executionIdentity"].is_object()
+            || sha.len() != 64
+            || !sha.bytes().all(|b| b.is_ascii_hexdigit())
+        {
             return None;
         }
         Some((domain, method, grant, target, sha))
@@ -1273,7 +1282,7 @@ pub(crate) mod domain_journal {
         };
         if ex_domain != binding.domain
             || ex_method != binding.method
-            || canonicalize_json(&ex_target) != canonicalize_json(&binding.target)
+            || ex_target != binding.target
             || ex_sha != binding.canonical_payload_sha256
         {
             return Ok(DomainAdmissionOutcome::Conflict);
@@ -1350,7 +1359,7 @@ pub(crate) mod domain_journal {
             DomainJournalLookup::NotFound => Ok(DomainReceiptLookup::NotFound),
             DomainJournalLookup::IncompleteEvidence => Ok(DomainReceiptLookup::UnknownIncomplete),
             DomainJournalLookup::Found(entry) => {
-                let Some((domain, method, required_grant, target, _)) =
+                let Some((domain, method, required_grant, target, canonical_payload_sha256)) =
                     has_complete_binding(&entry)
                 else {
                     return Ok(DomainReceiptLookup::UnknownIncomplete);
@@ -1360,6 +1369,7 @@ pub(crate) mod domain_journal {
                     method,
                     required_grant,
                     target,
+                    canonical_payload_sha256,
                     entry,
                 })
             }
@@ -1382,6 +1392,7 @@ pub(crate) mod domain_journal {
                 domain,
                 method,
                 target,
+                canonical_payload_sha256,
                 entry,
                 ..
             } => {
@@ -1398,6 +1409,7 @@ pub(crate) mod domain_journal {
                     "domain": domain,
                     "method": method,
                     "target": target,
+                    "payloadSha256": canonical_payload_sha256,
                 });
                 if state == "accepted"
                     && let Some(res) = entry.get("result")

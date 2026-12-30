@@ -5,17 +5,16 @@ use super::{
         DomainSurface, DomainTargetScope, TsTypeDecl,
     },
 };
-use crate::domain_struct;
-use serde_json::{Value, json};
+use serde_json::Value;
 
-domain_struct! {
+crate::domain_struct! {
     pub struct PingEchoParams {
         #[wire("message")]
         pub message: String,
     }
 }
 
-domain_struct! {
+crate::domain_struct! {
     pub struct PingEchoResult {
         #[wire("message")]
         pub message: String,
@@ -24,14 +23,14 @@ domain_struct! {
     }
 }
 
-domain_struct! {
+crate::domain_struct! {
     pub struct PingGetParams {
         #[wire("key")]
         pub key: String,
     }
 }
 
-domain_struct! {
+crate::domain_struct! {
     pub struct PingGetResult {
         #[wire("key")]
         pub key: String,
@@ -42,7 +41,7 @@ domain_struct! {
     }
 }
 
-domain_struct! {
+crate::domain_struct! {
     pub struct PingSetParams {
         #[wire("key")]
         pub key: String,
@@ -51,7 +50,7 @@ domain_struct! {
     }
 }
 
-domain_struct! {
+crate::domain_struct! {
     pub struct PingSetResult {
         #[wire("key")]
         pub key: String,
@@ -62,14 +61,14 @@ domain_struct! {
     }
 }
 
-domain_struct! {
+crate::domain_struct! {
     pub struct PingWatchParams {
         #[wire("key")]
         pub key: String,
     }
 }
 
-domain_struct! {
+crate::domain_struct! {
     pub struct PingWatchSnapshot {
         #[wire("key")]
         pub key: String,
@@ -80,7 +79,7 @@ domain_struct! {
     }
 }
 
-domain_struct! {
+crate::domain_struct! {
     pub struct PingWatchDelta {
         #[wire("key")]
         pub key: String,
@@ -234,7 +233,7 @@ pub fn watch_topic(canonical_project_id: &str, key: &str) -> String {
 pub fn prepare_mutation_target(
     method_name: &str,
     raw_params: &Value,
-) -> Result<(Value, Value), DomainHandlerError> {
+) -> Result<(Value, Option<String>), DomainHandlerError> {
     match method_name {
         "set" => {
             let typed: PingSetParams =
@@ -256,11 +255,7 @@ pub fn prepare_mutation_target(
                     code: "INVALID_PARAMS",
                     message: "invalid parameters".to_owned(),
                 })?;
-            let safe_target = json!({
-                "kind": "pingKey",
-                "key": typed.key,
-            });
-            Ok((canonical, safe_target))
+            Ok((canonical, Some(format!("pingKey:{}", typed.key))))
         }
         _ => Err(DomainHandlerError::Rejected {
             code: "methodNotFound",

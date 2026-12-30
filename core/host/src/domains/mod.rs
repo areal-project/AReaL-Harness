@@ -565,7 +565,7 @@ pub(crate) fn format_pre_queue_error(err: PreQueueError, with_version: bool) -> 
 pub(crate) fn dispatch_prepare_mutation(
     spec: &DomainMethodSpec,
     raw_params: &Value,
-) -> Result<(Value, Value), DomainHandlerError> {
+) -> Result<(Value, Option<String>), DomainHandlerError> {
     match spec.domain {
         "_ping" => ping::prepare_mutation_target(spec.name, raw_params),
         _ => Err(DomainHandlerError::Rejected {
