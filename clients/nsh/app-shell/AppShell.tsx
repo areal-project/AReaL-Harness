@@ -937,7 +937,7 @@ export function AppShell(props: AppShellProps) {
   const expandSwarm = () => { inspectorMode.set("swarm"); inspectorOpen.set(true); };
   const knownThread = (target: Target) => !!locate(groups(), target) || !!swarm.member(target);
   cleanup(swarm.stop);
-  const select = async (target: Target): Promise<void> => {
+  const select = async (target: Target, beforeSelect?: () => boolean): Promise<void> => {
     const myNav = ++navEpoch;
     cancelPendingCoreJump();
     if (!knownThread(target)) return;
@@ -947,6 +947,7 @@ export function AppShell(props: AppShellProps) {
     }
     await threadStore.flush();
     if (disposed || navEpoch !== myNav || !knownThread(target)) return;
+    if (beforeSelect && !beforeSelect()) return;
     // 切换线程关闭 Find 时仅清理 Find 自己的第一响应者与组合态，绝不清空其它输入框组合态。
     if (findOpen() || focusGuard.getFirstResponder() === "find") {
       findOpen.set(false);
@@ -3890,8 +3891,13 @@ export function AppShell(props: AppShellProps) {
                   if (navEpoch === currentDraft.navEpoch && surfaceOwner() === "chat") {
                     if (revealSwarm) expandSwarm();
                     if (locate(groups(), created)) {
-                      void select(created);
-                      return true;
+                      // flush 期间仍可输入或入队。旧修订不能卸载编辑器，交给同一次创建重新移交。
+                      await select(created, () => {
+                        if (isCurrent()) return true;
+                        currentDraft.navEpoch = navEpoch;
+                        return false;
+                      });
+                      return isCurrent();
                     } else {
                       openedThreadIdentity = null;
                       turns.set([]);
