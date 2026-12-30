@@ -100,7 +100,9 @@ host.command = async <T,>(method: string, params?: Record<string, unknown>) => {
   publish();
   if (await Storage.getItem("holdCreation")) await new Promise<void>(resolve => { release = resolve; });
   else await new Promise(resolve => setTimeout(resolve, 50));
-  return { method, commandId: params?.commandId, admissionState: "accepted",
+  const first = params?.firstMessage as { text: string } | undefined;
+  if (first) sent.set([...sent(), "thread-new/" + first.text]);
+  return { method, commandId: params?.commandId, admissionState: "accepted", turnId: "new-turn",
     submissionUnknown: false, threadId: "thread-new", target: { requestId: params?.commandId, projectId: params?.projectId } } as T;
 };
 let reviewId = "";

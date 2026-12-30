@@ -223,17 +223,17 @@ test("Composer busy queue, dual Stop+Send, @ trigger, pasted-text expand, and cr
   await app.press("id:composer.submissionCheck");
   await app.waitUntil(() => app.count("id:composer.submissionLock") === 0);
 
-  // [R2 P1-4] 旧视图发送 Queue 途中卸载、新视图恢复旧稿后迟到成功即清输入框
+  // 重挂载只显示原提交行，不能把已消费的正文还给编辑器。
   await app.press("id:probe.mode.lateClear");
   await app.waitFor("id:composer.input");
   await app.type("id:composer.input", "queued before remount");
   await app.press("id:composer.send");
-  await app.waitFor("id:composer.submissionLock");
+  await app.waitFor("id:composer.local.active");
   await app.press("id:probe.remount");
-  await app.waitFor("id:composer.submissionLock");
-  await app.waitUntil(() => (app.value("id:composer.input") ?? "") === "queued before remount");
+  await app.waitFor("id:composer.local.active");
+  expect(app.value("id:composer.input") ?? "").toBe("");
   await app.press("id:probe.releaseLateSend");
-  await app.waitUntil(() => app.count("id:composer.submissionLock") === 0);
+  await app.waitUntil(() => app.count("id:composer.local.active") === 0);
   await app.waitUntil(() => (app.value("id:composer.input") ?? "") === "");
 });
 
@@ -347,13 +347,13 @@ for (const edit of [false, true]) {
     await app.waitUntil(() => logged("queue-send"));
     await app.press("id:remount");
     await app.waitUntil(() => logged("opening"));
-    expect(app.value("id:composer.input")).toBe("old queue");
+    expect(app.value("id:composer.input") ?? "").toBe("");
     if (edit) await app.type("id:composer.input", " newer");
     await app.press("id:release");
     await app.waitUntil(() => logged("accepted"));
     await app.press("id:open");
     await app.waitFor("id:composer.interrupt");
-    expect(app.value("id:composer.input") ?? "").toBe(edit ? "old queue newer" : "");
+    expect(app.value("id:composer.input") ?? "").toBe(edit ? " newer" : "");
     if (!edit) {
       await app.press("id:composer.send");
       expect(app.texts().join("|").split("queue-send").length).toBe(2);
@@ -633,6 +633,31 @@ test("slash menu hover and keyboard share one selected command and separate skil
   expect(selected()).toEqual([true, false]);
   expect(app.texts().join(" ")).toContain("Alias for /side");
   await app.waitFor("id:composer.candidate.skillsHeading");
+});
+
+test("a burst clears immediately and failed rows can retry or be removed", async () => {
+  const app = await openRace();
+  await app.press("id:chat");
+  await app.waitFor("id:composer.interrupt");
+  for (const text of ["one", "retry me"]) {
+    await app.type("id:composer.input", text);
+    expect(app.enabled("id:composer.send")).toBe(true);
+    await app.press("id:composer.send");
+    expect(app.value("id:composer.input") ?? "").toBe("");
+  }
+  expect(app.count("id:composer.local.waiting")).toBe(1);
+  await app.press("id:release");
+  await app.waitFor("id:composer.local.failed");
+  expect(app.count("id:composer.local.queued")).toBe(1);
+  await app.press("text:Retry");
+  await app.waitFor("id:composer.local.active");
+  await app.press("id:release");
+  await app.waitUntil(() => app.count("id:composer.local.queued") === 2);
+  await app.type("id:composer.input", "remove me");
+  await app.press("id:composer.send");
+  await app.waitFor("id:composer.local.failed");
+  await app.press("text:Remove");
+  expect(app.count("id:composer.local.failed")).toBe(0);
 });
 
 test("paused queue offers Send now without a running turn", async () => {

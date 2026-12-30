@@ -72,12 +72,17 @@ chat.host.actions = (id) => ({
   },
 });
 const queueSend = chat.host.composerSend!;
+let refused = false;
 chat.host.composerSend = async (...args) => {
   record("queue-send");
+  if (args[2].text === "remove me" || (args[2].text === "retry me" && !refused)) {
+    refused = true;
+    throw Object.assign(Error("refused"), { notDispatched: true });
+  }
   await wait();
   const result = await queueSend(...args);
   record("accepted");
-  return result;
+  return { ...result, receipt: { queueItemId: "queued-" + args[1] } };
 };
 let releaseOpen: (() => void) | undefined;
 let blockOpen = false;
