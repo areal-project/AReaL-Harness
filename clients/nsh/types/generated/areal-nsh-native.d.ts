@@ -126,25 +126,6 @@ export declare class MarkdownDocument {
   [Symbol.dispose](): void;
 }
 
-/** 每个管理窗持有一个实例。在创建 WebView 前注册，在关闭时撤销。 */
-export declare class ModeAWindow {
-  /** 创建未注册的窗口句柄。 */
-  constructor();
-  /** 返回只供该 WebView 的 allowNavigation 使用的一次性标记。 */
-  register(policyJson: string): string;
-  /** 同一进程内始终返回相同端口，尚无视图时不发布文档。 */
-  static assetPort(): number;
-  /** 注册或 arm 在获取租约前失败时，若已无活跃租约则释放按需静态资源监听。 */
-  static releaseIdleAssets(): void;
-  /** 仅允许已完成 G1 注册的精确页面。 */
-  arm(connection: string, host: string, generation: string, origin: string): boolean;
-  /** 立即撤销，包括仍被旧引用持有的视图。 */
-  revoke(): void;
-  /** Frees the Rust value now (else when the object is collected); the object throws after. */
-  dispose(): void;
-  [Symbol.dispose](): void;
-}
-
 /** 暴露给 NSH TSX 的纯状态机桥接类，内部委托给 `areal_client_core::SessionClientCore`。 */
 export declare class SessionBridge {
   /** 创建一个空的会话状态机实例。 */
@@ -201,8 +182,8 @@ export declare class SessionBridge {
   static localSettings(host: string, generation: string, connection: string, method: string, params: string): Promise<string>;
   /** 发现同用户 Host 并无状态签发本次连接的单次票据。 */
   static connectHost(): Promise<string>;
-  /** 仅在原生主连接协商完成后绑定限域资源。 */
-  static confirmSurfaceParent(handle: string, connection: string): boolean;
+  /** 仅在原生主连接协商完成后绑定 Host 控制连接。 */
+  static confirmNativeParent(handle: string, connection: string): boolean;
   /** 关闭本次桌面票据的控制连接，Host 同步撤销派生授权。 */
   static releaseNativeParent(handle: string): void;
   /** 普通退出只解绑当前桌面。 */

@@ -63,13 +63,10 @@ function App() {
         },
       },
     );
-    const managePresentation =
-      process.env.AREAL_NSH_MANAGE_PRESENTATION === "child_window" ? "child_window" : "main_slot";
     return (
       <AppShell
         adapter={adapter}
         demo={false}
-        managePresentation={managePresentation}
         registerNoticeHandler={(handler) => {
           handleHostNotice = handler;
         }}

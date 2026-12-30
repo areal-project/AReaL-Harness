@@ -147,38 +147,9 @@ import {
   type SideChatStore,
   type SideParentOwner,
 } from "../features/side/sideController";
-import {
-  type BoundSession,
-  type ManageSurface,
-  type ManageSurfaceTarget,
-} from "../features/surfaces/launch";
-import {
-  ManageCloseFocusCoordinator,
-  ManageUnavailableCard,
-  ManageWindow,
-  ManageWindowSession,
-  PendingSurfaceRevocationTracker,
-  openModeAInApp,
-  reconcileScopedSettingsCommand,
-  runScopedTaskFolderPicker,
-  supportsIsolatedWebViewStore,
-  type ManageTerminateReason,
-  type ManageUnavailableInfo,
-  type ManageWindowObserver,
-  type ModeABinding,
-  type ModeAWindowRole,
-  type ScopedAppearancePreference,
-  type ScopedOpenSourceHint,
-  type ScopedPendingUnknownRecord,
-} from "../features/surfaces/ManageWindow";
-import type { ModeAPolicy } from "../ext/areal-nsh-native/modeA";
-import {
-  WorkspaceSlot,
-  resolveOpenSourceHint,
-  type OpenSourceResolutionOutcome,
-  type WorkspaceSlotSurface,
-  type WorkspaceSurfaceOwner,
-} from "../features/surfaces/WorkspaceSlot";
+import { ManageUnavailableCard, type ManageSurface } from "./ManageUnavailableCard";
+import type { ScopedAppearancePreference } from "../features/settings/settingsController";
+type WorkspaceSurfaceOwner = "chat" | "tasks" | "trajectory";
 import {
   NATIVE_SETTINGS_WINDOW_ID,
   NativeSettingsWindow,
@@ -242,43 +213,6 @@ export type ShellSlotProps = {
   active: { projectId: string; threadId: string } | null;
   select(target: { projectId: string; threadId: string }): void;
 };
-export type AppShellManageObserver = ManageWindowObserver & {
-  onOpenSurfaceReady?: (
-    open: (kind: ManageSurface, options?: { role?: ModeAWindowRole }) => Promise<void>,
-  ) => void;
-  onModeAReady?: (open: (kind: "trajectory", options?: { role?: ModeAWindowRole }) => Promise<void>) => void;
-  onCloseSlotReady?: (
-    closeSlot: (reason?: ManageTerminateReason, restoreFocus?: boolean) => Promise<void>,
-  ) => void;
-  onSelectThreadReady?: (selectThread: (target: Target) => Promise<void>) => void;
-  onNewConversationReady?: (triggerNew: () => void) => void;
-  onSessionChange?: (session: ManageWindowSession | null) => void;
-  onSlotSessionChange?: (session: ManageWindowSession | null) => void;
-  onSlotWebViewAttach?: ManageWindowObserver["onWebViewAttach"];
-  onSurfaceOwnerChange?: (owner: WorkspaceSurfaceOwner) => void;
-  onOpenSourceResolved?: (outcome: OpenSourceResolutionOutcome) => void;
-  onOpenedThreadIdentity?: (info: {
-    ok: boolean;
-    projectId: string;
-    threadId: string;
-    serviceGeneration?: string;
-    connectionId?: string;
-    gatewayGeneration?: string;
-    error?: string;
-  }) => void;
-  onComposerFocusApplied?: (applied: boolean) => void;
-  onComposerFocusState?: (state: {
-    focused: boolean;
-    projectId: string;
-    threadId: string;
-  }) => void;
-  onPendingRevocationCountChange?: (count: number) => void;
-  onNavigationSnapshot?: (navigation: Navigation[]) => void;
-  onShellSnapshot?: (info: { subscriptionId: string; navigation: Navigation[] }) => void;
-  onRefreshHintReceived?: () => void;
-  onComposerFocusRestored?: () => void;
-};
-
 export type AppShellBrowserObserver = BrowserPaneObserver & {
   onShellControlsReady?: (controls: {
     openBrowser: () => void;
@@ -334,7 +268,6 @@ export type AppShellProps = {
   pickProjectlessDirectory?: () => Promise<string | null>;
   hostMediaLoader?: typeof fetchHostWorkspaceMedia;
   externalFileOps?: ExternalFileOps;
-  manageObserver?: AppShellManageObserver;
   browserObserver?: AppShellBrowserObserver;
   sideObserver?: AppShellSideObserver;
   slotObserver?: AppShellSlotObserver;
@@ -349,26 +282,11 @@ export type AppShellProps = {
   terminalPreview?: Parameters<typeof TerminalPane>[0]["initialPreview"];
   /** 可选终端通道工厂（供集成测试验证切槽不终止运行中 PTY）。 */
   terminalChannelFactory?: () => TerminalChannelLike;
-  /** 隔离验证 Mode A 时的窗口承载方式。 */
-  managePresentation?: ModeAWindowRole;
   /** 可选初始语言（用于原生 Settings 与 Tasks 统一文案）。 */
   nativeLocale?: SettingsLocale;
-  /** 可选测试/隔离注入：覆盖隔离非持久仓检测与 G1 策略注册（生产默认真实原生守卫）。 */
-  supportsIsolatedStore?: () => Promise<boolean>;
-  registerModeAPolicy?: (policy: ModeAPolicy) => ModeABinding;
   /** 可选：接收 Host 推送的 host.notice 并经统一门控过滤后路由至壳层提示。 */
   registerNoticeHandler?: (handler: (notice: string | HostNotice) => void) => void;
 };
-
-export type SurfaceRuntimeMode = "native" | "mode_a_webview";
-
-/**
- * 统一管理面路由缝：
- * - Settings / Tasks / Trajectory 均为原生界面。
- */
-export function resolveSurfaceRuntimeMode(_kind: ManageSurface): SurfaceRuntimeMode {
-  return "native";
-}
 
 export type { ShellProjectRow };
 const MIN_SIDEBAR_WIDTH = 180;
@@ -660,13 +578,12 @@ export function AppShell(props: AppShellProps) {
   const diagnostic = signal<Partial<SessionCapabilities> | undefined>(undefined);
   const restartingHost = signal(false);
   const restartDetail = signal<StopDiagnostic | undefined>(undefined);
-  const manageUnavailable = signal<ManageUnavailableInfo | null>(null);
+  const manageUnavailable = signal<ManageSurface | null>(null);
   const canReadOnlySettingsSurface = () =>
-    host.authority?.()?.capabilities.canSettingsReadOnlyBootstrap === true;
+    host.authority?.()?.capabilities.canReadOnlySettings === true;
   const managementUnavailable = () =>
     host.authority?.()?.capabilities.canManageSurface === false ||
     missing().includes("Management windows");
-  // 原生任务页使用父连接读取，不需要 WebView 的限域入口票。
   const tasksUnavailable = () => managementUnavailable() &&
     host.authority?.()?.capabilities.canReadNativeTasks !== true;
   const settingsSurfaceUnavailable = () =>
@@ -919,7 +836,6 @@ export function AppShell(props: AppShellProps) {
         const id = ++focusRequestSeq;
         focusRequest.set({ id, token, targetResponder: "composer" });
         focus.set(id);
-        props.manageObserver?.onComposerFocusRestored?.();
       },
       "composer",
     );
@@ -939,8 +855,8 @@ export function AppShell(props: AppShellProps) {
     const myNav = ++navEpoch;
     cancelPendingCoreJump();
     if (!knownThread(target)) return;
-    if (slotSession() || surfaceOwner() !== "chat") {
-      await leaveWorkspaceSlot("surface_switch", false, myNav);
+    if (surfaceOwner() !== "chat") {
+      leaveWorkspaceSlot(false, myNav);
       if (disposed || navEpoch !== myNav || !knownThread(target)) return;
     }
     await threadStore.flush();
@@ -969,7 +885,6 @@ export function AppShell(props: AppShellProps) {
     void notifications.clearThread(target.projectId, target.threadId);
     requestComposerFocus();
   };
-  props.manageObserver?.onSelectThreadReady?.(select);
   const mutations = commands(host, groups, select, (message) => {
     if (
       message === "Request declined" ||
@@ -1113,8 +1028,8 @@ export function AppShell(props: AppShellProps) {
     // 无论当前处于 Chat 还是管理槽，均推进统一导航序号并取消在途点击回跳；新建入口进入 DraftComposerView 草稿态。
     const createNav = ++navEpoch;
     cancelPendingCoreJump();
-    if (slotSession() || surfaceOwner() !== "chat") {
-      void leaveWorkspaceSlot("surface_switch", false, createNav);
+    if (surfaceOwner() !== "chat") {
+      leaveWorkspaceSlot(false, createNav);
     }
     const group = groups().find(g => g.project.projectId === (targetProjectId ?? active()?.projectId)) ?? (targetProjectId ? undefined : groups()[0]);
     const authCaps = host.authority?.()?.capabilities;
@@ -1177,7 +1092,6 @@ export function AppShell(props: AppShellProps) {
       shouldSelect: () => !disposed && navEpoch === createNav,
     });
   };
-  props.manageObserver?.onNewConversationReady?.(newConversation);
   const openSearchPalette = () => {
     preOverlayToken = focusGuard.captureToken();
     focusGuard.setFirstResponder("palette");
@@ -1201,8 +1115,6 @@ export function AppShell(props: AppShellProps) {
     manifest: props.featureRegistryManifest,
     modules: props.featureModules,
   });
-  // 独立管理窗承载 Settings（以及显式选择的 child_window 回退路径），与主窗口受控管理槽完全并行共存。
-  const manageSession = signal<ManageWindowSession | null>(null);
   const nativeSettingsOpen = signal(false);
   const nativeSettingsInitialPage = signal<ActiveSettingsPageId>("general");
   const nativeSettingsReadOnly = signal(false);
@@ -1210,8 +1122,6 @@ export function AppShell(props: AppShellProps) {
   if (props.nativeLocale) settingsLocale.set(props.nativeLocale);
   let languageChosen = false;
   const surfaceOwner = signal<WorkspaceSurfaceOwner>("chat");
-  const slotSession = signal<ManageWindowSession | null>(null);
-  // 用布尔派生隔离子槽与原生 Tasks 切换，避免 setActiveSlotSession 双写触发 WorkspaceSlot 误卸载。
   const nativeTrace = computed(() => surfaceOwner() === "trajectory" ? active() : null);
   const nativeTasksActive = computed(() => surfaceOwner() === "tasks");
   type NavHistoryEntry =
@@ -1286,7 +1196,7 @@ export function AppShell(props: AppShellProps) {
   };
   const closeNativeSettings = (restoreFocus = false) => {
     if (!nativeSettingsOpen()) return;
-    const closeSeq = manageFocusCoordinator.nextSequence();
+    const closeSeq = ++settingsSequence;
     nativeSettingsOpen.set(false);
     const token = restoreFocus ? manageReturnToken : undefined;
     manageReturnToken = undefined;
@@ -1342,26 +1252,15 @@ export function AppShell(props: AppShellProps) {
       activeTarget: target,
     };
   };
-  let slotRouteEpoch = 0;
-  let childRouteEpoch = 0;
   let slotReturnToken: FocusToken | undefined;
-  // 受信任父壳跨文档、跨重连与跨重开保留未结算的限域 Settings UNKNOWN 写命令锁（按 Host generation 隔离）。
-  const pendingScopedUnknowns = new Map<
-    string,
-    ScopedPendingUnknownRecord & { hostGeneration: string }
-  >();
   let appearanceEdited = false;
   const settingsAppearance = signal<ScopedAppearancePreference>({
     theme: "system",
     uiFontSize: 14,
   });
-  const canPickTaskFolderNow = (readOnly: boolean) =>
-    !readOnly &&
-    Boolean(host.setProjectlessDirectory) &&
-    host.authority?.()?.capabilities.canChooseProjectlessDirectory === true;
   const applySettingsAppearance = (
     pref: ScopedAppearancePreference,
-    options?: { persist?: boolean; syncSettingsSession?: boolean; syncSlotSession?: boolean },
+    options?: { persist?: boolean },
   ) => {
     settingsAppearance.set(pref);
     try {
@@ -1372,27 +1271,6 @@ export function AppShell(props: AppShellProps) {
     if (options?.persist !== false) {
       appearanceEdited = true;
       void Storage.setItem("areal:nsh:settings-appearance", JSON.stringify(pref)).catch(() => {});
-    }
-    const resolvedScheme = colorScheme();
-    if (options?.syncSettingsSession) {
-      const current = manageSession();
-      if (current && !current.isClosed() && current.target.surface === "settings") {
-        current.deliverAppearance({
-          ...pref,
-          resolvedScheme,
-          canChooseTaskFolder: canPickTaskFolderNow(current.readOnly),
-        });
-      }
-    }
-    if (options?.syncSlotSession) {
-      const currentSlot = slotSession();
-      if (currentSlot && !currentSlot.isClosed()) {
-        currentSlot.deliverAppearance({ ...pref, resolvedScheme });
-      }
-      const currentChild = manageSession();
-      if (currentChild && !currentChild.isClosed() && currentChild.target.surface !== "settings") {
-        currentChild.deliverAppearance({ ...pref, resolvedScheme });
-      }
     }
   };
   void Storage.getItem("areal:nsh:settings-appearance")
@@ -1408,82 +1286,33 @@ export function AppShell(props: AppShellProps) {
       ) {
         applySettingsAppearance(
           { theme: parsed.theme, uiFontSize: parsed.uiFontSize },
-          { persist: false, syncSettingsSession: true, syncSlotSession: true },
+          { persist: false },
         );
       }
     })
     .catch(() => {});
-  const pendingRevocations = new PendingSurfaceRevocationTracker();
-  const manageFocusCoordinator = new ManageCloseFocusCoordinator();
+  let settingsSequence = 0;
   let manageReturnToken: FocusToken | undefined;
-
-  const setActiveManageSession = (next: ManageWindowSession | null) => {
-    manageSession.set(next);
-    props.manageObserver?.onSessionChange?.(next);
-  };
-
-  const setActiveSlotSession = (
-    owner: WorkspaceSurfaceOwner,
-    next: ManageWindowSession | null,
-  ) => {
-    // 先更新 slotSession 再更新 surfaceOwner，避免卸载 WorkspaceSlot 触发 cleanup 时 slotSession() 仍指向旧会话并误推 navEpoch。
-    slotSession.set(next);
-    surfaceOwner.set(owner);
-    props.manageObserver?.onSurfaceOwnerChange?.(owner);
-    props.manageObserver?.onSlotSessionChange?.(next);
-  };
-
-  const recordRevocationOutcome = (
-    session: ManageWindowSession,
-    outcome: Awaited<ReturnType<ManageWindowSession["terminate"]>>,
-  ) => {
-    if (pendingRevocations.recordOutcome(session, outcome)) {
-      notify(() => tr("Previous management session revocation unconfirmed; will retry cleanup."));
-    }
-    props.manageObserver?.onPendingRevocationCountChange?.(pendingRevocations.size());
-  };
-
-  const settlePendingRevocations = async () => {
-    await pendingRevocations.retryAll();
-    props.manageObserver?.onPendingRevocationCountChange?.(pendingRevocations.size());
-  };
 
   const restoreMainAfterManageClose = (
     token: FocusToken | undefined,
     closeSequence: number,
   ) => {
-    if (!token) return;
-    if (surfaceOwner() !== "chat") {
-      if (
-        !disposed &&
-        closeSequence === manageFocusCoordinator.currentSequence() &&
-        manageSession() === null &&
-        focusGuard.isAppActive()
-      ) {
-        Window.get("main")?.focus();
-      }
-      return;
+    const current = () => !disposed && closeSequence === settingsSequence &&
+      !nativeSettingsOpen() && focusGuard.isAppActive();
+    if (!token || !current()) return;
+    const main = Window.get("main");
+    const restore = () => {
+      if (!current() || surfaceOwner() !== "chat") return;
+      requestComposerFocus(token.threadGeneration === focusGuard.getThreadGeneration()
+        ? token : focusGuard.captureToken());
+    };
+    if (main && !main.state()?.focused) {
+      returning = async () => restore();
+      main.focus();
+    } else {
+      restore();
     }
-    manageFocusCoordinator.restoreMainIfCurrent({
-      closeSequence,
-      disposed,
-      hasOpenManageWindow: manageSession() !== null,
-      isAppActive: focusGuard.isAppActive(),
-      mainWindow: Window.get("main"),
-      scheduleOnMainFocus: (callback) => {
-        returning = async () => {
-          callback();
-        };
-      },
-      restoreComposer: () => {
-        // 独立 Settings 共存期间若主窗切换过会话，Cmd+W 关窗后按当前活动会话刷新焦点令牌，不因旧线程令牌失配丢失回焦。
-        const currentToken =
-          token.threadGeneration === focusGuard.getThreadGeneration()
-            ? token
-            : focusGuard.captureToken();
-        requestComposerFocus(currentToken);
-      },
-    });
   };
 
   const restoreComposerAfterSlotExit = (
@@ -1502,7 +1331,7 @@ export function AppShell(props: AppShellProps) {
     const restoreToken = token ?? focusGuard.captureToken();
     const mainWindow = Window.get("main");
     if (mainWindow && !mainWindow.state()?.focused) {
-      if (manageSession() !== null || !focusGuard.isAppActive()) return;
+      if (nativeSettingsOpen() || !focusGuard.isAppActive()) return;
       returning = async () => {
         if (
           !disposed &&
@@ -1519,53 +1348,13 @@ export function AppShell(props: AppShellProps) {
     requestComposerFocus(restoreToken);
   };
 
-  const closeManageSession = async (
-    reason: ManageTerminateReason,
-    restoreFocus = false,
-    expectedSequence?: number,
-  ) => {
-    const current = manageSession();
-    if (!current) return;
-    const closeSequence = expectedSequence ?? manageFocusCoordinator.nextSequence();
-    childRouteEpoch += 1;
-    setActiveManageSession(null);
-    const token = restoreFocus ? manageReturnToken : undefined;
-    if (restoreFocus || reason !== "surface_switch") {
-      manageReturnToken = undefined;
-    }
-    const outcome = await current.terminate(reason);
-    recordRevocationOutcome(current, outcome);
-    if (restoreFocus) restoreMainAfterManageClose(token, closeSequence);
-  };
-
-  const leaveWorkspaceSlot = async (
-    reason: ManageTerminateReason = "button_close",
-    restoreFocus = true,
-    inheritedNavEpoch?: number,
-    preserveReturnToken = false,
-  ) => {
-    const current = slotSession();
-    const wasNonChat = surfaceOwner() !== "chat";
-    if (!current && !wasNonChat) {
-      if (!preserveReturnToken) slotReturnToken = undefined;
-      return;
-    }
-    const myNav = inheritedNavEpoch !== undefined ? inheritedNavEpoch : ++navEpoch;
-    if (inheritedNavEpoch === undefined) {
-      cancelPendingCoreJump();
-    }
-    // 每次离开槽位单调递增 routeEpoch，立即作废旧槽所有迟到提示与在途解析响应。
-    slotRouteEpoch += 1;
-    setActiveSlotSession("chat", null);
-    const token = restoreFocus ? slotReturnToken : undefined;
-    // 仅在连续槽到槽直接切换（Tasks <-> Bots）时保留 slotReturnToken；实际回到 Chat 一律清除，避免跨线程回跳后沿用旧令牌。
-    if (!preserveReturnToken) {
-      slotReturnToken = undefined;
-    }
-    if (current) {
-      const outcome = await current.terminate(reason);
-      recordRevocationOutcome(current, outcome);
-    }
+  const leaveWorkspaceSlot = (restoreFocus = true, inheritedNavEpoch?: number) => {
+    const token = slotReturnToken;
+    slotReturnToken = undefined;
+    if (surfaceOwner() === "chat") return;
+    const myNav = inheritedNavEpoch ?? ++navEpoch;
+    if (inheritedNavEpoch === undefined) cancelPendingCoreJump();
+    surfaceOwner.set("chat");
     if (restoreFocus && !disposed && navEpoch === myNav && surfaceOwner() === "chat") {
       restoreComposerAfterSlotExit(token, myNav);
     }
@@ -1580,176 +1369,6 @@ export function AppShell(props: AppShellProps) {
     return typeof row?.serviceGeneration === "string" && row.serviceGeneration.length > 0
       ? row.serviceGeneration
       : null;
-  };
-
-  const handleOpenSourceHint = async (
-    hint: ScopedOpenSourceHint,
-    sourceSession: ManageWindowSession,
-  ) => {
-    const result = await resolveOpenSourceHint({
-      hint,
-      session: sourceSession,
-      getActiveSession: () =>
-        sourceSession.windowRole === "main_slot" ? slotSession() : manageSession(),
-      getCurrentRouteEpoch: () =>
-        sourceSession.windowRole === "main_slot" ? slotRouteEpoch : childRouteEpoch,
-      allocateNavEpoch: () => {
-        cancelPendingCoreJump();
-        return ++navEpoch;
-      },
-      getCurrentNavEpoch: () => navEpoch,
-      isDisposed: () => disposed,
-      getParentIdentity: () => {
-        const identity = host.connectionIdentity?.();
-        if (identity) return identity;
-        return connection && generation ? { connectionId: connection, generation } : null;
-      },
-      resolveTaskRunThread: host.resolveTaskRunThread,
-      getLiveServiceGeneration,
-      leaveSlotAndOpenThread: async ({
-        projectId,
-        serviceGeneration,
-        threadId,
-        expectedNavEpoch,
-      }) => {
-        const stillOriginValid = () => {
-          const identity = host.connectionIdentity?.();
-          const connOk = identity
-            ? identity.connectionId === sourceSession.parentConnectionId &&
-              identity.generation === sourceSession.parentGeneration
-            : connection === sourceSession.parentConnectionId &&
-              generation === sourceSession.parentGeneration;
-          return (
-            !disposed &&
-            (expectedNavEpoch === undefined || navEpoch === expectedNavEpoch) &&
-            connOk &&
-            getLiveServiceGeneration(projectId) === serviceGeneration
-          );
-        };
-        const stillChatCurrent = () => stillOriginValid() && surfaceOwner() === "chat";
-        if (!stillOriginValid()) return false;
-
-        // 绑定本次点击回跳专属待完成记录，确保离开主槽恢复 Chat 或同线程重开时都严格携带预期 serviceGeneration 并在真实打开完成后结算。
-        cancelPendingCoreJump();
-        let resolveJump!: (ok: boolean) => void;
-        const jumpPromise = new Promise<boolean>((resolve) => {
-          resolveJump = resolve;
-        });
-        const myJump: PendingCoreThreadJump = {
-          navEpoch: expectedNavEpoch ?? navEpoch,
-          projectId,
-          serviceGeneration,
-          threadId,
-          resolve: resolveJump,
-          settled: false,
-        };
-        pendingCoreJump = myJump;
-
-        try {
-          if (sourceSession.windowRole === "main_slot") {
-            if (slotSession() !== sourceSession) {
-              settleCoreJump(myJump, false);
-              return false;
-            }
-            await leaveWorkspaceSlot("surface_switch", false, expectedNavEpoch, false);
-          } else {
-            if (manageSession() === sourceSession) {
-              await closeManageSession("surface_switch", false);
-            }
-            // 混合角色路径：等待子窗撤权后必须先复验序号与连接，严禁误关等待期间新开的主窗槽。
-            if (!stillOriginValid()) {
-              settleCoreJump(myJump, false);
-              return false;
-            }
-            if (slotSession() || surfaceOwner() !== "chat") {
-              await leaveWorkspaceSlot("surface_switch", false, expectedNavEpoch, false);
-            }
-          }
-          // 撤权 await 返回后立即复验统一导航序号、槽归属、父连接与实时项目代次；旧回跳绝不覆盖用户新选择或关闭新槽。
-          if (!stillChatCurrent()) {
-            settleCoreJump(myJump, false);
-            return false;
-          }
-
-          const target: Target = { projectId, threadId };
-          if (!locate(groups(), target)) {
-            // 新任务线程可能尚未进入侧栏摘要，经可信父连接刷新 shell 后再次全量复验。
-            await host.refreshShell?.().catch(() => {});
-            if (!stillChatCurrent()) {
-              settleCoreJump(myJump, false);
-              return false;
-            }
-          }
-          await threadStore.flush();
-          if (!stillChatCurrent()) {
-            settleCoreJump(myJump, false);
-            return false;
-          }
-
-          if (findOpen() || focusGuard.getFirstResponder() === "find") {
-            findOpen.set(false);
-            preOverlayToken = undefined;
-            focusGuard.clearComposingOwner("find");
-            if (focusGuard.getFirstResponder() === "find") {
-              focusGuard.setFirstResponder("other");
-            }
-          }
-          step.set(undefined);
-          clearEmptyStartupDraft();
-
-          const sameAsActive = Boolean(active() && keyOf(active()!) === keyOf(target));
-          if (sameAsActive) {
-            const alreadyVerified =
-              openedThreadIdentity !== null &&
-              openedThreadIdentity.chatInstanceId === activeChatInstanceId &&
-              openedThreadIdentity.projectId === projectId &&
-              openedThreadIdentity.threadId === threadId &&
-              openedThreadIdentity.serviceGeneration === serviceGeneration &&
-              openedThreadIdentity.connectionId === sourceSession.parentConnectionId &&
-              openedThreadIdentity.gatewayGeneration === sourceSession.parentGeneration;
-            if (myJump.settled) {
-              if (!myJump.result || !stillChatCurrent() || !alreadyVerified) return false;
-            } else if (sourceSession.windowRole === "child_window" && alreadyVerified) {
-              // 独立管理窗路径中主 Chat 实例从未卸载，仅在当前存活实例已完成安装且三元组/代际一致时可复用。
-              settleCoreJump(myJump, true);
-            } else {
-              // 主槽恢复（旧 Chat 已卸载，须等新挂载实例安装回执）或独立窗同线程代际变更/未安装：强制等待本次安装完成回执。
-              if (sourceSession.windowRole === "child_window") {
-                openedThreadIdentity = null;
-                chatOpenNonce.set(chatOpenNonce() + 1);
-              }
-              const openedOk = await jumpPromise;
-              if (!openedOk || !stillChatCurrent()) return false;
-            }
-          } else {
-            openedThreadIdentity = null;
-            turns.set([]);
-            active.set(target);
-            syncActiveThreadGuard(keyOf(target));
-            const openedOk = await jumpPromise;
-            if (!openedOk || !stillChatCurrent()) return false;
-          }
-
-          if (
-            !openedThreadIdentity ||
-            openedThreadIdentity.chatInstanceId !== activeChatInstanceId ||
-            openedThreadIdentity.projectId !== projectId ||
-            openedThreadIdentity.threadId !== threadId ||
-            openedThreadIdentity.serviceGeneration !== serviceGeneration
-          ) {
-            return false;
-          }
-          void notifications.clearThread(projectId, threadId);
-          restoreComposerAfterSlotExit(focusGuard.captureToken(), expectedNavEpoch);
-          return true;
-        } finally {
-          if (pendingCoreJump === myJump) {
-            settleCoreJump(myJump, false);
-          }
-        }
-      },
-    });
-    props.manageObserver?.onOpenSourceResolved?.(result);
   };
 
   installActions(
@@ -1770,47 +1389,7 @@ export function AppShell(props: AppShellProps) {
         ],
   );
 
-  function bound(): BoundSession | null {
-    const origin = host.httpOrigin?.();
-    const target = active();
-    if (!origin || !host.authority?.() || !connection || (target && !knownThread(target)))
-      return null;
-    // 网页用来源别名查找项目，草稿和会话订阅仍按原项目隔离。
-    const row = locate(groups(), target);
-    const webProjectId = row?.owner.id;
-    if (
-      row &&
-      groups().some(
-        (g) =>
-          g.project.projectId !== target?.projectId &&
-          (g.project.alias?.projectId ?? g.project.projectId) === webProjectId,
-      )
-    )
-      return null;
-    return { origin, generation, connection, target, webProjectId };
-  }
-  function buildSurfaceTarget(
-    kind: ManageSurface,
-    session: BoundSession,
-  ): ManageSurfaceTarget | null {
-    if (kind === "trajectory") {
-      if (!session.target) return null;
-      return {
-        surface: "trajectory",
-        projectId: session.target.projectId,
-        threadId: session.target.threadId,
-        webProjectId: session.webProjectId,
-      };
-    }
-    return { surface: kind };
-  }
   let returning: (() => Promise<void>) | undefined;
-  function showManageUnavailable(
-    surface: ManageSurface,
-    reason: ManageUnavailableInfo["reason"],
-  ) {
-    manageUnavailable.set({ surface, reason });
-  }
   // 仅在用户打开停机项目的轨迹时唤醒 Core，读取不依赖 WebView 或票据。
   async function activateTrajectory(target: Target, stillCurrent: () => boolean) {
     const parent = connection, epoch = generation;
@@ -1826,130 +1405,10 @@ export function AppShell(props: AppShellProps) {
       result.connectionId !== parent ||
       result.serviceGeneration !== getLiveServiceGeneration(target.projectId)
     ) {
-      showManageUnavailable("trajectory", "error");
+      manageUnavailable.set("trajectory");
       return false;
     }
     return true;
-  }
-  async function openWorkspaceSlot(kind: WorkspaceSlotSurface) {
-    const myNav = ++navEpoch;
-    cancelPendingCoreJump();
-    returning = undefined;
-    const session = bound();
-    if (!session) return notify(() => tr("Reconnect to open management view"));
-    const target = buildSurfaceTarget(kind, session);
-    if (!target) return notify(() => tr("Select a conversation"));
-    if (managementUnavailable()) {
-      showManageUnavailable(kind, "missing_capability");
-      return;
-    }
-    const existing = slotSession();
-    if (existing && !existing.isClosed() && existing.matchesTarget(target)) {
-      manageUnavailable.set(null);
-      Window.get("main")?.focus();
-      return;
-    }
-    // 仅在由 Chat 进入管理槽时清理离开 Chat 遗留的 composer 组合态并捕获当次线程焦点令牌；连续槽到槽切换复用该令牌。
-    focusGuard.clearComposingOwner("composer");
-    const returnToken = existing && slotReturnToken ? slotReturnToken : focusGuard.captureToken();
-    void settlePendingRevocations();
-    if (existing) {
-      await leaveWorkspaceSlot("surface_switch", false, myNav, true);
-      if (disposed || navEpoch !== myNav) return;
-    }
-    const latest = bound();
-    if (
-      !latest ||
-      latest.connection !== session.connection ||
-      latest.generation !== session.generation ||
-      latest.origin !== session.origin
-    ) {
-      slotReturnToken = undefined;
-      return notify(() => tr("Session expired. Retry opening management view."));
-    }
-    slotReturnToken = returnToken;
-    const caps = host.authority?.()?.capabilities;
-    const hasSurfaceBootstrap = Boolean(host.surfaceBootstrap && caps?.canSurfaceBootstrap);
-    const nextEpoch = ++slotRouteEpoch;
-    const outcome = await openModeAInApp({
-      supportsIsolatedStore: props.supportsIsolatedStore ?? supportsIsolatedWebViewStore,
-      hasSurfaceBootstrap,
-      createSession: () => {
-        const created = ManageWindowSession.create({
-          target,
-          origin: latest.origin,
-          hostId: host.authority?.()?.hostId,
-          surfaceV2: caps?.canSurfaceV2,
-          parentConnectionId: latest.connection,
-          parentGeneration: latest.generation,
-          windowRole: "main_slot",
-          routeEpoch: nextEpoch,
-          registerPolicy: props.registerModeAPolicy,
-          getParentState: () => {
-            const identity = host.connectionIdentity?.();
-            if (identity) {
-              return { ...identity, origin: host.httpOrigin?.() };
-            }
-            return connection && generation
-              ? { connectionId: connection, generation, origin: host.httpOrigin?.() }
-              : null;
-          },
-          bootstrap: host.surfaceBootstrap!,
-          onRefreshHint: () => {
-            props.manageObserver?.onRefreshHintReceived?.();
-            void host.refreshShell?.().catch(() => {
-              notify(() => tr("Refreshing Host state; syncing connection…"));
-            });
-          },
-          getAppearance: () => ({
-            ...settingsAppearance(),
-            resolvedScheme: colorScheme(),
-          }),
-          onOpenSourceHint: (hint, srcSession) => handleOpenSourceHint(hint, srcSession),
-          onNavigationBlocked: () => {
-            notify(() => tr("Blocked navigation outside management surface"));
-          },
-          onRevocationSettled: (settledSession, revOutcome) => {
-            recordRevocationOutcome(settledSession, revOutcome);
-          },
-          onClosed: (reason) => {
-            if (slotSession() === created) {
-              const closeNav = ++navEpoch;
-              cancelPendingCoreJump();
-              slotRouteEpoch += 1;
-              setActiveSlotSession("chat", null);
-              const token = slotReturnToken;
-              slotReturnToken = undefined;
-              if (
-                reason === "window_close" ||
-                reason === "button_close" ||
-                reason === "page_close"
-              ) {
-                restoreComposerAfterSlotExit(token, closeNav);
-              }
-            }
-          },
-        });
-        return created;
-      },
-    });
-    if (disposed || navEpoch !== myNav || nextEpoch !== slotRouteEpoch) {
-      if (outcome.kind === "embedded") {
-        void outcome.session.terminate("surface_switch");
-      }
-      return;
-    }
-    if (outcome.kind === "embedded") {
-      manageUnavailable.set(null);
-      setActiveSlotSession(kind, outcome.session);
-      return;
-    }
-    slotReturnToken = undefined;
-    if (outcome.kind === "unavailable") {
-      showManageUnavailable(kind, outcome.reason);
-      return;
-    }
-    showManageUnavailable(kind, outcome.reason);
   }
   const openResolvedThreadFromNativeTasks = async (targetInfo: {
     projectId: string;
@@ -1980,7 +1439,7 @@ export function AppShell(props: AppShellProps) {
     pendingCoreJump = myJump;
 
     try {
-      await leaveWorkspaceSlot("surface_switch", false, expectedNavEpoch, false);
+      leaveWorkspaceSlot(false, expectedNavEpoch);
       if (!stillValid() || surfaceOwner() !== "chat") {
         settleCoreJump(myJump, false);
         return false;
@@ -2052,7 +1511,7 @@ export function AppShell(props: AppShellProps) {
     const target = active();
     if (!target || !knownThread(target)) return notify(() => tr("Select a conversation"));
     if (!connection || !host.readExecutionTrace || !host.readExecutions) {
-      showManageUnavailable("trajectory", "missing_capability");
+      manageUnavailable.set("trajectory");
       return;
     }
     const parent = connection, epoch = generation;
@@ -2060,52 +1519,37 @@ export function AppShell(props: AppShellProps) {
     if (!getLiveServiceGeneration(target.projectId) && !(await activateTrajectory(target, current))) return;
     if (!current()) return;
     focusGuard.clearComposingOwner("composer");
-    const token = slotReturnToken ?? focusGuard.captureToken();
-    if (slotSession()) {
-      await leaveWorkspaceSlot("surface_switch", false, myNav, true);
-      if (!current()) return;
-    }
-    slotReturnToken = token;
-    slotRouteEpoch++;
+    slotReturnToken ??= focusGuard.captureToken();
     manageUnavailable.set(null);
-    setActiveSlotSession("trajectory", null);
+    surfaceOwner.set("trajectory");
   }
 
   async function openNativeTasksView() {
-    const myNav = ++navEpoch;
+    ++navEpoch;
     cancelPendingCoreJump();
     returning = undefined;
-    const session = bound();
-    if (!session) return notify(() => tr("Reconnect to open management view"));
+    if (!connection || !host.authority?.()) return notify(() => tr("Reconnect to open management view"));
     if (tasksUnavailable()) {
-      showManageUnavailable("tasks", "missing_capability");
+      manageUnavailable.set("tasks");
       return;
     }
-    if (surfaceOwner() === "tasks" && !slotSession()) {
+    if (surfaceOwner() === "tasks") {
       manageUnavailable.set(null);
       Window.get("main")?.focus();
       return;
     }
     focusGuard.clearComposingOwner("composer");
-    const existing = slotSession();
-    const returnToken = existing && slotReturnToken ? slotReturnToken : focusGuard.captureToken();
-    if (existing) {
-      await leaveWorkspaceSlot("surface_switch", false, myNav, true);
-      if (disposed || navEpoch !== myNav) return;
-    }
-    slotReturnToken = returnToken;
-    slotRouteEpoch += 1;
+    slotReturnToken ??= focusGuard.captureToken();
     manageUnavailable.set(null);
-    setActiveSlotSession("tasks", null);
+    surfaceOwner.set("tasks");
   }
 
   async function openNativeSettingsWindow(initialPage: ActiveSettingsPageId = "general") {
-    const seq = manageFocusCoordinator.nextSequence();
+    ++settingsSequence;
     returning = undefined;
-    const session = bound();
-    if (!session) return notify(() => tr("Reconnect to open management view"));
+    if (!connection || !host.authority?.()) return notify(() => tr("Reconnect to open management view"));
     if (host.authority?.()?.principal !== "local-desktop" && settingsSurfaceUnavailable()) {
-      showManageUnavailable("settings", "missing_capability");
+      manageUnavailable.set("settings");
       return;
     }
     nativeSettingsInitialPage.set(initialPage);
@@ -2115,229 +1559,19 @@ export function AppShell(props: AppShellProps) {
       return;
     }
     const returnToken = manageReturnToken ?? focusGuard.captureToken();
-    if (manageSession()) {
-      await closeManageSession("surface_switch", false, seq);
-      if (disposed || seq !== manageFocusCoordinator.currentSequence()) return;
-    }
     const caps = host.authority?.()?.capabilities;
-    const readOnly =
-      caps?.canManage === false || (!caps?.canSurfaceBootstrap && caps?.canSettingsReadOnlyBootstrap === true);
+    const readOnly = caps?.canManage === false || caps?.canReadOnlySettings === true;
     manageReturnToken = returnToken;
     manageUnavailable.set(null);
     nativeSettingsReadOnly.set(readOnly);
     nativeSettingsOpen.set(true);
   }
 
-  async function openSurface(kind: ManageSurface, _options?: { role?: ModeAWindowRole }) {
-    const runtimeMode = resolveSurfaceRuntimeMode(kind);
-    if (runtimeMode === "native") {
-      if (kind === "trajectory") return openNativeTrajectory();
-      if (kind === "settings") {
-        await openNativeSettingsWindow();
-        return;
-      }
-      if (kind === "tasks") {
-        await openNativeTasksView();
-        return;
-      }
-    }
+  async function openSurface(kind: ManageSurface) {
+    if (kind === "trajectory") return openNativeTrajectory();
+    if (kind === "settings") return openNativeSettingsWindow();
+    return openNativeTasksView();
   }
-
-  // 保留独立的 Mode A 生命周期验证入口，不参与原生界面的路由或失败恢复。
-  async function openModeA(kind: ManageSurface, options?: { role?: ModeAWindowRole }) {
-    const desiredRole: ModeAWindowRole =
-      kind === "settings" ? "child_window" : (options?.role ?? props.managePresentation ?? "main_slot");
-    if (desiredRole === "main_slot" && kind !== "settings") {
-      await openWorkspaceSlot(kind);
-      return;
-    }
-    // 打开独立管理窗（Settings 或显式 child_window 回退）时推进独立窗序号，不打断主窗管理槽。
-    const seq = manageFocusCoordinator.nextSequence();
-    returning = undefined;
-    const session = bound();
-    if (!session) return notify(() => tr("Reconnect to open management view"));
-    const target = buildSurfaceTarget(kind, session);
-    if (!target) return notify(() => tr("Select a conversation"));
-    if (kind === "settings" ? settingsSurfaceUnavailable() : managementUnavailable()) {
-      showManageUnavailable(kind, "missing_capability");
-      return;
-    }
-    const existing = manageSession();
-    if (existing && !existing.isClosed() && existing.matchesTarget(target)) {
-      manageUnavailable.set(null);
-      Window.get(existing.windowId)?.focus();
-      return;
-    }
-    const returnToken = manageReturnToken ?? focusGuard.captureToken();
-    void settlePendingRevocations();
-    if (existing) {
-      await closeManageSession("surface_switch", false, seq);
-      if (disposed || seq !== manageFocusCoordinator.currentSequence()) return;
-    }
-    const latest = bound();
-    if (
-      !latest ||
-      latest.connection !== session.connection ||
-      latest.generation !== session.generation ||
-      latest.origin !== session.origin
-    ) {
-      return notify(() => tr("Session expired. Retry opening management view."));
-    }
-    manageReturnToken = returnToken;
-    const caps = host.authority?.()?.capabilities;
-    const readOnlySettings =
-      kind === "settings" &&
-      !caps?.canSurfaceBootstrap &&
-      caps?.canSettingsReadOnlyBootstrap === true;
-    const hasSurfaceBootstrap = Boolean(
-      host.surfaceBootstrap &&
-        (caps?.canSurfaceBootstrap || readOnlySettings),
-    );
-    const nextChildEpoch = ++childRouteEpoch;
-    const outcome = await openModeAInApp({
-      supportsIsolatedStore: props.supportsIsolatedStore ?? supportsIsolatedWebViewStore,
-      hasSurfaceBootstrap,
-      createSession: () => {
-        const created = ManageWindowSession.create({
-          target,
-          origin: latest.origin,
-          hostId: host.authority?.()?.hostId,
-          surfaceV2: caps?.canSurfaceV2,
-          parentConnectionId: latest.connection,
-          parentGeneration: latest.generation,
-          windowRole: "child_window",
-          ...(kind === "tasks" ? { routeEpoch: nextChildEpoch } : {}),
-          readOnly: readOnlySettings,
-          registerPolicy: props.registerModeAPolicy,
-          getParentState: () => {
-            const identity = host.connectionIdentity?.();
-            if (identity) {
-              return { ...identity, origin: host.httpOrigin?.() };
-            }
-            return connection && generation
-              ? { connectionId: connection, generation, origin: host.httpOrigin?.() }
-              : null;
-          },
-          bootstrap: host.surfaceBootstrap!,
-          onRefreshHint: () => {
-            props.manageObserver?.onRefreshHintReceived?.();
-            void host.refreshShell?.().catch(() => {
-              notify(() => tr("Refreshing Host state; syncing connection…"));
-            });
-          },
-          getAppearance: () => ({
-            ...settingsAppearance(),
-            resolvedScheme: colorScheme(),
-            ...(kind === "settings"
-              ? { canChooseTaskFolder: canPickTaskFolderNow(readOnlySettings) }
-              : {}),
-          }),
-          onAppearanceHint: (pref) => {
-            // 显式深浅色或字号切换始终同步给并行开启的主窗管理槽（无需重载），Settings 自身仅在 system 时回推解析配色。
-            applySettingsAppearance(pref, {
-              persist: true,
-              syncSettingsSession: pref.theme === "system",
-              syncSlotSession: true,
-            });
-          },
-          ...(kind === "tasks"
-            ? {
-                onOpenSourceHint: (hint: ScopedOpenSourceHint, srcSession: ManageWindowSession) =>
-                  handleOpenSourceHint(hint, srcSession),
-              }
-            : {}),
-          getPendingUnknowns: () =>
-            Array.from(pendingScopedUnknowns.values())
-              .filter((entry) => entry.hostGeneration === latest.generation)
-              .map(({ commandId, domain, controlKey }) => ({
-                commandId,
-                domain,
-                ...(controlKey ? { controlKey } : {}),
-              })),
-          onReconcileCommandHint: async ({
-            commandId,
-            domain,
-            controlKey,
-            session: settingsSession,
-          }) => {
-            const existing = pendingScopedUnknowns.get(commandId);
-            pendingScopedUnknowns.set(commandId, {
-              commandId,
-              domain,
-              controlKey: controlKey ?? existing?.controlKey,
-              hostGeneration: settingsSession.parentGeneration,
-            });
-            await reconcileScopedSettingsCommand({
-              session: settingsSession,
-              commandId,
-              domain,
-              controlKey: controlKey ?? existing?.controlKey,
-              isDisposed: () => disposed,
-              getIdentity: () => host.connectionIdentity?.() ?? null,
-              canReconcile: () => {
-                const capsNow = host.authority?.()?.capabilities;
-                return Boolean(capsNow?.canCheckReceipt && capsNow?.canManageSurface);
-              },
-              readReceipt: host.readWorkbenchCommandReceipt,
-              refreshShell: host.refreshShell,
-              onSettled: (settledStatus) => {
-                if (settledStatus === "accepted" || settledStatus === "rejected") {
-                  pendingScopedUnknowns.delete(commandId);
-                }
-              },
-            });
-          },
-          onNavigationBlocked: () => {
-            notify(() => tr("Blocked navigation outside management surface"));
-          },
-          onRevocationSettled: (settledSession, outcome) => {
-            recordRevocationOutcome(settledSession, outcome);
-          },
-          onClosed: (reason) => {
-            if (manageSession() === created) {
-              const closeSeq = manageFocusCoordinator.nextSequence();
-              childRouteEpoch += 1;
-              setActiveManageSession(null);
-              if (
-                reason === "window_close" ||
-                reason === "button_close" ||
-                reason === "page_close"
-              ) {
-                const token = manageReturnToken;
-                manageReturnToken = undefined;
-                restoreMainAfterManageClose(token, closeSeq);
-              } else if (reason !== "surface_switch") {
-                manageReturnToken = undefined;
-              }
-            }
-          },
-        });
-        return created;
-      },
-    });
-    if (disposed || seq !== manageFocusCoordinator.currentSequence()) {
-      if (outcome.kind === "embedded") {
-        void outcome.session.terminate("surface_switch");
-      }
-      return;
-    }
-    if (outcome.kind === "embedded") {
-      manageUnavailable.set(null);
-      setActiveManageSession(outcome.session);
-      return;
-    }
-    manageReturnToken = undefined;
-    if (outcome.kind === "unavailable") {
-      showManageUnavailable(kind, outcome.reason);
-      return;
-    }
-    showManageUnavailable(kind, outcome.reason);
-  }
-  props.manageObserver?.onOpenSurfaceReady?.(openSurface);
-  props.manageObserver?.onModeAReady?.(openModeA);
-  props.manageObserver?.onCloseSlotReady?.((reason, restoreFocus) =>
-    leaveWorkspaceSlot(reason, restoreFocus),
-  );
   const desktop = props.demo ? undefined : createDesktopChrome({
     progress: busy => Window.get("main")?.set({ progress: busy ? { state: "indeterminate" } : null }),
     badge: count => void Notifications.setBadge(count).catch(() => {}),
@@ -2469,11 +1703,6 @@ export function AppShell(props: AppShellProps) {
               : null;
           connection = identity.connectionId;
           generation = identity.gatewayGeneration;
-          for (const [cmdId, entry] of Array.from(pendingScopedUnknowns.entries())) {
-            if (entry.hostGeneration !== generation) {
-              pendingScopedUnknowns.delete(cmdId);
-            }
-          }
         } else if (
           !delta ||
           !shellBridge.applyShellDelta(JSON.stringify(identity), JSON.stringify(delta))
@@ -2541,14 +1770,7 @@ export function AppShell(props: AppShellProps) {
           // 身份与初始选择同批次就绪后再切换连接态，避免先卸载本地草稿或分帧绘制。
           if (snapshot) connectionPhase.set("connected");
         });
-        props.manageObserver?.onNavigationSnapshot?.(nextNav);
-        if (snapshot) {
-          swarm.connect(host.swarm?.());
-          props.manageObserver?.onShellSnapshot?.({
-            subscriptionId: identity.subscriptionId,
-            navigation: nextNav,
-          });
-        }
+        if (snapshot) swarm.connect(host.swarm?.());
         mutations.updated();
         if (reconnected) mutations.reconnected();
         if (!props.demo) {
@@ -2616,10 +1838,8 @@ export function AppShell(props: AppShellProps) {
     cancelPendingCoreJump();
     openedThreadIdentity = null;
     disposeAllPluginSlots();
-    void leaveWorkspaceSlot("parent_disconnect", false, disconnectNav, false);
-    void closeManageSession("parent_disconnect", false);
+    leaveWorkspaceSlot(false, disconnectNav);
     closeNativeSettings(false);
-    void settlePendingRevocations();
     previous = untracked(active);
     connection = "";
     mutations.reset();
@@ -2650,10 +1870,7 @@ export function AppShell(props: AppShellProps) {
   reconnect();
 
   const unsubscribeQuit = Application.on("quit", async () => {
-    await Promise.all([
-      leaveWorkspaceSlot("unmount", false),
-      closeManageSession("unmount", false),
-    ]);
+    leaveWorkspaceSlot(false);
     props.adapter.close();
     await Promise.all([threadStore?.flush(), sideStore?.flush()]);
   });
@@ -2662,8 +1879,7 @@ export function AppShell(props: AppShellProps) {
     disposeAllPluginSlots();
     unbindCommandShortcuts.forEach((unbind) => unbind());
     resolvedPluginSlots.disposeI18n();
-    void leaveWorkspaceSlot("unmount", false);
-    void closeManageSession("unmount", false);
+    leaveWorkspaceSlot(false);
     closeNativeSettings(false);
     clearStartupComposing();
     focusGuard.bumpWindowGeneration();
@@ -2683,8 +1899,7 @@ export function AppShell(props: AppShellProps) {
 
   const toggleTheme = () => {
     try {
-      applySettingsAppearance({ ...settingsAppearance(), theme: colorScheme() === "dark" ? "light" : "dark" },
-        { syncSettingsSession: true, syncSlotSession: true });
+      applySettingsAppearance({ ...settingsAppearance(), theme: colorScheme() === "dark" ? "light" : "dark" });
     } catch {
       // 忽略无外观切换能力的 headless 环境。
     }
@@ -3451,7 +2666,7 @@ export function AppShell(props: AppShellProps) {
           />
         )}
         {() =>
-          !manageUnavailable() && !slotSession() && !manageSession() &&
+          !manageUnavailable() &&
           diagnostic()?.diagnostic ? (
             <RestartNotice
               demo={!!props.demo}
@@ -3532,43 +2747,11 @@ export function AppShell(props: AppShellProps) {
 
       <ResizablePanel class="flex-1 relative">
         {() => {
-          const currentSlot = slotSession();
-          if (currentSlot) {
-            return (
-              <WorkspaceSlot
-                session={currentSlot}
-                sidebarVisible={sidebarVisible()}
-                headerPaddingLeft={workspaceHeaderPaddingLeft({
-                  sidebarVisible: sidebarVisible(),
-                  windowMode: windowState()?.mode,
-                  titleBarLeftInset: titleBar()?.left,
-                })}
-                onExpandSidebar={() => {
-                  sidebarCollapsed.set(false);
-                  if (inspectorOpen() && !sidebarFitsWithInspector()) {
-                    inspectorOpen.set(false);
-                  }
-                }}
-                onBackToChat={(reason) => void leaveWorkspaceSlot(reason, true)}
-                observer={
-                  props.manageObserver
-                    ? {
-                        onWebViewAttach: (ref, instanceId) => {
-                          props.manageObserver?.onSlotWebViewAttach?.(ref, instanceId);
-                        },
-                        onWebViewMessage: props.manageObserver.onWebViewMessage,
-                        onWebViewError: props.manageObserver.onWebViewError,
-                      }
-                    : undefined
-                }
-              />
-            );
-          }
           const trace = nativeTrace();
           if (trace) {
             return <NativeTrajectoryWorkspace host={host} projectId={trace.projectId} threadId={trace.threadId}
               sidebarHidden={!sidebarVisible()} onExpandSidebar={() => sidebarCollapsed.set(false)}
-              onClose={() => void leaveWorkspaceSlot("button_close", true)} />;
+              onClose={() => leaveWorkspaceSlot()} />;
           }
           if (nativeTasksActive()) {
             return (
@@ -3602,7 +2785,7 @@ export function AppShell(props: AppShellProps) {
                       inspectorOpen.set(false);
                     }
                   },
-                  onBackToChat: () => void leaveWorkspaceSlot("button_close", true),
+                  onBackToChat: () => leaveWorkspaceSlot(),
                   onPickFolder:
                     props.pickProjectlessDirectory ??
                     (() => FileDialog.openFolder({ title: tr("Choose Task Folder") })),
@@ -3615,20 +2798,6 @@ export function AppShell(props: AppShellProps) {
                   getCurrentNavEpoch: () => navEpoch,
                   getLiveServiceGeneration,
                   openResolvedThread: openResolvedThreadFromNativeTasks,
-                  onJumpResolved: (outcome) => {
-                    if (outcome.outcome === "navigated") {
-                      props.manageObserver?.onOpenSourceResolved?.(outcome);
-                    } else if (outcome.outcome === "inspector_only") {
-                      props.manageObserver?.onOpenSourceResolved?.({
-                        outcome: "inspector_only",
-                        reason: outcome.reason,
-                      });
-                    } else if (outcome.outcome === "rejected_stale") {
-                      props.manageObserver?.onOpenSourceResolved?.(outcome);
-                    } else {
-                      props.manageObserver?.onOpenSourceResolved?.(outcome);
-                    }
-                  },
                 }}
               />
             );
@@ -4064,7 +3233,6 @@ export function AppShell(props: AppShellProps) {
                 }
               }}
               onSessionOpened={(res) => {
-                props.manageObserver?.onOpenedThreadIdentity?.(res);
                 if (
                   !disposed &&
                   activeChatInstanceId === chatInstanceId &&
@@ -4106,12 +3274,6 @@ export function AppShell(props: AppShellProps) {
                     surfaceOwner() === "chat";
                   settleCoreJump(pendingCoreJump, matched);
                 }
-              }}
-              onComposerFocusApplied={(applied) => {
-                props.manageObserver?.onComposerFocusApplied?.(applied);
-              }}
-              onComposerFocusState={(state) => {
-                props.manageObserver?.onComposerFocusState?.(state);
               }}
               demo={props.demo}
               store={threadStore}
@@ -4265,13 +3427,7 @@ export function AppShell(props: AppShellProps) {
               readOnly={nativeSettingsReadOnly()}
               pluginSections={resolvedPluginSlots.settingsSections}
               createSettingsSlotContext={createSettingsPluginSlotContext}
-              onAppearanceChange={(pref) =>
-                applySettingsAppearance(pref, {
-                  persist: true,
-                  syncSettingsSession: false,
-                  syncSlotSession: true,
-                })
-              }
+              onAppearanceChange={(pref) => applySettingsAppearance(pref)}
               onLocaleChange={applySettingsLocale}
               onPickFolder={
                 props.pickProjectlessDirectory ??
@@ -4303,8 +3459,8 @@ export function AppShell(props: AppShellProps) {
                   return;
                 }
                 closeNativeSettings(false);
-                if (slotSession() || surfaceOwner() !== "chat") {
-                  void leaveWorkspaceSlot("surface_switch", false, createNav);
+                if (surfaceOwner() !== "chat") {
+                  leaveWorkspaceSlot(false, createNav);
                 }
                 enterDraft({
                   project: {
@@ -4325,55 +3481,15 @@ export function AppShell(props: AppShellProps) {
           })() : null
         }
         {() => {
-          const current = manageSession();
-          if (!current) return null;
-          const canPickTaskFolder =
-            current.target.surface === "settings" &&
-            !current.readOnly &&
-            Boolean(host.setProjectlessDirectory) &&
-            host.authority?.()?.capabilities.canChooseProjectlessDirectory === true;
-          return (
-            <ManageWindow
-              session={current}
-              canTrajectory={active() !== null}
-              onSwitchSurface={(surface) =>
-                void openSurface(surface, {
-                  role: surface === "settings" ? "child_window" : "child_window",
-                })
-              }
-              onRequestClose={(reason) => void closeManageSession(reason, true)}
-              onChooseProjectlessDirectory={
-                canPickTaskFolder
-                  ? async (settingsSession) => {
-                      await runScopedTaskFolderPicker({
-                        session: settingsSession,
-                        pickFolder:
-                          props.pickProjectlessDirectory ??
-                          (() => FileDialog.openFolder({ title: tr("Choose Task Folder") })),
-                        isDisposed: () => disposed,
-                        getIdentity: () => host.connectionIdentity?.() ?? null,
-                        setProjectlessDirectory: host.setProjectlessDirectory!,
-                        refreshShell: host.refreshShell,
-                        notify,
-                      });
-                    }
-                  : undefined
-              }
-              observer={props.manageObserver}
-            />
-          );
-        }}
-        {() => {
           const unavailable = manageUnavailable();
           if (!unavailable) return null;
           return (
             <ManageUnavailableCard
-              surface={unavailable.surface}
-              testID="manage.unavailable"
+              surface={unavailable}
               onRetry={() => {
-                const surface = unavailable.surface;
+
                 manageUnavailable.set(null);
-                void openSurface(surface);
+                void openSurface(unavailable);
               }}
               onDismiss={() => manageUnavailable.set(null)}
             />

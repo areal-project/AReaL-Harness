@@ -5,7 +5,7 @@ import { AppShell } from "../app-shell/AppShell";
 import { sessionActions } from "../features/chat/actions";
 import type { HostMediaRequest } from "../features/chat/hostMedia";
 import type { Preview, TimelineTurn } from "../features/chat/types";
-import { onExternalUrlAttempt } from "../features/surfaces/launch";
+import { onExternalUrlAttempt } from "../shared/urls";
 import { createMockWorkbenchHost } from "./NativeSettingsTasksProbe";
 import { makeComposerCatalog } from "./visual/composerFixtures";
 

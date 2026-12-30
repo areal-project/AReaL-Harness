@@ -1,6 +1,5 @@
 import { expect, open, test } from "nsh/test";
 import { olderHostMessage } from "../features/settings/copy";
-import { resolveSurfaceRuntimeMode } from "../app-shell/AppShell";
 import {
   NATIVE_SETTINGS_PAGE_IDS,
   SETTINGS_NAV_GROUPS,
@@ -509,12 +508,6 @@ test("P1-3: desktop.command taskCreate validates real Core summary(task), reject
   const rejectedHost = createMockWorkbenchHost({ taskReceiptOutcome: "rejected" });
   const rejectedRes = await reconcilePendingTaskCreate({ host: rejectedHost, pending: pendingRef });
   expect(rejectedRes.status).toBe("rejected");
-});
-
-test("routing seam locks Settings, Tasks and Trajectory to native", () => {
-  expect(resolveSurfaceRuntimeMode("settings")).toBe("native");
-  expect(resolveSurfaceRuntimeMode("tasks")).toBe("native");
-  expect(resolveSurfaceRuntimeMode("trajectory")).toBe("native");
 });
 
 test("native Settings exposes all 14 active pages without Labs and maintains clean EN / zh-CN locale parity", () => {

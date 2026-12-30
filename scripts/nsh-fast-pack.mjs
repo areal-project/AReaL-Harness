@@ -34,7 +34,7 @@ function prepareHome(env) {
 
 function prepareLongbridge(env, fresh) {
   // Let NSH retarget the upstream requirement itself. Otherwise it skips app-crates
-  // generation and the two paths to areal-mode-a collide in Cargo.lock.
+  // generation.
   run({ ...env, NSH_HOME: fresh }, nsh, "prepare-longbridge", "--stage-home");
   const entry = read(join(root, "clients/nsh/nsh.lock")).packages.find(
     (p) => p.name === "nsh-longbridge",

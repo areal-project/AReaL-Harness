@@ -284,7 +284,7 @@ test("Oxlint bans feature imports of transports, areal-nsh-native, ext/, and app
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const files = {
     "features/notes/NativeLeak.ts": `import { SessionBridge } from "areal-nsh-native";\nexport const x = SessionBridge;\n`,
-    "features/notes/ExtLeak.ts": `import { ModeAWindow } from "../../ext/areal-nsh-native/modeA";\nexport const x = ModeAWindow;\n`,
+    "features/notes/ExtLeak.ts": `import { NativeBridge } from "../../ext/areal-nsh-native/bridge";\nexport const x = NativeBridge;\n`,
     "features/notes/TransportLeak.ts": `import { createOrdinaryHostWsAdapter } from "../../transports/localHostTransport";\nexport const x = createOrdinaryHostWsAdapter;\n`,
     "features/notes/ShellLeak.ts": `import { AppShell } from "../../app-shell/AppShell";\nexport const x = AppShell;\n`,
     "features/notes/AllowedShared.ts": `import type { DomainTransport } from "../../shared/domainTransport";\nimport type { SlotContext } from "../../shared/slotContext";\nexport type Ok = [DomainTransport, SlotContext];\n`,

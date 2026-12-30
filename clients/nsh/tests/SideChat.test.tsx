@@ -284,15 +284,8 @@ function createFakeHostSocket(options?: {
 }
 
 test("ticket file skips unprobed local capabilities while older Host tickets degrade", async () => {
-  const methods = [
-    "session.open",
-    "shell.subscribe",
-    "web.mintSurfaceBootstrap",
-    "web.redeemSurfaceBootstrap",
-    "web.revokeSurfaceBootstrap",
-  ];
-  async function missing(ticket: LocalTicket, advertised = methods) {
-    const fake = createFakeHostSocket({ methods: advertised });
+  async function missing(ticket: LocalTicket, writeMethods = ["manage.command"]) {
+    const fake = createFakeHostSocket({ writeMethods });
     const adapter = createOrdinaryHostWsAdapter(() => ticket, async () => fake.socket);
     try {
       await adapter.subscribeShell(() => {});
@@ -303,7 +296,7 @@ test("ticket file skips unprobed local capabilities while older Host tickets deg
   }
   expect(await missing({ ...makeTicket(), localCapabilities: [] })).toEqual(["Terminal", "Browser"]);
   expect(await missing(makeTicket())).toEqual([]);
-  expect(await missing(makeTicket(), methods.slice(0, 2))).toEqual(["Management windows"]);
+  expect(await missing(makeTicket(), [])).toEqual(["Management windows"]);
   expect(await missing({ ...makeTicket(), localCapabilities: null })).toEqual(["Terminal", "Browser"]);
 });
 
@@ -3672,9 +3665,6 @@ test("read-only grants and unavailable sources never enable privileged surfaces 
       methods: [
         "shell.subscribe",
         "session.open",
-        "web.mintSurfaceBootstrap",
-        "web.redeemSurfaceBootstrap",
-        "web.revokeSurfaceBootstrap",
       ],
     });
     const host = createOrdinaryHostWsAdapter(
@@ -3804,7 +3794,7 @@ test("[R1 P2-2] SideChatController retry() re-establishes failed initial session
 });
 
 test("[R1 P2-2 & P2-4] SidePane never shows unavailable during normal send and read-only Side Chat never opens external browser on links", async () => {
-  const { onExternalUrlAttempt } = await import("../features/surfaces/launch");
+  const { onExternalUrlAttempt } = await import("../shared/urls");
   const externalOpens: string[] = [];
   const stopSpy = onExternalUrlAttempt((url) => externalOpens.push(url));
   try {
@@ -3913,7 +3903,7 @@ async function lateRestart(result: "completed" | "unconfirmed") {
 test("healthy desktop and managed Hosts need no upgrade guidance, failed polls preserve stopping", async () => {
   for (const ownerKind of ["external_desktop_owner", "managed_service"] as const) {
     const fake = createFakeHostSocket({
-      methods: ["shell.subscribe", "session.open", "web.mintSurfaceBootstrap", "web.redeemSurfaceBootstrap", "web.revokeSurfaceBootstrap"],
+      methods: ["shell.subscribe", "session.open"],
       writeMethods: ["session.send", "session.create", "desktop.command", "command.read"],
     });
     let next: (() => void) | undefined;
@@ -4020,7 +4010,7 @@ test("external desktop shutdown blocker and restart guidance switch locales toge
 
 test("An externally owned partial Host guides Settings without blocking supported requests", async () => {
   const fake = createFakeHostSocket({
-    methods: ["shell.subscribe", "session.open", "web.mintSurfaceBootstrap", "web.redeemSurfaceBootstrap", "web.revokeSurfaceBootstrap"],
+    methods: ["shell.subscribe", "session.open"],
     writeMethods: ["session.send", "session.create", "desktop.command", "command.read", "library.command"],
     onRpc(frame, reply) {
       if (frame.method === "library.command") { reply({ saved: true }); return true; }

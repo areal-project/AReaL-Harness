@@ -59,7 +59,7 @@ import {
   openWorkspaceFileExternal,
   resolveStreamLink,
 } from "../files/fileRouting";
-import { openExternalUrl } from "../surfaces/launch";
+import { openExternalUrl } from "../../shared/urls";
 import type { AdvancedSnapshot } from "./advancedController";
 import type { Selection, TranscriptAnchor } from "./advancedProjection";
 import type { FeedbackTarget, Rating } from "./advancedRpc";

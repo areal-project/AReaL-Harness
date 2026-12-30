@@ -25,7 +25,7 @@ import {
 import { hairlineTokens, surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
 import { Preferences } from "../../chat/composer/controller";
 import type { ShellHostAdapter } from "../../chat/types";
-import type { ScopedAppearancePreference } from "../../surfaces/ManageWindow";
+import type { ScopedAppearancePreference } from "../settingsController";
 import {
   createAppearanceController,
   createGeneralController,

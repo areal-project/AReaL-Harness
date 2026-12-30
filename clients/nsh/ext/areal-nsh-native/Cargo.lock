@@ -94,19 +94,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "areal-mode-a"
-version = "0.1.0"
-dependencies = [
- "serde",
-]
-
-[[package]]
 name = "areal-nsh-native"
 version = "0.1.0"
 dependencies = [
  "areal-client-core",
  "areal-client-transport",
- "areal-mode-a",
  "areal-protocol",
  "base64 0.22.1",
  "core-foundation",

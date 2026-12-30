@@ -6,6 +6,7 @@
     "lint": "node --test oxlint-plugin-nsh/rules.test.mjs && node verification/style.mjs"
   },
   "devDependencies": {
+    "ajv": "8.20.0",
     "oxlint": "1.100.0",
     "typescript": "5.9.3"
   }

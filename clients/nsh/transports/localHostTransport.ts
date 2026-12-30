@@ -53,12 +53,6 @@ import type {
   SideCommandParams,
   SidePolicyKind,
   SideRecoverResult,
-  SurfaceMintParams,
-  SurfaceMintResult,
-  SurfaceRedeemParams,
-  SurfaceRedeemResult,
-  SurfaceRevokeParams,
-  SurfaceRevokeResult,
   WorkbenchCommandMethod,
   WorkbenchReadMethod,
   WorkbenchWriteMethod,
@@ -167,13 +161,6 @@ function normalizeReconcileTurnStartOutcome(
   };
 }
 
-const surfaceMethods = [
-  "web.mintSurfaceBootstrap",
-  "web.redeemSurfaceBootstrap",
-  "web.revokeSurfaceBootstrap",
-];
-
-// surface-v1 只用于限域票的子连接。普通连接以 manage 授权后可见的方法为准。
 export function unavailableFeatures(
   local: readonly string[] | null | undefined,
   methods: readonly string[],
@@ -186,7 +173,7 @@ export function unavailableFeatures(
     if (!capabilities.includes("nativeDesktopV2")) missing.push("Terminal");
     if (!capabilities.includes("browserNativeV1")) missing.push("Browser");
   }
-  if (manage && !surfaceMethods.every((method) => methods.includes(method)))
+  if (manage && !methods.includes("manage.command"))
     missing.push("Management windows");
   return missing;
 }
@@ -899,7 +886,7 @@ export function createOrdinaryHostWsAdapter(
         "browserFramesV1",
         "browserProfileV1", "browserTransferV1", "sessionWatchPersistedV1",
         "browserPageV1",
-        ...(ticket.nativeParent ? ["browserInteractiveV1", "surfaceV2"] : []),
+        ...(ticket.nativeParent ? ["browserInteractiveV1"] : []),
         "browserAnnotationV1",
         "domainsV1",
       ];
@@ -960,7 +947,7 @@ export function createOrdinaryHostWsAdapter(
       const invalid = !!local && !local.includes("nativeDesktopV2") && ticket.principal !== "local-desktop";
       const manage = hello.scopes.includes("manage");
       const submit = hello.scopes.includes("submit");
-      const missing = unavailableFeatures(local, hello.methods, manage);
+      const missing = unavailableFeatures(local, hello.writeMethods ?? [], manage);
       const localDesktop = ticket.principal === "local-desktop";
       const hostOwner = ticket.ownerKind;
       const { canSend, canCreate, hostRestartRequired: incompatible } = chatWriteCapabilities(ticket, submit, permitted);
@@ -981,19 +968,10 @@ export function createOrdinaryHostWsAdapter(
       deferred = canSend && canDefer(hello)
         ? deferredCommands(hello.connectionId, rpc, () => !closed && socket === ws)
         : undefined;
-      const canSurfaceBootstrap =
-        !blocked && (!invalid || localDesktop) && manage &&
-        hello.negotiatedCapabilities.includes("gui-write-v1") &&
-        surfaceMethods.every((method) => hello.methods.includes(method));
-      const canSurfaceV2 = !!ticket.nativeParent && canSurfaceBootstrap &&
-        hello.negotiatedCapabilities.includes("surfaceV2");
-      if (ticket.nativeParent && !SessionBridge.confirmSurfaceParent(ticket.nativeParent!, hello.connectionId))
-        throw Error("Native surface parent unavailable");
-      const canSettingsReadOnlyBootstrap =
-        !blocked &&
-        !invalid &&
-        !manage &&
-        surfaceMethods.every((method) => hello.methods.includes(method));
+      const canManageSurface = !blocked && !invalid && manage && permitted("manage.command");
+      if (ticket.nativeParent && !SessionBridge.confirmNativeParent(ticket.nativeParent!, hello.connectionId))
+        throw Error("Native parent unavailable");
+      const canReadOnlySettings = !blocked && !invalid && !manage;
       const canChooseProjectlessDirectory =
         !blocked && !invalid && manage && hello.methods.includes("projectless.command");
       const canWatchSide =
@@ -1041,7 +1019,7 @@ export function createOrdinaryHostWsAdapter(
         capabilities: {
           canOpen: hello.methods.includes("session.open"),
           canCreate,
-          canManageSurface: canSurfaceBootstrap,
+          canManageSurface,
           canReadNativeTasks: localDesktop && !blocked && manage && nativeTasks,
           canTerminal,
           diagnostic,
@@ -1056,9 +1034,7 @@ export function createOrdinaryHostWsAdapter(
           canStopTaskRun: !blocked && hello.scopes.includes("submit") && permitted("manage.command"),
           canApprove: hello.scopes.includes("approve") && permitted("interaction.respond"),
           canManage: hello.scopes.includes("manage") && permitted("manage.command"),
-          canSurfaceBootstrap,
-          canSurfaceV2,
-          canSettingsReadOnlyBootstrap,
+          canReadOnlySettings,
           canChooseProjectlessDirectory,
           unavailableFeatures: missing,
           canWatchSide,
@@ -1352,30 +1328,6 @@ export function createOrdinaryHostWsAdapter(
       }
     }
     if (write && (result as Fields)?.commandId !== id) throw Error("UNKNOWN");
-    return result;
-  }
-  async function surfaceRpc<T>(
-    method:
-      | "web.mintSurfaceBootstrap"
-      | "web.redeemSurfaceBootstrap"
-      | "web.revokeSurfaceBootstrap",
-    params: Fields,
-    expectedConnectionId: string,
-  ): Promise<T> {
-    const active = current && (await current);
-    if (
-      !active ||
-      closed ||
-      socket !== active.ws ||
-      (!authority?.capabilities.canSurfaceBootstrap &&
-        !authority?.capabilities.canSettingsReadOnlyBootstrap) ||
-      active.connectionId !== expectedConnectionId
-    )
-      throw Error("Host surface bootstrap unavailable");
-    // Host 端强制要求限域引导控制请求不携带 context。
-    const result = await active.rpc<T>(method, params);
-    if (closed || socket !== active.ws || active.connectionId !== expectedConnectionId)
-      throw Error("Host connection changed");
     return result;
   }
   let refreshingShell: Promise<void> | undefined;
@@ -1802,29 +1754,6 @@ export function createOrdinaryHostWsAdapter(
         return { kind: "inspectorOnly", reason: "noCoreThread" };
       }
       return { kind: "coreThread", projectId, serviceGeneration, threadId };
-    },
-    surfaceBootstrap: {
-      mint(params: SurfaceMintParams, expectedConnectionId: string) {
-        return surfaceRpc<SurfaceMintResult>(
-          "web.mintSurfaceBootstrap",
-          params,
-          expectedConnectionId,
-        );
-      },
-      redeem(params: SurfaceRedeemParams, expectedConnectionId: string) {
-        return surfaceRpc<SurfaceRedeemResult>(
-          "web.redeemSurfaceBootstrap",
-          params,
-          expectedConnectionId,
-        );
-      },
-      revoke(params: SurfaceRevokeParams, expectedConnectionId: string) {
-        return surfaceRpc<SurfaceRevokeResult>(
-          "web.revokeSurfaceBootstrap",
-          params,
-          expectedConnectionId,
-        );
-      },
     },
     async readNativeReceipt(commandId,method,connectionId) {
       const active = current && await current;

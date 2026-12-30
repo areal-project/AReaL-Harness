@@ -9,7 +9,7 @@ import {
 } from "../scripts/dev-with-isolated-host.mjs";
 
 let releaseNativeParentCalls = [];
-let confirmSurfaceParentResult = true;
+let confirmNativeParentResult = true;
 
 const hooks = registerHooks({
   resolve(name, context, next) {
@@ -20,13 +20,12 @@ const hooks = registerHooks({
           "data:text/javascript," +
           encodeURIComponent(`
             export class SessionBridge {
-              static confirmSurfaceParent(handle, conn) { return globalThis.__nshTestHooks.confirmSurfaceParent(handle, conn); }
+              static confirmNativeParent(handle, conn) { return globalThis.__nshTestHooks.confirmNativeParent(handle, conn); }
               static releaseNativeParent(handle) { globalThis.__nshTestHooks.releaseNativeParent(handle); }
               static async localSettings() { return "[]"; }
               sendReceipt() { return "{}"; }
             }
             export class MarkdownDocument { update(t) { return { blocks: [] }; } append(t) { return { blocks: [] }; } }
-            export class ModeAWindow { static assetPort() { return 1; } register() { return "m"; } arm() { return true; } revoke() {} }
           `),
       };
     }
@@ -83,7 +82,7 @@ const hooks = registerHooks({
 });
 
 globalThis.__nshTestHooks = {
-  confirmSurfaceParent: () => confirmSurfaceParentResult,
+  confirmNativeParent: () => confirmNativeParentResult,
   releaseNativeParent: (handle) => releaseNativeParentCalls.push(handle),
 };
 
@@ -199,7 +198,6 @@ function createFakeHostServer({
                   "gui-write-v1",
                   "sessionOpenAutoV1",
                   "conversationTextAppendV1",
-                  "surfaceV2",
                   ...(negotiateDomainsV1 ? ["domainsV1"] : []),
                 ],
               },

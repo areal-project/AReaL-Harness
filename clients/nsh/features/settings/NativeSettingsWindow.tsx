@@ -43,7 +43,7 @@ import { layerStack } from "../../ui-kit/layerStack";
 import { materialPalette } from "../../ui-kit/material";
 import { hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import type { ShellHostAdapter } from "../chat/types";
-import type { ScopedAppearancePreference } from "../surfaces/ManageWindow";
+import type { ScopedAppearancePreference } from "./settingsController";
 import type { SettingsContext, SettingsStorage, SettingsTransport } from "./controls";
 import {
   NATIVE_SETTINGS_PAGE_IDS,

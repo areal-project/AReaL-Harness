@@ -10,7 +10,7 @@ import type {
 } from "../../features/settings/controls";
 import type { SettingsPageId } from "../../features/settings/copy";
 import type { NativeSettingsProjectItem } from "../../features/settings/settingsController";
-import type { ScopedAppearancePreference } from "../../features/surfaces/ManageWindow";
+import type { ScopedAppearancePreference } from "../../features/settings/settingsController";
 import { WINDOW_BACKDROP } from "../../ui-kit/design";
 import fixtureJson from "./settingsSlice5AFixtures.json";
 
