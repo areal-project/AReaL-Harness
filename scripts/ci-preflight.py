@@ -898,6 +898,28 @@ def run_plan(
                                 name: scope.REQUIREMENT_HINTS.get(name, name) for name in absent
                             },
                         )
+                    elif (
+                        shadow is not None
+                        and hasattr(shadow, "can_reuse")
+                        and shadow.can_reuse(item, prediction)
+                    ):
+                        print(
+                            json.dumps(
+                                {
+                                    "check": item["id"],
+                                    "reusedReceipt": True,
+                                    "receipt": str(prediction[0]),
+                                    "inputDigest": prediction[1],
+                                }
+                            ),
+                            flush=True,
+                        )
+                        result.update(
+                            status="passed",
+                            exitCode=0,
+                            reusedReceipt=True,
+                            receiptPath=str(prediction[0]),
+                        )
                     else:
                         command = [
                             argument.replace("{root}", str(root)) for argument in item["command"]
