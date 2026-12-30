@@ -1576,6 +1576,322 @@ async fn read_provider_http_head(stream: &mut tokio::net::TcpStream) -> Vec<u8> 
     head
 }
 
+async fn credential_save_fixture(
+    root: &std::path::Path,
+    vault: crate::vault::Vault,
+) -> (Rc<Host>, Value) {
+    let (mut host, input, source) = resumable_host(root);
+    Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry)
+        .unwrap()
+        .vault = vault;
+    fixture_options(&host, &source, input.options, None).unwrap();
+    let initial = backend_read(
+        &host,
+        "web:fixture",
+        &json!({"method":"providers.read","params":{"sourceId":source,"operation":"list"}}),
+    )
+    .await
+    .unwrap();
+    let request = json!({"method":"providers.command","commandId":uuid::Uuid::new_v4(),"params":{
+        "sourceId":source,"operation":"save","expectedRevision":initial["revision"],
+        "authentication":"apiKey","apiKey":"synthetic-rejected-provider-key",
+        "provider":{"name":"Test","baseUrl":"https://example.invalid/v1","protocol":"responses",
+            "models":[{"id":"fixture","enabled":true,"parameters":{}}]}}});
+    (host, request)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn provider_save_lost_settlement_requires_original_owner_slot_and_catalog_revision() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            let mut vault = crate::vault::Vault::isolated_files(&root.join("home"));
+            let blocked = std::sync::Arc::new(tokio::sync::Notify::new());
+            let signal = blocked.clone();
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let released = std::sync::Mutex::new(released);
+            vault.before_write = Some(std::sync::Arc::new(move || {
+                signal.notify_one();
+                let _ = released.lock().unwrap().recv();
+            }));
+            let (host, request) = credential_save_fixture(&root, vault).await;
+            let id = request["commandId"].as_str().unwrap();
+            let writing = {
+                let host = host.clone();
+                let request = request.clone();
+                tokio::task::spawn_local(async move {
+                    backend_command(&host, "web:fixture", &request).await
+                })
+            };
+            tokio::time::timeout(Duration::from_secs(5), blocked.notified())
+                .await
+                .unwrap();
+            let operation = || {
+                crate::vault::Vault::operation_offline(&host.home, id)
+                    .unwrap()
+                    .unwrap()
+            };
+            assert_eq!(operation()["state"], "acceptedPending");
+            let pending = backend_receipt(&host, "web:fixture", id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(pending["submissionUnknown"], true);
+            assert_eq!(
+                backend_command(&host, "web:fixture", &request)
+                    .await
+                    .unwrap()["submissionUnknown"],
+                true
+            );
+            assert_eq!(operation()["state"], "acceptedPending");
+            crate::journal::FAIL_RECORD_WRITES.set(true);
+            release.send(()).unwrap();
+            let failure = writing.await.unwrap().unwrap_err();
+            crate::journal::FAIL_RECORD_WRITES.set(false);
+            assert_eq!(
+                failure.downcast_ref::<std::io::Error>().unwrap().kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+            let receipt = operation();
+            assert_eq!(receipt["state"], "completed");
+            let other = format!("workbench-{}", storage::digest(b"web:other"));
+            host.journal
+                .native_admit_workbench(&other, id, "providers.command", pending.clone())
+                .await
+                .unwrap();
+            assert_eq!(
+                backend_receipt(&host, "web:other", id)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                pending
+            );
+            let path = root.join(".areal/config.toml");
+            let committed = std::fs::read_to_string(&path).unwrap();
+            assert!(committed.contains(receipt["slot"]["reference"].as_str().unwrap()));
+            std::fs::write(&path, format!("{committed}\n# later revision\n")).unwrap();
+            assert_eq!(
+                backend_receipt(&host, "web:fixture", id)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                pending
+            );
+            std::fs::write(&path, committed).unwrap();
+            let op = host
+                .home
+                .join("host/vault-operations")
+                .join(format!("{id}.json"));
+            for field in [
+                "requestId",
+                "slot",
+                "previousRevision",
+                "revision",
+                "entryId",
+            ] {
+                let mut wrong = receipt.clone();
+                match field {
+                    "slot" => wrong[field]["sourceId"] = json!(uuid::Uuid::new_v4()),
+                    "previousRevision" | "revision" => wrong[field] = json!(2),
+                    _ => wrong[field] = json!(uuid::Uuid::new_v4()),
+                }
+                storage::write(&op, &wrong).unwrap();
+                assert_eq!(
+                    backend_receipt(&host, "web:fixture", id)
+                        .await
+                        .unwrap()
+                        .unwrap(),
+                    pending
+                );
+            }
+            storage::write(&op, &receipt).unwrap();
+            let saved = backend_receipt(&host, "web:fixture", id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(saved["submissionUnknown"], false);
+            assert_eq!(saved["receipt"]["application"]["kind"], "unknown");
+            assert_eq!(
+                saved["receipt"]["data"][0]["apiKeyEnv"],
+                receipt["slot"]["reference"]
+            );
+            assert_eq!(
+                backend_command(&host, "web:fixture", &request)
+                    .await
+                    .unwrap()["receipt"],
+                saved["receipt"]
+            );
+            assert_eq!(operation(), receipt);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn provider_save_first_write_denial_settles_both_receipts() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for code in [
+                "storageMissing",
+                "storageAuthorizationRequired",
+                "storageLocked",
+            ] {
+                let temp = tempfile::tempdir().unwrap();
+                let root = temp.path().canonicalize().unwrap();
+                let mut vault = crate::vault::Vault::isolated_files(&root.join("home"));
+                vault.write_failure = Some((code, false));
+                let (host, request) = credential_save_fixture(&root, vault).await;
+                let id = request["commandId"].as_str().unwrap();
+                let result = backend_command(&host, "web:fixture", &request).await;
+                let original = crate::vault::Vault::operation_offline(&host.home, id)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(original["state"], "blocked");
+                assert_eq!(original["error"]["code"], code);
+                let (_, journal) = host
+                    .journal
+                    .native_snapshot(&format!("workbench-{}", storage::digest(b"web:fixture")))
+                    .await
+                    .unwrap();
+                assert_eq!(journal["outcomes"][id]["admissionState"], "rejected");
+                assert_eq!(journal["outcomes"][id]["submissionUnknown"], false);
+                for value in [original, journal] {
+                    assert!(!value.to_string().contains("private storage diagnostic"));
+                    assert!(
+                        !value
+                            .to_string()
+                            .contains("synthetic-rejected-provider-key")
+                    );
+                }
+                for response in [
+                    result,
+                    backend_receipt(&host, "web:fixture", id)
+                        .await
+                        .map(Option::unwrap),
+                    backend_command(&host, "web:fixture", &request).await,
+                ] {
+                    let error = response.unwrap_err();
+                    let wire = error.downcast_ref::<crate::wire::Error>().unwrap();
+                    assert_eq!(wire.code, code);
+                    assert!(wire.message.contains("钥匙串"));
+                }
+                assert!(!root.join(".areal/config.toml").exists());
+            }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn provider_save_timeout_queries_only_original_entry_after_writer_drains() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for (code, applied, cancel) in [
+                ("outcomeUnknown", false, false),
+                ("outcomeUnknown", true, false),
+                ("outcomeUnknown", false, true),
+                ("storageMissing", true, false),
+            ] {
+                let temp = tempfile::tempdir().unwrap();
+                let root = temp.path().canonicalize().unwrap();
+                let mut vault = crate::vault::Vault::isolated_files(&root.join("home"));
+                vault.write_failure = Some((code, applied));
+                let writes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let counter = writes.clone();
+                let entered = std::sync::Arc::new(tokio::sync::Notify::new());
+                let signal = entered.clone();
+                let (release, released) = std::sync::mpsc::channel::<()>();
+                let released = std::sync::Mutex::new(released);
+                vault.before_write = Some(std::sync::Arc::new(move || {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if cancel {
+                        signal.notify_one();
+                        let _ = released.lock().unwrap().recv();
+                    }
+                }));
+                let (host, request) = credential_save_fixture(&root, vault).await;
+                let id = request["commandId"].as_str().unwrap();
+                if cancel {
+                    let writing = {
+                        let host = host.clone();
+                        let request = request.clone();
+                        tokio::task::spawn_local(async move {
+                            backend_command(&host, "web:fixture", &request).await
+                        })
+                    };
+                    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                        .await
+                        .unwrap();
+                    writing.abort();
+                    assert!(writing.await.unwrap_err().is_cancelled());
+                    let receipt = crate::vault::Vault::operation_offline(&host.home, id)
+                        .unwrap()
+                        .unwrap();
+                    let slot = serde_json::from_value(receipt["slot"].clone()).unwrap();
+                    assert!(host.registry.vault.slot_in_flight(&slot));
+                    assert_eq!(
+                        backend_receipt(&host, "web:fixture", id)
+                            .await
+                            .unwrap()
+                            .unwrap()["submissionUnknown"],
+                        true
+                    );
+                    release.send(()).unwrap();
+                    drop(host.registry.vault.hold_slot_for_test(&slot).await);
+                } else {
+                    assert_eq!(
+                        backend_command(&host, "web:fixture", &request)
+                            .await
+                            .unwrap()["submissionUnknown"],
+                        true
+                    );
+                }
+                let operation = || {
+                    crate::vault::Vault::operation_offline(&host.home, id)
+                        .unwrap()
+                        .unwrap()
+                };
+                let pending = operation();
+                assert_eq!(pending["state"], "acceptedPending");
+                host.registry.vault.locked.set(true);
+                assert_eq!(
+                    backend_receipt(&host, "web:fixture", id)
+                        .await
+                        .unwrap()
+                        .unwrap()["submissionUnknown"],
+                    true
+                );
+                assert_eq!(operation(), pending);
+                host.registry.vault.locked.set(false);
+                let result = backend_receipt(&host, "web:fixture", id)
+                    .await
+                    .map(Option::unwrap);
+                let duplicate = backend_command(&host, "web:fixture", &request).await;
+                assert_eq!(operation()["entryId"], pending["entryId"]);
+                if applied {
+                    assert_eq!(operation()["state"], "completed");
+                    for response in [result, duplicate] {
+                        assert_eq!(response.unwrap()["submissionUnknown"], true);
+                    }
+                } else {
+                    assert_eq!(operation()["state"], "blocked");
+                    for response in [result, duplicate] {
+                        assert_eq!(
+                            response
+                                .unwrap_err()
+                                .downcast_ref::<crate::wire::Error>()
+                                .unwrap()
+                                .code,
+                            "PROVIDER_CREDENTIAL_UNAVAILABLE"
+                        );
+                    }
+                }
+                assert_eq!(writes.load(std::sync::atomic::Ordering::SeqCst), 1);
+                assert!(!root.join(".areal/config.toml").exists());
+            }
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn blocked_provider_credential_is_a_definitive_original_rejection() {
     tokio::task::LocalSet::new().run_until(async {

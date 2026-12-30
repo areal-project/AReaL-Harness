@@ -752,7 +752,7 @@ async fn native_save(case: SaveCase) -> Result<()> {
     }
     let providers = Rc::new(Providers::default());
     let saved = providers
-        .write(&f.host, &source, &command, &request)
+        .write(&f.host, &source, &command, "fixture", &request)
         .await?;
     let journal = f.host.journal.native_snapshot(&scope("project")).await?.1;
     let intent = &journal["outcomes"][&command];

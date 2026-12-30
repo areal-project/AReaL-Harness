@@ -536,12 +536,35 @@ async fn backend_receipt_raw(host: &Host, principal: &str, command: &str) -> Res
     let command = uuid::Uuid::parse_str(command)
         .context("INVALID_PARAMS")?
         .to_string();
-    host.journal
-        .native_receipt(
-            &format!("workbench-{}", storage::digest(principal.as_bytes())),
-            &command,
-        )
-        .await
+    let scope = format!("workbench-{}", storage::digest(principal.as_bytes()));
+    let original = host.journal.native_receipt(&scope, &command).await?;
+    if let Some(receipt) = &original
+        && receipt["method"] == "providers.command"
+        && receipt["submissionUnknown"] == true
+        && receipt["commandId"] == command
+        && let Some(digest) = receipt["semanticDigest"].as_str()
+        && let Ok(Some(settled)) = host
+            .gateway
+            .workbench
+            .providers
+            .recover_save(host, &command, &provider_owner(&scope, digest), digest)
+            .await
+    {
+        let method = "providers.command";
+        if let Some(snapshot) = settled.get("receipt") {
+            validate_backend_result(method, snapshot)?;
+        }
+        return Ok(Some(
+            host.journal
+                .native_settle_workbench(&scope, &command, method, digest, settled)
+                .await?,
+        ));
+    }
+    Ok(original)
+}
+
+fn provider_owner(scope: &str, digest: &str) -> String {
+    storage::digest(format!("{scope}:{digest}").as_bytes())
 }
 
 // 同一受理与结算格式用于原生控制连接和网关，缺少回执时只允许按原命令查询。
@@ -789,7 +812,13 @@ pub(super) async fn backend_command_for(
             host.gateway
                 .workbench
                 .providers
-                .write(host, &source, &command, &payload)
+                .write(
+                    host,
+                    &source,
+                    &command,
+                    &provider_owner(&scope, &digest),
+                    &payload,
+                )
                 .await
         }
     } else if native_feedback {

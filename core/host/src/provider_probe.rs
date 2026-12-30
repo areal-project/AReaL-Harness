@@ -55,39 +55,43 @@ fn snapshot(host: &Host, source: &str) -> Result<Value> {
     super::workbench_utility::models_catalog(host, source, &options)
 }
 pub(super) fn storage_failure(cause: anyhow::Error) -> anyhow::Error {
-    if let Some(wire) = cause.downcast_ref::<crate::wire::Error>() {
-        let mapped = match wire.code {
-            "storageAuthorizationRequired" => Some((
-                "storageAuthorizationRequired",
-                "凭据访问需要系统授权，请在设置中授权访问钥匙串后重试。",
-            )),
-            "storageLocked" => Some((
-                "storageLocked",
-                "系统钥匙串已锁定或暂时不可用，请解锁钥匙串后重试。",
-            )),
-            "storageMissing" => Some((
-                "storageMissing",
-                "钥匙串主密钥缺失，请恢复原钥匙串或在模型设置中重置凭据存储后重新输入密钥。",
-            )),
-            "credentialHostRestartRequired" => Some((
-                "credentialHostRestartRequired",
-                "后台服务版本已更新，请重启后台服务或应用以恢复凭据访问。",
-            )),
-            "storageTimeout" => Some(("storageTimeout", "读取系统安全存储超时，请稍后重试。")),
-            "envelopeCorrupted" => Some((
-                "envelopeCorrupted",
-                "已保存的加密凭据无法校验，请重新输入并保存密钥，或重置凭据存储。",
-            )),
-            _ => None,
-        };
-        if let Some((code, message)) = mapped {
-            return failure(code, message);
-        }
-    }
-    failure(
-        "PROVIDER_CREDENTIAL_UNAVAILABLE",
-        "无法读取供应商凭据，请检查安全存储后重试。",
-    )
+    cause
+        .downcast_ref::<crate::wire::Error>()
+        .and_then(|wire| storage_reason(wire.code))
+        .unwrap_or_else(|| {
+            failure(
+                "PROVIDER_CREDENTIAL_UNAVAILABLE",
+                "无法读取供应商凭据，请检查安全存储后重试。",
+            )
+        })
+}
+
+pub(super) fn storage_reason(code: &str) -> Option<anyhow::Error> {
+    let mapped = match code {
+        "storageAuthorizationRequired" => Some((
+            "storageAuthorizationRequired",
+            "凭据访问需要系统授权，请在设置中授权访问钥匙串后重试。",
+        )),
+        "storageLocked" => Some((
+            "storageLocked",
+            "系统钥匙串已锁定或暂时不可用，请解锁钥匙串后重试。",
+        )),
+        "storageMissing" => Some((
+            "storageMissing",
+            "钥匙串主密钥缺失，请恢复原钥匙串或在模型设置中重置凭据存储后重新输入密钥。",
+        )),
+        "credentialHostRestartRequired" => Some((
+            "credentialHostRestartRequired",
+            "后台服务版本已更新，请重启后台服务或应用以恢复凭据访问。",
+        )),
+        "storageTimeout" => Some(("storageTimeout", "读取系统安全存储超时，请稍后重试。")),
+        "envelopeCorrupted" => Some((
+            "envelopeCorrupted",
+            "已保存的加密凭据无法校验，请重新输入并保存密钥，或重置凭据存储。",
+        )),
+        _ => None,
+    };
+    mapped.map(|(code, message)| failure(code, message))
 }
 
 async fn key(host: &Host, source: &str, provider: &Value) -> Result<String> {
