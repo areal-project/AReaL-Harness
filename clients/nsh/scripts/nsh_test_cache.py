@@ -53,6 +53,8 @@ RELEVANT_ENV_EXACT = frozenset(
     {
         "RUSTFLAGS",
         "CARGO_ENCODED_RUSTFLAGS",
+        "CARGO_BUILD_RUSTFLAGS",
+        "CARGO_BUILD_TARGET",
         "MACOSX_DEPLOYMENT_TARGET",
         "SDKROOT",
         "CC",
@@ -63,7 +65,7 @@ RELEVANT_ENV_EXACT = frozenset(
         "NSH_HELPER_IDENTITY",
     }
 )
-RELEVANT_ENV_PREFIXES = ("CARGO_PROFILE_",)
+RELEVANT_ENV_PREFIXES = ("CARGO_PROFILE_", "CARGO_UNSTABLE_", "CARGO_PATCH_")
 RELEVANT_CARGO_TARGET_ENV_RE = re.compile(r"^CARGO_TARGET_[A-Z0-9_]+_(?:LINKER|RUSTFLAGS)$")
 DEFAULT_TEMP_ROOTS = (
     "/tmp",
@@ -323,7 +325,19 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _hash_tree(root: Path, *, excluded_dirs: frozenset[str] = EXCLUDED_TREE_DIRS) -> list[list]:
+def _record_stat(
+    path: Path, st: os.stat_result, stat_tracker: list[tuple[str, int, int, int]] | None
+) -> None:
+    if stat_tracker is not None:
+        stat_tracker.append((str(path.resolve()), st.st_mtime_ns, st.st_size, st.st_ino))
+
+
+def _hash_tree(
+    root: Path,
+    *,
+    excluded_dirs: frozenset[str] = EXCLUDED_TREE_DIRS,
+    stat_tracker: list[tuple[str, int, int, int]] | None = None,
+) -> list[list]:
     """Deterministically hash every regular file under root; reject symlinks fail-closed."""
     if root.is_symlink():
         raise UnsafeInputError(f"symlink input root: {root}")
@@ -331,6 +345,7 @@ def _hash_tree(root: Path, *, excluded_dirs: frozenset[str] = EXCLUDED_TREE_DIRS
         return []
     if root.is_file():
         st = root.lstat()
+        _record_stat(root, st, stat_tracker)
         return [[root.name, stat.S_IMODE(st.st_mode), _sha256_file(root)]]
     if not root.is_dir():
         raise UnsafeInputError(f"non-regular input root: {root}")
@@ -351,6 +366,7 @@ def _hash_tree(root: Path, *, excluded_dirs: frozenset[str] = EXCLUDED_TREE_DIRS
             st = fpath.lstat()
             if not stat.S_ISREG(st.st_mode):
                 raise UnsafeInputError(f"non-regular file in cache input: {fpath}")
+            _record_stat(fpath, st, stat_tracker)
             rel = fpath.relative_to(root).as_posix()
             rows.append([rel, stat.S_IMODE(st.st_mode), _sha256_file(fpath)])
     return rows
@@ -389,6 +405,7 @@ def _collect_external_path_deps(
     repo_root: Path | None,
     nsh_root: Path,
     platform_source: Path,
+    stat_tracker: list[tuple[str, int, int, int]] | None = None,
 ) -> list[list]:
     """Hash any external path dependencies (e.g. NSH_HOME/nshms crates) referenced in manifests."""
     discovered: dict[Path, str] = {}
@@ -419,18 +436,120 @@ def _collect_external_path_deps(
             candidate = crate_dir / rel
             if candidate.is_file() and not candidate.is_symlink():
                 st = candidate.lstat()
+                _record_stat(candidate, st, stat_tracker)
                 rows.append([rel, stat.S_IMODE(st.st_mode), _sha256_file(candidate)])
         for sub in ("src", "mode-a"):
             sub_dir = crate_dir / sub
             if sub_dir.is_dir():
-                for item in _hash_tree(sub_dir):
+                for item in _hash_tree(sub_dir, stat_tracker=stat_tracker):
                     rows.append([f"{sub}/{item[0]}", item[1], item[2]])
         results.append([discovered[crate_dir], rows])
     return results
 
 
+def _hash_config_file(
+    path: Path,
+    replacements: list[tuple[str, str]],
+    stat_tracker: list[tuple[str, int, int, int]] | None = None,
+) -> str:
+    if path.is_symlink():
+        raise UnsafeInputError(f"symlink cargo config file: {path}")
+    st = path.lstat()
+    if not stat.S_ISREG(st.st_mode):
+        raise UnsafeInputError(f"non-regular cargo config file: {path}")
+    _record_stat(path, st, stat_tracker)
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return _sha256_bytes(raw)
+    return _sha256_bytes(_normalize_text(text, replacements).encode("utf-8"))
+
+
+def _collect_cargo_configs(
+    *,
+    workspace: Path,
+    nsh_root: Path,
+    repo_root: Path | None,
+    env: Mapping[str, str],
+    replacements: list[tuple[str, str]],
+    stat_tracker: list[tuple[str, int, int, int]] | None = None,
+) -> list[list]:
+    """Hash $CARGO_HOME/config{.toml,} and any extra ancestor .cargo/config{.toml,} files."""
+    rows: list[list] = []
+    seen: set[Path] = set()
+
+    cargo_home_raw = (env.get("CARGO_HOME") or "").strip()
+    if cargo_home_raw:
+        cargo_home = Path(cargo_home_raw).expanduser()
+    else:
+        home = (env.get("HOME") or "").strip() or str(Path.home())
+        cargo_home = Path(home).expanduser() / ".cargo"
+
+    for fname in ("config.toml", "config"):
+        cand = cargo_home / fname
+        if not cand.exists() and not cand.is_symlink():
+            continue
+        cfg_sha = _hash_config_file(cand, replacements, stat_tracker)
+        seen.add(cand.resolve())
+        rows.append([f"cargo_home:{fname}", cfg_sha])
+
+    covered_dirs = {workspace.resolve(), nsh_root.resolve()}
+    if repo_root is not None:
+        covered_dirs.add(repo_root.resolve())
+
+    for parent in workspace.resolve().parents:
+        if parent in covered_dirs:
+            continue
+        dot_cargo = parent / ".cargo"
+        if dot_cargo.is_symlink():
+            raise UnsafeInputError(f"symlink ancestor .cargo directory: {dot_cargo}")
+        if not dot_cargo.is_dir():
+            continue
+        for fname in ("config.toml", "config"):
+            cand = dot_cargo / fname
+            if not cand.exists() and not cand.is_symlink():
+                continue
+            if cand.is_symlink():
+                raise UnsafeInputError(f"symlink cargo config file: {cand}")
+            resolved = cand.resolve()
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            cfg_sha = _hash_config_file(cand, replacements, stat_tracker)
+            rows.append([f"ancestor:{fname}", cfg_sha])
+
+    return rows
+
+
+def _collect_extra_configs(
+    extra_configs: list[str],
+    cwd: Path,
+    replacements: list[tuple[str, str]],
+    stat_tracker: list[tuple[str, int, int, int]] | None = None,
+) -> list[list]:
+    """Represent Cargo --config overrides, hashing file contents for file-valued paths."""
+    rows: list[list] = []
+    for raw_cfg in extra_configs:
+        candidate = Path(raw_cfg).expanduser()
+        if not candidate.is_absolute():
+            candidate = cwd / candidate
+        if candidate.is_symlink():
+            raise UnsafeInputError(f"symlink --config file: {raw_cfg}")
+        if candidate.is_file():
+            cfg_sha = _hash_config_file(candidate, replacements, stat_tracker)
+            rows.append(["file", _normalize_text(raw_cfg, replacements), cfg_sha])
+        elif "=" not in raw_cfg:
+            raise UnsafeInputError(f"missing or non-file --config path: {raw_cfg}")
+        else:
+            rows.append(["inline", _normalize_text(raw_cfg, replacements)])
+    return rows
+
+
 def _collect_relevant_env(
-    env: Mapping[str, str], replacements: list[tuple[str, str]]
+    env: Mapping[str, str],
+    replacements: list[tuple[str, str]],
+    stat_tracker: list[tuple[str, int, int, int]] | None = None,
 ) -> list[list]:
     rows: list[list] = []
     for key in sorted(env):
@@ -444,22 +563,26 @@ def _collect_relevant_env(
         if key.startswith("CARGO_TARGET_") and key.endswith("_LINKER") and val:
             candidate = Path(val)
             if candidate.is_file() and not candidate.is_symlink():
+                _record_stat(candidate, candidate.lstat(), stat_tracker)
                 rows.append([key, _normalize_text(val, replacements), _sha256_file(candidate)])
                 continue
         rows.append([key, _normalize_text(val, replacements)])
     return rows
 
 
-def compute_cache_key(
+def _compute_cache_state(
     *,
     nsh_root: Path,
     workspace: Path,
     platform_source: Path,
     parsed: dict,
     env: Mapping[str, str],
-) -> str:
-    """Compute a fail-closed 64-hex SHA-256 content key for the requested native test binary."""
+    cwd: Path | None = None,
+) -> tuple[str, tuple[tuple[str, int, int, int], ...]]:
+    """Compute a fail-closed 64-hex SHA-256 content key and input stat snapshot."""
     nsh_resolved = nsh_root.resolve()
+    effective_cwd = (cwd or Path.cwd()).resolve()
+    stat_tracker: list[tuple[str, int, int, int]] = []
     repo_root: Path | None = None
     if len(nsh_resolved.parents) >= 2:
         maybe_repo = nsh_resolved.parents[1]
@@ -485,14 +608,16 @@ def compute_cache_key(
     for name in ("nsh-cargo", "nsh_patch.py", "nsh_test_cache.py"):
         p = scripts_dir / name
         if p.is_file() and not p.is_symlink():
+            _record_stat(p, p.lstat(), stat_tracker)
             script_hashes.append([name, _sha256_file(p)])
 
     # 2. Toolchain & CLI versions.
-    rustc_ver = _command_output(["rustc", "--version", "--verbose"], cwd=nsh_resolved, env=env)
+    rustc_bin = (env.get("RUSTC") or env.get("CARGO_BUILD_RUSTC") or "").strip() or "rustc"
+    rustc_ver = _command_output([rustc_bin, "--version", "--verbose"], cwd=nsh_resolved, env=env)
     if not rustc_ver:
-        rustc_ver = _command_output(["rustc", "--version"], cwd=nsh_resolved, env=env)
+        rustc_ver = _command_output([rustc_bin, "--version"], cwd=nsh_resolved, env=env)
     if not rustc_ver:
-        raise UnsafeInputError("unable to query rustc --version")
+        raise UnsafeInputError(f"unable to query {rustc_bin} --version")
     nsh_ver = _command_output(["nsh", "--version"], cwd=nsh_resolved, env=env)
 
     # 3. Generated workspace files (path-normalized!).
@@ -517,6 +642,7 @@ def compute_cache_key(
     for fpath in sorted(set(ws_files), key=lambda p: p.relative_to(workspace).as_posix()):
         if fpath.is_symlink():
             raise UnsafeInputError(f"symlink in generated workspace: {fpath}")
+        _record_stat(fpath, fpath.lstat(), stat_tracker)
         text = fpath.read_text(encoding="utf-8")
         if fpath.suffix == ".toml":
             raw_manifest_texts.append(text)
@@ -527,12 +653,17 @@ def compute_cache_key(
 
     # 4. Native inputs in clients/nsh and repo-local path-dep crates.
     native_trees: dict[str, list[list]] = {
-        "ext/areal-nsh-native": _hash_tree(nsh_resolved / "ext/areal-nsh-native"),
-        "patches": _hash_tree(nsh_resolved / "patches"),
-        "rust-toolchain.toml": _hash_tree(nsh_resolved / "rust-toolchain.toml"),
-        "nsh.lock": _hash_tree(nsh_resolved / "nsh.lock"),
-        ".cargo": _hash_tree(nsh_resolved / ".cargo"),
-        "platform-macos": _hash_tree(platform_source.resolve()),
+        "ext/areal-nsh-native": _hash_tree(
+            nsh_resolved / "ext/areal-nsh-native", stat_tracker=stat_tracker
+        ),
+        "patches": _hash_tree(nsh_resolved / "patches", stat_tracker=stat_tracker),
+        "rust-toolchain.toml": _hash_tree(
+            nsh_resolved / "rust-toolchain.toml", stat_tracker=stat_tracker
+        ),
+        "nsh.lock": _hash_tree(nsh_resolved / "nsh.lock", stat_tracker=stat_tracker),
+        ".cargo": _hash_tree(nsh_resolved / ".cargo", stat_tracker=stat_tracker),
+        "workspace:.cargo": _hash_tree(workspace / ".cargo", stat_tracker=stat_tracker),
+        "platform-macos": _hash_tree(platform_source.resolve(), stat_tracker=stat_tracker),
     }
     if repo_root is not None:
         for rel in (
@@ -547,10 +678,29 @@ def compute_cache_key(
         ):
             target_path = repo_root / rel
             if target_path.exists():
-                native_trees[f"repo:{rel}"] = _hash_tree(target_path)
+                native_trees[f"repo:{rel}"] = _hash_tree(target_path, stat_tracker=stat_tracker)
 
     external_deps = _collect_external_path_deps(
-        workspace, raw_manifest_texts, repo_root, nsh_resolved, platform_source.resolve()
+        workspace,
+        raw_manifest_texts,
+        repo_root,
+        nsh_resolved,
+        platform_source.resolve(),
+        stat_tracker=stat_tracker,
+    )
+    cargo_configs = _collect_cargo_configs(
+        workspace=workspace,
+        nsh_root=nsh_resolved,
+        repo_root=repo_root,
+        env=env,
+        replacements=replacements,
+        stat_tracker=stat_tracker,
+    )
+    extra_configs = _collect_extra_configs(
+        parsed["extra_configs"],
+        effective_cwd,
+        replacements,
+        stat_tracker=stat_tracker,
     )
 
     payload = {
@@ -570,15 +720,37 @@ def compute_cache_key(
             "locked": parsed["locked"],
             "frozen": parsed["frozen"],
             "offline": parsed["offline"],
-            "extra_configs": [_normalize_text(c, replacements) for c in parsed["extra_configs"]],
+            "extra_configs": extra_configs,
         },
-        "env": _collect_relevant_env(env, replacements),
+        "env": _collect_relevant_env(env, replacements, stat_tracker=stat_tracker),
+        "cargo_configs": cargo_configs,
         "workspace_files": ws_normalized,
         "native_trees": native_trees,
         "external_deps": external_deps,
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return _sha256_bytes(canonical)
+    return _sha256_bytes(canonical), tuple(sorted(set(stat_tracker)))
+
+
+def compute_cache_key(
+    *,
+    nsh_root: Path,
+    workspace: Path,
+    platform_source: Path,
+    parsed: dict,
+    env: Mapping[str, str],
+    cwd: Path | None = None,
+) -> str:
+    """Compute a fail-closed 64-hex SHA-256 content key for the requested native test binary."""
+    digest, _ = _compute_cache_state(
+        nsh_root=nsh_root,
+        workspace=workspace,
+        platform_source=platform_source,
+        parsed=parsed,
+        env=env,
+        cwd=cwd,
+    )
+    return digest
 
 
 def _open_lock_fd(path: Path) -> int:
@@ -586,6 +758,31 @@ def _open_lock_fd(path: Path) -> int:
     fd = os.open(path, flags, 0o600)
     os.set_inheritable(fd, False)
     return fd
+
+
+@contextmanager
+def _dest_flock(pkg_dir: Path, expected: Path) -> Iterator[None]:
+    """Serialize all hit materializers and miss builders targeting the same output binary path."""
+    pkg_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if pkg_dir.is_symlink() or not pkg_dir.is_dir():
+        raise UnsafeInputError(f"unsafe cache directory: {pkg_dir}")
+    if fcntl is None:
+        yield
+        return
+    dest_key = _sha256_bytes(str(expected.resolve()).encode("utf-8"))[:32]
+    fd = _open_lock_fd(pkg_dir / f".dest-{dest_key}.lock")
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
 @contextmanager
@@ -1063,6 +1260,7 @@ def run_cached_build(
         else target_dir / parsed["profile"]
     )
     expected = dest_dir / parsed["package"]
+    cwd = Path.cwd().resolve()
 
     try:
         digest = compute_cache_key(
@@ -1071,6 +1269,7 @@ def run_cached_build(
             platform_source=platform_source,
             parsed=parsed,
             env=env,
+            cwd=cwd,
         )
     except UnsafeInputError as exc:
         print(f"[nsh-test-cache] bypassing cache ({exc})", file=sys.stderr)
@@ -1080,33 +1279,11 @@ def run_cached_build(
     pkg_dir = cache_root / parsed["package"]
     entry = pkg_dir / digest
 
-    # Phase 1: Lock-free-of-build-slot fast check under per-key flock.
-    with _key_flock(pkg_dir, digest):
-        if entry.exists() or entry.is_symlink():
-            ready = _verify_ready_entry(entry, digest, parsed)
-            if ready is not None:
-                files = _materialize_entry(entry, ready, dest_dir)
-                _touch_and_prune(pkg_dir, digest)
-                _emit_cargo_json(
-                    parsed=parsed,
-                    manifest=manifest,
-                    executable=files[0],
-                    filenames=files,
-                    fresh=True,
-                    artifact_template=ready.get("artifact"),
-                )
-                return 0
-            print(
-                f"[nsh-test-cache] corrupt or stale cache entry {digest[:12]} for "
-                f"{parsed['package']}; rebuilding",
-                file=sys.stderr,
-            )
-            _discard_dir(entry)
-
-    # Phase 2: Cache MISS — acquire build slot BEFORE per-key flock (strict lock ordering!).
-    with acquire_local_cargo_slot(nsh_root, env):
+    # Phase 1: Lock-free-of-build-slot fast check under strict Dest -> Key ordering.
+    # Holding _dest_flock prevents a concurrent hit from clobbering an in-progress miss on
+    # the same target/profile/package path before that miss captures & publishes its binary.
+    with _dest_flock(pkg_dir, expected):
         with _key_flock(pkg_dir, digest):
-            # Re-check after acquiring slot in case a concurrent builder already published.
             if entry.exists() or entry.is_symlink():
                 ready = _verify_ready_entry(entry, digest, parsed)
                 if ready is not None:
@@ -1121,62 +1298,134 @@ def run_cached_build(
                         artifact_template=ready.get("artifact"),
                     )
                     return 0
+                print(
+                    f"[nsh-test-cache] corrupt or stale cache entry {digest[:12]} for "
+                    f"{parsed['package']}; rebuilding",
+                    file=sys.stderr,
+                )
                 _discard_dir(entry)
 
-            build_args = list(args)
-            if not _has_json_message_format(build_args):
-                build_args.append("--message-format=json-render-diagnostics")
-            build_env = prepare_miss_build_env(env, nsh_root)
-            result = sp.run(cargo_cmd_prefix + build_args, env=build_env, stdout=sp.PIPE)
-            if result.returncode != 0:
-                return result.returncode
+    # Phase 2: Cache MISS — strict global lock order: Slot -> Dest -> Key.
+    with acquire_local_cargo_slot(nsh_root, env):
+        with _dest_flock(pkg_dir, expected):
+            # Recompute full input digest + stat snapshot AFTER acquiring slot & destination lock.
+            try:
+                digest, pre_snapshot = _compute_cache_state(
+                    nsh_root=nsh_root,
+                    workspace=manifest.parent,
+                    platform_source=platform_source,
+                    parsed=parsed,
+                    env=env,
+                    cwd=cwd,
+                )
+            except UnsafeInputError as exc:
+                print(f"[nsh-test-cache] bypassing cache ({exc})", file=sys.stderr)
+                return None
 
-            messages = [
-                json.loads(line) for line in result.stdout.splitlines() if line.startswith(b"{")
-            ]
-            matching = [
-                m
-                for m in messages
-                if m.get("reason") == "compiler-artifact"
-                and m.get("executable")
-                and m.get("target", {}).get("name") == parsed["package"]
-            ]
-            if not matching:
-                sys.exit(f"nsh-cargo: missing compiler-artifact executable for {parsed['package']}")
-            artifact = matching[-1]
-            built_path = Path(artifact["executable"]).resolve()
-            if built_path != expected.resolve() or expected.is_symlink():
-                sys.exit(f"unexpected helper path: {built_path} vs {expected}")
+            entry = pkg_dir / digest
+            with _key_flock(pkg_dir, digest):
+                # Re-check after acquiring locks in case a concurrent builder already published.
+                if entry.exists() or entry.is_symlink():
+                    ready = _verify_ready_entry(entry, digest, parsed)
+                    if ready is not None:
+                        files = _materialize_entry(entry, ready, dest_dir)
+                        _touch_and_prune(pkg_dir, digest)
+                        _emit_cargo_json(
+                            parsed=parsed,
+                            manifest=manifest,
+                            executable=files[0],
+                            filenames=files,
+                            fresh=True,
+                            artifact_template=ready.get("artifact"),
+                        )
+                        return 0
+                    _discard_dir(entry)
 
-            _codesign_if_needed(built_path, identity)
+                build_args = list(args)
+                if not _has_json_message_format(build_args):
+                    build_args.append("--message-format=json-render-diagnostics")
+                build_env = prepare_miss_build_env(env, nsh_root)
+                result = sp.run(cargo_cmd_prefix + build_args, env=build_env, stdout=sp.PIPE)
+                if result.returncode != 0:
+                    return result.returncode
 
-            extras: list[Path] = []
-            for raw_fname in artifact.get("filenames", []):
-                fpath = Path(raw_fname).resolve()
-                if (
-                    fpath != built_path
-                    and fpath.parent == built_path.parent
-                    and fpath.suffix == ".dylib"
-                    and fpath.is_file()
-                    and not fpath.is_symlink()
-                ):
-                    extras.append(fpath)
+                messages = [
+                    json.loads(line) for line in result.stdout.splitlines() if line.startswith(b"{")
+                ]
+                matching = [
+                    m
+                    for m in messages
+                    if m.get("reason") == "compiler-artifact"
+                    and m.get("executable")
+                    and m.get("target", {}).get("name") == parsed["package"]
+                ]
+                if not matching:
+                    sys.exit(
+                        f"nsh-cargo: missing compiler-artifact executable for {parsed['package']}"
+                    )
+                artifact = matching[-1]
+                built_path = Path(artifact["executable"]).resolve()
+                if built_path != expected.resolve() or expected.is_symlink():
+                    sys.exit(f"unexpected helper path: {built_path} vs {expected}")
 
-            _publish_to_cache(
-                pkg_dir=pkg_dir,
-                digest=digest,
-                parsed=parsed,
-                executable=built_path,
-                extras=extras,
-                artifact=artifact,
-            )
-            _touch_and_prune(pkg_dir, digest)
-            _emit_cargo_json(
-                parsed=parsed,
-                manifest=manifest,
-                executable=built_path,
-                filenames=[built_path, *extras],
-                fresh=bool(artifact.get("fresh", False)),
-                artifact_template=artifact,
-            )
-            return 0
+                _codesign_if_needed(built_path, identity)
+
+                extras: list[Path] = []
+                for raw_fname in artifact.get("filenames", []):
+                    fpath = Path(raw_fname).resolve()
+                    if (
+                        fpath != built_path
+                        and fpath.parent == built_path.parent
+                        and fpath.suffix == ".dylib"
+                        and fpath.is_file()
+                        and not fpath.is_symlink()
+                    ):
+                        extras.append(fpath)
+
+                # Recompute full input digest + stat snapshot AFTER Cargo completes so mid-build
+                # source/lockfile/config mutations NEVER poison the original cache key.
+                stable = False
+                try:
+                    post_digest, post_snapshot = _compute_cache_state(
+                        nsh_root=nsh_root,
+                        workspace=manifest.parent,
+                        platform_source=platform_source,
+                        parsed=parsed,
+                        env=env,
+                        cwd=cwd,
+                    )
+                    if post_digest == digest and post_snapshot == pre_snapshot:
+                        stable = True
+                    else:
+                        print(
+                            f"[nsh-test-cache] inputs changed during build "
+                            f"({digest[:12]} -> {post_digest[:12]}); skipping cache publication",
+                            file=sys.stderr,
+                        )
+                except UnsafeInputError as exc:
+                    print(
+                        f"[nsh-test-cache] inputs became unsafe during build ({exc}); "
+                        "skipping cache publication",
+                        file=sys.stderr,
+                    )
+
+                if stable:
+                    _publish_to_cache(
+                        pkg_dir=pkg_dir,
+                        digest=digest,
+                        parsed=parsed,
+                        executable=built_path,
+                        extras=extras,
+                        artifact=artifact,
+                    )
+                    _touch_and_prune(pkg_dir, digest)
+
+                _emit_cargo_json(
+                    parsed=parsed,
+                    manifest=manifest,
+                    executable=built_path,
+                    filenames=[built_path, *extras],
+                    fresh=bool(artifact.get("fresh", False)),
+                    artifact_template=artifact,
+                )
+                return 0

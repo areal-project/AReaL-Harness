@@ -267,7 +267,13 @@ import os, sys
 if sys.argv[1:2] == ["--version"]:
     print("nsh 0.11.1 (test)")
     raise SystemExit(0)
-print("nsh-ran", " ".join(sys.argv[1:]), "LOCK_HELD=" + os.environ.get("_AREAL_BUILD_LOCK_HELD", "0"), "TARGET=" + os.environ.get("CARGO_TARGET_DIR", "unset"))
+print(
+    "nsh-ran",
+    " ".join(sys.argv[1:]),
+    "LOCK_HELD=" + os.environ.get("_AREAL_BUILD_LOCK_HELD", "0"),
+    "TARGET=" + os.environ.get("CARGO_TARGET_DIR", "unset"),
+    "CARGO=" + os.environ.get("CARGO", "unset"),
+)
 """,
         )
         _write_executable(
@@ -299,6 +305,23 @@ def opt(flag, default=""):
             return tok.split("=", 1)[1]
     return default
 
+def all_opts(flag):
+    out = []
+    for idx, tok in enumerate(args):
+        if tok == flag and idx + 1 < len(args):
+            out.append(args[idx + 1])
+        elif tok.startswith(flag + "="):
+            out.append(tok.split("=", 1)[1])
+    return out
+
+def wait_for_file(path_str):
+    if not path_str:
+        return
+    p = pathlib.Path(path_str)
+    deadline = time.monotonic() + 10.0
+    while not p.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+
 log_path = pathlib.Path(os.environ["TEST_CARGO_LOG"])
 with log_path.open("a", encoding="utf-8") as fh:
     fh.write(json.dumps({{
@@ -309,6 +332,11 @@ with log_path.open("a", encoding="utf-8") as fh:
         "target_dir": os.environ.get("CARGO_TARGET_DIR"),
     }}) + "\\n")
 
+before_sig = os.environ.get("TEST_CARGO_BEFORE_READ_SIGNAL", "")
+if before_sig:
+    pathlib.Path(before_sig).write_text("ready\\n", encoding="utf-8")
+wait_for_file(os.environ.get("TEST_CARGO_BEFORE_READ_WAIT", ""))
+
 sleep_s = float(os.environ.get("TEST_CARGO_SLEEP_S", "0"))
 if sleep_s > 0:
     time.sleep(sleep_s)
@@ -318,15 +346,41 @@ if sub in ("build", "rustc"):
     profile = opt("--profile") or ("release" if "--release" in args else "debug")
     triple = opt("--target")
     manifest = pathlib.Path(opt("--manifest-path"))
+    if os.environ.get("TEST_CARGO_MUTATE_LOCK") == "1":
+        lock_file = manifest.parent / "Cargo.lock"
+        lock_file.write_text(
+            lock_file.read_text(encoding="utf-8") + "# mutated-during-build\\n",
+            encoding="utf-8",
+        )
     target_dir = pathlib.Path(os.environ["CARGO_TARGET_DIR"])
     out_dir = target_dir / triple / profile if triple else target_dir / profile
     out_dir.mkdir(parents=True, exist_ok=True)
     exe = out_dir / pkg
-    # Deterministic content based on ext source + features + package + build nonce
+    # Deterministic content based on ext source + features + flags + configs + package + build nonce
     nonce = os.environ.get("TEST_BUILD_NONCE", "1")
     features = opt("--features")
+    rf = os.environ.get("RUSTFLAGS", "")
+    brf = os.environ.get("CARGO_BUILD_RUSTFLAGS", "")
+    trf = os.environ.get("CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS", "")
+    cargo_home_cfg = pathlib.Path(os.environ.get("CARGO_HOME", "")) / "config.toml"
+    chcfg = (
+        hashlib.sha256(cargo_home_cfg.read_bytes()).hexdigest()[:12]
+        if cargo_home_cfg.is_file()
+        else "none"
+    )
+    fcfg_hashes = []
+    for cfg_arg in all_opts("--config"):
+        cfg_path = pathlib.Path(cfg_arg)
+        if cfg_path.is_file():
+            fcfg_hashes.append(hashlib.sha256(cfg_path.read_bytes()).hexdigest()[:12])
+    fcfg = ",".join(fcfg_hashes) if fcfg_hashes else "none"
     ext_src = manifest.parents[2] / "ext/areal-nsh-native/src/lib.rs"
-    body = f"#!/bin/sh\\necho built pkg={{pkg}} features={{features}} nonce={{nonce}} src={{hashlib.sha256(ext_src.read_bytes()).hexdigest()[:12]}}\\n"
+    body = (
+        "#!/bin/sh\\n"
+        f"echo built pkg={{pkg}} features={{features}} nonce={{nonce}} "
+        f"src={{hashlib.sha256(ext_src.read_bytes()).hexdigest()[:12]}} "
+        f"rf={{rf}} brf={{brf}} trf={{trf}} chcfg={{chcfg}} fcfg={{fcfg}}\\n"
+    )
     exe.write_text(body, encoding="utf-8")
     exe.chmod(0o755)
     msg = {{
@@ -351,6 +405,11 @@ if sub in ("build", "rustc"):
     }}
     print(json.dumps(msg))
     print(json.dumps({{"reason": "build-finished", "success": True}}))
+    sys.stdout.flush()
+    after_sig = os.environ.get("TEST_CARGO_AFTER_WRITE_SIGNAL", "")
+    if after_sig:
+        pathlib.Path(after_sig).write_text("written\\n", encoding="utf-8")
+    wait_for_file(os.environ.get("TEST_CARGO_AFTER_WRITE_WAIT", ""))
 """,
         )
 
@@ -584,6 +643,237 @@ if sub in ("build", "rustc"):
             len(generations), 2, f"expected 2-generation retention, found {generations}"
         )
 
+    def _run_built_exe(self, exe: Path) -> str:
+        res = subprocess.run([str(exe)], capture_output=True, text=True, timeout=10, check=True)
+        return res.stdout.strip()
+
+    def _uname_stub_dir(self, os_name: str) -> Path:
+        stub_dir = self.tmp / f"uname-{os_name.lower()}"
+        _write_executable(stub_dir / "uname", f"#!/bin/sh\necho {os_name}\n")
+        return stub_dir
+
+    def test_cross_key_concurrent_hit_does_not_overwrite_and_poison_in_progress_miss(self):
+        pkg = "nsh-app-areal-nsh-native-e9ecc04b-describe"
+        exe_path = self.shared_target / "debug" / pkg
+
+        # 1) Warm Key A into shared target/profile/package path.
+        res_a1 = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            env_extra={"RUSTFLAGS": "-Cdebug-assertions=yes", "TEST_BUILD_NONCE": "keyA"},
+        )
+        self.assertEqual(res_a1.returncode, 0, res_a1.stderr)
+        self.assertEqual(len(self._cargo_calls()), 1)
+        self.assertIn("nonce=keyA", self._run_built_exe(exe_path))
+
+        # 2) Start Key B (cold miss) targeting the SAME destination path; pause Cargo AFTER
+        #    writing Key B's binary and BEFORE nsh_test_cache hashes & publishes it.
+        sig_written = self.tmp / "b-written.sig"
+        go_resume = self.tmp / "b-resume.go"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fut_b = pool.submit(
+                self._run_nsh_cargo,
+                self.wt_b,
+                package=pkg,
+                env_extra={
+                    "RUSTFLAGS": "-Cdebug-assertions=no",
+                    "TEST_BUILD_NONCE": "keyB",
+                    "TEST_CARGO_AFTER_WRITE_SIGNAL": str(sig_written),
+                    "TEST_CARGO_AFTER_WRITE_WAIT": str(go_resume),
+                },
+            )
+            deadline = time.monotonic() + 10.0
+            while not sig_written.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(sig_written.exists(), "Key B cargo never reached post-write pause")
+
+            # 3) While Key B is paused before publication, run Key A (a cache HIT) targeting the
+            #    exact same destination path. Key A MUST NOT overwrite Key B's binary before B
+            #    captures & publishes it.
+            fut_a = pool.submit(
+                self._run_nsh_cargo,
+                self.wt_a,
+                package=pkg,
+                env_extra={"RUSTFLAGS": "-Cdebug-assertions=yes", "TEST_BUILD_NONCE": "keyA-hit"},
+            )
+            time.sleep(0.2)
+            go_resume.write_text("go\n", encoding="utf-8")
+
+            res_b1 = fut_b.result(timeout=20)
+            res_a2 = fut_a.result(timeout=20)
+
+        self.assertEqual(res_b1.returncode, 0, res_b1.stderr)
+        self.assertEqual(res_a2.returncode, 0, res_a2.stderr)
+        self.assertEqual(len(self._cargo_calls()), 2, "Key A second run must still be a cache hit")
+
+        # 4) Subsequent Key B hit MUST materialize Key B's own binary (NOT Key A's)!
+        res_b2 = self._run_nsh_cargo(
+            self.wt_b,
+            package=pkg,
+            env_extra={"RUSTFLAGS": "-Cdebug-assertions=no", "TEST_BUILD_NONCE": "keyB-hit"},
+        )
+        self.assertEqual(res_b2.returncode, 0, res_b2.stderr)
+        self.assertEqual(len(self._cargo_calls()), 2, "Key B second run must be a cache hit")
+        b_out = self._run_built_exe(exe_path)
+        self.assertIn("nonce=keyB", b_out, f"Key B cache entry was poisoned by Key A: {b_out}")
+        self.assertIn("rf=-Cdebug-assertions=no", b_out)
+
+        # Verify both cached entries have distinct binary digests.
+        pkg_cache = self.cache_dir / pkg
+        cached_shas = {
+            _sha256_file(entry / "payload" / pkg)
+            for entry in pkg_cache.iterdir()
+            if entry.is_dir() and len(entry.name) == 64
+        }
+        self.assertEqual(len(cached_shas), 2, "Key A and Key B must store distinct binaries")
+
+    def test_source_and_lockfile_mutations_during_miss_do_not_poison_original_key(self):
+        pkg = "nsh-app-areal-nsh-native-e9ecc04b-describe"
+        exe_path = self.shared_target / "debug" / pkg
+        lib_rs = self.wt_a["ext"] / "src/lib.rs"
+        orig_src = lib_rs.read_text(encoding="utf-8")
+        orig_sha = hashlib.sha256(orig_src.encode("utf-8")).hexdigest()[:12]
+
+        # 1) Mutate ext/areal-nsh-native/src/lib.rs while Cargo is running.
+        sig_started = self.tmp / "p12-started.sig"
+        go_compile = self.tmp / "p12-go.sig"
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fut = pool.submit(
+                self._run_nsh_cargo,
+                self.wt_a,
+                package=pkg,
+                env_extra={
+                    "TEST_CARGO_BEFORE_READ_SIGNAL": str(sig_started),
+                    "TEST_CARGO_BEFORE_READ_WAIT": str(go_compile),
+                },
+            )
+            deadline = time.monotonic() + 10.0
+            while not sig_started.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(sig_started.exists(), "Cargo never started")
+            lib_rs.write_text(orig_src + "// edited mid-build\n", encoding="utf-8")
+            go_compile.write_text("go\n", encoding="utf-8")
+            res1 = fut.result(timeout=20)
+
+        self.assertEqual(res1.returncode, 0, res1.stderr)
+        self.assertEqual(len(self._cargo_calls()), 1)
+
+        # 2) Restore original source and rerun -> MUST NOT hit a poisoned entry!
+        lib_rs.write_text(orig_src, encoding="utf-8")
+        res2 = self._run_nsh_cargo(self.wt_a, package=pkg)
+        self.assertEqual(res2.returncode, 0, res2.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()),
+            2,
+            "mutated mid-build output must NOT poison original key",
+        )
+        out2 = self._run_built_exe(exe_path)
+        self.assertIn(f"src={orig_sha}", out2, f"expected clean original build, got: {out2}")
+
+        # 3) Mutate generated .nsh/rust/Cargo.lock during Cargo compilation -> MUST NOT poison key!
+        pkg_lock = "nsh-app-areal-nsh-native-e9ecc04b-test"
+        lock_file = self.wt_a["ws"] / "Cargo.lock"
+        orig_lock = lock_file.read_text(encoding="utf-8")
+        res_lock1 = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg_lock,
+            env_extra={"TEST_CARGO_MUTATE_LOCK": "1"},
+        )
+        self.assertEqual(res_lock1.returncode, 0, res_lock1.stderr)
+        self.assertEqual(len(self._cargo_calls()), 3)
+
+        # Restoring original Cargo.lock MUST miss (not hit the mutated-lock build).
+        lock_file.write_text(orig_lock, encoding="utf-8")
+        res_lock2 = self._run_nsh_cargo(self.wt_a, package=pkg_lock)
+        self.assertEqual(res_lock2.returncode, 0, res_lock2.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()),
+            4,
+            "Cargo.lock mutation during compilation must not poison pre-build key",
+        )
+
+    def test_effective_cargo_flags_and_configs_invalidate_cache(self):
+        pkg = "nsh-app-areal-nsh-native-e9ecc04b-test"
+        exe_path = self.shared_target / "debug" / pkg
+
+        # 1) Warm default build
+        res1 = self._run_nsh_cargo(self.wt_a, package=pkg)
+        self.assertEqual(res1.returncode, 0, res1.stderr)
+        self.assertEqual(len(self._cargo_calls()), 1)
+
+        # 2) CARGO_BUILD_RUSTFLAGS change -> MUST miss and match AREAL_NSH_TEST_CACHE=0 output!
+        res2 = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            env_extra={"CARGO_BUILD_RUSTFLAGS": "-Cdebug-assertions=no"},
+        )
+        self.assertEqual(res2.returncode, 0, res2.stderr)
+        self.assertEqual(len(self._cargo_calls()), 2, "CARGO_BUILD_RUSTFLAGS must invalidate cache")
+        cached_out = self._run_built_exe(exe_path)
+        self.assertIn("brf=-Cdebug-assertions=no", cached_out)
+
+        res2_uncached = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            env_extra={
+                "CARGO_BUILD_RUSTFLAGS": "-Cdebug-assertions=no",
+                "AREAL_NSH_TEST_CACHE": "0",
+            },
+        )
+        self.assertEqual(res2_uncached.returncode, 0, res2_uncached.stderr)
+        self.assertEqual(len(self._cargo_calls()), 3)
+        self.assertEqual(cached_out, self._run_built_exe(exe_path))
+
+        # 3) CARGO_TARGET_*_RUSTFLAGS change -> MUST miss
+        res3 = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            env_extra={"CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS": "-Copt-level=2"},
+        )
+        self.assertEqual(res3.returncode, 0, res3.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()), 4, "CARGO_TARGET_*_RUSTFLAGS must invalidate cache"
+        )
+        self.assertIn("trf=-Copt-level=2", self._run_built_exe(exe_path))
+
+        # 4) $CARGO_HOME/config.toml creation and content edit -> MUST miss each time
+        self.cargo_home.mkdir(parents=True, exist_ok=True)
+        cargo_cfg = self.cargo_home / "config.toml"
+        cargo_cfg.write_text(
+            '[build]\nrustflags = ["-C", "debug-assertions=no"]\n', encoding="utf-8"
+        )
+        res4 = self._run_nsh_cargo(self.wt_a, package=pkg)
+        self.assertEqual(res4.returncode, 0, res4.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()), 5, "$CARGO_HOME/config.toml creation must invalidate cache"
+        )
+        cargo_cfg.write_text('[build]\nrustflags = ["-C", "opt-level=1"]\n', encoding="utf-8")
+        res5 = self._run_nsh_cargo(self.wt_a, package=pkg)
+        self.assertEqual(res5.returncode, 0, res5.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()), 6, "$CARGO_HOME/config.toml edit must invalidate cache"
+        )
+        cargo_cfg.unlink()
+
+        # 5) File-valued --config <path>: same file hits, edited content misses!
+        extra_cfg = self.tmp / "extra-cargo-config.toml"
+        extra_cfg.write_text('[build]\nrustflags = ["-C", "opt-level=1"]\n', encoding="utf-8")
+        res6 = self._run_nsh_cargo(self.wt_a, package=pkg, extra_args=["--config", str(extra_cfg)])
+        self.assertEqual(res6.returncode, 0, res6.stderr)
+        self.assertEqual(len(self._cargo_calls()), 7)
+        res6_hit = self._run_nsh_cargo(
+            self.wt_b, package=pkg, extra_args=["--config", str(extra_cfg)]
+        )
+        self.assertEqual(res6_hit.returncode, 0, res6_hit.stderr)
+        self.assertEqual(len(self._cargo_calls()), 7, "unchanged --config file should hit cache")
+
+        extra_cfg.write_text('[build]\nrustflags = ["-C", "opt-level=3"]\n', encoding="utf-8")
+        res7 = self._run_nsh_cargo(self.wt_b, package=pkg, extra_args=["--config", str(extra_cfg)])
+        self.assertEqual(res7.returncode, 0, res7.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()), 8, "edited --config file content must invalidate cache"
+        )
+
     def test_private_tmp_target_dir_blocked_in_nsh_cargo_and_overridden_in_nsh_sh(self):
         private_tmp = "/tmp/areal-private-nsh-target-test"
         # 1) Direct nsh-cargo with private /tmp CARGO_TARGET_DIR MUST fail closed
@@ -597,8 +887,9 @@ if sub in ("build", "rustc"):
         self.assertIn("AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR", res_bad.stderr)
         self.assertEqual(len(self._cargo_calls()), 0)
 
-        # 2) nsh.sh overrides private /tmp CARGO_TARGET_DIR back to $CARGO_HOME/nsh-target with warning
-        #    and does NOT hold _AREAL_BUILD_LOCK_HELD across `nsh test`!
+        # 2) On Darwin (explicitly stubbed via uname), nsh.sh overrides private /tmp
+        #    CARGO_TARGET_DIR back to $CARGO_HOME/nsh-target with warning and does NOT hold
+        #    _AREAL_BUILD_LOCK_HELD across `nsh test`!
         fake_patch_archive = (
             self.cargo_home
             / "registry/cache/index.crates.io-1949cf8c6b5b557f/nsh-platform-macos-0.11.1.crate"
@@ -627,13 +918,16 @@ if sub in ("build", "rustc"):
             ),
             encoding="utf-8",
         )
+        darwin_bin = self._uname_stub_dir("Darwin")
+        darwin_env = self._env(
+            CARGO_TARGET_DIR=private_tmp,
+            AREAL_NSH_PATCH_CACHE_DIR=str(self.tmp / "patch-cache"),
+        )
+        darwin_env["PATH"] = f"{darwin_bin}:{darwin_env['PATH']}"
         res_sh = subprocess.run(
             ["bash", str(nsh_sh), "test", "tests/Sample.test.tsx"],
             cwd=self.wt_a["nsh_root"],
-            env=self._env(
-                CARGO_TARGET_DIR=private_tmp,
-                AREAL_NSH_PATCH_CACHE_DIR=str(self.tmp / "patch-cache"),
-            ),
+            env=darwin_env,
             capture_output=True,
             text=True,
             timeout=20,
@@ -641,11 +935,31 @@ if sub in ("build", "rustc"):
         self.assertEqual(res_sh.returncode, 0, res_sh.stdout + res_sh.stderr)
         self.assertIn("WARN", res_sh.stderr)
         self.assertIn(f"TARGET={self.shared_target}", res_sh.stdout)
+        self.assertIn(f"CARGO={self.wt_a['nsh_cargo']}", res_sh.stdout)
         self.assertIn(
             "LOCK_HELD=0",
             res_sh.stdout,
             "nsh.sh test must NOT hold global build lock across nsh test",
         )
+
+    def test_nsh_sh_linux_passthrough_preserves_target_dir_without_darwin_warning(self):
+        private_tmp = "/tmp/areal-private-nsh-target-test"
+        linux_bin = self._uname_stub_dir("Linux")
+        linux_env = self._env(CARGO_TARGET_DIR=private_tmp)
+        linux_env["PATH"] = f"{linux_bin}:{linux_env['PATH']}"
+        res_sh = subprocess.run(
+            ["bash", str(self.wt_a["nsh_sh"]), "test", "tests/Sample.test.tsx"],
+            cwd=self.wt_a["nsh_root"],
+            env=linux_env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(res_sh.returncode, 0, res_sh.stdout + res_sh.stderr)
+        self.assertNotIn("WARN", res_sh.stderr)
+        self.assertIn(f"TARGET={private_tmp}", res_sh.stdout)
+        self.assertIn("CARGO=unset", res_sh.stdout)
+        self.assertIn("LOCK_HELD=0", res_sh.stdout)
 
     def test_cache_hit_does_not_wait_on_saturated_local_cargo_lock(self):
         # Populate cache first
