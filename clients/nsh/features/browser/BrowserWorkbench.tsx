@@ -20,7 +20,9 @@ import { tr } from "../../shared/i18n";
 import type { SlotContext } from "../../shared/slotContext";
 import { displayBrowserHost, normalizeBrowserAddress } from "./address";
 import { BrowserPool, type Tab } from "./pool";
-import type { BrowserCommand, BrowserPort, ViewIdentity } from "./port";
+import { browserProvider } from "./provider";
+import type { DomainTransport } from "../../shared/domainTransport";
+import type { BrowserCommand, BrowserPort, ViewIdentity, PickCitation } from "./port";
 
 const { t } = createFeatureI18n("browser", {
   "zh-CN": {
@@ -33,6 +35,9 @@ const { t } = createFeatureI18n("browser", {
     "Clear all sites": "清除全部站点数据",
     "This page stopped responding.": "页面已停止响应。",
     OK: "确定",
+    "Pick element": "选取元素",
+    "Allow capture": "允许截图",
+    "Disable capture": "禁用截图",
   },
 });
 
@@ -42,6 +47,12 @@ type Props = {
   port: BrowserPort;
   onFocus(): void;
   onMount?(): void;
+  transport?: DomainTransport;
+  currentProject(): string | null;
+  serviceGeneration(id: string): string | null;
+  composing(): boolean;
+  reveal(): void;
+  preparePick?(): ((png: string, citation: PickCitation, current: () => boolean) => Promise<boolean>) | undefined;
 };
 
 function Action(props: { id: string; label: string; icon: string; press(): void; disabled?: boolean }) {
@@ -63,7 +74,7 @@ function Action(props: { id: string; label: string; icon: string; press(): void;
 
 export function BrowserWorkbench(props: Props) {
   const pool = new BrowserPool(props.port);
-  const project = computed(() => props.context()?.projectId ?? "");
+  const project = computed(() => props.currentProject() ?? "");
   const list = signal<Tab[]>([]);
   const live = signal<{ tab: Tab; view: ViewIdentity }[]>([]);
   const selected = signal<Tab | undefined>(undefined);
@@ -90,6 +101,12 @@ export function BrowserWorkbench(props: Props) {
     prompt.set(selected()?.state.dialog?.initial ?? "");
     touch();
   };
+  const provider = props.transport && browserProvider({
+    pool, port: props.port, transport: props.transport, composing: props.composing,
+    currentProject: props.currentProject, serviceGeneration: props.serviceGeneration, reveal: props.reveal,
+    refresh: () => untracked(refresh),
+  });
+  cleanup(() => provider?.dispose());
   const change = (fn: () => void) => {
     message.set("");
     try {
@@ -115,7 +132,7 @@ export function BrowserWorkbench(props: Props) {
 
   async function send(tab: Tab | undefined, command: BrowserCommand) {
     const view = tab?.view;
-    if (!tab || !view) return;
+    if (!tab || !view || tab.pinned) return;
     tab.busy = true;
     try {
       const reply = await props.port.send(view, command);
@@ -135,7 +152,7 @@ export function BrowserWorkbench(props: Props) {
   }
   function submit() {
     const tab = selected();
-    if (!tab || !props.context()?.isCurrent()) return;
+    if (!tab || tab.pinned || !props.context()?.isCurrent()) return;
     const parsed = normalizeBrowserAddress(address());
     if (!parsed.ok) {
       message.set(parsed.reason);
@@ -152,7 +169,33 @@ export function BrowserWorkbench(props: Props) {
     tab.state.error = undefined;
     touch();
   }
-  function close(tab: Tab) {
+  async function pick() {
+    const tab = selected(), view = tab?.view;
+    const epoch = tab?.state.docEpoch, origin = tab?.state.origin;
+    const attach = props.preparePick?.();
+    if (!attach || !tab || !view || epoch === undefined || !origin || tab.pinned || tab.busy) return;
+    const current = () => visible() && selected() === tab && tab.view === view && tab.state.docEpoch === epoch;
+    tab.pinned = true;
+    try {
+      const result = await props.port.send(view, { op:"agent", command:{ op:"pick", origin, docEpoch:epoch } });
+      if (!current()) return;
+      if (!result.png || !result.citation || !(await attach(result.png,result.citation,current)))
+        message.set(result.code ?? tr("Browser unavailable"));
+    } catch {
+      if (current()) message.set(tr("Browser unavailable"));
+    } finally {
+      tab.pinned = false;
+      touch();
+    }
+  }
+  async function close(tab: Tab) {
+    if (tab.busy || tab.pinned || tab.state.pinned) return;
+    if (tab.agent) {
+      tab.pinned = true;
+      try { if (!await provider?.revoke(tab)) return; }
+      catch { message.set(tr("Browser unavailable")); return; }
+      finally { tab.pinned = false; }
+    }
     change(() => {
       pool.close(tab);
       if (!pool.current(project())) pool.open(project());
@@ -199,6 +242,8 @@ export function BrowserWorkbench(props: Props) {
         }
         misses = 0;
         syncVisibility(hidden());
+        if (tab.agent && !tab.pinned) await provider?.invalidated(tab, next);
+        if (!current()) return;
         if (next.dialog && !tab.state.dialog && !hidden()) prompt.set(next.dialog.initial);
         if (JSON.stringify(tab.state) !== JSON.stringify(next)) {
           tab.state = next;
@@ -208,7 +253,7 @@ export function BrowserWorkbench(props: Props) {
           const parsed = normalizeBrowserAddress(next.onNewWindow);
           if (parsed.ok) open(tab.ephemeral, parsed.url);
         }
-        if (next.ready && tab.pendingUrl) {
+        if (!tab.pinned && next.ready && tab.pendingUrl) {
           const url = tab.pendingUrl;
           tab.pendingUrl = undefined;
           tab.state.url = url;
@@ -330,6 +375,14 @@ export function BrowserWorkbench(props: Props) {
                 }}
                 onSubmit={submit}
               />
+              <Button testID="browser.pick" size="xs" variant="ghost" accessibilityLabel={t("Pick element")}
+                disabled={!state().ready || !state().url} onPress={() => void pick()}>⌖</Button>
+              {() => selected()?.agent ? (
+                <Button testID="browser.captureGrant" size="xs" variant="ghost"
+                  onPress={() => {const tab = selected(); if (tab) void provider?.grant(tab).then(touch, () => message.set(tr("Browser unavailable")));}}>
+                  {selected()?.captureGranted ? t("Disable capture") : t("Allow capture")}
+                </Button>
+              ) : null}
               <Action id="go" icon={ArrowRight} label={tr("Go")} press={submit} />
               <Action
                 id="clear"
