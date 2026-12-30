@@ -55,6 +55,10 @@ const ERROR_TEXT: Record<string, string> = {
 const clientError = (clientCode: "DISCONNECTED" | "TIMEOUT", message: string) =>
   Object.assign(new Error(message), { clientCode });
 
+function unsentCreate(error: Error) {
+  return Object.assign(error, { submissionUnknown: false, transportError: error.message });
+}
+
 const MAX_HOST_FRAME_BYTES = 2 * 1024 * 1024;
 const hostFrameEncoder = new TextEncoder();
 
@@ -200,6 +204,7 @@ export async function connectWebSocket(
     new Promise<unknown>((resolve, reject) => {
       if (!current() || socket.readyState !== WebSocket.OPEN) {
         const error = clientError("DISCONNECTED", "Connection unavailable");
+        if (method === "session.create") return reject(unsentCreate(error));
         // 与配对通道一致，只在调用 send 之前报告本次停止未发出。
         if (method === "turn.stop") return reject(Object.assign(error, { code: "LOCAL_NOT_SENT" }));
         // 只证明本次请求未发出；更早的附件分块仍由上传方核对。
@@ -225,7 +230,14 @@ export async function connectWebSocket(
           params.command === "manage" &&
           record(params.request) &&
           params.request.operation === "contextCompact");
-      const timeoutMs = isCloudWrite ? 150_000 : isCompactionWrite ? 65_000 : 30_000;
+      // 建会要等 Host 刷新项目（最多 30 秒），给结构化错误留出返回时间。
+      const timeoutMs = isCloudWrite
+        ? 150_000
+        : isCompactionWrite
+          ? 65_000
+          : method === "session.create"
+            ? 45_000
+            : 30_000;
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(clientError("TIMEOUT", "Host command timed out"));
@@ -258,7 +270,8 @@ export async function connectWebSocket(
       } catch {
         clearTimeout(timer);
         pending.delete(id);
-        reject(clientError("DISCONNECTED", "Host send failed"));
+        const error = clientError("DISCONNECTED", "Host send failed");
+        reject(method === "session.create" ? unsentCreate(error) : error);
       }
     });
   signal.addEventListener("abort", close, { once: true });

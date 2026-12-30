@@ -71,6 +71,8 @@ function checkAdmission(
     commandId: requestId,
     requestId,
     ...details,
+    ...(typeof result.clientCode === "string" ? { clientCode: result.clientCode } : {}),
+    ...(typeof result.transportError === "string" ? { transportError: result.transportError } : {}),
     outcome: rejected ? { kind } : operation ? { kind, operation } : undefined,
   });
 }

@@ -83,7 +83,7 @@ export type ReadConnectionIdentity = {
 };
 /** 写命令的结果。传输中断时只返回 unknown，由调用方用同一 commandId 查 command.read，绝不重发。 */
 export type HostCommandResult =
-  | { admissionState: "unknown"; commandId: string; transportError: string }
+  | { admissionState: "unknown"; commandId: string; transportError: string; clientCode?: string }
   | (JsonObject & { commandId?: string });
 export type HostCommandContext = { projectId: string; serviceGeneration?: string };
 export type ReadConnection = {
@@ -766,6 +766,8 @@ export class HostClient {
       if (!record(value)) throw new Error("Invalid Host command result");
       return { ...value, commandId };
     } catch (error) {
+      if (method === "session.create" && record(error) && error.submissionUnknown === false)
+        throw error;
       if (record(error) && typeof error.code === "string") {
         if (method !== "turn.stop") throw error;
         const uncertain = submissionFlag(error);
@@ -786,6 +788,9 @@ export class HostClient {
         admissionState: "unknown",
         commandId,
         transportError: error instanceof Error ? error.message : String(error),
+        ...(record(error) && typeof error.clientCode === "string"
+          ? { clientCode: error.clientCode }
+          : {}),
       };
     }
   }
