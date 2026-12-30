@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/disk-gc.py"
@@ -233,6 +234,29 @@ class DiskGcBudgetTests(unittest.TestCase):
         targets_root = next(r for r in report["roots"] if r["name"] == "cargo-targets")
         self.assertEqual(targets_root["status"], "skipped-symlink")
 
+    def test_physical_path_cannot_bypass_symlinked_approved_roots(self):
+        for name, option in (("targets", "--targets-dir"), ("nsh-target", "--nsh-target-dir")):
+            with self.subTest(root=name):
+                home = self.root / name
+                (home / ".cargo").mkdir(parents=True)
+                outside = home / "outside"
+                sentinel = outside / "project/aarch64-apple-darwin/debug/deps/active.rlib"
+                _write_sized(sentinel, 4096, time.time())
+                (home / ".cargo" / name).symlink_to(outside)
+                report = self.run_cli(
+                    option,
+                    str(outside),
+                    "--apply",
+                    "--max-cargo-gib",
+                    "0",
+                    include_cargo_home=False,
+                    env_override={"HOME": str(home), "CARGO_HOME": None},
+                )
+                self.assertTrue(sentinel.exists())
+                self.assertEqual(report["pruned"], [])
+                root = next(r for r in report["roots"] if r["path"] == str(outside))
+                self.assertEqual(root["status"], "skipped-symlink")
+
     def test_dotdot_escaping_targets_dir_never_deletes_documents(self):
         fake_home = self.root / "home-dotdot"
         (fake_home / ".cargo/targets").mkdir(parents=True)
@@ -264,6 +288,71 @@ class DiskGcBudgetTests(unittest.TestCase):
         report = self.run_cli("--max-cargo-gib", "0", "--apply")
         self.assertEqual(report["pruned"], [])
         self.assertTrue(sentinel.exists())
+
+    def test_generic_cache_names_alone_do_not_identify_cargo_profiles(self):
+        sentinels = [
+            self.targets / name
+            for name in (
+                "docs/tmp/keep.txt",
+                "site/build/assets/keep.txt",
+                "other/deps/keep.txt",
+                "debug/incremental/keep.txt",
+                "project/.fingerprint/keep.txt",
+            )
+        ]
+        for sentinel in sentinels:
+            _write_sized(sentinel, 4096, time.time())
+        report = self.run_cli("--apply", "--max-cargo-gib", "0")
+        self.assertEqual(report["pruned"], [])
+        self.assertTrue(all(path.exists() for path in sentinels))
+
+    def test_active_intermediate_locks_protect_nested_build_hash(self):
+        project = self.targets / "project"
+        unit = project / "debug/build/crate/hash-1"
+        for directory in (unit.parent, unit.parent.parent, self.targets):
+            with self.subTest(directory=directory):
+                _write_sized(unit / "active.o", 4096, time.time())
+                (unit / ".cargo-last-use").touch()
+                lock = directory / ".cargo-lock"
+                with lock.open("w") as holder:
+                    fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    args = ("--targets-dir", str(project)) if directory == self.targets else ()
+                    report = self.run_cli("--apply", "--max-cargo-gib", "0", *args)
+                lock.unlink()
+                self.assertTrue((unit / "active.o").exists())
+                self.assertEqual(report["pruned"], [])
+                self.assertEqual([item["path"] for item in report["skippedLocked"]], [str(unit)])
+                self.assertIn(str(lock), report["skippedLocked"][0]["reason"])
+
+    def test_intermediate_locks_are_held_through_hash_removal(self):
+        unit = self.targets / "project/debug/build/crate/hash-1"
+        _write_sized(unit / "active.o", 4096, time.time())
+        (unit / ".cargo-last-use").touch()
+        locks = [unit.parent / ".cargo-lock", unit.parent.parent / ".cargo-lock"]
+        for lock in locks:
+            lock.touch()
+        real_rmtree = disk_gc.shutil.rmtree
+
+        def checked_rmtree(path):
+            self.assertEqual(path, unit)
+            for lock in locks:
+                with lock.open("r+") as probe, self.assertRaises(BlockingIOError):
+                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            real_rmtree(path)
+
+        with patch.object(disk_gc.shutil, "rmtree", side_effect=checked_rmtree):
+            disk_gc.enforce_cargo_budget(
+                targets_dir=self.targets,
+                nsh_target_dir=None,
+                cargo_home=self.cargo_home,
+                max_cargo_gib=0,
+                apply=True,
+                build_lock_prefix=self.lock_prefix,
+            )
+        self.assertFalse(unit.exists())
+        for lock in locks:
+            with lock.open("r+") as probe:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def test_target_triple_three_level_cargo_lock_protects_live_build(self):
         now = time.time()
@@ -378,8 +467,6 @@ class DiskGcBudgetTests(unittest.TestCase):
             )
             lock_observations.append(probe.returncode)
             return real_rmtree(path, *args, **kwargs)
-
-        from unittest.mock import patch
 
         with patch.object(disk_gc.shutil, "rmtree", side_effect=checked_rmtree):
             report = disk_gc.enforce_cargo_budget(

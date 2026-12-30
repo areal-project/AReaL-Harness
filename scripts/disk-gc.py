@@ -51,7 +51,6 @@ CACHE_SUBDIR_NAMES = ("incremental", "build", "deps", ".fingerprint", "tmp")
 class ArtifactUnit:
     root_name: str
     root: Path
-    profile_dir: Path
     path: Path
     size_bytes: int
     last_activity: float
@@ -134,6 +133,8 @@ def _validate_target_root(
         return None, "skipped-symlink"
     if approved_error is not None or approved_root is None:
         return None, approved_error or "skipped-unapproved-root"
+    if _first_symlink_component(approved_root) is not None:
+        return None, "skipped-symlink"
     if not expanded.exists():
         return None, "missing"
     if not expanded.is_dir():
@@ -202,22 +203,19 @@ def _latest_activity_mtime(path: Path) -> float:
     return latest
 
 
-def _find_profile_lock_files(
-    profile_dir: Path, root: Path, unit_path: Path | None = None
-) -> list[Path]:
+def _find_unit_lock_files(unit_path: Path, root: Path) -> list[Path]:
     found: set[Path] = set()
-    current = profile_dir
-    root_resolved = root.resolve()
+    current = unit_path
     while True:
         if current.is_dir() and not current.is_symlink():
             for name in CARGO_LOCK_NAMES:
                 candidate = current / name
                 if os.path.lexists(candidate):
                     found.add(candidate)
-        if current.resolve() == root_resolved or current.parent == current:
+        if current == root or current.parent == current:
             break
         current = current.parent
-    if unit_path is not None and unit_path.is_dir() and not unit_path.is_symlink():
+    if unit_path.is_dir() and not unit_path.is_symlink():
         for dirpath, dirnames, filenames in os.walk(unit_path, followlinks=False):
             base = Path(dirpath)
             dirnames[:] = [d for d in dirnames if not (base / d).is_symlink()]
@@ -278,7 +276,7 @@ def acquire_unit_locks(
     if fcntl is None:
         yield True, None
         return
-    lock_files = _find_profile_lock_files(unit.profile_dir, unit.root, unit.path)
+    lock_files = _find_unit_lock_files(unit.path, unit.root)
     fds: list[int] = []
     try:
         if lock_files:
@@ -320,7 +318,9 @@ def acquire_unit_locks(
                 pass
 
 
-def _collect_profile_units(root_name: str, root: Path, profile_dir: Path) -> list[ArtifactUnit]:
+def _collect_profile_units(
+    root_name: str, root: Path, profile_dir: Path, *, is_profile: bool
+) -> list[ArtifactUnit]:
     units: list[ArtifactUnit] = []
     if profile_dir.is_symlink() or not profile_dir.is_dir():
         return units
@@ -333,9 +333,9 @@ def _collect_profile_units(root_name: str, root: Path, profile_dir: Path) -> lis
         children = [c for c in sorted(build_dir.iterdir()) if c.is_dir() and not c.is_symlink()]
         for child in children:
             nested = [g for g in sorted(child.iterdir()) if g.is_dir() and not g.is_symlink()]
-            has_last_use_layout = any((g / ".cargo-last-use").exists() for g in nested)
-            if has_last_use_layout:
-                for hash_dir in nested:
+            marked = [g for g in nested if _regular_file(g / ".cargo-last-use")]
+            if marked:
+                for hash_dir in marked:
                     if not _within(hash_dir.resolve(), root_resolved):
                         continue
                     size = directory_size_bytes(hash_dir)
@@ -344,13 +344,12 @@ def _collect_profile_units(root_name: str, root: Path, profile_dir: Path) -> lis
                             ArtifactUnit(
                                 root_name=root_name,
                                 root=root_resolved,
-                                profile_dir=profile_dir,
                                 path=hash_dir,
                                 size_bytes=size,
                                 last_activity=_latest_activity_mtime(hash_dir),
                             )
                         )
-            else:
+            elif is_profile:
                 if not _within(child.resolve(), root_resolved):
                     continue
                 size = directory_size_bytes(child)
@@ -359,13 +358,14 @@ def _collect_profile_units(root_name: str, root: Path, profile_dir: Path) -> lis
                         ArtifactUnit(
                             root_name=root_name,
                             root=root_resolved,
-                            profile_dir=profile_dir,
                             path=child,
                             size_bytes=size,
                             last_activity=_latest_activity_mtime(child),
                         )
                     )
 
+    if not is_profile:
+        return units
     for cache_name in ("incremental", "deps", ".fingerprint", "tmp"):
         cache_dir = profile_dir / cache_name
         if cache_dir.is_symlink() or not cache_dir.is_dir():
@@ -378,7 +378,6 @@ def _collect_profile_units(root_name: str, root: Path, profile_dir: Path) -> lis
                 ArtifactUnit(
                     root_name=root_name,
                     root=root_resolved,
-                    profile_dir=profile_dir,
                     path=cache_dir,
                     size_bytes=size,
                     last_activity=_latest_activity_mtime(cache_dir),
@@ -387,9 +386,20 @@ def _collect_profile_units(root_name: str, root: Path, profile_dir: Path) -> lis
     return units
 
 
+def _regular_file(path: Path) -> bool:
+    return not path.is_symlink() and path.is_file()
+
+
 def _is_profile_dir(path: Path) -> bool:
-    return any(
-        (path / name).is_dir() and not (path / name).is_symlink() for name in CACHE_SUBDIR_NAMES
+    # 单个通用目录名不能证明这里是 Cargo 产物目录。
+    if any(_regular_file(path / name) for name in CARGO_LOCK_NAMES):
+        return True
+    deps = path / "deps"
+    if deps.is_symlink() or not deps.is_dir():
+        return False
+    fingerprint = path / ".fingerprint"
+    return (not fingerprint.is_symlink() and fingerprint.is_dir()) or any(
+        entry.suffix in {".rlib", ".rmeta"} and _regular_file(entry) for entry in deps.iterdir()
     )
 
 
@@ -397,8 +407,11 @@ def _walk_profile_units(
     root_name: str, root_resolved: Path, current: Path, units: list[ArtifactUnit]
 ) -> None:
     is_profile = current != root_resolved and _is_profile_dir(current)
-    if is_profile:
-        units.extend(_collect_profile_units(root_name, root_resolved, current))
+    marked_build = False
+    if is_profile or (current != root_resolved and (current / "build").is_dir()):
+        collected = _collect_profile_units(root_name, root_resolved, current, is_profile=is_profile)
+        units.extend(collected)
+        marked_build = not is_profile and bool(collected)
     try:
         children = sorted(current.iterdir())
     except OSError:
@@ -406,7 +419,9 @@ def _walk_profile_units(
     for child in children:
         if child.name in PRESERVED_METADATA_NAMES or child.is_symlink():
             continue
-        if is_profile and child.name in CACHE_SUBDIR_NAMES:
+        if (is_profile and child.name in CACHE_SUBDIR_NAMES) or (
+            marked_build and child.name == "build"
+        ):
             continue
         if not child.is_dir():
             continue
@@ -419,7 +434,9 @@ def _walk_profile_units(
         _walk_profile_units(root_name, root_resolved, child, units)
 
 
-def collect_cargo_units(root_name: str, root: Path) -> list[ArtifactUnit]:
+def collect_cargo_units(
+    root_name: str, root: Path, *, approved_root: Path | None = None
+) -> list[ArtifactUnit]:
     """收集指定 Cargo target 根目录下的可回收构建单元（发现任意深度 profile，跳过未分类目录与符号链接）。"""
     if (
         _first_symlink_component(root) is not None
@@ -429,7 +446,7 @@ def collect_cargo_units(root_name: str, root: Path) -> list[ArtifactUnit]:
         return []
     root_resolved = root.resolve()
     units: list[ArtifactUnit] = []
-    _walk_profile_units(root_name, root_resolved, root_resolved, units)
+    _walk_profile_units(root_name, approved_root or root_resolved, root_resolved, units)
     return units
 
 
@@ -455,10 +472,10 @@ def enforce_cargo_budget(
     )
     approved_cargo_home, cargo_home_error = _validate_approved_cargo_home(raw_cargo_home)
     approved_map: dict[str, Path | None] = {
-        "cargo-targets": (approved_cargo_home / "targets").resolve()
+        "cargo-targets": approved_cargo_home / "targets"
         if approved_cargo_home is not None
         else None,
-        "cargo-nsh-target": (approved_cargo_home / "nsh-target").resolve()
+        "cargo-nsh-target": approved_cargo_home / "nsh-target"
         if approved_cargo_home is not None
         else None,
     }
@@ -486,7 +503,7 @@ def enforce_cargo_budget(
         root_reports.append(
             {"name": name, "path": str(resolved_root), "status": "scanned", "bytes": root_bytes}
         )
-        all_units.extend(collect_cargo_units(name, resolved_root))
+        all_units.extend(collect_cargo_units(name, resolved_root, approved_root=approved_map[name]))
 
     # 最旧未使用的构建产物优先淘汰。
     all_units.sort(key=lambda unit: (unit.last_activity, str(unit.path)))

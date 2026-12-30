@@ -1251,6 +1251,7 @@ def main(argv=None):
     parser.add_argument("--receipt-mode", choices=("shadow", "reuse"), default="reuse")
     parser.add_argument(
         "--no-receipt-reuse",
+        "--no-shadow-receipt",
         action="store_true",
         help="禁用纯静态检查回执复用，仅以 shadow 模式观测",
     )
@@ -1322,7 +1323,7 @@ def main(argv=None):
         ),
         flush=True,
     )
-    if identity and report["status"] in {"passed", "not-applicable"}:
+    if receipt_mode == "reuse" and identity and report["status"] in {"passed", "not-applicable"}:
         passed = {result["id"] for result in report["results"] if result["status"] == "passed"}
         try:
             if required <= passed and identity == push_identity(ROOT, plan):

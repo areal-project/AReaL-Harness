@@ -2119,23 +2119,42 @@ class ChangedChecks(unittest.TestCase):
             patch.object(checks.preflight, "run_plan", side_effect=execute) as runner,
             redirect_stdout(io.StringIO()) as log,
         ):
-            # 首次运行写热 push 回执。
-            self.assertEqual(checks.main(args), 0)
-            self.assertEqual(runner.call_count, 1)
+            tree = self.git("rev-parse", "HEAD^{tree}").strip()
+            receipt = checks.receipt_path(self.root, tree)
+            for flags, env in (
+                (["--no-receipt-reuse"], {}),
+                (["--receipt-mode", "shadow"], {}),
+                ([], {"CI": "true"}),
+                ([], {"GITHUB_ACTIONS": "true"}),
+                (["--no-shadow-receipt"], {}),
+            ):
+                receipt.unlink(missing_ok=True)
+                runner.reset_mock()
+                observed_modes.clear()
+                with self.subTest(flags=flags, env=env, state="cold"), patch.dict(os.environ, env):
+                    self.assertEqual(checks.main([*args, *flags]), 0)
+                    self.assertEqual(observed_modes, ["shadow"])
+                    self.assertFalse(receipt.exists())
 
-            # 第二次默认参数命中快路径。
-            self.assertEqual(checks.main(args), 0)
-            self.assertEqual(runner.call_count, 1)
-            self.assertIn("Verified push receipt hit", log.getvalue())
+                with self.subTest(flags=flags, env=env, state="default"):
+                    self.assertEqual(checks.main(args), 0)
+                    self.assertEqual(runner.call_count, 2)
+                    self.assertEqual(checks.main(args), 0)
+                    self.assertEqual(runner.call_count, 2)
+                    self.assertIn("Verified push receipt hit", log.getvalue())
 
-            # 显式 --no-receipt-reuse 必须绕过 push 回执快路径并以 shadow 模式真实执行计划。
-            runner.reset_mock()
-            observed_modes.clear()
-            with redirect_stdout(io.StringIO()) as optout_log:
-                self.assertEqual(checks.main([*args, "--no-receipt-reuse"]), 0)
-            self.assertEqual(runner.call_count, 1)
-            self.assertEqual(observed_modes, ["shadow"])
-            self.assertNotIn("Verified push receipt hit", optout_log.getvalue())
+                with self.subTest(flags=flags, env=env, state="warm"), patch.dict(os.environ, env):
+                    # 同秒重写可能字节相同，保留有效但可辨识的原回执。
+                    original = receipt.read_bytes() + b"\n"
+                    receipt.write_bytes(original)
+                    runner.reset_mock()
+                    observed_modes.clear()
+                    with redirect_stdout(io.StringIO()) as optout_log:
+                        self.assertEqual(checks.main([*args, *flags]), 0)
+                    runner.assert_called_once()
+                    self.assertEqual(observed_modes, ["shadow"])
+                    self.assertNotIn("Verified push receipt hit", optout_log.getvalue())
+                    self.assertEqual(receipt.read_bytes(), original)
 
 
 if __name__ == "__main__":
