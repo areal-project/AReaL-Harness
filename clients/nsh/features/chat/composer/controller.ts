@@ -715,10 +715,10 @@ export class Composer {
         const result = await this.edit(queue, {
           kind: "reorder", ids: [edit.id, ...ids.filter(id => id !== edit.id)],
         });
-        // 旧服务只支持从队首恢复。没有已确认的新修订号时，不能猜测队首。
+        // 只有原重排命令确认受理才会走到这里。Host 已校验修订号递增 1，可能不附带 receipt。
         const receipt = result.receipt;
-        const next = receipt && ("revision" in receipt ? receipt.revision :
-          "queueRevision" in receipt ? receipt.queueRevision : undefined);
+        const next = (receipt && "revision" in receipt ? receipt.revision : undefined) ??
+          (receipt && "queueRevision" in receipt ? receipt.queueRevision : undefined) ?? (revision + 1);
         if (typeof next !== "number" || !Number.isSafeInteger(next) || next <= revision)
           throw Error("Queue revision unconfirmed");
         revision = next;

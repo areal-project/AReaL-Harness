@@ -1521,13 +1521,13 @@ test("review-only steer omits blank text and consumes the batch on admission", a
 
 test("idle Send now pins idle or resumes only a confirmed reorder revision", async () => {
   const calls: unknown[] = [];
-  let revision: number | undefined = 8;
+  let receipt: { revision?: number; queueRevision?: number } | undefined;
   const composer = new Composer(adapter({
     composerControl: async (_: unknown, commandId: string, params: { operation: string; expectedRevision: number }) => {
       calls.push(params);
       return { commandId, method: "session.control", admissionState: "accepted", submissionUnknown: false,
         target: { threadId: owner.threadId, operation: params.operation, expectedRevision: params.expectedRevision },
-        receipt: { queueRevision: revision } };
+        receipt: params.operation === "queueReorder" ? receipt : undefined };
     },
   }), owner);
   const paused = { ...queue, paused: true };
@@ -1537,9 +1537,12 @@ test("idle Send now pins idle or resumes only a confirmed reorder revision", asy
   expect(calls).toEqual([
     { threadId: "thread", operation: "queueSteer", expectedRevision: 3, values: { queueItemId: "b", expectedTurnId: "idle" } },
     { threadId: "thread", operation: "queueReorder", expectedRevision: 3, values: { queueItemIds: ["b", "a"] } },
-    { threadId: "thread", operation: "queueResume", expectedRevision: 8, values: {} },
+    { threadId: "thread", operation: "queueResume", expectedRevision: 4, values: {} },
   ]);
-  revision = undefined;
+  receipt = { queueRevision: 8 };
+  await composer.edit(paused, edit);
+  expect(calls.at(-1)).toEqual({ threadId: "thread", operation: "queueResume", expectedRevision: 8, values: {} });
+  receipt = { revision: 3 };
   await fails(() => composer.edit(paused, edit), "revision");
-  expect(calls.length).toBe(4);
+  expect(calls.length).toBe(6);
 });

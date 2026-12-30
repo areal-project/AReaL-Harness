@@ -667,14 +667,36 @@ test("a burst clears immediately and failed rows can retry or be removed", async
   await app.press("id:release");
   await app.waitFor("id:composer.local.failed");
   expect(app.count("id:composer.local.queued")).toBe(1);
+  expect(app.texts()).toContain("refused");
   await app.press("text:Retry");
   await app.waitFor("id:composer.local.active");
+  expect(app.texts().includes("refused")).toBe(false);
   await app.press("id:release");
   await app.waitUntil(() => app.count("id:composer.local.queued") === 2);
   await app.type("id:composer.input", "remove me");
   await app.press("id:composer.send");
   await app.waitFor("id:composer.local.failed");
   await app.press("text:Remove");
+  expect(app.count("id:composer.local.failed")).toBe(0);
+});
+
+test("explicit Retry uses the new model revision after a failed send", async () => {
+  const app = await openRace();
+  await app.press("id:chat");
+  await app.waitFor("id:composer.interrupt");
+  await app.type("id:composer.input", "retry me");
+  await app.press("id:composer.send");
+  await app.waitFor("id:composer.local.failed");
+  await app.press("id:composer.modelMenu");
+  await app.waitFor("id:composer.modelOption.openai.gpt-5.4-mini");
+  await app.press("id:composer.modelOption.openai.gpt-5.4-mini");
+  await app.waitUntil(() => app.accessibility("id:composer.modelMenu")?.name.includes("Mini") === true);
+  const sends = () => app.texts().join("|").split("queue-send").length - 1;
+  expect(sends()).toBe(1);
+  await app.press("text:Retry");
+  await app.waitUntil(() => sends() === 2);
+  await app.press("id:release");
+  await app.waitFor("id:composer.local.queued");
   expect(app.count("id:composer.local.failed")).toBe(0);
 });
 

@@ -62,9 +62,11 @@ class ThreadOutbox {
     this.publish(settleDraft(this.rows, row.id, "active"));
     return { row, target };
   }
-  retry(id: string) {
+  retry(id: string, revision: number) {
     const next = retryFailedDraft(this.rows, id);
-    if (next) this.publish(next);
+    if (next) this.publish(next.map(row => row.id === id
+      ? { ...row, context: { ...row.context, revision } }
+      : row));
   }
   remove(id: string) {
     this.publish(this.rows.filter(row => row.id !== id || row.status !== "failed"));

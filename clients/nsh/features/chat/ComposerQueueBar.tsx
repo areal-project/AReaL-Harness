@@ -404,7 +404,12 @@ function LocalRows(props: {
       {props.rows.map(row => (
         <View testID={"composer.local." + row.status} class="flex-row items-center gap-2 px-2 py-1 rounded-sm bg-muted">
           <Badge variant={row.status === "failed" ? "warning" : "outline"}>{labels[row.status]}</Badge>
-          <Text class="flex-1 truncate text-xs text-foreground">{row.text || tr("Attachment")}</Text>
+          <View class="flex-1">
+            <Text class="truncate text-xs text-foreground">{row.text || tr("Attachment")}</Text>
+            {row.status === "failed" && row.reason ? (
+              <Text class="text-xs text-muted-foreground">{row.reason}</Text>
+            ) : null}
+          </View>
           {row.status === "failed" ? (
             <View class="flex-row gap-1">
               <Button variant="ghost" size="xs" onPress={() => props.onRetry?.(row.id)}>{tr("Retry")}</Button>

@@ -3021,7 +3021,11 @@ export function ChatFeature(props: ChatFeatureProps) {
           <ComposerQueueBar
             fused
             localRows={localRows}
-            onRetry={id => outgoing?.retry(id)}
+            onRetry={id => {
+              const revision = effectiveConfig()?.revision;
+              if (revision === undefined) return error.set(tr("Session unavailable"));
+              outgoing?.retry(id, revision);
+            }}
             onRemove={id => outgoing?.remove(id)}
             queue={() => snapshot().desktop?.queue}
             runningTurnId={() => runningTurn()?.id}
