@@ -20,7 +20,7 @@ try {
     typescript: "7.0.2",
     react: "19.2.8",
     "react-dom": "19.2.8",
-    vite: "npm:@voidzero-dev/vite-plus-core@1.5.1",
+    vite: "npm:@voidzero-dev/vite-plus-core@8.4.5000",
   };
   for (const name of ["ui-contracts", "ui-tokens", "ui-web"]) {
     pnpm(
