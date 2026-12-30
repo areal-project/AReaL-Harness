@@ -608,7 +608,7 @@ async fn domains_remote_grants_aliases_revoke_and_relay_headroom() {
                 )
                 .unwrap();
                 async move {
-                    let snap = host.remote.snapshot(&host.registry).unwrap();
+                    let snap = host.remote.snapshot_async(&host.registry).await.unwrap();
                     let kind = crate::server::gateway_owner::TransportKind::Direct;
                     let transport =
                         crate::server::gateway_owner::transport_key(&snap["config"], kind);
