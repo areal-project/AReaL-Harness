@@ -48,6 +48,7 @@ type FakeSocket = {
  * 通过内存态 Stateful Host WS 服务驱动 P1-1 / P1-2 / P1-3 / P1-4 / P2-1 / P2-2 / P2-3 全链路真实行为。
  */
 export function mountModeAR1AppShellProbe() {
+  let trajectoryReads = 0;
   let connSeq = 0;
   let ticketSeq = 0;
   let activeSocket: FakeSocket | null = null;
@@ -536,6 +537,14 @@ export function mountModeAR1AppShellProbe() {
             push({ version: 1, id: msg.id, result: { revoked: true } });
             return;
           }
+          if (msg.method === "manage.read" && params.operation === "executionTrace") {
+            trajectoryReads++;
+            push({ version: 1, id: msg.id, result: {
+              threadId: params.threadId, title: "Trace", readAtMs: 100,
+              page: { data: [], complete: true },
+            } });
+            return;
+          }
           if (
             msg.method === "manage.read" &&
             (params.operation === "task" || params.operation === "taskRun")
@@ -659,6 +668,7 @@ export function mountModeAR1AppShellProbe() {
   );
 
   // 追踪真实 AppShell 挂载与状态。
+  let openModeA: (kind: "trajectory", options?: { role?: ModeAWindowRole }) => Promise<void>;
   let openSurfaceFn:
     | ((kind: ManageSurface, options?: { role?: ModeAWindowRole }) => Promise<void>)
     | null = null;
@@ -712,7 +722,7 @@ export function mountModeAR1AppShellProbe() {
   };
 
   const enterAndCommitSlot = async (surface: "trajectory") => {
-    await openSurfaceFn!(surface);
+    await openModeA(surface);
     await waitUntil(
       () => activeSlotSession !== null && activeSlotSession.target.surface === surface,
       `slot ${surface} created`,
@@ -772,7 +782,8 @@ export function mountModeAR1AppShellProbe() {
       await cold;
       if (activationCount !== 1 || adapter.liveServiceGeneration?.("proj-a") !== "svc-a-awake")
         throw Error("opened trajectory without activating its stopped project");
-      if (activeSlotSession?.target.surface !== "trajectory") throw Error("missing trajectory");
+      await waitUntil(() => trajectoryReads === 1, "native trace read after project activation");
+      if (activeSlotSession || surfaceOwnerSig() !== "trajectory") throw Error("missing native trajectory");
       await closeSlotFn!("button_close", true);
       await openSurfaceFn!("trajectory");
       if (activationCount !== 1) throw Error("reactivated live project");
@@ -793,14 +804,15 @@ export function mountModeAR1AppShellProbe() {
       return "cold-live-stale";
     });
 
-  // === Scenario 1: P1-3 Terminal PTY survives Chat -> Native Tasks -> Trajectory (Mode A) -> Chat ===
+  // === Scenario 1: P1-3 Terminal PTY survives Chat -> Native Tasks -> Native Trajectory -> Chat ===
   const runTerminalPreservation = () =>
     runAction("p1-3", async () => {
       await waitUntil(() => ptyStartCount === 1 && ptyOutputTicks >= 1, "pty started");
       await openSurfaceFn!("tasks");
       await waitUntil(() => surfaceOwnerSig() === "tasks", "native tasks opened");
       if (ptyTerminateCount() !== 0) throw Error(`pty terminated on tasks: ${ptyTerminateCount()}`);
-      await enterAndCommitSlot("trajectory");
+      await openSurfaceFn!("trajectory");
+      await waitUntil(() => surfaceOwnerSig() === "trajectory" && !activeSlotSession, "native trace opened");
       if (ptyTerminateCount() !== 0) throw Error(`pty terminated on trajectory: ${ptyTerminateCount()}`);
       await closeSlotFn!("button_close", true);
       await waitUntil(() => surfaceOwnerSig() === "chat", "back to chat");
@@ -832,11 +844,11 @@ export function mountModeAR1AppShellProbe() {
       const createGate = createDeferred<void>();
       holdNextCreate = createGate;
       newConversationFn!();
-      const trajDuringCreate = await enterAndCommitSlot("trajectory");
+      await openSurfaceFn!("trajectory");
       createGate.resolve();
       await waitUntil(() => createdThreadsProjA.length >= 1, "async session.create settled");
       await new Promise((r) => setTimeout(r, 30));
-      if (surfaceOwnerSig() !== "trajectory" || trajDuringCreate.isClosed() || activeSlotSession !== trajDuringCreate) {
+      if (surfaceOwnerSig() !== "trajectory" || activeSlotSession !== null) {
         throw Error(`late session.create hijacked newer Trajectory slot: owner=${surfaceOwnerSig()}`);
       }
       await closeSlotFn!("button_close", true);
@@ -847,7 +859,8 @@ export function mountModeAR1AppShellProbe() {
   const runFocusAndAppearance = () =>
     runAction("p2-2-p2-3", async () => {
       await selectThreadFn!({ projectId: "proj-a", threadId: "thr-a" });
-      await enterAndCommitSlot("trajectory");
+      await openSurfaceFn!("trajectory");
+      await waitUntil(() => surfaceOwnerSig() === "trajectory" && !activeSlotSession, "native trace opened");
       const restoresBeforeClose = composerRestores;
       await closeSlotFn!("button_close", true);
       await waitUntil(() => surfaceOwnerSig() === "chat", "closed Trajectory back to A");
@@ -857,10 +870,10 @@ export function mountModeAR1AppShellProbe() {
       return "focus-restored+native-settings";
     });
 
-  // === Scenario 4: P2-1 Reachable child_window Mode A (trajectory) + fail-closed ===
+  // === Scenario 4: P2-1 Isolated Mode A child_window lifecycle + fail-closed ===
   const runChildWindowFallback = () =>
     runAction("p2-1", async () => {
-      await openSurfaceFn!("trajectory", { role: "child_window" });
+      await openModeA("trajectory", { role: "child_window" });
       await waitUntil(
         () => activeSettingsSession !== null && activeSettingsSession.target.surface === "trajectory",
         "child_window trajectory created",
@@ -876,7 +889,7 @@ export function mountModeAR1AppShellProbe() {
 
       // Fail-closed when G1 isolated store is unavailable
       isolatedStoreSupported = false;
-      await openSurfaceFn!("trajectory", { role: "child_window" });
+      await openModeA("trajectory", { role: "child_window" });
       isolatedStoreSupported = true;
       if (activeSettingsSession !== null) {
         throw Error("unguarded child_window opened when isolated store unsupported");
@@ -1059,6 +1072,7 @@ export function mountModeAR1AppShellProbe() {
             supportsIsolatedStore={async () => isolatedStoreSupported}
             registerModeAPolicy={registerPolicy}
             manageObserver={{
+              onModeAReady: (fn) => { openModeA = fn; },
               onOpenSurfaceReady: (fn) => {
                 openSurfaceFn = fn;
               },
