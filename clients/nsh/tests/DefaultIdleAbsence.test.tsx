@@ -7,7 +7,10 @@ test("a paused empty queue stays absent before and after queued work", async () 
   await app.waitFor("id:toggle");
   expect(app.count("id:composer.queueBar")).toBe(0);
   await app.press("id:toggle");
-  await app.waitFor("id:composer.queue.pausedBadge");
+  await app.waitFor("id:composer.queue.item.sample");
+  expect(app.count("id:composer.queue.pauseToggle")).toBe(0);
+  expect(app.count("id:composer.queue.pausedBadge")).toBe(0);
+  expect(app.texts().some((t) => t.startsWith("Queued ("))).toBe(false);
   await app.press("id:toggle");
   await app.waitUntil(() => app.count("id:composer.queueBar") === 0);
 });
