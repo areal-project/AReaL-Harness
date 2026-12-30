@@ -1,14 +1,50 @@
 export { tasksCopy, type TasksCopy } from "./copy";
 export {
-  NativeTasksWorkspace,
-  type NativeTasksWorkspaceProps,
-} from "./NativeTasksWorkspace";
-export { TaskEditorDialog, type TaskEditorDialogProps } from "./TaskEditorDialog";
-export { TaskDraftPanel, type TaskDraftPanelProps } from "./TaskDraftPanel";
+  ScheduledTasksWorkspace,
+  ScheduledTasksWorkspace as NativeTasksWorkspace,
+  type ScheduledTasksWorkspaceProps,
+  type ScheduledTasksWorkspaceProps as NativeTasksWorkspaceProps,
+} from "./ScheduledTasksWorkspace";
+export { ScheduleListPane, type ScheduleListPaneProps } from "./ScheduleListPane";
 export {
-  ChannelQuestionCard,
-  EmbeddedTaskConversationView,
-  GoalUsageCard,
-  RunParticipantsList,
-} from "./TaskDetailComponents";
+  ScheduleInspectorPane,
+  type ScheduleInspectorPaneProps,
+} from "./ScheduleInspectorPane";
+export {
+  ScheduleRunHistory,
+  type ScheduleRunHistoryProps,
+} from "./ScheduleRunHistory";
+export {
+  ScheduleWarningsNotice,
+  type ScheduleWarningsNoticeProps,
+} from "./ScheduleWarningsNotice";
+export {
+  ScheduledTaskModal,
+  type ScheduledTaskModalProps,
+  type ScheduledTaskSubmitValues,
+} from "./ScheduledTaskModal";
+export {
+  schedulesCopy,
+  formatScheduleLabel,
+  formatMomentLabel,
+  formatLocalizedRunStatus,
+  formatLocalizedWarningReason,
+  formatStateLabel,
+  formatStateReason,
+  resolveProjectName,
+  type SchedulesCopy,
+} from "./schedulesCopy";
+export {
+  createSchedulesStore,
+  hasHostSchedules,
+  canWriteHostSchedules,
+  requireScheduleApi,
+  submitHostSchedule,
+  recoveryNoticeKey,
+  RECOVERY_DISMISSAL_STORAGE_KEY,
+  type SchedulesStore,
+  type SchedulesStoreOptions,
+  type ScheduleMutationMethod,
+  type ScheduleMutationOutcome,
+} from "./schedulesStore";
 export * from "./tasksController";

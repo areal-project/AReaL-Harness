@@ -49,7 +49,7 @@ impl Anchor {
         if let Some(u) = &self.update {
             ensure!(
                 u.prepare_id != self.request_id
-                    && matches!(u.action.as_str(), "prepare" | "apply")
+                    && matches!(u.action.as_str(), "prepare" | "apply" | "handover")
                     && semver::Version::parse(&u.version).is_ok()
                     && u.digest.len() == 64
                     && u.digest

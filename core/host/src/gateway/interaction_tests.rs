@@ -341,6 +341,8 @@ impl Fixture {
             viewer: None,
             shell: None,
             gui_read: false,
+            domains_v1: false,
+            domain_watches: crate::domains::watch::DomainWatchFeed::new(),
             swarm_feed: Default::default(),
             swarm_v1: false,
             gui_write: false,

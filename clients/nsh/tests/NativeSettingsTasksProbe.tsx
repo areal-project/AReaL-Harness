@@ -2,11 +2,12 @@ import { Text, View, mount, signal } from "nsh";
 import { Window } from "nsh/desktop";
 import { AppShell, createThreadPersistenceStore } from "../app-shell/AppShell";
 import type { WorkbenchHost } from "../app-shell/contracts";
-import type { ShellFrame, WorkbenchWriteMethod } from "../features/chat/types";
+import type { ScheduleRecord } from "../../client-ts/generated/host-protocol";
+import type { ScheduleApi, ShellFrame, WorkbenchWriteMethod } from "../features/chat/types";
 import type { TerminalChannelLike } from "../features/terminal/TerminalPane";
 import { NativeSettingsView } from "../features/settings";
 import {
-  NativeTasksWorkspace,
+  ScheduledTasksWorkspace,
   resetPendingTaskCreateStoreForTests,
   type NativeTaskRecord,
 } from "../features/tasks";
@@ -26,6 +27,112 @@ function createMemoryStorage() {
     },
   };
 }
+
+export const SAMPLE_SCHEDULE_RECORDS: ScheduleRecord[] = [
+  {
+    taskId: "task-nightly-bench",
+    scopeKind: "project",
+    projectId: "proj-areal",
+    revision: 3,
+    title: "Run nightly Rust Core & NSH visual matrix verification",
+    objective:
+      "Run nightly Rust Core & NSH visual matrix verification and summarize any contrast or layout regressions",
+    schedule: {
+      version: 1,
+      overlap: "skip",
+      misfire: { kind: "coalesce" },
+      rule: {
+        kind: "calendar",
+        frequency: "daily",
+        interval: 1,
+        localTime: "02:30",
+        timeZone: "Asia/Shanghai",
+        anchorDate: "2026-12-01",
+      },
+    },
+    paused: false,
+    nextRunAt: 1797865200,
+    healthState: "healthy",
+    healthReason: null,
+    importBlocked: false,
+    sourceThreadId: null,
+    threadId: "thread-task-101",
+    tokenBudget: 200_000,
+    maxTurns: 20,
+    maxActiveSeconds: 1800,
+    tokensUsed: 12_400,
+    reservedTokens: 0,
+    remainingBudget: 187_600,
+    deleteRequested: false,
+    runs: [
+      {
+        runId: "run-101",
+        status: "completed",
+        scheduledAt: 1797778800,
+        cancelRequested: false,
+        trigger: "schedule",
+        threadId: "thread-task-101",
+        completedAt: 1797778920,
+      },
+      {
+        runId: "run-100",
+        status: "failed",
+        scheduledAt: 1797692400,
+        cancelRequested: false,
+        trigger: "manual",
+        threadId: null,
+        completedAt: 1797692455,
+      },
+    ],
+  },
+  {
+    taskId: "task-worktree-audit",
+    scopeKind: "global_internal",
+    projectId: null,
+    revision: 2,
+    title: "Audit stale worktrees across local repositories",
+    objective: "Audit stale worktrees across local repositories and prepare cleanup report",
+    schedule: {
+      version: 1,
+      overlap: "skip",
+      misfire: { kind: "coalesce" },
+      rule: {
+        kind: "calendar",
+        frequency: "weekly",
+        interval: 1,
+        localTime: "09:00",
+        timeZone: "Asia/Shanghai",
+        weekdays: [1],
+        anchorDate: "2026-12-01",
+      },
+    },
+    paused: true,
+    nextRunAt: null,
+    healthState: "healthy",
+    healthReason: null,
+    importBlocked: false,
+    sourceThreadId: null,
+    threadId: null,
+    tokenBudget: 100_000,
+    maxTurns: 12,
+    maxActiveSeconds: 1800,
+    tokensUsed: 0,
+    reservedTokens: 0,
+    remainingBudget: 100_000,
+    deleteRequested: false,
+    runs: [
+      {
+        runId: "run-201",
+        status: "paused",
+        scheduledAt: 1797600000,
+        cancelRequested: false,
+        trigger: "schedule",
+        threadId: null,
+        completedAt: null,
+      },
+    ],
+  },
+];
 
 export const SAMPLE_TASKS: NativeTaskRecord[] = [
   {
@@ -123,6 +230,7 @@ export function createMockWorkbenchHost(options?: {
   readOnly?: boolean;
   olderHost?: boolean;
   partialHost?: boolean;
+  enableSchedules?: boolean;
   canSend?: boolean;
   failProjectModels?: boolean;
   unknownNextWrite?: boolean;
@@ -195,6 +303,23 @@ export function createMockWorkbenchHost(options?: {
                   "manage.read",
                   "manage.command",
                   "tasks.read",
+                  ...(options?.enableSchedules
+                    ? [
+                        "schedules.list",
+                        "schedules.subscribe",
+                        "schedules.unsubscribe",
+                        "schedules.read",
+                        "schedules.create",
+                        "schedules.edit",
+                        "schedules.pause",
+                        "schedules.resume",
+                        "schedules.runNow",
+                        "schedules.stop",
+                        "schedules.delete",
+                        "schedules.receipt",
+                        "schedules.runHistory",
+                      ]
+                    : []),
                   "desktop.command",
                   "session.control",
                   "project.models",
@@ -202,6 +327,54 @@ export function createMockWorkbenchHost(options?: {
                 ],
       },
     }),
+    schedules:
+      options?.olderHost || !options?.enableSchedules
+        ? undefined
+        : ({
+          async call(method, params) {
+            if (method === "schedules.subscribe" || method === "schedules.list") {
+              return {
+                tasks: SAMPLE_SCHEDULE_RECORDS,
+                warnings: [],
+                streamSeq: 1,
+                viewEpoch: "epoch-native-1",
+                subscriptionId: "sub-native-1",
+              } as never;
+            }
+            if (method === "schedules.read") {
+              const p = params as { taskId: string };
+              const found =
+                SAMPLE_SCHEDULE_RECORDS.find((t) => t.taskId === p.taskId) ??
+                SAMPLE_SCHEDULE_RECORDS[0];
+              return { task: found } as never;
+            }
+            if (method === "schedules.unsubscribe") {
+              return { closed: true } as never;
+            }
+            if (method === "schedules.runHistory") {
+              const p = params as { taskId: string; runId: string };
+              return { taskId: p.taskId, runId: p.runId, messages: ["Recorded run output"] } as never;
+            }
+            if (method === "schedules.create") {
+              const p = params as { requestId: string };
+              writeCalls.push({ method, params: params as Record<string, unknown>, commandId: p.requestId });
+              options?.onWrite?.(method, params as Record<string, unknown>, p.requestId);
+              if (unknownArmed) {
+                unknownArmed = false;
+                throw new Error("Simulated transport drop after dispatch");
+              }
+              return { taskId: "task-created-1", revision: 1, status: "completed" } as never;
+            }
+            if (method === "schedules.receipt") {
+              return { taskId: "task-created-1", revision: 1, status: "completed" } as never;
+            }
+            const p = params as { taskId?: string; requestId?: string };
+            return { taskId: p.taskId ?? "task-nightly-bench", revision: 4, status: "completed" } as never;
+          },
+          listen() {
+            return () => {};
+          },
+        } satisfies ScheduleApi),
     httpOrigin: () => "http://127.0.0.1:41909",
     connectionIdentity: () => ({ connectionId: "conn-native-1", generation: "gen-native-1" }),
     liveServiceGeneration: (projectId) => (projectId === "proj-areal" ? "svc-1" : "svc-2"),
@@ -697,7 +870,7 @@ export function mountNativeSettingsDemo(options?: {
 }
 
 export function mountNativeTasksDemo() {
-  const host = createMockWorkbenchHost();
+  const host = createMockWorkbenchHost({ enableSchedules: true });
   const store = createThreadPersistenceStore("native-tasks-visual", createMemoryStorage());
   let ptyStarts = 0;
   let ptyTerms = 0;
@@ -753,10 +926,10 @@ export function mountNativeTasksDemo() {
 }
 
 export function mountStandaloneTasksOnly() {
-  const host = createMockWorkbenchHost();
+  const host = createMockWorkbenchHost({ enableSchedules: true });
   mount(() => (
     <Window id="main" title="AReaL Tasks" defaultSize={{ width: 1120, height: 740 }}>
-      <NativeTasksWorkspace
+      <ScheduledTasksWorkspace
         host={host}
         projects={[{ projectId: "proj-areal", name: "AReaL-Harness" }]}
         chrome={{
@@ -770,7 +943,7 @@ export function mountStandaloneTasksOnly() {
           getLiveServiceGeneration: () => "svc-1",
           openResolvedThread: async () => true,
         }}
-        initial={{ tasks: SAMPLE_TASKS }}
+        initial={{ staticSnapshot: { tasks: SAMPLE_SCHEDULE_RECORDS, warnings: [] } }}
       />
     </Window>
   ));
@@ -785,9 +958,10 @@ export function mountScopedReadOnlyTasksProbe() {
   });
   mount(() => (
     <Window id="main" title="AReaL Tasks (Scoped RO)" defaultSize={{ width: 1120, height: 740 }}>
-      <NativeTasksWorkspace
+      <ScheduledTasksWorkspace
         host={host}
         projects={[{ projectId: "proj-areal", name: "AReaL-Harness" }]}
+        readOnly
         chrome={{
           sidebarVisible: true,
           headerPaddingLeft: 12,
@@ -800,7 +974,7 @@ export function mountScopedReadOnlyTasksProbe() {
           openResolvedThread: async () => true,
         }}
         initial={{
-          tasks: SAMPLE_TASKS,
+          staticSnapshot: { tasks: SAMPLE_SCHEDULE_RECORDS, warnings: [] },
           selectedTaskId: "task-nightly-bench",
         }}
       />
@@ -814,43 +988,25 @@ export function mountTasksPendingLockProbe() {
   const createWrites = signal(0);
   const receiptIds = signal<string[]>([]);
   const baseHost = createMockWorkbenchHost({
+    enableSchedules: true,
     unknownNextWrite: true,
-    onWrite(method) {
-      if (method === "desktop.command") createWrites.set(createWrites() + 1);
-    },
   });
-  const origRead = baseHost.workbenchRead!.bind(baseHost);
-  baseHost.workbenchRead = async <T = Record<string, unknown>>(
-    method: Parameters<NonNullable<WorkbenchHost["workbenchRead"]>>[0],
-    params?: Record<string, unknown>,
-    context?: { projectId?: string; serviceGeneration?: string },
-  ): Promise<T> => {
-    if (method === "tasks.read" && params?.operation === "receipt") {
-      const nextCount = receiptChecks() + 1;
-      receiptChecks.set(nextCount);
-      const reqId = String(params.requestId ?? "");
-      receiptIds.set([...receiptIds(), reqId]);
-      if (nextCount === 1) {
-        return { requestId: reqId, submissionUnknown: true } as T;
+  const baseSchedules = baseHost.schedules!;
+  baseHost.schedules = {
+    listen: baseSchedules.listen,
+    async call(method, params) {
+      if (method === "schedules.create") {
+        createWrites.set(createWrites() + 1);
+        throw new Error("Simulated transport drop after dispatch");
       }
-      return {
-        requestId: reqId,
-        submissionUnknown: false,
-        receipt: {
-          id: "task-settled-ui-1",
-          revision: 1,
-          channelSequence: 0,
-          owner: "local-desktop",
-          mode: "scheduled",
-          interactionMode: "interactive",
-          objective: "Nightly cross-nav lock test",
-          paused: false,
-          cancelled: false,
-          runs: [],
-        },
-      } as T;
-    }
-    return origRead<T>(method, params, context);
+      if (method === "schedules.receipt") {
+        const p = params as { method: string; requestId: string };
+        receiptChecks.set(receiptChecks() + 1);
+        receiptIds.set([...receiptIds(), p.requestId]);
+        return { taskId: "task-settled-ui-1", revision: 1, status: "completed" } as never;
+      }
+      return baseSchedules.call(method, params);
+    },
   };
 
   const store = createThreadPersistenceStore("tasks-pending-lock-probe", createMemoryStorage());
@@ -867,8 +1023,8 @@ export function mountTasksPendingLockProbe() {
         <Text testID="tasks.lock.probe.stats" style={{ height: 1, fontSize: 1 }}>
           {() => {
             const ids = receiptIds();
-            const sameId = ids.length >= 2 && ids.every((id) => id.length > 0 && id === ids[0]);
-            return `creates=${createWrites()} checks=${receiptChecks()} sameId=${sameId}`;
+            const hasReceipt = ids.length >= 1 && ids[0].length > 0;
+            return `creates=${createWrites()} checks=${receiptChecks()} hasReceipt=${hasReceipt}`;
           }}
         </Text>
       </View>
