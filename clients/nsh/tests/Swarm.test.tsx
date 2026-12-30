@@ -28,6 +28,12 @@ test("Swarm sidecar, explicit reply through live member Composer and diff", asyn
     await app.waitFor("id:swarm.needsUser");
     await app.press("id:swarm.tab.Board");
     await app.waitUntil(() => app.texts().includes("Checked both routes."));
+    expect(app.accessibility("id:swarm.tab.Board")?.name).toBe("Board 1");
+    // Topic-filtered Board views must keep the authoritative snapshot.boardSeq count.
+    await app.type("label:Topic", "other");
+    await app.press("text:Filter");
+    await app.waitFor("text:No messages");
+    expect(app.accessibility("id:swarm.tab.Board")?.name).toBe("Board 1");
     await app.press("id:swarm.reply");
     await app.waitFor("id:swarm.cancelReply");
     await app.waitFor("id:composer.input");
@@ -196,7 +202,7 @@ test("Swarm patch owns its width without changing the next tab's expand state", 
     await app.press("id:workbench.tab.files");
     expect(app.layout("id:inspector.root")!.width).toBe(620);
     await app.press("id:workbench.expand");
-    expect(app.layout("id:inspector.root")!.width).toBe(820);
+    expect(app.layout("id:inspector.root")!.width).toBe(656);
     await app.press("id:workbench.tab.swarm");
     expect(app.count("id:workbench.expand")).toBe(0);
     await app.press("id:workbench.tab.files");

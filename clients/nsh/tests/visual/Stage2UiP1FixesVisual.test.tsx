@@ -25,7 +25,11 @@ for (const theme of ["dark", "light"] as const) {
     await app.press("id:workbench.tab.side");
     await app.waitFor("id:side.pane");
     await app.setViewport(840, 900);
-    await app.waitUntil(() => (app.layout("id:inspector.root")?.width ?? 0) <= 270);
+    await app.waitUntil(() => {
+      const w = app.layout("id:inspector.root")?.width ?? 0;
+      return w > 0 && w <= 320;
+    });
+    expect(app.layout("id:inspector.root")!.width).toBe(316);
     const expand840 = app.layout("id:workbench.expand")!;
     for (const id of ["files", "changes", "browser", "side", "swarm"]) {
       const tab = app.layout(`id:workbench.tab.${id}`)!;
@@ -33,7 +37,41 @@ for (const theme of ["dark", "light"] as const) {
       expect(tab.clipped).toBe(false);
       expect(tab.x + tab.width).toBeLessThanOrEqual(expand840.x + 1);
     }
+    const card840 = app.layout("id:composer.card")!;
+    const perm840 = app.layout("id:composer.permissionMenu")!;
+    const model840 = app.layout("id:composer.modelMenu")!;
+    expect(perm840.x).toBeGreaterThanOrEqual(card840.x);
+    expect(perm840.x + perm840.width).toBeLessThanOrEqual(model840.x);
+    expect(model840.x + model840.width).toBeLessThanOrEqual(card840.x + card840.width);
     await app.screenshot(`${OUT}/p1-1-tabs-840-${theme}.png`);
+
+    // 1044×900 3-pane icons-only case (260pt sidebar + 524pt chat + 260pt <= 295pt icons-only inspector).
+    await app.setViewport(1044, 900);
+    await app.waitUntil(() => {
+      const sw = app.layout("id:sidebar.root")?.width ?? 0;
+      const iw = app.layout("id:inspector.root")?.width ?? 0;
+      return sw > 0 && iw > 0 && iw <= 295;
+    });
+    expect(app.layout("id:sidebar.root")!.width).toBe(260);
+    expect(app.layout("id:inspector.root")!.width).toBe(260);
+    const expand1044 = app.layout("id:workbench.expand")!;
+    for (const id of ["files", "changes", "browser", "side", "swarm"]) {
+      const tab = app.layout(`id:workbench.tab.${id}`)!;
+      expect(tab.hidden).toBe(false);
+      expect(tab.clipped).toBe(false);
+      expect(tab.x + tab.width).toBeLessThanOrEqual(expand1044.x + 1);
+    }
+    await app.press("id:workbench.tab.swarm");
+    expect(app.accessibility("id:workbench.tab.swarm")?.selected).toBe(true);
+    await app.press("id:workbench.tab.side");
+    expect(app.accessibility("id:workbench.tab.side")?.selected).toBe(true);
+    const card1044 = app.layout("id:composer.card")!;
+    const perm1044 = app.layout("id:composer.permissionMenu")!;
+    const model1044 = app.layout("id:composer.modelMenu")!;
+    expect(perm1044.x).toBeGreaterThanOrEqual(card1044.x);
+    expect(perm1044.x + perm1044.width).toBeLessThanOrEqual(model1044.x);
+    expect(model1044.x + model1044.width).toBeLessThanOrEqual(card1044.x + card1044.width);
+    await app.screenshot(`${OUT}/p1-1-tabs-1044-${theme}.png`);
 
     const recovery = await open("../Stage2UiP1FixesProbe.tsx", {
       platform: "macos",

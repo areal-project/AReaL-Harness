@@ -43,7 +43,8 @@ test("Files opens lazy folders and reads only bounded text in the active thread"
   expect(app.count("id:files.editor")).toBe(0);
   await app.press("id:files.refresh");
   await app.waitFor("src");
-  await app.press("id:files.close");
+  expect(app.count("id:files.close")).toBe(0);
+  await app.press("id:workbench.close");
   expect(app.count("id:files.tree")).toBe(0);
 });
 

@@ -18,8 +18,8 @@ import { iconClassFor } from "../ui-kit/design";
 export type RightWorkbenchMode = "files" | "changes" | "browser" | "side" | "swarm";
 
 export const RIGHT_WORKBENCH_WIDTHS = {
-  // 主对话达到 520pt 后两侧各留 40pt，工具栏的权限与模型控件仍需约 496pt。
-  minChat: 580,
+  // 三栏并排时为主对话保留 524pt（紧栏 12pt 内边距下输入卡恒 >= 500pt，确保权限与模型控件零重叠），由右侧工作台弹性让位而不挤掉左侧栏。
+  minChat: 524,
   files: 620,
   changes: 460,
   browser: 460,

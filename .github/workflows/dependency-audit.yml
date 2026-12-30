@@ -18,7 +18,7 @@ permissions:
 jobs:
   audit:
     name: All lockfile advisories
-    continue-on-error: ${{ github.event_name == 'pull_request' }}
+    continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:

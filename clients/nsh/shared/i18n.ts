@@ -1698,6 +1698,7 @@ const zhCN = {
   "Starting a 64 KiB burst in 200 steps.": "启动 64 KiB（200 步）突发吞吐压测。",
   "Offline demo received {0} characters: {1}. Connect to Host with {2}.": "离线演示收到 {0} 字：{1}。使用 {2} 连接服务。",
   "Needs input": "需要输入",
+  "Live": "运行中",
   "Waiting": "等待中",
   "Completed": "已完成",
   "ready": "就绪",
