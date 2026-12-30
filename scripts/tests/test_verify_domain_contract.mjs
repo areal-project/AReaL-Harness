@@ -1637,6 +1637,158 @@ test("product NSH SlotContext probe requires clients/nsh/ product module, stamps
     }),
     /CJK IME composition|false|AssertionError/,
   );
+
+  // 4. Cross-PR PR 3 integration: `clients/nsh/shared/slotContext.ts` + `clients/nsh/shared/focusGuard.ts`
+  //    importing `"nsh"`, `"nsh/desktop"`, and extensionless `./focusGuard` and exporting `createScopedSlotContext`!
+  const pr3FocusGuardTs = `
+import { signal, untracked } from "nsh";
+import { Window, focusedWindow, windows } from "nsh/desktop";
+
+export class WindowFocusGuard {
+  readonly #composingByScope = new Map<string, ReturnType<typeof signal<boolean>>>();
+
+  createScope(scopeId: string) {
+    const composing = signal(false);
+    this.#composingByScope.set(scopeId, composing);
+    return {
+      scopeId,
+      isComposing: () => untracked(() => composing()),
+      setComposing: (active: boolean) => {
+        composing.set(Boolean(active));
+      },
+      dispose: () => {
+        this.#composingByScope.delete(scopeId);
+      },
+    };
+  }
+
+  isComposing(): boolean {
+    void Window;
+    void focusedWindow;
+    void windows;
+    for (const sig of this.#composingByScope.values()) {
+      if (untracked(() => sig())) return true;
+    }
+    return false;
+  }
+
+  canDispatchShortcut(): boolean {
+    return !this.isComposing();
+  }
+}
+`;
+
+  const pr3SlotContextTs = `
+import { Storage, keymap, signal } from "nsh";
+import { WindowFocusGuard } from "./focusGuard";
+
+export interface ScopedSlotOptions {
+  featureId: string;
+  slotKind: string;
+  slotId: string;
+  projectId: string;
+  navigationEpoch: number;
+  serviceGeneration: string;
+  focusGuard: WindowFocusGuard;
+  getCurrentProjectId: () => string | null;
+  getCurrentNavigationEpoch: () => number;
+  getCurrentServiceGeneration: (projectId: string) => string | null;
+  isShellDisposed: () => boolean;
+}
+
+export function createScopedSlotContext(options: ScopedSlotOptions) {
+  void Storage;
+  const disposed = signal(false);
+  const focusScope = options.focusGuard.createScope(
+    \`\${options.featureId}:\${options.slotId}:\${options.navigationEpoch}\`,
+  );
+  const disposers: Array<() => void> = [];
+  const shortcuts = new Map<string, () => void>();
+
+  const isCurrent = () =>
+    !disposed() &&
+    !options.isShellDisposed() &&
+    options.getCurrentNavigationEpoch() === options.navigationEpoch &&
+    options.getCurrentProjectId() === options.projectId;
+
+  const context = {
+    projectId: options.projectId,
+    navigationEpoch: options.navigationEpoch,
+    serviceGeneration: options.serviceGeneration,
+    focusScope,
+    isCurrent,
+    onDispose(fn: () => void) {
+      if (!isCurrent()) {
+        fn();
+        return;
+      }
+      disposers.push(fn);
+    },
+    registerShortcut(combo: string, handler: () => void) {
+      if (!isCurrent()) return () => {};
+      const unbind = keymap.bind(combo, handler);
+      shortcuts.set(combo, handler);
+      const cleanupFn = () => {
+        unbind();
+        if (shortcuts.get(combo) === handler) shortcuts.delete(combo);
+      };
+      disposers.push(cleanupFn);
+      return cleanupFn;
+    },
+  };
+
+  return {
+    context,
+    dispatchShortcut(combo: string): boolean {
+      if (!isCurrent() || !options.focusGuard.canDispatchShortcut()) return false;
+      const fn = shortcuts.get(combo);
+      if (!fn) return false;
+      fn();
+      return true;
+    },
+    dispose() {
+      if (disposed()) return;
+      disposed.set(true);
+      focusScope.dispose();
+      const pending = disposers.splice(0, disposers.length);
+      shortcuts.clear();
+      for (const fn of pending) fn();
+    },
+  };
+}
+`;
+
+  const pr3Repo = join(tmp, "pr3-shared-slot-repo");
+  await mkdir(join(pr3Repo, "clients/nsh/shared"), { recursive: true });
+  await writeFile(join(pr3Repo, "clients/nsh/shared/focusGuard.ts"), pr3FocusGuardTs);
+  await writeFile(join(pr3Repo, "clients/nsh/shared/slotContext.ts"), pr3SlotContextTs);
+
+  subs.clear();
+  const pr3Report = await runHeadlessNshSlotProbes(mockTransport, {
+    repoRoot: pr3Repo,
+    backendMode: "product",
+  });
+  assert.equal(pr3Report.status, "passed");
+  assert.equal(pr3Report.backendMode, "product");
+  assert.equal(pr3Report.slotModule, "clients/nsh/shared/slotContext.ts");
+  assert.equal(pr3Report.executed, 4);
+  assert.equal(subs.size, 0);
+
+  // Fault injection into PR 3 `focusGuard.ts` (`canDispatchShortcut` ignoring `isComposing`) MUST fail probe!
+  const pr3BrokenRepo = join(tmp, "pr3-broken-focusguard-repo");
+  await mkdir(join(pr3BrokenRepo, "clients/nsh/shared"), { recursive: true });
+  await writeFile(
+    join(pr3BrokenRepo, "clients/nsh/shared/focusGuard.ts"),
+    pr3FocusGuardTs.replace("return !this.isComposing();", "return true;"),
+  );
+  await writeFile(join(pr3BrokenRepo, "clients/nsh/shared/slotContext.ts"), pr3SlotContextTs);
+  await assert.rejects(
+    runHeadlessNshSlotProbes(mockTransport, {
+      repoRoot: pr3BrokenRepo,
+      backendMode: "product",
+    }),
+    /CJK IME composition|false|AssertionError/,
+  );
 });
 
 test("real AREAL_CORE_BIN live binary verifies desktop web.ticket allowlist, capability negotiation, full product legacy_electron handover + Host turn smoke, and fail-closed domainsV1 gating", async (t) => {

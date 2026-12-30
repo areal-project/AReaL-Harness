@@ -97,13 +97,116 @@ function buildRepoAnchorEntries(repoRoot) {
 const REPO_ANCHORS = buildRepoAnchorEntries(REPO_ROOT);
 const REPO_REQUIRES = REPO_ANCHORS.map((e) => e.req);
 
+const NSH_HEADLESS_STUB_URL = `data:text/javascript;base64,${Buffer.from(
+  `
+export function signal(initial) {
+  let current = initial;
+  const accessor = () => current;
+  accessor.set = (next) => {
+    current = next;
+  };
+  accessor.update = (fn) => {
+    current = fn(current);
+  };
+  return accessor;
+}
+export function untracked(fn) {
+  return fn();
+}
+export function batch(fn) {
+  return fn();
+}
+export function memo(fn) {
+  return () => fn();
+}
+export function effect(fn) {
+  const cleanupFn = fn();
+  return typeof cleanupFn === "function" ? cleanupFn : () => {};
+}
+export function cleanup() {}
+const memStore = new Map();
+export const Storage = {
+  async getItem(key) {
+    return memStore.has(key) ? memStore.get(key) : null;
+  },
+  async setItem(key, value) {
+    memStore.set(String(key), String(value));
+  },
+  async removeItem(key) {
+    memStore.delete(key);
+  },
+  async keys() {
+    return [...memStore.keys()];
+  },
+  async clear() {
+    memStore.clear();
+  },
+  on() {
+    return () => {};
+  },
+};
+export const keymap = {
+  bind() {
+    return () => {};
+  },
+};
+`,
+  "utf8",
+).toString("base64")}`;
+
+const NSH_DESKTOP_HEADLESS_STUB_URL = `data:text/javascript;base64,${Buffer.from(
+  `
+export const Window = Object.assign(() => null, {
+  get() {
+    return undefined;
+  },
+  open() {
+    return undefined;
+  },
+});
+export function focusedWindow() {
+  return undefined;
+}
+export function windows() {
+  return [];
+}
+export const Application = {
+  on() {
+    return () => {};
+  },
+  quit() {},
+};
+`,
+  "utf8",
+).toString("base64")}`;
+
 let inAnchorResolve = false;
 
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier === "nsh") {
+      return { url: NSH_HEADLESS_STUB_URL, shortCircuit: true };
+    }
+    if (specifier === "nsh/desktop") {
+      return { url: NSH_DESKTOP_HEADLESS_STUB_URL, shortCircuit: true };
+    }
     try {
       return next(specifier, context);
     } catch (err) {
+      if (
+        specifier.startsWith(".") &&
+        typeof context?.parentURL === "string" &&
+        context.parentURL.includes("/clients/nsh/") &&
+        !/\.(?:[cm]?[jt]sx?|json)(?:[?#].*)?$/.test(specifier)
+      ) {
+        for (const candidateSuffix of [".ts", ".tsx", "/index.ts"]) {
+          try {
+            return next(`${specifier}${candidateSuffix}`, context);
+          } catch {
+            // Continue trying candidate TypeScript suffixes.
+          }
+        }
+      }
       if (
         inAnchorResolve ||
         specifier.startsWith(".") ||
@@ -932,26 +1035,97 @@ export async function discoverProductNshSlotModule(repoRoot = REPO_ROOT, explici
     }
     const fullPath = join(resolvedRoot, normalizedRel);
     if (!existsSync(fullPath)) continue;
-    let mod;
-    try {
-      mod = await import(`${pathToFileURL(fullPath).href}?t=${Date.now()}`);
-    } catch (directErr) {
-      const ts = requireRepoExternal("typescript");
-      const rawSource = await readFile(fullPath, "utf8");
-      const transpiled = ts.transpileModule(rawSource, {
-        fileName: fullPath,
-        compilerOptions: {
-          target: ts.ScriptTarget.ES2022,
-          module: ts.ModuleKind.ESNext,
-        },
-      });
-      const b64 = Buffer.from(transpiled.outputText, "utf8").toString("base64");
-      try {
-        mod = await import(`data:text/javascript;base64,${b64}`);
-      } catch {
-        throw directErr;
+    const cacheTag = `${Date.now()}-${randomUUID()}`;
+    const mod = await import(`${pathToFileURL(fullPath).href}?t=${cacheTag}`);
+
+    if (typeof mod.createScopedSlotContext === "function") {
+      let WindowFocusGuardCtor = mod.WindowFocusGuard ?? null;
+      let createWindowFocusGuardFn = mod.createWindowFocusGuard ?? null;
+      if (
+        typeof WindowFocusGuardCtor !== "function" &&
+        typeof createWindowFocusGuardFn !== "function"
+      ) {
+        const siblingFocusGuardPath = join(dirname(fullPath), "focusGuard.ts");
+        if (existsSync(siblingFocusGuardPath)) {
+          const focusMod = await import(
+            `${pathToFileURL(siblingFocusGuardPath).href}?t=${cacheTag}`
+          );
+          WindowFocusGuardCtor = focusMod.WindowFocusGuard ?? null;
+          createWindowFocusGuardFn = focusMod.createWindowFocusGuard ?? null;
+        }
       }
+      if (
+        typeof WindowFocusGuardCtor !== "function" &&
+        typeof createWindowFocusGuardFn !== "function"
+      ) {
+        throw new Error(
+          `Product SlotContext module ${normalizedRel} exports createScopedSlotContext without WindowFocusGuard in focusGuard.ts`,
+        );
+      }
+
+      const createAdaptedProductRuntime = async () => {
+        const focusGuard =
+          typeof WindowFocusGuardCtor === "function"
+            ? new WindowFocusGuardCtor()
+            : createWindowFocusGuardFn();
+        let navigationEpoch = 0;
+        let currentProjectId = null;
+        let currentServiceGen = null;
+        let mounted = true;
+        let activeManaged = null;
+
+        return {
+          async activateProject(projectId, serviceGen) {
+            await activeManaged?.dispose?.();
+            navigationEpoch += 1;
+            currentProjectId = projectId;
+            currentServiceGen = serviceGen;
+            activeManaged = mod.createScopedSlotContext({
+              featureId: "probe",
+              slotKind: "RightPaneTab",
+              slotId: "probe-tab",
+              projectId,
+              navigationEpoch,
+              serviceGeneration: serviceGen,
+              focusGuard,
+              getCurrentProjectId: () => currentProjectId,
+              getCurrentNavigationEpoch: () => navigationEpoch,
+              getCurrentServiceGeneration: (pid) =>
+                pid === currentProjectId ? currentServiceGen : null,
+              isShellDisposed: () => !mounted,
+            });
+            return activeManaged.context;
+          },
+          dispatchKey(combo, eventInit = {}) {
+            if (!mounted || !activeManaged) return false;
+            const composing = Boolean(
+              eventInit.isComposing || eventInit.keyCode === 229 || eventInit.which === 229,
+            );
+            activeManaged.context.focusScope.setComposing(composing);
+            try {
+              return Boolean(activeManaged.dispatchShortcut(combo));
+            } finally {
+              if (composing) {
+                activeManaged.context.focusScope.setComposing(false);
+              }
+            }
+          },
+          async unmount() {
+            mounted = false;
+            navigationEpoch += 1;
+            await activeManaged?.dispose?.();
+            activeManaged = null;
+          },
+        };
+      };
+
+      return {
+        relPath: normalizedRel,
+        fullPath,
+        createRuntime: createAdaptedProductRuntime,
+      };
     }
+
     const factory =
       mod.createSlotRuntime ??
       mod.createSlotContextRuntime ??
@@ -960,7 +1134,7 @@ export async function discoverProductNshSlotModule(repoRoot = REPO_ROOT, explici
       (typeof mod.default === "function" ? mod.default : null);
     if (typeof factory !== "function") {
       throw new Error(
-        `Product SlotContext module ${normalizedRel} does not export createSlotRuntime()`,
+        `Product SlotContext module ${normalizedRel} does not export createScopedSlotContext() or createSlotRuntime()`,
       );
     }
     return {
