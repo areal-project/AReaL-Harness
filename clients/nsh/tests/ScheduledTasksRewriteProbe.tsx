@@ -382,6 +382,7 @@ function mountApp() {
                     },
                   ];
                   emitChanged({
+                    event: "schedules.changed",
                     subscriptionId: `sub-${stats().subscribeCalls}`,
                     viewEpoch,
                     prevStreamSeq: prev,
@@ -399,6 +400,7 @@ function mountApp() {
                   viewEpoch = "epoch-2";
                   streamSeq = 10;
                   emitChanged({
+                    event: "schedules.changed",
                     subscriptionId: `sub-${stats().subscribeCalls}`,
                     viewEpoch,
                     prevStreamSeq: 9,
