@@ -115,7 +115,7 @@ def _create_worktree_fixture(
 
     (ws / "Cargo.toml").write_text(
         textwrap.dedent(
-            f"""\
+            """\
             [workspace]
             resolver = "3"
             members = ["hack", "describe", "test", "macos-host"]
