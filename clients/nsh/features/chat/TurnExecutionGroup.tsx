@@ -1,11 +1,10 @@
 import type { PreviewCache } from "./previewCache";
 import { tr } from "../../shared/i18n";
 import { Text, View, colorScheme } from "nsh";
+import { Button as BaseButton } from "nsh/base";
 import { Icon } from "nsh-icon";
 import { ChevronDown, ChevronRight, FileDiff, Search, SquareTerminal, Wrench } from "nsh-icon-lucide";
-import { Badge, Button } from "nsh-longbridge";
 import { iconClassFor } from "../../ui-kit/design";
-import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { executionGroupHeading, type KeyedStore } from "./chatFormat";
 import type { CopyFeedbackState } from "./copy";
 import type { fetchHostWorkspaceMedia } from "./hostMedia";
@@ -42,96 +41,53 @@ function groupIcon(group: ExecutionGroup) {
 }
 
 /**
- * 连续工具执行折叠组：
+ * 连续工具执行折叠组（Option 1A）：
  * - 接入 Stage A `groupTurnExecutionItems(turn.items)`；
  * - 严格按 `${turnId}:${group.id}` 保留展开态（单元格复用与流式增量下不丢失）；
- * - 折叠态展示 `tools / filesEdited / explored / commandsRun` 聚合摘要。
+ * - 无边框摘要行 + 展开后的细竖线树，杜绝卡片套卡片嵌套。
  */
 export function TurnExecutionGroup(props: TurnExecutionGroupProps) {
   const stateKey = () => `${props.turnId}:${props.group.id}`;
 
   return (
-    <View testID={`execution.group.${props.group.id}`} style={{ width: "100%", gap: 6 }}>
+    <View testID={`execution.group.${props.group.id}`} class="w-full gap-0.5">
       {() => {
         const scheme = colorScheme();
-        const palette = surfacePalette(scheme);
         const expanded = Boolean(props.expandedGroups.get(stateKey()));
         const heading = executionGroupHeading(props.group);
         const icon = groupIcon(props.group);
 
         return (
           <>
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: tokens.spacing.xs,
-                borderRadius: tokens.radius.sm,
-                borderWidth: 1,
-                borderColor: expanded ? palette.borderStrong : palette.border,
-                backgroundColor: palette.surface,
-                paddingLeft: tokens.spacing.sm,
-                paddingRight: tokens.spacing.xs,
-                paddingTop: 5,
-                paddingBottom: 5,
-              }}
+            <BaseButton
+              testID={`execution.group.toggle.${props.group.id}`}
+              accessibilityLabel={expanded ? tr("Collapse tool group") : tr("Expand tool group")}
+              accessibilityState={{ expanded }}
+              class="w-full flex-row items-center justify-between gap-2 rounded-md px-2 py-1 hover:bg-muted/60 focus-visible:border focus-visible:border-ring"
+              onPress={() => props.expandedGroups.set(stateKey(), !expanded)}
             >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+              <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
                 <Icon icon={icon} size={14} class={iconClassFor(scheme, "muted")} />
-                <Text
-                  style={{
-                    flex: 1,
-                    fontSize: tokens.typography.meta,
-                    fontWeight: "500",
-                    color: palette.text,
-                    numberOfLines: 1,
-                    textOverflow: "ellipsis",
-                  }}
-                >
+                <Text class="flex-1 text-xs font-medium text-foreground truncate">
                   {heading}
                 </Text>
               </View>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <Badge variant="secondary">
-                  {props.group.tools.length === 1
-                    ? tr("1 tool")
-                    : tr("{0} tools", props.group.tools.length)}
-                </Badge>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  expandable
-                  expanded={expanded}
-                  testID={`execution.group.toggle.${props.group.id}`}
-                  accessibilityLabel={expanded ? tr("Collapse tool group") : tr("Expand tool group")}
-                  onPress={() => props.expandedGroups.set(stateKey(), !expanded)}
-                >
-                  <Icon
-                    icon={expanded ? ChevronDown : ChevronRight}
-                    size={13}
-                    class={iconClassFor(scheme, "muted")}
-                  />
-                  {expanded ? tr("Hide") : tr("Expand")}
-                </Button>
-              </View>
-            </View>
+              <Icon
+                icon={expanded ? ChevronDown : ChevronRight}
+                size={13}
+                class={expanded ? "text-muted-foreground" : "text-muted-foreground/40"}
+              />
+            </BaseButton>
 
             {expanded ? (
               <View
                 testID={`execution.group.items.${props.group.id}`}
-                style={{
-                  marginLeft: 10,
-                  paddingLeft: 10,
-                  borderLeftWidth: 2,
-                  borderColor: palette.border,
-                  gap: 6,
-                }}
+                class="ml-3 pl-2.5 border-l border-border gap-0.5"
               >
                 {props.group.items.map((item) => {
                   if (item.type === "historyPageGap") {
                     return (
-                      <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                      <Text class="px-2 py-0.5 text-[11px] text-muted-foreground">
                         {tr("Earlier steps omitted in paged history.")}
                       </Text>
                     );

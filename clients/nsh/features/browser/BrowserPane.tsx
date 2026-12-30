@@ -1220,12 +1220,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         const value = runtime();
         const card = recovery();
         if (card.kind === "ready" && value) {
-          const hasUnused =
-            hostSupportsRecoveryAction(vp) &&
-            !olderHostDetected &&
-            value.canManage &&
-            value.installedVersions.some((v) => v.digest !== value.digest);
-          if (!hasUnused && !value.schedulePreflight) return null;
+          if (!value.schedulePreflight) return null;
           return (
             <View
               testID="browser.runtime.maintenance"
@@ -1236,20 +1231,9 @@ export function BrowserPane(props: BrowserPaneProps) {
                 borderColor: surfacePalette(colorScheme()).border,
               }}
             >
-              {value.schedulePreflight ? (
-                <Text style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}>
-                  {tr("Install before scheduled tasks need the browser.")}
-                </Text>
-              ) : null}
-              {hasUnused ? (
-                <SurfaceButton
-                  testID="browser.runtime.prune"
-                  label={tr("Remove unused older versions")}
-                  compact
-                  disabled={busy()}
-                  onPress={() => manage("prune")}
-                />
-              ) : null}
+              <Text style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}>
+                {tr("Install before scheduled tasks need the browser.")}
+              </Text>
             </View>
           );
         }

@@ -6,9 +6,7 @@ import {
   ArrowUp,
   Check,
   CornerDownLeft,
-  Pause,
   Pencil,
-  Play,
   Trash2,
   X,
 } from "nsh-icon-lucide";
@@ -86,54 +84,6 @@ export function ComposerQueueBar(props: {
           gap: 5,
         }}
       >
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              paddingLeft: 6,
-              paddingRight: 2,
-              gap: tokens.spacing.xs,
-            }}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Text
-                style={{
-                  fontSize: tokens.typography.meta,
-                  fontWeight: "600",
-                  color: palette.text,
-                }}
-              >
-                {tr("Queued ({0})", pending.length)}
-              </Text>
-              {q.paused ? (
-                <Badge variant="warning" testID="composer.queue.pausedBadge">
-                  {tr("Paused")}
-                </Badge>
-              ) : null}
-              {q.complete === false ? (
-                <Badge variant="outline">
-                  {tr("Partial list")}
-                </Badge>
-              ) : null}
-            </View>
-
-            <Button
-              variant="outline"
-              size="xs"
-              testID="composer.queue.pauseToggle"
-              disabled={locked}
-              onPress={() => props.onEdit({ kind: q.paused ? "resume" : "pause" })}
-            >
-              <Icon
-                icon={q.paused ? Play : Pause}
-                size={12}
-                class={iconClassFor(scheme, "default")}
-              />
-              {q.paused ? tr("Resume") : tr("Pause")}
-            </Button>
-          </View>
-
           <LocalRows rows={local} onRetry={props.onRetry} onRemove={props.onRemove} />
           <View style={{ gap: 4 }}>
             {pending.map((item, idx) => {

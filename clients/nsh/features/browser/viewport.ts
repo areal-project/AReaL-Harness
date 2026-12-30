@@ -2,7 +2,7 @@ import {
   browserCommandOutcome, sameBrowserSession as sameSession, type BrowserCommandAck, type BrowserCommandExpectation,
 } from "../../../client-ts/src/browser/command-ack";
 import { downloadAttachment } from "../../shared/attachmentDownloads";
-import { SessionBridge } from "areal-nsh-native";
+import { SessionBridge } from "../../shared/sessionStateRuntime";
 import type {
   BrowserDesktopInput,
   BrowserFrameHeader,

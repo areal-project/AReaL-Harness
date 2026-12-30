@@ -101,16 +101,20 @@
       "forbiddenImportSubstrings": [
         "app-shell",
         "transports/",
+        "/transports",
+        "areal-nsh-native",
+        "ext/",
         "electron",
         "clients/gui",
         "core/host",
         "node:"
       ],
+      "forbiddenPackages": ["areal-nsh-native"],
       "allowedTypeOnlyResolvedImportPrefixes": [
         "clients/gui/packages/workbench/client/desktop-contract/generated/",
         "clients/gui/packages/runtime-client/core"
       ],
-      "reason": "NSH feature packages stay physically isolated from shell wiring, transports, and legacy Electron modules."
+      "reason": "NSH feature packages stay physically isolated from shell wiring, transports, native extensions, and legacy Electron modules."
     },
     {
       "id": "client-ts-purity",

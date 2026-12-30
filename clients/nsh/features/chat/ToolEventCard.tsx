@@ -1,7 +1,7 @@
 import type { PreviewCache } from "./previewCache";
 import { statusText, tr } from "../../shared/i18n";
 import { Scroll, Text, View, colorScheme } from "nsh";
-import { MarkdownDocument } from "areal-nsh-native";
+import { MarkdownDocument } from "../../shared/markdownRuntime";
 import { Button as BaseButton, DiffView, TextView, type TextViewDocument } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {
@@ -12,6 +12,7 @@ import {
   FileDiff,
   FileText,
   Globe,
+  History,
   ListChecks,
   RefreshCw,
   Search,
@@ -134,7 +135,8 @@ function extractToolMediaImages(tool: ToolEvent, turnId: string): AttachmentView
   return images;
 }
 
-function categoryIcon(category: ToolCategory) {
+function categoryIcon(category: ToolCategory, toolName?: string) {
+  if (toolName === "read_history") return History;
   switch (category) {
     case "command":
       return SquareTerminal;
@@ -260,7 +262,10 @@ export function ToolEventCard(props: ToolEventCardProps) {
         const target = toolPrimaryTarget(resolvedTool);
         const verb = toolVerbLabel(resolvedTool);
         const duration = formatDurationMs(resolvedTool.durationMs);
-        const icon = categoryIcon(resolvedTool.category);
+        const showDuration =
+          Boolean(duration) &&
+          (expanded || (typeof resolvedTool.durationMs === "number" && resolvedTool.durationMs >= 1000));
+        const icon = categoryIcon(resolvedTool.category, resolvedTool.toolName);
 
         // Plan 卡片：独立清晰层级，直接呈现步骤列表。
         if (resolvedTool.category === "plan") {
@@ -445,7 +450,7 @@ export function ToolEventCard(props: ToolEventCardProps) {
           );
         }
 
-        // 标准工具行（command / fileEdit / fileRead / search / browser / generic）
+        // 标准工具行（Option 1A：静息态无边框原生行 -> 展开时晋升为 L2 卡片；成功静默，不暴露 Deferred 内部术语）
         const fileTarget = resolveToolFileTarget(resolvedTool, props.workspaceRoot);
         const toolImages = extractToolMediaImages(resolvedTool, props.turnId);
         const showInlineImages =
@@ -453,100 +458,122 @@ export function ToolEventCard(props: ToolEventCardProps) {
           resolvedTool.status === "completed" &&
           resolvedTool.success !== false &&
           Boolean(props.previewCache && props.expandedPreviews);
-        return (
-          <View
-            style={{
-              ...l2CardStyle(scheme, { expanded, radius: tokens.radius.sm }),
-              paddingLeft: tokens.spacing.sm,
-              paddingRight: tokens.spacing.sm,
-              paddingTop: 6,
-              paddingBottom: 6,
-              gap: tokens.spacing.xs,
-            }}
-          >
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: tokens.spacing.xs,
-              }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+        const isExceptionState =
+          status.failed || status.variant === "warning" || status.variant === "secondary";
+        const trailingStatus = status.running ? (
+          <View class="flex-row items-center gap-1.5">
+            <Spinner size="xs" />
+            <Text class="text-xs text-muted-foreground">{tr("Running")}</Text>
+          </View>
+        ) : status.failed ? (
+          <Badge variant={status.variant}>
+            {resolvedTool.command?.exitCode !== undefined && resolvedTool.command.exitCode !== 0
+              ? tr("exit {0}", resolvedTool.command.exitCode)
+              : status.label}
+          </Badge>
+        ) : isExceptionState ? (
+          <Badge variant={status.variant}>{status.label}</Badge>
+        ) : null;
+        const chevronClass = expanded
+          ? "text-muted-foreground"
+          : "text-muted-foreground/40 group-hover:text-muted-foreground";
+        const toggleLabel = expanded ? tr("Collapse {0}", verb) : tr("Expand {0}", verb);
+
+        const rowHeader =
+          target && fileTarget && props.onOpenFile ? (
+            <View class="w-full flex-row items-center gap-1 rounded-md hover:bg-muted/60">
+              <BaseButton
+                testID={`tool.toggle.${resolvedTool.callId}`}
+                accessibilityLabel={toggleLabel}
+                accessibilityState={{ expanded }}
+                class="flex-row items-center gap-1.5 rounded-md pl-2 pr-1 py-1 hover:bg-muted/60 focus-visible:border focus-visible:border-ring"
+                onPress={toggleExpand}
+              >
                 <Icon icon={icon} size={14} class={iconClassFor(scheme, "muted")} />
                 <Text
-                  style={{
-                    fontSize: tokens.typography.meta,
-                    fontWeight: "600",
-                    color: palette.text,
-                  }}
+                  class={
+                    status.failed
+                      ? "text-xs font-medium text-destructive"
+                      : "text-xs font-medium text-foreground"
+                  }
+                >
+                  {verb}
+                </Text>
+              </BaseButton>
+              <BaseButton
+                testID={`tool.file.${resolvedTool.callId}`}
+                accessibilityLabel={tr("Open {0} in Files", fileTarget.path)}
+                class="flex-1 min-w-0 flex-row items-center rounded px-1 py-1 hover:bg-muted focus-visible:border focus-visible:border-ring"
+                onPress={() => props.onOpenFile?.(fileTarget.path, fileTarget.line)}
+              >
+                <Text class="flex-1 text-xs text-muted-foreground truncate">{target}</Text>
+              </BaseButton>
+              <BaseButton
+                accessibilityLabel={toggleLabel}
+                accessibilityState={{ expanded }}
+                class="flex-row items-center gap-1.5 rounded-md pl-1 pr-2 py-1 hover:bg-muted/60 focus-visible:border focus-visible:border-ring"
+                onPress={toggleExpand}
+              >
+                {trailingStatus}
+                {showDuration ? (
+                  <Text class="text-[11px] text-muted-foreground">{duration}</Text>
+                ) : null}
+                <Icon icon={expanded ? ChevronDown : ChevronRight} size={13} class={chevronClass} />
+              </BaseButton>
+            </View>
+          ) : (
+            <BaseButton
+              testID={`tool.toggle.${resolvedTool.callId}`}
+              accessibilityLabel={toggleLabel}
+              accessibilityState={{ expanded }}
+              class="w-full flex-row items-center justify-between gap-2 rounded-md px-2 py-1 hover:bg-muted/60 focus-visible:border focus-visible:border-ring"
+              onPress={toggleExpand}
+            >
+              <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
+                <Icon icon={icon} size={14} class={iconClassFor(scheme, "muted")} />
+                <Text
+                  class={
+                    status.failed
+                      ? "text-xs font-medium text-destructive"
+                      : "text-xs font-medium text-foreground"
+                  }
                 >
                   {verb}
                 </Text>
                 {target ? (
-                  fileTarget && props.onOpenFile ? (
-                    <BaseButton
-                      testID={`tool.file.${resolvedTool.callId}`}
-                      accessibilityLabel={tr("Open {0} in Files", fileTarget.path)}
-                      class="flex-1 flex-row items-center rounded px-1 py-0.5 hover:bg-muted focus-visible:border focus-visible:border-ring"
-                      onPress={() => props.onOpenFile?.(fileTarget.path, fileTarget.line)}
-                    >
-                      <Text class="flex-1 text-xs text-muted-foreground truncate">
-                        {target}
-                      </Text>
-                    </BaseButton>
-                  ) : (
-                    <Text
-                      style={{
-                        flex: 1,
-                        fontSize: tokens.typography.meta,
-                        color: palette.muted,
-                        numberOfLines: 1,
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {target}
-                    </Text>
-                  )
+                  <Text class="flex-1 text-xs text-muted-foreground truncate">{target}</Text>
                 ) : null}
               </View>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                {resolvedTool.command?.exitCode !== undefined && !status.running ? (
-                  <Badge variant={resolvedTool.command.exitCode === 0 ? "success" : "destructive"}>
-                    {tr("exit {0}", resolvedTool.command.exitCode)}
-                  </Badge>
-                ) : (
-                  <Badge variant={status.variant}>{status.label}</Badge>
-                )}
-                {resolvedTool.detailsOmitted && detailState?.kind !== "ready" ? (
-                  <Badge variant="outline">{tr("Deferred")}</Badge>
+              <View class="flex-row items-center gap-1.5">
+                {trailingStatus}
+                {showDuration ? (
+                  <Text class="text-[11px] text-muted-foreground">{duration}</Text>
                 ) : null}
-                {duration ? (
-                  <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
-                    {duration}
-                  </Text>
-                ) : null}
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  expandable
-                  expanded={expanded}
-                  testID={`tool.toggle.${resolvedTool.callId}`}
-                  accessibilityLabel={expanded ? tr("Collapse {0}", verb) : tr("Expand {0}", verb)}
-                  onPress={toggleExpand}
-                >
-                  <Icon
-                    icon={expanded ? ChevronDown : ChevronRight}
-                    size={13}
-                    class={iconClassFor(scheme, "muted")}
-                  />
-                  {expanded ? tr("Hide") : resolvedTool.detailsOmitted ? tr("Load") : tr("Details")}
-                </Button>
+                <Icon icon={expanded ? ChevronDown : ChevronRight} size={13} class={chevronClass} />
               </View>
-            </View>
+            </BaseButton>
+          );
+
+        return (
+          <View
+            testID={`tool.surface.${resolvedTool.callId}`}
+            style={
+              expanded
+                ? {
+                    ...l2CardStyle(scheme, { expanded: true, radius: tokens.radius.sm }),
+                    paddingLeft: tokens.spacing.xs,
+                    paddingRight: tokens.spacing.xs,
+                    paddingTop: 4,
+                    paddingBottom: 6,
+                    gap: tokens.spacing.xs,
+                  }
+                : { gap: 4 }
+            }
+          >
+            {rowHeader}
 
             {resolvedTool.command?.truncated && !expanded ? (
-              <Text style={{ fontSize: tokens.typography.micro, color: notice.text }}>
+              <Text class="pl-2 text-[11px] text-muted-foreground">
                 {tr("Output truncated")}
               </Text>
             ) : null}
@@ -572,19 +599,21 @@ export function ToolEventCard(props: ToolEventCardProps) {
             ) : null}
 
             {expanded ? (
-              <ToolBodyContent
-                turnId={props.turnId}
-                tool={resolvedTool}
-                detailState={detailState}
-                diffState={diffState}
-                workflow={props.workflow}
-                stores={props.stores}
-                copyFeedback={props.copyFeedback}
-                onCopy={props.onCopy}
-                onOpenFile={props.onOpenFile}
-                onRetryBody={() => requestBodyDetail()}
-                onRetryDiff={() => requestToolDiff()}
-              />
+              <View class="px-1">
+                <ToolBodyContent
+                  turnId={props.turnId}
+                  tool={resolvedTool}
+                  detailState={detailState}
+                  diffState={diffState}
+                  workflow={props.workflow}
+                  stores={props.stores}
+                  copyFeedback={props.copyFeedback}
+                  onCopy={props.onCopy}
+                  onOpenFile={props.onOpenFile}
+                  onRetryBody={() => requestBodyDetail()}
+                  onRetryDiff={() => requestToolDiff()}
+                />
+              </View>
             ) : null}
           </View>
         );

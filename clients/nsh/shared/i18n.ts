@@ -271,6 +271,18 @@ const zhCN = {
   "Could not save diff layout": "无法保存差异布局",
   "Could not load diff layout": "无法读取差异布局",
   "Unstaged": "未暂存",
+  "Working Tree": "工作区",
+  "Turns with changes": "有变更的轮次",
+  "Back to Unstaged": "返回未暂存",
+  "No turns with recorded changes": "暂无包含文件变更的轮次",
+  "Checking turns…": "正在检查轮次…",
+  "Checking older turns…": "正在检查更早轮次…",
+  "Could not check 1 turn.": "有 1 个轮次检查失败。",
+  "Could not check {0} turns.": "有 {0} 个轮次检查失败。",
+  "Check older turns ({0})": "检查更早轮次 ({0})",
+  "Change scope": "切换范围",
+  "Turn {0} · {1}": "第 {0} 轮 · {1}",
+  "Read history": "读取历史",
   "1 file": "1 个文件",
   "{0} files": "{0} 个文件",
   "Changes unavailable": "更改暂不可用",
@@ -2074,3 +2086,11 @@ export function hostDiagnosticText(value?: { diagnostic?: string; restartGuidanc
     .filter(Boolean)
     .join(" ");
 }
+
+export {
+  createFeatureI18n,
+  registerFeatureI18n,
+  translateFeatureKey,
+  translateWithCatalog,
+  type FeatureLocaleCatalog,
+} from "./featureI18n";
