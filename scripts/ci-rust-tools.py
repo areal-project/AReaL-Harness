@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -24,9 +26,9 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MAX_CACHE_BYTES = 8_000_000_000
-# 两个平台可能在任一门禁回收前同时保存 2000 + 1600 MiB 和两份 Core。
-# 10 GiB 仓库预留 4 GiB 写入空间，受保护的最新代仍优先于该目标。
-MAIN_CACHE_TARGET_BYTES = 6 * 1024**3
+# 两个平台可能在任一门禁回收前同时保存 Linux 2300M + macOS 1200M sccache、两份 Core 及 clippy。
+# 10 GiB 仓库预留 5 GiB 写入空间，超额时优先回收旧代 sccache/clippy、冷 BuildKit 层与旧 Core，受保护的最新代仍优先于该目标。
+MAIN_CACHE_TARGET_BYTES = 5 * 1024**3
 MAX_CACHE_PAGES = 10
 MAX_CACHE_DELETIONS = 64
 DEFAULT_MAIN_REF = "refs/heads/main"
@@ -832,6 +834,471 @@ def verify_nextest_partitions(
     }
 
 
+def _load_ci_scope_module(root: Path = ROOT):
+    """按需加载 scripts/ci-scope.py（含 tomllib），保持 ci-rust-tools.py 在 Python 3.10 可导入。"""
+    scope_path = (Path(root).resolve() / "scripts/ci-scope.py").resolve()
+    module_name = f"areal_ci_scope_{hashlib.sha256(str(scope_path).encode()).hexdigest()[:12]}"
+    existing = sys.modules.get(module_name)
+    if existing is not None:
+        return existing
+    spec = importlib.util.spec_from_file_location(module_name, scope_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"failed to load {scope_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _format_nextest_package_filter(packages: list[str]) -> str:
+    if not packages:
+        raise ValueError("nextest package filter requires at least one package")
+    return " | ".join(f"package({pkg})" for pkg in packages)
+
+
+def run_parallel_nextest_lists(
+    commands: list[tuple[str, list[str]]],
+    *,
+    root: Path = ROOT,
+    max_workers: int | None = None,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """并行执行只读 `cargo nextest list --message-format json` 命令并解析输出。"""
+    if not commands:
+        raise ValueError("at least one nextest list command is required")
+    run_fn = subprocess.run if runner is None else runner
+    resolved_root = Path(root).resolve()
+    workers = (
+        max_workers if max_workers is not None else min(len(commands), max(2, os.cpu_count() or 4))
+    )
+    workers = max(1, min(workers, len(commands)))
+
+    def _exec(item: tuple[str, list[str]]) -> tuple[str, dict[str, Any]]:
+        label, cmd = item
+        completed = run_fn(
+            list(cmd),
+            cwd=resolved_root,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if completed.returncode != 0:
+            detail = completed.stderr.strip() or completed.stdout.strip()
+            raise RuntimeError(
+                f"cargo nextest list failed for {label!r} (exit {completed.returncode}): {detail}"
+            )
+        try:
+            payload = json.loads(completed.stdout)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"invalid nextest list JSON for {label!r}: {error}") from error
+        if not isinstance(payload, dict):
+            raise ValueError(f"nextest list JSON for {label!r} must be an object")
+        return label, payload
+
+    results: dict[str, dict[str, Any]] = {}
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = [executor.submit(_exec, item) for item in commands]
+        for future in futures:
+            label, payload = future.result()
+            results[label] = payload
+    return results
+
+
+def verify_nextest_archives_parity(
+    *,
+    nextest_plan: dict[str, Any],
+    archive_paths: dict[str, Path],
+    cargo_scope_args: list[str],
+    parity_dir: Path | None = None,
+    root: Path = ROOT,
+    max_workers: int | None = None,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> dict[str, Any]:
+    """并行执行 nextest 列表枚举并证明分片与全集（或裁剪范围）严格互不相交且并集相等。"""
+    mode = nextest_plan.get("mode")
+    if mode not in ("workspace", "scoped"):
+        raise ValueError(f"unsupported nextest build mode for parity verification: {mode!r}")
+
+    commands: list[tuple[str, list[str]]] = []
+    partition_checks: list[tuple[str, str, list[str]]] = []
+    fault_matrix_checks: list[tuple[str, str]] = []
+
+    if mode == "workspace":
+        commands.append(
+            (
+                "workspace-all",
+                ["cargo", "nextest", "list", *cargo_scope_args, "--message-format", "json"],
+            )
+        )
+        engine_filter = _format_nextest_package_filter(nextest_plan["archivePackages"]["engine"])
+        host_filter = _format_nextest_package_filter(nextest_plan["archivePackages"]["host"])
+        runtime_filter = _format_nextest_package_filter(nextest_plan["archivePackages"]["runtime"])
+
+        engine_archive = str(archive_paths["engine"])
+        host_archive = str(archive_paths["host"])
+        runtime_archive = str(archive_paths["runtime"])
+
+        commands.append(
+            (
+                "engine-all",
+                [
+                    "cargo",
+                    "nextest",
+                    "list",
+                    "--archive-file",
+                    engine_archive,
+                    "--workspace-remap",
+                    ".",
+                    "--message-format",
+                    "json",
+                    "-E",
+                    engine_filter,
+                ],
+            )
+        )
+        engine_labels: list[str] = []
+        for idx in range(1, 5):
+            label = f"engine-{idx}"
+            engine_labels.append(label)
+            commands.append(
+                (
+                    label,
+                    [
+                        "cargo",
+                        "nextest",
+                        "list",
+                        "--archive-file",
+                        engine_archive,
+                        "--workspace-remap",
+                        ".",
+                        "--message-format",
+                        "json",
+                        "-E",
+                        engine_filter,
+                        "--partition",
+                        f"hash:{idx}/4",
+                    ],
+                )
+            )
+
+        commands.append(
+            (
+                "host-all",
+                [
+                    "cargo",
+                    "nextest",
+                    "list",
+                    "--archive-file",
+                    host_archive,
+                    "--workspace-remap",
+                    ".",
+                    "--message-format",
+                    "json",
+                    "-E",
+                    host_filter,
+                ],
+            )
+        )
+        host_labels: list[str] = []
+        for idx in range(1, 3):
+            label = f"host-{idx}"
+            host_labels.append(label)
+            commands.append(
+                (
+                    label,
+                    [
+                        "cargo",
+                        "nextest",
+                        "list",
+                        "--archive-file",
+                        host_archive,
+                        "--workspace-remap",
+                        ".",
+                        "--message-format",
+                        "json",
+                        "-E",
+                        host_filter,
+                        "--partition",
+                        f"hash:{idx}/2",
+                    ],
+                )
+            )
+
+        commands.append(
+            (
+                "runtime",
+                [
+                    "cargo",
+                    "nextest",
+                    "list",
+                    "--archive-file",
+                    runtime_archive,
+                    "--workspace-remap",
+                    ".",
+                    "--message-format",
+                    "json",
+                    "-E",
+                    runtime_filter,
+                ],
+            )
+        )
+        partition_checks.extend(
+            [
+                ("engine", "engine-all", engine_labels),
+                ("host", "host-all", host_labels),
+                ("workspace", "workspace-all", [*engine_labels, *host_labels, "runtime"]),
+            ]
+        )
+    else:
+        selected_packages = list(nextest_plan.get("selectedPackages") or [])
+        selected_filter = _format_nextest_package_filter(selected_packages)
+        commands.append(
+            (
+                "scope-all",
+                [
+                    "cargo",
+                    "nextest",
+                    "list",
+                    *cargo_scope_args,
+                    "-E",
+                    selected_filter,
+                    "--message-format",
+                    "json",
+                ],
+            )
+        )
+        shards_by_archive: dict[str, list[dict[str, Any]]] = {}
+        all_shard_labels: list[str] = []
+        for shard in nextest_plan["shards"]:
+            shards_by_archive.setdefault(shard["archive"], []).append(shard)
+            label = shard["shard"]
+            all_shard_labels.append(label)
+            shard_filter = _format_nextest_package_filter(shard["packages"])
+            cmd = [
+                "cargo",
+                "nextest",
+                "list",
+                "--archive-file",
+                str(archive_paths[shard["archive"]]),
+                "--workspace-remap",
+                ".",
+                "--message-format",
+                "json",
+                "-E",
+                shard_filter,
+            ]
+            if shard.get("partition"):
+                cmd.extend(["--partition", shard["partition"]])
+            commands.append((label, cmd))
+
+        for archive_name, group_shards in shards_by_archive.items():
+            if len(group_shards) > 1:
+                group_packages = list(
+                    dict.fromkeys(pkg for shard in group_shards for pkg in shard["packages"])
+                )
+                group_label = f"{archive_name}-all"
+                commands.append(
+                    (
+                        group_label,
+                        [
+                            "cargo",
+                            "nextest",
+                            "list",
+                            "--archive-file",
+                            str(archive_paths[archive_name]),
+                            "--workspace-remap",
+                            ".",
+                            "--message-format",
+                            "json",
+                            "-E",
+                            _format_nextest_package_filter(group_packages),
+                        ],
+                    )
+                )
+                partition_checks.append(
+                    (archive_name, group_label, [shard["shard"] for shard in group_shards])
+                )
+
+        partition_checks.append(("scope", "scope-all", all_shard_labels))
+
+        selected_set = set(selected_packages)
+        for kind, pkg in sorted((nextest_plan.get("faultMatrixPackages") or {}).items()):
+            if pkg not in selected_set:
+                label = f"fault-matrix-{kind}"
+                commands.append(
+                    (
+                        label,
+                        [
+                            "cargo",
+                            "nextest",
+                            "list",
+                            "--archive-file",
+                            str(archive_paths[kind]),
+                            "--workspace-remap",
+                            ".",
+                            "--message-format",
+                            "json",
+                            "-E",
+                            f"package({pkg}) & kind(lib)",
+                        ],
+                    )
+                )
+                fault_matrix_checks.append((label, pkg))
+
+    began = time.monotonic()
+    payloads = run_parallel_nextest_lists(
+        commands,
+        root=root,
+        max_workers=max_workers,
+        runner=runner,
+    )
+    if parity_dir is not None:
+        parity_dir.mkdir(parents=True, exist_ok=True)
+        for label, payload in sorted(payloads.items()):
+            (parity_dir / f"{label}.json").write_text(
+                json.dumps(payload, indent=2) + "\n", encoding="utf-8"
+            )
+
+    checks: dict[str, dict[str, Any]] = {}
+    for check_name, unpartitioned_label, partition_labels in partition_checks:
+        result = verify_nextest_partitions(
+            payloads[unpartitioned_label],
+            [(label, payloads[label]) for label in partition_labels],
+        )
+        checks[check_name] = result
+        if not result["ok"]:
+            raise ValueError(
+                f"nextest parity check {check_name!r} failed: {json.dumps(result, sort_keys=True)}"
+            )
+
+    fault_matrix_counts: dict[str, int] = {}
+    for label, pkg in fault_matrix_checks:
+        count = len(extract_nextest_test_ids(payloads[label]))
+        fault_matrix_counts[pkg] = count
+        if count == 0:
+            raise ValueError(f"fault-matrix crate {pkg!r} has zero lib tests in archive ({label})")
+
+    elapsed_ms = round((time.monotonic() - began) * 1000)
+    return {
+        "ok": True,
+        "mode": mode,
+        "listCount": len(commands),
+        "elapsedMs": elapsed_ms,
+        "checks": checks,
+        "faultMatrixCounts": fault_matrix_counts,
+    }
+
+
+def build_nextest_archives(
+    *,
+    plan_file: Path,
+    out_dir: Path,
+    expected_plan_hash: str | None = None,
+    root: Path = ROOT,
+    max_workers: int | None = None,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> dict[str, Any]:
+    """按共享计划构建所需 cargo-nextest 归档，并并行校验严格 disjoint-union 分片一致。"""
+    run_fn = subprocess.run if runner is None else runner
+    resolved_root = Path(root).resolve()
+    resolved_out = Path(out_dir).resolve()
+    resolved_out.mkdir(parents=True, exist_ok=True)
+
+    plan = json.loads(Path(plan_file).resolve().read_text(encoding="utf-8"))
+    scope = _load_ci_scope_module(resolved_root)
+    if expected_plan_hash is not None:
+        recomputed = scope.canonical_plan_hash(plan)
+        if plan.get("planHash") != recomputed or recomputed != expected_plan_hash:
+            raise ValueError(
+                f"authenticated plan hash mismatch: expected {expected_plan_hash}, got {recomputed}"
+            )
+    nextest_plan = scope.nextest_build_plan(plan)
+    mode = nextest_plan["mode"]
+    if mode not in ("workspace", "scoped"):
+        raise ValueError(f"plan requires no nextest archives (mode={mode!r})")
+
+    if mode == "workspace":
+        cargo_scope_args = ["--locked", "--workspace", "--exclude", "areal-runtime-exec-native"]
+    else:
+        cargo_scope_args = [
+            "--locked",
+            *[arg for pkg in nextest_plan["packages"] for arg in ("-p", pkg)],
+        ]
+
+    archive_paths: dict[str, Path] = {}
+    archive_results: dict[str, dict[str, Any]] = {}
+    for archive_name in nextest_plan["archives"]:
+        archive_path = resolved_out / f"{archive_name}-tests.tar.zst"
+        archive_filter = _format_nextest_package_filter(
+            nextest_plan["archivePackages"][archive_name]
+        )
+        cmd = [
+            "cargo",
+            "nextest",
+            "archive",
+            *cargo_scope_args,
+            "-E",
+            archive_filter,
+            "--archive-file",
+            str(archive_path),
+        ]
+        began = time.monotonic()
+        completed = run_fn(
+            cmd,
+            cwd=resolved_root,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        elapsed_ms = round((time.monotonic() - began) * 1000)
+        if completed.returncode != 0:
+            detail = completed.stderr.strip() or completed.stdout.strip()
+            raise RuntimeError(
+                f"cargo nextest archive failed for {archive_name!r} (exit {completed.returncode}): {detail}"
+            )
+        if not archive_path.is_file():
+            raise ValueError(f"expected nextest archive was not written: {archive_path}")
+        compressed_bytes = archive_path.stat().st_size
+        archive_sha = sha256_file(archive_path)
+        archive_paths[archive_name] = archive_path
+        archive_results[archive_name] = {
+            "path": str(archive_path),
+            "sha256": archive_sha,
+            "compressedBytes": compressed_bytes,
+            "packElapsedMs": elapsed_ms,
+        }
+        print(
+            f"canary: nextest-{archive_name}-archive mode={mode} "
+            f"pack_elapsed={elapsed_ms / 1000:.1f}s compressed_bytes={compressed_bytes}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    parity = verify_nextest_archives_parity(
+        nextest_plan=nextest_plan,
+        archive_paths=archive_paths,
+        cargo_scope_args=cargo_scope_args,
+        parity_dir=resolved_out / "nextest-parity",
+        root=resolved_root,
+        max_workers=max_workers,
+        runner=run_fn,
+    )
+    print(
+        f"canary: nextest-parity-and-stats mode={mode} lists={parity['listCount']} "
+        f"elapsed={parity['elapsedMs'] / 1000:.1f}s",
+        file=sys.stderr,
+        flush=True,
+    )
+    return {
+        "passed": True,
+        "mode": mode,
+        "workspaceBuilt": mode == "workspace",
+        "packages": list(nextest_plan["packages"]),
+        "archives": archive_results,
+        "parity": parity,
+    }
+
+
 NATIVE_TEST_CARGO_SPECS: tuple[
     tuple[str, tuple[str, ...], str | None, list[str], list[str]], ...
 ] = (
@@ -910,6 +1377,27 @@ NATIVE_TEST_CARGO_SPECS: tuple[
 )
 
 
+NATIVE_TEST_GROUP_SETS: dict[str, tuple[str, ...]] = {
+    "all": ("workgroup", "native-runtime", "provider-replay", "side-workspace-read"),
+    "default": ("workgroup", "side-workspace-read"),
+    "feature-gated": ("native-runtime", "provider-replay"),
+}
+NATIVE_TEST_REQUIRED_MEMBERS: dict[str, tuple[str, ...]] = {
+    "all": ("workgroup", "provider_replay", "side_workspace_read", "container-manifest.json"),
+    "default": ("workgroup", "side_workspace_read", "container-manifest.json"),
+    "feature-gated": ("provider_replay", "container-manifest.json"),
+}
+NATIVE_TEST_WORKSPACE_TARGETS: dict[str, tuple[str, str, str]] = {
+    "workgroup": ("areal-engine", "core/engine/Cargo.toml", "workgroup"),
+    "side-workspace-read": (
+        "areal-app-server",
+        "core/app-server/Cargo.toml",
+        "side_workspace_read",
+    ),
+}
+REQUIRED_CONTAINER_GROUPS = frozenset({"native-runtime", "provider-replay", "side-workspace-read"})
+
+
 def _extract_cargo_test_executables(output: str) -> list[Path]:
     executables: list[Path] = []
     seen: set[Path] = set()
@@ -930,6 +1418,58 @@ def _extract_cargo_test_executables(output: str) -> list[Path]:
     return executables
 
 
+def _extract_workspace_test_executables(
+    output: str,
+    root: Path,
+    groups: tuple[str, ...],
+) -> dict[str, list[Path]]:
+    """从单次 `--workspace --no-run --message-format=json` 输出中精确匹配默认特性测试可执行文件。"""
+    resolved_root = root.resolve()
+    expected: dict[str, tuple[str, Path, str]] = {}
+    for group in groups:
+        if group not in NATIVE_TEST_WORKSPACE_TARGETS:
+            raise ValueError(f"group {group!r} cannot reuse default workspace test build")
+        package_name, manifest_rel, target_name = NATIVE_TEST_WORKSPACE_TARGETS[group]
+        expected[group] = (package_name, (resolved_root / manifest_rel).resolve(), target_name)
+
+    matched: dict[str, list[Path]] = {group: [] for group in groups}
+    seen: dict[str, set[Path]] = {group: set() for group in groups}
+    for line in output.splitlines():
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if (
+            message.get("reason") != "compiler-artifact"
+            or not message.get("profile", {}).get("test")
+            or not message.get("executable")
+        ):
+            continue
+        target = message.get("target")
+        if not isinstance(target, dict):
+            continue
+        kinds = target.get("kind")
+        if not isinstance(kinds, list) or "test" not in kinds:
+            continue
+        target_name = target.get("name")
+        manifest_raw = message.get("manifest_path")
+        manifest_resolved = Path(manifest_raw).resolve() if isinstance(manifest_raw, str) else None
+        package_id = str(message.get("package_id") or "")
+        for group, (package_name, expected_manifest, expected_target) in expected.items():
+            if target_name != expected_target:
+                continue
+            if manifest_resolved is not None:
+                if manifest_resolved != expected_manifest:
+                    continue
+            elif package_name not in package_id:
+                continue
+            path = Path(message["executable"])
+            if path not in seen[group]:
+                seen[group].add(path)
+                matched[group].append(path)
+    return matched
+
+
 def _git_head_sha(root: Path) -> str:
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
 
@@ -942,9 +1482,15 @@ def stage_native_tests(
     manifest_out: Path,
     plan_hash: str | None = None,
     ci_run_id: str | None = None,
+    group_set: str = "all",
+    workspace_reuse: bool = False,
     runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
 ) -> dict[str, Any]:
-    """在单次 Linux Rust 生产者内编译并封包全部原生/容器测试二进制，供下游零编译复用。"""
+    """编译并封包指定分组的原生/容器测试二进制，供下游零编译复用。"""
+    if group_set not in NATIVE_TEST_GROUP_SETS:
+        raise ValueError(f"unsupported native tests group_set: {group_set!r}")
+    if workspace_reuse and group_set != "default":
+        raise ValueError("workspace_reuse is only permitted for group_set='default'")
     run_fn = subprocess.run if runner is None else runner
     root = Path(root).resolve()
     out_dir = Path(out_dir).resolve()
@@ -954,27 +1500,62 @@ def stage_native_tests(
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    selected_groups = NATIVE_TEST_GROUP_SETS[group_set]
+    specs_by_group = {spec[0]: spec for spec in NATIVE_TEST_CARGO_SPECS}
     container_entries: list[dict[str, Any]] = []
     integration_bins: dict[str, str] = {}
     staged_files: dict[str, int] = {}
     timings_ms: dict[str, int] = {}
 
-    for group, command, alias_name, features, extra_args in NATIVE_TEST_CARGO_SPECS:
+    if workspace_reuse:
         began = time.monotonic()
+        reuse_cmd = [
+            "cargo",
+            "test",
+            "--locked",
+            "--workspace",
+            "--exclude",
+            "areal-runtime-exec-native",
+            "--no-run",
+            "--message-format=json",
+        ]
         completed = run_fn(
-            list(command),
+            reuse_cmd,
             cwd=root,
             text=True,
             capture_output=True,
             check=False,
         )
-        timings_ms[group] = round((time.monotonic() - began) * 1000)
+        timings_ms["workspace-reuse"] = round((time.monotonic() - began) * 1000)
         if completed.returncode != 0:
             detail = completed.stderr.strip() or completed.stdout.strip()
             raise RuntimeError(
-                f"cargo build failed for native test group {group!r} (exit {completed.returncode}): {detail}"
+                f"cargo workspace reuse query failed for default native tests (exit {completed.returncode}): {detail}"
             )
-        binaries = _extract_cargo_test_executables(completed.stdout)
+        reused_bins = _extract_workspace_test_executables(completed.stdout, root, selected_groups)
+    else:
+        reused_bins = {}
+
+    for group in selected_groups:
+        _, command, alias_name, features, extra_args = specs_by_group[group]
+        if workspace_reuse:
+            binaries = reused_bins.get(group, [])
+        else:
+            began = time.monotonic()
+            completed = run_fn(
+                list(command),
+                cwd=root,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            timings_ms[group] = round((time.monotonic() - began) * 1000)
+            if completed.returncode != 0:
+                detail = completed.stderr.strip() or completed.stdout.strip()
+                raise RuntimeError(
+                    f"cargo build failed for native test group {group!r} (exit {completed.returncode}): {detail}"
+                )
+            binaries = _extract_cargo_test_executables(completed.stdout)
         if not binaries:
             raise ValueError(f"no test executables emitted for group {group!r}")
         if alias_name is not None:
@@ -1063,6 +1644,7 @@ def stage_native_tests(
     manifest = {
         "schemaVersion": 1,
         "kind": "native-tests-manifest",
+        "groupSet": group_set,
         "planHash": plan_hash,
         "sourceRevision": _git_head_sha(root),
         "ciRunId": ci_run_id,
@@ -1079,6 +1661,8 @@ def stage_native_tests(
     manifest_sha = sha256_file(manifest_out)
     return {
         "passed": True,
+        "groupSet": group_set,
+        "workspaceReuse": workspace_reuse,
         "manifestSha256": manifest_sha,
         "archiveSha256": archive_sha,
         "rawBytes": raw_bytes,
@@ -1089,23 +1673,19 @@ def stage_native_tests(
     }
 
 
-def verify_native_tests(
+def _verify_single_native_tests_archive(
     *,
-    root: Path = ROOT,
+    root: Path,
     archive_path: Path,
     manifest_path: Path,
-    dest_dir: Path,
+    stage_dir: Path,
     expected_manifest_sha256: str,
+    group_set: str,
     expected_plan_hash: str | None = None,
     expected_ci_run_id: str | None = None,
-    reaper_src: Path | None = None,
 ) -> dict[str, Any]:
-    """消费端校验原生/容器测试归档摘要、身份与全成员 SHA-256 后安全解包。"""
-    root = Path(root).resolve()
-    archive_path = Path(archive_path).resolve()
-    manifest_path = Path(manifest_path).resolve()
-    dest_dir = Path(dest_dir).resolve()
-
+    if group_set not in NATIVE_TEST_REQUIRED_MEMBERS:
+        raise ValueError(f"unsupported native tests group_set: {group_set!r}")
     if manifest_path.is_symlink() or not manifest_path.is_file():
         raise ValueError(f"missing native tests manifest: {manifest_path}")
     actual_manifest_sha = sha256_file(manifest_path)
@@ -1118,6 +1698,11 @@ def verify_native_tests(
         raise ValueError("native tests manifest must be a JSON object")
     if manifest.get("schemaVersion") != 1 or manifest.get("kind") != "native-tests-manifest":
         raise ValueError("unsupported native tests manifest schema or kind")
+    actual_group_set = manifest.get("groupSet", "all")
+    if actual_group_set != group_set:
+        raise ValueError(
+            f"native tests groupSet mismatch: expected {group_set!r}, got {actual_group_set!r}"
+        )
     revision = _git_head_sha(root)
     if manifest.get("sourceRevision") != revision:
         raise ValueError(
@@ -1145,14 +1730,13 @@ def verify_native_tests(
     members = manifest.get("members")
     if not isinstance(members, dict) or not members:
         raise ValueError("native tests manifest missing members map")
-    for required_bin in (
-        "workgroup",
-        "provider_replay",
-        "side_workspace_read",
-        "container-manifest.json",
-    ):
+    for required_bin in NATIVE_TEST_REQUIRED_MEMBERS[group_set]:
         if required_bin not in members:
             raise ValueError(f"native tests manifest missing required entry: {required_bin}")
+    if group_set in ("all", "feature-gated") and not any(
+        rel.startswith("native-runtime/") for rel in members
+    ):
+        raise ValueError("native tests manifest missing required native-runtime executables")
 
     expected_parts_map: dict[tuple[str, ...], str] = {}
     for rel, meta in members.items():
@@ -1161,56 +1745,186 @@ def verify_native_tests(
             raise ValueError(f"invalid native test member metadata for {rel!r}")
         expected_parts_map[parts] = rel
 
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    seen: set[str] = set()
+    with tarfile.open(archive_path, "r:gz") as archive:
+        indexed = validate_tar_members(archive)
+        for parts, member in indexed.items():
+            if member.isdir():
+                continue
+            if member.issym() or member.islnk() or not member.isfile():
+                raise ValueError(f"unsafe native tests tar member: {member.name!r}")
+            rel = expected_parts_map.get(parts)
+            if rel is None:
+                raise ValueError(f"unexpected file in native tests archive: {member.name!r}")
+            if rel in seen:
+                raise ValueError(f"duplicate file in native tests archive: {rel!r}")
+            seen.add(rel)
+            target = ensure_within_directory(stage_dir, stage_dir / rel)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            extracted = archive.extractfile(member)
+            if extracted is None:
+                raise ValueError(f"unable to read native tests tar member: {rel!r}")
+            with extracted, target.open("wb") as out_stream:
+                shutil.copyfileobj(extracted, out_stream)
+            target.chmod(member.mode & 0o777)
+
+    missing = sorted(set(members) - seen)
+    if missing:
+        raise ValueError(f"native tests archive missing members: {missing}")
+
+    for rel, meta in sorted(members.items()):
+        staged = stage_dir / rel
+        if sha256_file(staged) != meta["sha256"]:
+            raise ValueError(f"staged native test member SHA-256 mismatch: {rel}")
+        actual_mode = f"{stat.S_IMODE(staged.stat().st_mode):04o}"
+        if actual_mode != meta["mode"]:
+            raise ValueError(
+                f"staged native test member mode mismatch for {rel}: expected {meta['mode']}, got {actual_mode}"
+            )
+
+    return {
+        "manifestSha256": actual_manifest_sha,
+        "archiveSha256": actual_archive_sha,
+        "members": members,
+    }
+
+
+def verify_native_tests(
+    *,
+    root: Path = ROOT,
+    archive_path: Path,
+    manifest_path: Path,
+    dest_dir: Path,
+    expected_manifest_sha256: str,
+    group_set: str = "all",
+    default_archive_path: Path | None = None,
+    default_manifest_path: Path | None = None,
+    expected_default_manifest_sha256: str | None = None,
+    expected_plan_hash: str | None = None,
+    expected_ci_run_id: str | None = None,
+    reaper_src: Path | None = None,
+) -> dict[str, Any]:
+    """消费端校验原生/容器测试归档摘要、身份与全成员 SHA-256 后安全解包（支持合并默认特性与特性门控两份归档）。"""
+    root = Path(root).resolve()
+    archive_path = Path(archive_path).resolve()
+    manifest_path = Path(manifest_path).resolve()
+    dest_dir = Path(dest_dir).resolve()
+
+    default_args = (default_archive_path, default_manifest_path, expected_default_manifest_sha256)
+    has_default = any(arg is not None for arg in default_args)
+    if has_default:
+        if not all(arg is not None for arg in default_args):
+            raise ValueError(
+                "default_archive_path, default_manifest_path, and expected_default_manifest_sha256 must all be provided together"
+            )
+        if group_set != "feature-gated":
+            raise ValueError(
+                "combining default native tests archive requires primary group_set='feature-gated'"
+            )
+
     dest_dir.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
         prefix=".native-tests-stage-", dir=dest_dir.parent
     ) as stage_str:
-        stage_dir = Path(stage_str).resolve()
-        seen: set[str] = set()
-        with tarfile.open(archive_path, "r:gz") as archive:
-            indexed = validate_tar_members(archive)
-            for parts, member in indexed.items():
-                if member.isdir():
-                    continue
-                if member.issym() or member.islnk() or not member.isfile():
-                    raise ValueError(f"unsafe native tests tar member: {member.name!r}")
-                rel = expected_parts_map.get(parts)
-                if rel is None:
-                    raise ValueError(f"unexpected file in native tests archive: {member.name!r}")
-                if rel in seen:
-                    raise ValueError(f"duplicate file in native tests archive: {rel!r}")
-                seen.add(rel)
-                target = ensure_within_directory(stage_dir, stage_dir / rel)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                extracted = archive.extractfile(member)
-                if extracted is None:
-                    raise ValueError(f"unable to read native tests tar member: {rel!r}")
-                with extracted, target.open("wb") as out_stream:
-                    shutil.copyfileobj(extracted, out_stream)
-                target.chmod(member.mode & 0o777)
+        stage_root = Path(stage_str).resolve()
+        primary_stage = stage_root / "primary"
+        primary = _verify_single_native_tests_archive(
+            root=root,
+            archive_path=archive_path,
+            manifest_path=manifest_path,
+            stage_dir=primary_stage,
+            expected_manifest_sha256=expected_manifest_sha256,
+            group_set=group_set,
+            expected_plan_hash=expected_plan_hash,
+            expected_ci_run_id=expected_ci_run_id,
+        )
 
-        missing = sorted(set(members) - seen)
-        if missing:
-            raise ValueError(f"native tests archive missing members: {missing}")
+        if has_default:
+            assert default_archive_path is not None
+            assert default_manifest_path is not None
+            assert expected_default_manifest_sha256 is not None
+            default_stage = stage_root / "default"
+            default_verified = _verify_single_native_tests_archive(
+                root=root,
+                archive_path=Path(default_archive_path).resolve(),
+                manifest_path=Path(default_manifest_path).resolve(),
+                stage_dir=default_stage,
+                expected_manifest_sha256=expected_default_manifest_sha256,
+                group_set="default",
+                expected_plan_hash=expected_plan_hash,
+                expected_ci_run_id=expected_ci_run_id,
+            )
 
-        for rel, meta in sorted(members.items()):
-            staged = stage_dir / rel
-            if sha256_file(staged) != meta["sha256"]:
-                raise ValueError(f"staged native test member SHA-256 mismatch: {rel}")
-            actual_mode = f"{stat.S_IMODE(staged.stat().st_mode):04o}"
-            if actual_mode != meta["mode"]:
+            primary_files = {
+                rel: meta
+                for rel, meta in primary["members"].items()
+                if rel != "container-manifest.json"
+            }
+            default_files = {
+                rel: meta
+                for rel, meta in default_verified["members"].items()
+                if rel != "container-manifest.json"
+            }
+            overlap = sorted(set(primary_files) & set(default_files))
+            if overlap:
                 raise ValueError(
-                    f"staged native test member mode mismatch for {rel}: expected {meta['mode']}, got {actual_mode}"
+                    f"overlapping members between feature-gated and default native tests archives: {overlap}"
                 )
 
-        if dest_dir.exists():
-            shutil.rmtree(dest_dir)
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        for rel, meta in sorted(members.items()):
-            dest = ensure_within_directory(dest_dir, dest_dir / rel)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(stage_dir / rel, dest)
-            dest.chmod(int(meta["mode"], 8))
+            primary_cm = json.loads(
+                (primary_stage / "container-manifest.json").read_text(encoding="utf-8")
+            )
+            default_cm = json.loads(
+                (default_stage / "container-manifest.json").read_text(encoding="utf-8")
+            )
+            merged_entries = [
+                *(primary_cm.get("entries") or []),
+                *(default_cm.get("entries") or []),
+            ]
+            merged_groups = {
+                entry.get("group") for entry in merged_entries if isinstance(entry, dict)
+            }
+            missing_groups = sorted(REQUIRED_CONTAINER_GROUPS - merged_groups)
+            if missing_groups:
+                raise ValueError(
+                    f"merged container-manifest.json missing required groups: {missing_groups}"
+                )
+
+            if dest_dir.exists():
+                shutil.rmtree(dest_dir)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            for source_stage, file_map in (
+                (primary_stage, primary_files),
+                (default_stage, default_files),
+            ):
+                for rel, meta in sorted(file_map.items()):
+                    dest = ensure_within_directory(dest_dir, dest_dir / rel)
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(source_stage / rel, dest)
+                    dest.chmod(int(meta["mode"], 8))
+            merged_manifest_path = dest_dir / "container-manifest.json"
+            merged_manifest_path.write_text(
+                json.dumps({"entries": merged_entries}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            merged_manifest_path.chmod(0o644)
+            total_members = len(primary_files) + len(default_files) + 1
+            extra_result = {
+                "defaultManifestSha256": default_verified["manifestSha256"],
+                "defaultArchiveSha256": default_verified["archiveSha256"],
+            }
+        else:
+            if dest_dir.exists():
+                shutil.rmtree(dest_dir)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            for rel, meta in sorted(primary["members"].items()):
+                dest = ensure_within_directory(dest_dir, dest_dir / rel)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(primary_stage / rel, dest)
+                dest.chmod(int(meta["mode"], 8))
+            total_members = len(primary["members"])
+            extra_result = {}
 
     if reaper_src is not None:
         reaper = require_executable(Path(reaper_src).resolve(), "areal-runtime-reaper")
@@ -1219,9 +1933,11 @@ def verify_native_tests(
 
     return {
         "passed": True,
-        "manifestSha256": actual_manifest_sha,
-        "archiveSha256": actual_archive_sha,
-        "memberCount": len(members),
+        "groupSet": group_set,
+        "manifestSha256": primary["manifestSha256"],
+        "archiveSha256": primary["archiveSha256"],
+        **extra_result,
+        "memberCount": total_members,
         "destDir": str(dest_dir),
     }
 
@@ -1502,6 +2218,17 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Paths to partitioned `cargo nextest list --message-format json` outputs.",
     )
 
+    build_nextest_parser = subparsers.add_parser(
+        "build-nextest-archives",
+        help="Build planned cargo-nextest archives (workspace or narrowed -p) and verify parity in parallel.",
+    )
+    build_nextest_parser.add_argument("--plan-file", type=Path, required=True)
+    build_nextest_parser.add_argument("--expected-plan-hash", default=None)
+    build_nextest_parser.add_argument("--out-dir", type=Path, required=True)
+    build_nextest_parser.add_argument("--root", type=Path, default=ROOT)
+    build_nextest_parser.add_argument("--max-workers", type=int, default=None)
+    build_nextest_parser.add_argument("--github-output", type=Path, default=None)
+
     stage_parser = subparsers.add_parser(
         "stage-native-tests",
         help="Build and package native integration and container test executables with SHA-256 manifest.",
@@ -1512,6 +2239,16 @@ def _build_parser() -> argparse.ArgumentParser:
     stage_parser.add_argument("--manifest-out", type=Path, required=True)
     stage_parser.add_argument("--plan-hash", default=None)
     stage_parser.add_argument("--ci-run-id", default=None)
+    stage_parser.add_argument(
+        "--group-set",
+        choices=("all", "default", "feature-gated"),
+        default="all",
+    )
+    stage_parser.add_argument(
+        "--workspace-reuse",
+        action="store_true",
+        help="Reuse binaries already compiled by --workspace nextest build (group-set=default only).",
+    )
     stage_parser.add_argument("--github-output", type=Path, default=None)
 
     verify_native_parser = subparsers.add_parser(
@@ -1523,6 +2260,14 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_native_parser.add_argument("--manifest", type=Path, required=True)
     verify_native_parser.add_argument("--dest", type=Path, required=True)
     verify_native_parser.add_argument("--expected-manifest-sha256", required=True)
+    verify_native_parser.add_argument(
+        "--group-set",
+        choices=("all", "default", "feature-gated"),
+        default="all",
+    )
+    verify_native_parser.add_argument("--default-archive", type=Path, default=None)
+    verify_native_parser.add_argument("--default-manifest", type=Path, default=None)
+    verify_native_parser.add_argument("--expected-default-manifest-sha256", default=None)
     verify_native_parser.add_argument("--expected-plan-hash", default=None)
     verify_native_parser.add_argument("--expected-ci-run-id", default=None)
     verify_native_parser.add_argument("--reaper-src", type=Path, default=None)
@@ -1607,6 +2352,29 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, indent=2))
         return 0 if result["ok"] else 1
 
+    if args.command == "build-nextest-archives":
+        try:
+            result = build_nextest_archives(
+                plan_file=args.plan_file,
+                expected_plan_hash=args.expected_plan_hash,
+                out_dir=args.out_dir,
+                root=args.root,
+                max_workers=args.max_workers,
+            )
+        except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        if args.github_output is not None:
+            archives = result["archives"]
+            with args.github_output.open("a", encoding="utf-8") as handle:
+                handle.write(f"build_mode={result['mode']}\n")
+                handle.write(f"workspace_built={str(result['workspaceBuilt']).lower()}\n")
+                for archive_name in ("engine", "host", "runtime"):
+                    sha = archives.get(archive_name, {}).get("sha256", "")
+                    handle.write(f"{archive_name}_archive_sha256={sha}\n")
+        print(json.dumps(result, indent=2))
+        return 0
+
     if args.command == "stage-native-tests":
         try:
             result = stage_native_tests(
@@ -1616,6 +2384,8 @@ def main(argv: list[str] | None = None) -> int:
                 manifest_out=args.manifest_out,
                 plan_hash=args.plan_hash,
                 ci_run_id=args.ci_run_id or os.environ.get("GITHUB_RUN_ID"),
+                group_set=args.group_set,
+                workspace_reuse=args.workspace_reuse,
             )
         except (OSError, ValueError, RuntimeError, tarfile.TarError) as error:
             print(str(error), file=sys.stderr)
@@ -1637,6 +2407,10 @@ def main(argv: list[str] | None = None) -> int:
                 manifest_path=args.manifest,
                 dest_dir=args.dest,
                 expected_manifest_sha256=args.expected_manifest_sha256,
+                group_set=args.group_set,
+                default_archive_path=args.default_archive,
+                default_manifest_path=args.default_manifest,
+                expected_default_manifest_sha256=args.expected_default_manifest_sha256,
                 expected_plan_hash=args.expected_plan_hash,
                 expected_ci_run_id=args.expected_ci_run_id,
                 reaper_src=args.reaper_src,

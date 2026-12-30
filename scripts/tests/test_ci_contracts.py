@@ -2400,7 +2400,9 @@ class CiContracts(unittest.TestCase):
             .split("  linux:\n", 1)[0]
             .split("  container-full:\n")
         )
-        self.assertIn("needs: [plan, linux-rust-build, linux-native-schema-build]", fast)
+        self.assertIn(
+            "needs: [plan, linux-rust-build, linux-nextest-build, linux-native-schema-build]", fast
+        )
         self.assertIn("needs.plan.outputs.container_full == 'false'", fast)
         self.assertIn("needs: plan\n", full)
         self.assertIn("needs.plan.outputs.container_full == 'true'", full)
@@ -4287,12 +4289,15 @@ class CiContracts(unittest.TestCase):
         self.assertNotIn("Swatinem/rust-cache@", ci_text)
         self.assertNotIn("Swatinem/rust-cache@", gui_text)
         self.assertNotIn("Swatinem/rust-cache@", release_text)
-        # ci.yml 的 host (Linux static and lint) 改用 clippy-target-v1 缓存，其余 3 个 Linux Rust 编译作业保留 sccache。
+        # ci.yml 的 host (Linux static and lint) 改用 clippy-target-v1 缓存，其余 3 个 Linux Rust 编译作业与 gui.yml 的 2 个 Linux 作业统一使用 2300M sccache，macOS 诊断作业统一使用 1200M sccache。
         for workflow, linux_count in ((ci_text, 3), (gui_text, 2)):
-            self.assertEqual(workflow.count("SCCACHE_CACHE_SIZE=2000M"), linux_count)
-            self.assertEqual(workflow.count("SCCACHE_CACHE_SIZE=1600M"), 1)
+            self.assertEqual(workflow.count("SCCACHE_CACHE_SIZE=2300M"), linux_count)
+            self.assertEqual(workflow.count("SCCACHE_CACHE_SIZE=1200M"), 1)
             self.assertIn("prune-caches --max-bytes 8000000000 --include-closed-prs", workflow)
             self.assertIn("pull-requests: read", workflow)
+        soak_text = (ROOT / ".github/workflows/gui-daily-soak.yml").read_text()
+        self.assertIn("size=1200M", soak_text)
+        self.assertIn("size=2300M", soak_text)
 
         # 2. 不得在仓库 .cargo/config.toml 写死 mold；mold 仅限 CI Linux 作业配置
         self.assertFalse((ROOT / ".cargo/config.toml").exists())
@@ -4309,7 +4314,7 @@ class CiContracts(unittest.TestCase):
         producer = job_blocks["linux-rust-build"]
         self.assertIn("python3 scripts/ci-rust-tools.py verify-linux-mold", producer)
         self.assertIn("SCCACHE_DIR=$RUNNER_TEMP/sccache", producer)
-        self.assertIn("SCCACHE_CACHE_SIZE=2000M", producer)
+        self.assertIn("SCCACHE_CACHE_SIZE=2300M", producer)
         self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang", producer)
         self.assertIn(
             "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold", producer
@@ -4321,26 +4326,32 @@ class CiContracts(unittest.TestCase):
         core_restore = producer.split("id: core-cache-restore\n", 1)[1].split("      - ", 1)[0]
         self.assertNotIn("restore-keys:", core_restore)
 
-        # 并行 nextest 归档生产者（唯一 Linux sccache 发布者，单次 --workspace 编译切出三份 <350 MB 归档）
+        # 并行 nextest 归档与默认特性原生测试生产者（唯一 Linux sccache 发布者，按计划裁剪 -p 或保底 --workspace 并行校验分片）
         nextest_producer = job_blocks["linux-nextest-build"]
-        self.assertIn(
-            "cargo nextest archive --locked --workspace --exclude areal-runtime-exec-native",
-            nextest_producer,
-        )
-        self.assertIn("--archive-file target/ci/engine-tests.tar.zst", nextest_producer)
-        self.assertIn("--archive-file target/ci/host-tests.tar.zst", nextest_producer)
-        self.assertIn("--archive-file target/ci/runtime-tests.tar.zst", nextest_producer)
-        self.assertIn("verify-nextest-partitions", nextest_producer)
+        self.assertIn("python3 scripts/ci-rust-tools.py build-nextest-archives", nextest_producer)
+        self.assertIn("stage-native-tests", nextest_producer)
+        self.assertIn("--group-set default", nextest_producer)
+        self.assertIn("--workspace-reuse", nextest_producer)
+        self.assertIn("name: linux-native-default-tests-${{ github.run_id }}", nextest_producer)
         self.assertIn("name: linux-nextest-engine-${{ github.run_id }}", nextest_producer)
         self.assertIn("name: linux-nextest-host-${{ github.run_id }}", nextest_producer)
         self.assertIn("name: linux-nextest-runtime-${{ github.run_id }}", nextest_producer)
+        self.assertIn("nextest_need_engine", nextest_producer)
+        self.assertIn("nextest_need_host", nextest_producer)
+        self.assertIn("nextest_need_runtime", nextest_producer)
         self.assertIn("compression-level: 0", nextest_producer)
         self.assertIn("actions/cache/save@", nextest_producer)
         self.assertIn("sccache --show-stats", nextest_producer)
+        self.assertIn(
+            "Warm feature-gated schema and native-tests sccache entries on main", nextest_producer
+        )
 
         # 同一检出在归档和分片校验后直接运行文档测试，报告仍须独立上传。
         self.assertIn(
             "verify_doc_tests: ${{ steps.plan.outputs.verify_doc_tests }}", job_blocks["plan"]
+        )
+        self.assertIn(
+            "nextest_build_mode: ${{ steps.plan.outputs.nextest_build_mode }}", job_blocks["plan"]
         )
         self.assertIn(
             "needs.plan.outputs.verify_tests == 'true' || needs.plan.outputs.verify_doc_tests == 'true'",
@@ -4348,14 +4359,10 @@ class CiContracts(unittest.TestCase):
         )
         docs = "--groups verify-doc-tests --item rust-doc-tests"
         self.assertEqual(ci_text.count(docs), 1)
-        # engine 4 路、host 2 路、全工作区 7 片三归档三次 disjoint-union 校验。
-        self.assertEqual(nextest_producer.count("verify-nextest-partitions"), 3)
-        self.assertIn("host-all.json", nextest_producer)
-        self.assertIn("host-1.json", nextest_producer)
-        self.assertIn("host-2.json", nextest_producer)
         self.assertLess(
-            nextest_producer.rindex("verify-nextest-partitions"), nextest_producer.index(docs)
+            nextest_producer.index("build-nextest-archives"), nextest_producer.index(docs)
         )
+        self.assertLess(nextest_producer.index("stage-native-tests"), nextest_producer.index(docs))
         self.assertNotIn("CARGO_TARGET_DIR", nextest_producer)
         self.assertIn("--expected-plan-hash", nextest_producer)
         self.assertIn(
@@ -4373,11 +4380,12 @@ class CiContracts(unittest.TestCase):
         self.assertIn("actions/cache/save@", host_job)
         self.assertIn("github.ref == 'refs/heads/main'", host_job)
 
-        # 并行次级生产者负责预编译 schema 与 native/container 测试封包（只读 sccache）
+        # 并行次级生产者仅负责预编译 schema 与特性门控原生/容器测试封包（只读 sccache）
         native_schema_producer = job_blocks["linux-native-schema-build"]
         self.assertIn("AREAL_SCHEMA_BIN_DIR=", native_schema_producer)
         self.assertIn("--groups verify-native-schema", native_schema_producer)
         self.assertIn("stage-native-tests", native_schema_producer)
+        self.assertIn("--group-set feature-gated", native_schema_producer)
         self.assertNotIn("actions/cache/save@", native_schema_producer)
 
         # 下游零编译消费者
@@ -4395,8 +4403,15 @@ class CiContracts(unittest.TestCase):
         self.assertNotIn("sccache", integration_extended)
 
         integration = job_blocks["linux-integration"]
+        self.assertIn(
+            "needs: [plan, linux-rust-build, linux-nextest-build, linux-native-schema-build]",
+            integration,
+        )
         self.assertIn("name: linux-native-tests-${{ github.run_id }}", integration)
+        self.assertIn("name: linux-native-default-tests-${{ github.run_id }}", integration)
         self.assertIn("verify-native-tests", integration)
+        self.assertIn("--group-set feature-gated", integration)
+        self.assertIn("--default-archive target/ci/linux-native-default-tests.tar.gz", integration)
         self.assertIn(
             "AREAL_WORKGROUP_TEST_BIN: ${{ github.workspace }}/target/debug/deps/workgroup",
             integration,
@@ -4409,13 +4424,16 @@ class CiContracts(unittest.TestCase):
 
         container = job_blocks["container"]
         self.assertIn("name: linux-native-tests-${{ github.run_id }}", container)
+        self.assertIn("name: linux-native-default-tests-${{ github.run_id }}", container)
+        self.assertIn("--group-set feature-gated", container)
+        self.assertIn("--default-archive target/ci/linux-native-default-tests.tar.gz", container)
         self.assertIn("--prebuilt-tests-dir target/ci/native-tests", container)
         self.assertIn("--manifest target/ci/native-tests/container-manifest.json", container)
         self.assertNotIn("sccache", container)
 
         # macOS native 保持原生 Apple 链接器与严格 codesign 校验
         native_macos = job_blocks["native-macos"]
-        self.assertIn("SCCACHE_CACHE_SIZE=1600M", native_macos)
+        self.assertIn("SCCACHE_CACHE_SIZE=1200M", native_macos)
         self.assertNotIn("fuse-ld=mold", native_macos)
         self.assertIn("/usr/bin/codesign --verify --strict", native_macos)
         self.assertIn("sccache --show-stats", native_macos)
@@ -4514,6 +4532,64 @@ class CiContracts(unittest.TestCase):
         rt_matrix = {entry["shard"]: entry for entry in scope.rust_test_matrix(rt_pr)["include"]}
         self.assertEqual(set(rt_matrix), {"runtime"})
         self.assertEqual(rt_matrix["runtime"]["fault_matrix"], "")
+
+        # 3b. Wave 2C: nextest_build_plan 对窄范围分片按 -p 仅选活跃归档，对全量/回退/主干保底 --workspace。
+        rt_nextest = scope.nextest_build_plan(rt_pr)
+        self.assertEqual(rt_nextest["mode"], "scoped")
+        self.assertEqual(rt_nextest["archives"], ["runtime"])
+        self.assertEqual(rt_nextest["packages"], ["areal-runtime-fs"])
+        self.assertFalse(rt_nextest["needEngine"])
+        self.assertFalse(rt_nextest["needHost"])
+        self.assertTrue(rt_nextest["needRuntime"])
+
+        cli_pr = scope.build_plan(
+            ["clients/cli/src/main.rs"],
+            {"baseRevision": "base"},
+            manifest,
+            trusted_pr=True,
+            same_repo_pr=True,
+            rust_packages={"areal-cli"},
+        )
+        cli_nextest = scope.nextest_build_plan(cli_pr)
+        self.assertEqual(cli_nextest["mode"], "scoped")
+        self.assertEqual(cli_nextest["archives"], ["host"])
+        self.assertEqual(cli_nextest["selectedPackages"], ["areal-cli"])
+        self.assertEqual(cli_nextest["packages"], ["areal-host", "areal-cli"])
+        self.assertEqual(cli_nextest["faultMatrixPackages"], {"host": "areal-host"})
+        self.assertFalse(cli_nextest["needEngine"])
+        self.assertTrue(cli_nextest["needHost"])
+        self.assertFalse(cli_nextest["needRuntime"])
+
+        full_nextest = scope.nextest_build_plan(full_plan)
+        self.assertEqual(full_nextest["mode"], "workspace")
+        self.assertEqual(full_nextest["archives"], ["engine", "host", "runtime"])
+        self.assertTrue(full_nextest["needEngine"])
+        self.assertTrue(full_nextest["needHost"])
+        self.assertTrue(full_nextest["needRuntime"])
+
+        # 回退计划或非 diff 选择模式即使仅命中少量分片也必须 fail-closed 回落 --workspace。
+        fallback_narrow = dict(rt_pr, selectionFallback="comparison unavailable")
+        self.assertEqual(scope.nextest_build_plan(fallback_narrow)["mode"], "workspace")
+        non_diff_narrow = dict(rt_pr, selectionMode="conservative-full")
+        self.assertEqual(scope.nextest_build_plan(non_diff_narrow)["mode"], "workspace")
+
+        # main-cache-warm 模式不执行 verify-tests 归档，mode=none（由主干预热步骤跑全工作区 cargo test --no-run）。
+        main_warm = {
+            **full_plan,
+            "tiering": {"enabled": True, "tier": "main-cache-warm"},
+            "items": [
+                {
+                    **item,
+                    "executionTier": (
+                        "pr-push"
+                        if scope.is_main_cache_warm_item(item)
+                        else "verified-by-merge-queue"
+                    ),
+                }
+                for item in full_plan["items"]
+            ],
+        }
+        self.assertEqual(scope.nextest_build_plan(main_warm)["mode"], "none")
 
         # 4. 任一非 .rs、Cargo/toolchain/clippy 配置或跨层改动必须 fail-closed 回退到全量 make lint。
         for extra in (
