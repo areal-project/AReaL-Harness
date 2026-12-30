@@ -2,10 +2,11 @@
 # 仅在本项目 CLI 生成的 Cargo 工作区替换 AppKit 后端。
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# 本地重构建/测试共用仓库 2 槽 flock 信号量，避免多 worktree 并行编译拖垮本机；CI=true 或 AREAL_BUILD_LOCK=0 自动跳过。
+# 仅对明确无缓存的原生重构建入口加仓库 2 槽 flock；build / test 的 Cargo 锁下沉到 nsh-cargo 缓存未命中路径，
+# 避免纯 TSX / 缓存命中测试跨 worktree 串行排队；CI=true 或 AREAL_BUILD_LOCK=0 自动跳过。
 if [[ "${_AREAL_BUILD_LOCK_HELD:-0}" != "1" ]] && [[ -f "../../scripts/local-cargo.py" ]]; then
   case "${1:-}" in
-    build|test|build-macos-backend)
+    build-macos-backend)
       exec python3 "../../scripts/local-cargo.py" --lock-exec -- bash "$PWD/scripts/nsh.sh" "$@"
       ;;
   esac
@@ -266,10 +267,37 @@ if [[ "$(uname)" == Darwin ]]; then
       done
     fi
 
+    local cargo_home="${CARGO_HOME:-${HOME:+$HOME/.cargo}}"
+    local shared_target=""
+    if [[ -n "$cargo_home" ]]; then
+      shared_target="$cargo_home/nsh-target"
+    fi
     if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
-      local cargo_home="${CARGO_HOME:-${HOME:+$HOME/.cargo}}"
-      if [[ -n "$cargo_home" ]]; then
-        export CARGO_TARGET_DIR="$cargo_home/nsh-target"
+      if [[ -n "$shared_target" ]]; then
+        export CARGO_TARGET_DIR="$shared_target"
+      fi
+    elif [[ "${AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR:-0}" != "1" ]] \
+      && [[ -z "${NSH_BUILD_RECORD:-}" ]] \
+      && [[ -z "${NSH_TEST_RECORD:-}" ]] \
+      && [[ -z "${AREAL_NSH_PACK_NATIVE:-}" ]]; then
+      local norm_target="${CARGO_TARGET_DIR%/}"
+      local norm_shared="${shared_target%/}"
+      local is_private_tmp=0
+      if [[ -z "$norm_shared" || "$norm_target" != "$norm_shared" ]]; then
+        local check_target="${norm_target#/private}"
+        case "$check_target" in
+          /tmp|/tmp/*|/var/tmp|/var/tmp/*|/var/folders|/var/folders/*)
+            is_private_tmp=1
+            ;;
+        esac
+      fi
+      if [[ "$is_private_tmp" -eq 1 ]]; then
+        if [[ -z "$shared_target" ]]; then
+          echo "[nsh.sh] ERROR: refusing private temp CARGO_TARGET_DIR ($CARGO_TARGET_DIR); set AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR=1 for isolated unit tests." >&2
+          exit 1
+        fi
+        echo "[nsh.sh] WARN: overriding private temp CARGO_TARGET_DIR ($CARGO_TARGET_DIR) with shared $shared_target to preserve cross-worktree cache (set AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR=1 for isolated unit tests)." >&2
+        export CARGO_TARGET_DIR="$shared_target"
       fi
     fi
   }
@@ -298,7 +326,11 @@ print(cores, platform)'
 fi
 # 工作区全量测试按引擎分流。屏幕几何和截图断言必须使用无前台窗口的 macOS 后端。
 if [[ "$#" == 2 && "$1" == test && "$2" == . ]]; then
-  cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml
+  if [[ "${_AREAL_BUILD_LOCK_HELD:-0}" != "1" ]] && [[ -f "../../scripts/local-cargo.py" ]]; then
+    python3 "../../scripts/local-cargo.py" --lock-exec -- cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml
+  else
+    cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml
+  fi
   shopt -s nullglob
   nsh test *.test.ts *.test.tsx tests/*.test.ts tests/*.test.tsx
   mkdir -p .nsh/visual/item204-{s1,s2,s3,s4,s5a,s5b}-capture
