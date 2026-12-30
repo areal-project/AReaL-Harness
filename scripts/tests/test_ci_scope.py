@@ -376,3 +376,111 @@ class JourneySelection(unittest.TestCase):
                             platform=platform,
                         )
                         self.assertEqual(report["status"], "passed")
+
+    def test_queue_proof_accepts_headgreen_admin_bypass_and_unknown_bypass_for_linux(self):
+        def make_rules(strategy="HEADGREEN"):
+            entries = [
+                {"type": "pull_request"},
+                {"type": "deletion"},
+                {"type": "non_fast_forward"},
+                {"type": "merge_queue", "parameters": {"grouping_strategy": strategy}},
+                {
+                    "type": "required_status_checks",
+                    "parameters": {
+                        "required_status_checks": [
+                            {"context": name, "integration_id": 15368}
+                            for name in sorted(scope.QUEUE_REQUIRED_CHECKS)
+                        ]
+                    },
+                },
+            ]
+            return [
+                {
+                    **entry,
+                    "ruleset_source_type": "Repository",
+                    "ruleset_source": "owner/repo",
+                    "ruleset_id": 29554267,
+                }
+                for entry in entries
+            ]
+
+        _SENTINEL = object()
+
+        def make_detail(rules, bypass_actors=_SENTINEL):
+            detail = {
+                "id": 29554267,
+                "source_type": "Repository",
+                "source": "owner/repo",
+                "target": "branch",
+                "enforcement": "active",
+                "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
+                "rules": [
+                    {k: v for k, v in r.items() if k in ("type", "parameters")} for r in rules
+                ],
+            }
+            if bypass_actors is not _SENTINEL:
+                detail["bypass_actors"] = bypass_actors
+            return detail
+
+        for strategy in ("ALLGREEN", "HEADGREEN"):
+            rules = make_rules(strategy)
+            raw = json.dumps(rules)
+            # 1. 可见且仅包含仓库管理员（RepositoryRole actor_id=5）-> 双模式均通过。
+            admin_detail = json.dumps(
+                make_detail(
+                    rules,
+                    [{"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always"}],
+                )
+            )
+            admin_proof = scope.queue_proof("owner/repo", raw, admin_detail)
+            self.assertEqual(admin_proof["reason"], "verified")
+            self.assertTrue(admin_proof["bypassActorsPresent"])
+            self.assertTrue(admin_proof["trustedAdminBypassOnly"])
+            self.assertTrue(scope.verified_queue(admin_proof))
+            self.assertTrue(scope.verified_queue(admin_proof, allow_unknown_bypass=True))
+
+            # 2. 只读 GITHUB_TOKEN 不返回 bypass_actors（bypassVisibility=unknown）-> Linux 分层/瘦身允许，严格模式保持拒绝。
+            unknown_detail = json.dumps(make_detail(rules))
+            unknown_proof = scope.queue_proof("owner/repo", raw, unknown_detail)
+            self.assertEqual(unknown_proof["reason"], "bypass-not-visible")
+            self.assertEqual(unknown_proof["bypassVisibility"], "unknown")
+            self.assertIsNone(unknown_proof["bypassActorsPresent"])
+            self.assertTrue(unknown_proof.get("rulesHash"))
+            self.assertFalse(scope.verified_queue(unknown_proof))
+            self.assertTrue(scope.verified_queue(unknown_proof, allow_unknown_bypass=True))
+
+        # 3. 任何非管理员绕过主体均必须 fail-closed（包括混合列表、非 5 角色、bool、Team/App/DeployKey）。
+        rules = make_rules("HEADGREEN")
+        raw = json.dumps(rules)
+        for bad_actors in (
+            [{"actor_type": "RepositoryRole", "actor_id": 4, "bypass_mode": "always"}],
+            [{"actor_type": "RepositoryRole", "actor_id": True, "bypass_mode": "always"}],
+            [{"actor_type": "Team", "actor_id": 5, "bypass_mode": "always"}],
+            [{"actor_type": "Integration", "actor_id": 5, "bypass_mode": "always"}],
+            [{"actor_type": "DeployKey", "actor_id": 5, "bypass_mode": "always"}],
+            [{"actor_type": "OrganizationAdmin", "actor_id": 1, "bypass_mode": "always"}],
+            [
+                {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always"},
+                {"actor_type": "Team", "actor_id": 9, "bypass_mode": "pull_request"},
+            ],
+            [{}],
+        ):
+            with self.subTest(bad_actors=bad_actors):
+                detail = json.dumps(make_detail(rules, bad_actors))
+                proof = scope.queue_proof("owner/repo", raw, detail)
+                self.assertEqual(proof["reason"], "bypass-actors-present")
+                self.assertFalse(proof["trustedAdminBypassOnly"])
+                self.assertNotIn("rulesHash", proof)
+                self.assertFalse(scope.verified_queue(proof))
+                self.assertFalse(scope.verified_queue(proof, allow_unknown_bypass=True))
+
+        # 4. 未知/缺失 grouping_strategy 即使 rules 与 detail 一致也必须 fail-closed。
+        for bad_strategy in ("UNKNOWN", "", None):
+            bad_rules = make_rules(bad_strategy)
+            bad_detail = make_detail(
+                bad_rules,
+                [{"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always"}],
+            )
+            proof = scope.queue_proof("owner/repo", json.dumps(bad_rules), json.dumps(bad_detail))
+            self.assertEqual(proof["reason"], "required-rules-missing")
+            self.assertFalse(scope.verified_queue(proof, allow_unknown_bypass=True))

@@ -70,19 +70,45 @@ def tiering_permitted(plan, event_name=None):
         or plan.get("selectionFallback")
         or plan.get("selectionMode") != "diff"
         or plan.get("fallbackPaths")
+        or event_name != "pull_request"
     ):
         return False
     paths = plan["paths"]
     affected = scope.impact(paths)
-    if (
-        event_name != "pull_request"
-        or not scope.verified_queue(tiering.get("governanceProof"))
-        or not scope.eligible_for_all_macos(paths, affected)
+    tier = tiering.get("tier")
+    if tier == "pr-linux":
+        pr_info = plan.get("source", {}).get("prComparison") or {}
+        if (
+            pr_info.get("fallbackReason")
+            or pr_info.get("sameRepoHead") is not True
+            or not scope.verified_queue(tiering.get("governanceProof"), allow_unknown_bypass=True)
+            or scope.linux_tiering_blocker(paths, affected) is not None
+        ):
+            return False
+        expected_deferred = [item for item in plan["items"] if scope.is_linux_deferred_item(item)]
+        if not expected_deferred:
+            return False
+        expected_groups = sorted({item["group"] for item in expected_deferred})
+        expected_item_ids = sorted(
+            item["id"] for item in expected_deferred if item["id"] in scope.DEFERRED_LINUX_ITEM_IDS
+        )
+        recorded_item_ids = tiering.get("deferredItems", [])
+        return (
+            tiering.get("deferredGroups") == expected_groups
+            and recorded_item_ids == expected_item_ids
+            and all(
+                item.get("executionTier")
+                == ("merge-queue" if scope.is_linux_deferred_item(item) else "pr-push")
+                for item in plan["items"]
+            )
+        )
+    if not scope.verified_queue(tiering.get("governanceProof")) or not scope.eligible_for_all_macos(
+        paths, affected
     ):
         return False
-    if tiering.get("tier") == "pr-all-macos":
+    if tier == "pr-all-macos":
         allowed = scope.ALL_MACOS_GROUPS
-    elif tiering.get("tier") == "pr-fast-renderer":
+    elif tier == "pr-fast-renderer":
         if not affected["code"] or not all(
             scope.is_fast_renderer_path(path) for path in affected["code"]
         ):
@@ -96,25 +122,52 @@ def tiering_permitted(plan, event_name=None):
     )
 
 
+def slim_main_push_permitted(plan, event_name=None):
+    tiering = plan.get("tiering") or {}
+    if (
+        event_name != "push"
+        or not tiering.get("enabled")
+        or tiering.get("tier") != "main-cache-warm"
+        or tiering.get("ref") != "refs/heads/main"
+        or plan.get("selectionFallback")
+        or plan.get("selectionMode") != "diff"
+        or plan.get("fallbackPaths")
+        or scope.impact(plan["paths"])["unknown"]
+        or not scope.verified_queue(tiering.get("governanceProof"), allow_unknown_bypass=True)
+    ):
+        return False
+    return all(
+        item.get("executionTier")
+        == ("pr-push" if scope.is_main_cache_warm_item(item) else "verified-by-merge-queue")
+        for item in plan["items"]
+    )
+
+
 def validate(plan, reports, groups, ci_run=None, platform=None, *, event_name=None):
     expected = {
         item["id"]: item
         for item in plan["items"]
         if item["group"] in groups and (platform is None or platform in item["platforms"])
     }
-    pr_push_expected = {
-        name: item
-        for name, item in expected.items()
-        if item.get("executionTier", "pr-push") != "merge-queue"
-    }
     deferred_expected = {
         name: item for name, item in expected.items() if item.get("executionTier") == "merge-queue"
     }
+    verified_mq_expected = {
+        name: item
+        for name, item in expected.items()
+        if item.get("executionTier") == "verified-by-merge-queue"
+    }
     allow_deferred = tiering_permitted(plan, event_name=event_name)
+    allow_slim_main = slim_main_push_permitted(plan, event_name=event_name)
     failures = []
     if deferred_expected and not allow_deferred:
         failures.append(
             "deferred merge-queue checks are forbidden: " + ", ".join(sorted(deferred_expected))
+        )
+    if verified_mq_expected and not allow_slim_main:
+        failures.append(
+            "verified-by-merge-queue checks are forbidden: "
+            + ", ".join(sorted(verified_mq_expected))
         )
     actual = {}
     attempts = {}
@@ -163,6 +216,12 @@ def validate(plan, reports, groups, ci_run=None, platform=None, *, event_name=No
                         f"deferred check {name} reported unexpected status {result.get('status')!r}"
                     )
                 continue
+            if name in verified_mq_expected and allow_slim_main:
+                if result.get("status") != "verified-by-merge-queue":
+                    failures.append(
+                        f"verified-by-merge-queue check {name} reported unexpected status {result.get('status')!r}"
+                    )
+                continue
             if result.get("status") == "blocked":
                 reason = result.get("reason")
                 suffix = f" (blocked: {reason})" if reason else " (blocked)"
@@ -189,7 +248,14 @@ def validate(plan, reports, groups, ci_run=None, platform=None, *, event_name=No
                 failures.append(
                     "macOS consumer mixes attempts: " + ", ".join(item["id"] for item in batch)
                 )
-    required_for_run = pr_push_expected if allow_deferred else expected
+    required_for_run = {
+        name: item
+        for name, item in expected.items()
+        if not (
+            (name in deferred_expected and allow_deferred)
+            or (name in verified_mq_expected and allow_slim_main)
+        )
+    }
     failures.extend(
         "missing required check " + name for name in sorted(set(required_for_run) - set(actual))
     )
@@ -199,7 +265,12 @@ def validate(plan, reports, groups, ci_run=None, platform=None, *, event_name=No
 def validate_jobs(plan, workflow, needs, *, event_name=None):
     failures = []
     allow_deferred = tiering_permitted(plan, event_name=event_name)
-    linux_only = plan.get("tiering", {}).get("tier") == "local-macos"
+    allow_slim_main = slim_main_push_permitted(plan, event_name=event_name)
+    linux_only = plan.get("tiering", {}).get("tier") in {
+        "local-macos",
+        "pr-linux",
+        "main-cache-warm",
+    }
     for job, groups in scope.JOB_GROUPS[workflow].items():
         if job not in needs:
             failures.append("missing required job " + job)
@@ -207,20 +278,29 @@ def validate_jobs(plan, workflow, needs, *, event_name=None):
         if groups is None:
             needed = True
             deferred = False
+            verified_mq = False
         else:
             matching_items = [item for item in plan["items"] if item["group"] in groups]
             active_items = [
-                item
-                for item in matching_items
-                if item.get("executionTier", "pr-push") != "merge-queue"
+                item for item in matching_items if item.get("executionTier", "pr-push") == "pr-push"
             ]
             deferred_items = [
                 item for item in matching_items if item.get("executionTier") == "merge-queue"
             ]
+            verified_mq_items = [
+                item
+                for item in matching_items
+                if item.get("executionTier") == "verified-by-merge-queue"
+            ]
             needed = bool(active_items)
             deferred = bool(deferred_items) and not active_items
+            verified_mq = bool(verified_mq_items) and not active_items
         value = needs[job].get("result")
-        if job in {"container", "container-full"}:
+        if deferred and not allow_deferred:
+            failures.append(f"job {job}: deferred to merge-queue is forbidden (result={value})")
+        elif verified_mq and not allow_slim_main:
+            failures.append(f"job {job}: verified-by-merge-queue is forbidden (result={value})")
+        elif job in {"container", "container-full"}:
             full = scope.plan_requires_full_container(plan, event_name)
             selected = needed and (job == "container-full") == full
             if not scope.require_result(selected, value):
@@ -229,11 +309,14 @@ def validate_jobs(plan, workflow, needs, *, event_name=None):
             if needed or value != "skipped":
                 failures.append(f"job {job}: {value}; expected skipped and absent from CI plan")
         elif deferred:
-            if not allow_deferred:
-                failures.append(f"job {job}: deferred to merge-queue is forbidden (result={value})")
-            elif value != "skipped":
+            if value != "skipped":
                 failures.append(
                     f"job {job}: {value}; expected skipped because deferred to merge-queue"
+                )
+        elif verified_mq:
+            if value != "skipped":
+                failures.append(
+                    f"job {job}: {value}; expected skipped because verified-by-merge-queue"
                 )
         elif value != "success" and (needed or value != "skipped"):
             failures.append(f"job {job}: {value}; applicable={needed}")
@@ -246,6 +329,7 @@ def write_step_summary(workflow, payload):
         return
     tiering = payload.get("tiering") or {}
     deferred = payload.get("deferredToMergeQueue") or []
+    verified_mq = payload.get("verifiedByMergeQueue") or []
     lines = [
         f"## {workflow.upper()} gate summary",
         "",
@@ -254,7 +338,9 @@ def write_step_summary(workflow, payload):
         f"- **Tier**: `{tiering.get('tier', 'full-native')}` (`enabled={str(bool(tiering.get('enabled'))).lower()}`)",
         "",
     ]
-    if tiering.get("tier") == "local-macos":
+    if tiering.get("tier") in {"local-macos", "pr-linux", "main-cache-warm"} and payload.get(
+        "localMacOS"
+    ):
         lines.extend(["### macOS pending local pre-release verification (not run in CI)", ""])
         lines.extend(f"- `{name}`" for name in payload["localMacOS"])
         lines.append("Also run strict codesign, desktop soak and NSH on the release candidate.")
@@ -268,12 +354,25 @@ def write_step_summary(workflow, payload):
         )
     lines.extend(["", "### deferredToMergeQueue", ""])
     if deferred:
-        lines.append("These macOS checks remain mandatory on `merge_group`.")
+        surface = "Linux" if tiering.get("tier") == "pr-linux" else "macOS"
+        lines.append(f"These {surface} checks remain mandatory on `merge_group`.")
         lines.append("")
         for entry in deferred:
             lines.append(f"- `{entry['id']}` (group `{entry['group']}`) — `{entry['status']}`")
     else:
         lines.append("- None (`[]`)")
+    if verified_mq:
+        lines.extend(
+            [
+                "",
+                "### verifiedByMergeQueue (cache-warm-only `push(main)`)",
+                "",
+                "These consumer checks already passed in `merge_group` before landing on `main`; daily `schedule` runs full verification.",
+                "",
+            ]
+        )
+        for entry in verified_mq:
+            lines.append(f"- `{entry['id']}` (group `{entry['group']}`) — `{entry['status']}`")
     if payload["failures"]:
         lines.extend(["", "### Failures", ""])
         for message in payload["failures"]:
@@ -301,6 +400,16 @@ def main():
         action="store_true",
         help="Recheck live main queue rules before accepting deferred native checks",
     )
+    parser.add_argument(
+        "--merge-queue-linux-tiering",
+        action="store_true",
+        help="Recheck live main queue rules before accepting deferred Linux PR checks",
+    )
+    parser.add_argument(
+        "--slim-main-push",
+        action="store_true",
+        help="Recheck live main queue rules before accepting cache-warm-only push(main) mode",
+    )
     parser.add_argument("--reports", type=Path, default=ROOT / "target/ci/checks")
     args = parser.parse_args()
     if args.workflow == "release":
@@ -321,9 +430,17 @@ def main():
         raise ValueError("a declared workflow gate is required")
     event_name = os.environ.get("GITHUB_EVENT_NAME") or ""
     extra_failures = []
-    if (args.merge_queue_tiering or args.merge_queue_all_macos) and event_name != "pull_request":
+    if (
+        args.merge_queue_tiering or args.merge_queue_all_macos or args.merge_queue_linux_tiering
+    ) and event_name != "pull_request":
         extra_failures.append(
             f"merge-queue tiering is forbidden on {event_name or 'non-pull_request'} event"
+        )
+    if args.slim_main_push and (
+        event_name != "push" or os.environ.get("GITHUB_REF") != "refs/heads/main"
+    ):
+        extra_failures.append(
+            f"main cache-warm mode is forbidden on {event_name or 'non-push'} ({os.environ.get('GITHUB_REF') or 'unknown-ref'})"
         )
     plan = scope.repository_plan(
         ROOT,
@@ -331,9 +448,15 @@ def main():
         local_macos=args.local_macos,
         merge_queue_tiering=args.merge_queue_tiering,
         merge_queue_all_macos=args.merge_queue_all_macos,
+        merge_queue_linux_tiering=args.merge_queue_linux_tiering,
+        slim_main_push=args.slim_main_push,
     )
     if args.merge_queue_all_macos and plan["tiering"]["tier"] != "pr-all-macos":
         extra_failures.append("all-macOS deferral lost its eligibility or live queue proof")
+    if args.merge_queue_linux_tiering and plan["tiering"]["tier"] != "pr-linux":
+        extra_failures.append("Linux PR tiering lost its eligibility or live queue proof")
+    if args.slim_main_push and plan["tiering"]["tier"] != "main-cache-warm":
+        extra_failures.append("main cache-warm mode lost its eligibility or live queue proof")
     if args.merge_queue_tiering and not plan["tiering"]["enabled"]:
         extra_failures.append("renderer deferral lost its eligibility or live queue proof")
     identity = evidence.current_identity(plan)
@@ -392,12 +515,16 @@ def main():
         failures.append(str(error))
         journeys = []
     deferred_items = evidence.deferred_items(plan, scope.WORKFLOW_GROUPS[args.workflow])
+    verified_mq_items = evidence.verified_by_merge_queue_items(
+        plan, scope.WORKFLOW_GROUPS[args.workflow]
+    )
     payload = {
         "planHash": plan["planHash"],
         "tiering": plan.get("tiering")
         or {"enabled": False, "tier": "full-native", "deferredGroups": []},
         "prComparison": plan["source"].get("prComparison"),
         "deferredToMergeQueue": deferred_items,
+        "verifiedByMergeQueue": verified_mq_items,
         "localMacOS": plan.get("localMacOS", []),
         "failures": failures,
         "passed": not failures,
