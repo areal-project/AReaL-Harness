@@ -65,14 +65,21 @@ function buildCssVars(surfacePalette, tokens) {
   };
 }
 
-export async function syncNshTokens({ check = false, repoRoot = DEFAULT_REPO_ROOT } = {}) {
+export async function syncNshTokens({
+  check = false,
+  repoRoot = DEFAULT_REPO_ROOT,
+  exportNshTokens: providedExportNshTokens,
+} = {}) {
   const paths = resolveTokenPaths(repoRoot);
-  if (!existsSync(paths.uiTokensExport)) {
-    throw new Error(
-      `Missing ${fileURLToPath(paths.uiTokensExport)}; run "pnpm --dir clients/gui --filter @areal/ui-tokens build" first`,
-    );
+  let exportNshTokens = providedExportNshTokens;
+  if (!exportNshTokens) {
+    if (!existsSync(paths.uiTokensExport)) {
+      throw new Error(
+        `Missing ${fileURLToPath(paths.uiTokensExport)}; run "pnpm --dir clients/gui --filter @areal/ui-tokens build" first`,
+      );
+    }
+    ({ exportNshTokens } = await import(paths.uiTokensExport.href));
   }
-  const { exportNshTokens } = await import(paths.uiTokensExport.href);
 
   async function sync(file, content) {
     const url = new URL(file, paths.nshRoot);
