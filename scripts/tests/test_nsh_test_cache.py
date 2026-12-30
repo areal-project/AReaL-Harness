@@ -727,6 +727,77 @@ if sub in ("build", "rustc"):
         }
         self.assertEqual(len(cached_shas), 2, "Key A and Key B must store distinct binaries")
 
+    def test_cross_root_concurrent_hit_does_not_overwrite_and_poison_in_progress_miss(self):
+        pkg = "nsh-app-areal-nsh-native-e9ecc04b-describe"
+        exe_path = self.shared_target / "debug" / pkg
+        cache_b = self.tmp / "cache-b"
+
+        # 1) Warm Key A into cache A targeting shared CARGO_TARGET_DIR.
+        res_a1 = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            env_extra={"RUSTFLAGS": "-Cdebug-assertions=yes", "TEST_BUILD_NONCE": "keyA"},
+        )
+        self.assertEqual(res_a1.returncode, 0, res_a1.stderr)
+        self.assertEqual(len(self._cargo_calls()), 1)
+
+        # 2) Start Key B (cold miss) using a DIFFERENT cache root (cache_b) against the SAME
+        #    CARGO_TARGET_DIR; pause after fake Cargo writes Key B's binary.
+        sig_written = self.tmp / "b-cross-root-written.sig"
+        go_resume = self.tmp / "b-cross-root-resume.go"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fut_b = pool.submit(
+                self._run_nsh_cargo,
+                self.wt_b,
+                package=pkg,
+                env_extra={
+                    "AREAL_NSH_TEST_CACHE_DIR": str(cache_b),
+                    "RUSTFLAGS": "-Cdebug-assertions=no",
+                    "TEST_BUILD_NONCE": "keyB",
+                    "TEST_CARGO_AFTER_WRITE_SIGNAL": str(sig_written),
+                    "TEST_CARGO_AFTER_WRITE_WAIT": str(go_resume),
+                },
+            )
+            deadline = time.monotonic() + 10.0
+            while not sig_written.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(sig_written.exists(), "Key B cargo never reached post-write pause")
+
+            # 3) Concurrent Key A hit from cache A MUST serialize on the target-dir lock.
+            fut_a = pool.submit(
+                self._run_nsh_cargo,
+                self.wt_a,
+                package=pkg,
+                env_extra={"RUSTFLAGS": "-Cdebug-assertions=yes", "TEST_BUILD_NONCE": "keyA-hit"},
+            )
+            time.sleep(0.2)
+            go_resume.write_text("go\n", encoding="utf-8")
+
+            res_b1 = fut_b.result(timeout=20)
+            res_a2 = fut_a.result(timeout=20)
+
+        self.assertEqual(res_b1.returncode, 0, res_b1.stderr)
+        self.assertEqual(res_a2.returncode, 0, res_a2.stderr)
+        self.assertEqual(len(self._cargo_calls()), 2)
+
+        # 4) Subsequent Key B hit from cache B MUST materialize Key B (zero cross-key poisoning).
+        res_b2 = self._run_nsh_cargo(
+            self.wt_b,
+            package=pkg,
+            env_extra={
+                "AREAL_NSH_TEST_CACHE_DIR": str(cache_b),
+                "RUSTFLAGS": "-Cdebug-assertions=no",
+                "TEST_BUILD_NONCE": "keyB-hit",
+            },
+        )
+        self.assertEqual(res_b2.returncode, 0, res_b2.stderr)
+        self.assertEqual(len(self._cargo_calls()), 2)
+        b_out = self._run_built_exe(exe_path)
+        self.assertIn("nonce=keyB", b_out, f"Key B cache entry was poisoned across roots: {b_out}")
+        self.assertIn("rf=-Cdebug-assertions=no", b_out)
+        dest_locks = list(self.shared_target.glob(".nsh-test-cache-dest-*.lock"))
+        self.assertEqual(len(dest_locks), 1, f"expected target-dir dest lock, found {dest_locks}")
+
     def test_source_and_lockfile_mutations_during_miss_do_not_poison_original_key(self):
         pkg = "nsh-app-areal-nsh-native-e9ecc04b-describe"
         exe_path = self.shared_target / "debug" / pkg
@@ -873,6 +944,30 @@ if sub in ("build", "rustc"):
         self.assertEqual(
             len(self._cargo_calls()), 8, "edited --config file content must invalidate cache"
         )
+
+    def test_cargo_config_include_bypasses_cache_fail_closed(self):
+        pkg = "nsh-app-areal-nsh-native-e9ecc04b-describe"
+        self.cargo_home.mkdir(parents=True, exist_ok=True)
+        (self.cargo_home / "flags.toml").write_text(
+            '[build]\nrustflags = ["-Cdebug-assertions=yes"]\n', encoding="utf-8"
+        )
+        (self.cargo_home / "config.toml").write_text('include = ["flags.toml"]\n', encoding="utf-8")
+
+        res1 = self._run_nsh_cargo(self.wt_a, package=pkg)
+        self.assertEqual(res1.returncode, 0, res1.stderr)
+        self.assertIn("bypassing cache", res1.stderr)
+        self.assertIn("include", res1.stderr)
+        self.assertEqual(len(self._cargo_calls()), 1)
+
+        res2 = self._run_nsh_cargo(self.wt_a, package=pkg)
+        self.assertEqual(res2.returncode, 0, res2.stderr)
+        self.assertIn("bypassing cache", res2.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()),
+            2,
+            "config with top-level include must bypass cache on every invocation",
+        )
+        self.assertFalse((self.cache_dir / pkg).exists())
 
     def test_private_tmp_target_dir_blocked_in_nsh_cargo_and_overridden_in_nsh_sh(self):
         private_tmp = "/tmp/areal-private-nsh-target-test"

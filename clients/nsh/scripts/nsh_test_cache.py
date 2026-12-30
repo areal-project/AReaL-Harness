@@ -21,6 +21,11 @@ import time
 import uuid
 
 try:
+    import tomllib
+except ImportError:  # pragma: no cover
+    tomllib = None
+
+try:
     import fcntl
 except ImportError:  # pragma: no cover
     fcntl = None
@@ -447,6 +452,17 @@ def _collect_external_path_deps(
     return results
 
 
+def _reject_cargo_config_include(text: str, source: str) -> None:
+    if tomllib is None:
+        raise UnsafeInputError(f"cannot inspect cargo config includes without tomllib: {source}")
+    try:
+        parsed = tomllib.loads(text)
+    except Exception as exc:
+        raise UnsafeInputError(f"unparseable cargo config TOML ({source}): {exc}") from exc
+    if "include" in parsed:
+        raise UnsafeInputError(f"cargo config uses unsupported 'include' directive: {source}")
+
+
 def _hash_config_file(
     path: Path,
     replacements: list[tuple[str, str]],
@@ -461,8 +477,9 @@ def _hash_config_file(
     raw = path.read_bytes()
     try:
         text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return _sha256_bytes(raw)
+    except UnicodeDecodeError as exc:
+        raise UnsafeInputError(f"non-utf8 cargo config file: {path}") from exc
+    _reject_cargo_config_include(text, str(path))
     return _sha256_bytes(_normalize_text(text, replacements).encode("utf-8"))
 
 
@@ -498,9 +515,7 @@ def _collect_cargo_configs(
     if repo_root is not None:
         covered_dirs.add(repo_root.resolve())
 
-    for parent in workspace.resolve().parents:
-        if parent in covered_dirs:
-            continue
+    for parent in (workspace.resolve(), *workspace.resolve().parents):
         dot_cargo = parent / ".cargo"
         if dot_cargo.is_symlink():
             raise UnsafeInputError(f"symlink ancestor .cargo directory: {dot_cargo}")
@@ -517,7 +532,8 @@ def _collect_cargo_configs(
                 continue
             seen.add(resolved)
             cfg_sha = _hash_config_file(cand, replacements, stat_tracker)
-            rows.append([f"ancestor:{fname}", cfg_sha])
+            if parent not in covered_dirs:
+                rows.append([f"ancestor:{fname}", cfg_sha])
 
     return rows
 
@@ -542,6 +558,7 @@ def _collect_extra_configs(
         elif "=" not in raw_cfg:
             raise UnsafeInputError(f"missing or non-file --config path: {raw_cfg}")
         else:
+            _reject_cargo_config_include(raw_cfg, f"--config {raw_cfg}")
             rows.append(["inline", _normalize_text(raw_cfg, replacements)])
     return rows
 
@@ -761,16 +778,20 @@ def _open_lock_fd(path: Path) -> int:
 
 
 @contextmanager
-def _dest_flock(pkg_dir: Path, expected: Path) -> Iterator[None]:
-    """Serialize all hit materializers and miss builders targeting the same output binary path."""
-    pkg_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if pkg_dir.is_symlink() or not pkg_dir.is_dir():
-        raise UnsafeInputError(f"unsafe cache directory: {pkg_dir}")
+def _dest_flock(target_dir: Path, expected: Path) -> Iterator[None]:
+    """Serialize all hit materializers and miss builders targeting the same output binary path.
+
+    Anchored in the resolved destination target directory (NOT cache_root) so processes using
+    different AREAL_NSH_TEST_CACHE_DIR roots against one CARGO_TARGET_DIR serialize cleanly.
+    """
+    target_dir.mkdir(parents=True, exist_ok=True)
+    if target_dir.is_symlink() or not target_dir.is_dir():
+        raise UnsafeInputError(f"unsafe target directory: {target_dir}")
     if fcntl is None:
         yield
         return
     dest_key = _sha256_bytes(str(expected.resolve()).encode("utf-8"))[:32]
-    fd = _open_lock_fd(pkg_dir / f".dest-{dest_key}.lock")
+    fd = _open_lock_fd(target_dir / f".nsh-test-cache-dest-{dest_key}.lock")
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
@@ -1282,7 +1303,7 @@ def run_cached_build(
     # Phase 1: Lock-free-of-build-slot fast check under strict Dest -> Key ordering.
     # Holding _dest_flock prevents a concurrent hit from clobbering an in-progress miss on
     # the same target/profile/package path before that miss captures & publishes its binary.
-    with _dest_flock(pkg_dir, expected):
+    with _dest_flock(target_dir, expected):
         with _key_flock(pkg_dir, digest):
             if entry.exists() or entry.is_symlink():
                 ready = _verify_ready_entry(entry, digest, parsed)
@@ -1307,7 +1328,7 @@ def run_cached_build(
 
     # Phase 2: Cache MISS — strict global lock order: Slot -> Dest -> Key.
     with acquire_local_cargo_slot(nsh_root, env):
-        with _dest_flock(pkg_dir, expected):
+        with _dest_flock(target_dir, expected):
             # Recompute full input digest + stat snapshot AFTER acquiring slot & destination lock.
             try:
                 digest, pre_snapshot = _compute_cache_state(
