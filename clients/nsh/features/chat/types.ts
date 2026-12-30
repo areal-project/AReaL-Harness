@@ -39,9 +39,7 @@ export type SessionCapabilities = {
   canAnswerTask?: boolean;
   canStopTaskRun?: boolean;
   canManage?: boolean;
-  canSurfaceBootstrap?: boolean;
-  canSurfaceV2?: boolean;
-  canSettingsReadOnlyBootstrap?: boolean;
+  canReadOnlySettings?: boolean;
   canChooseProjectlessDirectory?: boolean;
   unavailableFeatures?: readonly string[];
   canWatchSide?: boolean;
@@ -183,57 +181,6 @@ export type SideRecoverResult = {
   accepted?: boolean;
   message?: string;
   cleanupConfirmed?: boolean;
-};
-
-export type ModeASurfaceKind = "settings" | "tasks" | "trajectory";
-
-export type SurfaceMintParams = {
-  pageOrigin?: string;
-  windowInstanceId: string;
-  committedDocumentGeneration: number;
-  surface: ModeASurfaceKind;
-  readOnly?: boolean;
-  projectId?: string;
-  threadId?: string;
-};
-
-export type SurfaceMintResult = {
-  bootstrapGrant: string;
-  expiresAt: number;
-};
-
-export type SurfaceRedeemParams = {
-  windowInstanceId: string;
-  committedDocumentGeneration: number;
-  bootstrapGrant: string;
-};
-
-export type SurfaceRedeemResult = {
-  pageOrigin?: string;
-  surfaceProtocol?: "surface-v1" | "surface-v2";
-  version: 1;
-  hostId: string;
-  generation: string;
-  origin: string;
-  websocketUrl: string;
-  expiresAt: number;
-  preferredSourceId?: string;
-  scopedWsTicket: string;
-};
-
-export type SurfaceRevokeParams = {
-  windowInstanceId: string;
-  committedDocumentGeneration: number;
-};
-
-export type SurfaceRevokeResult = {
-  revoked: boolean;
-};
-
-export type SurfaceBootstrapClient = {
-  mint(params: SurfaceMintParams, expectedConnectionId: string): Promise<SurfaceMintResult>;
-  redeem(params: SurfaceRedeemParams, expectedConnectionId: string): Promise<SurfaceRedeemResult>;
-  revoke(params: SurfaceRevokeParams, expectedConnectionId: string): Promise<SurfaceRevokeResult>;
 };
 
 export type ContentPart = {
@@ -563,7 +510,6 @@ export type ShellHostAdapter = ChatHostAdapter & Partial<TrajectoryReads> & {
   httpOrigin?(): string | null;
   connectionIdentity?(): { connectionId: string; generation: string } | null;
   liveServiceGeneration?(projectId: string): string | null;
-  surfaceBootstrap?: SurfaceBootstrapClient;
   readTaskQuestion?(
     projectId: string,
     serviceGeneration: string,

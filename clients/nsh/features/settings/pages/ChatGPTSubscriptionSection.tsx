@@ -23,7 +23,7 @@ import { SettingsGroup, SettingsNotice, SettingsRow } from "../../../components/
 import { statusText, tr } from "../../../shared/i18n";
 import { iconClassFor } from "../../../ui-kit/design";
 import { surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
-import { openExternalUrl, validateHttpUrl } from "../../surfaces/launch";
+import { openExternalUrl, validateHttpUrl } from "../../../shared/urls";
 import {
   SettingsReader,
   SubscriptionController,

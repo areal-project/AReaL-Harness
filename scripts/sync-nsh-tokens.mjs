@@ -75,7 +75,7 @@ export async function syncNshTokens({
   if (!exportNshTokens) {
     if (!existsSync(paths.uiTokensExport)) {
       throw new Error(
-        `Missing ${fileURLToPath(paths.uiTokensExport)}; run "pnpm --dir clients/gui --filter @areal/ui-tokens build" first`,
+        `Missing ${fileURLToPath(paths.uiTokensExport)}; run "npm --prefix packages/ui-tokens run build" first`,
       );
     }
     ({ exportNshTokens } = await import(paths.uiTokensExport.href));

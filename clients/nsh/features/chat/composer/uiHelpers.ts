@@ -1,7 +1,7 @@
 import { statusText, tr } from "../../../shared/i18n";
 import type { BadgeVariant } from "nsh-longbridge";
 import type { ClipboardImage } from "nsh";
-import type { ContextPartKind } from "../../../../gui/packages/runtime-client/core";
+import type { ContextPartKind } from "../../../../client-ts/src/usage";
 import type {
   Attachment,
   Configuration,

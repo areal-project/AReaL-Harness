@@ -81,7 +81,7 @@ class NshTypesSyncTests(unittest.TestCase):
             errs = sync_nsh.verify_standalone(repo / "clients/nsh")
             self.assertTrue(any("forbidden machine-specific path" in e for e in errs))
 
-    def test_resolve_tsc_prefers_nsh_and_path_before_gui_fallback(self):
+    def test_resolve_tsc_never_uses_gui_fallback(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
             repo = base / "repo"
@@ -102,8 +102,6 @@ class NshTypesSyncTests(unittest.TestCase):
             self.assertEqual(sync_nsh.resolve_tsc(repo, None, str(path_bin)), path_tsc)
             self.assertEqual(sync_nsh.resolve_tsc(repo, None, ""), root_tsc)
             root_tsc.unlink()
-            self.assertEqual(sync_nsh.resolve_tsc(repo, None, ""), gui_tsc)
-            gui_tsc.unlink()
             self.assertIsNone(sync_nsh.resolve_tsc(repo, None, ""))
 
 

@@ -155,7 +155,6 @@ def _prepare_default_nsh_env(
         node_paths.extend(part for part in raw_node_path.split(os.pathsep) if part)
     for candidate_dir in (
         repo / "clients/nsh/node_modules",
-        repo / "clients/gui/node_modules",
         repo / "node_modules",
     ):
         resolved_dir = str(candidate_dir.resolve())
@@ -164,29 +163,17 @@ def _prepare_default_nsh_env(
     if node_paths:
         env["NODE_PATH"] = os.pathsep.join(node_paths)
 
-    probe_env = dict(env)
-    if shutil.which("oxlint", path=path_var):
-        probe_env["_AREAL_OXLINT_ON_PATH"] = "1"
-    else:
-        probe_env.pop("_AREAL_OXLINT_ON_PATH", None)
     probe_script = (
         "const { createRequire } = require('node:module');"
-        "const { dirname, join } = require('node:path');"
+        "const { join } = require('node:path');"
         "const req = createRequire(join(process.cwd(), 'clients/nsh/package.json'));"
         "try { req.resolve('typescript'); } catch { console.error('missing typescript'); process.exit(11); }"
-        "let hasOxlint = Boolean(process.env._AREAL_OXLINT_ON_PATH);"
-        "if (!hasOxlint) { try { req.resolve('oxlint/package.json'); hasOxlint = true; } catch {} }"
-        "if (!hasOxlint) { try {"
-        "  const vp = dirname(req.resolve('vite-plus/package.json'));"
-        "  req.resolve('oxlint/package.json', { paths: [vp] });"
-        "  hasOxlint = true;"
-        "} catch {} }"
-        "if (!hasOxlint) { console.error('missing oxlint'); process.exit(12); }"
+        "try { req.resolve('oxlint/package.json'); } catch { console.error('missing oxlint'); process.exit(12); }"
     )
     probe = subprocess.run(
         [node_bin, "-e", probe_script],
         cwd=worktree,
-        env=probe_env,
+        env=env,
         capture_output=True,
         text=True,
         check=False,
@@ -195,7 +182,7 @@ def _prepare_default_nsh_env(
         detail = probe.stderr.strip() or probe.stdout.strip() or f"exit {probe.returncode}"
         return (
             env,
-            f"missing required NSH lint toolchain ({detail}); install clients/nsh or clients/gui node_modules or set NODE_PATH",
+            f"missing required NSH lint toolchain ({detail}); install clients/nsh node_modules or set NODE_PATH",
         )
     return env, None
 

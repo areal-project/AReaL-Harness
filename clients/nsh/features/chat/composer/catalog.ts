@@ -9,7 +9,7 @@ import type {
 } from "../../../../client-ts/generated/host-protocol";
 import type { Permission, ShellHostAdapter, Model, Attachment } from "../types";
 import type { ChatTurn } from "../advancedProjection";
-import type { ContextPartKind, ContextUsageResponse } from "../../../../gui/packages/runtime-client/core";
+import type { ContextPartKind, ContextUsageResponse } from "../../../../client-ts/src/usage";
 
 export type Project = {
   projectId: string;

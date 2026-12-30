@@ -20,9 +20,8 @@ def _prepare_zero_nsh_workspace(stage: Path) -> None:
         stage / "clients/nsh",
         ignore=lambda _d, names: [n for n in names if n in {".nsh", "target"}],
     )
-    (stage / "clients/gui").mkdir(parents=True, exist_ok=True)
     (stage / "packages").mkdir(parents=True, exist_ok=True)
-    for rel in ("clients/client-ts", "clients/gui/packages", "packages/ui-tokens", "schemas"):
+    for rel in ("clients/client-ts", "packages/ui-tokens", "schemas"):
         (stage / rel).symlink_to(ROOT / rel)
 
 
@@ -50,12 +49,12 @@ class NshZeroDotNshAndNegativeTests(unittest.TestCase):
                     'import { SessionBridge } from "areal-nsh-native";\n'
                     "const bridge = new SessionBridge();\n"
                     "bridge.nonExistentNativeMethod();\n"
-                    'SessionBridge.confirmSurfaceParent(123, "conn");\n',
+                    'SessionBridge.confirmNativeParent(123, "conn");\n',
                     ("TS2339", "TS2345"),
                 ),
                 (
                     "_negative_protocol_probe.ts",
-                    'import type { GatewayControl } from "../gui/packages/client/generated/host-protocol";\n'
+                    'import type { GatewayControl } from "../client-ts/generated/host-protocol";\n'
                     "export const brokenControl: GatewayControl = 42;\n",
                     ("TS2322",),
                 ),

@@ -443,11 +443,10 @@ def _collect_external_path_deps(
                 st = candidate.lstat()
                 _record_stat(candidate, st, stat_tracker)
                 rows.append([rel, stat.S_IMODE(st.st_mode), _sha256_file(candidate)])
-        for sub in ("src", "mode-a"):
-            sub_dir = crate_dir / sub
-            if sub_dir.is_dir():
-                for item in _hash_tree(sub_dir, stat_tracker=stat_tracker):
-                    rows.append([f"{sub}/{item[0]}", item[1], item[2]])
+        src = crate_dir / "src"
+        if src.is_dir():
+            for item in _hash_tree(src, stat_tracker=stat_tracker):
+                rows.append([f"src/{item[0]}", item[1], item[2]])
         results.append([discovered[crate_dir], rows])
     return results
 

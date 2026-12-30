@@ -8,11 +8,9 @@ use nsh_base::text_view::{Document, MarkdownOptions, MarkdownStream, Parser};
 use nsh_core::prelude::*;
 use projection::Projection;
 use serde_json::{Value, json};
-mod assets;
 mod auth;
 mod browser;
 mod browser_slot;
-mod mode_a;
 mod stream;
 mod updater;
 mod uploads;
@@ -71,7 +69,6 @@ impl MarkdownDocument {
 fn native(registry: &mut Registry) {
     registry.class::<SessionBridge>();
     registry.class::<MarkdownDocument>();
-    registry.class::<mode_a::ModeAWindow>();
 }
 
 /// 暴露给 NSH TSX 的纯状态机桥接类，内部委托给 `areal_client_core::SessionClientCore`。
@@ -341,8 +338,8 @@ impl SessionBridge {
         auth::connect().await
     }
 
-    /// 仅在原生主连接协商完成后绑定限域资源。
-    pub fn confirm_surface_parent(handle: String, connection: String) -> bool {
+    /// 仅在原生主连接协商完成后绑定 Host 控制连接。
+    pub fn confirm_native_parent(handle: String, connection: String) -> bool {
         auth::confirm(&handle, connection)
     }
 

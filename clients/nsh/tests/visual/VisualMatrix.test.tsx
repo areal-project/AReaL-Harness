@@ -965,17 +965,3 @@ for (const theme of ["light", "dark"] as const) {
     await app.screenshot(".nsh/visual/capture/" + name + ".png");
   });
 }
-
-test("Mode A grants the registered Trajectory document only, including native redirects and revocation", async () => {
-  const { port } = resolveVisualBrowseTarget();
-  const app = await open(visualEntry("ModeANavigationApp.tsx"), { width: 900, height: 720 });
-  await app.type("id:port", String(port));
-  await app.press("trajectory");
-  await app.waitFor("trajectory loaded http://127.0.0.1:" + port + "/trajectory?projectId=proj_A-1&threadId=thread_B-2");
-  await app.press("revoke");
-  await app.waitFor("trajectory ERR_ACCESS_DENIED");
-  for (const name of ["off-route", "external", "redirect"]) {
-    await app.press(name);
-    await app.waitFor(name + " ERR_ACCESS_DENIED");
-  }
-});

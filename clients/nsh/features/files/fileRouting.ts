@@ -1,6 +1,6 @@
 import { lstat, type Stats } from "fs/promises";
 import { FileDialog, openPath, revealPath } from "nsh/desktop";
-import { validateHttpUrl } from "../surfaces/launch";
+import { validateHttpUrl } from "../../shared/urls";
 
 export type StreamFileTarget = {
   path: string;

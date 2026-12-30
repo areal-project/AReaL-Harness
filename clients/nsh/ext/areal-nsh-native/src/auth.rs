@@ -254,13 +254,19 @@ impl Control {
         Ok(true)
     }
 }
-type Parents = std::collections::BTreeMap<String, (Arc<Mutex<Control>>, super::assets::Parent)>;
+struct Parent {
+    host: String,
+    generation: String,
+    port: u16,
+    connection: String,
+}
+
+type Parents = std::collections::BTreeMap<String, (Arc<Mutex<Control>>, Parent)>;
 static PARENTS: std::sync::Mutex<Parents> = std::sync::Mutex::new(Parents::new());
 
 fn lock_parents() -> std::sync::MutexGuard<'static, Parents> {
     PARENTS.lock().unwrap_or_else(|poison| {
         let mut parents = poison.into_inner();
-        super::assets::disarm(None);
         super::browser_slot::host_port(0);
         parents.clear();
         PARENTS.clear_poison();
@@ -289,35 +295,12 @@ pub fn confirm(handle: &str, connection: String) -> bool {
     drop(control);
     parent.connection = connection;
     super::browser_slot::host_port(parent.port);
-    super::assets::disarm(None);
     parents.retain(|key, (_, p)| key == handle || p.connection.is_empty());
     true
 }
 
-pub fn lease(
-    connection: &str,
-    host: &str,
-    generation: &str,
-    origin: &str,
-    path: String,
-) -> std::result::Result<super::assets::Lease, String> {
-    let parents = lock_parents();
-    let (_, parent) = parents
-        .values()
-        .find(|(_, p)| {
-            !connection.is_empty()
-                && p.connection == connection
-                && p.host == host
-                && p.generation == generation
-                && origin == format!("http://127.0.0.1:{}", p.port)
-        })
-        .ok_or("parent_changed")?;
-    Ok(super::assets::arm(parent.clone(), path))
-}
-
 pub fn release_parent(handle: &str) {
     let mut parents = lock_parents();
-    super::assets::disarm(Some(handle));
     if parents
         .remove(handle)
         .is_some_and(|(_, p)| !p.connection.is_empty())
@@ -328,7 +311,6 @@ pub fn release_parent(handle: &str) {
 
 pub fn close_parents() {
     let mut parents = lock_parents();
-    super::assets::disarm(None);
     super::browser_slot::host_port(0);
     parents.clear();
 }
@@ -367,8 +349,7 @@ fn ticket() -> std::result::Result<String, String> {
         let handle = NEXT
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             .to_string();
-        let parent = super::assets::Parent {
-            handle: handle.clone(),
+        let parent = Parent {
             host: field(&ep, "hostId")?.into(),
             generation: field(&ep, "generation")?.into(),
             port: field(&ep, "origin")?

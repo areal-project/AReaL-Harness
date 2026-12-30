@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { validateDesktopCommandReceipt } from "../../client-ts/generated/host-protocol.ts";
 import protocol from "../../../schemas/areal-host-protocol-v1.json" with { type: "json" };
 
-const Ajv = createRequire(new URL("../../gui/package.json", import.meta.url))("ajv/dist/2020.js");
+const Ajv = createRequire(import.meta.url)("ajv/dist/2020.js");
 const ajv = new Ajv({ strict: false, logger: false });
 ajv.addFormat("uuid", /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i);
 
@@ -13,7 +13,7 @@ const hooks = registerHooks({
   resolve(name, context, next) {
     if (name === "areal-nsh-native" || name === "websocket" || name === "nsh") {
       const source =
-        "export class SessionBridge { static confirmSurfaceParent() { return true; } static releaseNativeParent() {} static async localSettings() { throw Error(this.failure); } sendReceipt() { return '{}'; } } export const Storage = {}, connect = undefined, signal = value => Object.assign(() => value, { set: next => { value = next; } })";
+        "export class SessionBridge { static confirmNativeParent() { return true; } static releaseNativeParent() {} static async localSettings() { throw Error(this.failure); } sendReceipt() { return '{}'; } } export const Storage = {}, connect = undefined, signal = value => Object.assign(() => value, { set: next => { value = next; } })";
       return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(source) };
     }
     return next(name.startsWith(".") && !name.endsWith(".ts") ? name + ".ts" : name, context);
@@ -355,7 +355,7 @@ test("sidebar mutations keep projectId in params without session context", async
   checkFrame(frames[1], "library.command");
 });
 
-test("local desktop distinguishes native settings, terminal grants and web surface readiness", async (t) => {
+test("local desktop distinguishes native settings, terminal grants and native task readiness", async (t) => {
   for (const bundled of [false, true]) {
     const { host } = await transport(t, {
       principal: "local-desktop",
@@ -363,7 +363,7 @@ test("local desktop distinguishes native settings, terminal grants and web surfa
         ...(bundled ? ["nativeDesktopV2"] : [])],
     }, undefined, { ...hello, writeMethods: [...hello.writeMethods, "manage.read", "desktop.command", "tasks.read"] });
     const caps = host.authority().capabilities;
-    assert.equal(caps.canManageSurface, false);
+    assert.equal(caps.canManageSurface, true);
     assert.equal(caps.canReadNativeTasks, true);
     assert.equal(caps.canManage, true);
     assert.equal(caps.canTerminal, bundled);
@@ -410,7 +410,6 @@ test("desktop surface grants respect shutdown", async (t) => {
       principal: "local-desktop", localCapabilities: ["nativeDesktopV2"], shutdownBlocked,
     }, { lifecycle: { async observeHostStop() { return "unsettled"; } } }, {
       ...hello,
-      methods: [...hello.methods, "web.mintSurfaceBootstrap", "web.redeemSurfaceBootstrap", "web.revokeSurfaceBootstrap"],
       writeMethods: [...hello.writeMethods, "desktop.command"],
     });
     assert.equal(host.authority().capabilities.canManageSurface, !shutdownBlocked);
@@ -1070,13 +1069,12 @@ const desktopTicket = {
 };
 const desktopHello = {
   ...hello, writeMethods: [...hello.writeMethods, "desktop.command"],
-  methods: [...hello.methods, "web.mintSurfaceBootstrap", "web.redeemSurfaceBootstrap", "web.revokeSurfaceBootstrap"],
 };
 
 for (const [reason, ticket, handshake] of [
   ["different digest from the same release", { executableVersion: "0.1.42", executableDigest: "host", packagedDigest: "bundle", restartRequired: true }, desktopHello],
   ["no Browser", { localCapabilities: ["nativeDesktopV2"] }, desktopHello],
-  ["no management windows", {}, hello],
+  ["no management commands", {}, { ...desktopHello, writeMethods: desktopHello.writeMethods.filter(m => m !== "manage.command") }],
   ["no desktop command", {}, { ...desktopHello, writeMethods: hello.writeMethods }],
 ]) {
   test("usable chat stays quiet with " + reason, async t => {

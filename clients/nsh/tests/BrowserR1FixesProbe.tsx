@@ -292,7 +292,6 @@ export function mountBrowserR1FixesProbe() {
         canCheckReceipt: true,
         canManage: true,
         canManageSurface: true,
-        canSurfaceBootstrap: true,
         canSideRead: true,
         canSideSubmit: true,
         canWatchSide: true,

@@ -85,10 +85,9 @@ def _create_worktree_fixture(
         "pub fn tx() {}\n", encoding="utf-8"
     )
 
-    # NSH native extension + mode-a + patches + metadata
+    # NSH native extension + patches + metadata
     ext = nsh_root / "ext/areal-nsh-native"
     (ext / "src").mkdir(parents=True, exist_ok=True)
-    (ext / "mode-a/src").mkdir(parents=True, exist_ok=True)
     (ext / "Cargo.toml").write_text(
         '[package]\nname = "areal-nsh-native"\nversion = "0.1.0"\n', encoding="utf-8"
     )
@@ -96,10 +95,6 @@ def _create_worktree_fixture(
     (ext / "src/lib.rs").write_text(
         'pub fn native_hello() -> &\'static str { "v1" }\n', encoding="utf-8"
     )
-    (ext / "mode-a/Cargo.toml").write_text(
-        '[package]\nname = "areal-mode-a"\nversion = "0.1.0"\n', encoding="utf-8"
-    )
-    (ext / "mode-a/src/lib.rs").write_text("pub fn mode_a() -> u32 { 1 }\n", encoding="utf-8")
     patches = nsh_root / "patches"
     patches.mkdir(parents=True, exist_ok=True)
     (patches / "nsh-platform-macos-0.11.1.patch").write_text(
@@ -120,12 +115,11 @@ def _create_worktree_fixture(
 
     (ws / "Cargo.toml").write_text(
         textwrap.dedent(
-            f"""\
+            """\
             [workspace]
             resolver = "3"
             members = ["hack", "describe", "test", "macos-host"]
             [patch.crates-io]
-            areal-mode-a = {{ path = "{platform_source / "mode-a"}" }}
             """
         ),
         encoding="utf-8",
@@ -148,7 +142,6 @@ def _create_worktree_fixture(
             [dependencies]
             "areal-client-core" = {{ path = "{worktree_root / "clients/client-core"}" }}
             "areal-client-transport" = {{ path = "{worktree_root / "clients/client-transport"}" }}
-            "areal-mode-a" = {{ path = "{ext / "mode-a"}" }}
             "areal-protocol" = {{ path = "{worktree_root / "core/protocol"}" }}
             """
         ),
@@ -216,17 +209,10 @@ class NshTestBinaryCacheTests(unittest.TestCase):
 
         self.platform_source = self.tmp / "platform-macos"
         (self.platform_source / "src").mkdir(parents=True)
-        (self.platform_source / "mode-a/src").mkdir(parents=True)
         (self.platform_source / "Cargo.toml").write_text(
             '[package]\nname = "nsh-platform-macos"\n', encoding="utf-8"
         )
         (self.platform_source / "src/lib.rs").write_text("pub fn macos() {}\n", encoding="utf-8")
-        (self.platform_source / "mode-a/Cargo.toml").write_text(
-            '[package]\nname = "areal-mode-a"\n', encoding="utf-8"
-        )
-        (self.platform_source / "mode-a/src/lib.rs").write_text(
-            "pub fn mode_a() -> u32 { 1 }\n", encoding="utf-8"
-        )
 
         self.bin_dir = self.tmp / "bin"
         self.bin_dir.mkdir()
@@ -998,9 +984,7 @@ if sub in ("build", "rustc"):
         (src_dir / "src/lib.rs").write_text("old\n", encoding="utf-8")
         (src_dir / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
         (self.wt_a["patches"] / "nsh-platform-macos-0.11.1.patch").write_text(
-            "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n"
-            "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1,3 @@\n [package]\n"
-            '+[dependencies.areal-mode-a]\n+path = "../../ext/areal-nsh-native/mode-a"\n',
+            "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n",
             encoding="utf-8",
         )
         with tarfile.open(fake_patch_archive, "w:gz") as tar:

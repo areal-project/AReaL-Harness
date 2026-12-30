@@ -21,7 +21,7 @@ import {
   point,
   type Request,
 } from "../features/browser/viewport";
-import { validateHttpUrl } from "../features/surfaces/launch";
+import { validateHttpUrl } from "../shared/urls";
 import {
   createOrdinaryHostWsAdapter,
   type LocalTicket,

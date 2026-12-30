@@ -15,7 +15,7 @@ import {
   search,
 } from "../features/sidebar/index";
 import { filePatch, readReview } from "../features/diff/Review";
-import { surfaceUrl } from "../features/surfaces/launch";
+import { parseLoopbackOrigin } from "../shared/urls";
 
 const target = { projectId: "p", threadId: "t" };
 const project = {
@@ -140,34 +140,18 @@ test("review keeps original Turn, rejects stale patches, never calls command", a
   ]);
 });
 
-test("surface URLs bind exact current loopback origin, connection, project and thread", () => {
+test("only an exact loopback origin with a valid port is accepted", () => {
   const origin = "http://127.0.0.1:8123";
-  const session = { origin, generation: "g", connection: "c", target };
-  const bound = { ...session, webProjectId: "alias" };
-  expect(surfaceUrl("trajectory", bound, bound)).toContain("projectId=alias&threadId=t");
-  rejects(() => surfaceUrl("trajectory", bound, session));
-  expect(surfaceUrl("trajectory", session, session)).toBe(
-    origin + "/?surface=trajectory&projectId=p&threadId=t",
-  );
-  for (const current of [
-    null,
-    { ...session, origin: origin + "4" },
-    { ...session, connection: "new" },
-    { ...session, generation: "next" },
-    { ...session, target: { ...target, projectId: "q" } },
-  ])
-    rejects(() => surfaceUrl("trajectory", session, current));
+  expect(parseLoopbackOrigin(origin)).toEqual({ origin, boundPort: 8123 });
   for (const origin of [
     "https://example.org",
     "http://127.0.0.1:8123/path",
     "http://localhost:8123",
     "http://127.0.0.1:8123?x",
   ]) {
-    const bad = { ...session, origin };
-    rejects(() => surfaceUrl("trajectory", bad, bad));
+    rejects(() => parseLoopbackOrigin(origin));
   }
-  const bad = { ...session, target: { ...target, threadId: "../x" } };
-  rejects(() => surfaceUrl("trajectory", bad, bad));
+  rejects(() => parseLoopbackOrigin("http://127.0.0.1:65536"));
 });
 
 test("application menu and keymap share find direction and create dispatch without Tray", () => {
@@ -242,6 +226,8 @@ test("native review opens a file on demand, clears it for binary and shows Turn 
   await app.press("image.png · Binary");
   await app.waitFor("Binary file · no text diff");
   expect(app.count("id:review.patch")).toBe(0);
+  await app.press("id:review.scope.trigger");
+  await app.waitFor("id:review.scope.turn.original");
   await app.press("Turn 1");
   await app.waitFor("original.ts +1 −1");
   expect(app.texts().some((line) => line.includes("Truncated"))).toBe(true);
@@ -267,11 +253,7 @@ test("switch and return preserves the draft associated with the original thread"
 
 test("older Host degrades only missing features without mistaking scope for version", () => {
   const local = ["nativeDesktopV2", "browserNativeV1"];
-  const methods = [
-    "web.mintSurfaceBootstrap",
-    "web.redeemSurfaceBootstrap",
-    "web.revokeSurfaceBootstrap",
-  ];
+  const methods = ["manage.command"];
   expect(unavailableFeatures(local, methods, true)).toEqual([]);
   expect(unavailableFeatures(local, [], false)).toEqual([]);
   expect(unavailableFeatures(local, methods.slice(1), true)).toEqual(["Management windows"]);

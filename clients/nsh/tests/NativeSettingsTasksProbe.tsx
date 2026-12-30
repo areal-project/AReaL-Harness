@@ -11,7 +11,7 @@ import {
   resetPendingTaskCreateStoreForTests,
   type NativeTaskRecord,
 } from "../features/tasks";
-import type { ScopedAppearancePreference } from "../features/surfaces/ManageWindow";
+import type { ScopedAppearancePreference } from "../features/settings/settingsController";
 import { WINDOW_BACKDROP } from "../ui-kit/design";
 
 export type ProbeMode = "settings" | "settings-readonly" | "tasks" | "shell-pty";
@@ -276,8 +276,7 @@ export function createMockWorkbenchHost(options?: {
         canCheckReceipt: true,
         canManage: !options?.readOnly,
         canManageSurface: !options?.readOnly && !options?.olderHost,
-        canSurfaceBootstrap: !options?.readOnly && !options?.olderHost,
-        canSettingsReadOnlyBootstrap: options?.readOnly === true,
+        canReadOnlySettings: options?.readOnly === true,
         canChooseProjectlessDirectory: !options?.readOnly && !options?.olderHost,
         canTerminal: true,
         hostRestartRequired: options?.olderHost === true,
@@ -872,11 +871,6 @@ export function mountNativeSettingsDemo(options?: {
 
 export function mountNativeTasksDemo() {
   const host = createMockWorkbenchHost({ enableSchedules: true });
-  host.surfaceBootstrap = {
-    mint: async () => { throw Error("No web content in headless probe"); },
-    redeem: async () => { throw Error("No web content in headless probe"); },
-    revoke: async () => ({ revoked: true }),
-  };
   const store = createThreadPersistenceStore("native-tasks-visual", createMemoryStorage());
   let ptyStarts = 0;
   let ptyTerms = 0;
@@ -925,7 +919,6 @@ export function mountNativeTasksDemo() {
         adapter={host}
         demo={false}
         store={store}
-        supportsIsolatedStore={async () => true}
         terminalChannelFactory={ptyFactory}
       />
     </Window>

@@ -6,7 +6,7 @@ import type {
   WorkbenchExecutionCoreModelParameters,
   WorkbenchWorktreeOperation,
 } from "../../../client-ts/generated/host-protocol";
-import type { ContextUsageResponse } from "../../../gui/packages/runtime-client/core";
+import type { ContextUsageResponse } from "../../../client-ts/src/usage";
 import { sessionActions } from "../../features/chat/actions";
 import type { Catalog, Project } from "../../features/chat/composer/catalog";
 import type { Queue } from "../../features/chat/composer/controller";

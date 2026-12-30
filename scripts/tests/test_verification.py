@@ -207,7 +207,7 @@ class NshPatchCacheTests(unittest.TestCase):
         (path,) = [arg[len(prefix) :] for arg in proc.stdout.splitlines() if arg.startswith(prefix)]
         return Path(json.loads(path))
 
-    def test_shared_path_tracks_patch_and_local_dependency_bytes(self):
+    def test_shared_path_tracks_patch_bytes(self):
         first = self.backend_path(self.first)
         self.assertEqual(first, self.backend_path(self.second))
         self.assertEqual(first.parent, self.cache)
@@ -218,16 +218,15 @@ class NshPatchCacheTests(unittest.TestCase):
         self.assertNotEqual(first.name, second.name)
         self.assertEqual((first / "src/lib.rs").read_text(), "one\n")
         self.assertEqual((second / "src/lib.rs").read_text(), "on2\n")
-        (self.second / "ext/areal-nsh-native/mode-a/src/lib.rs").write_text("changed")
-        self.assertNotEqual(second, self.backend_path(self.second))
+        self.assertEqual(second, self.backend_path(self.second))
 
-    def test_generated_manifests_share_upstream_paths_and_mode_a_registry(self):
+    def test_generated_manifests_share_upstream_paths_and_keep_native_local(self):
         def generated(checkout):
             workspace = checkout / ".nsh/rust"
             app = workspace / "app-crates"
             native = app / "areal-nsh-native/Cargo.toml"
             native.parent.mkdir(parents=True)
-            native.write_text('"areal-mode-a" = { path = "local" }\n')
+            native.write_text('[package]\nname = "areal-nsh-native"\n')
             wrapper = app / "nsh-longbridge/Cargo.toml"
             wrapper.parent.mkdir()
             wrapper.write_text('[lib]\npath = "/shared/upstream/src/lib.rs"\n')
@@ -240,9 +239,8 @@ class NshPatchCacheTests(unittest.TestCase):
                 f'app_areal_nsh_native = {{ package = "areal-nsh-native", path = "{native.parent}" }}\n'
             )
             backend = self.backend_path(checkout)
-            self.assertIn('path = "mode-a"', (backend / "Cargo.toml").read_text())
-            self.assertIn(str(backend / "mode-a"), native.read_text())
-            self.assertEqual((backend / "mode-a/src/lib.rs").read_text(), "fixture")
+            self.assertEqual((backend / "Cargo.toml").read_text(), "[package]\n")
+            self.assertEqual(native.read_text(), '[package]\nname = "areal-nsh-native"\n')
             (shared,) = self.cache.glob("nsh-longbridge-*")
             self.assertIn(str(shared), patch.read_text())
             self.assertIn(str(shared), host.read_text())
@@ -279,22 +277,17 @@ class NshPatchCacheTests(unittest.TestCase):
 
 def prepare_nsh_patch(checkout, cargo_home):
     crate = NshPatchCacheTests.crate
-    for rel in ("scripts", "patches", "ext/areal-nsh-native/mode-a/src"):
+    for rel in ("scripts", "patches"):
         (checkout / rel).mkdir(exist_ok=True, parents=True)
     scripts = ROOT / "clients/nsh/scripts"
     for script in ("nsh.sh", "nsh-cargo", "nsh_patch.py", "nsh_test_cache.py"):
         shutil.copy2(scripts / script, checkout / "scripts")
-    mode = checkout / "ext/areal-nsh-native/mode-a"
-    (mode / "Cargo.toml").write_text('[package]\nname = "areal-mode-a"\nversion = "0.1.0"\n')
-    (mode / "src/lib.rs").write_text("fixture")
     source = checkout / crate
     (source / "src").mkdir(parents=True)
     (source / "src/lib.rs").write_text("old\n")
     (source / "Cargo.toml").write_text("[package]\n")
     (checkout / "patches" / f"{crate}.patch").write_text(
         "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+one\n"
-        "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1,3 @@\n [package]\n"
-        '+[dependencies.areal-mode-a]\n+path = "../../ext/areal-nsh-native/mode-a"\n'
     )
     archive = cargo_home / "registry/cache/index.crates.io-1949cf8c6b5b557f" / f"{crate}.crate"
     archive.parent.mkdir(parents=True)

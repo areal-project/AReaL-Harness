@@ -1,8 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-  accessSync,
-  constants,
   globSync,
   readFileSync,
   renameSync,
@@ -10,72 +8,16 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(import.meta.dirname, "..");
-// 优先使用 clients/nsh 本地、NODE_PATH 或 PATH 中的开发工具；无本地安装时再回退工作区锁定依赖（只解析第三方工具，不加载 GUI 模块）。
 const require = createRequire(import.meta.url);
-const fallbackRequire = () => createRequire(new URL("../../gui/package.json", import.meta.url));
-
-function findExecutableOnPath(name) {
-  for (const dir of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
-    const candidate = join(dir, name);
-    try {
-      accessSync(candidate, constants.X_OK);
-      return candidate;
-    } catch {
-      // 继续查找后续 PATH 目录。
-    }
-  }
-  return null;
-}
-
-function loadTypeScript() {
-  try {
-    return require("typescript");
-  } catch (error) {
-    if (error?.code !== "MODULE_NOT_FOUND") throw error;
-  }
-  try {
-    return fallbackRequire()("typescript");
-  } catch (error) {
-    if (error?.code !== "MODULE_NOT_FOUND") throw error;
-    throw new Error(
-      "NSH lint needs TypeScript (install in clients/nsh/node_modules, set NODE_PATH, or run pnpm --dir clients/gui install --frozen-lockfile).",
-      { cause: error },
-    );
-  }
-}
-
-const ts = loadTypeScript();
-
-function resolveOxlintCommand() {
-  try {
-    return {
-      command: process.execPath,
-      prefixArgs: [join(dirname(require.resolve("oxlint/package.json")), "bin/oxlint")],
-    };
-  } catch (error) {
-    if (error?.code !== "MODULE_NOT_FOUND") throw error;
-  }
-  const onPath = findExecutableOnPath("oxlint");
-  if (onPath) return { command: onPath, prefixArgs: [] };
-  for (const req of [require, fallbackRequire()]) {
-    try {
-      const vp = dirname(req.resolve("vite-plus/package.json"));
-      const nestedPkg = req.resolve("oxlint/package.json", { paths: [vp] });
-      return { command: process.execPath, prefixArgs: [join(dirname(nestedPkg), "bin/oxlint")] };
-    } catch (error) {
-      if (error?.code !== "MODULE_NOT_FOUND") throw error;
-    }
-  }
-  throw new Error(
-    "NSH lint needs oxlint (install oxlint in clients/nsh/node_modules, put oxlint on PATH, or run pnpm --dir clients/gui install --frozen-lockfile).",
-  );
-}
-
-const oxlintCommand = resolveOxlintCommand();
+const ts = require("typescript");
+const oxlintCommand = {
+  command: process.execPath,
+  prefixArgs: [join(dirname(require.resolve("oxlint/package.json")), "bin/oxlint")],
+};
 
 export function lint(files, cwd = root) {
   const result = spawnSync(

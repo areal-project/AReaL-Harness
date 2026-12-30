@@ -110,10 +110,7 @@
         "node:"
       ],
       "forbiddenPackages": ["areal-nsh-native"],
-      "allowedTypeOnlyResolvedImportPrefixes": [
-        "clients/gui/packages/workbench/client/desktop-contract/generated/",
-        "clients/gui/packages/runtime-client/core"
-      ],
+      "allowedTypeOnlyResolvedImportPrefixes": [],
       "reason": "NSH feature packages stay physically isolated from shell wiring, transports, native extensions, and legacy Electron modules."
     },
     {
@@ -138,7 +135,6 @@
       "forbidUnresolvedRuntimeLoads": true,
       "allowedUnresolvedRuntimeLoads": {
         "clients/nsh/tests/SettingsKitDiscipline.test.ts": {
-          "<unresolved:createRequire(abs)>": { "maxCount": 1 },
           "<unresolved:import(moduleSpecifier)>": {
             "maxCount": 1,
             "allowedStaticInitializers": ["node:module"]
@@ -151,17 +147,24 @@
       },
       "forbiddenImportSubstrings": ["clients/gui", "../gui"],
       "forbiddenPackages": ["@areal/ui-web", "@areal/harness-ui", "@areal/client", "@areal/workbench"],
-      "allowedTypeOnlyResolvedImportPrefixes": [
-        "clients/gui/packages/workbench/client/desktop-contract/generated/",
-        "clients/gui/packages/runtime-client/core"
+      "allowedTypeOnlyResolvedImportPrefixes": [],
+      "allowedResolvedImports": {},
+      "reason": "NSH must consume shared contracts via clients/client-ts. GUI imports are forbidden even when type-only or used by verification tools."
+    },
+    {
+      "id": "nsh-packaging-no-gui-imports",
+      "owner": "scripts",
+      "appliesTo": [
+        "scripts/package-nsh-local.mjs",
+        "scripts/nsh-fast-pack.mjs",
+        "scripts/nsh-pack-resources.mjs",
+        "scripts/nsh-local-cache.mjs",
+        "scripts/browser-runtime.mts",
+        "scripts/macos-signing-paths.mjs"
       ],
-      "allowedResolvedImports": {
-        "clients/nsh/tests/localHostTransport.test.mjs": ["clients/gui/package.json"],
-        "clients/nsh/verification/gate0.cjs": ["clients/gui/scripts/host-protocol-schema-registry.cjs"],
-        "clients/nsh/verification/l1-real-host.mjs": ["clients/gui/scripts/ux-checks.mjs"],
-        "clients/nsh/verification/style.mjs": ["clients/gui/package.json"]
-      },
-      "reason": "NSH must consume shared TS via clients/client-ts and never import GUI packages or new clients/gui modules; only existing generated type-only contracts and audited verification harnesses remain ratcheted."
+      "forbiddenImportSubstrings": ["clients/gui", "../gui"],
+      "forbiddenPackages": ["@areal/ui-web", "@areal/harness-ui", "@areal/client", "@areal/workbench"],
+      "reason": "NSH packaging and shared browser and signing tools must work independently of the Electron checkout."
     },
     {
       "id": "nsh-no-gui-config-or-script-refs",
@@ -169,9 +172,7 @@
       "appliesTo": ["clients/nsh/**/*"],
       "scanExtensions": [".json", ".toml", ".rs", ".sh"],
       "excludedPaths": [],
-      "allowedNonJsPaths": {
-        "clients/nsh/verification/verify.sh": "media QA subcommand invokes the workspace audit:video harness"
-      },
+      "allowedNonJsPaths": {},
       "forbiddenImportSubstrings": [
         "clients/gui",
         "../gui",
@@ -180,7 +181,7 @@
         "@areal/client",
         "@areal/workbench"
       ],
-      "reason": "NSH app, build, config, Rust and script files must not reference clients/gui or GUI packages; narrow harness exceptions are explicitly audited and never allow app/build/package.json."
+      "reason": "NSH app, build, config, Rust and script files must not reference clients/gui or GUI packages including in verification harnesses."
     },
     {
       "id": "renderer-design-system-isolation",

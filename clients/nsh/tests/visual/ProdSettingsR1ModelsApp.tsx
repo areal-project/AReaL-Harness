@@ -7,7 +7,7 @@ import {
 } from "../../features/settings/pages/ModelsWorkbench";
 import type { SharedSettingsPageContext } from "../../features/settings/pages/GeneralAndAppearancePages";
 import { resolveNativeSettingsCapabilities } from "../../features/settings/settingsController";
-import { onExternalUrlAttempt } from "../../features/surfaces/launch";
+import { onExternalUrlAttempt } from "../../shared/urls";
 import { WINDOW_BACKDROP } from "../../ui-kit/design";
 import { createSettingsWorkbenchFixture } from "./settingsWorkbenchFixtures";
 

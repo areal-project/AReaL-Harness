@@ -10,7 +10,7 @@ import {
   resolveNativeSettingsCapabilities,
   type SkillDraftBinding,
 } from "../../features/settings/settingsController";
-import { onExternalUrlAttempt } from "../../features/surfaces/launch";
+import { onExternalUrlAttempt } from "../../shared/urls";
 import { WINDOW_BACKDROP } from "../../ui-kit/design";
 import { createSettingsWorkbenchFixture } from "./settingsWorkbenchFixtures";
 

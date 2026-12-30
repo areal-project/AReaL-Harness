@@ -4,7 +4,7 @@ import type {
   WorkbenchManagedTaskRunsResult,
   WorkbenchManagedChannelMessage,
 } from "../../../client-ts/generated/host-protocol";
-import type { TaskChannelResponse } from "../../../gui/packages/workbench/client/desktop-contract/generated/management-tasks-protocol";
+import type { TaskChannelResponse } from "../../../client-ts/src/management-protocol";
 import type { ShellHostAdapter } from "../chat/types";
 import { taskReader, taskTarget } from "./schedule";
 import {

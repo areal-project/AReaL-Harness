@@ -2,7 +2,8 @@ const assert = require("node:assert/strict");
 const { randomUUID: uid } = require("node:crypto");
 const { connect } = require("node:net");
 const { spawn, execFile } = require("node:child_process");
-const { once, on } = require("node:events");
+const { once } = require("node:events");
+const { checkScopedSettings } = require("../../../scripts/support/host-scoped-settings.cjs");
 const fs = require("node:fs/promises");
 const { resolve, join } = require("node:path");
 const { createInterface } = require("node:readline");
@@ -14,7 +15,7 @@ const Ajv = require("ajv/dist/2020").default;
 const schema = require("../../../schemas/areal-host-protocol-v1.json");
 const ajv = new Ajv({ strict: false, allErrors: true, logger: false });
 ajv.addFormat("uuid", /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i);
-require("../../gui/scripts/host-protocol-schema-registry.cjs").addHostProtocolSchemas(
+require("../../../scripts/host-protocol-schema-registry.cjs").addHostProtocolSchemas(
     ajv,
     schema,
     require("../../../schemas/areal-core-v1.json"),
@@ -315,31 +316,6 @@ async function main(mode = "desktop") {
         });
         assert.equal(generation, expectedGeneration);
 
-        async function child(origin, binding = {}, ticket) {
-            const t = ticket || (await call("web.ticket", { origin, ownerNonce, ...binding }));
-            const ws = new WebSocket(t.websocketUrl, { origin });
-            sockets.push(() => ws.terminate());
-            const stream = on(ws, "message");
-            await wait(once(ws, "open"));
-            const rpc = channel(
-                ticket ? "settings" : origin,
-                (x) => ws.send(x),
-                async () => (await stream.next()).value[0],
-                !!ticket,
-            );
-            const capabilities = ticket
-                ? ["gui-read-v1", "gui-write-v1", "surface-v2"]
-                : defs.LoopbackHelloResult.properties.negotiatedCapabilities.items.enum;
-            const hello = await rpc("hello", {
-                ticket: t.scopedWsTicket ?? t.ticket,
-                expectedGeneration,
-                protocolVersions: [1],
-                capabilities,
-            });
-            assert.equal(hello.generation, expectedGeneration);
-            assert.equal(hello.hostId, desc.hostId);
-            return rpc;
-        }
         if (mode === "desktop")
             await fs.writeFile(join(home, "host/inventory-recovered.json"), '{"at":123}', {
                 mode: 0o600,
@@ -858,59 +834,11 @@ async function main(mode = "desktop") {
             client.requests.length,
             "happy path INVALID_PARAMS=0 COMMAND_FAILED=0",
         );
-        const b = { windowInstanceId: uid(), committedDocumentGeneration: 1 },
-            pageOrigin = "http://127.0.0.1:" + model.address().port;
-        const g = await call("web.mintSurfaceBootstrap", {
-            ...b,
-            pageOrigin,
-            surface: "settings",
-            readOnly: true,
+        await checkScopedSettings({
+            call, channel, wait, sockets, expectedGeneration, hostId: desc.hostId,
+            pageOrigin: "http://127.0.0.1:" + model.address().port,
+            projectId, sourceId,
         });
-        const st = await call("web.redeemSurfaceBootstrap", {
-            ...b,
-            bootstrapGrant: g.bootstrapGrant,
-        });
-        const cookie = new WebSocket(st.websocketUrl, {
-            origin: pageOrigin,
-            headers: { Cookie: "test=1" },
-        });
-        await assert.rejects(wait(once(cookie, "open")), /403/);
-        const r = await child(pageOrigin, {}, st);
-        const { revision: worktreeRevision } = await r("worktree.read", {
-            operation: "worktreeList",
-            sourceId,
-        });
-        const cat = await r("providers.read", { operation: "list", sourceId });
-        const tr = await r("trajectory.read", { operation: "status", sourceId });
-        for (const [method, args] of [
-            ["library.command", { operation: "settings", key: "preventSleep", value: true }],
-            [
-                "worktree.command",
-                {
-                    operation: "worktreeSettings",
-                    projectId,
-                    expectedRevision: worktreeRevision,
-                    branchPrefix: "scoped",
-                },
-            ],
-            ...["default", "defaultAndApply"].map((operation) => [
-                "providers.command",
-                {
-                    operation,
-                    expectedRevision: cat.revision,
-                    model: { providerId: "fixture", modelId: "two" },
-                },
-            ]),
-            [
-                "trajectory.command",
-                { operation: "setEnabled", enabled: true, expectedRevision: tr.config_revision },
-            ],
-            ["trajectory.command", { operation: "retry" }],
-        ])
-            await assert.rejects(r(method, { sourceId, ...args }, { commandId: uid() }), {
-                code: "FORBIDDEN",
-            });
-        await call("web.revokeSurfaceBootstrap", b);
         const current = await call("providers.read", { operation: "list" });
         await assert.rejects(
             call("providers.revealKey", { id: "fixture", ownerNonce, expectedRevision: "stale" }),
