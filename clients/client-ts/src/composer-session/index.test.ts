@@ -4,7 +4,7 @@ import {
   activeDraftStop, specificStopTarget, composerReceipt, isConfirmedDefiniteRejection,
   nextDraft, nextUnknownRequest, pendingDraftStop, recoveredComposerOutcome,
   retryFailedDraft, unprojectedStopTarget, recoverableSendId, type OutgoingDraft,
-  enqueueDraft, settleDraft,
+  enqueueDraft, settleDraft, captureSteer, acceptedDraft, draftTarget,
 } from "./index.ts";
 
 function test(name: string, run: () => void) {
@@ -186,3 +186,21 @@ for (const seed of [0, 1]) {
     equal(rows[1].stopOnAcceptance, undefined);
   });
 }
+
+test("a steer burst follows only its originating draft, including idle fallback", () => {
+  const start = { ...a, id: "start", status: "active" } as const;
+  const follow = { ...a, id: "follow", ...captureSteer([start], true) };
+  equal(follow.steerTargetDraftId, start.id);
+  const accepted = acceptedDraft(start, undefined, { turnId: "T" });
+  equal(draftTarget(follow, undefined, accepted)?.mode, "steer");
+  equal(draftTarget(follow, "T", accepted)?.mode, "steer");
+  equal(draftTarget(follow, "other", accepted)?.mode, "queue");
+  equal(draftTarget(follow, "T", { turnId: "T", draftId: "other" })?.mode, "queue");
+  equal(draftTarget(follow, undefined, undefined), undefined);
+  const fallback = acceptedDraft(follow, "T", { turnId: "B" });
+  equal(fallback?.turnId, "B");
+  equal(fallback?.draftId, "follow");
+  equal(draftTarget(follow, undefined, fallback)?.mode, "queue");
+  equal(acceptedDraft(follow, "T", { turnId: "B", messageId: "u" }), undefined);
+  equal(acceptedDraft(follow, "T", { queueItemId: "q" }), undefined);
+});

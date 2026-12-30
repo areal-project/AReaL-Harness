@@ -16,14 +16,42 @@ export type OutgoingDraft<Attachment = unknown, Context = unknown> = {
   reason?: string;
 };
 
-/** 在提交事件发出前登记草稿，输入框可以立即交给下一次输入。 */
-export function enqueueDraft<T extends OutgoingDraft>(items: readonly T[], draft: T): T[] {
-  return [...items, { ...draft, status: "waiting" } as T];
+export type AcceptedDraft = { draftId: string; turnId: string };
+
+// 连发时只能绑定已知轮次或本批首条待起轮的草稿，不能在派发时再选择任意活动轮。
+export function captureSteer(items: readonly OutgoingDraft[], wantSteer: boolean, turnId?: string) {
+  const prior = wantSteer && !turnId ? items.find(item =>
+    !item.steer && (item.status === "waiting" || item.status === "active")) : undefined;
+  return {
+    steer: wantSteer && Boolean(turnId || prior),
+    expectedTurnId: wantSteer ? turnId : undefined,
+    steerTargetDraftId: prior?.id,
+  };
 }
 
-/** 仅按原草稿 ID 结算，迟到的旧回执不能修改后续草稿。 */
-export function settleDraft<T extends OutgoingDraft>(items: readonly T[], id: string, status: T["status"], reason?: string): T[] {
-  return items.map((item) => item.id === id ? { ...item, status, ...(reason ? { reason } : {}) } : item);
+export function draftTarget(job: OutgoingDraft, running?: string, prior?: AcceptedDraft) {
+  const turnId = running ?? prior?.turnId;
+  if (!turnId) return;
+  const pinned = job.expectedTurnId ?? (prior && prior.draftId === job.steerTargetDraftId ? prior.turnId : undefined);
+  return { turnId, mode: job.steer && pinned === turnId ? "steer" as const : "queue" as const };
+}
+
+// 引导回执带消息 ID 时只注入原轮次。返回不同轮次且没有消息 ID 表示空闲降级起轮。
+export function acceptedDraft(job: OutgoingDraft, steeredTurn: string | undefined,
+  result: { turnId?: string; messageId?: string; queueItemId?: string }): AcceptedDraft | undefined {
+  if (!result.turnId || result.queueItemId ||
+      (steeredTurn && (result.turnId === steeredTurn || result.messageId))) return;
+  return { draftId: job.id, turnId: result.turnId };
+}
+
+export function enqueueDraft<T extends OutgoingDraft>(items: readonly T[], draft: T): T[] {
+  return [...items, { ...draft, status: "waiting" }];
+}
+
+export function settleDraft<T extends OutgoingDraft>(items: readonly T[], id: string,
+  status: OutgoingDraft["status"], fields?: Pick<OutgoingDraft, "requestId" | "queueItemId" | "reason">) {
+  if (!items.some(item => item.id === id)) return items;
+  return items.map(item => item.id === id ? { ...item, ...fields, status } : item);
 }
 
 export function nextDraft<T extends OutgoingDraft>(items: readonly T[]) {
