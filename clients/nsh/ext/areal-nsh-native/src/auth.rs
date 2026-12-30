@@ -250,6 +250,7 @@ fn lock_parents() -> std::sync::MutexGuard<'static, Parents> {
     PARENTS.lock().unwrap_or_else(|poison| {
         let mut parents = poison.into_inner();
         super::assets::disarm(None);
+        super::browser_slot::host_port(0);
         parents.clear();
         PARENTS.clear_poison();
         parents
@@ -265,6 +266,7 @@ pub fn confirm(handle: &str, connection: String) -> bool {
         return false;
     }
     parent.connection = connection;
+    super::browser_slot::host_port(parent.port);
     super::assets::disarm(None);
     parents.retain(|key, (_, p)| key == handle || p.connection.is_empty());
     true
@@ -294,12 +296,18 @@ pub fn lease(
 pub fn release_parent(handle: &str) {
     let mut parents = lock_parents();
     super::assets::disarm(Some(handle));
-    parents.remove(handle);
+    if parents
+        .remove(handle)
+        .is_some_and(|(_, p)| !p.connection.is_empty())
+    {
+        super::browser_slot::host_port(0);
+    }
 }
 
 pub fn close_parents() {
     let mut parents = lock_parents();
     super::assets::disarm(None);
+    super::browser_slot::host_port(0);
     parents.clear();
 }
 

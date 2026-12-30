@@ -55,14 +55,14 @@ static NSArray *rules(void) {
     NSMutableArray *result = [NSMutableArray array];
     for (NSNumber *port in ports) {
         for (NSString *scheme in @[@"http", @"ws"]) {
-            for (NSString *host in @[@"localhost\\.?", @"[^/]+\\.localhost\\.?",
+            for (NSString *host in @[@"localhost\\.?", @"[a-z0-9.-]+\\.localhost\\.?",
                  @"127\\.[0-9]+\\.[0-9]+\\.[0-9]+", @"0\\.0\\.0\\.0",
                  @"\\[[0:]+1\\]", @"\\[::\\]", @"\\[[0:]+ffff:7f[0-9a-f]+:[0-9a-f]+\\]",
                  @"\\[[0:]+ffff:127\\.[0-9]+\\.[0-9]+\\.[0-9]+\\]"]) {
                 NSString *prefix = [NSString stringWithFormat:@"^%@s?://([^/]*@)?%@", scheme, host];
                 [result addObject:rule([prefix stringByAppendingFormat:@":%@/", port])];
                 if (port.intValue == 80 || port.intValue == 443) {
-                    [result addObject:rule([NSString stringWithFormat:@"^%@%@://([^/]*@)?%@/",
+                    [result addObject:rule([NSString stringWithFormat:@"^%@%@://%@/",
                         scheme, port.intValue == 443 ? @"s" : @"", host])];
                 }
             }
@@ -158,10 +158,13 @@ void areal_browser_release(const char *raw, uint64_t gen) {
     if (@available(macOS 14, *)) {
         @autoreleasepool {
             NSString *token = @(raw);
+            BOOL claimed;
             @synchronized (ARealBrowserSlot.class) {
+                claimed = [reservations[token][@"claimed"] boolValue];
                 if (![reservations[token][@"viewGen"] isEqual:@(gen)]) return;
                 [reservations removeObjectForKey:token];
             }
+            if (!claimed) return;
             dispatch_async(dispatch_get_main_queue(), ^{
                 ARealBrowserSlot *slot = slots[token];
                 if ([slot.generation isEqual:@(gen)]) [slot dispose];
