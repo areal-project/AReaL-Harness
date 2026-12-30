@@ -372,6 +372,13 @@ fn domain_command_locator_cross_repo_vectors() {
         } else {
             let wire: DomainReceiptWire =
                 serde_json::from_value(case["receiptWire"].clone()).unwrap();
+            if case["expectedState"] == "unknown" && case["expectedHalted"].is_null() {
+                assert_eq!(
+                    domain_receipt_outcome(&locator, connected_host, &auth_scope, &wire),
+                    DomainReceiptOutcome::StillUnknown,
+                    "{name}: outcome"
+                );
+            }
             let _ = locator.settle_receipt(connected_host, &auth_scope, &wire, current_rev);
             ledger.settle_receipt(
                 &locator.command_id,
@@ -490,6 +497,8 @@ fn domain_command_locator_rejects_stale_mismatched_and_late_local_errors() {
         ("target", json!("bm-wrong")),
         ("target", Value::Null),
         ("payloadSha256", json!("bbbb")),
+        ("payloadSha256", Value::Null),
+        ("payloadSha256", json!("")),
         ("submissionUnknown", json!(true)),
         ("admissionState", json!("pending")),
         ("admissionState", json!("notFound")),

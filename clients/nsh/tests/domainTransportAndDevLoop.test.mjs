@@ -279,6 +279,9 @@ function createFakeHostServer({
             value: params.value,
             revision: nextRev,
             commandId: frame.commandId,
+            ...(typeof params.wirePayloadSha256 === "string"
+              ? { payloadSha256: params.wirePayloadSha256 }
+              : {}),
           });
           deliver(
             JSON.stringify({
@@ -308,6 +311,9 @@ function createFakeHostServer({
                     domain: "_ping",
                     method: "set",
                     target: matched.key,
+                    ...(matched.payloadSha256 !== undefined
+                      ? { payloadSha256: matched.payloadSha256 }
+                      : {}),
                     result: {
                       key: matched.key,
                       value: matched.value,
@@ -877,4 +883,99 @@ test("parseFeatureRegistryManifest rejects non-data/reserved/duplicate entries a
   assert.equal(resolved.rightPaneTabs[0].id, "notes-tab");
   assert.equal(resolved.commandActions.length, 0);
   resolved.disposeI18n();
+});
+
+test("LoopbackWsTransport.receipt fails closed when expectedPayloadSha256 is missing or mismatched on wire", async (t) => {
+  const server = createFakeHostServer();
+  let parentSeq = 0;
+  const host = createOrdinaryHostWsAdapter(
+    () => server.mintNativeParentTicket(++parentSeq),
+    server.openSocket,
+    { expectedHostId: "host-isolated-1", requireNativeParent: true },
+  );
+  t.after(() => host.close());
+  await host.subscribeShell(() => {});
+
+  const dt = host.domainTransport;
+  const expectedDigest = "a".repeat(64);
+  const otherDigest = "b".repeat(64);
+
+  // 1. Matching wire payloadSha256 preserves "accepted" and exposes payloadSha256.
+  const matchedCmdId = "11111111-2222-4333-8444-555555555601";
+  await dt.mutate({
+    domain: "_ping",
+    method: "set",
+    scope: { kind: "project", projectId: "proj-a" },
+    commandId: matchedCmdId,
+    params: { key: "k-match", value: "v-match", wirePayloadSha256: expectedDigest },
+  });
+  const matchedReceipt = await dt.receipt({
+    commandId: matchedCmdId,
+    scope: { kind: "project", projectId: "proj-a" },
+    expectedDomain: "_ping",
+    expectedMethod: "set",
+    expectedTarget: "k-match",
+    expectedPayloadSha256: expectedDigest,
+  });
+  assert.deepEqual(matchedReceipt, {
+    commandId: matchedCmdId,
+    admissionState: "accepted",
+    submissionUnknown: false,
+    domain: "_ping",
+    method: "set",
+    target: "k-match",
+    payloadSha256: expectedDigest,
+    result: { key: "k-match", value: "v-match", revision: 1 },
+  });
+
+  // 2. Wire response omitting payloadSha256 downgrades "accepted" to honest "unknown" and strips result.
+  const omittedCmdId = "11111111-2222-4333-8444-555555555602";
+  await dt.mutate({
+    domain: "_ping",
+    method: "set",
+    scope: { kind: "project", projectId: "proj-a" },
+    commandId: omittedCmdId,
+    params: { key: "k-omit", value: "v-omit" },
+  });
+  const omittedReceipt = await dt.receipt({
+    commandId: omittedCmdId,
+    scope: { kind: "project", projectId: "proj-a" },
+    expectedDomain: "_ping",
+    expectedMethod: "set",
+    expectedTarget: "k-omit",
+    expectedPayloadSha256: expectedDigest,
+  });
+  assert.equal(omittedReceipt.admissionState, "unknown");
+  assert.equal(omittedReceipt.submissionUnknown, true);
+  assert.equal("result" in omittedReceipt, false);
+  assert.equal(omittedReceipt.payloadSha256, undefined);
+
+  // 3. Wire response with different payloadSha256 downgrades "accepted" to honest "unknown" and strips result.
+  const mismatchCmdId = "11111111-2222-4333-8444-555555555603";
+  await dt.mutate({
+    domain: "_ping",
+    method: "set",
+    scope: { kind: "project", projectId: "proj-a" },
+    commandId: mismatchCmdId,
+    params: { key: "k-mismatch", value: "v-mismatch", wirePayloadSha256: otherDigest },
+  });
+  const mismatchReceipt = await dt.receipt({
+    commandId: mismatchCmdId,
+    scope: { kind: "project", projectId: "proj-a" },
+    expectedDomain: "_ping",
+    expectedMethod: "set",
+    expectedTarget: "k-mismatch",
+    expectedPayloadSha256: expectedDigest,
+  });
+  assert.equal(mismatchReceipt.admissionState, "unknown");
+  assert.equal(mismatchReceipt.submissionUnknown, true);
+  assert.equal("result" in mismatchReceipt, false);
+  assert.equal(mismatchReceipt.payloadSha256, otherDigest);
+
+  // Closed domain.receipt wire envelope must never inject expectedPayloadSha256 into params.
+  const receiptFrames = server.frames.filter((f) => f.method === "domain.receipt");
+  assert.equal(receiptFrames.length, 3);
+  for (const frame of receiptFrames) {
+    assert.deepEqual(Object.keys(frame.params), ["commandId"]);
+  }
 });

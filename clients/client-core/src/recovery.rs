@@ -771,12 +771,13 @@ pub fn domain_receipt_outcome(
         return DomainReceiptOutcome::StillUnknown;
     }
 
-    let digest_mismatch = match (
+    let digest_unverified = match (
         locator.payload_sha256.as_deref(),
-        result.payload_sha256.as_deref(),
+        result.payload_sha256.as_deref().filter(|d| !d.is_empty()),
     ) {
         (Some(expected), Some(actual)) => expected != actual,
-        _ => false,
+        (Some(_), None) => true,
+        (None, _) => false,
     };
 
     if result.submission_unknown {
@@ -793,8 +794,8 @@ pub fn domain_receipt_outcome(
 
     match result.admission_state.as_str() {
         "accepted" => {
-            if digest_mismatch {
-                // Host.journal 中同一 commandId 已绑定另一 payload 的成功记录，不能当作被篡改重试获准。
+            if digest_unverified {
+                // 当定位键绑定了 payload_sha256 时，回执缺失、为空或摘要不一致都必须 fail-closed 保持 StillUnknown，绝不结算为 Accepted。
                 return DomainReceiptOutcome::StillUnknown;
             }
             DomainReceiptOutcome::Accepted {
@@ -807,7 +808,7 @@ pub fn domain_receipt_outcome(
                     && !err.message.is_empty()
                     && err.submission_unknown != Some(true) =>
             {
-                if digest_mismatch && err.code != "CONFLICT" {
+                if digest_unverified && err.code != "CONFLICT" {
                     return DomainReceiptOutcome::StillUnknown;
                 }
                 let no_mutation = err

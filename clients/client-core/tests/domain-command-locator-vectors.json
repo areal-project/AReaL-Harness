@@ -202,6 +202,40 @@
       "expectedState": "unknown",
       "expectedClearRevision": null,
       "expectedHalted": null
+    },
+    {
+      "name": "accepted_receipt_omitting_bound_payload_sha256_remains_unknown",
+      "locator": {
+        "hostId": "host-ios-1",
+        "domain": "_ping",
+        "method": "set",
+        "commandId": "4d3f9c10-6a21-4e77-9b14-100000000007",
+        "scope": { "kind": "project", "projectId": "proj-alpha" },
+        "target": "key-42",
+        "payloadSha256": "4444444444444444444444444444444444444444444444444444444444444444",
+        "revision": 7,
+        "state": { "kind": "inFlight" }
+      },
+      "interruption": "disconnect",
+      "connectedHostId": "host-ios-1",
+      "authenticatedScope": { "kind": "project", "projectId": "proj-alpha" },
+      "currentRevision": 7,
+      "expectedReceiptRequest": {
+        "params": { "commandId": "4d3f9c10-6a21-4e77-9b14-100000000007" },
+        "context": { "projectId": "proj-alpha" }
+      },
+      "receiptWire": {
+        "commandId": "4d3f9c10-6a21-4e77-9b14-100000000007",
+        "domain": "_ping",
+        "method": "set",
+        "target": "key-42",
+        "admissionState": "accepted",
+        "submissionUnknown": false,
+        "result": { "key": "key-42", "value": "unverified", "revision": 10 }
+      },
+      "expectedState": "unknown",
+      "expectedClearRevision": null,
+      "expectedHalted": null
     }
   ]
 }

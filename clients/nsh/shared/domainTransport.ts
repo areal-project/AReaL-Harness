@@ -57,6 +57,7 @@ export interface DomainReceiptQuery {
   readonly expectedDomain?: string;
   readonly expectedMethod?: string;
   readonly expectedTarget?: string;
+  readonly expectedPayloadSha256?: string;
 }
 
 export interface DomainReceiptError {
@@ -72,6 +73,7 @@ export interface DomainReceiptResponse<TResult = unknown> {
   readonly domain?: string;
   readonly method?: string;
   readonly target?: string;
+  readonly payloadSha256?: string;
   readonly result?: TResult;
   readonly error?: DomainReceiptError;
 }
@@ -538,6 +540,18 @@ export class LoopbackWsTransport implements DomainTransport {
     const wireDomain = typeof raw.domain === "string" ? raw.domain : undefined;
     const wireMethod = typeof raw.method === "string" ? raw.method : undefined;
     const wireTarget = typeof raw.target === "string" ? raw.target : undefined;
+    const wirePayloadSha256 =
+      typeof raw.payloadSha256 === "string" && raw.payloadSha256.length > 0
+        ? raw.payloadSha256
+        : typeof raw.canonicalPayloadSha256 === "string" &&
+            raw.canonicalPayloadSha256.length > 0
+          ? raw.canonicalPayloadSha256
+          : undefined;
+    const expectedPayloadSha256 =
+      typeof query.expectedPayloadSha256 === "string" &&
+      query.expectedPayloadSha256.length > 0
+        ? query.expectedPayloadSha256
+        : undefined;
     if (expectedDomain && expectedMethod) {
       const expectedQualified = `domain.${expectedDomain}.${expectedMethod}`;
       const methodOk =
@@ -560,9 +574,12 @@ export class LoopbackWsTransport implements DomainTransport {
       };
     }
 
+    const digestUnverified =
+      expectedPayloadSha256 !== undefined && wirePayloadSha256 !== expectedPayloadSha256;
+
     const admission = raw.admissionState;
     const submissionUnknown = raw.submissionUnknown !== false;
-    if (admission === "accepted" && !submissionUnknown) {
+    if (admission === "accepted" && !submissionUnknown && !digestUnverified) {
       return {
         commandId,
         admissionState: "accepted",
@@ -570,13 +587,14 @@ export class LoopbackWsTransport implements DomainTransport {
         ...(wireDomain ? { domain: wireDomain } : {}),
         ...(wireMethod ? { method: wireMethod } : {}),
         ...(wireTarget ? { target: wireTarget } : {}),
+        ...(wirePayloadSha256 ? { payloadSha256: wirePayloadSha256 } : {}),
         ...("result" in raw ? { result: raw.result as TResult } : {}),
       };
     }
     if (admission === "rejected" && !submissionUnknown && isPlainRecord(raw.error)) {
       const code = typeof raw.error.code === "string" ? raw.error.code : "";
       const message = typeof raw.error.message === "string" ? raw.error.message : "";
-      if (code && message) {
+      if (code && message && (!digestUnverified || code === "CONFLICT")) {
         return {
           commandId,
           admissionState: "rejected",
@@ -584,6 +602,7 @@ export class LoopbackWsTransport implements DomainTransport {
           ...(wireDomain ? { domain: wireDomain } : {}),
           ...(wireMethod ? { method: wireMethod } : {}),
           ...(wireTarget ? { target: wireTarget } : {}),
+          ...(wirePayloadSha256 ? { payloadSha256: wirePayloadSha256 } : {}),
           error: {
             code,
             message,
@@ -602,6 +621,7 @@ export class LoopbackWsTransport implements DomainTransport {
       ...(wireDomain ? { domain: wireDomain } : {}),
       ...(wireMethod ? { method: wireMethod } : {}),
       ...(wireTarget ? { target: wireTarget } : {}),
+      ...(wirePayloadSha256 ? { payloadSha256: wirePayloadSha256 } : {}),
     };
   }
 
