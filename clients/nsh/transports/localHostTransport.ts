@@ -1,3 +1,5 @@
+import { previewReader } from "../features/chat/detailReads";
+import { decodeBase64Chunks } from "../features/chat/chatFormat";
 import { canDefer, deferredCommands, notSent, parseReceipt } from "./deferred";
 import { LOWERCASE_UUID_PATTERN, requireLowerUuid, requireNonEmptyId } from "../shared/commandIdentity";
 import { validateSideDesktopCommand } from "../features/side/command";
@@ -1425,8 +1427,56 @@ export function createOrdinaryHostWsAdapter(
       throw error;
     }
   }
+  async function trajectoryRead<T>(method: "manage.read" | "desktop.command", projectId: string, params: Fields) {
+    const active = current && await current;
+    const generation = authoritativeShellGenerations.get(projectId);
+    if (!active || closed || socket !== active.ws || !active.permitted(method))
+      throw preDispatchError(method + " unavailable");
+    const result = await active.rpc<T>(method, params);
+    if (closed || socket !== active.ws || generation !== authoritativeShellGenerations.get(projectId))
+      throw Error("RESYNC_REQUIRED");
+    return result;
+  }
   return {
     schedules,
+    readExecutionTrace(params) {
+      return trajectoryRead("manage.read", params.projectId, { ...params, operation: "executionTrace" });
+    },
+    readExecutions(params) {
+      return trajectoryRead("manage.read", params.projectId, { ...params, operation: "executions" });
+    },
+    async readExecutionTraceResult({ projectId, threadId, workerThreadId, executionId, uri }) {
+      // WorkbenchManageReadParams excludes executionTraceResult. Like Electron, use the
+      // Host's desktop manage query lane, with no mutation id or caller-controlled operation.
+      const value = await trajectoryRead<{ bytes: number[] }>("desktop.command", projectId, {
+        command: "manage",
+        request: { operation: "executionTraceResult", projectId, threadId, workerThreadId, executionId, uri },
+      });
+      if (!Array.isArray(value?.bytes) || value.bytes.some(b => !Number.isInteger(b) || b < 0 || b > 255))
+        throw Error("Invalid trace result");
+      return value;
+    },
+    async readMedia({ projectId, threadId, uri }) {
+      // The GUI media/read action maps to the chunked attachment.read wire protocol.
+      const active = current && await current;
+      const serviceGeneration = authoritativeShellGenerations.get(projectId);
+      if (!active || !active.permitted("attachment.read") || !serviceGeneration)
+        throw preDispatchError("Attachment read unavailable");
+      const check = () => {
+        if (closed || socket !== active.ws || authoritativeShellGenerations.get(projectId) !== serviceGeneration)
+          throw Error("RESYNC_REQUIRED");
+      };
+      const read = previewReader({ projectId, threadId, serviceGeneration, connectionId: active.connectionId },
+        async <T>(method: string, params: Fields) => {
+          check();
+          const result = await active.rpc<T>(method, params, {
+            context: { projectId, serviceGeneration, gatewayGeneration: active.generation, grantRevision: 0 },
+          });
+          check();
+          return result;
+        });
+      return { bytes: decodeBase64Chunks((await read({ uri })).chunks) };
+    },
     async activateProject(projectId, isCurrent) {
       const active = current && (await current);
       const previous = selected;

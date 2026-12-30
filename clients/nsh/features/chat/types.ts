@@ -1,3 +1,4 @@
+import type { TraceRead } from "../../../client-ts/src/trajectory/inspection.ts";
 import type {
   RemoteDeferredReceipt,
   RemoteCommandCancelParams,
@@ -13,6 +14,8 @@ import type {
   RemoteTaskQuestionReplyParams,
   RemoteSessionSendParams,
   RemoteSessionControlParams,
+  WorkbenchManagedExecutionTraceResult,
+  WorkbenchManagedExecutionsResult,
   WorkbenchExecutionCoreModelParameters,
 } from "../../../client-ts/generated/host-protocol";
 import type { Catalog, Project } from "./composer/catalog";
@@ -517,7 +520,16 @@ export type ScheduleApi = {
   listen(listener: (event: ScheduleEvent) => void): () => void;
 };
 
-export type ShellHostAdapter = ChatHostAdapter & {
+type TraceRequest = Parameters<TraceRead>[0];
+type ResultTarget = { projectId: string; threadId: string; uri: string };
+export type TrajectoryReads = {
+  readExecutionTrace(params: Extract<TraceRequest, { operation: "executionTrace" }>): Promise<WorkbenchManagedExecutionTraceResult>;
+  readExecutions(params: Extract<TraceRequest, { operation: "executions" }>): Promise<WorkbenchManagedExecutionsResult>;
+  readExecutionTraceResult(params: ResultTarget & { operation: "executionTraceResult"; executionId: string; workerThreadId: string }): Promise<{ bytes: number[] }>;
+  readMedia(params: ResultTarget & { operation: "read" }): Promise<{ bytes: Uint8Array }>;
+};
+
+export type ShellHostAdapter = ChatHostAdapter & Partial<TrajectoryReads> & {
   swarm?: () => import("../../../client-ts/src/swarm/index.ts").SwarmTransport | undefined;
   swarmReadOnly?: (projectId:string,threadId:string)=>boolean;
   schedules?: ScheduleApi;
