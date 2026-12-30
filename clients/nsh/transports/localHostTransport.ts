@@ -1,3 +1,5 @@
+import { previewReader } from "../features/chat/detailReads";
+import { decodeBase64Chunks } from "../features/chat/chatFormat";
 import { canDefer, deferredCommands, notSent, parseReceipt } from "./deferred";
 import { LOWERCASE_UUID_PATTERN, requireLowerUuid, requireNonEmptyId } from "../shared/commandIdentity";
 import { validateSideDesktopCommand } from "../features/side/command";
@@ -335,6 +337,8 @@ export function createOrdinaryHostWsAdapter(
   // 权威项目代际表：仅由 shell.snapshot 与 shell.updated (projects.upsert/remove) 驱动，断连立即清空，绝不接受其他只读 RPC 回写。
   const logicalProjects = new Map<string, string>();
   const authoritativeShellGenerations = new Map<string, string>();
+  // Workbench reads use the source alias. Stopped projects still own their aliases.
+  const manageProjectIds = new Map<string, string>();
   // 旁聊 V2 能力追踪代际表：同步 shell 权威代际并接受 project.models 回报，仅用于 sideCommand V2 门禁与旧代缓存作废。
   const latestSideGenerationByProject = new Map<string, string>();
   const sideCapKey = (projectId: string, serviceGeneration: string) =>
@@ -383,6 +387,8 @@ export function createOrdinaryHostWsAdapter(
         const pid = typeof item.projectId === "string" ? item.projectId : "";
         if (!pid) continue;
         seen?.add(pid);
+        const alias = isPlainRecord(item.alias) ? item.alias.projectId : undefined;
+        manageProjectIds.set(pid, typeof alias === "string" ? alias : pid);
         if (deferred && typeof item.logicalProjectId === "string" && item.logicalProjectId)
           logicalProjects.set(pid, item.logicalProjectId);
         else logicalProjects.delete(pid);
@@ -395,6 +401,7 @@ export function createOrdinaryHostWsAdapter(
       // 全量快照替换时必须清理已从权威快照消失的项目旧代际。
       const seen = new Set<string>();
       logicalProjects.clear();
+      manageProjectIds.clear();
       applyList(frame.snapshot.projects, seen);
       for (const existing of [
         ...new Set([
@@ -415,6 +422,7 @@ export function createOrdinaryHostWsAdapter(
           for (const removed of deltaProjects.remove) {
             if (typeof removed === "string") {
               logicalProjects.delete(removed);
+              manageProjectIds.delete(removed);
               clearProjectGeneration(removed);
             }
           }
@@ -862,6 +870,7 @@ export function createOrdinaryHostWsAdapter(
           watchGenerations.clear();
           watchedPolicyByThread.clear();
           logicalProjects.clear();
+          manageProjectIds.clear();
           authoritativeShellGenerations.clear();
           latestSideGenerationByProject.clear();
           sideExecutableV2ByProject.clear();
@@ -1474,9 +1483,67 @@ export function createOrdinaryHostWsAdapter(
       throw error;
     }
   }
+  function trajectoryManageId(projectId: string) {
+    const id = manageProjectIds.get(projectId);
+    if (!id) throw Error("RESYNC_REQUIRED");
+    for (const [other, alias] of manageProjectIds) {
+      if (other !== projectId && alias === id) throw Error("RESYNC_REQUIRED");
+    }
+    return id;
+  }
+  async function trajectoryRead<T>(method: "manage.read" | "desktop.command", projectId: string, params: Fields) {
+    const active = current && await current;
+    const generation = authoritativeShellGenerations.get(projectId);
+    if (!active || closed || socket !== active.ws || !active.permitted(method))
+      throw preDispatchError(method + " unavailable");
+    const manageProjectId = trajectoryManageId(projectId);
+    const request = { ...params, projectId: manageProjectId };
+    const result = await active.rpc<T>(method, method === "manage.read" ? request : { command: "manage", request });
+    if (closed || socket !== active.ws || generation !== authoritativeShellGenerations.get(projectId) ||
+        manageProjectId !== trajectoryManageId(projectId))
+      throw Error("RESYNC_REQUIRED");
+    return result;
+  }
   return {
     domainTransport,
     schedules,
+    readExecutionTrace(params) {
+      return trajectoryRead("manage.read", params.projectId, { ...params, operation: "executionTrace" });
+    },
+    readExecutions(params) {
+      return trajectoryRead("manage.read", params.projectId, { ...params, operation: "executions" });
+    },
+    async readExecutionTraceResult({ projectId, threadId, workerThreadId, executionId, uri }) {
+      // WorkbenchManageReadParams excludes executionTraceResult. Like Electron, use the
+      // Host's desktop manage query lane, with no mutation id or caller-controlled operation.
+      const value = await trajectoryRead<{ bytes: number[] }>("desktop.command", projectId, {
+        operation: "executionTraceResult", threadId, workerThreadId, executionId, uri,
+      });
+      if (!Array.isArray(value?.bytes) || value.bytes.some(b => !Number.isInteger(b) || b < 0 || b > 255))
+        throw Error("Invalid trace result");
+      return value;
+    },
+    async readMedia({ projectId, threadId, uri }) {
+      // The GUI media/read action maps to the chunked attachment.read wire protocol.
+      const active = current && await current;
+      const serviceGeneration = authoritativeShellGenerations.get(projectId);
+      if (!active || !active.permitted("attachment.read") || !serviceGeneration)
+        throw preDispatchError("Attachment read unavailable");
+      const check = () => {
+        if (closed || socket !== active.ws || authoritativeShellGenerations.get(projectId) !== serviceGeneration)
+          throw Error("RESYNC_REQUIRED");
+      };
+      const read = previewReader({ projectId, threadId, serviceGeneration, connectionId: active.connectionId },
+        async <T>(method: string, params: Fields) => {
+          check();
+          const result = await active.rpc<T>(method, params, {
+            context: { projectId, serviceGeneration, gatewayGeneration: active.generation, grantRevision: 0 },
+          });
+          check();
+          return result;
+        });
+      return { bytes: decodeBase64Chunks((await read({ uri })).chunks) };
+    },
     async activateProject(projectId, isCurrent) {
       const active = current && (await current);
       const previous = selected;
@@ -2843,6 +2910,7 @@ export function createOrdinaryHostWsAdapter(
       watchedListeners.clear();
       watchGenerations.clear();
       watchedPolicyByThread.clear();
+      manageProjectIds.clear();
       authoritativeShellGenerations.clear();
       latestSideGenerationByProject.clear();
       sideExecutableV2ByProject.clear();

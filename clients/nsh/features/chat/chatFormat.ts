@@ -326,6 +326,7 @@ export function toolPrimaryTarget(tool: ToolEvent): string {
 }
 
 export function toolVerbLabel(tool: ToolEvent): string {
+  if (tool.toolName === "read_history") return tr("Read history");
   switch (tool.category) {
     case "command":
       return tool.toolName === "verify_command" ? tr("Verify") : tr("Run");
@@ -346,8 +347,10 @@ export function toolVerbLabel(tool: ToolEvent): string {
       return tr("Subagent");
     case "plan":
       return tr("Plan");
-    default:
-      return tool.toolName;
+    default: {
+      const cleaned = tool.toolName.replace(/[_-]+/g, " ").trim();
+      return cleaned ? cleaned[0].toUpperCase() + cleaned.slice(1) : tool.toolName;
+    }
   }
 }
 

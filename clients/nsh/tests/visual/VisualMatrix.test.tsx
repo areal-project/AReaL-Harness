@@ -831,12 +831,11 @@ test("production prod-changes-diff-dark", async () => {
   const file = app.layout("id:review.file." + encodeURIComponent("clients/nsh/app-shell/AppShell.tsx"))!;
   const pane = app.layout("id:review.pane")!;
   const stats = app.layout("id:review.stats")!;
-  const turns = flatten(app.layoutTree()).filter((node) => node.testID?.startsWith("review.scope.turn."));
-  expect(turns.length).toBe(2);
-  for (const turn of turns) {
-    expect(turn.clipped).toBe(false);
-    expect(turn.frame.x + turn.frame.width <= stats.x).toBe(true);
-  }
+  const trigger = app.layout("id:review.scope.trigger")!;
+  expect(trigger).toBeTruthy();
+  expect(trigger.x + trigger.width <= stats.x).toBe(true);
+  const flatTurns = flatten(app.layoutTree()).filter((node) => node.testID?.startsWith("review.scope.turn."));
+  expect(flatTurns.length).toBe(0);
   expect(file.width).toBeGreaterThanOrEqual(pane.width - 16);
   await app.press("clients/nsh/app-shell/AppShell.tsx +14 −3");
   await app.waitFor("id:review.patch");

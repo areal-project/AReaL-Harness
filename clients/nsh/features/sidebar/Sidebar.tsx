@@ -299,6 +299,8 @@ export function Sidebar(props: {
                 : row.failed
                   ? dots.failed
                   : null;
+            const hasActions = selected && props.manage && !props.busy;
+            const rowPadClass = hasActions ? "pl-2 pr-8" : "px-2";
             const trigger = (
               <BaseButton
                 testID={
@@ -312,8 +314,8 @@ export function Sidebar(props: {
                 onPress={() => props.select(row.target)}
                 class={
                   windowFocused
-                    ? "flex-row items-center gap-2 h-[30px] ml-2.5 px-2 rounded-(--radius-sm) corner-squircle hover:bg-nav-hover selected:bg-nav-selected selected:hover:bg-nav-selected-hover"
-                    : "flex-row items-center gap-2 h-[30px] ml-2.5 px-2 rounded-(--radius-sm) corner-squircle selected:bg-nav-selected"
+                    ? `flex-row items-center gap-2 h-[30px] ml-2.5 ${rowPadClass} rounded-(--radius-sm) corner-squircle hover:bg-nav-hover selected:bg-nav-selected selected:hover:bg-nav-selected-hover`
+                    : `flex-row items-center gap-2 h-[30px] ml-2.5 ${rowPadClass} rounded-(--radius-sm) corner-squircle selected:bg-nav-selected`
                 }
               >
                 {dotColor ? (
@@ -348,21 +350,23 @@ export function Sidebar(props: {
             const context = <RowMenu trigger={trigger} items={actions} />;
             if (!selected) return context;
             return (
-              <View style={{ flexDirection: "row", alignItems: "center" }}>
-                <View style={{ flex: 1, minWidth: 0 }}>{context}</View>
-                <DropdownMenu placement="bottom" align="end" trigger={
-                  <Button variant="ghost" size="xs" iconOnly
-                    testID={"sidebar.actions/" + encodeURIComponent(id) + "/" + encodeURIComponent(row.summary.id)}
-                    accessibilityLabel={tr("More options") + " · " + row.title}>
-                    <Icon icon={Ellipsis} size={14} class={iconClassFor(scheme, "muted")} />
-                  </Button>
-                }>
-                  {actions.map(action => (
-                    <DropdownMenuItem disabled={action.disabled} onSelect={action.onSelect}>
-                      {action.label}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenu>
+              <View class="relative justify-center">
+                {context}
+                <View class="absolute right-0.5 top-0 bottom-0 justify-center">
+                  <DropdownMenu placement="bottom" align="end" trigger={
+                    <Button variant="ghost" size="xs" iconOnly
+                      testID={"sidebar.actions/" + encodeURIComponent(id) + "/" + encodeURIComponent(row.summary.id)}
+                      accessibilityLabel={tr("More options") + " · " + row.title}>
+                      <Icon icon={Ellipsis} size={14} class={iconClassFor(scheme, "muted")} />
+                    </Button>
+                  }>
+                    {actions.map(action => (
+                      <DropdownMenuItem disabled={action.disabled} onSelect={action.onSelect}>
+                        {action.label}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenu>
+                </View>
               </View>
             );
           })}
