@@ -1,3 +1,4 @@
+import { NativeTrajectoryWorkspace } from "../features/trajectory/NativeTrajectoryWorkspace";
 import { createStandaloneUpdater } from "./updater";
 import { createNativeSettings } from "./nativeSettings";
 import { hostDiagnosticText, statusText, tr, uiLocale } from "../shared/i18n";
@@ -245,6 +246,7 @@ export type AppShellManageObserver = ManageWindowObserver & {
   onOpenSurfaceReady?: (
     open: (kind: ManageSurface, options?: { role?: ModeAWindowRole }) => Promise<void>,
   ) => void;
+  onModeAReady?: (open: (kind: "trajectory", options?: { role?: ModeAWindowRole }) => Promise<void>) => void;
   onCloseSlotReady?: (
     closeSlot: (reason?: ManageTerminateReason, restoreFocus?: boolean) => Promise<void>,
   ) => void;
@@ -347,7 +349,7 @@ export type AppShellProps = {
   terminalPreview?: Parameters<typeof TerminalPane>[0]["initialPreview"];
   /** 可选终端通道工厂（供集成测试验证切槽不终止运行中 PTY）。 */
   terminalChannelFactory?: () => TerminalChannelLike;
-  /** 可选显式管理面承载模式：默认 main_slot（Trajectory 进主窗槽），可切换 child_window 独立窗。 */
+  /** 隔离验证 Mode A 时的窗口承载方式。 */
   managePresentation?: ModeAWindowRole;
   /** 可选初始语言（用于原生 Settings 与 Tasks 统一文案）。 */
   nativeLocale?: SettingsLocale;
@@ -362,13 +364,9 @@ export type SurfaceRuntimeMode = "native" | "mode_a_webview";
 
 /**
  * 统一管理面路由缝：
- * - Settings / Tasks 永久走纯原生界面（已退役双轨 WebView 回退）；
- * - 长尾 Trajectory 按需挂载 Mode A WKWebView（关闭即销毁释放内存）。
+ * - Settings / Tasks / Trajectory 均为原生界面。
  */
-export function resolveSurfaceRuntimeMode(kind: ManageSurface): SurfaceRuntimeMode {
-  if (kind === "trajectory") {
-    return "mode_a_webview";
-  }
+export function resolveSurfaceRuntimeMode(_kind: ManageSurface): SurfaceRuntimeMode {
   return "native";
 }
 
@@ -1214,6 +1212,7 @@ export function AppShell(props: AppShellProps) {
   const surfaceOwner = signal<WorkspaceSurfaceOwner>("chat");
   const slotSession = signal<ManageWindowSession | null>(null);
   // 用布尔派生隔离子槽与原生 Tasks 切换，避免 setActiveSlotSession 双写触发 WorkspaceSlot 误卸载。
+  const nativeTrace = computed(() => surfaceOwner() === "trajectory" ? active() : null);
   const nativeTasksActive = computed(() => surfaceOwner() === "tasks");
   type NavHistoryEntry =
     | { kind: "thread"; target: Target }
@@ -1812,25 +1811,19 @@ export function AppShell(props: AppShellProps) {
   ) {
     manageUnavailable.set({ surface, reason });
   }
-  // 限域 web.surfaceSession 只能读取运行中的 Core。仅在用户打开轨迹时由父连接唤醒，
-  // 普通历史浏览、WebView 重连和票据续期都不触发激活。
-  async function activateTrajectory(session: BoundSession, stillCurrent: () => boolean) {
-    const target = session.target;
-    if (!target) return false;
+  // 仅在用户打开停机项目的轨迹时唤醒 Core，读取不依赖 WebView 或票据。
+  async function activateTrajectory(target: Target, stillCurrent: () => boolean) {
+    const parent = connection, epoch = generation;
     // 启动中的 shell 更新会让 Chat 重订同一线程。轨迹归属由导航和目标决定，独立于 Chat 订阅。
     const current = () => {
       if (disposed || !stillCurrent()) return false;
-      const latest = bound();
-      return latest?.target === target &&
-        latest.connection === session.connection &&
-        latest.generation === session.generation &&
-        latest.origin === session.origin;
+      return active() === target && connection === parent && generation === epoch;
     };
     const result = await host.activateProject?.(target.projectId, current).catch(() => undefined);
     if (!current()) return false;
     if (
       !result ||
-      result.connectionId !== session.connection ||
+      result.connectionId !== parent ||
       result.serviceGeneration !== getLiveServiceGeneration(target.projectId)
     ) {
       showManageUnavailable("trajectory", "error");
@@ -1856,11 +1849,6 @@ export function AppShell(props: AppShellProps) {
       Window.get("main")?.focus();
       return;
     }
-    if (
-      target.surface === "trajectory" &&
-      !getLiveServiceGeneration(target.projectId) &&
-      !(await activateTrajectory(session, () => navEpoch === myNav))
-    ) return;
     // 仅在由 Chat 进入管理槽时清理离开 Chat 遗留的 composer 组合态并捕获当次线程焦点令牌；连续槽到槽切换复用该令牌。
     focusGuard.clearComposingOwner("composer");
     const returnToken = existing && slotReturnToken ? slotReturnToken : focusGuard.captureToken();
@@ -2057,6 +2045,32 @@ export function AppShell(props: AppShellProps) {
     }
   };
 
+  async function openNativeTrajectory() {
+    const myNav = ++navEpoch;
+    cancelPendingCoreJump();
+    returning = undefined;
+    const target = active();
+    if (!target || !knownThread(target)) return notify(() => tr("Select a conversation"));
+    if (!connection || !host.readExecutionTrace || !host.readExecutions) {
+      showManageUnavailable("trajectory", "missing_capability");
+      return;
+    }
+    const parent = connection, epoch = generation;
+    const current = () => !disposed && navEpoch === myNav && active() === target && connection === parent && generation === epoch;
+    if (!getLiveServiceGeneration(target.projectId) && !(await activateTrajectory(target, current))) return;
+    if (!current()) return;
+    focusGuard.clearComposingOwner("composer");
+    const token = slotReturnToken ?? focusGuard.captureToken();
+    if (slotSession()) {
+      await leaveWorkspaceSlot("surface_switch", false, myNav, true);
+      if (!current()) return;
+    }
+    slotReturnToken = token;
+    slotRouteEpoch++;
+    manageUnavailable.set(null);
+    setActiveSlotSession("trajectory", null);
+  }
+
   async function openNativeTasksView() {
     const myNav = ++navEpoch;
     cancelPendingCoreJump();
@@ -2114,9 +2128,10 @@ export function AppShell(props: AppShellProps) {
     nativeSettingsOpen.set(true);
   }
 
-  async function openSurface(kind: ManageSurface, options?: { role?: ModeAWindowRole }) {
+  async function openSurface(kind: ManageSurface, _options?: { role?: ModeAWindowRole }) {
     const runtimeMode = resolveSurfaceRuntimeMode(kind);
     if (runtimeMode === "native") {
+      if (kind === "trajectory") return openNativeTrajectory();
       if (kind === "settings") {
         await openNativeSettingsWindow();
         return;
@@ -2126,7 +2141,10 @@ export function AppShell(props: AppShellProps) {
         return;
       }
     }
-    // Settings 永久保持独立 macOS 窗口；Tasks / Trajectory 默认进主窗管理槽，亦支持显式 child_window 独立窗回退路径。
+  }
+
+  // 保留独立的 Mode A 生命周期验证入口，不参与原生界面的路由或失败恢复。
+  async function openModeA(kind: ManageSurface, options?: { role?: ModeAWindowRole }) {
     const desiredRole: ModeAWindowRole =
       kind === "settings" ? "child_window" : (options?.role ?? props.managePresentation ?? "main_slot");
     if (desiredRole === "main_slot" && kind !== "settings") {
@@ -2150,11 +2168,6 @@ export function AppShell(props: AppShellProps) {
       Window.get(existing.windowId)?.focus();
       return;
     }
-    if (
-      target.surface === "trajectory" &&
-      !getLiveServiceGeneration(target.projectId) &&
-      !(await activateTrajectory(session, () => seq === manageFocusCoordinator.currentSequence()))
-    ) return;
     const returnToken = manageReturnToken ?? focusGuard.captureToken();
     void settlePendingRevocations();
     if (existing) {
@@ -2321,6 +2334,7 @@ export function AppShell(props: AppShellProps) {
     showManageUnavailable(kind, outcome.reason);
   }
   props.manageObserver?.onOpenSurfaceReady?.(openSurface);
+  props.manageObserver?.onModeAReady?.(openModeA);
   props.manageObserver?.onCloseSlotReady?.((reason, restoreFocus) =>
     leaveWorkspaceSlot(reason, restoreFocus),
   );
@@ -3516,7 +3530,7 @@ export function AppShell(props: AppShellProps) {
         )}
       </ResizablePanel>
 
-      <ResizablePanel style={{ flex: 1, position: "relative" }}>
+      <ResizablePanel class="flex-1 relative">
         {() => {
           const currentSlot = slotSession();
           if (currentSlot) {
@@ -3549,6 +3563,12 @@ export function AppShell(props: AppShellProps) {
                 }
               />
             );
+          }
+          const trace = nativeTrace();
+          if (trace) {
+            return <NativeTrajectoryWorkspace host={host} projectId={trace.projectId} threadId={trace.threadId}
+              sidebarHidden={!sidebarVisible()} onExpandSidebar={() => sidebarCollapsed.set(false)}
+              onClose={() => void leaveWorkspaceSlot("button_close", true)} />;
           }
           if (nativeTasksActive()) {
             return (
