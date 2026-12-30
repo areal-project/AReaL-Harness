@@ -264,3 +264,87 @@ test("a send during draft persistence replaces the stale handoff without replay"
   await app.press("id:release");
   await verifyDelivery(app, ["2", "3"]);
 });
+
+test("Stop after create cancels waiting rows and targets the accepted turn before open resolves", async () => {
+  const app = await probe("success");
+  await startOne(app);
+  await queueTwo(app);
+  await app.press("id:release");
+  await app.waitFor("id:composer.input");
+  await app.type("id:composer.input", "3");
+  await app.keyboard.press("enter");
+  expect(app.count("id:composer.local.waiting")).toBe(2);
+  await app.press("id:composer.interrupt");
+  expect(app.count("id:composer.local.failed")).toBe(2);
+  expect([counts(app).stops, counts(app).sends]).toEqual([1, 0]);
+  await app.press("id:release");
+  await app.waitUntil(() => app.count("id:draft.preview") === 0);
+  expect([counts(app).stops, counts(app).sends]).toEqual([1, 0]);
+});
+
+test("discarding local follow-ups before and after creation leaves only the remaining FIFO", async () => {
+  const app = await probe("success");
+  await startOne(app);
+  await queueTwo(app);
+  await app.press("id:composer.local.discard");
+  expect(app.count("id:composer.local.waiting")).toBe(0);
+  await app.type("id:draft.composer.input", "3");
+  await app.keyboard.press("enter");
+  await app.press("id:release");
+  await app.waitFor("id:composer.input");
+  expect(app.count("id:composer.local.waiting")).toBe(1);
+  await app.press("id:composer.local.discard");
+  expect(app.count("id:composer.local.waiting")).toBe(0);
+  await app.type("id:composer.input", "4");
+  await app.keyboard.press("enter");
+  await app.press("id:release");
+  await verifyDelivery(app, ["4"]);
+});
+
+for (const mode of ["other-thread", "other-project"]) {
+  test("a late create receipt never routes waiting rows into " + mode, async () => {
+    const app = await probe(mode);
+    await startOne(app);
+    await queueTwo(app);
+    await app.press("id:switch");
+    await app.waitFor("id:composer.input");
+    await app.press("id:release");
+    await app.waitUntil(() => app.enabled("id:composer.send"));
+    expect(app.count("id:composer.local.waiting")).toBe(0);
+    expect(app.count("id:draft.preview")).toBe(0);
+    expect(counts(app).sends).toBe(0);
+    await app.press("id:switch");
+    await app.waitFor("id:composer.local.waiting");
+    await app.press("id:release");
+    await verifyDelivery(app, ["2"]);
+  });
+}
+
+test("a live thread continues to queue ordinary sends after the creation batch", async () => {
+  const app = await probe("success");
+  await startOne(app);
+  await queueTwo(app);
+  await app.press("id:release");
+  await app.waitFor("id:composer.input");
+  await app.press("id:release");
+  await verifyDelivery(app, ["2"]);
+  await app.type("id:composer.input", "3");
+  await app.keyboard.press("enter");
+  await verifyDelivery(app, ["2", "3"]);
+});
+
+test("Stop stays available while the accepted draft is being handed off", async () => {
+  const app = await probe("handoff");
+  await startOne(app);
+  await queueTwo(app);
+  await app.press("id:release");
+  await app.waitFor("id:draft.phase.sent");
+  await app.press("id:draft.composer.stop");
+  expect([counts(app).stops, counts(app).sends]).toEqual([1, 0]);
+  await app.press("id:release");
+  await app.waitFor("id:composer.input");
+  await app.press("id:release");
+  await app.waitUntil(() => app.count("id:draft.preview") === 0);
+  expect(app.count("id:composer.local.failed")).toBe(1);
+  expect([counts(app).stops, counts(app).sends]).toEqual([1, 0]);
+});

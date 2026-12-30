@@ -411,11 +411,21 @@ export class DraftComposer {
   }
   get stoppableRequest() {
     const pending = this.submissions.pending ?? this.shared.first?.submissions.pending;
-    return pending && (pending.firstMessage || pending.method === "session.send") ? pending.commandId : undefined;
+    if (pending && (pending.firstMessage || pending.method === "session.send")) return pending.commandId;
+    const outgoing = this.shared.createdOutbox;
+    return outgoing?.acceptedTurn ? outgoing.opening?.creationCommandId : undefined;
   }
   requestStop() {
     const id = this.stoppableRequest;
-    if (!id || this.disposed || this.stopOnAcceptance) return;
+    if (!id || this.disposed || this.stopOnAcceptance || !this.host.authority?.() ||
+        scopeKey(this.host, this.project) !== this.stateKey) return;
+    const { created, createdOutbox } = this.shared;
+    if (created && createdOutbox?.opening?.creationCommandId === id) {
+      createdOutbox.requestStop(createdOutbox.acceptedTurn);
+      this.dispatchAcceptedStop(created, createdOutbox);
+      this.persistShared();
+      return;
+    }
     this.shared.stopOnAcceptance = id;
     this.shared.followUps?.fail({ scope: this.stateKey, creationCommandId: id }, tr("Stopped"));
     this.persistShared();
@@ -442,10 +452,17 @@ export class DraftComposer {
       return { scope: this.stateKey, creationCommandId: pending.commandId };
   }
   get canQueue() {
-    if (this.disposed || this.stopOnAcceptance || !this.host.authority?.()?.capabilities.canSend ||
+    if (this.disposed || this.stopOnAcceptance || !this.host.authority?.()?.capabilities?.canSend ||
         scopeKey(this.host, this.project) !== this.stateKey) return false;
     const key = this.creationKey;
     return key ? !!this.shared.followUps?.canEnqueue(key) : this.phase === "sent" && !!this.shared.createdOutbox?.opening;
+  }
+  discardFollowUp(id: string) {
+    if (!this.canQueue) return;
+    const key = this.creationKey;
+    if (key) this.shared.followUps?.discard(key, id);
+    else this.shared.createdOutbox?.remove(id);
+    this.persistShared();
   }
   enqueueFollowUp(text: string, draftRevision: number) {
     if (!this.canQueue || draftRevision !== this.revision || !text.trim() || this.editor.goal ||
@@ -585,13 +602,17 @@ export class DraftComposer {
     const outgoing = threadOutbox(scopeKey(this.host, created, created.threadId));
     const stop = this.stopOnAcceptance === result.commandId;
     outgoing.started(result.commandId, turnId, stop);
-    if (stop && this.host.interruptAccepted && created.projectId === this.project.projectId) {
+    if (stop) this.dispatchAcceptedStop(created, outgoing);
+    this.shared.stopOnAcceptance = undefined;
+  }
+
+  private dispatchAcceptedStop(created: { projectId: string; threadId: string }, outgoing: ReturnType<typeof threadOutbox>) {
+    if (this.host.interruptAccepted && created.projectId === this.project.projectId) {
       const interrupt = this.host.interruptAccepted;
       const generation = this.host.liveServiceGeneration?.(created.projectId) ?? this.project.serviceGeneration;
       outgoing.dispatchStop((target, commandId) => interrupt(created.projectId, created.threadId,
         generation, target, commandId), { connectionId: this.host.connectionIdentity?.()?.connectionId, keepIfUnsent: true });
     }
-    this.shared.stopOnAcceptance = undefined;
   }
 
   private accept(result: RemoteCommandResult, fromReceiptLookup = false) {

@@ -176,6 +176,12 @@ export class CreationOutbox {
     return this.matches(key) && this.state === "creating";
   }
 
+  discard(key: CreationKey, id: string) {
+    if (!this.canEnqueue(key) || !this.items.some(row => row.id === id)) return false;
+    this.items = this.items.filter(row => row.id !== id);
+    return true;
+  }
+
   enqueue(key: CreationKey, input: { id: string; text: string; draftRevision: number }) {
     const { id, text, draftRevision } = input;
     if (!this.canEnqueue(key) || !text.trim() || !id || id === key.creationCommandId ||

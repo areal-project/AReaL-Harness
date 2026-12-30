@@ -25,6 +25,15 @@ const third = { id: "row-3", text: "3", draftRevision: 6 };
   assert(!batch.handoff(creation, 9) && !batch.enqueue(creation, second));
 }
 
+{
+  const batch = new CreationOutbox(creation);
+  assert(batch.enqueue(creation, second) && batch.enqueue(creation, third));
+  assert(!batch.discard(other, second.id) && !batch.discard(later, second.id));
+  assert(batch.discard(creation, second.id) && !batch.discard(creation, second.id));
+  const rows = batch.handoff(creation, 1);
+  assert(rows?.length === 1 && rows[0].id === third.id && !batch.discard(creation, third.id));
+}
+
 for (const reason of ["stop", "rejected", "cancelled"]) {
   const batch = new CreationOutbox(creation);
   batch.enqueue(creation, second);

@@ -31,9 +31,12 @@ let release: () => void;
 let requestId = "";
 let firstText = "";
 let holdDraft = mode === "handoff";
-const success = mode === "success" || mode === "handoff";
-adapter.interruptAccepted = async (_project, _thread, _generation, turn) => {
-  if (turn !== "created-turn") throw Error("Wrong stop target");
+const alternate = mode === "other-project" || mode === "other-thread";
+const success = mode === "success" || mode === "handoff" || alternate;
+adapter.liveServiceGeneration = id => id === project.projectId ? project.serviceGeneration : null;
+adapter.interruptAccepted = async (id, thread, generation, turn) => {
+  if (id !== project.projectId || thread !== "thread-draft-new-1" ||
+      generation !== project.serviceGeneration || turn !== "created-turn") throw Error("Wrong stop target");
   count("stops");
 };
 adapter.command = async <T,>(method: string, params?: Record<string, unknown>) => {
@@ -71,8 +74,9 @@ adapter.workbenchRead = async <T,>(method: WorkbenchReadMethod, params?: Record<
   return mode === "plain" ? { ...result, branches: [], worktrees: [] } : result;
 };
 adapter.openThread = async (...args) => {
-  if (child() && (success || mode === "unknown")) await new Promise<void>(resolve => { release = resolve; });
+  if (visible() && child() && (success || mode === "unknown")) await new Promise<void>(resolve => { release = resolve; });
   const opened = await openThread(...args);
+  if (alternate) Object.assign(opened.identity, { projectId: args[0] });
   if (!opened.snapshot.thread || typeof opened.snapshot.thread !== "object") throw Error("Missing thread");
   if (mode === "reopen") {
     Object.assign(opened.snapshot.thread, { turns: [{ id: "own", status: "completed", items: [
@@ -80,7 +84,7 @@ adapter.openThread = async (...args) => {
       { id: "answer", type: "agentMessage", text: "Answer" },
     ] }] });
   } else if (success || mode === "unknown") {
-    if (child()) Object.assign(opened.snapshot.thread, { turns: [{ id: "created-turn", status: firstText === "1" ? "inProgress" : "completed",
+    if (visible() && child()) Object.assign(opened.snapshot.thread, { turns: [{ id: "created-turn", status: firstText === "1" ? "inProgress" : "completed",
       items: [{ id: "user", type: "userMessage", text: firstText }] }] });
   } else {
     Object.assign(opened.snapshot.thread, { conversation: { kind: "fork", historySeed: { snapshotId: "seed" } } });
@@ -114,7 +118,13 @@ mount(() => (
       <Text>{selection()}</Text>
       <Text>{() => "sent=" + JSON.stringify(deliveries())}</Text>
       <Button testID="switch" onPress={() => visible.set(!visible())}>Switch</Button>
-      {() => !visible() ? null : child() ? (
+      {() => !visible() ? alternate ? (
+        <ChatFeature store={store} adapter={adapter} host={adapter}
+          projectId={mode === "other-project" ? "other" : project.projectId}
+          threadId={mode === "other-thread" ? "other" : "thread-draft-new-1"}
+          capabilities={{ canSend: true, canInterrupt: true, canApprove: true,
+            canLoadHistory: true, canCheckReceipt: true }} />
+      ) : null : child() ? (
         <ChatFeature store={store} adapter={adapter} host={adapter} projectId={project.projectId} projectAlias={project.alias}
           onOpenForkThread={async handoff => {
             if (handoff.threadId !== "confirmed-child") throw Error("Wrong child");

@@ -2284,9 +2284,12 @@ export function ChatFeature(props: ChatFeatureProps) {
       });
       return;
     }
-    if (!workflow.actions() && !turns.opening) return;
+    const opening = turns.opening;
+    if (!workflow.actions() && !opening) return;
+    if (opening && (!shellHost?.authority?.() || scopeKey(shellHost, props, props.threadId) !== threadScope)) return;
     actionHysteresis.commitImmediate(true);
     turns.requestStop(runningTurn()?.id ?? turns.acceptedTurn);
+    if (opening) dispatchAcceptedStop();
   };
   const canContinue = () => {
     const snap = snapshot(), config = effectiveConfig(), last = snap.turns.at(-1);

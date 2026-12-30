@@ -1219,6 +1219,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
           <ComposerQueueBar
             fused queue={() => undefined} runningTurnId={() => undefined} onEdit={() => {}}
             localRows={() => { tick(); return ctrl.followUps.filter(row => row.status !== "failed"); }}
+            onRemove={id => ctrl.discardFollowUp(id)}
           />
           {() => {
             tick();

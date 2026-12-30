@@ -206,7 +206,8 @@ export class ThreadOutbox {
       : row));
   }
   remove(id: string) {
-    this.publish(this.rows.filter(row => row.id !== id || row.status !== "failed"));
+    this.publish(this.rows.filter(row => row.id !== id ||
+      (row.status !== "failed" && !(row.creationCommandId && row.status === "waiting"))));
   }
   pending(id: string, requestId: string) {
     this.publish(settleDraft(this.rows, id, "active", { requestId }));
