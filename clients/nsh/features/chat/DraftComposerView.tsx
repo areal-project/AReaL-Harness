@@ -3,6 +3,7 @@ import { ComposerQueueBar } from "./ComposerQueueBar";
 import { RichComposer, type ComposerRef } from "./RichComposer";
 import { composerFileDrop, prepareFiles, type ComposerFiles } from "./composer/fileInput";
 import { useLayerEntry } from "../../ui-kit/layerStack";
+import type { DesktopSwarm } from "../swarm/desktop";
 import { composerSuggestions } from "./composer/suggestions";
 import { statusText, tr } from "../../shared/i18n";
 import { SessionBridge } from "../../shared/sessionStateRuntime";
@@ -50,6 +51,7 @@ import {
   modelGroups,
   permissionMenu,
   triggerAt,
+  swarmBrief,
   type Candidate,
   type Catalog,
   type Effort,
@@ -80,6 +82,7 @@ export type PreservedDraftHandoff = string | DraftHandoffPayload;
 
 export type DraftComposerViewProps = {
   host: ShellHostAdapter;
+  swarm?: DesktopSwarm;
   project: Project;
   currentGeneration?: () => string | null;
   healthyConnection?: () => string | undefined;
@@ -90,6 +93,7 @@ export type DraftComposerViewProps = {
     target: { projectId: string; threadId: string },
     preservedDraft: PreservedDraftHandoff | undefined,
     isCurrent: () => boolean,
+    revealSwarm?: boolean,
   ) => boolean | void | Promise<boolean | void>;
   onCancel?: () => void;
   modelsCatalogRevision?: () => number;
@@ -260,7 +264,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
         : textWithChips || (base ? { text: "" } : undefined)
       : undefined;
     try {
-      const ok = await ctrl.handoff((isCurrent) => props.onCreated(target, preserved, isCurrent));
+      const ok = await ctrl.handoff((isCurrent) => props.onCreated(target, preserved, isCurrent, ctrl.revealSwarm));
       if (!disposed && ok) {
         pastedBlocks.set([]);
         chips.set([]);
@@ -442,6 +446,10 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     return first?.id && first?.revision ? { id: first.id, revision: first.revision } : undefined;
   };
   const suggestions = composerSuggestions({
+    swarmAvailable: () => {
+      void tick();
+      return !!props.swarm?.available() && !ctrl.draft.plan && !ctrl.draft.goal;
+    },
     trigger: activeTrigger,
     menuOpen: () => openOverlay() === "mode",
     target: () => ({
@@ -480,8 +488,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
       inputRef?.setSelection(cursorPos());
     });
     if (item.kind === "command") {
-      if (item.id === "files") {
-        const replaced = replaceTriggerRange(ctrl.draft.text, trig, "@");
+      if (item.id === "files" || item.id === "swarm") {
+        const replaced = replaceTriggerRange(ctrl.draft.text, trig, item.id === "swarm" ? "/swarm " : "@");
         ctrl.change({ text: replaced.text });
         cursorPos.set(replaced.cursor);
         bump();
@@ -578,7 +586,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     }
     // 绝不把 pastedBlocks 写回 ctrl.draft.text，保持块与正文独立，失败重试不二次拼入。
     if (chips().length > 0) {
-      const textWithRefs = composeFinalMessageText(ctrl.draft.text, [], chips());
+      const brief = swarmBrief(ctrl.draft.text);
+      const textWithRefs = (brief === undefined ? "" : "/swarm ") + composeFinalMessageText(brief ?? ctrl.draft.text, [], chips());
       if (textWithRefs !== ctrl.draft.text) {
         ctrl.change({ text: textWithRefs });
       }
@@ -587,7 +596,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     error.set("");
     bump();
     try {
-      const res = await ctrl.submit(cat);
+      const res = await ctrl.submit(cat, { swarm: props.swarm });
       if (disposed) return;
       bump();
       if (ctrl.phase === "created" && ctrl.created && !res) {
@@ -1295,7 +1304,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             change={updateDraftText}
             composing={active => isComposing.set(active)}
             onSelection={selectionChanged}
-            suggestions={{ open: () => Boolean(activeTrigger()), press: suggestions.press, cursor: cursorPos }}
+            suggestions={{ open: () => Boolean(activeTrigger()), press: suggestions.press, cursor: cursorPos,
+              submitOnEnter: () => ctrl.editor.text.trim() === "/swarm" }}
             onEscape={() => {
               if (openOverlay() !== "none") openOverlay.set("none");
               else if (props.host.authority?.()?.capabilities.canInterrupt) ctrl.requestStop();

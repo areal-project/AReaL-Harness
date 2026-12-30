@@ -15,6 +15,7 @@ type Trigger = ReturnType<typeof triggerAt>;
 
 export function composerSuggestions(options: {
   trigger: () => Trigger;
+  swarmAvailable?: () => boolean;
   menuOpen?: () => boolean;
   target: () =>
     | { host: ShellHostAdapter; project: Project; threadId?: string; agentProfile?: AgentProfileRef }
@@ -44,23 +45,23 @@ export function composerSuggestions(options: {
   };
   cleanup(reset);
 
-  function refresh(trigger: Trigger, target: ReturnType<typeof options.target>) {
+  function refresh(trigger: Trigger, target: ReturnType<typeof options.target>, swarm = !!options.swarmAvailable?.()) {
     if (!trigger || !target) {
       reset();
       return;
     }
     const { host, project, threadId, agentProfile } = target;
-    const owner = JSON.stringify([host.connectionIdentity?.(), project, threadId, agentProfile, trigger.symbol]);
+    const owner = JSON.stringify([host.connectionIdentity?.(), project, threadId, agentProfile, trigger.symbol, swarm]);
     if (scope !== owner) {
       scope = owner;
       query = undefined;
       const seq = ++catalogEpoch;
       const threads = options.threads();
-      base.set(catalogEntries(undefined, undefined, threads, threadId));
+      base.set(catalogEntries(undefined, undefined, threads, threadId, swarm));
       catalogErrors.set([]);
       loadingCatalog.set(Boolean(host.workbenchRead));
       if (host.workbenchRead) {
-        void loadEntries(host, project, threads, threadId, trigger.symbol, agentProfile).then(result => {
+        void loadEntries(host, project, threads, threadId, trigger.symbol, agentProfile, swarm).then(result => {
           if (seq !== catalogEpoch) return;
           base.set(result.entries);
           catalogErrors.set(result.errors);
@@ -99,7 +100,8 @@ export function composerSuggestions(options: {
   effect(() => {
     const trigger = catalogTrigger();
     const target = options.target();
-    untracked(() => refresh(trigger, target));
+    const swarm = !!options.swarmAvailable?.();
+    untracked(() => refresh(trigger, target, swarm));
   });
   const items = () => candidates(catalogTrigger(), [...files(), ...base()]);
   function press(key: string) {

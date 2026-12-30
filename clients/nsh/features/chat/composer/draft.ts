@@ -1,5 +1,6 @@
-import { rememberImage } from "./thumbnails";
+import type { DesktopSwarm } from "../../swarm/desktop";
 import { tr } from "../../../shared/i18n";
+import { rememberImage } from "./thumbnails";
 import { CreationOutbox, firstMessagePreview, previewEditor, selectWorktree, nonGitFolder, type FirstMessagePreview, isConfirmedDefiniteRejection } from "../../../../client-ts/src/composer-session/index.ts";
 import { finishUpload } from "../drafts";
 import type {
@@ -29,6 +30,7 @@ import {
   planModeOptions,
   workspaceParams,
   missingAttachments,
+  swarmBrief,
 } from "./catalog";
 
 type Options = Extract<WorkbenchWorktreeValue, { branches?: string[]; defaultRoot: string }>;
@@ -294,6 +296,7 @@ type SharedDraftSession = {
   created?: { projectId: string; threadId: string };
   first?: Composer;
   submitting: boolean;
+  revealSwarm?: boolean;
   claiming?: boolean;
   stopped: boolean;
   stopOnAcceptance?: string;
@@ -815,7 +818,11 @@ export class DraftComposer {
     return true;
   }
 
-  async submit(catalog: Catalog, options?: { preserveText: boolean }) {
+  get revealSwarm() {
+    return this.shared.revealSwarm;
+  }
+
+  async submit(catalog: Catalog, options?: { preserveText?: boolean; swarm?: DesktopSwarm }) {
     if (
       this.disposed ||
       this.shared.submitting ||
@@ -833,10 +840,17 @@ export class DraftComposer {
       throw Error("Draft unavailable");
     const draft = this.shared.draft,
       revision = this.shared.revision;
-    const submitText = options?.preserveText && !draft.pastedBlocks?.length ? draft.text : composeDraftText(draft);
+    const fullText = options?.preserveText && !draft.pastedBlocks?.length ? draft.text : composeDraftText(draft);
+    const brief = swarmBrief(fullText);
+    const swarm = options?.swarm;
+    if (brief !== undefined && (!swarm?.available() || draft.goal || draft.plan))
+      throw Error(tr("Swarm is unavailable for this conversation."));
+    if (brief === "" && (draft.files?.length || draft.attachments?.length))
+      throw Error(tr("Add a task to send attachments or references."));
+    const submitText = brief ?? fullText;
     const params = creationParams(draft, catalog, this.tree.selection);
     // 与 Electron 一致，附件依赖已建线程的上传授权，目标也有独立的控制回执。
-    const firstMessage = !params.worktree && !draft.goal && !draft.files?.length && !draft.attachments?.length && submitText.trim()
+    const firstMessage = brief === undefined && !params.worktree && !draft.goal && !draft.files?.length && !draft.attachments?.length && submitText.trim()
       ? { text: submitText } : undefined;
     this.shared.submitting = true;
     this.shared.phase = "creating";
@@ -877,6 +891,17 @@ export class DraftComposer {
           : (await this.host.activateProject!(projectId)).serviceGeneration;
       if (this.disposed || this.shared.stopped || this.shared.revision !== revision) return;
       const { identity, snapshot } = await this.host.openThread(projectId, threadId, generation);
+      if (brief !== undefined) {
+        if (this.disposed || this.shared.stopped || this.shared.revision !== revision) return;
+        await swarm!.ensureCoordinator({ projectId, threadId }, true);
+        if (this.disposed || this.shared.stopped || this.shared.revision !== revision) return;
+        if (!brief) {
+          this.shared.revealSwarm = true;
+          this.shared.preview = undefined;
+          this.settleFirstSend(revision);
+          return result;
+        }
+      }
       const thread = snapshot.thread as {
         desktop: { configuration: { revision: number } };
         goals?: { revision: number };

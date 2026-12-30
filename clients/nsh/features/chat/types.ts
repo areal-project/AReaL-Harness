@@ -328,10 +328,11 @@ export type TraceActivity = {
   startedAtMs?: number;
   completedAtMs?: number | null;
   durationMs?: number | null;
+  usage?: { inputTokens: number; cachedInputTokens?: number; outputTokens: number } | null;
 };
 export type TimelineTurn = {
   continuedFromTurnId?: string;
-  goal?: { origin?: string };
+  goal?: { origin?: string; goalId?: string };
   configuration?: Configuration;
   modelRetry?: { retry: number; delayMs: number; message?: string; purpose?: string };
   trace?: { activities: TraceActivity[] };
@@ -353,6 +354,7 @@ export type ReadingSnapshot = {
   generation?: number;
   historyComplete?: boolean;
   desktop?: Desktop;
+  contextCheckpoint?: { compactions?: number } | null;
   /** 与 `core/protocol/src/lib.rs:934-942` 对齐：顶层 goals 与 conversation，不挂在 desktop 下。 */
   goals?: ThreadGoalState;
   conversation?: { kind?: string; historySeed?: { snapshotId?: string } };

@@ -185,6 +185,7 @@ export class Rows implements ReadonlyListSource<Row> {
     ) => {
       const text = view.text;
       const message = type === "agentMessage" || type === "userMessage";
+      if (type === "userMessage" && turn.goal?.origin === "initial") attachTurn = turn;
       const old = prior?.at(prior.index.get(key) ?? -1) ??
         (message && source && turn === this.tail ? prior?.promoted(snapshot, turn, source, text) : undefined);
       const reply = turn === this.tail && type === "agentMessage" && snapshot.freshness === "fresh";
@@ -198,6 +199,7 @@ export class Rows implements ReadonlyListSource<Row> {
         old.text === text &&
         old.type === type &&
         old.live === liveTail &&
+        (type !== "userMessage" || old.turn?.goal === attachTurn?.goal) &&
         (type === "agentMessage" ||
           (source && old.source === source) ||
           (type === "userMessage" && !source?.content && !old.source?.content) ||
