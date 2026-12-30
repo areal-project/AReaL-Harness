@@ -762,6 +762,13 @@ async fn run_local_mode_inner(
         uuid::Uuid::new_v4().simple()
     );
     let (listener, socket) = discovery_guard.bind().await?;
+    #[cfg(test)]
+    let executable_version = std::env::var("AREAL_TEST_PINNED_OLD_VERSION")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").into());
+    #[cfg(not(test))]
+    let executable_version = env!("CARGO_PKG_VERSION").into();
     let identity = HostIdentity {
         version: VERSION,
         host_id,
@@ -771,7 +778,7 @@ async fn run_local_mode_inner(
         socket_path: socket.clone(),
         auth_file: directory.join("auth.json"),
         pid: std::process::id(),
-        executable_version: env!("CARGO_PKG_VERSION").into(),
+        executable_version,
         executable_digest: Some(storage::file_digest(&std::env::current_exe()?)?),
     };
     discovery_guard.write("auth.json", &token)?;
@@ -1084,6 +1091,10 @@ async fn run_local_mode_inner(
     #[cfg(test)]
     let _ = PUBLISHED.try_with(|tx| tx.send(host.clone()));
     swarm::start(&host);
+    #[cfg(test)]
+    if std::env::var_os("AREAL_TEST_PAUSE_DEFERRED_RECOVERY").is_some() {
+        host.gateway.disable_deferred.set(true);
+    }
     host.resume_deferred(None);
     let scheduler = schedules::run(host.clone());
     let connections = schedule_connection::run(host.clone());
