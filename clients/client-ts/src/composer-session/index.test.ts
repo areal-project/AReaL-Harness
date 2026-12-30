@@ -4,6 +4,7 @@ import {
   activeDraftStop, specificStopTarget, composerReceipt, isConfirmedDefiniteRejection,
   nextDraft, nextUnknownRequest, pendingDraftStop, recoveredComposerOutcome,
   retryFailedDraft, unprojectedStopTarget, recoverableSendId, type OutgoingDraft,
+  enqueueDraft, settleDraft,
 } from "./index.ts";
 
 function test(name: string, run: () => void) {
@@ -27,6 +28,14 @@ test("Stop marks only the active command and its durable record before acceptanc
   equal(rows?.[1].stopOnAcceptance, true);
   equal(!!activeDraftStop([{ ...b, requestId: undefined }], "B", a.id), true);
   equal(activeDraftStop([{ ...b, steer: true }], "B"), undefined);
+});
+
+test("outbox adds a waiting row and settles only its original ID", () => {
+  const row = { ...a, id: "burst", status: "waiting" } as const;
+  const items = enqueueDraft([], row);
+  equal(items[0].status, "waiting");
+  equal(settleDraft(items, "other", "failed"), items);
+  equal(settleDraft(items, "burst", "active")[0].status, "active");
 });
 
 test("a recovered A never takes Stop or Esc from an unaccepted send B", () => {

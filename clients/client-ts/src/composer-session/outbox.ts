@@ -16,6 +16,16 @@ export type OutgoingDraft<Attachment = unknown, Context = unknown> = {
   reason?: string;
 };
 
+/** 在提交事件发出前登记草稿，输入框可以立即交给下一次输入。 */
+export function enqueueDraft<T extends OutgoingDraft>(items: readonly T[], draft: T): T[] {
+  return [...items, { ...draft, status: "waiting" } as T];
+}
+
+/** 仅按原草稿 ID 结算，迟到的旧回执不能修改后续草稿。 */
+export function settleDraft<T extends OutgoingDraft>(items: readonly T[], id: string, status: T["status"], reason?: string): T[] {
+  return items.map((item) => item.id === id ? { ...item, status, ...(reason ? { reason } : {}) } : item);
+}
+
 export function nextDraft<T extends OutgoingDraft>(items: readonly T[]) {
   if (items.some((item) => item.status === "active" || item.status === "unknown")) return;
   return items.find((item) => item.status === "waiting");
