@@ -125,9 +125,16 @@ const workflow: ExistingThreadWorkflow = {
     files: async (): Promise<TurnFileSummary> => ({
       state: "available",
       files: [],
+      base: "base",
+      head: "head",
+      notice: "",
+      partial: false,
     }),
   }),
-  loadDetail: async (fn, publish) => {
+  loadDetail: async <T,>(
+    fn: (actions: NonNullable<ReturnType<ExistingThreadWorkflow["actions"]>>) => Promise<T>,
+    publish: (state: LoadState<T>) => void,
+  ) => {
     publish({ kind: "loading" });
     try {
       const actions = workflow.actions();
