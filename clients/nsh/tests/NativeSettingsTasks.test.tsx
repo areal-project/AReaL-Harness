@@ -511,10 +511,10 @@ test("P1-3: desktop.command taskCreate validates real Core summary(task), reject
   expect(rejectedRes.status).toBe("rejected");
 });
 
-test("routing seam locks Settings/Tasks to native and keeps Trajectory on on-demand Mode A WebView", () => {
+test("routing seam locks Settings, Tasks and Trajectory to native", () => {
   expect(resolveSurfaceRuntimeMode("settings")).toBe("native");
   expect(resolveSurfaceRuntimeMode("tasks")).toBe("native");
-  expect(resolveSurfaceRuntimeMode("trajectory")).toBe("mode_a_webview");
+  expect(resolveSurfaceRuntimeMode("trajectory")).toBe("native");
 });
 
 test("native Settings exposes all 14 active pages without Labs and maintains clean EN / zh-CN locale parity", () => {

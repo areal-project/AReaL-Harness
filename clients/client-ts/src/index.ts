@@ -14,3 +14,7 @@ export * from "./composer-session/index.ts";
 export * from "./task-center-filter/index.ts";
 export * from "./schedules/index.ts";
 export * from "./browser/command-ack.ts";
+export * from "./trajectory/entries.ts";
+export * from "./trajectory/helpers.ts";
+export * from "./trajectory/inspection.ts";
+export * from "./trajectory/ledger-model.ts";
