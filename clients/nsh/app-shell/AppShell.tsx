@@ -600,10 +600,20 @@ export function AppShell(props: AppShellProps) {
   const startupEditing = signal(false);
   const startupComposing = signal(false);
   const hasStartupDraft = () =>
-    startupText().trim().length > 0 || startupComposing();
+    startupText().length > 0 || startupComposing();
+  const setStartupComposing = (composing: boolean) => {
+    startupComposing.set(composing);
+    focusGuard.setComposing(composing, "composer");
+    startupEditing.set(composing || startupText().length > 0);
+  };
+  const clearStartupComposing = () => {
+    if (!untracked(startupComposing)) return;
+    startupComposing.set(false);
+    focusGuard.clearComposingOwner("composer");
+    startupEditing.set(untracked(startupText).length > 0);
+  };
   const clearEmptyStartupDraft = () => {
     if (hasStartupDraft()) return;
-    if (startupText().length > 0) startupText.set("");
     if (startupEditing()) startupEditing.set(false);
   };
   const rawError = signal("");
@@ -1012,7 +1022,7 @@ export function AppShell(props: AppShellProps) {
   // 按钮已有明确的主窗目标。全局菜单和快捷键仍由 shellActions 检查当前 key window。
   const newConversation = () => openProjectDraft();
   const openProjectDraft = (targetProjectId?: string) => {
-    if (disposed || focusGuard.isComposing()) return;
+    if (disposed || focusGuard.isComposing() || startupComposing()) return;
     // 无论当前处于 Chat 还是管理槽，均推进统一导航序号并取消在途点击回跳；新建入口进入 DraftComposerView 草稿态。
     const createNav = ++navEpoch;
     cancelPendingCoreJump();
@@ -1049,7 +1059,7 @@ export function AppShell(props: AppShellProps) {
             return;
           }
         }
-        if (!current()) return;
+        if (!current() || focusGuard.isComposing() || startupComposing()) return;
         const latest = groups().find(g => g.project.projectId === projectId);
         if (!latest || latest.project.serviceGeneration !== generation ||
             !host.authority?.()?.capabilities.canCreate) {
@@ -2526,6 +2536,7 @@ export function AppShell(props: AppShellProps) {
     unsubscribeLabs?.();
     labsKey = "";
     mutations.reset();
+    clearStartupComposing();
     batch(() => {
       restartingHost.set(false);
       restartDetail.set(undefined);
@@ -2565,6 +2576,7 @@ export function AppShell(props: AppShellProps) {
     void leaveWorkspaceSlot("unmount", false);
     void closeManageSession("unmount", false);
     closeNativeSettings(false);
+    clearStartupComposing();
     focusGuard.bumpWindowGeneration();
     unsubscribeQuit();
     stopFocus?.();
@@ -2755,6 +2767,17 @@ export function AppShell(props: AppShellProps) {
     connectionPhase() === "connected" &&
     (groups().length === 0 || !!projectless.allocation()) &&
     canWorkProjectless();
+
+  const startupInputMounted = computed(
+    () => !props.demo && startupVisible() && !draftTarget(),
+  );
+
+  effect(() => {
+    if (startupInputMounted() || !untracked(startupComposing)) return;
+    queueMicrotask(() => {
+      if (!disposed && !untracked(startupInputMounted)) clearStartupComposing();
+    });
+  });
 
   effect(() => {
     if (!startupEditing() || startupComposing() || !isProjectlessEmpty()) return;
@@ -3788,13 +3811,10 @@ export function AppShell(props: AppShellProps) {
                     <Input testID="workspace.startupDraft" role="textbox" multiline submitBehavior="newline"
                       accessibilityLabel={tr("New conversation")} placeholder={tr("Ask anything...")}
                       value={startupText()}
-                      onCompositionChange={e => {
-                        startupComposing.set(e.composing);
-                        startupEditing.set(e.composing || startupText().trim().length > 0);
-                      }}
+                      onCompositionChange={e => setStartupComposing(e.composing)}
                       onChange={e => {
                         startupText.set(e.value);
-                        startupEditing.set(e.value.trim().length > 0 || startupComposing());
+                        startupEditing.set(e.value.length > 0 || startupComposing());
                       }}
                       style={{ minHeight: 40, fontSize: tokens.typography.body, color: surfacePalette(colorScheme()).text }} />
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

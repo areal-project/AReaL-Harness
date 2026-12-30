@@ -451,6 +451,50 @@ test("Cold-start IME composition pins startup draft while composing and unpins w
   await app.waitFor("Loaded thread thread-main");
 });
 
+test("Cold-start IME composition resets across disconnect and reconnect so historical threads open cleanly", async () => {
+  const app = await open("./ParityLoop2Probe.tsx", { ...desktop, storage: { scene: "seeded", scenario: "cold" } });
+  await app.waitFor("id:workspace.startupDraft");
+  await app.compose("id:workspace.startupDraft", "ni");
+  await app.press("id:probe.release");
+  await app.waitFor("Discard");
+  await app.press("id:probe.disconnect");
+  await app.waitFor("id:connection.reconnect");
+  await app.press("id:connection.reconnect");
+  await app.press("id:probe.release");
+  await app.waitFor("id:workspace.connecting", { state: "gone" });
+  await app.waitFor("Loaded thread thread-main");
+  await app.press("Nightly benchmark run #101");
+  await app.waitFor("Loaded thread thread-task-101");
+});
+
+test("Active startup IME composition blocks sidebar new conversation from opening an empty draft", async () => {
+  const app = await open("./ParityLoop2Probe.tsx", { ...desktop, storage: { scene: "seeded", scenario: "cold" } });
+  await app.waitFor("id:workspace.startupDraft");
+  await app.compose("id:workspace.startupDraft", "ni");
+  await app.press("id:probe.release");
+  await app.waitFor("Discard");
+  await app.press("id:sidebar.newConversation");
+  expect(app.count("id:draft.composer.input")).toBe(0);
+  expect(app.count("id:workspace.connecting")).toBe(1);
+  await app.press("id:sidebar.projectNew/proj-areal");
+  expect(app.count("id:draft.composer.input")).toBe(0);
+  expect(app.count("id:workspace.connecting")).toBe(1);
+});
+
+test("Cold-start whitespace startup draft is preserved after connect while truly empty input clears", async () => {
+  const app = await open("./ParityLoop2Probe.tsx", { ...desktop, storage: { scene: "seeded", scenario: "cold" } });
+  await app.waitFor("id:workspace.startupDraft");
+  await app.type("id:workspace.startupDraft", "   ");
+  expect(app.value("id:workspace.startupDraft")).toBe("   ");
+  await app.press("id:probe.release");
+  await app.waitFor("Discard");
+  expect(app.count("id:workspace.connecting")).toBe(1);
+  expect(app.value("id:workspace.startupDraft")).toBe("   ");
+  await app.clear("id:workspace.startupDraft");
+  await app.waitFor("id:workspace.connecting", { state: "gone" });
+  await app.waitFor("Loaded thread thread-main");
+});
+
 test("History goes back and forward from an empty workbench and honors the Bots back action", async () => {
   const app = await botsApp("login", "empty");
   await app.press("id:sidebar.nav.back");
