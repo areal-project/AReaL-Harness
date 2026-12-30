@@ -370,12 +370,12 @@ test("Cold-start whitespace startup draft is preserved after connect while truly
 test("History goes back and forward from an empty workbench via Tasks", async () => {
   const app = await emptyApp("send");
   await app.press("id:surface.tasks");
-  await app.waitFor("id:tasks.backToChat");
+  await app.waitFor("id:native.tasks.root");
   await app.press("id:sidebar.nav.back");
   await app.waitFor("id:projectless.composer.input");
   await app.press("id:sidebar.nav.forward");
-  await app.waitFor("id:tasks.backToChat");
-  await app.press("id:tasks.backToChat");
+  await app.waitFor("id:native.tasks.root");
+  await app.press("New conversation");
   await app.waitFor("id:projectless.composer.input");
 });
 
