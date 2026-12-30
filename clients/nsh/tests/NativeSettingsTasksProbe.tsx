@@ -230,6 +230,7 @@ export function createMockWorkbenchHost(options?: {
   readOnly?: boolean;
   olderHost?: boolean;
   partialHost?: boolean;
+  enableSchedules?: boolean;
   canSend?: boolean;
   failProjectModels?: boolean;
   unknownNextWrite?: boolean;
@@ -303,19 +304,23 @@ export function createMockWorkbenchHost(options?: {
                   "manage.read",
                   "manage.command",
                   "tasks.read",
-                  "schedules.list",
-                  "schedules.subscribe",
-                  "schedules.unsubscribe",
-                  "schedules.read",
-                  "schedules.create",
-                  "schedules.edit",
-                  "schedules.pause",
-                  "schedules.resume",
-                  "schedules.runNow",
-                  "schedules.stop",
-                  "schedules.delete",
-                  "schedules.receipt",
-                  "schedules.runHistory",
+                  ...(options?.enableSchedules
+                    ? [
+                        "schedules.list",
+                        "schedules.subscribe",
+                        "schedules.unsubscribe",
+                        "schedules.read",
+                        "schedules.create",
+                        "schedules.edit",
+                        "schedules.pause",
+                        "schedules.resume",
+                        "schedules.runNow",
+                        "schedules.stop",
+                        "schedules.delete",
+                        "schedules.receipt",
+                        "schedules.runHistory",
+                      ]
+                    : []),
                   "desktop.command",
                   "session.control",
                   "project.models",
@@ -323,9 +328,10 @@ export function createMockWorkbenchHost(options?: {
                 ],
       },
     }),
-    schedules: options?.olderHost
-      ? undefined
-      : ({
+    schedules:
+      options?.olderHost || !options?.enableSchedules
+        ? undefined
+        : ({
           async call(method, params) {
             if (method === "schedules.subscribe" || method === "schedules.list") {
               return {
@@ -865,7 +871,7 @@ export function mountNativeSettingsDemo(options?: {
 }
 
 export function mountNativeTasksDemo() {
-  const host = createMockWorkbenchHost();
+  const host = createMockWorkbenchHost({ enableSchedules: true });
   host.surfaceBootstrap = {
     mint: async () => { throw Error("No web content in headless probe"); },
     redeem: async () => { throw Error("No web content in headless probe"); },
@@ -927,7 +933,7 @@ export function mountNativeTasksDemo() {
 }
 
 export function mountStandaloneTasksOnly() {
-  const host = createMockWorkbenchHost();
+  const host = createMockWorkbenchHost({ enableSchedules: true });
   mount(() => (
     <Window id="main" title="AReaL Tasks" defaultSize={{ width: 1120, height: 740 }}>
       <ScheduledTasksWorkspace
@@ -989,6 +995,7 @@ export function mountTasksPendingLockProbe() {
   const createWrites = signal(0);
   const receiptIds = signal<string[]>([]);
   const baseHost = createMockWorkbenchHost({
+    enableSchedules: true,
     unknownNextWrite: true,
   });
   const baseSchedules = baseHost.schedules!;

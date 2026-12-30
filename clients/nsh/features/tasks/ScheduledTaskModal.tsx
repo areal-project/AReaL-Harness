@@ -67,9 +67,7 @@ export type ScheduledTaskModalProps = {
 export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
   const baseTask = signal<NormalizedScheduleTask | undefined>(props.task);
   const makeInitialForm = (task: NormalizedScheduleTask | undefined, objective = ""): ScheduleForm =>
-    task
-      ? scheduleForm(task)
-      : { ...scheduleForm({}), objective, repeat: "daily" };
+    task ? scheduleForm(task) : { ...scheduleForm({}), objective, repeat: "daily" };
 
   const initialForm = signal<ScheduleForm>(makeInitialForm(props.task, props.initialObjective));
   const form = signal<ScheduleForm>({ ...initialForm() });
@@ -80,6 +78,8 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
   const saving = signal<boolean>(false);
   const error = signal<string>("");
 
+  const copy = () => schedulesCopy(props.locale);
+  const isEditing = () => Boolean(baseTask());
   const patchForm = (patch: Partial<ScheduleForm>) => {
     form.set({ ...form(), ...patch });
   };
@@ -96,8 +96,22 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
     error.set(conflictMessage ?? "");
   };
 
+  const isMissingTime = () => {
+    const f = form();
+    return (f.repeat === "daily" || f.repeat === "weekly") && !/^([01]\d|2[0-3]):[0-5]\d$/.test(f.time);
+  };
+
+  const isDirty = () => {
+    const f = form();
+    return isEditing()
+      ? title().trim() !== initialTitle().trim() ||
+          f.objective.trim() !== initialForm().objective.trim() ||
+          scheduleChanged(initialForm(), f)
+      : f.objective.trim().length > 0;
+  };
+
   const submit = async () => {
-    const copy = schedulesCopy(props.locale);
+    const c = copy();
     const currentTask = baseTask();
     const editing = Boolean(currentTask);
     const currentForm = form();
@@ -108,7 +122,7 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
       editing && !changed ? undefined : scheduleIntent(currentForm, currentTask ?? {});
 
     if (!objective || nextSchedule === null) {
-      error.set(copy.invalidEdit);
+      error.set(c.invalidEdit);
       return;
     }
 
@@ -122,7 +136,7 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
               isScheduleTargetProject(p),
           );
     if (!editing && selectedProjectId !== "global_internal" && !targetProject) {
-      error.set(copy.invalidEdit);
+      error.set(c.invalidEdit);
       return;
     }
 
@@ -153,12 +167,12 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
         try {
           const latest = await props.onReloadLatest(currentTask.id);
           if (latest.revision !== currentTask.revision) {
-            resetForTask(latest, copy.conflict);
+            resetForTask(latest, c.conflict);
             return;
           }
         } catch (readErr) {
           const readMsg = readErr instanceof Error ? readErr.message : String(readErr);
-          error.set(`${message} · ${copy.readFailed} · ${readMsg}`);
+          error.set(`${message} · ${c.readFailed} · ${readMsg}`);
           return;
         }
       }
@@ -168,6 +182,26 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
     }
   };
 
+  const c0 = copy();
+  const repeatItems: { value: Repeat; title: string }[] = [
+    { value: "interval", title: c0.repeatInterval },
+    { value: "daily", title: c0.repeatDaily },
+    { value: "weekly", title: c0.repeatWeekly },
+    { value: "once", title: c0.repeatOnce },
+  ];
+  const unitItems: { value: Unit; title: string }[] = [
+    { value: "minutes", title: c0.minutesUnit },
+    { value: "hours", title: c0.hoursUnit },
+  ];
+  const scopeItems = [
+    { value: "global_internal", title: c0.global },
+    ...props.projects.filter(isScheduleTargetProject).map((p) => ({
+      value: p.id,
+      title: resolveProjectName(p.id, props.projects),
+    })),
+  ];
+
+  // 输入框（标题/指令）保持稳定挂载，仅随表单细粒度属性更新，绝不因键入重建导致失焦。
   return (
     <Dialog
       open={props.open}
@@ -175,357 +209,341 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
         if (!ev.open && !saving()) props.onClose();
       }}
     >
-      {() => {
-        if (!props.open) return null;
-        const copy = schedulesCopy(props.locale);
-        const scheme = colorScheme();
-        const currentTask = baseTask();
-        const editing = Boolean(currentTask);
-        const currentForm = form();
-        const needsTime = currentForm.repeat === "daily" || currentForm.repeat === "weekly";
-        const missingTime = needsTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(currentForm.time);
-        const isDirty = editing
-          ? title().trim() !== initialTitle().trim() ||
-            currentForm.objective.trim() !== initialForm().objective.trim() ||
-            scheduleChanged(initialForm(), currentForm)
-          : currentForm.objective.trim().length > 0;
-        const usage = currentTask
-          ? budgetUsageState(currentTask.tokensUsed, currentTask.tokenBudget)
-          : undefined;
-        const overBudget = currentTask ? isOverBudgetTask(currentTask) : false;
-        const hasUsageFacts = Boolean(usage && (usage.budget > 0 || usage.used > 0));
-        const hasMaxTurns =
-          typeof currentTask?.maxTurns === "number" && currentTask.maxTurns > 0;
+      <DialogContent testID="tasks.modal.dialog" class="max-w-[500px] gap-3.5">
+        <DialogHeader>
+          <DialogTitle>{() => (isEditing() ? copy().editTitle : copy().newLabel)}</DialogTitle>
+        </DialogHeader>
 
-        const repeatItems: { value: Repeat; title: string }[] = [
-          { value: "interval", title: copy.repeatInterval },
-          { value: "daily", title: copy.repeatDaily },
-          { value: "weekly", title: copy.repeatWeekly },
-          { value: "once", title: copy.repeatOnce },
-        ];
-        const unitItems: { value: Unit; title: string }[] = [
-          { value: "minutes", title: copy.minutesUnit },
-          { value: "hours", title: copy.hoursUnit },
-        ];
-        const scopeItems = [
-          { value: "global_internal", title: copy.global },
-          ...props.projects.filter(isScheduleTargetProject).map((p) => ({
-            value: p.id,
-            title: resolveProjectName(p.id, props.projects),
-          })),
-        ];
-        const projectDisplayName =
-          currentTask?.scopeKind === "global_internal"
-            ? copy.global
-            : resolveProjectName(projectId(), props.projects) || copy.global;
-
-        return (
-          <DialogContent testID="tasks.modal.dialog" class="max-w-[500px] gap-3.5">
-            <DialogHeader>
-              <DialogTitle>{editing ? copy.editTitle : copy.newLabel}</DialogTitle>
-            </DialogHeader>
-
-            <View class="flex-col gap-3">
-              {/* Edit mode puts Task Name on top */}
-              {editing ? (
-                <Input
-                  testID="tasks.modal.title"
-                  accessibilityLabel={copy.name}
-                  placeholder={copy.namePlaceholder}
-                  value={title()}
-                  disabled={saving()}
-                  onChange={(ev) => title.set(ev.value)}
-                />
-              ) : null}
-
-              {/* Objective textarea */}
-              <Textarea
-                testID="tasks.modal.objective"
-                accessibilityLabel={copy.objective}
-                placeholder={copy.objectivePlaceholder}
-                value={currentForm.objective}
-                autoFocus={!editing}
+        <View class="flex-col gap-3">
+          {() =>
+            isEditing() ? (
+              <Input
+                testID="tasks.modal.title"
+                accessibilityLabel={copy().name}
+                placeholder={copy().namePlaceholder}
+                value={title()}
                 disabled={saving()}
-                class="min-h-[96px] max-h-[180px]"
-                onChange={(ev) => patchForm({ objective: ev.value })}
+                onChange={(ev) => title.set(ev.value)}
               />
+            ) : null
+          }
 
-              {/* Grouped Schedule Card */}
-              <View
-                testID="tasks.modal.scheduleGroup"
-                class="flex-col rounded-lg border border-border bg-surface overflow-hidden"
-              >
-                {editing ? (
-                  <>
-                    <View class="flex-row items-center justify-between px-3.5 py-2.5">
-                      <Text class="text-[13px] text-foreground">{copy.trigger}</Text>
-                      <Text class="text-[13px] text-muted-foreground">{copy.triggerSchedule}</Text>
-                    </View>
-                    <Separator />
-                  </>
-                ) : null}
+          <Textarea
+            testID="tasks.modal.objective"
+            accessibilityLabel={c0.objective}
+            placeholder={c0.objectivePlaceholder}
+            value={form().objective}
+            autoFocus={!props.task}
+            disabled={saving()}
+            class="min-h-[96px] max-h-[180px]"
+            onChange={(ev) => patchForm({ objective: ev.value })}
+          />
 
-                <View class="flex-row items-center justify-between px-3.5 py-2">
-                  <Text class="text-[13px] text-foreground">{copy.repeat}</Text>
-                  <Select
-                    testID="tasks.modal.repeat"
-                    size="sm"
-                    accessibilityLabel={copy.repeat}
-                    value={currentForm.repeat}
-                    items={repeatItems}
-                    disabled={saving()}
-                    onChange={(ev) => {
-                      if (ev.value) patchForm({ repeat: ev.value as Repeat });
-                    }}
-                  />
-                </View>
-
-                <Separator />
-
-                {currentForm.repeat === "interval" ? (
-                  <View class="flex-row items-center justify-between px-3.5 py-2 gap-2">
-                    <Text class="text-[13px] text-foreground">{copy.every}</Text>
-                    <View class="flex-row items-center gap-2">
-                      <NumberInput
-                        testID="tasks.modal.every"
-                        size="sm"
-                        min={1}
-                        step={1}
-                        accessibilityLabel={copy.every}
-                        value={currentForm.every}
-                        disabled={saving()}
-                        class="w-[96px]"
-                        onChange={(ev) => {
-                          if (typeof ev.value === "number" && Number.isFinite(ev.value)) {
-                            patchForm({ every: ev.value });
-                          }
-                        }}
-                      />
-                      <Select
-                        testID="tasks.modal.unit"
-                        size="sm"
-                        accessibilityLabel={copy.every}
-                        value={currentForm.unit}
-                        items={unitItems}
-                        disabled={saving()}
-                        onChange={(ev) => {
-                          if (ev.value) patchForm({ unit: ev.value as Unit });
-                        }}
-                      />
-                    </View>
+          {/* Grouped Schedule Card */}
+          <View
+            testID="tasks.modal.scheduleGroup"
+            class="flex-col rounded-lg border border-border bg-surface overflow-hidden"
+          >
+            {() =>
+              isEditing() ? (
+                <>
+                  <View class="flex-row items-center justify-between px-3.5 py-2.5">
+                    <Text class="text-[13px] text-foreground">{copy().trigger}</Text>
+                    <Text class="text-[13px] text-muted-foreground">{copy().triggerSchedule}</Text>
                   </View>
-                ) : null}
+                  <Separator />
+                </>
+              ) : null
+            }
 
-                {currentForm.repeat === "weekly" ? (
-                  <>
-                    <View
-                      testID="tasks.modal.weekdays"
-                      class="flex-row items-center justify-between px-3.5 py-2 gap-2"
-                    >
-                      <Text class="text-[13px] text-foreground shrink-0">{copy.onDays}</Text>
-                      <View class="flex-row items-center flex-wrap justify-end gap-1">
-                        {copy.weekdays.map((dayLabel, idx) => {
-                          const day = idx + 1;
-                          const active = currentForm.weekdays.includes(day);
-                          return (
-                            <Button
-                              size="xs"
-                              variant={active ? "default" : "ghost"}
-                              testID={`tasks.modal.weekday.${day}`}
-                              selected={active}
-                              disabled={saving()}
-                              class="rounded-full px-2"
-                              onPress={() =>
-                                patchForm({
-                                  weekdays: active
-                                    ? currentForm.weekdays.filter((v) => v !== day)
-                                    : [...currentForm.weekdays, day],
-                                })
-                              }
-                            >
-                              {dayLabel}
-                            </Button>
-                          );
-                        })}
+            <View class="flex-row items-center justify-between px-3.5 py-2">
+              <Text class="text-[13px] text-foreground">{c0.repeat}</Text>
+              <Select
+                testID="tasks.modal.repeat"
+                size="sm"
+                accessibilityLabel={c0.repeat}
+                value={form().repeat}
+                items={repeatItems}
+                disabled={saving()}
+                onChange={(ev) => {
+                  if (ev.value) patchForm({ repeat: ev.value as Repeat });
+                }}
+              />
+            </View>
+
+            <Separator />
+
+            {() => {
+              const currentForm = form();
+              const c = copy();
+              const needsTime = currentForm.repeat === "daily" || currentForm.repeat === "weekly";
+              return (
+                <>
+                  {currentForm.repeat === "interval" ? (
+                    <View class="flex-row items-center justify-between px-3.5 py-2 gap-2">
+                      <Text class="text-[13px] text-foreground">{c.every}</Text>
+                      <View class="flex-row items-center gap-2">
+                        <NumberInput
+                          testID="tasks.modal.every"
+                          size="sm"
+                          min={1}
+                          step={1}
+                          accessibilityLabel={c.every}
+                          value={currentForm.every}
+                          disabled={saving()}
+                          class="w-[96px]"
+                          onChange={(ev) => {
+                            if (typeof ev.value === "number" && Number.isFinite(ev.value)) {
+                              patchForm({ every: ev.value });
+                            }
+                          }}
+                        />
+                        <Select
+                          testID="tasks.modal.unit"
+                          size="sm"
+                          accessibilityLabel={c.every}
+                          value={currentForm.unit}
+                          items={unitItems}
+                          disabled={saving()}
+                          onChange={(ev) => {
+                            if (ev.value) patchForm({ unit: ev.value as Unit });
+                          }}
+                        />
                       </View>
                     </View>
-                    <Separator />
-                  </>
-                ) : null}
+                  ) : null}
 
-                {needsTime ? (
-                  <View class="flex-row items-center justify-between px-3.5 py-2">
-                    <Text class="text-[13px] text-foreground">{copy.at}</Text>
-                    <TimeField
-                      testID="tasks.modal.time"
-                      size="sm"
-                      hourCycle="h12"
-                      accessibilityLabel={copy.at}
-                      value={currentForm.time}
+                  {currentForm.repeat === "weekly" ? (
+                    <>
+                      <View
+                        testID="tasks.modal.weekdays"
+                        class="flex-row items-center justify-between px-3.5 py-2 gap-2"
+                      >
+                        <Text class="text-[13px] text-foreground shrink-0">{c.onDays}</Text>
+                        <View class="flex-row items-center flex-wrap justify-end gap-1">
+                          {c.weekdays.map((dayLabel, idx) => {
+                            const day = idx + 1;
+                            const active = currentForm.weekdays.includes(day);
+                            return (
+                              <Button
+                                size="xs"
+                                variant={active ? "default" : "ghost"}
+                                testID={`tasks.modal.weekday.${day}`}
+                                selected={active}
+                                disabled={saving()}
+                                class="rounded-full px-2"
+                                onPress={() =>
+                                  patchForm({
+                                    weekdays: active
+                                      ? currentForm.weekdays.filter((v) => v !== day)
+                                      : [...currentForm.weekdays, day],
+                                  })
+                                }
+                              >
+                                {dayLabel}
+                              </Button>
+                            );
+                          })}
+                        </View>
+                      </View>
+                      <Separator />
+                    </>
+                  ) : null}
+
+                  {needsTime ? (
+                    <View class="flex-row items-center justify-between px-3.5 py-2">
+                      <Text class="text-[13px] text-foreground">{c.at}</Text>
+                      <TimeField
+                        testID="tasks.modal.time"
+                        size="sm"
+                        hourCycle="h12"
+                        accessibilityLabel={c.at}
+                        value={currentForm.time}
+                        disabled={saving()}
+                        invalid={isMissingTime()}
+                        onChange={(ev) => patchForm({ time: ev.value.slice(0, 5) })}
+                      />
+                    </View>
+                  ) : null}
+
+                  {currentForm.repeat === "once" ? (
+                    <View class="flex-row items-center justify-between px-3.5 py-2">
+                      <Text class="text-[13px] text-foreground">{c.date}</Text>
+                      <DatePicker
+                        testID="tasks.modal.at"
+                        size="sm"
+                        timePrecision="minute"
+                        accessibilityLabel={c.date}
+                        value={currentForm.at}
+                        disabled={saving()}
+                        onChange={(ev) => {
+                          if (typeof ev.value === "string") patchForm({ at: ev.value });
+                        }}
+                      />
+                    </View>
+                  ) : null}
+                </>
+              );
+            }}
+          </View>
+
+          {() =>
+            isMissingTime() ? (
+              <Text testID="tasks.modal.timeError" class="text-[12px] text-destructive">
+                {copy().timeRequired}
+              </Text>
+            ) : null
+          }
+
+          {/* Advanced Settings Toggle */}
+          <Button
+            variant="ghost"
+            size="xs"
+            expandable
+            expanded={advancedOpen()}
+            testID="tasks.modal.advancedToggle"
+            class="self-start px-1.5 -ml-1.5"
+            onPress={() => advancedOpen.set(!advancedOpen())}
+          >
+            {() => (
+              <View class="flex-row items-center gap-1">
+                <Text class="text-[13px] text-muted-foreground">{copy().advancedSettings}</Text>
+                <Icon
+                  icon={advancedOpen() ? ChevronUp : ChevronDown}
+                  size={14}
+                  class={iconClassFor(colorScheme(), "muted")}
+                />
+              </View>
+            )}
+          </Button>
+
+          {() => {
+            if (!advancedOpen()) return null;
+            const c = copy();
+            const currentTask = baseTask();
+            const editing = Boolean(currentTask);
+            const usage = currentTask
+              ? budgetUsageState(currentTask.tokensUsed, currentTask.tokenBudget)
+              : undefined;
+            const overBudget = currentTask ? isOverBudgetTask(currentTask) : false;
+            const hasUsageFacts = Boolean(usage && (usage.budget > 0 || usage.used > 0));
+            const hasMaxTurns =
+              typeof currentTask?.maxTurns === "number" && currentTask.maxTurns > 0;
+            const projectDisplayName =
+              currentTask?.scopeKind === "global_internal"
+                ? c.global
+                : resolveProjectName(projectId(), props.projects) || c.global;
+
+            return (
+              <View testID="tasks.modal.advancedPanel" class="flex-col gap-2.5">
+                {!editing ? (
+                  <View class="flex-col gap-1.5">
+                    <Text class="text-[12.5px] font-medium text-muted-foreground">{c.name}</Text>
+                    <Input
+                      testID="tasks.modal.title"
+                      accessibilityLabel={c.name}
+                      placeholder={c.namePlaceholder}
+                      value={title()}
                       disabled={saving()}
-                      invalid={missingTime}
-                      onChange={(ev) => patchForm({ time: ev.value.slice(0, 5) })}
+                      onChange={(ev) => title.set(ev.value)}
                     />
                   </View>
                 ) : null}
 
-                {currentForm.repeat === "once" ? (
-                  <View class="flex-row items-center justify-between px-3.5 py-2">
-                    <Text class="text-[13px] text-foreground">{copy.date}</Text>
-                    <DatePicker
-                      testID="tasks.modal.at"
+                <View class="flex-row items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5">
+                  <Text class="text-[13px] text-foreground">{c.scope}</Text>
+                  {editing ? (
+                    <Text
+                      testID="tasks.modal.scopeReadonly"
+                      class="text-[13px] text-muted-foreground"
+                    >
+                      {projectDisplayName}
+                    </Text>
+                  ) : (
+                    <Select
+                      testID="tasks.modal.scope"
                       size="sm"
-                      timePrecision="minute"
-                      accessibilityLabel={copy.date}
-                      value={currentForm.at}
+                      accessibilityLabel={c.scope}
+                      value={projectId()}
+                      items={scopeItems}
                       disabled={saving()}
                       onChange={(ev) => {
-                        if (typeof ev.value === "string") patchForm({ at: ev.value });
+                        if (ev.value) projectId.set(ev.value);
                       }}
                     />
+                  )}
+                </View>
+
+                {editing && hasUsageFacts && usage ? (
+                  <View
+                    testID="tasks.modal.budgetRow"
+                    class="flex-row items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5"
+                  >
+                    <Text class="text-[13px] text-foreground">{c.tokenUsage}</Text>
+                    <Text class="text-[13px] text-muted-foreground tabular-nums">
+                      {usage.budget > 0
+                        ? `${formatCompactTokens(usage.used)} / ${formatCompactTokens(usage.budget)}`
+                        : `${formatCompactTokens(usage.used)} tokens`}
+                    </Text>
+                  </View>
+                ) : null}
+
+                {editing && overBudget ? (
+                  <Text
+                    testID="tasks.modal.budgetHint"
+                    class="text-[12px] text-muted-foreground px-0.5"
+                  >
+                    {c.budgetReadOnlyNote}
+                  </Text>
+                ) : null}
+
+                {editing && hasMaxTurns ? (
+                  <View
+                    testID="tasks.modal.maxTurnsRow"
+                    class="flex-row items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5"
+                  >
+                    <Text class="text-[13px] text-foreground">{c.maxTurns}</Text>
+                    <Text class="text-[13px] text-muted-foreground tabular-nums">
+                      {String(currentTask?.maxTurns)}
+                    </Text>
                   </View>
                 ) : null}
               </View>
+            );
+          }}
 
-              {missingTime ? (
-                <Text testID="tasks.modal.timeError" class="text-[12px] text-destructive">
-                  {copy.timeRequired}
-                </Text>
-              ) : null}
+          {() =>
+            error() ? (
+              <Text testID="tasks.modal.error" class="text-[12.5px] text-destructive">
+                {error()}
+              </Text>
+            ) : null
+          }
+        </View>
 
-              {/* Advanced Settings Toggle */}
-              <Button
-                variant="ghost"
-                size="xs"
-                expandable
-                expanded={advancedOpen()}
-                testID="tasks.modal.advancedToggle"
-                class="self-start px-1.5 -ml-1.5"
-                onPress={() => advancedOpen.set(!advancedOpen())}
-              >
-                <View class="flex-row items-center gap-1">
-                  <Text class="text-[13px] text-muted-foreground">{copy.advancedSettings}</Text>
-                  <Icon
-                    icon={advancedOpen() ? ChevronUp : ChevronDown}
-                    size={14}
-                    class={iconClassFor(scheme, "muted")}
-                  />
-                </View>
-              </Button>
-
-              {advancedOpen() ? (
-                <View testID="tasks.modal.advancedPanel" class="flex-col gap-2.5">
-                  {!editing ? (
-                    <View class="flex-col gap-1.5">
-                      <Text class="text-[12.5px] font-medium text-muted-foreground">
-                        {copy.name}
-                      </Text>
-                      <Input
-                        testID="tasks.modal.title"
-                        accessibilityLabel={copy.name}
-                        placeholder={copy.namePlaceholder}
-                        value={title()}
-                        disabled={saving()}
-                        onChange={(ev) => title.set(ev.value)}
-                      />
-                    </View>
-                  ) : null}
-
-                  <View class="flex-row items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5">
-                    <Text class="text-[13px] text-foreground">{copy.scope}</Text>
-                    {editing ? (
-                      <Text
-                        testID="tasks.modal.scopeReadonly"
-                        class="text-[13px] text-muted-foreground"
-                      >
-                        {projectDisplayName}
-                      </Text>
-                    ) : (
-                      <Select
-                        testID="tasks.modal.scope"
-                        size="sm"
-                        accessibilityLabel={copy.scope}
-                        value={projectId()}
-                        items={scopeItems}
-                        disabled={saving()}
-                        onChange={(ev) => {
-                          if (ev.value) projectId.set(ev.value);
-                        }}
-                      />
-                    )}
-                  </View>
-
-                  {editing && hasUsageFacts && usage ? (
-                    <View
-                      testID="tasks.modal.budgetRow"
-                      class="flex-row items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5"
-                    >
-                      <Text class="text-[13px] text-foreground">{copy.tokenUsage}</Text>
-                      <Text class="text-[13px] text-muted-foreground tabular-nums">
-                        {usage.budget > 0
-                          ? `${formatCompactTokens(usage.used)} / ${formatCompactTokens(usage.budget)}`
-                          : `${formatCompactTokens(usage.used)} tokens`}
-                      </Text>
-                    </View>
-                  ) : null}
-
-                  {editing && overBudget ? (
-                    <Text
-                      testID="tasks.modal.budgetHint"
-                      class="text-[12px] text-muted-foreground px-0.5"
-                    >
-                      {copy.budgetReadOnlyNote}
-                    </Text>
-                  ) : null}
-
-                  {editing && hasMaxTurns ? (
-                    <View
-                      testID="tasks.modal.maxTurnsRow"
-                      class="flex-row items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5"
-                    >
-                      <Text class="text-[13px] text-foreground">{copy.maxTurns}</Text>
-                      <Text class="text-[13px] text-muted-foreground tabular-nums">
-                        {String(currentTask?.maxTurns)}
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-              ) : null}
-
-              {error() ? (
-                <Text testID="tasks.modal.error" class="text-[12.5px] text-destructive">
-                  {error()}
-                </Text>
-              ) : null}
-            </View>
-
-            <DialogFooter>
-              <Button
-                variant="outline"
-                size="sm"
-                testID="tasks.modal.cancel"
-                disabled={saving()}
-                class="rounded-full px-4"
-                onPress={props.onClose}
-              >
-                {copy.cancel}
-              </Button>
-              <Button
-                variant="default"
-                size="sm"
-                testID="tasks.modal.submit"
-                disabled={
-                  saving() || missingTime || !currentForm.objective.trim() || !isDirty
-                }
-                class="rounded-full px-4"
-                onPress={() => void submit()}
-              >
-                {saving() ? copy.saving : editing ? copy.save : copy.create}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        );
-      }}
+        <DialogFooter>
+          <Button
+            variant="outline"
+            size="sm"
+            testID="tasks.modal.cancel"
+            disabled={saving()}
+            class="rounded-full px-4"
+            onPress={props.onClose}
+          >
+            {c0.cancel}
+          </Button>
+          <Button
+            variant="default"
+            size="sm"
+            testID="tasks.modal.submit"
+            disabled={saving() || isMissingTime() || !form().objective.trim() || !isDirty()}
+            class="rounded-full px-4"
+            onPress={() => void submit()}
+          >
+            {() => (saving() ? copy().saving : isEditing() ? copy().save : copy().create)}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
     </Dialog>
   );
 }

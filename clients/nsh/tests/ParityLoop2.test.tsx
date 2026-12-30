@@ -367,10 +367,10 @@ test("Projectless tab switch preserves pending draft without stealing navigation
   const app = await emptyApp("delay");
   await firstSend(app);
   await app.press("id:surface.tasks");
-  await app.waitFor("id:tasks.backToChat");
+  await app.waitFor("id:native.tasks.root");
   await app.press("id:probe.release");
   expect(logOf(app)).not.toContain("session.create");
-  await app.press("id:tasks.backToChat");
+  await app.press("New conversation");
   await app.waitFor("id:projectless.composer.input");
   expect(app.value("id:projectless.composer.input")).toBe("  first message  ");
   await app.press("id:projectless.composer.send");
@@ -531,7 +531,8 @@ test("Projectless model, permission and upload survive navigation and reach the 
   await app.press("id:projectless.attach");
   await app.waitFor("id:projectless.file.0");
   await app.press("id:surface.tasks");
-  await app.press("id:tasks.backToChat");
+  await app.waitFor("id:native.tasks.root");
+  await app.press("New conversation");
   await app.waitFor("id:projectless.file.0");
   await firstSend(app);
   await app.waitFor("First turn received");
