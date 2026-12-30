@@ -514,7 +514,7 @@ async fn domains_remote_grants_aliases_revoke_and_relay_headroom() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = Rc::new(tempfile::tempdir().unwrap());
-            let fixture = Fixture::start_in(root.clone()).await;
+            let mut fixture = Fixture::start_in(root.clone()).await;
             register_fixture_project(&fixture.host, "canonical-proj-a", Some("svc-a1"));
             register_fixture_project(&fixture.host, "canonical-proj-b", Some("svc-b1"));
 
@@ -760,6 +760,14 @@ async fn domains_remote_grants_aliases_revoke_and_relay_headroom() {
             //    - `domain.receipt` on `remote_cmd` (which originally required `Submit`) reauthorizes `Submit`
             //      under current live auth and rejects with `FORBIDDEN` (`B2`)!
             set_remote_grant(&fixture.host, 3, vec!["observe"]);
+            let prior_generation = fixture.host.identity.generation.clone();
+            fixture.tasks.abort_all();
+            drop(fixture);
+            let fixture = Fixture::start_in(root.clone()).await;
+            assert_ne!(fixture.host.identity.generation, prior_generation);
+            register_fixture_project(&fixture.host, "canonical-proj-a", Some("svc-a1"));
+            register_fixture_project(&fixture.host, "canonical-proj-b", Some("svc-b1"));
+            *fixture.host.gateway.generation.borrow_mut() = "gw-gen-1".into();
             let mut observe_only =
                 connect_remote(fixture.host.clone(), vec!["domainsV1"]).await;
             let get_ok = remote_rpc(
