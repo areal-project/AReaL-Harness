@@ -146,6 +146,10 @@ const fixture: Partial<ShellHostAdapter> = {
     if (method !== "session.create") throw Error("Unexpected command");
     const model = params?.model as Model;
     record([method, model.providerId, model.modelId, (params?.options as { permissionPreset: string }).permissionPreset].join(":"));
+    if (params?.firstMessage) {
+      record("firstMessage:[" + (params.firstMessage as { text: string }).text + "]");
+      sent = true;
+    }
     return { method, commandId: params?.commandId, admissionState: "accepted", submissionUnknown: false,
       threadId: "first", target: { projectId, requestId: params?.requestId }, receipt: { result: { executionProjectId: projectId } } } as T;
   },

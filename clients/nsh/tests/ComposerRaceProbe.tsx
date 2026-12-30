@@ -46,11 +46,13 @@ const store = createThreadPersistenceStore("composer-race", {
     if (value.includes('"text":""')) record("cleared");
   },
 });
-const firstSend = draft.host.composerSend!;
-draft.host.composerSend = async (...args) => {
-  record("sending");
-  await wait();
-  return firstSend(...args);
+const create = draft.host.command!;
+draft.host.command = async <T,>(method: string, fields?: Record<string, unknown>) => {
+  if (fields?.firstMessage) {
+    record("sending");
+    await wait();
+  }
+  return create<T>(method, fields);
 };
 let ctrl: DraftComposer;
 const draftActions = draft.host.actions!;
@@ -154,6 +156,7 @@ mount(() => (
               }}
               onCreated={async (created, preserved, isCurrent) => {
                 record("handoff-" + ++count);
+                if (typeof preserved === "string") record("preserved-" + preserved);
                 if (preserved && typeof preserved !== "string") {
                   blockWrite = true;
                   await receiveCreatedDraft(store, created, preserved);

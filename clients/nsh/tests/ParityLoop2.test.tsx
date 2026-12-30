@@ -285,9 +285,9 @@ async function expectReceipt(app: Awaited<ReturnType<typeof open>>) {
   await app.waitFor("First turn received");
   const calls = logOf(app);
   expect(calls.split("session.create").length).toBe(2);
-  expect(calls.split("session.send").length).toBe(2);
+  expect(calls).not.toContain("session.send");
   expect(calls).toContain("session.create:openai:gpt-5.4:autoReview");
-  expect(calls).toContain("session.send:[  first message  ]");
+  expect(calls).toContain("firstMessage:[  first message  ]");
   expect(calls).toContain("root:/workspace/prepared");
 }
 

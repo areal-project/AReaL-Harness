@@ -244,7 +244,7 @@ test("DraftComposer + WorktreeStarter: branch/env choose, UNKNOWN check -> creat
     height: 860,
   });
 
-  // 1. Draft UNKNOWN -> 锁死提交，点 Check status 核对原 commandId 转为 created 并保留草稿跳转（绝不重建）
+  // 1. 创建回执也确认首发，切换时不能把已发送的原稿带入新线程。
   await app.press("id:probe.mode.draftUnknown");
   await app.waitFor("id:draft.composer.view");
   await app.type("id:draft.composer.input", "Launch draft with unknown recovery");
@@ -254,10 +254,8 @@ test("DraftComposer + WorktreeStarter: branch/env choose, UNKNOWN check -> creat
   expect(app.accessibility("id:draft.composer.send")?.disabled).toBe(true);
 
   await app.press("id:draft.checkStatus");
-  await app.waitFor("id:draft.phase.created");
-  await app.press("id:draft.openCreated");
   await app.waitUntil(() =>
-    app.texts().some((t) => t.includes("created:thread-draft-new-1:Launch draft with unknown recovery")),
+    app.texts().some((t) => t === "created:thread-draft-new-1:"),
   );
 
   // 2. WorktreeStarter：分支搜索、选择分支与 Environment、查看进度、确认取消与 fallback 回原目录
@@ -326,9 +324,11 @@ test("[R3 P1-1b] remount before first receipt claims once and next creation rema
   await app.press("id:draft.composer.send");
   await app.waitUntil(() => logged("sending"));
   await app.press("id:remount");
-  await app.waitUntil(() => logged("mount-sending"));
+  await app.waitUntil(() => logged("mount-creating"));
+  await app.type("id:draft.composer.input", "next draft");
   await app.press("id:release");
   await app.waitUntil(() => logged("handoff-1"));
+  expect(logged("preserved-next draft")).toBe(true);
   await app.press("id:remount");
   expect(logged("handoff-2")).toBe(false);
   expect(app.value("id:draft.composer.input") ?? "").toBe("");
