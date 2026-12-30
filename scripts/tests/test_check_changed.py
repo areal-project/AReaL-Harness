@@ -1345,11 +1345,75 @@ class ChangedChecks(unittest.TestCase):
     def test_push_mixed_module_compiles_without_running_full_crate(self):
         for other in ("clients/cli/tests/config.rs", "clients/gui/renderer/src/ComposerQueue.tsx"):
             selected = self.push(["clients/cli/src/models.rs", other])
-            self.assertEqual(selected["rust-lint"]["command"], ["make", "lint"])
+            self.assertEqual(
+                selected["rust-lint"]["command"],
+                [
+                    "cargo",
+                    "clippy",
+                    "--locked",
+                    "-p",
+                    "areal-cli",
+                    "--all-targets",
+                    "--",
+                    "-D",
+                    "warnings",
+                ],
+            )
             self.assertNotIn("push-check:rust-tests", selected)
             self.assertNotIn("push-test:areal-cli", selected)
             if other.endswith(".tsx"):
                 self.assertIn("push-smoke:test:queue", selected)
+
+    def test_push_rust_lint_scopes_to_affected_crates_and_falls_back_on_workspace_config(self):
+        # 1. 单 crate 集成测试仅检查所属 crate，不扩散到下游或无关 crate。
+        engine_test = self.push(["core/engine/tests/http_model.rs"])
+        self.assertEqual(
+            engine_test["rust-lint"]["command"],
+            [
+                "cargo",
+                "clippy",
+                "--locked",
+                "-p",
+                "areal-engine",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ],
+        )
+
+        # 2. 有下游依赖的 crate 改动仅检查受影响闭包，排除无关 crate。
+        host_change = self.push(["core/host/src/updates.rs", "docs/api/host.md"])
+        host_cmd = host_change["rust-lint"]["command"]
+        self.assertEqual(host_cmd[:3], ["cargo", "clippy", "--locked"])
+        self.assertEqual(host_cmd[-4:], ["--all-targets", "--", "-D", "warnings"])
+        targeted = {
+            host_cmd[index + 1] for index, token in enumerate(host_cmd[:-1]) if token == "-p"
+        }
+        self.assertTrue({"areal-host", "areal-cli"} <= targeted)
+        self.assertFalse({"areal-runtime-fs", "areal-mcp", "areal-plugins"} & targeted)
+
+        # 3. 涉及 workspace 全局 Rust/Python/规则文件时，保守回退全仓 make lint。
+        for global_path in (
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+            ".cargo/config.toml",
+            "clippy.toml",
+            "Makefile",
+            "scripts/check-changed.py",
+            "schemas/areal-core-v1.json",
+        ):
+            with self.subTest(global_path=global_path):
+                selected = self.push(["clients/cli/src/models.rs", global_path])
+                self.assertEqual(selected["rust-lint"]["command"], ["make", "lint"])
+
+        # 4. selectionFallback 时必须保持全仓 make lint。
+        fallback_plan = self.plan(["clients/cli/src/models.rs"])
+        fallback_plan["selectionFallback"] = "comparison unavailable"
+        checks.prepare_push(ROOT, fallback_plan)
+        fallback_lint = next(i for i in fallback_plan["items"] if i["id"] == "rust-lint")
+        self.assertEqual(fallback_lint["command"], ["make", "lint"])
 
     def test_push_shared_build_inputs_use_workspace_clippy(self):
         lint = (ROOT / "Makefile").read_text().split("\nlint:", 1)[1].split("\n\n", 1)[0]

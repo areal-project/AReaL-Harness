@@ -411,6 +411,75 @@ def nsh_push_command():
     return command
 
 
+RUFF_OR_IGNORE_CONFIG_FILES = frozenset(
+    {"pyproject.toml", "ruff.toml", ".ruff.toml", ".gitignore", ".ignore"}
+)
+
+
+def scoped_rust_lint_packages(root, plan):
+    """仅在改动收敛于工作区成员 crate 且无全局 Rust/Python 配置变更时，缩小 push 阶段 clippy 包集合。"""
+    if (
+        plan.get("selectionMode", "diff") != "diff"
+        or plan.get("selectionFallback")
+        or plan.get("fallbackPaths")
+    ):
+        return None
+    paths = sorted(set(plan.get("paths", ())).union(plan.get("safetyPaths", ())))
+    if not paths:
+        return None
+    local = ci_scope.integration_test_crates(root, paths)
+    if local:
+        return sorted(local)
+    lint_inputs = [path for path in paths if check_input("rust-lint", path, None)]
+    if not lint_inputs:
+        return None
+    if any(
+        Path(path).name in RUFF_OR_IGNORE_CONFIG_FILES
+        or not path.startswith(("core/", "runtime/", "clients/"))
+        for path in lint_inputs
+    ):
+        return None
+    try:
+        owners, reverse = ci_scope.rust_workspace_graph(root)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+    selected = set()
+    for path in lint_inputs:
+        matches = [
+            name for directory, name in owners.items() if Path(path).is_relative_to(directory)
+        ]
+        if len(matches) != 1 or ".." in Path(path).parts:
+            return None
+        selected.add(matches[0])
+    pending = list(selected)
+    while pending:
+        for dependent in reverse[pending.pop()] - selected:
+            selected.add(dependent)
+            pending.append(dependent)
+    if not selected or len(selected) >= len(owners):
+        return None
+    return sorted(selected)
+
+
+def scope_push_rust_lint(root, plan):
+    packages = scoped_rust_lint_packages(root, plan)
+    if not packages:
+        return
+    command = [
+        "cargo",
+        "clippy",
+        "--locked",
+        *[arg for package in packages for arg in ("-p", package)],
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings",
+    ]
+    for item in plan["items"]:
+        if item["id"] == "rust-lint" and item.get("command") == ["make", "lint"]:
+            item["command"] = command
+
+
 def prepare_push(root, plan):
     nsh = [p for p in plan["paths"] if p.startswith("clients/nsh/")]
     if nsh:
@@ -451,6 +520,7 @@ def prepare_push(root, plan):
 
 def add_push_tests(root, plan):
     add_cache_contract(plan)
+    scope_push_rust_lint(root, plan)
     local = (
         ci_scope.integration_test_crates(root, plan.get("safetyPaths", plan["paths"]))
         if plan.get("selectionMode", "diff") == "diff"

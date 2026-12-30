@@ -56,8 +56,18 @@ def push_covered_steps(root: Path, base: str | None) -> set[str]:
     # Make 目标本身变动时，同名命令不能证明仍覆盖独立检查。
     if "Makefile" in plan["paths"]:
         return covered
-    if commands.get("rust-lint") == ["make", "lint"]:
+    rust_lint = commands.get("rust-lint")
+    if rust_lint == ["make", "lint"]:
         covered.add("rust-clippy")
+    elif rust_lint:
+        rust_crates = {
+            name
+            for path in plan.get("paths", ())
+            if (path.endswith(".rs") or path.endswith("Cargo.toml"))
+            and (name := crate_name_for_path(root, path)) is not None
+        }
+        if rust_crates and check_changed.clippy_covers_test_targets(plan, rust_crates):
+            covered.add("rust-clippy")
     if commands.get("format") == ["make", "fmt-check"]:
         covered.add("rust-fmt")
     if commands.get("docs") == ["python3", "scripts/check-docs.py"]:

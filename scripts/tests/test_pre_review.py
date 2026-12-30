@@ -290,6 +290,62 @@ class PreReviewRoutingTests(unittest.TestCase):
         ):
             self.assertFalse(pre_review.push_covered_steps(ROOT, "origin/main"))
 
+        scoped_covered_plan = {
+            **fake_plan,
+            "items": [
+                {
+                    **fake_plan["items"][0],
+                    "command": [
+                        "cargo",
+                        "clippy",
+                        "--locked",
+                        "-p",
+                        "areal-cli",
+                        "-p",
+                        "areal-host",
+                        "--all-targets",
+                        "--",
+                        "-D",
+                        "warnings",
+                    ],
+                }
+            ],
+        }
+        with (
+            patch.object(
+                check_changed.ci_scope, "repository_plan", return_value=scoped_covered_plan
+            ),
+            patch.object(check_changed, "prepare_push"),
+        ):
+            self.assertEqual(pre_review.push_covered_steps(ROOT, "origin/main"), {"rust-clippy"})
+
+        scoped_missing_crate_plan = {
+            **fake_plan,
+            "items": [
+                {
+                    **fake_plan["items"][0],
+                    "command": [
+                        "cargo",
+                        "clippy",
+                        "--locked",
+                        "-p",
+                        "areal-cli",
+                        "--all-targets",
+                        "--",
+                        "-D",
+                        "warnings",
+                    ],
+                }
+            ],
+        }
+        with (
+            patch.object(
+                check_changed.ci_scope, "repository_plan", return_value=scoped_missing_crate_plan
+            ),
+            patch.object(check_changed, "prepare_push"),
+        ):
+            self.assertEqual(pre_review.push_covered_steps(ROOT, "origin/main"), set())
+
     def test_desktop_freeze_routes_health_baseline_and_checker_changes(self):
         for path in (
             "clients/gui/health-baseline.json",
