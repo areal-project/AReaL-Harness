@@ -3,6 +3,7 @@
 //! and bounded domain watch fan-out (`D2`).
 
 pub mod codegen;
+pub mod nsh_browser;
 pub mod ping;
 pub mod schema;
 pub mod watch;
@@ -23,7 +24,7 @@ pub const METHOD_DOMAIN_RECEIPT: &str = "domain.receipt";
 pub const METHOD_DOMAIN_UNSUBSCRIBE: &str = "domain.unsubscribe";
 
 /// Authoritative registry of all compiled Host V2 domains (`G2`).
-pub const REGISTERED_DOMAINS: &[DomainSpec] = &[ping::SPEC];
+pub const REGISTERED_DOMAINS: &[DomainSpec] = &[ping::SPEC, nsh_browser::SPEC];
 
 pub fn is_domain_wire_method(method: &str) -> bool {
     method == METHOD_DOMAIN_RECEIPT
@@ -581,6 +582,7 @@ pub(crate) async fn dispatch_query(
     raw_params: &Value,
 ) -> Result<Value, DomainHandlerError> {
     match spec.domain {
+        "nsh_browser" => nsh_browser::handle(ctx, spec.name, raw_params).await,
         "_ping" => ping::handle_query(ctx, spec.name, raw_params).await,
         _ => Err(DomainHandlerError::Rejected {
             code: "methodNotFound",
