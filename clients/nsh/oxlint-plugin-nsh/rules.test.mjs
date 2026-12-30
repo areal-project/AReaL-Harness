@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { checkBudget, lint, measure } from "../verification/style.mjs";
+import { attributeFeature, checkBudget, lint, measure, measureTree } from "../verification/style.mjs";
 
 test("Oxlint catches state overrides, including classList, part props and reversed attributes", (t) => {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "nsh-style-")));
@@ -210,4 +210,111 @@ test("Oxlint bans imports from clients/gui, ../gui and GUI packages", (t) => {
     Array(16).fill("areal-nsh(no-gui-imports)"),
   );
   assert.deepEqual(codes("features/AllowedImports.ts"), []);
+});
+
+test("whole-tree AST walk attributes per-feature sub-budgets while keeping global ceiling enforced", () => {
+  assert.equal(attributeFeature("features/notes/NotesPane.tsx"), "notes");
+  assert.equal(attributeFeature("./features/chat/ChatFeature.tsx"), "chat");
+  assert.equal(attributeFeature("app-shell/AppShell.tsx"), null);
+  assert.equal(attributeFeature("features/registry.json"), null);
+
+  const sources = new Map([
+    ["app-shell/Shell.tsx", `<View style={{ width: 240 }} />;`],
+    ["features/alpha/Alpha.tsx", `<View style={{ gap: 8 }} class="bg-surface" />;`],
+    ["features/beta/Beta.tsx", `<View class="flex-1 bg-surface" />;`],
+  ]);
+  const { counts, features } = measureTree([...sources.keys()], (file) => sources.get(file));
+  assert.deepEqual(counts, { styles: 2, layoutNumbers: 2, overlaps: 1 });
+  assert.deepEqual(features, {
+    alpha: { styles: 1, layoutNumbers: 1, overlaps: 1 },
+    beta: { styles: 0, layoutNumbers: 0, overlaps: 0 },
+  });
+
+  const exactBudget = {
+    styles: 2,
+    layoutNumbers: 2,
+    overlaps: 1,
+    features: {
+      alpha: { styles: 1, layoutNumbers: 1, overlaps: 1 },
+      beta: { styles: 0, layoutNumbers: 0, overlaps: 0 },
+    },
+  };
+  assert.deepEqual(checkBudget(counts, exactBudget, { featureCounts: features }), {
+    lowered: [],
+    message: null,
+  });
+
+  // Per-feature ceiling breach fails even if global ceiling has spare room.
+  assert.throws(
+    () =>
+      checkBudget(
+        counts,
+        {
+          styles: 10,
+          layoutNumbers: 10,
+          overlaps: 10,
+          features: {
+            alpha: { styles: 0, layoutNumbers: 1, overlaps: 1 },
+          },
+        },
+        { featureCounts: features },
+      ),
+    /feature "alpha" styles increased: 1 > 0/,
+  );
+
+  // Unlisted net-new feature defaults to 0/0/0 ceiling unless reviewed in style-budget.json.
+  assert.throws(
+    () =>
+      checkBudget(
+        counts,
+        {
+          styles: 10,
+          layoutNumbers: 10,
+          overlaps: 10,
+          features: {},
+        },
+        { featureCounts: features },
+      ),
+    /feature "alpha" styles increased: 1 > 0/,
+  );
+});
+
+test("Oxlint bans feature imports of transports, areal-nsh-native, ext/, and app-shell", (t) => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "nsh-feature-boundary-")));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const files = {
+    "features/notes/NativeLeak.ts": `import { SessionBridge } from "areal-nsh-native";\nexport const x = SessionBridge;\n`,
+    "features/notes/ExtLeak.ts": `import { ModeAWindow } from "../../ext/areal-nsh-native/modeA";\nexport const x = ModeAWindow;\n`,
+    "features/notes/TransportLeak.ts": `import { createOrdinaryHostWsAdapter } from "../../transports/localHostTransport";\nexport const x = createOrdinaryHostWsAdapter;\n`,
+    "features/notes/ShellLeak.ts": `import { AppShell } from "../../app-shell/AppShell";\nexport const x = AppShell;\n`,
+    "features/notes/AllowedShared.ts": `import type { DomainTransport } from "../../shared/domainTransport";\nimport type { SlotContext } from "../../shared/slotContext";\nexport type Ok = [DomainTransport, SlotContext];\n`,
+    "transports/NativeAllowed.ts": `import { SessionBridge } from "areal-nsh-native";\nexport const x = SessionBridge;\n`,
+  };
+  for (const [path, source] of Object.entries(files)) {
+    const file = join(cwd, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, source);
+  }
+  const config = JSON.parse(
+    readFileSync(new URL("../oxlint.nsh-style.json", import.meta.url), "utf8"),
+  );
+  config.jsPlugins[0].specifier = new URL("./index.mjs", import.meta.url).pathname;
+  writeFileSync(join(cwd, "oxlint.nsh-style.json"), JSON.stringify(config));
+
+  const diagnostics = lint(Object.keys(files), cwd);
+  const codes = (file) => diagnostics.filter((d) => d.filename === file).map((d) => d.code);
+  assert.deepEqual(codes("features/notes/NativeLeak.ts"), [
+    "areal-nsh(no-feature-boundary-imports)",
+  ]);
+  assert.deepEqual(codes("features/notes/ExtLeak.ts"), [
+    "areal-nsh(no-feature-boundary-imports)",
+  ]);
+  assert.deepEqual(codes("features/notes/TransportLeak.ts"), [
+    "areal-nsh(no-feature-boundary-imports)",
+  ]);
+  assert.deepEqual(codes("features/notes/ShellLeak.ts"), [
+    "areal-nsh(no-feature-boundary-imports)",
+  ]);
+  assert.deepEqual(codes("features/notes/AllowedShared.ts"), []);
+  assert.deepEqual(codes("transports/NativeAllowed.ts"), []);
 });

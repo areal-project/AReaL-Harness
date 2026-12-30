@@ -1,5 +1,67 @@
 {
   "styles": 1660,
   "layoutNumbers": 1084,
-  "overlaps": 4
+  "overlaps": 4,
+  "features": {
+    "browser": {
+      "styles": 44,
+      "layoutNumbers": 37,
+      "overlaps": 0
+    },
+    "chat": {
+      "styles": 610,
+      "layoutNumbers": 526,
+      "overlaps": 1
+    },
+    "diff": {
+      "styles": 38,
+      "layoutNumbers": 47,
+      "overlaps": 0
+    },
+    "files": {
+      "styles": 0,
+      "layoutNumbers": 0,
+      "overlaps": 0
+    },
+    "settings": {
+      "styles": 422,
+      "layoutNumbers": 157,
+      "overlaps": 0
+    },
+    "side": {
+      "styles": 53,
+      "layoutNumbers": 88,
+      "overlaps": 2
+    },
+    "sidebar": {
+      "styles": 36,
+      "layoutNumbers": 32,
+      "overlaps": 0
+    },
+    "surfaces": {
+      "styles": 59,
+      "layoutNumbers": 29,
+      "overlaps": 0
+    },
+    "swarm": {
+      "styles": 4,
+      "layoutNumbers": 0,
+      "overlaps": 0
+    },
+    "tasks": {
+      "styles": 260,
+      "layoutNumbers": 92,
+      "overlaps": 0
+    },
+    "terminal": {
+      "styles": 17,
+      "layoutNumbers": 17,
+      "overlaps": 1
+    },
+    "trajectory": {
+      "styles": 1,
+      "layoutNumbers": 0,
+      "overlaps": 0
+    }
+  }
 }

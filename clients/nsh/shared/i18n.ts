@@ -2327,3 +2327,11 @@ export type TraceMessage = keyof typeof trajectoryMessages;
 export function traceText(key: TraceMessage): string {
   return trajectoryMessages[key][uiLocale()];
 }
+
+export {
+  createFeatureI18n,
+  registerFeatureI18n,
+  translateFeatureKey,
+  translateWithCatalog,
+  type FeatureLocaleCatalog,
+} from "./featureI18n";

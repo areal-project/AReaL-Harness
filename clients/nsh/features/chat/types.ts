@@ -530,6 +530,7 @@ export type TrajectoryReads = {
 };
 
 export type ShellHostAdapter = ChatHostAdapter & Partial<TrajectoryReads> & {
+  domainTransport?: import("../../shared/domainTransport").DomainTransport;
   swarm?: () => import("../../../client-ts/src/swarm/index.ts").SwarmTransport | undefined;
   swarmReadOnly?: (projectId:string,threadId:string)=>boolean;
   schedules?: ScheduleApi;

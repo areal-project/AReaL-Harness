@@ -12,7 +12,7 @@ import {
     TabsTrigger,
 } from "nsh-longbridge";
 import { ChevronDown, ChevronRight, X } from "nsh-icon-lucide";
-import { MarkdownDocument } from "areal-nsh-native";
+import { MarkdownDocument } from "../../shared/markdownRuntime";
 import { markdownViewStyles } from "../../ui-kit/design";
 import { traceText as t, type TraceMessage } from "../../shared/i18n";
 import {

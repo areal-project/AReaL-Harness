@@ -4,6 +4,7 @@
   "categories": { "correctness": "off" },
   "rules": {
     "areal-nsh/no-gui-imports": "error",
+    "areal-nsh/no-feature-boundary-imports": "error",
     "areal-nsh/no-style-override-state-class": "error",
     "areal-nsh/no-raw-color-literal": "error",
     "areal-nsh/no-palette-classes": "error"

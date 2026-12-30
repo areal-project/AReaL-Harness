@@ -1,5 +1,5 @@
 import { tr } from "../../shared/i18n";
-import { SessionBridge } from "areal-nsh-native";
+import { SessionBridge } from "../../shared/sessionStateRuntime";
 import { Storage } from "nsh";
 import { isNotDispatchedError, preDispatchError, settledReceiptError } from "../../shared/hostRpcError";
 import { resolveExecutableCreate, validateSideDesktopCommand } from "./command";
