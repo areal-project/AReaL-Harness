@@ -3027,8 +3027,16 @@ impl Session {
                     ..
                 } = lookup
                 {
-                    let spec = lookup_method_spec(method);
-                    let allowed_surfaces = spec.map_or(DomainSurface::ALL, |s| s.surfaces);
+                    let Some(spec) = lookup_method_spec(method) else {
+                        return err_reply(
+                            "METHOD_NOT_FOUND",
+                            "unknown domain method",
+                            Some("methodNotFound"),
+                            Some(&command_id),
+                            Some(false),
+                        );
+                    };
+                    let allowed_surfaces = spec.surfaces;
                     if let Err(err) = self.recheck_domain_fence(
                         &fence,
                         surface,
@@ -3039,14 +3047,13 @@ impl Session {
                         let (code, msg, reason) = Self::map_domain_auth_error(&err);
                         return err_reply(code, msg, reason.as_deref(), Some(&command_id), None);
                     }
-                    if let Some(s) = spec
-                        && s.required_grant != required_grant
+                    if spec.required_grant != required_grant
                         && let Err(err) = self.recheck_domain_fence(
                             &fence,
                             surface,
                             native_owner_live,
                             allowed_surfaces,
-                            s.required_grant,
+                            spec.required_grant,
                         )
                     {
                         let (code, msg, reason) = Self::map_domain_auth_error(&err);
