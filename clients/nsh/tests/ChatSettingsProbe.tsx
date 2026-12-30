@@ -49,6 +49,11 @@ chat.host.sideCommand = async <T,>({ request }: SideCommandParams) => {
   return { confirmed: true, requestId: sideId, threadId: "side" } as T;
 };
 const send = chat.host.sendTurn;
+const enqueue = chat.host.composerSend!;
+chat.host.composerSend = (...args) => {
+  if (args[2].enqueue && args[2].expectedTurnId === "turn-sent-1") sends.set(sends() + 1);
+  return enqueue(...args);
+};
 chat.host.sendTurn = (...args) => {
   sends.set(sends() + 1);
   return send(...args);

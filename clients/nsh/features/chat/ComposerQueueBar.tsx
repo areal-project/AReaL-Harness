@@ -60,11 +60,13 @@ export function ComposerQueueBar(props: {
   return () => {
     const q = props.queue();
     const local = props.localRows?.() ?? [];
-    if (!q && local.length === 0) return null;
-    if (!q) return <LocalRows rows={local} onRetry={props.onRetry} onRemove={props.onRemove} />;
-    const pending = q.items.filter((item) => item.status === "pending");
-    if (pending.length === 0 && local.length === 0) return null;
-
+    if (!q?.items.some(item => item.status === "pending")) {
+      if (!local.length) return null;
+      return <View testID="composer.queueBar" class="px-3 py-2 border-b border-border">
+        <LocalRows rows={local} onRetry={props.onRetry} onRemove={props.onRemove} />
+      </View>;
+    }
+    const pending = q.items.filter(item => item.status === "pending");
     const scheme = colorScheme();
     const palette = surfacePalette(scheme);
     const ladder = elevationLadder(scheme);
@@ -387,16 +389,30 @@ export function ComposerQueueBar(props: {
   };
 }
 
-function LocalRows(props: { rows: readonly OutgoingDraft[]; onRetry?: (id: string) => void; onRemove?: (id: string) => void }) {
+function LocalRows(props: {
+  rows: readonly OutgoingDraft[];
+  onRetry?: (id: string) => void;
+  onRemove?: (id: string) => void;
+}) {
   if (!props.rows.length) return null;
-  return <View testID="composer.localRows" class="gap-1">{props.rows.map(row => (
-    <View testID={`composer.local.${row.status}`} key={row.id} class="flex-row items-center gap-2 px-2 py-1 rounded-sm bg-muted">
-      <Text>{row.status === "failed" ? tr("Failed") : row.status === "unknown" ? tr("Unknown") : row.status === "queued" ? tr("Queued") : tr("Waiting")}</Text>
-      <Text class="flex-1" numberOfLines={1}>{row.text}</Text>
-      {row.status === "failed" ? <>
-        <Button variant="ghost" size="xs" onPress={() => props.onRetry?.(row.id)}>{tr("Retry")}</Button>
-        <Button variant="ghost" size="xs" onPress={() => props.onRemove?.(row.id)}>{tr("Remove")}</Button>
-      </> : null}
+  const labels = {
+    failed: tr("Failed"), unknown: tr("Submission status unconfirmed"),
+    queued: tr("Queued"), waiting: tr("Waiting"), active: tr("Sending…"),
+  };
+  return (
+    <View testID="composer.localRows" class="gap-1">
+      {props.rows.map(row => (
+        <View testID={"composer.local." + row.status} class="flex-row items-center gap-2 px-2 py-1 rounded-sm bg-muted">
+          <Badge variant={row.status === "failed" ? "warning" : "outline"}>{labels[row.status]}</Badge>
+          <Text class="flex-1 truncate text-xs text-foreground">{row.text || tr("Attachment")}</Text>
+          {row.status === "failed" ? (
+            <View class="flex-row gap-1">
+              <Button variant="ghost" size="xs" onPress={() => props.onRetry?.(row.id)}>{tr("Retry")}</Button>
+              <Button variant="ghost" size="xs" onPress={() => props.onRemove?.(row.id)}>{tr("Remove")}</Button>
+            </View>
+          ) : null}
+        </View>
+      ))}
     </View>
-  ))}</View>;
+  );
 }

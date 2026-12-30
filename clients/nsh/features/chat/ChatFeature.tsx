@@ -1905,8 +1905,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     }
     if (blockFallback()) return;
     const config = effectiveConfig();
-    const shouldPipeline = Boolean(runningTurn() || hasQuotes || overrideBusyMode || localRows().length);
-    if (outgoing && config && stageAComposer && !props.demo && shouldPipeline) {
+    if (outgoing && config && stageAComposer && !props.demo) {
       outgoing.enqueue({ text: messageText, attachments: filesToSend, draftRevision: draftRev,
         ...(hasQuotes && { conversationQuotes: capturedQuotes!.conversationQuotes }),
       }, config.revision, (overrideBusyMode ?? busyMode()) === "steer" && !/^\/[A-Za-z0-9_-]/.test(messageText.trimStart()), runningTurn()?.id);
