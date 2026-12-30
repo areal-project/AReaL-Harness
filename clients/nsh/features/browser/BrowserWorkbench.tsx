@@ -33,6 +33,9 @@ const { t } = createFeatureI18n("browser", {
     "Open in External Browser": "在外部浏览器打开",
     "Clear this site": "清除此站点数据",
     "Clear all sites": "清除全部站点数据",
+    "Regular tabs share sign-in cookies across all NSH projects.": "所有 NSH 项目的普通标签页共享登录 Cookie。",
+    "This incognito tab keeps its cookies separate.": "此隐私标签页的 Cookie 与其他标签页隔离。",
+    "Clearing site data can sign you out across all NSH projects.": "清除站点数据可能会让你在所有 NSH 项目中退出登录。",
     "This page stopped responding.": "页面已停止响应。",
     OK: "确定",
     "Pick element": "选取元素",
@@ -294,6 +297,14 @@ export function BrowserWorkbench(props: Props) {
   };
   const error = () => message() || state().error;
   const terminated = () => error() === "ERR_NSH_WEBVIEW_TERMINATED";
+  const profileNotice = () => {
+    if (menu() === "clear") return t("Clearing site data can sign you out across all NSH projects.");
+    if (menu() === "add") return t("Regular tabs share sign-in cookies across all NSH projects.");
+    if (!selected() || error() || state().loading || (state().url && state().url !== "about:blank")) return "";
+    return selected()?.ephemeral
+      ? t("This incognito tab keeps its cookies separate.")
+      : t("Regular tabs share sign-in cookies across all NSH projects.");
+  };
   const label = (tab: Tab) =>
     state(tab).title ||
     displayBrowserHost(state(tab).url) ||
@@ -407,6 +418,13 @@ export function BrowserWorkbench(props: Props) {
                 press={() => run({ op: "external" })}
               />
             </View>
+            {() =>
+              profileNotice() ? (
+                <Text testID="browser.profileNotice" class="text-xs text-muted-foreground px-1">
+                  {profileNotice()}
+                </Text>
+              ) : null
+            }
             {() =>
               menu() === "add" ? (
                 <View class="flex-row gap-1">

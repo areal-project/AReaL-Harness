@@ -66,6 +66,36 @@ test("Per-thread persistence store survives component unmount during delayed loa
   expect(saved.attachments.length).toBe(1);
 });
 
+test("Browser discloses shared sign-ins and keeps shared data controls out of incognito", async () => {
+  const app = await open("./visual/ProdChatApp.tsx", {
+    platform: "macos",
+    width: 1120,
+    height: 740,
+    host: { params: { browserFixture: true } },
+  });
+  await app.waitFor("id:chat.turn/turn-1/a1");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
+  const shared = "Regular tabs share sign-in cookies across all NSH projects.";
+  await app.waitFor(shared);
+  await app.type("id:browser.url", ":5173");
+  await app.submit("id:browser.url");
+  await app.waitFor("AReaL Local Fixture");
+  expect(app.count("id:browser.profileNotice")).toBe(0);
+  await app.press("id:browser.clear");
+  await app.waitFor("Clearing site data can sign you out across all NSH projects.");
+  await app.press("id:browser.add");
+  await app.waitFor(shared);
+  await app.press("id:browser.private");
+  await app.waitFor("This incognito tab keeps its cookies separate.");
+  expect(app.enabled("id:browser.clear")).toBe(false);
+  expect(app.texts().includes(shared)).toBe(false);
+  await app.press("id:browser.add");
+  await app.press("id:browser.new");
+  await app.waitFor(shared);
+  expect(app.enabled("id:browser.clear")).toBe(true);
+});
+
 test("Native Browser keeps command failures across state polls until the next command", async () => {
   const app = await open("./visual/ProdChatApp.tsx", {
     platform: "macos",
