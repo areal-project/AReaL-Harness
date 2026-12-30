@@ -3,7 +3,17 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { connect as connectNet, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -24,6 +34,7 @@ import {
   parseCliArgs,
   runDomainContractHarness,
   runHeadlessNshSlotProbes,
+  runLegacyElectronCoexistenceSurface,
   startInProcessRelayServer,
   verifyFrozenLegacyProtocolSchema,
   verifyStaticRustForbiddenHelpers,
@@ -68,12 +79,15 @@ function createReferenceDomainsBackend({
   breakConflict = false,
   badReceiptTargetObject = false,
   relayConnectPollsBeforeReady = 0,
+  backendMode = "reference_fixture",
+  supportsStagedRuntime = true,
+  supportsSecondOriginUpdate = true,
 } = {}) {
   return {
     kind: "reference-fixture",
-    backendMode: "reference_fixture",
+    backendMode,
     async prepare() {
-      const caseRoot = await mkdtemp(join(tmpdir(), "areal-domain-ref-"));
+      const caseRoot = await realpath(await mkdtemp(join(tmpdir(), "areal-domain-ref-")));
       let tlsDir = null;
       let relay = null;
       let wsHttpServer = null;
@@ -135,8 +149,18 @@ function createReferenceDomainsBackend({
         ]) {
           await mkdir(dir, { recursive: true, mode: 0o700 });
         }
+        await chmod(home, 0o700);
+        await chmod(join(home, "host"), 0o700);
+        await writeFile(join(home, "host.lock"), "", { mode: 0o600 });
+        const lockStat = await lstat(join(home, "host.lock"));
         const syntheticCoreBin = join(appBundledBinDir, "areal");
         await writeFile(syntheticCoreBin, "#!/bin/sh\nprintf 'areal 0.1.45\\n'\n", { mode: 0o700 });
+        const nonStagedSuccessorDir = join(caseRoot, "installed-v2/areal/bin");
+        await mkdir(nonStagedSuccessorDir, { recursive: true, mode: 0o700 });
+        const nonStagedSuccessorBin = join(nonStagedSuccessorDir, "areal");
+        await writeFile(nonStagedSuccessorBin, "#!/bin/sh\nprintf 'areal 0.1.45\\n'\n", {
+          mode: 0o700,
+        });
 
         tlsDir = await mkdtemp(join(tmpdir(), "areal-ref-tls-"));
         await writeFile(
@@ -612,15 +636,31 @@ function createReferenceDomainsBackend({
               return;
             }
             if (frame.method === "shell.subscribe") {
+              const projects = [...registeredProjects.values()].map((reg) => {
+                const svc = activeServices.get(reg.projectId);
+                return {
+                  projectId: reg.projectId,
+                  workspace: reg.workspace,
+                  state: svc ? "ready" : "stopped",
+                  projectless: false,
+                  ...(svc ? { serviceGeneration: svc.generation } : {}),
+                  summaries: { state: "fresh", items: [] },
+                  attention: { state: "fresh", count: 0 },
+                };
+              });
               reply({
                 result: {
                   connectionId: connId,
                   gatewayGeneration: generation,
                   subscriptionId: randomUUID(),
                   sequence: 0,
-                  snapshot: { projects: [], navigation: [] },
+                  snapshot: { projects, navigation: [] },
                 },
               });
+              return;
+            }
+            if (frame.method === "shell.unsubscribe") {
+              reply({ result: { closed: true } });
               return;
             }
             if (frame.method === "session.create") {
@@ -743,7 +783,7 @@ function createReferenceDomainsBackend({
 
         // Local UDS server supporting strict desktop web.ticket allowlist + two-origin staged handover.
         const socketPath = join(home, "host/host.sock");
-        const authFile = join(home, "host/auth.token");
+        const authFile = join(home, "host/auth.json");
 
         const persistStopReceiptAndTeardown = async (requestId, strategy) => {
           const stopReceipt = {
@@ -972,6 +1012,7 @@ function createReferenceDomainsBackend({
             });
           });
           await new Promise((r) => udsServer.listen(socketPath, r));
+          await chmod(socketPath, 0o600);
           await writeFile(
             join(home, "host/service-run.json"),
             JSON.stringify({ active: true, hostId, generation }),
@@ -980,12 +1021,18 @@ function createReferenceDomainsBackend({
           await writeFile(
             join(home, "host/auth-binding.json"),
             JSON.stringify({
+              uid: lockStat.uid,
+              lock: [lockStat.dev, lockStat.ino],
+              bootUUID: "ref-boot-uuid",
+              tokenDigest: sha256Hex(authToken),
               identity: {
+                version: 1,
                 hostId,
                 generation,
                 pid: process.pid,
                 socketPath,
                 authFile,
+                executableVersion,
               },
             }),
             { mode: 0o600 },
@@ -1205,7 +1252,7 @@ function createReferenceDomainsBackend({
         };
 
         return {
-          backendMode: "reference_fixture",
+          backendMode,
           binarySha256: "f".repeat(64),
           home,
           caseRoot,
@@ -1213,8 +1260,8 @@ function createReferenceDomainsBackend({
           workspaceA,
           workspaceB,
           stagedCacheDir,
-          supportsStagedRuntime: true,
-          supportsSecondOriginUpdate: true,
+          supportsStagedRuntime,
+          supportsSecondOriginUpdate,
           relay,
           caPem,
           getActiveHostProcessInfo: async () => ({
@@ -1246,6 +1293,17 @@ function createReferenceDomainsBackend({
             return { stopReqId, stopResult: persisted };
           },
           async spawnStagedSuccessorGeneration() {
+            if (!supportsStagedRuntime) {
+              generation = randomUUID();
+              activeExecutablePath = nonStagedSuccessorBin;
+              activeBundleDigest = null;
+              await startUdsGeneration();
+              return {
+                stagedRuntimeExpected: false,
+                expectedDigest: null,
+                executablePath: nonStagedSuccessorBin,
+              };
+            }
             await writeFile(
               join(home, "runtime-selector.json"),
               JSON.stringify({
@@ -1269,6 +1327,7 @@ function createReferenceDomainsBackend({
             };
           },
           async performStagedV1ToV2OfferPrepareApply(currentLocalConn) {
+            if (!supportsSecondOriginUpdate) return null;
             const v2Version = "0.1.46";
             const stagedV2 = await buildStagedRuntimePayloadBundle({
               cacheDir: stagedCacheDir,
@@ -1547,6 +1606,15 @@ test(
       assert.equal(receipt.surfaces[s].failed, 0);
       assert.equal(receipt.surfaces[s].skipped, 0);
     }
+    assert.equal(receipt.surfaces.legacy_electron.realElectronClientModuleLoaded, true);
+    assert.deepEqual(receipt.surfaces.legacy_electron.electronClientModules, [
+      "clients/gui/packages/client/src/node/host-client.ts",
+      "clients/gui/packages/client/src/index.ts",
+    ]);
+    assert.equal(receipt.surfaces.legacy_electron.origin1Executed, true);
+    assert.equal(receipt.surfaces.legacy_electron.origin1StagedRuntimeVerified, true);
+    assert.equal(receipt.surfaces.legacy_electron.origin2Executed, true);
+    assert.deepEqual(receipt.surfaces.legacy_electron.unverifiedOrigins, []);
     assert.ok(
       receipt.surfaces.legacy_electron.probes.includes(
         "electron.origin1_unstaged_to_staged_handover",
@@ -1999,17 +2067,62 @@ test(
       envClosed = true;
     }
 
-    // 2. Always execute the full product `legacy_electron` surface against real `AREAL_CORE_BIN`
-    //    (persistent legacy Electron child process + distinct staged successor spawn + stop receipt/lock release + turn through Host!).
-    const legacyReceipt = await runDomainContractHarness({
-      coreBinary: coreBin,
-      surfaces: ["legacy_electron"],
-      requireProductReceipt: true,
-    });
-    assert.equal(legacyReceipt.status, "passed");
-    assert.equal(legacyReceipt.backendMode, "product");
-    assert.equal(legacyReceipt.surfaces.legacy_electron.backendMode, "product");
-    assert.notEqual(legacyReceipt.clientPid, process.pid);
+    // 2. Execute `legacy_electron` against real `AREAL_CORE_BIN` and enforce strictly honest receipts:
+    //    only claim `backendMode: "product"` with `skipped: 0` when BOTH upgrade origins + real Electron client ran!
+    const supportsFullLegacyProduct =
+      process.platform === "darwin" &&
+      (Boolean(process.env.AREAL_ISOLATED_HOST_BIN) ||
+        process.env.AREAL_SIGNED_HOST_BUNDLE === "1") &&
+      Boolean(
+        process.env.AREAL_STAGED_UPDATE_TARGET_BIN &&
+        existsSync(process.env.AREAL_STAGED_UPDATE_TARGET_BIN),
+      );
+
+    if (supportsFullLegacyProduct) {
+      const legacyReceipt = await runDomainContractHarness({
+        coreBinary: coreBin,
+        surfaces: ["legacy_electron"],
+        requireProductReceipt: true,
+      });
+      assert.equal(legacyReceipt.status, "passed");
+      assert.equal(legacyReceipt.backendMode, "product");
+      assert.equal(legacyReceipt.surfaces.legacy_electron.backendMode, "product");
+      assert.equal(legacyReceipt.surfaces.legacy_electron.realElectronClientModuleLoaded, true);
+      assert.equal(legacyReceipt.surfaces.legacy_electron.origin1Executed, true);
+      assert.equal(legacyReceipt.surfaces.legacy_electron.origin1StagedRuntimeVerified, true);
+      assert.equal(legacyReceipt.surfaces.legacy_electron.origin2Executed, true);
+      assert.equal(legacyReceipt.surfaces.legacy_electron.skipped, 0);
+      assert.deepEqual(legacyReceipt.surfaces.legacy_electron.unverifiedOrigins, []);
+      assert.notEqual(legacyReceipt.clientPid, process.pid);
+    } else {
+      const smokeReceipt = await runDomainContractHarness({
+        coreBinary: coreBin,
+        surfaces: ["legacy_electron"],
+        requireProductReceipt: false,
+      });
+      assert.equal(smokeReceipt.status, "passed");
+      assert.equal(smokeReceipt.backendMode, "protocol_smoke");
+      assert.equal(smokeReceipt.surfaces.legacy_electron.backendMode, "protocol_smoke");
+      assert.equal(smokeReceipt.surfaces.legacy_electron.realElectronClientModuleLoaded, true);
+      assert.equal(smokeReceipt.surfaces.legacy_electron.origin1Executed, true);
+      assert.equal(smokeReceipt.surfaces.legacy_electron.origin2Executed, false);
+      assert.ok(smokeReceipt.surfaces.legacy_electron.skipped >= 1);
+      assert.ok(
+        smokeReceipt.surfaces.legacy_electron.unverifiedOrigins.includes(
+          "origin2_staged_v1_to_v2_offer_prepare_apply",
+        ),
+      );
+      assert.notEqual(smokeReceipt.clientPid, process.pid);
+
+      await assert.rejects(
+        runDomainContractHarness({
+          coreBinary: coreBin,
+          surfaces: ["legacy_electron"],
+          requireProductReceipt: true,
+        }),
+        /non-product backendMode=protocol_smoke/,
+      );
+    }
 
     // 3. Enforce fail-closed `domainsV1` & product `SlotContext` gating against real `AREAL_CORE_BIN`.
     const hasDomainsModule = existsSync(join(REPO_ROOT, "core/host/src/domains/mod.rs"));
@@ -2021,9 +2134,12 @@ test(
         true,
         "core/host/src/domains/mod.rs exists; AREAL_CORE_BIN must negotiate domainsV1",
       );
-      const hostRelaySurfaces = hasProductSlotModule
-        ? [...ALL_SURFACES]
-        : ["host", "relay", "legacy_electron"];
+      const hostRelaySurfaces = [
+        "host",
+        "relay",
+        ...(hasProductSlotModule ? ["nsh_slot"] : []),
+        ...(supportsFullLegacyProduct ? ["legacy_electron"] : []),
+      ];
       const productReceipt = await runDomainContractHarness({
         coreBinary: coreBin,
         surfaces: hostRelaySurfaces,
@@ -2043,5 +2159,185 @@ test(
         /domainsV1/,
       );
     }
+  },
+);
+
+test(
+  "legacy_electron worker spawn failure closes modelServer in outer finally with zero leaked TCPServerWrap listeners",
+  { timeout: 15000 },
+  async (t) => {
+    const tmp = await mkdtemp(join(tmpdir(), "areal-worker-spawn-fail-"));
+    t.after(() => rm(tmp, { recursive: true, force: true }));
+    const missingBin = join(tmp, "definitely-missing-electron-worker");
+    const countTcpServers = () =>
+      process.getActiveResourcesInfo().filter((name) => name === "TCPSERVERWRAP").length;
+
+    const before = countTcpServers();
+    const stubEnv = {
+      backendMode: "reference_fixture",
+      home: tmp,
+      caseRoot: tmp,
+      userHome: tmp,
+      workspaceA: tmp,
+      supportsSecondOriginUpdate: false,
+    };
+    const stubConformance = {
+      methodRef: () => "",
+      assertConforms: () => {},
+    };
+
+    await assert.rejects(
+      runLegacyElectronCoexistenceSurface(stubEnv, stubConformance, "proj-spawn-fail", {
+        legacyElectronWorkerExecPath: missingBin,
+      }),
+      /ENOENT|spawn/,
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    const after = countTcpServers();
+    assert.equal(
+      after,
+      before,
+      `Expected zero leaked TCPServerWrap handles after worker spawn failure (before=${before}, after=${after})`,
+    );
+
+    // Also prove a standalone Node process exits naturally without hanging after worker spawn rejection.
+    const harnessUrl = pathToFileURL(join(REPO_ROOT, "scripts/verify-domain-contract.mjs")).href;
+    const probeScript = `
+      import { runLegacyElectronCoexistenceSurface } from ${JSON.stringify(harnessUrl)};
+      let errCode = null;
+      try {
+        await runLegacyElectronCoexistenceSurface(
+          { backendMode: "reference_fixture", home: ${JSON.stringify(tmp)}, caseRoot: ${JSON.stringify(tmp)}, userHome: ${JSON.stringify(tmp)}, workspaceA: ${JSON.stringify(tmp)} },
+          { methodRef: () => "", assertConforms: () => {} },
+          "proj-spawn-fail-child",
+          { legacyElectronWorkerExecPath: ${JSON.stringify(missingBin)} }
+        );
+      } catch (err) {
+        errCode = err?.code ?? err?.message ?? "ERR";
+      }
+      const leaked = process.getActiveResourcesInfo().filter((r) => r === "TCPSERVERWRAP");
+      console.log(JSON.stringify({ errCode, leakedCount: leaked.length }));
+    `;
+    const childRes = spawnSync(process.execPath, ["--input-type=module", "-e", probeScript], {
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    assert.equal(
+      childRes.status,
+      0,
+      `Standalone Node probe must exit cleanly without hanging (status=${childRes.status}, signal=${childRes.signal}, stderr=${childRes.stderr})`,
+    );
+    const parsed = JSON.parse(childRes.stdout.trim());
+    assert.equal(parsed.errCode, "ENOENT");
+    assert.equal(parsed.leakedCount, 0);
+  },
+);
+
+test(
+  "legacy_electron receipts are strictly honest: full two-origin real Electron client stamps product, partial origins degrade to protocol_smoke and fail closed under --require-product",
+  { timeout: 30000 },
+  async () => {
+    const fixedGit = {
+      headSha: "a".repeat(40),
+      treeSha: "b".repeat(40),
+      baseSha: "c".repeat(40),
+      worktreeDirty: false,
+    };
+
+    // 1. Both origins + real @areal/client modules on a product-mode backend -> full `product` receipt.
+    const fullReceipt = await runDomainContractHarness({
+      surfaces: ["legacy_electron"],
+      backend: createReferenceDomainsBackend({
+        backendMode: "product",
+        supportsStagedRuntime: true,
+        supportsSecondOriginUpdate: true,
+      }),
+      gitIdentity: fixedGit,
+      requireProductReceipt: true,
+    });
+    assert.equal(fullReceipt.status, "passed");
+    assert.equal(fullReceipt.backendMode, "product");
+    assert.equal(fullReceipt.surfaces.legacy_electron.backendMode, "product");
+    assert.equal(fullReceipt.surfaces.legacy_electron.realElectronClientModuleLoaded, true);
+    assert.equal(fullReceipt.surfaces.legacy_electron.origin1Executed, true);
+    assert.equal(fullReceipt.surfaces.legacy_electron.origin1StagedRuntimeVerified, true);
+    assert.equal(fullReceipt.surfaces.legacy_electron.origin2Executed, true);
+    assert.equal(fullReceipt.surfaces.legacy_electron.skipped, 0);
+    assert.deepEqual(fullReceipt.surfaces.legacy_electron.unverifiedOrigins, []);
+
+    // 2. Linux-like environment (no macOS staged_runtime, no origin2 target) -> honest `protocol_smoke`,
+    //    and `--require-product` rejects fail-closed!
+    const linuxSmokeReceipt = await runDomainContractHarness({
+      surfaces: ["legacy_electron"],
+      backend: createReferenceDomainsBackend({
+        backendMode: "product",
+        supportsStagedRuntime: false,
+        supportsSecondOriginUpdate: false,
+      }),
+      gitIdentity: fixedGit,
+      requireProductReceipt: false,
+    });
+    assert.equal(linuxSmokeReceipt.status, "passed");
+    assert.equal(linuxSmokeReceipt.backendMode, "protocol_smoke");
+    assert.equal(linuxSmokeReceipt.surfaces.legacy_electron.backendMode, "protocol_smoke");
+    assert.equal(linuxSmokeReceipt.surfaces.legacy_electron.realElectronClientModuleLoaded, true);
+    assert.equal(linuxSmokeReceipt.surfaces.legacy_electron.origin1Executed, true);
+    assert.equal(linuxSmokeReceipt.surfaces.legacy_electron.origin1StagedRuntimeVerified, false);
+    assert.equal(linuxSmokeReceipt.surfaces.legacy_electron.origin2Executed, false);
+    assert.equal(linuxSmokeReceipt.surfaces.legacy_electron.skipped, 2);
+    assert.deepEqual(linuxSmokeReceipt.surfaces.legacy_electron.unverifiedOrigins, [
+      "origin1_staged_runtime_activation",
+      "origin2_staged_v1_to_v2_offer_prepare_apply",
+    ]);
+
+    await assert.rejects(
+      runDomainContractHarness({
+        surfaces: ["legacy_electron"],
+        backend: createReferenceDomainsBackend({
+          backendMode: "product",
+          supportsStagedRuntime: false,
+          supportsSecondOriginUpdate: false,
+        }),
+        gitIdentity: fixedGit,
+        requireProductReceipt: true,
+      }),
+      /Surface legacy_electron emitted non-product backendMode=protocol_smoke/,
+    );
+
+    // 3. Single-binary macOS environment (origin1 staged works, origin2 skipped) -> honest `protocol_smoke`,
+    //    and `--require-product` rejects fail-closed!
+    const singleMacSmokeReceipt = await runDomainContractHarness({
+      surfaces: ["legacy_electron"],
+      backend: createReferenceDomainsBackend({
+        backendMode: "product",
+        supportsStagedRuntime: true,
+        supportsSecondOriginUpdate: false,
+      }),
+      gitIdentity: fixedGit,
+      requireProductReceipt: false,
+    });
+    assert.equal(singleMacSmokeReceipt.status, "passed");
+    assert.equal(singleMacSmokeReceipt.backendMode, "protocol_smoke");
+    assert.equal(singleMacSmokeReceipt.surfaces.legacy_electron.backendMode, "protocol_smoke");
+    assert.equal(singleMacSmokeReceipt.surfaces.legacy_electron.origin1StagedRuntimeVerified, true);
+    assert.equal(singleMacSmokeReceipt.surfaces.legacy_electron.origin2Executed, false);
+    assert.equal(singleMacSmokeReceipt.surfaces.legacy_electron.skipped, 1);
+    assert.deepEqual(singleMacSmokeReceipt.surfaces.legacy_electron.unverifiedOrigins, [
+      "origin2_staged_v1_to_v2_offer_prepare_apply",
+    ]);
+
+    await assert.rejects(
+      runDomainContractHarness({
+        surfaces: ["legacy_electron"],
+        backend: createReferenceDomainsBackend({
+          backendMode: "product",
+          supportsStagedRuntime: true,
+          supportsSecondOriginUpdate: false,
+        }),
+        gitIdentity: fixedGit,
+        requireProductReceipt: true,
+      }),
+      /Surface legacy_electron emitted non-product backendMode=protocol_smoke/,
+    );
   },
 );

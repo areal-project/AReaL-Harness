@@ -182,6 +182,16 @@ export const Application = {
 
 let inAnchorResolve = false;
 
+const ELECTRON_CLIENT_TS_PACKAGE_MAP = new Map([
+  ["@areal/client-ts/transport", "clients/client-ts/src/host-errors/transport.ts"],
+  ["@areal/client-ts/model-catalog", "clients/client-ts/src/model-catalog/index.ts"],
+  [
+    "@areal/client-ts/side-chat-session",
+    "clients/client-ts/src/side-chat-session/side-chat-session.ts",
+  ],
+  ["@areal/client/protocol", "clients/gui/packages/client/src/protocol.ts"],
+]);
+
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier === "nsh") {
@@ -190,9 +200,29 @@ registerHooks({
     if (specifier === "nsh/desktop") {
       return { url: NSH_DESKTOP_HEADLESS_STUB_URL, shortCircuit: true };
     }
+    const electronClientTarget = ELECTRON_CLIENT_TS_PACKAGE_MAP.get(specifier);
+    if (electronClientTarget) {
+      return {
+        url: pathToFileURL(join(REPO_ROOT, electronClientTarget)).href,
+        shortCircuit: true,
+      };
+    }
     try {
       return next(specifier, context);
     } catch (err) {
+      if (
+        specifier.startsWith(".") &&
+        specifier.endsWith(".js") &&
+        typeof context?.parentURL === "string" &&
+        (context.parentURL.includes("/clients/gui/packages/client/src/") ||
+          context.parentURL.includes("/clients/client-ts/src/"))
+      ) {
+        try {
+          return next(`${specifier.slice(0, -3)}.ts`, context);
+        } catch {
+          // Fall through to standard resolution error handling.
+        }
+      }
       if (
         specifier.startsWith(".") &&
         typeof context?.parentURL === "string" &&
@@ -2158,6 +2188,49 @@ export function createRealHostBackend(options = {}) {
               "Host exit on host.update apply",
               10000,
             );
+            assert.equal(
+              activeChild.exitCode,
+              0,
+              "Host must exit cleanly with code 0 on host.update apply",
+            );
+            await assert.rejects(access(join(home, "host/auth-binding.json")), { code: "ENOENT" });
+            if (applyRes?.stopRequestId) {
+              const opOut = await execFileAsync(
+                bins.coreBinary,
+                ["host", "operation", applyRes.stopRequestId, "--json"],
+                {
+                  env: buildHostEnv(bins.coreBinary, false),
+                  timeout: 10000,
+                },
+              );
+              const persistedOp = JSON.parse(opOut.stdout)?.operation;
+              assert.ok(persistedOp, "Offline host operation stop receipt must exist after apply");
+              assert.equal(persistedOp.state, "completed");
+
+              const releaseOut = await execFileAsync(
+                bins.coreBinary,
+                [
+                  "host",
+                  "wait-released",
+                  "--generation",
+                  currentLocalConn.generation,
+                  "--host-id",
+                  currentLocalConn.hostId,
+                  "--stop-request-id",
+                  applyRes.stopRequestId,
+                ],
+                {
+                  env: buildHostEnv(bins.coreBinary, false),
+                  timeout: 10000,
+                },
+              );
+              const releaseProof = JSON.parse(releaseOut.stdout);
+              assert.equal(
+                releaseProof.released,
+                true,
+                "Original Host lock must be released after host.update apply",
+              );
+            }
             await spawnHostExecutable({
               hostExecPath: stagedV2.executable,
               coreBinPath: stagedV2.executable,
@@ -2199,31 +2272,7 @@ async function runHostLoopbackSurface(env, projectA) {
     assert.equal(forbiddenOriginResp.error.code, "FORBIDDEN");
     probes.push("host.invalid_ticket_origin_forbidden");
 
-    // 1. Unnegotiated `domain.*` call on Loopback WS fails closed with CAPABILITY_UNAVAILABLE.
-    const unnegotiatedTicket = await local.request("web.ticket", {
-      ownerNonce: local.ownerNonce,
-      origin: NSH_DESKTOP_ORIGIN,
-      expectedGeneration: local.generation,
-    });
-    const legacyWs = await env.openLoopback(unnegotiatedTicket, ["gui-read-v1", "gui-write-v1"]);
-    try {
-      assert.equal(
-        legacyWs.negotiated.negotiatedCapabilities.includes("domainsV1"),
-        false,
-        "unoffered domainsV1 must never appear in negotiatedCapabilities",
-      );
-      const { response: unnegResp } = await legacyWs.sendRaw({
-        method: "domain._ping.echo",
-        params: { message: "blocked" },
-      });
-      assert.ok(unnegResp.error, "unnegotiated domain._ping.echo must return error");
-      assert.equal(unnegResp.error.code, "CAPABILITY_UNAVAILABLE");
-      probes.push("host.unnegotiated_domain_rejected");
-    } finally {
-      legacyWs.close();
-    }
-
-    // 2. Negotiated `domainsV1` happy path: echo + watch baseline-before-delta + set + receipt + get + unsubscribe.
+    // 1. Verify Host Loopback WS negotiates `domainsV1` FIRST (fails closed with clear `domainsV1` error on pre-domainsV1 Host binaries).
     const rwTicket = await local.request("web.ticket", {
       ownerNonce: local.ownerNonce,
       origin: NSH_DESKTOP_ORIGIN,
@@ -2232,11 +2281,35 @@ async function runHostLoopbackSurface(env, projectA) {
     const ws = await env.openLoopback(rwTicket, ["gui-read-v1", "gui-write-v1", "domainsV1"]);
     let writeId1;
     try {
-      assert.equal(
-        ws.negotiated.negotiatedCapabilities.includes("domainsV1"),
-        true,
-        "Host Loopback WS must negotiate domainsV1",
-      );
+      if (!ws.negotiated.negotiatedCapabilities.includes("domainsV1")) {
+        throw new Error("Host Loopback WS did not negotiate domainsV1 capability");
+      }
+
+      // 2. Unnegotiated `domain.*` call on Loopback WS fails closed with CAPABILITY_UNAVAILABLE.
+      const unnegotiatedTicket = await local.request("web.ticket", {
+        ownerNonce: local.ownerNonce,
+        origin: NSH_DESKTOP_ORIGIN,
+        expectedGeneration: local.generation,
+      });
+      const legacyWs = await env.openLoopback(unnegotiatedTicket, ["gui-read-v1", "gui-write-v1"]);
+      try {
+        assert.equal(
+          legacyWs.negotiated.negotiatedCapabilities.includes("domainsV1"),
+          false,
+          "unoffered domainsV1 must never appear in negotiatedCapabilities",
+        );
+        const { response: unnegResp } = await legacyWs.sendRaw({
+          method: "domain._ping.echo",
+          params: { message: "blocked" },
+        });
+        assert.ok(unnegResp.error, "unnegotiated domain._ping.echo must return error");
+        assert.equal(unnegResp.error.code, "CAPABILITY_UNAVAILABLE");
+        probes.push("host.unnegotiated_domain_rejected");
+      } finally {
+        legacyWs.close();
+      }
+
+      // 3. Negotiated `domainsV1` happy path: echo + watch baseline-before-delta + set + receipt + get + unsubscribe.
 
       const echoRes = await ws.call("domain._ping.echo", { message: "ping-loopback" });
       assert.equal(echoRes.message, "ping-loopback");
@@ -2704,85 +2777,275 @@ async function runRelayGatewaySurface(env, projectA, projectB) {
   };
 }
 
+const LEGACY_ELECTRON_CLIENT_MODULES = Object.freeze([
+  "clients/gui/packages/client/src/node/host-client.ts",
+  "clients/gui/packages/client/src/index.ts",
+]);
+
 /**
  * Persistent legacy Electron client child-process entrypoint (`--internal-legacy-electron-worker`).
- * Holds ONE client session object + OS PID alive across Host generation handovers, reattaches via
- * `areal-ui://app` Loopback WS, and drives `session.create` -> `session.send` -> `session.open` THROUGH Host!
+ * Imports and drives the REAL repo Electron Main (`@areal/client/node` -> `src/node/host-client.ts`)
+ * and Renderer (`@areal/client` -> `src/index.ts`) `HostClient` implementations inside ONE unchanged
+ * OS PID across Host generation handovers, exercising `RendererHostClient.retry()` reconnect +
+ * `session.create` -> `session.send` -> `selectSession` (`session.open`) THROUGH Host!
  */
 async function runPersistentLegacyElectronWorkerLoop() {
+  const nodeClientMod = await import(
+    pathToFileURL(join(REPO_ROOT, LEGACY_ELECTRON_CLIENT_MODULES[0])).href
+  );
+  const rendererClientMod = await import(
+    pathToFileURL(join(REPO_ROOT, LEGACY_ELECTRON_CLIENT_MODULES[1])).href
+  );
+  const NodeHostClient = nodeClientMod.HostClient;
+  const RendererHostClient = rendererClientMod.HostClient;
+  assert.equal(
+    typeof NodeHostClient,
+    "function",
+    "Real Electron Main HostClient must be loaded from clients/gui/packages/client/src/node/host-client.ts",
+  );
+  assert.equal(
+    typeof RendererHostClient,
+    "function",
+    "Real Electron Renderer HostClient must be loaded from clients/gui/packages/client/src/index.ts",
+  );
+
+  const WsClass = getWebSocket();
   const session = {
     sessionInstanceId: randomUUID(),
     home: null,
-    localConn: null,
-    loopbackWs: null,
+    nodeClient: null,
+    rendererClient: null,
     hostId: null,
-    generation: null,
+    lastVerifiedGeneration: null,
+    lastConnectionId: null,
     connectionCount: 0,
     disconnectCount: 0,
-    shellSubscriptionId: null,
-    legacyCaps: ["gui-read-v1", "gui-write-v1", "sessionOpenAutoV1", "conversationTextAppendV1"],
+    failNextBootstrap: false,
+    lastBootstrapError: null,
+    lastWebTicketRequest: null,
+    lastWebTicketResult: null,
+    captured: {
+      helloRequest: null,
+      helloResult: null,
+      hostStatusResult: null,
+      shellSubscribeResult: null,
+      sessionCreateRequest: null,
+      sessionSendRequest: null,
+      sessionOpenRequest: null,
+    },
   };
 
-  async function attachSessionToCurrentHost() {
-    session.localConn?.close();
-    const localConn = await connectLocalHostUds(session.home);
-    session.localConn = localConn;
-    if (session.hostId === null) {
-      session.hostId = localConn.hostId;
-    } else {
-      assert.equal(localConn.hostId, session.hostId, "Host ID must persist across handover");
+  // Provide the Electron renderer's DOM WebSocket global backed by repo `ws` with `Origin: areal-ui://app`
+  // so `clients/gui/packages/client/src/websocket.ts` runs unmodified while passively capturing wire frames.
+  class LegacyElectronRendererWebSocket {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    static CLOSING = 2;
+    static CLOSED = 3;
+
+    constructor(url) {
+      this.url = url;
+      this.binaryType = "blob";
+      this.onopen = null;
+      this.onmessage = null;
+      this.onerror = null;
+      this.onclose = null;
+      this._pending = new Map();
+      const rawWs = new WsClass(url, { origin: LEGACY_ELECTRON_ORIGIN });
+      this._rawWs = rawWs;
+
+      rawWs.on("open", () => {
+        this.onopen?.({});
+      });
+      rawWs.on("message", (data, isBinary) => {
+        if (isBinary) {
+          const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+          this.onmessage?.({
+            data: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+          });
+          return;
+        }
+        const text = data.toString("utf8");
+        try {
+          const msg = JSON.parse(text);
+          if (msg.id !== undefined && this._pending.has(String(msg.id))) {
+            const req = this._pending.get(String(msg.id));
+            this._pending.delete(String(msg.id));
+            if (msg.result !== undefined) {
+              if (req.method === "hello") session.captured.helloResult = msg.result;
+              else if (req.method === "host.status") session.captured.hostStatusResult = msg.result;
+              else if (req.method === "shell.subscribe")
+                session.captured.shellSubscribeResult = msg.result;
+            }
+          }
+        } catch {
+          // Non-JSON frames are forwarded unmodified to the real Electron client parser.
+        }
+        this.onmessage?.({ data: text });
+      });
+      rawWs.on("error", (err) => {
+        this.onerror?.(err);
+      });
+      rawWs.on("close", () => {
+        session.disconnectCount += 1;
+        this.onclose?.({});
+      });
     }
 
-    const ticketEx = await localConn.rawRequest("web.ticket", {
-      ownerNonce: localConn.ownerNonce,
-      origin: LEGACY_ELECTRON_ORIGIN,
-      expectedGeneration: localConn.generation,
-    });
-    if (ticketEx.response.error) {
+    get readyState() {
+      return this._rawWs.readyState;
+    }
+
+    send(data) {
+      if (typeof data === "string") {
+        try {
+          const frame = JSON.parse(data);
+          if (frame.id !== undefined && typeof frame.method === "string") {
+            this._pending.set(String(frame.id), frame);
+            if (frame.method === "hello") session.captured.helloRequest = frame;
+            else if (frame.method === "session.create")
+              session.captured.sessionCreateRequest = frame;
+            else if (frame.method === "session.send") session.captured.sessionSendRequest = frame;
+            else if (frame.method === "session.open") session.captured.sessionOpenRequest = frame;
+          }
+        } catch {
+          // Forward unmodified.
+        }
+      }
+      this._rawWs.send(data);
+    }
+
+    close() {
+      if (this._rawWs.readyState === WsClass.CONNECTING) {
+        this._rawWs.terminate();
+      } else if (this._rawWs.readyState === WsClass.OPEN) {
+        this._rawWs.close();
+      }
+    }
+  }
+  globalThis.WebSocket = LegacyElectronRendererWebSocket;
+
+  async function bootstrapFromElectronMain() {
+    if (session.failNextBootstrap) {
+      session.failNextBootstrap = false;
+      throw new Error("SIMULATED_LEGACY_ELECTRON_REATTACH_FAILURE");
+    }
+    const nextNodeClient = new NodeHostClient({ nativeDesktop: true });
+    try {
+      await nextNodeClient.connect(session.home);
+      if (session.hostId === null) {
+        session.hostId = nextNodeClient.hostId;
+      } else {
+        assert.equal(nextNodeClient.hostId, session.hostId, "Host ID must persist across handover");
+      }
+      const ticketParams = {
+        ownerNonce: nextNodeClient.hello.ownerNonce,
+        origin: LEGACY_ELECTRON_ORIGIN,
+        expectedGeneration: nextNodeClient.generation,
+      };
+      const ticketResult = await nextNodeClient.request("web.ticket", ticketParams);
+      session.nodeClient?.close();
+      session.nodeClient = nextNodeClient;
+      session.lastWebTicketRequest = {
+        version: 1,
+        id: randomUUID(),
+        method: "web.ticket",
+        params: ticketParams,
+      };
+      session.lastWebTicketResult = ticketResult;
+      session.lastBootstrapError = null;
+      return ticketResult;
+    } catch (err) {
+      session.lastBootstrapError = err?.message ?? String(err);
+      nextNodeClient.close();
+      throw err;
+    }
+  }
+
+  function ensureRendererClientCreated() {
+    if (!session.rendererClient) {
+      session.rendererClient = new RendererHostClient({
+        origin: LEGACY_ELECTRON_ORIGIN,
+        writes: true,
+        bootstrap: () => bootstrapFromElectronMain(),
+      });
+    }
+    return session.rendererClient;
+  }
+
+  async function waitForRendererReady({ requireGenerationChange = false } = {}) {
+    const client = ensureRendererClientCreated();
+    const prevGen = session.lastVerifiedGeneration;
+    const snap = client.snapshot();
+    const alreadyReadyForTarget =
+      snap.connection === "ready" &&
+      client.readsSnapshot().shell.state === "fresh" &&
+      (!requireGenerationChange || snap.identity.hostGeneration !== prevGen);
+
+    if (!alreadyReadyForTarget) {
+      void client.retry();
+    }
+
+    try {
+      await pollUntil(
+        () => {
+          const curSnap = client.snapshot();
+          const reads = client.readsSnapshot();
+          if (curSnap.connection !== "ready" || reads.shell.state !== "fresh") return false;
+          if (requireGenerationChange && curSnap.identity.hostGeneration === prevGen) return false;
+          return Boolean(
+            session.lastWebTicketResult &&
+            session.captured.helloRequest &&
+            session.captured.helloResult &&
+            session.captured.hostStatusResult &&
+            session.captured.shellSubscribeResult &&
+            session.captured.helloResult.generation === curSnap.identity.hostGeneration,
+          );
+        },
+        requireGenerationChange
+          ? "Real Electron RendererHostClient reconnected to successor Host generation"
+          : "Real Electron RendererHostClient initial handshake and shell.subscribe",
+        12000,
+        25,
+      );
+    } catch (err) {
+      const snap = client.snapshot();
+      const reads = client.readsSnapshot();
       throw new Error(
-        `Legacy Electron web.ticket failed: ${JSON.stringify(ticketEx.response.error)}`,
+        `${err?.message ?? err} (conn=${snap.connection}, shell=${reads.shell.state}, lastBootstrapError=${session.lastBootstrapError})`,
       );
     }
 
-    const wsClient = await openLoopbackWsClient(ticketEx.response.result, session.legacyCaps);
-    wsClient.ws.once("close", () => {
-      session.disconnectCount += 1;
-      if (session.loopbackWs === wsClient) {
-        session.loopbackWs = null;
-      }
-    });
+    const readySnap = client.snapshot();
+    const reads = client.readsSnapshot();
     assert.equal(
-      wsClient.negotiated.negotiatedCapabilities.includes("domainsV1"),
+      session.captured.helloResult.negotiatedCapabilities.includes("domainsV1"),
       false,
       "Legacy Electron session must never negotiate domainsV1",
     );
-
-    const statusEx = await wsClient.sendRaw({ method: "host.status", params: {} });
-    assert.equal(statusEx.response.error, undefined);
-
-    const subEx = await wsClient.sendRaw({ method: "shell.subscribe", params: {} });
-    assert.equal(subEx.response.error, undefined);
-
-    session.loopbackWs = wsClient;
-    session.generation = localConn.generation;
-    session.connectionCount += 1;
-    session.shellSubscriptionId = subEx.response.result.subscriptionId;
+    if (readySnap.identity.connectionId !== session.lastConnectionId) {
+      session.connectionCount += 1;
+      session.lastConnectionId = readySnap.identity.connectionId;
+    }
+    session.lastVerifiedGeneration = readySnap.identity.hostGeneration;
 
     return {
       pid: process.pid,
       sessionInstanceId: session.sessionInstanceId,
-      hostId: session.hostId,
-      generation: session.generation,
+      realElectronClientModuleLoaded: true,
+      electronClientModules: [...LEGACY_ELECTRON_CLIENT_MODULES],
+      hostId: readySnap.identity.hostId,
+      generation: readySnap.identity.hostGeneration,
       connectionCount: session.connectionCount,
       disconnectCount: session.disconnectCount,
-      shellSubscriptionId: session.shellSubscriptionId,
+      shellSubscriptionId: reads.shell.value.subscriptionId,
       exchanges: {
-        webTicketRequest: ticketEx.request,
-        webTicketResult: ticketEx.response.result,
-        helloRequest: wsClient.helloRequest,
-        helloResult: wsClient.negotiated,
-        hostStatusResult: statusEx.response.result,
-        shellSubscribeResult: subEx.response.result,
+        webTicketRequest: session.lastWebTicketRequest,
+        webTicketResult: session.lastWebTicketResult,
+        helloRequest: session.captured.helloRequest,
+        helloResult: session.captured.helloResult,
+        hostStatusResult: session.captured.hostStatusResult,
+        shellSubscribeResult: session.captured.shellSubscribeResult,
       },
     };
   }
@@ -2794,7 +3057,7 @@ async function runPersistentLegacyElectronWorkerLoop() {
     try {
       if (cmd.op === "connect_initial") {
         session.home = cmd.home;
-        const info = await attachSessionToCurrentHost();
+        const info = await waitForRendererReady({ requireGenerationChange: false });
         process.stdout.write(JSON.stringify({ id: cmd.id, ok: true, result: info }) + "\n");
       } else if (cmd.op === "reattach_only") {
         await pollUntil(
@@ -2803,9 +3066,10 @@ async function runPersistentLegacyElectronWorkerLoop() {
           4000,
         );
         if (cmd.simulateReattachFailure) {
+          session.failNextBootstrap = true;
           throw new Error("SIMULATED_LEGACY_ELECTRON_REATTACH_FAILURE");
         }
-        const info = await attachSessionToCurrentHost();
+        const info = await waitForRendererReady({ requireGenerationChange: true });
         process.stdout.write(JSON.stringify({ id: cmd.id, ok: true, result: info }) + "\n");
       } else if (cmd.op === "reattach_and_execute_turn") {
         await pollUntil(
@@ -2814,119 +3078,109 @@ async function runPersistentLegacyElectronWorkerLoop() {
           4000,
         );
         if (cmd.simulateReattachFailure) {
+          session.failNextBootstrap = true;
           throw new Error("SIMULATED_LEGACY_ELECTRON_REATTACH_FAILURE");
         }
-        const reattached = await attachSessionToCurrentHost();
-        assert.ok(session.loopbackWs, "Persistent legacy Electron WS must be active");
-
-        // Ensure project via Electron Main UDS connection so Host manages Core service lifecycle.
-        const ensured = await session.localConn.request(
-          "project.ensure",
-          {
-            requestId: randomUUID(),
-            expectedGeneration: session.generation,
-            projectId: cmd.projectId,
-            launchInputs: cmd.launchInputs,
-          },
-          15000,
+        const reattached = await waitForRendererReady({ requireGenerationChange: true });
+        const client = session.rendererClient;
+        assert.ok(
+          client && session.nodeClient,
+          "Persistent Electron Main & Renderer clients must be active",
         );
-        const serviceGeneration =
+
+        // Ensure project via real Electron Main UDS `HostClient` so Host manages Core service lifecycle.
+        const ensured = await session.nodeClient.request("project.ensure", {
+          requestId: randomUUID(),
+          expectedGeneration: session.nodeClient.generation,
+          projectId: cmd.projectId,
+          launchInputs: cmd.launchInputs,
+        });
+        const ensuredServiceGeneration =
           ensured?.service?.generation ?? ensured?.service?.identity?.generation;
         assert.equal(
-          typeof serviceGeneration,
+          typeof ensuredServiceGeneration,
           "string",
           "Host project.ensure must return serviceGeneration",
         );
 
-        const mutationContext = {
-          projectId: cmd.projectId,
-          serviceGeneration,
-          gatewayGeneration: session.generation,
-          grantRevision: 0,
-        };
-
-        // 1. Create thread THROUGH HOST Loopback WS (`session.create`) from the persistent legacy session!
-        const createCmdId = randomUUID();
-        const createReq = {
-          method: "session.create",
-          commandId: createCmdId,
-          params: {},
-          context: mutationContext,
-        };
-        const { request: rawCreateReq, response: createResp } = await session.loopbackWs.sendRaw(
-          createReq,
-          15000,
-        );
-        assert.equal(
-          createResp.error,
-          undefined,
-          `Host session.create failed: ${JSON.stringify(createResp.error)}`,
-        );
-        assert.equal(createResp.result?.admissionState, "accepted");
-        const threadId = createResp.result?.threadId;
-        assert.equal(typeof threadId, "string", "session.create must return threadId");
-
-        // 2. Dispatch turn THROUGH HOST Loopback WS (`session.send`) from the persistent legacy session!
-        const sendCmdId = randomUUID();
-        const { request: rawSendReq, response: sendResp } = await session.loopbackWs.sendRaw(
-          {
-            method: "session.send",
-            commandId: sendCmdId,
-            params: {
-              creationCommandId: createCmdId,
-              text: "Verify unchanged-PID legacy Electron reattach turn.",
-            },
-            context: mutationContext,
+        // Refresh shell via real Electron Renderer `HostClient.refreshShell()` so `#commandContext` sees ready project.
+        const readyProject = await pollUntil(
+          async () => {
+            const shell = await client.refreshShell();
+            const proj = shell?.snapshot?.projects?.find((p) => p.projectId === cmd.projectId);
+            return proj?.state === "ready" && typeof proj.serviceGeneration === "string"
+              ? proj
+              : null;
           },
-          15000,
+          "Real Electron RendererHostClient shell observes ready project",
+          10000,
+          50,
+        );
+        const serviceGeneration = readyProject.serviceGeneration;
+
+        // 1. Create thread THROUGH real Electron Renderer `HostClient.command("session.create", ...)`!
+        session.captured.sessionCreateRequest = null;
+        const createCmdId = randomUUID();
+        const createResp = await client.command("session.create", cmd.projectId, {}, createCmdId);
+        assert.equal(
+          createResp?.admissionState,
+          "accepted",
+          `Host session.create failed: ${JSON.stringify(createResp)}`,
+        );
+        const threadId = createResp?.threadId;
+        assert.equal(typeof threadId, "string", "session.create must return threadId");
+        const rawCreateReq = session.captured.sessionCreateRequest;
+        assert.ok(rawCreateReq, "Real Electron client must have sent session.create frame");
+
+        // 2. Dispatch turn THROUGH real Electron Renderer `HostClient.command("session.send", ...)`!
+        session.captured.sessionSendRequest = null;
+        const sendCmdId = randomUUID();
+        const sendResp = await client.command(
+          "session.send",
+          cmd.projectId,
+          {
+            creationCommandId: createCmdId,
+            text: "Verify unchanged-PID legacy Electron reattach turn.",
+          },
+          sendCmdId,
         );
         assert.equal(
-          sendResp.error,
-          undefined,
-          `Host session.send failed: ${JSON.stringify(sendResp.error)}`,
+          sendResp?.admissionState,
+          "accepted",
+          `Host session.send failed: ${JSON.stringify(sendResp)}`,
         );
-        assert.equal(sendResp.result?.admissionState, "accepted");
-        const turnId = sendResp.result?.turnId ?? null;
+        const turnId = sendResp?.turnId ?? null;
+        const rawSendReq = session.captured.sessionSendRequest;
+        assert.ok(rawSendReq, "Real Electron client must have sent session.send frame");
 
-        // 3. Observe turn completion THROUGH HOST Loopback WS (`session.open` + `subscription.close`)!
-        let capturedOpenReq = null;
+        // 3. Observe turn completion THROUGH real Electron Renderer `HostClient.selectSession(...)`!
+        session.captured.sessionOpenRequest = null;
+        await client.selectSession({
+          projectId: cmd.projectId,
+          threadId,
+          mode: "live",
+        });
         const completedTurn = await pollUntil(
           async () => {
-            const { request: openReq, response: openResp } = await session.loopbackWs.sendRaw(
-              {
-                method: "session.open",
-                params: { threadId, view: "conversation" },
-                context: { projectId: cmd.projectId, serviceGeneration },
-              },
-              10000,
-            );
-            if (openResp.error) return null;
-            capturedOpenReq = openReq;
-            const openResult = openResp.result;
-            if (openResult?.subscriptionId) {
-              await session.loopbackWs
-                .sendRaw({
-                  method: "subscription.close",
-                  params: { subscriptionId: openResult.subscriptionId },
-                  context: { projectId: cmd.projectId, serviceGeneration },
-                })
-                .catch(() => {});
-            }
-            const threadSnap = openResult?.snapshot?.thread ?? openResult?.snapshot ?? {};
-            const turns = Array.isArray(threadSnap.turns) ? threadSnap.turns : [];
-            const match = turnId
-              ? turns.find((t) => t.id === turnId)
-              : turns.find((t) => t.status === "completed");
-            if (match?.status === "completed") {
-              const serialized = JSON.stringify(match);
-              return { turn: match, serialized };
+            const sessRead = client.readsSnapshot().session;
+            if (sessRead.state === "fresh") {
+              const threadSnap = sessRead.value?.snapshot?.thread ?? sessRead.value?.snapshot ?? {};
+              const turns = Array.isArray(threadSnap.turns) ? threadSnap.turns : [];
+              const match = turnId
+                ? turns.find((t) => t.id === turnId)
+                : turns.find((t) => t.status === "completed");
+              if (match?.status === "completed") {
+                return { turn: match, serialized: JSON.stringify(match) };
+              }
             }
             return null;
           },
-          "completed turn observed via Host session.open",
+          "completed turn observed via Real Electron RendererHostClient selectSession",
           12000,
           40,
         );
+        const capturedOpenReq = session.captured.sessionOpenRequest;
+        assert.ok(capturedOpenReq, "Real Electron client must have sent session.open frame");
 
         process.stdout.write(
           JSON.stringify({
@@ -2959,8 +3213,8 @@ async function runPersistentLegacyElectronWorkerLoop() {
           }) + "\n",
         );
       } else if (cmd.op === "shutdown") {
-        session.loopbackWs?.close();
-        session.localConn?.close();
+        session.rendererClient?.close();
+        session.nodeClient?.close();
         process.stdout.write(
           JSON.stringify({ id: cmd.id, ok: true, result: { closed: true } }) + "\n",
         );
@@ -2978,21 +3232,35 @@ async function runPersistentLegacyElectronWorkerLoop() {
       );
     }
   }
+  session.rendererClient?.close();
+  session.nodeClient?.close();
   rl.close();
   process.stdin.destroy();
 }
 
-async function spawnPersistentLegacyElectronClient() {
-  const child = spawn(process.execPath, [SCRIPT_PATH, "--internal-legacy-electron-worker"], {
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+async function spawnPersistentLegacyElectronClient({
+  execPath = process.execPath,
+  args = [
+    "--experimental-transform-types",
+    "--no-warnings=ExperimentalWarning",
+    SCRIPT_PATH,
+    "--internal-legacy-electron-worker",
+  ],
+} = {}) {
+  let child = null;
   try {
+    child = spawn(execPath, args, {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
     await withDeadline(once(child, "spawn"), 10000, "spawn legacy Electron worker");
   } catch (err) {
     try {
-      child.kill("SIGKILL");
+      child?.kill("SIGKILL");
     } catch {}
-    child.unref?.();
+    child?.stdin?.destroy();
+    child?.stdout?.destroy();
+    child?.stderr?.destroy();
+    child?.unref?.();
     throw err;
   }
   const rl = createInterface({ input: child.stdout });
@@ -3076,33 +3344,44 @@ export async function runLegacyElectronCoexistenceSurface(
   const probes = [];
   const respondToSessionName = await getRespondToSessionName();
   let modelCompletionHits = 0;
-
-  // Mock SSE chat-completions server for live turn smoke after unchanged-PID Host handover.
-  const modelServer = createHttpServer(async (req, res) => {
-    let body = "";
-    for await (const chunk of req) body += chunk;
-    const parsed = JSON.parse(body);
-    if (respondToSessionName(parsed, res)) return;
-    modelCompletionHits += 1;
-    res.writeHead(200, { "Content-Type": "text/event-stream" });
-    res.end(
-      'data: {"choices":[{"index":0,"delta":{"content":"ELECTRON_COEXISTENCE_OK"},"finish_reason":null}]}\n\n' +
-        'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n' +
-        "data: [DONE]\n\n",
-    );
-  });
-  modelServer.listen(0, "127.0.0.1");
-  await withDeadline(once(modelServer, "listening"), 5000, "modelServer listening");
-
-  const electronWorker = await spawnPersistentLegacyElectronClient();
-  const initialWorkerPid = electronWorker.pid;
-  assert.notEqual(
-    initialWorkerPid,
-    process.pid,
-    "Persistent legacy Electron client must run in its own dedicated child process",
-  );
+  let modelServer = null;
+  let electronWorker = null;
+  let initialWorkerPid = null;
+  let realElectronClientModuleLoaded = false;
+  let electronClientModules = [];
+  let origin1Executed = false;
+  let origin1StagedRuntimeVerified = false;
+  let origin2Executed = false;
 
   try {
+    // Mock SSE chat-completions server for live turn smoke after unchanged-PID Host handover.
+    modelServer = createHttpServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const parsed = JSON.parse(body);
+      if (respondToSessionName(parsed, res)) return;
+      modelCompletionHits += 1;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end(
+        'data: {"choices":[{"index":0,"delta":{"content":"ELECTRON_COEXISTENCE_OK"},"finish_reason":null}]}\n\n' +
+          'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n' +
+          "data: [DONE]\n\n",
+      );
+    });
+    modelServer.listen(0, "127.0.0.1");
+    await withDeadline(once(modelServer, "listening"), 5000, "modelServer listening");
+
+    electronWorker = await spawnPersistentLegacyElectronClient({
+      execPath: options.legacyElectronWorkerExecPath ?? process.execPath,
+      ...(options.legacyElectronWorkerArgs ? { args: options.legacyElectronWorkerArgs } : {}),
+    });
+    initialWorkerPid = electronWorker.pid;
+    assert.notEqual(
+      initialWorkerPid,
+      process.pid,
+      "Persistent legacy Electron client must run in its own dedicated child process",
+    );
+
     const modelEndpoint = `http://127.0.0.1:${modelServer.address().port}/v1/chat/completions`;
     const configPath = join(env.userHome, "electron-legacy.toml");
     await writeFile(
@@ -3173,6 +3452,15 @@ export async function runLegacyElectronCoexistenceSurface(
       assert.equal(initialClientState.pid, initialWorkerPid);
       assert.equal(initialClientState.hostId, initialHostId);
       assert.equal(initialClientState.generation, gen1);
+      assert.equal(
+        initialClientState.realElectronClientModuleLoaded,
+        true,
+        "Legacy Electron worker must load the real repo @areal/client implementation",
+      );
+      realElectronClientModuleLoaded = true;
+      electronClientModules = Array.isArray(initialClientState.electronClientModules)
+        ? initialClientState.electronClientModules
+        : [];
       persistentSessionId = initialClientState.sessionInstanceId;
       probes.push("electron.legacy_182_rpc_handshake");
 
@@ -3200,6 +3488,7 @@ export async function runLegacyElectronCoexistenceSurface(
         gen1ProcInfo.executablePath,
         "Successor Host must be spawned from distinct staged executable path, not initial binary",
       );
+      origin1Executed = true;
       if (stagedGen2.stagedRuntimeExpected) {
         assert.ok(
           gen2ProcInfo.executablePath.endsWith("/payload/areal-core/bin/areal"),
@@ -3215,6 +3504,7 @@ export async function runLegacyElectronCoexistenceSurface(
           stagedGen2.expectedDigest,
           "Staged successor Host ACTIVE bundleDigest must match selected runtime-selector digest",
         );
+        origin1StagedRuntimeVerified = true;
       } else if (typeof env.verifyNonMacosStagedRuntimeRejected === "function") {
         await env.verifyNonMacosStagedRuntimeRejected();
       }
@@ -3245,6 +3535,7 @@ export async function runLegacyElectronCoexistenceSurface(
         assert.equal(gen3Local.hello.stagedRuntime, true);
         assert.equal(gen3Local.hello.bundleDigest, v2Outcome.expectedDigest);
         assert.notEqual(v2Outcome.expectedDigest, stagedGen2.expectedDigest);
+        origin2Executed = true;
         probes.push("electron.origin2_staged_v1_to_v2_offer_prepare_apply");
       }
 
@@ -3304,6 +3595,7 @@ export async function runLegacyElectronCoexistenceSurface(
         persistentSessionId,
         "Persistent legacy Electron client session instance must remain unchanged",
       );
+      assert.equal(turnOutcome.realElectronClientModuleLoaded, true);
       assert.equal(turnOutcome.generation, currentLocal.generation);
       assert.equal(turnOutcome.turnStatus, "completed");
       assert.equal(
@@ -3317,22 +3609,61 @@ export async function runLegacyElectronCoexistenceSurface(
       currentLocal.close();
     }
   } finally {
-    await electronWorker.close().catch(() => {});
-    modelServer.closeAllConnections();
-    await withDeadline(new Promise((r) => modelServer.close(r)), 5000, "modelServer close").catch(
-      () => {},
-    );
-    modelServer.unref?.();
+    if (electronWorker) {
+      await electronWorker.close().catch(() => {});
+    }
+    if (modelServer) {
+      try {
+        modelServer.closeAllConnections?.();
+      } catch {}
+      if (modelServer.listening) {
+        await withDeadline(
+          new Promise((r) => modelServer.close(r)),
+          5000,
+          "modelServer close",
+        ).catch(() => {});
+      }
+      modelServer.unref?.();
+    }
   }
 
+  const unverifiedOrigins = [];
+  if (!realElectronClientModuleLoaded) {
+    unverifiedOrigins.push("real_electron_client_module");
+  }
+  if (!origin1StagedRuntimeVerified) {
+    unverifiedOrigins.push("origin1_staged_runtime_activation");
+  }
+  if (!origin2Executed) {
+    unverifiedOrigins.push("origin2_staged_v1_to_v2_offer_prepare_apply");
+  }
+  const fullProductEvidence =
+    env.backendMode === "product" &&
+    realElectronClientModuleLoaded &&
+    origin1Executed &&
+    origin1StagedRuntimeVerified &&
+    origin2Executed;
+  const surfaceBackendMode =
+    env.backendMode !== "product"
+      ? env.backendMode
+      : fullProductEvidence
+        ? "product"
+        : "protocol_smoke";
+
   return {
-    backendMode: env.backendMode,
+    backendMode: surfaceBackendMode,
     clientPid: initialWorkerPid,
+    realElectronClientModuleLoaded,
+    electronClientModules,
+    origin1Executed,
+    origin1StagedRuntimeVerified,
+    origin2Executed,
+    unverifiedOrigins,
     status: "passed",
     executed: probes.length,
     passed: probes.length,
     failed: 0,
-    skipped: 0,
+    skipped: unverifiedOrigins.length,
     probes,
   };
 }
@@ -3471,6 +3802,8 @@ export async function runDomainContractHarness(options = {}) {
           repoRoot,
           baseRef: options.baseRef ?? null,
           simulateLegacyReattachFailure: options.simulateLegacyReattachFailure === true,
+          legacyElectronWorkerExecPath: options.legacyElectronWorkerExecPath,
+          legacyElectronWorkerArgs: options.legacyElectronWorkerArgs,
         },
       );
     }
@@ -3481,9 +3814,30 @@ export async function runDomainContractHarness(options = {}) {
   const warmDurationMs = Math.round(performance.now() - warmStarted);
   const totalDurationMs = Math.round(performance.now() - totalStarted);
 
-  // Fail closed if any selected surface has 0 executed probes, skipped probes, or failures.
+  if (options.requireProductReceipt && backendMode !== "product") {
+    throw new Error(`Refusing non-product backendMode=${backendMode} under --require-product`);
+  }
+  if (options.requireProductReceipt) {
+    for (const s of selectedSurfaces) {
+      const rep = surfacesReport[s];
+      if (!rep || rep.backendMode !== "product") {
+        const detail =
+          Array.isArray(rep?.unverifiedOrigins) && rep.unverifiedOrigins.length > 0
+            ? ` (unverifiedOrigins=${JSON.stringify(rep.unverifiedOrigins)}, skipped=${rep.skipped})`
+            : "";
+        throw new Error(
+          `Surface ${s} emitted non-product backendMode=${rep?.backendMode}${detail}`,
+        );
+      }
+    }
+  }
+
+  // Fail closed if any selected surface has 0 executed probes, failures, or unexpected skipped probes.
+  // Protocol-smoke surfaces may report honest skipped unverified origins ONLY when --require-product is NOT set.
   for (const s of selectedSurfaces) {
     const rep = surfacesReport[s];
+    const allowProtocolSmokeSkipped =
+      !options.requireProductReceipt && rep?.backendMode === "protocol_smoke";
     if (
       !rep ||
       rep.status !== "passed" ||
@@ -3491,22 +3845,9 @@ export async function runDomainContractHarness(options = {}) {
       rep.executed < 1 ||
       rep.passed !== rep.executed ||
       rep.failed !== 0 ||
-      rep.skipped !== 0
+      (!allowProtocolSmokeSkipped && rep.skipped !== 0)
     ) {
       throw new Error(`Surface ${s} failed non-empty probe invariant: ${JSON.stringify(rep)}`);
-    }
-  }
-
-  if (options.requireProductReceipt && backendMode !== "product") {
-    throw new Error(`Refusing non-product backendMode=${backendMode} under --require-product`);
-  }
-  if (options.requireProductReceipt) {
-    for (const s of selectedSurfaces) {
-      if (surfacesReport[s].backendMode !== "product") {
-        throw new Error(
-          `Surface ${s} emitted non-product backendMode=${surfacesReport[s].backendMode}`,
-        );
-      }
     }
   }
 
@@ -3520,7 +3861,12 @@ export async function runDomainContractHarness(options = {}) {
     (s) => surfacesReport[s]?.backendMode === "product",
   )
     ? backendMode
-    : "reference_fixture";
+    : backendMode === "product" &&
+        selectedSurfaces.every((s) =>
+          ["product", "protocol_smoke"].includes(surfacesReport[s]?.backendMode),
+        )
+      ? "protocol_smoke"
+      : "reference_fixture";
 
   const receipt = {
     schemaVersion: 1,
