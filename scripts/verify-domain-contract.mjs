@@ -305,12 +305,46 @@ async function getRespondToSessionName() {
 
 const sha256Hex = (buf) => createHash("sha256").update(buf).digest("hex");
 
+function assertCanonicalDomainReceipt(
+  receipt,
+  { commandId, domain, method, expectedTarget, expectedPayloadSha256, expectedValue },
+) {
+  assert.equal(receipt.commandId, commandId);
+  assert.equal(receipt.admissionState, "accepted");
+  assert.equal(receipt.submissionUnknown, false);
+  if (receipt.domain !== undefined) {
+    assert.equal(receipt.domain, domain);
+  }
+  if (receipt.method !== undefined) {
+    const expectedQualified = `domain.${domain}.${method}`;
+    assert.ok(
+      receipt.method === method || receipt.method === expectedQualified,
+      `domain.receipt method must be ${method} or ${expectedQualified}, got ${JSON.stringify(receipt.method)}`,
+    );
+  }
+  assert.equal(
+    typeof receipt.target,
+    "string",
+    `domain.receipt target must be a canonical string (never an object), got ${JSON.stringify(receipt.target)}`,
+  );
+  assert.equal(receipt.target, expectedTarget);
+  assert.equal(
+    typeof receipt.payloadSha256,
+    "string",
+    `domain.receipt payloadSha256 must be a 64-hex string, got ${JSON.stringify(receipt.payloadSha256)}`,
+  );
+  assert.match(receipt.payloadSha256, /^[0-9a-f]{64}$/);
+  assert.equal(receipt.payloadSha256, expectedPayloadSha256);
+  assert.equal(receipt.result?.value, expectedValue);
+}
+
 function withDeadline(promise, ms, label) {
   let timer;
   return Promise.race([
     promise,
     new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error(`Deadline exceeded (${ms}ms): ${label}`)), ms);
+      timer.unref?.();
     }),
   ]).finally(() => clearTimeout(timer));
 }
@@ -631,84 +665,139 @@ async function generateFastEcdsaTlsDir() {
 export async function startInProcessRelayServer(tlsDir) {
   const { readConfig, openStore, serveRelay } = await loadRemoteRelayDeps();
   const relayHome = await mkdtemp(join(tmpdir(), "areal-domain-relay-"));
-  const reserve = createNetServer();
-  await new Promise((r) => reserve.listen(0, "127.0.0.1", r));
-  const backendPort = reserve.address().port;
-  await new Promise((r) => reserve.close(r));
-
   const sockets = new Set();
-  const proxy = createTlsServer(
-    {
-      key: await readFile(join(tlsDir, "server.key")),
-      cert: await readFile(join(tlsDir, "server.pem")),
-    },
-    (tlsSock) => {
-      const upstream = connectNet(backendPort, "127.0.0.1");
-      sockets.add(tlsSock);
-      sockets.add(upstream);
-      tlsSock.pipe(upstream).pipe(tlsSock);
-      for (const s of [tlsSock, upstream]) {
-        s.on("error", () => {
-          tlsSock.destroy();
-          upstream.destroy();
-        });
-        s.once("close", () => {
-          sockets.delete(s);
-          tlsSock.destroy();
-          upstream.destroy();
-        });
+  let proxy = null;
+  let store = null;
+  let server = null;
+
+  const closeAll = async () => {
+    try {
+      if (server) {
+        await withDeadline(server.close(), 5000, "relay server close").catch(() => {});
+        server = null;
       }
-    },
-  );
-  await new Promise((r) => proxy.listen(0, "127.0.0.1", r));
-  const origin = `https://127.0.0.1:${proxy.address().port}`;
-  const configPath = join(relayHome, "config.json");
-  await writeFile(
-    configPath,
-    JSON.stringify({
-      publicOrigin: origin,
-      listen: `127.0.0.1:${backendPort}`,
-      trustedLocalTlsProxy: true,
-      allowedClientOrigins: [origin],
-      dataDir: join(relayHome, "data"),
-    }),
-    { mode: 0o600 },
-  );
-  const config = readConfig(configPath);
-  const store = openStore(config);
-  const server = await serveRelay(config, store);
-  return {
-    origin,
-    caFile: join(tlsDir, "ca.pem"),
-    enrollmentCode: () => store.enrollment().code,
-    provisionRoom: (room) => store.provision(room),
-    async close() {
-      await server.close();
-      store.close();
+    } finally {
+      try {
+        store?.close();
+        store = null;
+      } catch {
+        // Ignore store double-close errors.
+      }
       for (const s of sockets) s.destroy();
-      if (proxy.listening) await new Promise((r) => proxy.close(r));
-      await rm(relayHome, { recursive: true, force: true });
-    },
+      sockets.clear();
+      if (proxy?.listening) {
+        await withDeadline(new Promise((r) => proxy.close(r)), 5000, "relay TLS proxy close").catch(
+          () => {},
+        );
+      }
+      proxy?.unref?.();
+      await rm(relayHome, { recursive: true, force: true }).catch(() => {});
+    }
   };
+
+  try {
+    const reserve = createNetServer();
+    await withDeadline(
+      new Promise((r) => reserve.listen(0, "127.0.0.1", r)),
+      5000,
+      "reserve relay backend port",
+    );
+    const backendPort = reserve.address().port;
+    await withDeadline(new Promise((r) => reserve.close(r)), 5000, "close port reservation server");
+
+    proxy = createTlsServer(
+      {
+        key: await readFile(join(tlsDir, "server.key")),
+        cert: await readFile(join(tlsDir, "server.pem")),
+      },
+      (tlsSock) => {
+        const upstream = connectNet(backendPort, "127.0.0.1");
+        sockets.add(tlsSock);
+        sockets.add(upstream);
+        tlsSock.pipe(upstream).pipe(tlsSock);
+        for (const s of [tlsSock, upstream]) {
+          s.on("error", () => {
+            tlsSock.destroy();
+            upstream.destroy();
+          });
+          s.once("close", () => {
+            sockets.delete(s);
+            tlsSock.destroy();
+            upstream.destroy();
+          });
+        }
+      },
+    );
+    await withDeadline(
+      new Promise((r) => proxy.listen(0, "127.0.0.1", r)),
+      5000,
+      "relay TLS proxy listen",
+    );
+    const origin = `https://127.0.0.1:${proxy.address().port}`;
+    const configPath = join(relayHome, "config.json");
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        publicOrigin: origin,
+        listen: `127.0.0.1:${backendPort}`,
+        trustedLocalTlsProxy: true,
+        allowedClientOrigins: [origin],
+        dataDir: join(relayHome, "data"),
+      }),
+      { mode: 0o600 },
+    );
+    const config = readConfig(configPath);
+    store = openStore(config);
+    server = await withDeadline(serveRelay(config, store), 10000, "serve in-process relay");
+    return {
+      origin,
+      caFile: join(tlsDir, "ca.pem"),
+      enrollmentCode: () => store.enrollment().code,
+      provisionRoom: (room) => store.provision(room),
+      close: closeAll,
+    };
+  } catch (err) {
+    await closeAll();
+    throw err;
+  }
 }
 
-async function connectLocalHostUds(homeDir, offers = []) {
+async function connectLocalHostUds(homeDir, offers = [], timeoutMs = 15000, options = {}) {
+  const { abortCheck = null } = options;
   const bindingPath = join(homeDir, "host/auth-binding.json");
-  const descriptor = await pollUntil(async () => {
-    try {
-      const parsed = JSON.parse(await readFile(bindingPath, "utf8"));
-      return parsed?.identity?.socketPath && parsed?.identity?.authFile ? parsed.identity : null;
-    } catch {
-      return null;
-    }
-  }, `Host auth-binding.json in ${homeDir}`);
+  const descriptor = await pollUntil(
+    async () => {
+      if (abortCheck) {
+        const abortReason = await abortCheck();
+        if (abortReason) throw new Error(abortReason);
+      }
+      try {
+        const parsed = JSON.parse(await readFile(bindingPath, "utf8"));
+        return parsed?.identity?.socketPath && parsed?.identity?.authFile ? parsed.identity : null;
+      } catch {
+        return null;
+      }
+    },
+    `Host auth-binding.json in ${homeDir}`,
+    timeoutMs,
+  );
 
   const authToken = JSON.parse(await readFile(descriptor.authFile, "utf8"));
   const socket = connectNet(descriptor.socketPath);
-  await once(socket, "connect");
+  try {
+    await withDeadline(once(socket, "connect"), 5000, "Local Host UDS connect");
+  } catch (err) {
+    socket.destroy();
+    socket.unref?.();
+    throw err;
+  }
   const rl = createInterface({ input: socket });
   const pending = new Map();
   const events = [];
+  const rejectAllPending = (err) => {
+    for (const { reject } of pending.values()) reject(err);
+    pending.clear();
+  };
   rl.on("line", (line) => {
     if (!line.trim()) return;
     const msg = JSON.parse(line);
@@ -720,26 +809,28 @@ async function connectLocalHostUds(homeDir, offers = []) {
       events.push(msg);
     }
   });
-  socket.on("close", () => {
-    for (const { reject } of pending.values()) {
-      reject(new Error("Local Host UDS socket closed"));
-    }
-    pending.clear();
-  });
+  socket.on("error", (err) => rejectAllPending(err));
+  socket.on("close", () => rejectAllPending(new Error("Local Host UDS socket closed")));
 
-  const rawRequest = (method, params = {}, timeoutMs = 4500) => {
+  const close = () => {
+    rl.close();
+    socket.destroy();
+    socket.unref?.();
+  };
+
+  const rawRequest = (method, params = {}, reqTimeoutMs = 4500) => {
     const id = randomUUID();
     const frame = { version: 1, id, method, params };
     const replyPromise = new Promise((res, rej) => pending.set(id, { resolve: res, reject: rej }));
     socket.write(`${JSON.stringify(frame)}\n`);
-    return withDeadline(replyPromise, timeoutMs, `local RPC ${method}`).then((response) => ({
+    return withDeadline(replyPromise, reqTimeoutMs, `local RPC ${method}`).then((response) => ({
       request: frame,
       response,
     }));
   };
 
-  const request = async (method, params = {}, timeoutMs = 4500) => {
-    const { response } = await rawRequest(method, params, timeoutMs);
+  const request = async (method, params = {}, reqTimeoutMs = 4500) => {
+    const { response } = await rawRequest(method, params, reqTimeoutMs);
     if (response.error) {
       const err = new Error(response.error.message || JSON.stringify(response.error));
       Object.assign(err, response.error);
@@ -748,11 +839,17 @@ async function connectLocalHostUds(homeDir, offers = []) {
     return response.result;
   };
 
-  const hello = await request("hello", {
-    protocolVersions: [1],
-    capabilities: ["nativeDesktopV2", ...offers],
-    authToken,
-  });
+  let hello;
+  try {
+    hello = await request("hello", {
+      protocolVersions: [1],
+      capabilities: ["nativeDesktopV2", ...offers],
+      authToken,
+    });
+  } catch (err) {
+    close();
+    throw err;
+  }
 
   return {
     descriptor,
@@ -764,10 +861,7 @@ async function connectLocalHostUds(homeDir, offers = []) {
     events,
     rawRequest,
     request,
-    close() {
-      rl.close();
-      socket.destroy();
-    },
+    close,
   };
 }
 
@@ -803,7 +897,12 @@ async function openLoopbackWsClient(ticket, capabilities) {
   ws.on("close", () => closeReject(new Error("Loopback WebSocket closed")));
   ws.on("error", (err) => closeReject(err));
 
-  await withDeadline(once(ws, "open"), 3000, "Loopback WS open");
+  try {
+    await withDeadline(once(ws, "open"), 5000, "Loopback WS open");
+  } catch (err) {
+    ws.terminate();
+    throw err;
+  }
 
   const sendRaw = (frame, timeoutMs = 6000) => {
     const id = frame.id ?? randomUUID();
@@ -839,17 +938,23 @@ async function openLoopbackWsClient(ticket, capabilities) {
     );
   };
 
-  const helloExchange = await sendRaw({
-    method: "hello",
-    params: {
-      protocolVersions: [1],
-      capabilities,
-      ticket: ticket.scopedWsTicket ?? ticket.ticket,
-      expectedGeneration: ticket.generation,
-    },
-  });
-  if (helloExchange.response.error) {
-    throw new Error(`Loopback hello failed: ${JSON.stringify(helloExchange.response.error)}`);
+  let helloExchange;
+  try {
+    helloExchange = await sendRaw({
+      method: "hello",
+      params: {
+        protocolVersions: [1],
+        capabilities,
+        ticket: ticket.scopedWsTicket ?? ticket.ticket,
+        expectedGeneration: ticket.generation,
+      },
+    });
+    if (helloExchange.response.error) {
+      throw new Error(`Loopback hello failed: ${JSON.stringify(helloExchange.response.error)}`);
+    }
+  } catch (err) {
+    ws.terminate();
+    throw err;
   }
 
   return {
@@ -887,76 +992,81 @@ async function openRelayNoiseClient({
     origin: relayOrigin,
     ...(caPem ? { ca: caPem } : {}),
   });
-  const { wire, ready } = createRemoteWire(socket, { room });
-  await withDeadline(ready, 4000, "Relay room ready");
-  const secure = await withDeadline(
-    secureChannel(wire, clientIdentity, hostPeerId),
-    4000,
-    "Noise E2EE handshake",
-  );
-  const stream = secure.messages();
-  const pushes = [];
-  const nextFrame = async (label = "Remote frame") => {
-    const item = await withDeadline(stream.next(), 4500, label);
-    assert.equal(item.done, false, `Noise channel closed unexpectedly while awaiting ${label}`);
-    return item.value;
-  };
+  try {
+    const { wire, ready } = createRemoteWire(socket, { room });
+    await withDeadline(ready, 4000, "Relay room ready");
+    const secure = await withDeadline(
+      secureChannel(wire, clientIdentity, hostPeerId),
+      4000,
+      "Noise E2EE handshake",
+    );
+    const stream = secure.messages();
+    const pushes = [];
+    const nextFrame = async (label = "Remote frame") => {
+      const item = await withDeadline(stream.next(), 4500, label);
+      assert.equal(item.done, false, `Noise channel closed unexpectedly while awaiting ${label}`);
+      return item.value;
+    };
 
-  secure.send({
-    method: "hello",
-    apiVersion: "areal.remote.v2",
-    clientVersion: "verify-domain-contract",
-    displayName: "Domain Contract Probe",
-    clientKind: "ios",
-    ...(inviteSecret ? { inviteSecret } : {}),
-    ...(capabilities ? { capabilities } : {}),
-  });
+    secure.send({
+      method: "hello",
+      apiVersion: "areal.remote.v2",
+      clientVersion: "verify-domain-contract",
+      displayName: "Domain Contract Probe",
+      clientKind: "ios",
+      ...(inviteSecret ? { inviteSecret } : {}),
+      ...(capabilities ? { capabilities } : {}),
+    });
 
-  let active = await nextFrame("hello reply");
-  if (active.event === "pairing") {
-    assert.ok(approveCallback, "Received pairing challenge without approveCallback");
-    await approveCallback(clientPeerId);
-    active = await nextFrame("post-approval ready");
-  }
-  assert.equal(active.event, "ready", `Expected ready event, got ${JSON.stringify(active)}`);
+    let active = await nextFrame("hello reply");
+    if (active.event === "pairing") {
+      assert.ok(approveCallback, "Received pairing challenge without approveCallback");
+      await approveCallback(clientPeerId);
+      active = await nextFrame("post-approval ready");
+    }
+    assert.equal(active.event, "ready", `Expected ready event, got ${JSON.stringify(active)}`);
 
-  const sendRaw = async (frame) => {
-    const id = frame.id ?? randomUUID();
-    const request = { ...frame, id };
-    secure.send(request);
-    for (;;) {
-      const msg = await nextFrame(`reply for ${request.method}`);
-      if (msg.id === id) {
-        return { request, response: msg };
+    const sendRaw = async (frame) => {
+      const id = frame.id ?? randomUUID();
+      const request = { ...frame, id };
+      secure.send(request);
+      for (;;) {
+        const msg = await nextFrame(`reply for ${request.method}`);
+        if (msg.id === id) {
+          return { request, response: msg };
+        }
+        pushes.push(msg);
       }
-      pushes.push(msg);
-    }
-  };
+    };
 
-  const waitForPush = async (predicate, label) => {
-    const existingIdx = pushes.findIndex(predicate);
-    if (existingIdx !== -1) {
-      const [found] = pushes.splice(existingIdx, 1);
-      return found;
-    }
-    for (;;) {
-      const msg = await nextFrame(`push ${label}`);
-      if (predicate(msg)) return msg;
-      pushes.push(msg);
-    }
-  };
+    const waitForPush = async (predicate, label) => {
+      const existingIdx = pushes.findIndex(predicate);
+      if (existingIdx !== -1) {
+        const [found] = pushes.splice(existingIdx, 1);
+        return found;
+      }
+      for (;;) {
+        const msg = await nextFrame(`push ${label}`);
+        if (predicate(msg)) return msg;
+        pushes.push(msg);
+      }
+    };
 
-  return {
-    identity: clientIdentity,
-    peerId: clientPeerId,
-    ready: active,
-    pushes,
-    sendRaw,
-    waitForPush,
-    close() {
-      socket.terminate();
-    },
-  };
+    return {
+      identity: clientIdentity,
+      peerId: clientPeerId,
+      ready: active,
+      pushes,
+      sendRaw,
+      waitForPush,
+      close() {
+        socket.terminate();
+      },
+    };
+  } catch (err) {
+    socket.terminate();
+    throw err;
+  }
 }
 
 function createReferenceSlotFixtureRuntime() {
@@ -1632,365 +1742,442 @@ export function createRealHostBackend(options = {}) {
     async prepare() {
       const bins = await resolveCoreAndIsolatedHostBinaries(repoRoot, options);
       const cliVersion = readCoreCliVersion(bins.coreBinary);
-      const tlsDir = await generateFastEcdsaTlsDir();
-      const relay = await startInProcessRelayServer(tlsDir);
-      const caPem = await readFile(relay.caFile);
-      const caseRoot = await realpath(await mkdtemp(join(tmpdir(), "areal-domain-harness-")));
-      const home = join(caseRoot, "registry");
-      const certsDir = join(caseRoot, "certs");
-      const userHome = join(caseRoot, "user");
-      const workspaceA = join(caseRoot, "workspace-a");
-      const workspaceB = join(caseRoot, "workspace-b");
-      const stagedCacheDir = join(caseRoot, "staged-cache");
-      const appBundledBinDir = join(caseRoot, "AReaL.app/Contents/Resources/areal-core/bin");
-      for (const dir of [
-        home,
-        certsDir,
-        userHome,
-        workspaceA,
-        workspaceB,
-        stagedCacheDir,
-        appBundledBinDir,
-      ]) {
-        await mkdir(dir, { recursive: true, mode: 0o700 });
-      }
-
-      // Origin 1 starting layout: un-staged app-bundled executable (`.../AReaL.app/Contents/Resources/areal-core/bin/areal`).
-      const appBundledHostBin = join(appBundledBinDir, "areal");
-      await copyExecutableFast(bins.hostBinary, appBundledHostBin);
-      const appBundledCoreBin = bins.isolatedTestBinary
-        ? join(appBundledBinDir, "areal-core-cli")
-        : appBundledHostBin;
-      if (bins.isolatedTestBinary) {
-        await copyExecutableFast(bins.coreBinary, appBundledCoreBin);
-      }
-      for (const helper of ["areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"]) {
-        const srcBin = join(dirname(bins.coreBinary), helper);
-        if (existsSync(srcBin)) {
-          await copyExecutableFast(srcBin, join(appBundledBinDir, helper));
-        }
-      }
-
-      // `staged_runtime` (`.../payload/areal-core/bin/areal`) is enforced by Rust on macOS (`staged_runtime/mod.rs:310`)
-      // and verified via `test_key()` in `areal_host` test builds or release trust anchors in signed macOS builds.
-      const supportsMacosStagedRuntime =
-        process.platform === "darwin" &&
-        (bins.isolatedTestBinary || process.env.AREAL_SIGNED_HOST_BUNDLE === "1");
-
-      let stagedV1 = null;
-      let linuxInstalledV2Bin = null;
-      if (supportsMacosStagedRuntime) {
-        stagedV1 = await buildStagedRuntimePayloadBundle({
-          cacheDir: stagedCacheDir,
-          homeDir: home,
-          hostExecutable: bins.hostBinary,
-          coreBinary: bins.coreBinary,
-          version: cliVersion,
-          salt: "staged-v1",
-          commitSelector: false,
-          publishOffer: false,
-        });
-      } else {
-        const linuxInstalledDir = join(caseRoot, "installed-v2/areal/bin");
-        await mkdir(linuxInstalledDir, { recursive: true, mode: 0o700 });
-        linuxInstalledV2Bin = join(linuxInstalledDir, "areal");
-        await copyExecutableFast(bins.hostBinary, linuxInstalledV2Bin);
-        for (const helper of ["areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"]) {
-          const srcBin = join(dirname(bins.coreBinary), helper);
-          if (existsSync(srcBin)) {
-            await copyExecutableFast(srcBin, join(linuxInstalledDir, helper));
-          }
-        }
-      }
-
-      const explicitV2TargetBin =
-        options.stagedUpdateTargetBinary ?? process.env.AREAL_STAGED_UPDATE_TARGET_BIN ?? null;
-      const supportsSecondOriginUpdate = Boolean(
-        supportsMacosStagedRuntime && explicitV2TargetBin && existsSync(explicitV2TargetBin),
-      );
-
+      let tlsDir = null;
+      let relay = null;
+      let caseRoot = null;
+      let home = null;
       let activeChild = null;
       let activeExecutablePath = null;
       let activeSelectedDigest = null;
 
-      const buildHostEnv = (coreBinForRun, includeStagedCache = false) => {
-        const env = { ...process.env };
-        for (const k of Object.keys(env)) {
-          if (/^(AREAL_|OPENAI_|ANTHROPIC_)/.test(k) || k === "ELECTRON_RUN_AS_NODE") {
-            delete env[k];
-          }
-        }
-        Object.assign(env, {
-          HOME: userHome,
-          TMPDIR: caseRoot,
-          AREAL_CORE_BIN: coreBinForRun,
-          AREAL_CORE_USER_HOME: userHome,
-          AREAL_HARNESS_HOME: home,
-          AREAL_HARNESS_SERVICE_HOME: home,
-          SSL_CERT_DIR: certsDir,
-          SSL_CERT_FILE: relay.caFile,
-          OTEL_SDK_DISABLED: "true",
-          NO_PROXY: "127.0.0.1,localhost,::1",
-          no_proxy: "127.0.0.1,localhost,::1",
-        });
-        if (includeStagedCache) {
-          env.AREAL_STAGED_RUNTIME_CACHE = stagedCacheDir;
-        }
-        return env;
-      };
-
-      const spawnHostExecutable = async ({
-        hostExecPath,
-        coreBinPath,
-        includeStagedCache = false,
-        expectedDigest = null,
-      }) => {
-        const logHandle = await open(join(caseRoot, "host.log"), "a", 0o600);
-        const env = buildHostEnv(coreBinPath, includeStagedCache);
-        const child = spawn(hostExecPath, bins.hostArgs, {
-          env,
-          stdio: ["ignore", "ignore", logHandle.fd],
-        });
-        await logHandle.close();
-        await once(child, "spawn");
-        activeChild = child;
-        activeExecutablePath = await realpath(hostExecPath);
-        activeSelectedDigest = expectedDigest;
-        return child;
-      };
-
-      await spawnHostExecutable({
-        hostExecPath: appBundledHostBin,
-        coreBinPath: bins.coreBinary,
-        includeStagedCache: false,
-        expectedDigest: null,
-      });
-
-      return {
-        backendMode: "product",
-        binarySha256: sha256Hex(await readFile(bins.coreBinary)),
-        hostBinarySha256: sha256Hex(await readFile(bins.hostBinary)),
-        home,
-        caseRoot,
-        userHome,
-        workspaceA,
-        workspaceB,
-        stagedCacheDir,
-        supportsStagedRuntime: supportsMacosStagedRuntime,
-        supportsSecondOriginUpdate,
-        relay,
-        caPem,
-        getActiveHostProcessInfo: async () => ({
-          pid: activeChild?.pid ?? null,
-          executablePath: activeChild?.pid
-            ? await readRunningExecutablePath(activeChild.pid, activeExecutablePath)
-            : activeExecutablePath,
-          expectedStagedDigest: activeSelectedDigest,
-        }),
-        connectLocal: (offers = []) => connectLocalHostUds(home, offers),
-        openLoopback: (ticket, caps) => openLoopbackWsClient(ticket, caps),
-        openRelayClient: (params) =>
-          openRelayNoiseClient({
-            relayOrigin: relay.origin,
-            caPem,
-            ...params,
-          }),
-        async verifyNonMacosStagedRuntimeRejected() {
-          if (process.platform === "darwin") return false;
-          await assert.rejects(
-            execFileAsync(bins.coreBinary, ["host", "stage-runtime"], {
-              env: buildHostEnv(bins.coreBinary, true),
-              timeout: 5000,
-            }),
-            /staged runtime requires macOS/,
-          );
-          return true;
-        },
-        async stopCurrentHostAndVerifyRelease(localConn, strategy = "ifIdle") {
-          const stopReqId = randomUUID();
-          const prevHostId = localConn.hostId;
-          const prevGen = localConn.generation;
-          const prevSocketPath = localConn.descriptor?.socketPath;
-          const stopResult = await localConn.request("host.stop", {
-            requestId: stopReqId,
-            expectedGeneration: prevGen,
-            strategy,
-          });
-          assert.equal(stopResult.state, "completed", "host.stop must complete cleanly");
-          await pollUntil(
-            () => activeChild.exitCode !== null || activeChild.signalCode !== null,
-            "Host process clean exit on host.stop",
-          );
-          assert.equal(activeChild.exitCode, 0, "Host process must exit cleanly with code 0");
-
-          // Verify discovery & socket teardown, offline persisted stop receipt, and lock/lease release!
-          await assert.rejects(access(join(home, "host/auth-binding.json")), { code: "ENOENT" });
-          if (prevSocketPath) {
-            await assert.rejects(access(prevSocketPath), { code: "ENOENT" });
-          }
-
-          const opOut = await execFileAsync(
-            bins.coreBinary,
-            ["host", "operation", stopReqId, "--json"],
-            {
-              env: buildHostEnv(bins.coreBinary, false),
-              timeout: 10000,
-            },
-          );
-          const persistedOp = JSON.parse(opOut.stdout)?.operation;
-          assert.ok(persistedOp, "Offline host operation stop receipt must exist");
-          assert.equal(persistedOp.requestId, stopReqId);
-          assert.equal(persistedOp.hostId, prevHostId);
-          assert.equal(persistedOp.generation, prevGen);
-          assert.equal(persistedOp.state, "completed");
-
-          const releaseOut = await execFileAsync(
-            bins.coreBinary,
-            [
-              "host",
-              "wait-released",
-              "--generation",
-              prevGen,
-              "--host-id",
-              prevHostId,
-              "--stop-request-id",
-              stopReqId,
-            ],
-            {
-              env: buildHostEnv(bins.coreBinary, false),
-              timeout: 10000,
-            },
-          );
-          const releaseProof = JSON.parse(releaseOut.stdout);
-          assert.equal(releaseProof.released, true, "Original Host lock must be released");
-          assert.equal(releaseProof.generation, prevGen);
-
-          const serviceRun = JSON.parse(
-            await readFile(join(home, "host/service-run.json"), "utf8"),
-          );
-          assert.equal(serviceRun.active, false);
-          assert.equal(serviceRun.lastCleanExitHostId, prevHostId);
-          assert.equal(serviceRun.lastCleanExitGeneration, prevGen);
-
-          return { stopReqId, stopResult, persistedOp, releaseProof };
-        },
-        async spawnStagedSuccessorGeneration() {
-          if (supportsMacosStagedRuntime && stagedV1) {
-            // Commit selector for Origin 1 -> Staged v1 handover and spawn actual `.../payload/areal-core/bin/areal`!
-            await writeFile(
-              join(home, "runtime-selector.json"),
-              JSON.stringify({
-                selection_revision: 1,
-                channels: {
-                  [stagedV1.channel]: { version: stagedV1.version, digest: stagedV1.bundleDigest },
-                },
-              }),
-              { mode: 0o600 },
-            );
-            await spawnHostExecutable({
-              hostExecPath: stagedV1.executable,
-              coreBinPath: bins.isolatedTestBinary ? bins.coreBinary : stagedV1.executable,
-              includeStagedCache: true,
-              expectedDigest: stagedV1.bundleDigest,
-            });
-            return {
-              stagedRuntimeExpected: true,
-              expectedDigest: stagedV1.bundleDigest,
-              executablePath: stagedV1.executable,
-            };
-          }
-          // Linux non-staged distinct successor bundle path (`.../installed-v2/areal/bin/areal`).
-          await spawnHostExecutable({
-            hostExecPath: linuxInstalledV2Bin,
-            coreBinPath: bins.isolatedTestBinary ? bins.coreBinary : linuxInstalledV2Bin,
-            includeStagedCache: false,
-            expectedDigest: null,
-          });
-          return {
-            stagedRuntimeExpected: false,
-            expectedDigest: null,
-            executablePath: linuxInstalledV2Bin,
-          };
-        },
-        async performStagedV1ToV2OfferPrepareApply(currentLocalConn) {
-          if (!supportsSecondOriginUpdate) return null;
-          const v2Bin = resolve(explicitV2TargetBin);
-          const v2Version = readCoreCliVersion(v2Bin);
-          const stagedV2 = await buildStagedRuntimePayloadBundle({
-            cacheDir: stagedCacheDir,
-            homeDir: home,
-            hostExecutable: v2Bin,
-            coreBinary: v2Bin,
-            version: v2Version,
-            salt: "staged-v2",
-            commitSelector: false,
-            publishOffer: true,
-          });
-          const prepReqId = randomUUID();
-          const prepRes = await currentLocalConn.request("host.update", {
-            requestId: prepReqId,
-            expectedGeneration: currentLocalConn.generation,
-            action: "prepare",
-            targetVersion: v2Version,
-          });
-          assert.equal(prepRes.state, "prepared");
-
-          const applyReqId = randomUUID();
-          const applyRes = await currentLocalConn.request("host.update", {
-            requestId: applyReqId,
-            expectedGeneration: currentLocalConn.generation,
-            action: "apply",
-            targetVersion: v2Version,
-            strategy: "ifIdle",
-          });
-          await pollUntil(
-            () => activeChild.exitCode !== null || activeChild.signalCode !== null,
-            "Host exit on host.update apply",
-          );
-          await spawnHostExecutable({
-            hostExecPath: stagedV2.executable,
-            coreBinPath: stagedV2.executable,
-            includeStagedCache: true,
-            expectedDigest: stagedV2.bundleDigest,
-          });
-          return {
-            prepReqId,
-            applyReqId,
-            applyRes,
-            expectedDigest: stagedV2.bundleDigest,
-            executablePath: stagedV2.executable,
-          };
-        },
-        async close() {
-          try {
-            if (activeChild && activeChild.exitCode === null && activeChild.signalCode === null) {
-              try {
-                const cleanupConn = await connectLocalHostUds(home);
-                await cleanupConn.request("host.stop", {
-                  requestId: randomUUID(),
-                  expectedGeneration: cleanupConn.generation,
-                  strategy: "cancel",
-                });
+      const teardownAll = async () => {
+        try {
+          if (activeChild && activeChild.exitCode === null && activeChild.signalCode === null) {
+            let cleanupConn = null;
+            try {
+              if (home) {
+                cleanupConn = await connectLocalHostUds(home, [], 3000);
+                await cleanupConn.request(
+                  "host.stop",
+                  {
+                    requestId: randomUUID(),
+                    expectedGeneration: cleanupConn.generation,
+                    strategy: "cancel",
+                  },
+                  3000,
+                );
                 cleanupConn.close();
+                cleanupConn = null;
                 await pollUntil(
                   () => activeChild.exitCode !== null || activeChild.signalCode !== null,
                   "Host cleanup stop",
                   3000,
                 );
-              } catch {
-                activeChild.kill("SIGTERM");
+              } else {
+                throw new Error("no home");
               }
+            } catch {
+              cleanupConn?.close();
+              try {
+                activeChild.kill("SIGTERM");
+              } catch {}
+              await pollUntil(
+                () => activeChild.exitCode !== null || activeChild.signalCode !== null,
+                "Host SIGTERM exit",
+                2000,
+              ).catch(() => {
+                try {
+                  activeChild.kill("SIGKILL");
+                } catch {}
+              });
             }
-            if (bins.isolatedTestBinary) {
-              await cleanupIsolatedFileVault(home).catch(() => {});
-            }
-          } finally {
-            await relay.close();
-            await rm(tlsDir, { recursive: true, force: true }).catch(() => {});
-            await rm(caseRoot, { recursive: true, force: true }).catch(() => {});
           }
-        },
+          activeChild?.unref?.();
+          if (bins.isolatedTestBinary && home) {
+            await cleanupIsolatedFileVault(home).catch(() => {});
+          }
+        } finally {
+          if (relay) await relay.close().catch(() => {});
+          if (tlsDir) await rm(tlsDir, { recursive: true, force: true }).catch(() => {});
+          if (caseRoot) await rm(caseRoot, { recursive: true, force: true }).catch(() => {});
+        }
       };
+
+      try {
+        tlsDir = await generateFastEcdsaTlsDir();
+        relay = await startInProcessRelayServer(tlsDir);
+        const caPem = await readFile(relay.caFile);
+        caseRoot = await realpath(await mkdtemp(join(tmpdir(), "areal-domain-harness-")));
+        home = join(caseRoot, "registry");
+        const certsDir = join(caseRoot, "certs");
+        const userHome = join(caseRoot, "user");
+        const workspaceA = join(caseRoot, "workspace-a");
+        const workspaceB = join(caseRoot, "workspace-b");
+        const stagedCacheDir = join(caseRoot, "staged-cache");
+        const appBundledBinDir = join(caseRoot, "AReaL.app/Contents/Resources/areal-core/bin");
+        for (const dir of [
+          home,
+          certsDir,
+          userHome,
+          workspaceA,
+          workspaceB,
+          stagedCacheDir,
+          appBundledBinDir,
+        ]) {
+          await mkdir(dir, { recursive: true, mode: 0o700 });
+        }
+
+        // Origin 1 starting layout: un-staged app-bundled executable (`.../AReaL.app/Contents/Resources/areal-core/bin/areal`).
+        const appBundledHostBin = join(appBundledBinDir, "areal");
+        await copyExecutableFast(bins.hostBinary, appBundledHostBin);
+        const appBundledCoreBin = bins.isolatedTestBinary
+          ? join(appBundledBinDir, "areal-core-cli")
+          : appBundledHostBin;
+        if (bins.isolatedTestBinary) {
+          await copyExecutableFast(bins.coreBinary, appBundledCoreBin);
+        }
+        for (const helper of ["areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"]) {
+          const srcBin = join(dirname(bins.coreBinary), helper);
+          if (existsSync(srcBin)) {
+            await copyExecutableFast(srcBin, join(appBundledBinDir, helper));
+          }
+        }
+
+        // `staged_runtime` (`.../payload/areal-core/bin/areal`) is enforced by Rust on macOS (`staged_runtime/mod.rs:310`)
+        // and verified via `test_key()` in `areal_host` test builds or release trust anchors in signed macOS builds.
+        const supportsMacosStagedRuntime =
+          process.platform === "darwin" &&
+          (bins.isolatedTestBinary || process.env.AREAL_SIGNED_HOST_BUNDLE === "1");
+
+        let stagedV1 = null;
+        let linuxInstalledV2Bin = null;
+        if (supportsMacosStagedRuntime) {
+          stagedV1 = await buildStagedRuntimePayloadBundle({
+            cacheDir: stagedCacheDir,
+            homeDir: home,
+            hostExecutable: bins.hostBinary,
+            coreBinary: bins.coreBinary,
+            version: cliVersion,
+            salt: "staged-v1",
+            commitSelector: false,
+            publishOffer: false,
+          });
+        } else {
+          const linuxInstalledDir = join(caseRoot, "installed-v2/areal/bin");
+          await mkdir(linuxInstalledDir, { recursive: true, mode: 0o700 });
+          linuxInstalledV2Bin = join(linuxInstalledDir, "areal");
+          await copyExecutableFast(bins.hostBinary, linuxInstalledV2Bin);
+          for (const helper of ["areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"]) {
+            const srcBin = join(dirname(bins.coreBinary), helper);
+            if (existsSync(srcBin)) {
+              await copyExecutableFast(srcBin, join(linuxInstalledDir, helper));
+            }
+          }
+        }
+
+        const explicitV2TargetBin =
+          options.stagedUpdateTargetBinary ?? process.env.AREAL_STAGED_UPDATE_TARGET_BIN ?? null;
+        const supportsSecondOriginUpdate = Boolean(
+          supportsMacosStagedRuntime && explicitV2TargetBin && existsSync(explicitV2TargetBin),
+        );
+
+        const buildHostEnv = (coreBinForRun, includeStagedCache = false) => {
+          const env = { ...process.env };
+          for (const k of Object.keys(env)) {
+            if (/^(AREAL_|OPENAI_|ANTHROPIC_)/.test(k) || k === "ELECTRON_RUN_AS_NODE") {
+              delete env[k];
+            }
+          }
+          Object.assign(env, {
+            HOME: userHome,
+            TMPDIR: caseRoot,
+            AREAL_CORE_BIN: coreBinForRun,
+            AREAL_CORE_USER_HOME: userHome,
+            AREAL_HARNESS_HOME: home,
+            AREAL_HARNESS_SERVICE_HOME: home,
+            SSL_CERT_DIR: certsDir,
+            SSL_CERT_FILE: relay.caFile,
+            OTEL_SDK_DISABLED: "true",
+            NO_PROXY: "127.0.0.1,localhost,::1",
+            no_proxy: "127.0.0.1,localhost,::1",
+          });
+          if (includeStagedCache) {
+            env.AREAL_STAGED_RUNTIME_CACHE = stagedCacheDir;
+          }
+          return env;
+        };
+
+        const spawnHostExecutable = async ({
+          hostExecPath,
+          coreBinPath,
+          includeStagedCache = false,
+          expectedDigest = null,
+        }) => {
+          const logHandle = await open(join(caseRoot, "host.log"), "a", 0o600);
+          const env = buildHostEnv(coreBinPath, includeStagedCache);
+          let child = null;
+          try {
+            child = spawn(hostExecPath, bins.hostArgs, {
+              env,
+              stdio: ["ignore", logHandle.fd, logHandle.fd],
+            });
+            const spawnPromise = withDeadline(
+              once(child, "spawn"),
+              10000,
+              `spawn host executable ${hostExecPath}`,
+            );
+            await logHandle.close();
+            await spawnPromise;
+          } catch (err) {
+            await logHandle.close().catch(() => {});
+            try {
+              child?.kill("SIGKILL");
+            } catch {}
+            child?.unref?.();
+            throw err;
+          }
+          activeChild = child;
+          activeExecutablePath = await realpath(hostExecPath);
+          activeSelectedDigest = expectedDigest;
+          return child;
+        };
+
+        await spawnHostExecutable({
+          hostExecPath: appBundledHostBin,
+          coreBinPath: bins.coreBinary,
+          includeStagedCache: false,
+          expectedDigest: null,
+        });
+
+        const checkChildAlive = async () => {
+          if (activeChild && (activeChild.exitCode !== null || activeChild.signalCode !== null)) {
+            const logTail = await readFile(join(caseRoot, "host.log"), "utf8")
+              .then((s) => s.slice(-1500))
+              .catch(() => "");
+            return `Host process exited prematurely (code=${activeChild.exitCode}, sig=${activeChild.signalCode}): ${logTail}`;
+          }
+          return null;
+        };
+
+        return {
+          backendMode: "product",
+          binarySha256: sha256Hex(await readFile(bins.coreBinary)),
+          hostBinarySha256: sha256Hex(await readFile(bins.hostBinary)),
+          home,
+          caseRoot,
+          userHome,
+          workspaceA,
+          workspaceB,
+          stagedCacheDir,
+          supportsStagedRuntime: supportsMacosStagedRuntime,
+          supportsSecondOriginUpdate,
+          relay,
+          caPem,
+          getActiveHostProcessInfo: async () => ({
+            pid: activeChild?.pid ?? null,
+            executablePath: activeChild?.pid
+              ? await readRunningExecutablePath(activeChild.pid, activeExecutablePath)
+              : activeExecutablePath,
+            expectedStagedDigest: activeSelectedDigest,
+          }),
+          connectLocal: (offers = []) =>
+            connectLocalHostUds(home, offers, 15000, { abortCheck: checkChildAlive }),
+          openLoopback: (ticket, caps) => openLoopbackWsClient(ticket, caps),
+          openRelayClient: (params) =>
+            openRelayNoiseClient({
+              relayOrigin: relay.origin,
+              caPem,
+              ...params,
+            }),
+          async verifyNonMacosStagedRuntimeRejected() {
+            if (process.platform === "darwin") return false;
+            await assert.rejects(
+              execFileAsync(bins.coreBinary, ["host", "stage-runtime"], {
+                env: buildHostEnv(bins.coreBinary, true),
+                timeout: 5000,
+              }),
+              /staged runtime requires macOS/,
+            );
+            return true;
+          },
+          async stopCurrentHostAndVerifyRelease(localConn, strategy = "ifIdle") {
+            const stopReqId = randomUUID();
+            const prevHostId = localConn.hostId;
+            const prevGen = localConn.generation;
+            const prevSocketPath = localConn.descriptor?.socketPath;
+            const stopResult = await localConn.request(
+              "host.stop",
+              {
+                requestId: stopReqId,
+                expectedGeneration: prevGen,
+                strategy,
+              },
+              10000,
+            );
+            assert.equal(stopResult.state, "completed", "host.stop must complete cleanly");
+            await pollUntil(
+              () => activeChild.exitCode !== null || activeChild.signalCode !== null,
+              "Host process clean exit on host.stop",
+              10000,
+            );
+            assert.equal(activeChild.exitCode, 0, "Host process must exit cleanly with code 0");
+
+            // Verify discovery & socket teardown, offline persisted stop receipt, and lock/lease release!
+            await assert.rejects(access(join(home, "host/auth-binding.json")), { code: "ENOENT" });
+            if (prevSocketPath) {
+              await assert.rejects(access(prevSocketPath), { code: "ENOENT" });
+            }
+
+            const opOut = await execFileAsync(
+              bins.coreBinary,
+              ["host", "operation", stopReqId, "--json"],
+              {
+                env: buildHostEnv(bins.coreBinary, false),
+                timeout: 10000,
+              },
+            );
+            const persistedOp = JSON.parse(opOut.stdout)?.operation;
+            assert.ok(persistedOp, "Offline host operation stop receipt must exist");
+            assert.equal(persistedOp.requestId, stopReqId);
+            assert.equal(persistedOp.hostId, prevHostId);
+            assert.equal(persistedOp.generation, prevGen);
+            assert.equal(persistedOp.state, "completed");
+
+            const releaseOut = await execFileAsync(
+              bins.coreBinary,
+              [
+                "host",
+                "wait-released",
+                "--generation",
+                prevGen,
+                "--host-id",
+                prevHostId,
+                "--stop-request-id",
+                stopReqId,
+              ],
+              {
+                env: buildHostEnv(bins.coreBinary, false),
+                timeout: 10000,
+              },
+            );
+            const releaseProof = JSON.parse(releaseOut.stdout);
+            assert.equal(releaseProof.released, true, "Original Host lock must be released");
+            assert.equal(releaseProof.generation, prevGen);
+
+            const serviceRun = JSON.parse(
+              await readFile(join(home, "host/service-run.json"), "utf8"),
+            );
+            assert.equal(serviceRun.active, false);
+            assert.equal(serviceRun.lastCleanExitHostId, prevHostId);
+            assert.equal(serviceRun.lastCleanExitGeneration, prevGen);
+
+            return { stopReqId, stopResult, persistedOp, releaseProof };
+          },
+          async spawnStagedSuccessorGeneration() {
+            if (supportsMacosStagedRuntime && stagedV1) {
+              // Commit selector for Origin 1 -> Staged v1 handover and spawn actual `.../payload/areal-core/bin/areal`!
+              await writeFile(
+                join(home, "runtime-selector.json"),
+                JSON.stringify({
+                  selection_revision: 1,
+                  channels: {
+                    [stagedV1.channel]: {
+                      version: stagedV1.version,
+                      digest: stagedV1.bundleDigest,
+                    },
+                  },
+                }),
+                { mode: 0o600 },
+              );
+              await spawnHostExecutable({
+                hostExecPath: stagedV1.executable,
+                coreBinPath: bins.isolatedTestBinary ? bins.coreBinary : stagedV1.executable,
+                includeStagedCache: true,
+                expectedDigest: stagedV1.bundleDigest,
+              });
+              return {
+                stagedRuntimeExpected: true,
+                expectedDigest: stagedV1.bundleDigest,
+                executablePath: stagedV1.executable,
+              };
+            }
+            // Linux non-staged distinct successor bundle path (`.../installed-v2/areal/bin/areal`).
+            await spawnHostExecutable({
+              hostExecPath: linuxInstalledV2Bin,
+              coreBinPath: bins.isolatedTestBinary ? bins.coreBinary : linuxInstalledV2Bin,
+              includeStagedCache: false,
+              expectedDigest: null,
+            });
+            return {
+              stagedRuntimeExpected: false,
+              expectedDigest: null,
+              executablePath: linuxInstalledV2Bin,
+            };
+          },
+          async performStagedV1ToV2OfferPrepareApply(currentLocalConn) {
+            if (!supportsSecondOriginUpdate) return null;
+            const v2Bin = resolve(explicitV2TargetBin);
+            const v2Version = readCoreCliVersion(v2Bin);
+            const stagedV2 = await buildStagedRuntimePayloadBundle({
+              cacheDir: stagedCacheDir,
+              homeDir: home,
+              hostExecutable: v2Bin,
+              coreBinary: v2Bin,
+              version: v2Version,
+              salt: "staged-v2",
+              commitSelector: false,
+              publishOffer: true,
+            });
+            const prepReqId = randomUUID();
+            const prepRes = await currentLocalConn.request(
+              "host.update",
+              {
+                requestId: prepReqId,
+                expectedGeneration: currentLocalConn.generation,
+                action: "prepare",
+                targetVersion: v2Version,
+              },
+              10000,
+            );
+            assert.equal(prepRes.state, "prepared");
+
+            const applyReqId = randomUUID();
+            const applyRes = await currentLocalConn.request(
+              "host.update",
+              {
+                requestId: applyReqId,
+                expectedGeneration: currentLocalConn.generation,
+                action: "apply",
+                targetVersion: v2Version,
+                strategy: "ifIdle",
+              },
+              10000,
+            );
+            await pollUntil(
+              () => activeChild.exitCode !== null || activeChild.signalCode !== null,
+              "Host exit on host.update apply",
+              10000,
+            );
+            await spawnHostExecutable({
+              hostExecPath: stagedV2.executable,
+              coreBinPath: stagedV2.executable,
+              includeStagedCache: true,
+              expectedDigest: stagedV2.bundleDigest,
+            });
+            return {
+              prepReqId,
+              applyReqId,
+              applyRes,
+              expectedDigest: stagedV2.bundleDigest,
+              executablePath: stagedV2.executable,
+            };
+          },
+          close: teardownAll,
+        };
+      } catch (err) {
+        await teardownAll();
+        throw err;
+      }
     },
   };
 }
@@ -2092,10 +2279,14 @@ async function runHostLoopbackSurface(env, projectA) {
         { commandId: writeId1 },
         { context: { projectId: projectA } },
       );
-      assert.equal(receiptRes.commandId, writeId1);
-      assert.equal(receiptRes.admissionState, "accepted");
-      assert.equal(receiptRes.submissionUnknown, false);
-      assert.equal(receiptRes.result.value, "loopback-v1");
+      assertCanonicalDomainReceipt(receiptRes, {
+        commandId: writeId1,
+        domain: "_ping",
+        method: "set",
+        expectedTarget: "pingKey:alpha",
+        expectedPayloadSha256: sha256Hex(JSON.stringify({ key: "alpha", value: "loopback-v1" })),
+        expectedValue: "loopback-v1",
+      });
 
       const getRes = await ws.call(
         "domain._ping.get",
@@ -2188,12 +2379,15 @@ async function runHostLoopbackSurface(env, projectA) {
       "domainsV1",
     ]);
     const recoverCmdId = randomUUID();
-    await dropWs.call(
-      "domain._ping.set",
-      { key: "recover-key", value: "survived-drop" },
-      { commandId: recoverCmdId, context: { projectId: projectA } },
-    );
-    dropWs.close();
+    try {
+      await dropWs.call(
+        "domain._ping.set",
+        { key: "recover-key", value: "survived-drop" },
+        { commandId: recoverCmdId, context: { projectId: projectA } },
+      );
+    } finally {
+      dropWs.close();
+    }
 
     const reconnectTicket = await local.request("web.ticket", {
       ownerNonce: local.ownerNonce,
@@ -2211,10 +2405,16 @@ async function runHostLoopbackSurface(env, projectA) {
         { commandId: recoverCmdId },
         { context: { projectId: projectA } },
       );
-      assert.equal(recovered.commandId, recoverCmdId);
-      assert.equal(recovered.admissionState, "accepted");
-      assert.equal(recovered.submissionUnknown, false);
-      assert.equal(recovered.result.value, "survived-drop");
+      assertCanonicalDomainReceipt(recovered, {
+        commandId: recoverCmdId,
+        domain: "_ping",
+        method: "set",
+        expectedTarget: "pingKey:recover-key",
+        expectedPayloadSha256: sha256Hex(
+          JSON.stringify({ key: "recover-key", value: "survived-drop" }),
+        ),
+        expectedValue: "survived-drop",
+      });
       probes.push("host.disconnect_receipt_recovery");
     } finally {
       recWs.close();
@@ -2352,8 +2552,14 @@ async function runRelayGatewaySurface(env, projectA, projectB) {
         context: { projectId: projectA },
       });
       assert.equal(receiptReply.response.error, undefined);
-      assert.equal(receiptReply.response.result.admissionState, "accepted");
-      assert.equal(receiptReply.response.result.submissionUnknown, false);
+      assertCanonicalDomainReceipt(receiptReply.response.result, {
+        commandId: relayCmd1,
+        domain: "_ping",
+        method: "set",
+        expectedTarget: "pingKey:relay-k",
+        expectedPayloadSha256: sha256Hex(JSON.stringify({ key: "relay-k", value: "from-relay-1" })),
+        expectedValue: "from-relay-1",
+      });
 
       const getReply = await operator.sendRaw({
         method: "domain._ping.get",
@@ -2428,10 +2634,16 @@ async function runRelayGatewaySurface(env, projectA, projectB) {
           context: { projectId: projectA },
         });
         assert.equal(recReceipt.response.error, undefined);
-        assert.equal(recReceipt.response.result.commandId, relayRecoverId);
-        assert.equal(recReceipt.response.result.admissionState, "accepted");
-        assert.equal(recReceipt.response.result.submissionUnknown, false);
-        assert.equal(recReceipt.response.result.result.value, "persisted-across-relay-drop");
+        assertCanonicalDomainReceipt(recReceipt.response.result, {
+          commandId: relayRecoverId,
+          domain: "_ping",
+          method: "set",
+          expectedTarget: "pingKey:relay-recover",
+          expectedPayloadSha256: sha256Hex(
+            JSON.stringify({ key: "relay-recover", value: "persisted-across-relay-drop" }),
+          ),
+          expectedValue: "persisted-across-relay-drop",
+        });
         probes.push("relay.disconnect_receipt_recovery");
       } finally {
         reconnected.close();
@@ -2767,13 +2979,22 @@ async function runPersistentLegacyElectronWorkerLoop() {
     }
   }
   rl.close();
+  process.stdin.destroy();
 }
 
 async function spawnPersistentLegacyElectronClient() {
   const child = spawn(process.execPath, [SCRIPT_PATH, "--internal-legacy-electron-worker"], {
     stdio: ["pipe", "pipe", "pipe"],
   });
-  await once(child, "spawn");
+  try {
+    await withDeadline(once(child, "spawn"), 10000, "spawn legacy Electron worker");
+  } catch (err) {
+    try {
+      child.kill("SIGKILL");
+    } catch {}
+    child.unref?.();
+    throw err;
+  }
   const rl = createInterface({ input: child.stdout });
   const pending = new Map();
   let stderrBuf = "";
@@ -2801,7 +3022,7 @@ async function spawnPersistentLegacyElectronClient() {
     pending.clear();
   });
 
-  const sendOp = (op, payload = {}, timeoutMs = 20000) => {
+  const sendOp = (op, payload = {}, timeoutMs = 15000) => {
     const id = randomUUID();
     const p = new Promise((res, rej) => pending.set(id, { resolve: res, reject: rej }));
     child.stdin.write(JSON.stringify({ id, op, ...payload }) + "\n");
@@ -2813,11 +3034,35 @@ async function spawnPersistentLegacyElectronClient() {
     isAlive: () => child.exitCode === null && child.signalCode === null,
     sendOp,
     async close() {
-      if (child.exitCode === null && child.signalCode === null) {
-        await sendOp("shutdown", {}, 3000).catch(() => {});
-        child.kill("SIGTERM");
+      try {
+        if (child.exitCode === null && child.signalCode === null) {
+          await sendOp("shutdown", {}, 3000).catch(() => {});
+          await pollUntil(
+            () => child.exitCode !== null || child.signalCode !== null,
+            "legacy Electron worker clean exit",
+            2000,
+          ).catch(async () => {
+            try {
+              child.kill("SIGTERM");
+            } catch {}
+            await pollUntil(
+              () => child.exitCode !== null || child.signalCode !== null,
+              "legacy Electron worker SIGTERM exit",
+              1500,
+            ).catch(() => {
+              try {
+                child.kill("SIGKILL");
+              } catch {}
+            });
+          });
+        }
+      } finally {
+        rl.close();
+        child.stdin?.destroy();
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        child.unref?.();
       }
-      rl.close();
     },
   };
 }
@@ -2847,7 +3092,7 @@ export async function runLegacyElectronCoexistenceSurface(
     );
   });
   modelServer.listen(0, "127.0.0.1");
-  await once(modelServer, "listening");
+  await withDeadline(once(modelServer, "listening"), 5000, "modelServer listening");
 
   const electronWorker = await spawnPersistentLegacyElectronClient();
   const initialWorkerPid = electronWorker.pid;
@@ -2877,17 +3122,6 @@ export async function runLegacyElectronCoexistenceSurface(
       { mode: 0o600 },
     );
 
-    // 1. Live legacy Electron 182-RPC handshake (without `domainsV1`) inside persistent client process.
-    const gen1Local = await env.connectLocal(["runtimeMetadataV1"]);
-    const gen1ProcInfo = await env.getActiveHostProcessInfo();
-    const initialHostId = gen1Local.hostId;
-    const gen1 = gen1Local.generation;
-    assert.notEqual(
-      gen1Local.hello.stagedRuntime,
-      true,
-      "Origin 1 starting Host must begin in un-staged layout",
-    );
-
     const assertHandshakeExchangesConform = (ex) => {
       conformance.assertConforms(
         conformance.methodRef("local", "web.ticket", "request"),
@@ -2915,19 +3149,38 @@ export async function runLegacyElectronCoexistenceSurface(
       );
     };
 
-    const initialClientState = await electronWorker.sendOp("connect_initial", {
-      home: env.home,
-    });
-    assertHandshakeExchangesConform(initialClientState.exchanges);
-    assert.equal(initialClientState.pid, initialWorkerPid);
-    assert.equal(initialClientState.hostId, initialHostId);
-    assert.equal(initialClientState.generation, gen1);
-    const persistentSessionId = initialClientState.sessionInstanceId;
-    probes.push("electron.legacy_182_rpc_handshake");
+    // 1. Live legacy Electron 182-RPC handshake (without `domainsV1`) inside persistent client process.
+    let gen1Local = null;
+    let gen1ProcInfo;
+    let initialHostId;
+    let gen1;
+    let persistentSessionId;
+    try {
+      gen1Local = await env.connectLocal(["runtimeMetadataV1"]);
+      gen1ProcInfo = await env.getActiveHostProcessInfo();
+      initialHostId = gen1Local.hostId;
+      gen1 = gen1Local.generation;
+      assert.notEqual(
+        gen1Local.hello.stagedRuntime,
+        true,
+        "Origin 1 starting Host must begin in un-staged layout",
+      );
 
-    // 2. Origin 1 Handover: un-staged app-bundled Host -> staged successor binary + stop receipt & lock release.
-    await env.stopCurrentHostAndVerifyRelease(gen1Local, "ifIdle");
-    gen1Local.close();
+      const initialClientState = await electronWorker.sendOp("connect_initial", {
+        home: env.home,
+      });
+      assertHandshakeExchangesConform(initialClientState.exchanges);
+      assert.equal(initialClientState.pid, initialWorkerPid);
+      assert.equal(initialClientState.hostId, initialHostId);
+      assert.equal(initialClientState.generation, gen1);
+      persistentSessionId = initialClientState.sessionInstanceId;
+      probes.push("electron.legacy_182_rpc_handshake");
+
+      // 2. Origin 1 Handover: un-staged app-bundled Host -> staged successor binary + stop receipt & lock release.
+      await env.stopCurrentHostAndVerifyRelease(gen1Local, "ifIdle");
+    } finally {
+      gen1Local?.close();
+    }
     assert.equal(
       electronWorker.isAlive(),
       true,
@@ -3064,9 +3317,12 @@ export async function runLegacyElectronCoexistenceSurface(
       currentLocal.close();
     }
   } finally {
-    await electronWorker.close();
+    await electronWorker.close().catch(() => {});
     modelServer.closeAllConnections();
-    await new Promise((r) => modelServer.close(r));
+    await withDeadline(new Promise((r) => modelServer.close(r)), 5000, "modelServer close").catch(
+      () => {},
+    );
+    modelServer.unref?.();
   }
 
   return {

@@ -914,12 +914,32 @@ class ClassifyFastLaneTests(unittest.TestCase):
                 "use core as x;\nuse alloc as x;\npub struct Clean;\n",
                 "forbidden-ambiguous-rust-alias",
             ),
+            (
+                "crate-root-alias-from-submodule",
+                'use std as t;\nmod inner { pub fn f() { let _ = crate::t::fs::read("x"); } }\n',
+                "forbidden-std-io",
+            ),
         ):
             with self.subTest(case=label):
                 violations = classifier.scan_rust_forbidden_helpers(
                     src, f"core/host/src/domains/{label}.rs"
                 )
                 self.assertIn(expected_rule, {v["rule"] for v in violations}, violations)
+
+        # Legitimate single-segment `use crate::<item>;`, `use super::<item>;`, and `pub use self::<item>;`
+        # inside non-root domain submodules (`core/host/src/domains/ping.rs`) must NOT self-loop as cyclic!
+        clean_submodule_src = (
+            "use super::{DomainExecutionContext, DomainHandlerError};\n"
+            "use crate::domain_struct;\n"
+            "pub use self::local_dto;\n"
+            "domain_struct! { pub struct PingEchoParams { pub message: String } }\n"
+        )
+        self.assertEqual(
+            classifier.scan_rust_forbidden_helpers(
+                clean_submodule_src, "core/host/src/domains/ping.rs"
+            ),
+            [],
+        )
 
 
 if __name__ == "__main__":

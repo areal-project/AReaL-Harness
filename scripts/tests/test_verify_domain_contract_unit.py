@@ -91,7 +91,7 @@ console.log("OK");
                 isolated / "schemas/areal-core-v1.json",
             )
             shutil.copy2(
-                ROOT / "clients/gui/scripts/host-protocol-schema-registry.cjs",
+                ROOT / "scripts/host-protocol-schema-registry.cjs",
                 isolated / "scripts/host-protocol-schema-registry.cjs",
             )
             shutil.copy2(

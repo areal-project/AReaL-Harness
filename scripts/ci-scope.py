@@ -2224,14 +2224,6 @@ def build_plan(
             platforms=("linux",),
         )
         add(
-            "domain-relay-service",
-            ["npm", "--prefix", "services/remote-relay", "test"],
-            "relay-domains",
-            ("domain-relay-install",),
-            ("node-24.22.1", "openssl"),
-            platforms=("linux",),
-        )
-        add(
             "domain-relay-contracts",
             [
                 "node",

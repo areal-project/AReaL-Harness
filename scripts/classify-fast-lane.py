@@ -701,7 +701,7 @@ def scan_rust_forbidden_helpers(source: str, path: str = "<memory>") -> list[dic
                     continue
                 if len(segs) >= 2 and segs[-1] == "*":
                     scopes[cur_sid].raw_globs.append((segs[:-1], use_line))
-                elif alias:
+                elif alias and segs != ("self", alias):
                     add_raw_alias(cur_sid, alias, segs, use_line)
                 scopes[cur_sid].raw_uses.append((segs, use_line))
             idx = end_idx
@@ -780,7 +780,15 @@ def scan_rust_forbidden_helpers(source: str, path: str = "<memory>") -> list[dic
                     results.append(cur_segs)
                     navigated = True
             elif cur_segs[0] == "crate" and len(cur_segs) > 1:
-                if cur_segs[1] in scopes[0].raw_aliases or cur_segs[1] in scopes[0].child_modules:
+                root_target = scopes[0].raw_aliases.get(cur_segs[1])
+                is_external_crate_import = (
+                    root_target is not None
+                    and len(root_target) == 1
+                    and root_target[0][0] == ("crate", cur_segs[1])
+                )
+                if cur_segs[1] in scopes[0].child_modules or (
+                    root_target is not None and not is_external_crate_import
+                ):
                     cur_sid = 0
                     cur_segs = cur_segs[1:]
                     results.append(cur_segs)
