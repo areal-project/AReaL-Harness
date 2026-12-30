@@ -496,6 +496,14 @@ class GitHooks(unittest.TestCase):
         self.assertEqual((self.root / "push-env.txt").read_text(), f"outer-env:1:{self.initial}")
         self.assertEqual(len((self.root / "wrapper-calls.log").read_text().splitlines()), 2)
 
+    def test_prepush_option_a_receipt_binds_new_push_checks(self):
+        # pre-push 委托 check-changed --phase push 后，回执须包含新增的 push-script-unit / nsh-typecheck / push-nsh-lint。
+        head = self.prepare_receipt(f"return 'receipt', '{self.initial}', 5")
+        result = self.hook("pre-push", self.push_input(head))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Verified push receipt hit: receipt (5 checks", result.stdout)
+        self.assertFalse((self.root / "preflight-ran").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

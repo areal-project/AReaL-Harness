@@ -438,8 +438,11 @@ PUSH_STATIC_CHECK_IDS = frozenset(
         "push-public-hygiene",
         "push-references",
         "push-python-static",
+        "push-script-unit",
         "push-host-protocol-gen",
         "push-management-contracts-gen",
+        "push-nsh-typecheck",
+        "push-nsh-lint",
         "workflow",
         "architecture-boundary",
         "nsh-version",
@@ -450,6 +453,39 @@ PUSH_STATIC_CHECK_IDS = frozenset(
         "desktop-ipc-freeze",
     }
 )
+PUSH_SCRIPT_TEST_ALIASES = {
+    "scripts/check-docs.py": "scripts.tests.test_docs",
+    "scripts/check-public-hygiene.py": "scripts.tests.test_public_hygiene",
+    "scripts/check-gate-delta.py": "scripts.tests.test_gate_delta",
+    "scripts/check-oracle-escalation.py": "scripts.tests.test_oracle_escalation",
+    "scripts/check-fault-isolation-gates.py": "scripts.tests.test_fault_isolation_gates",
+    "scripts/check-integration-boundaries.py": "scripts.tests.test_integration_boundaries",
+    "scripts/generate-host-protocol.py": "scripts.tests.test_host_protocol_schema",
+    "scripts/sync-nsh-types.py": "scripts.tests.test_nsh_typecheck",
+    "scripts/install.py": "scripts.tests.test_install_transaction",
+    "scripts/prepare-runtime-shell.py": "scripts.tests.test_runtime_shell",
+    "scripts/local-service-wait.mjs": "scripts.tests.test_local_service_wait",
+}
+# 超过 10s 或拉起 cargo/make/大量临时仓库的重型脚本套件在本地 pre-push 收敛为快速子集或交由远端 CI 执行。
+PUSH_HEAVY_SCRIPT_TEST_TARGETS = {
+    "scripts.tests.test_check_changed": (
+        "scripts.tests.test_check_changed.ChangedChecks.test_architecture_manifest_and_tests_stay_scoped_without_full_native_escalation",
+        "scripts.tests.test_check_changed.ChangedChecks.test_pure_script_scope_and_clippy_dedup_avoid_redundant_builds",
+        "scripts.tests.test_check_changed.ChangedChecks.test_push_crate_local_integration_tests",
+    ),
+    "scripts.tests.test_git_hooks": (
+        "scripts.tests.test_git_hooks.GitHooks.test_prepush_receipt_hit_skips_check_changed",
+        "scripts.tests.test_git_hooks.GitHooks.test_prepush_cannot_inherit_plan_only_arguments",
+    ),
+    "scripts.tests.test_ci_contracts": (),
+    "scripts.tests.test_gate_delta": (),
+    "scripts.tests.test_launcher_lifecycle": (),
+    "scripts.tests.test_make": (),
+    "scripts.tests.test_release": (),
+    "scripts.tests.test_runtime_smoke": (),
+    "scripts.tests.test_sandbox_probes": (),
+    "scripts.tests.test_verification": (),
+}
 
 
 def add_cache_contract(plan):
@@ -598,6 +634,56 @@ def _ruff_prefix(root):
     return ["uv", "run", "--locked", "--only-group", "dev", "ruff"]
 
 
+def _is_nsh_ts_path(path):
+    return path.startswith("clients/nsh/") and path.endswith((".ts", ".tsx"))
+
+
+def _push_script_unit_targets(root, paths, fallback):
+    if fallback:
+        return [], []
+    modules = []
+    reasons = []
+    for path in paths:
+        candidate = PUSH_SCRIPT_TEST_ALIASES.get(path)
+        if candidate is None:
+            if (
+                path.startswith("scripts/tests/test_")
+                and path.endswith(".py")
+                and "/" not in path.removeprefix("scripts/tests/")
+            ):
+                candidate = f"scripts.tests.{Path(path).stem}"
+            elif path.startswith(("scripts/", "clients/nsh/scripts/")) and path.endswith(
+                (".py", ".mjs")
+            ):
+                rel = (
+                    path.removeprefix("scripts/")
+                    if path.startswith("scripts/")
+                    else path.removeprefix("clients/nsh/scripts/")
+                )
+                if "/" not in rel:
+                    stem = Path(rel).stem.replace("-", "_")
+                    for name in (
+                        f"test_{stem}",
+                        f"test_{stem.removeprefix('check_')}"
+                        if stem.startswith("check_")
+                        else None,
+                    ):
+                        if name and (root / "scripts/tests" / f"{name}.py").is_file():
+                            candidate = f"scripts.tests.{name}"
+                            break
+        if candidate and (root / (candidate.replace(".", "/") + ".py")).is_file():
+            if candidate not in modules:
+                modules.append(candidate)
+            reasons.append(path)
+    targets = []
+    for module in modules:
+        bounded = PUSH_HEAVY_SCRIPT_TEST_TARGETS.get(module, (module,))
+        for target in bounded:
+            if target not in targets:
+                targets.append(target)
+    return targets, reasons
+
+
 def _push_python_command(root, paths, fallback):
     prefix = _ruff_prefix(root)
     if fallback or any(
@@ -607,7 +693,7 @@ def _push_python_command(root, paths, fallback):
     py_files = [
         path
         for path in paths
-        if path.startswith(("scripts/", "tests/"))
+        if path.startswith(("scripts/", "tests/", "clients/nsh/scripts/"))
         and path.endswith((".py", ".pyi"))
         and (root / path).is_file()
     ]
@@ -634,7 +720,7 @@ def add_push_tests(root, plan):
     fallback = _is_push_fallback(plan)
     existing_ids = {item["id"] for item in plan["items"]}
 
-    def append_local(check_id, command, reasons):
+    def append_local(check_id, command, reasons, requires=("python3",)):
         if check_id in existing_ids:
             return
         existing_ids.add(check_id)
@@ -645,7 +731,7 @@ def add_push_tests(root, plan):
                 phase="push",
                 group="local",
                 dependsOn=[],
-                requires=["python3"],
+                requires=list(requires),
                 platforms=["darwin", "linux"],
                 reasons=reasons,
             )
@@ -659,10 +745,32 @@ def add_push_tests(root, plan):
         py_reasons = [
             path
             for path in paths
-            if path.startswith(("scripts/", "tests/"))
+            if path.startswith(("scripts/", "tests/", "clients/nsh/scripts/"))
             or Path(path).name in {"pyproject.toml", "ruff.toml", ".ruff.toml"}
         ] or paths
         append_local("push-python-static", py_cmd, py_reasons)
+    script_targets, script_reasons = _push_script_unit_targets(root, paths, fallback)
+    if script_targets:
+        append_local(
+            "push-script-unit",
+            ["python3", "-m", "unittest", *script_targets],
+            script_reasons,
+        )
+    nsh_ts_reasons = [path for path in paths if _is_nsh_ts_path(path)]
+    if nsh_ts_reasons:
+        # 本地 pre-push 仅跑零编译 tsc --noEmit + 声明卫生（~3.4s），将 ~14s 的反例夹具套件留给 CI make nsh-typecheck。
+        append_local(
+            "push-nsh-typecheck",
+            ["python3", "scripts/sync-nsh-types.py", "--typecheck"],
+            nsh_ts_reasons,
+            requires=("python3", "node-24.22.1"),
+        )
+        append_local(
+            "push-nsh-lint",
+            ["npm", "--prefix", "clients/nsh", "run", "lint"],
+            nsh_ts_reasons,
+            requires=("node-24.22.1",),
+        )
     host_proto_reasons = [
         path
         for path in paths
@@ -831,8 +939,11 @@ def _push_item_selected(item, paths, fallback):
         "push-public-hygiene",
         "push-references",
         "push-python-static",
+        "push-script-unit",
         "push-host-protocol-gen",
         "push-management-contracts-gen",
+        "push-nsh-typecheck",
+        "push-nsh-lint",
         "gate-delta",
         "oracle-escalation",
     }:
@@ -1089,8 +1200,18 @@ def check_input(name, path, crates):
         return _needs_push_nsh_version([path], False)
     if name == "push-python-static":
         return filename in RUFF_OR_IGNORE_CONFIG_FILES or (
-            path.startswith(("scripts/", "tests/")) and path.endswith((".py", ".pyi"))
+            path.startswith(("scripts/", "tests/", "clients/nsh/scripts/"))
+            and path.endswith((".py", ".pyi"))
         )
+    if name == "push-script-unit":
+        return path.startswith(("scripts/", "clients/nsh/scripts/"))
+    if name == "push-nsh-typecheck":
+        return (
+            path.startswith(ci_scope.NSH_TYPECHECK_PREFIXES)
+            or path in ci_scope.NSH_TYPECHECK_EXACT_PATHS
+        )
+    if name == "push-nsh-lint":
+        return path.startswith("clients/nsh/")
     if name == "architecture-boundary":
         return (
             cargo
@@ -1265,7 +1386,9 @@ class ShadowReceipts:
             if filename in RUFF_OR_IGNORE_CONFIG_FILES:
                 return True
             if self._plan_fallback:
-                return path.startswith(("scripts/", "tests/")) and path.endswith((".py", ".pyi"))
+                return path.startswith(
+                    ("scripts/", "tests/", "clients/nsh/scripts/")
+                ) and path.endswith((".py", ".pyi"))
             return path in self._plan_paths
         return check_input(name, path, crates)
 

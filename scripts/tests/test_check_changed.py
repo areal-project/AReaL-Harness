@@ -2157,7 +2157,13 @@ class ChangedChecks(unittest.TestCase):
             (
                 "nsh-app-shell",
                 ["clients/nsh/app-shell/AppShell.tsx"],
-                {"push-public-hygiene", "architecture-boundary", "nsh-version"},
+                {
+                    "push-public-hygiene",
+                    "architecture-boundary",
+                    "nsh-version",
+                    "push-nsh-typecheck",
+                    "push-nsh-lint",
+                },
             ),
             (
                 "gui-renderer",
@@ -2171,6 +2177,7 @@ class ChangedChecks(unittest.TestCase):
                     "push-public-hygiene",
                     "push-references",
                     "push-python-static",
+                    "push-script-unit",
                     "workflow",
                     "journey-registry",
                 },
@@ -2220,6 +2227,86 @@ class ChangedChecks(unittest.TestCase):
             }
             <= proto_full
         )
+
+    def test_push_option_a_selects_targeted_script_tests_nsh_checks_and_zero_cargo(self):
+        # 1. scripts/*.py 与 scripts/tests/test_*.py 仅触发对应快速 unittest（重型套件收敛为快速子集），不扩散到无关套件或 cargo。
+        local_cargo = self.push(["scripts/local-cargo.py"])
+        self.assertIn("push-python-static", local_cargo)
+        self.assertIn("push-script-unit", local_cargo)
+        self.assertEqual(
+            local_cargo["push-script-unit"]["command"],
+            ["python3", "-m", "unittest", "scripts.tests.test_local_cargo"],
+        )
+        self.assertFalse(any("cargo" in item["command"] for item in local_cargo.values()))
+
+        check_changed = self.push(["scripts/check-changed.py"])
+        self.assertIn("push-python-static", check_changed)
+        self.assertIn("push-script-unit", check_changed)
+        self.assertEqual(
+            check_changed["push-script-unit"]["command"],
+            [
+                "python3",
+                "-m",
+                "unittest",
+                *checks.PUSH_HEAVY_SCRIPT_TEST_TARGETS["scripts.tests.test_check_changed"],
+            ],
+        )
+        self.assertNotIn(
+            "scripts.tests.test_ci_contracts", check_changed["push-script-unit"]["command"]
+        )
+        self.assertFalse(any("cargo" in item["command"] for item in check_changed.values()))
+
+        git_hooks = self.push(["scripts/git-hooks.py"])
+        self.assertIn("push-script-unit", git_hooks)
+        self.assertEqual(
+            git_hooks["push-script-unit"]["command"],
+            [
+                "python3",
+                "-m",
+                "unittest",
+                *checks.PUSH_HEAVY_SCRIPT_TEST_TARGETS["scripts.tests.test_git_hooks"],
+            ],
+        )
+
+        # 重型套件（如 test_make.py / test_ci_contracts.py）在 push 阶段跳过，不拉起 cargo/make。
+        heavy_test = self.push(["scripts/tests/test_make.py"])
+        self.assertIn("push-python-static", heavy_test)
+        self.assertNotIn("push-script-unit", heavy_test)
+
+        # 2. clients/nsh/**/*.ts(x) 触发零编译 push-nsh-typecheck (tsc --noEmit) 与 push-nsh-lint，不触发 nsh smoke / cargo。
+        for nsh_path in (
+            "clients/nsh/app-shell/AppShell.tsx",
+            "clients/nsh/shared/domainTransport.ts",
+        ):
+            with self.subTest(nsh_path=nsh_path):
+                nsh = self.push([nsh_path])
+                self.assertIn("push-nsh-typecheck", nsh)
+                self.assertEqual(
+                    nsh["push-nsh-typecheck"]["command"],
+                    ["python3", "scripts/sync-nsh-types.py", "--typecheck"],
+                )
+                self.assertIn("push-nsh-lint", nsh)
+                self.assertEqual(
+                    nsh["push-nsh-lint"]["command"],
+                    ["npm", "--prefix", "clients/nsh", "run", "lint"],
+                )
+                self.assertNotIn("nsh-typecheck", nsh)
+                self.assertNotIn("push-smoke:nsh", nsh)
+                self.assertFalse(any("cargo" in item["command"] for item in nsh.values()))
+
+        # 非 .ts/.tsx 的 NSH 文本/文档改动不触发 push-nsh-typecheck 或 push-nsh-lint。
+        nsh_doc = self.push(["clients/nsh/README.md"])
+        self.assertNotIn("push-nsh-typecheck", nsh_doc)
+        self.assertNotIn("push-nsh-lint", nsh_doc)
+
+        # 3. core/host/tests/fixture.rs 仍保持零 cargo 且零 desktop-ipc-freeze。
+        host_fixture = self.push(["core/host/tests/fixture.rs"])
+        self.assertNotIn("desktop-ipc-freeze", host_fixture)
+        self.assertNotIn("push-nsh-typecheck", host_fixture)
+        self.assertNotIn("push-nsh-lint", host_fixture)
+        self.assertNotIn("push-script-unit", host_fixture)
+        self.assertFalse(any("cargo" in item["command"] for item in host_fixture.values()))
+        self.assertFalse(any(name.startswith("push-test:") for name in host_fixture))
 
 
 if __name__ == "__main__":
