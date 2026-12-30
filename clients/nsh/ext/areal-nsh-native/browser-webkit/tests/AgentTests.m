@@ -22,10 +22,12 @@ static NSDictionary *run(NSString *op, NSDictionary *params) {
     fprintf(stderr,"%s %s %s commit=%d\n",op.UTF8String,[result[@"phase"] UTF8String],[result[@"code"] UTF8String],[result[@"navigationCommitted"] boolValue]);
     return result;
 }
-static void eval(NSString *script) {
+static id eval(NSString *script) {
     __block BOOL done = NO;
-    [slot.web evaluateJavaScript:script completionHandler:^(id value, NSError *error){ if(error) NSLog(@"%@",error); assert(!error); done=YES; }];
+    __block id result;
+    [slot.web evaluateJavaScript:script completionHandler:^(id value, NSError *error){ if(error) NSLog(@"%@",error); assert(!error); result=value; done=YES; }];
     waitUntil(^BOOL{return done;});
+    return result;
 }
 static void pickButton(WKWebView *web, NSWindow *window) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/4),dispatch_get_main_queue(),^{
@@ -107,6 +109,26 @@ int main(int argc,char **argv){
         parent.hidden=NO; [web setNeedsDisplay:YES]; [window display];
         NSDate *d=[NSDate dateWithTimeIntervalSinceNow:0.3]; waitUntil(^BOOL{return d.timeIntervalSinceNow<0;}); eval(@"if(document.hidden)throw Error()"); NSDictionary *png=run(@"capture",@{});
         assertMasked(png);
+        eval(@"window.interrupted=false; window.blocker=new MutationObserver(()=>{if(otp.style.filter==='brightness(0)'){blocker.disconnect();interrupted=true;location.href='https://outside.invalid/'}});blocker.observe(otp,{attributes:true})");
+        NSDictionary *interrupted=run(@"capture",@{});
+        assert([eval(@"interrupted") boolValue]);
+        assert([interrupted[@"phase"] isEqual:@"refused_not_sent"] && !interrupted[@"png"]);
+        eval(@"if(document.querySelector('[style*=brightness]'))throw Error('capture blackout leaked')");
+        assertMasked(run(@"capture",@{}));
+
+        eval(@"window.trustedClicks=0;document.querySelector('button').onclick=e=>{if(e.isTrusted)trustedClicks++};void 0");
+        __block NSDictionary *cancelled;
+        [slot performAgent:@{@"op":@"pick",@"origin":slot.origin,@"docEpoch":@(slot.docEpoch)}
+            reply:^(NSDictionary *reply){cancelled=reply;}];
+        // Cross the WebContent queue so the trusted-click listener has been installed.
+        eval(@"void 0");
+        assert(slot.agentReply && !cancelled);
+        [slot abortAgent];
+        assert([cancelled[@"phase"] isEqual:@"refused_not_sent"] && !cancelled[@"png"]);
+        pickButton(web,window);
+        waitUntil(^BOOL{return [eval(@"trustedClicks===1") boolValue];});
+        eval(@"if(document.querySelector('[style*=brightness]'))throw Error('pick blackout leaked')");
+        assertMasked(run(@"capture",@{}));
         pickButton(web,window);
         NSDictionary *picked=run(@"pick",@{});
         assertMasked(picked);

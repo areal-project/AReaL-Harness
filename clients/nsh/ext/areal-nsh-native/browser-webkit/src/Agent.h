@@ -36,10 +36,13 @@
     _dialogPolicy = nil; _dispatched = NO; _expectNavigation = NO; _navigationCommitted = NO;
     reply(out);
 }
+- (void)unlockBlackout:(NSDictionary *)cmd {
+    [self world:@{@"op":@"unlock",@"token":cmd[@"token"]} done:^(__unused NSDictionary *ignored){}];
+}
 - (void)abortAgent {
     if (!_agentReply) return;
     if ([_agent[@"op"] isEqual:@"capture"] || [_agent[@"op"] isEqual:@"pick"]) {
-        [self world:@{@"op":@"unlock"} done:^(__unused NSDictionary *ignored){}];
+        [self unlockBlackout:_agent];
         [self settle:@{@"phase":@"refused_not_sent",@"code":@"CAPTURE_PRIVACY_UNVERIFIED"}];
     } else {
         [self invalidateDocument];
@@ -47,7 +50,9 @@
     }
 }
 - (void)blockedTransition {
-    if (_agentReply) {
+    if ([_agent[@"op"] isEqual:@"capture"] || [_agent[@"op"] isEqual:@"pick"]) {
+        [self abortAgent];
+    } else if (_agentReply) {
         [self invalidateDocument];
         [self settle:@{@"phase":@"failed_after_dispatch",@"code":@"CROSS_ORIGIN_TRANSITION_BLOCKED",
                        @"navigationCommitted":@NO,@"provisionalFailure":@YES}];
@@ -59,16 +64,16 @@
         if (self.agent == cmd) [self settle:@{@"phase":@"refused_not_sent",@"code":@"CAPTURE_PRIVACY_UNVERIFIED"}];
     };
     [self world:cmd done:^(NSDictionary *pre) {
-        if (self.agent != cmd) return;
+        if (self.agent != cmd) { [self unlockBlackout:cmd]; return; }
         if (!pre || epoch != self.docEpoch || !self.shown) {
-            [self world:@{@"op":@"unlock"} done:refused]; return;
+            [self world:@{@"op":@"unlock",@"token":cmd[@"token"]} done:refused]; return;
         }
         WKSnapshotConfiguration *cfg = [WKSnapshotConfiguration new];
         cfg.afterScreenUpdates = YES;
         [self.web takeSnapshotWithConfiguration:cfg completionHandler:^(NSImage *image,NSError *error) {
-            if (self.agent != cmd) return;
-            [self world:@{@"op":@"unlock"} done:^(NSDictionary *post) {
-                if (self.agent != cmd) return;
+            if (self.agent != cmd) { [self unlockBlackout:cmd]; return; }
+            [self world:@{@"op":@"unlock",@"token":cmd[@"token"]} done:^(NSDictionary *post) {
+                if (self.agent != cmd) { [self unlockBlackout:cmd]; return; }
                 if (error || !post || !image || self.docEpoch != epoch || !self.shown) { refused(nil); return; }
                 CGImageRef source = [image CGImageForProposedRect:NULL context:nil hints:nil];
                 if (!source) { refused(nil); return; }
@@ -110,6 +115,12 @@
     if ([_web.window.firstResponder respondsToSelector:@selector(hasMarkedText)] &&
         [(id<NSTextInputClient>)_web.window.firstResponder hasMarkedText]) {
         reply(@{@"phase":@"refused_not_sent",@"code":@"USER_COMPOSING"}); return;
+    }
+    if ([op isEqual:@"capture"] || [op isEqual:@"pick"]) {
+        // A late completion can only release its own mask, never its successor's.
+        NSMutableDictionary *request = [cmd mutableCopy];
+        request[@"token"] = NSUUID.UUID.UUIDString;
+        cmd = request;
     }
     _agent = cmd; _agentReply = reply;
     __weak ARealBrowserSlot *weak = self;
