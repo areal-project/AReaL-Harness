@@ -284,6 +284,7 @@ type SharedDraftSession = {
   revision: number;
   phase: DraftPhase;
   preview?: FirstMessagePreview;
+  pendingFirstMessage?: FirstMessagePreview;
   created?: { projectId: string; threadId: string };
   first?: Composer;
   submitting: boolean;
@@ -522,22 +523,24 @@ export class DraftComposer {
       threadId: result.threadId,
       projectId: receipt?.executionProjectId || this.project.projectId,
     };
-    if (!this.shared.submitting) this.shared.phase = "created";
+    // 同一创建回执已包含首发。先结算原修订，再允许订阅者认领下一份草稿。
+    const first = this.shared.pendingFirstMessage;
+    if (first && first.requestId === result.commandId) {
+      this.shared.pendingFirstMessage = undefined;
+      this.settleFirstSend(first.draftRevision, first);
+    } else if (!this.shared.submitting) this.shared.phase = "created";
     this.persistShared();
     return this.shared.created;
   }
 
   // 订阅者可同步认领并释放共享态，故仅修改数据，由调用方在解锁后一次性发布。
-  private settleFirstSend(revision?: number) {
-    const { preview, created } = this.shared;
+  private settleFirstSend(revision?: number, preview = this.shared.preview) {
+    const { created } = this.shared;
     if (preview && created && preview.draftRevision === revision && !this.shared.draft.goal) {
       sentPreviews.set(scopeKey(this.host, created, created.threadId), preview);
     }
-    if (this.shared.revision !== revision) {
-      this.shared.phase = "created";
-      return;
-    }
     this.shared.phase = "sent";
+    if (this.shared.revision !== revision) return;
     this.shared.draft = {
       ...this.shared.draft,
       text: "",
@@ -553,6 +556,7 @@ export class DraftComposer {
     if (this.disposed || this.shared.submitting || this.phase !== "unknown" ||
         this.created || this.hasPendingFirstSend || this.tree.requestId || this.tree.cancelCommandId ||
         !this.submissions.dismissCreation(commandId)) return;
+    this.shared.pendingFirstMessage = undefined;
     this.shared.phase = "editing";
     this.shared.stopped = false;
     this.persistShared();
@@ -684,6 +688,9 @@ export class DraftComposer {
       revision = this.shared.revision;
     const submitText = options?.preserveText && !draft.pastedBlocks?.length ? draft.text : composeDraftText(draft);
     const params = creationParams(draft, catalog, this.tree.selection);
+    // 与 Electron 一致，附件依赖已建线程的上传授权，目标也有独立的控制回执。
+    const firstMessage = !params.worktree && !draft.goal && !draft.files?.length && !draft.attachments?.length && submitText.trim()
+      ? { text: submitText } : undefined;
     this.shared.submitting = true;
     this.shared.phase = "creating";
     this.persistShared();
@@ -693,6 +700,7 @@ export class DraftComposer {
         { method: "session.create", draftRevision: revision, worktree: !!params.worktree },
         (commandId) => {
           this.shared.preview = firstMessagePreview(commandId, revision, submitText, draft);
+          this.shared.pendingFirstMessage = firstMessage ? this.shared.preview : undefined;
           if (params.worktree) {
             trackedWorktreeId = commandId;
             this.tree.track(commandId);
@@ -702,12 +710,14 @@ export class DraftComposer {
             projectId: this.project.projectId,
             serviceGeneration: this.project.serviceGeneration,
             ...params,
+            ...(firstMessage && { firstMessage }),
             requestId: commandId,
             commandId,
           });
         },
       );
       const { threadId, projectId } = this.accept(result);
+      if (firstMessage) return result;
       if (this.disposed || this.shared.stopped || this.shared.revision !== revision) return;
       const generation =
         projectId === this.project.projectId

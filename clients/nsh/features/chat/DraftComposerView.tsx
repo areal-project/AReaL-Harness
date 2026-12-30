@@ -236,7 +236,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     target: { projectId: string; threadId: string },
     preserveDraft: boolean,
   ) => {
-    const base = preserveDraft ? ctrl.pendingHandoff() : undefined;
+    const base = ctrl.pendingHandoff();
+    preserveDraft ||= Boolean(base);
     const textWithChips = preserveDraft
       ? composeFinalMessageText(base?.text ?? ctrl.draft.text, [], chips())
       : "";

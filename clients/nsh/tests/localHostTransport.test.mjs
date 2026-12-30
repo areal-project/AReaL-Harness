@@ -13,7 +13,7 @@ const hooks = registerHooks({
   resolve(name, context, next) {
     if (name === "areal-nsh-native" || name === "websocket" || name === "nsh") {
       const source =
-        "export class SessionBridge { static confirmSurfaceParent() { return true; } static releaseNativeParent() {} static async localSettings() { throw Error(this.failure); } sendReceipt() { return '{}'; } } export const connect = undefined, signal = value => () => value";
+        "export class SessionBridge { static confirmSurfaceParent() { return true; } static releaseNativeParent() {} static async localSettings() { throw Error(this.failure); } sendReceipt() { return '{}'; } } export const Storage = {}, connect = undefined, signal = value => () => value";
       return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(source) };
     }
     return next(name.startsWith(".") && !name.endsWith(".ts") ? name + ".ts" : name, context);
@@ -29,6 +29,7 @@ const { windowChannel } = await import("../features/terminal/windowChannel");
 const { Session } = await import("../features/terminal/session");
 const { localizedStatus } = await import("../shared/i18n");
 const { SessionBridge } = await import("areal-nsh-native");
+const { DraftComposer } = await import("../features/chat/composer/draft");
 hooks.deregister();
 
 const context = {
@@ -214,6 +215,41 @@ function checkFrame(frame, method) {
   assert.ok(validate(request), ajv.errorsText(validate.errors));
   assert.ok(request.commandId);
 }
+
+test("draft firstMessage is a single schema-valid create and hands off only subsequent input", async t => {
+  let finish;
+  const received = Promise.withResolvers();
+  const { host, frames } = await transport(t, {}, undefined, hello, undefined, undefined, frame => {
+    if (frame.method === "shell.subscribe") return { ...connection, subscriptionId: "shell", snapshot: { projects: [context] } };
+    if (frame.method !== "session.create") return;
+    return new Promise(resolve => {
+      finish = () => resolve({ commandId: frame.commandId, method: frame.method,
+        admissionState: "accepted", submissionUnknown: false, threadId: "new-thread",
+        target: { requestId: frame.commandId, projectId: context.projectId } });
+      received.resolve();
+    });
+  });
+  const model = { providerId: "provider", modelId: "model" };
+  const draft = new DraftComposer(host, context, "/root");
+  draft.change({ text: "first", model, permission: "autoReview", effort: "high" });
+  const sending = draft.submit({ ...context, features: { permissionPresets: true },
+    models: [{ ...model, available: true, reasoningEffortOptions: ["high"] }] });
+  await Promise.race([sending, received.promise]);
+  assert.equal(draft.editor.text, "");
+  draft.change({ text: "second" });
+  finish();
+  await sending;
+  assert.equal(frames.length, 1);
+  checkFrame(frames[0], "session.create");
+  const { params, commandId } = frames[0];
+  assert.equal(params.requestId, commandId);
+  assert.deepEqual(params.firstMessage, { text: "first" });
+  assert.deepEqual(params.model, model);
+  assert.equal(params.parameters.reasoningEffort, "high");
+  assert.equal(params.options.permissionPreset, "autoReview");
+  assert.deepEqual(draft.pendingHandoff(), { text: "second" });
+  assert.equal(draft.canHandoff, true);
+});
 
 test("shell create carries the supplied generation before opening a thread", async (t) => {
   const { host, frames } = await transport(t);

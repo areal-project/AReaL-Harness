@@ -416,9 +416,11 @@ test("[R1 P1-1] DraftComposer preserves created target, first-send UNKNOWN lock,
     },
   });
 
-  // 场景 A：创建在途卸载后成功 -> 重挂载的新实例必须看到 created 与原草稿，绝不再建第二线程
+  // 附件需要创建后再发送，创建在途卸载不能清除尚未发送的原稿。
   const firstInst = new DraftComposer(host, project, "/root");
-  firstInst.change({ text: "initial draft text" });
+  firstInst.change({ text: "initial draft text", attachments: [
+    { type: "file", name: "a.txt", mimeType: "text/plain", url: "areal://blob/" + "a".repeat(64) },
+  ] });
   const pendingCreate = firstInst.submit(projectCatalog);
   firstInst.dispose();
   finishCreate();
@@ -988,7 +990,9 @@ test("[R2 P1-1] DraftComposer first-send completes after unmount: remounted view
   });
 
   const d1 = new DraftComposer(host, proj, "/root");
-  d1.change({ text: "hello first" });
+  d1.change({ text: "hello first", attachments: [
+    { type: "file", name: "a.txt", mimeType: "text/plain", url: "areal://blob/" + "a".repeat(64) },
+  ] });
   const pendingSubmit = d1.submit({ ...catalog, projectId: proj.projectId });
   await new Promise((r) => setTimeout(r, 10));
   // 首发在途时卸载旧视图
