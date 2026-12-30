@@ -148,6 +148,25 @@ test("trajectory exposes turn, request and record inspectors, timestamps and ric
     await app.press("id:trace.close");
     await app.waitFor("Closed");
 });
+test("trajectory retains nested JSON expansion and Wrap lines across live ticks and polling", async () => {
+    const app = await workspace("live");
+    await app.waitFor(tool);
+    await app.press(tool);
+    await app.press("id:trace.tab.payload");
+    const wrap = "id:trace.wrap";
+    expect(app.accessibility(wrap)?.selected).toBe(true);
+    await app.press(wrap);
+    await app.press("id:trace.json.node.2.env");
+    const state = () => [app.accessibility(wrap)?.selected, app.texts().join(" ").includes("live-value")];
+    expect(state()).toEqual([false, true]);
+    const queue = () => app.texts().find((text) => text.includes("Verify artifacts"));
+    const before = queue();
+    await app.wait(1200);
+    expect(queue() !== before).toBe(true);
+    expect(state()).toEqual([false, true]);
+    await app.waitFor("Reads 2 · Results 0");
+    expect(state()).toEqual([false, true]);
+});
 test("trajectory fetches original tool bytes only on demand and filters lines for main and worker", async () => {
     const app = await workspace("original");
     await app.waitFor(tool);
