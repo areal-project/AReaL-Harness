@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import runpy
 from pathlib import Path
 import subprocess
@@ -340,7 +341,7 @@ class CachePruningTests(unittest.TestCase):
             entry(2, "sccache-v1-Linux-X64-old", 2000),
             entry(3, "sccache-v1-Linux-X64-new", 2000),
             entry(4, "sccache-v1-macOS-ARM64-new", 1600),
-            entry(5, "nsh-sccache-Linux-X64-lock", 1200),
+            entry(5, "nsh-sccache-Linux-X64-lock", 200),
             entry(6, "node-cache-Linux-x64-pnpm-lock", 500),
             entry(7, "gui-deps-macOS-ARM64-lock", 500),
             entry(8, "core-prebuilt-v2-Linux-X64-current", 100),
@@ -405,8 +406,34 @@ class CachePruningTests(unittest.TestCase):
         self.assertTrue(result["truncated"])
         self.assertEqual(result["totalBytesAfter"], 100 * (len(caches) - tools.MAX_CACHE_DELETIONS))
 
+    def _configured_ci_sccache_sizes_mib(self) -> tuple[int, int]:
+        """从 .github/workflows/ci.yml 直接读取实际配置的 Linux 与 macOS sccache 上限（MiB）。"""
+        ci_text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        job_blocks: dict[str, str] = {}
+        matches = list(re.finditer(r"^  ([a-z0-9-]+):\n", ci_text, re.MULTILINE))
+        for idx, match in enumerate(matches):
+            start = match.end()
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(ci_text)
+            job_blocks[match.group(1)] = ci_text[start:end]
+
+        def parse_job_mib(job_name: str) -> int:
+            block = job_blocks[job_name]
+            found = re.findall(r"SCCACHE_CACHE_SIZE=(\d+)([MG])\b", block)
+            self.assertEqual(
+                len(found), 1, f"{job_name} expected 1 SCCACHE_CACHE_SIZE, got {found}"
+            )
+            value, unit = found[0]
+            return int(value) * (1024 if unit == "G" else 1)
+
+        linux_mib = parse_job_mib("linux-nextest-build")
+        for job_name in ("linux-rust-build", "linux-native-schema-build"):
+            self.assertEqual(parse_job_mib(job_name), linux_mib, job_name)
+        macos_mib = parse_job_mib("native-macos")
+        return linux_mib, macos_mib
+
     def test_next_pair_of_full_sccache_saves_fits_before_post_save_pruning(self):
         mib = 1024**2
+        linux_mib, macos_mib = self._configured_ci_sccache_sizes_mib()
         entries = [
             self._entry(1, "gui-deps-macOS-ARM64-current", 400 * mib, "2026-04-01T00:00:00Z"),
             self._entry(2, "node-cache-Linux-current", 250 * mib, "2026-04-01T00:00:00Z"),
@@ -418,8 +445,8 @@ class CachePruningTests(unittest.TestCase):
         for day in range(1, 6):
             for offset, (prefix, size) in enumerate(
                 [
-                    ("sccache-v1-Linux-X64-", 2000),
-                    ("sccache-v1-macOS-ARM64-", 1600),
+                    ("sccache-v1-Linux-X64-", linux_mib),
+                    ("sccache-v1-macOS-ARM64-", macos_mib),
                     ("core-prebuilt-v2-Linux-X64-", 80),
                     ("core-prebuilt-v1-macOS-ARM64-", 90),
                 ]
@@ -434,9 +461,53 @@ class CachePruningTests(unittest.TestCase):
                 )
             plan = tools.plan_cache_pruning(entries)
             self.assertLess(plan["totalBytesBefore"], 10 * 1024**3, day)
+            self.assertGreaterEqual(10 * 1024**3 - plan["totalBytesBefore"], 500 * mib, day)
             self.assertLess(plan["totalBytesAfter"], tools.DEFAULT_MAX_CACHE_BYTES)
             deleted = {x["id"] for x in plan["toDelete"]}
             self.assertTrue(deleted.isdisjoint({1, 2, *range(day * 100, day * 100 + 4)}))
+            entries = [x for x in entries if x["id"] not in deleted]
+
+    def test_paired_sccache_and_clippy_cycles_stay_under_budget_with_pruning(self):
+        mib = 1024**2
+        linux_mib, macos_mib = self._configured_ci_sccache_sizes_mib()
+        entries = [
+            self._entry(1, "gui-deps-macOS-ARM64-current", 400 * mib, "2026-04-01T00:00:00Z"),
+            self._entry(2, "node-cache-Linux-current", 250 * mib, "2026-04-01T00:00:00Z"),
+            self._entry(3, "pnpm-Linux-X64-lock1", 300 * mib, "2026-04-01T00:00:00Z"),
+        ]
+        for day in range(1, 6):
+            for offset, (prefix, size) in enumerate(
+                [
+                    ("sccache-v1-Linux-X64-lock1-d", linux_mib),
+                    ("sccache-v1-macOS-ARM64-lock1-d", macos_mib),
+                    ("clippy-target-v1-Linux-X64-lock1-d", 400),
+                    ("core-prebuilt-v2-Linux-X64-sha", 80),
+                    ("core-prebuilt-v1-macOS-ARM64-sha", 90),
+                ]
+            ):
+                entries.append(
+                    self._entry(
+                        100 * day + offset,
+                        f"{prefix}{day}",
+                        size * mib,
+                        f"2026-04-0{day}T12:00:00Z",
+                    )
+                )
+            if day >= 2:
+                entries.append(
+                    self._entry(
+                        2000 + day,
+                        f"buildkit-blob-1-sha256:d{day}",
+                        300 * mib,
+                        f"2026-04-0{day}T12:00:00Z",
+                    )
+                )
+            plan = tools.plan_cache_pruning(entries)
+            self.assertLess(plan["totalBytesBefore"], 10 * 1024**3, day)
+            self.assertLess(plan["totalBytesAfter"], tools.DEFAULT_MAX_CACHE_BYTES, day)
+            deleted = {x["id"] for x in plan["toDelete"]}
+            # 最新一代 Linux/macOS sccache、clippy、双平台 Core 与常驻依赖缓存必须始终保留。
+            self.assertTrue(deleted.isdisjoint({1, 2, 3, *range(day * 100, day * 100 + 5)}))
             entries = [x for x in entries if x["id"] not in deleted]
 
     def test_page_limit_aborts_before_deletion(self):
@@ -751,6 +822,221 @@ class NextestPartitionVerificationTests(unittest.TestCase):
                 ["areal-engine::unit::t2"],
             )
 
+    def test_parallel_build_nextest_archives_workspace_and_scoped_and_catches_parity_errors(self):
+        import threading
+
+        scope = runpy.run_path(str(ROOT / "scripts/ci-scope.py"))
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+
+        # 1. 全工作区模式：构建 3 份归档并并行运行 10 条 cargo nextest list，验证严格 disjoint-union。
+        full_plan = scope["build_plan"](
+            ["core/protocol/src/lib.rs"], {"baseRevision": "base"}, manifest, trusted_pr=False
+        )
+        full_plan["planHash"] = scope["canonical_plan_hash"](full_plan)
+
+        with tempfile.TemporaryDirectory(prefix="areal-nextest-full-") as tmp_str:
+            tmp = Path(tmp_str)
+            plan_path = tmp / "plan.json"
+            plan_path.write_text(json.dumps(full_plan), encoding="utf-8")
+            out_dir = tmp / "out"
+
+            archive_cmds: list[list[str]] = []
+            list_cmds: list[list[str]] = []
+            active_lists = 0
+            peak_lists = 0
+            lock = threading.Lock()
+            barrier = threading.Barrier(2, timeout=2.0)
+
+            engine_cases = {f"e{i}": {"filter-match": {"status": "matches"}} for i in range(1, 5)}
+            host_cases = {f"h{i}": {"filter-match": {"status": "matches"}} for i in range(1, 3)}
+            runtime_cases = {"r1": {"filter-match": {"status": "matches"}}}
+
+            def full_runner(cmd, **kwargs):
+                nonlocal active_lists, peak_lists
+                if cmd[:3] == ["cargo", "nextest", "archive"]:
+                    archive_cmds.append(list(cmd))
+                    target = Path(cmd[cmd.index("--archive-file") + 1])
+                    target.write_bytes(b"zst:" + target.name.encode())
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
+                if cmd[:3] == ["cargo", "nextest", "list"]:
+                    with lock:
+                        list_cmds.append(list(cmd))
+                        active_lists += 1
+                        peak_lists = max(peak_lists, active_lists)
+                    try:
+                        barrier.wait()
+                    except threading.BrokenBarrierError:
+                        pass
+                    try:
+                        if "--archive-file" not in cmd:
+                            payload = self._nextest_payload(
+                                {
+                                    "areal-engine::unit": engine_cases,
+                                    "areal-host::unit": host_cases,
+                                    "areal-runtime::unit": runtime_cases,
+                                }
+                            )
+                        else:
+                            archive_name = Path(cmd[cmd.index("--archive-file") + 1]).name
+                            part = (
+                                cmd[cmd.index("--partition") + 1] if "--partition" in cmd else None
+                            )
+                            if archive_name == "engine-tests.tar.zst":
+                                if part is None:
+                                    payload = self._nextest_payload(
+                                        {"areal-engine::unit": engine_cases}
+                                    )
+                                else:
+                                    idx = part.split(":")[1].split("/")[0]
+                                    payload = self._nextest_payload(
+                                        {
+                                            "areal-engine::unit": {
+                                                f"e{idx}": {"filter-match": {"status": "matches"}}
+                                            }
+                                        }
+                                    )
+                            elif archive_name == "host-tests.tar.zst":
+                                if part is None:
+                                    payload = self._nextest_payload(
+                                        {"areal-host::unit": host_cases}
+                                    )
+                                else:
+                                    idx = part.split(":")[1].split("/")[0]
+                                    payload = self._nextest_payload(
+                                        {
+                                            "areal-host::unit": {
+                                                f"h{idx}": {"filter-match": {"status": "matches"}}
+                                            }
+                                        }
+                                    )
+                            else:
+                                payload = self._nextest_payload(
+                                    {"areal-runtime::unit": runtime_cases}
+                                )
+                        return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+                    finally:
+                        with lock:
+                            active_lists -= 1
+                raise AssertionError(f"unexpected command: {cmd}")
+
+            result = tools.build_nextest_archives(
+                plan_file=plan_path,
+                expected_plan_hash=full_plan["planHash"],
+                out_dir=out_dir,
+                root=ROOT,
+                max_workers=4,
+                runner=full_runner,
+            )
+            self.assertTrue(result["passed"])
+            self.assertEqual(result["mode"], "workspace")
+            self.assertTrue(result["workspaceBuilt"])
+            self.assertEqual(set(result["archives"]), {"engine", "host", "runtime"})
+            self.assertEqual(len(archive_cmds), 3)
+            self.assertTrue(all("--workspace" in cmd for cmd in archive_cmds))
+            self.assertEqual(len(list_cmds), 10)
+            self.assertGreaterEqual(peak_lists, 2)
+            self.assertTrue(result["parity"]["ok"])
+            self.assertEqual(set(result["parity"]["checks"]), {"engine", "host", "workspace"})
+
+        # 2. 窄范围 runtime-only 模式：仅构建 runtime-tests.tar.zst，不构建 engine/host，且传递显式 -p。
+        rt_plan = scope["build_plan"](
+            ["runtime/fs-helper/src/lib.rs"],
+            {"baseRevision": "base"},
+            manifest,
+            trusted_pr=True,
+            same_repo_pr=True,
+            rust_packages={"areal-runtime-fs"},
+        )
+        rt_plan["planHash"] = scope["canonical_plan_hash"](rt_plan)
+
+        with tempfile.TemporaryDirectory(prefix="areal-nextest-scoped-") as tmp_str:
+            tmp = Path(tmp_str)
+            plan_path = tmp / "plan.json"
+            plan_path.write_text(json.dumps(rt_plan), encoding="utf-8")
+            out_dir = tmp / "out"
+            seen_archive_cmds: list[list[str]] = []
+
+            def rt_runner(cmd, **kwargs):
+                if cmd[:3] == ["cargo", "nextest", "archive"]:
+                    seen_archive_cmds.append(list(cmd))
+                    target = Path(cmd[cmd.index("--archive-file") + 1])
+                    target.write_bytes(b"zst:runtime-only")
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
+                if cmd[:3] == ["cargo", "nextest", "list"]:
+                    payload = self._nextest_payload(
+                        {
+                            "areal-runtime-fs::unit": {
+                                "fs_ok": {"filter-match": {"status": "matches"}}
+                            }
+                        }
+                    )
+                    return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+                raise AssertionError(f"unexpected command: {cmd}")
+
+            scoped_res = tools.build_nextest_archives(
+                plan_file=plan_path,
+                expected_plan_hash=rt_plan["planHash"],
+                out_dir=out_dir,
+                root=ROOT,
+                max_workers=2,
+                runner=rt_runner,
+            )
+            self.assertEqual(scoped_res["mode"], "scoped")
+            self.assertFalse(scoped_res["workspaceBuilt"])
+            self.assertEqual(set(scoped_res["archives"]), {"runtime"})
+            self.assertFalse((out_dir / "engine-tests.tar.zst").exists())
+            self.assertFalse((out_dir / "host-tests.tar.zst").exists())
+            self.assertEqual(len(seen_archive_cmds), 1)
+            self.assertNotIn("--workspace", seen_archive_cmds[0])
+            self.assertIn("-p", seen_archive_cmds[0])
+            self.assertIn("areal-runtime-fs", seen_archive_cmds[0])
+
+        # 3. 窄范围 clients/cli 模式（含 fault-matrix host）并行校验能拦截漏测与重复分片。
+        cli_plan = scope["build_plan"](
+            ["clients/cli/src/main.rs"],
+            {"baseRevision": "base"},
+            manifest,
+            trusted_pr=True,
+            same_repo_pr=True,
+            rust_packages={"areal-cli"},
+        )
+        cli_plan["planHash"] = scope["canonical_plan_hash"](cli_plan)
+        cli_nextest_plan = scope["nextest_build_plan"](cli_plan)
+        self.assertEqual(cli_nextest_plan["mode"], "scoped")
+        self.assertEqual(cli_nextest_plan["archives"], ["host"])
+        self.assertEqual(cli_nextest_plan["packages"], ["areal-host", "areal-cli"])
+
+        def cli_overlap_runner(cmd, **kwargs):
+            if "--partition" in cmd:
+                # 两个分片都返回 c1 且漏掉 c2，必须被并行校验拦截。
+                payload = self._nextest_payload(
+                    {"areal-cli::unit": {"c1": {"filter-match": {"status": "matches"}}}}
+                )
+            elif "kind(lib)" in " ".join(cmd):
+                payload = self._nextest_payload(
+                    {"areal-host::lib": {"fm1": {"filter-match": {"status": "matches"}}}}
+                )
+            else:
+                payload = self._nextest_payload(
+                    {
+                        "areal-cli::unit": {
+                            "c1": {"filter-match": {"status": "matches"}},
+                            "c2": {"filter-match": {"status": "matches"}},
+                        }
+                    }
+                )
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+
+        with self.assertRaisesRegex(ValueError, "nextest parity check .* failed"):
+            tools.verify_nextest_archives_parity(
+                nextest_plan=cli_nextest_plan,
+                archive_paths={"host": Path("target/ci/host-tests.tar.zst")},
+                cargo_scope_args=["--locked", "-p", "areal-host", "-p", "areal-cli"],
+                root=ROOT,
+                max_workers=4,
+                runner=cli_overlap_runner,
+            )
+
 
 class NativeTestStagingAndVerificationTests(unittest.TestCase):
     def test_stage_and_verify_native_tests_roundtrip_and_container_manifest_compat(self):
@@ -859,6 +1145,191 @@ class NativeTestStagingAndVerificationTests(unittest.TestCase):
                     manifest_path=bad_manifest,
                     dest_dir=tmp / "bad-dest",
                     expected_manifest_sha256=staged["manifestSha256"],
+                )
+
+    def test_split_default_workspace_reuse_and_feature_gated_native_tests_merge_roundtrip(self):
+        spec = importlib.util.spec_from_file_location(
+            "prepare_fast_container", ROOT / "scripts/prepare-fast-container.py"
+        )
+        assert spec is not None and spec.loader is not None
+        prepare_fast = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(prepare_fast)
+
+        with tempfile.TemporaryDirectory(prefix="areal-native-split-") as temporary:
+            tmp = Path(temporary)
+            bins_dir = tmp / "cargo-bins"
+            bins_dir.mkdir()
+            fake_bins = {}
+            for name in (
+                "workgroup-111",
+                "areal_runtime_exec_native-222",
+                "areal_runtime-333",
+                "provider_replay-444",
+                "side_workspace_read-555",
+                "unrelated_test-999",
+            ):
+                p = bins_dir / name
+                p.write_text(f"#!/bin/sh\necho {name}\n", encoding="utf-8")
+                p.chmod(0o755)
+                fake_bins[name] = p
+
+            default_cmds: list[list[str]] = []
+
+            def workspace_reuse_runner(cmd, **kwargs):
+                default_cmds.append(list(cmd))
+                lines = [
+                    {
+                        "reason": "compiler-artifact",
+                        "profile": {"test": True},
+                        "target": {"kind": ["test"], "name": "workgroup"},
+                        "manifest_path": str((ROOT / "core/engine/Cargo.toml").resolve()),
+                        "executable": str(fake_bins["workgroup-111"]),
+                    },
+                    {
+                        "reason": "compiler-artifact",
+                        "profile": {"test": True},
+                        "target": {"kind": ["test"], "name": "side_workspace_read"},
+                        "manifest_path": str((ROOT / "core/app-server/Cargo.toml").resolve()),
+                        "executable": str(fake_bins["side_workspace_read-555"]),
+                    },
+                    {
+                        "reason": "compiler-artifact",
+                        "profile": {"test": True},
+                        "target": {"kind": ["test"], "name": "integration"},
+                        "manifest_path": str((ROOT / "core/engine/Cargo.toml").resolve()),
+                        "executable": str(fake_bins["unrelated_test-999"]),
+                    },
+                ]
+                stdout = "\n".join(json.dumps(item) for item in lines)
+                return subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+            feature_cmds: list[list[str]] = []
+
+            def feature_runner(cmd, **kwargs):
+                feature_cmds.append(list(cmd))
+                if "areal-runtime-exec-native" in cmd:
+                    emitted = [
+                        fake_bins["areal_runtime_exec_native-222"],
+                        fake_bins["areal_runtime-333"],
+                    ]
+                elif "--test" in cmd and "provider_replay" in cmd:
+                    emitted = [fake_bins["provider_replay-444"]]
+                else:
+                    raise AssertionError(f"unexpected feature-gated cargo command: {cmd}")
+                stdout = "\n".join(
+                    json.dumps(
+                        {
+                            "reason": "compiler-artifact",
+                            "profile": {"test": True},
+                            "executable": str(path),
+                        }
+                    )
+                    for path in emitted
+                )
+                return subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+            default_archive = tmp / "linux-native-default-tests.tar.gz"
+            default_manifest = tmp / "native-default-tests-manifest.json"
+            staged_default = tools.stage_native_tests(
+                root=ROOT,
+                out_dir=tmp / "staged-default",
+                archive_out=default_archive,
+                manifest_out=default_manifest,
+                plan_hash="plan-split-1",
+                ci_run_id="9001",
+                group_set="default",
+                workspace_reuse=True,
+                runner=workspace_reuse_runner,
+            )
+            self.assertEqual(staged_default["groupSet"], "default")
+            self.assertTrue(staged_default["workspaceReuse"])
+            self.assertEqual(len(default_cmds), 1)
+            self.assertIn("--workspace", default_cmds[0])
+            self.assertEqual(staged_default["memberCount"], 3)
+
+            feature_archive = tmp / "linux-native-tests.tar.gz"
+            feature_manifest = tmp / "native-tests-manifest.json"
+            staged_feature = tools.stage_native_tests(
+                root=ROOT,
+                out_dir=tmp / "staged-feature",
+                archive_out=feature_archive,
+                manifest_out=feature_manifest,
+                plan_hash="plan-split-1",
+                ci_run_id="9001",
+                group_set="feature-gated",
+                runner=feature_runner,
+            )
+            self.assertEqual(staged_feature["groupSet"], "feature-gated")
+            self.assertEqual(len(feature_cmds), 2)
+            self.assertEqual(staged_feature["memberCount"], 4)
+
+            # feature-gated 禁止 workspace_reuse（防止把默认特性二进制误当特性门控产物）。
+            with self.assertRaisesRegex(ValueError, "workspace_reuse is only permitted"):
+                tools.stage_native_tests(
+                    root=ROOT,
+                    out_dir=tmp / "bad-reuse",
+                    archive_out=tmp / "bad.tar.gz",
+                    manifest_out=tmp / "bad.json",
+                    group_set="feature-gated",
+                    workspace_reuse=True,
+                    runner=feature_runner,
+                )
+
+            merged_dir = tmp / "merged"
+            verified = tools.verify_native_tests(
+                root=ROOT,
+                archive_path=feature_archive,
+                manifest_path=feature_manifest,
+                dest_dir=merged_dir,
+                expected_manifest_sha256=staged_feature["manifestSha256"],
+                group_set="feature-gated",
+                default_archive_path=default_archive,
+                default_manifest_path=default_manifest,
+                expected_default_manifest_sha256=staged_default["manifestSha256"],
+                expected_plan_hash="plan-split-1",
+                expected_ci_run_id="9001",
+            )
+            self.assertTrue(verified["passed"])
+            self.assertEqual(verified["memberCount"], 6)
+            self.assertTrue((merged_dir / "workgroup").is_file())
+            self.assertTrue((merged_dir / "provider_replay").is_file())
+            self.assertTrue((merged_dir / "side_workspace_read").is_file())
+
+            # 合并后的 container-manifest.json 与 prepare-fast-container.py 100% 兼容。
+            entries = prepare_fast.collect_prebuilt_test_entries(
+                merged_dir, merged_dir / "container-manifest.json"
+            )
+            self.assertEqual(
+                [group for group, _, _, _ in entries],
+                ["native-runtime", "native-runtime", "provider-replay", "side-workspace-read"],
+            )
+
+            # 互换 default 与 feature-gated 归档必须因 groupSet 校验失败而 fail-closed。
+            with self.assertRaisesRegex(ValueError, "groupSet mismatch"):
+                tools.verify_native_tests(
+                    root=ROOT,
+                    archive_path=default_archive,
+                    manifest_path=default_manifest,
+                    dest_dir=tmp / "wrong-set",
+                    expected_manifest_sha256=staged_default["manifestSha256"],
+                    group_set="feature-gated",
+                    default_archive_path=feature_archive,
+                    default_manifest_path=feature_manifest,
+                    expected_default_manifest_sha256=staged_feature["manifestSha256"],
+                )
+
+            # 篡改 default manifest 摘要必须 fail-closed。
+            with self.assertRaisesRegex(ValueError, "manifest SHA-256 mismatch"):
+                tools.verify_native_tests(
+                    root=ROOT,
+                    archive_path=feature_archive,
+                    manifest_path=feature_manifest,
+                    dest_dir=tmp / "bad-default-sha",
+                    expected_manifest_sha256=staged_feature["manifestSha256"],
+                    group_set="feature-gated",
+                    default_archive_path=default_archive,
+                    default_manifest_path=default_manifest,
+                    expected_default_manifest_sha256="0" * 64,
                 )
 
     def test_verify_linux_mold_unsets_rustc_wrapper(self):
@@ -987,7 +1458,14 @@ class ClippyTargetPruneTests(unittest.TestCase):
 
     def test_cli_imports_and_runs_help_without_tomllib(self):
         script_path = ROOT / "scripts/ci-rust-tools.py"
-        for argv in (["--help"], ["install", "--help"], ["verify-linux-mold", "--help"]):
+        for argv in (
+            ["--help"],
+            ["install", "--help"],
+            ["verify-linux-mold", "--help"],
+            ["build-nextest-archives", "--help"],
+            ["stage-native-tests", "--help"],
+            ["verify-native-tests", "--help"],
+        ):
             with self.subTest(argv=argv):
                 result = subprocess.run(
                     [
