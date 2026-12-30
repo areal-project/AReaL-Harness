@@ -96,6 +96,16 @@ impl Store {
             components,
         })
     }
+    /// 管理操作可按需审阅停用的包，不授予执行资格。
+    pub fn installed_component_for_review(&self, id: &str) -> Result<Option<InstalledComponents>> {
+        let state = self.state()?;
+        state
+            .installed
+            .get(id)
+            .map(|detail| self.installed_component(&state, detail))
+            .transpose()
+    }
+
     pub fn installed_components(&self) -> Result<Vec<InstalledComponents>> {
         self.components(false)
     }

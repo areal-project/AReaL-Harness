@@ -1216,6 +1216,13 @@ async fn startup_ledger_gc_fails_closed_and_runs_on_clean_idle_drain() -> anyhow
     let status = engine.drain("ifIdle".into(), 5000).await?;
     assert_eq!(status["restartSafe"], true);
     assert!(!orphan.exists());
+    let manual = ledger.join(crate::store::write_immutable_staged(&ledger, b"manual")?);
+    fs::File::open(&manual)?.set_modified(std::time::UNIX_EPOCH)?;
+    let report = engine.garbage_collect().await?;
+    assert_eq!(report["deletedLedgerFiles"], 1);
+    assert_eq!(report["reclaimedLedgerBytes"], 6);
+    assert_eq!(report["deletedBlobs"], 0);
+    assert!(!manual.exists());
     engine.shutdown().await;
     Ok(())
 }

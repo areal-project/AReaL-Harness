@@ -49,6 +49,18 @@ async fn peer_disable_revokes_frozen_hook_and_background_invocation() {
         .configure(&d.id, "user", false, store.list().unwrap().revision)
         .unwrap();
     assert!(ensure_current(&engine, &cell, &hook).await.is_err());
+    // 停用后仍允许管理已安装的 Hook 信任，授权本身不能恢复执行资格。
+    engine
+        .plugin_hooks_configure(
+            serde_json::from_value(json!({
+                "requestId":"review-disabled","id":d.id,"expectedDigest":row["installedDigest"],
+                "definitionDigest":row["definitionDigest"],"enabled":true,"trusted":true
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(ensure_current(&engine, &cell, &hook).await.is_err());
     store
         .configure(&d.id, "user", true, store.list().unwrap().revision)
         .unwrap();

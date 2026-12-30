@@ -418,7 +418,7 @@ impl Engine {
     ) -> Result<Value> {
         let _configuration = self.plugin_hooks.configuration.lock().await;
         self.refresh_plugins().await?;
-        let hooks: Vec<_> = self
+        let mut hooks: Vec<_> = self
             .plugin_hooks
             .plans
             .read()
@@ -427,6 +427,20 @@ impl Engine {
             .filter(|h| h.plugin_id == p.id)
             .cloned()
             .collect();
+        // 停用的包不进入启动执行计划，显式管理仍可按已审阅的摘要修改信任。
+        if hooks.is_empty()
+            && let Ok(store) = self.plugin_store()
+        {
+            let id = p.id.clone();
+            let component =
+                tokio::task::spawn_blocking(move || store.installed_component_for_review(&id))
+                    .await
+                    .map_err(invalid)?
+                    .map_err(invalid)?;
+            if let Some(component) = component {
+                hooks = bind(&component).map_err(invalid)?;
+            }
+        }
         if hooks.is_empty() {
             return Err(Error::NotFound);
         }
