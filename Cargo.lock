@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "areal-app-server"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "anyhow",
  "areal-engine",
@@ -179,7 +179,7 @@ dependencies = [
 
 [[package]]
 name = "areal-cli"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "anyhow",
  "areal-client-transport",
@@ -210,7 +210,7 @@ dependencies = [
 
 [[package]]
 name = "areal-client-core"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "areal-protocol",
  "serde",
@@ -220,7 +220,7 @@ dependencies = [
 
 [[package]]
 name = "areal-client-transport"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "areal-protocol",
  "libc",
@@ -233,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "areal-config"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "anyhow",
  "fs2",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "areal-engine"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "anyhow",
  "areal-config",
@@ -296,7 +296,7 @@ dependencies = [
 
 [[package]]
 name = "areal-host"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "anyhow",
  "areal-config",
@@ -357,7 +357,7 @@ dependencies = [
 
 [[package]]
 name = "areal-host-protocol"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "serde",
  "serde_json",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "areal-http"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "anyhow",
  "reqwest",
@@ -376,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "areal-local-service"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "anyhow",
  "areal-config",
@@ -398,7 +398,7 @@ dependencies = [
 
 [[package]]
 name = "areal-mcp"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "anyhow",
  "areal-config",
@@ -429,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "areal-plugins"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "anyhow",
  "areal-http",
@@ -455,7 +455,7 @@ dependencies = [
 
 [[package]]
 name = "areal-protocol"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "areal-host-protocol",
  "proptest",
@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "areal-runtime"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "anyhow",
  "areal-runtime-client",
@@ -489,7 +489,7 @@ dependencies = [
 
 [[package]]
 name = "areal-runtime-client"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "areal-runtime-host-tools",
  "areal-runtime-protocol",
@@ -503,7 +503,7 @@ dependencies = [
 
 [[package]]
 name = "areal-runtime-exec-native"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "areal-runtime-host-tools",
  "areal-runtime-protocol",
@@ -517,7 +517,7 @@ dependencies = [
 
 [[package]]
 name = "areal-runtime-fs"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "areal-runtime-protocol",
  "base64 0.22.1",
@@ -537,7 +537,7 @@ dependencies = [
 
 [[package]]
 name = "areal-runtime-host-tools"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "libc",
  "serde_json",
@@ -547,7 +547,7 @@ dependencies = [
 
 [[package]]
 name = "areal-runtime-protocol"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "schemars",
  "serde",
@@ -557,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "areal-runtime-supervisor"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "areal-runtime-host-tools",
  "areal-runtime-protocol",
@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "areal-server"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "anyhow",
  "areal-app-server",
@@ -607,7 +607,7 @@ dependencies = [
 
 [[package]]
 name = "areal-service-host"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "anyhow",
  "areal-local-service",
@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "areal-trajectory"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "anyhow",
  "areal-config",
@@ -651,7 +651,7 @@ dependencies = [
 
 [[package]]
 name = "areal-tui"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "anyhow",
  "areal-client-transport",
