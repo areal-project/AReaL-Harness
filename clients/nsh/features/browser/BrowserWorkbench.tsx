@@ -242,7 +242,8 @@ export function BrowserWorkbench(props: Props) {
         }
         misses = 0;
         syncVisibility(hidden());
-        if (tab.agent && !tab.pinned) await provider?.invalidated(tab, next);
+        if (tab.agent && tab.pinned) return;
+        if (tab.agent) await provider?.invalidated(tab, next);
         if (!current()) return;
         if (next.dialog && !tab.state.dialog && !hidden()) prompt.set(next.dialog.initial);
         if (JSON.stringify(tab.state) !== JSON.stringify(next)) {
