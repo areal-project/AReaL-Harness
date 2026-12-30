@@ -86,6 +86,13 @@ type TurnProbeStats = {
   deletions: number;
 };
 
+type TurnProbeState =
+  | { kind: "ready"; stats: TurnProbeStats }
+  | { kind: "error"; message: string };
+
+const TURN_PROBE_BATCH = 20;
+const TURN_PROBE_AUTO_LIMIT = 100;
+
 function normalizeTurnEntry(entry: string | ReviewTurnSummary, fallbackNumber: number): ReviewTurnSummary {
   if (typeof entry === "string") {
     return { id: entry, number: fallbackNumber };
@@ -204,8 +211,9 @@ export function ReviewPane(
   const selected = signal("");
   const activeTurnId = signal<string | undefined>(undefined);
   const scopeMenuOpen = signal(false);
-  const turnProbes = signal<Record<string, TurnProbeStats>>({});
-  const probingTurnIds = new Set<string>();
+  const turnProbes = signal<Record<string, TurnProbeState>>({});
+  const probingIds = signal<Record<string, true>>({});
+  let autoProbedThisOpen = 0;
   let epoch = 0;
   cleanup(
     observeReviewComments((id, value) => {
@@ -242,7 +250,7 @@ export function ReviewPane(
       data.set(review);
       if (turnId) {
         const stats = summarizeReviewFiles(review.files);
-        turnProbes.set({ ...turnProbes(), [turnId]: stats });
+        turnProbes.set({ ...turnProbes(), [turnId]: { kind: "ready", stats } });
       }
       draft.set(readReviewComments(key()));
       if (!turnId && props.project.alias && review.git !== false && props.host.command) {
@@ -342,40 +350,90 @@ export function ReviewPane(
     (data()?.files ?? []).reduce((sum, f) => sum + (f.binary ? 0 : f.deletions), 0);
 
   function probeTurnsForDropdown() {
-    if (!props.host.request) return;
+    if (!props.host.request || disposed) return;
     const normalized = props.turns.map((entry, i) =>
       normalizeTurnEntry(entry, props.turns.length - i),
     );
     const cached = turnProbes();
+    const inFlight = probingIds();
     const candidates = normalized
       .filter(
         (t) =>
           t.hasChanges !== false &&
           typeof t.fileCount !== "number" &&
           !Object.hasOwn(cached, t.id) &&
-          !probingTurnIds.has(t.id),
+          !Object.hasOwn(inFlight, t.id),
       )
-      .slice(0, 20);
+      .slice(0, TURN_PROBE_BATCH);
+    if (candidates.length === 0) return;
+
+    autoProbedThisOpen += candidates.length;
+    const nextInFlight = { ...inFlight };
+    for (const candidate of candidates) nextInFlight[candidate.id] = true;
+    probingIds.set(nextInFlight);
+
+    let remainingInBatch = candidates.length;
+    const finishOne = (turnId: string) => {
+      if (disposed) return;
+      const currentInFlight = { ...probingIds() };
+      delete currentInFlight[turnId];
+      probingIds.set(currentInFlight);
+      remainingInBatch -= 1;
+      if (
+        remainingInBatch === 0 &&
+        scopeMenuOpen() &&
+        autoProbedThisOpen < TURN_PROBE_AUTO_LIMIT
+      ) {
+        probeTurnsForDropdown();
+      }
+    };
+
     for (const candidate of candidates) {
-      probingTurnIds.add(candidate.id);
       void readReview(props, { turnId: candidate.id }, tree())
         .then((review) => {
           if (disposed) return;
           const stats = summarizeReviewFiles(review.files);
-          turnProbes.set({ ...turnProbes(), [candidate.id]: stats });
+          turnProbes.set({ ...turnProbes(), [candidate.id]: { kind: "ready", stats } });
         })
-        .catch(() => {
-          // 探测失败静默忽略，保留原条目以免误隐藏。
+        .catch((cause) => {
+          if (disposed) return;
+          const message = cause instanceof Error ? cause.message : String(cause);
+          turnProbes.set({ ...turnProbes(), [candidate.id]: { kind: "error", message } });
         })
         .finally(() => {
-          probingTurnIds.delete(candidate.id);
+          finishOne(candidate.id);
         });
     }
   }
 
+  function retryFailedTurnProbes() {
+    const current = turnProbes();
+    const next: Record<string, TurnProbeState> = {};
+    let hadError = false;
+    for (const [id, state] of Object.entries(current)) {
+      if (state.kind === "error") {
+        hadError = true;
+      } else {
+        next[id] = state;
+      }
+    }
+    if (!hadError) return;
+    turnProbes.set(next);
+    autoProbedThisOpen = 0;
+    probeTurnsForDropdown();
+  }
+
+  function probeMoreTurns() {
+    autoProbedThisOpen = 0;
+    probeTurnsForDropdown();
+  }
+
   function handleScopeMenuOpenChange(event: { open: boolean }) {
     scopeMenuOpen.set(event.open);
-    if (event.open) probeTurnsForDropdown();
+    if (event.open) {
+      autoProbedThisOpen = 0;
+      probeTurnsForDropdown();
+    }
   }
 
   function workingTreeCount(scopeValue: TreeScope): number | undefined {
@@ -506,6 +564,7 @@ export function ReviewPane(
           const activeTurnEntry = currentTurnId
             ? normalizedTurns.find((t) => t.id === currentTurnId)
             : undefined;
+          const activeProbe = currentTurnId ? probes[currentTurnId] : undefined;
           const activeTurnStats = currentTurnId
             ? data()?.turnId === currentTurnId
               ? summarizeReviewFiles(data()?.files ?? [])
@@ -515,7 +574,9 @@ export function ReviewPane(
                     additions: activeTurnEntry.additions ?? 0,
                     deletions: activeTurnEntry.deletions ?? 0,
                   }
-                : probes[currentTurnId]
+                : activeProbe?.kind === "ready"
+                  ? activeProbe.stats
+                  : undefined
             : undefined;
 
           const activeWorkingCount = workingTreeCount(currentTree);
@@ -539,9 +600,22 @@ export function ReviewPane(
             if (t.hasChanges === false) return false;
             if (typeof t.fileCount === "number") return t.fileCount > 0;
             const probed = probes[t.id];
-            if (probed) return probed.fileCount > 0;
-            return true;
+            return probed?.kind === "ready" && probed.stats.fileCount > 0;
           });
+          const failedTurns = normalizedTurns.filter(
+            (t) =>
+              t.hasChanges !== false &&
+              typeof t.fileCount !== "number" &&
+              probes[t.id]?.kind === "error",
+          );
+          const unprobedTurns = normalizedTurns.filter(
+            (t) =>
+              t.hasChanges !== false &&
+              typeof t.fileCount !== "number" &&
+              !Object.hasOwn(probes, t.id),
+          );
+          const isProbing = Object.keys(probingIds()).length > 0;
+          const canProbeMore = Boolean(props.host.request) && !isProbing && unprobedTurns.length > 0;
 
           const files = data()?.files ?? [];
           const showStats = !loading() && !errorText() && files.length > 0;
@@ -631,17 +705,27 @@ export function ReviewPane(
                         {tr("Turns with changes")}
                       </Text>
                       {visibleTurns.length === 0 ? (
-                        <Text
-                          testID="review.scope.noTurns"
-                          class="px-2 py-1.5 text-xs text-muted-foreground"
-                        >
-                          {tr("No turns with recorded changes")}
-                        </Text>
+                        isProbing ? (
+                          <Text
+                            testID="review.scope.probing"
+                            class="px-2 py-1.5 text-xs text-muted-foreground"
+                          >
+                            {tr("Checking turns…")}
+                          </Text>
+                        ) : failedTurns.length === 0 && !canProbeMore ? (
+                          <Text
+                            testID="review.scope.noTurns"
+                            class="px-2 py-1.5 text-xs text-muted-foreground"
+                          >
+                            {tr("No turns with recorded changes")}
+                          </Text>
+                        ) : null
                       ) : (
                         visibleTurns.map((turn) => {
                           const isSelected =
                             data()?.turnId === turn.id || currentTurnId === turn.id;
                           const turnLabel = tr("Turn {0}", turn.number ?? 1);
+                          const probed = probes[turn.id];
                           const stats =
                             typeof turn.fileCount === "number"
                               ? {
@@ -649,7 +733,9 @@ export function ReviewPane(
                                   additions: turn.additions ?? 0,
                                   deletions: turn.deletions ?? 0,
                                 }
-                              : probes[turn.id];
+                              : probed?.kind === "ready"
+                                ? probed.stats
+                                : undefined;
                           return (
                             <BaseButton
                               testID={`review.scope.turn.${turn.id}`}
@@ -722,6 +808,53 @@ export function ReviewPane(
                           );
                         })
                       )}
+                      {isProbing && visibleTurns.length > 0 ? (
+                        <Text
+                          testID="review.scope.probing"
+                          class="px-2 py-1 text-[11px] text-muted-foreground"
+                        >
+                          {tr("Checking older turns…")}
+                        </Text>
+                      ) : null}
+                      {failedTurns.length > 0 ? (
+                        <View
+                          testID="review.scope.probeError"
+                          class="mt-1 flex-row items-center justify-between gap-2 rounded-md bg-muted/60 px-2 py-1.5"
+                        >
+                          <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
+                            <Icon
+                              icon={TriangleAlert}
+                              size={12}
+                              class={iconClassFor(scheme, "muted")}
+                            />
+                            <Text class="text-[11px] text-muted-foreground truncate">
+                              {failedTurns.length === 1
+                                ? tr("Could not check 1 turn.")
+                                : tr("Could not check {0} turns.", failedTurns.length)}
+                            </Text>
+                          </View>
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            testID="review.scope.retryProbes"
+                            disabled={isProbing}
+                            onPress={retryFailedTurnProbes}
+                          >
+                            {tr("Retry")}
+                          </Button>
+                        </View>
+                      ) : null}
+                      {canProbeMore ? (
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          testID="review.scope.probeMore"
+                          class="w-full justify-start"
+                          onPress={probeMoreTurns}
+                        >
+                          {tr("Check older turns ({0})", unprobedTurns.length)}
+                        </Button>
+                      ) : null}
                     </View>
                   </Scroll>
                 </Popover>

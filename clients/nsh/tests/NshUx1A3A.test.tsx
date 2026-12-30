@@ -118,3 +118,47 @@ test("Option 3A: Changes pane uses single Scope Picker dropdown, filters empty t
   await app.press("id:review.scope.trigger");
   await app.waitFor("id:review.scope.noTurns");
 });
+
+test("Option 3A: 24 count-free empty command turns never leak unprobed entries under Turns with changes", async () => {
+  const app = await open("./NshUx1A3AProbe.tsx", {
+    platform: "macos",
+    width: 640,
+    height: 760,
+  });
+
+  await app.press("id:probe.scene.changesManyEmpty");
+  await app.waitFor("id:review.empty");
+  await app.press("id:review.scope.trigger");
+  await app.waitFor("id:review.scope.menu");
+
+  // Bounded continuation probes all 24 turns and settles to empty without ever leaking unprobed turns (>20)
+  await app.waitFor("id:review.scope.noTurns");
+  for (let i = 1; i <= 24; i += 1) {
+    expect(app.count(`id:review.scope.turn.cmd-turn-${i}`)).toBe(0);
+  }
+});
+
+test("Option 3A: failed turn-diff lookup is never shown as confirmed change, surfaces failure state, and recovers on Retry", async () => {
+  const app = await open("./NshUx1A3AProbe.tsx", {
+    platform: "macos",
+    width: 640,
+    height: 760,
+  });
+
+  await app.press("id:probe.scene.changesProbeFailure");
+  await app.waitFor("id:review.scope.trigger");
+  await app.press("id:review.scope.trigger");
+  await app.waitFor("id:review.scope.menu");
+
+  // Confirmed turn appears and stays selectable; failed lookup is excluded and shows inline error + Retry
+  await app.waitFor("id:review.scope.turn.confirmed-turn");
+  await app.waitFor("id:review.scope.probeError");
+  await app.waitFor("id:review.scope.retryProbes");
+  expect(app.count("id:review.scope.turn.flaky-turn")).toBe(0);
+
+  // Clicking Retry re-probes the failed turn and reveals it once confirmed
+  await app.press("id:review.scope.retryProbes");
+  await app.waitFor("id:review.scope.turn.flaky-turn");
+  await app.waitFor("id:review.scope.probeError", { state: "gone" });
+  expect(app.count("id:review.scope.turn.confirmed-turn")).toBe(1);
+});

@@ -12,7 +12,9 @@ import type { ExistingThreadWorkflow } from "../features/chat/workflows";
 import { ReviewPane, type ReviewTurnSummary } from "../features/diff/Review";
 import { createDeterministicTestAdapter } from "../transports/localHostTransport";
 
-const mode = signal<"toolcards" | "changes" | "changesEmpty">("toolcards");
+const mode = signal<
+  "toolcards" | "changes" | "changesEmpty" | "changesManyEmpty" | "changesProbeFailure"
+>("toolcards");
 
 const deferredHistoryItem: TimelineItem = {
   id: "t-read-history",
@@ -172,6 +174,20 @@ const TEN_TURNS: ReviewTurnSummary[] = [
   { id: "turn-1", number: 1, prompt: "1", fileCount: 0, hasChanges: false },
 ];
 
+const MANY_EMPTY_COMMAND_TURNS: ReviewTurnSummary[] = Array.from({ length: 24 }, (_, idx) => {
+  const num = 24 - idx;
+  return {
+    id: `cmd-turn-${num}`,
+    number: num,
+    prompt: `git status #${num}`,
+  };
+});
+
+const PROBE_FAILURE_TURNS: ReviewTurnSummary[] = [
+  { id: "confirmed-turn", number: 2, prompt: "Confirmed edit turn" },
+  { id: "flaky-turn", number: 1, prompt: "Transient lookup failure turn" },
+];
+
 function createReviewHost(emptyWorkingTree: boolean): WorkbenchHost {
   const hunk = {
     oldStart: 455,
@@ -288,6 +304,142 @@ function createReviewHost(emptyWorkingTree: boolean): WorkbenchHost {
 const activeReviewHost = createReviewHost(false);
 const emptyReviewHost = createReviewHost(true);
 
+function createManyEmptyCommandHost(): WorkbenchHost {
+  return {
+    ...createDeterministicTestAdapter(),
+    async command<T>() {
+      return { applied: true, head: "head-1" } as T;
+    },
+    async request<T>(_method: string, fields?: Record<string, unknown>) {
+      const request = fields?.request as {
+        operation: string;
+        scope?: string;
+        turnId?: string;
+      };
+      if (request.operation === "gitState") {
+        return {
+          root: "/repo",
+          branch: "feat/nsh-ux",
+          head: "abcdef1234",
+          token: "git-token-empty",
+          staged: [],
+          unstaged: [],
+          remotes: ["origin"],
+        } as T;
+      }
+      if (request.turnId) {
+        return {
+          token: `tok-${request.turnId}`,
+          root: "/repo",
+          head: "abcdef1234",
+          base: "base",
+          turnId: request.turnId,
+          files: [],
+        } as T;
+      }
+      return {
+        token: `tok-empty-${request.scope}`,
+        root: "/repo",
+        head: "abcdef1234",
+        base: "base",
+        scope: request.scope,
+        files: [],
+      } as T;
+    },
+  };
+}
+
+function createProbeFailureHost(): WorkbenchHost {
+  let flakyAttempts = 0;
+  const hunk = {
+    oldStart: 10,
+    oldLines: 0,
+    newStart: 10,
+    newLines: 1,
+    lines: [{ kind: "add" as const, text: "+ recovered turn diff" }],
+  };
+  return {
+    ...createDeterministicTestAdapter(),
+    async command<T>() {
+      return { applied: true, head: "head-1" } as T;
+    },
+    async request<T>(_method: string, fields?: Record<string, unknown>) {
+      const request = fields?.request as {
+        operation: string;
+        scope?: string;
+        turnId?: string;
+      };
+      if (request.operation === "gitState") {
+        return {
+          root: "/repo",
+          branch: "feat/nsh-ux",
+          head: "abcdef1234",
+          token: "git-token-flaky",
+          staged: [],
+          unstaged: ["clients/nsh/features/diff/Review.tsx"],
+          remotes: ["origin"],
+        } as T;
+      }
+      if (request.turnId === "flaky-turn") {
+        flakyAttempts += 1;
+        if (flakyAttempts === 1) {
+          throw new Error("Stale review");
+        }
+        return {
+          token: "tok-flaky-recovered",
+          root: "/repo",
+          head: "abcdef1234",
+          base: "base",
+          turnId: "flaky-turn",
+          files: [
+            {
+              path: "clients/nsh/features/diff/Review.tsx",
+              additions: 12,
+              deletions: 3,
+              hunks: [hunk],
+            },
+          ],
+        } as T;
+      }
+      if (request.turnId === "confirmed-turn") {
+        return {
+          token: "tok-confirmed-turn",
+          root: "/repo",
+          head: "abcdef1234",
+          base: "base",
+          turnId: "confirmed-turn",
+          files: [
+            {
+              path: "clients/nsh/features/diff/Review.tsx",
+              additions: 5,
+              deletions: 1,
+              hunks: [hunk],
+            },
+          ],
+        } as T;
+      }
+      return {
+        token: `tok-${request.scope}`,
+        root: "/repo",
+        head: "abcdef1234",
+        base: "base",
+        scope: request.scope,
+        files: [
+          {
+            path: "clients/nsh/features/diff/Review.tsx",
+            additions: 5,
+            deletions: 1,
+            hunks: [hunk],
+          },
+        ],
+      } as T;
+    },
+  };
+}
+
+const manyEmptyCommandHost = createManyEmptyCommandHost();
+const probeFailureHost = createProbeFailureHost();
+
 mount(() => (
   <Window id="main" title="NSH UX 1A + 3A Probe">
     <View class="flex-1 bg-background">
@@ -315,6 +467,22 @@ mount(() => (
           onPress={() => mode.set("changesEmpty")}
         >
           Changes Empty (3A)
+        </Button>
+        <Button
+          size="xs"
+          variant={mode() === "changesManyEmpty" ? "secondary" : "ghost"}
+          testID="probe.scene.changesManyEmpty"
+          onPress={() => mode.set("changesManyEmpty")}
+        >
+          24 Empty Cmd Turns
+        </Button>
+        <Button
+          size="xs"
+          variant={mode() === "changesProbeFailure" ? "secondary" : "ghost"}
+          testID="probe.scene.changesProbeFailure"
+          onPress={() => mode.set("changesProbeFailure")}
+        >
+          Probe Failure
         </Button>
       </View>
 
@@ -361,10 +529,27 @@ mount(() => (
           );
         }
 
+        const sceneHost =
+          current === "changesEmpty"
+            ? emptyReviewHost
+            : current === "changesManyEmpty"
+              ? manyEmptyCommandHost
+              : current === "changesProbeFailure"
+                ? probeFailureHost
+                : activeReviewHost;
+        const sceneTurns =
+          current === "changesEmpty"
+            ? TEN_TURNS.filter((t) => !t.hasChanges)
+            : current === "changesManyEmpty"
+              ? MANY_EMPTY_COMMAND_TURNS
+              : current === "changesProbeFailure"
+                ? PROBE_FAILURE_TURNS
+                : TEN_TURNS;
+
         return (
           <View class="flex-1">
             <ReviewPane
-              host={current === "changesEmpty" ? emptyReviewHost : activeReviewHost}
+              host={sceneHost}
               project={{
                 projectId: "p-ux",
                 alias: { projectId: "p-ux", sourceId: "src-1" },
@@ -372,7 +557,7 @@ mount(() => (
                 workspace: "/repo",
               }}
               target={{ projectId: "p-ux", threadId: "t-ux" }}
-              turns={current === "changesEmpty" ? TEN_TURNS.filter((t) => !t.hasChanges) : TEN_TURNS}
+              turns={sceneTurns}
               close={() => {}}
             />
           </View>
