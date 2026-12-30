@@ -10,6 +10,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -1346,11 +1348,155 @@ class ChangedChecks(unittest.TestCase):
     def test_push_mixed_module_compiles_without_running_full_crate(self):
         for other in ("clients/cli/tests/config.rs", "clients/gui/renderer/src/ComposerQueue.tsx"):
             selected = self.push(["clients/cli/src/models.rs", other])
-            self.assertEqual(selected["rust-lint"]["command"], ["make", "lint"])
+            self.assertEqual(
+                selected["rust-lint"]["command"],
+                [
+                    "python3",
+                    "scripts/local-cargo.py",
+                    "clippy",
+                    "--locked",
+                    "-p",
+                    "areal-cli",
+                    "--all-targets",
+                    "--",
+                    "-D",
+                    "warnings",
+                ],
+            )
             self.assertNotIn("push-check:rust-tests", selected)
             self.assertNotIn("push-test:areal-cli", selected)
             if other.endswith(".tsx"):
                 self.assertIn("push-smoke:test:queue", selected)
+
+    def test_push_rust_lint_scopes_to_affected_crates_and_falls_back_on_workspace_config(self):
+        # 1. 单 crate 纯 .rs 集成测试仅检查所属 crate，且走 scripts/local-cargo.py 保持构建槽位锁。
+        engine_test = self.push(["core/engine/tests/http_model.rs"])
+        self.assertEqual(
+            engine_test["rust-lint"]["command"],
+            [
+                "python3",
+                "scripts/local-cargo.py",
+                "clippy",
+                "--locked",
+                "-p",
+                "areal-engine",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ],
+        )
+
+        # 2. 有下游依赖的 crate 改动仅检查受影响闭包，排除无关 crate。
+        host_change = self.push(["core/host/src/updates.rs", "docs/api/host.md"])
+        host_cmd = host_change["rust-lint"]["command"]
+        self.assertEqual(host_cmd[:4], ["python3", "scripts/local-cargo.py", "clippy", "--locked"])
+        self.assertEqual(host_cmd[-4:], ["--all-targets", "--", "-D", "warnings"])
+        targeted = {
+            host_cmd[index + 1] for index, token in enumerate(host_cmd[:-1]) if token == "-p"
+        }
+        self.assertTrue({"areal-host", "areal-cli"} <= targeted)
+        self.assertFalse({"areal-runtime-fs", "areal-mcp", "areal-plugins"} & targeted)
+
+        # 3. crate 内非 .rs 文件（如被跨 crate include_str! 嵌入的脚本或 JSON 夹具）保守回退全仓 make lint。
+        for cross_crate_fixture_paths in (
+            ["core/mcp/tests/mrtr.py", "core/mcp/tests/mrtr.rs"],
+            ["core/mcp/tests/mrtr.py", "core/mcp/tests/modern.py", "core/mcp/tests/mrtr.rs"],
+            ["core/mcp/tests/substrate.py"],
+            [
+                "core/app-server/src/task_mode/calendar-literals.json",
+                "core/app-server/src/task_mode/calendar_tests.rs",
+            ],
+            [
+                "core/app-server/src/task_mode/calendar-literals.json",
+                "core/app-server/src/task_mode/renamed.json",
+                "core/app-server/src/task_mode/calendar_tests.rs",
+            ],
+            ["core/engine/Cargo.toml", "core/engine/src/lib.rs"],
+        ):
+            with self.subTest(paths=cross_crate_fixture_paths):
+                selected = self.push(cross_crate_fixture_paths)
+                self.assertEqual(selected["rust-lint"]["command"], ["make", "lint"])
+
+        # 4. 涉及 workspace 全局 Rust/Python/规则文件时，保守回退全仓 make lint。
+        for global_path in (
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+            ".cargo/config.toml",
+            "clippy.toml",
+            "Makefile",
+            "scripts/check-changed.py",
+            "schemas/areal-core-v1.json",
+        ):
+            with self.subTest(global_path=global_path):
+                selected = self.push(["clients/cli/src/models.rs", global_path])
+                self.assertEqual(selected["rust-lint"]["command"], ["make", "lint"])
+
+        # 5. selectionFallback 时必须保持全仓 make lint。
+        fallback_plan = self.plan(["clients/cli/src/models.rs"])
+        fallback_plan["selectionFallback"] = "comparison unavailable"
+        checks.prepare_push(ROOT, fallback_plan)
+        fallback_lint = next(i for i in fallback_plan["items"] if i["id"] == "rust-lint")
+        self.assertEqual(fallback_lint["command"], ["make", "lint"])
+
+    def test_scoped_push_rust_lint_respects_local_cargo_build_lock(self):
+        try:
+            import fcntl
+        except ImportError:
+            self.skipTest("fcntl unavailable on this platform")
+
+        selected = self.push(["clients/cli/src/models.rs"])
+        command = selected["rust-lint"]["command"]
+        self.assertEqual(command[:3], ["python3", "scripts/local-cargo.py", "clippy"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = tmp_path / "bin"
+            bin_dir.mkdir()
+            marker = tmp_path / "ran.txt"
+            fake_cargo = bin_dir / "cargo"
+            fake_cargo.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" > "{marker}"\nexit 0\n')
+            fake_cargo.chmod(0o755)
+
+            lock_prefix = tmp_path / "build.lock"
+            slot_path = Path(f"{lock_prefix}.0")
+            slot_fd = os.open(slot_path, os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(slot_fd, fcntl.LOCK_EX)
+            env = {
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+                "AREAL_BUILD_LOCK": "1",
+                "AREAL_BUILD_SLOTS": "1",
+                "AREAL_BUILD_LOCK_PREFIX": str(lock_prefix),
+                "AREAL_SCCACHE": "0",
+            }
+            env.pop("_AREAL_BUILD_LOCK_HELD", None)
+            result_holder = []
+
+            def runner():
+                result_holder.append(checks.run_check(command, cwd=ROOT, env=env))
+
+            thread = threading.Thread(target=runner)
+            try:
+                thread.start()
+                # 槽位被占用期间，定向 clippy 必须阻塞等待，不得提前执行 cargo。
+                time.sleep(0.25)
+                self.assertTrue(thread.is_alive())
+                self.assertFalse(marker.exists())
+            finally:
+                fcntl.flock(slot_fd, fcntl.LOCK_UN)
+                os.close(slot_fd)
+
+            thread.join(timeout=10)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(len(result_holder), 1)
+            self.assertEqual(result_holder[0].returncode, 0)
+            self.assertTrue(marker.exists())
+            self.assertEqual(
+                marker.read_text().strip(),
+                "clippy --locked -p areal-cli --all-targets -- -D warnings",
+            )
 
     def test_push_shared_build_inputs_use_workspace_clippy(self):
         lint = (ROOT / "Makefile").read_text().split("\nlint:", 1)[1].split("\n\n", 1)[0]
@@ -1995,7 +2141,19 @@ class ChangedChecks(unittest.TestCase):
                 ],
                 True,
             ),
+            (
+                [
+                    "python3",
+                    "scripts/local-cargo.py",
+                    "clippy",
+                    "--locked",
+                    "--tests",
+                    *[arg for pkg in sorted(checks.PUSH_CRATES.values()) for arg in ("-p", pkg)],
+                ],
+                True,
+            ),
             (["cargo", "clippy", "--locked", "--lib"], False),
+            (["python3", "scripts/local-cargo.py", "clippy", "--locked", "--lib"], False),
         ):
             with self.subTest(clippy_cmd=clippy_cmd):
                 plan = self.plan(["Makefile"])

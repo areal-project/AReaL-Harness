@@ -431,6 +431,71 @@ class GitHooks(unittest.TestCase):
         ok = self.hook("pre-commit")
         self.assertEqual(ok.returncode, 0, ok.stderr)
 
+    def test_githooks_delegate_through_with_ci_env_once_and_preserve_push_stdin(self):
+        commit_env = self.root / "commit-env.txt"
+        push_env = self.root / "push-env.txt"
+        self.put(
+            "Makefile",
+            "fmt-check:\n"
+            f'\t@python3 -c "import os; from pathlib import Path; '
+            f"Path({str(commit_env)!r}).write_text(os.environ.get('AREAL_HOOK_TEST_TAG', 'missing') + ':' + os.environ.get('AREAL_WITH_CI_ENV_ACTIVE', '0'))\"\n"
+            "check-changed:\n"
+            f'\t@python3 -c "import os; from pathlib import Path; '
+            f"Path({str(push_env)!r}).write_text(os.environ.get('AREAL_HOOK_TEST_TAG', 'missing') + ':' + os.environ.get('AREAL_WITH_CI_ENV_ACTIVE', '0') + ':' + '$(CI_BASE)')\"\n",
+        )
+        self.put(
+            ".gitignore",
+            "node_modules/\n.local/\n.venv/\ntarget/\npreflight-ran\nnested.git/\n"
+            ".agents/\nwrapper-calls.log\ncommit-env.txt\npush-env.txt\n",
+        )
+        self.git("add", "Makefile", ".gitignore")
+        self.git("commit", "-qm", "env probe makefile")
+        self.assertEqual(self.install().returncode, 0)
+
+        # 未装配 with-ci-env.sh 时直接回退运行，不报错。
+        self.env.pop("AREAL_WITH_CI_ENV_ACTIVE", None)
+        head = self.git("rev-parse", "HEAD").stdout.strip()
+        fallback = self.run_command(
+            str(self.root / ".githooks/pre-push"), input=self.push_input(head)
+        )
+        self.assertEqual(fallback.returncode, 0, fallback.stderr)
+        self.assertEqual((self.root / "push-env.txt").read_text(), f"missing:0:{self.initial}")
+
+        # 存在 .agents/scripts/with-ci-env.sh 时，pre-commit 与 pre-push 均经其包装并透传 stdin。
+        wrapper = self.put(
+            ".agents/scripts/with-ci-env.sh",
+            "#!/bin/sh\n"
+            "printf 'wrapped\\n' >> \"$PWD/wrapper-calls.log\"\n"
+            "export AREAL_HOOK_TEST_TAG=from-wrapper\n"
+            "export AREAL_WITH_CI_ENV_ACTIVE=1\n"
+            'exec "$@"\n',
+        )
+        wrapper.chmod(0o755)
+
+        self.put("format-input.txt", "formatted\n\n")
+        self.git("add", "format-input.txt")
+        commit_res = self.run_command("git", "commit", "-qm", "wrapped commit")
+        self.assertEqual(commit_res.returncode, 0, commit_res.stderr)
+        self.assertEqual((self.root / "commit-env.txt").read_text(), "from-wrapper:1")
+        self.assertEqual(len((self.root / "wrapper-calls.log").read_text().splitlines()), 1)
+
+        push_res = self.run_command(
+            "git", "push", "-q", "upstream", "HEAD:refs/heads/wrapped-topic"
+        )
+        self.assertEqual(push_res.returncode, 0, push_res.stderr)
+        self.assertEqual((self.root / "push-env.txt").read_text(), f"from-wrapper:1:{self.initial}")
+        self.assertEqual(len((self.root / "wrapper-calls.log").read_text().splitlines()), 2)
+
+        # 外层已处于 with-ci-env.sh 环境中（AREAL_WITH_CI_ENV_ACTIVE=1）时，禁止二次包装。
+        self.env["AREAL_WITH_CI_ENV_ACTIVE"] = "1"
+        self.env["AREAL_HOOK_TEST_TAG"] = "outer-env"
+        push_again = self.run_command(
+            "git", "push", "-q", "upstream", "HEAD:refs/heads/no-double-wrap"
+        )
+        self.assertEqual(push_again.returncode, 0, push_again.stderr)
+        self.assertEqual((self.root / "push-env.txt").read_text(), f"outer-env:1:{self.initial}")
+        self.assertEqual(len((self.root / "wrapper-calls.log").read_text().splitlines()), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

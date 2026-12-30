@@ -411,6 +411,88 @@ def nsh_push_command():
     return command
 
 
+RUFF_OR_IGNORE_CONFIG_FILES = frozenset(
+    {"pyproject.toml", "ruff.toml", ".ruff.toml", ".gitignore", ".ignore"}
+)
+
+
+def scoped_rust_lint_packages(root, plan):
+    """仅在改动收敛于工作区成员 crate 的纯 .rs 源码且无全局配置变更时，缩小 push 阶段 clippy 包集合。"""
+    if (
+        plan.get("selectionMode", "diff") != "diff"
+        or plan.get("selectionFallback")
+        or plan.get("fallbackPaths")
+    ):
+        return None
+    paths = sorted(set(plan.get("paths", ())).union(plan.get("safetyPaths", ())))
+    if not paths:
+        return None
+    lint_inputs = [path for path in paths if check_input("rust-lint", path, None)]
+    if not lint_inputs:
+        return None
+    # 仅对纯 .rs 源码放行缩小范围：crate 内非 .rs 构建输入（夹具、脚本、JSON、Cargo.toml 等）
+    # 可能被其他 crate 通过 include_str!/include_bytes! 跨包嵌入或影响全局构建，保守回退全仓 make lint。
+    if any(
+        Path(path).name in RUFF_OR_IGNORE_CONFIG_FILES
+        or ".." in Path(path).parts
+        or not path.startswith(("core/", "runtime/", "clients/"))
+        or not path.endswith(".rs")
+        for path in lint_inputs
+    ):
+        return None
+    try:
+        owners, reverse = ci_scope.rust_workspace_graph(root)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+    # 任何落入工作区成员目录内的非 .rs 文件同样不得缩小范围，避免与 RUST_ROOTS 列表脱节。
+    for path in paths:
+        if ".." in Path(path).parts:
+            return None
+        if not path.endswith(".rs") and any(
+            Path(path).is_relative_to(directory) for directory in owners
+        ):
+            return None
+    local = ci_scope.integration_test_crates(root, paths)
+    if local:
+        return sorted(local)
+    selected = set()
+    for path in lint_inputs:
+        matches = [
+            name for directory, name in owners.items() if Path(path).is_relative_to(directory)
+        ]
+        if len(matches) != 1:
+            return None
+        selected.add(matches[0])
+    pending = list(selected)
+    while pending:
+        for dependent in reverse[pending.pop()] - selected:
+            selected.add(dependent)
+            pending.append(dependent)
+    if not selected or len(selected) >= len(owners):
+        return None
+    return sorted(selected)
+
+
+def scope_push_rust_lint(root, plan):
+    packages = scoped_rust_lint_packages(root, plan)
+    if not packages:
+        return
+    command = [
+        "python3",
+        "scripts/local-cargo.py",
+        "clippy",
+        "--locked",
+        *[arg for package in packages for arg in ("-p", package)],
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings",
+    ]
+    for item in plan["items"]:
+        if item["id"] == "rust-lint" and item.get("command") == ["make", "lint"]:
+            item["command"] = command
+
+
 def prepare_push(root, plan):
     nsh = [p for p in plan["paths"] if p.startswith("clients/nsh/")]
     if nsh:
@@ -451,6 +533,7 @@ def prepare_push(root, plan):
 
 def add_push_tests(root, plan):
     add_cache_contract(plan)
+    scope_push_rust_lint(root, plan)
     local = (
         ci_scope.integration_test_crates(root, plan.get("safetyPaths", plan["paths"]))
         if plan.get("selectionMode", "diff") == "diff"
@@ -467,6 +550,19 @@ def add_push_tests(root, plan):
     plan["planHash"] = ci_scope.canonical_plan_hash(plan)
 
 
+def _clippy_command_args(command):
+    if len(command) >= 2 and command[0] == "cargo" and command[1] == "clippy":
+        return command[2:]
+    if (
+        len(command) >= 3
+        and (command[0] == sys.executable or Path(command[0]).name in {"python", "python3"})
+        and command[1] == "scripts/local-cargo.py"
+        and command[2] == "clippy"
+    ):
+        return command[3:]
+    return None
+
+
 def clippy_covers_test_targets(plan, packages):
     for item in plan["items"]:
         if item["id"] != "rust-lint":
@@ -474,14 +570,15 @@ def clippy_covers_test_targets(plan, packages):
         command = item.get("command", [])
         if command == ["make", "lint"]:
             return True
-        if len(command) >= 2 and command[0] == "cargo" and command[1] == "clippy":
-            if "--all-targets" not in command and "--tests" not in command:
+        args = _clippy_command_args(command)
+        if args is not None:
+            if "--all-targets" not in args and "--tests" not in args:
                 continue
-            if "--workspace" in command:
+            if "--workspace" in args:
                 return True
             targeted = {
-                command[index + 1]
-                for index, token in enumerate(command[:-1])
+                args[index + 1]
+                for index, token in enumerate(args[:-1])
                 if token in {"-p", "--package"}
             }
             if packages and set(packages) <= targeted:
