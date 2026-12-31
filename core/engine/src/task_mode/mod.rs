@@ -693,8 +693,8 @@ impl Engine {
             }
             let captured_now = engine.schedule_now();
             if request.schedule.is_some() && request.schedule_v2.is_some() { return Err(invalid("provide exactly one schedule")); }
-            let schedule_v2 = request.schedule_v2.map(|input| schedule::resolve(input,captured_now)).transpose()?;
-            let next_v2 = schedule_v2.as_ref().map(|value|schedule::Plan::versioned(value)?.first(captured_now,true)).transpose()?;
+            let schedule_v2 = request.schedule_v2.map(|input| schedule::resolve_legacy(input,captured_now)).transpose()?;
+            let next_v2 = schedule_v2.as_ref().map(|value|schedule::Plan::legacy(value)?.first(captured_now,true)).transpose()?;
             if request.schedule.as_ref().is_some_and(|s| s.at <= captured_now || s.interval_seconds.is_some_and(|n| !(1..=31_536_000).contains(&n))) {
                 return Err(invalid("schedule requires a future UTC timestamp and optional intervalSeconds in 1..31536000"));
             }

@@ -98,8 +98,8 @@ fn rejected_create_receipt_and_clock_isolation() -> Result<()> {
         );
         let initial = s.demand()?.0;
         let v = json!({"threadId":"thread","goalId":"goal"});
-        attach_session(&mut s, &attempt, &v)?;
-        attach_session(&mut s, &attempt, &v)?;
+        s.attach_session(&attempt, &v)?;
+        s.attach_session(&attempt, &v)?;
         assert_eq!(s.demand()?.0, initial + 1);
         s.db.execute(
             "UPDATE scheduled_tasks SET schedule_json='{}',next_run_at_s=1 WHERE task_id=?",
@@ -640,6 +640,40 @@ async fn host_db_reopen_preserves_completed_import_and_frozen_attempts() -> Resu
                     .is_err()
             );
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn schedule_rpc_v1_does_not_project_privileged_or_windowed_tasks() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = fixture(dir.path());
+    for mutation in [
+        "execution_policy='workspace_write'",
+        "workspace_preference='worktree'",
+        "schedule_json=json_set(schedule_json,'$.rule',json('{\"kind\":\"cron\",\"expr\":\"0 9 * * *\",\"timeZone\":\"UTC\"}'))",
+    ] {
+        let id = add(&host)?;
+        host.schedules.store()?.borrow().db.execute(
+            &format!("UPDATE scheduled_tasks SET {mutation} WHERE task_id=?"),
+            [&id],
+        )?;
+        for action in ["resume", "runNow"] {
+            assert_eq!(
+                host.schedule_rpc(
+                    "local",
+                    &format!("schedules.{action}"),
+                    &json!({"requestId":Uuid::new_v4(),"taskId":id,"expectedRevision":1})
+                )?["status"],
+                "rejected"
+            );
+        }
+    }
+    for method in ["schedules.list", "schedules.subscribe"] {
+        assert_eq!(
+            host.schedule_rpc("local", method, &json!({}))?["tasks"],
+            json!([])
+        );
     }
     Ok(())
 }

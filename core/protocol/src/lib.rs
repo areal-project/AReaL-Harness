@@ -6,6 +6,7 @@ pub mod goals;
 pub use areal_host_protocol as host;
 pub mod local;
 pub mod plugin_runtime;
+pub mod schedules;
 pub mod service;
 pub mod submissions;
 pub mod tasks;

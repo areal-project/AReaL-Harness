@@ -2,7 +2,7 @@ use super::*;
 use crate::schedule_store::{Attempt, Observation};
 use areal_engine::{
     Engine, Limits,
-    dispatch::DispatchState,
+    dispatch::{DispatchState, ReclaimOutcome},
     model::{HttpModel, ModelProtocol},
 };
 use futures_util::{StreamExt, stream};
@@ -227,6 +227,85 @@ fn workspace_error(result: std::io::Result<std::fs::Metadata>) -> Option<&'stati
     }
 }
 
+// Reclamation must not wake a stopped project or borrow a successor's identity.
+async fn reap_checks(host: &Host, only_run: Option<&str>) -> Result<()> {
+    let store = host.schedules.store()?;
+    let refs = store
+        .borrow()
+        .db
+        .prepare(
+            "SELECT ref_id,c.task_id,run_id,registration_id,thread_id,logical_project_id
+        FROM cleanup_refs c JOIN scheduled_tasks t ON t.task_id=c.task_id
+        WHERE c.status='pending' AND eligible_after_ms<=?1 AND (?2 IS NULL OR run_id=?2)
+        ORDER BY last_checked_at_ms,eligible_after_ms LIMIT 16",
+        )?
+        .query_map(params![now(), only_run], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, Option<String>>(5)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, task, run, binding, thread, project) in refs {
+        host.admission()?;
+        let outcome = if let Some(project) = project {
+            let target = host.slots.borrow().get(&project).and_then(|s| {
+                s.service
+                    .clone()
+                    .map(|service| (s.registration.clone(), service))
+            });
+            match target {
+                Some((reg, service))
+                    if cutover::execution(&store.borrow().db, &reg)? == binding =>
+                {
+                    if let Ok(port) = areal_local_service::engine(&service) {
+                        port.reclaim_schedule_session(&binding, &run, &thread).await
+                    } else {
+                        ReclaimOutcome::RetryLater
+                    }
+                }
+                Some(_) => ReclaimOutcome::RetainedUnsafe,
+                None => ReclaimOutcome::RetryLater,
+            }
+        } else {
+            let engine = host
+                .schedules
+                .engines
+                .borrow()
+                .get(&task)
+                .map(|g| g.engine.clone());
+            if let Some(engine) = engine {
+                engine
+                    .reclaim_schedule_session(&binding, &run, &thread)
+                    .await
+            } else {
+                ReclaimOutcome::RetryLater
+            }
+        };
+        host.admission()?;
+        let status = match outcome {
+            ReclaimOutcome::Cleaned => "cleaned",
+            ReclaimOutcome::RetainedUnsafe => "retained_unsafe",
+            ReclaimOutcome::RetryLater => "pending",
+        };
+        store.borrow().db.execute("UPDATE cleanup_refs SET status=?,last_checked_at_ms=? WHERE ref_id=? AND status='pending'",params![status,now(),id])?;
+    }
+    Ok(())
+}
+
+async fn sweep_checks(host: &Host) {
+    loop {
+        if host.admission().is_ok() && reap_checks(host, None).await.is_err() {
+            eprintln!("schedule cleanup pending");
+        }
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+}
+
 async fn watch_bindings(host: &Host) {
     let mut changes = host.changes.subscribe();
     loop {
@@ -275,7 +354,11 @@ pub(in crate::server) async fn run(host: Rc<Host>) {
     if host.schedules.store.is_none() {
         std::future::pending::<()>().await;
     }
-    tokio::join!(clock(host.clone()), watch_bindings(&host));
+    tokio::join!(
+        clock(host.clone()),
+        watch_bindings(&host),
+        sweep_checks(&host)
+    );
 }
 async fn clock(host: Rc<Host>) {
     let mut pending_ticks = stream::FuturesUnordered::new();
@@ -392,11 +475,6 @@ fn previous_core_exited(
 fn attempt_state(store: &ScheduleStore, attempt: &Attempt) -> Result<Option<(String, bool)>> {
     Ok(store.db.query_row("SELECT status,cancel_requested FROM active_runs WHERE run_id=? AND attempt_token=? AND host_generation=?",params![attempt.run,attempt.token,store.generation],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
 }
-fn attach_session(store: &mut ScheduleStore, attempt: &Attempt, value: &Value) -> Result<()> {
-    let tx = store.db.transaction()?;
-    if tx.execute("UPDATE scheduled_task_runs SET session_ref_json=? WHERE run_id=? AND attempt_token=? AND host_generation=? AND session_ref_json IS NULL",params![json!({"threadId":value["threadId"],"goalId":value["goalId"]}).to_string(),attempt.run,attempt.token,store.generation])?>0 {commit(tx)?;}
-    Ok(())
-}
 fn held_retry_at(ms: i64, deadline: i64) -> i64 {
     let elapsed = ms.saturating_sub(deadline.saturating_sub(900_000)).max(0);
     (ms + (5000 + elapsed).min(60_000)).min(deadline)
@@ -408,6 +486,9 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
     }
     let Some((task,project,binding,status,thread))=store.borrow().db.query_row("SELECT task_id,logical_project_id,execution_registration_id,status,bound_thread_id FROM active_runs JOIN scheduled_tasks USING(task_id) WHERE run_id=?",[run],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?))).optional()? else{return Ok(())};
     let fresh = matches!(status.as_str(), "pending" | "held");
+    if fresh && store.borrow_mut().expire_window(run, now())? {
+        return Ok(());
+    }
     let previous_exited;
     let mut global = None;
     let mut connection = None;
@@ -481,6 +562,9 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
                 return Ok(());
             }
             if !host.schedule_recovery_due(id, std::time::Instant::now())? {
+                return Ok(());
+            }
+            if fresh && store.borrow_mut().expire_window(run, now())? {
                 return Ok(());
             }
             let result = activate(host, id).await;
@@ -602,18 +686,10 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
     let usage = serde_json::from_value(value["usage"].clone())?;
     let state: DispatchState = serde_json::from_value(value["state"].clone())?;
     if value["threadId"].is_string() {
-        attach_session(&mut store.borrow_mut(), &attempt, &value)?;
-    }
-    if let Some(thread) = value["threadId"].as_str()
-        && matches!(
-            state,
-            DispatchState::Completed | DispatchState::Failed | DispatchState::Cancelled
-        )
-        && serde_json::from_str::<Value>(&attempt.frozen)?["thread"].is_null()
-    {
-        store.borrow().db.execute("INSERT INTO cleanup_refs(ref_id,task_id,run_id,registration_id,thread_id,eligible_after_ms,status) VALUES(?,?,?,?,?,?,'pending') ON CONFLICT(ref_id) DO NOTHING",params![run,task,run,binding,thread,now()+30*86400000])?;
+        store.borrow_mut().attach_session(&attempt, &value)?;
     }
     let event = match state {
+        DispatchState::WindowClosed => Observation::WindowClosed,
         DispatchState::ThreadBusy if cancelled => return Ok(()),
         DispatchState::ThreadBusy => Observation::ThreadBusy,
         DispatchState::Running | DispatchState::Accepted if status == "running" || cancelled => {
@@ -655,6 +731,9 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
             .held_retry
             .borrow_mut()
             .insert(run.into(), held_retry_at(now(), deadline));
+    }
+    if state == DispatchState::Completed && reap_checks(host, Some(run)).await.is_err() {
+        eprintln!("schedule cleanup pending");
     }
     if project.is_none()
         && matches!(

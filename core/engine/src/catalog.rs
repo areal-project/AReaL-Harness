@@ -164,7 +164,6 @@ impl ThreadCatalog {
         previous
     }
 
-    #[cfg(test)]
     pub(crate) fn remove(&mut self, id: &str) -> Option<Arc<Cell>> {
         let cell = self.by_id.remove(id)?;
         self.by_created.remove(&(cell.created_at, id.to_owned()));

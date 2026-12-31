@@ -348,6 +348,7 @@ impl Engine {
         cell: &Arc<Cell>,
         cancel: &CancellationToken,
         steer: &mut mpsc::Receiver<bool>,
+        schedule_context: Option<String>,
     ) -> anyhow::Result<()> {
         self.initialize_workspace_view(cell, cancel).await?;
         let legacy_checkpoint = {
@@ -769,6 +770,11 @@ impl Engine {
                 }
                 // 比较同类最近状态，而非任意旧值；A→B→A 必须保留三次变化。
                 live_context.retain(|message| !repeats_runtime_snapshot(&messages, message));
+                // Tracking belongs to Host/dispatch storage. Include it in request
+                // budgeting and every solve, outside the persisted context journal.
+                if let Some(data) = &schedule_context {
+                    messages.push(Message::text("areal_context", data.clone()));
+                }
                 messages.extend(live_context.iter().cloned());
                 let request_estimate = context::request_tokens(&messages, &tool_definitions)?;
                 // 与最终预检共用完整请求：包括新提示、固定前缀、工具及协议封套，不重复计算历史。

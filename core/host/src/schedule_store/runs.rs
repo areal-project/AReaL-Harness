@@ -1,4 +1,5 @@
 use super::*;
+mod tracking;
 use areal_engine::schedule::DueRange;
 
 pub(super) fn eligible(tx: &Transaction<'_>, task: &str) -> Result<bool> {
@@ -23,20 +24,21 @@ pub(super) fn insert(
     task: &str,
     generation: &str,
     ms: i64,
-    due: Option<&DueRange>,
+    slot: Option<(&DueRange, Option<i64>)>,
     status: &str,
 ) -> Result<String> {
     let run = Uuid::new_v4().to_string();
-    let (revision,frozen):(i64,String)=tx.query_row(
-    "SELECT revision,json_object('owner',owner_principal,'registration',execution_registration_id,
+    let (due, close) = slot.map_or((None, None), |(due, c)| (Some(due), c));
+    let (revision,tracking,frozen):(i64,i64,String)=tx.query_row(
+    "SELECT revision,tracking_generation,json_object('windowClosesAtS',?2,'priorTrackingState',tracking_state_json,'owner',owner_principal,'registration',execution_registration_id,
     'objective',objective,'thread',bound_thread_id,'model',json(model_json),'policy',execution_policy,
     'maxTurns',max_turns,'maxActiveSeconds',max_active_seconds,'tokenBudget',remaining_budget)
-    FROM eligible_tasks WHERE task_id=?",[task],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    FROM eligible_tasks WHERE task_id=?1",params![task,close],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     let digest = format!("{:x}", Sha256::digest(frozen.as_bytes()));
     tx.execute("INSERT INTO scheduled_task_runs(run_id,task_id,trigger_kind,scheduled_for_s,due_first_s,due_through_s,due_count,status,
-    frozen_task_revision,frozen_dispatch_digest,frozen_params_json,host_generation,attempt_token,created_at_ms,completed_at_ms)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![run,task,if due.is_some(){"scheduled"}else{"manual"},due.map_or(ms.div_euclid(1000),|d|d.first),
-    due.map(|d|d.first),due.map(|d|d.last),i64::try_from(due.map_or(1,|d|d.count))?,status,revision,digest,frozen,generation,Uuid::new_v4().to_string(),ms,(status!="pending").then_some(ms)])?;
+    frozen_task_revision,frozen_dispatch_digest,frozen_params_json,host_generation,attempt_token,created_at_ms,completed_at_ms,frozen_tracking_generation,window_closes_at_s,reason)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![run,task,if due.is_some(){"scheduled"}else{"manual"},due.map_or(ms.div_euclid(1000),|d|d.first),
+    due.map(|d|d.first),due.map(|d|d.last),i64::try_from(due.map_or(1,|d|d.count))?,status,revision,digest,frozen,generation,Uuid::new_v4().to_string(),ms,(status!="pending").then_some(ms),tracking,close,(status=="missed" && close.is_some_and(|c|ms/1000>=c)).then_some("windowClosed")])?;
     Ok(run)
 }
 
@@ -109,6 +111,7 @@ pub struct Attempt {
 }
 
 pub enum Observation<'a> {
+    WindowClosed,
     ThreadBusy,
     Running,
     UnknownLive,
@@ -153,14 +156,15 @@ impl ScheduleStore {
             Recovery::GraceWindow { seconds }
         };
         let (due, missed) = plan.decision(first, now, recovery)?;
+        let close = plan.window_closes_at(due.last)?;
         // 截止点恰逢下一计划槽时，先结算旧等待，不能吞掉新的机会。
         tx.execute(
-            "UPDATE scheduled_task_runs SET status='missed',completed_at_ms=?
+            "UPDATE scheduled_task_runs SET status='missed',reason=CASE WHEN window_closes_at_s*1000<=?1 THEN 'windowClosed' END,completed_at_ms=?1
                     WHERE task_id=? AND status='held' AND hold_expires_at_ms<=?",
             params![ms, task, ms],
         )?;
         let current = active(&tx, task)?;
-        let outcome = if missed {
+        let outcome = if missed || close.is_some_and(|c| now >= c) {
             "missed"
         } else {
             match &current {
@@ -183,7 +187,7 @@ impl ScheduleStore {
                 task,
                 &self.generation,
                 ms,
-                Some(&due),
+                Some((&due, close)),
                 if outcome == "admitted" {
                     "pending"
                 } else {
@@ -200,6 +204,16 @@ impl ScheduleStore {
         Ok(Some(id))
     }
 
+    pub(crate) fn expire_window(&mut self, run: &str, ms: i64) -> Result<bool> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if expire_window(&tx, run, ms)? {
+            commit(tx)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
     /// 只有从未派发或已证实未受理的行可以领取。派发前先落盘本次尝试身份。
     #[cfg(test)]
     pub fn dispatch(&mut self, run: &str, ms: i64) -> Result<Option<Attempt>> {
@@ -214,6 +228,10 @@ impl ScheduleStore {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if expire_window(&tx, run, ms)? {
+            commit(tx)?;
+            return Ok(None);
+        }
         let Some((task, deadline, frozen, digest)) = tx
             .query_row(
                 "SELECT task_id,hold_expires_at_ms,frozen_params_json,frozen_dispatch_digest
@@ -293,11 +311,21 @@ impl ScheduleStore {
           AND (SELECT count(*) FROM active_runs a WHERE a.task_id=active_runs.task_id)=1",
           params![attempt.run,attempt.token,self.generation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
         ensure!(state != "pending" && state != "held");
+        let close: Option<i64> = tx.query_row(
+            "SELECT window_closes_at_s*1000 FROM active_runs WHERE run_id=?",
+            [&attempt.run],
+            |r| r.get(0),
+        )?;
         let mut hold = deadline;
         let (status, usage) = match event {
+            Observation::WindowClosed => {
+                ensure!(close.is_some());
+                ("missed", None)
+            }
             Observation::ThreadBusy => {
                 ensure!(thread && state == "dispatching" && !cancel);
-                let expires = *hold.get_or_insert(ms.saturating_add(900_000));
+                let expires =
+                    *hold.get_or_insert(ms.saturating_add(900_000).min(close.unwrap_or(i64::MAX)));
                 (if expires <= ms { "missed" } else { "held" }, None)
             }
             Observation::Running => {
@@ -311,6 +339,8 @@ impl ScheduleStore {
                 ));
                 if cancel {
                     ("cancelled", None)
+                } else if close.is_some_and(|c| ms >= c) {
+                    ("missed", None)
                 } else {
                     tx.execute(
                         "UPDATE scheduled_task_runs SET dispatch_request_id=NULL WHERE run_id=?",
@@ -351,10 +381,23 @@ impl ScheduleStore {
             usage.is_some() || matches!(status, "missed" | "unknown_historical" | "cancelled");
         tx.execute("UPDATE scheduled_task_runs SET status=?,hold_expires_at_ms=?,started_at_ms=coalesce(started_at_ms,?),completed_at_ms=?,usage_json=? WHERE run_id=?",
           params![status,hold,(status=="running").then_some(ms),terminal.then_some(ms),usage.map(serde_json::to_string).transpose()?,attempt.run])?;
+        if status == "missed"
+            && (matches!(event, Observation::WindowClosed) || close.is_some_and(|c| ms >= c))
+        {
+            tx.execute(
+                "UPDATE scheduled_task_runs SET reason='windowClosed' WHERE run_id=?",
+                [&attempt.run],
+            )?;
+        }
         if terminal {
+            tracking::settle(&tx, &attempt.run, ms)?;
             finish_delete(&tx, &task, ms)?;
             prune(&tx, &task)?;
         }
         commit(tx)
     }
+}
+
+fn expire_window(tx: &Transaction<'_>, run: &str, ms: i64) -> Result<bool> {
+    Ok(tx.execute("UPDATE scheduled_task_runs SET status='missed',reason='windowClosed',completed_at_ms=? WHERE run_id=? AND status IN ('pending','held') AND window_closes_at_s<=?",params![ms,run,ms.div_euclid(1000)])?==1)
 }
