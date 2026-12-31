@@ -1668,7 +1668,7 @@ mod tests {
         let mut legacy: Value = read_large(&path).unwrap();
         legacy["snapshot"]["outcomes"] = serde_json::to_value(outcomes(CAPACITY)).unwrap();
         legacy.as_object_mut().unwrap().remove("settledAt");
-        storage::write(&path, &legacy).unwrap();
+        crate::records::write(&path, &legacy).unwrap();
 
         let (revision, snapshot) = journal.native_snapshot("project").unwrap();
         assert_eq!(
@@ -1755,17 +1755,20 @@ mod tests {
             let prepared = prepare(&journal, "client", 0, next.clone());
             assert_eq!(prepared["state"], "prepared");
             let operation_path = journal.operation_path(prepared["requestId"].as_str().unwrap());
-            let operation_bytes = std::fs::read(&operation_path).unwrap();
+            let operation_bytes = crate::records::fixture::read(&operation_path);
             journal.ensure_empty("project").unwrap();
-            assert_eq!(std::fs::read(&operation_path).unwrap(), operation_bytes);
+            assert_eq!(
+                crate::records::fixture::read(&operation_path),
+                operation_bytes
+            );
             assert_eq!(
                 commit(&journal, "client", &prepared).unwrap()["revision"],
                 1
             );
             let path = journal.record_path("project").unwrap();
-            let committed = std::fs::read(&path).unwrap();
+            let committed = crate::records::fixture::read(&path);
             journal.ensure_empty("project").unwrap();
-            assert_eq!(std::fs::read(&path).unwrap(), committed);
+            assert_eq!(crate::records::fixture::read(&path), committed);
             assert_eq!(read(&journal, "observer").1, next);
         }
     }
@@ -1796,50 +1799,47 @@ mod tests {
             .unwrap()
         }));
         for bytes in records {
-            std::fs::write(&path, &bytes).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            crate::records::fixture::seed(&path, &bytes, 0);
+
             assert!(journal.ensure_empty("project").is_err());
-            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert_eq!(crate::records::fixture::read(&path), bytes);
         }
-        std::fs::remove_file(&path).unwrap();
-        let missing = root.path().join("missing-target");
-        std::os::unix::fs::symlink(&missing, &path).unwrap();
-        assert!(journal.ensure_empty("project").is_err());
-        assert_eq!(std::fs::read_link(&path).unwrap(), missing);
-        assert!(!missing.exists());
-        std::fs::remove_file(&path).unwrap();
+        crate::records::fixture::remove(&path);
         journal.ensure_empty("project").unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let db = root.path().join("host/host.db");
+        let alias = root.path().join("alias");
+        std::os::unix::fs::symlink(root.path().join("original"), &alias).unwrap();
+        std::fs::rename(&db, root.path().join("original")).unwrap();
+        std::fs::rename(&alias, &db).unwrap();
         assert!(journal.ensure_empty("project").is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert!(root.path().join("original").exists());
     }
 
     #[test]
     fn restart_ignores_interrupted_atomic_writes_but_rejects_corrupt_records() {
         let root = tempfile::tempdir().unwrap();
         let journal = Store::new(root.path()).unwrap();
-        let mut leftovers = Vec::new();
-        for directory in ["records", "operations"] {
-            let path = journal.root.join(directory).join(".tmpAbC123");
-            std::fs::write(&path, b"{\"projectId\":").unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-            leftovers.push(path);
+        let path = journal.operation_path("partial");
+        {
+            let db = crate::host_db::open(&root.path().join("host")).unwrap();
+            db.execute_batch("BEGIN IMMEDIATE; INSERT INTO host_journal(kind,name,payload,modified) VALUES('journals/operations','partial.json',x'00',1)").unwrap();
         }
-        drop(journal);
-        let journal = Store::new(root.path()).unwrap();
-        assert!(leftovers.iter().all(|path| !path.exists()));
+        assert!(
+            crate::records::list(path.parent().unwrap())
+                .unwrap()
+                .is_empty()
+        );
         journal.disconnect("connection").unwrap();
         let corrupt = journal
             .root
             .join("operations")
             .join(format!("{}.json", "a".repeat(64)));
-        std::fs::write(&corrupt, b"{\"projectId\":").unwrap();
-        std::fs::set_permissions(&corrupt, std::fs::Permissions::from_mode(0o600)).unwrap();
+        crate::records::fixture::seed(&corrupt, b"{\"projectId\":", 0);
+
         drop(journal);
         // 隔离单个损坏的 journal operation 文件，保留原文件不删除，且不阻断 Host 启动与其他健康项目。
         let reopened = Store::new(root.path()).unwrap();
-        assert_eq!(std::fs::read(&corrupt).unwrap(), b"{\"projectId\":");
+        assert_eq!(crate::records::fixture::read(&corrupt), b"{\"projectId\":");
         reopened.ensure_empty("healthy-after-corrupt-op").unwrap();
     }
 
@@ -1855,22 +1855,15 @@ mod tests {
                 "receipt":{"requestId":id,"method":"journal.commit","state":"completed"}
             });
             let path = journal.operation_path(id);
-            storage::write(&path, &operation).unwrap();
-            let at = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
-            File::options()
-                .write(true)
-                .open(&path)
-                .unwrap()
-                .set_modified(at)
-                .unwrap();
+            crate::records::fixture::seed(&path, &serde_json::to_vec(&operation).unwrap(), age);
             path
         };
         let old = write("old", RECLAIM_MIN_AGE_SECS + 60);
         let recent = write("recent", RECLAIM_MIN_AGE_SECS - 60);
         drop(journal);
         Store::new(root.path()).unwrap();
-        assert!(!old.exists());
-        assert!(recent.exists());
+        assert!(crate::records::modified(&old).unwrap().is_none());
+        assert!(crate::records::modified(&recent).unwrap().is_some());
     }
 
     #[test]
@@ -1880,9 +1873,9 @@ mod tests {
         let original = snapshot(&"x".repeat(2 * 1024 * 1024));
         journal.initialize("project", original.clone()).unwrap();
         let path = journal.record_path("project").unwrap();
-        let imported = std::fs::read(&path).unwrap();
+        let imported = crate::records::fixture::read(&path);
         journal.ensure_empty("project").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), imported);
+        assert_eq!(crate::records::fixture::read(&path), imported);
         let (descriptor, initial) = read(&journal, "first");
         assert!(descriptor["byteLength"].as_u64().unwrap() > crate::wire::MAX_FRAME as u64);
         assert_eq!(initial, original);
@@ -1893,9 +1886,9 @@ mod tests {
         let done = commit(&journal, "first", &first).unwrap();
         assert_eq!(done["state"], "completed");
         assert_eq!(done["revision"], 1);
-        let committed = std::fs::read(&path).unwrap();
+        let committed = crate::records::fixture::read(&path);
         journal.ensure_empty("project").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), committed);
+        assert_eq!(crate::records::fixture::read(&path), committed);
         assert_eq!(
             commit(&journal, "second", &second).unwrap()["error"]["code"],
             "revisionConflict"
@@ -1931,13 +1924,15 @@ mod tests {
         let unused = prepare(&journal, "other", 0, snapshot("original"));
         let receipt = commit(&journal, "client", &prepared).unwrap();
         let request = prepared["requestId"].as_str().unwrap();
-        std::fs::remove_file(journal.operation_path(request)).unwrap();
+        crate::records::fixture::remove(&journal.operation_path(request));
         assert_eq!(
             crate::operation_offline(root.path(), request).unwrap(),
             Some(receipt.clone())
         );
         assert!(
-            !journal.operation_path(request).exists(),
+            crate::records::modified(&journal.operation_path(request))
+                .unwrap()
+                .is_none(),
             "offline lookup must not repair receipt files"
         );
         assert_eq!(
@@ -2116,8 +2111,8 @@ fn byte_budget_reclaim_shrinks_oversized_journal_while_preserving_protected_rece
         deferred_send_v1: vec![],
         settled_at,
     };
-    storage::write(&path, &seeded).unwrap();
-    let before_len = std::fs::metadata(&path).unwrap().len();
+    crate::records::write(&path, &seeded).unwrap();
+    let before_len = crate::records::fixture::read(&path).len() as u64;
     assert!(before_len > RECLAIM_BYTES_THRESHOLD as u64);
 
     // 首次正常 Workbench 写入会触发按字节回收并写穿回填缓存，后续读/结算均不再重读磁盘。
@@ -2128,7 +2123,7 @@ fn byte_budget_reclaim_shrinks_oversized_journal_while_preserving_protected_rece
             .unwrap()
             .is_none()
     );
-    let after_admit_len = std::fs::metadata(&path).unwrap().len();
+    let after_admit_len = crate::records::fixture::read(&path).len() as u64;
     assert!(
         after_admit_len < RECLAIM_BYTES_THRESHOLD as u64,
         "oversized expired journal should shrink on durable mutation, got {after_admit_len}"
@@ -2259,7 +2254,7 @@ fn pending_read_caches_read_only_and_write_failures_or_commit_last_op_stay_recov
         deferred_send_v1: vec![],
         settled_at: BTreeMap::new(),
     };
-    storage::write(&path, &seeded).unwrap();
+    crate::records::write(&path, &seeded).unwrap();
     let reads_before = RECORD_READS.with(std::cell::Cell::get);
     assert_eq!(
         journal.pending_read(project).unwrap(),
@@ -2274,8 +2269,8 @@ fn pending_read_caches_read_only_and_write_failures_or_commit_last_op_stay_recov
     );
 
     // 磁盘被外部损坏时，pending_read 必须报错而不是返回缓存或空。
-    std::fs::write(&path, b"{corrupt").unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    crate::records::fixture::seed(&path, b"{corrupt", 0);
+
     assert!(journal.pending_read(project).is_err());
 
     // 写前注入 FAIL_RECORD_WRITES：不污染缓存、不改磁盘，恢复后读取仍准确。
@@ -2325,9 +2320,9 @@ fn pending_read_caches_read_only_and_write_failures_or_commit_last_op_stay_recov
     assert_eq!(committed["state"], "completed");
     // 模拟主记录落盘后独立回执仍停留在 prepared，验证重试 commit 不会误报 revisionConflict。
     let op_path = journal.operation_path(&req_id);
-    let mut op: Prepared = storage::read(&op_path).unwrap();
+    let mut op: Prepared = crate::records::read(&op_path).unwrap();
     op.receipt = prepared.clone();
-    storage::write(&op_path, &op).unwrap();
+    crate::records::write(&op_path, &op).unwrap();
     let retried = journal
         .dispatch(
             "journal.commit",
@@ -2345,12 +2340,14 @@ fn corrupt_project_journal_freezes_only_corrupt_project_without_deleting_file() 
     let records_dir = root.path().join("host/journals/records");
     storage::private_dir(&records_dir).unwrap();
     let bad_path = records_dir.join(format!("{}.json", storage::digest(b"proj-corrupt")));
-    std::fs::write(&bad_path, b"{corrupt-journal-bytes").unwrap();
-    std::fs::set_permissions(&bad_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    crate::records::fixture::seed(&bad_path, b"{corrupt-journal-bytes", 0);
 
     // Store::new 必须成功隔离损坏项目，绝不崩溃整个 Host，也绝不删除或搬走原文件。
     let journal = Store::new(root.path()).unwrap();
-    assert_eq!(std::fs::read(&bad_path).unwrap(), b"{corrupt-journal-bytes");
+    assert_eq!(
+        crate::records::fixture::read(&bad_path),
+        b"{corrupt-journal-bytes"
+    );
 
     let corrupt_err = journal.native_snapshot("proj-corrupt").unwrap_err();
     assert_eq!(
@@ -2370,7 +2367,10 @@ fn corrupt_project_journal_freezes_only_corrupt_project_without_deleting_file() 
         init_err.downcast_ref::<crate::wire::Error>().unwrap().code,
         "journalCorrupt"
     );
-    assert_eq!(std::fs::read(&bad_path).unwrap(), b"{corrupt-journal-bytes");
+    assert_eq!(
+        crate::records::fixture::read(&bad_path),
+        b"{corrupt-journal-bytes"
+    );
 
     // 同一 Host 内其他健康项目仍可正常初始化与写入。
     journal

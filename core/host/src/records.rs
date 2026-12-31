@@ -247,3 +247,32 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+pub(crate) mod fixture {
+    use super::*;
+    pub(crate) fn read(path: &Path) -> Vec<u8> {
+        let (db, kind, name) = key(path).unwrap();
+        db.query_row(
+            "SELECT payload FROM host_journal WHERE kind=? AND name=?",
+            [kind, name],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+    pub(crate) fn seed(path: &Path, bytes: &[u8], age: u64) {
+        let (db, kind, name) = key(path).unwrap();
+        store(&db, kind, name, bytes, now() - age as i64 * 1_000_000_000).unwrap();
+    }
+    pub(crate) fn remove(path: &Path) {
+        let (db, kind, name) = key(path).unwrap();
+        assert_eq!(
+            db.execute(
+                "DELETE FROM host_journal WHERE kind=? AND name=?",
+                [kind, name]
+            )
+            .unwrap(),
+            1
+        );
+    }
+}
