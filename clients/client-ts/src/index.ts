@@ -18,3 +18,4 @@ export * from "./trajectory/entries.ts";
 export * from "./trajectory/helpers.ts";
 export * from "./trajectory/inspection.ts";
 export * from "./trajectory/ledger-model.ts";
+export * from "./testing/deterministicSim.ts";
