@@ -209,14 +209,14 @@ impl Client {
         Ok(self.handshake().await?.0)
     }
     pub(crate) async fn handshake(&self) -> Result<(BufReader<UnixStream>, Value)> {
-        self.hello(false, false).await
+        self.hello(&[]).await
     }
 
     pub(crate) async fn lifecycle_hello(&self) -> Result<Value> {
-        Ok(self.hello(true, false).await?.1)
+        Ok(self.hello(&["runtimeMetadataV1"]).await?.1)
     }
 
-    async fn hello(&self, runtime: bool, swarm: bool) -> Result<(BufReader<UnixStream>, Value)> {
+    async fn hello(&self, extra: &[&str]) -> Result<(BufReader<UnixStream>, Value)> {
         let meta = std::fs::symlink_metadata(&self.identity.socket_path)?;
         ensure!(
             std::os::unix::fs::FileTypeExt::is_socket(&meta.file_type())
@@ -251,12 +251,7 @@ impl Client {
             "browserRuntimeV1",
             "providerSetupV1",
         ];
-        if swarm {
-            capabilities.push("swarmV1");
-        }
-        if runtime {
-            capabilities.push("runtimeMetadataV1");
-        }
+        capabilities.extend_from_slice(extra);
         if self.lifecycle {
             capabilities.push("lifecycleV2");
         }
@@ -277,6 +272,41 @@ impl Client {
         );
         Ok((connection, result))
     }
+    /// Upgrade a dedicated, authenticated Host connection. Only the Host dials Core.
+    pub async fn project_stream(
+        &self,
+        project_id: &str,
+        identity: &areal_protocol::service::Identity,
+    ) -> Result<tokio_tungstenite::WebSocketStream<BufReader<UnixStream>>> {
+        use tokio_tungstenite::{
+            WebSocketStream,
+            tungstenite::protocol::{Role, WebSocketConfig},
+        };
+        let (mut connection, hello) = self.hello(&["projectStreamV1"]).await?;
+        ensure!(
+            hello["capabilities"]
+                .as_array()
+                .is_some_and(|caps| caps.iter().any(|v| v == "projectStreamV1")),
+            "Host lacks projectStreamV1, restart the local Host before connecting"
+        );
+        wire::write(
+            connection.get_mut(),
+            &json!({
+                "version":VERSION, "id":"stream", "method":"project.stream",
+                "params":{"projectId":project_id, "identity":identity}
+            }),
+        )
+        .await?;
+        let response = tokio::time::timeout(Duration::from_secs(15), wire::read(&mut connection))
+            .await??
+            .context("Host disconnected while opening project stream")?;
+        response_result(response, "stream")?;
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(areal_protocol::MAX_RESPONSE_BYTES))
+            .max_frame_size(Some(areal_protocol::MAX_RESPONSE_BYTES));
+        Ok(WebSocketStream::from_raw_socket(connection, Role::Client, Some(config)).await)
+    }
+
     pub(crate) async fn call<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
         let (mut connection, hello) = self.handshake().await?;
         if method.starts_with("setup.") {
@@ -659,7 +689,7 @@ impl Client {
     }
     pub async fn swarm(&self, method: &str, params: Value) -> Result<Subscription> {
         ensure!(method.starts_with("swarm."), "expected Swarm method");
-        let (mut connection, hello) = self.hello(false, true).await?;
+        let (mut connection, hello) = self.hello(&["swarmV1"]).await?;
         ensure!(
             hello["capabilities"]
                 .as_array()

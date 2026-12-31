@@ -505,6 +505,9 @@ fn local_hello(
     if offered.iter().any(|v| v == "providerSetupV1") {
         capabilities.push("providerSetupV1".into());
     }
+    if offered.iter().any(|v| v == "projectStreamV1") {
+        capabilities.push("projectStreamV1".into());
+    }
     if negotiated {
         capabilities.push("runtimeMetadataV1".into());
     }
@@ -1517,6 +1520,78 @@ fn authorize_uid(uid: u32) -> Result<()> {
     Ok(())
 }
 
+/// Local-only upgrade following peer UID, Host token and version checks. The
+/// connection guard remains live until either end of this project stream closes.
+async fn project_stream(
+    host: &Host,
+    mut reader: BufReader<tokio::net::unix::OwnedReadHalf>,
+    mut writer: tokio::net::unix::OwnedWriteHalf,
+) -> Result<()> {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Target {
+        project_id: String,
+        identity: areal_protocol::service::Identity,
+    }
+    let value = tokio::time::timeout(Duration::from_secs(10), wire::read(&mut reader))
+        .await??
+        .context("project stream request required")?;
+    let request: wire::Request = serde_json::from_value(value)?;
+    ensure!(
+        request.version == VERSION && !request.id.is_empty() && request.method == "project.stream",
+        "invalid project stream request"
+    );
+    let target: Target = serde_json::from_value(request.params)?;
+    let connect = async {
+        ensure!(
+            host.slots.borrow().contains_key(&target.project_id),
+            "unknown project"
+        );
+        let project = host.project_status(&target.project_id).await;
+        let service = project.service.context("missing project service")?;
+        ensure!(
+            project.state == "ready"
+                && service.identity == target.identity
+                && service.owner.as_ref() == Some(&host.owner()),
+            "project service changed"
+        );
+        let mut upstream = service.endpoint.as_str().into_client_request()?;
+        ensure!(
+            upstream.uri().scheme_str() == Some("ws")
+                && matches!(upstream.uri().host(), Some("127.0.0.1" | "[::1]")),
+            "expected local service"
+        );
+        let auth: Value = storage::read(&service.auth_file)?;
+        let token = auth["principals"][0]["token"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .context("missing service token")?;
+        upstream
+            .headers_mut()
+            .insert("authorization", format!("Bearer {token}").parse()?);
+        anyhow::Ok(tokio_tungstenite::connect_async(upstream).await?.0)
+    };
+    let Ok(Ok(mut core)) = tokio::time::timeout(Duration::from_secs(10), connect).await else {
+        return wire::write(&mut writer, &json!({"version":VERSION, "id":request.id,
+            "error":{"code":"projectUnavailable","message":"Project service unavailable or generation changed; original result is UNKNOWN"}})).await;
+    };
+    wire::write(
+        &mut writer,
+        &json!({"version":VERSION, "id":request.id, "result":{}}),
+    )
+    .await?;
+    // Core waits for initialize. After both handshakes, relay the original
+    // masked client frames and unmasked Core frames, including ping and close.
+    let (mut down, mut up) = tokio::io::split(core.get_mut());
+    tokio::select! {
+        result = tokio::io::copy(&mut reader, &mut up) => result?,
+        result = tokio::io::copy(&mut down, &mut writer) => result?,
+    };
+    Ok(())
+}
+
 async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     let credentials = stream.peer_cred()?;
     authorize_uid(credentials.uid())?;
@@ -1625,6 +1700,9 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
         connection.id.clone(),
         credentials.pid().and_then(|pid| u32::try_from(pid).ok()),
     );
+    if hello.capabilities.iter().any(|v| v == "projectStreamV1") {
+        return Box::pin(project_stream(&host, reader, writer)).await;
+    }
     let browser = browser_enabled.then(|| host.browsers().connect(&connection.id, false, methods));
     let mut browser_tick = tokio::time::interval(Duration::from_millis(100));
     browser_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
