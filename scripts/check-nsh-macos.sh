@@ -6,11 +6,18 @@ cd "$ROOT/clients/nsh"
 if [[ "${1:-}" == --local ]]; then
   archive="${NSH_ARCHIVE:?Set NSH_ARCHIVE to the absolute path of nsh-macos-arm64.tar.gz}"
   echo "d9256eac09a4ace10a65efadf1b0251a7bd8da655676c7fa828d42bcad7ecbbd  $archive" | shasum -a 256 -c -
-  dest="$(mktemp -d "$TMPDIR/nsh.XXXXXX")"
+  dest="$(mktemp -d "${TMPDIR:-/tmp}/nsh.XXXXXX")"
   tar -xzf "$archive" -C "$dest"
   test -x "$dest/nsh/bin/nsh"
   export PATH="$dest/nsh/bin:$PATH"
-  export CARGO_TARGET_DIR="$PWD/target"
+  if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
+    cargo_home="${CARGO_HOME:-${HOME:+$HOME/.cargo}}"
+    if [[ "${CI:-}" != "true" && "${GITHUB_ACTIONS:-}" != "true" && -n "$cargo_home" ]]; then
+      export CARGO_TARGET_DIR="$cargo_home/nsh-target"
+    else
+      export CARGO_TARGET_DIR="$PWD/target"
+    fi
+  fi
 fi
 npm --prefix "$ROOT/packages/ui-tokens" run build
 node "$ROOT"/scripts/sync-nsh-tokens.mjs --check
