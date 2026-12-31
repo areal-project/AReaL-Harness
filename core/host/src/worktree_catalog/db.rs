@@ -74,7 +74,7 @@ pub(crate) fn record(root: &Path, home: &Path, id: &str, logical: &str) -> Resul
 pub(crate) fn operations(root: &Path, home: &Path) -> Result<Vec<Value>> {
     let mut db = open(root)?;
     let key = scope(home)?;
-    import(&mut db, home, &key, legacy_operations(home)?)?;
+    import(&mut db, home, &key, file_operations(home)?)?;
     let mut statement=db.prepare("SELECT result_json FROM worktree_requests WHERE source_scope_key=? ORDER BY external_request_id,logical_project_id")?;
     statement
         .query_map([key], |r| r.get::<_, String>(0))?
@@ -129,7 +129,7 @@ fn write(
     db: &Connection,
     key: &str,
     v: &Value,
-    legacy: bool,
+    imported: bool,
     receipt: Option<&Value>,
 ) -> Result<()> {
     let request = required(v, "requestId")?;
@@ -181,7 +181,7 @@ fn write(
             |r| r.get(0),
         )?;
         let info = receipt.unwrap_or(&Value::Null);
-        let managed = !legacy && info["managed"] == true;
+        let managed = !imported && info["managed"] == true;
         db.execute("INSERT INTO worktrees(worktree_id,source_scope_key,logical_project_id,external_request_id,source_root,worktree_path,base_ref,base_commit,branch_name,branch_created_oid,branch_managed,slot_index,copied_files_json,skipped_files_json,created_at_ms,updated_at_ms)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![tree,key,logical,request,target,path,info["baseRef"].as_str().or(r["sourceRef"].as_str()),base,branch,base,managed,slot,
                 info.get("copiedFiles").map(Value::to_string).unwrap_or_else(||"[]".into()),info.get("skippedFiles").map(Value::to_string).unwrap_or_else(||"[]".into()),now,now])?;
@@ -225,7 +225,7 @@ mod tests {
         storage::private_dir(&dir)?;
         storage::private_dir(&b)?;
         let id = uuid::Uuid::new_v4().to_string();
-        let old = json!({"projectId":"p","requestId":id,"state":"created","recordRevision":9,"record":{"directory":root.join("legacy"),"target":root,"base":"base","branch":"wt-0123456789ab"}});
+        let old = json!({"projectId":"p","requestId":id,"state":"created","recordRevision":9,"record":{"directory":root.join("old"),"target":root,"base":"base","branch":"wt-0123456789ab"}});
         storage::write(&dir.join(format!("{id}.json")), &old)?;
         assert_eq!(operations(&root, &a)?, vec![old.clone()]);
         let mut current = record(&root, &a, &id, "p")?;

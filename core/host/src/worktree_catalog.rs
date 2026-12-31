@@ -90,7 +90,7 @@ pub(super) fn owners(home: &Path, logical_id: &str) -> Result<Vec<Value>> {
 }
 
 /// 只读旧生命周期记录，UNKNOWN 不触发重放。
-pub(super) fn legacy_operations(home: &Path) -> Result<Vec<Value>> {
+fn file_operations(home: &Path) -> Result<Vec<Value>> {
     let directory = home.join("worktree-requests");
     if directory.try_exists()? {
         ensure!(

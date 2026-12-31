@@ -130,9 +130,13 @@ pub(super) async fn copy(source: &Path, target: &Path) -> Result<(Vec<Value>, Ve
     let Ok(rules) = bytes(source, manifest).and_then(|b| Ok(String::from_utf8(b)?)) else {
         return Ok((copied, vec![manifest.into()]));
     };
+    // Gitignore's parent walk prioritizes a child match over a later
+    // directory rule. Apply manifest order across both types of matches.
     let mut builder = GitignoreBuilder::new(source);
-    for line in rules.lines() {
+    let mut order = std::collections::BTreeMap::new();
+    for (i, line) in rules.lines().enumerate() {
         builder.add_line(None, line)?;
+        order.insert(line.trim_end(), i);
     }
     let rules = builder.build()?;
     let mut remaining = TOTAL_LIMIT;
@@ -149,7 +153,12 @@ pub(super) async fn copy(source: &Path, target: &Path) -> Result<(Vec<Value>, Ve
     )
     .await?;
     for path in files.split_terminator('\0') {
-        if !rules.matched_path_or_any_parents(path, false).is_ignore() {
+        let selected = Path::new(path)
+            .ancestors()
+            .filter(|p| !p.as_os_str().is_empty())
+            .filter_map(|p| rules.matched(p, p != Path::new(path)).inner().copied())
+            .max_by_key(|glob| order.get(glob.original()));
+        if selected.is_none_or(|glob| glob.is_whitelist()) {
             continue;
         }
         if copied.len() < MAX_FILES
@@ -174,9 +183,7 @@ pub(super) async fn clean(root: &Path, value: &Value) -> Result<()> {
                 item["sha256"] == digest(&data) && item["size"] == data.len(),
                 "copied file modified"
             ),
-            Err(e) if e.downcast_ref::<rustix::io::Errno>() == Some(&rustix::io::Errno::NOENT) => {
-                ()
-            }
+            Err(e) if e.downcast_ref::<rustix::io::Errno>() == Some(&rustix::io::Errno::NOENT) => {}
             Err(e) => return Err(e),
         }
         verified.insert(path);

@@ -9,6 +9,7 @@ pub(crate) fn registration_state(
     registration: &ProjectRegistration,
 ) -> Result<Option<String>> {
     let alias = match &registration.source {
+        // 过渡：到 0.2.0 删；迁移的桌面登记仍使用来源别名。
         ProjectSource::Gui {
             legacy_project_id, ..
         } => legacy_project_id,
@@ -130,7 +131,7 @@ pub(crate) async fn recover(host: &Host) -> Result<()> {
         .collect::<BTreeSet<_>>();
     sources.insert(host.home.join("workbench/native"));
     for home in sources {
-        // An invalid legacy source cannot block settlement of another one.
+        // An invalid source catalog cannot block settlement of another one.
         let _ = operations(&host.home, &home);
     }
     let rows = {
