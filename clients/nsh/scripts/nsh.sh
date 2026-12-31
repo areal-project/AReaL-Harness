@@ -3,6 +3,9 @@
 set -euo pipefail
 _AREAL_NSH_CALLER_PWD="$PWD"
 cd "$(dirname "$0")/.."
+if [[ "${1:-}" == typecheck || "${1:-}" == lint ]]; then
+  exec npm run "$@"
+fi
 # 仅对明确无缓存的原生重构建入口加仓库 2 槽 flock；build / test 的 Cargo 锁下沉到 nsh-cargo 缓存未命中路径，
 # 避免纯 TSX / 缓存命中测试跨 worktree 串行排队；CI=true 或 AREAL_BUILD_LOCK=0 自动跳过。
 if [[ "${_AREAL_BUILD_LOCK_HELD:-0}" != "1" ]] && [[ -f "../../scripts/local-cargo.py" ]]; then
