@@ -196,3 +196,44 @@ fn stage(dir: &Path, source: Option<&Path>, recovered: bool) -> Result<()> {
     File::open(dir)?.sync_all()?;
     Ok(())
 }
+
+// Only the schema catalog itself determines whether the entire database is unrecoverable.
+// A missing table or malformed domain payload must never trigger a database replacement.
+pub(crate) fn check_domains(dir: &Path) -> Result<Vec<String>> {
+    let db = open(dir)?;
+    let tx = db.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM degraded WHERE reason='invalid domain data'",
+        [],
+    )?;
+    for (domain, probe) in [
+        (
+            "schedules",
+            "SELECT EXISTS(SELECT 1 FROM scheduled_tasks WHERE NOT json_valid(schedule_json) OR paused NOT IN(0,1) OR (model_json IS NOT NULL AND NOT json_valid(model_json))) OR EXISTS(SELECT 1 FROM scheduled_task_runs WHERE NOT json_valid(frozen_params_json))",
+        ),
+        (
+            "swarm",
+            "SELECT EXISTS(SELECT 1 FROM swarms WHERE NOT json_valid(plan_json)) OR EXISTS(SELECT 1 FROM swarm_messages WHERE NOT json_valid(mentions_json) OR NOT json_valid(attachments_json))",
+        ),
+        (
+            "bookmarks",
+            "SELECT EXISTS(SELECT 1 FROM domain_bookmarks WHERE revision<1 OR revision>4294967295 OR (line_number IS NOT NULL AND line_number<1)) OR EXISTS(SELECT 1 FROM domain_bookmark_revisions WHERE revision<1)",
+        ),
+    ] {
+        if !matches!(tx.query_row(probe, [], |r| r.get::<_, bool>(0)), Ok(false)) {
+            tx.execute(
+                "INSERT OR IGNORE INTO degraded VALUES(?,'invalid domain data')",
+                [domain],
+            )?;
+        }
+    }
+    let failed = tx
+        .prepare("SELECT domain FROM degraded WHERE domain!='schedules' ORDER BY domain")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    tx.commit()?;
+    Ok(failed)
+}
+
+#[cfg(test)]
+mod tests;

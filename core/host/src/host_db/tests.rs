@@ -1,0 +1,120 @@
+use super::*;
+use fs2::FileExt;
+use serde_json::json;
+
+#[test]
+fn staged_import_retries_and_does_not_replay_legacy_files() -> Result<()> {
+    for version in [1, 2] {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path().canonicalize()?;
+        let lock = storage::open_private(&home.join("host.lock"), true)?;
+        lock.try_lock_exclusive()?;
+        let dir = home.join("host");
+        storage::private_dir(&dir)?;
+        let project = home.join("data");
+        storage::private_dir(&project.join("desktop/task-ledger"))?;
+        let leaf = b"task body";
+        let digest = storage::digest(leaf);
+        fs::write(project.join("desktop/task-ledger").join(&digest), leaf)?;
+        storage::write(
+            &project.join("desktop/task-mode.json"),
+            &json!({"version":3,"tasks":{},"receipts":[]}),
+        )?;
+        storage::private_dir(&dir.join("projects"))?;
+        let reg = crate::ProjectRegistration {
+            project_id: "project".into(),
+            workspace: home.join("workspace"),
+            data_dir: project.clone(),
+            source: crate::ProjectSource::Cli,
+            default_binding: false,
+        };
+        let file = dir
+            .join("projects")
+            .join(format!("{}.json", storage::digest(b"project")));
+        storage::write(&file, &reg)?;
+        let source = Connection::open(dir.join("schedules.db"))?;
+        source.execute_batch(include_str!("../schedule_store/schema.sql"))?;
+        source.execute_batch(&format!("PRAGMA application_id=0x41524C53; PRAGMA user_version={version}; INSERT INTO project_schedule_controls VALUES('project',1,0,NULL,42)"))?;
+        drop(source);
+        let domains = Connection::open(dir.join("domains.db"))?;
+        domains.execute_batch(include_str!("domains.sql"))?;
+        domains.execute_batch(
+            "INSERT INTO domain_bookmarks VALUES('project','bm','src/lib.rs',1,'label','note',1,1)",
+        )?;
+        drop(domains);
+        fs::write(dir.join("host.db.tmp"), b"interrupted")?;
+        fs::write(dir.join("host.db.tmp-wal"), b"interrupted")?;
+        assert!(!activate(&home, &lock)?);
+        let backup = fs::read_dir(dir.join("backups"))?.next().unwrap()?.path();
+        assert!(
+            backup
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("pre-host-db-")
+        );
+        assert_eq!(
+            fs::read(backup.join("schedules.db"))?,
+            fs::read(dir.join("schedules.db"))?
+        );
+        assert!(!dir.join("host.db.tmp").exists());
+        let db = open(&dir)?;
+        assert_eq!(
+            db.query_row(
+                "SELECT suppressed FROM project_schedule_controls",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
+            1
+        );
+        assert_eq!(
+            db.query_row("SELECT label FROM domain_bookmarks", [], |r| r
+                .get::<_, String>(0))?,
+            "label"
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT payload FROM task_ledger WHERE digest=?",
+                [digest],
+                |r| r.get::<_, Vec<u8>>(0)
+            )?,
+            leaf
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM projects", [], |r| r.get::<_, i64>(0))?,
+            1
+        );
+        db.execute("DELETE FROM domain_bookmarks", [])?;
+        drop(db);
+        fs::write(file, b"changed legacy")?;
+        assert!(!activate(&home, &lock)?);
+        assert_eq!(
+            open(&dir)?.query_row("SELECT count(*) FROM domain_bookmarks", [], |r| r
+                .get::<_, i64>(0))?,
+            0
+        );
+        assert_eq!(fs::read_dir(dir.join("backups"))?.count(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn domain_failures_do_not_replace_the_database() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("host");
+    let db = open(&dir)?;
+    assert!(check_domains(&dir)?.is_empty());
+    db.execute_batch(
+        "INSERT INTO projects VALUES('p.json',x'7B7D',1);
+    INSERT INTO domain_bookmarks VALUES('project','bad','file',1,'label','note',1,-1);
+    DROP TABLE swarm_members; DROP TABLE swarm_messages; DROP TABLE scheduled_tasks",
+    )?;
+    assert_eq!(check_domains(&dir)?, ["bookmarks", "swarm"]);
+    assert!(domain(&dir, "schedules").is_err());
+    assert_eq!(
+        db.query_row("SELECT name FROM projects", [], |r| r.get::<_, String>(0))?,
+        "p.json"
+    );
+    assert!(!dir.join("backups").exists());
+    Ok(())
+}

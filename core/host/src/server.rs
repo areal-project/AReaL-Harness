@@ -732,6 +732,7 @@ async fn run_local_mode_inner(
         std::future::pending::<()>().await;
     }
     healed_this_boot.schedules = recovered;
+    let degraded = crate::host_db::check_domains(&directory)?;
     let quarantined = crate::workbench_cutover::quarantined(&home)?;
     let controlled = transition.is_some();
     if !controlled {
@@ -965,6 +966,7 @@ async fn run_local_mode_inner(
             }
         }
     }
+    host.stop_admission.degraded.borrow_mut().extend(degraded);
     let registrations = host.registrations();
     for r in &registrations {
         areal_engine::bind_task_host(&r.data_dir, &host.home);

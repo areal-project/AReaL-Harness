@@ -26,6 +26,14 @@ impl DomainStore {
     }
 
     fn bookmark_revision(conn: &Connection, project: &str) -> Result<u32> {
+        ensure!(
+            !conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM degraded WHERE domain=x27bookmarksx27)",
+                [],
+                |r| r.get::<_, bool>(0)
+            )?,
+            "bookmarks Degraded"
+        );
         Ok(conn
             .query_row(
                 "SELECT revision FROM domain_bookmark_revisions WHERE project_id=?1",
