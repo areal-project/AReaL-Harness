@@ -333,7 +333,7 @@ impl Args {
                 );
             }
         }
-        let mut command = tokio::process::Command::new(&binary);
+        let mut command = areal_runtime_client::Client::deployment_command(&binary);
         command
             .args(self.runtime_args(&workspace, &scratch, &helper))
             .current_dir(&workspace);
