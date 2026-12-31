@@ -47,7 +47,7 @@ export async function connectProject(home, opened) {
   const createSocket = await projectSocket(
     WebSocket,
     home,
-    opened.project.registration.projectId,
+    opened.project?.registration.projectId ?? opened.projectId,
     opened.service,
   );
   return initialize(createSocket());

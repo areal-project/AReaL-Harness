@@ -13,7 +13,7 @@ import {
   readFixtureHost,
 } from "../clients/gui/scripts/application-cleanup.mjs";
 import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs";
-import { connect } from "./core-ws-client.mjs";
+import { connectProject } from "./core-ws-client.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
 import { spawnNative } from "./native-child.mjs";
 
@@ -130,7 +130,7 @@ async function killOwned(pid) {
 let client, service, killed, verified;
 async function open() {
   service = await cli("service", "ensure", "--json", "--workspace", workspace);
-  client = await connect(service.endpoint, service.authFile);
+  client = await connectProject(home, { service });
   return binding();
 }
 const input = (text) => [{ type: "text", text }];
@@ -211,12 +211,12 @@ try {
     } else {
       const socket = await stat(first.socketPath);
       assert(
-        socket.isSocket() && first.pid > 1 && first.pid !== service.hostPid && !held.res.destroyed,
+        socket.isSocket() && first.pid > 1 && first.pid === service.hostPid && !held.res.destroyed,
       );
       process.kill(first.pid, "SIGKILL");
       killed = first.generation;
       await gone(first.pid);
-      await gone(service.hostPid);
+      assert.equal(service.corePid, first.pid);
       service = undefined;
       await client.close();
       assert.deepEqual(await binding(), first);

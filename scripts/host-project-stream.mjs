@@ -65,7 +65,17 @@ export async function rotateIdleRuntime(home, descriptor, params) {
 export async function projectSocket(WebSocket, home, projectId, descriptor) {
   const { protocolVersion, serviceId, generation, workspace, dataDir, configFingerprint } =
     descriptor;
-  assert.ok(projectId, "missing original Host project");
+  if (projectId == null) {
+    projectId = await projectControl(home, descriptor, "lifecycleV2", async (socket, exchange) => {
+      const { projects } = await exchange("status", "host.status", {});
+      socket.destroy();
+      const matches = projects.filter(
+        ({ service }) => service?.serviceId === serviceId && service.generation === generation,
+      );
+      assert.equal(matches.length, 1, "expected one original Host project generation");
+      return matches[0].registration.projectId;
+    });
+  }
   return projectControl(home, descriptor, "projectStreamV1", async (socket, exchange) => {
     await exchange("stream", "project.stream", {
       projectId,
