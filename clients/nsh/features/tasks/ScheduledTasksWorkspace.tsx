@@ -1,4 +1,6 @@
-import { Text, View, cleanup, signal } from "nsh";
+import { scheduleDomain, controlSchedule, markScheduleRead, saveSchedule } from "./scheduleDomain";
+import { hasUnreadProgress, type WorkbenchManageInputScheduleDefinition } from "../../../client-ts/src/schedules/index.ts";
+import { Text, View, cleanup, signal, effect } from "nsh";
 import { windowState } from "nsh/desktop";
 import {
   Alert,
@@ -40,6 +42,7 @@ import { resolveNativeTaskRunJump, type NativeTaskProjectRef, type NativeTaskRun
 
 export type ScheduledTasksWorkspaceProps = {
   host: ShellHostAdapter;
+  currentProjectId?: string;
   projects: readonly NativeTaskProjectRef[];
   locale?: SettingsLocale;
   readOnly?: boolean;
@@ -107,7 +110,9 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
     Boolean(props.readOnly) ||
     (!props.initial?.staticSnapshot && !canWriteHostSchedules(props.host, props.readOnly));
 
+  const transport = scheduleDomain(props.host);
   const store = createSchedulesStore({
+    currentProjectId: props.currentProjectId,
     host: props.host,
     getProjects: scheduleProjects,
     getNativeProject: (id) => props.projects.find((p) => p.projectId === id),
@@ -124,6 +129,17 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
   const deletingTask = signal<NormalizedScheduleTask | null>(null);
 
   store.start();
+  let viewed = "";
+  effect(() => {
+    const task = store.detail();
+    if (!task || !transport || task.scopeKind !== "project" || task.id !== store.selectedTaskId() ||
+        !hasUnreadProgress(task) || transport.getConnectionState().readOnly) return;
+    const key = JSON.stringify([task.id, task.progressSeq]);
+    if (key === viewed) return;
+    viewed = key;
+    void markScheduleRead(transport, task.projectId, task.id, task.progressSeq ?? 0)
+      .catch(error => { if (!disposed) store.setFailure(String(error)); });
+  });
   if (props.initial?.modalOpen) {
     const editId = props.initial.modalEditTaskId;
     const editTarget = editId ? store.tasks().find((t) => t.id === editId) : undefined;
@@ -164,6 +180,13 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
   ) => {
     const copy = schedulesCopy(locale());
     try {
+      if (transport) {
+        const action = method === "stop" ? "stopRun" :
+          method === "resume" && task.completionState === "completed" ? "reopen" : method;
+        await store.domainMutation(() => controlSchedule(transport, task, action, expectedRunId), task, method === "delete");
+        if (method === "delete") deletingTask.set(null);
+        return;
+      }
       const outcome = await store.mutate(
         method,
         (api, requestId) => {
@@ -233,6 +256,11 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
     base?: NormalizedScheduleTask,
   ) => {
     const copy = schedulesCopy(locale());
+    if (transport) {
+      await store.domainMutation(() => saveSchedule(transport, values, base), base);
+      return;
+    }
+    const legacy = values.schedule as WorkbenchManageInputScheduleDefinition | undefined;
     const outcome = await store.mutate(
       base ? "edit" : "create",
       (api, requestId) => {
@@ -243,7 +271,7 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
             expectedRevision: base.revision,
             title: values.title,
             objective: values.objective,
-            ...(values.schedule ? { schedule: values.schedule } : {}),
+            ...(legacy ? { schedule: legacy } : {}),
           });
         }
         return api.call("schedules.create", {
@@ -255,7 +283,7 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
             : {}),
           title: values.title,
           objective: values.objective,
-          schedule: values.schedule!,
+          schedule: legacy!,
         });
       },
       base,
@@ -373,6 +401,8 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
                   }
                 >
                   <ScheduleListPane
+                    currentProjectId={props.currentProjectId}
+                    tracking={Boolean(transport)}
                     split={isSplit && !singlePane}
                     tasks={store.tasks()}
                     projects={projects}
@@ -477,6 +507,7 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
             {/* Create / Edit Modal */}
             {activeDraft ? (
               <ScheduledTaskModal
+                tracking={Boolean(transport)}
                 open
                 task={activeDraft.task}
                 projects={projects}

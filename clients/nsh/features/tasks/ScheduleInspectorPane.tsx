@@ -151,7 +151,7 @@ export function ScheduleInspectorPane(props: ScheduleInspectorPaneProps) {
         const statusTail = task
           ? task.deleteRequested
             ? copy.deleting
-            : task.paused
+            : task.completionState === "completed" ? copy.finishedGroup : task.paused
               ? copy.paused
               : detailState?.kind === "finished"
                 ? copy.finishedGroup
@@ -239,7 +239,7 @@ export function ScheduleInspectorPane(props: ScheduleInspectorPaneProps) {
                     >
                       <DropdownMenuItem
                         testID="tasks.inspector.action.runNow"
-                        disabled={!canRunNow}
+                        disabled={!canRunNow || task.completionState === "completed"}
                         onSelect={() => props.onRunNow(task)}
                       >
                         <Icon icon={Play} size={14} class={iconClassFor(scheme, "default")} />
@@ -267,7 +267,7 @@ export function ScheduleInspectorPane(props: ScheduleInspectorPaneProps) {
                           size={14}
                           class={iconClassFor(scheme, "default")}
                         />
-                        {task.paused ? copy.enableTask : copy.pauseTask}
+                        {task.completionState === "completed" ? (props.locale === "zh-CN" ? "重新启用" : "Reopen") : task.paused ? copy.enableTask : copy.pauseTask}
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
