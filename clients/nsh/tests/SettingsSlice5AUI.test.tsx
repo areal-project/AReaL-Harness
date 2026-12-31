@@ -96,6 +96,13 @@ test("Slice 5A UI: 14-page grouped navigation renders all pages and honest nativ
   await app.press("id:settings.appearance.customizeColors.toggle");
   await app.waitFor("id:settings.appearance.diffPreview");
   await app.waitFor("id:settings.appearance.contrastRatio.badge");
+  const contrast = "id:settings.appearance.palette.contrast.input";
+  await app.clear(contrast);
+  expect(app.value(contrast)).toBe("");
+  await app.type(contrast, "42.");
+  expect(app.value(contrast)).toBe("42.");
+  await app.type(contrast, "5");
+  expect(app.value(contrast)).toBe("42.5");
   await app.press("id:settings.appearance.export");
   await app.waitFor("id:settings.appearance.exportedValue");
 
@@ -304,6 +311,20 @@ test("Slice 5A UI: Worktree delete 2-step confirmation with blockers and Environ
   await app.waitFor("id:settings.worktree.keepCount.input");
   await app.waitFor("id:settings.worktree.delete.wt-req-1");
 
+  const count = "id:settings.worktree.keepCount.input";
+  const prefix = "id:settings.worktree.branchPrefix.input";
+  await app.clear(count);
+  await app.type(count, "-");
+  await app.type(prefix, "x");
+  expect(app.value(count)).toBe("-");
+  expect(app.accessibility("id:settings.worktree.save")?.disabled).toBe(true);
+  await app.clear(count);
+  await app.type(count, "17");
+  expect(app.value(prefix)?.endsWith("x")).toBe(true);
+  expect(app.value(count)).toBe("17");
+  await app.press("id:settings.worktree.discard");
+  await app.waitUntil(() => app.value(count) === "10");
+
   // Delete opens AlertDialog confirmation; blocked deletion displays blockers clearly
   await app.press("id:settings.worktree.delete.wt-req-1");
   await app.waitFor("id:settings.worktree.deleteDialog");
@@ -316,6 +337,10 @@ test("Slice 5A UI: Worktree delete 2-step confirmation with blockers and Environ
   await app.waitFor("id:settings.worktree.envEditor");
   await app.waitFor("id:settings.worktree.envEditor.setupMacos");
   await app.waitFor("id:settings.worktree.envEditor.setupLinux");
+  await app.type("label:Action name", " job");
+  await app.type("label:Action script", " --watch");
+  expect(app.value("label:Action name")).toBe("Test job");
+  expect(app.value("label:Action script")).toBe("pnpm test --watch");
   await app.press("id:settings.worktree.envEditor.save");
   await app.waitFor("id:settings.worktree.envEditor", { state: "gone" });
 });

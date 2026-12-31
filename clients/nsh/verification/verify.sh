@@ -45,7 +45,7 @@ if any(p["name"]=="nsh-host-verification" for p in packages):
     locked=next(p for p in json.load(open("nsh.lock"))["packages"] if p["name"]=="nsh-longbridge")
     rev=dep["rev"]
     source="git+https://github.com/"+dep["github"]+"?rev="+rev
-    retargeted=(Path(".nsh") / f"nsh-longbridge-{rev[:12]}-0.11.1" / "Cargo.toml").resolve()
+    retargeted=(Path(".nsh") / f"nsh-longbridge-{rev[:12]}-0.12.0" / "Cargo.toml").resolve()
     lb=[p for p in packages if p["name"]=="nsh-longbridge"]
     ok_lb=(
         len(lb)==1
@@ -58,7 +58,7 @@ if any(p["name"]=="nsh-host-verification" for p in packages):
     if locked["commit"]!=rev or locked["source"]!=source or not ok_lb:
         sys.exit("inconsistent Longbridge graph")
 print(cores)
-if cores != [("0.11.1","registry+https://github.com/rust-lang/crates.io-index")]:
+if cores != [("0.12.0","registry+https://github.com/rust-lang/crates.io-index")]:
     sys.exit("unexpected nsh-core graph")'
       cargo build --locked --manifest-path "$manifest"
       cargo test --locked --manifest-path "$manifest"

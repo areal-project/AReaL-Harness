@@ -64,7 +64,7 @@ function stubRuntime(calls: string[]): NshUpdaterRuntime {
       calls.push("restartToPackage");
     },
     runningPackage: () => ({ version: "0.1.0", build: 11 }),
-    shellInfo: () => ({ version: "0.1.0", build: 1, nshVersion: "0.11.1", packages: true }),
+    shellInfo: () => ({ version: "0.1.0", build: 1, nshVersion: "0.12.0", packages: true }),
   };
 }
 

@@ -65,8 +65,13 @@ export function createHeadlessLayerStack(): LayerStackController {
       // 不可关闭的顶层（如忙碌确认窗）明确阻断下层退场，绝不穿透关闭底下的浮层。
       return false;
     }
-    remove(entry.id, { restoreFocus: true });
+    remove(entry.id, { restoreFocus: false });
     entry.onDismiss(reason);
+    try {
+      entry.restoreFocus?.();
+    } catch {
+      // 触发控件可能已卸载，忽略焦点归还异常。
+    }
     return true;
   };
 
@@ -175,8 +180,15 @@ export function useLayerEntry(options: {
     dismiss: (reason: LayerDismissReason = "programmatic") => {
       if (!attached) return false;
       attached = false;
-      const removed = stack.remove(id, { restoreFocus: true });
-      if (removed) options.onDismiss(reason);
+      const removed = stack.remove(id, { restoreFocus: false });
+      if (removed) {
+        options.onDismiss(reason);
+        try {
+          options.restoreFocus?.();
+        } catch {
+          // 触发控件可能已卸载，忽略焦点归还异常。
+        }
+      }
       return removed;
     },
   };

@@ -58,6 +58,7 @@ test("Swarm sidecar, explicit reply through live member Composer and diff", asyn
     await app.waitFor("id:swarm.changes.reader");
     await app.press("id:swarm.changes.reader");
     await app.waitFor("id:swarm.patch");
+    await app.waitFor("id:swarm.changes.reader", { state: "gone" });
     expect(app.texts().includes("Partial diff")).toBe(true);
     await app.press("id:swarm.collapse");
     await app.waitFor("id:swarm.entry");

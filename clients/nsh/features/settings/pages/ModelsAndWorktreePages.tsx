@@ -1,5 +1,5 @@
 import { statusText, tr } from "../../../shared/i18n";
-import { View, cleanup, signal } from "nsh";
+import { View, cleanup, computed, linkedSignal, signal, type Signal } from "nsh";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -106,7 +106,7 @@ export function WorktreePage(props: {
   const envSetupMacos = signal("");
   const envSetupLinux = signal("");
   const envCleanupDefault = signal("");
-  const envActionsDraft = signal<Array<{ id: string; name: string; command: string }>>([]);
+  const envActionsDraft = signal<Array<{ id: string; name: Signal<string>; command: Signal<string> }>>([]);
 
   let disposed = false;
   cleanup(() => {
@@ -158,13 +158,18 @@ export function WorktreePage(props: {
     };
   };
 
+  const branchPrefix = computed(() => defaults().branchPrefix);
+  const keepCount = computed(() => String(defaults().keepCount));
+  const keepCountDraft = linkedSignal(keepCount);
+  const validCount = (raw: string) => /^\d+$/.test(raw) && Number(raw) >= 1 && Number(raw) <= 1000;
+
   const opLocked = () => {
     const st = snapshot().operation?.state;
     return st === "pending" || st === "unknown";
   };
   const loading = () => snapshot().loading.includes("listing");
   const canWrite = () => props.ctx.caps().canWriteWorktree && !opLocked();
-  const isDirty = () => snapshot().values.dirty === true;
+  const isDirty = () => snapshot().values.dirty === true || keepCountDraft() !== keepCount();
 
   const stageDefaults = (patch: Partial<WorkbenchWorktreeSettings>) => {
     errorText.set("");
@@ -182,7 +187,7 @@ export function WorktreePage(props: {
   };
 
   const handleSave = async () => {
-    if (!canWrite()) return;
+    if (!canWrite() || !validCount(keepCountDraft())) return;
     errorText.set("");
     savedNotice.set("");
     if (transportAvailable()) {
@@ -259,8 +264,8 @@ export function WorktreePage(props: {
     envActionsDraft.set(
       (env?.actions ?? []).map((a) => ({
         id: a.id,
-        name: a.name,
-        command: a.script?.default ?? "",
+        name: signal(a.name),
+        command: signal(a.script?.default ?? ""),
       })),
     );
   };
@@ -281,8 +286,8 @@ export function WorktreePage(props: {
       cleanup: { default: envCleanupDefault() },
       actions: envActionsDraft().map((a) => ({
         id: a.id.trim(),
-        name: a.name.trim(),
-        script: { default: a.command },
+        name: a.name().trim(),
+        script: { default: a.command() },
       })),
     };
     try {
@@ -399,7 +404,10 @@ export function WorktreePage(props: {
                   testID="settings.worktree.discard"
                   variant="ghost"
                   size="sm"
-                  onPress={() => controller().discard()}
+                  onPress={() => {
+                    if (transportAvailable()) controller().discard();
+                    keepCountDraft.set(keepCount());
+                  }}
                 >
                   {props.ctx.copy().discard}
                 </Button>
@@ -409,7 +417,7 @@ export function WorktreePage(props: {
               testID="settings.worktree.save"
               variant="default"
               size="sm"
-              disabled={!canWrite() || loading() || !defaults().branchPrefix.trim()}
+              disabled={!canWrite() || loading() || !branchPrefix().trim() || !validCount(keepCountDraft())}
               onPress={() => void handleSave()}
             >
               {props.ctx.copy().save}
@@ -444,7 +452,7 @@ export function WorktreePage(props: {
             <Input
               testID="settings.worktree.branchPrefix.input"
               size="sm"
-              value={defaults().branchPrefix}
+              value={branchPrefix()}
               disabled={!canWrite() || loading()}
               accessibilityLabel={props.ctx.copy().worktree.branchPrefixTitle}
               onChange={(e) => stageDefaults({ branchPrefix: e.value })}
@@ -462,12 +470,15 @@ export function WorktreePage(props: {
               testID="settings.worktree.keepCount.input"
               size="sm"
               style={{ width: 96 }}
-              value={String(defaults().keepCount)}
+              value={keepCountDraft()}
+              onBlur={() => {
+                if (validCount(keepCountDraft())) keepCountDraft.set(keepCount());
+              }}
               disabled={!canWrite() || loading()}
               accessibilityLabel={props.ctx.copy().worktree.keepCountTitle}
               onChange={(e) => {
-                const n = Number(e.value);
-                if (Number.isInteger(n)) stageDefaults({ keepCount: n });
+                if (validCount(e.value)) stageDefaults({ keepCount: Number(e.value) });
+                keepCountDraft.set(e.value);
               }}
             />
           }
@@ -742,7 +753,7 @@ export function WorktreePage(props: {
                   onPress={() =>
                     envActionsDraft.set([
                       ...envActionsDraft(),
-                      { id: `action-${envActionsDraft().length + 1}`, name: "Run", command: "" },
+                      { id: `action-${envActionsDraft().length + 1}`, name: signal("Run"), command: signal("") },
                     ])
                   }
                 >
@@ -762,26 +773,18 @@ export function WorktreePage(props: {
                       <Input
                         size="xs"
                         style={{ width: 100 }}
-                        value={act.name}
+                        value={act.name()}
                         placeholder={tr("Action")}
                         accessibilityLabel={tr("Action name")}
-                        onChange={(e) => {
-                          const next = [...envActionsDraft()];
-                          next[aIdx] = { ...act, name: e.value };
-                          envActionsDraft.set(next);
-                        }}
+                        onChange={(e) => act.name.set(e.value)}
                       />
                       <Input
                         size="xs"
                         style={{ flex: 1 }}
-                        value={act.command}
+                        value={act.command()}
                         placeholder="pnpm test"
                         accessibilityLabel={tr("Action script")}
-                        onChange={(e) => {
-                          const next = [...envActionsDraft()];
-                          next[aIdx] = { ...act, command: e.value };
-                          envActionsDraft.set(next);
-                        }}
+                        onChange={(e) => act.command.set(e.value)}
                       />
                       <Button
                         variant="ghost"

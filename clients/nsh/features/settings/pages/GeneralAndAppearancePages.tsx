@@ -1,6 +1,6 @@
 import type { AppUpdates } from "../../../shared/appUpdates";
 import { statusText, tr } from "../../../shared/i18n";
-import { Text, View, cleanup, colorScheme, signal } from "nsh";
+import { Text, View, cleanup, colorScheme, computed, linkedSignal, signal } from "nsh";
 import {
   Accordion, AccordionItem, AccordionPanel, AccordionTrigger,
   Badge,
@@ -1266,11 +1266,14 @@ export function AppearancePage(props: {
     };
 
   const activeTheme = () => prefs()[editingVariant()];
+  const contrast = computed(() => String(activeTheme().palette.contrast));
+  const contrastDraft = linkedSignal(contrast);
   const preview = () => controller().preview(editingVariant());
   const palette = () => surfacePalette(colorScheme());
 
   const syncPaletteDrafts = (variant: "light" | "dark") => {
     const t = prefs()[variant];
+    contrastDraft.set(String(t.palette.contrast));
     bgDraft.set(t.palette.background);
     fgDraft.set(t.palette.foreground);
     accentDraft.set(t.palette.accent);
@@ -1708,13 +1711,15 @@ export function AppearancePage(props: {
                 testID="settings.appearance.palette.contrast.input"
                 size="sm"
                 style={{ width: 64 }}
-                value={String(activeTheme().palette.contrast)}
+                value={contrastDraft()}
+                onBlur={() => contrastDraft.set(contrast())}
                 accessibilityLabel={props.copy().appearance.contrastTitle}
                 onChange={(e) => {
                   const val = Number(e.value);
-                  if (Number.isFinite(val) && val >= 0 && val <= 100) {
+                  if (e.value.trim() && Number.isFinite(val) && val >= 0 && val <= 100) {
                     updateVariant({ palette: { ...activeTheme().palette, contrast: val } });
                   }
+                  contrastDraft.set(e.value);
                 }}
               />
               <Button

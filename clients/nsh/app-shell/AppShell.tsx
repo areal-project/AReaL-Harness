@@ -2822,6 +2822,7 @@ export function AppShell(props: AppShellProps) {
               borderColor: surfacePalette(colorScheme()).border,
               backgroundColor: surfacePalette(colorScheme()).bg,
               paddingLeft: workspaceHeaderPaddingLeft({
+                nativeTitleBar: true,
                 sidebarVisible: sidebarVisible(),
                 windowMode: windowState()?.mode,
                 titleBarLeftInset: titleBar()?.left,

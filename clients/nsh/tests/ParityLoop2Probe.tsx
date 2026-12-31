@@ -108,6 +108,7 @@ const fixture: Partial<ShellHostAdapter> = {
   async projectlessCatalog() {
     const mode = await scenario;
     const { models } = makeComposerCatalog();
+    if (mode === "catalogAlwaysFail") throw Error("private detail");
     if (mode === "catalogFail" || mode === "duplicateModel") {
       if (mode === "catalogFail" && ++catalogReads === 1) throw Error("private detail");
       return { models: [

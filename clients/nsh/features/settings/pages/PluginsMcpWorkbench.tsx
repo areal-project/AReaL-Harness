@@ -1,5 +1,5 @@
 import { statusText, tr } from "../../../shared/i18n";
-import { Text, View, cleanup, colorScheme, signal } from "nsh";
+import { Text, View, cleanup, colorScheme, signal, type Signal } from "nsh";
 import { openExternalUrl, validateHttpUrl } from "../../../shared/urls";
 import { Icon } from "nsh-icon";
 import {
@@ -180,8 +180,9 @@ function PluginDetailPanel(props: {
   // 动态用户配置表单（敏感字段仅存于本地临时 signal，卸载/保存后立即清空，绝不持久化或打印日志）
   let fieldsModel: PluginFields | null = null;
   let fieldsPluginSig = "";
-  const fieldValues = signal<Record<string, string | number | boolean>>({});
-  const secretValues = signal<Record<string, string>>({});
+  const fields = new Map<string, Signal<string>>();
+  const secrets = new Map<string, Signal<string>>();
+  const editedNumbers = new Set<string>();
   const clearedKeys = signal<Record<string, boolean>>({});
   const missingConfigKeys = signal<string[]>([]);
 
@@ -202,7 +203,7 @@ function PluginDetailPanel(props: {
   };
 
   const clearTransientSecrets = () => {
-    secretValues.set({});
+    for (const secret of secrets.values()) secret.set("");
     clearAuthCredentialInput();
     stagedOAuthOpen = null;
     confirmOAuthOpen.set(null);
@@ -217,16 +218,15 @@ function PluginDetailPanel(props: {
     if (sig === fieldsPluginSig && fieldsModel) return fieldsModel;
     fieldsPluginSig = sig;
     fieldsModel = new PluginFields(detail);
-    const initial: Record<string, string | number | boolean> = {};
-    const fields = detail.userConfiguration?.fields ?? {};
-    for (const [k, entry] of Object.entries(fields)) {
-      if (!entry.definition.sensitive && entry.value !== undefined && entry.value !== null) {
-        initial[k] = entry.value as string | number | boolean;
-      }
+    fields.clear();
+    secrets.clear();
+    editedNumbers.clear();
+    for (const [key, entry] of Object.entries(detail.userConfiguration?.fields ?? {})) {
+      if (entry.definition.sensitive) secrets.set(key, signal(""));
+      else fields.set(key, signal(String(entry.value ?? "")));
     }
     queueMicrotask(() => {
-      fieldValues.set(initial);
-      secretValues.set({});
+      if (sig !== fieldsPluginSig) return;
       clearedKeys.set({});
       missingConfigKeys.set([]);
       authServerId.set("");
@@ -262,8 +262,14 @@ function PluginDetailPanel(props: {
     noticeText.set("");
     try {
       const nonEmptySecrets: Record<string, string> = {};
-      for (const [k, v] of Object.entries(secretValues())) {
-        if (v.length > 0) nonEmptySecrets[k] = v;
+      for (const [key, secret] of secrets) {
+        if (secret()) nonEmptySecrets[key] = secret();
+      }
+      // Preserve partial numbers while editing. PluginFields rejects invalid drafts before dispatch.
+      for (const key of editedNumbers) {
+        if (clearedKeys()[key]) continue;
+        const raw = fields.get(key)!().trim();
+        fm.set(key, raw ? Number(raw) : NaN);
       }
       const built = fm.build(
         Object.keys(nonEmptySecrets).length > 0 ? nonEmptySecrets : undefined,
@@ -587,7 +593,7 @@ function PluginDetailPanel(props: {
                     const def = entry.definition;
                     const isCleared = Boolean(clearedKeys()[key]);
                     const isSensitive = def.sensitive === true;
-                    const curVal = fieldValues()[key];
+                    const draft = (isSensitive ? secrets : fields).get(key)!;
 
                     return (
                       <SettingsRow
@@ -609,21 +615,19 @@ function PluginDetailPanel(props: {
                                       ? tr("Configured (enter new secret to replace)")
                                       : tr("Enter secret value…")
                                   }
-                                  value={secretValues()[key] ?? ""}
-                                  onChange={(e) =>
-                                    secretValues.set({ ...secretValues(), [key]: e.value })
-                                  }
+                                  value={draft()}
+                                  onChange={(e) => draft.set(e.value)}
                                 />
                               </View>
                             ) : def.type === "boolean" ? (
                               <SettingsSwitch
                                 testID={`settings.plugins.config.bool.${key}`}
                                 size="sm"
-                                checked={Boolean(curVal)}
+                                checked={draft() === "true"}
                                 disabled={!writable || locked || isCleared}
                                 onChange={(e) => {
                                   fm.set(key, e.checked);
-                                  fieldValues.set({ ...fieldValues(), [key]: e.checked });
+                                  draft.set(String(e.checked));
                                 }}
                               />
                             ) : (
@@ -633,18 +637,11 @@ function PluginDetailPanel(props: {
                                   size="sm"
                                   disabled={!writable || locked || isCleared}
                                   placeholder={def.type === "number" ? "0" : tr("Enter value…")}
-                                  value={curVal !== undefined ? String(curVal) : ""}
+                                  value={draft()}
                                   onChange={(e) => {
-                                    const nextVal =
-                                      def.type === "number" ? Number(e.value) : e.value;
-                                    fieldValues.set({ ...fieldValues(), [key]: nextVal });
-                                    if (def.type !== "number" || Number.isFinite(nextVal)) {
-                                      try {
-                                        fm.set(key, nextVal);
-                                      } catch {
-                                        // 留待保存时显式展示校验错误
-                                      }
-                                    }
+                                    draft.set(e.value);
+                                    if (def.type === "number") editedNumbers.add(key);
+                                    else fm.set(key, e.value);
                                   }}
                                 />
                               </View>
@@ -658,11 +655,7 @@ function PluginDetailPanel(props: {
                                 const nextClear = !isCleared;
                                 fm.clear(key, nextClear);
                                 clearedKeys.set({ ...clearedKeys(), [key]: nextClear });
-                                if (nextClear && isSensitive) {
-                                  const nextSecrets = { ...secretValues() };
-                                  delete nextSecrets[key];
-                                  secretValues.set(nextSecrets);
-                                }
+                                if (nextClear && isSensitive) draft.set("");
                               }}
                             >
                               {isCleared ? tr("Undo clear") : tr("Clear")}

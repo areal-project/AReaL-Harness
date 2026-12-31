@@ -19,7 +19,7 @@ export declare function readFile(path: string): Promise<Uint8Array>;
 /** Reads at most 64 MiB. Omitted encoding returns Uint8Array. A runtime holds at most 64 MiB of file data in flight. Like every function here, it fails with an `Error & { code?: string; syscall?: string; path?: string }` (`error.code === "ENOENT"`). */
 export declare function readFile(path: string, encoding: "utf8" | { encoding: "utf8" }): Promise<string>;
 
-/** Writes UTF-8 or Uint8Array bytes, replacing an existing regular file; at most 8 MiB. */
+/** Writes UTF-8 or Uint8Array bytes, replacing an existing regular file; at most 64 MiB, which count toward the file data in flight until they are written. */
 export declare function writeFile(path: string, data: string | Uint8Array): Promise<void>;
 
 /** Lists a directory's names, sorted, or its entries with `{ withFileTypes: true }`; at most 10 000 entries. */
@@ -56,7 +56,7 @@ declare const defaultExport: {
   readFile(path: string): Promise<Uint8Array>;
   /** Reads at most 64 MiB. Omitted encoding returns Uint8Array. A runtime holds at most 64 MiB of file data in flight. Like every function here, it fails with an `Error & { code?: string; syscall?: string; path?: string }` (`error.code === "ENOENT"`). */
   readFile(path: string, encoding: "utf8" | { encoding: "utf8" }): Promise<string>;
-  /** Writes UTF-8 or Uint8Array bytes, replacing an existing regular file; at most 8 MiB. */
+  /** Writes UTF-8 or Uint8Array bytes, replacing an existing regular file; at most 64 MiB, which count toward the file data in flight until they are written. */
   writeFile(path: string, data: string | Uint8Array): Promise<void>;
   /** Lists a directory's names, sorted, or its entries with `{ withFileTypes: true }`; at most 10 000 entries. */
   readdir(path: string, options: { withFileTypes: true }): Promise<Dirent[]>;

@@ -559,7 +559,8 @@ test("Find keeps focus on window resize, preserves match across streaming & Load
   expect(app.texts()).toContain("Searches loaded messages only");
   expect(app.count("id:chat.loadEarlier")).toBe(1);
 
-  await app.type("id:chat.find", "Message 45");
+  // A typed "M" jumps to the first row and prefetches history before the explicit press.
+  await app.paste("id:chat.find", { text: "Message 45" });
   await app.waitUntil(() => app.count("id:chat.match") === 1);
   expect(app.texts()).toContain("1 / 1");
   // 保留 Markdown TextView 渲染，不将 **Message 45** 拍平为带星号的纯文本。
@@ -733,6 +734,11 @@ test("openExternalUrl rejects control chars and empty host, layout tokens match 
   expect(MACOS_TRAFFIC_LIGHT_SAFE_INSET).toBe(88);
   expect(transcriptHorizontalPadding(840)).toBe(12);
   expect(transcriptHorizontalPadding(1440)).toBe(20);
+  const nativeBar = { currentPlatform: "macos", nativeTitleBar: true, sidebarVisible: false };
+  expect(workspaceHeaderPaddingLeft({ ...nativeBar, titleBarLeftInset: 78 })).toBe(12);
+  expect(workspaceHeaderPaddingLeft({ ...nativeBar, titleBarLeftInset: 96 })).toBe(12);
+  expect(workspaceHeaderPaddingLeft({ ...nativeBar, titleBarLeftInset: 66 })).toBe(22);
+  expect(workspaceHeaderPaddingLeft({ ...nativeBar, sidebarVisible: true })).toBe(12);
   expect(workspaceHeaderPaddingLeft({ sidebarVisible: true, currentPlatform: "macos" })).toBe(12);
   expect(workspaceHeaderPaddingLeft({ sidebarVisible: false, currentPlatform: "macos" })).toBe(88);
   expect(

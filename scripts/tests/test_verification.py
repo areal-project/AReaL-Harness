@@ -162,7 +162,7 @@ class LocalVerificationTests(unittest.TestCase):
 
 
 class NshPatchCacheTests(unittest.TestCase):
-    crate = "nsh-platform-macos-0.11.1"
+    crate = "nsh-platform-macos-0.12.0"
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -296,7 +296,7 @@ def prepare_nsh_patch(checkout, cargo_home):
     script = checkout / "scripts/nsh.sh"
     script.write_text(
         script.read_text().replace(
-            "0a0336c791ce8c021382a6bebb69ff37c6d2aa427c8112e8faf0a3bcb1e80b03",
+            "67dfc24b591cf9f1dd1f1cf3e2163d8600b4bdcdac1e885a100ee53ceff385d0",
             hashlib.sha256(archive.read_bytes()).hexdigest(),
         )
     )
@@ -1377,7 +1377,7 @@ class VerificationTests(unittest.TestCase):
         stock_cargo.chmod(0o755)
         nsh_bin = fake / "bin/nsh"
         nsh_bin.write_text(
-            '#!/bin/sh\necho "nsh 0.11.1 (test) TARGET=${CARGO_TARGET_DIR:-unset}"\n'
+            '#!/bin/sh\necho "nsh 0.12.0 (test) TARGET=${CARGO_TARGET_DIR:-unset}"\n'
         )
         nsh_bin.chmod(0o755)
 
@@ -1426,7 +1426,7 @@ class VerificationTests(unittest.TestCase):
         prepare_nsh_patch(nsh_dir, ro_cargo_home)
         shutil.copytree(ro_cargo_home / "registry", ro_home_cargo / "registry")
         (nsh_dir / "nsh-toolchain.json").write_text(
-            '{\n  "version": "0.11.1"\n}\n', encoding="utf-8"
+            '{\n  "version": "0.12.0"\n}\n', encoding="utf-8"
         )
 
         stock_cargo = tool_bin / "cargo"
@@ -1434,7 +1434,7 @@ class VerificationTests(unittest.TestCase):
         stock_cargo.chmod(0o755)
         nsh_bin = tool_bin / "nsh"
         nsh_bin.write_text(
-            '#!/bin/sh\necho "nsh 0.11.1 (test) TARGET=${CARGO_TARGET_DIR:-unset}"\n',
+            '#!/bin/sh\necho "nsh 0.12.0 (test) TARGET=${CARGO_TARGET_DIR:-unset}"\n',
             encoding="utf-8",
         )
         nsh_bin.chmod(0o755)
@@ -1556,7 +1556,7 @@ class VerificationTests(unittest.TestCase):
         tool_bin = repo / "tool-bin"
         huacnlee_bin = home_dir / ".local/share/huacnlee-cargo/bin"
         nsh_bins_dir = home_dir / ".local/share/areal-nsh-bins"
-        pinned_nsh_root = nsh_bins_dir / "0.11.1"
+        pinned_nsh_root = nsh_bins_dir / "0.12.0"
         pinned_nsh_bin = pinned_nsh_root / "bin"
         agents_scripts = repo / ".agents/scripts"
         for sub in (
@@ -1591,7 +1591,7 @@ class VerificationTests(unittest.TestCase):
 
         prepare_nsh_patch(nsh_dir, cargo_home)
         (nsh_dir / "nsh-toolchain.json").write_text(
-            '{\n  "version": "0.11.1"\n}\n', encoding="utf-8"
+            '{\n  "version": "0.12.0"\n}\n', encoding="utf-8"
         )
 
         for stub_name in ("local-linker-wrapper.sh", "local-test-runner.sh"):
@@ -1610,9 +1610,9 @@ class VerificationTests(unittest.TestCase):
             "if 'metadata' in args:\n"
             "    macos_src = os.environ.get('NSH_MACOS_SOURCE', '')\n"
             "    print(json.dumps({'packages': [\n"
-            "        {'name': 'nsh-core', 'version': '0.11.1',\n"
+            "        {'name': 'nsh-core', 'version': '0.12.0',\n"
             "         'source': 'registry+https://github.com/rust-lang/crates.io-index'},\n"
-            "        {'name': 'nsh-platform-macos', 'version': '0.11.1',\n"
+            "        {'name': 'nsh-platform-macos', 'version': '0.12.0',\n"
             "         'manifest_path': os.path.join(macos_src, 'Cargo.toml')},\n"
             "    ]}))\n"
             "    raise SystemExit(0)\n",
@@ -1678,7 +1678,7 @@ class VerificationTests(unittest.TestCase):
             "  root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)\n"
             '  primary=$(git -C "$root" worktree list --porcelain 2>/dev/null | sed -n "1s/^worktree //p" || true)\n'
             "  primary=${primary:-$root}\n"
-            '  nsh_root="${AREAL_NSH_BINS_DIR:-$HOME/.local/share/areal-nsh-bins}/0.11.1"\n'
+            '  nsh_root="${AREAL_NSH_BINS_DIR:-$HOME/.local/share/areal-nsh-bins}/0.12.0"\n'
             '  nsh_bin_dir="$nsh_root/bin"\n'
             '  if [ -x "$nsh_bin_dir/nsh" ]; then\n'
             '    case ":$PATH:" in ":$nsh_bin_dir:"*) ;; *) export PATH="$nsh_bin_dir:$PATH" ;; esac\n'
@@ -1895,7 +1895,7 @@ class VerificationTests(unittest.TestCase):
                     self.assertEqual(vg.stderr, "")
                     lines = vg.stdout.splitlines()
                     self.assertEqual(len(lines), 1, vg.stdout)
-                    self.assertIn("nsh-platform-macos-0.11.1", lines[0])
+                    self.assertIn("nsh-platform-macos-0.12.0", lines[0])
 
         assert_converged(repo, synthetic_wrapper, nsh_dir / "scripts/nsh.sh", check_call_count=True)
 

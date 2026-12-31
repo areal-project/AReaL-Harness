@@ -1,4 +1,4 @@
-import { Text, View, colorScheme, signal } from "nsh";
+import { Text, View, colorScheme, computed, signal } from "nsh";
 import { Icon } from "nsh-icon";
 import {
   Bot,
@@ -491,6 +491,8 @@ export function ProviderConnectionEditor(props: {
     return props.editor.draft[key];
   };
 
+  const name = computed(() => field("name"));
+  const baseUrl = computed(() => field("baseUrl"));
   const scheme = () => colorScheme();
   const palette = () => surfacePalette(scheme());
   const ed = props.editor;
@@ -529,7 +531,7 @@ export function ProviderConnectionEditor(props: {
                 accessibilityLabel={l("Provider name", "供应商名称")}
                 size="sm"
                 disabled={props.fieldsDisabled}
-                value={field("name")}
+                value={name()}
                 onChange={(e) => {
                   ed.draft.name = e.value;
                   props.onFieldChange();
@@ -546,7 +548,7 @@ export function ProviderConnectionEditor(props: {
                 size="sm"
                 disabled={props.fieldsDisabled}
                 placeholder="https://api.openai.com/v1"
-                value={field("baseUrl")}
+                value={baseUrl()}
                 onChange={(e) => {
                   ed.draft.baseUrl = e.value;
                   props.onFieldChange();

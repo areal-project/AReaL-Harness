@@ -49,7 +49,7 @@ function prepareLongbridge(env, fresh) {
   const file = join(src, "Cargo.toml");
   fs.writeFileSync(
     file,
-    fs.readFileSync(file, "utf8").replaceAll('version = "=0.11.1"', 'version = "0.10"'),
+    fs.readFileSync(file, "utf8").replaceAll('version = "=0.12.0"', 'version = "0.10"'),
   );
   fs.mkdirSync(dirname(dest), { recursive: true });
   assert(

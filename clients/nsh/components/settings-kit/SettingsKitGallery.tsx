@@ -35,8 +35,7 @@ export function SettingsKitGallery(props: SettingsKitGalleryProps) {
       onSelect={(id) => activeTab.set(id)}
       header={{
         title: "NSH Settings Kit Gallery",
-        subtitle:
-          "Multi-state verification surface for normal, disabled, error, long-title, and read-only primitives.",
+        subtitle: "Controls, notices and task rows across interaction states.",
         trailing: (
           <Button variant="outline" size="sm" testID="gallery.reset" onPress={() => mode.set("autoReview")}>
             Reset demo
@@ -44,7 +43,7 @@ export function SettingsKitGallery(props: SettingsKitGalleryProps) {
         ),
       }}
     >
-      <View style={{ gap: tokens.spacing.md }}>
+      <View style={{ gap: tokens.spacing.sm }}>
         <SettingsNotice
           testID="gallery.notice.readonly"
           tone="info"
@@ -152,13 +151,7 @@ export function SettingsKitGallery(props: SettingsKitGalleryProps) {
             </View>
           }
         >
-          <View
-            style={{
-              paddingTop: tokens.spacing.md,
-              paddingBottom: tokens.spacing.md,
-              gap: tokens.spacing.sm,
-            }}
-          >
+          <View>
             <TaskListRow
               testID="gallery.task.long"
               title="Run nightly regression benchmark across Rust Core, Host protocol contract, and macOS NSH visual matrix without truncating this descriptive task title"

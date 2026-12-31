@@ -473,6 +473,17 @@ class CheckNshVersionTests(unittest.TestCase):
             errors_icon,
         )
 
+        # 0.12 uses the full commit in the NSH cache even when the checkout itself is unchanged.
+        root_short = self._stage_fixture()
+        short_path = root_short / "clients/nsh/nsh.lock"
+        short = json.loads(short_path.read_text(encoding="utf-8"))
+        bridge = next(pkg for pkg in short["packages"] if pkg["name"] == "nsh-longbridge")
+        bridge["dir"] = "github.com/longbridge/nsh-longbridge/" + bridge["commit"][:12]
+        short_path.write_text(json.dumps(short), encoding="utf-8")
+        self.assertTrue(
+            any("`nsh-longbridge` dir" in err for err in checker.check_nsh_versions(root_short))
+        )
+
         # nsh-longbridge commit/dir 漂移
         root_lb = self._stage_fixture()
         lb_lock_path = root_lb / "clients/nsh/nsh.lock"
@@ -642,7 +653,7 @@ class PrepareLongbridgeDigestTests(unittest.TestCase):
                                 "version": "0.1.0",
                                 "source": f"git+file://{repo}?rev={rev}",
                                 "commit": rev,
-                                "dir": f"local/nsh-longbridge/{rev[:12]}",
+                                "dir": f"local/nsh-longbridge/{rev}",
                                 "module": "nsh-longbridge",
                             }
                         ],
@@ -659,7 +670,7 @@ class PrepareLongbridgeDigestTests(unittest.TestCase):
                 "CARGO_HOME": str(base / "cargo-home"),
             }
             # 在可变本地 NSH 缓存放一份被篡改的 src/lib.rs，验证不会被静默复制
-            tampered_cache = base / "nsh-home/nshms/local/nsh-longbridge" / rev[:12]
+            tampered_cache = base / "nsh-home/nshms/local/nsh-longbridge" / rev
             (tampered_cache / "src").mkdir(parents=True)
             shutil.copy2(repo / "Cargo.toml", tampered_cache / "Cargo.toml")
             (tampered_cache / "src/lib.rs").write_text(
@@ -700,7 +711,7 @@ class PrepareLongbridgeDigestTests(unittest.TestCase):
                     self.assertIn("expected private absolute NSH_HOME", result.stderr)
             result = stage(private)
             self.assertEqual(result.returncode, 0, result.stderr)
-            staged = private / "nshms/local/nsh-longbridge" / rev[:12]
+            staged = private / "nshms/local/nsh-longbridge" / rev
             self.assertEqual(
                 (staged / "src/lib.rs").read_bytes(), (dest / "src/lib.rs").read_bytes()
             )

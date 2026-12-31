@@ -28,11 +28,16 @@ export function workspaceHeaderPaddingLeft(options: {
   currentPlatform?: string;
   windowMode?: string | null;
   titleBarLeftInset?: number;
+  /** NSH 0.12 TitleBar 已为与交通灯重叠的区域添加内边距，普通 View 则需自行避让。 */
+  nativeTitleBar?: boolean;
 }): number {
   if (options.sidebarVisible) return 12;
   if ((options.currentPlatform ?? platform()) !== "macos") return 12;
   if (options.windowMode === "fullScreen") return 12;
-  return Math.max(MACOS_TRAFFIC_LIGHT_SAFE_INSET, options.titleBarLeftInset ?? 0);
+  const inset = options.titleBarLeftInset ?? 0;
+  return options.nativeTitleBar
+    ? Math.max(12, MACOS_TRAFFIC_LIGHT_SAFE_INSET - inset)
+    : Math.max(MACOS_TRAFFIC_LIGHT_SAFE_INSET, inset);
 }
 
 /** 滚动容器上下边缘的原生渐隐长度（pt），对应 nsh v0.11 Scroll/List `fadingEdgeLength`。 */
