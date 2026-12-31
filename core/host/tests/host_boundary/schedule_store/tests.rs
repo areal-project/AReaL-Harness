@@ -12,7 +12,7 @@ use fixture::{PLAN, scope, setup};
 // 从独立只读连接核对已提交的状态，不复用写入端的事务或连接配置。
 fn persisted(dir: &tempfile::TempDir) -> Result<Connection> {
     Ok(Connection::open_with_flags(
-        dir.path().join("schedules.db"),
+        dir.path().join("host/host.db"),
         OpenFlags::SQLITE_OPEN_READ_ONLY,
     )?)
 }
@@ -27,7 +27,7 @@ fn number(dir: &tempfile::TempDir, sql: &str) -> i64 {
 #[test]
 fn concurrent_claim_and_crash_before_first_dispatch() -> Result<()> {
     let (dir, mut s) = setup()?;
-    let mut other = ScheduleStore::open(dir.path(), "a".into())?;
+    let mut other = ScheduleStore::open(&dir.path().join("host"), "a".into())?;
     let barrier = std::sync::Barrier::new(2);
     let ids = std::thread::scope(|ctx| {
         let claim = |s: &mut ScheduleStore| {
@@ -43,7 +43,7 @@ fn concurrent_claim_and_crash_before_first_dispatch() -> Result<()> {
     assert!(ids.next().is_none());
     drop(s);
     drop(other);
-    let mut s = ScheduleStore::open(dir.path(), "b".into())?;
+    let mut s = ScheduleStore::open(&dir.path().join("host"), "b".into())?;
     assert!(s.dispatch_to(&run, 10001, None)?.is_some());
     assert!(s.dispatch_to(&run, 10002, None)?.is_none());
     assert_eq!(
@@ -76,7 +76,7 @@ fn manual_stop_then_restart_never_dispatches_or_consumes_slot() -> Result<()> {
         10001,
     )?;
     drop(s);
-    let mut s = ScheduleStore::open(dir.path(), "b".into())?;
+    let mut s = ScheduleStore::open(&dir.path().join("host"), "b".into())?;
     assert!(s.dispatch_to(run, 10002, None)?.is_none());
     let scheduled = s.claim("t", 10002, 10)?.unwrap();
     assert_ne!(scheduled, run);
@@ -93,7 +93,7 @@ fn busy_coalesces_and_keeps_first_deadline_across_restart() -> Result<()> {
     assert_eq!(s.claim("t", 30000, 10)?, Some(run.clone()));
     assert_eq!(number(&dir, "SELECT due_count FROM scheduled_task_runs"), 3);
     drop(s);
-    let mut s = ScheduleStore::open(dir.path(), "b".into())?;
+    let mut s = ScheduleStore::open(&dir.path().join("host"), "b".into())?;
     let b = s.dispatch_to(&run, 31000, None)?.unwrap();
     assert!(s.observe(&a, Observation::ThreadBusy, 31000).is_err());
     s.observe(&b, Observation::ThreadBusy, 31001)?;
@@ -121,7 +121,7 @@ fn lost_cancel_reply_requires_authoritative_settlement() -> Result<()> {
         10001,
     )?;
     drop(s);
-    let mut s = ScheduleStore::open(dir.path(), "b".into())?;
+    let mut s = ScheduleStore::open(&dir.path().join("host"), "b".into())?;
     let (new, request) = s.reconcile(&id)?;
     assert_eq!(request.as_deref(), Some("stop"));
     assert!(s.dispatch_to(&id, 10002, None)?.is_none());
@@ -167,7 +167,7 @@ async fn dropped_acceptance_and_cancel_replies_reconcile_the_original_core_run()
     let dir = tempfile::tempdir()?;
     let project = tempfile::tempdir()?;
     let engine = Engine::open(project.path(), Arc::new(Pending), Limits::default())?;
-    let mut store = ScheduleStore::open(dir.path(), "a".into())?;
+    let mut store = ScheduleStore::open(&dir.path().join("host"), "a".into())?;
     store.write(
         &scope(),
         "t",
@@ -184,7 +184,7 @@ async fn dropped_acceptance_and_cancel_replies_reconcile_the_original_core_run()
     )?;
     let run = store.claim("t", 10000, 10)?.unwrap();
     drop(store);
-    let mut store = ScheduleStore::open(dir.path(), "b".into())?;
+    let mut store = ScheduleStore::open(&dir.path().join("host"), "b".into())?;
     let attempt = store.dispatch_to(&run, 10001, None)?.unwrap();
     let key = DispatchKey {
         owner: "alice".into(),
@@ -201,7 +201,7 @@ async fn dropped_acceptance_and_cancel_replies_reconcile_the_original_core_run()
         )
         .await?;
     drop(store);
-    let mut store = ScheduleStore::open(dir.path(), "c".into())?;
+    let mut store = ScheduleStore::open(&dir.path().join("host"), "c".into())?;
     let (attempt, stop) = store.reconcile(&run)?;
     assert!(stop.is_none());
     assert_eq!(engine.dispatch_receipt(&key).await?, DispatchState::Running);
@@ -219,7 +219,7 @@ async fn dropped_acceptance_and_cancel_replies_reconcile_the_original_core_run()
     let (_, mut events) = engine.task_snapshot_and_subscribe(&tasks[0].id).await?;
     engine.cancel_dispatch(key.clone(), "stop".into()).await?;
     drop(store);
-    let mut store = ScheduleStore::open(dir.path(), "d".into())?;
+    let mut store = ScheduleStore::open(&dir.path().join("host"), "d".into())?;
     let (attempt, stop) = store.reconcile(&run)?;
     assert_eq!(stop.as_deref(), Some("stop"));
     assert!(store.dispatch_to(&run, 10004, None)?.is_none());
@@ -377,7 +377,7 @@ fn schedule_calendar_five_literal_slots_survive_reopen() -> Result<()> {
         let plan: ScheduleV2 = serde_json::from_value(
             json!({"version":1,"rule":rule,"misfire":{"kind":"skip","maxLatenessSeconds":300},"overlap":"skip"}),
         )?;
-        let mut store = ScheduleStore::open(dir.path(), "first".into())?;
+        let mut store = ScheduleStore::open(&dir.path().join("host"), "first".into())?;
         store.write(
             &scope(),
             "task",
@@ -394,7 +394,7 @@ fn schedule_calendar_five_literal_slots_survive_reopen() -> Result<()> {
         )?;
         for at in expected {
             drop(store);
-            store = ScheduleStore::open(dir.path(), Uuid::new_v4().to_string())?;
+            store = ScheduleStore::open(&dir.path().join("host"), Uuid::new_v4().to_string())?;
             assert_eq!(
                 number(&dir, "SELECT next_run_at_s FROM scheduled_tasks"),
                 at,

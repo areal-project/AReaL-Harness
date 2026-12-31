@@ -14,7 +14,7 @@ fn offline_cutover_requires_no_active_run_or_pending_request() -> Result<()> {
     store
         .db
         .execute("INSERT INTO meta VALUES('controls','{}')", [])?;
-    let host = dir.path().canonicalize()?;
+    let host = dir.path().join("host").canonicalize()?;
     let verify = || ScheduleStore::offline_controls(&host);
     verify()?;
     store.db.execute(
@@ -35,8 +35,11 @@ fn offline_cutover_requires_no_active_run_or_pending_request() -> Result<()> {
 #[test]
 fn hardened_receipt_before_cas_and_access_before_replay() -> Result<()> {
     let (dir, mut s) = setup()?;
-    assert_eq!(dir.path().metadata()?.mode() & 0o777, 0o700);
-    assert_eq!(dir.path().join("host.db").metadata()?.mode() & 0o777, 0o600);
+    assert_eq!(dir.path().join("host").metadata()?.mode() & 0o777, 0o700);
+    assert_eq!(
+        dir.path().join("host/host.db").metadata()?.mode() & 0o777,
+        0o600
+    );
     for (name, value) in [
         ("synchronous", 1),
         ("trusted_schema", 0),
@@ -236,7 +239,7 @@ fn exhausted_budget_releases_demand_and_replays_rejection() -> Result<()> {
         let result = s.write(&scope(), "t", "manual", 1, Change::RunNow, 20000)?;
         assert_eq!(result, json!({"error":"budgetExhausted"}));
         drop(s);
-        let mut s = ScheduleStore::open(dir.path(), "reopened".into())?;
+        let mut s = ScheduleStore::open(&dir.path().join("host"), "reopened".into())?;
         assert_eq!(
             s.write(&scope(), "t", "manual", 1, Change::RunNow, 21000)?,
             result
@@ -315,7 +318,7 @@ fn simultaneous_initialization_shares_one_schema() -> Result<()> {
             .map(|_| {
                 ctx.spawn(|| {
                     barrier.wait();
-                    ScheduleStore::open(dir.path(), "a".into())
+                    ScheduleStore::open(&dir.path().join("host"), "a".into())
                 })
             })
             .collect();
@@ -342,11 +345,11 @@ fn simultaneous_initialization_shares_one_schema() -> Result<()> {
 #[test]
 fn schedule_connection_requires_the_original_schema() -> Result<()> {
     let root = tempfile::tempdir()?;
-    let store = ScheduleStore::open(root.path(), "a".into())?;
+    let store = ScheduleStore::open(&root.path().join("host"), "a".into())?;
     store
         .db
         .execute_batch("DROP TRIGGER immutable_run_intent")?;
-    assert!(ScheduleStore::open(root.path(), "b".into()).is_err());
+    assert!(ScheduleStore::open(&root.path().join("host"), "b".into()).is_err());
     assert_eq!(
         store
             .db

@@ -100,7 +100,15 @@ impl ScheduleStore {
     }
 
     pub fn open(host_dir: &Path, generation: String) -> Result<Self> {
-        Self::open_mode(host_dir, generation, true)
+        if !host_dir.join("host.db").try_exists()? {
+            use fs2::FileExt;
+            ensure!(host_dir.ends_with("host"), "expected Host directory");
+            let home = host_dir.parent().unwrap().canonicalize()?;
+            let lock = areal_local_service::storage::open_private(&home.join("host.lock"), true)?;
+            lock.lock_exclusive()?;
+            crate::host_db::activate(&home, &lock)?;
+        }
+        Self::open_mode(&host_dir.canonicalize()?, generation, false)
     }
     pub(crate) fn open_mode(host_dir: &Path, generation: String, create: bool) -> Result<Self> {
         if !create {
