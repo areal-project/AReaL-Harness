@@ -6,6 +6,17 @@ use areal_engine::{Engine, Limits};
 use clap::{Parser, Subcommand};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
+pub use areal_app_server::port;
+pub struct Embedded {
+    pub identity: areal_protocol::service::Identity,
+    pub ephemeral: bool,
+    pub cwd: PathBuf,
+    pub homedir: Option<PathBuf>,
+    pub environment: std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString>,
+    pub stop: tokio_util::sync::CancellationToken,
+    pub ready: tokio::sync::oneshot::Sender<Arc<dyn port::EnginePort>>,
+}
+
 mod model_configuration;
 mod reload;
 mod telemetry;
@@ -166,53 +177,53 @@ pub async fn diagnose_with_binding(args: ConfigCli, check: BindingCheck) -> Resu
 
 #[derive(Parser, Default)]
 #[command(version, about = "AReaL-Harness Core app-server")]
-#[command(group(clap::ArgGroup::new("execution").args(["runtime", "runtime_stdio"]).multiple(false)))]
 pub struct Args {
     #[command(flatten)]
     config: ConfigArgs,
     /// Write the bound WebSocket endpoint for a supervising launcher.
     #[arg(long, hide = true)]
-    ready_file: Option<PathBuf>,
+    pub ready_file: Option<PathBuf>,
     /// 受限认证文件；省略时在数据目录 security/auth.json 创建本地身份。
     #[arg(long)]
-    auth_file: Option<PathBuf>,
+    pub auth_file: Option<PathBuf>,
     /// 可信 profile 与可重定位 Skill 资源清单。
     #[arg(long)]
-    desktop_config: Option<PathBuf>,
+    pub desktop_config: Option<PathBuf>,
     /// 额外发布版本化桌面元数据，不改变 ready-file 的纯 endpoint 格式。
     #[arg(long)]
-    ready_metadata_file: Option<PathBuf>,
-    /// 可信服务宿主提供的实例身份，仅用于认证后的发现验证。
-    #[arg(long, hide = true, requires = "runtime_stdio")]
+    pub ready_metadata_file: Option<PathBuf>,
+    #[arg(skip)]
+    pub embedded: Option<Embedded>,
+    #[arg(long, hide = true)]
     service_info: Option<PathBuf>,
-    /// 启动器死亡时通过 EOF 关闭 Core，避免 SIGKILL 留下孤儿服务。
-    #[arg(long, hide = true, requires = "runtime_stdio")]
-    supervisor_fd: Option<i32>,
+    #[arg(skip)]
+    pub client: Option<Arc<areal_runtime_client::Client>>,
     /// Enable tools with this trusted Runtime binary over private pipes.
     #[arg(long, requires = "workspace")]
     runtime: Option<PathBuf>,
-    /// Use a Runtime created by the trusted launcher over inherited stdin/stdout.
-    #[arg(long, requires = "workspace")]
-    runtime_stdio: bool,
-    /// 普通命令工具的墙钟上限；桌面进程使用 Runtime 根 Scope 的额度。
-    #[arg(long, requires = "runtime_stdio")]
-    command_timeout_ms: Option<u64>,
-    #[arg(long, requires = "execution")]
-    workspace: Option<PathBuf>,
-    /// Scratch already granted by the trusted Runtime launcher.
-    #[arg(long, requires = "runtime_stdio")]
-    command_scratch: Option<PathBuf>,
+    #[arg(skip)]
+    pub command_timeout_ms: Option<u64>,
+    #[arg(long, requires = "runtime")]
+    pub workspace: Option<PathBuf>,
+    #[arg(skip)]
+    pub command_scratch: Option<PathBuf>,
     #[arg(long, requires = "runtime")]
     file_helper: Option<PathBuf>,
     /// Trusted deployment grant. Model/client arguments cannot enable writes.
-    #[arg(long, requires = "execution")]
-    allow_write: bool,
+    #[arg(long, requires = "runtime")]
+    pub allow_write: bool,
     /// Trusted write ownership, final checks, and shared worker limits (JSON).
     #[arg(long, requires = "allow_write")]
-    workgroup_policy: Option<PathBuf>,
+    pub workgroup_policy: Option<PathBuf>,
     /// Read-only toolchain copied into private workgroup sandboxes.
     #[arg(long, requires = "workgroup_policy")]
-    workgroup_toolchain: Option<PathBuf>,
+    pub workgroup_toolchain: Option<PathBuf>,
+}
+
+impl Args {
+    fn managed(&self) -> bool {
+        self.embedded.is_some() || self.service_info.is_some()
+    }
 }
 
 pub async fn run(args: Args) -> Result<()> {
@@ -228,7 +239,7 @@ async fn run_configured(
     let cli = std::mem::take(&mut args.config);
     let management = cli.management;
     let no_deployment_mcp = cli.no_deployment_mcp;
-    let inputs = ConfigInputs {
+    let mut inputs = ConfigInputs {
         cwd: std::env::current_dir()?,
         homedir: std::env::home_dir(),
         env: std::env::vars_os().collect(),
@@ -250,6 +261,11 @@ async fn run_configured(
             log_filter: cli.log_filter,
         },
     };
+    if let Some(project) = args.embedded.as_mut() {
+        inputs.cwd = project.cwd.clone();
+        inputs.homedir = project.homedir.clone();
+        inputs.env = std::mem::take(&mut project.environment);
+    }
     let diagnostic = match diagnostic {
         Some(ConfigCommand::Models {
             command,
@@ -282,7 +298,7 @@ async fn run_configured(
     let mut binding = None;
     let (mut resolved, model_document, mut execution_error) = if cli.history_only {
         anyhow::ensure!(
-            args.service_info.is_some(),
+            args.managed(),
             "history-only startup requires a registered service"
         );
         (
@@ -290,7 +306,7 @@ async fn run_configured(
             None,
             Some("Execution configuration is unavailable; history remains readable".into()),
         )
-    } else if args.service_info.is_some() {
+    } else if args.managed() {
         match areal_config::models::read_resolved(&inputs, &[]) {
             Ok((document, config)) => (config, Some(document), None),
             Err(cause) => (
@@ -325,7 +341,7 @@ async fn run_configured(
             &config.model,
             &inputs,
             &config.data_dir,
-            management || args.service_info.is_some(),
+            management || args.managed(),
         );
         (result, start.elapsed().as_secs_f64() * 1000.)
     };
@@ -335,26 +351,24 @@ async fn run_configured(
             &resolved.tool_presentation,
         )
     };
-    let (loaded, prepared_model) = if args.service_info.is_some()
-        && execution_error.is_none()
-        && resolved.tool_extensions_file.is_some()
-    {
-        std::thread::scope(|scope| {
-            let loading = std::thread::Builder::new().spawn_scoped(scope, load_extensions)?;
-            let model = build_model(&resolved);
-            Ok::<_, anyhow::Error>((
-                loading
-                    .join()
-                    .map_err(|_| anyhow::anyhow!("tool configuration task failed"))?,
-                Some(model),
-            ))
-        })?
-    } else {
-        (load_extensions(), None)
-    };
+    let (loaded, prepared_model) =
+        if args.managed() && execution_error.is_none() && resolved.tool_extensions_file.is_some() {
+            std::thread::scope(|scope| {
+                let loading = std::thread::Builder::new().spawn_scoped(scope, load_extensions)?;
+                let model = build_model(&resolved);
+                Ok::<_, anyhow::Error>((
+                    loading
+                        .join()
+                        .map_err(|_| anyhow::anyhow!("tool configuration task failed"))?,
+                    Some(model),
+                ))
+            })?
+        } else {
+            (load_extensions(), None)
+        };
     let mut extensions = match loaded {
         Ok(extensions) => extensions,
-        Err(cause) if args.service_info.is_some() => {
+        Err(cause) if args.managed() => {
             resolved = areal_config::load_read_config(&inputs)?;
             execution_error = Some(
                 if let Some(conflict) =
@@ -380,7 +394,7 @@ async fn run_configured(
     if let Some(command) = diagnostic {
         anyhow::ensure!(
             args.runtime.is_none()
-                && !args.runtime_stdio
+                && args.client.is_none()
                 && args.workspace.is_none()
                 && !args.allow_write
                 && args.file_helper.is_none()
@@ -430,7 +444,7 @@ async fn run_configured(
         model_ms = elapsed;
         match model {
             Ok(model) => model,
-            Err(_) if args.service_info.is_some() => {
+            Err(_) if args.managed() => {
                 execution_error =
                     Some("Model configuration is unavailable; history remains readable".into());
                 Arc::new(areal_engine::model::UnconfiguredModel)
@@ -438,6 +452,23 @@ async fn run_configured(
             Err(cause) => return Err(cause),
         }
     };
+    if let Some(project) = &args.embedded {
+        let stopping = project.stop.clone();
+        return serve(
+            args,
+            config,
+            ExecutionSetup {
+                started,
+                model,
+                model_document,
+                execution_error,
+            },
+            stopping,
+            extensions,
+            inputs,
+        )
+        .await;
+    }
     let telemetry =
         telemetry::TelemetryGuard::init(telemetry_config, &config.log_filter, &config.trajectory)?;
     tracing::debug!(
@@ -447,22 +478,6 @@ async fn run_configured(
         "Core startup configuration"
     );
     let stopping = tokio_util::sync::CancellationToken::new();
-    #[cfg(unix)]
-    let supervisor_task = if let Some(fd) = args.supervisor_fd {
-        use std::os::fd::{FromRawFd, OwnedFd};
-        use tokio::io::AsyncReadExt;
-        anyhow::ensure!(fd >= 3, "invalid supervisor descriptor");
-        let mut pipe =
-            tokio::net::unix::pipe::Receiver::from_owned_fd(unsafe { OwnedFd::from_raw_fd(fd) })?;
-        let stop = stopping.clone();
-        Some(tokio::spawn(async move {
-            let mut byte = [0u8; 1];
-            let _ = pipe.read(&mut byte).await;
-            stop.cancel();
-        }))
-    } else {
-        None
-    };
     let signal = stopping.clone();
     #[cfg(unix)]
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -518,11 +533,6 @@ async fn run_configured(
     let _ = diagnostics_task.await;
     signal_task.abort();
     let _ = signal_task.await;
-    #[cfg(unix)]
-    if let Some(task) = supervisor_task {
-        task.abort();
-        let _ = task.await;
-    }
     telemetry.shutdown();
     result
 }
@@ -554,7 +564,7 @@ struct ExecutionSetup {
 }
 
 async fn serve(
-    args: Args,
+    mut args: Args,
     config: Arc<ResolvedCoreConfig>,
     execution: ExecutionSetup,
     stopping: tokio_util::sync::CancellationToken,
@@ -575,7 +585,10 @@ async fn serve(
         areal_engine::workgroup::native::SharedModel::pool(model, config.model_concurrency)?;
     let mut limits = engine_limits(&config);
     limits.execution_enabled = execution_error.is_none();
-    let runtime = if let Some(binary) = &args.runtime {
+    limits.ephemeral = args.embedded.as_ref().is_some_and(|p| p.ephemeral);
+    let runtime = if let Some(client) = args.client.take() {
+        Some((client, args.workspace.clone().context("missing workspace")?))
+    } else if let Some(binary) = &args.runtime {
         let binary = binary.canonicalize()?;
         let helper = args
             .file_helper
@@ -596,23 +609,6 @@ async fn serve(
                 .await?,
             workspace,
         ))
-    } else if args.runtime_stdio {
-        #[cfg(unix)]
-        {
-            use std::os::fd::AsFd;
-            let read = tokio::net::unix::pipe::Receiver::from_owned_fd(
-                std::io::stdin().as_fd().try_clone_to_owned()?,
-            )?;
-            let write = tokio::net::unix::pipe::Sender::from_owned_fd(
-                std::io::stdout().as_fd().try_clone_to_owned()?,
-            )?;
-            Some((
-                areal_runtime_client::Client::connect(read, write).await?,
-                args.workspace.as_ref().unwrap().canonicalize()?,
-            ))
-        }
-        #[cfg(not(unix))]
-        anyhow::bail!("inherited Runtime pipes require Unix");
     } else {
         None
     };
@@ -629,9 +625,9 @@ async fn serve(
             .as_ref()
             .and_then(|p| p.parent())
             .map(std::path::Path::to_owned)
-            .unwrap_or(std::env::current_dir()?);
+            .unwrap_or_else(||inputs.cwd.clone());
         // 显式部署的 profile 白名单和插件隔离探针依赖完整工具集。独立 CLI 保留启动失败契约。
-        let defer_mcp = args.service_info.is_some() && !extensions.mcp_servers.is_empty()
+        let defer_mcp = args.managed() && !extensions.mcp_servers.is_empty()
             && extensions.plugins.is_empty() && args.desktop_config.is_none();
         let stdio = runtime.as_ref().map(|(client, workspace)| {
             areal_engine::tools::plugins::RuntimeStdio::new(areal_engine::tools::RuntimeConfig {
@@ -648,7 +644,7 @@ async fn serve(
                 }, &mcp_env, &base, stopping.clone(),
             ).await {
                 Ok(connected) => mcp = Some(connected),
-                Err(_) if args.service_info.is_some() => {
+                Err(_) if args.managed() => {
                     execution_error = Some("MCP configuration is unavailable; history remains readable".into());
                 }
                 Err(cause) => return Err(cause),
@@ -667,7 +663,7 @@ async fn serve(
                 args.command_scratch.is_some(),
                 &limits,
                 mcp_tools,
-                args.service_info.is_some(),
+                args.managed(),
                 &base,
                 &mcp_env,
                 &mut plugins,
@@ -726,7 +722,7 @@ async fn serve(
         let preparation: Result<()> = async {
         if execution_error.is_none() {
         preparation_phase = "reload";
-        if args.service_info.is_some() {
+        if args.managed() {
             let start = std::time::Instant::now();
             reload = Some(reload::Reload::open_with_model(inputs.clone(), &config, &engine, startup_model)?);
             tracing::debug!(reload_ms = start.elapsed().as_secs_f64() * 1000., "Core startup model archive");
@@ -843,7 +839,7 @@ async fn serve(
         }.await;
         match preparation {
             Ok(()) => {},
-            Err(cause) if args.service_info.is_some() => {
+            Err(cause) if args.managed() => {
                 // 只输出固定装配阶段与错误类型，不能记录配置、路径、凭据或底层错误原文。
                 let io = cause.chain().find_map(|error| error.downcast_ref::<std::io::Error>().map(std::io::Error::kind));
                 let json = cause.chain().find_map(|error| error.downcast_ref::<serde_json::Error>().map(serde_json::Error::classify));
@@ -871,6 +867,33 @@ async fn serve(
                 "error": message, "modelRevision": "",
                 "readReady": true, "executionReady": false
             })).await;
+        }
+        let identity = if let Some(path)=&args.service_info { Some(serde_json::from_slice(&std::fs::read(path)?)?) } else {args.embedded.as_ref().map(|p| p.identity.clone())};
+        if let Some(identity)=&identity {
+            anyhow::ensure!(identity.protocol_version == areal_protocol::service::VERSION
+                && identity.data_dir == config.data_dir.canonicalize()?
+                && Some(&identity.workspace) == args.workspace.as_ref(), "service identity does not match deployment");
+        }
+        let controller = match (reload, identity.as_ref(), model_document) {
+            (Some(reload), Some(identity), Some(document)) => Some(model_configuration::Controller::new(reload, engine.clone(), identity.clone(), document).await),
+            _ => None,
+        };
+        if defer_mcp && execution_error.is_none() {
+            prewarm = Some(engine.prewarm_deployment_mcp(mcp_env, base)?);
+        }
+        let configuration = controller.as_ref().map(|controller| controller.clone() as Arc<dyn areal_app_server::configuration::ModelConfigurationControl>);
+        if let Some(project)=args.embedded.take() {
+            let port=port::InProcess::new(engine.clone(),configuration);
+            if project.ready.send(port.clone()).is_ok(){
+                let reload=async {
+                    if let Some(controller)=controller {controller.run().await;}
+                    std::future::pending::<()>().await
+                };
+                tokio::select!{_ = stopping.cancelled()=>{}, _ = reload=>unreachable!()}
+            }
+            port.shutdown().await;
+            engine.shutdown().await;
+            return Ok(());
         }
         let auth_path = args.auth_file.clone().unwrap_or_else(|| config.data_dir.join("security/auth.json"));
         if args.auth_file.is_none() && !auth_path.exists() {
@@ -918,21 +941,6 @@ async fn serve(
             "Core listener ready"
         );
         let stop = tokio_util::sync::CancellationToken::new();
-        let identity = if let Some(path) = &args.service_info {
-            let identity: areal_protocol::service::Identity = serde_json::from_slice(&std::fs::read(path)?)?;
-            anyhow::ensure!(identity.protocol_version == areal_protocol::service::VERSION
-                && identity.data_dir == config.data_dir.canonicalize()?
-                && Some(&identity.workspace) == args.workspace.as_ref(), "service identity does not match deployment");
-            Some(identity)
-        } else { None };
-        let controller = match (reload, identity.as_ref(), model_document) {
-            (Some(reload), Some(identity), Some(document)) => Some(model_configuration::Controller::new(reload, engine.clone(), identity.clone(), document).await),
-            _ => None,
-        };
-        if defer_mcp && execution_error.is_none() {
-            prewarm = Some(engine.prewarm_deployment_mcp(mcp_env, base)?);
-        }
-        let configuration = controller.as_ref().map(|controller| controller.clone() as Arc<dyn areal_app_server::configuration::ModelConfigurationControl>);
         let server = areal_app_server::serve_service_with_configuration(listener, engine.clone(), stop.clone(), Some(authentication), identity, configuration);
         tokio::pin!(server);
         let reload = async {
