@@ -299,6 +299,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--profile", choices=["debug", "release", "release-local"], default="debug")
+    parser.add_argument(
+        "--target-dir",
+        type=Path,
+        help="Cargo target directory containing <profile>/shells (defaults to <root>/target)",
+    )
     parser.add_argument("--cache-key", action="store_true", help="输出当前原生工具链的精确缓存键")
     arguments = parser.parse_args(argv)
     root = arguments.root.resolve()
@@ -308,8 +313,14 @@ def main(argv=None):
         print(cache_key(build_identity(root)))
         return
     # 强制构建路径（make build/release）首行即校验输出目标，避免在写入 shells 或启动 Cargo 后才发现软链。
-    target_dir = root / "target" / arguments.profile
-    _assert_no_symlink_ancestors(target_dir, root)
+    if arguments.target_dir is not None:
+        raw_target = arguments.target_dir
+        target_base = raw_target if raw_target.is_absolute() else (root / raw_target)
+        target_dir = target_base / arguments.profile
+        _assert_no_symlink_ancestors(target_dir)
+    else:
+        target_dir = root / "target" / arguments.profile
+        _assert_no_symlink_ancestors(target_dir, root)
     if platform.system() != "Darwin":
         return
     prepare(root, target_dir / "shells")

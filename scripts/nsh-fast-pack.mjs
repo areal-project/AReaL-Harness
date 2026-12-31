@@ -14,6 +14,7 @@ import {
 
 const root = resolve(import.meta.dirname, "..");
 const nsh = "clients/nsh/scripts/nsh.sh";
+export const CORE_PROFILE = "release-local";
 const text = (cmd, args, cwd = root) =>
   execFileSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: 32 << 20 }).trimEnd();
 const head = () => text("git", ["rev-parse", "HEAD"]);
@@ -77,6 +78,12 @@ async function shellLayer(dir, digest, noCache, env, stage, name, validate) {
     fs.mkdirSync(out);
     pack(join(out, "native"), false);
     cloneTree(join(raw, name), join(out, "raw.app"));
+    assert(
+      !fs
+        .readFileSync(join(out, "raw.app/Contents/Info.plist"), "utf8")
+        .includes("<key>LSEnvironment</key>"),
+      "cached raw.app must not contain LSEnvironment",
+    );
     fs.rmSync(join(out, "raw.app/Contents/Resources/nsh"), { recursive: true });
     validate();
   };
@@ -100,7 +107,40 @@ async function shellLayer(dir, digest, noCache, env, stage, name, validate) {
   return { app, status: layer.status, copy };
 }
 
-function inputs(env, args, config, lsEnv) {
+export function applyReleaseLocalStripDefaults(env) {
+  env.CARGO_PROFILE_RELEASE_LOCAL_STRIP ??= "none";
+  env.CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP ??= "none";
+  return env;
+}
+
+export function coreBuildRecipe(env, profile = CORE_PROFILE) {
+  return execFileSync(
+    "python3",
+    [
+      "-c",
+      'import json,sys; sys.path.insert(0,"scripts"); import verification as v; print(json.dumps(v.build_recipe(v.ROOT,sys.argv[1]),sort_keys=True))',
+      profile,
+    ],
+    { cwd: root, env, encoding: "utf8" },
+  ).trim();
+}
+
+export function coreSourceInputHash(repoRoot = root, env = process.env) {
+  const digest = execFileSync(
+    "python3",
+    [
+      "-c",
+      "import sys; sys.path.insert(0, sys.argv[1]); import package; print(package.source_input_hash(sys.argv[2]))",
+      join(root, "scripts"),
+      repoRoot,
+    ],
+    { cwd: repoRoot, env, encoding: "utf8" },
+  ).trim();
+  assert(/^[a-f0-9]{64}$/.test(digest), "unable to verify canonical Core source_input_hash");
+  return digest;
+}
+
+function inputs(env, args, config) {
   const cli = fs.realpathSync(text("which", ["nsh"]));
   const flags = Object.entries(env)
     .filter(([key]) =>
@@ -112,21 +152,13 @@ function inputs(env, args, config, lsEnv) {
   return {
     arch: process.arch,
     cli: [text("nsh", ["--version"]), sha(fs.readFileSync(cli))],
-    rust: execFileSync(
-      "python3",
-      [
-        "-c",
-        'import json,sys; sys.path.insert(0,"scripts"); import verification as v; print(json.dumps(v.build_recipe(v.ROOT,"release"),sort_keys=True))',
-      ],
-      { cwd: root, env, encoding: "utf8" },
-    ).trim(),
+    rust: coreBuildRecipe(env, CORE_PROFILE),
+    coreInputHash: coreSourceInputHash(root, env),
     nativeRust: text("rustc", ["--version"], join(root, "clients/nsh")),
     icon: join("clients/nsh", config.icon.macos),
     flags,
     identity: args["sign-identity"],
-    revision: args.revision,
     host: env.AREAL_BROWSER_RUNTIME_PIN,
-    lsEnv,
     bundled: !!args["bundle-browser"],
   };
 }
@@ -162,9 +194,7 @@ export async function fastPack(args, finish) {
     lsEnv[pair.slice(0, index)] = pair.slice(index + 1);
   }
   if (args["swarm-v1"]) lsEnv.AREAL_SWARM_V1 = "1";
-  const env = { ...process.env, NSH_HOME: join(cache, "nsh-home") };
-  env.CARGO_PROFILE_RELEASE_STRIP ??= "none";
-  env.CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP ??= "none";
+  const env = applyReleaseLocalStripDefaults({ ...process.env, NSH_HOME: join(cache, "nsh-home") });
   if (!args["skip-browser"])
     for (const line of text("python3", ["scripts/package.py", "--browser-runtime-env"]).split(
       "\n",
@@ -180,14 +210,14 @@ export async function fastPack(args, finish) {
     }
     const stage = fs.mkdtempSync(join(dirname(dest), ".nsh-"));
     try {
-      const options = inputs(env, args, config, lsEnv);
+      const options = inputs(env, args, config);
       const keys = () =>
         layerKeys(
           root,
           text("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
             .split("\0")
             .filter(Boolean),
-          options,
+          { ...options, coreInputHash: coreSourceInputHash(root, env) },
         );
       const digests = keys();
       const rows = [];
@@ -226,9 +256,11 @@ export async function fastPack(args, finish) {
       const { buildResources } = await import("./nsh-pack-resources.mjs");
       await buildResources({ env, args, stage, res, materialize, options, digests, keys, run });
       assert.equal(head(), args.revision, "checkout changed");
+      const currentCoreInputHash = coreSourceInputHash(root, env);
+      assert.equal(currentCoreInputHash, options.coreInputHash, "Core source inputs changed");
       assert.deepEqual(keys(), digests, "packaging inputs changed");
       const seal = performance.now();
-      await finish(app, args, lsEnv);
+      await finish(app, args, lsEnv, currentCoreInputHash);
       fs.renameSync(app, dest);
       console.table(rows);
       console.log(JSON.stringify({ layers: rows, signVerifyMs: ms(seal), elapsedMs: ms(start) }));
