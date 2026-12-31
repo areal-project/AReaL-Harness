@@ -280,6 +280,10 @@ mod tests {
                 catalog.as_object_mut().unwrap().remove("schedules");
             }
             ledger::db::put(&root, "head", &serde_json::to_vec(&catalog)?)?;
+            // Keep the Host WAL open while observing the read-only export. Opening the
+            // first SQLite reader can itself create -shm and an empty -wal.
+            let writer = ledger::db::connection(&root, true)?.unwrap();
+            writer.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
             let before = disk(&root);
             let ScheduleExport::Snapshot {
                 workspace_available,
@@ -315,6 +319,10 @@ mod tests {
                 "head",
                 &serde_json::to_vec(&json!({"version":version}))?,
             )?;
+            // Keep the Host WAL open while observing the read-only export. Opening the
+            // first SQLite reader can itself create -shm and an empty -wal.
+            let writer = ledger::db::connection(&root, true)?.unwrap();
+            writer.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
             let before = disk(&root);
             assert!(matches!(
                 export(&root, &workspace)?,

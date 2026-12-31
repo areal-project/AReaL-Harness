@@ -131,16 +131,10 @@ pub fn repair(home: &Path, scope: &str, expect: &str, confirm: bool) -> Result<V
         confirm && expect.len() == 64 && expect.bytes().all(|b| b.is_ascii_hexdigit()),
         "repair requires --confirm and --expect SHA256"
     );
-    repair_locked(home, scope, expect, &exclusive(home)?, false)
+    repair_locked(home, scope, expect, &exclusive(home)?)
 }
 
-fn repair_locked(
-    home: &Path,
-    scope: &str,
-    expect: &str,
-    owner: &File,
-    automatic: bool,
-) -> Result<Value> {
+fn repair_locked(home: &Path, scope: &str, expect: &str, owner: &File) -> Result<Value> {
     storage::check_lock_identity(owner, &home.join("host.lock"))?;
     owner.try_lock_exclusive()?;
     let inventory = inventory::load(home)?;
@@ -150,7 +144,6 @@ fn repair_locked(
         home,
         scope,
         expect,
-        automatic,
         inventory.publication_generation,
         projects,
         || {
@@ -164,7 +157,6 @@ fn repair_files(
     home: &Path,
     scope: &str,
     expect: &str,
-    automatic: bool,
     generation: u64,
     ids: Vec<&str>,
     verify: impl Fn() -> Result<()>,
@@ -175,11 +167,7 @@ fn repair_files(
         snapshot(&dir, scope, None, None)?.as_deref() == Some(expect),
         "repair digest mismatch"
     );
-    let backup = if automatic {
-        super::recovery::begin(home, "schedules")?
-    } else {
-        dir.join(format!("repair-{}", uuid::Uuid::new_v4()))
-    };
+    let backup = dir.join(format!("repair-{}", uuid::Uuid::new_v4()));
     storage::private_dir(&backup)?;
     ensure!(
         snapshot(&dir, scope, Some(&backup), None)?.as_deref() == Some(expect),
