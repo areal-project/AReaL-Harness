@@ -7212,8 +7212,54 @@ class CiContracts(unittest.TestCase):
         )
         self.assertIn("--groups verify-build --item verify-core-build", producer)
         self.assertIn(
-            "--groups gui-web-core-build --output target/ci/checks/gui-linux-core-build", producer
+            '--groups gui-web-core-build "${preflight_args[@]}" --output target/ci/checks/gui-linux-core-build',
+            producer,
         )
+        # Verify 已在同一 job 构建/恢复 Core 时，GUI 回执步骤必须向 ci-preflight 传入 --core-cache-verify-only，
+        # 严禁因归档校验失败或 build-info 超时静默回退触发第二次 make build；GUI-only 路径保留 fallback。
+        gui_core_step = producer.split("id: build-gui-core\n", 1)[1].split(
+            "id: finalize-linux-core\n", 1
+        )[0]
+        self.assertIn("VERIFY_BUILD: ${{ needs.plan.outputs.verify_build }}", gui_core_step)
+        self.assertIn('if [ "$VERIFY_BUILD" = "true" ]; then', gui_core_step)
+        self.assertIn("preflight_args+=(--core-cache-verify-only)", gui_core_step)
+
+        # 验证 ci-preflight.run_plan 在 core_cache_verify_only=True 时自动追加 --verify-only，False 时保持 fallback。
+        gui_core_plan, _ = self.gate_fixture(
+            workflow="gui", paths=("clients/gui/renderer/src/App.tsx",)
+        )
+        gui_core_item = next(i for i in gui_core_plan["items"] if i["id"] == "gui-linux-core-build")
+        with tempfile.TemporaryDirectory() as pf_dir:
+            pf_root = Path(pf_dir)
+            (pf_root / "target/debug").mkdir(parents=True)
+            for name in (
+                "areal",
+                "areal-runtime",
+                "areal-runtime-fs",
+                "areal-runtime-reaper",
+            ):
+                (pf_root / "target/debug" / name).write_text("bin")
+            for verify_only_flag, expect_flag in ((True, True), (False, False)):
+                observed_cmds = []
+
+                def fake_runner(cmd, cwd=None, env=None):
+                    observed_cmds.append(list(cmd))
+                    return subprocess.CompletedProcess(cmd, 0)
+
+                report = preflight.run_plan(
+                    gui_core_plan,
+                    pf_root,
+                    [gui_core_item],
+                    pf_root / f"out-{verify_only_flag}",
+                    runner=fake_runner,
+                    capability_probe=lambda *_: set(),
+                    input_probe=lambda: gui_core_plan["source"]["inputHash"],
+                    platform="linux",
+                    core_cache_verify_only=verify_only_flag,
+                )
+                self.assertEqual(report["status"], "passed")
+                self.assertEqual(len(observed_cmds), 1)
+                self.assertEqual("--verify-only" in observed_cmds[0], expect_flag)
         self.assertIn(
             "name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-linux-rust-build",
             producer,

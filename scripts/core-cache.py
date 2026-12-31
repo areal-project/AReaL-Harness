@@ -957,6 +957,7 @@ def restore_or_build(
     pack_out: Path | None = None,
     plan_hash: str | None = None,
     ci_run_id: str | None = None,
+    verify_only: bool = False,
     env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     root = Path(root).resolve()
@@ -967,6 +968,24 @@ def restore_or_build(
 
     resolved_cache_dir = Path(cache_dir).resolve() if cache_dir is not None else None
     resolved_pack_out = Path(pack_out).resolve() if pack_out is not None else None
+    if verify_only:
+        if resolved_cache_dir is None:
+            raise ValueError("--verify-only requires --cache-dir")
+        verified = verify(
+            root,
+            target_os,
+            target_arch,
+            resolved_cache_dir,
+            manifest_out=manifest_out,
+            plan_hash=plan_hash,
+            ci_run_id=ci_run_id,
+            env=active_env,
+        )
+        if resolved_pack_out is not None and resolved_pack_out != resolved_cache_dir:
+            for stale_name in (RECEIPT_NAME, ARCHIVE_NAME):
+                (resolved_pack_out / stale_name).unlink(missing_ok=True)
+        return verified
+
     if resolved_cache_dir is not None and (resolved_cache_dir / RECEIPT_NAME).is_file():
         try:
             verified = verify(
@@ -1431,6 +1450,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_rob.add_argument("--pack-out", type=Path)
     p_rob.add_argument("--plan-hash")
     p_rob.add_argument("--ci-run-id")
+    p_rob.add_argument(
+        "--verify-only",
+        action="store_true",
+        help="Verify and restore from --cache-dir strictly; fail closed without falling back to make build",
+    )
 
     p_fin = sub.add_parser(
         "finalize-artifact",
@@ -1554,6 +1578,7 @@ def main(argv: list[str] | None = None) -> int:
             pack_out=args.pack_out,
             plan_hash=args.plan_hash,
             ci_run_id=args.ci_run_id,
+            verify_only=args.verify_only,
         )
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0

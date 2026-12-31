@@ -454,18 +454,24 @@ jobs:
       - name: Record verified Linux Core check for GUI consumers
         id: build-gui-core
         if: ${{ always() && !cancelled() && needs.plan.outputs.gui_web_core_build == 'true' && (needs.plan.outputs.verify_build != 'true' || steps.build.outputs.linux_build_ready == 'true') }}
+        env:
+          VERIFY_BUILD: ${{ needs.plan.outputs.verify_build }}
         run: |
           set -euo pipefail
           t0=$(date +%s)
           mkdir -p target/ci/gui
-          # 若 verify-core-build 刚完成冷编译，将封包好的 core-prebuilt-pack 复制到只读恢复目录，
-          # 使 gui-linux-core-build 仅做 SHA-256 校验与回执签发，彻底消除重复 Rust 编译。
-          if [ -f target/ci/core-prebuilt-pack/core-prebuilt-receipt.json ] && [ -f target/ci/core-prebuilt-pack/core-prebuilt.tar.gz ]; then
-            mkdir -p target/ci/core-prebuilt
-            cp target/ci/core-prebuilt-pack/core-prebuilt-receipt.json target/ci/core-prebuilt/core-prebuilt-receipt.json
-            cp target/ci/core-prebuilt-pack/core-prebuilt.tar.gz target/ci/core-prebuilt/core-prebuilt.tar.gz
+          preflight_args=()
+          if [ "$VERIFY_BUILD" = "true" ]; then
+            # verify-core-build 已在同一作业中完成构建/恢复；将封包复制到只读恢复目录，
+            # 并以 --core-cache-verify-only 严格校验与签发 GUI 回执，任何异常均 fail-closed 禁止二次 make build。
+            if [ -f target/ci/core-prebuilt-pack/core-prebuilt-receipt.json ] && [ -f target/ci/core-prebuilt-pack/core-prebuilt.tar.gz ]; then
+              mkdir -p target/ci/core-prebuilt
+              cp target/ci/core-prebuilt-pack/core-prebuilt-receipt.json target/ci/core-prebuilt/core-prebuilt-receipt.json
+              cp target/ci/core-prebuilt-pack/core-prebuilt.tar.gz target/ci/core-prebuilt/core-prebuilt.tar.gz
+            fi
+            preflight_args+=(--core-cache-verify-only)
           fi
-          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups gui-web-core-build --output target/ci/checks/gui-linux-core-build 2>&1 | tee target/ci/gui-linux-core-build.log
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups gui-web-core-build "${preflight_args[@]}" --output target/ci/checks/gui-linux-core-build 2>&1 | tee target/ci/gui-linux-core-build.log
           echo "canary: gui-linux-core-build elapsed=$(( $(date +%s) - t0 ))s"
       - name: Finalize Linux Core build outputs and manifest
         id: finalize-linux-core
