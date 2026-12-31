@@ -678,15 +678,7 @@ async fn serve(
             limits.execution_enabled = false;
             extensions = Default::default();
         }
-        let command_scope = if let (Some((client, _)), Some(timeout)) = (&runtime, args.command_timeout_ms) {
-            Some(client.create_scope(areal_runtime_protocol::CreateScope {
-                operation_id: client.operation_id(),
-                parent_scope_id: client.info().root_scope_id.clone(),
-                owner: areal_runtime_protocol::Owner { task_id: "core-command-tools".into(), plugin_instance_id: None },
-                permissions: Default::default(),
-                limits: areal_runtime_protocol::LimitRequest { wall_time_ms: Some(timeout), ..Default::default() },
-            }).await?)
-        } else { None };
+        limits.command_timeout_ms=args.command_timeout_ms;
         tracing::debug!(runtime_ms, deployment_plugins_ms = plugin_started.elapsed().as_secs_f64() * 1000., "Core startup dependencies");
         let engine_started = std::time::Instant::now();
         let preflight_ms = engine_started.duration_since(started).as_secs_f64() * 1000.;
@@ -700,7 +692,7 @@ async fn serve(
                     client: client.clone(),
                     workspace: workspace.clone(),
                     writable: args.allow_write,
-                    command_scope: command_scope.clone(),
+                    command_scope: None,
                     command_scratch: args.command_scratch.clone(),
                 }),
             extensions,

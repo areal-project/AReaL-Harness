@@ -141,10 +141,14 @@ impl Engine {
         // 子任务及 hooks 的任务 Scope 是权限/生命周期边界，不能因服务需要更长时限而跳过。
         if thread_lifetime
             && cell.state.lock().await.thread.parent_thread_id.is_none()
-            && runtime
+            && (runtime
                 .command_scope
                 .as_ref()
                 .is_some_and(|command| command.scope_id == scope.scope_id)
+                || self
+                    .command_parent
+                    .get()
+                    .is_some_and(|result| result.as_ref().is_ok_and(|id| *id == scope.scope_id)))
         {
             let root: rt::ScopeInfo = client
                 .call("scope.get", json!({"scopeId":client.info().root_scope_id}))
