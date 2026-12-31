@@ -1777,7 +1777,14 @@ export function Transcript(props: {
                     );
                   }
 
+                  const isSwarmThread = Boolean(
+                    chat.swarm?.member({
+                      projectId: chat.projectId,
+                      threadId: chat.threadId,
+                    }),
+                  );
                   const swarmWake = parseSwarmWakeEvent(view.copyText, {
+                    isSwarmThread,
                     hasAttachments: view.attachments.length > 0,
                     isOptimistic: r.turnId === props.optimisticId?.(),
                   });

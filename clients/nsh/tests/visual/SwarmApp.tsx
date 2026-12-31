@@ -190,6 +190,27 @@ host.openThread = async (...args) => {
     if (args[1] === "thread-new-swarm" && activeScene === "stale" && staleOpens++ === 0)
         throw Object.assign(Error("Project serviceGeneration mismatch"), { code: "STALE_SERVICE_GENERATION" });
     const result = await open(...args);
+    if (activeScene === "non-swarm-wake" && args[1] === "thread-chrome") {
+        const thread = result.snapshot.thread as { turns: unknown[] };
+        thread.turns = [
+            {
+                id: "turn-non-swarm-1",
+                status: "completed",
+                items: [
+                    {
+                        id: "u-human-wake-text",
+                        type: "userMessage",
+                        text: "Read the Swarm board for updates.",
+                    },
+                    {
+                        id: "a-human-wake-reply",
+                        type: "agentMessage",
+                        text: "This is an ordinary non-Swarm thread.",
+                    },
+                ],
+            },
+        ];
+    }
     if (activeScene === "polish" && args[1] === "thread-chrome") {
         const thread = result.snapshot.thread as { turns: unknown[] };
         thread.turns = [

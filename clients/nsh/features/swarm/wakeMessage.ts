@@ -22,11 +22,18 @@ const CANONICAL_WAIT_WAKE_RE =
 // Matches default manual wake prompt in core/host/src/swarm.rs ("swarm.member.control" wake action).
 const CANONICAL_MANUAL_WAKE_TEXT = "Read the Swarm board for updates.";
 
+export type ParseSwarmWakeOptions = {
+    isSwarmThread?: boolean;
+    hasAttachments?: boolean;
+    isOptimistic?: boolean;
+};
+
 export function parseSwarmWakeEvent(
     text: string,
-    options?: { hasAttachments?: boolean; isOptimistic?: boolean },
+    options?: ParseSwarmWakeOptions,
 ): SwarmWakeEvent | undefined {
-    if (options?.hasAttachments || options?.isOptimistic) return undefined;
+    // Fail closed: ordinary non-Swarm threads MUST never rewrite human messages into system dividers.
+    if (!options?.isSwarmThread || options.hasAttachments || options.isOptimistic) return undefined;
     const trimmed = text.trim();
     if (!trimmed || trimmed.includes("\n") || trimmed.includes("\r")) return undefined;
 

@@ -60,20 +60,27 @@ function humanizeKey(key: string): string {
     return cleaned.charAt(0).toUpperCase() + cleaned.slice(1).toLowerCase();
 }
 
+const MAX_FORMAT_DEPTH = 3;
+
 function formatReadableValue(value: unknown, depth = 0): string {
     if (value === null || value === undefined) return "";
     if (typeof value === "string") return value.trim();
     if (typeof value === "number" || typeof value === "boolean") return String(value);
+    if (depth >= MAX_FORMAT_DEPTH) {
+        if (isRecord(value)) {
+            return Object.keys(value).map(humanizeKey).join(", ");
+        }
+        return "";
+    }
     if (Array.isArray(value)) {
-        const parts = value
-            .map((item) => formatReadableValue(item, depth + 1))
-            .filter(Boolean);
+        const parts: string[] = [];
+        for (const item of value) {
+            const formatted = formatReadableValue(item, depth + 1);
+            if (formatted) parts.push(formatted);
+        }
         return parts.join(", ");
     }
     if (isRecord(value)) {
-        if (depth >= 3) {
-            return Object.keys(value).map(humanizeKey).join(", ");
-        }
         const pairs: string[] = [];
         for (const [k, v] of Object.entries(value)) {
             const formatted = formatReadableValue(v, depth + 1);
@@ -228,90 +235,94 @@ export function parseSwarmPlanDisplay(raw?: string | null): SwarmPlanDisplay {
         return { kind: "text", text: trimmed };
     }
 
-    if (Array.isArray(parsed)) {
-        if (parsed.length === 0) return { kind: "empty" };
-        if (parsed.some(isGroupLikeRecord)) {
-            const groups = parseGroupList(parsed, new Map(), new Set());
-            if (groups.length > 0) {
-                return { kind: "structured", groups, tasks: [], details: [] };
+    try {
+        if (Array.isArray(parsed)) {
+            if (parsed.length === 0) return { kind: "empty" };
+            if (parsed.some(isGroupLikeRecord)) {
+                const groups = parseGroupList(parsed, new Map(), new Set());
+                if (groups.length > 0) {
+                    return { kind: "structured", groups, tasks: [], details: [] };
+                }
+            }
+            const tasks = parsed
+                .map((item) => parseTaskEntry(item))
+                .filter((item): item is SwarmPlanTask => Boolean(item));
+            return tasks.length > 0
+                ? { kind: "structured", groups: [], tasks, details: [] }
+                : { kind: "text", text: trimmed };
+        }
+
+        if (!isRecord(parsed)) {
+            return { kind: "text", text: trimmed };
+        }
+
+        const handledKeys = new Set<string>();
+        let goal = parseGoalValue(parsed.goal);
+        if (goal) handledKeys.add("goal");
+
+        if (!goal) {
+            const topTitle = pickString(parsed, ["title", "name", "heading"]);
+            const topSummary = pickString(parsed, ["summary", "description", "line", "objective"]);
+            if (topTitle || topSummary) {
+                goal = {
+                    ...(topTitle ? { title: topTitle } : {}),
+                    ...(topSummary && topSummary !== topTitle ? { summary: topSummary } : {}),
+                };
+                for (const key of ["title", "name", "heading", "summary", "description", "line", "objective"]) {
+                    if (key in parsed) handledKeys.add(key);
+                }
             }
         }
-        const tasks = parsed
-            .map((item) => parseTaskEntry(item))
-            .filter((item): item is SwarmPlanTask => Boolean(item));
-        return tasks.length > 0
-            ? { kind: "structured", groups: [], tasks, details: [] }
-            : { kind: "empty" };
-    }
 
-    if (!isRecord(parsed)) {
+        const taskField =
+            "tasks" in parsed
+                ? "tasks"
+                : "steps" in parsed
+                  ? "steps"
+                  : "items" in parsed
+                    ? "items"
+                    : undefined;
+        const { ordered: allTasks, byId: taskById } = taskField
+            ? extractTaskLookup(parsed[taskField])
+            : { ordered: [], byId: new Map<string, SwarmPlanTask>() };
+        if (taskField) handledKeys.add(taskField);
+
+        const referencedIds = new Set<string>();
+        const groupFields = ["threads", "groups", "sections", "tracks", "workstreams"] as const;
+        const groups: SwarmPlanGroup[] = [];
+        for (const field of groupFields) {
+            if (field in parsed) {
+                const extracted = parseGroupList(parsed[field], taskById, referencedIds);
+                if (extracted.length > 0 || Array.isArray(parsed[field])) {
+                    groups.push(...extracted);
+                    handledKeys.add(field);
+                }
+            }
+        }
+
+        const remainingTasks = allTasks.filter((task) => !task.id || !referencedIds.has(task.id));
+
+        const details: SwarmPlanDetail[] = [];
+        for (const [key, value] of Object.entries(parsed)) {
+            if (handledKeys.has(key)) continue;
+            const formatted = formatReadableValue(value);
+            if (formatted) {
+                details.push({ label: humanizeKey(key), value: formatted });
+            }
+        }
+
+        if (!goal && groups.length === 0 && remainingTasks.length === 0 && details.length === 0) {
+            return { kind: "empty" };
+        }
+
+        return {
+            kind: "structured",
+            ...(goal ? { goal } : {}),
+            groups,
+            tasks: remainingTasks,
+            details,
+        };
+    } catch {
         return { kind: "text", text: trimmed };
     }
-
-    const handledKeys = new Set<string>();
-    let goal = parseGoalValue(parsed.goal);
-    if (goal) handledKeys.add("goal");
-
-    if (!goal) {
-        const topTitle = pickString(parsed, ["title", "name", "heading"]);
-        const topSummary = pickString(parsed, ["summary", "description", "line", "objective"]);
-        if (topTitle || topSummary) {
-            goal = {
-                ...(topTitle ? { title: topTitle } : {}),
-                ...(topSummary && topSummary !== topTitle ? { summary: topSummary } : {}),
-            };
-            for (const key of ["title", "name", "heading", "summary", "description", "line", "objective"]) {
-                if (key in parsed) handledKeys.add(key);
-            }
-        }
-    }
-
-    const taskField =
-        "tasks" in parsed
-            ? "tasks"
-            : "steps" in parsed
-              ? "steps"
-              : "items" in parsed
-                ? "items"
-                : undefined;
-    const { ordered: allTasks, byId: taskById } = taskField
-        ? extractTaskLookup(parsed[taskField])
-        : { ordered: [], byId: new Map<string, SwarmPlanTask>() };
-    if (taskField) handledKeys.add(taskField);
-
-    const referencedIds = new Set<string>();
-    const groupFields = ["threads", "groups", "sections", "tracks", "workstreams"] as const;
-    const groups: SwarmPlanGroup[] = [];
-    for (const field of groupFields) {
-        if (field in parsed) {
-            const extracted = parseGroupList(parsed[field], taskById, referencedIds);
-            if (extracted.length > 0 || Array.isArray(parsed[field])) {
-                groups.push(...extracted);
-                handledKeys.add(field);
-            }
-        }
-    }
-
-    const remainingTasks = allTasks.filter((task) => !task.id || !referencedIds.has(task.id));
-
-    const details: SwarmPlanDetail[] = [];
-    for (const [key, value] of Object.entries(parsed)) {
-        if (handledKeys.has(key)) continue;
-        const formatted = formatReadableValue(value);
-        if (formatted) {
-            details.push({ label: humanizeKey(key), value: formatted });
-        }
-    }
-
-    if (!goal && groups.length === 0 && remainingTasks.length === 0 && details.length === 0) {
-        return { kind: "empty" };
-    }
-
-    return {
-        kind: "structured",
-        ...(goal ? { goal } : {}),
-        groups,
-        tasks: remainingTasks,
-        details,
-    };
 }

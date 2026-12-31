@@ -9,12 +9,13 @@ for (const colorScheme of ["dark", "light"] as const) {
             colorScheme,
             storage: { scene: "polish" },
         });
-        await app.waitFor("id:chat.swarmWakeNotice.u-swarm-wake");
+        await app.waitFor("id:workbench.toggle");
         await app.press("id:workbench.toggle");
         await app.waitFor("id:workbench.tab.swarm");
         await app.press("id:workbench.tab.swarm");
         await app.press("id:swarm.start");
         await app.waitFor("id:swarm.plan.structured");
+        await app.waitFor("id:chat.swarmWakeNotice.u-swarm-wake");
         await app.waitFor("id:shell.notice");
 
         const toast = app.layout("id:shell.notice")!;

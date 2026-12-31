@@ -98,7 +98,30 @@ test("parseSwarmPlanDisplay handles fenced JSON, standalone tasks, arbitrary obj
     expect(parseSwarmPlanDisplay(undefined)).toEqual({ kind: "empty" });
 });
 
-test("parseSwarmWakeEvent classifies all canonical Host wake prompts and ignores human messages", () => {
+test("parseSwarmPlanDisplay guards deep nested JSON arrays and objects without RangeError", () => {
+    const deepArray = "[".repeat(2000) + "1" + "]".repeat(2000);
+    expect(parseSwarmPlanDisplay(deepArray)).toEqual({ kind: "text", text: deepArray });
+
+    const deepArrayInObject =
+        '{"goal":{"title":"Nested"},"extra":' + "[".repeat(2000) + "1" + "]".repeat(2000) + "}";
+    const parsedNestedObj = parseSwarmPlanDisplay(deepArrayInObject);
+    expect(parsedNestedObj.kind).toBe("structured");
+    if (parsedNestedObj.kind === "structured") {
+        expect(parsedNestedObj.goal).toEqual({ title: "Nested" });
+    }
+
+    const alternatingDeep = '{"a":' + '[{"b":'.repeat(500) + "1" + "}]".repeat(500) + "}";
+    const parsedAlternating = parseSwarmPlanDisplay(alternatingDeep);
+    expect(parsedAlternating.kind).toBe("structured");
+
+    const parserLimitArray = "[".repeat(16000) + "1" + "]".repeat(16000);
+    expect(parseSwarmPlanDisplay(parserLimitArray)).toEqual({
+        kind: "text",
+        text: parserLimitArray,
+    });
+});
+
+test("parseSwarmWakeEvent classifies all canonical Host wake prompts only in Swarm threads and ignores human messages", () => {
     const reasons = [
         ["all_done", "Swarm update · All members finished · #2"],
         ["any_blocked", "Swarm update · Member needs attention · #2"],
@@ -110,12 +133,18 @@ test("parseSwarmWakeEvent classifies all canonical Host wake prompts and ignores
 
     for (const [reason, expectedLabel] of reasons) {
         const text = `Swarm ${reason}. Read board through sequence 2 and check the team state.`;
-        const event = parseSwarmWakeEvent(text);
+        expect(parseSwarmWakeEvent(text)).toBeUndefined();
+        expect(parseSwarmWakeEvent(text, { isSwarmThread: false })).toBeUndefined();
+        const event = parseSwarmWakeEvent(text, { isSwarmThread: true });
         expect(event).toEqual({ reason, boardSeq: 2 });
         expect(formatSwarmWakeLabel(event!)).toBe(expectedLabel);
     }
 
-    const manual = parseSwarmWakeEvent("Read the Swarm board for updates.");
+    expect(parseSwarmWakeEvent("Read the Swarm board for updates.")).toBeUndefined();
+    expect(
+        parseSwarmWakeEvent("Read the Swarm board for updates.", { isSwarmThread: false }),
+    ).toBeUndefined();
+    const manual = parseSwarmWakeEvent("Read the Swarm board for updates.", { isSwarmThread: true });
     expect(manual).toEqual({ reason: "manual_wake" });
     expect(formatSwarmWakeLabel(manual!)).toBe("Swarm update · Check board");
 
@@ -130,20 +159,38 @@ test("parseSwarmWakeEvent classifies all canonical Host wake prompts and ignores
         "Please read the Swarm board for updates and tell me what changed.",
     ];
     for (const msg of humanMessages) {
-        expect(parseSwarmWakeEvent(msg)).toBeUndefined();
+        expect(parseSwarmWakeEvent(msg, { isSwarmThread: true })).toBeUndefined();
     }
     expect(
         parseSwarmWakeEvent(
             "Swarm all_done. Read board through sequence 2 and check the team state.",
-            { hasAttachments: true },
+            { isSwarmThread: true, hasAttachments: true },
         ),
     ).toBeUndefined();
     expect(
         parseSwarmWakeEvent(
             "Swarm all_done. Read board through sequence 2 and check the team state.",
-            { isOptimistic: true },
+            { isSwarmThread: true, isOptimistic: true },
         ),
     ).toBeUndefined();
+});
+
+test("non-Swarm thread keeps 'Read the Swarm board for updates.' as a normal user bubble with Edit and Copy controls", async () => {
+    const app = await open("./visual/SwarmApp.tsx", {
+        platform: "macos",
+        width: 1440,
+        height: 900,
+        storage: { scene: "non-swarm-wake" },
+    });
+    await app.waitFor("id:chat.user.bubble.u-human-wake-text");
+
+    expect(app.count("id:chat.swarmWakeNotice.u-human-wake-text")).toBe(0);
+    expect(app.texts("id:chat.user.bubble.u-human-wake-text").join(" ")).toContain(
+        "Read the Swarm board for updates.",
+    );
+    expect(app.count("id:chat.user.actions.u-human-wake-text")).toBe(1);
+    expect(app.count("id:chat.edit.trigger.u-human-wake-text")).toBe(1);
+    expect(app.count("id:copy.chat.turn/turn-non-swarm-1/u-human-wake-text")).toBe(1);
 });
 
 for (const closeVia of ["swarm.collapse", "workbench.close"] as const) {
@@ -202,8 +249,18 @@ test("Overview renders structured JSON plan without raw braces, preserves Edit p
     });
     await app.waitFor("id:workbench.toggle");
 
-    // 1. Transcript renders canonical Host wake prompt as calm system divider (NOT blue human bubble),
+    // 1. Before attaching a Swarm, even canonical wake text stays a normal user bubble.
+    await app.waitFor("id:chat.user.bubble.u-swarm-wake");
+    expect(app.count("id:chat.swarmWakeNotice.u-swarm-wake")).toBe(0);
+
+    // 2. Open Swarm tab and attach Swarm -> Overview renders structured JSON plan with zero raw JSON syntax,
+    // and canonical Host wake prompt now renders as a calm system divider (NOT blue human bubble),
     // while normal human messages (including typing "Swarm all_done") stay blue user bubbles.
+    await app.press("id:workbench.toggle");
+    await app.waitFor("id:workbench.tab.swarm");
+    await app.press("id:workbench.tab.swarm");
+    await app.press("id:swarm.start");
+    await app.waitFor("id:swarm.plan.structured");
     await app.waitFor("id:chat.swarmWakeNotice.u-swarm-wake");
     expect(app.count("id:chat.user.bubble.u-swarm-wake")).toBe(0);
     expect(app.count("id:chat.user.actions.u-swarm-wake")).toBe(0);
@@ -213,13 +270,6 @@ test("Overview renders structured JSON plan without raw braces, preserves Edit p
     expect(app.count("id:chat.user.bubble.u-swarm-brief")).toBe(1);
     expect(app.count("id:chat.user.bubble.u-swarm-human-mention")).toBe(1);
     expect(app.count("id:chat.user.actions.u-swarm-human-mention")).toBe(1);
-
-    // 2. Open Swarm tab -> Overview renders structured JSON plan with zero raw JSON syntax.
-    await app.press("id:workbench.toggle");
-    await app.waitFor("id:workbench.tab.swarm");
-    await app.press("id:workbench.tab.swarm");
-    await app.press("id:swarm.start");
-    await app.waitFor("id:swarm.plan.structured");
 
     const planText = app.texts("id:swarm.plan.structured").join(" ");
     expect(planText).toContain("Parallel small-repo review");
