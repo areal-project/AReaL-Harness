@@ -1604,7 +1604,7 @@ async fn project_activation_waits_for_live_idle_stop_and_never_replays_unknown_s
                     .unwrap()
                     .iter()
                     .all(|path| {
-                        let op: crate::server::Operation = storage::read(path).unwrap();
+                        let op: crate::server::Operation = crate::records::read(path).unwrap();
                         op.receipt["method"] != "project.ensure"
                     })
             );

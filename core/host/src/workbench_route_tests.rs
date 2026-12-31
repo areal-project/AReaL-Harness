@@ -4218,9 +4218,9 @@ async fn admitted_gui_activation_settles_after_its_client_disconnects() {
             let request = json!({"id":"activation","method":"project.activate","params":{},"context":{"projectId":"project"}});
             let mut activation = Box::pin(session.request(&request));
             assert!(futures_util::poll!(activation.as_mut()).is_pending());
-            let pending = storage::json_records(&host.home.join("host/operations"), false).unwrap();
+            let pending = crate::records::list(&host.home.join("host/operations")).unwrap();
             assert_eq!(pending.len(), 1);
-            let original: crate::server::Operation = storage::read(&pending[0]).unwrap();
+            let original: crate::server::Operation = crate::records::read(&pending[0]).unwrap();
             assert_eq!(original.receipt["state"], "acceptedPending");
             drop(activation);
             drop(session);
@@ -4231,7 +4231,7 @@ async fn admitted_gui_activation_settles_after_its_client_disconnects() {
             let mut changes = host.changes.subscribe();
             let terminal = tokio::time::timeout(std::time::Duration::from_secs(3), async {
                 loop {
-                    let current: crate::server::Operation = storage::read(&pending[0]).unwrap();
+                    let current: crate::server::Operation = crate::records::read(&pending[0]).unwrap();
                     if current.receipt["state"] != "acceptedPending" {
                         break current;
                     }
@@ -4243,7 +4243,7 @@ async fn admitted_gui_activation_settles_after_its_client_disconnects() {
             assert_eq!(terminal.receipt["requestId"], original.receipt["requestId"]);
             assert_eq!(terminal.receipt["state"], "blocked");
             assert!(terminal.receipt["error"]["message"].as_str().unwrap().contains("launch paths must be absolute"));
-            assert_eq!(storage::json_records(&host.home.join("host/operations"), false).unwrap(), pending);
+            assert_eq!(crate::records::list(&host.home.join("host/operations")).unwrap(), pending);
         })
         .await;
 }
@@ -4275,7 +4275,7 @@ async fn native_attachment_reads_original_lifecycle_without_replaying_legacy_unk
         }
         request["desktopGeneration"]=json!(uuid::Uuid::new_v4().to_string());
         assert!(crate::server::workbench_lifecycle::read_request(&host,&source,"reconcile",&request).await.is_err());
-        assert!(storage::json_records(&host.home.join("host/operations"),false).unwrap().is_empty());
+        assert!(crate::records::list(&host.home.join("host/operations")).unwrap().is_empty());
         wb.desktop.disconnect("parent");
     })).await;
 }
@@ -5800,7 +5800,7 @@ async fn host_restart_preserves_unarchived_main_thread_visibility_and_history() 
             let mut restarted_raw = crate::server::schedules::tests::fixture(&root);
             restarted_raw.bin = root.join("target/debug");
             let loaded_registration: crate::ProjectRegistration =
-                storage::read(&restarted_raw.home.join("host/projects").join(format!(
+                crate::records::read(&restarted_raw.home.join("host/projects").join(format!(
                     "{}.json",
                     storage::digest(saved_project_id.as_bytes())
                 )))
