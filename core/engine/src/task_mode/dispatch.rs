@@ -4,6 +4,8 @@ use areal_protocol::desktop::{EffectiveConfig, PermissionPreset};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+mod reclaim;
+
 const MAX_DISPATCH_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
