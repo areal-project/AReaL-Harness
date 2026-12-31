@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -87,47 +87,628 @@ function lineIsSelected(source, offset, lines) {
   return !lines || lines.has(lineNumber(source, offset));
 }
 
-function findMatching(source, open, opening = "{", closing = "}") {
+function findMatching(masked, open, opening = "{", closing = "}") {
   let depth = 0;
-  let quote = null;
-  let comment = null;
-  for (let index = open; index < source.length; index++) {
-    const char = source[index];
-    const next = source[index + 1];
-    if (comment === "line") {
-      if (char === "\n") comment = null;
-      continue;
-    }
-    if (comment === "block") {
-      if (char === "*" && next === "/") {
-        comment = null;
-        index++;
-      }
-      continue;
-    }
-    if (quote) {
-      if (char === "\\") index++;
-      else if (char === quote) quote = null;
-      continue;
-    }
-    if ((char === "'" || char === '"' || char === "`") && !quote) {
-      quote = char;
-      continue;
-    }
-    if (char === "/" && next === "/") {
-      comment = "line";
-      index++;
-      continue;
-    }
-    if (char === "/" && next === "*") {
-      comment = "block";
-      index++;
-      continue;
-    }
+  for (let index = open; index < masked.length; index++) {
+    const char = masked[index];
     if (char === opening) depth++;
     else if (char === closing && --depth === 0) return index;
   }
   return -1;
+}
+
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  "return",
+  "throw",
+  "case",
+  "in",
+  "of",
+  "typeof",
+  "void",
+  "delete",
+  "await",
+  "yield",
+  "new",
+  "else",
+  "do",
+  "export",
+  "default",
+]);
+
+const TYPE_PRECEDING_KEYWORDS = new Set([
+  "as",
+  "satisfies",
+  "extends",
+  "implements",
+  "new",
+  "function",
+  "class",
+  "interface",
+  "type",
+]);
+
+function isIdentStart(char) {
+  return (
+    (char >= "a" && char <= "z") || (char >= "A" && char <= "Z") || char === "_" || char === "$"
+  );
+}
+
+function isIdentPart(char) {
+  return isIdentStart(char) || (char >= "0" && char <= "9");
+}
+
+function skipWsAndComments(source, start) {
+  let index = start;
+  while (index < source.length) {
+    const char = source[index];
+    const next = source[index + 1];
+    if (char === " " || char === "\t" || char === "\r" || char === "\n") {
+      index++;
+      continue;
+    }
+    if (char === "/" && next === "/") {
+      index += 2;
+      while (index < source.length && source[index] !== "\n") index++;
+      continue;
+    }
+    if (char === "/" && next === "*") {
+      index += 2;
+      while (index + 1 < source.length && !(source[index] === "*" && source[index + 1] === "/"))
+        index++;
+      index = Math.min(source.length, index + 2);
+      continue;
+    }
+    break;
+  }
+  return index;
+}
+
+function matchBalancedGeneric(source, start) {
+  if (source[start] !== "<" || source[start + 1] === "=" || source[start + 1] === "<") return -1;
+  let angleDepth = 0;
+  let parenDepth = 0;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  for (let index = start; index < source.length; index++) {
+    const char = source[index];
+    const next = source[index + 1];
+    if (char === "/" && next === "/") {
+      index += 2;
+      while (index < source.length && source[index] !== "\n") index++;
+      continue;
+    }
+    if (char === "/" && next === "*") {
+      index += 2;
+      while (index + 1 < source.length && !(source[index] === "*" && source[index + 1] === "/"))
+        index++;
+      index++;
+      continue;
+    }
+    if (char === "'" || char === '"' || char === "`") {
+      const quote = char;
+      index++;
+      while (index < source.length) {
+        if (source[index] === "\\") index += 2;
+        else if (source[index] === quote) break;
+        else index++;
+      }
+      continue;
+    }
+    if (char === "=" && next === ">") {
+      index++;
+      continue;
+    }
+    if (char === "(") {
+      parenDepth++;
+      continue;
+    }
+    if (char === ")") {
+      if (parenDepth === 0) return -1;
+      parenDepth--;
+      continue;
+    }
+    if (char === "{") {
+      braceDepth++;
+      continue;
+    }
+    if (char === "}") {
+      if (braceDepth === 0) return -1;
+      braceDepth--;
+      continue;
+    }
+    if (char === "[") {
+      bracketDepth++;
+      continue;
+    }
+    if (char === "]") {
+      if (bracketDepth === 0) return -1;
+      bracketDepth--;
+      continue;
+    }
+    if (char === "<") {
+      if (next === "=" || next === "<") return -1;
+      angleDepth++;
+      continue;
+    }
+    if (char === ">") {
+      angleDepth--;
+      if (angleDepth === 0) {
+        if (parenDepth !== 0 || braceDepth !== 0 || bracketDepth !== 0) return -1;
+        const afterIndex = skipWsAndComments(source, index + 1);
+        const after = source[afterIndex];
+        if (
+          after === undefined ||
+          "(),]};={|&?:>.[".includes(after) ||
+          source.startsWith("extends", afterIndex) ||
+          source.startsWith("implements", afterIndex)
+        ) {
+          return index + 1;
+        }
+        return -1;
+      }
+      continue;
+    }
+    if (braceDepth === 0) {
+      if (
+        char === ";" ||
+        (char === "&" && next === "&") ||
+        (char === "|" && next === "|") ||
+        (char === "=" && next === "=") ||
+        (char === "!" && next === "=") ||
+        char === "+" ||
+        char === "*" ||
+        char === "/" ||
+        char === "%"
+      ) {
+        return -1;
+      }
+    }
+  }
+  return -1;
+}
+
+function findTypeAliasEnd(source, start) {
+  let parenDepth = 0;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  let angleDepth = 0;
+  for (let index = start; index < source.length; index++) {
+    const char = source[index];
+    const next = source[index + 1];
+    if (char === "/" && next === "/") {
+      index += 2;
+      while (index < source.length && source[index] !== "\n") index++;
+      continue;
+    }
+    if (char === "/" && next === "*") {
+      index += 2;
+      while (index + 1 < source.length && !(source[index] === "*" && source[index + 1] === "/"))
+        index++;
+      index++;
+      continue;
+    }
+    if (char === "'" || char === '"' || char === "`") {
+      const quote = char;
+      index++;
+      while (index < source.length) {
+        if (source[index] === "\\") index += 2;
+        else if (source[index] === quote) break;
+        else index++;
+      }
+      continue;
+    }
+    if (char === "=" && next === ">") {
+      index++;
+      continue;
+    }
+    if (char === "(") parenDepth++;
+    else if (char === ")") parenDepth = Math.max(0, parenDepth - 1);
+    else if (char === "{") braceDepth++;
+    else if (char === "}") braceDepth = Math.max(0, braceDepth - 1);
+    else if (char === "[") bracketDepth++;
+    else if (char === "]") bracketDepth = Math.max(0, bracketDepth - 1);
+    else if (char === "<") angleDepth++;
+    else if (char === ">") angleDepth = Math.max(0, angleDepth - 1);
+    else if (
+      char === ";" &&
+      parenDepth === 0 &&
+      braceDepth === 0 &&
+      bracketDepth === 0 &&
+      angleDepth === 0
+    ) {
+      return index + 1;
+    }
+  }
+  return source.length;
+}
+
+function maskNonMutatableCode(source) {
+  const out = Array.from(source);
+  const maskRange = (start, end) => {
+    for (let index = start; index < end; index++) {
+      if (out[index] !== "\n") out[index] = " ";
+    }
+  };
+
+  let prevKind = "start";
+  let prevWord = "";
+  let prevPunct = "";
+  let prevEnd = -1;
+  let atStatementStart = true;
+  const templateDepthStack = [];
+
+  const scanTemplateChunk = (startIndex) => {
+    let index = startIndex;
+    while (index < source.length) {
+      const char = source[index];
+      const next = source[index + 1];
+      if (char === "\\") {
+        maskRange(index, Math.min(source.length, index + 2));
+        index += 2;
+        continue;
+      }
+      if (char === "$" && next === "{") {
+        maskRange(index, index + 2);
+        templateDepthStack.push(0);
+        prevKind = "punct";
+        prevWord = "";
+        prevPunct = "{";
+        prevEnd = index + 2;
+        return index + 2;
+      }
+      if (char === "`") {
+        maskRange(index, index + 1);
+        prevKind = "string";
+        prevWord = "";
+        prevPunct = "";
+        prevEnd = index + 1;
+        return index + 1;
+      }
+      maskRange(index, index + 1);
+      index++;
+    }
+    return index;
+  };
+
+  let index = 0;
+  while (index < source.length) {
+    const char = source[index];
+    const next = source[index + 1];
+
+    if (char === " " || char === "\t" || char === "\r" || char === "\n") {
+      if (char === "\n" && prevKind !== "punct") atStatementStart = true;
+      index++;
+      continue;
+    }
+
+    // Line comment
+    if (char === "/" && next === "/") {
+      const start = index;
+      index += 2;
+      while (index < source.length && source[index] !== "\n") index++;
+      maskRange(start, index);
+      continue;
+    }
+
+    // Block comment
+    if (char === "/" && next === "*") {
+      const start = index;
+      index += 2;
+      while (index + 1 < source.length && !(source[index] === "*" && source[index + 1] === "/"))
+        index++;
+      index = Math.min(source.length, index + 2);
+      maskRange(start, index);
+      continue;
+    }
+
+    // Single or double quoted string
+    if (char === "'" || char === '"') {
+      const start = index;
+      const quote = char;
+      index++;
+      while (index < source.length) {
+        if (source[index] === "\\") index += 2;
+        else if (source[index] === quote) {
+          index++;
+          break;
+        } else {
+          index++;
+        }
+      }
+      maskRange(start, index);
+      prevKind = "string";
+      prevWord = "";
+      prevPunct = "";
+      prevEnd = index;
+      atStatementStart = false;
+      continue;
+    }
+
+    // Template literal
+    if (char === "`") {
+      maskRange(index, index + 1);
+      index = scanTemplateChunk(index + 1);
+      atStatementStart = false;
+      continue;
+    }
+
+    // Template expression brace tracking
+    if (templateDepthStack.length > 0) {
+      if (char === "{") {
+        templateDepthStack[templateDepthStack.length - 1]++;
+      } else if (char === "}") {
+        const top = templateDepthStack[templateDepthStack.length - 1];
+        if (top === 0) {
+          templateDepthStack.pop();
+          maskRange(index, index + 1);
+          index = scanTemplateChunk(index + 1);
+          atStatementStart = false;
+          continue;
+        }
+        templateDepthStack[templateDepthStack.length - 1] = top - 1;
+      }
+    }
+
+    // Regex literal vs division
+    if (
+      char === "/" &&
+      (prevKind === "start" ||
+        prevKind === "punct" ||
+        (prevKind === "word" && REGEX_PRECEDING_KEYWORDS.has(prevWord)))
+    ) {
+      let pos = index + 1;
+      let inClass = false;
+      let closed = false;
+      while (pos < source.length && source[pos] !== "\n") {
+        const current = source[pos];
+        if (current === "\\") {
+          pos += 2;
+          continue;
+        }
+        if (current === "[") inClass = true;
+        else if (current === "]") inClass = false;
+        else if (current === "/" && !inClass) {
+          closed = true;
+          pos++;
+          while (pos < source.length && /[a-zA-Z]/.test(source[pos])) pos++;
+          break;
+        }
+        pos++;
+      }
+      if (closed) {
+        maskRange(index, pos);
+        index = pos;
+        prevKind = "string";
+        prevWord = "";
+        prevPunct = "";
+        prevEnd = index;
+        atStatementStart = false;
+        continue;
+      }
+    }
+
+    // TypeScript generic <...>
+    if (char === "<" && next !== "=" && next !== "<") {
+      const attachedWord = prevKind === "word" && prevEnd === index;
+      const afterTypeContext =
+        (prevKind === "word" && TYPE_PRECEDING_KEYWORDS.has(prevWord)) ||
+        (prevKind === "punct" &&
+          (prevPunct === ":" ||
+            prevPunct === "=" ||
+            prevPunct === "(" ||
+            prevPunct === "," ||
+            prevPunct === "=>"));
+      if (attachedWord || afterTypeContext) {
+        const genericEnd = matchBalancedGeneric(source, index);
+        if (genericEnd > index) {
+          maskRange(index, genericEnd);
+          index = genericEnd;
+          prevKind = "close";
+          prevWord = "";
+          prevPunct = ">";
+          prevEnd = index;
+          atStatementStart = false;
+          continue;
+        }
+      }
+    }
+
+    // Identifiers and keywords (plus TS interface / type declarations)
+    if (isIdentStart(char)) {
+      const start = index;
+      index++;
+      while (index < source.length && isIdentPart(source[index])) index++;
+      const word = source.slice(start, index);
+      const isDeclPrefix =
+        atStatementStart ||
+        prevKind === "start" ||
+        prevPunct === ";" ||
+        prevPunct === "{" ||
+        prevPunct === "}" ||
+        prevWord === "export" ||
+        prevWord === "declare";
+
+      if (word === "interface" && isDeclPrefix) {
+        const namePos = skipWsAndComments(source, index);
+        if (namePos > index && namePos < source.length && isIdentStart(source[namePos])) {
+          let cursor = namePos;
+          while (cursor < source.length && source[cursor] !== "{") {
+            if (source[cursor] === "\n") break;
+            cursor++;
+          }
+          if (source[cursor] === "{") {
+            let depth = 0;
+            let pos = cursor;
+            while (pos < source.length) {
+              if (source[pos] === "{") depth++;
+              else if (source[pos] === "}" && --depth === 0) {
+                pos++;
+                break;
+              }
+              pos++;
+            }
+            maskRange(start, pos);
+            index = pos;
+            prevKind = "close";
+            prevWord = "";
+            prevPunct = "}";
+            prevEnd = index;
+            atStatementStart = true;
+            continue;
+          }
+        }
+      }
+
+      if (word === "type" && isDeclPrefix) {
+        const namePos = skipWsAndComments(source, index);
+        if (namePos > index && namePos < source.length && isIdentStart(source[namePos])) {
+          let cursor = namePos + 1;
+          while (cursor < source.length && isIdentPart(source[cursor])) cursor++;
+          cursor = skipWsAndComments(source, cursor);
+          if (source[cursor] === "<") {
+            const genEnd = matchBalancedGeneric(source, cursor);
+            if (genEnd > cursor) cursor = skipWsAndComments(source, genEnd);
+          }
+          if (source[cursor] === "=" && source[cursor + 1] !== "=") {
+            const end = findTypeAliasEnd(source, cursor + 1);
+            maskRange(start, end);
+            index = end;
+            prevKind = "punct";
+            prevWord = "";
+            prevPunct = ";";
+            prevEnd = index;
+            atStatementStart = true;
+            continue;
+          }
+        }
+      }
+
+      if ((word === "import" || word === "export") && isDeclPrefix) {
+        const nextPos = skipWsAndComments(source, index);
+        if (
+          source.startsWith("type", nextPos) &&
+          !isIdentPart(source[nextPos + 4] ?? "") &&
+          nextPos + 4 < source.length
+        ) {
+          const afterType = skipWsAndComments(source, nextPos + 4);
+          if (
+            source[afterType] === "{" ||
+            source[afterType] === "*" ||
+            isIdentStart(source[afterType] ?? "")
+          ) {
+            const end = findTypeAliasEnd(source, afterType);
+            maskRange(start, end);
+            index = end;
+            prevKind = "punct";
+            prevWord = "";
+            prevPunct = ";";
+            prevEnd = index;
+            atStatementStart = true;
+            continue;
+          }
+        }
+      }
+
+      prevKind = "word";
+      prevWord = word;
+      prevPunct = "";
+      prevEnd = index;
+      atStatementStart = false;
+      continue;
+    }
+
+    // Numeric literals
+    if (char >= "0" && char <= "9") {
+      const start = index;
+      index++;
+      while (index < source.length && /[0-9a-fA-FxXoObBn._]/.test(source[index])) {
+        if (
+          (source[index] === "e" || source[index] === "E") &&
+          (source[index + 1] === "+" || source[index + 1] === "-")
+        ) {
+          index += 2;
+          continue;
+        }
+        index++;
+      }
+      prevKind = "number";
+      prevWord = "";
+      prevPunct = "";
+      prevEnd = index;
+      atStatementStart = false;
+      continue;
+    }
+
+    // Multi-char punctuation
+    if (char === "=" && next === ">") {
+      prevKind = "punct";
+      prevWord = "";
+      prevPunct = "=>";
+      index += 2;
+      prevEnd = index;
+      atStatementStart = false;
+      continue;
+    }
+    if ((char === "+" && next === "+") || (char === "-" && next === "-")) {
+      prevKind = "close";
+      prevWord = "";
+      prevPunct = char + next;
+      index += 2;
+      prevEnd = index;
+      atStatementStart = false;
+      continue;
+    }
+
+    if (char === ")" || char === "]" || char === "}") {
+      prevKind = "close";
+      prevWord = "";
+      prevPunct = char;
+      atStatementStart = char === "}";
+    } else {
+      prevKind = "punct";
+      prevWord = "";
+      prevPunct = char;
+      atStatementStart = char === ";" || char === "{";
+    }
+    index++;
+    prevEnd = index;
+  }
+
+  return out.join("");
+}
+
+function findStatementEnd(masked, start, limit) {
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  for (let index = start; index < limit; index++) {
+    const char = masked[index];
+    if (char === "(") parenDepth++;
+    else if (char === ")") parenDepth = Math.max(0, parenDepth - 1);
+    else if (char === "[") bracketDepth++;
+    else if (char === "]") bracketDepth = Math.max(0, bracketDepth - 1);
+    else if (char === "{") braceDepth++;
+    else if (char === "}") {
+      if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0) return index;
+      braceDepth = Math.max(0, braceDepth - 1);
+    } else if (
+      (char === ";" || char === "\n") &&
+      parenDepth === 0 &&
+      bracketDepth === 0 &&
+      braceDepth === 0
+    ) {
+      return index;
+    }
+  }
+  return limit;
+}
+
+function trimmedBounds(source, start, end) {
+  let s = start;
+  let e = end;
+  while (s < e && /\s/.test(source[s])) s++;
+  while (e > s && /\s/.test(source[e - 1])) e--;
+  return [s, e];
 }
 
 function addCandidate(candidates, source, file, lines, start, end, replacement, operator) {
@@ -145,18 +726,48 @@ function addCandidate(candidates, source, file, lines, start, end, replacement, 
   });
 }
 
+function scanCatchBody(candidates, source, masked, file, lines, open, close, returnOp, throwOp) {
+  const maskedBody = masked.slice(open + 1, close);
+  const retMatch = /\breturn\b/.exec(maskedBody);
+  if (retMatch) {
+    const afterReturn = open + 1 + retMatch.index + retMatch[0].length;
+    const stmtEnd = findStatementEnd(masked, afterReturn, close);
+    const [exprStart, exprEnd] = trimmedBounds(source, afterReturn, stmtEnd);
+    if (exprEnd > exprStart) {
+      addCandidate(candidates, source, file, lines, exprStart, exprEnd, "undefined", returnOp);
+    }
+  }
+  const throwMatch = /\bthrow\b/.exec(maskedBody);
+  if (throwMatch && throwOp) {
+    const throwStart = open + 1 + throwMatch.index;
+    const stmtEnd = findStatementEnd(masked, throwStart + throwMatch[0].length, close);
+    const endWithSemi = masked[stmtEnd] === ";" ? stmtEnd + 1 : stmtEnd;
+    addCandidate(
+      candidates,
+      source,
+      file,
+      lines,
+      throwStart,
+      endWithSemi,
+      "return undefined;",
+      throwOp,
+    );
+  }
+}
+
 function scanMutants(file, source, lines) {
+  const masked = maskNonMutatableCode(source);
   const candidates = [];
   const operators = [
     [/===/g, "!==", "predicate === to !=="],
     [/!==/g, "===", "predicate !== to ==="],
     [/&&/g, "||", "guard && to ||"],
     [/\|\|/g, "&&", "guard || to &&"],
-    [/<(?![=])/g, "<=", "boundary < to <="],
+    [/(?<![<])<(?![=<])/g, "<=", "boundary < to <="],
     [/(?<![<])<=/g, "<", "boundary <= to <"],
   ];
   for (const [pattern, replacement, operator] of operators) {
-    for (const match of source.matchAll(pattern))
+    for (const match of masked.matchAll(pattern))
       addCandidate(
         candidates,
         source,
@@ -168,7 +779,7 @@ function scanMutants(file, source, lines) {
         operator,
       );
   }
-  for (const match of source.matchAll(/\+\s*1/g))
+  for (const match of masked.matchAll(/(?<!\+)(?<![\d_][eE])\+\s*1(?![\w.$])/g))
     addCandidate(
       candidates,
       source,
@@ -179,7 +790,7 @@ function scanMutants(file, source, lines) {
       "+ 0",
       "boundary +1 to +0",
     );
-  for (const match of source.matchAll(/\+\s*0/g))
+  for (const match of masked.matchAll(/(?<!\+)(?<![\d_][eE])\+\s*0(?![\w.$])/g))
     addCandidate(
       candidates,
       source,
@@ -190,7 +801,7 @@ function scanMutants(file, source, lines) {
       "+ 1",
       "boundary +0 to +1",
     );
-  for (const match of source.matchAll(/\breturn\s+(true|false)\b/g)) {
+  for (const match of masked.matchAll(/\breturn\s+(true|false)\b/g)) {
     addCandidate(
       candidates,
       source,
@@ -203,61 +814,84 @@ function scanMutants(file, source, lines) {
     );
   }
 
-  for (const match of source.matchAll(/\bcatch\s*\([^)]*\)\s*\{/g)) {
-    const open = source.indexOf("{", match.index);
-    const close = findMatching(source, open);
+  for (const match of masked.matchAll(/\bcatch\s*(?:\([^)]*\)\s*)?\{/g)) {
+    const open = masked.indexOf("{", match.index);
+    const close = findMatching(masked, open, "{", "}");
     if (close < 0) continue;
-    const body = source.slice(open + 1, close);
-    const returned = /\breturn\s+([^;]+);/.exec(body);
-    if (returned) {
-      const start = open + 1 + returned.index + returned[0].indexOf(returned[1]);
-      addCandidate(
-        candidates,
-        source,
-        file,
-        lines,
-        start,
-        start + returned[1].length,
-        "undefined",
-        "catch error branch to silent undefined",
-      );
-    }
-    const thrown = /\bthrow\s+([^;]+);/.exec(body);
-    if (thrown) {
-      const start = open + 1 + thrown.index;
-      addCandidate(
-        candidates,
-        source,
-        file,
-        lines,
-        start,
-        start + thrown[0].length,
-        "return undefined;",
-        "catch throw to silent return",
-      );
-    }
+    scanCatchBody(
+      candidates,
+      source,
+      masked,
+      file,
+      lines,
+      open,
+      close,
+      "catch error branch to silent undefined",
+      "catch throw to silent return",
+    );
   }
-  for (const match of source.matchAll(/\.catch\s*\(\s*\([^)]*\)\s*=>\s*\{/g)) {
-    const open = source.indexOf("{", match.index);
-    const close = findMatching(source, open);
+  for (const match of masked.matchAll(/\.catch\s*\(\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{/g)) {
+    const open = masked.indexOf("{", match.index);
+    const close = findMatching(masked, open, "{", "}");
     if (close < 0) continue;
-    const body = source.slice(open + 1, close);
-    const returned = /\breturn\s+([^;]+);/.exec(body);
-    if (returned) {
-      const start = open + 1 + returned.index + returned[0].indexOf(returned[1]);
+    scanCatchBody(
+      candidates,
+      source,
+      masked,
+      file,
+      lines,
+      open,
+      close,
+      "promise catch to silent undefined",
+      "catch throw to silent return",
+    );
+  }
+  for (const match of masked.matchAll(
+    /\.catch\s*\(\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*(?!\{)/g,
+  )) {
+    const openParen = masked.indexOf("(", match.index);
+    const closeParen = findMatching(masked, openParen, "(", ")");
+    if (closeParen < 0) continue;
+    const exprStartRaw = match.index + match[0].length;
+    const [exprStart, exprEnd] = trimmedBounds(source, exprStartRaw, closeParen);
+    if (exprEnd > exprStart) {
       addCandidate(
         candidates,
         source,
         file,
         lines,
-        start,
-        start + returned[1].length,
+        exprStart,
+        exprEnd,
         "undefined",
         "promise catch to silent undefined",
       );
     }
   }
   return candidates;
+}
+
+function interleaveByOperator(candidates) {
+  const buckets = new Map();
+  for (const candidate of candidates) {
+    let list = buckets.get(candidate.operator);
+    if (!list) {
+      list = [];
+      buckets.set(candidate.operator, list);
+    }
+    list.push(candidate);
+  }
+  const ordered = [];
+  let remaining = true;
+  while (remaining) {
+    remaining = false;
+    for (const list of buckets.values()) {
+      if (list.length > 0) {
+        ordered.push(list.shift());
+        if (list.length > 0) remaining = true;
+      }
+    }
+  }
+  return ordered;
 }
 
 const SKIP_COPY_ENTRIES = new Set([".git", ".venv", ".ruff_cache", "target"]);
@@ -325,26 +959,150 @@ function copyRepository(destination, extraFiles) {
   }
 }
 
+const SIGNAL_NUMBERS = { SIGINT: 2, SIGTERM: 15 };
+let activeChildPid = null;
+let activeBaseDir = null;
+let shuttingDown = false;
+
+function killProcessGroup(pid, signal) {
+  if (!pid) return;
+  try {
+    process.kill(-pid, signal);
+  } catch (err) {
+    if (err?.code !== "ESRCH") {
+      try {
+        process.kill(pid, signal);
+      } catch {
+        // already exited
+      }
+    }
+  }
+}
+
+function isProcessGroupAlive(pid) {
+  if (!pid) return false;
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code !== "ESRCH";
+  }
+}
+
+function delayMs(ms) {
+  return new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
+}
+
+async function terminateProcessGroup(pid, graceMs = 200) {
+  if (!pid) return;
+  killProcessGroup(pid, "SIGTERM");
+  const deadline = Date.now() + graceMs;
+  while (Date.now() < deadline && isProcessGroupAlive(pid)) {
+    await delayMs(20);
+  }
+  if (isProcessGroupAlive(pid)) {
+    killProcessGroup(pid, "SIGKILL");
+    const killDeadline = Date.now() + 100;
+    while (Date.now() < killDeadline && isProcessGroupAlive(pid)) {
+      await delayMs(10);
+    }
+  }
+}
+
 function runCommand(cwd, command, timeoutMs) {
-  const result = spawnSync("/bin/sh", ["-c", command], {
-    cwd,
-    encoding: "utf8",
-    timeout: timeoutMs,
-    stdio: ["ignore", "pipe", "pipe"],
+  return new Promise((resolveRun) => {
+    const child = spawn("/bin/sh", ["-c", command], {
+      cwd,
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    activeChildPid = child.pid ?? null;
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    let spawnError = null;
+    let killTimer = null;
+    let settled = false;
+
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk) => {
+      stdout = (stdout + chunk).slice(-3000);
+    });
+    child.stderr?.on("data", (chunk) => {
+      stderr = (stderr + chunk).slice(-3000);
+    });
+
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      if (child.pid) {
+        killProcessGroup(child.pid, "SIGTERM");
+        killTimer = setTimeout(() => {
+          killProcessGroup(child.pid, "SIGKILL");
+        }, 200);
+      }
+    }, timeoutMs);
+
+    const finish = (status, signal) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutTimer);
+      if (killTimer) clearTimeout(killTimer);
+      const pid = child.pid;
+      if (activeChildPid === pid) activeChildPid = null;
+      if (timedOut && pid) killProcessGroup(pid, "SIGKILL");
+      resolveRun({
+        passed: status === 0 && !timedOut && !spawnError && !signal,
+        timedOut,
+        status,
+        signal,
+        stdout,
+        stderr,
+        output: `${stdout}${stderr}`.slice(-3000),
+      });
+    };
+
+    child.on("error", (err) => {
+      spawnError = err;
+      finish(null, null);
+    });
+    child.on("close", (code, signal) => {
+      finish(code, signal);
+    });
   });
-  return {
-    passed: result.status === 0 && !result.error,
-    timedOut: result.error?.code === "ETIMEDOUT",
-    status: result.status,
-    output: `${result.stdout ?? ""}${result.stderr ?? ""}`.slice(-3000),
-  };
+}
+
+function checkFileSyntax(cwd, filePath) {
+  if (!/\.(?:[cm]?js|[cm]?ts)$/.test(filePath)) return Promise.resolve(true);
+  return new Promise((resolveCheck) => {
+    const child = spawn(process.execPath, ["--check", join(cwd, filePath)], {
+      cwd,
+      detached: true,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    activeChildPid = child.pid ?? null;
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      if (activeChildPid === child.pid) activeChildPid = null;
+      resolveCheck(ok);
+    };
+    child.on("error", () => finish(false));
+    child.on("close", (code) => finish(code === 0));
+  });
+}
+
+function isSyntaxErrorOutput(stderr) {
+  return /\bSyntaxError\b|ERR_INVALID_TYPESCRIPT_SYNTAX|ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX/.test(
+    stderr ?? "",
+  );
 }
 
 function applyMutation(shadow, mutation) {
   const path = join(shadow, mutation.file);
   const source = readFileSync(path, "utf8");
-  // The shadow starts with hard links for speed. Unlink before writing so a
-  // killed/interrupted run can never modify the live checkout inode.
+  // Unlink before writing so a killed/interrupted run can never modify a shared inode.
   rmSync(path);
   writeFileSync(
     path,
@@ -359,7 +1117,7 @@ function defaultTestCommand(files) {
     : "npm test";
 }
 
-function main() {
+async function main() {
   const options = parseArgs(process.argv.slice(2));
   const files = options.files.length
     ? options.files.map((file) => relative(root, resolve(root, file)))
@@ -379,13 +1137,35 @@ function main() {
     for (const mutation of scanMutants(file, source, changedLines(file, options.base)))
       candidates.push(mutation);
   }
-  const mutants = candidates.slice(0, options.maxMutants);
+  const orderedCandidates = interleaveByOperator(candidates);
   const baseDir = mkdtempSync(join(tmpdir(), "areal-mutation-baseline-"));
+  activeBaseDir = baseDir;
+
+  const handleSignal = (signalName) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const signum = SIGNAL_NUMBERS[signalName] ?? 15;
+    const pid = activeChildPid;
+    const dir = activeBaseDir;
+    activeBaseDir = null;
+    void (async () => {
+      if (pid) await terminateProcessGroup(pid, 200);
+      if (dir) rmSync(dir, { recursive: true, force: true });
+      process.exit(128 + signum);
+    })();
+  };
+  const onSigInt = () => handleSignal("SIGINT");
+  const onSigTerm = () => handleSignal("SIGTERM");
+  process.on("SIGINT", onSigInt);
+  process.on("SIGTERM", onSigTerm);
+
+  let evaluated = 0;
   let killed = 0;
   const survivors = [];
   try {
     copyRepository(baseDir, files);
-    const baseline = runCommand(baseDir, testCommand, options.timeoutMs);
+    const baseline = await runCommand(baseDir, testCommand, options.timeoutMs);
+    if (shuttingDown) return;
     if (!baseline.passed) {
       console.error(
         `mutation gate baseline failed before mutants (status=${baseline.status ?? "signal"})`,
@@ -395,38 +1175,55 @@ function main() {
       return;
     }
     const shadow = baseDir;
-    for (let index = 0; index < mutants.length; index++) {
-      const mutant = mutants[index];
+    for (const mutant of orderedCandidates) {
+      if (shuttingDown || evaluated >= options.maxMutants) break;
       const original = applyMutation(shadow, mutant);
-      const result = runCommand(shadow, testCommand, options.timeoutMs);
-      if (result.passed) survivors.push({ ...mutant, id: index + 1, result });
-      else killed++;
+      const validSyntax = await checkFileSyntax(shadow, mutant.file);
+      if (shuttingDown) {
+        writeFileSync(join(shadow, mutant.file), original);
+        break;
+      }
+      if (!validSyntax) {
+        writeFileSync(join(shadow, mutant.file), original);
+        continue;
+      }
+      const result = await runCommand(shadow, testCommand, options.timeoutMs);
       writeFileSync(join(shadow, mutant.file), original);
+      if (shuttingDown) break;
+      if (!result.passed && !result.timedOut && isSyntaxErrorOutput(result.stderr)) {
+        continue;
+      }
+      evaluated++;
+      if (result.passed) survivors.push({ ...mutant, id: evaluated, result });
+      else killed++;
     }
   } finally {
-    rmSync(baseDir, { recursive: true, force: true });
+    process.off("SIGINT", onSigInt);
+    process.off("SIGTERM", onSigTerm);
+    if (activeBaseDir) {
+      rmSync(activeBaseDir, { recursive: true, force: true });
+      activeBaseDir = null;
+    }
   }
+  if (shuttingDown) return;
   for (const mutant of survivors) {
     console.error(`SURVIVED ${mutant.file}:${mutant.line} operator=${mutant.operator}`);
     console.error(`  diff: ${mutant.snippet}`);
   }
   const summary = {
-    total: mutants.length,
+    total: evaluated,
     killed,
     survived: survivors.length,
-    killRate: mutants.length ? killed / mutants.length : 1,
+    killRate: evaluated ? killed / evaluated : 1,
     maxMutants: options.maxMutants,
     testCommand,
   };
   console.log(JSON.stringify(summary));
-  if (survivors.length || !mutants.length)
-    process.exitCode = survivors.length || !mutants.length ? 1 : 0;
+  if (survivors.length || !evaluated) process.exitCode = 1;
 }
 
-try {
-  main();
-} catch (cause) {
+main().catch((cause) => {
   usage();
   console.error(cause instanceof Error ? cause.message : cause);
   process.exitCode = 1;
-}
+});

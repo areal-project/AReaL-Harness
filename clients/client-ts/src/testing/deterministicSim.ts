@@ -1,7 +1,9 @@
 import {
+  awaitingCreation,
   beginSideSubmit,
   closeSlot,
   onCreateResolved,
+  settleSideSlot,
   type SideOwner,
   type SideState,
 } from "../side-chat-session/side-chat-session.ts";
@@ -109,7 +111,7 @@ export class SimulationInvariantError extends Error {
   constructor(seed: number, trace: readonly SimulationTraceEntry[], reason: string) {
     const compactTrace = trace.map((item) => `${item.step}@${item.at}:${item.label}`).join(" -> ");
     super(
-      `AREAL_SIM_SEED=${seed} node --test clients/client-ts/src/testing/deterministicSim.test.ts\n` +
+      `AREAL_SIM_SEED=${seed} node scripts/run-client-sim.mjs\n` +
         `simulation invariant failed: ${reason}\n` +
         `schedule trace: ${compactTrace || "<empty>"}`,
     );
@@ -119,132 +121,281 @@ export class SimulationInvariantError extends Error {
   }
 }
 
+export type InvariantContext = {
+  seed: number;
+  trace: readonly SimulationTraceEntry[];
+  state: SideState;
+  slotOrdinals: Map<string, number>;
+  expectedFailed: ReadonlyMap<string, string>;
+  terminal?: boolean;
+};
+
+export function assertStateInvariants(ctx: InvariantContext): void {
+  const { seed, trace, state, slotOrdinals, expectedFailed, terminal } = ctx;
+  const slotIds = new Set<string>();
+  const pendingByOwner = new Map<string, number>();
+  const ordinalsByOwner = new Map<string, Set<number>>();
+  for (const slot of state) {
+    if (slotIds.has(slot.slotId))
+      throw new SimulationInvariantError(seed, trace, `duplicate slot ${slot.slotId}`);
+    slotIds.add(slot.slotId);
+    const ownerKey = `${slot.projectId}:${slot.parentThreadId}`;
+    if (awaitingCreation(slot)) {
+      if (terminal)
+        throw new SimulationInvariantError(
+          seed,
+          trace,
+          `orphaned pending slot ${slot.slotId} (${slot.status}) after terminal drain`,
+        );
+      const pendingCount = (pendingByOwner.get(ownerKey) ?? 0) + 1;
+      if (pendingCount > 1)
+        throw new SimulationInvariantError(
+          seed,
+          trace,
+          `multiple awaitingCreation slots for owner ${ownerKey}`,
+        );
+      pendingByOwner.set(ownerKey, pendingCount);
+    }
+    if (!Number.isInteger(slot.ordinal) || slot.ordinal < 1)
+      throw new SimulationInvariantError(
+        seed,
+        trace,
+        `invalid ordinal ${slot.ordinal} for ${slot.slotId}`,
+      );
+    let ownerOrdinals = ordinalsByOwner.get(ownerKey);
+    if (!ownerOrdinals) {
+      ownerOrdinals = new Set<number>();
+      ordinalsByOwner.set(ownerKey, ownerOrdinals);
+    }
+    if (ownerOrdinals.has(slot.ordinal))
+      throw new SimulationInvariantError(
+        seed,
+        trace,
+        `duplicate ordinal ${slot.ordinal} for owner ${ownerKey}`,
+      );
+    ownerOrdinals.add(slot.ordinal);
+    const knownOrdinal = slotOrdinals.get(slot.slotId);
+    if (knownOrdinal !== undefined && knownOrdinal !== slot.ordinal)
+      throw new SimulationInvariantError(
+        seed,
+        trace,
+        `ordinal for ${slot.slotId} changed from ${knownOrdinal} to ${slot.ordinal}`,
+      );
+    slotOrdinals.set(slot.slotId, slot.ordinal);
+    if (slot.status === "failed" && !slot.error)
+      throw new SimulationInvariantError(seed, trace, `failed slot ${slot.slotId} lost its error`);
+  }
+  for (const [requestId, expectedError] of expectedFailed) {
+    const slot = state.find((item) => item.requestId === requestId);
+    if (!slot || slot.status !== "failed" || slot.error !== expectedError)
+      throw new SimulationInvariantError(
+        seed,
+        trace,
+        `failed rpc ${requestId} lost error metadata`,
+      );
+  }
+}
+
+export function assertDuplicateIdempotent(
+  seed: number,
+  trace: readonly SimulationTraceEntry[],
+  before: SideState,
+  after: { state: SideState; effects: readonly unknown[] },
+  requestId: string,
+): void {
+  if (after.effects.length !== 0 || JSON.stringify(after.state) !== JSON.stringify(before))
+    throw new SimulationInvariantError(
+      seed,
+      trace,
+      `duplicate onCreateResolved for ${requestId} was not idempotent`,
+    );
+}
+
+type RequestResult =
+  | { kind: "success"; childId: string }
+  | { kind: "failed"; error: string }
+  | { kind: "unknown"; originalRequestId?: string; error?: string };
+
 type RequestRecord = {
   requestId: string;
-  slotId?: string;
+  slotId: string;
   prompt: string;
   epoch: number;
-  result: { kind: "success"; childId: string } | { kind: "failed"; error: string } | { kind: "unknown"; originalRequestId?: string; error?: string };
+  settled: boolean;
+  result: RequestResult;
 };
 
 const defaultOwner: SideOwner = { projectId: "sim-project", parentThreadId: "sim-parent" };
 
-function assertInvariants(
-  seed: number,
-  trace: readonly SimulationTraceEntry[],
-  state: SideState,
-  records: readonly RequestRecord[],
-  acceptedEpoch: number,
-  latestEpoch: number,
-): void {
-  const slotIds = new Set<string>();
-  for (const slot of state) {
-    if (slotIds.has(slot.slotId)) throw new SimulationInvariantError(seed, trace, `duplicate slot ${slot.slotId}`);
-    slotIds.add(slot.slotId);
-    if (slot.status === "failed" && !slot.error)
-      throw new SimulationInvariantError(seed, trace, `failed slot ${slot.slotId} lost its error`);
-  }
-  if (acceptedEpoch > latestEpoch)
-    throw new SimulationInvariantError(seed, trace, `accepted epoch ${acceptedEpoch} regressed past ${latestEpoch}`);
-  for (const record of records) {
-    if (record.result.kind === "failed") {
-      const slot = state.find((item) => item.requestId === record.requestId);
-      if (slot && slot.status === "failed" && !slot.error)
-        throw new SimulationInvariantError(seed, trace, `error response ${record.requestId} was silently lost`);
-    }
-  }
-}
-
 /**
- * Replays side-chat submits, cancels and transport/RPC faults without a wall clock.
+ * Replays side-chat submits, cancels, settles and transport/RPC faults without a wall clock.
  * Every operation is applied through the production side-chat state machine.
  */
-export function runDeterministicSimulation(seed: number, options: SimulationOptions = {}): SimulationResult {
+export function runDeterministicSimulation(
+  seed: number,
+  options: SimulationOptions = {},
+): SimulationResult {
   const random = new SeededRandom(seed);
   const scheduler = new DeterministicScheduler(seed);
   const owner = options.owner ?? defaultOwner;
   const records: RequestRecord[] = [];
+  const slotOrdinals = new Map<string, number>();
+  const expectedFailed = new Map<string, string>();
   let state: SideState = [];
   let requestNumber = 0;
-  let generation = 0;
   let transportEpoch = 0;
-  let acceptedEpoch = 0;
   let reconnects = 0;
   const count = options.steps ?? 72;
 
-  const check = () => assertInvariants(seed, scheduler.trace, state, records, acceptedEpoch, transportEpoch);
-  const submit = (label: string) => {
-    const requestId = `sim-${++requestNumber}`;
-    const prompt = `prompt-${requestId}`;
-    const requestEpoch = transportEpoch;
-    const result = random.next() < 0.17
-      ? { kind: "unknown", error: "transport unavailable" } as const
-      : random.next() < 0.29
-        ? { kind: "failed", error: "simulated rejection" } as const
-        : { kind: "success", childId: `child-${requestId}` } as const;
-    const answer = beginSideSubmit(state, { owner, prompt, requestId, now: scheduler.now, connectionId: `connection-${requestEpoch}` });
-    if (!answer.accepted) return;
-    state = answer.state;
-    const record: RequestRecord = { requestId, slotId: answer.slotId, prompt, epoch: requestEpoch, result };
-    records.push(record);
-    const delay = random.integer(11);
-    scheduler.schedule(delay, `${label}:rpc:${requestId}:e${requestEpoch}`, () => {
-      const eventEpoch = record.epoch;
-      if (eventEpoch < acceptedEpoch) return;
-      acceptedEpoch = Math.max(acceptedEpoch, eventEpoch);
-      const resolved = onCreateResolved(state, owner, requestId, result);
-      state = resolved.state;
-      check();
+  const check = (terminal = false) =>
+    assertStateInvariants({
+      seed,
+      trace: scheduler.trace,
+      state,
+      slotOrdinals,
+      expectedFailed,
+      terminal,
     });
-    if (random.next() < 0.42) {
-      scheduler.schedule(delay + random.integer(4), `${label}:duplicate:${requestId}`, () => {
-        state = onCreateResolved(state, owner, requestId, result).state;
+
+  const applyResolution = (record: RequestRecord, result: RequestResult) => {
+    const wasClosing = state.some(
+      (slot) => slot.slotId === record.slotId && slot.status === "closing",
+    );
+    const resolved = onCreateResolved(state, owner, record.requestId, result);
+    state = resolved.state;
+    if (result.kind === "success") {
+      record.settled = true;
+      expectedFailed.delete(record.requestId);
+      const watching = state.find(
+        (slot) =>
+          slot.slotId === record.slotId &&
+          slot.status === "watching" &&
+          slot.childId === result.childId,
+      );
+      if (watching) {
+        scheduler.schedule(random.integer(3) + 1, `settle:live:${record.requestId}`, () => {
+          state = settleSideSlot(state, record.slotId, result.childId);
+          check();
+        });
+      }
+    } else if (result.kind === "failed") {
+      record.settled = true;
+      if (!wasClosing) expectedFailed.set(record.requestId, result.error);
+    }
+    check();
+  };
+
+  const submit = (label: string, retrySlot?: SideState[number]) => {
+    const requestId = `sim-${++requestNumber}`;
+    const prompt = retrySlot ? retrySlot.prompt : `prompt-${requestId}`;
+    const requestEpoch = transportEpoch;
+    const roll = random.next();
+    const result: RequestResult = retrySlot
+      ? { kind: "success", childId: `child-${requestId}` }
+      : roll < 0.18
+        ? { kind: "unknown", error: "transport unavailable" }
+        : roll < 0.45
+          ? { kind: "failed", error: `simulated rejection ${requestId}` }
+          : { kind: "success", childId: `child-${requestId}` };
+    const answer = beginSideSubmit(
+      state,
+      { owner, prompt, requestId, now: scheduler.now, connectionId: `connection-${requestEpoch}` },
+      retrySlot?.slotId,
+    );
+    if (!answer.accepted) return;
+    if (retrySlot) expectedFailed.delete(retrySlot.requestId);
+    state = answer.state;
+    const record: RequestRecord = {
+      requestId,
+      slotId: answer.slotId,
+      prompt,
+      epoch: requestEpoch,
+      settled: false,
+      result,
+    };
+    records.push(record);
+    check();
+    const delay = random.integer(6) + 1;
+    scheduler.schedule(delay, `${label}:rpc:${requestId}:e${requestEpoch}`, () => {
+      if (record.epoch < transportEpoch || record.settled) return;
+      applyResolution(record, record.result);
+    });
+    if (random.next() < 0.45) {
+      scheduler.schedule(delay + random.integer(4) + 1, `${label}:duplicate:${requestId}`, () => {
+        if (record.epoch < transportEpoch) return;
+        const before = state;
+        const duplicate = onCreateResolved(state, owner, requestId, record.result);
+        if (record.settled) {
+          assertDuplicateIdempotent(seed, scheduler.trace, before, duplicate, requestId);
+        }
+        state = duplicate.state;
         check();
       });
     }
   };
 
+  const reconcileUnsettled = (labelPrefix: string, forceImmediate = false) => {
+    for (const record of records) {
+      if (record.settled) continue;
+      const terminalResult: RequestResult =
+        record.result.kind === "unknown"
+          ? forceImmediate || random.next() < 0.5
+            ? { kind: "failed", error: record.result.error ?? "reconcile failed" }
+            : { kind: "success", childId: `child-${record.requestId}` }
+          : record.result;
+      const reconcileEpoch = transportEpoch;
+      const delay = forceImmediate ? 1 : random.integer(3) + 1;
+      scheduler.schedule(delay, `${labelPrefix}:${record.requestId}`, () => {
+        if (reconcileEpoch < transportEpoch || record.settled) return;
+        applyResolution(record, terminalResult);
+      });
+    }
+  };
+
+  let cursor = 0;
   for (let step = 0; step < count; step++) {
-    const delay = random.integer(5);
+    cursor += random.integer(4) + 1;
     const action = random.integer(7);
     if (action <= 2) {
-      scheduler.schedule(delay, `user:submit:${step}`, () => submit(`user:${step}`));
+      scheduler.schedule(cursor, `user:submit:${step}`, () => submit(`user:${step}`));
     } else if (action === 3) {
-      scheduler.schedule(delay, `user:cancel:${step}`, () => {
-        const candidate = random.pick(state.length ? state : [{ slotId: "missing" } as SideState[number]]);
+      scheduler.schedule(cursor, `user:cancel:${step}`, () => {
+        if (!state.length) return;
+        const candidate = random.pick(state);
+        if (candidate.status === "failed") expectedFailed.delete(candidate.requestId);
         state = closeSlot(state, candidate.slotId).state;
         check();
       });
     } else if (action === 4) {
-      scheduler.schedule(delay, `transport:reconnect:${step}`, () => {
+      scheduler.schedule(cursor, `transport:reconnect:${step}`, () => {
         transportEpoch++;
         reconnects++;
-        generation++;
-        acceptedEpoch = Math.max(acceptedEpoch, transportEpoch);
+        reconcileUnsettled("reconnect:reconcile");
         check();
       });
     } else if (action === 5) {
-      scheduler.schedule(delay, `user:retry:${step}`, () => {
+      scheduler.schedule(cursor, `user:retry:${step}`, () => {
         const failed = state.find((slot) => slot.status === "failed");
-        if (!failed) return;
-        const requestId = `sim-${++requestNumber}`;
-        const answer = beginSideSubmit(state, { owner, prompt: failed.prompt, requestId, now: scheduler.now, connectionId: `connection-${transportEpoch}` }, failed.slotId);
-        if (!answer.accepted) return;
-        generation++;
-        state = answer.state;
-        const record: RequestRecord = { requestId, slotId: answer.slotId, prompt: failed.prompt, epoch: transportEpoch, result: { kind: "success", childId: `child-${requestId}` } };
-        records.push(record);
-        scheduler.schedule(random.integer(8), `retry:rpc:${requestId}`, () => {
-          state = onCreateResolved(state, owner, requestId, record.result).state;
-          check();
-        });
+        if (failed) submit("retry", failed);
       });
     } else {
-      scheduler.schedule(delay, `transport:drop:${step}`, () => check());
+      scheduler.schedule(cursor, `transport:drop:${step}`, () => {
+        transportEpoch++;
+        for (const record of records) {
+          if (record.settled) continue;
+          state = onCreateResolved(state, owner, record.requestId, {
+            kind: "unknown",
+            error: "transport dropped",
+          }).state;
+        }
+        check();
+      });
     }
   }
   scheduler.run();
-  check();
+  reconcileUnsettled("drain:reconcile", true);
+  if (scheduler.pending > 0) scheduler.run();
+  check(true);
   return { seed, state, trace: scheduler.trace, executedSteps: scheduler.trace.length, reconnects };
 }
 
@@ -254,6 +405,7 @@ export function simulationSeedFromEnvironment(
 ): number {
   const value = env?.AREAL_SIM_SEED;
   if (value === undefined || value === "") return fallback >>> 0;
-  if (!/^\d+$/.test(value)) throw new Error(`AREAL_SIM_SEED must be an unsigned integer, got ${value}`);
+  if (!/^\d+$/.test(value))
+    throw new Error(`AREAL_SIM_SEED must be an unsigned integer, got ${value}`);
   return Number(value) >>> 0;
 }
