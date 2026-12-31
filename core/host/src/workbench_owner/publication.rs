@@ -114,12 +114,6 @@ impl WorkbenchOwner {
     }
     pub fn operation(&self, id: &str) -> Result<Option<Value>> {
         for r in self.records()? {
-            if r.phase == Phase::Registered && r.request_id == id {
-                return Ok(Some(json!({
-                    "requestId": id, "method": "gui.registerSource", "state": "completed",
-                    "result": {"sourceId": r.source_id}
-                })));
-            }
             if let Some(operation) = self.retirement_operation(&r, id)? {
                 return Ok(Some(operation));
             }

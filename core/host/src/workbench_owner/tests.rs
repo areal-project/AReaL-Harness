@@ -168,7 +168,7 @@ pub(crate) fn fixture() -> (tempfile::TempDir, WorkbenchOwner, Source) {
 fn registration_retries_by_request_and_rejects_an_unclaimed_catalog() {
     let (_temp, registry, source) = fixture();
     let request_id = Uuid::new_v4().to_string();
-    let register = || {
+    let register = |registry: &WorkbenchOwner| {
         registry.register_source(RegisterSource {
             request_id: request_id.clone(),
             _expected_generation: "fixture".into(),
@@ -178,7 +178,7 @@ fn registration_retries_by_request_and_rejects_an_unclaimed_catalog() {
     let catalog = source.core_home.join("projects.json");
     std::fs::write(&catalog, b"[]").unwrap();
     assert!(
-        register()
+        register(&registry)
             .unwrap_err()
             .to_string()
             .contains("migrationPending")
@@ -186,18 +186,25 @@ fn registration_retries_by_request_and_rejects_an_unclaimed_catalog() {
     assert_eq!(std::fs::read(&catalog).unwrap(), b"[]");
     assert!(registry.operation(&request_id).unwrap().is_none());
     std::fs::remove_file(catalog).unwrap();
-    let reply = register().unwrap();
-    assert_eq!(register().unwrap(), reply);
+    let reply = register(&registry).unwrap();
+    assert_eq!(register(&registry).unwrap(), reply);
     let restarted = WorkbenchOwner::new(&registry.home).unwrap();
     assert_eq!(
         restarted.source(source.clone(), &[]).unwrap()["sourceId"],
         reply["sourceId"]
     );
-    assert_eq!(
+    assert_eq!(register(&restarted).unwrap(), reply);
+    // Registered sources are retained as evidence, not as live import commands.
+    let saved = WorkbenchOwner::reader(&registry.home)
+        .read(&request_id)
+        .unwrap();
+    assert_eq!(saved.request_id, request_id);
+    assert_eq!(saved.source, source);
+    assert_eq!(saved.source_id, reply["sourceId"]);
+    assert!(
         WorkbenchOwner::operation_offline(&registry.home, &request_id)
             .unwrap()
-            .unwrap()["result"],
-        reply
+            .is_none()
     );
 }
 
