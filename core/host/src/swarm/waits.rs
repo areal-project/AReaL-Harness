@@ -132,10 +132,17 @@ impl Bus {
                 let (id, name) = &key;
                 let result = async {
                     let s = bus.snapshot(id, false)?;
-                    let msg = format!(
+                    let mut msg = format!(
                         "Swarm {reason}. Read board through sequence {} and check the team state.",
                         s["boardSeq"]
                     );
+                    if name == COORD && matches!(reason.as_str(), "all_done" | "any_blocked" | "mentions") {
+                        let mut q = bus.store.0.prepare("SELECT m.member_id,m.state,w.branch_name FROM swarm_members m
+                            JOIN worktrees w ON w.external_request_id=m.worktree_request_id AND w.execution_project_id=m.execution_project_id
+                            WHERE m.swarm_id=? ORDER BY m.created_at_ms DESC LIMIT 16")?;
+                        let rows = q.query_map([id], |r| Ok(json!({"memberId":r.get::<_,String>(0)?,"state":r.get::<_,String>(1)?,"branchName":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                        if !rows.is_empty() { msg.push_str(&format!(" Worktrees {}",json!(rows))); }
+                    }
                     bus.send(&host, id, name, &msg, Some(&wait_id)).await
                 }
                 .await;
