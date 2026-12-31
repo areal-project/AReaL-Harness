@@ -488,6 +488,7 @@ dependencies = [
  "areal-runtime-host-tools",
  "areal-runtime-protocol",
  "futures-util",
+ "libc",
  "serde",
  "serde_json",
  "tokio",

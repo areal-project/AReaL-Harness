@@ -31,8 +31,6 @@ const MAX_WAITS: usize = 112;
 enum Owner {
     External,
     Child(Child),
-    #[cfg(target_os = "macos")]
-    InheritedPipes,
 }
 struct Pending {
     process_wait: bool,
@@ -141,18 +139,7 @@ impl Client {
                 "invalid Runtime limits",
             ));
         }
-        // Use the same trusted Python parent as the local launcher on macOS.
-        // Direct Rust-to-Rust spawning can be rejected by the host's AMFI before
-        // main. Pipes still belong exclusively to this client and the Runtime.
-        #[cfg(target_os = "macos")]
-        let mut command = {
-            let mut command = Command::new("/usr/bin/python3");
-            command.args(["-I", "-S", "-c", "import subprocess,sys; p=subprocess.run(sys.argv[1:]); sys.exit(p.returncode if p.returncode>=0 else 128-p.returncode)"]);
-            command.arg(binary);
-            command
-        };
-        #[cfg(not(target_os = "macos"))]
-        let mut command = Command::new(binary);
+        let mut command = Self::deployment_command(binary);
         command
             .arg("--file-helper")
             .arg(helper)
@@ -248,23 +235,6 @@ impl Client {
             }
             let result = match owner {
                 Owner::External => Ok(()),
-                #[cfg(target_os = "macos")]
-                Owner::InheritedPipes => {
-                    // connection.close proves cleanup. EOF additionally proves the
-                    // Runtime released its private output after the starter exited.
-                    match tokio::time::timeout(
-                        Duration::from_secs(8),
-                        tokio::io::copy(&mut read, &mut tokio::io::sink()),
-                    )
-                    .await
-                    {
-                        Ok(Ok(_)) => Ok(()),
-                        _ => Err(Error::new(
-                            ErrorCode::CleanupFailed,
-                            "Runtime did not release its output pipe",
-                        )),
-                    }
-                }
                 Owner::Child(mut child) => {
                     match tokio::time::timeout(Duration::from_secs(8), child.wait()).await {
                         Ok(Ok(status)) if status.success() => Ok(()),
@@ -317,27 +287,20 @@ impl Client {
             }
         }
     }
-    /// macOS can reject direct launches between locally built executables.
-    /// The trusted starter exits immediately after passing the two private
-    /// pipes and the optional service lease to Runtime. No relay stays alive.
     pub fn deployment_command(binary: &Path) -> Command {
-        #[cfg(target_os = "macos")]
-        {
-            let mut cmd = Command::new("/usr/bin/python3");
-            cmd.args([
-                "-I",
-                "-S",
-                "-c",
-                r#"import subprocess,sys
-argv=sys.argv[1:]
-fds=(int(argv[argv.index('--service-lease-fd')+1]),) if '--service-lease-fd' in argv else ()
-subprocess.Popen(argv, pass_fds=fds, start_new_session=True)"#,
-            ])
-            .arg(binary);
-            cmd
+        let mut command = Command::new(binary);
+        // SAFETY: setsid is async-signal-safe. Command installs the stdio
+        // pipes before exec and the deployment adds its own lease hook.
+        #[cfg(unix)]
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
         }
-        #[cfg(not(target_os = "macos"))]
-        Command::new(binary)
+        command
     }
     /// Reserve operation identities before admitting effects. One owned startup
     /// survives cancellation of its first waiter and is never replayed.
@@ -415,18 +378,6 @@ subprocess.Popen(argv, pass_fds=fds, start_new_session=True)"#,
                                     .map_err(|_| unavailable("cannot launch Runtime"))?;
                                 let read = child.stdout.take().unwrap();
                                 let write = child.stdin.take().unwrap();
-                                #[cfg(target_os = "macos")]
-                                let owner = {
-                                    let status = child
-                                        .wait()
-                                        .await
-                                        .map_err(|_| unavailable("Runtime starter lost"))?;
-                                    if !status.success() {
-                                        return Err(unavailable("Runtime starter failed"));
-                                    }
-                                    Owner::InheritedPipes
-                                };
-                                #[cfg(not(target_os = "macos"))]
                                 let owner = Owner::Child(child);
                                 let client = Self::attach(read, write, owner).await?;
                                 if client.info.runtime_epoch != expected.runtime_epoch

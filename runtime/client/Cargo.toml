@@ -10,6 +10,7 @@ repository.workspace = true
 areal-runtime-host-tools.workspace = true
 areal-runtime-protocol.workspace = true
 futures-util.workspace = true
+libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
