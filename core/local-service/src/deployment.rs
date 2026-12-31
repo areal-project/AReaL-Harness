@@ -5,6 +5,7 @@ use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use serde_json::json;
 use std::{
+    collections::BTreeMap,
     ffi::OsString,
     os::fd::AsRawFd,
     path::{Path, PathBuf},
@@ -212,14 +213,19 @@ fn runtime_env(
     credentials: bool,
     network: bool,
     full_access: bool,
+    environment: Option<&BTreeMap<OsString, OsString>>,
 ) {
+    let get = |name: &str| match environment {
+        Some(values) => values.get(std::ffi::OsStr::new(name)).cloned(),
+        None => std::env::var_os(name),
+    };
     command.env_clear();
-    command.envs(areal_runtime_host_tools::deployment_environment());
+    command.envs(areal_runtime_host_tools::deployment_environment_from(get));
     if network {
-        command.envs(areal_runtime_host_tools::network_environment());
+        command.envs(areal_runtime_host_tools::network_environment_from(get));
     }
     for name in ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TERM"] {
-        if let Some(value) = std::env::var_os(name) {
+        if let Some(value) = get(name) {
             command.env(name, value);
         }
     }
@@ -229,21 +235,21 @@ fn runtime_env(
         "AREAL_HARNESS_SERVICE_HOME",
         "AREAL_CORE_HOME",
     ] {
-        if let Some(value) = std::env::var_os(name).filter(|v| !v.is_empty()) {
+        if let Some(value) = get(name).filter(|v| !v.is_empty()) {
             command.env(name, value);
         }
     }
     // SSH agent 是宿主认证能力；只交给完整授权部署，Runtime 再按有效 Scope 收窄。
     // 不透传 token、私钥或 askpass 程序，也不把该能力放入普通工具链发现环境。
     if full_access {
-        command.envs(areal_runtime_host_tools::unrestricted_runtime_environment());
-        if let Some(socket) = std::env::var_os("SSH_AUTH_SOCK") {
+        command.envs(areal_runtime_host_tools::unrestricted_runtime_environment_from(get));
+        if let Some(socket) = get("SSH_AUTH_SOCK") {
             command.env("SSH_AUTH_SOCK", socket);
         }
     }
     if credentials {
         for name in areal_runtime_host_tools::TASK_CREDENTIAL_ENVIRONMENT {
-            if let Some(value) = std::env::var_os(name) {
+            if let Some(value) = get(name) {
                 command.env(name, value);
             }
         }
@@ -253,7 +259,7 @@ fn runtime_env(
 pub async fn serve(args: Vec<OsString>) -> Result<()> {
     let args = Args::parse_from(std::iter::once(OsString::from("areal serve")).chain(args));
     let directory = std::env::current_exe()?.canonicalize()?;
-    let server = args.prepare(directory.parent().unwrap(), None)?;
+    let server = args.prepare(directory.parent().unwrap(), None, None)?;
     areal_server::run(server).await
 }
 
@@ -262,13 +268,18 @@ pub(crate) fn project(spec: &LaunchSpec, lease: &std::fs::File) -> Result<areal_
         std::iter::once(OsString::from("project")).chain(spec.args.launcher_args()),
     )?;
     args.desktop = true;
-    args.prepare(&spec.bin_dir, Some(lease))
+    args.prepare(
+        &spec.bin_dir,
+        Some(lease),
+        spec.context.as_ref().map(|c| &c.environment),
+    )
 }
 impl Args {
     fn prepare(
         mut self,
         bin_dir: &Path,
         lease: Option<&std::fs::File>,
+        environment: Option<&BTreeMap<OsString, OsString>>,
     ) -> Result<areal_server::Args> {
         let workspace = self
             .workspace
@@ -292,6 +303,20 @@ impl Args {
             self.desktop_process_timeout_ms
                 .is_none_or(|v| (1..=86400000).contains(&v)),
             "invalid desktop process timeout"
+        );
+        if self.desktop && self.listen.is_none() {
+            self.listen = Some("127.0.0.1:0".into());
+        }
+        ensure!(
+            self.desktop_process_timeout_ms.is_none() || self.desktop,
+            "desktop process timeout requires --desktop"
+        );
+        ensure!(
+            [&self.ready_file, &self.ready_metadata_file]
+                .into_iter()
+                .flatten()
+                .all(|p| !p.exists()),
+            "ready output already exists"
         );
         let mut server = areal_server::Args::try_parse_from(
             std::iter::once(OsString::from("project")).chain(self.core_overrides()),
@@ -342,6 +367,7 @@ impl Args {
             !self.task_credential_command.is_empty(),
             self.allow_network,
             full,
+            environment,
         );
         if let Some(lease) = lease {
             let lease = lease.try_clone()?;
