@@ -49,16 +49,26 @@ test("Swarm sidecar, explicit reply through live member Composer and diff", asyn
     await app.waitFor("id:swarm.member.reader");
     expect(app.texts().some((t) => t.includes("local / small"))).toBe(true);
     expect(app.texts().some((t) => t.includes("local / large"))).toBe(true);
+    // 1A: No flat 4-link action row rendered inside Members before opening the overflow menu.
+    const memberTexts = app.texts("id:swarm.members");
+    for (const flatAction of ["Open chat", "Changes", "Wake", "Interrupt", "Set model", "Retire"]) {
+        expect(memberTexts).not.toContain(flatAction);
+    }
+    await app.press("id:swarm.menu.reader");
+    await app.waitFor("id:swarm.changes.reader");
     await app.press("id:swarm.changes.reader");
     await app.waitFor("id:swarm.patch");
     expect(app.texts().includes("Partial diff")).toBe(true);
     await app.press("id:swarm.collapse");
-    await app.waitFor("id:swarm.quiet");
-    expect(app.spanStyle("text:No open asks").color.slice(0,7)).toBe(surfacePalette("light").muted);
-    expect(app.texts("id:swarm.strip").join(" ")).toContain("2 members");
-    await app.hover("id:swarm.strip");
-    expect(app.viewStyle("id:swarm.strip")?.backgroundColor?.slice(0, 7)).toBe(surfacePalette("light").pillBg);
-    await app.press("id:swarm.strip");
+    await app.waitFor("id:swarm.entry");
+    // 2A: Strictly one collapsed entry pill (no duplicate bottom composer strip).
+    expect(app.count("id:swarm.entry") + app.count("id:swarm.strip")).toBe(1);
+    expect(app.count("id:swarm.strip")).toBe(0);
+    expect(app.texts("id:swarm.entry").join(" ")).toContain("Swarm · 1 running");
+    expect(app.texts().some((t) => t.includes("No open asks") || t.includes("Swarm · idle"))).toBe(false);
+    await app.hover("id:swarm.entry");
+    expect(app.viewStyle("id:swarm.entry")?.backgroundColor?.slice(0, 7)).toBe(surfacePalette("light").pillBg);
+    await app.press("id:swarm.entry");
     await app.waitFor("id:swarm.patch");
 });
 test("Swarm read-only settings cannot clear policy or restore defaults", async () => {
@@ -88,14 +98,20 @@ async function sidecar(scene: string, start = true) {
     return app;
 }
 
-test("Swarm strip counts only the remaining member after retirement", async () => {
+test("Swarm retirement updates member tab count and collapses to single entry pill", async () => {
     const app = await sidecar("draft");
     await app.press("id:swarm.tab.Members");
-    await app.press("text:Retire");
+    await app.press("id:swarm.menu.reader");
+    await app.waitFor("id:swarm.retire.reader");
+    await app.press("id:swarm.retire.reader");
     await app.waitFor("text:Retired (1)");
+    expect(app.accessibility("id:swarm.tab.Members")?.name).toBe("Members 1");
     await app.press("id:swarm.collapse");
-    await app.waitFor("id:swarm.strip");
-    expect(app.texts("id:swarm.strip").join(" ")).toContain("1 member · open");
+    await app.waitFor("id:swarm.entry");
+    expect(app.count("id:swarm.entry") + app.count("id:swarm.strip")).toBe(1);
+    expect(app.count("id:swarm.strip")).toBe(0);
+    expect(app.texts("id:swarm.entry").join(" ")).toContain("Swarm · Needs input");
+    expect(app.texts().some((t) => t.includes(" · open") || t.includes("Swarm · idle") || t.includes("No open asks"))).toBe(false);
 });
 
 for (const status of ["closed", "closing"]) {
@@ -110,18 +126,30 @@ for (const status of ["closed", "closing"]) {
         await app.press("text:Retired (2)");
         await app.waitFor("id:swarm.member.coordinator");
         await app.waitFor("id:swarm.member.reader");
-        expect(app.count("text:Retire")).toBe(0);
+        await app.press("id:swarm.menu.reader");
+        await app.waitFor("id:swarm.changes.reader");
+        expect(app.count("id:swarm.retire.reader")).toBe(0);
     });
 }
 
 test("Member push updates controls without losing either Set model draft field", async () => {
     const app = await sidecar("draft");
     await app.press("id:swarm.tab.Members");
-    await app.press("text:Set model >> nth=1");
+    await app.press("id:swarm.menu.reader");
+    await app.waitFor("id:swarm.setModel.reader");
+    await app.press("id:swarm.setModel.reader");
+    await app.waitFor("id:swarm.modelEditor.reader");
     await app.type("label:Provider ID", "-new");
     await app.type("label:Model ID", "-new");
-    await app.press("text:Interrupt");
-    await app.waitUntil(() => app.count("text:Wake") === 2);
+    await app.press("id:swarm.menu.coordinator");
+    await app.waitFor("id:swarm.control.coordinator");
+    expect(app.texts("id:swarm.control.coordinator").join("")).toContain("Interrupt");
+    await app.press("id:swarm.control.coordinator");
+    await app.waitUntil(() => app.texts("id:swarm.member.coordinator").join(" ").includes("Ready"));
+    await app.press("id:swarm.menu.coordinator");
+    await app.waitFor("id:swarm.control.coordinator");
+    expect(app.texts("id:swarm.control.coordinator").join("")).toContain("Wake");
+    await app.press("id:swarm.menu.coordinator");
     expect(app.value("label:Provider ID")).toBe("local-new");
     expect(app.value("label:Model ID")).toBe("large-new");
     await app.press("text:Save");
@@ -132,14 +160,68 @@ test("Unbound failed member can retire while starting member cannot", async () =
     const app = await sidecar("blocked");
     await app.press("id:swarm.tab.Members");
     await app.waitFor("id:swarm.member.pending");
-    expect(app.count("text:Wake")).toBe(0);
-    expect(app.count("text:Interrupt")).toBe(1);
-    expect(app.count("text:Set model")).toBe(1);
-    expect(app.count("text:Retire")).toBe(1);
-    await app.press("text:Retire");
+    // Unbound starting member cannot run controls or retire.
+    await app.press("id:swarm.menu.pending");
+    await app.waitFor("id:swarm.changes.pending");
+    expect(app.count("id:swarm.control.pending")).toBe(0);
+    expect(app.count("id:swarm.setModel.pending")).toBe(0);
+    expect(app.count("id:swarm.retire.pending")).toBe(0);
+    await app.press("id:swarm.menu.pending");
+    // Coordinator has Interrupt + Set model, never Retire.
+    await app.press("id:swarm.menu.coordinator");
+    await app.waitFor("id:swarm.control.coordinator");
+    expect(app.texts("id:swarm.control.coordinator").join("")).toContain("Interrupt");
+    expect(app.count("id:swarm.setModel.coordinator")).toBe(1);
+    expect(app.count("id:swarm.retire.coordinator")).toBe(0);
+    await app.press("id:swarm.menu.coordinator");
+    // Unbound failed member can still retire via overflow menu.
+    await app.press("id:swarm.menu.reader");
+    await app.waitFor("id:swarm.retire.reader");
+    expect(app.count("id:swarm.control.reader")).toBe(0);
+    expect(app.count("id:swarm.setModel.reader")).toBe(0);
+    await app.press("id:swarm.retire.reader");
     await app.waitFor("text:Retired (1)");
     expect(app.count("id:swarm.member.reader")).toBe(0);
     expect(app.count("id:swarm.member.pending")).toBe(1);
+});
+
+test("Shift-left 1A+2A guardrails: single collapsed entry pill, zero jargon, calm clickable member rows", async () => {
+    const app = await sidecar("ready");
+    // Overview has calm copy (never "No open asks") and natural status ("Ready", never "idle").
+    await app.waitFor("id:swarm.quiet");
+    expect(app.texts("id:swarm.sidecar").join(" ")).toContain("Ready");
+    expect(app.texts().some((t) => t.includes("No open asks") || t.includes("Swarm · idle"))).toBe(false);
+    // Members tab: clickable AGY rows, structured "+ Add member" button, zero flat 4-link action bars.
+    await app.press("id:swarm.tab.Members");
+    await app.waitFor("id:swarm.member.row.coordinator");
+    expect(Math.max(0, ...(app.viewStyle("id:swarm.addMember")?.borderWidths ?? [])) > 0).toBe(true);
+    expect(app.layout("id:swarm.member.row.coordinator")!.height >= 44).toBe(true);
+    expect(app.layout("id:swarm.member.row.reader")!.height >= 44).toBe(true);
+    const membersPanelText = app.texts("id:swarm.members");
+    for (const flatAction of ["Open chat", "Changes", "Wake", "Interrupt", "Set model", "Retire"]) {
+        expect(membersPanelText).not.toContain(flatAction);
+    }
+    const membersText = app.texts("id:swarm.sidecar");
+    expect(membersText.some((t) => t.trim().toLowerCase() === "waiting" || t.trim().toLowerCase() === "idle")).toBe(false);
+    expect(membersText.some((t) => t.includes("Ready"))).toBe(true);
+    // Primary row click opens the member chat directly.
+    await app.press("id:swarm.open.reader");
+    await app.waitFor("id:swarm.breadcrumb");
+    await app.press("id:swarm.parent");
+    await app.waitUntil(() => app.count("id:swarm.breadcrumb") === 0);
+    // Collapsed Swarm renders strictly ONE calm right-edge pill with zero raw protocol jargon.
+    await app.press("id:swarm.collapse");
+    await app.waitFor("id:swarm.entry");
+    expect(app.count("id:swarm.entry") + app.count("id:swarm.strip")).toBe(1);
+    expect(app.count("id:swarm.entry")).toBe(1);
+    expect(app.count("id:swarm.strip")).toBe(0);
+    expect(app.count("id:swarm.entry.attention")).toBe(0);
+    expect(app.texts("id:swarm.entry").join(" ")).toContain("Swarm · Ready");
+    for (const text of app.texts()) {
+        expect(text).not.toContain("Swarm · idle");
+        expect(text).not.toContain("No open asks");
+        expect(text).not.toContain("· open");
+    }
 });
 
 test("Board starts its initial read during pending attach refresh", async () => {
@@ -210,6 +292,8 @@ test("Direct send displays the message without an Error prefix and keeps the dra
 test("Swarm patch owns its width without changing the next tab's expand state", async () => {
     const app = await sidecar("worktree");
     await app.press("id:swarm.tab.Members");
+    await app.press("id:swarm.menu.reader");
+    await app.waitFor("id:swarm.changes.reader");
     await app.press("id:swarm.changes.reader");
     await app.waitFor("id:swarm.patch");
     expect(app.count("id:workbench.expand")).toBe(0);
@@ -291,6 +375,8 @@ test("Graph loads messages, replays and opens member details", async () => {
     await app.press("id:swarm.layout.radial");
     await app.press("id:swarm.node.reader");
     await app.waitFor("text:Ship the patch?");
+    await app.press("id:swarm.menu.reader");
+    await app.waitFor("id:swarm.changes.reader");
     await app.press("id:swarm.changes.reader");
     await app.waitFor("id:swarm.patch");
 });
