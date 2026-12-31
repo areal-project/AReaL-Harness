@@ -3,8 +3,10 @@ mod active_timeout;
 mod config;
 mod elicitation;
 mod mrtr;
+mod stdio;
 pub use elicitation::{ConnectionOptions, ElicitationBroker, ElicitationRequest};
 pub use mrtr::RequestOwner;
+pub use stdio::{StdioCommand, StdioLauncher, StdioProcess};
 mod http;
 pub use http::{AuthenticationFailed, HttpFailure};
 
@@ -215,6 +217,7 @@ pub struct McpTool {
     server: Arc<str>,
     original_name: String,
     peer: Peer<RoleClient>,
+    local: Option<Arc<stdio::Local>>,
     changed: Arc<AtomicBool>,
     timeout: Option<Duration>,
     revoked: CancellationToken,
@@ -325,8 +328,9 @@ impl McpTool {
             );
         }
         let request = ClientRequest::CallToolRequest(CallToolRequest::new(params));
+        let lease = stdio::lease(&self.local, &cancel).await?;
         let result = mrtr::RequestChannel {
-            peer: &self.peer,
+            peer: lease.as_ref().map_or(&self.peer, stdio::Lease::peer),
             server: &self.server,
             generation: self.generation,
             revoked: &self.revoked,
@@ -500,6 +504,15 @@ impl Connections {
         )
         .await
     }
+    pub async fn connect_with_options(
+        servers: &BTreeMap<String, ServerConfig>,
+        options: &ConnectionOptions,
+        env: &BTreeMap<OsString, OsString>,
+        base: &Path,
+        cancel: CancellationToken,
+    ) -> Result<Self> {
+        Self::connect_inner(servers, &BTreeMap::new(), options, env, base, cancel).await
+    }
     pub async fn connect_plugins(
         servers: &BTreeMap<String, PluginServerConfig>,
         env: &BTreeMap<OsString, OsString>,
@@ -580,10 +593,11 @@ impl Connections {
             let deadline =
                 tokio::time::Instant::now() + Duration::from_millis(config.startup_timeout_ms);
             let mut class = "startup";
+            let mut launch = None;
             let connected = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => Err(anyhow::anyhow!("MCP startup cancelled")),
-                value = tokio::time::timeout_at(deadline, connect_one(name, config, plugins.get(name), options.credentials.get(name), options.elicitation.clone(), env, base)) => match value {
+                value = tokio::time::timeout_at(deadline, connect_one(name, config, plugins.get(name), options, env, base, &mut launch)) => match value {
                     Ok(result) => result,
                     Err(_) => { class = "startupTimeout"; Err(anyhow::anyhow!("MCP startup timed out")) },
                 },
@@ -621,6 +635,18 @@ impl Connections {
             };
             match result {
                 Ok(mut tools) => {
+                    let service = pending.take().unwrap();
+                    let mut server = McpServer::new(name, &service, config.call_timeout_ms);
+                    if let Some(launch) = launch {
+                        let local = stdio::Local::new(launch, service, config.clone(), &tools);
+                        for tool in &mut tools {
+                            tool.local = Some(local.clone());
+                        }
+                        server.local = Some(local);
+                    } else {
+                        connections.services.push(service);
+                    }
+                    connections.servers.push(server);
                     if let Some(p) = plugins.get(name) {
                         for t in &mut tools {
                             t.approval = p
@@ -638,13 +664,6 @@ impl Connections {
                                     .is_none_or(|p| p.enabled != Some(false))
                         });
                     }
-                    let service = pending.take().unwrap();
-                    connections.servers.push(McpServer::new(
-                        name,
-                        &service,
-                        config.call_timeout_ms,
-                    ));
-                    connections.services.push(service);
                     connections.tools.extend(tools);
                 }
                 Err(error) => {
@@ -678,6 +697,9 @@ impl Connections {
                             service.close_with_timeout(Duration::from_secs(5)).await,
                             Ok(Some(_))
                         );
+                    }
+                    if let Some(mut launch) = launch {
+                        cleanup_failed |= launch.stop().await.is_err();
                     }
                     if required || cancel.is_cancelled() || cleanup_failed {
                         let error = error.context(ConnectionFailure {
@@ -725,6 +747,11 @@ impl Connections {
             tool.changed.store(true, Ordering::Release);
         }
         let mut failed = false;
+        for server in &self.servers {
+            if let Some(local) = &server.local {
+                failed |= local.stop().await.is_err();
+            }
+        }
         for service in &mut self.services {
             failed |= !matches!(
                 service.close_with_timeout(Duration::from_secs(5)).await,
@@ -743,11 +770,13 @@ async fn connect_one(
     name: &str,
     config: &ServerConfig,
     plugin: Option<&PluginServerConfig>,
-    credential: Option<&AuthorizedCredential>,
-    elicitation: Option<ElicitationBroker>,
+    options: &ConnectionOptions,
     env: &BTreeMap<OsString, OsString>,
     base: &Path,
+    launch: &mut Option<stdio::Launch>,
 ) -> Result<RunningService<RoleClient, Handler>> {
+    let credential = options.credentials.get(name);
+    let elicitation = options.elicitation.clone();
     static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
     let handler = Handler {
         server: name.into(),
@@ -774,37 +803,66 @@ async fn connect_one(
             cwd,
             env_vars,
         } => {
-            let mut process = tokio::process::Command::new(command);
-            process.args(args).env_clear().kill_on_drop(true);
-            // 搜索等可信 MCP 工具沿用 Core 的代理；其他变量仍须显式列入 envVars。
+            let mut vars = BTreeMap::new();
             for key in ["PATH"]
                 .into_iter()
                 .chain(areal_config::PROXY_ENV_VARS)
                 .chain(areal_config::TLS_ENV_VARS)
             {
-                if let Some(value) = env.get(std::ffi::OsStr::new(key)) {
-                    process.env(key, value);
+                if let Some(value) = env.get(std::ffi::OsStr::new(key)).and_then(|v| v.to_str()) {
+                    vars.insert(key.to_owned(), value.to_owned());
                 }
             }
-            for name in env_vars {
-                process.env(
-                    name,
-                    env.get(std::ffi::OsStr::new(name))
-                        .with_context(|| format!("missing MCP environment variable {name}"))?,
-                );
+            for key in env_vars {
+                let value = env
+                    .get(std::ffi::OsStr::new(key))
+                    .and_then(|v| v.to_str())
+                    .with_context(|| format!("missing MCP environment variable {key}"))?;
+                vars.insert(key.clone(), value.to_owned());
             }
+            let mut plugin_dirs = Vec::new();
             if let Some(p) = plugin {
-                process.envs(&p.env);
+                vars.extend(p.env.clone());
+                for key in ["PLUGIN_ROOT", "PLUGIN_DATA"] {
+                    if let Some(dir) = p.env.get(key) {
+                        plugin_dirs.push(dir.into());
+                    }
+                }
             }
-            process.current_dir(
-                cwd.as_ref()
-                    .map_or_else(|| base.to_owned(), |p| base.join(p)),
-            );
-            let (transport, _) = TokioChildProcess::builder(process)
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .with_context(|| format!("cannot start MCP {name}"))?;
-            handler.serve_with_lifecycle(transport, lifecycle()).await
+            let cwd = cwd
+                .as_ref()
+                .map_or_else(|| base.to_owned(), |p| base.join(p));
+            if let Some(launcher) = &options.stdio {
+                let runtime = launch.insert(stdio::Launch {
+                    launcher: launcher.clone(),
+                    command: StdioCommand {
+                        argv: std::iter::once(command.clone())
+                            .chain(args.iter().cloned())
+                            .collect(),
+                        cwd,
+                        env: vars,
+                        plugin_dirs,
+                    },
+                    process: None,
+                });
+                let io = runtime.start().await?;
+                handler
+                    .serve_with_lifecycle(tokio::io::split(io), lifecycle())
+                    .await
+            } else {
+                let mut process = tokio::process::Command::new(command);
+                process
+                    .args(args)
+                    .env_clear()
+                    .envs(vars)
+                    .current_dir(cwd)
+                    .kill_on_drop(true);
+                let (transport, _) = TokioChildProcess::builder(process)
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .with_context(|| format!("cannot start MCP {name}"))?;
+                handler.serve_with_lifecycle(transport, lifecycle()).await
+            }
         }
         TransportConfig::StreamableHttp {
             url,
@@ -1021,6 +1079,7 @@ async fn discover(
                 server: name.into(),
                 original_name: tool.name.into_owned(),
                 peer: service.peer().clone(),
+                local: None,
                 changed: service.service().changed.clone(),
                 timeout: config.call_timeout_ms.map(Duration::from_millis),
                 revoked: service.service().revoked.clone(),

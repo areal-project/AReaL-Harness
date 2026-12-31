@@ -25,6 +25,7 @@ pub struct McpServer {
     local_stdio: bool,
     info: Arc<ServerPeerInfo>,
     peer: Peer<RoleClient>,
+    pub(super) local: Option<Arc<stdio::Local>>,
     revoked: CancellationToken,
     timeout: Option<Duration>,
     auth_failed: Arc<AtomicBool>,
@@ -46,6 +47,7 @@ impl McpServer {
             local_stdio: service.service().local_stdio,
             info: service.peer_info().expect("initialized service").clone(),
             peer: service.peer().clone(),
+            local: None,
             revoked: service.service().revoked.clone(),
             timeout: timeout.map(Duration::from_millis),
             auth_failed: service.service().auth_failed.clone(),
@@ -115,8 +117,9 @@ impl McpServer {
             "MCP server does not advertise resources"
         );
         ensure!(!self.is_revoked(), "MCP connection generation revoked");
+        let lease = stdio::lease(&self.local, &cancel).await?;
         mrtr::RequestChannel {
-            peer: &self.peer,
+            peer: lease.as_ref().map_or(&self.peer, stdio::Lease::peer),
             server: &self.name,
             generation: self.generation,
             revoked: &self.revoked,
@@ -190,8 +193,9 @@ impl McpServer {
         let request = ClientRequest::ReadResourceRequest(ReadResourceRequest::new(
             ReadResourceRequestParams::new(uri),
         ));
+        let lease = stdio::lease(&self.local, &cancel).await?;
         match (mrtr::RequestChannel {
-            peer: &self.peer,
+            peer: lease.as_ref().map_or(&self.peer, stdio::Lease::peer),
             server: &self.name,
             generation: self.generation,
             revoked: &self.revoked,
