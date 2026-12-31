@@ -241,7 +241,7 @@ sdk-test: ## 编译两套 SDK 并验证 Runtime 与插件行为
 integration-boundaries: ## 检查独立构建、发行与产品代码不依赖可选平台适配器
 	python3 scripts/check-integration-boundaries.py
 
-launcher-test: $(CORE_BUILD_DEP) ## 构建后验证真实 Rust launcher；缺二进制必须失败
+launcher-test: $(CORE_BUILD_DEP) ## 构建后验证独立前台端点；缺二进制必须失败
 	python3 -m unittest discover -s scripts/launcher-tests
 
 script-test: host-release-soak-test host-canary-sweep-test verify-scripts-test integration-boundaries check-public-hygiene ## 无需产品二进制的脚本、perf 与文档离线回归
@@ -351,15 +351,15 @@ smoke: $(CORE_BUILD_DEP) ## 构建后验证 TUI、HTTP/SSE、持久化、强杀�
 	node scripts/trajectory-semantics-smoke.mjs
 
 server: ## 构建并启动 Core；读取用户 TOML、环境变量和显式 ARGS
-	cargo run --locked -p areal-cli -- app-server $(ARGS)
+	cargo run --locked -p areal-cli -- serve $(ARGS)
 
 tui: ## 启动本地 Core + Runtime + TUI；--endpoint/--remote 连接已有服务
 	python3 scripts/prepare-runtime-shell.py --profile debug
 	cargo build --locked -p areal-runtime -p areal-runtime-fs -p areal-runtime-exec-native -p areal-cli
 	cargo run --locked -p areal-cli -- $(ARGS)
 
-schemas: ## 使用 codex-cli 0.145.0 重新生成协议 schema
-	node scripts/generate-schemas.mjs
+schemas: desktop-schemas ## 从 Rust 类型生成桌面协议并验证 Host 契约
+	$(MAKE) host-protocol-static
 
 docs: ## 生成 Rust API 文档至 target/doc
 	cargo doc --locked --workspace --no-deps
