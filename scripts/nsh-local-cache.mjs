@@ -35,7 +35,6 @@ export function layerKeys(root, paths, inputs) {
         "upstream",
         "clients/nsh/ext",
         "clients/nsh/patches",
-        "clients/nsh/scripts",
       ) ||
       ([
         "rust-toolchain.toml",
@@ -45,7 +44,13 @@ export function layerKeys(root, paths, inputs) {
         "nsh.lock",
       ].includes(path.slice("clients/nsh/".length)) &&
         path.startsWith("clients/nsh/")) ||
-      path === "scripts/nsh-pack-cargo.py" ||
+      [
+        "clients/nsh/scripts/nsh.sh",
+        "clients/nsh/scripts/nsh-cargo",
+        "clients/nsh/scripts/nsh_patch.py",
+        "clients/nsh/scripts/nsh_test_cache.py",
+        "scripts/nsh-pack-cargo.py",
+      ].includes(path) ||
       path === inputs.icon
     )
       targets.push(shell);
@@ -105,21 +110,15 @@ export function layerKeys(root, paths, inputs) {
     const row = [path, stat.mode, sha(fs.readFileSync(file))];
     for (const target of targets) target.push(row);
   }
-  const {
-    arch,
-    cli,
-    rust,
-    nativeRust,
-    flags,
-    identity,
-    lsEnv,
-    browser: pins,
-    revision,
-    host,
-  } = inputs;
+  const { arch, cli, rust, nativeRust, flags, identity, browser: pins, host } = inputs;
   return {
-    "nsh-shell": hash([shell, arch, cli, nativeRust, flags, lsEnv]),
-    "areal-core": hash([core, arch, rust, flags, identity, revision, host]),
+    // lsEnv is only written into Contents/Info.plist inside sealApp() on the staged copy.
+    "nsh-shell": hash([shell, arch, cli, nativeRust, flags]),
+    // core/server/build.rs embeds AREAL_BUILD_REVISION in bin/areal (read by areal build-info and
+    // core/server/src/telemetry.rs). Cache areal-core by content inputs without git HEAD so 0-Rust
+    // commits hit cache while preserving the compiled manifest.json sourceRevision honestly;
+    // sealApp()/verify() record and verify coreSourceRevision + coreInputHash in build-provenance.json.
+    "areal-core": hash([core, arch, rust, flags, identity, host]),
     "areal-browser": hash([browser, pins, inputs.bundled && [identity, arch, rust, flags]]),
   };
 }

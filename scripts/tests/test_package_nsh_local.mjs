@@ -13,6 +13,19 @@ import {
   stageLongbridge,
   withLock,
 } from "../nsh-local-cache.mjs";
+import {
+  CORE_PROFILE as FAST_PACK_CORE_PROFILE,
+  applyReleaseLocalStripDefaults,
+  coreBuildRecipe,
+} from "../nsh-fast-pack.mjs";
+import {
+  CORE_PROFILE as RESOURCES_CORE_PROFILE,
+  buildResources,
+  bundledInputs,
+  coreBuildEnv,
+  defaultCoreTargetDir,
+} from "../nsh-pack-resources.mjs";
+import { sealApp, verify as verifyApp } from "../package-nsh-local.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const script = "scripts/package-nsh-local.mjs";
@@ -247,9 +260,276 @@ test("source bytes invalidate only dependent layers", (t) => {
     assert.deepEqual(changed(keys()), expected[i], path);
     put(path);
   }
-  assert.deepEqual(changed(keys({ lsEnv: { AREAL_SWARM_V1: "1" } })), shell);
+  assert.deepEqual(changed(keys({ lsEnv: { AREAL_SWARM_V1: "1" } })), []);
   assert.deepEqual(changed(keys({ browser: "different pins" })), ["areal-browser"]);
   assert.deepEqual(changed(keys({ cli: "different binary" })), shell);
+});
+
+test("nsh-shell hashes only packaging runtime scripts and ignores lsEnv toggles", (t) => {
+  const { cwd, put } = fixture(t);
+  const packagingScripts = [
+    "clients/nsh/scripts/nsh.sh",
+    "clients/nsh/scripts/nsh-cargo",
+    "clients/nsh/scripts/nsh_patch.py",
+    "clients/nsh/scripts/nsh_test_cache.py",
+    "scripts/nsh-pack-cargo.py",
+  ];
+  const unrelatedScripts = [
+    "clients/nsh/scripts/check-ui-copy.mjs",
+    "clients/nsh/scripts/check-ui-copy.test.mjs",
+    "clients/nsh/scripts/smoke.sh",
+    "clients/nsh/scripts/dev-with-isolated-host.mjs",
+  ];
+  const paths = [...packagingScripts, ...unrelatedScripts];
+  for (const path of paths) put(path);
+  const keys = (extra = {}) => layerKeys(cwd, paths, { lsEnv: {}, ...extra });
+  const base = keys();
+  const changed = (next) => Object.keys(base).filter((name) => base[name] !== next[name]);
+  for (const path of unrelatedScripts) {
+    put(path, "modified-unrelated");
+    assert.deepEqual(changed(keys()), [], path);
+    put(path);
+  }
+  for (const path of packagingScripts) {
+    put(path, "modified-packaging");
+    assert.deepEqual(changed(keys()), ["nsh-shell"], path);
+    put(path);
+  }
+  assert.deepEqual(changed(keys({ lsEnv: { AREAL_SWARM_V1: "1" } })), []);
+  assert.deepEqual(changed(keys({ lsEnv: { AREAL_SWARM_V1: "1", CUSTOM_FLAG: "yes" } })), []);
+});
+
+if (process.platform === "darwin")
+  test("sealApp applies lsEnv only to staged copy and rejects cached raw.app with LSEnvironment", (t) => {
+    const { cwd, raw, put } = fixture(t);
+    const cached = join(cwd, raw);
+    put(join(raw, resources, "areal-core/bin/areal"));
+    put(
+      join(raw, resources, "areal-core/manifest.json"),
+      JSON.stringify({ sourceRevision: revision }),
+    );
+    const stageSwarm = join(cwd, "stage-swarm.app");
+    cloneTree(cached, stageSwarm);
+    sealApp(stageSwarm, { revision, "skip-browser": true }, { AREAL_SWARM_V1: "1" });
+    verifyApp(stageSwarm, revision);
+    assert.match(fs.readFileSync(join(stageSwarm, plist), "utf8"), /<key>LSEnvironment<\/key>/);
+    assert.match(fs.readFileSync(join(stageSwarm, plist), "utf8"), /AREAL_SWARM_V1/);
+    assert.doesNotMatch(fs.readFileSync(join(cached, plist), "utf8"), /LSEnvironment/);
+
+    const stagePlain = join(cwd, "stage-plain.app");
+    cloneTree(cached, stagePlain);
+    sealApp(stagePlain, { revision, "skip-browser": true }, {});
+    verifyApp(stagePlain, revision);
+    assert.doesNotMatch(fs.readFileSync(join(stagePlain, plist), "utf8"), /LSEnvironment/);
+
+    const polluted = join(cwd, "stage-polluted.app");
+    cloneTree(cached, polluted);
+    fs.writeFileSync(
+      join(polluted, plist),
+      fs
+        .readFileSync(join(polluted, plist), "utf8")
+        .replace("</dict>", "<key>LSEnvironment</key><dict/></dict>"),
+    );
+    assert.throws(
+      () => sealApp(polluted, { revision, "skip-browser": true }, {}),
+      /cached raw\.app must not contain LSEnvironment/,
+    );
+  });
+
+test("areal-core cache key ignores non-Core git HEAD churn and preserves fail-closed provenance", (t) => {
+  const { cwd, raw, put, assemble } = fixture(t);
+  const paths = ["core/demo.rs", "clients/nsh/features/demo.tsx"];
+  for (const path of paths) put(path);
+  const revA = "a".repeat(40);
+  const revB = "b".repeat(40);
+  const inputHash = "1".repeat(64);
+  const keysA = layerKeys(cwd, paths, { revision: revA, host: "pin" });
+  const keysB = layerKeys(cwd, paths, { revision: revB, host: "pin" });
+  assert.deepEqual(keysA, keysB);
+
+  // Assemble mode (non-build) still rejects mismatched Core sourceRevision.
+  put("core/manifest.json", JSON.stringify({ sourceRevision: revA }));
+  assemble(/Core revision mismatch/, "--skip-browser", "--revision", revB);
+
+  // Fast-pack sealApp allows cached v2 Core from revA on 0-Rust commit revB while preserving honest provenance.
+  const app = join(cwd, "fast-pack-reused.app");
+  cloneTree(join(cwd, raw), app);
+  const arealPath = put(join("fast-pack-reused.app", resources, "areal-core/bin/areal"));
+  const coreManifest = {
+    manifestVersion: 2,
+    sourceRevision: revA,
+    workingTree: false,
+    coreBuild: {
+      sourceRevision: revA,
+      workingTree: "false",
+      inputHash,
+      apiVersion: "areal.core.v1",
+      stateVersion: 14,
+    },
+    files: { "bin/areal": sha(arealPath) },
+  };
+  const coreManifestPath = put(
+    join("fast-pack-reused.app", resources, "areal-core/manifest.json"),
+    JSON.stringify(coreManifest),
+  );
+  sealApp(app, { revision: revB, "skip-browser": true }, {});
+  assert.equal(verifyApp(app, revB), revB);
+  assert.throws(() => verifyApp(app, revA), /revision mismatch/);
+  const provenancePath = join(app, resources, "build-provenance.json");
+  const provenance = JSON.parse(fs.readFileSync(provenancePath, "utf8"));
+  assert.equal(provenance.sourceRevision, revB);
+  assert.equal(provenance.coreSourceRevision, revA);
+  assert.equal(provenance.coreInputHash, inputHash);
+  // Cached areal-core/manifest.json keeps its compiled revA honestly.
+  assert.equal(JSON.parse(fs.readFileSync(coreManifestPath, "utf8")).sourceRevision, revA);
+
+  // Tampering cached provenance must fail closed.
+  fs.writeFileSync(
+    provenancePath,
+    JSON.stringify({ ...provenance, coreInputHash: "2".repeat(64) }),
+  );
+  assert.throws(() => verifyApp(app, revB), /invalid cached Core provenance/);
+  fs.writeFileSync(
+    provenancePath,
+    JSON.stringify({ ...provenance, coreSourceRevision: "c".repeat(40) }),
+  );
+  assert.throws(() => verifyApp(app, revB), /Core revision mismatch/);
+  const { coreSourceRevision: _dropped, ...dangling } = provenance;
+  fs.writeFileSync(provenancePath, JSON.stringify(dangling));
+  assert.throws(() => verifyApp(app, revB), /missing Core sourceRevision/);
+});
+
+test("fast-pack uses release-local profile, AMFI STRIP=none defaults, and shared CARGO_TARGET_DIR", async (t) => {
+  assert.equal(FAST_PACK_CORE_PROFILE, "release-local");
+  assert.equal(RESOURCES_CORE_PROFILE, "release-local");
+
+  const stripped = applyReleaseLocalStripDefaults({});
+  assert.equal(stripped.CARGO_PROFILE_RELEASE_LOCAL_STRIP, "none");
+  assert.equal(stripped.CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP, "none");
+  const customStrip = applyReleaseLocalStripDefaults({
+    CARGO_PROFILE_RELEASE_LOCAL_STRIP: "debuginfo",
+    CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP: "symbols",
+  });
+  assert.equal(customStrip.CARGO_PROFILE_RELEASE_LOCAL_STRIP, "debuginfo");
+  assert.equal(customStrip.CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP, "symbols");
+
+  const recipe = JSON.parse(coreBuildRecipe(applyReleaseLocalStripDefaults({ ...process.env })));
+  assert.equal(recipe.profile, "release-local");
+  assert.equal(recipe.flags.CARGO_PROFILE_RELEASE_LOCAL_STRIP, "none");
+  assert.equal(recipe.flags.CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP, "none");
+
+  const { cwd } = fixture(t);
+  const fakeHome = join(cwd, "home");
+  assert.equal(defaultCoreTargetDir({}, fakeHome), resolve(join(fakeHome, ".cargo/targets")));
+  assert.equal(
+    defaultCoreTargetDir({ CARGO_HOME: join(cwd, "cargo-home") }, fakeHome),
+    resolve(join(cwd, "cargo-home/targets")),
+  );
+
+  // Unset CARGO_TARGET_DIR defaults to ${CARGO_HOME:-$HOME/.cargo}/targets without mutating caller env
+  // and preserves sccache variables.
+  const callerEnv = {
+    CARGO_HOME: join(cwd, "cargo-home"),
+    RUSTC_WRAPPER: "/opt/homebrew/bin/sccache",
+    SCCACHE_DIR: join(cwd, "sccache"),
+    SCCACHE_CACHE_SIZE: "20G",
+    AREAL_ENABLE_SCCACHE: "1",
+  };
+  const resolvedDefault = coreBuildEnv(callerEnv, fakeHome);
+  assert.equal(callerEnv.CARGO_TARGET_DIR, undefined);
+  assert.equal(resolvedDefault.CARGO_TARGET_DIR, resolve(join(cwd, "cargo-home/targets")));
+  assert.equal(resolvedDefault.RUSTC_WRAPPER, "/opt/homebrew/bin/sccache");
+  assert.equal(resolvedDefault.SCCACHE_DIR, join(cwd, "sccache"));
+  assert.equal(resolvedDefault.SCCACHE_CACHE_SIZE, "20G");
+  assert.equal(resolvedDefault.AREAL_ENABLE_SCCACHE, "1");
+  assert.equal(resolvedDefault.CARGO_PROFILE_RELEASE_LOCAL_STRIP, "none");
+  assert.equal(resolvedDefault.CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP, "none");
+
+  // Explicit caller CARGO_TARGET_DIR override is respected.
+  const explicitTarget = join(cwd, "explicit-target");
+  const resolvedExplicit = coreBuildEnv(
+    { ...callerEnv, CARGO_TARGET_DIR: explicitTarget },
+    fakeHome,
+  );
+  assert.equal(resolvedExplicit.CARGO_TARGET_DIR, resolve(explicitTarget));
+
+  // Verify buildResources runs release-local (not make release) with shared target dir and target-dir alignment.
+  const calls = [];
+  const stage = join(cwd, "stage");
+  const res = join(cwd, "res");
+  fs.mkdirSync(stage, { recursive: true });
+  fs.mkdirSync(res, { recursive: true });
+  await buildResources({
+    env: callerEnv,
+    args: { "skip-browser": true },
+    stage,
+    res,
+    materialize: async (layer, build) => {
+      assert.equal(layer, "areal-core");
+      await build(join(res, "areal-core"));
+    },
+    options: { bundled: false },
+    digests: {},
+    keys: () => ({}),
+    run: (runEnv, cmd, ...argv) => {
+      calls.push({ runEnv, cmd, argv });
+    },
+  });
+  assert.equal(calls.length, 3);
+  const expectedTarget = resolve(join(cwd, "cargo-home/targets"));
+  assert.equal(calls[0].cmd, "python3");
+  assert.deepEqual(calls[0].argv, [
+    "scripts/prepare-runtime-shell.py",
+    "--profile",
+    "release-local",
+    "--target-dir",
+    expectedTarget,
+  ]);
+  assert.equal(calls[0].runEnv.CARGO_TARGET_DIR, expectedTarget);
+  assert.equal(calls[1].cmd, "python3");
+  assert.deepEqual(calls[1].argv, [
+    "scripts/local-cargo.py",
+    "build",
+    "--locked",
+    "--profile",
+    "release-local",
+    "-p",
+    "areal-cli",
+    "-p",
+    "areal-runtime",
+    "-p",
+    "areal-runtime-fs",
+    "--timings",
+  ]);
+  assert.equal(calls[1].runEnv.CARGO_TARGET_DIR, expectedTarget);
+  assert.equal(calls[1].runEnv.RUSTC_WRAPPER, "/opt/homebrew/bin/sccache");
+  assert.equal(calls[1].runEnv.CARGO_PROFILE_RELEASE_LOCAL_STRIP, "none");
+  assert.equal(calls[1].runEnv.CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP, "none");
+  assert.equal(calls[2].cmd, "python3");
+  assert.deepEqual(calls[2].argv, [
+    "scripts/package.py",
+    "--profile",
+    "release-local",
+    "--target-dir",
+    expectedTarget,
+    "--unsigned-local",
+    "--output",
+    join(res, "areal-core"),
+  ]);
+
+  // Verify bundledInputs reads <targetDir>/release-local/areal-browser-worker when playwright-core is installed.
+  if (fs.existsSync(join(root, "packages/browser-automation/node_modules/playwright-core"))) {
+    const workerTarget = join(cwd, "worker-target");
+    const workerBin = join(workerTarget, "release-local/areal-browser-worker");
+    fs.mkdirSync(dirname(workerBin), { recursive: true });
+    fs.writeFileSync(workerBin, "worker-bytes-v1");
+    const before = bundledInputs(workerTarget, "release-local");
+    assert.equal(before.runtime, sha(workerBin));
+    fs.writeFileSync(workerBin, "worker-bytes-v2");
+    const after = bundledInputs(workerTarget, "release-local");
+    assert.equal(after.runtime, sha(workerBin));
+    assert.notEqual(before.runtime, after.runtime);
+  }
 });
 
 test("only bundled browser keys track worker dependencies, build settings and signing inputs", (t) => {

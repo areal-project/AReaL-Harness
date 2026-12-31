@@ -353,6 +353,11 @@ def main():
     parser.add_argument(
         "--profile", choices=("debug", "release", "release-local"), default="release"
     )
+    parser.add_argument(
+        "--target-dir",
+        type=Path,
+        help="Cargo target directory containing <profile>/ binaries (defaults to <repo>/target)",
+    )
     parser.add_argument("--output", type=Path)
     parser.add_argument("--check-inputs", action="store_true")
     parser.add_argument(
@@ -396,18 +401,23 @@ def main():
     names = ["areal", "areal-runtime", "areal-runtime-fs"]
     if platform.system() == "Linux":
         names.append("areal-runtime-reaper")
-    source = root / "target" / args.profile
+    target_root = (
+        (args.target_dir if args.target_dir.is_absolute() else root / args.target_dir).resolve()
+        if args.target_dir is not None
+        else (root / "target")
+    )
+    source = target_root / args.profile
     for name in names:
         if not (source / name).is_file():
             parser.error(f"missing {name}; build the selected Cargo profile first")
     runtime_digest = None
-    if runtime_dir and (public_key or args.profile == "release"):
+    if runtime_dir and (public_key or args.profile in ("release", "release-local")):
         if not public_key or target_platform != "darwin/arm64":
             parser.error("Browser runtime requires a pinned darwin/arm64 Host and public key")
         runtime_digest = check_browser_runtime(source / "areal", runtime_dir, public_key)
     elif (
         not runtime_dir
-        and args.profile == "release"
+        and args.profile in ("release", "release-local")
         and target_platform == "darwin/arm64"
         and os.environ.get("AREAL_BROWSER_RUNTIME_PIN")
     ):

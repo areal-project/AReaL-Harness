@@ -147,8 +147,38 @@ export function verify(app, revision) {
   assert.deepEqual(info.sha256, actual.sha256, "sha256 mismatch");
   assert.deepEqual(actual.links, info.links, "link mismatch");
   const core = read(join(res, "areal-core/manifest.json"));
-  if (core.sourceRevision)
+  if (core.manifestVersion === 2) {
+    assert(
+      typeof core.sourceRevision === "string" &&
+        /^[a-f0-9]{7,40}$/.test(core.sourceRevision) &&
+        core.coreBuild &&
+        core.coreBuild.sourceRevision === core.sourceRevision &&
+        typeof core.coreBuild.inputHash === "string" &&
+        /^[a-f0-9]{64}$/.test(core.coreBuild.inputHash) &&
+        (core.coreBuild.workingTree === "true" || core.coreBuild.workingTree === "false") &&
+        (core.coreBuild.workingTree === "true") === core.workingTree,
+      "Core build identity mismatch",
+    );
+  }
+  if (info.coreInputHash !== undefined)
+    assert(info.coreSourceRevision !== undefined, "missing Core sourceRevision");
+  if (info.coreSourceRevision !== undefined) {
+    assert(
+      typeof info.coreSourceRevision === "string" &&
+        /^[a-f0-9]{7,40}$/.test(info.coreSourceRevision),
+      "invalid Core revision",
+    );
+    assert(
+      core.manifestVersion === 2 &&
+        typeof core.coreBuild?.inputHash === "string" &&
+        /^[a-f0-9]{64}$/.test(core.coreBuild.inputHash) &&
+        info.coreInputHash === core.coreBuild.inputHash,
+      "invalid cached Core provenance",
+    );
+    assert.equal(core.sourceRevision, info.coreSourceRevision, "Core revision mismatch");
+  } else if (core.sourceRevision) {
     assert.equal(core.sourceRevision, info.sourceRevision, "Core revision mismatch");
+  }
   for (const [name, hash] of Object.entries(core.files ?? {}))
     assert.equal(actual.files[resources + "areal-core/" + name], hash, "Core mismatch: " + name);
   const browser = join(res, "areal-browser");
@@ -215,20 +245,44 @@ function assembleInputs(args, app) {
   }
 }
 
-function sealApp(app, args, lsEnv) {
+export function sealApp(app, args, lsEnv) {
   const identity = args["sign-identity"];
   assert(!fs.existsSync(join(app, seal)), "expected unsigned raw app");
   const metadata = { sourceRevision: args.revision, executable, signed: !!identity };
   if (lsEnv) {
     plist(app, true);
+    const infoPlist = join(app, "Contents/Info.plist");
+    assert(
+      !fs.readFileSync(infoPlist, "utf8").includes("<key>LSEnvironment</key>"),
+      "cached raw.app must not contain LSEnvironment",
+    );
     if (Object.keys(lsEnv).length)
       run("/usr/bin/plutil", [
         "-replace",
         "LSEnvironment",
         "-json",
         JSON.stringify(lsEnv),
-        join(app, "Contents/Info.plist"),
+        infoPlist,
       ]);
+    const core = read(join(app, resources, "areal-core/manifest.json"));
+    // core/server/build.rs compiles AREAL_BUILD_REVISION into bin/areal (surfaced by `areal build-info`).
+    // Preserve areal-core/manifest.json's compiled sourceRevision honestly and record cached Core provenance
+    // in build-provenance.json when reusing a content-addressed Core across non-Core commits.
+    if (core.sourceRevision && core.sourceRevision !== args.revision) {
+      assert(
+        core.manifestVersion === 2 &&
+          typeof core.sourceRevision === "string" &&
+          /^[a-f0-9]{7,40}$/.test(core.sourceRevision) &&
+          core.coreBuild?.sourceRevision === core.sourceRevision &&
+          typeof core.coreBuild?.inputHash === "string" &&
+          /^[a-f0-9]{64}$/.test(core.coreBuild.inputHash) &&
+          (core.coreBuild.workingTree === "true" || core.coreBuild.workingTree === "false") &&
+          (core.coreBuild.workingTree === "true") === core.workingTree,
+        "invalid cached Core provenance",
+      );
+      metadata.coreSourceRevision = core.sourceRevision;
+      metadata.coreInputHash = core.coreBuild.inputHash;
+    }
     if (!args["skip-browser"])
       metadata.browserRuntimeMode = args["bundle-browser"] ? "bundled" : "external";
   }

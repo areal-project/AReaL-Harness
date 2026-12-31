@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -766,6 +767,104 @@ class ReleaseTests(unittest.TestCase):
                     if fail_at == 1:
                         self.assertNotIn("--sign", calls[0])
                     self.assertFalse((destination / "manifest.json").exists())
+
+    def test_release_local_target_dir_and_browser_runtime_pin_check(self):
+        repository = self.root / "repository-local"
+        repository.mkdir(parents=True)
+        shared_target = self.root / "shared-targets"
+        source = shared_target / "release-local"
+        source.mkdir(parents=True)
+        (repository / "LICENSE").write_text("fixture license")
+        (repository / "schemas").mkdir()
+        (repository / "schemas/areal-core-v1.json").write_text(
+            json.dumps({"apiVersion": "fixture-api-v1"})
+        )
+        (repository / "core/engine/src").mkdir(parents=True)
+        (repository / "core/engine/src/store.rs").write_text(
+            "pub(crate) const STATE_VERSION: u32 = 42;\n"
+        )
+        pin_cfg = package.load_browser_runtime_config(ROOT)
+        pin = pin_cfg["pin"]
+        for name in ["areal", "areal-runtime", "areal-runtime-fs"]:
+            payload = b"binary:" + pin.encode() if name == "areal" else b"artifact:" + name.encode()
+            (source / name).write_bytes(payload)
+        # Put private shell inside shared_target/release-local/shells (not repo/target).
+        shells_dir = self.private_shell(repository)
+        shutil.copytree(shells_dir, source / "shells")
+        shutil.rmtree(repository / "target")
+
+        def metadata(command, **kwargs):
+            if command[-1] == "build-info":
+                return json.dumps(
+                    {
+                        "sourceRevision": "a" * 40,
+                        "workingTree": "false",
+                        "inputHash": hashlib.sha256(b"").hexdigest(),
+                        "apiVersion": "fixture-api-v1",
+                        "stateVersion": 42,
+                    }
+                )
+            if command[-1] == "--version":
+                return "areal 0.1.45\n"
+            result = "a" * 40 + "\n" if command[1] == "rev-parse" else ""
+            return result if kwargs.get("text") else result.encode()
+
+        destination = self.root.resolve() / "package-release-local"
+        with (
+            patch.dict(os.environ, {"AREAL_BROWSER_RUNTIME_PIN": pin}, clear=False),
+            patch.object(package, "__file__", str(repository / "scripts/package.py")),
+            patch.object(package.platform, "system", return_value="Darwin"),
+            patch.object(package.platform, "machine", return_value="arm64"),
+            patch.object(package.subprocess, "check_output", side_effect=metadata),
+            patch.object(
+                sys,
+                "argv",
+                [
+                    "package.py",
+                    "--profile",
+                    "release-local",
+                    "--target-dir",
+                    str(shared_target),
+                    "--unsigned-local",
+                    "--output",
+                    str(destination),
+                ],
+            ),
+            redirect_stdout(io.StringIO()),
+        ):
+            package.main()
+        manifest = json.loads((destination / "manifest.json").read_text())
+        self.assertEqual(manifest["profile"], "release-local")
+        self.assertEqual(manifest["browserRuntimeDescriptorSha256"], pin_cfg["descriptorSha256"])
+
+        # Missing pin in release-local binary must fail closed when AREAL_BROWSER_RUNTIME_PIN is set.
+        (source / "areal").write_bytes(b"binary-without-pin")
+        bad_dest = self.root.resolve() / "package-release-local-bad"
+        with (
+            patch.dict(os.environ, {"AREAL_BROWSER_RUNTIME_PIN": pin}, clear=False),
+            patch.object(package, "__file__", str(repository / "scripts/package.py")),
+            patch.object(package.platform, "system", return_value="Darwin"),
+            patch.object(package.platform, "machine", return_value="arm64"),
+            patch.object(package.subprocess, "check_output", side_effect=metadata),
+            patch.object(
+                sys,
+                "argv",
+                [
+                    "package.py",
+                    "--profile",
+                    "release-local",
+                    "--target-dir",
+                    str(shared_target),
+                    "--unsigned-local",
+                    "--output",
+                    str(bad_dest),
+                ],
+            ),
+            redirect_stdout(io.StringIO()),
+        ):
+            with self.assertRaisesRegex(ValueError, "Rebuild Host"):
+                package.main()
+        self.assertFalse(bad_dest.exists())
 
     def test_cli_signing_requires_all_secrets_and_releases_keychain_before_smoke(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
