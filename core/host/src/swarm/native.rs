@@ -169,8 +169,13 @@ impl Bus {
             .ok_or_else(|| err(UNAVAILABLE))?
             .registration
             .clone();
-        let (source_root, head) =
-            areal_engine::Engine::worktree_source(&registration.workspace).await?;
+        let checkout = areal_engine::Engine::worktree_source(&registration.workspace).await;
+        // An unborn branch, corrupt repository or unavailable Git must not silently share a checkout.
+        let non_git = checkout.is_err()
+            && super::super::workspace_ops::worktree_options(registration.workspace.clone(), None)
+                .await?["worktrees"]
+                .as_array()
+                .is_some_and(Vec::is_empty);
         self.store.require_open(id)?;
         self.check_target(host, id, COORD, execution)?;
         ensure!(
@@ -180,21 +185,63 @@ impl Bus {
                 .is_some_and(|slot| slot.registration == registration),
             err("TARGET_CHANGED")
         );
+        if non_git {
+            return Err(wire::error("CAPABILITY_UNAVAILABLE", GIT_REQUIRED));
+        }
+        let (source_root, head) = checkout?;
         Ok(json!({"mode":"worktree","sourceRoot":source_root,"ref":head}))
     }
-    pub async fn spawn(&self, host: &Rc<Host>, id: &str, p: &Value) -> Result<Value> {
+    pub async fn spawn(
+        &self,
+        host: &Rc<Host>,
+        id: &str,
+        p: &Value,
+        default_writer: bool,
+    ) -> Result<Value> {
         let _guard = self.enter(id)?;
         let name = text(p, "name")?;
+        let checkout = if p["workspaceMode"] == "worktree" {
+            match self.coordinator_checkout(host, id).await {
+                Ok(checkout) => Some(checkout),
+                Err(e)
+                    if default_writer
+                        && e.downcast_ref::<wire::Error>()
+                            .is_some_and(|e| e.message == GIT_REQUIRED) =>
+                {
+                    None
+                }
+                Err(e) => return Err(e),
+            }
+        } else {
+            None
+        };
         let state = self.snapshot(id, false)?;
         ensure!(
             state["members"].as_array().unwrap().len() < 16 && name != "user",
             err(INVALID)
         );
         let logical = text(&state, "logicalProjectId")?;
-        let worktree = p["workspaceMode"] == "worktree";
+        let root = if checkout.is_some() {
+            self.store
+                .0
+                .query_row(
+                    "SELECT logical_project_id FROM worktrees WHERE execution_project_id=?",
+                    [logical],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+        } else {
+            None
+        };
+        let logical = root.as_deref().unwrap_or(logical);
+        let mode = if checkout.is_some() {
+            "worktree"
+        } else {
+            "inherit"
+        };
         let request = uid();
         let ro = p["readOnly"] == true;
-        let changed=self.store.0.execute("INSERT INTO swarm_members(swarm_id,member_id,role,brief_md,logical_project_id,execution_project_id,store_binding,workspace_mode,context_mode,worktree_request_id,read_only,state,desired_model_json,created_at_ms,updated_at_ms) SELECT swarm_id,?,?,?,logical_project_id,logical_project_id,store_binding,?,?,?,?,'starting',?,?,? FROM swarms WHERE swarm_id=? ON CONFLICT(swarm_id,member_id) DO NOTHING",params![name,text(p,"role")?,text(p,"brief")?,text(p,"workspaceMode")?,text(p,"contextMode")?,worktree.then_some(&request),ro,p.get("model").map(Value::to_string),now(),now(),id])?;
+        let changed=self.store.0.execute("INSERT INTO swarm_members(swarm_id,member_id,role,brief_md,logical_project_id,execution_project_id,store_binding,workspace_mode,context_mode,worktree_request_id,read_only,state,desired_model_json,created_at_ms,updated_at_ms) SELECT swarm_id,?,?,?,?,logical_project_id,store_binding,?,?,?,?,'starting',?,?,? FROM swarms WHERE swarm_id=? ON CONFLICT(swarm_id,member_id) DO NOTHING",params![name,text(p,"role")?,text(p,"brief")?,logical,mode,text(p,"contextMode")?,checkout.as_ref().map(|_|&request),ro,p.get("model").map(Value::to_string),now(),now(),id])?;
         ensure!(changed == 1, err("MEMBER_EXISTS"));
         self.member_changed(id, name)?;
         let created = async {
@@ -202,8 +249,7 @@ impl Bus {
                 "requestId":request, "options":{"readOnly":ro,"automaticSessionName":false},
                 "model":p["model"]
             }));
-            let thread = if worktree {
-                let checkout=self.coordinator_checkout(host,id).await?;
+            let thread = if let Some(checkout) = checkout {
                 let target = worktree_catalog::prepare_thread_target(
                     host,"host",logical,json!({"requestId":request,"worktree":checkout})
                 ).await?;

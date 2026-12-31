@@ -79,6 +79,7 @@ pub(super) use lifecycle::{disconnected, invalidate, rebind};
 use native::MemberRuntimeAdapter;
 use store::{Store, now, uid};
 const COORD: &str = "coordinator";
+const GIT_REQUIRED: &str = "Git repository required for worktree isolation";
 const INVALID: &str = "INVALID_PARAMS";
 const UNAVAILABLE: &str = "CORE_UNAVAILABLE";
 const RPC_LIMIT: usize = 768 * 1024;
@@ -173,11 +174,19 @@ impl Host {
             self.admission()?;
         }
         let bus = self.swarm_bus()?;
-        let result = Box::pin(bus.dispatch(self, feed, method, p, None))
+        let result = Box::pin(bus.dispatch(self, feed, method, p, None, false))
             .await
             .map_err(|e| {
-                e.downcast_ref::<wire::Error>()
-                    .map_or_else(|| err(UNAVAILABLE), |error| err(error.code))
+                e.downcast_ref::<wire::Error>().map_or_else(
+                    || err(UNAVAILABLE),
+                    |error| {
+                        if error.message == GIT_REQUIRED {
+                            wire::error(error.code, GIT_REQUIRED)
+                        } else {
+                            err(error.code)
+                        }
+                    },
+                )
             })?;
         payload::sanitize_and_bound_swarm_payload(result, false)
     }
@@ -292,6 +301,7 @@ impl Bus {
         method: &str,
         p: &Value,
         caller: Option<&str>,
+        default_writer: bool,
     ) -> Result<Value> {
         if method == "swarm.unsubscribe" {
             return Ok(self
@@ -352,7 +362,7 @@ impl Bus {
                 self.fire(host, id, resolved.as_deref())?;
                 Ok(result)
             }
-            "swarm.member.spawn" => self.spawn(host, id, p).await,
+            "swarm.member.spawn" => self.spawn(host, id, p, default_writer).await,
             "swarm.member.send" => {
                 self.store.validate_ask(id, p, Some(name))?;
                 let mut msg = text(p, "text")?.to_owned();
@@ -496,7 +506,10 @@ pub(super) async fn callback(
             else {
                 return Err(e);
             };
-            (false, json!({"error":{"code":error.code}}))
+            (
+                false,
+                json!({"error":compact(json!({"code":error.code,"message":(error.message == GIT_REQUIRED).then_some(GIT_REQUIRED)}))}),
+            )
         }
     };
     Ok(
@@ -514,9 +527,11 @@ async fn run_tool(
 ) -> Result<Value> {
     let tool = text(p, "tool")?;
     let mut args = p["arguments"].clone();
+    let spawn = tool == "swarm_manage" && args["action"] == "spawn";
+    let default_writer = spawn && payload::spawn_defaults(&mut args);
     payload::validate(tool, &args)?;
     b.store.require_open(id)?;
-    let result = if tool == "swarm_wait" {
+    let mut result = if tool == "swarm_wait" {
         b.arm(id, name, &args)?
     } else {
         let rpc = match tool {
@@ -545,8 +560,32 @@ async fn run_tool(
             _ => return Err(err("FORBIDDEN")),
         };
         args["swarmId"] = json!(id);
-        Box::pin(b.dispatch(host, &Feed::default(), rpc, &args, Some(name))).await?
+        Box::pin(b.dispatch(
+            host,
+            &Feed::default(),
+            rpc,
+            &args,
+            Some(name),
+            default_writer,
+        ))
+        .await?
     };
+    if spawn {
+        let target = &result["target"];
+        if let Some(request) = target["worktreeRef"].as_str() {
+            result["workspace"] = b.store.0.query_row(
+                "SELECT worktree_id, branch_name, base_ref, execution_project_id, setup_state
+                 FROM worktrees WHERE external_request_id=? AND execution_project_id=?",
+                params![request,text(target,"executionProjectId")?], |r| Ok(json!({
+                    "workspaceMode":"worktree", "worktreeId":r.get::<_,String>(0)?,
+                    "branchName":r.get::<_,String>(1)?, "baseRef":r.get::<_,Option<String>>(2)?,
+                    "executionProjectId":r.get::<_,String>(3)?, "setupState":r.get::<_,String>(4)?
+                })))?;
+        } else if default_writer {
+            result["workspace"] =
+                json!({"workspaceMode":"inherit","workspaceFallbackReason":"not_a_git_repo"});
+        }
+    }
     payload::sanitize_and_bound_swarm_payload(result, false)
 }
 

@@ -503,3 +503,57 @@ fn worktree_protection_distinguishes_coordinator_member_and_lifecycle() -> Resul
     }
     Ok(())
 }
+
+#[test]
+fn spawn_defaults_only_relax_the_manager_tool() -> Result<()> {
+    let tools = payload::tools(true);
+    let schema = &tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "swarm_manage")
+        .unwrap()["inputSchema"];
+    let validator = jsonschema::validator_for(schema).unwrap();
+    for (ro, anchor, workspace, context) in [
+        (true, false, "inherit", "fresh"),
+        (false, false, "worktree", "fresh"),
+        (false, true, "inherit", "fork"),
+    ] {
+        let mut p =
+            json!({"action":"spawn","name":"w","role":"writer","brief":"verify","readOnly":ro});
+        if anchor {
+            p["forkAnchorTurnId"] = json!("turn");
+        }
+        assert!(validator.is_valid(&p));
+        assert!(payload::validate("swarm_manage", &p).is_err());
+        assert_eq!(payload::spawn_defaults(&mut p), !ro && !anchor);
+        assert_eq!(p["workspaceMode"], workspace);
+        assert_eq!(p["contextMode"], context);
+        payload::validate("swarm_manage", &p)?;
+        p["workspaceMode"] = json!("worktree");
+        assert!(!payload::spawn_defaults(&mut p));
+        assert_eq!(payload::validate("swarm_manage", &p).is_err(), anchor);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_worktree_requires_git_before_insert() -> Result<()> {
+    let (_root, host, id) = fixture()?;
+    let p = json!({"swarmId":id,"name":"worker","role":"writer","brief":"verify","readOnly":false,"workspaceMode":"worktree","contextMode":"fresh"});
+    let e = host
+        .swarm_request(&Feed::default(), "swarm.member.spawn", &p)
+        .await
+        .unwrap_err();
+    let e = e.downcast_ref::<wire::Error>().unwrap();
+    assert_eq!(e.code, "CAPABILITY_UNAVAILABLE");
+    assert_eq!(e.message, GIT_REQUIRED);
+    assert_eq!(
+        host.swarm_bus()?.snapshot(&id, true)?["members"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    Ok(())
+}

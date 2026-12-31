@@ -23,6 +23,19 @@ pub(super) fn tools(manager: bool) -> Value {
         match node {
             Value::Object(map) => {
                 if map
+                    .get("properties")
+                    .is_some_and(|p| p["action"]["const"] == "spawn")
+                {
+                    if let Some(required) = map.get_mut("required").and_then(Value::as_array_mut) {
+                        required.retain(|k| k != "workspaceMode" && k != "contextMode");
+                    }
+                    map["properties"]["workspaceMode"]["description"] = json!(
+                        "Defaults to worktree for writers (readOnly: false), inherit for readers or a fork anchor."
+                    );
+                    map["properties"]["contextMode"]["description"] =
+                        json!("Defaults to fresh, or fork with forkAnchorTurnId.");
+                }
+                if map
                     .get("pattern")
                     .and_then(Value::as_str)
                     .is_some_and(|p| p.contains("(?!"))
@@ -53,6 +66,22 @@ pub(super) fn tools(manager: bool) -> Value {
         let mut schema=item["properties"]["arguments"].clone();portable(&mut schema);
         schema["type"]=json!("object");Some(json!({"name":name,"description":description,"inputSchema":schema}))
     }).collect())
+}
+/// Only an implicit writer checkout may fall back outside Git.
+pub(super) fn spawn_defaults(args: &mut Value) -> bool {
+    let fork = args.get("forkAnchorTurnId").is_some();
+    let default_writer = !fork && args["readOnly"] == false && args.get("workspaceMode").is_none();
+    if args.get("workspaceMode").is_none() {
+        args["workspaceMode"] = json!(if default_writer {
+            "worktree"
+        } else {
+            "inherit"
+        });
+    }
+    if args.get("contextMode").is_none() {
+        args["contextMode"] = json!(if fork { "fork" } else { "fresh" });
+    }
+    default_writer
 }
 pub(super) fn validate(method: &str, p: &Value) -> Result<()> {
     if p.get("runtimeKind").is_some_and(|v| v != "areal-native") {
