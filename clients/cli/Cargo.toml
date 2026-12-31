@@ -43,5 +43,8 @@ tokio.workspace = true
 tokio-tungstenite.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+rusqlite.workspace = true
+
 [lints]
 workspace = true

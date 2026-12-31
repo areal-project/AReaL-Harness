@@ -1,5 +1,6 @@
 //! 真实 CLI/Host 进程；服务对端由测试独占 Unix socket，按收到的子操作编号注入故障。
-use anyhow::{Context, Result, ensure};
+use super::operations;
+use anyhow::{Result, ensure};
 use areal_host::{Client, ProjectRegistration, ProjectSource, StopStrategy};
 use areal_local_service::{inventory, storage};
 use areal_protocol::service::{
@@ -69,10 +70,6 @@ async fn register(home: &Path, c: &Client, name: &str) -> Result<ProjectRegistra
     )
     .await
 }
-fn operation(home: &Path, request: &str) -> PathBuf {
-    home.join("host/operations")
-        .join(format!("{}.json", storage::digest(request.as_bytes())))
-}
 async fn stop(p: &mut Process, c: &Client, strategy: StopStrategy) -> Result<()> {
     let receipt = c.stop(&id(), &c.identity().generation, strategy).await?;
     ensure!(areal_host::completed_stop(&receipt), "{receipt}");
@@ -98,14 +95,16 @@ async fn deleted_checkout_is_not_a_dead_owners_lifecycle_veto() -> Result<()> {
         let request = id();
         let service = storage::digest(r.data_dir.as_os_str().as_encoded_bytes())[..24].to_owned();
         let h = c.identity();
-        storage::write(
-            &operation(&home, &request),
+        operations::seed(
+            &home,
+            &request,
             &json!({"digest":"lost","receipt":{"version":1,"method":"project.ensure","projectId":"x","generation":h.generation,"hostId":h.host_id,"requestId":request,"state":"admissionUnknown"},
         "evidence":{"continuousLaunch":true,"stage":"dispatchStarted","owner":{"kind":"host","hostId":h.host_id,"generation":h.generation},"registration":r,"serviceId":service,"previousService":null,"fingerprint":"f","launchHandoff":{"state":"granted"}}}),
         )?;
         let release = id();
-        storage::write(
-            &operation(&home, &release),
+        operations::seed(
+            &home,
+            &release,
             &json!({"digest":"lost","receipt":{"version":1,"hostId":h.host_id,"requestId":release,"generation":h.generation,"method":"host.release","projectId":"","state":"acceptedPending"}}),
         )?;
         drop(p);
@@ -184,65 +183,34 @@ async fn stale_manifest_replaced_root_and_independent_relay_fail_closed() -> Res
     Ok(())
 }
 #[tokio::test]
-async fn offline_repair_is_digest_checked_and_preserves_the_database_family() -> Result<()> {
+async fn corrupt_host_database_recovers_on_boot_and_preserves_cold_backup() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let home = temp.path().canonicalize()?;
     let (mut p, c) = start(&home).await?;
     stop(&mut p, &c, StopStrategy::IfIdle).await?;
     let dir = home.join("host");
-    let family = ["schedules.db", "schedules.db-wal", "schedules.db-shm"];
-    // 迁移身份无法验证时首次启动就应拒绝发布，原库仅允许显式离线修复。
-    for name in family {
-        storage::write_bytes(&dir.join(name), name.as_bytes())?;
-    }
-    let before = Instant::now();
-    let mut failed = Process(cli(&home).arg("run").spawn()?);
-    loop {
-        if let Some(status) = failed.0.try_wait()? {
-            assert!(!status.success());
-            break;
-        }
-        ensure!(
-            before.elapsed() < Duration::from_secs(4),
-            "corrupt Host stayed running"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(before.elapsed() < Duration::from_secs(4));
-    assert!(!dir.join("auth-binding.json").exists());
-    assert!(!storage::control_socket(&dir)?.exists());
-    for name in family {
-        assert_eq!(fs::read(dir.join(name))?, name.as_bytes());
-    }
-    let view = cli(&home).args(["status", "--offline"]).output()?;
-    let v: Value = serde_json::from_slice(&view.stdout)?;
-    let sha = v["scopes"]["db"]["sha256"]
-        .as_str()
-        .context("missing repair digest")?;
-    let repair = || {
-        cli(&home)
-            .args(["repair", "--scope", "db", "--expect", sha, "--confirm"])
-            .output()
-    };
-    storage::write_bytes(&dir.join("schedules.db-wal"), b"changed")?;
-    assert!(!repair()?.status.success());
-    storage::write_bytes(&dir.join("schedules.db-wal"), b"schedules.db-wal")?;
-    fs::remove_file(dir.join("schedules.init.lock"))?;
-    let out = repair()?;
-    ensure!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    storage::write_bytes(&dir.join("host.db"), b"corrupt database")?;
+    let (mut recovered, client) = start(&home).await?;
+    assert!(client.status().await?.projects.is_empty());
+    let backup = fs::read_dir(dir.join("backups"))?
+        .collect::<std::io::Result<Vec<_>>>()?
+        .into_iter()
+        .find(|entry| entry.file_name().to_string_lossy().starts_with("corrupt-"))
+        .expect("missing cold backup")
+        .path();
+    assert_eq!(fs::read(backup.join("host.db"))?, b"corrupt database");
+    assert_eq!(
+        operations::open(&home)?.query_row(
+            "SELECT recovered FROM cutover_state WHERE completed=1",
+            [],
+            |row| row.get::<_, i64>(0)
+        )?,
+        1
     );
-    let report: Value = serde_json::from_slice(&out.stdout)?;
-    let backup = Path::new(report["backup"].as_str().unwrap());
-    assert_eq!(report["schedulesReset"], true);
-    for name in family {
-        assert_eq!(fs::read(backup.join(name))?, name.as_bytes());
-    }
-    let (mut p, c) = start(&home).await?;
-    stop(&mut p, &c, StopStrategy::Cancel).await?;
-    Ok(())
+    stop(&mut recovered, &client, StopStrategy::IfIdle).await?;
+    let (mut restarted, c) = start(&home).await?;
+    assert_eq!(fs::read(backup.join("host.db"))?, b"corrupt database");
+    stop(&mut restarted, &c, StopStrategy::Cancel).await
 }
 
 async fn reply(mut stream: UnixStream, response: Response) -> Result<()> {
@@ -362,7 +330,6 @@ async fn crash_during_dispatch_after_reply_and_before_relay_preserves_original_t
             Some(Peer::bind(&home, &c, "y").await?)
         };
         let parent = id();
-        let original = operation(&home, &parent);
         let client = c.clone();
         let req = parent.clone();
         let request = tokio::spawn(async move {
@@ -376,13 +343,13 @@ async fn crash_during_dispatch_after_reply_and_before_relay_preserves_original_t
             tokio::select! {
                 result=x.receive()=>result?,
                 _=peer.receive()=>anyhow::bail!("Y dispatched before X"),
-                _=tokio::time::sleep(Duration::from_secs(10))=>anyhow::bail!("X not dispatched: {:?}",storage::read::<Value>(&original)),
+                _=tokio::time::sleep(Duration::from_secs(10))=>anyhow::bail!("X not dispatched: {:?}",operations::read::<Value>(&home, &parent)),
             }
         } else {
             tokio::time::timeout(Duration::from_secs(10), x.receive()).await??
         };
         let (stream, op) = first;
-        let read = || storage::read::<Value>(&original);
+        let read = || operations::read::<Value>(&home, &parent);
         let record = read()?;
         let stone = &record["evidence"]["stopTombstone"];
         assert_eq!(stone["parent_request_id"], parent);
@@ -468,12 +435,12 @@ async fn crash_during_dispatch_after_reply_and_before_relay_preserves_original_t
 }
 
 #[tokio::test]
-async fn wedged_schedule_initializer_is_bounded_and_offline_diagnostics_survive() -> Result<()> {
+async fn retired_schedule_lock_does_not_block_startup_or_offline_diagnostics() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let home = temp.path().canonicalize()?;
     let (mut p, c) = start(&home).await?;
     stop(&mut p, &c, StopStrategy::IfIdle).await?;
-    let lock = storage::open_private(&home.join("host/schedules.init.lock"), false)?;
+    let lock = storage::open_private(&home.join("host/schedules.init.lock"), true)?;
     lock.try_lock_exclusive()?;
     let before = Instant::now();
     let (mut p, c) = tokio::time::timeout(Duration::from_secs(4), start(&home)).await??;
@@ -484,13 +451,8 @@ async fn wedged_schedule_initializer_is_bounded_and_offline_diagnostics_survive(
     );
     let view = cli(&home).args(["status", "--json"]).output()?;
     let status: Value = serde_json::from_slice(&view.stdout)?;
-    assert_eq!(status["degradedDomains"], json!(["schedules"]));
-    let request = id();
-    let refused = c
-        .stop(&request, &c.identity().generation, StopStrategy::IfIdle)
-        .await?;
-    assert_eq!(refused["state"], "blocked", "{refused}");
-    stop(&mut p, &c, StopStrategy::Cancel).await?;
+    assert!(status["degradedDomains"].is_null(), "{status}");
+    stop(&mut p, &c, StopStrategy::IfIdle).await?;
     let view = cli(&home).args(["status", "--offline"]).output()?;
     let v: Value = serde_json::from_slice(&view.stdout)?;
     assert!(v["scopes"]["db"]["sha256"].is_string());
@@ -537,22 +499,25 @@ async fn current_project_stops_despite_previous_update_and_release() -> Result<(
             (&prepare, "prepare", "prepared", "notStarted"),
             (&apply, "apply", "acceptedPending", "started"),
         ] {
-            storage::write(
-                &operation(&home, request),
+            operations::seed(
+                &home,
+                request,
                 &json!({"digest":"fixture","receipt":{
                 "version":1,"hostId":h.host_id,"generation":h.generation,"requestId":request,
                 "method":"host.update","action":action,"state":state,"targetVersion":"99.0.0",
                 "stopRequestId":stop_id},"evidence":{"stopDispatch":dispatch}}),
             )?;
         }
-        storage::write(
-            &operation(&home, &stop_id),
+        operations::seed(
+            &home,
+            &stop_id,
             &json!({"digest":"fixture","receipt":{
             "version":1,"hostId":h.host_id,"generation":h.generation,"requestId":stop_id,
             "state":"admissionUnknown","strategy":"ifIdle","projects":[],"localRelay":{"state":"settlementIncomplete"}}}),
         )?;
-        storage::write(
-            &operation(&home, &release),
+        operations::seed(
+            &home,
+            &release,
             &json!({"digest":"fixture","receipt":{
             "version":1,"hostId":h.host_id,"generation":h.generation,"requestId":release,
             "method":"host.release","projectId":"","state":"acceptedPending"}}),
@@ -601,7 +566,7 @@ async fn current_project_stops_despite_previous_update_and_release() -> Result<(
         .await??;
         for request in [&apply, &release] {
             assert_eq!(
-                storage::read::<Value>(&operation(&home, request))?["receipt"]["state"],
+                operations::read::<Value>(&home, request)?["receipt"]["state"],
                 "acceptedPending"
             );
         }
@@ -635,29 +600,16 @@ async fn lifecycle_status_observers_do_not_need_exclusive_project_or_relay_locks
     stop(&mut p, &c, StopStrategy::IfIdle).await
 }
 
-async fn cutover_home(tracked: bool, offline: bool, quarantine: bool) -> Result<()> {
+async fn cutover_home(tracked: bool, offline: bool, conflict: bool) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let home = temp.path().canonicalize()?;
     let profile = home.join("gui");
     let root = profile.join("areal-core");
-    let request = id();
-    let source = id();
-    let import = home.join("host/imports").join(&request);
-    storage::private_dir(&import)?;
-    // 过渡：到 0.2.0 删。旧来源已确认，允许 Host 启动时自动切换。
-    storage::write(
-        &import.join("record.json"),
-        &json!({
-            "requestId":request,"sourceId":source,"phase":"registered",
-            "source":{"profile":profile,"coreHome":root,"legacyServiceHome":home.join("old")},
-            "manifestDigest":"","bindings":[],"originals":[],"secrets":[],"vaultReceipts":[],"fences":[],"blockers":[]
-        }),
-    )?;
     let projects = home.join("host/projects");
     storage::private_dir(&projects)?;
     let mut registrations = vec![];
     for name in ["healthy", "ambiguous"] {
-        if name == "ambiguous" && !quarantine {
+        if name == "ambiguous" && !conflict {
             continue;
         }
         let registration = ProjectRegistration {
@@ -682,7 +634,7 @@ async fn cutover_home(tracked: bool, offline: bool, quarantine: bool) -> Result<
     }
     let mut catalog = vec![json!({"id":"unopened","root":home.join("unopened")})];
     storage::private_dir(&home.join("unopened"))?;
-    if quarantine {
+    if conflict {
         catalog.push(json!({"id":"ambiguous","root":home.join("other")}));
     }
     storage::write(&root.join("projects.json"), &catalog)?;
@@ -698,7 +650,7 @@ async fn cutover_home(tracked: bool, offline: bool, quarantine: bool) -> Result<
             .args([
                 "cutover-workbench",
                 "--source",
-                &source,
+                profile.to_str().unwrap(),
                 "--confirm",
                 "--json",
             ])
@@ -709,34 +661,52 @@ async fn cutover_home(tracked: bool, offline: bool, quarantine: bool) -> Result<
             String::from_utf8_lossy(&out.stderr)
         );
     }
-    let (_host, client) = start(&home).await?;
+    let (mut host, client) = start(&home).await?;
     let status = client.status().await?;
     let loaded = inventory::load(&home)?;
-    assert_eq!(loaded.count(), 2);
-    assert_eq!(status.projects.len(), 2);
+    assert_eq!(loaded.count(), registrations.len());
+    assert_eq!(status.projects.len(), registrations.len());
+    let backups = home.join("host/backups");
+    let backup = fs::read_dir(&backups)?.next().unwrap()?.path();
+    assert!(
+        backup
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("pre-host-db-")
+    );
     for project in status.projects {
         let r = project.registration;
         loaded.verify_registration(&json!(r))?;
-        assert!(r.data_dir.starts_with(home.join("projects")));
-        if r.project_id == "healthy" {
-            assert_eq!(
-                storage::read::<String>(&r.data_dir.join("proof.json"))?,
-                "healthy"
-            );
-        } else {
-            assert_eq!(r.workspace, home.join("unopened"));
-        }
+        assert!(
+            registrations
+                .iter()
+                .any(|(original, _)| original == &json!(r))
+        );
+        assert_eq!(
+            storage::read::<String>(&r.data_dir.join("proof.json"))?,
+            r.project_id
+        );
+        let name = format!("{}.json", storage::digest(r.project_id.as_bytes()));
+        let cold = backup.join("projects").join(&name);
+        assert_eq!(fs::read(&cold)?, fs::read(projects.join(&name))?);
+        assert_eq!(storage::read::<Value>(&cold)?, json!(r));
     }
-    if quarantine {
-        let receipt: Value = storage::read(&home.join("host/cutover-v2.json"))?;
-        assert_eq!(receipt["quarantine"]["projects"], json!(["ambiguous"]));
-        let name = format!("{}.json", storage::digest(b"ambiguous"));
-        assert!(!projects.join(&name).exists());
-        let saved: Value = storage::read(&home.join("host/quarantined-projects").join(name))?;
-        assert_eq!(saved, registrations[1].0);
-        assert!(root.join("ambiguous/state/proof.json").is_file());
-    }
-    Ok(())
+    assert!(!home.join("host/cutover-v2.json").exists());
+    assert_eq!(
+        storage::read::<Value>(&root.join("projects.json"))?,
+        json!(catalog)
+    );
+    stop(&mut host, &client, StopStrategy::IfIdle).await?;
+    // Mutating the old registration cannot override the published database.
+    storage::write_bytes(
+        &projects.join(format!("{}.json", storage::digest(b"healthy"))),
+        b"{",
+    )?;
+    let (mut host, client) = start(&home).await?;
+    assert_eq!(client.status().await?.projects.len(), registrations.len());
+    assert_eq!(fs::read_dir(&backups)?.count(), 1);
+    stop(&mut host, &client, StopStrategy::IfIdle).await
 }
 
 #[tokio::test]
@@ -750,11 +720,11 @@ async fn tracked_offline_cutover() -> Result<()> {
 }
 
 #[tokio::test]
-async fn quarantined_cutover_before_tracking() -> Result<()> {
+async fn untracked_host_import_ignores_unclaimed_gui_catalog() -> Result<()> {
     cutover_home(false, false, true).await
 }
 
 #[tokio::test]
-async fn quarantined_cutover_after_tracking() -> Result<()> {
+async fn tracked_host_import_preserves_registrations_despite_gui_catalog_conflict() -> Result<()> {
     cutover_home(true, false, true).await
 }

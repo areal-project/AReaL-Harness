@@ -4,5 +4,7 @@
 mod acp_conformance;
 mod config;
 mod host_lifecycle;
+#[path = "../../../core/host/tests/host_boundary/operations.rs"]
+mod operations;
 mod os_lifecycle;
 mod shared_models;
