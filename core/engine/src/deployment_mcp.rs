@@ -148,3 +148,7 @@ impl Engine {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "../tests/mcp_runtime_sandbox.rs"]
+mod runtime_sandbox;
