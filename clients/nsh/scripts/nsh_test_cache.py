@@ -1182,7 +1182,6 @@ def _compute_cache_payload(
             ".cargo",
             "core/protocol",
             "core/host-protocol",
-            "clients/client-core",
             "clients/client-transport",
         ):
             target_path = repo_root / rel
@@ -2784,7 +2783,6 @@ def _compute_ext_cache_state(
             ".cargo",
             "core/protocol",
             "core/host-protocol",
-            "clients/client-core",
             "clients/client-transport",
             "schemas",
         ):

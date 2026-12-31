@@ -407,7 +407,6 @@ def discover_non_test_embedded_assets(root: Path) -> dict[str, set[str]]:
         "runtime",
         "clients/cli",
         "clients/tui",
-        "clients/client-core",
         "clients/client-transport",
     )
     discovered: dict[str, set[str]] = {}
@@ -651,7 +650,6 @@ class TestBuildRsParityAndGitlessContract(unittest.TestCase):
                 "clients/cli/src/main.rs": "fn main() {}\n",
                 "clients/cli/assets/help.txt": "help\n",
                 "clients/tui/src/lib.rs": "pub fn t() {}\n",
-                "clients/client-core/clippy.toml": 'msrv = "1.100.0"\n',
                 "clients/gui/packages/workbench/assets/desktop-profile.json": "{}\n",
                 "core/host/assets/builtin-skills/x/agents/openai.yaml": "name: y\n",
                 "clients/gui/packages/workbench/assets/builtin-skills/x/agents/openai.yaml": "name: x\n",
@@ -698,7 +696,6 @@ class TestBuildRsParityAndGitlessContract(unittest.TestCase):
                 "core/host/src/schedule_store/schema.sql",
                 "runtime/host-tools/bash.lock.json",
                 "clients/cli/assets/help.txt",
-                "clients/client-core/clippy.toml",
                 "clients/client-transport/clippy.toml",
                 "clients/gui/packages/workbench/assets/desktop-profile.json",
                 "core/host/assets/builtin-skills/x/agents/openai.yaml",

@@ -41,7 +41,7 @@ export function layerKeys(root, paths, inputs) {
     const under = (...prefixes) => prefixes.some((prefix) => path.startsWith(prefix + "/"));
     const common =
       ["Cargo.lock", "Cargo.toml", "rust-toolchain.toml"].includes(path) ||
-      under(".cargo", "clients/client-core", "clients/client-transport");
+      under(".cargo", "clients/client-transport");
     if (
       common ||
       under(
