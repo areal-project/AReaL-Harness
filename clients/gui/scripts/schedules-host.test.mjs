@@ -429,12 +429,10 @@ try {
                 status.projects.map((p) => p.registration.projectId).sort(),
                 ["demo", gui.hostProjectId].sort(),
               );
-              assert.ok(toolSets.slice(beforeCalls).some((tools) => tools.includes("goal_read")));
-              for (const tools of toolSets.slice(beforeCalls)) {
-                assert.ok(
-                  tools.every((name) => ["goal_read", "goal_update"].includes(name)),
-                  JSON.stringify(tools),
-                );
+              const rootMenus = toolSets.slice(beforeCalls).filter((tools) => tools.length > 0);
+              assert.ok(rootMenus.length > 0);
+              for (const tools of rootMenus) {
+                assert.deepEqual(tools, ["goal_read", "goal_update", "scheduled_task_report_run"]);
               }
             }
             const history = await call("schedules.runHistory", { taskId, runId: answer.runId });
