@@ -635,11 +635,20 @@ pub(super) mod tests {
         let seed = root.path().join("seed");
         storage::private_dir(&seed).unwrap();
         super::super::task_catalog::tests::publish_at(&seed, imminent).await;
-        std::fs::rename(seed.join("desktop"), reg.data_dir.join("desktop")).unwrap();
+        let db = crate::host_db::open(&root.path().join("host")).unwrap();
+        db.execute(
+            "UPDATE task_ledger SET project=? WHERE project=?",
+            rusqlite::params![
+                reg.data_dir.as_os_str().as_encoded_bytes(),
+                seed.as_os_str().as_encoded_bytes()
+            ],
+        )
+        .unwrap();
+        areal_engine::bind_task_host(&reg.data_dir, root.path());
         assert!(storage::available(&reg.data_dir.join("service.lock")).unwrap());
         assert!(storage::store_available(&reg.data_dir).unwrap());
         storage::validate_service_directory(&service, &service.identity.service_id).unwrap();
-        assert!(reg.data_dir.join("desktop/task-mode.json").is_file());
+        assert!(areal_engine::has_task_catalog(&reg.data_dir).unwrap());
         let launch = host
             .home
             .join("host/launch")
@@ -675,8 +684,8 @@ pub(super) mod tests {
         let directory = tempfile::tempdir().unwrap();
         let host = fixture(directory.path());
         let request = host.schedules.request("project").unwrap();
-        storage::write(&wire::operation_path(&host.home,&request),&Operation {digest:"fixture".into(),receipt:json!({"requestId":request,"projectId":"project","method":"project.ensure","state":"admissionUnknown"}),evidence:Value::Null}).unwrap();
-        let before = std::fs::read(wire::operation_path(&host.home, &request)).unwrap();
+        crate::records::write(&wire::operation_path(&host.home,&request),&Operation {digest:"fixture".into(),receipt:json!({"requestId":request,"projectId":"project","method":"project.ensure","state":"admissionUnknown"}),evidence:Value::Null}).unwrap();
+        let before = crate::records::fixture::read(&wire::operation_path(&host.home, &request));
         let error = activate(&host, "project").await.unwrap_err();
         assert_eq!(
             error.downcast_ref::<wire::Error>().unwrap().code,
@@ -690,7 +699,7 @@ pub(super) mod tests {
             request
         );
         assert_eq!(
-            std::fs::read(wire::operation_path(&host.home, &request)).unwrap(),
+            crate::records::fixture::read(&wire::operation_path(&host.home, &request)),
             before
         );
         assert_eq!(

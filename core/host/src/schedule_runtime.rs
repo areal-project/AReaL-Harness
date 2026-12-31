@@ -1007,7 +1007,10 @@ mod tests {
                 .len(),
             1
         );
-        std::fs::write(r.data_dir.join("desktop/task-mode.json"), b"changed")?;
+        crate::host_db::open(&host.home.join("host"))?.execute(
+            "UPDATE task_ledger SET payload=x'00' WHERE digest='head'",
+            [],
+        )?;
         let lock = storage::open_private(&r.data_dir.join("service.lock"), true)?;
         lock.try_lock_exclusive()?;
         host.cutover(&r)?;

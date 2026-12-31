@@ -148,7 +148,7 @@ pub(crate) fn store(
         db.execute("INSERT INTO projects VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET payload=excluded.payload,modified=excluded.modified",params![name,bytes,modified])?;
     } else {
         let op = if kind == "operations" {
-            Some(serde_json::from_slice::<serde_json::Value>(&bytes)?)
+            Some(serde_json::from_slice::<serde_json::Value>(bytes)?)
         } else {
             None
         };
