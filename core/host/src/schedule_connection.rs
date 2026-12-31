@@ -1198,6 +1198,7 @@ impl CoreSession {
             PreDispatchError::wrap(unavailable(), true)
         );
         if self.remote_source.is_none()
+            && self.service.endpoint.starts_with("in-process://")
             && matches!(
                 method,
                 "areal/side/start"
@@ -1414,7 +1415,25 @@ async fn connect_authorized(
     token: String,
     remote_source: Option<String>,
 ) -> Result<Rc<CoreSession>> {
-    let socket = if remote_source.is_some() {
+    // Existing protocol fault-injection fixtures own mock sockets. Production
+    // connections can only enter the socket driver with a Cloud source.
+    #[cfg(test)]
+    let token = if remote_source.is_none() && service.endpoint.starts_with("ws://") {
+        let auth: Value = storage::read(&service.auth_file)?;
+        auth["principals"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|p| p["id"] == "desktop-owner")
+            .and_then(|p| p["token"].as_str())
+            .filter(|s| !s.is_empty())
+            .context("mock endpoint requires desktop-owner")?
+            .to_owned()
+    } else {
+        token
+    };
+    let socket = if remote_source.is_some() || (cfg!(test) && service.endpoint.starts_with("ws://"))
+    {
         let connector = tls_connector_for_endpoint(&service.endpoint)?;
         // 远端 Cloud 沙箱冷启动可能需要数十秒完成 WebSocket 握手，网关在冷启动交界期可能返回 409/502/503/504；
         // 在总唤醒预算内退避重试，本机回环仍保持单次 10 秒上限。

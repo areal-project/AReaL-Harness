@@ -41,6 +41,14 @@ pub trait EnginePort: Send + Sync {
         timeout_ms: u64,
         idle: Option<u64>,
     ) -> anyhow::Result<Value>;
+    async fn thread_blob(&self, thread: &str, id: &str) -> Result<Vec<u8>, RpcError>;
+    async fn upload_blob(
+        &self,
+        thread: String,
+        owner: Option<areal_protocol::blob::ToolBlobOwner>,
+        mime: String,
+        bytes: Vec<u8>,
+    ) -> Result<areal_protocol::MediaRef, RpcError>;
     async fn side_start(&self, params: Value) -> Result<Value, RpcError>;
     async fn side_create(&self, params: Value) -> Result<Value, RpcError>;
     async fn close_thread(&self, params: Value) -> Result<Value, RpcError>;
@@ -120,6 +128,21 @@ impl EnginePort for InProcess {
             .engine
             .drain_with_idle(strategy, timeout_ms, idle)
             .await?)
+    }
+    async fn thread_blob(&self, thread: &str, id: &str) -> Result<Vec<u8>, RpcError> {
+        self.engine.thread_blob(thread, id).await.map_err(map_error)
+    }
+    async fn upload_blob(
+        &self,
+        thread: String,
+        owner: Option<areal_protocol::blob::ToolBlobOwner>,
+        mime: String,
+        bytes: Vec<u8>,
+    ) -> Result<areal_protocol::MediaRef, RpcError> {
+        self.engine
+            .upload_blob(thread, "desktop-owner".into(), owner, mime, bytes)
+            .await
+            .map_err(map_error)
     }
     async fn side_start(&self, params: Value) -> Result<Value, RpcError> {
         self.desktop("areal/side/start", params).await
