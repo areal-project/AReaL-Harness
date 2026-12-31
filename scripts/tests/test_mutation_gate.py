@@ -281,6 +281,163 @@ class MutationGateTests(unittest.TestCase):
         self.assertNotEqual(weak.returncode, 0, weak.stdout + weak.stderr)
         self.assertIn("catch", weak.stderr)
 
+    def test_jsx_and_tsx_tags_produce_zero_false_syntax_kills(self):
+        for ext in ("tsx", "jsx"):
+            with self.subTest(ext=ext):
+                temporary, root = self.fixture("", "")
+                self.addCleanup(temporary.cleanup)
+                (root / f"mod.{ext}").write_text(
+                    "export const render = () => <div>Hello</div>;\n"
+                    "export const frag = () => <><span>World</span><br /></>;\n"
+                )
+                (root / "test.mjs").write_text(
+                    f"import {{ render, frag }} from './mod.{ext}';\n"
+                    "if (typeof render !== 'function') throw Error('render');\n"
+                    "if (typeof frag !== 'function') throw Error('frag');\n"
+                )
+                result = self.run_gate(
+                    root,
+                    "--files",
+                    f"mod.{ext}",
+                    "--test-cmd",
+                    "bun test.mjs",
+                    "--max-mutants",
+                    "12",
+                )
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                summary = json.loads(result.stdout.strip().splitlines()[-1])
+                self.assertEqual(summary["total"], 0, result.stdout + result.stderr)
+                self.assertEqual(summary["killed"], 0, result.stdout + result.stderr)
+                self.assertEqual(summary["survived"], 0, result.stdout + result.stderr)
+
+    def test_tsx_expression_inside_jsx_still_detects_survivors_and_kills(self):
+        temporary, root = self.fixture("", "")
+        self.addCleanup(temporary.cleanup)
+        (root / "mod.tsx").write_text(
+            "export const badge = (n: number) => <div data-kind='a === b'>{n === 1 ? 'one' : 'other'}</div>;\n"
+        )
+        (root / "test_vacuous.mjs").write_text(
+            "import { badge } from './mod.tsx';\nif (typeof badge !== 'function') throw Error();\n"
+        )
+        (root / "test_real.mjs").write_text(
+            "import assert from 'node:assert/strict';\n"
+            "import { badge } from './mod.tsx';\n"
+            "assert.equal(badge(1).props.children, 'one');\n"
+            "assert.equal(badge(2).props.children, 'other');\n"
+        )
+        vacuous = self.run_gate(
+            root,
+            "--files",
+            "mod.tsx",
+            "--test-cmd",
+            "bun test_vacuous.mjs",
+            "--max-mutants",
+            "12",
+        )
+        self.assertNotEqual(vacuous.returncode, 0, vacuous.stdout + vacuous.stderr)
+        vac_summary = json.loads(vacuous.stdout.strip().splitlines()[-1])
+        self.assertEqual(vac_summary["total"], 1, vacuous.stdout + vacuous.stderr)
+        self.assertEqual(vac_summary["killed"], 0, vacuous.stdout + vacuous.stderr)
+        self.assertEqual(vac_summary["survived"], 1, vacuous.stdout + vacuous.stderr)
+
+        real = self.run_gate(
+            root,
+            "--files",
+            "mod.tsx",
+            "--test-cmd",
+            "bun test_real.mjs",
+            "--max-mutants",
+            "12",
+        )
+        self.assertEqual(real.returncode, 0, real.stdout + real.stderr)
+        real_summary = json.loads(real.stdout.strip().splitlines()[-1])
+        self.assertEqual(real_summary["total"], 1)
+        self.assertEqual(real_summary["killed"], 1)
+        self.assertEqual(real_summary["survived"], 0)
+
+    def test_non_bmp_emoji_does_not_shift_offsets_or_hide_survivor(self):
+        temporary, root = self.fixture(
+            "export function eq(a, b) { return a === b; }\n"
+            "// 🚀 launch 🔥\n"
+            "const banner = '🎉 ready';\n"
+            "export const uncovered = a => a === 4;\n",
+            "import assert from 'node:assert/strict';\n"
+            "import { eq } from './src/module.js';\n"
+            "assert.equal(eq(2, 2), true);\n"
+            "assert.equal(eq(2, 1), false);\n",
+        )
+        self.addCleanup(temporary.cleanup)
+        result = self.run_gate(
+            root,
+            "--files",
+            "src/module.js",
+            "--test-cmd",
+            "node --test test.js",
+            "--max-mutants",
+            "12",
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("SURVIVED src/module.js:4", result.stderr)
+        summary = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual(summary["total"], 2, result.stdout + result.stderr)
+        self.assertEqual(summary["killed"], 1, result.stdout + result.stderr)
+        self.assertEqual(summary["survived"], 1, result.stdout + result.stderr)
+
+    def test_regex_after_if_header_and_string_literal_catch_expression(self):
+        temporary, root = self.fixture(
+            "export function eq(a, b) {\n"
+            "  if (a) /===/.test(String(a));\n"
+            "  return a === b;\n"
+            "}\n"
+            "export const recover = p => p.catch(err => 'fallback');\n",
+            "import assert from 'node:assert/strict';\n"
+            "import { eq } from './src/module.js';\n"
+            "assert.equal(eq(2, 2), true);\n"
+            "assert.equal(eq(2, 1), false);\n",
+        )
+        self.addCleanup(temporary.cleanup)
+        # Only eq is tested; regex /===/ after if (a) must be masked (no survivor on line 2),
+        # while uncovered .catch(err => 'fallback') MUST survive on line 5.
+        weak = self.run_gate(
+            root,
+            "--files",
+            "src/module.js",
+            "--test-cmd",
+            "node --test test.js",
+            "--max-mutants",
+            "12",
+        )
+        self.assertNotEqual(weak.returncode, 0, weak.stdout + weak.stderr)
+        self.assertNotIn("src/module.js:2", weak.stderr)
+        self.assertIn("SURVIVED src/module.js:5", weak.stderr)
+        weak_summary = json.loads(weak.stdout.strip().splitlines()[-1])
+        self.assertEqual(weak_summary["total"], 2, weak.stdout + weak.stderr)
+        self.assertEqual(weak_summary["killed"], 1, weak.stdout + weak.stderr)
+        self.assertEqual(weak_summary["survived"], 1, weak.stdout + weak.stderr)
+
+        # Now also test recover: both mutants must be killed.
+        (root / "test_full.js").write_text(
+            "import assert from 'node:assert/strict';\n"
+            "import { eq, recover } from './src/module.js';\n"
+            "assert.equal(eq(2, 2), true);\n"
+            "assert.equal(eq(2, 1), false);\n"
+            "assert.equal(await recover(Promise.reject(new Error('x'))), 'fallback');\n"
+        )
+        full = self.run_gate(
+            root,
+            "--files",
+            "src/module.js",
+            "--test-cmd",
+            "node --test test_full.js",
+            "--max-mutants",
+            "12",
+        )
+        self.assertEqual(full.returncode, 0, full.stdout + full.stderr)
+        full_summary = json.loads(full.stdout.strip().splitlines()[-1])
+        self.assertEqual(full_summary["total"], 2)
+        self.assertEqual(full_summary["killed"], 2)
+        self.assertEqual(full_summary["survived"], 0)
+
     def test_real_side_chat_module_has_full_kill_rate(self):
         result = subprocess.run(
             [
