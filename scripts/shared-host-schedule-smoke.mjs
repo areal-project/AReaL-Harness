@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
 import { resolveBrowserWorker } from "../clients/gui/scripts/support/acceptance-binary.mjs";
 import { seedHostPublication } from "../clients/gui/scripts/support/host-publication.mjs";
-import { connect } from "./core-ws-client.mjs";
+import { connect, connectProject } from "./core-ws-client.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
 
 const require = createRequire(import.meta.url);
@@ -326,7 +326,7 @@ async function seed(id, at, paused = false, managed = false) {
   }
   const ensured = await host.ensureProject(randomUUID(), id, launchInputs);
   assert.equal(ensured.project.state, "ready", JSON.stringify(ensured));
-  const core = await connect(ensured.service.endpoint, ensured.service.authFile);
+  const core = await connectProject(home, { service: ensured.service });
   coreClients.push(core);
   const source = await core.call("areal/thread/start", { requestId: randomUUID(), cwd: workspace });
   const anchor = await core.call("areal/thread/start", { requestId: randomUUID(), cwd: workspace });
@@ -993,7 +993,7 @@ async function browserCandidate({
     assert.equal(frame.length, 4 + size + header.payloadBytes);
     assert.equal(header.streamId, subscribed.result.stream.streamId);
     assert.deepEqual(header.fence, fence);
-    const observer = await connect(project.service.endpoint, project.service.authFile);
+    const observer = await connectProject(home, { service: project.service });
     coreClients.push(observer);
     if (attach) {
       const [profile] = await readdir(scratch);
@@ -1418,7 +1418,7 @@ async function browserCandidate({
         "Chromium crash reclaimed the owned profile before cleanup confirmation",
       );
     });
-    const runner = await connect(project.service.endpoint, project.service.authFile);
+    const runner = await connectProject(home, { service: project.service });
     coreClients.push(runner);
     const runAgain = async (count) => {
       const task = await readTask(project);
@@ -1549,10 +1549,7 @@ async function otherSchedules() {
     120000,
   );
   const firstManagedService = (await status("managed")).service;
-  const firstManagedClient = await connect(
-    firstManagedService.endpoint,
-    firstManagedService.authFile,
-  );
+  const firstManagedClient = await connectProject(home, { service: firstManagedService });
   coreClients.push(firstManagedClient);
   const firstManagedThread = await firstManagedClient.call("thread/read", {
     threadId: managedTask.runs[0].threadId,
@@ -1596,10 +1593,7 @@ async function otherSchedules() {
   const secondManagedService = (await status("managed")).service;
   assert.equal(secondManagedTask.runs[1].id, manualRun.runId);
   assert.notEqual(secondManagedService.generation, firstManagedService.generation);
-  const secondManagedClient = await connect(
-    secondManagedService.endpoint,
-    secondManagedService.authFile,
-  );
+  const secondManagedClient = await connectProject(home, { service: secondManagedService });
   coreClients.push(secondManagedClient);
   const secondManagedThread = await secondManagedClient.call("thread/read", {
     threadId: secondManagedTask.runs[1].threadId,
@@ -1634,7 +1628,7 @@ async function otherSchedules() {
     return task.runCount === 1 && task.runs[0]?.status === "completed";
   }, "resumed owner coalesces the missed occurrence");
   const desktop = await seed("desktop", Math.floor(Date.now() / 1000) + 10);
-  desktopProvider = await connect(desktop.service.endpoint, desktop.service.authFile);
+  desktopProvider = await connectProject(home, { service: desktop.service });
   coreClients.push(desktopProvider);
   await desktopProvider.call("areal/task/tools/ready", {
     bundles: ["areal.browser.v1"],
@@ -1646,7 +1640,7 @@ async function otherSchedules() {
   assert(desktopModelTools.length > 1, "same Run makes model progress after provider disconnect");
   assert.equal((await status("desktop")).service.generation, desktop.service.generation);
   assert.equal((await host.status()).generation, restarted.generation);
-  const withoutDesktop = await connect(desktop.service.endpoint, desktop.service.authFile);
+  const withoutDesktop = await connectProject(home, { service: desktop.service });
   coreClients.push(withoutDesktop);
   const beforeHeadless = desktopModelTools.length;
   await withoutDesktop.call("areal/task/runNow", {
@@ -2064,7 +2058,7 @@ async function cutover() {
         const sent = await send();
         assert.equal(sent.admissionState, "accepted");
         assert.equal((await send()).turnId, sent.turnId);
-        const core = await connect(service.endpoint, service.authFile);
+        const core = await connectProject(home, { service });
         coreClients.push(core);
         await until(async () => {
           const { thread } = await core.call("thread/read", { threadId, includeTurns: true });

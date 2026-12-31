@@ -31,6 +31,8 @@ const environment = {
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AREAL_"))),
   HOME: join(scratch, "process-home"),
   AREAL_HARNESS_HOME: join(scratch, "configuration"),
+  AREAL_CORE_HOME: join(scratch, "core"),
+  AREAL_GUI_USER_DATA: join(scratch, "gui"),
   AREAL_HARNESS_SERVICE_HOME: join(scratch, "registry"),
   AREAL_HARNESS_TOOL_EXTENSIONS: join(scratch, "tools.json"),
 };
@@ -295,6 +297,14 @@ try {
   const pids = [...new Set(services.flatMap((s) => [s.corePid, s.hostPid]))].filter(
     (pid) => Number.isInteger(pid) && pid > 0,
   );
+  // Project stop releases the Engine lease. Explicitly stop the isolated Host
+  // before asserting that its process has exited.
+  const { stdout } = await executeCore(
+    binary,
+    ["host", "settle", "--intent", "stop-host", "--strategy", "cancel", "--json"],
+    { env: environment, timeout: 30000 },
+  );
+  assert.equal(JSON.parse(stdout).stopped, true);
   let livePids = pids.filter(alive);
   const deadline = Date.now() + 5000;
   while (livePids.length && Date.now() < deadline) {
