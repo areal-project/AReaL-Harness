@@ -21,7 +21,6 @@ mod fixtures;
 use fixtures::RegisterSource;
 mod bindings;
 mod credentials;
-#[path = "workbench_cutover/publication.rs"]
 mod publication;
 mod scheduling;
 pub use bindings::*;
