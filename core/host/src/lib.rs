@@ -59,10 +59,11 @@ pub use staged_runtime::{
 mod subscription;
 mod vault;
 mod wire;
-pub mod workbench_cutover;
+// Frozen CLI import path for the offline migration command.
 use areal_local_service::LocalArgs;
 use areal_protocol::service::Service;
 pub use client::{Client, Subscription};
+pub use host_db::offline as workbench_cutover;
 pub use launch::ResolveProject;
 pub use schedule_resources::SchedulePreparation;
 use serde::{Deserialize, Serialize};

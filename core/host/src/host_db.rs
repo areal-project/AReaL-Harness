@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 mod import;
+pub mod offline;
 
 const READ: OpenFlags = OpenFlags::SQLITE_OPEN_READ_ONLY.union(OpenFlags::SQLITE_OPEN_NOFOLLOW);
 
