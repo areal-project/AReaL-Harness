@@ -1,8 +1,4 @@
 {
-  "appServer": {
-    "version": "0.145.0",
-    "schema": "schemas/app-server/codex-0.145.0.json"
-  },
   "cordisRs": {
     "repository": "https://github.com/dshbox/cordis-rs",
     "branch": "main",
