@@ -20,3 +20,10 @@ description: "Product evolution invariants for AReaL-Harness Early Beta: no down
 
 - Follow `docs/development/agent-improvement.md`: diagnose from public, reproducible failures and fix shared tool, prompt, budget, or recovery boundaries.
 - Preserve strict evaluation isolation and full retry accounting; never branch on benchmark task IDs or hidden grader quirks.
+
+## Consumer-Desktop Fault Ceiling
+
+- `AReaL-Harness` is a single-user local-first consumer desktop & CLI workbench (Cursor/Zed bar), not a financial ledger or multi-tenant cloud DB.
+- **In-budget (must hold)**: process `SIGKILL`/crash, disconnect/timeout recovery (`UNKNOWN` without blind auto-replay), multi-window/worktree async races, and credential/sandbox isolation.
+- **Out-of-budget (do not add protocol/state bloat)**: last-second power-plug loss on `SQLite WAL + NORMAL`, physical SSD bad-page row disappearance + reconnect spoofing (cold-backup corrupt DB and recover cleanly; never add cross-file epoch witnesses or permanent read-only user lockouts), and 128-bit UUID collisions.
+- Legacy transitional shims/lock matrices (e.g. `workbench_cutover`) are removable debt, not non-regression baselines; prefer single-lock stop -> cold backup -> staged atomic `rename` -> same-PR deletion.
