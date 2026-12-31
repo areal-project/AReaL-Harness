@@ -1484,8 +1484,13 @@ def resolve_real_cargo(env: Mapping[str, str] | None = None) -> str | None:
                 continue
             if _is_cargo_shim_dir(resolved_parent, excluded_dirs):
                 continue
-            # 返回绝对路径且不解引用 rustup 代理符号链接，避免 Path(".") / "cargo" 退化为裸 "cargo" 触发 PATH 重搜自递归。
-            return os.path.abspath(candidate)
+            # 返回绝对路径且不解引用 rustup 代理符号链接或词法折叠 symlink/..，避免 Path(".") / "cargo" 退化为裸 "cargo" 触发 PATH 重搜自递归。
+            candidate_path = os.fspath(candidate)
+            return (
+                candidate_path
+                if os.path.isabs(candidate_path)
+                else os.path.join(os.getcwd(), candidate_path)
+            )
     return None
 
 

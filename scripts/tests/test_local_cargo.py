@@ -2303,6 +2303,49 @@ os.execv({sys.executable!r}, [{sys.executable!r}, *args])
                         f"expected single local-cargo.py pass, stderr={res.stderr!r}",
                     )
 
+        # 3) Symlink-parent traversal (`current/../bin` where `current -> toolchain/2026`):
+        #    must NOT lexically collapse `current/..` into `work/bin` (absent or symlinked to shim).
+        sym_work = self.tmp / "symlink-parent-work"
+        (sym_work / "toolchain/2026").mkdir(parents=True)
+        (sym_work / "toolchain/bin").mkdir(parents=True)
+        _write_executable(
+            sym_work / "toolchain/bin/cargo",
+            '#!/bin/sh\necho "SYMLINK_PARENT_OK:$*"\n',
+        )
+        (sym_work / "current").symlink_to(sym_work / "toolchain/2026")
+
+        for bin_state in ("absent-work-bin", "work-bin-symlinked-to-shim"):
+            if bin_state == "work-bin-symlinked-to-shim":
+                (sym_work / "bin").symlink_to(shim_dir)
+            for path_kind, entry in (
+                ("rel", "./current/../bin"),
+                ("abs", f"{sym_work}/current/../bin"),
+            ):
+                for cargo_args in (["--version"], ["build"]):
+                    with self.subTest(bin_state=bin_state, path_kind=path_kind, args=cargo_args):
+                        if count_file.exists():
+                            count_file.unlink()
+                        path_val = f"{shim_dir}:{entry}:{counter_bin}:{Path(sys.executable).parent}:/usr/bin:/bin"
+                        res = subprocess.run(
+                            [str(shim_dir / "cargo"), *cargo_args],
+                            cwd=sym_work,
+                            env=self._base_env(PATH=path_val, AREAL_BUILD_SLOTS="1"),
+                            capture_output=True,
+                            text=True,
+                            timeout=10,
+                            check=False,
+                        )
+                        self.assertEqual(res.returncode, 0, res.stderr)
+                        self.assertEqual(
+                            res.stdout.strip(),
+                            f"SYMLINK_PARENT_OK:{' '.join(cargo_args)}",
+                        )
+                        self.assertEqual(
+                            int(count_file.read_text(encoding="utf-8").strip()),
+                            1,
+                            f"expected single local-cargo.py pass, stderr={res.stderr!r}",
+                        )
+
 
 if __name__ == "__main__":
     unittest.main()
