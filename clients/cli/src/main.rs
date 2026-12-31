@@ -307,7 +307,15 @@ async fn run_cli() {
         execute(LegacyArgs::parse_from(raw).cli).await;
         return;
     }
-    let args = MultitoolCli::parse_from(raw);
+    let mut args = MultitoolCli::parse_from(raw);
+    // Keep the legacy terminal entry point on the same Host-owned TUI path.
+    // Only the leading selector is special, never a prompt or option value.
+    if let Some(Command::Serve { args: serve }) = &args.command
+        && serve.first().is_some_and(|arg| arg == "--tui")
+    {
+        args.interactive = areal_tui::Args::parse_from(serve);
+        args.command = None;
+    }
     let result = match args.command {
         Some(Command::Version) => {
             println!("areal {}", env!("CARGO_PKG_VERSION"));
