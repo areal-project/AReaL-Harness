@@ -131,7 +131,6 @@ type LocalState = {
   records?: { turnId: string; data: WorkbenchTrajectoryRecord[] };
   references: Reference[];
   active?: string;
-  quote?: ReturnType<typeof selectionQuote>;
 };
 const ledger = createScopedOperationLedger<ChatWrite>();
 const sessions = new Map<string, LocalState>();
@@ -177,6 +176,8 @@ export function createAdvancedChat(
   };
   const state: LocalState = sessions.get(session) ?? { feedback: new Map(), references: [] };
   sessions.set(session, state);
+  // Selection belongs to the mounted TextView. Only attached references survive a remount.
+  let quote: ReturnType<typeof selectionQuote>;
   let trajectoryTurns = new Set<string>();
   const mount = {};
   mounts.set(session, mount);
@@ -421,7 +422,7 @@ export function createAdvancedChat(
       trajectoryTurns,
       rail: rail(),
       active: state.active,
-      quote: state.quote,
+      quote,
     };
   }
   return {
@@ -639,21 +640,26 @@ export function createAdvancedChat(
     select(selection: Selection, destination: "composer" | "side") {
       // 引用只修改本地草稿。冷历史也允许选取，实际发送时再激活并校验订阅。
       if (!active() || (destination === "side" && !live())) return;
-      state.quote =
+      quote =
         selection.sourceSessionId === owner.identity.threadId
           ? selectionQuote(selection, destination)
           : undefined;
       notify();
     },
+    clearQuote() {
+      if (!active() || !quote) return;
+      quote = undefined;
+      notify();
+    },
     addReference() {
-      if (!active() || state.quote?.destination !== "composer") return;
+      if (!active() || quote?.destination !== "composer") return;
       const result = appendReference(state.references, {
-        ...state.quote.part,
+        ...quote.part,
         id: crypto.randomUUID(),
       });
       if (typeof result === "string") return result;
       state.references = result;
-      delete state.quote;
+      quote = undefined;
       notify();
       return "added";
     },
@@ -667,8 +673,8 @@ export function createAdvancedChat(
     },
     takeQuote() {
       if (!live()) return;
-      const value = state.quote;
-      delete state.quote;
+      const value = quote;
+      quote = undefined;
       notify();
       return value;
     },

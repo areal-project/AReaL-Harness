@@ -32,6 +32,7 @@ import {
   workspaceParams,
   missingAttachments,
   swarmBrief,
+  swarmMessage,
 } from "./catalog";
 
 type Options = Extract<WorkbenchWorktreeValue, { branches?: string[]; defaultRoot: string }>;
@@ -846,7 +847,7 @@ export class DraftComposer {
       throw Error(tr("Swarm is unavailable for this conversation."));
     if (brief === "" && (draft.files?.length || draft.attachments?.length))
       throw Error(tr("Add a task to send attachments or references."));
-    const submitText = brief ?? fullText;
+    const submitText = brief ? swarmMessage(brief) : fullText;
     const staleCatalog = this.host.liveServiceGeneration &&
       this.host.liveServiceGeneration(this.project.projectId) !== catalog.serviceGeneration;
     if (staleCatalog && (brief === undefined || this.tree.selection)) throw Error("Draft unavailable");

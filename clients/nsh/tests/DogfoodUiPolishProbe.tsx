@@ -1,5 +1,6 @@
 import { host, mount, signal, View } from "nsh";
 import { Button } from "nsh-longbridge";
+import { advancedFixtures, fixtureTurn } from "../features/chat/advancedFixtures";
 import { Transcript } from "../features/chat/Transcript";
 import { TurnActivityLine } from "../features/chat/TurnActivityLine";
 import { TurnFileSummaryCard } from "../features/chat/TurnFileSummaryCard";
@@ -33,6 +34,14 @@ function makeFocusGuard() {
 
 function GhostBarsAndTableScene() {
   const { adapter } = createRichChatFixture();
+  const footerStatus = host.params?.footerStatus;
+  const advanced = {
+    ...advancedFixtures.snapshot,
+    feedback: [],
+    forkable: footerStatus === "completed" ? ["turn"] : [],
+    trajectoryTurns: new Set(["turn"]),
+  };
+  const noop = () => {};
   const snapshot = signal<ReadingSnapshot>({
     threadId: "t-ghost",
     freshness: "fresh",
@@ -40,7 +49,18 @@ function GhostBarsAndTableScene() {
     writable: true,
     pendingUnknownCount: 0,
     canSend: true,
-    turns: [
+    turns: footerStatus ? [{
+      ...fixtureTurn,
+      status: String(footerStatus),
+      items: [
+        { id: "commentary", type: "agentMessage", text: "Checking the guide." },
+        ...["README.md", "guide.md"].map((path) => ({
+          id: path, type: "dynamicToolCall", text: "", tool: "fs_read",
+          status: "completed", success: true, arguments: { path },
+        })),
+        ...fixtureTurn.items.filter((item) => item.id === "answer"),
+      ],
+    }] : [
       {
         id: "turn-1",
         status: "completed",
@@ -77,6 +97,14 @@ function GhostBarsAndTableScene() {
     <View class="flex-1 bg-background">
       <Transcript
         snapshot={snapshot}
+        advanced={footerStatus ? {
+          snapshot: () => advanced,
+          onBeginEdit: noop, onChangeEdit: noop, onCancelEdit: noop, onSubmitEdit: noop,
+          onCheckEditStatus: noop, onFork: noop, onReadUsage: noop, onRate: noop,
+          onReasonChange: noop, onSubmitFeedback: noop, onCheckFeedbackStatus: noop,
+          onRetryAvailability: noop, onInspectTrajectory: noop, onSelectText: noop,
+          clearQuote: noop, onRowsChange: noop, onVisibleRowChange: noop, onRetryInherited: noop,
+        } : undefined}
         publish={snapshot.set}
         fail={() => {}}
         workflow={new ExistingThreadWorkflow(adapter, "p1", "t-ghost")}

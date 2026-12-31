@@ -1,4 +1,6 @@
-import { Image, View, colorScheme } from "nsh";
+import { Icon } from "nsh-icon";
+import { Users } from "nsh-icon-lucide";
+import { Image, Text, View, colorScheme } from "nsh";
 import { Button } from "nsh/base";
 import { computeImageDisplaySize, type LocalImage } from "../../../client-ts/src/composer-session/index.ts";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
@@ -8,6 +10,16 @@ import { tr } from "../../shared/i18n";
 export function userBubbleStyle(backgroundColor: string) {
   return { maxWidth: "76%", borderRadius: 18, paddingLeft: 14, paddingRight: 14,
     paddingTop: 10, paddingBottom: 10, backgroundColor, gap: 8 } as const;
+}
+
+export function SwarmBadge(props: { itemId?: string }) {
+  return (
+    <View testID={props.itemId ? `chat.swarmBadge.${props.itemId}` : undefined}
+      class="self-start flex-row items-center gap-1 rounded-full bg-background px-2 py-0.5">
+      <Icon icon={Users} size={12} class="text-muted-foreground" />
+      <Text class="text-xs font-medium text-foreground">Swarm</Text>
+    </View>
+  );
 }
 
 export function InlineImage(props: {

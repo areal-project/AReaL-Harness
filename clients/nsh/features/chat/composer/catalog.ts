@@ -265,6 +265,10 @@ export function swarmBrief(text: string) {
   return command ? text.trim().slice(command[0].length).trim() : undefined;
 }
 
+export function swarmMessage(brief: string) {
+  return `/swarm ${brief}`;
+}
+
 export function catalogEntries(
   skills: WorkbenchManagedSkillsResult | undefined,
   plugins: WorkbenchManagedPluginsResult | undefined,

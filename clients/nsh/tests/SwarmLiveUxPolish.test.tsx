@@ -325,3 +325,46 @@ test("Overview renders structured JSON plan without raw braces, preserves Edit p
     await app.press("text:Cancel");
     await app.waitFor("id:swarm.plan.structured");
 });
+
+for (const scene of ["planning", "idle"]) {
+    test("empty Swarm plan reflects coordinator state: " + scene, async () => {
+        const app = await open("./visual/SwarmApp.tsx", {
+            platform: "macos", width: 1440, height: 900, storage: { scene },
+        });
+        await app.press("id:workbench.toggle");
+        await app.press("id:workbench.tab.swarm");
+        await app.press("id:swarm.start");
+        await app.waitFor("id:swarm.plan.empty");
+        expect(app.texts("id:swarm.plan.empty")).toEqual([scene === "planning" ? "Planning…" : "No plan yet"]);
+    });
+}
+
+const openStream = () => open("./visual/SwarmApp.tsx", {
+    platform: "macos", width: 1280, height: 1050, storage: { scene: "stream" },
+});
+
+test("Swarm badge survives history and copy keeps only the brief", async () => {
+    const app = await openStream();
+    await app.waitFor("id:chat.user.bubble.u-completed");
+    expect(app.count("id:chat.swarmBadge.u-completed")).toBe(1);
+    expect(app.texts("id:chat.user.bubble.u-completed >> id:chat.user.text")).toEqual(["调研一下目前的测试架构。"]);
+    await app.press("id:copy.chat.turn/completed/u-completed");
+    expect(app.clipboard()).toBe("调研一下目前的测试架构。");
+});
+
+test("assistant footer follows tools only on the final completed answer", async () => {
+    const app = await openStream();
+    await app.waitFor("id:chat.assistantFooter.chat.turn/completed/answer");
+    expect(app.texts().filter(t => t.includes("Explored 2 items")).length).toBe(2);
+    for (const status of ["completed", "inProgress"]) {
+        const key = "chat.turn/" + status + "/intro-" + status;
+        expect(app.count("id:" + key)).toBe(1);
+        expect(app.count("id:chat.assistantFooter." + key)).toBe(0);
+        expect(app.count("id:copy." + key)).toBe(0);
+        expect(app.count("id:chat.feedback.up.intro-" + status)).toBe(0);
+        expect(app.count("id:chat.turn/" + status + "/shell2")).toBe(0);
+    }
+    expect(app.count("id:copy.chat.turn/completed/answer")).toBe(1);
+    expect(app.count("id:chat.feedback.up.answer")).toBe(1);
+    expect(app.texts("id:chat.assistantFooter.chat.turn/completed/answer").join("")).toContain("2.4s");
+});

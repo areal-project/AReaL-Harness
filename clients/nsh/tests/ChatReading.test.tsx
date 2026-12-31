@@ -207,3 +207,21 @@ test("find marks an attachment-only user bubble as the active match", async () =
   await app.waitFor("id:chat.match");
   expect(app.count("id:chat.match")).toBe(1);
 });
+
+test("empty assistant shells leave no spacing and promote when text arrives", () => {
+  const empty = new Rows(live("local", "   "));
+  expect(empty.rows.map(row => row.type)).toEqual(["userMessage", "turnActivity"]);
+  const next = live("host", "hello");
+  const started = new Rows(next, empty);
+  expect(started.at(1).text).toBe("hello");
+  expect(started.at(1).live).toBe(true);
+  const turn = next.turns[0];
+  turn.items.push({ id: "read", type: "dynamicToolCall", tool: "fs_read", status: "completed", text: "" },
+    { id: "tool", type: "dynamicToolCall", tool: "fs_read", status: "completed", text: "" },
+    { id: "shell", type: "agentMessage", text: "" });
+  const tools = new Rows(next, started);
+  expect(tools.rows.map(row => row.type)).toEqual(["userMessage", "agentMessage", "executionGroup", "turnActivity"]);
+  const finished = new Rows(live("host", "hello", "completed"), started);
+  expect(finished.at(1).turn?.status).toBe("completed");
+  expect(finished.at(1).renderKey).toBe(started.at(1).renderKey);
+});

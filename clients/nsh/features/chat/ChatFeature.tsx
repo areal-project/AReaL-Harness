@@ -40,6 +40,7 @@ import {
   permissionMenu,
   triggerAt,
   swarmBrief,
+  swarmMessage,
   type Candidate,
   type Catalog,
   type Effort,
@@ -818,6 +819,8 @@ export function ChatFeature(props: ChatFeatureProps) {
     unsubscribeAdvanced = undefined;
     advancedChat?.dispose();
     advancedChat = null;
+    lastSelection.set(null);
+    quoteFeedback.set(undefined);
     lastMergedHistoryId = "";
     if (boundOwner && openOverlay() !== activatingPanel) openOverlay.set("none");
     boundOwner = owner;
@@ -2028,7 +2031,7 @@ export function ChatFeature(props: ChatFeatureProps) {
           props.onSwarmLaunched?.();
           const turn = runningTurn();
           await current.send(cfg.revision, {
-            text: messageText, attachments: filesToSend, draftRevision: draftRev,
+            text: swarmMessage(messageText), attachments: filesToSend, draftRevision: draftRev,
             conversationQuotes: references?.conversationQuotes,
           }, turn ? { turnId: turn.id, mode: "queue" } : undefined);
           if (!disposed && references) advancedChat?.consumeReferences(references.ids);
@@ -2527,6 +2530,12 @@ export function ChatFeature(props: ChatFeatureProps) {
     composerState.set(active ? composer.compositionStart() : composer.compositionEnd(""));
   };
 
+  const clearQuote = (rowKey?: string) => {
+    if (rowKey && lastSelection()?.sourceRowId !== rowKey) return;
+    lastSelection.set(null);
+    quoteFeedback.set(undefined);
+    advancedChat?.clearQuote();
+  };
   const selectText = (selection: Selection) => {
     lastSelection.set(selection);
     quoteFeedback.set(undefined);
@@ -2897,6 +2906,7 @@ export function ChatFeature(props: ChatFeatureProps) {
       void advancedChat?.readTrajectory(turnId);
     },
     onSelectText: selectText,
+    clearQuote,
     onRowsChange: (anchors) => {
       rowAnchors.set(anchors);
     },
@@ -2993,16 +3003,6 @@ export function ChatFeature(props: ChatFeatureProps) {
             <ForkErrorNotice
               snapshot={() => advancedSnapshot()!}
               onDismiss={() => advancedChat?.dismissForkError()}
-            />
-            <SelectionQuoteBar
-              quote={() => advancedSnapshot()?.quote}
-              feedbackCode={quoteFeedback}
-              onAddReference={handleAddQuoteReference}
-              onAskInSide={handleAskQuoteInSide}
-              onDismiss={() => {
-                advancedChat?.takeQuote();
-                quoteFeedback.set(undefined);
-              }}
             />
           </View>
         );
@@ -3403,6 +3403,14 @@ export function ChatFeature(props: ChatFeatureProps) {
           caps={props.capabilities}
           fail={(message) => error.set(message)}
           pending={(value) => configuring.set(value)}
+        />
+
+        <SelectionQuoteBar
+          quote={() => advancedSnapshot()?.quote}
+          feedbackCode={quoteFeedback}
+          onAddReference={handleAddQuoteReference}
+          onAskInSide={handleAskQuoteInSide}
+          onDismiss={() => clearQuote()}
         />
 
         {/* 圆角 20pt 融合输入卡（#424 队列栏直接内嵌顶部 + Stage 2 0.5pt 细线与阴影） */}

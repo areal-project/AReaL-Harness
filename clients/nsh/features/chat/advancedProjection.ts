@@ -1,3 +1,4 @@
+import { swarmBrief } from "./composer/catalog";
 import type { GenerationStats, SessionUsage } from "../../../client-ts/src/usage";
 import type { HistoryEntry, TimelineItem, TimelineTurn, TraceActivity } from "./types";
 
@@ -72,7 +73,7 @@ export function turnIndex(turns: readonly ChatTurn[], rows: readonly TranscriptA
         : promptText(turn.items.find((item) => item.type === "userMessage"))
             .replace(/\s+/g, " ")
             .trim();
-    const summary = Array.from(question).slice(0, 80).join("");
+    const summary = Array.from(swarmBrief(question) || question).slice(0, 80).join("");
     const row = positions.get(turn.id);
     history.set(turn.id, { number: i + 1, question });
     return {

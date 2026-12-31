@@ -2,7 +2,7 @@ import { statusText, tr } from "../../shared/i18n";
 import { Text, View, colorScheme, signal } from "nsh";
 import { Icon } from "nsh-icon";
 import { ChevronDown, ChevronRight, CornerDownRight, MessageSquare, Quote, Trash2, X } from "nsh-icon-lucide";
-import { Badge, Button, Card, CardContent, Tooltip } from "nsh-longbridge";
+import { Badge, Button, Tooltip } from "nsh-longbridge";
 import { calmNoticeColors, iconClassFor } from "../../ui-kit/design";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import type { AdvancedSnapshot } from "./advancedController";
@@ -32,7 +32,7 @@ export type SelectionQuoteBarProps = {
  */
 export function SelectionQuoteBar(props: SelectionQuoteBarProps) {
   return (
-    <View style={{ width: "100%" }}>
+    <>
       {() => {
         const quote = props.quote();
         const noticeText = quoteLimitNoticeText(props.feedbackCode?.());
@@ -43,88 +43,61 @@ export function SelectionQuoteBar(props: SelectionQuoteBarProps) {
         const notice = calmNoticeColors(scheme);
 
         return (
-          <View style={{ width: "100%", gap: 6 }}>
+          <View class="w-full gap-1.5">
             {quote ? (
-              <Card
+              <View
                 testID="chat.quote.bar"
-                style={{
-                  backgroundColor: palette.surfaceElevated,
-                  borderColor: palette.borderStrong,
-                  borderWidth: 1,
-                  borderRadius: tokens.radius.md,
-                }}
+                class="w-full flex-row flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-elevated pl-2 pr-1 py-1.5"
               >
-                <CardContent
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    flexWrap: "wrap",
-                    gap: tokens.spacing.sm,
-                    paddingLeft: tokens.spacing.sm,
-                    paddingRight: tokens.spacing.xs,
-                    paddingTop: 6,
-                    paddingBottom: 6,
-                  }}
-                >
-                  <View
+                <View class="flex-1 min-w-[160px] flex-row items-center gap-1.5">
+                  <Icon icon={Quote} size={13} class={iconClassFor(scheme, "muted")} />
+                  <Text
+                    testID="chat.quote.preview"
                     style={{
                       flex: 1,
-                      minWidth: 160,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 6,
+                      fontSize: tokens.typography.meta,
+                      color: palette.text,
+                      numberOfLines: 1,
+                      textOverflow: "ellipsis",
                     }}
                   >
-                    <Icon icon={Quote} size={13} class={iconClassFor(scheme, "muted")} />
-                    <Text
-                      testID="chat.quote.preview"
-                      style={{
-                        flex: 1,
-                        fontSize: tokens.typography.meta,
-                        color: palette.text,
-                        numberOfLines: 1,
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {quote.part.text}
-                    </Text>
-                  </View>
+                    {quote.part.text}
+                  </Text>
+                </View>
 
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      testID="chat.quote.toComposer"
-                      tooltip={<Tooltip>{tr("Attach excerpt to composer")}</Tooltip>}
-                      onPress={props.onAddReference}
-                    >
-                      <Icon icon={CornerDownRight} size={12} class={iconClassFor(scheme, "default")} />
-                      {tr("Quote to composer")}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      testID="chat.quote.toSide"
-                      tooltip={<Tooltip>{tr("Ask follow-up in side chat")}</Tooltip>}
-                      onPress={props.onAskInSide}
-                    >
-                      <Icon icon={MessageSquare} size={12} class={iconClassFor(scheme, "default")} />
-                      {tr("Ask in side chat")}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      iconOnly
-                      testID="chat.quote.dismiss"
-                      accessibilityLabel={tr("Dismiss selection quote")}
-                      onPress={props.onDismiss}
-                    >
-                      <Icon icon={X} size={12} class={iconClassFor(scheme, "muted")} />
-                    </Button>
-                  </View>
-                </CardContent>
-              </Card>
+                <View class="flex-row items-center gap-1">
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    testID="chat.quote.toComposer"
+                    tooltip={<Tooltip>{tr("Attach excerpt to composer")}</Tooltip>}
+                    onPress={props.onAddReference}
+                  >
+                    <Icon icon={CornerDownRight} size={12} class={iconClassFor(scheme, "default")} />
+                    {tr("Quote to composer")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    testID="chat.quote.toSide"
+                    tooltip={<Tooltip>{tr("Ask follow-up in side chat")}</Tooltip>}
+                    onPress={props.onAskInSide}
+                  >
+                    <Icon icon={MessageSquare} size={12} class={iconClassFor(scheme, "default")} />
+                    {tr("Ask in side chat")}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    iconOnly
+                    testID="chat.quote.dismiss"
+                    accessibilityLabel={tr("Dismiss selection quote")}
+                    onPress={props.onDismiss}
+                  >
+                    <Icon icon={X} size={12} class={iconClassFor(scheme, "muted")} />
+                  </Button>
+                </View>
+              </View>
             ) : null}
 
             {noticeText ? (
@@ -150,7 +123,7 @@ export function SelectionQuoteBar(props: SelectionQuoteBarProps) {
           </View>
         );
       }}
-    </View>
+    </>
   );
 }
 

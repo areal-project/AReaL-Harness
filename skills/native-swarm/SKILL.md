@@ -3,7 +3,9 @@ name: native-swarm
 description: Coordinate a bounded task with native members on the shared board.
 ---
 
-Use swarm_manage as coordinator. Split independent work into small assignments with a named owner, scope, evidence and stop condition. Spawn members with short briefs. Prefer read-only review. For edits give each writer a separate fresh worktree. Fork only from a completed turn in the inherited workspace using forkAnchorTurnId. Keep the plan current with update_plan.
+When a turn starts with `/swarm` or asks for a Swarm, you must first call `swarm_manage(action: "update_plan")` to publish concrete workstreams before exploring. Then call `swarm_manage(action: "spawn")` for independent assignments in parallel. Update the plan with `update_plan` as milestones complete.
+
+Give each member a short brief with owner, scope, evidence and stop condition. Prefer read-only review. For edits give each writer a separate fresh worktree. Fork only from a completed turn in the inherited workspace using forkAnchorTurnId.
 
 Read board_read from sequence 0, then continue at the last returned sequence plus one. Use board_post for concise results and mentions. Share safe relative file references only. Ask a person with a typed ask and target member. Resolve only an answered ask by its explicit ID. Approvals stay in the normal permission UI.
 

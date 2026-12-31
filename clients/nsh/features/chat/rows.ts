@@ -99,6 +99,7 @@ export class Row {
     renderKey?: string,
     onStreamFrame?: () => void,
     readonly live = false,
+    readonly isFinalAssistantInTurn = false,
   ) {
     this.key = "chat.turn/" + encodeURIComponent(turnId) + "/" + encodeItemSegment(type, itemId);
     this.renderKey = previous?.renderKey ?? renderKey ?? this.key;
@@ -118,6 +119,12 @@ export class Row {
         this.parsed = this.parser.append(suffix);
       }
     }
+  }
+  get isTurnSettled() {
+    return Boolean(this.turn?.status) && this.turn?.status !== "inProgress";
+  }
+  get isTurnCompleted() {
+    return this.turn?.status === "completed";
   }
   document() {
     if (this.display) return this.display();
@@ -174,6 +181,7 @@ export class Rows implements ReadonlyListSource<Row> {
     const prior = previous?.generation === this.generation && previous.threadId === this.threadId
       ? previous : undefined;
     const live = prior?.tail;
+    let finalAssistant: TimelineItem | undefined;
     const append = (
       turn: TimelineTurn,
       itemId: string,
@@ -184,7 +192,11 @@ export class Rows implements ReadonlyListSource<Row> {
       attachTurn?: TimelineTurn,
     ) => {
       const text = view.text;
-      const message = type === "agentMessage" || type === "userMessage";
+      if (view.kind === "agentMessage" && !text.trim()) return;
+      const assistant = type === "agentMessage";
+      if (assistant) attachTurn = turn;
+      const final = assistant && source === finalAssistant;
+      const message = assistant || type === "userMessage";
       if (type === "userMessage" && turn.goal?.origin === "initial") attachTurn = turn;
       const old = prior?.at(prior.index.get(key) ?? -1) ??
         (message && source && turn === this.tail ? prior?.promoted(snapshot, turn, source, text) : undefined);
@@ -199,9 +211,13 @@ export class Rows implements ReadonlyListSource<Row> {
         old.text === text &&
         old.type === type &&
         old.live === liveTail &&
-        (type !== "userMessage" || old.turn?.goal === attachTurn?.goal) &&
-        (type === "agentMessage" ||
-          (source && old.source === source) ||
+        (type !== "userMessage" || (old.turn?.goal === attachTurn?.goal &&
+          (view.kind !== "userMessage" || (old.view.kind === "userMessage" && old.view.swarm === view.swarm)))) &&
+        (assistant
+          ? old.isFinalAssistantInTurn === final && old.turn?.status === turn.status &&
+            old.turn?.durationMs === turn.durationMs && old.turn?.startedAt === turn.startedAt &&
+            old.turn?.completedAt === turn.completedAt
+          : (source && old.source === source) ||
           (type === "userMessage" && !source?.content && !old.source?.content) ||
           (attachTurn && old.turn === attachTurn) ||
           JSON.stringify(old.view) === JSON.stringify(view));
@@ -223,6 +239,7 @@ export class Rows implements ReadonlyListSource<Row> {
               message && !old ? "message:" + this.serial++ : undefined,
               onStreamFrame,
               liveTail,
+              final,
             ),
       );
       if (pace) this.streaming = this.rows.at(-1)?.streaming;
@@ -230,12 +247,17 @@ export class Rows implements ReadonlyListSource<Row> {
 
     for (const turn of snapshot.turns) {
       let hasToolCalls = false;
-      for (let i = 0; i < turn.items.length; i++) {
-        const it = turn.items[i];
-        if ((it.originalType ?? it.type) === "dynamicToolCall") {
+      finalAssistant = undefined;
+      // Only an answer after the last tool group can close the turn.
+      for (let i = turn.items.length - 1; i >= 0; i--) {
+        const item = turn.items[i];
+        const kind = item.originalType ?? item.type;
+        if (kind === "dynamicToolCall") {
           hasToolCalls = true;
           break;
         }
+        if (!finalAssistant && kind === "agentMessage" && (item.type === "historyDeferred" || item.text?.trim()))
+          finalAssistant = item;
       }
 
       let hasEditedFiles = false;
