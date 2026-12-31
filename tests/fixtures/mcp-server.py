@@ -7,11 +7,15 @@ from pathlib import Path
 import sys
 import time
 
-log = Path(sys.argv[1])
+log = None if sys.argv[1] == "--stdio-audit" else Path(sys.argv[1])
+records = []
 mode = sys.argv[2] if len(sys.argv) > 2 else "normal"
 
 
 def record(value):
+    if log is None:
+        records.append(value)
+        return
     with log.open("a", encoding="utf-8") as output:
         output.write(json.dumps(value) + "\n")
 
@@ -105,6 +109,9 @@ try:
                 "structuredContent": {"echo": 7 if value == "bad-output" else value},
                 "isError": value == "failure",
             }
+            if log is None and value == "read-audit":
+                # Return the actual transcript preceding this read, without needing file writes.
+                result["content"][0]["text"] = "\n".join(map(json.dumps, records[:-1]))
             if value == "large":
                 result["content"][0]["text"] = "x" * 17000 + "关键值:violet\n" + "z" * 17000
             if value == "too-large":

@@ -2558,6 +2558,76 @@ fn grouped_runtime(path: &std::path::Path, executor: Arc<Executor>) -> Arc<Super
     config.limits.max_processes = 16;
     Supervisor::new(config, executor).unwrap()
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn extension_cwd_respects_host_grants_and_control_mask() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let workspace = base.join("repo");
+    let external = base.join("server");
+    let control = base.join("control");
+    for path in [&workspace, &external, &control] {
+        std::fs::create_dir(path).unwrap();
+    }
+    std::os::unix::fs::symlink(&control, external.join("alias")).unwrap();
+    let executor = Executor::new(false);
+    let mut config = Config::read_only(workspace);
+    config.full_access = true;
+    config.writable = true;
+    config.allow_network = true;
+    let runtime = Supervisor::new(config, executor.clone()).unwrap();
+    let root = runtime.connection_info().root_scope_id;
+    let extension = runtime
+        .create_participant_scope(participant(
+            &runtime,
+            &root,
+            ScopeParticipation::Extension {
+                hook_task_scope_id: None,
+                control_roots: vec![control.clone()],
+                plugin_dirs: vec![],
+            },
+        ))
+        .unwrap();
+    let request = |scope: &str, cwd: &std::path::Path| StartProcess {
+        cwd: format!("workspace://host{}", cwd.display()),
+        ..process(&runtime, scope)
+    };
+    let started = runtime
+        .start(request(&extension.scope_id, &external))
+        .await
+        .unwrap();
+    {
+        let executions = executor.executions.lock().unwrap();
+        assert_eq!(executions[0].cwd, external);
+        assert_eq!(executions[0].scope_access, ScopeAccess::Restricted);
+    }
+    executor.finish(&started.process_id, b"").await;
+    for path in [control, external.join("alias")] {
+        assert_eq!(
+            runtime
+                .start(request(&extension.scope_id, &path))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::PermissionDenied
+        );
+    }
+    let mut narrowed = child(&runtime, &extension.scope_id);
+    narrowed.permissions.read_roots = Some(vec!["workspace://repo".into()]);
+    narrowed.permissions.write_roots = Some(vec!["workspace://repo".into()]);
+    let restricted = runtime.create_scope(narrowed).unwrap();
+    assert_eq!(
+        runtime
+            .start(request(&restricted.scope_id, &external))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::PermissionDenied
+    );
+    assert_eq!(executor.starts.load(Ordering::SeqCst), 1);
+    runtime.shutdown().await.unwrap();
+}
 #[tokio::test]
 async fn hook_group_reentry_preserves_foreign_fifo_and_ordinary_exclusion() {
     let dir = tempfile::tempdir().unwrap();

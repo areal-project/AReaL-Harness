@@ -876,6 +876,13 @@ impl Supervisor {
         if !within(&cwd, &scope.reads) {
             return Err(denied("cwd is outside scope read roots"));
         }
+        // Match the sandbox's explicitly restored package/data directories.
+        // Resolve aliases before checking the mask, even with a host-wide read grant.
+        if within(&cwd, &scope.control_mask.denied)
+            && !within(&cwd, &scope.control_mask.plugin_dirs)
+        {
+            return Err(denied("cwd is inside a masked control directory"));
+        }
         let charge_output = !helper.is_some_and(|helper| helper.read_for_history);
         let mut ceiling = scope.info.limits.clone();
         ceiling.output_bytes = if charge_output {
