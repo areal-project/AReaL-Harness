@@ -422,6 +422,37 @@ test("stale first open keeps the newly created Swarm selected and clears the dra
     expect(app.texts().some(t => /selection changed|serviceGeneration|Creation notice/i.test(t))).toBe(false);
 });
 
+test("Board unified composer, filter submit/clear, and multiline member Brief editor", async () => {
+    const app = await sidecar("post");
+    await app.press("id:swarm.tab.Board");
+    await app.waitFor("id:swarm.post.composer");
+    await app.waitUntil(() => app.texts().includes("Checked both routes."));
+    expect(app.layout("id:swarm.post.text")!.height).toBeGreaterThanOrEqual(50);
+    expect(app.count("id:swarm.board.filter")).toBe(1);
+    expect(app.count("id:swarm.board.filter.clear")).toBe(0);
+
+    // Filter submits on Enter and restores all topics when cleared.
+    await app.type("label:Topic", "other");
+    await app.waitFor("id:swarm.board.filter.clear");
+    await app.keyboard.press("Enter");
+    await app.waitFor("text:No messages");
+    await app.press("id:swarm.board.filter.clear");
+    await app.waitUntil(() => app.texts().includes("Checked both routes."));
+    expect(app.value("label:Topic")).toBe("");
+    expect(app.count("id:swarm.board.filter.clear")).toBe(0);
+
+    // Members -> Add member renders a multiline Brief textarea and Cancel closes cleanly.
+    await app.press("id:swarm.tab.Members");
+    await app.waitFor("id:swarm.addMember");
+    await app.press("id:swarm.addMember");
+    await app.waitFor("id:swarm.member.brief");
+    expect(app.layout("id:swarm.member.brief")!.height).toBeGreaterThanOrEqual(60);
+    await app.type("label:Brief", "Line one");
+    expect(app.value("label:Brief")).toBe("Line one");
+    await app.press("text:Cancel");
+    await app.waitFor("id:swarm.addMember.form", { state: "gone" });
+});
+
 test("generation diagnostics stay out of localized notices", () => {
     for (const raw of ["Project serviceGeneration mismatch", "generation mismatch", "Creation notice"])
         for (const locale of ["en", "zh-CN"] as const)
