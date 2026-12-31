@@ -1,3 +1,5 @@
+import { userBubbleStyle } from "./UserBubble";
+import type { ImageSize, LocalImage } from "../../../client-ts/src/composer-session/index.ts";
 import type { NormalizedScheduleTask } from "../../../client-ts/src/schedules/index.ts";
 import { expandInherited } from "../../../client-ts/src/history-projection/inherited.ts";
 import { statusText, tr, uiLocale } from "../../shared/i18n";
@@ -136,6 +138,9 @@ export type TranscriptAdvancedCallbacks = {
 
 export function Transcript(props: {
   chat: ChatFeatureProps;
+  imageSizes?: ReadonlyMap<string, ImageSize>;
+  optimisticId?: () => string | undefined;
+  pendingImage?: (uri: string) => LocalImage | undefined;
   scheduledTasks?: () => readonly NormalizedScheduleTask[];
   workflow: ExistingThreadWorkflow;
   snapshot: () => ReadingSnapshot;
@@ -1546,16 +1551,7 @@ export function Transcript(props: {
                         <View style={{ alignItems: "flex-end", width: "100%", gap: 4 }}>
                           <View
                             testID={`deferred.loaded.${r.key}`}
-                            style={{
-                              maxWidth: "76%",
-                              borderRadius: 18,
-                              paddingLeft: 14,
-                              paddingRight: 14,
-                              paddingTop: 10,
-                              paddingBottom: 10,
-                              backgroundColor: palette.userBubble,
-                              gap: 8,
-                            }}
+                            style={userBubbleStyle(palette.userBubble)}
                           >
                             {hasText ? promptText(loadedView.copyText) : null}
                             {loadedView.attachments.length > 0 ? (
@@ -1566,6 +1562,7 @@ export function Transcript(props: {
                                 previewCache={previewCache}
                                 expandedPreviews={expandedPreviews}
                                 variant="user"
+                                imageSizes={props.imageSizes}
                                 projectId={mediaProjectId()}
                                 threadId={chat.threadId}
                                 workspaceRoot={chat.workspaceRoot}
@@ -1796,17 +1793,8 @@ export function Transcript(props: {
                         />
                       ) : null}
                       <View
-                        testID={attachmentMatch ? "chat.match" : `chat.user.bubble.${r.itemId}`}
-                        style={{
-                          maxWidth: "76%",
-                          borderRadius: 18,
-                          paddingLeft: 14,
-                          paddingRight: 14,
-                          paddingTop: 10,
-                          paddingBottom: 10,
-                          backgroundColor: attachmentMatch ? palette.accent : palette.userBubble,
-                          gap: 8,
-                        }}
+                        testID={attachmentMatch ? "chat.match" : r.turnId === props.optimisticId?.() ? "chat.user.bubble.optimistic" : `chat.user.bubble.${r.itemId}`}
+                        style={userBubbleStyle(attachmentMatch ? palette.accent : palette.userBubble)}
                       >
                         {hasText ? promptText(view.copyText, textMatches, attachmentMatch ? null : currentIndex) : null}
 
@@ -1818,6 +1806,8 @@ export function Transcript(props: {
                             previewCache={previewCache}
                             expandedPreviews={expandedPreviews}
                             variant="user"
+                            imageSizes={props.imageSizes}
+                            pendingImage={r.turnId === props.optimisticId?.() ? props.pendingImage : undefined}
                             projectId={mediaProjectId()}
                             threadId={chat.threadId}
                             workspaceRoot={chat.workspaceRoot}

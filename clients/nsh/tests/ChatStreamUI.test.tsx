@@ -144,8 +144,7 @@ test("rich chat stream renders tool groups, command details, deferred load, file
   // 4. 用户消息复制反馈与附件预览
   await app.press("id:copy.chat.turn/turn-history-1/u-0");
   await app.waitFor("Copied");
-  await app.press("id:attachment.preview.toggle.chat.turn/turn-history-1/u-0.0");
-  await app.waitUntil(() => app.texts().some((t) => t.includes("image/png")));
+  await app.waitFor("id:attachment.image.open.chat.turn/turn-history-1/u-0.0");
 
   // 5. 点击 JumpToBottomButton 滚动到底部并隐藏按钮
   await app.press("id:chat.jumpToBottom");

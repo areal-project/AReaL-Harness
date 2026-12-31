@@ -1600,6 +1600,35 @@ test("idle Send now pins idle or resumes only a confirmed reorder revision", asy
   expect(calls.length).toBe(6);
 });
 
+test("every outbox publication keeps an idle send inline until its own user item arrives", () => {
+  const outbox = new ThreadOutbox();
+  const live: ReadingSnapshot = {
+    threadId: "t", freshness: "fresh", canSend: true, pendingUnknownCount: 0,
+    turns: [{ id: "old", status: "completed", items: [{ id: "old-u", type: "userMessage", text: "same" }] }],
+  };
+  const frames: ReturnType<ThreadOutbox["frame"]>[] = [];
+  const record = () => frames.push(outbox.frame(live));
+  const unsubscribe = outbox.subscribe(record);
+  outbox.enqueue({ text: "same", draftRevision: 1 }, 1, false);
+  const { row } = outbox.take()!;
+  outbox.pending(row.id, "send");
+  outbox.reconcile("send", { outcome: "accepted", turnId: "new" });
+  live.turns.push({ id: "new", status: "inProgress", items: [] });
+  outbox.project(live);
+  record();
+  expect(frames.length).toBeGreaterThan(4);
+  for (const frame of frames) {
+    expect(frame.queuedMessages.length).toBe(0);
+    expect(frame.optimistic?.id).toBe(row.id);
+  }
+  unsubscribe();
+  live.turns[1].items.push({ id: "new-u", type: "userMessage", text: "same" });
+  outbox.project(live);
+  expect(outbox.frame(live).optimistic).toBe(undefined);
+  outbox.enqueue({ text: "next", draftRevision: 2 }, 1, false, "new");
+  expect(outbox.frame(live).queuedMessages.map(item => item.text)).toEqual(["next"]);
+});
+
 test("a recovered Stop never switches to a different running turn or replays on an unknown receipt", async () => {
   const outbox = new ThreadOutbox();
   outbox.enqueue({ text: "first", draftRevision: 1 }, 3, false);

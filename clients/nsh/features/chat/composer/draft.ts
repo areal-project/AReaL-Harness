@@ -1,7 +1,7 @@
 import type { DesktopSwarm } from "../../swarm/desktop";
 import { tr } from "../../../shared/i18n";
-import { rememberImage } from "./thumbnails";
-import { CreationOutbox, firstMessagePreview, previewEditor, selectWorktree, nonGitFolder, type FirstMessagePreview, isConfirmedDefiniteRejection } from "../../../../client-ts/src/composer-session/index.ts";
+import { localImage, rememberImage } from "./thumbnails";
+import { CreationOutbox, firstMessagePreview, openCreatedThread, previewEditor, selectWorktree, nonGitFolder, type FirstMessagePreview, isConfirmedDefiniteRejection } from "../../../../client-ts/src/composer-session/index.ts";
 import { finishUpload } from "../drafts";
 import type {
   RemoteCommandResult,
@@ -25,6 +25,7 @@ import {
   type Project,
   type Catalog,
   modelGroups,
+  loadCatalog,
   permissionMenu,
   requirePreset,
   planModeOptions,
@@ -833,9 +834,7 @@ export class DraftComposer {
       this.submissions.pending ||
       this.shared.first?.submissions.pending ||
       catalog.projectId !== this.project.projectId ||
-      catalog.serviceGeneration !== this.project.serviceGeneration ||
-      (this.host.liveServiceGeneration &&
-        this.host.liveServiceGeneration(this.project.projectId) !== catalog.serviceGeneration)
+      catalog.serviceGeneration !== this.project.serviceGeneration
     )
       throw Error("Draft unavailable");
     const draft = this.shared.draft,
@@ -848,22 +847,40 @@ export class DraftComposer {
     if (brief === "" && (draft.files?.length || draft.attachments?.length))
       throw Error(tr("Add a task to send attachments or references."));
     const submitText = brief ?? fullText;
-    const params = creationParams(draft, catalog, this.tree.selection);
-    // 与 Electron 一致，附件依赖已建线程的上传授权，目标也有独立的控制回执。
-    const firstMessage = brief === undefined && !params.worktree && !draft.goal && !draft.files?.length && !draft.attachments?.length && submitText.trim()
-      ? { text: submitText } : undefined;
+    const staleCatalog = this.host.liveServiceGeneration &&
+      this.host.liveServiceGeneration(this.project.projectId) !== catalog.serviceGeneration;
+    if (staleCatalog && (brief === undefined || this.tree.selection)) throw Error("Draft unavailable");
+    const initial = staleCatalog ? undefined : creationParams(draft, catalog, this.tree.selection);
     this.shared.submitting = true;
     this.shared.phase = "creating";
     this.persistShared();
     let trackedWorktreeId: string | undefined;
+    const current = () => !this.disposed && !this.shared.stopped && this.shared.revision === revision &&
+      scopeKey(this.host, this.project) === this.stateKey;
     try {
+      let params: RemoteSessionCreateParams;
+      if (initial) params = initial;
+      else {
+        await this.host.refreshShell?.();
+        const generation = this.host.liveServiceGeneration?.(this.project.projectId);
+        if (!current() || !generation) throw Error("RESYNC_REQUIRED");
+        const latest = await loadCatalog(this.host, { ...this.project, serviceGeneration: generation });
+        if (!current() || latest.projectId !== this.project.projectId || latest.serviceGeneration !== generation ||
+            this.host.liveServiceGeneration?.(latest.projectId) !== generation) throw Error("RESYNC_REQUIRED");
+        params = creationParams(draft, latest);
+        this.project.serviceGeneration = generation;
+      }
+      // 附件依赖已建线程的上传授权，目标也有独立的控制回执。
+      const firstMessage = brief === undefined && !params.worktree && !draft.goal && !draft.files?.length && !draft.attachments?.length && submitText.trim()
+        ? { text: submitText } : undefined;
       const result = await this.submissions.dispatch(
         {
           method: "session.create", connectionId: this.host.connectionIdentity?.()?.connectionId,
           draftRevision: revision, worktree: !!params.worktree, firstMessage: !!firstMessage,
         },
         (commandId) => {
-          this.shared.preview = firstMessagePreview(commandId, revision, submitText, draft);
+          this.shared.preview = firstMessagePreview(commandId, revision, submitText, draft,
+            [...(draft.files ?? []), ...(draft.attachments ?? [])].flatMap(file => localImage(file) ?? []));
           this.shared.contentEdit = undefined;
           this.shared.pendingFirstMessage = firstMessage ? this.shared.preview : undefined;
           if (firstMessage) this.shared.followUps = new CreationOutbox({ scope: this.stateKey, creationCommandId: commandId });
@@ -884,17 +901,15 @@ export class DraftComposer {
       );
       const { threadId, projectId } = this.accept(result);
       if (firstMessage) return result;
-      if (this.disposed || this.shared.stopped || this.shared.revision !== revision) return;
-      const generation =
-        projectId === this.project.projectId
-          ? this.project.serviceGeneration
-          : (await this.host.activateProject!(projectId)).serviceGeneration;
-      if (this.disposed || this.shared.stopped || this.shared.revision !== revision) return;
-      const { identity, snapshot } = await this.host.openThread(projectId, threadId, generation);
+      if (!current()) return;
+      const generation = projectId === this.project.projectId
+        ? this.project.serviceGeneration
+        : (await this.host.activateProject!(projectId)).serviceGeneration;
+      if (!current()) return;
+      // Bind tools before capturing the live subscription and capabilities used by session.send.
       if (brief !== undefined) {
-        if (this.disposed || this.shared.stopped || this.shared.revision !== revision) return;
         await swarm!.ensureCoordinator({ projectId, threadId }, true);
-        if (this.disposed || this.shared.stopped || this.shared.revision !== revision) return;
+        if (!current()) return;
         if (!brief) {
           this.shared.revealSwarm = true;
           this.shared.preview = undefined;
@@ -902,6 +917,17 @@ export class DraftComposer {
           return result;
         }
       }
+      const opened = await openCreatedThread({
+        generation: this.host.liveServiceGeneration?.(projectId) ?? generation,
+        current,
+        open: generation => this.host.openThread(projectId, threadId, generation),
+        refresh: async () => {
+          await this.host.refreshShell?.();
+          return this.host.liveServiceGeneration?.(projectId);
+        },
+      });
+      if (!opened || !current()) return;
+      const { identity, snapshot } = opened;
       const thread = snapshot.thread as {
         desktop: { configuration: { revision: number } };
         goals?: { revision: number };
@@ -912,14 +938,18 @@ export class DraftComposer {
         projectId === this.project.projectId ? this.project.alias : undefined,
       ));
       for (const file of draft.files ?? []) {
-        if (this.disposed || this.shared.stopped || this.shared.revision !== revision) return;
+        if (!current()) return;
         const uploaded = await this.host.actions!(identity).upload(file);
         rememberImage(file, uploaded);
         this.shared.draft = finishUpload(this.shared.draft, file, uploaded);
         this.persistShared();
       }
-      if (this.disposed || this.shared.stopped || this.shared.revision !== revision) return;
+      if (!current()) return;
       const attachments = this.shared.draft.attachments ?? [];
+      if (this.shared.preview?.images.length) {
+        this.shared.preview = firstMessagePreview(this.shared.preview.requestId, revision, submitText,
+          this.draft, attachments.flatMap(file => localImage(file) ?? []));
+      }
       this.shared.phase = "sending";
       this.persistShared();
       const sent = draft.goal

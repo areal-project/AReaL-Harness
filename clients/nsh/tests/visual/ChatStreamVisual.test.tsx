@@ -19,8 +19,7 @@ for (const theme of ["light", "dark"] as const) {
     await app.waitFor("id:tool.diff.t-edit-1");
     await app.press("id:copy.chat.turn/turn-history-1/u-0");
     await app.waitFor("Copied");
-    await app.press("id:attachment.preview.toggle.chat.turn/turn-history-1/u-0.0");
-    await app.waitUntil(() => app.texts().some((t) => t.includes("image/png")));
+    await app.waitFor("id:attachment.image.open.chat.turn/turn-history-1/u-0.0");
 
     // 真实向上滚动离开底部，触发 JumpToBottomButton 浮现
     await app.scroll("id:chat.list", -800);

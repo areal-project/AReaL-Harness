@@ -136,12 +136,14 @@ test("Stage 3: stream Markdown links, workspace images, tool cards, file summary
   await app.waitUntil(() => app.count("id:stream.image.modal") === 0);
 
   const reads = () => eventsText().split("blob:artifact.read:aaaa").length - 1;
-  const beforeCollapse = reads();
-  await app.press("id:attachment.preview.toggle.chat.turn/turn-1/u-1.0");
-  await app.waitUntil(() => app.count("id:attachment.image.open.chat.turn/turn-1/u-1.0") === 0);
-  await app.press("id:attachment.preview.toggle.chat.turn/turn-1/u-1.0");
-  await app.waitFor("id:attachment.image.open.chat.turn/turn-1/u-1.0");
-  expect(reads() > beforeCollapse).toBe(true);
+  const beforePreview = reads();
+  expect(beforePreview > 0).toBe(true);
+  expect(app.count("id:attachment.preview.toggle.chat.turn/turn-1/u-1.0")).toBe(0);
+  await app.press("id:attachment.image.open.chat.turn/turn-1/u-1.0");
+  await app.waitFor("id:stream.image.modal");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.count("id:stream.image.modal") === 0);
+  expect(reads()).toBe(beforePreview);
   expect(eventsText()).not.toContain("hostMedia:readImage:user-shot.png");
 
   // 3. Markdown links in Transcript:
