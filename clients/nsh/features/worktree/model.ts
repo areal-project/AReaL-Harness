@@ -161,3 +161,49 @@ export function workbench(transport: DomainTransport, projectId: string, executi
     dispose() { active = false; request++; void sub?.dispose(); } };
 }
 export type Workbench = ReturnType<typeof workbench>;
+
+export function watchProjectWorktrees(
+  transport: DomainTransport,
+  projectId: string,
+  onChange: (worktrees: readonly WorktreeItem[]) => void,
+) {
+  const scope = project(projectId);
+  let active = true;
+  let revision = -1;
+  let sub: DomainSubscriptionHandle<WorktreeList> | undefined;
+  function accept(next: WorktreeList) {
+    if (!active || next.revision < revision) return;
+    revision = next.revision;
+    onChange(next.worktrees);
+  }
+  async function refresh() {
+    const next = await transport.call<WorktreeEmpty, WorktreeList>({
+      kind: "query", domain, method: methods.list.method, scope, params: {},
+    });
+    accept(next);
+  }
+  async function connect() {
+    try {
+      const watch = await transport.watch<WorktreeEmpty, WorktreeList>({
+        domain, method: methods.watch.method, scope, params: {},
+        onDelta: next => {
+          accept(next);
+          if (next.worktrees.some(item => item.setupState === "failed")) void refresh().catch(() => {});
+        },
+        onInvalidate: () => { if (active) void refresh().catch(() => {}); },
+      });
+      if (!active) return void watch.dispose();
+      sub = watch;
+      accept(watch.snapshot);
+    } catch {
+      if (active) await refresh().catch(() => {});
+    }
+  }
+  void connect();
+  return {
+    dispose() {
+      active = false;
+      void sub?.dispose();
+    },
+  };
+}

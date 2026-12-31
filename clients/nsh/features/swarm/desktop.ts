@@ -15,6 +15,18 @@ import type { SwarmMember } from "../../../client-ts/generated/host-protocol.ts"
 import { isGenerationDiagnostic, statusText, tr } from "../../shared/i18n";
 
 export type DesktopSwarm = ReturnType<typeof createDesktopSwarm>;
+
+// Normalize a Swarm opened inside an existing worktree back to its root logical project ID
+// so domain.worktree.watch/list resolves all sibling member worktrees accurately.
+export function resolveSwarmLogicalProjectId(
+  logicalProjectId: string | undefined,
+  projects: readonly { projectId: string; logicalProjectId?: string }[],
+): string | undefined {
+  if (!logicalProjectId) return undefined;
+  const match = projects.find((project) => project.projectId === logicalProjectId);
+  return match?.logicalProjectId ?? logicalProjectId;
+}
+
 export function createDesktopSwarm(
   active: () => Target | null,
   select: (target: Target) => Promise<void>,

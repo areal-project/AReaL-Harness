@@ -328,3 +328,71 @@ export function ownsSwarmSelection(previous: Target | null, current: Target | nu
   return previous === current || Boolean(created && current &&
     created.projectId === current.projectId && created.threadId === current.threadId);
 }
+
+export type SwarmWorktreeBadge = {
+  branch: string;
+  tone?: "muted" | "warn" | "done";
+  suffix?: string;
+};
+
+export function defaultMemberWorkspaceMode(readOnly: boolean): "inherit" | "worktree" {
+  return readOnly ? "inherit" : "worktree";
+}
+
+export function matchMemberWorktree<
+  T extends { executionProjectId?: string | null; threadId?: string | null },
+>(
+  worktrees: readonly T[],
+  member: { target: { executionProjectId?: string | null; threadId?: string | null } },
+): T | null {
+  const executionProjectId = member.target.executionProjectId?.trim();
+  const threadId = member.target.threadId?.trim();
+  if (executionProjectId) {
+    const byExecution = worktrees.filter((w) => w.executionProjectId === executionProjectId);
+    if (threadId) {
+      const exact = byExecution.find((w) => w.threadId === threadId);
+      if (exact) return exact;
+    }
+    if (byExecution.length > 0) return byExecution[0];
+  }
+  if (threadId) {
+    const byThread = worktrees.find((w) => w.threadId === threadId);
+    if (byThread) return byThread;
+  }
+  return null;
+}
+
+export function swarmWorktreeBadge(
+  tree: {
+    branchName: string;
+    setupState?: string;
+    landedState?: string;
+    lifecycleState?: string;
+  } | null,
+): SwarmWorktreeBadge | null {
+  if (!tree) return null;
+  const branch = tree.branchName?.trim();
+  if (!branch) return null;
+  if (tree.lifecycleState === "removed") {
+    return { branch, tone: "muted", suffix: "Archived" };
+  }
+  if (tree.lifecycleState === "failed") {
+    return { branch, tone: "warn", suffix: "Setup failed" };
+  }
+  if (tree.lifecycleState === "provisioning" || tree.setupState === "running") {
+    return { branch, tone: "muted", suffix: "Setting up" };
+  }
+  if (tree.setupState === "failed" || tree.setupState === "cancelled") {
+    return { branch, tone: "warn", suffix: "Setup failed" };
+  }
+  if (tree.landedState === "merged_local") {
+    return { branch, tone: "done", suffix: "Merged" };
+  }
+  if (tree.landedState === "pushed_branch") {
+    return { branch, tone: "done", suffix: "Pushed" };
+  }
+  if (tree.landedState === "discarded") {
+    return { branch, tone: "muted", suffix: "Archived" };
+  }
+  return { branch, tone: "muted" };
+}
