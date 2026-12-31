@@ -180,21 +180,22 @@ pub async fn run_with_notices(
             service.identity.workspace.display(),
             service.identity.service_id
         );
-        args.endpoint = Some(service.endpoint.clone());
-        args.auth_file = Some(service.auth_file.clone());
         args.host_project = Some(local::HostProject {
+            identity: service.identity.clone(),
             client: host,
             project_id: opened.project.registration.project_id,
         });
     }
-    let endpoint = args.endpoint.as_ref().unwrap();
     let opt_out = if args.is_headless() {
         headless::OPT_OUT_NOTIFICATIONS
     } else {
         &[]
     };
-    let mut client = Client::connect_with_opt_out(endpoint, args.auth_file.as_deref(), opt_out)
-        .await
+    let mut client = if let Some(project) = &args.host_project {
+        Client::connect_project(project, opt_out).await
+    } else {
+        Client::connect_with_opt_out(args.endpoint.as_deref().context("missing endpoint")?, args.auth_file.as_deref(), opt_out).await
+    }
         .context(
             "Cannot connect to Core. Start the server first, or omit --endpoint to start a local Harness.",
         )?;
@@ -228,21 +229,19 @@ async fn run_connected(
     let reconnect_auth = args.auth_file.clone();
     let reconnect_project = args.host_project.clone();
     let mut headless_reconnect = move || -> headless::ReconnectFuture<'static> {
-        let endpoint = reconnect_endpoint.clone().unwrap();
+        let endpoint = reconnect_endpoint.clone();
         let auth_file = reconnect_auth.clone();
         let host_project = reconnect_project.clone();
         Box::pin(async move {
             if let Some(project) = host_project {
-                let service = project.observe_service().await?;
-                Client::connect_with_opt_out(
-                    &service.endpoint,
-                    Some(&service.auth_file),
+                Client::connect_project(
+                    &project.observe_service().await?,
                     headless::OPT_OUT_NOTIFICATIONS,
                 )
                 .await
             } else {
                 Client::connect_with_opt_out(
-                    &endpoint,
+                    endpoint.as_deref().context("missing endpoint")?,
                     auth_file.as_deref(),
                     headless::OPT_OUT_NOTIFICATIONS,
                 )
@@ -290,8 +289,7 @@ async fn run_connected(
     app.agent_profile = agent_profile;
     app.monitor_configuration = args.host_project.is_some();
     if let Some(project) = args.host_project.as_ref() {
-        let (_, identity) = project.observe_service_with_identity().await?;
-        app.set_connection_identity(Some(identity), false);
+        app.set_connection_identity(Some(project.instance()), false);
     }
     app.bootstrap(args.resume.clone(), true)?;
     let mut terminal = ratatui::init();
@@ -365,18 +363,21 @@ async fn interactive(
             && reconnect.is_none()
             && Instant::now() >= next_retry
         {
-            let endpoint = args.endpoint.clone().unwrap();
+            let endpoint = args.endpoint.clone();
             let auth_file = args.auth_file.clone();
             let host_project = args.host_project.clone();
             reconnect = Some(tokio::spawn(async move {
                 if let Some(project) = host_project {
-                    let (service, identity) = project.observe_service_with_identity().await?;
-                    let client =
-                        Client::connect(&service.endpoint, Some(&service.auth_file)).await?;
-                    Ok((client, Some(identity)))
+                    let project = project.observe_service().await?;
+                    let client = Client::connect_project(&project, &[]).await?;
+                    Ok((client, Some(project.instance())))
                 } else {
                     Ok((
-                        Client::connect(&endpoint, auth_file.as_deref()).await?,
+                        Client::connect(
+                            endpoint.as_deref().context("missing endpoint")?,
+                            auth_file.as_deref(),
+                        )
+                        .await?,
                         None,
                     ))
                 }
