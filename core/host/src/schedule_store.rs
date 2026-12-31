@@ -206,7 +206,6 @@ impl ScheduleStore {
         )?)
     }
 
-    #[cfg(test)]
     pub fn write(
         &mut self,
         scope: &Scope<'_>,

@@ -46,5 +46,13 @@ CREATE TABLE IF NOT EXISTS schedule_postbacks (
   UNIQUE (registration_id, target_thread_id, task_id, run_id)
 );
 
+CREATE TRIGGER IF NOT EXISTS active_run_tracking_guard BEFORE UPDATE OF
+    objective,execution_policy,postback_thread_id,workspace_preference,workspace_base_ref ON scheduled_tasks
+    WHEN (OLD.objective IS NOT NEW.objective OR OLD.execution_policy IS NOT NEW.execution_policy
+      OR OLD.postback_thread_id IS NOT NEW.postback_thread_id OR OLD.workspace_preference IS NOT NEW.workspace_preference
+      OR OLD.workspace_base_ref IS NOT NEW.workspace_base_ref)
+    AND EXISTS (SELECT 1 FROM active_runs WHERE task_id=OLD.task_id)
+    BEGIN SELECT RAISE(ABORT,'activeRunExists'); END;
+
 CREATE INDEX IF NOT EXISTS idx_schedule_postbacks_thread
   ON schedule_postbacks(registration_id, target_thread_id, created_at_ms ASC);

@@ -386,3 +386,48 @@ fn pending_and_held_cannot_start_at_close() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn v1_and_agent_rights_are_checked_against_the_stored_task() -> Result<()> {
+    for mutation in [
+        "workspace_preference='worktree'",
+        "execution_policy='workspace_write'",
+        "schedule_json=json_set(schedule_json,'$.rule',json('{\"kind\":\"cron\",\"expr\":\"0 3 * * *\",\"timeZone\":\"UTC\"}'))",
+        "schedule_json=json_set(schedule_json,'$.rule.activeWindow',json('{\"timeZone\":\"UTC\",\"startLocalTime\":\"01:00\",\"endLocalTime\":\"02:00\"}'))",
+    ] {
+        let (_dir, mut s) = setup()?;
+        s.db.execute(&format!("UPDATE scheduled_tasks SET {mutation}"), [])?;
+        for caller in [Caller::V1, Caller::Agent] {
+            if caller == Caller::Agent && mutation.starts_with("schedule_json") {
+                continue;
+            }
+            for change in [
+                Change::Edit {
+                    title: "t",
+                    objective: "other",
+                    model: None,
+                    schedule: None,
+                },
+                Change::Pause(false),
+                Change::RunNow,
+                Change::Reopen,
+                Change::Delete,
+            ] {
+                let result = s.write_as(
+                    (&scope(), caller),
+                    "t",
+                    &Uuid::new_v4().to_string(),
+                    1,
+                    change,
+                    10000,
+                )?;
+                assert_eq!(result["error"], "forbidden");
+            }
+        }
+        assert_eq!(
+            s.write(&scope(), "t", "pause", 1, Change::Pause(true), 10000)?["revision"],
+            2
+        );
+    }
+    Ok(())
+}
