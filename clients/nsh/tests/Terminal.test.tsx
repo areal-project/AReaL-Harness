@@ -89,10 +89,13 @@ test("terminal serializes writes and merges only adjacent resize events", async 
     const calls: string[] = [];
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
+    let sentB!: () => void;
+    const bWritten = new Promise<void>((resolve) => (sentB = resolve));
     const queue = new InputQueue(
         async (value) => {
             calls.push("cols" in value ? String(value.cols) : atob(value.dataBase64));
             if (calls.length === 1) await gate;
+            if (calls.at(-1) === "b") sentB();
         },
         () => {
             throw Error("input failed");
@@ -105,10 +108,11 @@ test("terminal serializes writes and merges only adjacent resize events", async 
     queue.write("b");
     resize(30);
     resize(40);
-    await delay(10);
+    // Observe dispatch boundaries directly, independent of timer scheduling under load.
+    await Promise.resolve();
     expect(calls.length).toBe(1);
     release();
-    await delay(10);
+    await bWritten;
     expect(calls.slice(1).join()).toBe("20,b");
     await delay(55);
     expect(calls.slice(1).join()).toBe("20,b,40");

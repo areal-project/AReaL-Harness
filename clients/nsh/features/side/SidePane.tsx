@@ -1,6 +1,6 @@
 import { statusText, tr } from "../../shared/i18n";
 import { MarkdownDocument } from "../../shared/markdownRuntime";
-import { Clipboard, Scroll, Text, View, cleanup, colorScheme, effect, signal } from "nsh";
+import { Clipboard, Scroll, Text, View, cleanup, colorScheme, computed, effect, signal } from "nsh";
 import {
   Button as BaseButton,
   Input,
@@ -135,6 +135,7 @@ export function SidePane(props: SidePaneProps) {
   });
 
   const view = signal<SidePaneSnapshot>(controller.snapshot());
+  const draft = computed(() => view().draft);
   const contextOpen = signal(false);
   const composing = signal(false);
   const copyFeedback = signal<CopyFeedbackState | null>(null);
@@ -910,7 +911,7 @@ export function SidePane(props: SidePaneProps) {
             multiline
             submitBehavior="submit"
             placeholder={tr("Ask a side question…")}
-            value={view().draft}
+            value={draft()}
             onFocus={() => props.onFocusAreaChange?.("side")}
             onBlur={() => props.onFocusAreaChange?.("other")}
             onCompositionChange={(event) => {

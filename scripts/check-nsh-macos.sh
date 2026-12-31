@@ -9,7 +9,7 @@ case "${CI:-}:${GITHUB_ACTIONS:-}" in
 esac
 if [[ "${1:-}" == --local ]]; then
   archive="${NSH_ARCHIVE:?Set NSH_ARCHIVE to the absolute path of nsh-macos-arm64.tar.gz}"
-  echo "d9256eac09a4ace10a65efadf1b0251a7bd8da655676c7fa828d42bcad7ecbbd  $archive" | shasum -a 256 -c -
+  echo "630bf19f5a5c056029a3d6d87053ba3432773b0d5abc936663c8932dd75ed5b2  $archive" | shasum -a 256 -c -
   dest="$(mktemp -d "${TMPDIR:-/tmp}/nsh.XXXXXX")"
   tar -xzf "$archive" -C "$dest"
   test -x "$dest/nsh/bin/nsh"
@@ -29,7 +29,7 @@ fi
 npm --prefix "$ROOT/packages/ui-tokens" run build
 node "$ROOT"/scripts/sync-nsh-tokens.mjs --check
 rustup show
-[[ "$(nsh --version)" == "nsh 0.11.1 ("* ]]
+[[ "$(nsh --version)" == "nsh 0.12.0 ("* ]]
 scripts/nsh.sh build . -o .nsh/live-app
 bash scripts/smoke.sh
 scripts/nsh.sh build-macos-backend

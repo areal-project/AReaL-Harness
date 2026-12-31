@@ -115,7 +115,7 @@ export interface HostOptions {
 /** How hours are counted, as `Intl`'s `hourCycle` names it. */
 export type HourCycle = "h11" | "h12" | "h23" | "h24";
 
-/** A view's frame in the window's points (`app.layoutTree`). */
+/** A view's frame in the root's points (`app.layoutTree`). */
 export interface LayoutFrame {
   /** Its left edge. */
   x: number;
@@ -587,7 +587,7 @@ export declare class App {
   wheel(selector: string, by: WheelBy): Promise<void>;
   /** Drags what `selector` names: a finger lands on its middle, rests for `options.hold` milliseconds (100 by default), moves by `by` points, 10 per display frame, and lifts. On a desktop or the web it is the mouse, its button down. A pan moves with it (`onPanStart`, `onPanEnd`), the views listening to touches hear them (`pointerType` `"touch"`, or `"mouse"`), a scroll view scrolls with a finger (pulled past its top, it refreshes) but not with the mouse, and the press is cancelled. `by` may be a selector instead: the drag ends on the middle of what it names (a drop on a destination). */
   drag(selector: string, by: DragBy | string, options?: DragOptions | null): Promise<void>;
-  /** Drags as `drag` does but keeps the finger down, so the test can look at the screen mid-drag (a drag preview, a drop line); `drop()` lifts it. Headless, Linux and iOS; other native agents reject this step. */
+  /** Drags as `drag` does but keeps the finger down, so the test can look at the screen mid-drag (a drag preview, a drop line, or `:active` pressed styling); `drop()` lifts it. Headless, Linux, macOS, Windows, iOS and Android; other native agents reject with `ERR_NSH_TEST_UNSUPPORTED`. */
   dragAndHold(selector: string, by: DragBy | string, options?: DragOptions | null): Promise<void>;
   /** Drops local files (`file:` URLs, as a file manager drags them) or web links (`http:`, `https:`, as a browser drags them) on the middle of what `selector` names: it, or the nearest view around it listening, hears `onFileDrop`, the links in its `links`; any other URL rejects. Desktops, headless, on Linux and on macOS for now. */
   dropFiles(selector: string, uris: (string)[]): Promise<void>;
@@ -609,7 +609,7 @@ export declare class App {
   hover(selector: string): Promise<void>;
   /** Lets the app run for `ms` milliseconds (timers and animations): on a manual clock, moves it by `ms` (`clock.runFor`); on a paused one (`clock.pause()`) it waits in real time only. */
   wait(ms: number): Promise<void>;
-  /** Resolves once a view on screen matches `selector`; rejects (`ETIMEDOUT`) after `timeout` milliseconds (5000). On a manual clock the wait moves it, a display frame at a time, looking after each frame (the timers due run on the way, as with `clock.runFor`), by `timeout` at most: it rejects once the clock moved that far and as much real time passed, which what comes from outside the app (a route's function, the network) has. */
+  /** Resolves once a view on screen matches `selector`; rejects (`ETIMEDOUT`) after `timeout` milliseconds (5000). The other steps and reads on the app take their turn while it waits, so one of them can bring what it waits for: `Promise.all([app.waitFor("Saved"), app.press("Save")])`. On a manual clock the wait moves it, a display frame at a time, looking after each frame (the timers due run on the way, as with `clock.runFor`), by `timeout` at most: it rejects once the clock moved that far and as much real time passed, which what comes from outside the app (a route's function, the network) has. */
   waitFor(selector: string, options?: WaitOptions | null): Promise<void>;
   /** Resolves once `condition` returns true, looking again after each change of the app (a render, an animation frame); rejects (`ETIMEDOUT`) after `options.timeout` milliseconds (5000): for what no selector says (`app.storage().note === "Milk"`). On a manual clock it moves the clock as `waitFor` does, a display frame between two looks, by the timeout at most, and rejects as `waitFor` does; on a paused one (`clock.pause()`) it waits in real time only. */
   waitUntil(condition: () => boolean, options?: WaitOptions | null): Promise<void>;
@@ -637,7 +637,7 @@ export declare class App {
   nativeCommands(selector: string): (NativeCommand)[] | null;
   /** Where layout placed the view `selector` names, in the root's points: `x`, `y`, `width`, `height`, whether it is `hidden`, and whether a view around it that clips cuts it (`clipped`); `null` when none is on screen. */
   layout(selector: string): ViewLayout | null;
-  /** The views on screen as a tree, for layout checks: each node has its `type`, `testID` (absent without one), `frame` in the window's points, `hidden`, `clipped` and the nodes inside it (`children`). Styles are not here: read them with `viewStyle` and `spanStyle`. */
+  /** The views on screen as a tree, for layout checks: each node has its `type`, `testID` (absent without one), `frame` in the root's points, `hidden`, `clipped` and the nodes inside it (`children`). Styles are not here: read them with `viewStyle` and `spanStyle`. */
   layoutTree(): (LayoutTreeNode)[];
   /** The accessibility tree as assistive technologies read it: the views on screen with a role or a label, each with `role`, `label`, `disabled`, `selected`, `checked`, `expanded`, `pressed`, `current`, `level`, `description` and the nodes inside it (`children`). With a selector, from the view it names (`null` when none is on screen); without, from a root that has no role. */
   accessibility(selector?: string | null): AccessibilityNode | null;
@@ -830,7 +830,7 @@ export declare class Keyboard {
   private constructor();
   /** Presses `keys`, a keystroke as `nsh/keymap` names it (`"mod+k"`, `"shift+/"`, `"escape"`; `mod` is the platform's command key): the app's shortcut of it hears it (`onKeyCommand`), else on a desktop the application menu's item with that shortcut is chosen, else the focused input takes it, else Escape goes back. */
   press(keys: string): Promise<void>;
-  /** Holds modifier keys down (`"mod"`, `"shift"`, `"alt"`, `"ctrl"`, `"meta"`, joined by `+`) until `up`: the presses, drags and hovers meanwhile carry them (a Mod-click, a Shift-drag). Headless and on Linux; elsewhere it rejects (`ERR_NSH_TEST_UNSUPPORTED`). */
+  /** Holds modifier keys down (`"mod"`, `"shift"`, `"alt"`, `"ctrl"`, `"meta"`, joined by `+`) until `up`: the presses, drags and hovers meanwhile carry them (a Mod-click, a Shift-drag). In a headless run a focused view also hears each modifier's press and release. Headless, Linux and Windows; elsewhere it rejects (`ERR_NSH_TEST_UNSUPPORTED`). */
   down(keys: string): Promise<void>;
   /** Lets go of modifier keys `down` held. */
   up(keys: string): Promise<void>;

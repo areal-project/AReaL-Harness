@@ -27,6 +27,7 @@ export function createDesktopSwarm(
   const wide = signal(false);
   const tab = signal("Overview");
   const reply = signal<BoardAsk | undefined>(undefined);
+  const resumed = signal(false);
   const next = switchGeneration();
   let session: ReturnType<typeof swarmSession> | undefined;
   let resumeId: string | undefined;
@@ -71,6 +72,7 @@ export function createDesktopSwarm(
       reply.set(undefined);
       wide.set(false);
       tab.set("Overview");
+      resumed.set(false);
     });
   }
   async function attach(id?: string, reopen = false, resuming = false, created?: Target) {
@@ -120,6 +122,7 @@ export function createDesktopSwarm(
       stop();
       session = candidate;
       state.set(candidate.read());
+      resumed.set(resuming);
       resumeId = swarmId;
     });
     // 重连只恢复订阅，不能抢占用户现在选中的会话。
@@ -206,6 +209,7 @@ export function createDesktopSwarm(
     wide,
     tab,
     reply,
+    resumed,
     member,
     current,
     visibleId,

@@ -77,7 +77,11 @@ function noticeText({ message }: Notice) {
   return typeof message === "string" ? statusText(message) : message();
 }
 
-export function Notices(props?: { topOffset?: number; windowId?: NoticeWindow }) {
+export function Notices(props?: {
+  topOffset?: number;
+  rightOffset?: number | (() => number);
+  windowId?: NoticeWindow;
+}) {
   const id = props?.windowId ?? "main";
   const notice = signal<Notice | null>(null);
   cleanup(router.register(id, next => notice.set(next)));
@@ -99,8 +103,12 @@ export function Notices(props?: { topOffset?: number; windowId?: NoticeWindow })
     const current = notice();
     if (!current) return null;
     const text = noticeText(current);
+    const right =
+      typeof props?.rightOffset === "function"
+        ? props.rightOffset()
+        : (props?.rightOffset ?? tokens.spacing.lg);
     return (
-      <Overlay style={{ top: props?.topOffset ?? (id === "main" ? 116 : 52), right: tokens.spacing.lg }}>
+      <Overlay style={{ top: props?.topOffset ?? (id === "main" ? 116 : 52), right }}>
         <ToastStack placement="topRight" style={{ width: 356 }} onCancel={dismiss}>
           <Toast testID={prefix + ".notice"} accessibilityLabel={text} transitionStatus="present"
             onDismissRequest={dismiss} style={{ ...floatingMaterialStyle(colorScheme()),

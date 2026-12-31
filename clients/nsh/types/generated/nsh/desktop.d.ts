@@ -186,7 +186,7 @@ export type MenuItem =
        * the keystroke itself: keys that type, move the caret or delete,
        * and the editing shortcuts, as `nsh/keymap`'s bindings) or
        * `"notEditing"` (never). A key the item leaves goes to the field.
-       * On the GPUI backend. */
+       * On the GPUI backend and iPad. */
       when?: "always" | "auto" | "notEditing";
       /** It cannot be chosen: shown dimmed (default false). */
       disabled?: boolean;
@@ -208,8 +208,7 @@ export type MenuItem =
        * menu bar show their titles alone, and so do GPUI's native menus on
        * macOS. GTK's menus show no icon beside a label: GTK draws a menu
        * item's icon only when it has no text. A terminal shows no images.
-       * Android's own selection menu (`selectionMenu`) shows none either;
-       * some manufacturers' versions show them in its overflow.
+       * Android's selection menu shows them in its overflow.
        * For an SF Symbol name in iOS header menus and macOS menus, use
        * `symbol` instead. */
       icon?: ImageAsset | string;
@@ -238,7 +237,9 @@ export interface MenuModule {
    * its window roles act on the window whose bar or shortcut chose them. On
    * Linux it belongs to the hidden app host and is not shown in this
    * version (its shortcuts still work, and the app draws its own controls
-   * for the rest). Call it
+   * for the rest). On an iPad it is the app's main menu: the menu bar
+   * (iPadOS 26 and later), or the shortcuts listed while Command is held on
+   * a hardware keyboard. Call it
    * again to change it (in an `effect`, it follows the signals it reads);
    * `null` restores the platform's default menu. */
   setApplicationMenu(items: readonly (MenuItem | null | undefined | false)[] | null): void;
@@ -277,7 +278,7 @@ export interface TrayClickEvent {
   /** The icon's frame on the screen, in points, in the coordinates of
    * `displays()` and `setBounds` (from the primary display's top left,
    * `y` growing down): where to place a popup window beside it. `null`
-   * when the system does not say where the icon is (always on Linux). */
+   * when the system does not say where the icon is (Linux on Wayland). */
   bounds: Bounds | null;
 }
 
@@ -485,6 +486,9 @@ export interface WindowAttributes {
   shadow: boolean;
   /** It shows in screen captures and recordings. */
   capture: boolean;
+  /** A mouse wheel's notches glide in its scroll views, the built-in
+   * components' included; one that sets its own `smoothWheel` keeps it. */
+  smoothWheel: boolean;
   /** Progress on its taskbar button or the Dock's icon. */
   progress: WindowProgress | null;
 }
@@ -635,7 +639,7 @@ export interface ApplicationModule {
   setQuitMode(quitMode: "platform" | "lastWindowClosed" | "explicit"): void;
   /** Sets the additional sources of `quitRequest` on standalone apps. `system` includes logout, restart and shutdown, on macOS and Windows; `mainWindowClose` is macOS's. Both default to false, and each call replaces them. `mainWindowClose` is legacy in window model v2: there is no user-closable main window, so it has no close to intercept. A window with `closeOnPress: false` keeps its own close handler; a window kept alive on close still hides. Requires a `quitRequest` listener. Changing the options cancels a pending request. Replacing the app cancels its request and restores the default options. Other platforms and embedded views ignore it. */
   setQuitRequestOptions(options: QuitRequestOptions): void;
-  /** Cancels the pending quit request on standalone macOS, Windows and Linux apps, including an intercepted logout or shutdown (on Windows, the user can still end the session anyway). Call `quit()` to approve instead. Repeated requests share the pending confirmation until answered. An unanswered system request is cancelled after 110 seconds (on macOS, before AppKit's logout timeout). Removing the last listener also cancels it. Does nothing without a pending request or on other platforms. */
+  /** Cancels the pending quit request on standalone macOS, Windows and Linux apps, including an intercepted logout or shutdown (on Windows, the user can still end the session anyway). Call `quit()` to approve instead. On macOS, a script that asked the app to quit waits for the same answer. Repeated requests share the pending confirmation until answered. An unanswered request of the system or a script is cancelled after 110 seconds (on macOS, before AppKit's logout timeout). Removing the last listener also cancels it. Does nothing without a pending request or on other platforms. */
   cancelQuitRequest(): void;
   /** Restarts the app: it quits as `quit` does, and once the app has exited it starts again with the arguments it was started with. For a setting that takes effect at the next start (the app's language, say): ask the user first, then call it. Standalone apps on macOS, Windows and Linux; a view embedded in another app leaves the app's lifecycle to that app. */
   restart(): void;

@@ -1,6 +1,6 @@
 # AReaL Harness NSH Design System (`DESIGN.md`)
 
-本文件定义 `clients/nsh`（macOS 原生桌面客户端，钉定 `longbridge/nsh @ 0.11.1`）的视觉与交互设计规范，将 AReaL 共享令牌（[tokens.json](../../packages/ui-tokens/tokens.json) → [tokens.ts](ui-kit/tokens.ts) → [desktopTokens.ts](ui-kit/desktopTokens.ts) → [theme.json](theme.json)）映射到 NSH 原生组件原语（[design.ts](ui-kit/design.ts)、[SurfacePrimitives.tsx](ui-kit/SurfacePrimitives.tsx)、[Workbench.tsx](ui-kit/Workbench.tsx)）。
+本文件定义 `clients/nsh`（macOS 原生桌面客户端，钉定 `longbridge/nsh @ 0.12.0`）的视觉与交互设计规范，将 AReaL 共享令牌（[tokens.json](../../packages/ui-tokens/tokens.json) → [tokens.ts](ui-kit/tokens.ts) → [desktopTokens.ts](ui-kit/desktopTokens.ts) → [theme.json](theme.json)）映射到 NSH 原生组件原语（[design.ts](ui-kit/design.ts)、[SurfacePrimitives.tsx](ui-kit/SurfacePrimitives.tsx)、[Workbench.tsx](ui-kit/Workbench.tsx)）。
 
 视觉工艺对标 Codex Desktop：**清晰的阅读层级、克制的信息密度、低干扰的状态提示与原生 macOS 质感**。
 
@@ -49,7 +49,7 @@
 
 ### 2.2 滚动边缘渐隐 (`EDGE_FADE`)
 
-- 使用 `nsh` 钉定版本 `0.11.1` 原生 `<List>` / `<Scroll>` 的 `fadingEdgeLength` 属性，统一常量 `EDGE_FADE = { start: 18, end: 18 }`：
+- 使用 `nsh` 钉定版本 `0.12.0` 原生 `<List>` / `<Scroll>` 的 `fadingEdgeLength` 属性，统一常量 `EDGE_FADE = { start: 18, end: 18 }`：
   - 主消息列表 `<List fadingEdgeLength={EDGE_FADE}>`：上下存在溢出内容时自然渐隐，到达顶/底端自动消退，不遮挡滚动条。
   - 侧栏会话列表 `<Scroll fadingEdgeLength={EDGE_FADE}>`：同样启用原生边缘渐隐，避免硬切截断感。
 

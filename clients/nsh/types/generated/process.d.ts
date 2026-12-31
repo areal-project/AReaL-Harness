@@ -82,7 +82,7 @@ declare const defaultExport: {
   readonly dataDir: string | null;
   /** The app's own cache directory, `null` when the host has none (the web, disk caching off). */
   readonly cacheDir: string | null;
-  /** The file the app's log lines are written to (a packaged desktop app's rolling log in its data directory), `null` when they go to the platform's log only. */
+  /** The file the app's log lines are written to (a packaged desktop app's rolling log), `null` when they go to the platform's log only. */
   readonly logFile: string | null;
   /** The native operating system's name, as Rust's `std::env::consts::OS` and gpui-shell's say it: `"macos"`, `"windows"`, `"linux"`, `"ios"`, `"android"` (not Node's `"darwin"` / `"win32"`); `"harmonyos"` on HarmonyOS, which Rust's target calls Linux. */
   readonly platform: string;

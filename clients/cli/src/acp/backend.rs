@@ -885,8 +885,6 @@ impl HostConnector {
         if matches!(*host, PrivateHost::Idle) {
             // 在激活隔离 Host 前获取独占目录租约，避免第二个进程复用并强停第一个进程的隔离 Host。
             std::fs::create_dir_all(data_dir)?;
-            let canonical = data_dir.canonicalize()?;
-            let data_dir = &canonical;
             let host_home = private_home(data_dir)?;
             let lease_path = data_dir.join("acp-host.lock");
             use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -965,7 +963,7 @@ impl HostConnector {
             let stop_request_id = uuid::Uuid::new_v4().to_string();
             *host = PrivateHost::Starting {
                 start: Box::pin(Self::launch_private(
-                    canonical,
+                    data_dir.clone(),
                     host_home,
                     lease,
                     stop_request_id.clone(),
@@ -1124,10 +1122,6 @@ impl WorkspaceConnector for HostConnector {
             };
 
             let host = self.host_client().await?;
-            let isolated_host_home = self.options.data_dir.as_ref().map(|dir| {
-                let path = dir.join("host-home");
-                path.canonicalize().unwrap_or(path)
-            });
 
             // 仅对 ACP 独占的隔离服务（--data-dir）在用户未显式配置 retry_mode 时注入 bounded，
             // 绝不修改或重启共享工作区服务，也不覆盖用户 config.toml 显式指定的 persistent。
@@ -1149,8 +1143,8 @@ impl WorkspaceConnector for HostConnector {
                     input.no_auto_restart = true;
                 }
                 // 使用 `--data-dir` 隔离时将 config_home 指向已准备好的临时宿主目录，避免 Core 在默认 ~/.areal 下创建 plugins/ 等目录。
-                if let Some(host_home) = &isolated_host_home {
-                    input.launch_inputs.config_home = host_home.clone();
+                if is_isolated {
+                    input.launch_inputs.config_home = host.home().to_owned();
                 }
                 if bounded_retry_enforced {
                     input

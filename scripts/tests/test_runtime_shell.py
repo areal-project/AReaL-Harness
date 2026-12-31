@@ -71,12 +71,61 @@ class RuntimeShellCacheTests(unittest.TestCase):
                     shell.subprocess, "run", side_effect=AssertionError("unexpected compile")
                 ),
             ):
-                for profile in ["debug", "release"]:
+                for profile in ["debug", "release", "release-local"]:
                     output = root / "target" / profile / "shells"
                     shell.prepare(root, output)
                     self.assertTrue(os.access(output / "bash", os.X_OK))
                     for name in ["bash", "COPYING", "corresponding-source.tar.gz", "build.json"]:
                         self.assertEqual((output / name).read_bytes(), (build / name).read_bytes())
+
+    def test_main_target_dir_writes_into_selected_shared_target_and_rejects_symlinks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            root = base / "checkout"
+            root.mkdir()
+            identity, build = self.fixture(root)
+            shared_target = base / "shared-targets"
+            with (
+                patch.dict(os.environ, {"AREAL_SHELLS_CACHE_DIR": str(root / "shared-cache")}),
+                patch.object(shell.platform, "system", return_value="Darwin"),
+                patch.object(shell, "build_identity", return_value=identity),
+                patch.object(shell, "fetch", side_effect=AssertionError("unexpected download")),
+                patch.object(
+                    shell.subprocess, "run", side_effect=AssertionError("unexpected compile")
+                ),
+            ):
+                shell.main(
+                    [
+                        "--root",
+                        str(root),
+                        "--profile",
+                        "release-local",
+                        "--target-dir",
+                        str(shared_target),
+                    ]
+                )
+            output = shared_target / "release-local/shells"
+            self.assertFalse((root / "target").exists())
+            for name in ["bash", "sh", "COPYING", "corresponding-source.tar.gz", "build.json"]:
+                self.assertEqual((output / name).read_bytes(), (build / name).read_bytes())
+            linked_target = base / "linked-targets"
+            linked_target.symlink_to(shared_target)
+            with (
+                patch.dict(os.environ, {"AREAL_SHELLS_CACHE_DIR": str(root / "shared-cache")}),
+                patch.object(shell.platform, "system", return_value="Darwin"),
+                patch.object(shell, "build_identity", return_value=identity),
+            ):
+                with self.assertRaisesRegex(ValueError, "symlink"):
+                    shell.main(
+                        [
+                            "--root",
+                            str(root),
+                            "--profile",
+                            "release-local",
+                            "--target-dir",
+                            str(linked_target),
+                        ]
+                    )
 
     def test_corrupt_or_wrong_identity_cache_fails_closed(self):
         for name in ["bash", "corresponding-source.tar.gz", "COPYING", "build.json"]:

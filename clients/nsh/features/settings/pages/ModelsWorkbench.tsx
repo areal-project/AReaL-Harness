@@ -1080,6 +1080,8 @@ export function ModelsPage(props: {
                     secretInput.set(val);
                   }}
                   onSecretBlur={() => {
+                    // Disabling a focused input also blurs it. Ignore late events from a replaced editor.
+                    if (disposed || ed !== editor) return;
                     if (revealedKey() || revealingKey() || draftKeyVisible()) hidePreview();
                   }}
                   onToggleReveal={() => void handleToggleReveal()}

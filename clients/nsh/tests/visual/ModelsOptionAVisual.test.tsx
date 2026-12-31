@@ -46,3 +46,13 @@ for (const colorScheme of ["light", "dark"] as const) for (const width of [780, 
     await app.press(id("templatePicker.cancel"));
   });
 }
+
+for (const colorScheme of ["dark", "light"] as const) {
+  test("Chinese settings keep readable provider rows · " + colorScheme, async () => {
+    const app = await open("../ModelsChinese.tsx", { width: 1080, height: 900, colorScheme });
+    await app.waitFor("id:settings.models.provider.openai");
+    await app.press("id:settings.models.provider.openai");
+    await app.waitFor("id:settings.models.modelRow.gpt-5.4");
+    await app.screenshot(".nsh/visual/settings-cjk-" + colorScheme + ".png");
+  });
+}

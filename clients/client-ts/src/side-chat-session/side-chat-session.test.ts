@@ -182,6 +182,7 @@ test("conflict inspection cannot associate the new prompt or close intent with a
     assert.deepEqual(answer.effects, []);
     const original = answer.state.find((slot) => slot.childId === "child")!;
     assert.equal(original.requestId, "older");
+    assert.equal(original.ordinal, 2);
     assert.equal(selectSidePaneView(original).echo, "");
     const attempted = answer.state.find((slot) => slot.requestId === "A");
     if (state === conflict) {

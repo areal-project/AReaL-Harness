@@ -1102,11 +1102,14 @@ test("(b)(d) AppShell SidePane preserves main streaming/draft/Find focus, enforc
   await app.waitFor("Side answer baseline");
   await app.waitFor("Frozen excerpt from main thread");
 
-  // 主流式增量与旁聊流式增量并发到达，各自独立渲染且主草稿保持不变。
+  // 主流式增量与旁聊流式增量并发到达，各自独立渲染且草稿保持不变。
+  await app.type("id:side.composer.input", "旁聊");
   await app.press("id:probe.stream.main");
   await app.press("id:probe.stream.side");
   await app.waitFor("Main baseline loaded [main-stream-ok]");
   await app.waitFor("Side answer baseline [side-stream-ok]");
+  await app.type("id:side.composer.input", " draft");
+  expect(app.value("id:side.composer.input")).toBe("旁聊 draft");
   expect(app.value("id:composer.input")).toBe("Main draft stays intact");
 
   // Find 打开时，关闭 Side Chat 绝不从 Find 抢焦。

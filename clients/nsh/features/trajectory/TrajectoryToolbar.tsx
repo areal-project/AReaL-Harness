@@ -102,13 +102,7 @@ export function TrajectoryToolbar(p: { state: Trajectory; chrome: WorkspaceProps
     const options = (keys: TraceMessage[]) => keys.map((value) => ({ value, title: t(value) }));
     return (
         <View class="border-b border-border" onLayout={(e) => width.set(e.bounds.size.width)}>
-            <TitleBar
-                class={
-                    p.chrome.sidebarHidden
-                        ? "flex-row items-center gap-1 pl-20 pr-2 h-11"
-                        : "flex-row items-center gap-1 px-2 h-11"
-                }
-            >
+            <TitleBar class="flex-row items-center gap-1 px-2 h-11">
                 <If when={p.chrome.sidebarHidden}>
                     <TraceButton
                         id="sidebar"

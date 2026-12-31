@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -766,6 +767,302 @@ class ReleaseTests(unittest.TestCase):
                     if fail_at == 1:
                         self.assertNotIn("--sign", calls[0])
                     self.assertFalse((destination / "manifest.json").exists())
+
+    def test_release_local_target_dir_and_browser_runtime_pin_check(self):
+        repository = self.root / "repository-local"
+        repository.mkdir(parents=True)
+        shared_target = self.root / "shared-targets"
+        source = shared_target / "release-local"
+        source.mkdir(parents=True)
+        (repository / "LICENSE").write_text("fixture license")
+        (repository / "schemas").mkdir()
+        (repository / "schemas/areal-core-v1.json").write_text(
+            json.dumps({"apiVersion": "fixture-api-v1"})
+        )
+        (repository / "core/engine/src").mkdir(parents=True)
+        (repository / "core/engine/src/store.rs").write_text(
+            "pub(crate) const STATE_VERSION: u32 = 42;\n"
+        )
+        pin_cfg = package.load_browser_runtime_config(ROOT)
+        pin = pin_cfg["pin"]
+        for name in ["areal", "areal-runtime", "areal-runtime-fs"]:
+            payload = b"binary:" + pin.encode() if name == "areal" else b"artifact:" + name.encode()
+            (source / name).write_bytes(payload)
+        # Put private shell inside shared_target/release-local/shells (not repo/target).
+        shells_dir = self.private_shell(repository)
+        shutil.copytree(shells_dir, source / "shells")
+        shutil.rmtree(repository / "target")
+
+        def metadata(command, **kwargs):
+            if command[-1] == "build-info":
+                return json.dumps(
+                    {
+                        "sourceRevision": "a" * 40,
+                        "workingTree": "false",
+                        "inputHash": hashlib.sha256(b"").hexdigest(),
+                        "apiVersion": "fixture-api-v1",
+                        "stateVersion": 42,
+                    }
+                )
+            if command[-1] == "--version":
+                return "areal 0.1.45\n"
+            result = "a" * 40 + "\n" if command[1] == "rev-parse" else ""
+            return result if kwargs.get("text") else result.encode()
+
+        destination = self.root.resolve() / "package-release-local"
+        with (
+            patch.dict(os.environ, {"AREAL_BROWSER_RUNTIME_PIN": pin}, clear=False),
+            patch.object(package, "__file__", str(repository / "scripts/package.py")),
+            patch.object(package.platform, "system", return_value="Darwin"),
+            patch.object(package.platform, "machine", return_value="arm64"),
+            patch.object(package.subprocess, "check_output", side_effect=metadata),
+            patch.object(
+                sys,
+                "argv",
+                [
+                    "package.py",
+                    "--profile",
+                    "release-local",
+                    "--target-dir",
+                    str(shared_target),
+                    "--unsigned-local",
+                    "--output",
+                    str(destination),
+                ],
+            ),
+            redirect_stdout(io.StringIO()),
+        ):
+            package.main()
+        manifest = json.loads((destination / "manifest.json").read_text())
+        self.assertEqual(manifest["profile"], "release-local")
+        self.assertEqual(manifest["browserRuntimeDescriptorSha256"], pin_cfg["descriptorSha256"])
+
+        # Missing pin in release-local binary must fail closed when AREAL_BROWSER_RUNTIME_PIN is set.
+        (source / "areal").write_bytes(b"binary-without-pin")
+        bad_dest = self.root.resolve() / "package-release-local-bad"
+        with (
+            patch.dict(os.environ, {"AREAL_BROWSER_RUNTIME_PIN": pin}, clear=False),
+            patch.object(package, "__file__", str(repository / "scripts/package.py")),
+            patch.object(package.platform, "system", return_value="Darwin"),
+            patch.object(package.platform, "machine", return_value="arm64"),
+            patch.object(package.subprocess, "check_output", side_effect=metadata),
+            patch.object(
+                sys,
+                "argv",
+                [
+                    "package.py",
+                    "--profile",
+                    "release-local",
+                    "--target-dir",
+                    str(shared_target),
+                    "--unsigned-local",
+                    "--output",
+                    str(bad_dest),
+                ],
+            ),
+            redirect_stdout(io.StringIO()),
+        ):
+            with self.assertRaisesRegex(ValueError, "Rebuild Host"):
+                package.main()
+        self.assertFalse(bad_dest.exists())
+
+    def snapshot_fixture(self):
+        repository = self.root.resolve() / "repository-snap"
+        repository.mkdir(parents=True)
+        shared_target = self.root.resolve() / "shared-snap-targets"
+        source = shared_target / "release-local"
+        source.mkdir(parents=True)
+        (repository / "LICENSE").write_text("fixture license")
+        (repository / "schemas").mkdir()
+        (repository / "schemas/areal-core-v1.json").write_text(
+            json.dumps({"apiVersion": "fixture-api-v1"})
+        )
+        (repository / "core/engine/src").mkdir(parents=True)
+        (repository / "core/engine/src/store.rs").write_text(
+            "pub(crate) const STATE_VERSION: u32 = 42;\n"
+        )
+        rev_a, rev_b = "a" * 40, "b" * 40
+        shells_dir = self.private_shell(repository)
+        shutil.copytree(shells_dir, source / "shells")
+        shutil.rmtree(repository / "target")
+
+        def reset_source_gen_a():
+            (source / "areal").write_bytes(b"gen-a-areal")
+            (source / "areal-runtime").write_bytes(b"gen-a-runtime")
+            (source / "areal-runtime-fs").write_bytes(b"gen-a-runtime-fs")
+
+        def run_package(destination, *, copy_hook=None, build_info_hook=None):
+            invoked_binaries = []
+
+            def metadata(command, **kwargs):
+                if command[-1] == "build-info":
+                    invoked_binaries.append(command[0])
+                    if build_info_hook:
+                        build_info_hook(command[0])
+                    payload = Path(command[0]).read_bytes()
+                    rev = rev_a if payload == b"gen-a-areal" else rev_b
+                    return json.dumps(
+                        {
+                            "sourceRevision": rev,
+                            "workingTree": "false",
+                            "inputHash": hashlib.sha256(b"").hexdigest(),
+                            "apiVersion": "fixture-api-v1",
+                            "stateVersion": 42,
+                        }
+                    )
+                if command[-1] == "--version":
+                    invoked_binaries.append(command[0])
+                    return "areal 0.1.45\n"
+                result = rev_a + "\n" if command[1] == "rev-parse" else ""
+                return result if kwargs.get("text") else result.encode()
+
+            real_copy2 = shutil.copy2
+
+            def wrapped_copy2(src, dst, *a, **kw):
+                res = real_copy2(src, dst, *a, **kw)
+                if copy_hook:
+                    copy_hook(Path(src), Path(dst))
+                return res
+
+            with (
+                patch.dict(os.environ, {}, clear=False),
+                patch.object(package, "__file__", str(repository / "scripts/package.py")),
+                patch.object(package.platform, "system", return_value="Darwin"),
+                patch.object(package.platform, "machine", return_value="arm64"),
+                patch.object(package.subprocess, "check_output", side_effect=metadata),
+                patch.object(package.shutil, "copy2", side_effect=wrapped_copy2),
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "package.py",
+                        "--profile",
+                        "release-local",
+                        "--target-dir",
+                        str(shared_target),
+                        "--unsigned-local",
+                        "--output",
+                        str(destination),
+                    ],
+                ),
+                redirect_stdout(io.StringIO()),
+            ):
+                os.environ.pop("AREAL_BROWSER_RUNTIME_PIN", None)
+                os.environ.pop("AREAL_BROWSER_RUNTIME_DIR", None)
+                package.main()
+            return invoked_binaries
+
+        return source, reset_source_gen_a, run_package
+
+    def test_losing_package_claim_preserves_completed_peer_output(self):
+        source, reset_source_gen_a, run_package = self.snapshot_fixture()
+        reset_source_gen_a()
+        for name in ("areal", "areal-runtime", "areal-runtime-fs"):
+            (source / name).chmod(0o755)
+        destination = self.root.resolve() / "nested" / "package"
+        real_mkdir = Path.mkdir
+        winner = {}
+
+        def snapshot():
+            return {
+                p.relative_to(destination): (p.read_bytes(), p.stat().st_mode)
+                for p in destination.rglob("*")
+                if p.is_file()
+            }
+
+        def pause_before_claim(path, *args, **kwargs):
+            if path in (destination, destination / "bin") and not winner:
+                # While A is paused, B runs the same CLI arguments through to completion.
+                with patch.object(Path, "mkdir", real_mkdir):
+                    package.main()
+                winner.update(snapshot())
+            return real_mkdir(path, *args, **kwargs)
+
+        diagnostics = io.StringIO()
+        with (
+            patch.object(Path, "mkdir", pause_before_claim),
+            redirect_stderr(diagnostics),
+            self.assertRaises(SystemExit) as error,
+        ):
+            run_package(destination)
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("output must not exist", diagnostics.getvalue())
+        self.assertEqual(snapshot(), winner)
+        manifest = json.loads(winner[Path("manifest.json")][0])
+        for relative in (
+            "bin/areal",
+            "libexec/areal/areal-runtime",
+            "libexec/areal/areal-runtime-fs",
+        ):
+            data, mode = winner[Path(relative)]
+            self.assertTrue(mode & 0o111)
+            self.assertEqual(hashlib.sha256(data).hexdigest(), manifest["files"][relative])
+
+    def test_package_snapshot_first_validation_and_mid_copy_mutation_rejection(self):
+        source, reset_source_gen_a, run_package = self.snapshot_fixture()
+        rev_a = "a" * 40
+        # 1) build-info and --version run strictly on private staged destination/bin/areal;
+        # mutating all 3 binaries in shared target AFTER copy cannot contaminate packaged output.
+        reset_source_gen_a()
+        dest_isolated = self.root.resolve() / "pkg-isolated"
+
+        def mutate_all_after_copy(bin_path):
+            self.assertEqual(bin_path, str(dest_isolated / "bin/areal"))
+            (source / "areal").write_bytes(b"gen-b-areal")
+            (source / "areal-runtime").write_bytes(b"gen-b-runtime")
+            (source / "areal-runtime-fs").write_bytes(b"gen-b-runtime-fs")
+
+        invoked = run_package(dest_isolated, build_info_hook=mutate_all_after_copy)
+        self.assertEqual(invoked, [str(dest_isolated / "bin/areal")] * 2)
+        self.assertEqual((dest_isolated / "bin/areal").read_bytes(), b"gen-a-areal")
+        self.assertEqual(
+            (dest_isolated / "libexec/areal/areal-runtime").read_bytes(), b"gen-a-runtime"
+        )
+        self.assertEqual(
+            (dest_isolated / "libexec/areal/areal-runtime-fs").read_bytes(), b"gen-a-runtime-fs"
+        )
+        manifest = json.loads((dest_isolated / "manifest.json").read_text())
+        self.assertEqual(manifest["sourceRevision"], rev_a)
+        self.assertEqual(manifest["files"]["bin/areal"], hashlib.sha256(b"gen-a-areal").hexdigest())
+
+        # 2) Mutating all 3 binaries mid-copy fails closed and leaves no partial output.
+        reset_source_gen_a()
+        dest_mid_all = self.root.resolve() / "pkg-mid-all"
+
+        def mutate_all_mid_copy(src, _dst):
+            if src == source / "areal":
+                (source / "areal").write_bytes(b"gen-b-areal")
+                (source / "areal-runtime").write_bytes(b"gen-b-runtime")
+                (source / "areal-runtime-fs").write_bytes(b"gen-b-runtime-fs")
+
+        with self.assertRaisesRegex(ValueError, "source artifact changed during packaging copy"):
+            run_package(dest_mid_all, copy_hook=mutate_all_mid_copy)
+        self.assertFalse(dest_mid_all.exists())
+
+        # 3) Mutating JUST ONE runtime helper mid-copy fails closed and leaves no partial output.
+        for helper in ("areal-runtime", "areal-runtime-fs"):
+            with self.subTest(helper=helper):
+                reset_source_gen_a()
+                dest_mid_one = self.root.resolve() / f"pkg-mid-{helper}"
+
+                def mutate_one_helper(src, _dst, target_helper=helper):
+                    if src == source / "areal":
+                        (source / target_helper).write_bytes(b"gen-b-" + target_helper.encode())
+
+                with self.assertRaisesRegex(
+                    ValueError, f"source artifact changed during packaging copy: {helper}"
+                ):
+                    run_package(dest_mid_one, copy_hook=mutate_one_helper)
+                self.assertFalse(dest_mid_one.exists())
+
+        # 4) Switching source to gen B before copy fails closed on private staged build-info.
+        (source / "areal").write_bytes(b"gen-b-areal")
+        (source / "areal-runtime").write_bytes(b"gen-b-runtime")
+        (source / "areal-runtime-fs").write_bytes(b"gen-b-runtime-fs")
+        dest_gen_b = self.root.resolve() / "pkg-gen-b"
+        with self.assertRaisesRegex(ValueError, "does not match checkout inputs"):
+            run_package(dest_gen_b)
+        self.assertFalse(dest_gen_b.exists())
 
     def test_cli_signing_requires_all_secrets_and_releases_keychain_before_smoke(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()

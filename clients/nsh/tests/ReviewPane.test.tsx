@@ -31,7 +31,9 @@ test("narrow review keeps comments on the correct scope and hands the selected v
   await app.press("id:review.comment.save");
   await app.press("id:review.scope.trigger");
   await app.waitFor("id:review.scope.staged");
+  expect(app.count("id:review.scope.menu")).toBe(1);
   await app.press("id:review.scope.staged");
+  await app.waitFor("id:review.scope.menu", { state: "gone" });
   await app.waitFor("staged.ts +1 −1");
   expect(app.count("id:review.comment.send")).toBe(0);
   await app.press("id:review.scope.trigger");

@@ -176,7 +176,7 @@ target_dir = pathlib.Path(os.environ.get("CARGO_TARGET_DIR") or (pathlib.Path.cw
 
 if sub == "tree":
     if os.environ.get("TEST_TREE_LEAK") == "1" and "-e" in args:
-        print("nsh-testing v0.11.1")
+        print("nsh-testing v0.12.0")
     else:
         print("areal-nsh-native v0.1.0")
     raise SystemExit(0)
@@ -185,14 +185,14 @@ if sub == "metadata":
     if "--no-deps" in args:
         print(json.dumps({{"target_directory": str(target_dir)}}))
         raise SystemExit(0)
-    core_ver = os.environ.get("TEST_CORE_VER", "0.11.1")
+    core_ver = os.environ.get("TEST_CORE_VER", "0.12.0")
     base_ver = os.environ.get("TEST_BASE_VER", core_ver)
     packages = [
         {{"name": "nsh-core", "version": core_ver, "source": "registry+https://github.com/rust-lang/crates.io-index"}},
         {{"name": "nsh-base", "version": base_ver, "source": "registry+https://github.com/rust-lang/crates.io-index"}},
     ]
     if "verification/Cargo.toml" in manifest:
-        retargeted = pathlib.Path(".nsh") / f"nsh-longbridge-{LONGBRIDGE_REV[:12]}-0.11.1" / "Cargo.toml"
+        retargeted = pathlib.Path(".nsh") / f"nsh-longbridge-{LONGBRIDGE_REV[:12]}-0.12.0" / "Cargo.toml"
         packages.extend([
             {{"name": "nsh-host-verification", "version": "0.1.0", "source": None}},
             {{"name": "nsh-longbridge", "version": "0.1.0", "source": None, "manifest_path": str(retargeted)}},
@@ -630,7 +630,7 @@ if log_path:
         archive_src = self.tmp / "archive-src"
         nsh_bin_in_archive = _write_executable(
             archive_src / "nsh/bin/nsh",
-            "#!/bin/sh\necho 'nsh 0.11.1 (test-local)'\n",
+            "#!/bin/sh\necho 'nsh 0.12.0 (test-local)'\n",
         )
         self.assertTrue(nsh_bin_in_archive.is_file())
         archive_path = self.tmp / "nsh-macos-arm64.tar.gz"
@@ -831,7 +831,7 @@ PY
         )
 
     def _seed_prepared_longbridge(self) -> None:
-        dest = self.nsh_root / ".nsh" / f"nsh-longbridge-{LONGBRIDGE_REV[:12]}-0.11.1"
+        dest = self.nsh_root / ".nsh" / f"nsh-longbridge-{LONGBRIDGE_REV[:12]}-0.12.0"
         (dest / "src").mkdir(parents=True, exist_ok=True)
         cargo_toml = dest / "Cargo.toml"
         lib_rs = dest / "src/lib.rs"
@@ -848,7 +848,7 @@ PY
             json.dumps(
                 {
                     "commit": LONGBRIDGE_REV,
-                    "version": "0.11.1",
+                    "version": "0.12.0",
                     "source_sha256": PINNED_LONGBRIDGE_SOURCE_SHA256,
                     "prepared_sha256": h.hexdigest(),
                 }
@@ -1006,12 +1006,12 @@ if sys.argv[1:2] == ["metadata"]:
         "packages": [
             {{
                 "name": "nsh-core",
-                "version": "0.11.1",
+                "version": "0.12.0",
                 "source": "registry+https://github.com/rust-lang/crates.io-index",
             }},
             {{
                 "name": "nsh-platform-macos",
-                "version": "0.11.1",
+                "version": "0.12.0",
                 "source": None,
                 "manifest_path": str(Path(os.environ["NSH_MACOS_SOURCE"]) / "Cargo.toml"),
             }},
@@ -1025,7 +1025,7 @@ if sys.argv[1:2] == ["metadata"]:
             f"""#!{sys.executable}
 import json, os, sys
 if sys.argv[1:] == ["--version"]:
-    print("nsh 0.11.1 (test-ci)")
+    print("nsh 0.12.0 (test-ci)")
     raise SystemExit(0)
 with open(os.environ["TEST_NSH_CLI_LOG"], "a", encoding="utf-8") as fh:
     fh.write(json.dumps({{

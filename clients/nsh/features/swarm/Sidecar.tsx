@@ -27,6 +27,7 @@ import { destination } from "../../../client-ts/src/swarm/index.ts";
 import type { SwarmMember, SwarmModel, SwarmSnapshot } from "../../../client-ts/generated/host-protocol.ts";
 import { Graph } from "./Graph";
 import type { DesktopSwarm } from "./desktop";
+import { parseSwarmPlanDisplay, type SwarmPlanTask } from "./planDisplay";
 
 const palette = () => surfacePalette(colorScheme());
 const meta = () => ({ fontSize: tokens.typography.meta, color: palette().muted });
@@ -222,6 +223,117 @@ function Asks(props: { swarm: DesktopSwarm }) {
         });
 }
 
+function PlanTaskRow(props: { task: SwarmPlanTask }) {
+    const label = props.task.title ?? props.task.id;
+    const showBody = Boolean(props.task.text && props.task.text !== label);
+    return (
+        <View class="flex-row items-start gap-2">
+            <View class="w-1 h-1 rounded-full bg-muted-foreground mt-1.5 shrink-0" />
+            <View class="flex-1 min-w-0 gap-0.5">
+                {label ? (
+                    <Text class="text-xs font-medium text-foreground">{label}</Text>
+                ) : null}
+                {showBody ? (
+                    <Text class="text-xs text-muted-foreground">{props.task.text}</Text>
+                ) : !label ? (
+                    <Text class="text-xs text-foreground">{props.task.text}</Text>
+                ) : null}
+            </View>
+        </View>
+    );
+}
+
+function PlanContent(props: { raw?: string }) {
+    return () => {
+        const parsed = parseSwarmPlanDisplay(props.raw);
+        if (parsed.kind === "empty") {
+            return (
+                <Text testID="swarm.plan.empty" class="text-xs text-muted-foreground">
+                    {tr("No plan yet")}
+                </Text>
+            );
+        }
+        if (parsed.kind === "text") {
+            return (
+                <Text testID="swarm.plan.text" class="text-xs text-muted-foreground">
+                    {parsed.text}
+                </Text>
+            );
+        }
+        const hasGoal = Boolean(parsed.goal?.title || parsed.goal?.summary);
+        return (
+            <View testID="swarm.plan.structured" class="gap-2.5">
+                {hasGoal ? (
+                    <View testID="swarm.plan.goal" class="gap-0.5">
+                        {parsed.goal?.title ? (
+                            <Text class="text-[13px] font-medium text-foreground">
+                                {parsed.goal.title}
+                            </Text>
+                        ) : null}
+                        {parsed.goal?.summary ? (
+                            <Text class="text-xs text-muted-foreground">
+                                {parsed.goal.summary}
+                            </Text>
+                        ) : null}
+                    </View>
+                ) : null}
+                {parsed.groups.map((group, index) => (
+                    <View
+                        testID={`swarm.plan.group.${group.id ?? index}`}
+                        class={
+                            hasGoal || index > 0
+                                ? "gap-1 pt-2 border-t border-border"
+                                : "gap-1"
+                        }
+                    >
+                        <Text class="text-[11px] font-semibold text-muted-foreground">
+                            {group.title}
+                        </Text>
+                        <View class="gap-1.5">
+                            {group.tasks.map((task) => (
+                                <PlanTaskRow task={task} />
+                            ))}
+                        </View>
+                    </View>
+                ))}
+                {parsed.tasks.length > 0 ? (
+                    <View
+                        testID="swarm.plan.tasks"
+                        class={
+                            hasGoal || parsed.groups.length > 0
+                                ? "gap-1.5 pt-2 border-t border-border"
+                                : "gap-1.5"
+                        }
+                    >
+                        {parsed.tasks.map((task) => (
+                            <PlanTaskRow task={task} />
+                        ))}
+                    </View>
+                ) : null}
+                {parsed.details.length > 0 ? (
+                    <View
+                        testID="swarm.plan.details"
+                        class={
+                            hasGoal || parsed.groups.length > 0 || parsed.tasks.length > 0
+                                ? "gap-1 pt-2 border-t border-border"
+                                : "gap-1"
+                        }
+                    >
+                        {parsed.details.map((detail) => (
+                            <View class="gap-0.5">
+                                <Text class="text-[11px] font-medium text-muted-foreground">
+                                    {detail.label}
+                                </Text>
+                                <Text class="text-xs text-foreground">{detail.value}</Text>
+                            </View>
+                        ))}
+                    </View>
+                ) : null}
+            </View>
+        );
+    };
+}
+
 function Overview(props: { swarm: DesktopSwarm }) {
     const s = props.swarm;
     const snap = () => s.current()!;
@@ -285,9 +397,7 @@ function Overview(props: { swarm: DesktopSwarm }) {
                             </View>
                         </View>
                     ) : (
-                        <Text class="text-xs text-muted-foreground">
-                            {snap().plan || tr("No plan yet")}
-                        </Text>
+                        <PlanContent raw={snap().plan} />
                     )
                 }
             </View>

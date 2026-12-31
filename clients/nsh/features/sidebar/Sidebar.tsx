@@ -2,7 +2,7 @@ import { restartMessage } from "../../shared/stopDiagnostic";
 import { tr, statusText, uiLocale } from "../../shared/i18n";
 import { Scroll, Text, View, colorScheme, signal } from "nsh";
 import { Button as BaseButton, TitleBar } from "nsh/base";
-import { windowState } from "nsh/desktop";
+import { titleBar, windowState } from "nsh/desktop";
 import { Icon } from "nsh-icon";
 import {
   ArrowLeft,
@@ -38,6 +38,7 @@ import { Palette, RowMenu } from "../../ui-kit/Workbench";
 import {
   EDGE_FADE,
   TITLE_BAR_HEIGHT,
+  workspaceHeaderPaddingLeft,
   iconClassFor,
   statusDotColors,
 } from "../../ui-kit/design";
@@ -489,7 +490,12 @@ export function Sidebar(props: {
         testID="sidebar.titlebar"
         style={{
           height: TITLE_BAR_HEIGHT,
-          paddingLeft: 78,
+          paddingLeft: workspaceHeaderPaddingLeft({
+            nativeTitleBar: true,
+            sidebarVisible: false,
+            windowMode: windowState()?.mode,
+            titleBarLeftInset: titleBar()?.left,
+          }),
           paddingRight: 10,
           alignItems: "center",
           justifyContent: "space-between",

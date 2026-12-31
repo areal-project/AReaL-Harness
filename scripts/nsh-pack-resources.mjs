@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createPublicKey } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import { join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   canonicalBytes,
@@ -12,12 +14,54 @@ import {
   verifyBrowserPins,
   verifyDescriptor,
 } from "./browser-runtime.mts";
-import { bundledInputHashes, cloneTree, sha } from "./nsh-local-cache.mjs";
+import { bundledInputHashes, cloneTree, sha, withTargetProfileLock } from "./nsh-local-cache.mjs";
 import { signCore, signBrowser } from "./package-nsh-local.mjs";
 
 const root = resolve(import.meta.dirname, "..");
+export const CORE_PROFILE = "release-local";
 const cfg = loadBrowserRuntimePinConfig();
 const fileSha = (file) => sha(fs.readFileSync(file));
+
+export function defaultCoreTargetDir(env = process.env, homeDir = homedir()) {
+  const cargoHome = env.CARGO_HOME?.trim() || join(homeDir, ".cargo");
+  return resolve(join(cargoHome, "targets"));
+}
+
+function sharedTargetDir(env) {
+  return resolve(root, env.CARGO_TARGET_DIR?.trim() || defaultCoreTargetDir(env));
+}
+
+function cargoPath(env) {
+  // Both local-cargo.py and stageBrowser use PATH. The huacnlee fork ignores
+  // both directory overrides, but standalone stock Cargo needs no rustup.
+  const options = {
+    cwd: root,
+    env: { ...env, PATH: env.PATH || process.env.PATH },
+    encoding: "utf8",
+  };
+  function stock(command) {
+    const { status, stdout } = spawnSync(command, ["--version"], options);
+    return status === 0 && /^cargo \d/.test(stdout) && !stdout.includes("huacnlee");
+  }
+  if (stock("cargo")) return options.env.PATH;
+  const cargo = execFileSync("rustup", ["which", "cargo"], options).trim();
+  assert(stock(cargo), "stock Cargo required for isolated packaging");
+  return env.PATH ? dirname(cargo) + delimiter + env.PATH : dirname(cargo);
+}
+
+export function coreBuildEnv(env, targetDir) {
+  return {
+    ...env,
+    PATH: cargoPath(env),
+    // Cargo checks relative dep-info by mtime. Keep fingerprints local to this
+    // checkout and leave cross-worktree reuse to local-cargo.py's sccache.
+    CARGO_BUILD_BUILD_DIR: resolve(root, env.CARGO_BUILD_BUILD_DIR?.trim() || "target"),
+    CARGO_TARGET_DIR: targetDir,
+    CARGO_PROFILE_RELEASE_LOCAL_STRIP: env.CARGO_PROFILE_RELEASE_LOCAL_STRIP ?? "none",
+    CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP:
+      env.CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP ?? "none",
+  };
+}
 
 export function verifyExternal(res) {
   const raw = fs.readFileSync(join(res, descriptorName));
@@ -44,14 +88,14 @@ export function verifyExternal(res) {
   return descriptor.pins;
 }
 
-function bundledInputs() {
+export function bundledInputs(targetDir = defaultCoreTargetDir(), profile = CORE_PROFILE) {
   const automation = join(root, "packages/browser-automation");
   const library = fs.realpathSync(join(automation, "node_modules/playwright-core"));
   const { registry } = createRequire(import.meta.url)(
     join(library, "lib/server/registry/index.js"),
   );
   const paths = {
-    runtime: join(root, "target/release/areal-browser-worker"),
+    runtime: join(targetDir, profile, "areal-browser-worker"),
     node: process.execPath,
     chromium: registry.findExecutable("chromium").executablePath(),
     worker: join(automation, "dist/modeBWorker.cjs"),
@@ -72,20 +116,71 @@ export async function buildResources({
   run,
 }) {
   const identity = args["sign-identity"];
+  const sharedTarget = sharedTargetDir(env);
   await materialize("areal-core", async (out) => {
-    if (env.AREAL_PREBUILT_CORE !== "1") run(env, "make", "release");
-    run(
-      env,
-      "python3",
-      "scripts/package.py",
-      "--profile",
-      "release",
-      "--unsigned-local",
-      "--output",
-      out,
-    );
+    const prebuilt = env.AREAL_PREBUILT_CORE === "1";
+    let packageTargetDir = sharedTarget;
+    if (!prebuilt) {
+      // Ordinary Cargo writers do not take our pack lock.
+      packageTargetDir = fs.mkdtempSync(join(fs.realpathSync(stage), "core-target-"));
+    } else if (!env.CARGO_TARGET_DIR?.trim()) {
+      const localTarget = join(root, "target");
+      if (fs.existsSync(join(localTarget, CORE_PROFILE, "areal"))) packageTargetDir = localTarget;
+    }
+    const coreEnv = prebuilt
+      ? { ...env, CARGO_TARGET_DIR: packageTargetDir }
+      : coreBuildEnv(env, packageTargetDir);
+    await withTargetProfileLock(prebuilt ? packageTargetDir : sharedTarget, CORE_PROFILE, () => {
+      if (!prebuilt) {
+        run(
+          coreEnv,
+          "python3",
+          "scripts/prepare-runtime-shell.py",
+          "--profile",
+          CORE_PROFILE,
+          "--target-dir",
+          packageTargetDir,
+        );
+        run(
+          coreEnv,
+          "python3",
+          "scripts/local-cargo.py",
+          "build",
+          "--locked",
+          "--profile",
+          CORE_PROFILE,
+          "-p",
+          "areal-cli",
+          "-p",
+          "areal-runtime",
+          "-p",
+          "areal-runtime-fs",
+          "--timings",
+        );
+      }
+      run(
+        coreEnv,
+        "python3",
+        "scripts/package.py",
+        "--profile",
+        CORE_PROFILE,
+        "--target-dir",
+        packageTargetDir,
+        "--unsigned-local",
+        "--output",
+        out,
+      );
+    });
     if (identity) await signCore(out, identity);
   });
+  if (options.coreInputHash) {
+    const manifest = JSON.parse(fs.readFileSync(join(res, "areal-core/manifest.json"), "utf8"));
+    assert.equal(
+      manifest.coreBuild?.inputHash,
+      options.coreInputHash,
+      "Core manifest inputHash mismatch",
+    );
+  }
   if (args["skip-browser"]) return;
   if (!options.bundled) {
     const reference = join(stage, "reference");
@@ -122,29 +217,31 @@ export async function buildResources({
     return;
   }
   function refreshPins() {
-    options.browser = bundledInputs();
+    options.browser = bundledInputs(sharedTarget, CORE_PROFILE);
     digests["areal-browser"] = keys()["areal-browser"];
   }
   refreshPins();
   await materialize("areal-browser", async (out) => {
     run(env, "npm", "--prefix", "packages/browser-automation", "run", "build");
-    // stageBrowser invokes Cargo; pass it exactly the same profile and flags as Core.
-    run(
-      env,
-      "python3",
-      "scripts/local-cargo.py",
-      "--lock-exec",
-      "--",
-      process.execPath,
-      fileURLToPath(import.meta.url),
-      "--stage",
-      stage,
-    );
     const browser = join(stage, "areal-browser");
-    const initial = await verifyBrowserPins(browser);
-    refreshPins();
-    for (const [name, pin] of Object.entries(initial))
-      assert.equal(pin.sha256, options.browser[name], "browser input changed: " + name);
+    await withTargetProfileLock(sharedTarget, CORE_PROFILE, async () => {
+      // Keep the worker at the stable location that bundledInputs hashes across packs.
+      run(
+        coreBuildEnv(env, sharedTarget),
+        "python3",
+        "scripts/local-cargo.py",
+        "--lock-exec",
+        "--",
+        process.execPath,
+        fileURLToPath(import.meta.url),
+        "--stage",
+        stage,
+      );
+      const initial = await verifyBrowserPins(browser);
+      refreshPins();
+      for (const [name, pin] of Object.entries(initial))
+        assert.equal(pin.sha256, options.browser[name], "browser input changed: " + name);
+    });
     if (identity) await signBrowser(browser, identity);
     await verifyBrowserPins(browser);
     cloneTree(browser, out);
@@ -153,6 +250,6 @@ export async function buildResources({
 }
 
 if (import.meta.main) {
-  if (process.argv[2] === "--stage") await stageBrowser(process.argv[3], "release");
+  if (process.argv[2] === "--stage") await stageBrowser(process.argv[3], CORE_PROFILE);
   else verifyExternal(process.argv[2]);
 }
