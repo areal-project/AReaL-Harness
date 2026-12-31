@@ -76,9 +76,12 @@ async fn runtime_stdio_first_turn_large_duplex_idle_and_revoke() -> anyhow::Resu
         fs::create_dir_all(file.parent().unwrap())?;
         fs::write(file, "private")?;
     }
+    let alias = root.join("alias");
+    std::os::unix::fs::symlink(&root, &alias)?;
     let mut child = tokio::process::Command::new(std::env::var("AREAL_WORKGROUP_RUNTIME")?)
         .env_clear()
         .env("HOME", &root)
+        .env("AREAL_CORE_HOME", "")
         .env("PATH", "/usr/bin:/bin")
         .env("AREAL_HARNESS_HOME", root.join("harness"))
         .env("AREAL_HARNESS_SERVICE_HOME", root.join("service"))
@@ -130,11 +133,15 @@ async fn runtime_stdio_first_turn_large_duplex_idle_and_revoke() -> anyhow::Resu
             &task.scope_id,
             rt::ScopeParticipation::Extension {
                 hook_task_scope_id: Some(task.scope_id.clone()),
-                control_roots: vec![data.clone()],
+                control_roots: vec![data.clone(), alias.join("late/control")],
                 plugin_dirs: vec![],
             },
         ))
         .await?;
+    // The directory appears after admission. Probe its real path through the broad read grant.
+    let late = root.join("late/control/secret");
+    fs::create_dir_all(late.parent().unwrap())?;
+    fs::write(&late, "private")?;
     let process = client
         .start(rt::StartProcess {
             operation_id: client.operation_id(),
@@ -142,6 +149,7 @@ async fn runtime_stdio_first_turn_large_duplex_idle_and_revoke() -> anyhow::Resu
             required_read_path: None,
             argv: std::iter::once("/usr/bin/python3".to_owned())
                 .chain(args.clone())
+                .chain([late.display().to_string()])
                 .collect(),
             cwd: "workspace://repo".into(),
             env: Default::default(),

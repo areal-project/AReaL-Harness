@@ -544,10 +544,11 @@ async fn native_profile_enforces_path_roots_without_outer_container() {
     let mut exec = execution(
         &allowed,
         &format!(
-            "test \"$(cat visible)\" = visible && test ! -e '{}'",
+            "test \"$MCP_OPTION\" = 'two words' && test \"$(cat visible)\" = visible && test ! -e '{}'",
             outside.join("secret").display()
         ),
     );
+    exec.env.insert("MCP_OPTION".into(), "two words".into());
     exec.process_id = "native-path-policy".into();
     let mut rx = backend.start(exec).await.unwrap();
     let (output, code) = collect(&mut rx, &backend).await;

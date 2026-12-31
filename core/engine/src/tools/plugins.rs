@@ -31,7 +31,7 @@ pub(crate) fn control_roots(data: &Path) -> Vec<PathBuf> {
         "AREAL_HARNESS_SERVICE_HOME",
         "AREAL_CORE_HOME",
     ] {
-        if let Some(path) = std::env::var_os(name) {
+        if let Some(path) = std::env::var_os(name).filter(|v| !v.is_empty()) {
             roots.push(path.into());
         }
     }

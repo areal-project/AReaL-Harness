@@ -6,13 +6,14 @@ async fn reaper_does_not_pass_unrelated_inherited_descriptors_to_payload() {
     use std::os::fd::AsRawFd;
     let unrelated = tempfile::tempfile().unwrap();
     let descriptor = unrelated.as_raw_fd();
-    let argv = vec![
-        "/bin/sh".into(),
-        "-c".into(),
-        format!("test ! -e /proc/self/fd/{descriptor}"),
-    ];
+    let mut exec = execution(
+        Path::new("/"),
+        &format!("test ! -e /proc/self/fd/{descriptor} && test \"$OPTION\" = value"),
+    );
+    exec.env.insert("OPTION".into(), "value".into());
     let (mut command, mut reaper) =
-        crate::linux_reaper::prepare(&argv, false, false, None).unwrap();
+        crate::linux_reaper::prepare(&exec.argv, &exec, false, None).unwrap();
+    command.env_clear();
     unsafe {
         command.pre_exec(move || {
             if libc::fcntl(descriptor, libc::F_SETFD, 0) < 0 {
@@ -493,7 +494,7 @@ async fn dropping_reaper_owner_closes_lifetime_and_reaps_descendants() {
     let fixture = TreeFixture::new();
     let exec = fixture.execution("owner-drop", false);
     let (mut command, mut reaper) =
-        crate::linux_reaper::prepare(&exec.argv, false, false, None).unwrap();
+        crate::linux_reaper::prepare(&exec.argv, &exec, false, None).unwrap();
     command
         .current_dir(fixture.root())
         .stdin(Stdio::null())
@@ -518,9 +519,9 @@ async fn dropping_reaper_owner_closes_lifetime_and_reaps_descendants() {
 #[tokio::test]
 async fn linux_reaper_reports_signals_after_leader_exit() {
     for (script, expected) in [("true", false), ("sleep 20 >/dev/null 2>&1 &", true)] {
-        let argv = vec!["/bin/sh".into(), "-c".into(), script.into()];
+        let exec = execution(Path::new("/"), script);
         let (mut command, mut reaper) =
-            crate::linux_reaper::prepare(&argv, false, false, None).unwrap();
+            crate::linux_reaper::prepare(&exec.argv, &exec, false, None).unwrap();
         let mut child = command.spawn().unwrap();
         reaper.spawned();
         drop(command);

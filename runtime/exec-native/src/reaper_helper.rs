@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     os::{
         fd::FromRawFd,
         unix::{ffi::OsStringExt, process::CommandExt},
@@ -52,7 +52,7 @@ fn children() -> io::Result<Vec<i32>> {
         .collect()
 }
 
-fn setup(filter: i32, subreaper: bool) -> io::Result<()> {
+fn setup(filter: i32, arguments: i32, subreaper: bool) -> io::Result<()> {
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = stop as *const () as usize;
@@ -69,7 +69,7 @@ fn setup(filter: i32, subreaper: bool) -> io::Result<()> {
             return Err(io::Error::last_os_error());
         }
     }
-    // 与原 close_fds 行为一致，工作负载只继承标准流和显式 seccomp 描述符。
+    // Only bwrap receives the seccomp filter and sealed --args descriptor.
     for entry in std::fs::read_dir("/proc/self/fd")? {
         let entry = entry?;
         let descriptor: i32 = entry
@@ -80,7 +80,7 @@ fn setup(filter: i32, subreaper: bool) -> io::Result<()> {
         if descriptor < 3 {
             continue;
         }
-        let flags = if descriptor == filter {
+        let flags = if filter >= 0 && (descriptor == filter || descriptor == arguments) {
             0
         } else {
             libc::FD_CLOEXEC
@@ -205,12 +205,13 @@ fn supervise(leader: i32, control: i32, receipt: &mut Receipt, detach: bool) -> 
 pub fn run() -> i32 {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let descriptor = |index: usize| args.get(index)?.to_str()?.parse::<i32>().ok();
-    let (Some(control), Some(receipt), Some(mode), Some(filter), Some(arguments)) = (
+    let (Some(control), Some(receipt), Some(mode), Some(filter), Some(arguments), Some(argc)) = (
         descriptor(0),
         descriptor(1),
         descriptor(2),
         descriptor(3),
         descriptor(4),
+        descriptor(5),
     ) else {
         return 1;
     };
@@ -225,7 +226,8 @@ pub fn run() -> i32 {
         || arguments == control
         || arguments == receipt
         || arguments == filter
-        || args.len() != 5
+        || argc < 1
+        || args.len() != 6
     {
         return 1;
     }
@@ -235,8 +237,10 @@ pub fn run() -> i32 {
     let mut receipt = Receipt(Some(unsafe { File::from_raw_fd(receipt) }));
     let result = (|| {
         let mut bytes = Vec::new();
-        let file = unsafe { File::from_raw_fd(arguments) };
-        file.take(16 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+        let mut file = unsafe { File::from_raw_fd(arguments) };
+        (&mut file)
+            .take(16 * 1024 * 1024 + 1)
+            .read_to_end(&mut bytes)?;
         if bytes.len() > 16 * 1024 * 1024 || bytes.last() != Some(&0) || bytes.len() < 2 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -247,8 +251,21 @@ pub fn run() -> i32 {
             .split(|byte| *byte == 0)
             .map(|argument| std::ffi::OsString::from_vec(argument.to_vec()))
             .collect();
-        setup(filter, !detach)?;
+        let (argv, extra) = argv
+            .split_at_checked(argc as usize)
+            .ok_or_else(|| io::Error::other("invalid command length"))?;
+        setup(filter, arguments, !detach)?;
         let mut command = Command::new(&argv[0]);
+        if filter >= 0 {
+            let offset = argv.iter().map(|arg| arg.len() + 1).sum::<usize>();
+            file.seek(SeekFrom::Start(offset as u64))?;
+            command.arg("--args").arg(arguments.to_string());
+        } else {
+            let (pairs, []) = extra.as_chunks::<2>() else {
+                return Err(io::Error::other("invalid child environment"));
+            };
+            command.envs(pairs.iter().map(|[key, value]| (key, value)));
+        }
         command.args(&argv[1..]);
         unsafe {
             command.pre_exec(move || {

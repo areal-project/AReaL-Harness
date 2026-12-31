@@ -382,19 +382,18 @@ fn runtime_env(
     if network {
         command.envs(areal_runtime_host_tools::network_environment());
     }
+    for name in ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TERM"] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
     // Supervisor consumes these as deny roots, never as extension environment.
     for name in [
-        "PATH",
-        "HOME",
-        "TMPDIR",
-        "LANG",
-        "LC_ALL",
-        "TERM",
         "AREAL_HARNESS_HOME",
         "AREAL_HARNESS_SERVICE_HOME",
         "AREAL_CORE_HOME",
     ] {
-        if let Some(value) = std::env::var_os(name) {
+        if let Some(value) = std::env::var_os(name).filter(|v| !v.is_empty()) {
             command.env(name, value);
         }
     }

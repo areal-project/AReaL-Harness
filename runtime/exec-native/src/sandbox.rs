@@ -449,10 +449,14 @@ fn linux_command(execution: &Execution) -> Result<Vec<String>> {
         "ALL",
         "--dev",
         "/dev",
+        "--clearenv",
     ]
     .into_iter()
     .map(str::to_owned)
     .collect();
+    for (key, value) in &execution.env {
+        argv.extend(["--setenv".into(), key.clone(), value.clone()]);
+    }
     if execution.network == areal_runtime_protocol::NetworkRequest::Inherit {
         argv.push("--share-net".into());
     }
@@ -577,7 +581,25 @@ fn linux_command(execution: &Execution) -> Result<Vec<String>> {
             .try_exists()
             .map_err(|_| invalid("cannot inspect control directory"))?
         {
-            continue;
+            use std::os::unix::fs::DirBuilderExt;
+            // A broad bind would expose a control directory created after launch.
+            if !execution
+                .read_roots
+                .iter()
+                .any(|read| root.starts_with(read))
+            {
+                continue;
+            }
+            if let Err(e) = std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(root)
+            {
+                if matches!(e.raw_os_error(), Some(libc::EROFS | libc::EACCES)) {
+                    continue;
+                }
+                return Err(invalid("cannot create control directory"));
+            }
         }
         if root.canonicalize().ok().as_ref() != Some(root) {
             return Err(invalid("control directory was redirected"));
@@ -844,11 +866,43 @@ mod policy_tests {
         }
     }
 
+    #[test]
+    fn bubblewrap_sets_only_child_environment_and_masks_pending_visible_controls() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let visible = base.join("visible");
+        std::fs::create_dir(&visible).unwrap();
+        let control = visible.join("pending/control");
+        let hidden = base.join("hidden");
+        let mut execution = full_access_execution();
+        execution
+            .env
+            .insert("MCP_OPTION".into(), "two words".into());
+        execution.read_roots = vec![visible];
+        execution.control_mask.denied = vec![control.clone(), hidden.clone()];
+        let argv = linux_command(&execution).unwrap();
+        assert!(
+            argv.windows(4)
+                .any(|a| a == ["--clearenv", "--setenv", "MCP_OPTION", "two words"])
+        );
+        let path = control.to_str().unwrap();
+        assert!(
+            argv.windows(4)
+                .any(|a| a == ["--tmpfs", path, "--remount-ro", path])
+        );
+        assert_eq!(
+            control.metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert!(!hidden.exists());
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn bubblewrap_masks_control_files_after_root_bind_and_restores_only_plugin_data() {
         let temp = tempfile::tempdir().unwrap();
-        let control = temp.path().canonicalize().unwrap().join(".areal");
+        let control = temp.path().canonicalize().unwrap().join("control-home");
         let data = control.join("plugins/data");
         std::fs::create_dir_all(&data).unwrap();
         std::fs::create_dir_all(control.join("host")).unwrap();

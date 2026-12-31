@@ -463,7 +463,7 @@ impl Backend for NativeBackend {
         let mut command = Command::new(&argv[0]);
         #[cfg(target_os = "linux")]
         let (mut command, mut reaper) =
-            linux_reaper::prepare(&argv, execution.tty, detach, filter.as_ref())
+            linux_reaper::prepare(&argv, &execution, detach, filter.as_ref())
                 .map_err(spawn_error)?;
         #[cfg(not(target_os = "linux"))]
         {
@@ -473,9 +473,10 @@ impl Backend for NativeBackend {
         command
             .current_dir(&execution.cwd)
             .env_clear()
-            .envs(&execution.env)
             // Linux 关闭生命周期管道会触发回收；不能先杀掉负责 wait 的 helper。
             .kill_on_drop(!cfg!(target_os = "linux"));
+        #[cfg(not(target_os = "linux"))]
+        command.envs(&execution.env);
         // No await between admission, spawn and ownership handoff. Shutdown
         // cannot miss a child even if the caller drops its start future.
         let (child, process, outputs) = {

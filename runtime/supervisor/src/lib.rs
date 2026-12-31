@@ -88,6 +88,29 @@ fn count_scope(totals: &mut [usize; 3], state: ScopeState) {
     }] += 1;
 }
 
+// Seatbelt matches kernel paths even if a control directory appears after admission.
+fn canonicalize_pending(root: &std::path::Path) -> Result<PathBuf> {
+    for ancestor in root.ancestors() {
+        match ancestor.canonicalize() {
+            Ok(mut path) if path.is_dir() => {
+                path.extend(root.strip_prefix(ancestor).unwrap().components());
+                if path.parent().is_some() {
+                    return Ok(path);
+                }
+                break;
+            }
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    && ancestor.file_name().is_some()
+                    && ancestor
+                        .symlink_metadata()
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
+            _ => break,
+        }
+    }
+    Err(invalid("unavailable control directory"))
+}
+
 fn control_mask(
     mut roots: Vec<PathBuf>,
     plugin_dirs: Vec<PathBuf>,
@@ -101,7 +124,7 @@ fn control_mask(
         "AREAL_HARNESS_SERVICE_HOME",
         "AREAL_CORE_HOME",
     ] {
-        if let Some(path) = std::env::var_os(name) {
+        if let Some(path) = std::env::var_os(name).filter(|v| !v.is_empty()) {
             roots.push(path.into());
         }
     }
@@ -110,15 +133,7 @@ fn control_mask(
         if !root.is_absolute() || root.parent().is_none() {
             return Err(invalid("invalid control directory"));
         }
-        match root.canonicalize() {
-            Ok(path) if path.is_dir() && path.parent().is_some() => {
-                denied.insert(path);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                denied.insert(root);
-            }
-            _ => return Err(invalid("unavailable control directory")),
-        }
+        denied.insert(canonicalize_pending(&root)?);
     }
     let mut exceptions = Vec::new();
     for dir in plugin_dirs {
@@ -1784,6 +1799,30 @@ fn validate_process(request: &StartProcess, extension_env: bool) -> Result<()> {
         return Err(invalid("argv must contain 1..256 arguments without NUL"));
     }
     for (key, value) in &request.env {
+        if ["LD_", "DYLD_", "_RLD_", "BASH_FUNC_"]
+            .iter()
+            .any(|prefix| key.starts_with(prefix))
+            || matches!(
+                key.as_str(),
+                "GCONV_PATH"
+                    | "GETCONF_DIR"
+                    | "GLIBC_TUNABLES"
+                    | "HOSTALIASES"
+                    | "LOCPATH"
+                    | "MALLOC_TRACE"
+                    | "NIS_PATH"
+                    | "NLSPATH"
+                    | "RESOLV_HOST_CONF"
+                    | "RES_OPTIONS"
+                    | "BASH_ENV"
+                    | "ENV"
+                    | "CDPATH"
+                    | "GLOBIGNORE"
+                    | "IFS"
+            )
+        {
+            return Err(denied("unsafe process environment variable"));
+        }
         if !extension_env
             && ![
                 "PATH",
@@ -1811,4 +1850,65 @@ fn validate_process(request: &StartProcess, extension_env: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extension_environment_rejects_loader_libc_and_shell_overrides() {
+        let mut request: StartProcess = serde_json::from_value(json!({
+            "operationId":"test", "scopeId":"extension", "argv":["fixture"],
+            "cwd":"workspace://repo", "env":{"MCP_OPTION":"ok"}
+        }))
+        .unwrap();
+        validate_process(&request, true).unwrap();
+        for key in [
+            "LD_PRELOAD",
+            "LD_AUDIT",
+            "DYLD_INSERT_LIBRARIES",
+            "_RLD_LIST",
+            "GCONV_PATH",
+            "GETCONF_DIR",
+            "GLIBC_TUNABLES",
+            "HOSTALIASES",
+            "LOCPATH",
+            "MALLOC_TRACE",
+            "NIS_PATH",
+            "NLSPATH",
+            "RESOLV_HOST_CONF",
+            "RES_OPTIONS",
+            "BASH_ENV",
+            "ENV",
+            "CDPATH",
+            "GLOBIGNORE",
+            "BASH_FUNC_test%%",
+            "IFS",
+        ] {
+            request.env.insert(key.into(), "fixture".into());
+            assert_eq!(
+                validate_process(&request, true).unwrap_err().code,
+                ErrorCode::PermissionDenied,
+                "{key}"
+            );
+            request.env.remove(key);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pending_control_directory_resolves_existing_ancestors_and_rejects_dangling_links() {
+        let temp = tempfile::tempdir().unwrap();
+        let alias = temp.path().join("alias");
+        std::os::unix::fs::symlink(temp.path(), &alias).unwrap();
+        assert_eq!(
+            canonicalize_pending(&alias.join("pending/control")).unwrap(),
+            temp.path().canonicalize().unwrap().join("pending/control")
+        );
+        let dangling = temp.path().join("dangling");
+        std::os::unix::fs::symlink(temp.path().join("missing"), &dangling).unwrap();
+        assert!(canonicalize_pending(&dangling).is_err());
+        assert!(canonicalize_pending(&dangling.join("control")).is_err());
+    }
 }

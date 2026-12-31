@@ -486,7 +486,7 @@ fn replaced_toolchain_root_is_rejected_before_sandbox_launch() {
 #[test]
 fn full_access_masks_control_tree_but_preserves_plugin_data() {
     let fixture = Fixture::new();
-    let control = fixture.allowed.join(".areal");
+    let control = fixture.allowed.join("control-home");
     let data = control.join("plugins/data");
     fs::create_dir_all(&data).unwrap();
     fs::create_dir_all(control.join("host")).unwrap();
