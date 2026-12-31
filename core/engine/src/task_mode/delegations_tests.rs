@@ -13,8 +13,9 @@ use tokio::sync::Semaphore;
 async fn legacy_task_store_is_loaded_with_the_new_snapshot_version() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("desktop")).unwrap();
-    std::fs::write(
-        root.path().join("desktop/task-mode.json"),
+    ledger::db::put(
+        root.path(),
+        "head",
         br#"{"version":1,"tasks":{},"receipts":[]}"#,
     )
     .unwrap();
@@ -555,13 +556,13 @@ async fn restart_preserves_unknown_isolated_work_and_never_replays_it() {
     record["status"] = json!("running");
     record["cleanupConfirmed"] = Value::Null;
     std::fs::write(&group_path, serde_json::to_vec(&record).unwrap()).unwrap();
-    let task_path = root.path().join("desktop/task-mode.json");
+
     let mut task = serde_json::to_value(&done).unwrap();
     task["runs"][0]["status"] = json!("running");
     task["runs"][0]["workers"][0]["settled"] = json!(false);
     let legacy =
         json!({"version":3,"tasks":{task_id.clone():task},"receipts":[],"preparations":{}});
-    std::fs::write(task_path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    ledger::db::put(root.path(), "head", &serde_json::to_vec(&legacy).unwrap()).unwrap();
 
     let resumed = Engine::open(
         root.path(),

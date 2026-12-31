@@ -1,6 +1,5 @@
 use super::*;
 use crate::server::{self, INVALID_BOT_HTTP, PUBLISHED, RunOptions, tests::SETUP_VAULT};
-use std::fs;
 
 async fn boot(root: Rc<tempfile::TempDir>, bot: bool) -> Result<Fixture> {
     let home = root.path().canonicalize()?.join("home");
@@ -35,22 +34,16 @@ async fn db_before_cutover() -> Result<()> {
             storage::private_dir(&dir)?;
             let db = dir.join("schedules.db");
             storage::write(&db, &json!("broken"))?;
-            let error = boot(root.clone(), false).await.err().unwrap();
-            ensure!(crate::schedule_store::ScheduleStore::corrupt(&error));
-            assert!(!dir.join("auth-binding.json").exists());
-            assert!(!storage::control_socket(&dir.canonicalize()?)?.exists());
+            let f = boot(root.clone(), false).await?;
+            assert!(f.host.schedules.store().is_err());
+            assert!(
+                lifecycle(&f).await?["degradedDomains"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("schedules"))
+            );
             assert_eq!(storage::read::<Value>(&db)?, "broken");
-            fs::remove_file(&db)?;
-            let home = dir.canonicalize()?.parent().unwrap().to_owned();
-            let lock = storage::open_private(&home.join("host.lock"), true)?;
-            fs2::FileExt::try_lock_exclusive(&lock)?;
-            crate::workbench_cutover::activate(&home, &lock, false)?;
-            drop(lock);
-            rusqlite::Connection::open(&db)?.execute_batch("DROP TRIGGER immutable_run_intent")?;
-            let error = boot(root.clone(), false).await.err().unwrap();
-            ensure!(error.to_string().contains("incomplete schedule migration"));
-            assert!(!dir.join("auth-binding.json").exists());
-            assert!(!storage::control_socket(&dir.canonicalize()?)?.exists());
+            assert!(dir.join("host.db").is_file());
             Ok(())
         })
         .await
@@ -116,7 +109,7 @@ async fn exercise_sessions(f: &mut Fixture, socket: &mut ClientSocket) -> Result
 async fn scenario(schedule: bool, bot: bool, malformed: bool) -> Result<()> {
     let root = Rc::new(tempfile::tempdir()?);
     let home = root.path().canonicalize()?.join("home");
-    let init = home.join("host/schedules.init.lock");
+
     let pending = uuid::Uuid::new_v4().to_string();
     let create = json!({"scopeKind":"global_internal","requestId":uuid::Uuid::new_v4(),"expectedRevision":0,"title":"Paused","objective":"hello","schedule":{"version":1,"rule":{"kind":"once","at":chrono::Utc::now().timestamp()+3600},"misfire":{"kind":"coalesce"},"overlap":"skip"}});
     let mut executed = None;
@@ -146,9 +139,9 @@ async fn scenario(schedule: bool, bot: bool, malformed: bool) -> Result<()> {
         drop(host);
         let lock = storage::open_private(&home.join("host.lock"), true)?;
         fs2::FileExt::try_lock_exclusive(&lock)?;
-        crate::workbench_cutover::activate(&home, &lock, false)?;
-        fs::remove_file(&init)?;
-        fs::create_dir(&init)?;
+        crate::host_db::activate(&home, &lock)?;
+        crate::host_db::open(&home.join("host"))?
+            .execute_batch("ALTER TABLE meta RENAME TO isolated_meta")?;
     }
     if malformed {
         storage::private_dir(&home.join("bots"))?;
@@ -224,7 +217,8 @@ async fn scenario(schedule: bool, bot: bool, malformed: bool) -> Result<()> {
         })
         .await?;
     if schedule {
-        fs::remove_dir(&init)?;
+        crate::host_db::open(&home.join("host"))?
+            .execute_batch("ALTER TABLE isolated_meta RENAME TO meta")?;
     }
     if schedule || bot {
         tokio::task::LocalSet::new()

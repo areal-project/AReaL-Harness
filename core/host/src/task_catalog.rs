@@ -265,8 +265,7 @@ pub(super) fn published_catalog(
         )?)?
     } else if (matches!(registration.source, crate::ProjectSource::Gui { .. })
         && !target.data_dir.try_exists()?)
-        || (!target.workspace_available
-            && matches!(std::fs::symlink_metadata(target.data_dir.join("desktop/task-mode.json")),Err(e) if e.kind()==std::io::ErrorKind::NotFound))
+        || (!target.workspace_available && !areal_engine::has_task_catalog(&target.data_dir)?)
     {
         // GUI 预分配的槽位可能从未启动。已有未绑定数据不可当成空目录。
         json!({"kind":"empty"})
