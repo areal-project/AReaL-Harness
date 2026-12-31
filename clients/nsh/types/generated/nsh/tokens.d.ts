@@ -17,6 +17,9 @@ declare module "nsh" {
     "chart-4": string;
     "chart-5": string;
     "destructive": string;
+    "dialog": string;
+    "dialog-animate": number;
+    "dialog-overlay": string;
     "foreground": string;
     "input": string;
     "muted": string;

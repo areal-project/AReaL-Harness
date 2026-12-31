@@ -186,7 +186,7 @@ test("pending is not admission and stale find hits expire", () => {
   expect(bridge.isCurrentHit(hit.rowKey, hit.revision)).toBe(false);
 });
 
-test("projects shell snapshot and delta via SessionProjection with stale generation protection", () => {
+test("projects shell snapshot and delta via ShellProjection with stale generation protection", () => {
   const bridge = new ShellProjection();
   bridge.installShellSnapshot(
     JSON.stringify({
@@ -312,11 +312,11 @@ test("handles 1,500-turn thread install and 200 textAppend deltas via the NSH pr
   expect(streamMs).toBeLessThan(200);
 });
 
-test("persists UNKNOWN ledger across thread switch/recreate and auto-resubscribes on sequence gap", async () => {
+test("retains pending UNKNOWN in the window across thread switches and auto-resubscribes on sequence gap", async () => {
   const store = createThreadPersistenceStore("test-recovery");
   const adapter = createDeterministicTestAdapter({ dropFirstSend: true });
 
-  // 1. 第一个 workflow 发送丢响应 -> 进入 UNKNOWN 并持久化账本。
+  // 1. 第一个 workflow 发送丢响应 -> 进入 UNKNOWN 并保留原请求。
   const wf1 = new ExistingThreadWorkflow(adapter, "proj-rec", "thread-rec", undefined, store);
   let latest: ReadingSnapshot = wf1.readSnapshot();
   latest = await wf1.open((next) => {
