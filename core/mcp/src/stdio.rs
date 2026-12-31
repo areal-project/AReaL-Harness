@@ -121,7 +121,7 @@ impl Local {
                 let Ok(mut state) = local.state.try_write() else {
                     continue;
                 };
-                if state.live.is_none() {
+                if state.launch.process.is_none() {
                     continue;
                 }
                 if state.launch.launcher.active_turns() {

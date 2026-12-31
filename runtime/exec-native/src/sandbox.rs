@@ -844,9 +844,41 @@ mod policy_tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
-    fn full_access_unrestricted_scope_does_not_require_native_sandbox() {
-        let execution = Execution {
+    fn bubblewrap_masks_control_files_after_root_bind_and_restores_only_plugin_data() {
+        let temp = tempfile::tempdir().unwrap();
+        let control = temp.path().canonicalize().unwrap().join(".areal");
+        let data = control.join("plugins/data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(control.join("host")).unwrap();
+        std::fs::write(control.join("host/auth.json"), "private").unwrap();
+        std::fs::write(control.join("host.db"), "private").unwrap();
+        let mut execution = full_access_execution();
+        execution.control_mask.denied.push(control.clone());
+        execution.control_mask.plugin_dirs.push(data.clone());
+        execution.write_roots.push(data.clone());
+        execution.argv = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            r#"test ! -e "$1/host/auth.json" && test ! -e "$1/host.db" && echo ok > "$2/check""#
+                .into(),
+            "probe".into(),
+            control.display().to_string(),
+            data.display().to_string(),
+        ];
+        let argv = command(&execution, Profile::FullAccess).unwrap();
+        assert_eq!(argv[0], "/usr/bin/bwrap");
+        let output = std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(std::fs::read(data.join("check")).unwrap(), b"ok\n");
+    }
+
+    fn full_access_execution() -> Execution {
+        Execution {
             process_id: "test-process".into(),
             argv: vec!["/bin/true".into()],
             cwd: PathBuf::from("/"),
@@ -863,8 +895,12 @@ mod policy_tests {
             pipe_stdin: false,
             detach: false,
             network: areal_runtime_protocol::NetworkRequest::Inherit,
-        };
+        }
+    }
 
+    #[test]
+    fn full_access_unrestricted_scope_does_not_require_native_sandbox() {
+        let execution = full_access_execution();
         assert_eq!(
             command(&execution, Profile::FullAccess).unwrap(),
             execution.argv
