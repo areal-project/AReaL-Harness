@@ -5,10 +5,14 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
+import os
 from pathlib import Path
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -184,9 +188,16 @@ class MqBisectTests(MqGitRepoFixtureBase):
             shas.append(sha)
         return base_sha, shas
 
-    def _worktree_count(self) -> int:
+    def _list_worktree_paths(self) -> list[Path]:
         out = self.git("worktree", "list", "--porcelain")
-        return sum(1 for line in out.splitlines() if line.startswith("worktree "))
+        return [
+            Path(line[len("worktree ") :]).resolve()
+            for line in out.splitlines()
+            if line.startswith("worktree ")
+        ]
+
+    def _worktree_count(self) -> int:
+        return len(self._list_worktree_paths())
 
     def test_bisect_3_commit_batch_all_culprit_positions_and_flaky_pass(self):
         verify_cmd = 'grep -q "^OK" status.txt || { echo "DETECTED_FAILURE: $(cat status.txt)" >&2; exit 1; }'
@@ -339,6 +350,168 @@ class MqBisectTests(MqGitRepoFixtureBase):
         self.assertEqual(res["culprit_sha"], shas[1])
         self.assertIn("timeout", res["logs_excerpt"])
         self.assertEqual(self._worktree_count(), 1)
+
+    @staticmethod
+    def _is_pid_alive(pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+
+    def test_bisect_signal_cleans_worktree_tempdir_and_child_process_group(self):
+        _, shas = self._build_chain(2, fail_from_index=1)
+        tracked_pids: list[int] = []
+        tracked_worktrees: list[Path] = []
+        tracked_tmp_dirs: list[Path] = []
+
+        def _cleanup_leaks() -> None:
+            for pid in tracked_pids:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            for wt in tracked_worktrees:
+                helper._git(self.repo, "worktree", "remove", "--force", str(wt), check=False)
+            for tmp_dir in tracked_tmp_dirs:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            helper._git(self.repo, "worktree", "prune", check=False)
+
+        self.addCleanup(_cleanup_leaks)
+
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(signal=sig.name):
+                pid_file = Path(self.temp.name) / f"verify-pids-{sig.name}.txt"
+                verify_cmd = (
+                    "sleep 30 & child=$!; "
+                    f'printf "%s\\n%s\\n" "$$" "$child" > "{pid_file}.tmp" '
+                    f'&& mv "{pid_file}.tmp" "{pid_file}"; '
+                    'wait "$child"'
+                )
+                proc = subprocess.Popen(
+                    [
+                        sys.executable,
+                        str(SCRIPT),
+                        "bisect",
+                        "--repo",
+                        str(self.repo),
+                        "--commits",
+                        ",".join(shas),
+                        "--verify-cmd",
+                        verify_cmd,
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                try:
+                    detached_wt: Path | None = None
+                    deadline = time.monotonic() + 10.0
+                    while time.monotonic() < deadline:
+                        self.assertIsNone(
+                            proc.poll(),
+                            msg=f"bisect exited prematurely before {sig.name}",
+                        )
+                        extra_wts = [p for p in self._list_worktree_paths() if p != self.repo]
+                        if extra_wts and pid_file.is_file():
+                            detached_wt = extra_wts[0]
+                            break
+                        time.sleep(0.05)
+
+                    self.assertIsNotNone(
+                        detached_wt,
+                        msg="timed out waiting for detached worktree and child sleep process",
+                    )
+                    assert detached_wt is not None
+                    detached_tmp_root = detached_wt.parent
+                    tracked_worktrees.append(detached_wt)
+                    tracked_tmp_dirs.append(detached_tmp_root)
+
+                    pids = [
+                        int(line.strip())
+                        for line in pid_file.read_text(encoding="utf-8").splitlines()
+                        if line.strip()
+                    ]
+                    self.assertEqual(len(pids), 2)
+                    shell_pid, sleep_pid = pids
+                    tracked_pids.extend(pids)
+                    self.assertTrue(
+                        self._is_pid_alive(sleep_pid),
+                        msg=f"expected child sleep PID {sleep_pid} to be alive before {sig.name}",
+                    )
+
+                    proc.send_signal(sig)
+                    stdout, stderr = proc.communicate(timeout=10.0)
+                except BaseException:
+                    proc.kill()
+                    proc.wait(timeout=5.0)
+                    raise
+
+                self.assertEqual(
+                    proc.returncode,
+                    128 + int(sig),
+                    msg=f"unexpected rc={proc.returncode} for {sig.name}; stdout={stdout!r} stderr={stderr!r}",
+                )
+                self.assertEqual(
+                    self._list_worktree_paths(),
+                    [self.repo],
+                    msg="detached worktree leaked in git worktree list --porcelain",
+                )
+                self.assertFalse(
+                    detached_wt.exists(),
+                    msg=f"detached worktree directory leaked: {detached_wt}",
+                )
+                self.assertFalse(
+                    detached_tmp_root.exists(),
+                    msg=f"temporary worktree parent directory leaked: {detached_tmp_root}",
+                )
+                self.assertFalse(
+                    self._is_pid_alive(sleep_pid),
+                    msg=f"child sleep process {sleep_pid} leaked after {sig.name}",
+                )
+                self.assertFalse(
+                    self._is_pid_alive(shell_pid),
+                    msg=f"verify shell process {shell_pid} leaked after {sig.name}",
+                )
+
+    def test_bisect_restores_previous_signal_handlers(self):
+        _, shas = self._build_chain(2, fail_from_index=1)
+        prev_term = signal.getsignal(signal.SIGTERM)
+        prev_int = signal.getsignal(signal.SIGINT)
+
+        def sentinel_term(_signum, _frame):
+            return None
+
+        def sentinel_int(_signum, _frame):
+            return None
+
+        signal.signal(signal.SIGTERM, sentinel_term)
+        signal.signal(signal.SIGINT, sentinel_int)
+        try:
+            res = helper.bisect_batch(
+                self.repo,
+                [(sha, None) for sha in shas],
+                'grep -q "^OK" status.txt',
+            )
+            self.assertEqual(res["status"], "culprit_found")
+            self.assertIs(signal.getsignal(signal.SIGTERM), sentinel_term)
+            self.assertIs(signal.getsignal(signal.SIGINT), sentinel_int)
+
+            with self.assertRaises(helper.BisectCancelledError) as ctx:
+                helper.bisect_batch(
+                    self.repo,
+                    [(sha, None) for sha in shas],
+                    f"kill -TERM {os.getpid()}; sleep 30",
+                )
+            self.assertEqual(ctx.exception.signum, signal.SIGTERM)
+            self.assertEqual(self._list_worktree_paths(), [self.repo])
+            self.assertIs(signal.getsignal(signal.SIGTERM), sentinel_term)
+            self.assertIs(signal.getsignal(signal.SIGINT), sentinel_int)
+        finally:
+            signal.signal(signal.SIGTERM, prev_term)
+            signal.signal(signal.SIGINT, prev_int)
 
 
 if __name__ == "__main__":

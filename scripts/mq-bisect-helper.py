@@ -18,11 +18,13 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import tempfile
 import threading
 import time
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -448,14 +450,65 @@ def resolve_bisect_targets(
     return [(sha, None) for sha in resolved_shas]
 
 
-def _kill_process_group(pid: int) -> None:
+class BisectCancelledError(BaseException):
+    """Raised when bisect is interrupted by SIGTERM/SIGINT so cleanup completes before exit."""
+
+    def __init__(self, signum: int) -> None:
+        self.signum = signum
+        super().__init__(f"bisect interrupted by signal {signum}")
+
+
+def _kill_process_group(pid: int, sig: int = signal.SIGKILL) -> None:
     try:
-        os.killpg(pid, signal.SIGKILL)
+        os.killpg(pid, sig)
     except OSError:
         try:
-            os.kill(pid, signal.SIGKILL)
+            os.kill(pid, sig)
         except OSError:
             pass
+
+
+def _terminate_process_group(
+    proc: subprocess.Popen[Any],
+    *,
+    force_immediate: bool = False,
+    grace_sec: float = 0.5,
+) -> None:
+    """Idempotently terminate a child subprocess and its entire process group."""
+    pgid = proc.pid
+    if not force_immediate and proc.poll() is None:
+        _kill_process_group(pgid, signal.SIGTERM)
+        try:
+            proc.wait(timeout=grace_sec)
+        except subprocess.TimeoutExpired:
+            pass
+
+    if proc.poll() is None:
+        _kill_process_group(pgid, signal.SIGKILL)
+        try:
+            proc.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            pass
+    else:
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except OSError:
+            pass
+
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(pgid, 0)
+        except (ProcessLookupError, PermissionError):
+            break
+        time.sleep(0.01)
+
+
+def _cleanup_disposable_worktree(repo: Path, worktree_path: Path, tmp_root: Path) -> None:
+    """Idempotently remove a disposable detached worktree, its temp dir, and prune git metadata."""
+    _git(repo, "worktree", "remove", "--force", str(worktree_path), check=False)
+    shutil.rmtree(tmp_root, ignore_errors=True)
+    _git(repo, "worktree", "prune", check=False)
 
 
 def _run_verify_in_worktree(
@@ -477,23 +530,15 @@ def _run_verify_in_worktree(
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
-        timer: threading.Timer | None = None
-        if timeout_sec is not None:
-
-            def _on_timeout() -> None:
-                nonlocal timed_out
-                timed_out = True
-                _kill_process_group(proc.pid)
-
-            timer = threading.Timer(timeout_sec, _on_timeout)
-            timer.daemon = True
-            timer.start()
-
         try:
-            exit_code = proc.wait()
-        finally:
-            if timer is not None:
-                timer.cancel()
+            exit_code = proc.wait(timeout=timeout_sec)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            _terminate_process_group(proc, force_immediate=True)
+            exit_code = proc.returncode if proc.returncode is not None else -signal.SIGKILL
+        except BaseException:
+            _terminate_process_group(proc)
+            raise
         duration_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
 
         combined_tmp.flush()
@@ -534,8 +579,33 @@ def bisect_batch(
     initial_sha = base_sha or targets[0][0]
     steps: list[dict[str, object]] = []
 
-    with tempfile.TemporaryDirectory(prefix="areal-mq-bisect-") as tmp_root:
-        worktree_path = Path(tmp_root) / "wt"
+    cancelled = False
+    cleaning_up = False
+    received_signum: int | None = None
+    prev_handlers: dict[int, Any] = {}
+
+    def _handle_signal(signum: int, _frame: object) -> None:
+        nonlocal cancelled, received_signum
+        if received_signum is None:
+            received_signum = signum
+        if not cancelled and not cleaning_up:
+            cancelled = True
+            raise BisectCancelledError(signum)
+
+    if threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            prev_handlers[sig] = signal.getsignal(sig)
+            signal.signal(sig, _handle_signal)
+
+    tmp_root: Path | None = None
+    worktree_path: Path | None = None
+    base_failed_excerpt: str | None = None
+    culprit_idx: int | None = None
+    culprit_excerpt = ""
+
+    try:
+        tmp_root = Path(tempfile.mkdtemp(prefix="areal-mq-bisect-"))
+        worktree_path = tmp_root / "wt"
         add_proc = _git(
             repo,
             "worktree",
@@ -550,68 +620,51 @@ def bisect_batch(
             detail = (add_proc.stderr or add_proc.stdout or "").strip()
             raise RuntimeError(f"failed to create disposable git worktree: {detail}")
 
-        try:
+        def _checkout_and_verify(
+            sha: str, index: int | None, pr_num: int | None
+        ) -> tuple[bool, str]:
+            assert worktree_path is not None
+            co_proc = _git(
+                worktree_path,
+                "checkout",
+                "--detach",
+                "--force",
+                sha,
+                check=False,
+            )
+            if co_proc.returncode != 0:
+                detail = (co_proc.stderr or co_proc.stdout or "").strip()
+                raise RuntimeError(f"failed to checkout {sha} in disposable worktree: {detail}")
+            _git(worktree_path, "clean", "-fdx", check=False)
 
-            def _checkout_and_verify(
-                sha: str, index: int | None, pr_num: int | None
-            ) -> tuple[bool, str]:
-                co_proc = _git(
-                    worktree_path,
-                    "checkout",
-                    "--detach",
-                    "--force",
-                    sha,
-                    check=False,
-                )
-                if co_proc.returncode != 0:
-                    detail = (co_proc.stderr or co_proc.stdout or "").strip()
-                    raise RuntimeError(f"failed to checkout {sha} in disposable worktree: {detail}")
-                _git(worktree_path, "clean", "-fdx", check=False)
+            passed, exit_code, duration_ms, timed_out, excerpt = _run_verify_in_worktree(
+                worktree_path,
+                verify_cmd,
+                timeout_sec=timeout_sec,
+                max_log_chars=max_log_chars,
+            )
+            steps.append(
+                {
+                    "step": len(steps) + 1,
+                    "index": index,
+                    "sha": sha,
+                    "pr": pr_num,
+                    "passed": passed,
+                    "exitCode": exit_code,
+                    "durationMs": duration_ms,
+                    "timedOut": timed_out,
+                }
+            )
+            return passed, excerpt
 
-                passed, exit_code, duration_ms, timed_out, excerpt = _run_verify_in_worktree(
-                    worktree_path,
-                    verify_cmd,
-                    timeout_sec=timeout_sec,
-                    max_log_chars=max_log_chars,
-                )
-                steps.append(
-                    {
-                        "step": len(steps) + 1,
-                        "index": index,
-                        "sha": sha,
-                        "pr": pr_num,
-                        "passed": passed,
-                        "exitCode": exit_code,
-                        "durationMs": duration_ms,
-                        "timedOut": timed_out,
-                    }
-                )
-                return passed, excerpt
+        if base_sha is not None:
+            base_ok, base_excerpt = _checkout_and_verify(base_sha, -1, None)
+            if not base_ok:
+                base_failed_excerpt = base_excerpt
 
-            if base_sha is not None:
-                base_ok, base_excerpt = _checkout_and_verify(base_sha, -1, None)
-                if not base_ok:
-                    return {
-                        "schemaVersion": 1,
-                        "status": "base_already_failed",
-                        "culprit_sha": None,
-                        "culprit_index": None,
-                        "culprit_pr": None,
-                        "healthy_commits": [],
-                        "healthy_prs": [],
-                        "subsequent_commits": [sha for sha, _ in targets],
-                        "subsequent_prs": [pr for _, pr in targets if pr is not None],
-                        "steps_run": len(steps),
-                        "total_commits": len(targets),
-                        "steps": steps,
-                        "logs_excerpt": base_excerpt,
-                        "verify_cmd": verify_cmd,
-                    }
-
+        if base_failed_excerpt is None:
             lo = 0
             hi = len(targets) - 1
-            culprit_idx: int | None = None
-            culprit_excerpt = ""
 
             while lo <= hi:
                 mid = (lo + hi) // 2
@@ -623,9 +676,37 @@ def bisect_batch(
                     culprit_idx = mid
                     culprit_excerpt = excerpt
                     hi = mid - 1
+    finally:
+        cleaning_up = True
+        try:
+            if tmp_root is not None and worktree_path is not None:
+                _cleanup_disposable_worktree(repo, worktree_path, tmp_root)
+            elif tmp_root is not None:
+                shutil.rmtree(tmp_root, ignore_errors=True)
         finally:
-            _git(repo, "worktree", "remove", "--force", str(worktree_path), check=False)
-            _git(repo, "worktree", "prune", check=False)
+            for sig, prev in prev_handlers.items():
+                signal.signal(sig, prev)
+
+    if received_signum is not None:
+        raise BisectCancelledError(received_signum)
+
+    if base_failed_excerpt is not None:
+        return {
+            "schemaVersion": 1,
+            "status": "base_already_failed",
+            "culprit_sha": None,
+            "culprit_index": None,
+            "culprit_pr": None,
+            "healthy_commits": [],
+            "healthy_prs": [],
+            "subsequent_commits": [sha for sha, _ in targets],
+            "subsequent_prs": [pr for _, pr in targets if pr is not None],
+            "steps_run": len(steps),
+            "total_commits": len(targets),
+            "steps": steps,
+            "logs_excerpt": base_failed_excerpt,
+            "verify_cmd": verify_cmd,
+        }
 
     if culprit_idx is None:
         return {
@@ -797,6 +878,8 @@ def main(argv: list[str] | None = None) -> int:
                 timeout_sec=args.timeout_sec,
                 max_log_chars=args.max_log_chars,
             )
+        except BisectCancelledError as exc:
+            return 128 + exc.signum
         except (ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
             _emit_json({"schemaVersion": 1, "status": "error", "error": str(exc)}, args.json_out)
             return 2
