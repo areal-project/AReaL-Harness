@@ -652,13 +652,54 @@ mod recovery_tests {
     }
     #[test]
     fn schedule_corruption_recovers_after_cutover() -> Result<()> {
+        recover_registered_project(false)
+    }
+
+    #[test]
+    fn cutover_page_corruption_recovers_after_cutover() -> Result<()> {
+        recover_registered_project(true)
+    }
+
+    fn recover_registered_project(cutover_page: bool) -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let home = &storage::prepare_host_home(tmp.path())?;
         let lock = storage::open_private(&home.join("host.lock"), true)?;
         lock.try_lock_exclusive()?;
         crate::host_db::activate(home, &lock)?;
-        inventory::initialize(home, &[])?;
-        fs::write(home.join("host/host.db"), b"corrupt")?;
+        let reg = ProjectRegistration {
+            project_id: "project".into(),
+            workspace: home.join("workspace"),
+            data_dir: home.join("data"),
+            source: crate::ProjectSource::Cli,
+            default_binding: false,
+        };
+        let dir = home.join("host");
+        crate::records::write(
+            &dir.join("projects")
+                .join(format!("{}.json", storage::digest(b"project"))),
+            &reg,
+        )?;
+        inventory::initialize(home, &[(json!(reg), true)])?;
+        let path = dir.join("host.db");
+        let mut corrupt = fs::read(&path)?;
+        let offset = if cutover_page {
+            let db = crate::host_db::open(&dir)?;
+            let page: u32 = db.query_row(
+                "SELECT rootpage FROM sqlite_schema WHERE name='cutover_state'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert!(page > 1);
+            ((page - 1) * db.query_row("PRAGMA page_size", [], |r| r.get::<_, u32>(0))?) as usize
+        } else {
+            0
+        };
+        corrupt[offset] = 0xff;
+        let held = inventory::load(home)?.hold_project("project")?;
+        fs::write(&path, &corrupt)?;
+        assert!(crate::host_db::activate(home, &lock).is_err());
+        assert_eq!(fs::read(&path)?, corrupt);
+        drop(held);
         assert!(crate::host_db::activate(home, &lock)?);
         check_home(home, &lock)?;
         let schedules = schedules::Schedules::after_cutover(home)?;
@@ -676,7 +717,15 @@ mod recovery_tests {
             .next()
             .unwrap()?
             .path();
-        assert_eq!(fs::read(backup.join("host.db"))?, b"corrupt");
+        assert_eq!(fs::read(backup.join("host.db"))?, corrupt);
+        assert!(reg.data_dir.is_dir());
+        drop(store);
+        drop(schedules);
+        drop(lock);
+        let lock = storage::open_private(&home.join("host.lock"), false)?;
+        lock.try_lock_exclusive()?;
+        assert!(!crate::host_db::activate(home, &lock)?);
+        check_home(home, &lock)?;
         Ok(())
     }
 }

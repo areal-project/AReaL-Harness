@@ -347,7 +347,11 @@ pub(crate) mod ledger_fixture {
     pub(crate) fn write(root: &Path, key: &str, bytes: impl AsRef<[u8]>) -> Result<()> {
         db::connection(root, true)?.unwrap().execute(
             "INSERT OR REPLACE INTO task_ledger(project,digest,payload) VALUES(?,?,?)",
-            params![root.as_os_str().as_bytes(), key, bytes.as_ref()],
+            params![
+                db::project(root).as_os_str().as_bytes(),
+                key,
+                bytes.as_ref()
+            ],
         )?;
         Ok(())
     }
@@ -355,7 +359,7 @@ pub(crate) mod ledger_fixture {
         assert_eq!(
             db::connection(root, true)?.unwrap().execute(
                 "DELETE FROM task_ledger WHERE project=? AND digest=?",
-                params![root.as_os_str().as_bytes(), key]
+                params![db::project(root).as_os_str().as_bytes(), key]
             )?,
             1
         );
@@ -364,7 +368,7 @@ pub(crate) mod ledger_fixture {
     pub(crate) fn age(root: &Path, key: &str) -> Result<()> {
         db::connection(root, true)?.unwrap().execute(
             "UPDATE task_ledger SET created=100 WHERE project=? AND digest=?",
-            params![root.as_os_str().as_bytes(), key],
+            params![db::project(root).as_os_str().as_bytes(), key],
         )?;
         Ok(())
     }
@@ -373,7 +377,7 @@ pub(crate) mod ledger_fixture {
         let mut stmt =
             conn.prepare("SELECT digest,created,payload FROM task_ledger WHERE project=?")?;
         Ok(stmt
-            .query_map([root.as_os_str().as_bytes()], |r| {
+            .query_map([db::project(root).as_os_str().as_bytes()], |r| {
                 Ok((r.get(0)?, (r.get(1)?, r.get(2)?)))
             })?
             .collect::<rusqlite::Result<_>>()?)

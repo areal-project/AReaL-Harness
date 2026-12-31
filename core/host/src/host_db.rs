@@ -115,26 +115,25 @@ pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
     let mut recovered = false;
     let mut recovery_backup = None;
     if path.try_exists()? {
-        let probe = Connection::open_with_flags(&path, READ).and_then(|db| {
+        let probe = (|| {
+            let db = Connection::open_with_flags(&path, READ)?;
             db.busy_timeout(Duration::from_secs(3))?;
             db.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
-            Ok(db)
-        });
+            completed(&db)
+        })();
         match probe {
-            Ok(db) => {
-                if completed(&db)? {
-                    return Ok(false);
-                }
-            }
+            Ok(true) => return Ok(false),
+            Ok(false) => (),
             Err(e)
                 if matches!(
-                    e.sqlite_error_code(),
+                    e.downcast_ref::<rusqlite::Error>()
+                        .and_then(rusqlite::Error::sqlite_error_code),
                     Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
                 ) =>
             {
                 recovered = true
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(e),
         }
         let dst = backup(&dir, if recovered { "corrupt" } else { "incomplete" })?;
         if recovered {
@@ -149,12 +148,14 @@ pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
         }
     }
     // A corrupt predecessor must never reactivate jobs from an older cold snapshot.
-    let source = if recovered {
-        None
+    if let Some(backup) = recovery_backup {
+        areal_local_service::inventory::replace_corrupt_host_db(home, lock, || {
+            stage(&dir, None, Some(&backup))
+        })?;
     } else {
-        import::snapshot(&dir)?
-    };
-    stage(&dir, source.as_deref(), recovery_backup.as_deref())?;
+        let source = import::snapshot(&dir)?;
+        stage(&dir, source.as_deref(), None)?;
+    }
     Ok(recovered)
 }
 

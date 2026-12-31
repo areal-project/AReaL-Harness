@@ -641,6 +641,52 @@ pub fn change<T>(
     let old = load(home)?;
     let mut new = old.clone();
     update(&mut new)?;
+    publish_change(home, old, new, write)
+}
+
+/// The manifest stores registration digests only. Fence the direct registrations lost
+/// with host.db and publish their removal through the same pending plan as a normal change.
+pub fn replace_corrupt_host_db(
+    home: &Path,
+    owner: &File,
+    write: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    storage::check_lock_identity(owner, &home.join("host.lock"))?;
+    owner.try_lock_exclusive()?;
+    if !tracked(home)? {
+        return write();
+    }
+    let manifest: Manifest = storage::read(&home.join(MANIFEST))?;
+    manifest.verify(home)?;
+    ensure!(storage::read::<String>(&home.join(HEAD))? == manifest.checksum);
+    let old = manifest.inventory;
+    let mut held = Vec::new();
+    for (id, project) in &old.projects {
+        if project.direct {
+            held.extend(old.hold_project(id)?);
+        }
+    }
+    let mut new = old.clone();
+    new.projects.retain(|_, p| !p.direct);
+    if let Some((pending, _)) = verified_pending(home)? {
+        ensure!(pending.old.inventory == old, "inventory changed");
+        new.publication_generation = pending.new.inventory.publication_generation;
+        ensure!(
+            pending.new.inventory == new,
+            "pending inventory change mismatch"
+        );
+        write()?;
+        return recover(home);
+    }
+    publish_change(home, old, new, write)
+}
+
+fn publish_change<T>(
+    home: &Path,
+    old: Inventory,
+    mut new: Inventory,
+    write: impl FnOnce() -> Result<T>,
+) -> Result<T> {
     if old == new {
         return write();
     }

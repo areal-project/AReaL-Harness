@@ -114,13 +114,12 @@ impl WorkbenchOwner {
     }
     pub fn operation(&self, id: &str) -> Result<Option<Value>> {
         for r in self.records()? {
-            if let Some(operation) = r.registration_receipt(id) {
-                return Ok(Some(operation));
-            }
             if let Some(operation) = self.retirement_operation(&r, id)? {
                 return Ok(Some(operation));
             }
-            if r.request_id == id || r.request_aliases.iter().any(|alias| alias == id) {
+            if r.phase != Phase::Registered
+                && (r.request_id == id || r.request_aliases.iter().any(|alias| alias == id))
+            {
                 return Ok(Some(
                     json!({"requestId":id,"method":"gui.import","state":if self.committed(&r)?.is_some(){"completed"}else{"acceptedPending"},"result":self.result(&r)?}),
                 ));
@@ -170,11 +169,5 @@ impl WorkbenchOwner {
                 Ok(Some(serde_json::from_slice(&bytes)?))
             }
         }
-    }
-}
-
-impl Record {
-    fn registration_receipt(&self, id: &str) -> Option<Value> {
-        (self.phase == Phase::Registered && self.request_id == id).then(|| json!({"requestId":id,"method":"gui.registerSource","state":"completed","result":{"sourceId":self.source_id}}))
     }
 }

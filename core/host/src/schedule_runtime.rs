@@ -87,7 +87,9 @@ impl Host {
         };
         let model = HttpModel::with_protocol(m.endpoint, m.name, key, protocol)?;
         // 内置 Core 不装配 Runtime、浏览器、MCP 或外部工具宿主。
-        let engine = Engine::open(&root.join("data"), Arc::new(model), Limits::default())?;
+        let data = root.join("data");
+        areal_engine::bind_task_host(&data, &self.home);
+        let engine = Engine::open(&data, Arc::new(model), Limits::default())?;
         self.schedules.engines.borrow_mut().insert(
             id.into(),
             InternalGlobal {

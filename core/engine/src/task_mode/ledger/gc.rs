@@ -96,7 +96,8 @@ impl Snapshot {
             .as_secs();
         let mut db = db::connection(&self.root, true)?.unwrap();
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let project = self.root.as_os_str().as_bytes();
+        let root = db::project(&self.root);
+        let project = root.as_os_str().as_bytes();
         let mut reclaimed = Reclaimed::default();
         {
             let mut stmt = tx.prepare(

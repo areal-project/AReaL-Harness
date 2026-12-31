@@ -224,14 +224,20 @@ impl LaunchSpec {
     }
 
     pub fn in_bin(args: &LocalArgs, bin_dir: PathBuf) -> Result<Self> {
+        let home = crate::home()?;
+        let mut environment: BTreeMap<_, _> = std::env::vars_os().collect();
+        environment.insert(
+            "AREAL_HARNESS_SERVICE_HOME".into(),
+            home.clone().into_os_string(),
+        );
         Self::in_context(
             args,
             bin_dir,
             &LaunchContext {
                 cwd: std::env::current_dir()?,
                 homedir: std::env::home_dir(),
-                home: crate::home()?,
-                environment: std::env::vars_os().collect(),
+                home,
+                environment,
             },
         )
     }

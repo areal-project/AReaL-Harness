@@ -75,11 +75,10 @@ pub(super) fn snapshot(dir: &Path) -> Result<Option<PathBuf>> {
             continue;
         }
         ensure!(
-            root.is_absolute()
-                && root.canonicalize()? == root
-                && desktop.symlink_metadata()?.is_dir(),
+            root.is_absolute() && desktop.symlink_metadata()?.is_dir(),
             "invalid task data directory"
         );
+        let root = root.canonicalize()?;
         let project = dst
             .join("tasks")
             .join(storage::digest(root.as_os_str().as_bytes()));

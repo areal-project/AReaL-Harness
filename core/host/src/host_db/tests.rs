@@ -21,10 +21,12 @@ fn staged_import_retries_and_does_not_replay_legacy_files() -> Result<()> {
             &json!({"version":3,"tasks":{},"receipts":[]}),
         )?;
         storage::private_dir(&dir.join("projects"))?;
+        let alias = home.join("alias");
+        std::os::unix::fs::symlink(&project, &alias)?;
         let reg = crate::ProjectRegistration {
             project_id: "project".into(),
             workspace: home.join("workspace"),
-            data_dir: project.clone(),
+            data_dir: alias,
             source: crate::ProjectSource::Cli,
             default_binding: false,
         };
@@ -78,8 +80,8 @@ fn staged_import_retries_and_does_not_replay_legacy_files() -> Result<()> {
         );
         assert_eq!(
             db.query_row(
-                "SELECT payload FROM task_ledger WHERE digest=?",
-                [digest],
+                "SELECT payload FROM task_ledger WHERE digest=? AND project=?",
+                rusqlite::params![digest, project.as_os_str().as_encoded_bytes()],
                 |r| r.get::<_, Vec<u8>>(0)
             )?,
             leaf
