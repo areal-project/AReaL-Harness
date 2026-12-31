@@ -642,26 +642,38 @@ impl Engine {
         Ok((candidate, turn))
     }
     pub(crate) async fn advance_thread(self: &Arc<Self>, cell: &Arc<Cell>) -> Result<()> {
+        enum Next {
+            Queued(usize),
+            Goal,
+        }
+        let next = |thread: &Thread| {
+            if let Some(data) = &thread.desktop
+                && let Some(index) = data.queue.items.iter().position(|i| i.status == "pending")
+            {
+                return (!data.queue.paused).then_some(Next::Queued(index));
+            }
+            thread
+                .goals
+                .goal
+                .as_ref()
+                .is_some_and(|g| g.status == areal_protocol::goals::GoalStatus::Active)
+                .then_some(Next::Goal)
+        };
+        // 每次 Turn 结算都会唤醒调度器。空唤醒不能推进准入版本，使并发 ifIdle 盘点失效。
+        // 真正派发前仍在门内重新检查队列和目标，不能沿用预检时的索引。
+        if next(&cell.state.lock().await.thread).is_none() {
+            return Ok(());
+        }
         self.admit_plugins().await?;
         let (_gate, mut state) = self.turn_admission(cell).await;
         if state.active.is_some() || state.compacting || !self.accepting_work() || state.poisoned {
             return Ok(());
         }
-        let data = desktop(&state.thread);
-        let index = data.queue.items.iter().position(|i| i.status == "pending");
-        let automatic = index.is_none()
-            && state
-                .thread
-                .goals
-                .goal
-                .as_ref()
-                .is_some_and(|g| g.status == areal_protocol::goals::GoalStatus::Active);
-        if automatic && !self.task_allows_continuation(&state.thread).await? {
-            return Ok(());
-        }
-        if (index.is_some() && data.queue.paused) || (index.is_none() && !automatic) {
-            return Ok(());
-        }
+        let index = match next(&state.thread) {
+            Some(Next::Queued(index)) => Some(index),
+            Some(Next::Goal) if self.task_allows_continuation(&state.thread).await? => None,
+            _ => return Ok(()),
+        };
         let prepared = async {
             self.check_turn_available(cell, &state).await?;
             let (candidate, turn) = if let Some(index) = index {
@@ -823,6 +835,34 @@ mod compaction_and_queue_steer_tests {
                 ModelEvent::TextDelta(reply),
             )])))
         }
+    }
+
+    #[tokio::test]
+    async fn idle_scheduler_wake_after_completion_preserves_if_idle_sample() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let model = Arc::new(CompactionAndTurnModel {
+            summary_entered: mpsc::unbounded_channel().0,
+            turn_entered: Mutex::new(None),
+            hold_turns: false,
+        });
+        let engine = Engine::open(dir.path(), model, Limits::default())?;
+        let thread = engine.create("/workspace".into()).await?.id;
+        let deferred = engine.defer_goal_scheduler().unwrap();
+        engine.start(&thread, vec![Input::text("hello")]).await?;
+        assert_eq!(
+            engine.wait(&thread).await?.turns[0].status,
+            TurnStatus::Completed
+        );
+
+        // 将完成后的调度唤醒精确放在 ifIdle 取样与准入复核之间。
+        let sampled = engine.desktop.lifecycle.gate.sample().await;
+        let status = engine.server_status().await;
+        assert_eq!(status["lifecycle"]["ifIdle"]["allowed"], true);
+        engine.advance_thread(&engine.cell(&thread).await?).await?;
+        assert!(engine.validate_idle_admission(sampled, &status).is_some());
+        drop(deferred);
+        engine.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
