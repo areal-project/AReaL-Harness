@@ -1045,7 +1045,7 @@ pub(crate) fn protected_operations(home: &Path) -> Result<Vec<String>> {
         if let Some(update) = item.update {
             ids.push(update.prepare_id.to_string());
             if update.action == "apply" {
-                let op: Value = storage::read(&wire::operation_path(home, &id))?;
+                let op: Value = crate::records::read(&wire::operation_path(home, &id))?;
                 let stop = op["receipt"]["stopRequestId"]
                     .as_str()
                     .context("missing stop reference")?;

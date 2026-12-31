@@ -228,7 +228,7 @@ impl Host {
         let bound = json!({"method":"project.ensure","params":params});
         // serde 对缺失的 evidence 也会填 null，只有旧写入器显式写入的 null 才能作为证据。
         if op.digest != storage::digest(bound.to_string().as_bytes())
-            || !storage::read::<Value>(&wire::operation_path(&self.home, id))
+            || !crate::records::read::<Value>(&wire::operation_path(&self.home, id))
                 .is_ok_and(|disk| disk.get("evidence") == Some(&Value::Null))
         {
             return false;

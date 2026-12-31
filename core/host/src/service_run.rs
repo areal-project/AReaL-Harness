@@ -417,7 +417,7 @@ pub(crate) fn last_stop(home: &Path) -> Result<Option<Value>> {
     let Some(id) = inv.completed_stop() else {
         return Ok(None);
     };
-    let mut op: Value = storage::read(&crate::wire::operation_path(home, id))?;
+    let mut op: Value = crate::records::read(&crate::wire::operation_path(home, id))?;
     ensure!(
         op["receipt"]["requestId"] == id
             && op["receipt"]["state"] == "completed"
