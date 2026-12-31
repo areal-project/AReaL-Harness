@@ -4116,16 +4116,7 @@ impl Host {
         prepared.spec.owner = Some(self.owner());
         if let Some((_, lifetime)) = temporary {
             self.admission()?;
-            prepared
-                .spec
-                .context
-                .as_mut()
-                .context("missing launch context")?
-                .environment
-                .insert(
-                    "AREAL_EPHEMERAL_DATA_DIR".into(),
-                    registration.data_dir.as_os_str().into(),
-                );
+            prepared.spec.ephemeral = true;
             let service = areal_local_service::ensure_with_lifetime_checked(
                 &prepared.spec,
                 lifetime,

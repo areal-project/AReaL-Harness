@@ -193,6 +193,8 @@ pub struct LaunchContext {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LaunchSpec {
     #[serde(skip)]
+    pub ephemeral: bool,
+    #[serde(skip)]
     pub context: Option<LaunchContext>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_grant: Option<(String, String)>,
@@ -488,6 +490,7 @@ impl LaunchSpec {
         }
         Ok(Self {
             context: Some(launch_context),
+            ephemeral: false,
             launch_grant: None,
             recovery_origin: None,
             owner: None,
@@ -544,6 +547,7 @@ mod tests {
     fn restart_command_uses_current_binary_and_preserves_deployment_args() {
         let spec = LaunchSpec {
             context: None,
+            ephemeral: false,
             launch_grant: None,
             recovery_origin: None,
             owner: None,
