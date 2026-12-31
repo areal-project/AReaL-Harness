@@ -980,6 +980,63 @@ def _collect_relevant_env(
     return rows
 
 
+def _resolve_rustc_identity(
+    *,
+    env: Mapping[str, str],
+    cwd: Path,
+    version_cwd: Path,
+    stat_tracker: list[tuple[str, int, int, int]] | None = None,
+) -> dict[str, object]:
+    """Resolve effective rustc binary (RUSTC -> CARGO_BUILD_RUSTC -> PATH) and hash it fail-closed."""
+    rustc_spec = (
+        (env.get("RUSTC") or "").strip() or (env.get("CARGO_BUILD_RUSTC") or "").strip() or "rustc"
+    )
+    has_sep = os.path.sep in rustc_spec or (
+        os.path.altsep is not None and os.path.altsep in rustc_spec
+    )
+    if has_sep:
+        candidate = Path(rustc_spec).expanduser()
+        if not candidate.is_absolute():
+            candidate = cwd / candidate
+        if not candidate.is_file() or not os.access(candidate, os.X_OK):
+            raise UnsafeInputError(f"unable to resolve executable rustc binary: {rustc_spec}")
+        exec_path = Path(os.path.abspath(candidate))
+    else:
+        search_path = env.get("PATH") if "PATH" in env else os.defpath
+        found = shutil.which(rustc_spec, path=search_path)
+        if not found:
+            raise UnsafeInputError(f"unable to resolve rustc executable on PATH: {rustc_spec}")
+        exec_path = Path(os.path.abspath(found))
+
+    try:
+        real_path = exec_path.resolve(strict=True)
+        st = real_path.lstat()
+    except OSError as exc:
+        raise UnsafeInputError(f"unable to stat rustc binary {exec_path}: {exc}") from exc
+    if not stat.S_ISREG(st.st_mode) or not os.access(real_path, os.X_OK):
+        raise UnsafeInputError(f"rustc binary is not a regular executable file: {real_path}")
+    try:
+        bin_sha256 = _sha256_file(real_path)
+    except OSError as exc:
+        raise UnsafeInputError(f"unable to hash rustc binary {real_path}: {exc}") from exc
+    _record_stat(real_path, st, stat_tracker)
+
+    # Invoke via exec_path (preserving symlink basename for multicall shims like rustup).
+    rustc_ver = _command_output(
+        [str(exec_path), "--version", "--verbose"], cwd=version_cwd, env=env
+    )
+    if not rustc_ver:
+        rustc_ver = _command_output([str(exec_path), "--version"], cwd=version_cwd, env=env)
+    if not rustc_ver:
+        raise UnsafeInputError(f"unable to query {rustc_spec} --version")
+    return {
+        "version": rustc_ver,
+        "realpath": str(real_path),
+        "size": st.st_size,
+        "sha256": bin_sha256,
+    }
+
+
 def _compute_cache_payload(
     *,
     nsh_root: Path,
@@ -1008,13 +1065,10 @@ def _compute_cache_payload(
             _record_stat(p, p.lstat(), stat_tracker)
             script_hashes.append([name, _sha256_file(p)])
 
-    # 2. Toolchain & CLI versions.
-    rustc_bin = (env.get("RUSTC") or env.get("CARGO_BUILD_RUSTC") or "").strip() or "rustc"
-    rustc_ver = _command_output([rustc_bin, "--version", "--verbose"], cwd=nsh_resolved, env=env)
-    if not rustc_ver:
-        rustc_ver = _command_output([rustc_bin, "--version"], cwd=nsh_resolved, env=env)
-    if not rustc_ver:
-        raise UnsafeInputError(f"unable to query {rustc_bin} --version")
+    # 2. Toolchain & CLI versions (+ effective compiler binary identity).
+    rustc_identity = _resolve_rustc_identity(
+        env=env, cwd=effective_cwd, version_cwd=nsh_resolved, stat_tracker=stat_tracker
+    )
     nsh_ver = _command_output(["nsh", "--version"], cwd=nsh_resolved, env=env)
 
     # 3. Generated workspace files (read first so NSH_HOME/nshms roots can be normalized cleanly).
@@ -1157,7 +1211,7 @@ def _compute_cache_payload(
         "schema": CACHE_SCHEMA_VERSION,
         "scripts": script_hashes,
         "host": [sys.platform, platform.machine()],
-        "rustc": rustc_ver,
+        "rustc": rustc_identity,
         "nsh": nsh_ver,
         "invocation": {
             "workspace": workspace.name,
@@ -1893,8 +1947,10 @@ def prepare_miss_build_env(env: Mapping[str, str], nsh_root: Path) -> dict[str, 
     if not sccache_bin:
         return child_env
 
-    rustc_bin = (child_env.get("RUSTC") or "").strip() or shutil.which(
-        "rustc", path=child_env.get("PATH")
+    rustc_bin = (
+        (child_env.get("RUSTC") or "").strip()
+        or (child_env.get("CARGO_BUILD_RUSTC") or "").strip()
+        or shutil.which("rustc", path=child_env.get("PATH"))
     )
     if not rustc_bin:
         return child_env
@@ -2265,7 +2321,7 @@ def run_cached_build(
 
 EXT_CHECK_CACHE_BUCKET = "ext-areal-nsh-native-check"
 EXT_TEST_CACHE_BUCKET = "ext-areal-nsh-native-test"
-DOCTEST_FENCE_RE = re.compile(r"^\s*//[/!].*```", re.M)
+DOCTEST_LINE_CODE_RE = re.compile(r"(?:```|~~~|^(?:[ \t]*\t| {4,})\S)")
 
 
 def parse_ext_invocation(args: list[str], expected_manifest: Path) -> dict | None:
@@ -2389,20 +2445,279 @@ def parse_ext_invocation(args: list[str], expected_manifest: Path) -> dict | Non
     }
 
 
+def _skip_rust_raw_string(text: str, i: int) -> tuple[int, bool] | None:
+    """If text[i:] starts a Rust raw string (r/br/cr + #* + \"), return (next_i, ok)."""
+    n = len(text)
+    if i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_"):
+        return None
+    if text[i] == "r":
+        j = i + 1
+    elif text[i : i + 2] in ("br", "cr"):
+        j = i + 2
+    else:
+        return None
+    hashes = 0
+    while j < n and text[j] == "#":
+        hashes += 1
+        j += 1
+    if j >= n or text[j] != '"':
+        return None
+    end_delim = '"' + ("#" * hashes)
+    end_idx = text.find(end_delim, j + 1)
+    if end_idx == -1:
+        return n, False
+    return end_idx + len(end_delim), True
+
+
+def _skip_rust_string(text: str, i: int) -> tuple[int, bool]:
+    """Skip a Rust quoted string starting at text[i] == '\"'; return (next_i, ok)."""
+    n = len(text)
+    j = i + 1
+    while j < n:
+        ch = text[j]
+        if ch == "\\":
+            j += 2
+            continue
+        if ch == '"':
+            return j + 1, True
+        j += 1
+    return n, False
+
+
+def _skip_rust_char_literal(text: str, i: int) -> int | None:
+    """If text[i:] is a Rust char/byte literal (not a lifetime), return next_i."""
+    n = len(text)
+    if i + 2 < n and text[i + 1] == "\\" and text[i + 2] != "\n":
+        # Always skip the escaped character immediately after '\' (handles '\'' and '\\').
+        j = i + 3
+        while j < n and text[j] not in ("'", "\n"):
+            j += 1
+        if j < n and text[j] == "'":
+            return j + 1
+        return None
+    if i + 2 < n and text[i + 1] not in ("'", "\n") and text[i + 2] == "'":
+        return i + 3
+    return None
+
+
+def _is_rust_block_doc_comment(text: str, i: int) -> bool:
+    """Return True if text[i:] ('/*') starts a Rust block doc comment (/** or /*!)."""
+    n = len(text)
+    if i + 2 >= n:
+        return True
+    third = text[i + 2]
+    if third == "!":
+        return True
+    if third == "*":
+        # /**/ (empty block comment) and /***... (3+ stars) are ordinary comments in Rust.
+        return i + 3 >= n or text[i + 3] not in ("*", "/")
+    return False
+
+
+def _skip_rust_block_comment(text: str, i: int) -> tuple[int, bool]:
+    """Skip a nested Rust block comment starting at text[i:i+2] == '/*'; return (next_i, ok)."""
+    n = len(text)
+    depth = 1
+    j = i + 2
+    while j < n and depth > 0:
+        pair = text[j : j + 2]
+        if pair == "/*":
+            depth += 1
+            j += 2
+        elif pair == "*/":
+            depth -= 1
+            j += 2
+        else:
+            j += 1
+    return j, depth == 0
+
+
+def _scan_rust_line_comment(text: str, i: int) -> tuple[int, bool]:
+    """Scan a Rust line comment; return (next_i, has_potential_doctest)."""
+    n = len(text)
+    end = text.find("\n", i + 2)
+    line_end = n if end == -1 else end
+    is_doc = False
+    if i + 2 < n:
+        if text[i + 2] == "!":
+            is_doc = True
+        elif text[i + 2] == "/" and (i + 3 >= n or text[i + 3] != "/"):
+            is_doc = True
+    if is_doc:
+        body = text[i + 3 : line_end].rstrip("\r")
+        if DOCTEST_LINE_CODE_RE.search(body):
+            return line_end, True
+    return (line_end + 1 if end != -1 else n), False
+
+
+def _skip_rust_ws_and_comments(text: str, i: int) -> tuple[int, bool]:
+    """Skip whitespace and non-doc comments; return (next_i, fail_closed_doctest)."""
+    n = len(text)
+    while i < n:
+        if text[i].isspace():
+            i += 1
+        elif text[i : i + 2] == "//":
+            i, has_doc = _scan_rust_line_comment(text, i)
+            if has_doc:
+                return i, True
+        elif text[i : i + 2] == "/*":
+            if _is_rust_block_doc_comment(text, i):
+                return i, True
+            i, ok = _skip_rust_block_comment(text, i)
+            if not ok:
+                return i, True
+        else:
+            break
+    return i, False
+
+
+def _source_may_have_doctests(text: str) -> bool:
+    """Conservatively return True (fail-closed) if Rust source may contain any doctest form.
+
+    Detects:
+    - Line doc comments (///, //!) with fenced (``` / ~~~) or indented code blocks.
+    - Any block doc comment (/** ... */, /*! ... */).
+    - Any attribute (#[...] / #![...]) containing `doc = ...` (including cfg_attr / include_str!).
+    - Any unterminated string/comment or unbalanced attribute bracket (fail-closed).
+    """
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if ch in ("r", "b", "c"):
+            raw = _skip_rust_raw_string(text, i)
+            if raw is not None:
+                i, ok = raw
+                if not ok:
+                    return True
+                continue
+            i += 1
+            continue
+        if ch == '"':
+            i, ok = _skip_rust_string(text, i)
+            if not ok:
+                return True
+            continue
+        if ch == "'":
+            after_char = _skip_rust_char_literal(text, i)
+            i = after_char if after_char is not None else i + 1
+            continue
+        if ch == "/" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt == "/":
+                i, has_doc = _scan_rust_line_comment(text, i)
+                if has_doc:
+                    return True
+                continue
+            if nxt == "*":
+                if _is_rust_block_doc_comment(text, i):
+                    return True
+                i, ok = _skip_rust_block_comment(text, i)
+                if not ok:
+                    return True
+                continue
+        if ch == "#":
+            j, flagged = _skip_rust_ws_and_comments(text, i + 1)
+            if flagged:
+                return True
+            if j < n and text[j] == "!":
+                j, flagged = _skip_rust_ws_and_comments(text, j + 1)
+                if flagged:
+                    return True
+            if j < n and text[j] == "[":
+                depth = 1
+                j += 1
+                while j < n and depth > 0:
+                    ach = text[j]
+                    if ach in ("r", "b", "c"):
+                        raw = _skip_rust_raw_string(text, j)
+                        if raw is not None:
+                            j, ok = raw
+                            if not ok:
+                                return True
+                            continue
+                    if ach == '"':
+                        j, ok = _skip_rust_string(text, j)
+                        if not ok:
+                            return True
+                        continue
+                    if ach == "'":
+                        after_char = _skip_rust_char_literal(text, j)
+                        j = after_char if after_char is not None else j + 1
+                        continue
+                    if ach == "/" and j + 1 < n:
+                        anxt = text[j + 1]
+                        if anxt == "/":
+                            j, has_doc = _scan_rust_line_comment(text, j)
+                            if has_doc:
+                                return True
+                            continue
+                        if anxt == "*":
+                            if _is_rust_block_doc_comment(text, j):
+                                return True
+                            j, ok = _skip_rust_block_comment(text, j)
+                            if not ok:
+                                return True
+                            continue
+                    if ach == "[":
+                        depth += 1
+                        j += 1
+                        continue
+                    if ach == "]":
+                        depth -= 1
+                        j += 1
+                        continue
+                    if ach.isalpha() or ach == "_":
+                        k = j + 1
+                        while k < n and (text[k].isalnum() or text[k] == "_"):
+                            k += 1
+                        if text[j:k] == "doc":
+                            peek, flagged = _skip_rust_ws_and_comments(text, k)
+                            if flagged:
+                                return True
+                            if (
+                                peek < n
+                                and text[peek] == "="
+                                and (peek + 1 >= n or text[peek + 1] != "=")
+                            ):
+                                return True
+                        j = k
+                        continue
+                    j += 1
+                if depth != 0:
+                    return True
+                i = j
+                continue
+        i += 1
+    return False
+
+
 def _ext_has_doctests(ext_root: Path) -> bool:
-    """Return True (fail-closed) if any Rust source under ext_root contains doc-test code fences."""
-    src_dir = ext_root / "src"
-    if not src_dir.is_dir():
-        return False
-    for path in sorted(src_dir.rglob("*.rs")):
-        if path.is_symlink() or not path.is_file():
-            return True
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            return True
-        if DOCTEST_FENCE_RE.search(text):
-            return True
+    """Return True (fail-closed) if any Rust source under ext_root may contain doctests."""
+    if ext_root.is_symlink() or not ext_root.is_dir():
+        return True
+    try:
+        for dirpath, dirnames, filenames in os.walk(ext_root, followlinks=False):
+            dirnames[:] = sorted(d for d in dirnames if d not in EXCLUDED_TREE_DIRS)
+            filenames.sort()
+            base = Path(dirpath)
+            for dname in dirnames:
+                if (base / dname).is_symlink():
+                    return True
+            for fname in filenames:
+                if not fname.endswith(".rs"):
+                    continue
+                path = base / fname
+                if path.is_symlink() or not path.is_file():
+                    return True
+                try:
+                    text = path.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError):
+                    return True
+                if _source_may_have_doctests(text):
+                    return True
+    except OSError:
+        return True
     return False
 
 
@@ -2433,12 +2748,9 @@ def _compute_ext_cache_state(
             _record_stat(p, p.lstat(), stat_tracker)
             script_hashes.append([name, _sha256_file(p)])
 
-    rustc_bin = (env.get("RUSTC") or env.get("CARGO_BUILD_RUSTC") or "").strip() or "rustc"
-    rustc_ver = _command_output([rustc_bin, "--version", "--verbose"], cwd=nsh_resolved, env=env)
-    if not rustc_ver:
-        rustc_ver = _command_output([rustc_bin, "--version"], cwd=nsh_resolved, env=env)
-    if not rustc_ver:
-        raise UnsafeInputError(f"unable to query {rustc_bin} --version")
+    rustc_identity = _resolve_rustc_identity(
+        env=env, cwd=effective_cwd, version_cwd=ext_dir, stat_tracker=stat_tracker
+    )
 
     manifest_text = manifest.read_text(encoding="utf-8")
 
@@ -2488,7 +2800,7 @@ def _compute_ext_cache_state(
         "kind": f"ext-areal-nsh-native-{parsed['subcmd']}",
         "scripts": script_hashes,
         "host": [sys.platform, platform.machine()],
-        "rustc": rustc_ver,
+        "rustc": rustc_identity,
         "invocation": {
             "subcmd": parsed["subcmd"],
             "profile": parsed["profile"],
@@ -2827,6 +3139,8 @@ def run_cached_ext_test(
     # publish verified test binaries, then execute them.
     compiled_to_run: list[Path] | None = None
     with acquire_target_build_lock(nsh_root, env):
+        if _ext_has_doctests(ext_dir):
+            return None
         try:
             recheck_digest, _ = _compute_ext_cache_state(
                 nsh_root=nsh_root, manifest=manifest, parsed=parsed, env=env, cwd=cwd
@@ -2848,6 +3162,8 @@ def run_cached_ext_test(
             )
 
         with acquire_local_cargo_slot(nsh_root, env):
+            if _ext_has_doctests(ext_dir):
+                return None
             try:
                 digest, pre_snapshot = _compute_ext_cache_state(
                     nsh_root=nsh_root, manifest=manifest, parsed=parsed, env=env, cwd=cwd

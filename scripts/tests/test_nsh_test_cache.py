@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import errno
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -203,9 +205,37 @@ def _create_worktree_fixture(
 
 
 class NshTestBinaryCacheTests(unittest.TestCase):
+    @staticmethod
+    def _cleanup_tempdir(tmp: tempfile.TemporaryDirectory[str]) -> None:
+        root = Path(tmp.name)
+
+        def _make_writable(func, path, _exc_info):
+            try:
+                p = Path(path)
+                if p.parent.exists():
+                    os.chmod(p.parent, stat.S_IMODE(p.parent.lstat().st_mode) | 0o700)
+                if not p.is_symlink() and p.exists():
+                    mode = stat.S_IMODE(p.lstat().st_mode)
+                    os.chmod(p, mode | (0o700 if p.is_dir() else 0o600))
+                func(path)
+            except OSError:
+                pass
+
+        for attempt in range(5):
+            if not root.exists():
+                break
+            try:
+                shutil.rmtree(root, onerror=_make_writable)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.ENOTEMPTY, errno.EBUSY) or attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+        tmp.cleanup()
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="areal-nsh-test-cache-")
-        self.addCleanup(tmp.cleanup)
+        self.addCleanup(self._cleanup_tempdir, tmp)
         self.tmp = Path(tmp.name).resolve()
         self.home = self.tmp / "home"
         self.cargo_home = self.home / ".cargo"
@@ -477,10 +507,32 @@ elif sub == "test":
             "PATH": f"{self.bin_dir}:{Path(sys.executable).parent}:/usr/bin:/bin",
             "TEST_CARGO_LOG": str(self.cargo_log),
             "TEST_RUSTC_LOG": str(self.rustc_log),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
             "CI": "",
             "GITHUB_ACTIONS": "",
         }
         env.update(extra)
+        return env
+
+    def _git_env(self) -> dict[str, str]:
+        """Return an isolated git environment immune to host ~/.gitconfig trace2/fsmonitor hooks."""
+        self.home.mkdir(parents=True, exist_ok=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(
+            {
+                "HOME": str(self.home),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_SYSTEM": os.devnull,
+                "GIT_TERMINAL_PROMPT": "0",
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.com",
+            }
+        )
         return env
 
     def _cargo_calls(self) -> list[dict]:
@@ -1305,13 +1357,7 @@ raise SystemExit(0)
         primary_root = self.tmp / "git-primary"
         linked_root = self.tmp / "git-linked"
         primary_root.mkdir()
-        git_env = {
-            **os.environ,
-            "GIT_AUTHOR_NAME": "Test",
-            "GIT_AUTHOR_EMAIL": "test@example.com",
-            "GIT_COMMITTER_NAME": "Test",
-            "GIT_COMMITTER_EMAIL": "test@example.com",
-        }
+        git_env = self._git_env()
         subprocess.run(
             ["git", "init", "-b", "main"],
             cwd=primary_root,
@@ -2078,13 +2124,7 @@ raise SystemExit(0)
         primary_root = self.tmp / "git-primary-arch"
         archive_root = self.tmp / "pr702-review.6fvAfl"
         primary_root.mkdir()
-        git_env = {
-            **os.environ,
-            "GIT_AUTHOR_NAME": "Test",
-            "GIT_AUTHOR_EMAIL": "test@example.com",
-            "GIT_COMMITTER_NAME": "Test",
-            "GIT_COMMITTER_EMAIL": "test@example.com",
-        }
+        git_env = self._git_env()
         subprocess.run(
             ["git", "init", "-b", "main"],
             cwd=primary_root,
@@ -2336,13 +2376,7 @@ raise SystemExit(0)
         linked_root = self.tmp / "scc-linked"
         archive_root = self.tmp / "scc-archive-temp"
         primary_root.mkdir()
-        git_env = {
-            **os.environ,
-            "GIT_AUTHOR_NAME": "Test",
-            "GIT_AUTHOR_EMAIL": "test@example.com",
-            "GIT_COMMITTER_NAME": "Test",
-            "GIT_COMMITTER_EMAIL": "test@example.com",
-        }
+        git_env = self._git_env()
         subprocess.run(
             ["git", "init", "-b", "main"],
             cwd=primary_root,
@@ -2524,13 +2558,7 @@ raise SystemExit(0)
         primary_root = self.tmp / "boot-primary"
         archive_root = self.tmp / "boot-archive"
         primary_root.mkdir()
-        git_env = {
-            **os.environ,
-            "GIT_AUTHOR_NAME": "Test",
-            "GIT_AUTHOR_EMAIL": "test@example.com",
-            "GIT_COMMITTER_NAME": "Test",
-            "GIT_COMMITTER_EMAIL": "test@example.com",
-        }
+        git_env = self._git_env()
         subprocess.run(
             ["git", "init", "-b", "main"],
             cwd=primary_root,
@@ -2579,6 +2607,334 @@ print("BOOT=" + os.environ.get("AREAL_BOOTSTRAPPED_FROM_PRIMARY", "no"))
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("BOOT=yes", res.stdout)
+
+    def _load_cache_module(self):
+        spec = importlib.util.spec_from_file_location(
+            "nsh_test_cache_under_test", SCRIPTS_DIR / "nsh_test_cache.py"
+        )
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_rustc_binary_identity_in_main_and_ext_cache_keys(self):
+        """PR #706 P1-1: distinct RUSTC / CARGO_BUILD_RUSTC binaries emitting identical
+        --version --verbose MUST produce different digests in both main and ext cache keys,
+        while the same compiler binary across worktrees/checkouts produces the SAME digest."""
+        mod = self._load_cache_module()
+        pkg = "nsh-app-areal-nsh-native-e9ecc04b-describe"
+        version_body = f"""#!{sys.executable}
+import sys
+if "--version" in sys.argv:
+    print("rustc 1.100.0 (identical-commit 2026-11-09)")
+    if "--verbose" in sys.argv:
+        print("binary: rustc")
+        print("commit-hash: identical-commit")
+        print("host: aarch64-apple-darwin")
+        print("release: 1.100.0")
+    raise SystemExit(0)
+raise SystemExit(0)
+"""
+        wrapper_a = _write_executable(
+            self.tmp / "compilers/wrapper-a/rustc",
+            version_body + "# variant-a\n",
+        )
+        wrapper_b = _write_executable(
+            self.tmp / "compilers/wrapper-b/rustc",
+            version_body + "# variant-b\n",
+        )
+
+        # 1) Direct digest checks on main cache key & ext cache key (check + test)
+        main_parsed = mod.parse_build_invocation(
+            ["build", "--manifest-path", str(self.wt_a["manifest"]), "-p", pkg]
+        )
+        assert main_parsed is not None
+        ext_manifest_a = self.wt_a["ext"] / "Cargo.toml"
+        ext_manifest_b = self.wt_b["ext"] / "Cargo.toml"
+        ext_check_parsed = mod.parse_ext_invocation(
+            ["check", "--all-targets", "--manifest-path", str(ext_manifest_a)],
+            ext_manifest_a,
+        )
+        ext_test_parsed = mod.parse_ext_invocation(
+            ["test", "--locked", "--manifest-path", str(ext_manifest_a)],
+            ext_manifest_a,
+        )
+        assert ext_check_parsed is not None and ext_test_parsed is not None
+
+        def main_key(wt: dict[str, Path], **extra: str) -> str:
+            return mod.compute_cache_key(
+                nsh_root=wt["nsh_root"],
+                workspace=wt["manifest"].parent,
+                platform_source=self.platform_source,
+                parsed=main_parsed,
+                env=self._env(**extra),
+                cwd=wt["nsh_root"],
+            )
+
+        def ext_key(wt: dict[str, Path], parsed_ext: dict, **extra: str) -> str:
+            manifest = wt["ext"] / "Cargo.toml"
+            digest, _ = mod._compute_ext_cache_state(
+                nsh_root=wt["nsh_root"],
+                manifest=manifest,
+                parsed=parsed_ext,
+                env=self._env(**extra),
+                cwd=wt["nsh_root"],
+            )
+            return digest
+
+        # Distinct RUSTC wrappers with identical --version --verbose -> DIFFERENT digests
+        self.assertNotEqual(
+            main_key(self.wt_a, RUSTC=str(wrapper_a)),
+            main_key(self.wt_a, RUSTC=str(wrapper_b)),
+        )
+        self.assertNotEqual(
+            ext_key(self.wt_a, ext_check_parsed, RUSTC=str(wrapper_a)),
+            ext_key(self.wt_a, ext_check_parsed, RUSTC=str(wrapper_b)),
+        )
+        self.assertNotEqual(
+            ext_key(self.wt_a, ext_test_parsed, RUSTC=str(wrapper_a)),
+            ext_key(self.wt_a, ext_test_parsed, RUSTC=str(wrapper_b)),
+        )
+
+        # Distinct CARGO_BUILD_RUSTC wrappers -> DIFFERENT digests
+        self.assertNotEqual(
+            main_key(self.wt_a, CARGO_BUILD_RUSTC=str(wrapper_a)),
+            main_key(self.wt_a, CARGO_BUILD_RUSTC=str(wrapper_b)),
+        )
+        self.assertNotEqual(
+            ext_key(self.wt_a, ext_check_parsed, CARGO_BUILD_RUSTC=str(wrapper_a)),
+            ext_key(self.wt_a, ext_check_parsed, CARGO_BUILD_RUSTC=str(wrapper_b)),
+        )
+
+        # Distinct PATH-resolved rustc binaries -> DIFFERENT digests
+        base_path = self._env()["PATH"]
+        self.assertNotEqual(
+            main_key(self.wt_a, PATH=f"{wrapper_a.parent}:{base_path}"),
+            main_key(self.wt_a, PATH=f"{wrapper_b.parent}:{base_path}"),
+        )
+        self.assertNotEqual(
+            ext_key(self.wt_a, ext_test_parsed, PATH=f"{wrapper_a.parent}:{base_path}"),
+            ext_key(self.wt_a, ext_test_parsed, PATH=f"{wrapper_b.parent}:{base_path}"),
+        )
+
+        # Cross-checkout path invariance: SAME compiler from wt_a, wt_b, archive dir (and via
+        # distinct symlinks to the same real compiler) -> EXACT SAME digest in main & ext!
+        archive_wt = _create_worktree_fixture(
+            self.tmp / "archive-compiler-invariance",
+            platform_source=self.platform_source,
+            fake_bin=self.bin_dir,
+        )
+        sym_a = self.tmp / "sym-a/rustc"
+        sym_b = self.tmp / "sym-b/rustc"
+        sym_a.parent.mkdir(parents=True)
+        sym_b.parent.mkdir(parents=True)
+        sym_a.symlink_to(wrapper_a)
+        sym_b.symlink_to(wrapper_a)
+
+        self.assertEqual(
+            main_key(self.wt_a, RUSTC=str(wrapper_a)),
+            main_key(self.wt_b, RUSTC=str(wrapper_a)),
+        )
+        self.assertEqual(
+            main_key(self.wt_a, RUSTC=str(wrapper_a)),
+            main_key(archive_wt, RUSTC=str(wrapper_a)),
+        )
+        self.assertEqual(
+            main_key(self.wt_a, RUSTC=str(sym_a)),
+            main_key(self.wt_b, RUSTC=str(sym_b)),
+        )
+        ext_check_parsed_b = mod.parse_ext_invocation(
+            ["check", "--all-targets", "--manifest-path", str(ext_manifest_b)],
+            ext_manifest_b,
+        )
+        assert ext_check_parsed_b is not None
+        self.assertEqual(
+            ext_key(self.wt_a, ext_check_parsed, RUSTC=str(wrapper_a)),
+            ext_key(self.wt_b, ext_check_parsed_b, RUSTC=str(wrapper_a)),
+        )
+        self.assertEqual(
+            ext_key(self.wt_a, ext_check_parsed, RUSTC=str(sym_a)),
+            ext_key(self.wt_b, ext_check_parsed_b, RUSTC=str(sym_b)),
+        )
+
+        # In-place modification of wrapper_a (same path & --version --verbose) invalidates digest!
+        before_main = main_key(self.wt_a, RUSTC=str(wrapper_a))
+        before_ext = ext_key(self.wt_a, ext_check_parsed, RUSTC=str(wrapper_a))
+        wrapper_a.write_text(version_body + "# variant-a-mutated\n", encoding="utf-8")
+        self.assertNotEqual(before_main, main_key(self.wt_a, RUSTC=str(wrapper_a)))
+        self.assertNotEqual(before_ext, ext_key(self.wt_a, ext_check_parsed, RUSTC=str(wrapper_a)))
+
+        # Unresolvable / non-executable RUSTC fails closed (UnsafeInputError -> cache bypass)
+        non_exec = self.tmp / "compilers/non-exec-rustc"
+        non_exec.write_text(version_body, encoding="utf-8")
+        non_exec.chmod(0o644)
+        for bad_rustc in (str(self.tmp / "compilers/does-not-exist"), str(non_exec)):
+            with self.assertRaises(mod.UnsafeInputError):
+                main_key(self.wt_a, RUSTC=bad_rustc)
+            with self.assertRaises(mod.UnsafeInputError):
+                ext_key(self.wt_a, ext_check_parsed, RUSTC=bad_rustc)
+
+        # 2) End-to-end cache isolation: wrapper_a and wrapper_b must NOT collide in main or ext
+        res_a = self._run_nsh_cargo(self.wt_a, env_extra={"RUSTC": str(wrapper_a)})
+        self.assertEqual(res_a.returncode, 0, res_a.stderr)
+        self.assertEqual(len(self._cargo_calls()), 1)
+
+        res_a_hit = self._run_nsh_cargo(self.wt_b, env_extra={"RUSTC": str(wrapper_a)})
+        self.assertEqual(res_a_hit.returncode, 0, res_a_hit.stderr)
+        self.assertEqual(len(self._cargo_calls()), 1, "same RUSTC across worktrees must hit cache")
+
+        res_b = self._run_nsh_cargo(self.wt_b, env_extra={"RUSTC": str(wrapper_b)})
+        self.assertEqual(res_b.returncode, 0, res_b.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()),
+            2,
+            "distinct RUSTC wrapper with identical --version --verbose must miss main cache",
+        )
+
+        # End-to-end ext check cache isolation between wrapper_a and wrapper_b
+        def run_ext_check(wt: dict[str, Path], rustc_path: Path):
+            return subprocess.run(
+                [
+                    sys.executable,
+                    str(wt["nsh_cargo"]),
+                    "check",
+                    "--all-targets",
+                    "--manifest-path",
+                    str(wt["ext"] / "Cargo.toml"),
+                ],
+                cwd=wt["nsh_root"],
+                env=self._env(RUSTC=str(rustc_path)),
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+
+        self.assertEqual(run_ext_check(self.wt_a, wrapper_a).returncode, 0)
+        self.assertEqual(len(self._cargo_calls()), 3)
+        self.assertEqual(run_ext_check(self.wt_b, wrapper_a).returncode, 0)
+        self.assertEqual(len(self._cargo_calls()), 3, "same RUSTC must hit ext check cache")
+        self.assertEqual(run_ext_check(self.wt_b, wrapper_b).returncode, 0)
+        self.assertEqual(
+            len(self._cargo_calls()),
+            4,
+            "distinct RUSTC wrapper with identical --version --verbose must miss ext check cache",
+        )
+
+    def test_ext_doctest_detection_fails_closed_for_block_docs_and_doc_attributes(self):
+        """PR #706 P1-2: block doc comments (/** */, /*! */) and doc attributes
+        (#[doc = ...], #[cfg_attr(..., doc = ...)], doc = include_str!(...)) MUST fail closed
+        to real `cargo test` instead of being skipped on cache hit."""
+        mod = self._load_cache_module()
+        # Real repository crate must NOT false-positive (it has `let mut doc = ...` and
+        # triple-backtick string literals, but zero doctests).
+        self.assertFalse(
+            mod._ext_has_doctests(ROOT / "clients/nsh/ext/areal-nsh-native"),
+            "real ext/areal-nsh-native crate must remain cacheable (no false positive on code/strings)",
+        )
+
+        ext_run_log = self.tmp / "ext-doctest-runs.log"
+
+        def run_ext_test(wt: dict[str, Path]):
+            return subprocess.run(
+                [
+                    sys.executable,
+                    str(wt["nsh_cargo"]),
+                    "test",
+                    "--locked",
+                    "--manifest-path",
+                    str(wt["ext"] / "Cargo.toml"),
+                ],
+                cwd=wt["nsh_root"],
+                env=self._env(TEST_EXT_RUN_LOG=str(ext_run_log)),
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+
+        # Warm cache with clean lib.rs (including `let mut doc = 1;`, string with ``` / /**,
+        # and #[doc(hidden)] which are NOT doctests).
+        clean_src = textwrap.dedent(
+            """\
+            /// Plain doc comment with `inline_code`.
+            #[doc(hidden)]
+            pub fn native_hello() {
+                let mut doc = 1;
+                let _s = "```rust\\n/** not a doc comment */\\n```";
+                let _r = r#"/*! also inside raw string */"#;
+                let _c = '"';
+                let _q = '\\'';
+                let _ = doc;
+            }
+            """
+        )
+        (self.wt_a["ext"] / "src/lib.rs").write_text(clean_src, encoding="utf-8")
+        (self.wt_b["ext"] / "src/lib.rs").write_text(clean_src, encoding="utf-8")
+
+        res_a = run_ext_test(self.wt_a)
+        self.assertEqual(res_a.returncode, 0, res_a.stderr)
+        self.assertEqual(len(self._cargo_calls()), 1)
+        self.assertIn("--no-run", self._cargo_calls()[-1]["args"])
+
+        res_b_hit = run_ext_test(self.wt_b)
+        self.assertEqual(res_b_hit.returncode, 0, res_b_hit.stderr)
+        self.assertEqual(len(self._cargo_calls()), 1, "clean Rust source must hit ext test cache")
+
+        # Each doctest form MUST bypass --no-run caching and invoke real `cargo test`!
+        doctest_cases = [
+            (
+                "outer block doc comment with fenced code",
+                "/**\n```rust\nassert_eq!(1, 1);\n```\n*/\npub fn native_hello() {}\n",
+            ),
+            (
+                "inner block doc comment",
+                "/*!\nInner module docs with example:\n```\nassert_eq!(2, 2);\n```\n*/\npub fn native_hello() {}\n",
+            ),
+            (
+                "doc attribute with fenced code",
+                '#[doc = "```rust\\nassert_eq!(1, 1);\\n```"]\npub fn native_hello() {}\n',
+            ),
+            (
+                "cfg_attr with doc = include_str!",
+                '#[cfg_attr(all(), doc = include_str!("../README.md"))]\npub fn native_hello() {}\n',
+            ),
+            (
+                "tilde fenced line doc comment",
+                "/// ~~~rust\n/// assert_eq!(1, 1);\n/// ~~~\npub fn native_hello() {}\n",
+            ),
+        ]
+        expected_cargo_calls = 1
+        lib_b = self.wt_b["ext"] / "src/lib.rs"
+        for label, source in doctest_cases:
+            lib_b.write_text(source, encoding="utf-8")
+            self.assertTrue(mod._ext_has_doctests(self.wt_b["ext"]), label)
+            res = run_ext_test(self.wt_b)
+            self.assertEqual(res.returncode, 0, f"{label}: {res.stderr}")
+            expected_cargo_calls += 1
+            self.assertEqual(
+                len(self._cargo_calls()),
+                expected_cargo_calls,
+                f"{label} must bypass cache and run real cargo test",
+            )
+            self.assertNotIn(
+                "--no-run",
+                self._cargo_calls()[-1]["args"],
+                f"{label} must invoke real cargo test without --no-run",
+            )
+
+        # Malformed / unparseable syntax must also fail closed
+        for bad_src in (
+            'pub fn x() { let s = "unterminated; }\n',
+            "pub fn x() { /* unterminated }\n",
+            "#[cfg(all(\npub fn x() {}\n",
+        ):
+            lib_b.write_text(bad_src, encoding="utf-8")
+            self.assertTrue(mod._ext_has_doctests(self.wt_b["ext"]))
+
+        # Restoring clean source hits the cached compiled test binary again (0 extra cargo calls)
+        lib_b.write_text(clean_src, encoding="utf-8")
+        res_b_restored = run_ext_test(self.wt_b)
+        self.assertEqual(res_b_restored.returncode, 0, res_b_restored.stderr)
+        self.assertEqual(len(self._cargo_calls()), expected_cargo_calls)
 
 
 if __name__ == "__main__":
