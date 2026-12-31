@@ -359,7 +359,10 @@ impl Args {
                 });
             }
         }
+        // Declare the deployment contract for thread permission selection while
+        // dormant. Client checks isolation in the real handshake before any RPC.
         let capabilities = json!({
+            "restrictedScopeIsolation":true,
             "methods":["fs.execute","scope.check","process.startQueued","process.write","process.resize","process.closeStdin"],
             "scopeSource":true,"runtimeImageViewsV1":true,"processReadPathPrecheck":true,
             "processLimits":{"wallTimeMs":self.command_timeout_ms.max(self.desktop_process_timeout_ms.unwrap_or(0)),"outputBytes":self.command_output_bytes,"maxProcesses":self.runtime_max_processes},

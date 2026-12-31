@@ -1144,10 +1144,11 @@ if (!process.env.RC12_TLS_HOME) {
       params: { commandId },
     });
     assert.deepEqual(read.result, accepted);
-    const next = (await project()).service;
+    const current = await project();
+    const next = current.service;
     assert.notEqual(next.generation, service.generation);
-    const { connect: connectCore } = await import("../../../scripts/core-ws-client.mjs");
-    const resumed = await connectCore(next.endpoint, next.authFile);
+    const { connectProject } = await import("../../../scripts/core-ws-client.mjs");
+    const resumed = await connectProject(fixture.home, { project: current, service: next });
     t.after(() => resumed.close());
     const result = await resumed.call("thread/read", { threadId: thread.id, includeTurns: true });
     assert.deepEqual(

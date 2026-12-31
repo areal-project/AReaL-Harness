@@ -661,7 +661,7 @@ export async function nativeCoreProject(
   } = {},
 ) {
   const { createServer } = await import("node:http");
-  const { connect } = await import("../../../scripts/core-ws-client.mjs");
+  const { connectProject } = await import("../../../scripts/core-ws-client.mjs");
   const { respondToSessionName } = await import("../../../scripts/model-fixture.mjs");
   const root = fixture.evidence.root;
   const workspace = join(root, "Project"),
@@ -920,7 +920,7 @@ export async function nativeCoreProject(
   });
   fixture.evidence.ensure.result = ensured;
   assert.equal(ensured.project.state, "ready");
-  const core = await connect(ensured.service.endpoint, ensured.service.authFile);
+  const core = await connectProject(fixture.home, ensured);
   t.after(() => core.close());
   fixture.evidence.service = ensured.service;
   const original = new Set(

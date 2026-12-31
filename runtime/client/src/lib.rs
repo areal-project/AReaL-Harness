@@ -432,7 +432,16 @@ subprocess.Popen(argv, pass_fds=fds, start_new_session=True)"#,
                                 if client.info.runtime_epoch != expected.runtime_epoch
                                     || client.info.root_scope_id != expected.root_scope_id
                                 {
+                                    client.close_attached().await?;
                                     return Err(unavailable("Runtime identity mismatch"));
+                                }
+                                if expected.capabilities["restrictedScopeIsolation"] == true
+                                    && client.info.capabilities["restrictedScopeIsolation"] != true
+                                {
+                                    client.close_attached().await?;
+                                    return Err(unavailable(
+                                        "Runtime cannot isolate restricted scopes",
+                                    ));
                                 }
                                 let _ = active.set(client.clone());
                                 Ok(client)
@@ -608,7 +617,17 @@ subprocess.Popen(argv, pass_fds=fds, start_new_session=True)"#,
             self.admission_open.store(false, Ordering::Release);
             return Ok(());
         }
-        let transport = self.transport().await?;
+        self.close_transport(self.transport().await?).await
+    }
+
+    async fn close_attached(&self) -> Result<()> {
+        let Binding::Attached(transport) = &self.binding else {
+            return Err(unavailable("no attached Runtime"));
+        };
+        self.close_transport(transport.clone()).await
+    }
+
+    async fn close_transport(&self, transport: Arc<Transport>) -> Result<()> {
         // Own the close operation independently of any caller waiting for it.
         // An unexpected EOF is not evidence that the Runtime cleaned up.
         let mut done = self
