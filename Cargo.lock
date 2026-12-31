@@ -296,6 +296,7 @@ dependencies = [
  "areal-mcp",
  "areal-plugins",
  "areal-protocol",
+ "areal-runtime-exec-native",
  "areal-runtime-host-tools",
  "areal-trajectory",
  "async-trait",
