@@ -60,9 +60,11 @@ export function LandingBar(props: { model: Workbench }) {
     };
     const text = m.status() === "merged_local" ? tr("Merged locally")
       : m.status() === "pushed_branch" ? tr("Branch pushed")
+      : m.status() === "push_rejected" ? tr("Push failed. Check the remote and target branch.")
       : m.status() === "blocked" ? tr("Worktree unavailable")
       : diff?.dirty ? tr("Commit your changes before landing.")
       : diff?.precheck === "conflict" ? tr("Merge conflict. Resolve it before merging.")
+      : diff?.precheck === "self_branch" ? tr("Ready to push")
       : diff?.precheck === "ready" ? tr("Ready to merge")
       : diff ? tr("Local merge unavailable. Check the target branch.") : tr("Check target branch");
     return <View testID="worktree.landing" class="gap-2 p-3 border-b border-border">

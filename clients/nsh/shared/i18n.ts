@@ -16,6 +16,8 @@ const zhCN = {
   "Ready to merge": "可以合并",
   "Merge conflict. Resolve it before merging.": "存在合并冲突，请先解决。",
   "Commit your changes before landing.": "请先提交工作树中的更改。",
+  "Ready to push": "可以推送",
+  "Push failed. Check the remote and target branch.": "推送失败，请检查远程仓库和目标分支。",
   "Branch pushed": "已推送分支",
   "Merged locally": "已在本地合并",
   "Check original receipt": "查询原回执",

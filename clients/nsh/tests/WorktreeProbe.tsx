@@ -18,13 +18,16 @@ const log = signal("");
 const transport = {
   getConnectionState: () => ({ domainsV1Negotiated: true }),
   watch: async () => ({ snapshot: { revision: 1, worktrees: [{ ...item }] }, dispose: async () => {} }),
-  call: async ({ method }: { method: string }) => {
+  call: async ({ method, params }: { method: string; params: Record<string, unknown> }) => {
     if (method === "domain.worktree.options") return { defaultBranch: "main", branches: ["main", "other"], environments: [] };
     if (method === "domain.worktree.list") return { revision: 2, worktrees: [{ ...item }] };
-    return { headCommit: "oid", dirty: false, precheck: "ready" };
+    return { headCommit: "oid", dirty: false, precheck: params.targetBranch === item.branchName ? "self_branch" : "ready" };
   },
   mutate: async ({ method, params }: { method: string; params: Record<string, unknown> }) => {
     log.set(method + " " + JSON.stringify(params));
+    if (params.strategy === "push_branch") {
+      return { worktreeId: item.worktreeId, status: "push_rejected", unsnapshottable: [] };
+    }
     if (method === "domain.worktree.retrySetup") Object.assign(item, { setupState: "succeeded", queued: false });
     if (method === "domain.worktree.release" && !params.confirmPermanentLoss) {
       return { worktreeId: item.worktreeId, status: "confirmation_required", unsnapshottable: ["large.bin"] };

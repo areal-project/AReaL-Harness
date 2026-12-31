@@ -15,6 +15,15 @@ test("worktree starter, setup fence, branch chip and permanent discard", async (
   await app.waitUntil(() => app.accessibility("id:worktree.merge")?.disabled === false);
   await app.press("id:worktree.merge");
   await app.waitUntil(() => app.texts("id:log").join(" ").includes("merge_local"));
+  await app.type("id:worktree.target", "wt-0123456789ab");
+  await app.press("id:worktree.precheck");
+  await app.waitUntil(() => app.texts("id:worktree.precheckStatus").join(" ").includes("Ready to push"));
+  expect(app.accessibility("id:worktree.merge")?.disabled).toBe(true);
+  await app.press("id:worktree.push");
+  await app.waitUntil(() => app.texts("id:worktree.precheckStatus").join(" ").includes("Push failed"));
+  expect(app.texts("id:log").join(" ")).toContain("wt-0123456789ab");
+  expect(app.accessibility("id:worktree.push")?.disabled).toBe(false);
+  expect(app.accessibility("id:worktree.discard")?.disabled).toBe(false);
   await app.press("id:worktree.discard");
   await app.press("id:worktree.confirm");
   await app.waitFor("id:worktree.permanent");
