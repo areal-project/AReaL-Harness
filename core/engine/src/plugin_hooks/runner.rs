@@ -324,8 +324,14 @@ async fn command_run(
     let scope = match client
         .create_participant_scope(rt::CreateParticipantScope {
             authority_scope_id: client.info().root_scope_id.clone(),
-            participation: rt::ScopeParticipation::Hook {
-                task_scope_id: parent.clone(),
+            participation: rt::ScopeParticipation::Extension {
+                hook_task_scope_id: Some(parent.clone()),
+                control_roots: crate::tools::plugins::control_roots(engine.data_dir()),
+                plugin_dirs: if hook.packaged {
+                    vec![hook.root.clone(), hook.data_root.clone()]
+                } else {
+                    vec![]
+                },
             },
             scope: rt::CreateScope {
                 operation_id: create_operation.clone(),
