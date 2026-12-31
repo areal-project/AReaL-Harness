@@ -1,0 +1,572 @@
+//! Git operations on verified linked checkouts. The Host holds both workspace
+//! claims and owns authorization, durable receipts and snapshot persistence.
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+
+const SNAPSHOT_LIMIT: usize = 2 * 1024 * 1024;
+
+async fn oid(root: &Path, reference: &str) -> Result<String> {
+    Ok(git(
+        root,
+        &["rev-parse", "--verify", "--end-of-options", reference],
+        false,
+    )
+    .await?
+    .trim()
+    .to_owned())
+}
+
+async fn clean(root: &Path) -> Result<bool> {
+    Ok(git(
+        root,
+        &[
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=all",
+            "--ignore-submodules=none",
+        ],
+        true,
+    )
+    .await?
+    .is_empty())
+}
+
+async fn check_target(root: &Path, branch: &str) -> Result<(String, bool)> {
+    ensure!(
+        !branch.starts_with('-') && !branch.is_empty(),
+        "invalid branch"
+    );
+    let reference = format!("refs/heads/{branch}");
+    git(root, &["check-ref-format", &reference], false).await?;
+    let mut checked = false;
+    for wt in list(root).await? {
+        if wt["branch"] == branch {
+            ensure!(
+                wt["root"] == root.to_string_lossy().as_ref(),
+                "target checked out elsewhere"
+            );
+            checked = true;
+        }
+    }
+    Ok((reference, checked))
+}
+
+async fn precheck(root: &Path, old: &str, head: &str, checked: bool) -> Result<&'static str> {
+    let fixed = [
+        "core.hooksPath=/dev/null".into(),
+        "core.fsmonitor=false".into(),
+        "maintenance.auto=false".into(),
+    ];
+    if !git_status(
+        root,
+        &["merge-tree", "--write-tree", old, head],
+        &fixed,
+        true,
+    )
+    .await?
+    .1
+    {
+        return Ok("conflict");
+    }
+    if checked && !clean(root).await? {
+        return Ok("target_dirty");
+    }
+    if !git_status(
+        root,
+        &["merge-base", "--is-ancestor", old, head],
+        &fixed,
+        true,
+    )
+    .await?
+    .1
+    {
+        return Ok("not_fast_forward");
+    }
+    if checked
+        && git(
+            root,
+            &["read-tree", "--dry-run", "-m", "-u", old, head],
+            true,
+        )
+        .await
+        .is_err()
+    {
+        return Ok("would_overwrite");
+    }
+    Ok("ready")
+}
+
+async fn untracked(root: &Path, ignored: bool) -> Result<Vec<String>> {
+    let mut args = vec!["ls-files", "--others", "-z"];
+    if !ignored {
+        args.push("--exclude-standard")
+    }
+    Ok(git(root, &args, false)
+        .await?
+        .split_terminator('\0')
+        .map(str::to_owned)
+        .collect())
+}
+
+async fn patches(root: &Path, base: &str, head: &str) -> Result<[String; 3]> {
+    async fn diff(root: &Path, mut args: Vec<&str>) -> Result<String> {
+        args.extend([
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--binary",
+            "--full-index",
+            "--",
+        ]);
+        git(root, &args, true).await
+    }
+    Ok([
+        diff(root, vec!["diff", base, head]).await?,
+        diff(root, vec!["diff", "--cached", head]).await?,
+        diff(root, vec!["diff"]).await?,
+    ])
+}
+
+impl Engine {
+    pub async fn worktree_branches(root: &Path) -> Result<(String, Vec<String>)> {
+        let root = identity(root).await?.0;
+        let branches = git(
+            &root,
+            &["for-each-ref", "--format=%(refname:strip=2)", "refs/heads"],
+            false,
+        )
+        .await?;
+        let mut branches: Vec<_> = branches.lines().map(str::to_owned).collect();
+        let default = match git(&root, &["symbolic-ref", "-q", "--short", "HEAD"], false).await {
+            Ok(active) => active.trim().to_owned(),
+            Err(_) => {
+                let remote = git(
+                    &root,
+                    &["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"],
+                    false,
+                )
+                .await
+                .unwrap_or_default();
+                let name = remote.trim().trim_start_matches("origin/");
+                if branches.iter().any(|v| v == name) {
+                    name.to_owned()
+                } else if !name.is_empty() {
+                    branches.push(remote.trim().into());
+                    remote.trim().to_owned()
+                } else {
+                    branches
+                        .iter()
+                        .find(|b| matches!(b.as_str(), "main" | "master"))
+                        .cloned()
+                        .unwrap_or_else(|| "HEAD".into())
+                }
+            }
+        };
+        if !branches.contains(&default) {
+            branches.push(default.clone())
+        }
+        Ok((default, branches))
+    }
+
+    pub async fn worktree_diff(
+        source: &Path,
+        v: &Value,
+        target: Option<&str>,
+        native: bool,
+    ) -> Result<Value> {
+        let (root, tree) = Self::inspect_worktree(source, v, true).await?;
+        let head = oid(&tree, "HEAD").await?;
+        let base = text(&v["record"], "base")?;
+        let files = untracked(&tree, false).await?;
+        let dirty = !clean(&tree).await?;
+        let status = if let Some(branch) = target {
+            match check_target(&root, branch).await {
+                Ok((reference, checked)) => match oid(&root, &reference).await {
+                    Ok(old) => precheck(&root, &old, &head, checked).await?,
+                    Err(_) => "missing_target",
+                },
+                Err(_) => "checked_out_elsewhere",
+            }
+        } else {
+            "unchecked"
+        };
+        // Relay clients get counts only. Paths and patch contents may contain secrets.
+        let mut result = json!({"headCommit":head,"dirty":dirty,"precheck":status,
+            "safeDiff":format!("{} untracked, {}",files.len(),if dirty{"uncommitted changes"}else{"clean"}),
+            "patchBytes":null,"untracked":[]});
+        if native {
+            use base64::{Engine as _, engine::general_purpose::STANDARD};
+            let parts = patches(&tree, base, &head).await?;
+            let mut patch = parts.concat();
+            for path in &files {
+                if let Ok(Some((mode, data))) = read_file(&tree, path)
+                    && let Ok(text) = String::from_utf8(data)
+                    && !text.contains('\0')
+                    && patch.len() + text.len() < SNAPSHOT_LIMIT
+                {
+                    patch.push_str(&format!("diff --git a/{path} b/{path}\nnew file mode {mode:o}\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{} @@\n",text.lines().count()));
+                    for line in text.lines() {
+                        patch.push('+');
+                        patch.push_str(line);
+                        patch.push('\n');
+                    }
+                }
+            }
+            result["patchBytes"] = json!(STANDARD.encode(patch));
+            result["untracked"] = json!(files);
+        }
+        Ok(result)
+    }
+
+    pub async fn land_worktree(
+        source: &Path,
+        v: &Value,
+        expected: &str,
+        branch: &str,
+        push: bool,
+        authorize: impl Fn() -> Result<()>,
+    ) -> Result<&'static str> {
+        let (root, tree) = Self::inspect_worktree(source, v, true).await?;
+        let (reference, checked) = check_target(&root, branch).await?;
+        ensure!(clean(&tree).await?, "commit worktree changes first");
+        ensure!(
+            oid(&tree, "HEAD").await? == expected,
+            "worktree head changed"
+        );
+        if push {
+            authorize()?;
+            // Only the caller's original journal receipt can settle an interrupted push.
+            git(
+                &root,
+                &[
+                    "push",
+                    "--no-verify",
+                    "--no-recurse-submodules",
+                    "origin",
+                    &format!("{expected}:{reference}"),
+                ],
+                false,
+            )
+            .await
+            .context("push outcome unconfirmed")?;
+            return Ok("pushed_branch");
+        }
+        let old = oid(&root, &reference).await?;
+        let status = precheck(&root, &old, expected, checked).await?;
+        if status != "ready" {
+            return Ok(status);
+        }
+        ensure!(
+            check_target(&root, branch).await?.1 == checked
+                && oid(&root, &reference).await? == old
+                && oid(&tree, "HEAD").await? == expected,
+            "checkout changed"
+        );
+        authorize()?;
+        if checked {
+            git(
+                &root,
+                &[
+                    "merge",
+                    "--ff-only",
+                    "--no-overwrite-ignore",
+                    "--no-edit",
+                    expected,
+                ],
+                true,
+            )
+            .await
+            .context("merge outcome unconfirmed")?;
+        } else {
+            git(
+                &root,
+                &["update-ref", "--no-deref", &reference, expected, &old],
+                false,
+            )
+            .await
+            .context("ref outcome unconfirmed")?;
+        }
+        Ok("merged_local")
+    }
+
+    /// Each line of JSON metadata precedes exactly `size` raw bytes. Keep
+    /// committed/index/unstaged patches separate so a staged edit followed by
+    /// an undo in the working tree is still recoverable.
+    pub async fn worktree_snapshot(
+        source: &Path,
+        v: &Value,
+    ) -> Result<(String, Vec<u8>, Vec<String>)> {
+        let (_, tree) = Self::inspect_worktree(source, v, true).await?;
+        let head = oid(&tree, "HEAD").await?;
+        let base = text(&v["record"], "base")?;
+        let mut bytes = Vec::new();
+        let mut blocked = BTreeSet::new();
+        for entry in git(&tree, &["ls-files", "--stage", "-z"], false)
+            .await?
+            .split_terminator('\0')
+        {
+            let (mode, path) = entry.split_once('\t').context("invalid index")?;
+            if mode.starts_with("160000 ") || !mode.ends_with(" 0") {
+                blocked.insert(path.to_owned());
+            }
+        }
+        let mut paths: BTreeSet<_> = untracked(&tree, true).await?.into_iter().collect();
+        let tracked = git(
+            &tree,
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--name-only",
+                "-z",
+                "HEAD",
+                "--",
+            ],
+            true,
+        )
+        .await?;
+        paths.extend(tracked.split_terminator('\0').map(str::to_owned));
+        match patches(&tree, base, &head).await {
+            Ok(parts) => {
+                for (label, part) in ["committed", "index", "unstaged"].into_iter().zip(parts) {
+                    if !part.is_empty()
+                        && (part.contains("\nGIT binary patch\n")
+                            || !append(&mut bytes, json!({"patch":label}), part.as_bytes()))
+                    {
+                        let names = git(
+                            &tree,
+                            &[
+                                "diff",
+                                "--name-only",
+                                "-z",
+                                "--no-ext-diff",
+                                base,
+                                &head,
+                                "--",
+                            ],
+                            false,
+                        )
+                        .await?;
+                        blocked.extend(names.split_terminator('\0').map(str::to_owned));
+                        blocked.extend(tracked.split_terminator('\0').map(str::to_owned));
+                        let staged = git(
+                            &tree,
+                            &[
+                                "diff",
+                                "--cached",
+                                "--name-only",
+                                "-z",
+                                "--no-ext-diff",
+                                "--",
+                            ],
+                            false,
+                        )
+                        .await?;
+                        blocked.extend(staged.split_terminator('\0').map(str::to_owned));
+                        if blocked.is_empty() {
+                            blocked.insert(label.into());
+                        }
+                    }
+                }
+            }
+            Err(_) => {
+                blocked.insert("Git patch".into());
+            }
+        }
+        for path in paths {
+            match read_file(&tree, &path) {
+                Ok(Some((mode, data)))
+                    if !data.contains(&0)
+                        && append(&mut bytes, json!({"path":path,"mode":mode}), &data) =>
+                {
+                    ()
+                }
+                Ok(None) if tracked.split_terminator('\0').any(|x| x == path) => (),
+                _ => {
+                    blocked.insert(path);
+                }
+            }
+        }
+        if !blocked.is_empty() {
+            bytes.clear()
+        }
+        Ok((head, bytes, blocked.into_iter().collect()))
+    }
+
+    pub async fn discard_worktree(
+        source: &Path,
+        v: &Value,
+        head: &str,
+        saved: &[u8],
+        permanent: bool,
+        authorize: impl Fn() -> Result<()>,
+    ) -> Result<()> {
+        let (root, tree) = Self::inspect_worktree(source, v, true).await?;
+        let (current, bytes, blocked) = Self::worktree_snapshot(source, v).await?;
+        ensure!(
+            current == head && (permanent || (blocked.is_empty() && bytes == saved)),
+            "worktree changed since snapshot"
+        );
+        authorize()?;
+        git(
+            &root,
+            &[
+                "worktree",
+                "remove",
+                "--force",
+                tree.to_str().context("invalid worktree")?,
+            ],
+            false,
+        )
+        .await?;
+        ensure!(
+            Self::worktree_gone(&v["record"]).await?,
+            "removal unconfirmed"
+        );
+        Ok(())
+    }
+}
+
+fn append(out: &mut Vec<u8>, mut header: Value, raw: &[u8]) -> bool {
+    header["size"] = json!(raw.len());
+    let line = format!("{header}\n");
+    if out.len() + line.len() + raw.len() > SNAPSHOT_LIMIT {
+        return false;
+    }
+    out.extend(line.as_bytes());
+    out.extend(raw);
+    true
+}
+
+fn read_file(root: &Path, path: &str) -> Result<Option<(u32, Vec<u8>)>> {
+    ensure!(
+        Path::new(path)
+            .components()
+            .all(|p| matches!(p, Component::Normal(_))),
+        "unsafe path"
+    );
+    let target = root.join(path);
+    parents(target.parent().context("missing parent")?, false)?;
+    let meta = match target.symlink_metadata() {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    ensure!(
+        meta.is_file() && meta.len() <= SNAPSHOT_LIMIT as u64,
+        "unsupported file"
+    );
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(target)?;
+    let mut data = Vec::new();
+    file.take(SNAPSHOT_LIMIT as u64 + 1)
+        .read_to_end(&mut data)?;
+    ensure!(data.len() as u64 == meta.len(), "file changed");
+    Ok(Some((meta.permissions().mode() & 0o7777, data)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    async fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, Value) {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().canonicalize().unwrap();
+        let root = dir.join("source");
+        super::super::tests::repository(&root).await;
+        git(&root, &["branch", "-M", "main"], false).await.unwrap();
+        let p = json!({"projectId":"project","requestId":uuid::Uuid::new_v4().to_string(),"worktreeRoot":dir.join("trees")});
+        let v = Engine::create_worktree(&root, &p, &dir.join("state"))
+            .await
+            .unwrap();
+        let tree = PathBuf::from(text(&v["record"], "directory").unwrap());
+        (temp, root, tree, v)
+    }
+    async fn commit(root: &Path, s: &str) -> Result<String> {
+        std::fs::write(root.join("tracked"), s)?;
+        git(root, &["commit", "-qam", "update"], false).await?;
+        oid(root, "HEAD").await
+    }
+    #[tokio::test]
+    async fn conflict_and_third_checkout_do_not_move_refs() -> Result<()> {
+        let (temp, root, tree, v) = fixture().await;
+        let head = commit(&tree, "ours").await?;
+        let old = commit(&root, "theirs").await?;
+        assert_eq!(
+            Engine::land_worktree(&root, &v, &head, "main", false, || Ok(())).await?,
+            "conflict"
+        );
+        assert_eq!(oid(&root, "HEAD").await?, old);
+        git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "other",
+                temp.path().join("other").to_str().unwrap(),
+            ],
+            false,
+        )
+        .await?;
+        assert!(
+            Engine::land_worktree(&root, &v, &head, "other", false, || Ok(()))
+                .await
+                .is_err()
+        );
+        Ok(())
+    }
+    #[tokio::test]
+    async fn checked_and_unchecked_fast_forwards_recheck_authority() -> Result<()> {
+        let (_temp, root, tree, v) = fixture().await;
+        git(&root, &["branch", "side"], false).await?;
+        let head = commit(&tree, "ours").await?;
+        assert!(
+            Engine::land_worktree(&root, &v, &head, "main", false, || bail!("revoked"))
+                .await
+                .is_err()
+        );
+        for branch in ["side", "main"] {
+            assert_eq!(
+                Engine::land_worktree(&root, &v, &head, branch, false, || Ok(())).await?,
+                "merged_local"
+            );
+            assert_eq!(oid(&root, branch).await?, head);
+        }
+        assert_eq!(std::fs::read_to_string(root.join("tracked"))?, "ours");
+        Ok(())
+    }
+    #[tokio::test]
+    async fn snapshot_preserves_layers_and_refuses_oversize_or_changed_files() -> Result<()> {
+        let (_temp, root, tree, v) = fixture().await;
+        let head = commit(&tree, "committed change").await?;
+        std::fs::write(tree.join("tracked"), "staged change")?;
+        git(&tree, &["add", "tracked"], false).await?;
+        std::fs::write(tree.join("tracked"), "unstaged change")?;
+        std::fs::write(tree.join("other"), "unsaved")?;
+        let (_, bytes, blocked) = Engine::worktree_snapshot(&root, &v).await?;
+        assert!(blocked.is_empty());
+        for marker in [
+            "committed change",
+            "staged change",
+            "unstaged change",
+            "unsaved",
+        ] {
+            assert!(String::from_utf8_lossy(&bytes).contains(marker));
+        }
+        let remote = Engine::worktree_diff(&root, &v, None, false).await?;
+        assert!(remote["patchBytes"].is_null() && remote["untracked"] == json!([]));
+        std::fs::write(tree.join("other"), vec![b'a'; SNAPSHOT_LIMIT + 1])?;
+        assert_eq!(Engine::worktree_snapshot(&root, &v).await?.2, ["other"]);
+        assert!(
+            Engine::discard_worktree(&root, &v, &head, &bytes, false, || Ok(()))
+                .await
+                .is_err()
+        );
+        assert!(tree.exists());
+        assert_eq!(oid(&tree, "HEAD").await?, head);
+        Ok(())
+    }
+}

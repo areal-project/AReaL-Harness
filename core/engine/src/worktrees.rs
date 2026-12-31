@@ -13,6 +13,7 @@ use std::{
 use tokio::io::AsyncReadExt;
 
 mod include;
+mod landing;
 
 const LIMIT: usize = 8 * 1024 * 1024;
 fn text<'a>(input: &'a Value, key: &str) -> Result<&'a str> {
@@ -166,6 +167,14 @@ async fn git_with(
     fixed: &[String],
     allow_missing: bool,
 ) -> Result<String> {
+    Ok(git_status(root, args, fixed, allow_missing).await?.0)
+}
+async fn git_status(
+    root: &Path,
+    args: &[&str],
+    fixed: &[String],
+    allow_missing: bool,
+) -> Result<(String, bool)> {
     let mut command = tokio::process::Command::new("git");
     command.arg("-C").arg(root);
     for config in fixed {
@@ -219,7 +228,7 @@ async fn git_with(
             status.success() || (allow_missing && status.code() == Some(1)),
             "Git operation failed ({status})"
         );
-        Ok::<_, anyhow::Error>(String::from_utf8(out)?)
+        Ok::<_, anyhow::Error>((String::from_utf8(out)?, status.success()))
     })
     .await
     .context("git operation timed out")?;
@@ -768,10 +777,11 @@ impl Engine {
             include::clean(&destination, value).await?;
         }
         ensure!(
-            !git(&destination, &["ls-files", "--stage"], false)
-                .await?
-                .lines()
-                .any(|line| line.starts_with("160000 ")),
+            allow_dirty
+                || !git(&destination, &["ls-files", "--stage"], false)
+                    .await?
+                    .lines()
+                    .any(|line| line.starts_with("160000 ")),
             "worktree has submodules"
         );
         let head = git(&destination, &["rev-parse", "HEAD"], false)
