@@ -39,6 +39,14 @@ pub(super) fn snapshot(dir: &Path) -> Result<Option<PathBuf>> {
         }
         storage::check_private_dir(&folder)?;
         for file in storage::json_records(&folder, false)? {
+            // Legacy scans isolate unsafe entries. Never open a FIFO or follow a link.
+            let metadata = file.symlink_metadata()?;
+            if !metadata.is_file()
+                || metadata.nlink() != 1
+                || metadata.uid() != unsafe { libc::geteuid() }
+            {
+                continue;
+            }
             if kind == "projects"
                 && let Ok(reg) = storage::read::<ProjectRegistration>(&file)
             {
@@ -106,7 +114,16 @@ pub(super) fn load(db: &Connection, src: &Path) -> Result<()> {
         if !file.try_exists()? {
             continue;
         }
-        let result = load_sqlite(db, &file, domain, tables);
+        // ATTACH can recover or checkpoint a WAL. Keep the cold snapshot byte-for-byte
+        // intact and allow SQLite to recover only a disposable copy.
+        let work = tempfile::tempdir_in(src.parent().unwrap())?;
+        for member in family(&file) {
+            if member.try_exists()? {
+                fs::copy(&member, work.path().join(member.file_name().unwrap()))?;
+            }
+        }
+        let working_copy = work.path().join(file.file_name().unwrap());
+        let result = load_sqlite(db, &working_copy, domain, tables);
         if let Err(error) = result {
             if matches!(
                 error

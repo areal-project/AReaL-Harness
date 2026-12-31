@@ -50,6 +50,7 @@ pub(crate) fn open(dir: &Path) -> Result<Connection> {
             stage(&dir.canonicalize()?, None, None)?;
         }
     }
+    storage::check_private_dir(dir)?;
     let db = connect(&dir.canonicalize()?.join("host.db"))?;
     ensure!(completed(&db)?, "incomplete host.db");
     Ok(db)
@@ -108,6 +109,7 @@ pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
     fs2::FileExt::try_lock_exclusive(lock)?;
     let dir = home.join("host");
     storage::private_dir(&dir)?;
+    let dir = dir.canonicalize()?;
     let path = dir.join("host.db");
     verify_files(&path)?;
     let mut recovered = false;
@@ -232,7 +234,13 @@ pub(crate) fn check_domains(dir: &Path) -> Result<Vec<String>> {
         ),
         (
             "swarm",
-            "SELECT EXISTS(SELECT 1 FROM swarms WHERE NOT json_valid(plan_json)) OR EXISTS(SELECT 1 FROM swarm_messages WHERE NOT json_valid(mentions_json) OR NOT json_valid(attachments_json))",
+            "SELECT EXISTS(SELECT 1 FROM swarms WHERE NOT json_valid(plan_json)) OR EXISTS(SELECT 1 FROM swarm_waits WHERE NOT json_valid(targets_json))
+                OR EXISTS(SELECT 1 FROM swarm_members WHERE NOT json_valid(capabilities_json)
+                    OR (worktree_ref_json IS NOT NULL AND NOT json_valid(worktree_ref_json))
+                    OR (desired_model_json IS NOT NULL AND NOT json_valid(desired_model_json))
+                    OR (effective_model_json IS NOT NULL AND NOT json_valid(effective_model_json))
+                    OR (context_usage_json IS NOT NULL AND NOT json_valid(context_usage_json)))
+                OR EXISTS(SELECT 1 FROM swarm_messages WHERE NOT json_valid(mentions_json) OR NOT json_valid(attachments_json))",
         ),
         (
             "bookmarks",
