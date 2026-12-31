@@ -8,13 +8,23 @@ use std::{
     fs::{File, OpenOptions},
 };
 
-pub struct Local {
-    pub endpoint: String,
-    pub token: String,
-    pub profile: Option<Value>,
-    service_registry: Option<(PathBuf, areal_protocol::service::Identity)>,
+enum Route {
+    External {
+        endpoint: String,
+        token: String,
+    },
+    Project {
+        host: Box<areal_host::Client>,
+        project_id: String,
+        identity: areal_protocol::service::Identity,
+    },
     #[cfg(test)]
-    endpoint_override: Option<std::sync::Arc<std::sync::Mutex<(String, String)>>>,
+    Rotatable(std::sync::Arc<std::sync::Mutex<(String, String)>>),
+}
+
+pub struct Local {
+    route: Route,
+    pub profile: Option<Value>,
     mapping: Option<PathBuf>,
     run_dir: Option<PathBuf>,
     _lock: Option<File>,
@@ -94,21 +104,20 @@ impl Local {
                 "run-scoped MCP requires an owned Core instance"
             );
             return Ok(Self {
-                endpoint: endpoint.clone(),
-                token: token(
-                    args.auth_file
-                        .as_deref()
-                        .context("--endpoint requires --auth-file")?,
-                )?,
+                route: Route::External {
+                    endpoint: endpoint.clone(),
+                    token: token(
+                        args.auth_file
+                            .as_deref()
+                            .context("--endpoint requires --auth-file")?,
+                    )?,
+                },
                 profile: args
                     .agent
                     .as_deref()
                     .map(areal_local_service::parse_agent_profile)
                     .transpose()?
                     .map(|profile| json!(profile)),
-                service_registry: None,
-                #[cfg(test)]
-                endpoint_override: None,
                 mapping: None,
                 run_dir: None,
                 _lock: None,
@@ -384,7 +393,7 @@ impl Local {
             opened => opened?,
         };
         let service = opened.service()?;
-        let service_registry = Some((areal_local_service::home()?, service.identity.clone()));
+        let identity = service.identity.clone();
         let profile = args
             .agent
             .as_deref()
@@ -394,63 +403,43 @@ impl Local {
             .or_else(|| Some(json!({"id":profile["id"],"revision":profile["revision"]})));
         drop(temporary);
         Ok(Self {
-            endpoint: service.endpoint.clone(),
-            token: token(&service.auth_file)?,
+            route: Route::Project {
+                host: Box::new(client),
+                project_id: opened.project.registration.project_id,
+                identity,
+            },
             profile,
-            service_registry,
-            #[cfg(test)]
-            endpoint_override: None,
             mapping: Some(root.join("sessions")),
             run_dir: Some(run_dir),
             _lock: Some(lock),
         })
     }
     pub fn is_managed(&self) -> bool {
-        #[cfg(test)]
-        if self.endpoint_override.is_some() {
-            return true;
-        }
-        self.service_registry.is_some()
+        !matches!(self.route, Route::External { .. })
     }
-    pub async fn current_endpoint_and_token(&self) -> Result<(String, String)> {
-        #[cfg(test)]
-        if let Some(slot) = &self.endpoint_override {
-            return Ok(slot.lock().unwrap().clone());
-        }
-        let Some((service_home, expected_identity)) = &self.service_registry else {
-            return Ok((self.endpoint.clone(), self.token.clone()));
-        };
-        // 托管服务触发空闲 runtimeRotation 时保持同一 generation 与锁，仅刷新 Core endpoint/auth_file。
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let mut backoff = std::time::Duration::from_millis(50);
-        loop {
-            if let Ok(service) =
-                areal_local_service::status(service_home, &expected_identity.service_id).await
-            {
-                ensure!(
-                    service.identity == *expected_identity,
-                    "Core service generation changed; original turn result is UNKNOWN"
-                );
-                if service.state == areal_protocol::service::State::Ready {
-                    return Ok((service.endpoint, token(&service.auth_file)?));
-                }
+    pub async fn connect(&self) -> Result<crate::rpc::Rpc> {
+        use crate::rpc::Rpc;
+        match &self.route {
+            Route::Project {
+                host,
+                project_id,
+                identity,
+            } => Ok(Rpc::from_socket(
+                host.project_stream(project_id, identity).await?,
+            )),
+            Route::External { endpoint, token } => Rpc::connect(endpoint, token).await,
+            #[cfg(test)]
+            Route::Rotatable(slot) => {
+                let (endpoint, token) = slot.lock().unwrap().clone();
+                Rpc::connect(&endpoint, &token).await
             }
-            if std::time::Instant::now() >= deadline {
-                return Ok((self.endpoint.clone(), self.token.clone()));
-            }
-            tokio::time::sleep(backoff).await;
-            backoff = (backoff * 2).min(std::time::Duration::from_millis(250));
         }
     }
     #[cfg(test)]
     pub fn for_test_rotatable(slot: std::sync::Arc<std::sync::Mutex<(String, String)>>) -> Self {
-        let (endpoint, token) = slot.lock().unwrap().clone();
         Self {
-            endpoint,
-            token,
+            route: Route::Rotatable(slot),
             profile: None,
-            service_registry: None,
-            endpoint_override: Some(slot),
             mapping: None,
             run_dir: None,
             _lock: None,

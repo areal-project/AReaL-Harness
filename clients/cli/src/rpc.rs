@@ -114,7 +114,7 @@ impl Rpc {
         (self.client, self.events)
     }
 
-    fn from_socket<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
+    pub(crate) fn from_socket<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
         socket: WebSocketStream<S>,
     ) -> Self {
         let (mut writer, mut reader) = socket.split();
