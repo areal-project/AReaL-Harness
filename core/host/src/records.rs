@@ -128,9 +128,8 @@ pub(crate) fn write(path: &Path, v: &impl Serialize) -> Result<()> {
 pub(crate) fn put(path: &Path, v: &impl Serialize) -> Result<i64> {
     let (db, kind, name) = key(path)?;
     let bytes = serde_json::to_vec(v)?;
-    let modified = now();
     let tx = db.unchecked_transaction()?;
-    store(&tx, kind, name, &bytes, modified)?;
+    let modified = store(&tx, kind, name, &bytes, now())?;
     tx.commit()?;
     Ok(modified)
 }
@@ -141,7 +140,55 @@ pub(crate) fn store(
     name: &str,
     bytes: &[u8],
     modified: i64,
-) -> Result<()> {
+) -> Result<i64> {
+    // Cache stamps must advance even on the same clock tick or after a clock rollback.
+    if kind == "projects" {
+        return Ok(db.query_row(
+            "INSERT INTO projects VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET
+             payload=excluded.payload, modified=MAX(projects.modified + 1, excluded.modified)
+             RETURNING modified",
+            params![name, bytes, modified],
+            |row| row.get(0),
+        )?);
+    }
+    let op = if kind == "operations" {
+        // Keep a damaged legacy receipt as evidence. The typed reader must still
+        // report a read error rather than treating this request as new.
+        serde_json::from_slice::<serde_json::Value>(bytes).ok()
+    } else {
+        None
+    };
+    let id = op
+        .as_ref()
+        .and_then(|v| v["receipt"]["requestId"].as_str())
+        .and_then(|s| uuid::Uuid::parse_str(s).ok());
+    let digest = op.as_ref().and_then(|v| v["digest"].as_str());
+    let principal = id.map(|_| "host");
+    let sql = "INSERT INTO host_journal(kind,name,payload,modified,principal_id,command_id,payload_digest)
+               VALUES(?,?,?,?,?,?,?) ON CONFLICT(kind,name) DO UPDATE SET
+               payload=excluded.payload, modified=MAX(host_journal.modified + 1, excluded.modified),
+               principal_id=excluded.principal_id, command_id=excluded.command_id,
+               payload_digest=excluded.payload_digest
+               WHERE host_journal.command_id IS NULL OR
+                     (host_journal.command_id=excluded.command_id AND
+                      host_journal.payload_digest IS excluded.payload_digest)
+               RETURNING modified";
+    let modified = db
+        .query_row(
+            sql,
+            params![
+                kind,
+                name,
+                bytes,
+                modified,
+                principal,
+                id.map(|v| v.to_string()),
+                digest
+            ],
+            |row| row.get(0),
+        )
+        .optional()?
+        .context("CONFLICT")?;
     if kind == "journals/records"
         && let Ok(record) = serde_json::from_slice::<serde_json::Value>(bytes)
         && let Some(principal) = record["projectId"]
@@ -150,30 +197,7 @@ pub(crate) fn store(
     {
         index_commands(db, principal, &record["snapshot"], modified)?;
     }
-    if kind == "projects" {
-        db.execute("INSERT INTO projects VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET payload=excluded.payload,modified=excluded.modified",params![name,bytes,modified])?;
-    } else {
-        let op = if kind == "operations" {
-            // Keep a damaged legacy receipt as evidence. The typed reader must still
-            // report a read error rather than treating this request as new.
-            serde_json::from_slice::<serde_json::Value>(bytes).ok()
-        } else {
-            None
-        };
-        let id = op
-            .as_ref()
-            .and_then(|v| v["receipt"]["requestId"].as_str())
-            .and_then(|s| uuid::Uuid::parse_str(s).ok());
-        let digest = op.as_ref().and_then(|v| v["digest"].as_str());
-        let principal = id.map(|_| "host");
-        let changed=db.execute("INSERT INTO host_journal(kind,name,payload,modified,principal_id,command_id,payload_digest)
-            VALUES(?,?,?,?,?,?,?) ON CONFLICT(kind,name) DO UPDATE SET payload=excluded.payload,modified=excluded.modified,
-            principal_id=excluded.principal_id,command_id=excluded.command_id,payload_digest=excluded.payload_digest
-            WHERE host_journal.command_id IS NULL OR (host_journal.command_id=excluded.command_id AND host_journal.payload_digest IS excluded.payload_digest)",
-            params![kind,name,bytes,modified,principal,id.map(|v|v.to_string()),digest])?;
-        ensure!(changed == 1, "CONFLICT");
-    }
-    Ok(())
+    Ok(modified)
 }
 
 // A command row indexes its containing snapshot. Only the snapshot contains the actual
@@ -222,6 +246,25 @@ fn index_commands(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn writes_return_the_committed_stamp_even_if_time_does_not_advance() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let host = tmp.path().join("host");
+        let db = crate::host_db::open(&host)?;
+        let future = 4_000_000_000_000_000_000;
+        for kind in ["projects", "journals/records", "operations"] {
+            let path = host.join(kind).join("x.json");
+            store(&db, kind, "x.json", b"{}", future)?;
+            store(&db, kind, "x.json", b"{}", future)?;
+            assert_eq!(modified(&path)?, Some(future + 1));
+            let stamp = put(&path, &json!({"updated": true}))?;
+            assert_eq!(stamp, future + 2);
+            assert_eq!(modified(&path)?, Some(stamp));
+        }
+        Ok(())
+    }
+
     #[test]
     fn command_dedup_is_principal_scoped_and_rejects_digest_conflicts() -> Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -235,8 +278,25 @@ mod tests {
                 &row,
             )
         };
+        // The command index must use the snapshot's clamped stamp for reclamation.
+        store(
+            &db,
+            "journals/records",
+            "a.json",
+            b"{}",
+            4_000_000_000_000_000_000,
+        )?;
         save("a", "1")?;
         save("a", "1")?;
+        let indexed: i64 = db.query_row(
+            "SELECT modified FROM host_journal WHERE kind='command' AND principal_id='workbench-a'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(
+            Some(indexed),
+            modified(&home.join("host/journals/records/a.json"))?
+        );
         save("b", "2")?;
         assert_eq!(save("a", "2").unwrap_err().to_string(), "COMMAND_CONFLICT");
         assert_eq!(

@@ -137,6 +137,15 @@ fn persisted(f: &Fixture) -> Value {
     let record: Value = crate::records::read(&record_path(f)).unwrap();
     record["deferredSendV1"][0].clone()
 }
+async fn wait_for_deferred_workers(f: &Fixture) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !f.host.gateway.deferred_workers.borrow().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
 async fn durable_phase(f: &Fixture, expected: &str) -> Value {
     let mut changes = f.host.changes.subscribe();
     loop {
@@ -363,6 +372,9 @@ async fn recover_dropped_submit(delta: bool) {
     let unknown = durable_phase(&f, "unknown").await;
     assert_eq!(unknown["fence"], fence);
     assert!(unknown["input"].is_null());
+    // UNKNOWN is durable before the queue head finishes its automatic lookup.
+    // Keep Core offline until that worker exits so only command.read probes it.
+    wait_for_deferred_workers(&f).await;
     f.reconnect().await;
     for valid in [false, true] {
         let reading = Fixture::dispatch(enabled(&f, "a"), read(&f, &req));
@@ -1039,13 +1051,7 @@ async fn refused_stop() {
     call.reply(ready());
     let row = durable_phase(&f, "stored").await;
     assert_eq!(row["input"]["params"]["text"], "parked");
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !f.host.gateway.deferred_workers.borrow().is_empty() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_for_deferred_workers(&f).await;
     assert!(f.calls.try_recv().is_err());
     stop["state"] = json!("blocked");
     stop["hostBlocked"] = json!(true);
