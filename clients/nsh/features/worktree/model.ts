@@ -161,3 +161,120 @@ export function workbench(transport: DomainTransport, projectId: string, executi
     dispose() { active = false; request++; void sub?.dispose(); } };
 }
 export type Workbench = ReturnType<typeof workbench>;
+
+const MAX_CONSECUTIVE_WATCH_INVALIDATIONS = 3;
+const RAPID_INVALIDATION_WINDOW_MS = 1000;
+
+export function watchProjectWorktrees(
+  transport: DomainTransport,
+  projectId: string,
+  onChange: (worktrees: readonly WorktreeItem[]) => void,
+) {
+  const scope = project(projectId);
+  let active = true;
+  let generation = 0;
+  let revision = -1;
+  let sub: DomainSubscriptionHandle<WorktreeList> | undefined;
+  let connecting = false;
+  let reconnectQueued = false;
+  let hasConnectedOnce = false;
+  let consecutiveInvalidations = 0;
+
+  function accept(attemptGen: number, next: WorktreeList) {
+    if (!active || attemptGen !== generation || next.revision < revision) return;
+    revision = next.revision;
+    onChange(next.worktrees);
+  }
+  async function refresh(attemptGen: number) {
+    const next = await transport.call<WorktreeEmpty, WorktreeList>({
+      kind: "query", domain, method: methods.list.method, scope, params: {},
+    });
+    accept(attemptGen, next);
+  }
+  function disposeHandle(handle: DomainSubscriptionHandle<WorktreeList> | undefined) {
+    if (!handle) return;
+    try {
+      void Promise.resolve(handle.dispose()).catch(() => {});
+    } catch {
+      // Ignore synchronous dispose failures during teardown or replacement.
+    }
+  }
+  function scheduleReconnect() {
+    if (!active) return;
+    reconnectQueued = true;
+    if (!connecting) void drainConnects();
+  }
+  async function drainConnects() {
+    if (connecting) return;
+    connecting = true;
+    try {
+      while (active && reconnectQueued) {
+        reconnectQueued = false;
+        const isReconnect = hasConnectedOnce;
+        hasConnectedOnce = true;
+        const attemptGen = ++generation;
+        revision = -1;
+        const attemptStartedAt = Date.now();
+        let invalidated = false;
+        try {
+          const watch = await transport.watch<WorktreeEmpty, WorktreeList>({
+            domain, method: methods.watch.method, scope, params: {},
+            onDelta: next => {
+              if (!active || attemptGen !== generation) return;
+              consecutiveInvalidations = 0;
+              accept(attemptGen, next);
+              if (next.worktrees.some(item => item.setupState === "failed")) {
+                void refresh(attemptGen).catch(() => {});
+              }
+            },
+            onInvalidate: () => {
+              if (!active || invalidated || attemptGen !== generation) return;
+              invalidated = true;
+              generation++;
+              const stale = sub;
+              sub = undefined;
+              disposeHandle(stale);
+              const rapid = Date.now() - attemptStartedAt < RAPID_INVALIDATION_WINDOW_MS;
+              consecutiveInvalidations = rapid ? consecutiveInvalidations + 1 : 1;
+              if (consecutiveInvalidations > MAX_CONSECUTIVE_WATCH_INVALIDATIONS) {
+                reconnectQueued = false;
+                revision = -1;
+                void refresh(generation).catch(() => {});
+                return;
+              }
+              scheduleReconnect();
+            },
+          });
+          if (!active || invalidated || attemptGen !== generation) {
+            disposeHandle(watch);
+            continue;
+          }
+          sub = watch;
+          accept(attemptGen, watch.snapshot);
+          if (isReconnect) void refresh(attemptGen).catch(() => {});
+        } catch {
+          const stale = sub;
+          sub = undefined;
+          disposeHandle(stale);
+          if (!active || attemptGen !== generation) continue;
+          reconnectQueued = false;
+          await refresh(attemptGen).catch(() => {});
+        }
+      }
+    } finally {
+      connecting = false;
+      if (active && reconnectQueued) void drainConnects();
+    }
+  }
+  scheduleReconnect();
+  return {
+    dispose() {
+      active = false;
+      generation++;
+      reconnectQueued = false;
+      const current = sub;
+      sub = undefined;
+      disposeHandle(current);
+    },
+  };
+}

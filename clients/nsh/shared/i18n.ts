@@ -4,6 +4,11 @@ import type { SettingsLocale } from "../components/settings-kit/types";
 // NSH 的主窗与设置窗共享同一个运行时。英文原文即键，中文逐项配对。
 export const uiLocale = signal<SettingsLocale>("en");
 const zhCN = {
+  "Isolated worktree": "独立工作树",
+  "Review & land": "审查并合入",
+  "Setup failed": "初始化失败",
+  "Merged": "已合并",
+  "Pushed": "已推送",
   "Confirm discard": "确认放弃",
   "Permanently discard these files": "永久放弃这些文件",
   "Discard this worktree and keep its history?": "放弃此工作树并保留会话历史？",

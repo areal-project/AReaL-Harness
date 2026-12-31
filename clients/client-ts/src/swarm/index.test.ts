@@ -1,7 +1,10 @@
 import {
+  defaultMemberWorkspaceMode,
   destination,
+  matchMemberWorktree,
   swarmAccess,
   swarmSession,
+  swarmWorktreeBadge,
   switchGeneration,
   threadDrafts,
   type Method,
@@ -246,3 +249,74 @@ equal(
   [true, true, false, true],
 );
 equal(swarmAccess({ ...hello, negotiatedCapabilities: [] })("swarm.read"), false);
+
+// Worktree workspace mode defaults, matching, and status badge helpers.
+equal(defaultMemberWorkspaceMode(true), "inherit");
+equal(defaultMemberWorkspaceMode(false), "worktree");
+
+const trees = [
+  { worktreeId: "wt-1", executionProjectId: "exec-1", threadId: "thread-1", branchName: "wt-111122223333" },
+  { worktreeId: "wt-2", executionProjectId: "exec-2", threadId: "thread-2", branchName: "wt-444455556666" },
+  { worktreeId: "wt-3", executionProjectId: "exec-2", threadId: "thread-3", branchName: "wt-777788889999" },
+  { worktreeId: "wt-4", executionProjectId: null, threadId: "thread-4", branchName: "wt-aaaabbbbcccc" },
+  { worktreeId: "wt-empty", executionProjectId: null, threadId: null, branchName: "wt-000000000000" },
+];
+equal(matchMemberWorktree(trees, { target: { executionProjectId: "exec-1", threadId: "thread-1" } })?.worktreeId, "wt-1");
+equal(matchMemberWorktree(trees, { target: { executionProjectId: "exec-1", threadId: null } })?.worktreeId, "wt-1");
+equal(matchMemberWorktree(trees, { target: { executionProjectId: "exec-2", threadId: "thread-3" } })?.worktreeId, "wt-3");
+equal(matchMemberWorktree(trees, { target: { executionProjectId: "parent", threadId: "thread-4" } })?.worktreeId, "wt-4");
+equal(matchMemberWorktree(trees, { target: { executionProjectId: null, threadId: "thread-2" } })?.worktreeId, "wt-2");
+equal(matchMemberWorktree(trees, { target: { executionProjectId: null, threadId: null } }), null);
+equal(matchMemberWorktree(trees, { target: { executionProjectId: "other", threadId: "other" } }), null);
+
+equal(swarmWorktreeBadge(null), null);
+equal(swarmWorktreeBadge({ branchName: "   " }), null);
+equal(swarmWorktreeBadge({ branchName: "wt-111122223333", lifecycleState: "active", setupState: "none", landedState: "unlanded" }), {
+  branch: "wt-111122223333",
+  tone: "muted",
+});
+equal(swarmWorktreeBadge({ branchName: "wt-111122223333", lifecycleState: "provisioning" }), {
+  branch: "wt-111122223333",
+  tone: "muted",
+  suffix: "Setting up",
+});
+equal(swarmWorktreeBadge({ branchName: "wt-111122223333", lifecycleState: "active", setupState: "running" }), {
+  branch: "wt-111122223333",
+  tone: "muted",
+  suffix: "Setting up",
+});
+equal(swarmWorktreeBadge({ branchName: "wt-111122223333", lifecycleState: "active", setupState: "failed" }), {
+  branch: "wt-111122223333",
+  tone: "warn",
+  suffix: "Setup failed",
+});
+equal(swarmWorktreeBadge({ branchName: "wt-111122223333", lifecycleState: "active", setupState: "cancelled" }), {
+  branch: "wt-111122223333",
+  tone: "warn",
+  suffix: "Setup failed",
+});
+equal(swarmWorktreeBadge({ branchName: "wt-111122223333", lifecycleState: "failed" }), {
+  branch: "wt-111122223333",
+  tone: "warn",
+  suffix: "Setup failed",
+});
+equal(swarmWorktreeBadge({ branchName: "wt-111122223333", lifecycleState: "active", setupState: "succeeded", landedState: "merged_local" }), {
+  branch: "wt-111122223333",
+  tone: "done",
+  suffix: "Merged",
+});
+equal(swarmWorktreeBadge({ branchName: "wt-111122223333", lifecycleState: "active", setupState: "none", landedState: "pushed_branch" }), {
+  branch: "wt-111122223333",
+  tone: "done",
+  suffix: "Pushed",
+});
+equal(swarmWorktreeBadge({ branchName: "wt-111122223333", lifecycleState: "active", landedState: "discarded" }), {
+  branch: "wt-111122223333",
+  tone: "muted",
+  suffix: "Archived",
+});
+equal(swarmWorktreeBadge({ branchName: "wt-111122223333", lifecycleState: "removed", landedState: "merged_local" }), {
+  branch: "wt-111122223333",
+  tone: "muted",
+  suffix: "Archived",
+});

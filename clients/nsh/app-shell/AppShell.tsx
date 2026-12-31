@@ -1,4 +1,5 @@
-import { workbench, type Workbench } from "../features/worktree/model";
+import { watchProjectWorktrees, workbench, type Workbench } from "../features/worktree/model";
+import type { WorktreeItem } from "../generated/domains/worktree";
 import { LandingBar } from "../features/worktree/WorktreeBar";
 import { NativeTrajectoryWorkspace } from "../features/trajectory/NativeTrajectoryWorkspace";
 import { createStandaloneUpdater } from "./updater";
@@ -207,7 +208,7 @@ import type { SettingsLocale } from "../components/settings-kit/types";
 import { createWorktreeController, type SettingsContext } from "../features/settings/controls";
 import { buildSettingsContext } from "../features/settings/pages/slice5aSupport";
 import { Notices, notify } from "../ui-kit/Workbench";
-import { createDesktopSwarm } from "../features/swarm/desktop";
+import { createDesktopSwarm, resolveSwarmLogicalProjectId } from "../features/swarm/desktop";
 import { SwarmHeader, Sidecar } from "../features/swarm/Sidecar";
 import { threadDrafts } from "../../client-ts/src/swarm/index.ts";
 import {
@@ -2056,6 +2057,27 @@ export function AppShell(props: AppShellProps) {
     const model = untracked(() => workbench(transport, logical, target.projectId, target.threadId));
     worktreeModel.set(model);
     cleanup(() => { model.dispose(); worktreeModel.set(undefined); });
+  });
+  const swarmWorktreeScope = computed(() =>
+    resolveSwarmLogicalProjectId(swarm.current()?.logicalProjectId, projects()),
+  );
+  const swarmWorktrees = signal<readonly WorktreeItem[]>([]);
+  effect(() => {
+    const scopeId = swarmWorktreeScope();
+    const transport = host.domainTransport;
+    if (
+      !scopeId ||
+      !transport ||
+      connectionPhase() !== "connected" ||
+      !transport.getConnectionState().domainsV1Negotiated
+    ) return;
+    const handle = untracked(() =>
+      watchProjectWorktrees(transport, scopeId, (rows) => swarmWorktrees.set(rows)),
+    );
+    cleanup(() => {
+      handle.dispose();
+      swarmWorktrees.set([]);
+    });
   });
   const hasActiveProject = computed(() => Boolean(workspaceProject()));
   const retainedOwner = signal("");
@@ -4342,7 +4364,14 @@ export function AppShell(props: AppShellProps) {
                   {() => {
                     const scope = retainedOwner();
                     if (!scope || !mountedSwarm() || !swarmAvailable()) return null;
-                    return <Sidecar swarm={swarm} collapse={closeWorkbench} />;
+                    return (
+                      <Sidecar
+                        swarm={swarm}
+                        worktrees={swarmWorktrees}
+                        onOpenMemberChanges={() => selectWorkbenchMode("changes")}
+                        collapse={closeWorkbench}
+                      />
+                    );
                   }}
                 </View>
                 {resolvedPluginSlots.rightPaneTabs.map((tab) => {

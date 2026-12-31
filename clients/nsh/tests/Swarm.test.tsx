@@ -1,5 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { localizedStatus } from "../shared/i18n";
+import { resolveSwarmLogicalProjectId } from "../features/swarm/desktop";
 import { surfacePalette } from "../ui-kit/desktopTokens";
 
 test("Swarm is absent without negotiation", async () => {
@@ -457,4 +458,104 @@ test("generation diagnostics stay out of localized notices", () => {
     for (const raw of ["Project serviceGeneration mismatch", "generation mismatch", "Creation notice"])
         for (const locale of ["en", "zh-CN"] as const)
             expect(localizedStatus("Error: " + raw, locale)).toBe(localizedStatus("RESYNC_REQUIRED", locale));
+});
+
+test("resolveSwarmLogicalProjectId normalizes nested worktree parents to root logical project", () => {
+    const projects = [
+        { projectId: "proj-root" },
+        { projectId: "proj-wt-parent", logicalProjectId: "proj-root" },
+    ];
+    expect(resolveSwarmLogicalProjectId("proj-wt-parent", projects)).toBe("proj-root");
+    expect(resolveSwarmLogicalProjectId("proj-root", projects)).toBe("proj-root");
+    expect(resolveSwarmLogicalProjectId("proj-unknown", projects)).toBe("proj-unknown");
+    expect(resolveSwarmLogicalProjectId(undefined, projects)).toBeUndefined();
+});
+
+test("Add member smart workspaceMode toggle defaults writable members to Isolated worktree and respects manual override", async () => {
+    const app = await sidecar("worktree-isolation");
+    await app.press("id:swarm.tab.Members");
+    await app.waitFor("id:swarm.addMember");
+
+    // 1. Default Read only = true -> Isolated worktree = false; toggling Read only OFF auto-checks Isolated worktree.
+    await app.press("id:swarm.addMember");
+    await app.waitFor("id:swarm.add.worktree");
+    expect(app.accessibility("id:swarm.add.readOnly")?.checked).toBe("true");
+    expect(app.accessibility("id:swarm.add.worktree")?.checked).toBe("false");
+    await app.press("id:swarm.add.readOnly");
+    await app.waitUntil(() => app.accessibility("id:swarm.add.worktree")?.checked === "true");
+    // Flipping Read only back ON while untouched flips Isolated worktree back OFF.
+    await app.press("id:swarm.add.readOnly");
+    await app.waitUntil(() => app.accessibility("id:swarm.add.worktree")?.checked === "false");
+    // Flip Read only OFF again -> auto-checks Isolated worktree -> submit sends workspaceMode: "worktree".
+    await app.press("id:swarm.add.readOnly");
+    await app.waitUntil(() => app.accessibility("id:swarm.add.worktree")?.checked === "true");
+    await app.type("label:Name", "coder1");
+    await app.type("label:Role", "Build");
+    await app.type("label:Brief", "Implement feature");
+    await app.press("id:swarm.member.start");
+    await app.waitFor("id:probe.spawns");
+    expect(app.texts("id:probe.spawns").join("\n")).toContain(
+        JSON.stringify({ name: "coder1", readOnly: false, workspaceMode: "worktree", contextMode: "fresh" }),
+    );
+
+    // 2. Re-opening resets defaults; explicitly unchecking Isolated worktree after Read only OFF submits "inherit".
+    await app.press("id:swarm.addMember");
+    await app.waitFor("id:swarm.add.worktree");
+    expect(app.accessibility("id:swarm.add.readOnly")?.checked).toBe("true");
+    expect(app.accessibility("id:swarm.add.worktree")?.checked).toBe("false");
+    await app.press("id:swarm.add.readOnly");
+    await app.waitUntil(() => app.accessibility("id:swarm.add.worktree")?.checked === "true");
+    await app.press("id:swarm.add.worktree");
+    await app.waitUntil(() => app.accessibility("id:swarm.add.worktree")?.checked === "false");
+    await app.type("label:Name", "coder2");
+    await app.type("label:Role", "Patch");
+    await app.type("label:Brief", "Edit in place");
+    await app.press("id:swarm.member.start");
+    await app.waitUntil(() => app.texts("id:probe.spawns").join("\n").includes('"coder2"'));
+    expect(app.texts("id:probe.spawns").join("\n")).toContain(
+        JSON.stringify({ name: "coder2", readOnly: false, workspaceMode: "inherit", contextMode: "fresh" }),
+    );
+});
+
+test("Worktree member cards show branch badges, suppress empty sidebar worktree rows, and Review & land opens Changes with LandingBar", async () => {
+    const app = await sidecar("worktree-isolation");
+    // Empty Swarm worktree project rows are hidden from the left sidebar while main projects remain visible.
+    const sidebarText = app.texts("id:sidebar.projects").join(" ");
+    expect(sidebarText).toContain("AReaL-Harness");
+    expect(sidebarText).not.toContain("task-builder");
+    expect(sidebarText).not.toContain("task-setup");
+
+    await app.press("id:swarm.tab.Members");
+    await app.waitFor("id:swarm.worktree.builder");
+    expect(app.texts("id:swarm.worktree.builder").join(" ")).toContain("wt-111122223333 · Merged");
+    expect(app.texts("id:swarm.worktree.setupper").join(" ")).toContain("wt-444455556666 · Setting up");
+    expect(app.count("id:swarm.worktree.coordinator")).toBe(0);
+    expect(app.count("id:swarm.worktree.reader")).toBe(0);
+
+    // Inherited member menu does not offer Review & land; worktree member menu offers both Changes and Review & land.
+    await app.press("id:swarm.menu.reader");
+    await app.waitFor("id:swarm.changes.reader");
+    expect(app.count("id:swarm.land.reader")).toBe(0);
+    await app.press("id:swarm.menu.reader");
+
+    await app.press("id:swarm.menu.builder");
+    await app.waitFor("id:swarm.land.builder");
+    expect(app.count("id:swarm.changes.builder")).toBe(1);
+    await app.press("id:swarm.land.builder");
+
+    // Review & land drills into the member and opens the right-pane Changes tab with Track A2 LandingBar.
+    await app.waitFor("id:swarm.breadcrumb");
+    expect(app.texts("id:swarm.breadcrumb").join(" ")).toContain("builder");
+    await app.waitFor("id:worktree.landing");
+    expect(app.texts("id:worktree.landing").join(" ")).toContain("wt-111122223333");
+    expect(app.accessibility("id:workbench.tab.changes")?.selected).toBe(true);
+});
+
+test("Swarm opened inside an existing worktree normalizes domain.worktree.watch scope to root logicalProjectId", async () => {
+    const app = await sidecar("nested-worktree");
+    await app.press("id:swarm.tab.Members");
+    await app.waitFor("id:swarm.worktree.builder");
+    expect(app.texts("id:swarm.worktree.builder").join(" ")).toContain("wt-111122223333 · Merged");
+    expect(app.texts("id:probe.watchScopes").join(",")).toContain("proj-areal");
+    expect(app.count("id:swarm.worktree.reader")).toBe(0);
 });

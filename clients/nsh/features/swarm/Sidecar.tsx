@@ -4,6 +4,7 @@ import { Icon } from "nsh-icon";
 import {
     Ellipsis,
     FileDiff,
+    GitBranch,
     Hash,
     MessageSquare,
     Play,
@@ -30,8 +31,14 @@ import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { iconClassFor } from "../../ui-kit/design";
 import { SurfaceButton } from "../../ui-kit/SurfacePrimitives";
 import { tr, uiLocale } from "../../shared/i18n";
-import { destination } from "../../../client-ts/src/swarm/index.ts";
+import {
+    defaultMemberWorkspaceMode,
+    destination,
+    matchMemberWorktree,
+    swarmWorktreeBadge,
+} from "../../../client-ts/src/swarm/index.ts";
 import type { SwarmMember, SwarmModel, SwarmSnapshot } from "../../../client-ts/generated/host-protocol.ts";
+import type { WorktreeItem } from "../../generated/domains/worktree";
 import { Graph } from "./Graph";
 import type { DesktopSwarm } from "./desktop";
 import { parseSwarmPlanDisplay, type SwarmPlanTask } from "./planDisplay";
@@ -660,7 +667,30 @@ function memberStateTextClass(m: SwarmMember): string {
     return "text-[11px] text-muted-foreground shrink-0";
 }
 
-function Member(props: { swarm: DesktopSwarm; member: () => SwarmMember; quick?: boolean }) {
+function badgeSuffixLabel(suffix: string): string {
+    switch (suffix) {
+        case "Setting up":
+            return tr("Setting up");
+        case "Setup failed":
+            return tr("Setup failed");
+        case "Merged":
+            return tr("Merged");
+        case "Pushed":
+            return tr("Pushed");
+        case "Archived":
+            return tr("Archived");
+        default:
+            return suffix;
+    }
+}
+
+function Member(props: {
+    swarm: DesktopSwarm;
+    member: () => SwarmMember;
+    quick?: boolean;
+    worktrees?: () => readonly WorktreeItem[];
+    onOpenMemberChanges?: (member: SwarmMember) => void;
+}) {
     const s = props.swarm,
         m = props.member,
         id = m().memberId;
@@ -705,6 +735,28 @@ function Member(props: { swarm: DesktopSwarm; member: () => SwarmMember; quick?:
         if (m().target.readOnly) parts.push(tr("Read only"));
         return parts.join(" · ");
     };
+    const worktree = () => {
+        if (id === "coordinator") return null;
+        const rows = props.worktrees?.();
+        if (!rows?.length) return null;
+        const matched = matchMemberWorktree(rows, m());
+        if (!matched) return null;
+        const coord = s.current()?.members.find((entry) => entry.memberId === "coordinator");
+        if (
+            coord &&
+            !m().target.worktreeRef &&
+            coord.target.executionProjectId &&
+            m().target.executionProjectId === coord.target.executionProjectId &&
+            matched.threadId &&
+            m().target.threadId &&
+            matched.threadId !== m().target.threadId
+        ) {
+            return null;
+        }
+        return matched;
+    };
+    const worktreeBadge = () => swarmWorktreeBadge(worktree());
+    const hasWorktree = () => id !== "coordinator" && Boolean(m().target.worktreeRef || worktree());
     const hasControl = () =>
         Boolean(s.api()?.allows("swarm.member.control") && (m().target.bound || canRetire()));
     const canDiff = () =>
@@ -714,6 +766,15 @@ function Member(props: { swarm: DesktopSwarm; member: () => SwarmMember; quick?:
             await s.session().diff(id);
             s.wide.set(true);
         });
+    const openMemberLanding = () =>
+        void (async () => {
+            const current = m();
+            if (!destination(current)) return;
+            await s.drill(current);
+            if (!s.error() && s.member()?.memberId === current.memberId) {
+                props.onOpenMemberChanges?.(current);
+            }
+        })();
 
     return (
         <View testID={"swarm.member." + id} class="gap-1">
@@ -745,6 +806,24 @@ function Member(props: { swarm: DesktopSwarm; member: () => SwarmMember; quick?:
                             return sub ? (
                                 <Text class="text-xs text-muted-foreground truncate">{sub}</Text>
                             ) : null;
+                        }}
+                        {() => {
+                            const badge = worktreeBadge();
+                            if (!badge) return null;
+                            const suffix = badge.suffix ? badgeSuffixLabel(badge.suffix) : "";
+                            const label = suffix ? `${badge.branch} · ${suffix}` : badge.branch;
+                            return (
+                                <Text
+                                    testID={"swarm.worktree." + id}
+                                    class={
+                                        badge.tone === "warn"
+                                            ? "font-mono text-[11px] text-warning truncate"
+                                            : "font-mono text-[11px] text-muted-foreground truncate"
+                                    }
+                                >
+                                    {label}
+                                </Text>
+                            );
                         }}
                     </View>
                     <Text class={memberStateTextClass(m())}>{memberStateLabel(m())}</Text>
@@ -794,6 +873,22 @@ function Member(props: { swarm: DesktopSwarm; member: () => SwarmMember; quick?:
                         />
                         {tr("Changes")}
                     </DropdownMenuItem>
+                    {() =>
+                        hasWorktree() ? (
+                            <DropdownMenuItem
+                                testID={"swarm.land." + id}
+                                disabled={!destination(m()) || s.busy()}
+                                onSelect={openMemberLanding}
+                            >
+                                <Icon
+                                    icon={GitBranch}
+                                    size={14}
+                                    class={iconClassFor(colorScheme(), "default")}
+                                />
+                                {tr("Review & land")}
+                            </DropdownMenuItem>
+                        ) : null
+                    }
                     {() =>
                         hasControl() && m().target.bound ? (
                             <DropdownMenuItem
@@ -912,14 +1007,29 @@ function Member(props: { swarm: DesktopSwarm; member: () => SwarmMember; quick?:
     );
 }
 
-function Members(props: { swarm: DesktopSwarm }) {
+function Members(props: {
+    swarm: DesktopSwarm;
+    worktrees?: () => readonly WorktreeItem[];
+    onOpenMemberChanges?: (member: SwarmMember) => void;
+}) {
     const s = props.swarm;
     const name = signal(""),
         role = signal(""),
         brief = signal(""),
         readOnly = signal(true),
+        workspaceMode = signal<"inherit" | "worktree">(defaultMemberWorkspaceMode(true)),
+        workspaceTouched = signal(false),
         showRetired = signal(false),
         adding = signal(false);
+    const resetForm = () => {
+        adding.set(false);
+        name.set("");
+        role.set("");
+        brief.set("");
+        readOnly.set(true);
+        workspaceMode.set(defaultMemberWorkspaceMode(true));
+        workspaceTouched.set(false);
+    };
     const retired = () => s.current()?.members.filter((m) => m.state === "retired") ?? [];
     return (
         <View testID="swarm.members" class="gap-1.5 pt-2">
@@ -931,7 +1041,10 @@ function Members(props: { swarm: DesktopSwarm }) {
                         variant="outline"
                         selected={adding()}
                         disabled={!s.canWrite()}
-                        onPress={() => adding.set(!adding())}
+                        onPress={() => {
+                            if (adding()) resetForm();
+                            else adding.set(true);
+                        }}
                     >
                         <Icon icon={Plus} size={12} class={iconClassFor(colorScheme(), "default")} />
                         {tr("Add member")}
@@ -969,11 +1082,32 @@ function Members(props: { swarm: DesktopSwarm }) {
                             accessibilityLabel={tr("Brief")}
                             onChange={(e) => brief.set(e.value)}
                         />
-                        <Checkbox checked={readOnly()} onChange={(e) => readOnly.set(e.checked)}>
+                        <Checkbox
+                            testID="swarm.add.readOnly"
+                            accessibilityLabel={tr("Read only")}
+                            checked={readOnly()}
+                            onChange={(e) => {
+                                readOnly.set(e.checked);
+                                if (!workspaceTouched()) {
+                                    workspaceMode.set(defaultMemberWorkspaceMode(e.checked));
+                                }
+                            }}
+                        >
                             {tr("Read only")}
                         </Checkbox>
+                        <Checkbox
+                            testID="swarm.add.worktree"
+                            accessibilityLabel={tr("Isolated worktree")}
+                            checked={workspaceMode() === "worktree"}
+                            onChange={(e) => {
+                                workspaceTouched.set(true);
+                                workspaceMode.set(e.checked ? "worktree" : "inherit");
+                            }}
+                        >
+                            {tr("Isolated worktree")}
+                        </Checkbox>
                         <View class="flex-row justify-end items-center gap-1.5 pt-0.5">
-                            <LongbridgeButton size="xs" variant="ghost" onPress={() => adding.set(false)}>
+                            <LongbridgeButton size="xs" variant="ghost" onPress={resetForm}>
                                 {tr("Cancel")}
                             </LongbridgeButton>
                             <LongbridgeButton
@@ -989,13 +1123,10 @@ function Members(props: { swarm: DesktopSwarm }) {
                                             role: role().trim(),
                                             brief: brief().trim(),
                                             readOnly: readOnly(),
-                                            workspaceMode: "inherit",
+                                            workspaceMode: workspaceMode(),
                                             contextMode: "fresh",
                                         });
-                                        adding.set(false);
-                                        name.set("");
-                                        role.set("");
-                                        brief.set("");
+                                        resetForm();
                                     })
                                 }
                             >
@@ -1006,7 +1137,14 @@ function Members(props: { swarm: DesktopSwarm }) {
                 ) : null
             }
             <Each of={s.current()?.members.filter((m) => m.state !== "retired")} key={(m) => m.memberId}>
-                {(member) => <Member swarm={s} member={member} />}
+                {(member) => (
+                    <Member
+                        swarm={s}
+                        member={member}
+                        worktrees={props.worktrees}
+                        onOpenMemberChanges={props.onOpenMemberChanges}
+                    />
+                )}
             </Each>
             {() =>
                 retired().length ? (
@@ -1019,7 +1157,14 @@ function Members(props: { swarm: DesktopSwarm }) {
                 ) : null
             }
             <Each of={showRetired() ? retired() : []} key={(m) => m.memberId}>
-                {(member) => <Member swarm={s} member={member} />}
+                {(member) => (
+                    <Member
+                        swarm={s}
+                        member={member}
+                        worktrees={props.worktrees}
+                        onOpenMemberChanges={props.onOpenMemberChanges}
+                    />
+                )}
             </Each>
         </View>
     );
@@ -1064,7 +1209,12 @@ function Changes(props: { swarm: DesktopSwarm }) {
     );
 }
 
-export function Sidecar(props: { swarm: DesktopSwarm; collapse: () => void }) {
+export function Sidecar(props: {
+    swarm: DesktopSwarm;
+    collapse: () => void;
+    worktrees?: () => readonly WorktreeItem[];
+    onOpenMemberChanges?: (member: SwarmMember) => void;
+}) {
     const s = props.swarm,
         id = signal("");
     const boardCount = () => s.current()?.boardSeq ?? 0;
@@ -1216,9 +1366,24 @@ export function Sidecar(props: { swarm: DesktopSwarm; collapse: () => void }) {
                                 ) : s.tab() === "Board" ? (
                                     <Board swarm={s} />
                                 ) : s.tab() === "Graph" ? (
-                                    <Graph swarm={s} card={member => <Member swarm={s} member={member} quick />} />
+                                    <Graph
+                                        swarm={s}
+                                        card={(member) => (
+                                            <Member
+                                                swarm={s}
+                                                member={member}
+                                                quick
+                                                worktrees={props.worktrees}
+                                                onOpenMemberChanges={props.onOpenMemberChanges}
+                                            />
+                                        )}
+                                    />
                                 ) : (
-                                    <Members swarm={s} />
+                                    <Members
+                                        swarm={s}
+                                        worktrees={props.worktrees}
+                                        onOpenMemberChanges={props.onOpenMemberChanges}
+                                    />
                                 )
                             }
                         </Scroll>

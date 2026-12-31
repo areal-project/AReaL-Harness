@@ -1,4 +1,4 @@
-import { mount, signal, Storage } from "nsh";
+import { mount, signal, Storage, Text } from "nsh";
 import { SurfaceButton } from "../../ui-kit/SurfacePrimitives";
 import { Window } from "nsh/desktop";
 import { AppShell } from "../../app-shell/AppShell";
@@ -6,6 +6,8 @@ import { notify } from "../../ui-kit/Workbench";
 import { makeComposerCatalog } from "./composerFixtures";
 import { createProductionAdapter } from "./ProductionMatrixApp";
 import type { OpenSessionResult } from "../../features/chat/types";
+import type { DomainTransport } from "../../shared/domainTransport";
+import type { WorktreeItem } from "../../generated/domains/worktree";
 import type { SwarmSnapshot, SwarmTarget, SwarmMessage, RemoteCommandResult } from "../../../client-ts/generated/host-protocol.ts";
 import type {
     SwarmTransport,
@@ -169,6 +171,59 @@ function prepare(scene: string | null) {
         reader.target = { ...reader.target, bound: false, threadId: undefined, serviceGeneration: undefined };
         snapshot.members.push({ ...reader, memberId: "pending", state: "starting" });
     }
+    if (scene === "worktree-isolation" || scene === "nested-worktree") {
+        snapshot.openAsks = [];
+        snapshot.members[0].state = "waiting";
+        if (scene === "nested-worktree") {
+            snapshot.logicalProjectId = "project-parent-wt";
+            snapshot.members[0].target = {
+                ...target,
+                logicalProjectId: "project-parent-wt",
+                executionProjectId: "project-parent-wt",
+                serviceGeneration: "svc-parent-wt",
+            };
+            reader.target = {
+                ...reader.target,
+                logicalProjectId: "project-parent-wt",
+                executionProjectId: "project-parent-wt",
+                serviceGeneration: "svc-parent-wt",
+            };
+        }
+        snapshot.members.push(
+            {
+                memberId: "builder",
+                role: "Implement API",
+                runtimeKind: "areal-native",
+                state: "waiting",
+                target: {
+                    ...target,
+                    executionProjectId: "project-worktree-builder",
+                    threadId: "thread-builder",
+                    serviceGeneration: "svc-wt-1",
+                    worktreeRef: "req-builder",
+                    readOnly: false,
+                    writable: true,
+                },
+                effectiveModel: { providerId: "local", modelId: "coder" },
+            },
+            {
+                memberId: "setupper",
+                role: "Setup deps",
+                runtimeKind: "areal-native",
+                state: "starting",
+                target: {
+                    ...target,
+                    executionProjectId: "project-worktree-setup",
+                    threadId: "thread-setup",
+                    serviceGeneration: "svc-wt-2",
+                    worktreeRef: "req-setup",
+                    readOnly: false,
+                    writable: true,
+                },
+                effectiveModel: { providerId: "local", modelId: "coder" },
+            },
+        );
+    }
     if (scene === "worktree" || scene === "ungrouped") {
         reader.target.threadId = "thread-unlisted";
         if (scene === "worktree") {
@@ -187,9 +242,142 @@ let releaseRead: (() => void) | undefined;
 let eventSeq = 0;
 let push: (event: Push) => void;
 let live: OpenSessionResult["identity"] | undefined;
+let resolvedScene: string | null = null;
 const pendingMember = signal(false);
 const reads = signal<string[]>([]);
+const spawnLog = signal<string[]>([]);
+const watchScopes = signal<string[]>([]);
 let releaseMember: () => void;
+const worktreeItems: WorktreeItem[] = [
+    {
+        worktreeId: "wt-builder",
+        branchName: "wt-111122223333",
+        baseRef: "refs/heads/main",
+        baseCommit: "base-1",
+        executionProjectId: "project-worktree-builder",
+        threadId: "thread-builder",
+        setupState: "succeeded",
+        setupOutputTail: null,
+        queued: false,
+        lifecycleState: "active",
+        landedState: "merged_local",
+        landedSourceHead: "head-1",
+        continuedFrom: null,
+    },
+    {
+        worktreeId: "wt-setup",
+        branchName: "wt-444455556666",
+        baseRef: "refs/heads/main",
+        baseCommit: "base-1",
+        executionProjectId: "project-worktree-setup",
+        threadId: "thread-setup",
+        setupState: "running",
+        setupOutputTail: null,
+        queued: true,
+        lifecycleState: "active",
+        landedState: "unlanded",
+        landedSourceHead: null,
+        continuedFrom: null,
+    },
+];
+const baseAuthorityFn = host.authority;
+host.authority = () => {
+    const auth = baseAuthorityFn?.();
+    if (!auth) return auth;
+    if (resolvedScene === "worktree-isolation" || resolvedScene === "nested-worktree") {
+        return { ...auth, nativeDesktop: true };
+    }
+    return auth;
+};
+const baseSubscribeShell = host.subscribeShell;
+host.subscribeShell = async (listener) => {
+    resolvedScene = await scenario;
+    if (resolvedScene === "worktree-isolation" || resolvedScene === "nested-worktree") {
+        host.domainTransport = {
+            getConnectionState: () => ({ domainsV1Negotiated: true }),
+            watch: async ({ method, scope }: { method: string; scope: { kind: string; projectId?: string } }) => {
+                if (method === "domain.worktree.watch" && scope.projectId) {
+                    watchScopes.update((prev) => [...prev, scope.projectId!]);
+                }
+                const matching = scope.projectId === "proj-areal" ? worktreeItems : [];
+                return {
+                    snapshot: { revision: 1, worktrees: matching },
+                    dispose: async () => {},
+                };
+            },
+            call: async ({ method, scope }: { method: string; scope: { kind: string; projectId?: string } }) => {
+                if (method === "domain.worktree.list") {
+                    const matching = scope.projectId === "proj-areal" ? worktreeItems : [];
+                    return { revision: 1, worktrees: matching };
+                }
+                if (method === "domain.worktree.options") {
+                    return { defaultBranch: "main", branches: ["main"], environments: [] };
+                }
+                if (method === "domain.worktree.diff") {
+                    return {
+                        headCommit: "head-1",
+                        safeDiff: "",
+                        patchBytes: null,
+                        untracked: [],
+                        dirty: false,
+                        precheck: "ready",
+                    };
+                }
+                return {};
+            },
+            mutate: async () => ({ worktreeId: "wt-builder", status: "merged_local", unsnapshottable: [] }),
+        } as unknown as DomainTransport;
+    }
+    return baseSubscribeShell((frame) => {
+        if (
+            frame.snapshot &&
+            (resolvedScene === "worktree-isolation" || resolvedScene === "nested-worktree")
+        ) {
+            const extra = [
+                {
+                    projectId: "project-worktree-builder",
+                    logicalProjectId: "proj-areal",
+                    name: "task-builder",
+                    serviceGeneration: "svc-wt-1",
+                    summaries: { items: [] },
+                },
+                {
+                    projectId: "project-worktree-setup",
+                    logicalProjectId: "proj-areal",
+                    name: "task-setup",
+                    serviceGeneration: "svc-wt-2",
+                    summaries: { items: [] },
+                },
+            ];
+            const baseProjects = Array.isArray(frame.snapshot.projects) ? frame.snapshot.projects : [];
+            const projects =
+                resolvedScene === "nested-worktree"
+                    ? [
+                          {
+                              projectId: "project-parent-wt",
+                              logicalProjectId: "proj-areal",
+                              name: "wt-parent",
+                              serviceGeneration: "svc-parent-wt",
+                              summaries: {
+                                  items: [{ id: "thread-chrome", name: "Parent worktree chat", updatedAt: 5000 }],
+                              },
+                          },
+                          ...baseProjects,
+                          ...extra,
+                      ]
+                    : [...baseProjects, ...extra];
+            listener({
+                ...frame,
+                snapshot: {
+                    ...frame.snapshot,
+                    projects,
+                },
+            });
+            return;
+        }
+        listener(frame);
+    });
+};
 const request = host.request!.bind(host);
 host.request = async <T,>(method: string, params?: Record<string, unknown>) => {
     const req = params?.request as { operation?: string; threadId?: string };
@@ -206,7 +394,12 @@ host.request = async <T,>(method: string, params?: Record<string, unknown>) => {
 };
 const open = host.openThread;
 let staleOpens = 0;
-host.liveServiceGeneration = () => "svc-1";
+host.liveServiceGeneration = (projectId?: string) => {
+    if (projectId === "project-worktree-builder") return "svc-wt-1";
+    if (projectId === "project-worktree-setup") return "svc-wt-2";
+    if (projectId === "project-parent-wt") return "svc-parent-wt";
+    return "svc-1";
+};
 host.refreshShell = async () => {};
 host.openThread = async (...args) => {
     const activeScene = await scenario;
@@ -218,6 +411,9 @@ host.openThread = async (...args) => {
         pendingMember.set(false);
     }
     const result = await open(...args);
+    if (args[0] === "project-worktree-builder") result.identity.serviceGeneration = "svc-wt-1";
+    if (args[0] === "project-worktree-setup") result.identity.serviceGeneration = "svc-wt-2";
+    if (args[0] === "project-parent-wt") result.identity.serviceGeneration = "svc-parent-wt";
     if (activeScene === "explorer" || activeScene === "geometry") {
         const thread = result.snapshot.thread as { turns: unknown[] };
         thread.turns = [{ id: "first", status: "completed", items: [
@@ -522,6 +718,45 @@ const transport: SwarmTransport = {
                 });
                 return snapshot as Result<M>;
             }
+            case "swarm.member.spawn": {
+                if (!("name" in params)) throw Error("missing member spawn params");
+                spawnLog.update((prev) => [
+                    ...prev,
+                    JSON.stringify({
+                        name: params.name,
+                        readOnly: params.readOnly,
+                        workspaceMode: params.workspaceMode,
+                        contextMode: params.contextMode,
+                    }),
+                ]);
+                const spawned = {
+                    memberId: params.name,
+                    role: params.role,
+                    runtimeKind: "areal-native" as const,
+                    state: "waiting" as const,
+                    target: {
+                        ...target,
+                        executionProjectId:
+                            params.workspaceMode === "worktree"
+                                ? "project-wt-" + params.name
+                                : target.executionProjectId,
+                        threadId: "thread-" + params.name,
+                        readOnly: params.readOnly,
+                        writable: !params.readOnly,
+                        ...(params.workspaceMode === "worktree" && { worktreeRef: "req-" + params.name }),
+                    },
+                };
+                snapshot.members.push(spawned);
+                push({
+                    event: "swarm.member.stateChanged",
+                    subscriptionId: "test",
+                    hostGeneration: "gen-prod-1",
+                    swarmId: "audit",
+                    eventSeq: ++eventSeq,
+                    ...spawned,
+                });
+                return spawned as Result<M>;
+            }
             case "swarm.unsubscribe":
                 return { closed: true } as Result<M>;
             default:
@@ -535,6 +770,12 @@ mount(() => (
         {() => pendingMember() || reads().length ? (
             <SurfaceButton testID="probe.release" label={"Member reads: " + reads().join(",")}
                 onPress={() => releaseMember()} />
+        ) : null}
+        {() => spawnLog().length ? (
+            <Text testID="probe.spawns">{spawnLog().join("\n")}</Text>
+        ) : null}
+        {() => watchScopes().length ? (
+            <Text testID="probe.watchScopes">{watchScopes().join(",")}</Text>
         ) : null}
         <AppShell adapter={host} demo={false} />
     </Window>
