@@ -3117,6 +3117,9 @@ impl Session {
                             }
                         };
                         let ctx = DomainExecutionContext {
+                            schedules: self.host.as_ref(),
+                            command_id: resolved.command_id.as_deref(),
+                            canonical_scope: &fence.canonical_scope_key(),
                             store,
                             watches: &self.host.gateway.domains.watches,
                             host_id: &self.host.identity.host_id,
@@ -3218,6 +3221,9 @@ impl Session {
                             }
                         };
                         let ctx = DomainExecutionContext {
+                            schedules: self.host.as_ref(),
+                            command_id: resolved.command_id.as_deref(),
+                            canonical_scope: &fence.canonical_scope_key(),
                             store,
                             watches: &self.host.gateway.domains.watches,
                             host_id: &self.host.identity.host_id,
@@ -3478,6 +3484,9 @@ impl Session {
                             }
                         };
                         let ctx = DomainExecutionContext {
+                            schedules: self.host.as_ref(),
+                            command_id: Some(&command_id),
+                            canonical_scope: &fence.canonical_scope_key(),
                             store,
                             watches: &self.host.gateway.domains.watches,
                             host_id: &self.host.identity.host_id,
