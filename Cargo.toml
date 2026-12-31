@@ -1,5 +1,5 @@
 [workspace]
-members = ["core/host", "core/http", "core/plugins", "core/mcp", "core/config", "core/protocol", "core/host-protocol", "core/engine", "core/app-server", "core/server", "core/trajectory", "core/service-host", "core/local-service", "clients/client-core", "clients/client-transport", "clients/tui", "clients/cli",
+members = ["core/host", "core/http", "core/plugins", "core/mcp", "core/config", "core/protocol", "core/host-protocol", "core/engine", "core/app-server", "core/server", "core/trajectory", "core/service-host", "core/local-service", "clients/client-transport", "clients/tui", "clients/cli",
     "runtime/protocol", "runtime/host-tools", "runtime/client", "runtime/supervisor", "runtime/exec-native", "runtime/daemon", "runtime/fs-helper"]
 resolver = "2"
 
