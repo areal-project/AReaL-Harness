@@ -368,7 +368,8 @@ if [[ "$#" == 2 && "$1" == test && "$2" == . ]]; then
   fi
   shopt -s nullglob
   nsh test *.test.ts *.test.tsx tests/*.test.ts tests/*.test.tsx
-  mkdir -p .nsh/visual/item204-{s1,s2,s3,s4,s5a,s5b}-capture
+  mkdir -p .nsh/visual/item204-{s1,s2,s3,s4,s5a,s5b}-capture \
+    .nsh/visual/item375-after-screenshots .nsh/visual/item376-1a-3a
   nsh test --target macos --headless tests/visual/*Visual.test.tsx
   exec bash verification/visual.sh
 fi

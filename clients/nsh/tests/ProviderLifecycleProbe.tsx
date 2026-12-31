@@ -19,13 +19,17 @@ let holdProjectModels = false;
 let releaseProjectModels: (() => void) | undefined;
 let holdShellRefresh = false;
 let releaseShellRefresh: (() => void) | undefined;
-fixture.host.workbenchRead = async <T,>(...args: Parameters<typeof read>) => {
-  if (args[0] === "project.models" && holdProjectModels) {
+const composerModels = fixture.host.composerModels!;
+fixture.host.composerModels = async (...args) => {
+  if (holdProjectModels) {
     holdProjectModels = false;
     projectModelsHeld.set("project-models-held");
     await new Promise<void>(resolve => { releaseProjectModels = resolve; });
     projectModelsHeld.set("project-models-released");
   }
+  return composerModels(...args);
+};
+fixture.host.workbenchRead = async <T,>(...args: Parameters<typeof read>) => {
   const result = await read<T>(...args);
   if (args[0] === "providers.read") {
     const status = result as WorkbenchProviderStatus;

@@ -314,7 +314,8 @@ test("production prod-empty-light", async () => {
 
 for (const [locale, colorScheme, scenario] of [
   ["en", "light", "empty"],
-  ["zh-CN", "dark", "catalogFail"],
+  // Collapsing the sidebar may remount the composer. Keep the offline state for the capture.
+  ["zh-CN", "dark", "catalogAlwaysFail"],
 ] as const) {
   test("production projectless catalog " + locale, async () => {
     const app = await open(visualEntry("../ParityLoop2Probe.tsx"), {
@@ -893,7 +894,11 @@ test("production prod-combined-side-terminal-light", async () => {
   // 验证生产模式发送真实回执（带 UUID turnId）时不泄露原始 UUID，且不在输入框上方滞留原始 "Accepted" 内部状态。
   await app.type("id:composer.input", "Confirm clean accepted status");
   await app.press("id:composer.send");
-  await app.waitUntil(() => !app.texts().some((t) => t.includes("Confirm clean accepted status")));
+  // An accepted turn keeps its optimistic bubble until the stream supplies the canonical row.
+  await app.waitUntil(() => app.value("id:composer.input") === "" && !app.count("id:composer.localRows"));
+  expect(app.value("id:composer.input")).toBe("");
+  expect(app.count("id:composer.localRows")).toBe(0);
+  expect(app.texts().filter((t) => t === "Confirm clean accepted status").length).toBe(1);
   const afterSendTexts = app.texts();
   assertNoDebugLeak(afterSendTexts, name + ":after-send");
   expect(afterSendTexts.some((t) => t.includes("15650dc3-f533-4df6-8460-0123de9cca1e"))).toBe(
@@ -919,7 +924,7 @@ for (const theme of ["light", "dark"] as const) {
     await app.waitFor("id:gallery.task.paused");
     const pausedFrame = app.layout("id:gallery.task.paused")!;
     expect(pausedFrame.hidden).toBe(false);
-    expect(pausedFrame.y + pausedFrame.height <= 900).toBe(true);
+    expect(pausedFrame.y + pausedFrame.height).toBeLessThanOrEqual(900);
     assertNoDebugLeak(app.texts(), name);
     await app.screenshot(".nsh/visual/capture/" + name + ".png");
   });

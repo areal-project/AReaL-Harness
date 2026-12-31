@@ -41,7 +41,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         const permission = app.layout("id:composer.permissionMenu")!;
         const model = app.layout("id:composer.modelMenu")!;
         if (!expanded) await app.screenshot(".nsh/visual/840-" + mode + "-" + colorScheme + ".png");
-        expect(app.layout("id:inspector.root")!.width).toBe(260);
+        expect(app.layout("id:inspector.root")!.width).toBe(316);
         expect(permission.hidden || permission.clipped || model.hidden || model.clipped).toBe(false);
         expect(permission.x + permission.width + 6).toBeLessThanOrEqual(model.x);
         expect(permission.width).toBeGreaterThanOrEqual(120);
@@ -50,6 +50,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       }
       await app.press("id:workbench.expand");
     }
+    // At 1044pt the sidebar returns beside 524pt of chat and a minimum-width inspector.
+    await app.setViewport(1044, 800);
+    await app.waitUntil(() => app.layout("id:sidebar.root")?.width === 260);
+    expect(app.layout("id:inspector.root")!.width).toBe(260);
   });
 }
 
@@ -58,6 +62,10 @@ test("desktop Explorer keeps the default and expanded widths", async () => {
   await app.waitFor("id:chat.turn/turn-1/a1");
   await app.press("id:workbench.toggle");
   await app.waitFor("id:files.pane");
+  expect(app.layout("id:sidebar.root")!.width).toBe(260);
+  expect(app.layout("id:inspector.root")!.width).toBe(496);
+  await app.press("id:sidebar.collapse");
+  await app.waitFor("id:sidebar.expand");
   expect(app.layout("id:inspector.root")!.width).toBe(620);
   await app.drag("label:Resize file explorer", { x: 250 });
   expect(app.layout("id:files.explorerPanel")!.width).toBe(280);
@@ -68,3 +76,21 @@ test("desktop Explorer keeps the default and expanded widths", async () => {
   expect(app.layout("id:inspector.root")!.width).toBe(820);
   expect(app.layout("id:files.previewPanel")!.width).toBeGreaterThanOrEqual(320);
 });
+
+for (const colorScheme of ["dark", "light"] as const) {
+  test("Native title bar clears the traffic lights once · " + colorScheme, async () => {
+    const app = await open("./ProdChatApp.tsx", { width: 1280, height: 800, colorScheme });
+    await app.waitFor("id:chat.turn/turn-1/a1");
+    const checkInset = (id: string) => {
+      const x = app.layout(id)!.x;
+      expect(x).toBeGreaterThanOrEqual(88);
+      expect(x).toBeLessThanOrEqual(108);
+    };
+    checkInset("id:sidebar.collapse");
+    await app.screenshot(".nsh/visual/titlebar-" + colorScheme + ".png");
+    await app.press("id:sidebar.collapse");
+    await app.waitFor("id:sidebar.expand");
+    checkInset("id:sidebar.expand");
+    await app.screenshot(".nsh/visual/titlebar-collapsed-" + colorScheme + ".png");
+  });
+}

@@ -226,13 +226,21 @@ test("Save & Test runs save then probe in 1 click when connection editor is dirt
   await app.waitFor(id("configure"));
   await app.press(id("configure"));
   await app.waitFor(id("editor.name"));
+  const url = id("editor.baseUrl");
+  await app.clear(url);
+  await app.type(url, "https://example.test/v1");
   await app.type(id("editor.name"), " Pro");
+  await app.type(id("editor.apiKey"), "replacement");
+  expect(app.value(url)).toBe("https://example.test/v1");
+  expect(app.value(id("editor.name"))).toContain(" Pro");
   await app.waitFor(id("dirtyBadge"));
   expect(app.texts(id("probe")).join(" ")).toContain("Save & Test");
   expect(app.accessibility(id("probe"))?.disabled).toBe(false);
   await app.press(id("probe"));
   await app.waitFor(id("probeResult"));
   expect(app.texts()).toContain("ops save probe");
+  expect(app.value(id("editor.apiKey"))).toBe("");
+  expect(app.count(id("keyPreview"))).toBe(0);
 });
 
 test("R2 ChatGPT subscriptions row uses the OpenAI image", async () => {
@@ -277,6 +285,9 @@ test("delayed refresh after instant model toggle preserves replacement API key a
   await app.waitUntil(() => !app.accessibility(id("saveProvider"))?.disabled);
   await app.press(id("saveProvider"));
   await app.waitFor("ops save save");
+  await app.waitUntil(() => !app.count(id("dirtyBadge")));
+  expect(app.texts()).toContain("ops save save");
+  expect(app.value(id("editor.apiKey"))).toBe("");
 });
 
 test("Save & Test cancels probe when switching provider while save refresh is in-flight", async () => {

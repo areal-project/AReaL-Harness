@@ -187,7 +187,10 @@ function mountApp() {
         return { taskId: p.taskId, revision: p.expectedRevision + 1, status: "completed" } as never;
       }
       if (method === "schedules.create") {
-        const p = params as { requestId: string; projectId?: string };
+        const p = params as { requestId: string; projectId?: string; objective: string };
+        if (scenario() === "empty") {
+          records = [{ ...makeAuditRecords()[2], taskId: "task-created-99", objective: p.objective }];
+        }
         bumpStat({ createCalls: stats().createCalls + 1, createdProject: p.projectId, createId: p.requestId });
         if (scenario() === "alias" && p.projectId === "canonical") {
           records = [{ ...records[0], taskId: "task-created-99", projectId: p.projectId }];
@@ -256,6 +259,8 @@ function mountApp() {
     scenario.set(mode);
     if (mode === "with-global-and-running") {
       records = [...makeAuditRecords(), makeGlobalTaskWithRun(), makeActiveRunningTask()];
+    } else if (mode === "empty") {
+      records = [];
     } else if (mode === "long-title") {
       records[0].title = "a".repeat(68);
     } else if (mode === "conflict") {

@@ -41,12 +41,12 @@ test("headless layerStack enforces LIFO Escape, non-dismissible blocking, outsid
   expect(stack.dismissTop("escape-key")).toBe(true);
   expect(stack.size()).toBe(0);
   expect(events).toEqual([
-    "focus:dialog",
     "dismiss:dialog:escape-key",
-    "focus:menu",
+    "focus:dialog",
     "dismiss:menu:outside-press",
-    "focus:popover",
+    "focus:menu",
     "dismiss:popover:escape-key",
+    "focus:popover",
   ]);
 });
 
