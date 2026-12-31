@@ -99596,6 +99596,28 @@
         "goalId": {
           "type": "string"
         },
+        "report": {
+          "additionalProperties": false,
+          "properties": {
+            "next_state": {},
+            "outcome": {
+              "enum": [
+                "no_change",
+                "progress",
+                "completed"
+              ]
+            },
+            "summary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome",
+            "summary",
+            "next_state"
+          ],
+          "type": "object"
+        },
         "state": {
           "enum": [
             "not_found",
@@ -99604,7 +99626,8 @@
             "completed",
             "failed",
             "cancelled",
-            "thread_busy"
+            "thread_busy",
+            "window_closed"
           ],
           "title": "DispatchState",
           "type": "string"
@@ -99692,6 +99715,28 @@
         "goalId": {
           "type": "string"
         },
+        "report": {
+          "additionalProperties": false,
+          "properties": {
+            "next_state": {},
+            "outcome": {
+              "enum": [
+                "no_change",
+                "progress",
+                "completed"
+              ]
+            },
+            "summary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome",
+            "summary",
+            "next_state"
+          ],
+          "type": "object"
+        },
         "state": {
           "enum": [
             "not_found",
@@ -99700,7 +99745,8 @@
             "completed",
             "failed",
             "cancelled",
-            "thread_busy"
+            "thread_busy",
+            "window_closed"
           ],
           "title": "DispatchState",
           "type": "string"
@@ -99788,6 +99834,28 @@
         "goalId": {
           "type": "string"
         },
+        "report": {
+          "additionalProperties": false,
+          "properties": {
+            "next_state": {},
+            "outcome": {
+              "enum": [
+                "no_change",
+                "progress",
+                "completed"
+              ]
+            },
+            "summary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome",
+            "summary",
+            "next_state"
+          ],
+          "type": "object"
+        },
         "state": {
           "enum": [
             "not_found",
@@ -99796,7 +99864,8 @@
             "completed",
             "failed",
             "cancelled",
-            "thread_busy"
+            "thread_busy",
+            "window_closed"
           ],
           "title": "DispatchState",
           "type": "string"

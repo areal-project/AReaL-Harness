@@ -361,6 +361,27 @@ fn schedule_connection_requires_the_original_schema() -> Result<()> {
 }
 
 #[test]
+fn coalesced_slots_use_the_latest_open_window_within_grace() -> Result<()> {
+    let (_dir, mut store) = setup()?;
+    let rule = json!({"kind":"interval","anchorAt":60,"intervalSeconds":180,
+        "activeWindow":{"timeZone":"UTC","startLocalTime":"00:01","endLocalTime":"23:59"}});
+    store.db.execute(
+        "UPDATE scheduled_tasks SET schedule_json=json_set(schedule_json,'$.rule',json(?)),
+         next_run_at_s=86280,missed_run_grace_s=300",
+        [rule.to_string()],
+    )?;
+    // Yesterday 23:58 and today 00:01 coalesce at 00:01:30.
+    let run = store.claim("t", 86_490_000, 86_490)?.unwrap();
+    let slots: (i64, i64, i64, i64) = store.db.query_row(
+        "SELECT due_first_s,due_through_s,due_count,window_closes_at_s FROM active_runs WHERE run_id=? AND status='pending'",
+        [&run], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
+    )?;
+    assert_eq!(slots, (86_280, 86_460, 2, 172_740));
+    assert!(store.dispatch(&run, 86_490_000)?.is_some());
+    Ok(())
+}
+
+#[test]
 fn pending_and_held_cannot_start_at_close() -> Result<()> {
     for held in [false, true] {
         let (_dir, mut s) = setup()?;

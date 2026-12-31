@@ -1,7 +1,7 @@
 //! Host 持锁期间的定时控制面。
 use anyhow::{Result, ensure};
 use areal_engine::schedule::{Plan, Recovery};
-use areal_protocol::{goals::GoalUsage, tasks::ScheduleV2};
+use areal_protocol::{goals::GoalUsage, schedules::ScheduleV2};
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
 };
@@ -78,17 +78,9 @@ pub(crate) enum Caller {
 }
 
 pub(crate) fn is_v1_manageable(schedule: &ScheduleV2, policy: &str, workspace: &str) -> bool {
-    use areal_protocol::tasks::ScheduleRule;
     policy == "read_only"
         && workspace == "local"
-        && matches!(
-            schedule.rule,
-            ScheduleRule::Interval {
-                active_window: None,
-                ..
-            } | ScheduleRule::Once { .. }
-                | ScheduleRule::Calendar { .. }
-        )
+        && areal_protocol::tasks::ScheduleV2::try_from(schedule.clone()).is_ok()
 }
 
 fn guard(

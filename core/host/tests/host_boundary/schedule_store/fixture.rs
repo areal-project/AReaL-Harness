@@ -1,6 +1,9 @@
 use super::{Change, ScheduleStore, Scope};
 use anyhow::Result;
-use areal_protocol::tasks::{Misfire, Overlap, ScheduleRule, ScheduleV2};
+use areal_protocol::{
+    schedules::ScheduleV2,
+    tasks::{self, Misfire, Overlap, ScheduleRule},
+};
 
 pub(super) fn scope() -> Scope<'static> {
     Scope {
@@ -12,16 +15,16 @@ pub(super) fn scope() -> Scope<'static> {
     }
 }
 fn plan() -> ScheduleV2 {
-    ScheduleV2 {
+    tasks::ScheduleV2 {
         version: 1,
         rule: ScheduleRule::Interval {
-            active_window: None,
             anchor_at: 10,
             interval_seconds: 10,
         },
         misfire: Misfire::Coalesce,
         overlap: Overlap::Skip,
     }
+    .into()
 }
 pub(super) fn create() -> Change<'static> {
     Change::Create {

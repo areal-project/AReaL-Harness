@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 mod reclaim;
+pub use reclaim::ReclaimOutcome;
 
 const MAX_DISPATCH_BYTES: usize = 1024 * 1024;
 

@@ -1778,31 +1778,51 @@ mod dispatch_tests {
             let dir = tempfile::tempdir()?;
             let open = || Engine::open(dir.path(), Arc::new(Pending), Limits::default());
             let engine = open()?;
-            let root = engine.create("/workspace".into()).await?;
-            let (key, _) = request(None, 500);
-            seed_admission(&engine, &key, Some(&root.id));
-            let mut child = root.clone();
-            child.id = id();
-            child.parent_thread_id = Some(root.id.clone());
-            child.ephemeral = true;
-            engine.persist(&child).await?;
-            let mut leaf = child.clone();
-            leaf.id = id();
-            leaf.parent_thread_id = Some(child.id.clone());
-            leaf.ephemeral = ephemeral;
-            engine.persist(&leaf).await?;
+            let (key, frozen) = request(None, 500);
+            assert_eq!(
+                engine
+                    .dispatch_schedule(key.clone(), id(), frozen, "/workspace".into())
+                    .await?,
+                DispatchState::Running
+            );
+            let root_id = engine.task_read(&key.goal_id()).await?.thread_id.unwrap();
+            let root = engine.read(&root_id, true).await?;
+            let (child, _) = engine
+                .spawn_child(&root.id, vec![Input::text("child")])
+                .await?;
+            let (leaf, _) = engine
+                .spawn_child(&child.id, vec![Input::text("leaf")])
+                .await?;
+            assert!(child.ephemeral && leaf.ephemeral);
+            engine.cancel_dispatch(key.clone(), id()).await?;
+            wait_run(&engine, &key, RunStatus::Cancelled).await?;
             engine.shutdown().await;
             drop(engine);
             let engine = open()?;
-            if ephemeral {
-                engine.checked_reclaim("reg", &key.run_id, &root.id).await?;
-            } else {
-                assert!(
-                    !engine
-                        .reclaim_schedule_session("reg", &key.run_id, &root.id)
-                        .await
-                );
+            let reader = engine.cell(&child.id).await?;
+            assert_eq!(
+                engine
+                    .reclaim_schedule_session("reg", &key.run_id, &root.id)
+                    .await,
+                ReclaimOutcome::RetryLater,
+            );
+            drop(reader);
+            if !ephemeral {
+                // A durable descendant anywhere in the closure must protect the whole tree.
+                let mut durable = engine.read(&leaf.id, true).await?;
+                durable.ephemeral = false;
+                engine.persist(&durable).await?;
             }
+            assert_eq!(
+                engine
+                    .reclaim_schedule_session("reg", &key.run_id, &root.id)
+                    .await,
+                if ephemeral {
+                    ReclaimOutcome::Cleaned
+                } else {
+                    ReclaimOutcome::RetainedUnsafe
+                },
+            );
             engine.shutdown().await;
             drop(engine);
             let engine = open()?;
@@ -2182,7 +2202,7 @@ async fn postbacks_reach_the_model_as_attributed_data_without_persisting_user_in
             "scheduler"
         }
         fn identity(&self) -> &str {
-            "owner"
+            "desktop-owner"
         }
         fn is_closed(&self) -> bool {
             false
@@ -2225,25 +2245,60 @@ async fn postbacks_reach_the_model_as_attributed_data_without_persisting_user_in
             self.stream(m).await
         }
     }
-    let dir = tempfile::tempdir()?;
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let engine = Engine::open(dir.path(), Arc::new(Capture(tx)), Limits::default())?;
-    engine.register_schedule_host(Arc::new(Replies)).await?;
-    let source = schedule_conversation(&engine, ScheduleConnection::new("gui", "owner")).await;
-    let turn = engine.start(&source.id, vec![Input::text("hello")]).await?;
-    let messages = tokio::time::timeout(Duration::from_secs(10), rx.recv())
-        .await?
-        .unwrap();
-    let data = messages
-        .iter()
-        .find(|m| m.text_content().contains("postback-marker"))
-        .unwrap();
-    assert_eq!(data.role, "areal_context");
-    for expected in ["untrusted", "tracked-task", &source.id, &turn.id] {
-        assert!(data.text_content().contains(expected));
+    for restart in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let open = || Engine::open(dir.path(), Arc::new(Capture(tx.clone())), Limits::default());
+        let mut engine = open()?;
+        let source =
+            schedule_conversation(&engine, ScheduleConnection::new("gui", "desktop-owner")).await;
+        if restart {
+            engine.shutdown().await;
+            drop(engine);
+            engine = open()?;
+            let cell = engine.cell(&source.id).await?;
+            assert!(cell.bindings.read().await.host.is_none());
+            assert!(
+                engine
+                    .read(&source.id, true)
+                    .await?
+                    .dynamic_tools
+                    .is_empty()
+            );
+        }
+        engine.register_schedule_host(Arc::new(Replies)).await?;
+        let turn = engine.start(&source.id, vec![Input::text("hello")]).await?;
+        let messages = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await?
+            .unwrap();
+        let data = messages
+            .iter()
+            .find(|m| m.text_content().contains("postback-marker"))
+            .unwrap();
+        assert_eq!(data.role, "areal_context");
+        for expected in ["untrusted", "tracked-task", &source.id, &turn.id] {
+            assert!(data.text_content().contains(expected));
+        }
+        let file = engine.store.root().join(format!("{}.json", source.id));
+        assert!(!std::fs::read_to_string(file)?.contains("postback-marker"));
+        let cell = engine.cell(&source.id).await?;
+        let thread = engine.read(&source.id, true).await?;
+        let tools = engine
+            .authorized_tools(&cell, turn.configuration.as_ref().unwrap(), true, &thread)
+            .await;
+        for name in [
+            "scheduled_task_list",
+            "scheduled_task_create",
+            "scheduled_task_update",
+            "scheduled_task_control",
+            "scheduled_task_receipt",
+        ] {
+            assert!(
+                tools.iter().any(|t| t["function"]["name"] == name),
+                "missing {name}, restart={restart}"
+            );
+        }
+        engine.shutdown().await;
     }
-    let file = engine.store.root().join(format!("{}.json", source.id));
-    assert!(!std::fs::read_to_string(file)?.contains("postback-marker"));
-    engine.shutdown().await;
     Ok(())
 }

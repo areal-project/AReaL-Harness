@@ -2,7 +2,7 @@ use super::*;
 use crate::schedule_store::{Attempt, Observation};
 use areal_engine::{
     Engine, Limits,
-    dispatch::DispatchState,
+    dispatch::{DispatchState, ReclaimOutcome},
     model::{HttpModel, ModelProtocol},
 };
 use futures_util::{StreamExt, stream};
@@ -252,7 +252,7 @@ async fn reap_checks(host: &Host, only_run: Option<&str>) -> Result<()> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (id, task, run, binding, thread, project) in refs {
         host.admission()?;
-        let cleaned = if let Some(project) = project {
+        let outcome = if let Some(project) = project {
             let target = host.slots.borrow().get(&project).and_then(|s| {
                 s.service
                     .clone()
@@ -263,13 +263,13 @@ async fn reap_checks(host: &Host, only_run: Option<&str>) -> Result<()> {
                     if cutover::execution(&store.borrow().db, &reg)? == binding =>
                 {
                     if let Ok(port) = areal_local_service::engine(&service) {
-                        Some(port.reclaim_schedule_session(&binding, &run, &thread).await)
+                        port.reclaim_schedule_session(&binding, &run, &thread).await
                     } else {
-                        None
+                        ReclaimOutcome::RetryLater
                     }
                 }
-                Some(_) => Some(false),
-                None => None,
+                Some(_) => ReclaimOutcome::RetainedUnsafe,
+                None => ReclaimOutcome::RetryLater,
             }
         } else {
             let engine = host
@@ -279,20 +279,18 @@ async fn reap_checks(host: &Host, only_run: Option<&str>) -> Result<()> {
                 .get(&task)
                 .map(|g| g.engine.clone());
             if let Some(engine) = engine {
-                Some(
-                    engine
-                        .reclaim_schedule_session(&binding, &run, &thread)
-                        .await,
-                )
+                engine
+                    .reclaim_schedule_session(&binding, &run, &thread)
+                    .await
             } else {
-                None
+                ReclaimOutcome::RetryLater
             }
         };
         host.admission()?;
-        let status = match cleaned {
-            Some(true) => "cleaned",
-            Some(false) => "retained_unsafe",
-            None => "pending",
+        let status = match outcome {
+            ReclaimOutcome::Cleaned => "cleaned",
+            ReclaimOutcome::RetainedUnsafe => "retained_unsafe",
+            ReclaimOutcome::RetryLater => "pending",
         };
         store.borrow().db.execute("UPDATE cleanup_refs SET status=?,last_checked_at_ms=? WHERE ref_id=? AND status='pending'",params![status,now(),id])?;
     }

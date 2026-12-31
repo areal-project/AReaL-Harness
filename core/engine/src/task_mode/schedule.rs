@@ -1,4 +1,5 @@
 use super::*;
+use areal_protocol::schedules::{self, ActiveWindow, Rule as WireRule, TimedRule};
 use chrono::{Datelike, Days, LocalResult, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
 
@@ -91,25 +92,43 @@ fn iso(value: &str) -> Result<i64> {
     }
     timestamp(parsed.timestamp())
 }
-pub fn resolve(input: ScheduleIntent, now: i64) -> Result<ScheduleV2> {
-    use ScheduleIntentRule as I;
+pub fn resolve(input: schedules::ScheduleIntent, now: i64) -> Result<schedules::ScheduleV2> {
     let rule = match input.rule {
-        I::Once { at } => ScheduleRule::Once { at },
-        I::Cron {
-            expr,
-            time_zone,
-            active_window,
-        } => ScheduleRule::Cron {
-            expr,
-            time_zone,
-            active_window,
+        WireRule::Legacy(rule) => WireRule::Legacy(resolve_rule(rule, now)?),
+        WireRule::Timed(rule) => WireRule::Timed(rule),
+    };
+    let schedule = schedules::ScheduleV2 {
+        version: input.version,
+        rule,
+        misfire: input.misfire,
+        overlap: input.overlap,
+    };
+    Plan::versioned(&schedule)?;
+    Ok(schedule)
+}
+
+pub(super) fn resolve_legacy(input: ScheduleIntent, now: i64) -> Result<ScheduleV2> {
+    resolve(
+        schedules::ScheduleIntent {
+            version: input.version,
+            rule: WireRule::Legacy(input.rule),
+            misfire: input.misfire,
+            overlap: input.overlap,
         },
+        now,
+    )?
+    .try_into()
+    .map_err(invalid)
+}
+
+fn resolve_rule(input: ScheduleIntentRule, now: i64) -> Result<ScheduleRule> {
+    use ScheduleIntentRule as I;
+    Ok(match input {
+        I::Once { at } => ScheduleRule::Once { at },
         I::Interval {
-            active_window,
             anchor_at,
             interval_seconds,
         } => ScheduleRule::Interval {
-            active_window,
             anchor_at,
             interval_seconds,
         },
@@ -149,7 +168,6 @@ pub fn resolve(input: ScheduleIntent, now: i64) -> Result<ScheduleV2> {
             date,
             interval_seconds,
         } => ScheduleRule::Interval {
-            active_window: None,
             anchor_at: civil(&time_zone, &local_time, date, now)?,
             interval_seconds,
         },
@@ -158,19 +176,10 @@ pub fn resolve(input: ScheduleIntent, now: i64) -> Result<ScheduleV2> {
             at_iso,
             interval_seconds,
         } => ScheduleRule::Interval {
-            active_window: None,
             anchor_at: iso(&at_iso)?,
             interval_seconds,
         },
-    };
-    let schedule = ScheduleV2 {
-        version: input.version,
-        rule,
-        misfire: input.misfire,
-        overlap: input.overlap,
-    };
-    Plan::versioned(&schedule)?;
-    Ok(schedule)
+    })
 }
 pub(super) fn context(value: &str, now: i64) -> Result<ScheduleContext> {
     let tz = zone(value)?;
@@ -220,11 +229,14 @@ impl Plan {
                     max_at: i64::MAX,
                 })
             }
-            (None, Some(new)) => Self::versioned(new),
+            (None, Some(new)) => Self::legacy(new),
             _ => Err(invalid("scheduled task requires exactly one schedule")),
         }
     }
-    pub fn versioned(schedule: &ScheduleV2) -> Result<Self> {
+    pub(super) fn legacy(schedule: &ScheduleV2) -> Result<Self> {
+        Self::versioned(&schedule.clone().into())
+    }
+    pub fn versioned(schedule: &schedules::ScheduleV2) -> Result<Self> {
         if schedule.version != 1 {
             return Err(invalid("unsupported schedule version"));
         }
@@ -233,25 +245,32 @@ impl Plan {
             return Err(invalid("maxLatenessSeconds must be in 0..86400"));
         }
         let rule = match &schedule.rule {
-            ScheduleRule::Once { at } => Rule::Once(timestamp(*at)?),
-            ScheduleRule::Cron {
+            WireRule::Legacy(ScheduleRule::Once { at }) => Rule::Once(timestamp(*at)?),
+            WireRule::Timed(TimedRule::Cron {
                 expr,
                 time_zone,
                 active_window,
-            } => Rule::Timed(Timed::cron(expr, time_zone, active_window.as_ref())?),
-            ScheduleRule::Interval {
+            }) => Rule::Timed(Timed::cron(expr, time_zone, active_window.as_ref())?),
+            WireRule::Timed(TimedRule::Interval {
                 active_window,
                 anchor_at,
                 interval_seconds,
-            } => {
+            }) => {
                 interval(*interval_seconds)?;
-                let anchor = timestamp(*anchor_at)?;
-                match active_window {
-                    Some(w) => Rule::Timed(Timed::interval(anchor, *interval_seconds, w)?),
-                    None => Rule::Interval(anchor, *interval_seconds),
-                }
+                Rule::Timed(Timed::interval(
+                    timestamp(*anchor_at)?,
+                    *interval_seconds,
+                    active_window,
+                )?)
             }
-            ScheduleRule::Calendar {
+            WireRule::Legacy(ScheduleRule::Interval {
+                anchor_at,
+                interval_seconds,
+            }) => {
+                interval(*interval_seconds)?;
+                Rule::Interval(timestamp(*anchor_at)?, *interval_seconds)
+            }
+            WireRule::Legacy(ScheduleRule::Calendar {
                 time_zone,
                 frequency,
                 interval,
@@ -259,7 +278,7 @@ impl Plan {
                 anchor_date,
                 weekdays,
                 month_days,
-            } => {
+            }) => {
                 if !(1..=366).contains(interval) {
                     return Err(invalid("calendar interval must be in 1..366"));
                 }
@@ -538,12 +557,10 @@ pub(super) fn preview_in_zone(
         return Err(invalid("preview count must be in 1..10"));
     }
     let from = timestamp(input.from.unwrap_or(now))?;
-    let schedule = resolve(input.schedule, now)?;
-    let plan = Plan::versioned(&schedule)?;
+    let schedule = resolve_legacy(input.schedule, now)?;
+    let plan = Plan::legacy(&schedule)?;
     let time_zone = match &schedule.rule {
-        ScheduleRule::Calendar { time_zone, .. } | ScheduleRule::Cron { time_zone, .. } => {
-            time_zone.clone()
-        }
+        ScheduleRule::Calendar { time_zone, .. } => time_zone.clone(),
         _ => display_zone.into(),
     };
     let tz = zone(&time_zone)?;
@@ -739,18 +756,49 @@ mod preview_zone_tests {
 }
 
 #[test]
+fn host_schedule_round_trips_legacy_rules_without_projecting_timed_rules() -> anyhow::Result<()> {
+    let wire = |rule: Value| {
+        json!({"version":1,"rule":rule,
+        "misfire":{"kind":"skip","maxLatenessSeconds":17},"overlap":"skip"})
+    };
+    for rule in [
+        json!({"kind":"once","at":10}),
+        json!({"kind":"interval","anchorAt":10,"intervalSeconds":30}),
+        json!({"kind":"calendar","timeZone":"UTC","frequency":"weekly","interval":2,
+            "localTime":"09:00","anchorDate":"2026-01-01","weekdays":[1,5]}),
+    ] {
+        let value = wire(rule);
+        let legacy: ScheduleV2 = serde_json::from_value(value.clone())?;
+        let stored = schedules::ScheduleV2::from(legacy.clone());
+        assert_eq!(json!(stored), value);
+        assert_eq!(ScheduleV2::try_from(stored).unwrap(), legacy);
+    }
+    let window = json!({"timeZone":"UTC","startLocalTime":"09:00","endLocalTime":"10:00"});
+    for rule in [
+        json!({"kind":"interval","anchorAt":10,"intervalSeconds":180,"activeWindow":window}),
+        json!({"kind":"cron","expr":"10 9 * * *","timeZone":"UTC","activeWindow":window}),
+    ] {
+        let value = wire(rule);
+        assert!(serde_json::from_value::<ScheduleIntent>(value.clone()).is_err());
+        let stored = resolve(serde_json::from_value(value.clone())?, 0)?;
+        assert_eq!(json!(stored), value);
+        assert!(ScheduleV2::try_from(stored).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn recovery_splits_offline_and_obeys_misfire_priority() -> Result<()> {
     let mut schedule = ScheduleV2 {
         version: 1,
         rule: ScheduleRule::Interval {
-            active_window: None,
             anchor_at: 10,
             interval_seconds: 10,
         },
         misfire: Misfire::Coalesce,
         overlap: Overlap::Skip,
     };
-    let plan = Plan::versioned(&schedule)?;
+    let plan = Plan::legacy(&schedule)?;
     let (range, missed) = plan.decision(10, 35, Recovery::OfflineSkip { recovered_at: 30 })?;
     assert!(missed);
     assert_eq!((range.last, range.count, range.next), (20, 2, Some(30)));
@@ -772,19 +820,19 @@ fn recovery_splits_offline_and_obeys_misfire_priority() -> Result<()> {
         max_lateness_seconds: 1,
     };
     assert!(
-        Plan::versioned(&schedule)?
+        Plan::legacy(&schedule)?
             .decision(10, 12, Recovery::GraceWindow { seconds: 300 })?
             .1
     );
     schedule.rule = ScheduleRule::Once { at: 10 };
-    assert_eq!(Plan::versioned(&schedule)?.reschedule(1, Some(10))?, None);
+    assert_eq!(Plan::legacy(&schedule)?.reschedule(1, Some(10))?, None);
     Ok(())
 }
 
 #[test]
 fn shared_calendar_includes_start_skips_gap_and_short_month_and_uses_first_fold() -> Result<()> {
     let daily = |date: &str, time: &str, monthly: bool| {
-        Plan::versioned(&ScheduleV2 {
+        Plan::legacy(&ScheduleV2 {
             version: 1,
             misfire: Misfire::Coalesce,
             overlap: Overlap::Skip,

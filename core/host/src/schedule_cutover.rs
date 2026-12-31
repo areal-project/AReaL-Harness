@@ -307,7 +307,6 @@ fn import_task(
                 version: 1,
                 rule: match s.interval_seconds {
                     Some(n) => ScheduleRule::Interval {
-                        active_window: None,
                         anchor_at: s.at,
                         interval_seconds: n,
                     },
@@ -317,7 +316,8 @@ fn import_task(
                 overlap: Overlap::Skip,
             }
         }
-    };
+    }
+    .into();
     areal_engine::schedule::Plan::versioned(&plan)?;
     let source_thread = t.source_thread_id.clone();
     let thread = if t.delivery == TaskDelivery::Thread {

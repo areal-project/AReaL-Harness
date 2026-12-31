@@ -156,7 +156,7 @@ impl ScheduleStore {
             Recovery::GraceWindow { seconds }
         };
         let (due, missed) = plan.decision(first, now, recovery)?;
-        let close = plan.window_closes_at(due.first)?;
+        let close = plan.window_closes_at(due.last)?;
         // 截止点恰逢下一计划槽时，先结算旧等待，不能吞掉新的机会。
         tx.execute(
             "UPDATE scheduled_task_runs SET status='missed',reason=CASE WHEN window_closes_at_s*1000<=?1 THEN 'windowClosed' END,completed_at_ms=?1

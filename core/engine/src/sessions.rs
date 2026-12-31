@@ -26,6 +26,7 @@ pub(crate) struct ChildPreparation {
     parent_cancel: CancellationToken,
     turn_id: String,
     session_id: String,
+    ephemeral: bool,
     goal_owner: Option<areal_protocol::goals::GoalOwner>,
     hooks: Vec<plugin_hooks::BoundHook>,
     bindings: tools::Bindings,
@@ -532,7 +533,7 @@ impl Engine {
                 "appServer"
             }
             .into(),
-            ephemeral: self.limits.ephemeral,
+            ephemeral: self.limits.ephemeral || parent.is_some_and(|p| p.ephemeral),
             turns: Vec::new(),
             context_checkpoint: None,
             dynamic_tools,
@@ -1140,6 +1141,10 @@ impl Engine {
             bindings,
             slots,
             session_id: state.thread.session_id.clone(),
+            ephemeral: state.thread.ephemeral
+                || goal_owner
+                    .as_ref()
+                    .is_some_and(|owner| crate::dispatch::is_dispatch_goal(&owner.goal_id)),
             model_owned: model_parent_turn.is_some(),
             research,
             goal_owner,

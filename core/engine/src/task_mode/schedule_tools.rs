@@ -1,4 +1,5 @@
 use super::*;
+use areal_protocol::schedules::ScheduleIntent;
 use areal_protocol::{ToolDefinition, desktop::EffectiveConfig};
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -117,6 +118,18 @@ pub(crate) fn definitions() -> Vec<ToolDefinition> {
 }
 
 impl Engine {
+    // Both callers have checked desktop eligibility. A restored conversation may
+    // have no browser lease, but an explicit binding must still be respected.
+    async fn desktop_schedule_host(&self, cell: &Cell) -> Option<Arc<dyn tools::DynamicToolHost>> {
+        let binding = cell.bindings.read().await.host.clone();
+        let owner = match &binding {
+            Some(host) if host.is_closed() => return None,
+            Some(host) => host.identity(),
+            None => "desktop-owner",
+        };
+        self.schedule_host(owner).await
+    }
+
     pub(crate) async fn admitted_schedule_context(
         &self,
         cell: &Cell,
@@ -145,17 +158,7 @@ impl Engine {
             }
             turn.id.clone()
         };
-        let Some(owner) = cell
-            .bindings
-            .read()
-            .await
-            .host
-            .as_ref()
-            .map(|h| h.identity().to_owned())
-        else {
-            return Ok(None);
-        };
-        let Some(host) = self.schedule_host(&owner).await else {
+        let Some(host) = self.desktop_schedule_host(cell).await else {
             return Ok(None);
         };
         // Older or disconnected providers leave the Host queue untouched.
@@ -218,17 +221,7 @@ impl Engine {
             return Err(invalid("TASK_PERMISSION_DENIED"));
         }
         drop(tasks);
-        let host = cell
-            .bindings
-            .read()
-            .await
-            .host
-            .clone()
-            .ok_or_else(|| invalid("TASK_PERMISSION_DENIED"))?;
-        if host.is_closed() {
-            return Err(invalid("TASK_PERMISSION_DENIED"));
-        }
-        self.schedule_host(host.identity())
+        self.desktop_schedule_host(cell)
             .await
             .ok_or_else(|| invalid("TASK_PERMISSION_DENIED"))
     }
@@ -412,6 +405,15 @@ fn schedule_tools_enforce_intent_version_in_both_input_schemas() {
             "misfire":{"kind":"skip","maxLatenessSeconds":300}, "overlap":"skip"
         });
         assert!(validator.is_valid(&input), "{name}");
+        for rule in [
+            json!({"kind":"cron","expr":"0 9 * * *","timeZone":"UTC"}),
+            json!({"kind":"interval","anchorAt":60,"intervalSeconds":180,
+                "activeWindow":{"timeZone":"UTC","startLocalTime":"09:00","endLocalTime":"10:00"}}),
+        ] {
+            input["scheduleV2"]["rule"] = rule;
+            assert!(validator.is_valid(&input), "{name}: {input}");
+        }
+        input["scheduleV2"]["rule"] = json!({"kind":"once","at":3600});
         input["scheduleV2"]["version"] = json!(2);
         assert!(!validator.is_valid(&input), "{name}");
     }
