@@ -126,7 +126,7 @@ fn guard(
         return Ok(Some("forbidden"));
     }
     if (matches!(change,Change::Edit{objective:new,..} if *new!=objective)
-        || matches!(change, Change::Reopen))
+        || matches!(change, Change::Reopen | Change::RunNow))
         && runs::active(tx, task)?.is_some()
     {
         return Ok(Some("activeRunExists"));
@@ -251,13 +251,15 @@ impl ScheduleStore {
             return Ok(serde_json::from_str(&result)?)
         }
         let now = now_ms.div_euclid(1000);
-        let result = if revision.map_or(0, |r| r.0) != expected
+        // A refused objective change does not consume a revision. Report the
+        // same active-run blocker for a subsequent overlapping start.
+        let result = if let Some(error) = guard(&tx, task, caller, &change)? {
+            json!({"error":error})
+        } else if revision.map_or(0, |r| r.0) != expected
             || revision.is_some_and(|r| r.2)
             || (revision.is_some() && matches!(change, Change::Create { .. }))
         {
             json!({"error":"revisionConflict"})
-        } else if let Some(error) = guard(&tx, task, caller, &change)? {
-            json!({"error":error})
         } else {
             let mut result = json!({"revision":expected+1});
             match change {
@@ -320,9 +322,7 @@ impl ScheduleStore {
                     )?;
                 }
                 Change::RunNow => {
-                    result = if runs::active(&tx, task)?.is_some() {
-                        json!({"error":"activeRunExists"})
-                    } else if tx.query_row(
+                    result = if tx.query_row(
                         "SELECT remaining_budget<=0 FROM task_budgets WHERE task_id=?",
                         [task],
                         |r| r.get::<_, bool>(0),

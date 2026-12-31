@@ -44,7 +44,7 @@ impl ScheduleStore {
         {
             let mut query=tx.prepare("SELECT postback_id,task_id,run_id,task_title_snapshot,outcome_kind,summary_text,progress_seq,created_at_ms
                 FROM schedule_postbacks WHERE registration_id=? AND target_thread_id=? AND (injected_turn_id IS NULL OR injected_turn_id=?)
-                ORDER BY created_at_ms,rowid LIMIT 16")?;
+                ORDER BY created_at_ms,rowid")?;
             let mut cursor = query.query(params![registration, thread, turn])?;
             while let Some(r) = cursor.next()? {
                 let id: String = r.get(0)?;

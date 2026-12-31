@@ -519,3 +519,54 @@ fn observe_settles_one_report_and_requires_explicit_reopen() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn cancelled_stale_deleted_or_failed_reports_never_advance_tracking() -> Result<()> {
+    for case in ["cancelled", "stale", "deleted", "failed"] {
+        let (_dir, mut s) = setup()?;
+        let id = s.claim("t", 10000, 10)?.unwrap();
+        let attempt = s.dispatch(&id, 10001)?.unwrap();
+        s.attach_session(&attempt,&json!({"threadId":"thread","goalId":"goal","report":{"summary":"done","outcome":"completed","next_state":5}}))?;
+        match case {
+            "cancelled" => {
+                s.db.execute("UPDATE scheduled_task_runs SET cancel_requested=1", [])?;
+            }
+            "stale" => {
+                s.db.execute("UPDATE scheduled_tasks SET tracking_generation=2", [])?;
+            }
+            "deleted" => {
+                s.db.execute(
+                    "UPDATE scheduled_tasks SET delete_requested_at_ms=10002",
+                    [],
+                )?;
+            }
+            _ => {}
+        }
+        let usage = GoalUsage::default();
+        s.observe(
+            &attempt,
+            if case == "failed" {
+                Observation::Failed(&usage)
+            } else {
+                Observation::Completed(&usage)
+            },
+            10003,
+        )?;
+        assert_eq!(
+            number(
+                &s,
+                "SELECT tracking_state_json IS NULL AND progress_seq=0 AND completion_state='active' FROM scheduled_tasks"
+            ),
+            1
+        );
+        assert_eq!(
+            number(
+                &s,
+                "SELECT settled_outcome_kind IS NULL FROM scheduled_task_runs"
+            ),
+            1
+        );
+        assert_eq!(number(&s, "SELECT count(*) FROM schedule_postbacks"), 0);
+    }
+    Ok(())
+}
