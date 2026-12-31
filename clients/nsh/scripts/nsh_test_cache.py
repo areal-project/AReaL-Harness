@@ -1934,12 +1934,22 @@ def prepare_miss_build_env(env: Mapping[str, str], nsh_root: Path) -> dict[str, 
     if any((child_env.get(k) or "").strip().lower() == "true" for k in ("CI", "GITHUB_ACTIONS")):
         return child_env
     if _env_falsy(child_env.get("AREAL_NSH_SCCACHE")):
+        # Propagate explicit NSH opt-out so downstream cargo-shim -> local-cargo.py never
+        # re-enables sccache, and clear any inherited sccache wrapper while preserving
+        # unrelated custom RUSTC_WRAPPER values.
+        child_env["AREAL_DISABLE_SCCACHE"] = "1"
+        existing_wrapper = (child_env.get("RUSTC_WRAPPER") or "").strip()
+        if existing_wrapper and _is_sccache_wrapper(existing_wrapper):
+            child_env.pop("RUSTC_WRAPPER", None)
         return child_env
     # Respect explicit AREAL_DISABLE_SCCACHE=1 outside with-ci-env.sh (which only disables sccache
     # for huacnlee/cargo, whereas nsh-cargo runs stock rustup cargo).
     if _env_truthy(child_env.get("AREAL_DISABLE_SCCACHE")) and not _env_truthy(
         child_env.get("AREAL_WITH_CI_ENV_ACTIVE")
     ):
+        existing_wrapper = (child_env.get("RUSTC_WRAPPER") or "").strip()
+        if existing_wrapper and _is_sccache_wrapper(existing_wrapper):
+            child_env.pop("RUSTC_WRAPPER", None)
         return child_env
 
     existing_dir = (child_env.get("SCCACHE_DIR") or "").strip()

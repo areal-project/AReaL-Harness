@@ -489,12 +489,8 @@ def build_slot_metadata(
     return metadata
 
 
-def _is_safe_lock_fd(fd: int) -> bool:
-    """校验已打开的锁/元数据 FD：必须为当前用户私有、单链接的普通文件。"""
-    try:
-        st = os.fstat(fd)
-    except OSError:
-        return False
+def _is_safe_private_stat(st: os.stat_result) -> bool:
+    """校验文件元数据：必须为当前用户私有、单链接的普通文件。"""
     if not stat.S_ISREG(st.st_mode):
         return False
     if hasattr(os, "geteuid") and st.st_uid != os.geteuid():
@@ -504,6 +500,15 @@ def _is_safe_lock_fd(fd: int) -> bool:
     if st.st_nlink != 1:
         return False
     return True
+
+
+def _is_safe_lock_fd(fd: int) -> bool:
+    """校验已打开的锁/元数据 FD：必须为当前用户私有、单链接的普通文件。"""
+    try:
+        st = os.fstat(fd)
+    except OSError:
+        return False
+    return _is_safe_private_stat(st)
 
 
 def _write_slot_metadata(fd: int, metadata: Mapping[str, object]) -> None:
@@ -552,15 +557,7 @@ def _is_safe_sidecar_target(path: str) -> bool:
         return True
     except OSError:
         return False
-    if not stat.S_ISREG(st.st_mode):
-        return False
-    if hasattr(os, "geteuid") and st.st_uid != os.geteuid():
-        return False
-    if os.name == "posix" and (stat.S_IMODE(st.st_mode) & 0o7077) != 0:
-        return False
-    if st.st_nlink != 1:
-        return False
-    return True
+    return _is_safe_private_stat(st)
 
 
 def _write_slot_sidecar_metadata(path: str, metadata: Mapping[str, object]) -> None:
@@ -613,28 +610,17 @@ def _write_slot_sidecar_metadata(path: str, metadata: Mapping[str, object]) -> N
 
 
 def _clear_slot_sidecar_metadata(path: str) -> None:
-    flags = (
-        os.O_RDWR
-        | getattr(os, "O_CLOEXEC", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-    )
-    fd: int | None = None
-    safe_to_unlink = False
+    """安全解除已发布 sidecar 的目录项链接；绝不先截断其 inode，避免并发读端在已打开 fd 上读到 0 字节。"""
     try:
-        fd = os.open(path, flags)
-        if _is_safe_lock_fd(fd):
-            _clear_slot_metadata(fd)
-            safe_to_unlink = True
+        st = os.lstat(path)
     except OSError:
         return
-    finally:
-        _close_quietly(fd)
-    if safe_to_unlink:
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
+    if not _is_safe_private_stat(st):
+        return
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
 
 
 def _read_metadata_file(path: str) -> dict[str, object] | None:
@@ -1482,7 +1468,9 @@ def resolve_real_cargo(env: Mapping[str, str] | None = None) -> str | None:
     exe_names = ("cargo.exe", "cargo") if os.name == "nt" else ("cargo",)
     for raw_entry in path_env.split(os.pathsep):
         if not raw_entry:
-            continue
+            if os.name == "nt":
+                continue
+            raw_entry = "."
         entry_dir = Path(raw_entry)
         if _is_cargo_shim_dir(entry_dir, excluded_dirs):
             continue
@@ -1496,7 +1484,8 @@ def resolve_real_cargo(env: Mapping[str, str] | None = None) -> str | None:
                 continue
             if _is_cargo_shim_dir(resolved_parent, excluded_dirs):
                 continue
-            return str(candidate)
+            # 返回绝对路径且不解引用 rustup 代理符号链接，避免 Path(".") / "cargo" 退化为裸 "cargo" 触发 PATH 重搜自递归。
+            return os.path.abspath(candidate)
     return None
 
 

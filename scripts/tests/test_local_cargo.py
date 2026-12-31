@@ -2164,6 +2164,145 @@ while not release.exists():
         self.assertEqual(victim.read_text(encoding="utf-8"), "intact")
         self.assertTrue(sym_sidecar.is_symlink())
 
+    def test_sidecar_release_preserves_open_reader_inode_without_truncation(self):
+        """P1-2: exiting a slot unlinks the sidecar without truncating its published inode."""
+        mod = _load_local_cargo()
+        env = self._base_env(AREAL_BUILD_SLOTS="1")
+        sidecar_path = Path(f"{self.lock_prefix}.0.meta.json")
+        slot_path = Path(f"{self.lock_prefix}.0")
+
+        reader_fh = None
+        try:
+            with mod.acquire_build_slot(env, cmd=["cargo", "check"]) as slot_index:
+                self.assertEqual(slot_index, 0)
+                self.assertTrue(sidecar_path.is_file())
+                # Open unbuffered descriptor BEFORE slot release; read ONLY after release.
+                reader_fh = open(sidecar_path, "rb", buffering=0)
+            self.assertFalse(sidecar_path.exists(), "sidecar path must be unlinked on release")
+            self.assertEqual(
+                slot_path.read_bytes(),
+                b"",
+                "persistent flock file must still be truncated on release",
+            )
+            raw = reader_fh.read()
+        finally:
+            if reader_fh is not None:
+                reader_fh.close()
+
+        self.assertTrue(raw, "open descriptor must not see 0 bytes after sidecar release")
+        parsed = json.loads(raw.decode("utf-8"))
+        self.assertEqual(parsed["pid"], os.getpid())
+        self.assertEqual(parsed["slot"], 0)
+        self.assertIn("cargo check", parsed["cmd"])
+
+        # Cleanup refuses symlinks, hardlinks, and non-private permissions.
+        victim = self.tmp / "clear-victim.json"
+        victim.write_text('{"keep":1}\n', encoding="utf-8")
+        victim.chmod(0o600)
+        sym_target = self.tmp / "clear-sym.meta.json"
+        os.symlink(victim, sym_target)
+        mod._clear_slot_sidecar_metadata(str(sym_target))
+        self.assertTrue(sym_target.is_symlink())
+        self.assertEqual(victim.read_text(encoding="utf-8"), '{"keep":1}\n')
+
+        hardlink_a = self.tmp / "clear-hard-a.meta.json"
+        hardlink_b = self.tmp / "clear-hard-b.meta.json"
+        hardlink_a.write_text('{"keep":2}\n', encoding="utf-8")
+        hardlink_a.chmod(0o600)
+        os.link(hardlink_a, hardlink_b)
+        mod._clear_slot_sidecar_metadata(str(hardlink_a))
+        self.assertTrue(hardlink_a.exists())
+
+        group_readable = self.tmp / "clear-group.meta.json"
+        group_readable.write_text('{"keep":3}\n', encoding="utf-8")
+        group_readable.chmod(0o644)
+        mod._clear_slot_sidecar_metadata(str(group_readable))
+        self.assertTrue(group_readable.exists())
+
+    def test_cargo_shim_relative_and_dot_path_entries_do_not_recurse_and_preserve_symlinks(self):
+        """P1-1: `.`, empty PATH segment, and `./bin` resolve to absolute paths without looping."""
+        mod = _load_local_cargo()
+        shim_dir = ROOT / "scripts/cargo-shim"
+
+        # 1) resolve_real_cargo returns absolute paths for `.`, `""`, and `./bin`, preserving proxy symlinks.
+        work = self.tmp / "dot-path-work"
+        sub_bin = work / "bin"
+        work.mkdir()
+        sub_bin.mkdir()
+        _write_executable(work / "cargo", '#!/bin/sh\necho "REAL_OK:$*"\n')
+        rustup_proxy = _write_executable(
+            self.tmp / "rustup-proxy-target", '#!/bin/sh\necho "PROXY_OK:$0:$*"\n'
+        )
+        (sub_bin / "cargo").symlink_to(rustup_proxy)
+
+        prev_cwd = os.getcwd()
+        os.chdir(work)
+        try:
+            real_cwd = os.getcwd()
+            resolved_dot = mod.resolve_real_cargo({"PATH": f"{shim_dir}:.:/usr/bin:/bin"})
+            self.assertEqual(resolved_dot, os.path.join(real_cwd, "cargo"))
+            self.assertTrue(os.path.isabs(resolved_dot))
+
+            resolved_empty = mod.resolve_real_cargo({"PATH": f"{shim_dir}::/usr/bin:/bin"})
+            self.assertEqual(resolved_empty, os.path.join(real_cwd, "cargo"))
+
+            resolved_rel_symlink = mod.resolve_real_cargo(
+                {"PATH": f"{shim_dir}:./bin:/usr/bin:/bin"}
+            )
+            self.assertEqual(resolved_rel_symlink, os.path.join(real_cwd, "bin", "cargo"))
+            self.assertNotEqual(resolved_rel_symlink, str(rustup_proxy))
+        finally:
+            os.chdir(prev_cwd)
+
+        # 2) End-to-end bounded test with counting python3 launcher (exits 89 on pass >= 3).
+        counter_bin = self.tmp / "counting-py-bin"
+        count_file = self.tmp / "local-cargo-passes.count"
+        _write_executable(
+            counter_bin / "python3",
+            f"""#!{sys.executable}
+import os, pathlib, sys
+args = sys.argv[1:]
+if any("local-cargo.py" in a for a in args):
+    p = pathlib.Path({str(count_file)!r})
+    n = int(p.read_text(encoding="utf-8").strip()) + 1 if p.exists() else 1
+    p.write_text(str(n), encoding="utf-8")
+    if n >= 3:
+        sys.stderr.write(f"RECURSION_ABORT pass={{n}}\\n")
+        raise SystemExit(89)
+os.execv({sys.executable!r}, [{sys.executable!r}, *args])
+""",
+        )
+
+        for label, rel_segment, expected_prefix in (
+            ("dot", ".", "REAL_OK:"),
+            ("empty-segment", "", "REAL_OK:"),
+            ("rel-bin-symlink", "./bin", f"PROXY_OK:{work.resolve() / 'bin/cargo'}:"),
+        ):
+            for cargo_args in (["--version"], ["build"]):
+                with self.subTest(entry=label, args=cargo_args):
+                    if count_file.exists():
+                        count_file.unlink()
+                    path_val = f"{shim_dir}:{rel_segment}:{counter_bin}:{Path(sys.executable).parent}:/usr/bin:/bin"
+                    res = subprocess.run(
+                        [str(shim_dir / "cargo"), *cargo_args],
+                        cwd=work,
+                        env=self._base_env(PATH=path_val, AREAL_BUILD_SLOTS="1"),
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        check=False,
+                    )
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertEqual(
+                        res.stdout.strip(),
+                        f"{expected_prefix}{' '.join(cargo_args)}",
+                    )
+                    self.assertEqual(
+                        int(count_file.read_text(encoding="utf-8").strip()),
+                        1,
+                        f"expected single local-cargo.py pass, stderr={res.stderr!r}",
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

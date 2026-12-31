@@ -8,11 +8,14 @@ repo_root=$(CDPATH= cd -- "$shim_dir/../.." && pwd -P)
 local_cargo="$repo_root/scripts/local-cargo.py"
 
 find_next_cargo() {
-  rem="${PATH:-}:"
+  [ -n "${PATH:-}" ] || return 1
+  rem="${PATH}:"
   while [ -n "$rem" ]; do
     entry=${rem%%:*}
     rem=${rem#*:}
-    [ -n "$entry" ] || continue
+    if [ -z "$entry" ]; then
+      entry="."
+    fi
     cand_dir=$(CDPATH= cd -- "$entry" 2>/dev/null && pwd -P) || continue
     if [ "$cand_dir" = "$shim_dir" ]; then
       continue
