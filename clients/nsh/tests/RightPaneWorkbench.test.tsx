@@ -475,3 +475,58 @@ test("sidebar project '+' button hides at rest, springs in on hover, respects re
   await app.press(projectNew);
   await app.waitFor("id:draft.composer.view");
 });
+
+test("opening sidebar during a narrow draft preserves pinned right-pane restoration while keeping non-draft narrow conflict intact", async () => {
+  const app = await open("./Stage2UiP1FixesProbe.tsx", {
+    platform: "macos",
+    width: 1440,
+    height: 900,
+    host: { params: { scene: "sidebar-selection" } },
+  });
+  await app.waitFor("id:sidebar.thread/proj-areal/thread-chrome");
+
+  // Open Changes and pin the right workbench at 1440pt.
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:workbench.tab.changes");
+  await app.press("id:workbench.tab.changes");
+  await app.press("id:workbench.action.pin");
+  expect(app.accessibility("id:workbench.tab.changes")?.selected).toBe(true);
+  expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(true);
+
+  // Enter New conversation draft: right pane hides while pinned state stays armed.
+  await app.press("id:sidebar.newConversation");
+  await app.waitFor("id:draft.composer.view");
+  expect(app.count("id:workbench.tabbar")).toBe(0);
+
+  // Resize to narrow 840pt in draft: hidden right pane must not hide the sidebar or consume its space.
+  await app.setViewport(840, 900);
+  await app.waitUntil(() => (app.layout("id:sidebar.root")?.width ?? 0) > 0);
+  expect(app.count("id:workbench.tabbar")).toBe(0);
+
+  // Collapse and press Show sidebar while still in narrow draft: sidebar opens without wiping pinned inspectorOpen.
+  await app.press("id:sidebar.collapse");
+  await app.waitFor("id:sidebar.expand");
+  await app.press("id:sidebar.expand");
+  await app.waitFor("id:sidebar.collapse");
+  await app.waitUntil(() => (app.layout("id:sidebar.root")?.width ?? 0) > 0);
+  expect(app.count("id:draft.composer.view")).toBe(1);
+
+  // Widen back to 1440pt and select another thread: Changes returns open and remains pinned.
+  await app.setViewport(1440, 900);
+  await app.press("id:sidebar.thread/proj-areal/thread-bench");
+  await app.waitUntil(
+    () => app.accessibility("id:sidebar.thread/proj-areal/thread-bench")?.selected === true,
+  );
+  await app.waitFor("id:workbench.tabbar");
+  expect(app.accessibility("id:workbench.tab.changes")?.selected).toBe(true);
+  expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(true);
+  expect(app.accessibility("id:workbench.action.pin")?.name).toBe("Unpin panel");
+
+  // Non-draft narrow width conflict remains intact when the right pane is actually visible.
+  await app.setViewport(840, 900);
+  await app.waitFor("id:sidebar.expand");
+  expect(app.count("id:workbench.tabbar")).toBe(1);
+  await app.press("id:sidebar.expand");
+  await app.waitFor("id:workbench.tabbar", { state: "gone" });
+  await app.waitUntil(() => (app.layout("id:sidebar.root")?.width ?? 0) > 0);
+});

@@ -2291,7 +2291,7 @@ export function AppShell(props: AppShellProps) {
 
   const sidebarVisible = () => {
     if (sidebarCollapsed()) return false;
-    if (!inspectorOpen()) return true;
+    if (!inspectorVisible()) return true;
     return sidebarFitsWithInspector();
   };
 
@@ -2299,12 +2299,12 @@ export function AppShell(props: AppShellProps) {
     computeEffectiveSidebarWidth({
       windowWidth: windowState()?.contentBounds.size.width ?? 1120,
       preferredWidth: sidebarWidth(),
-      inspectorOpen: inspectorOpen(),
+      inspectorOpen: inspectorVisible(),
       demo: props.demo,
     });
 
   const inspectorMaxWidth = () =>
-    !inspectorOpen()
+    !inspectorVisible()
       ? RIGHT_WORKBENCH_WIDTHS.max
       : computeRightWorkbenchMaxWidth({
           windowWidth: windowState()?.contentBounds.size.width ?? 1120,
@@ -2590,7 +2590,7 @@ export function AppShell(props: AppShellProps) {
           Math.min(
             MAX_SIDEBAR_WIDTH,
             (windowState()?.contentBounds.size.width ?? 1120) -
-              (inspectorOpen() && !props.demo
+              (inspectorVisible() && !props.demo
                 ? RIGHT_WORKBENCH_WIDTHS.min + RIGHT_WORKBENCH_WIDTHS.minChat
                 : BREAKPOINTS.minMainWidth),
           ),
@@ -2598,7 +2598,7 @@ export function AppShell(props: AppShellProps) {
         onResize={(event) => {
           const next = clampSidebarWidth(event.size);
           // 仅当不是受三栏弹性上限被动夹紧时更新用户偏好宽度，保留关闭右侧栏或拉宽窗口后的自动恢复。
-          if (inspectorOpen() && !props.demo && next === renderedSidebarWidth() && sidebarWidth() > next) {
+          if (inspectorVisible() && !props.demo && next === renderedSidebarWidth() && sidebarWidth() > next) {
             return;
           }
           sidebarWidth.set(next);
@@ -2792,7 +2792,7 @@ export function AppShell(props: AppShellProps) {
                   }),
                   onExpandSidebar: () => {
                     sidebarCollapsed.set(false);
-                    if (inspectorOpen() && !sidebarFitsWithInspector()) {
+                    if (inspectorVisible() && !sidebarFitsWithInspector()) {
                       inspectorOpen.set(false);
                     }
                   },
@@ -2854,7 +2854,7 @@ export function AppShell(props: AppShellProps) {
                     tooltip={<Tooltip>{tr("Show sidebar")}</Tooltip>}
                     onPress={() => {
                       sidebarCollapsed.set(false);
-                      if (inspectorOpen() && !sidebarFitsWithInspector()) {
+                      if (inspectorVisible() && !sidebarFitsWithInspector()) {
                         inspectorOpen.set(false);
                       }
                     }}
@@ -3539,7 +3539,7 @@ export function AppShell(props: AppShellProps) {
         fixed
         testID="inspector.root"
         size={
-          inspectorOpen()
+          inspectorVisible()
             ? Math.min(inspectorDefaultWidth(), inspectorMaxWidth())
             : inspectorDefaultWidth()
         }
