@@ -19,6 +19,7 @@ import {
   applyReleaseLocalStripDefaults,
   coreBuildRecipe,
   coreSourceInputHash,
+  packEnvFlags,
 } from "../nsh-fast-pack.mjs";
 import {
   CORE_PROFILE as RESOURCES_CORE_PROFILE,
@@ -814,12 +815,24 @@ test("fast-pack scopes intermediates per worktree and isolates release-local out
   const stripped = applyReleaseLocalStripDefaults({});
   assert.equal(stripped.CARGO_PROFILE_RELEASE_LOCAL_STRIP, "none");
   assert.equal(stripped.CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP, "none");
+  assert.equal(stripped.CARGO_PROFILE_RUNNER_LTO, "off");
+  assert.equal(stripped.CARGO_PROFILE_RUNNER_CODEGEN_UNITS, "16");
+  assert.equal(stripped.CARGO_PROFILE_RUNNER_STRIP, "none");
+  assert.equal(stripped.CARGO_PROFILE_RUNNER_BUILD_OVERRIDE_STRIP, "none");
   const customStrip = applyReleaseLocalStripDefaults({
     CARGO_PROFILE_RELEASE_LOCAL_STRIP: "debuginfo",
     CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP: "symbols",
+    CARGO_PROFILE_RUNNER_LTO: "fat",
+    CARGO_PROFILE_RUNNER_CODEGEN_UNITS: "1",
+    CARGO_PROFILE_RUNNER_STRIP: "true",
+    CARGO_PROFILE_RUNNER_BUILD_OVERRIDE_STRIP: "symbols",
   });
   assert.equal(customStrip.CARGO_PROFILE_RELEASE_LOCAL_STRIP, "debuginfo");
   assert.equal(customStrip.CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP, "symbols");
+  assert.equal(customStrip.CARGO_PROFILE_RUNNER_LTO, "fat");
+  assert.equal(customStrip.CARGO_PROFILE_RUNNER_CODEGEN_UNITS, "1");
+  assert.equal(customStrip.CARGO_PROFILE_RUNNER_STRIP, "true");
+  assert.equal(customStrip.CARGO_PROFILE_RUNNER_BUILD_OVERRIDE_STRIP, "symbols");
 
   const recipe = JSON.parse(coreBuildRecipe(applyReleaseLocalStripDefaults({ ...process.env })));
   assert.equal(recipe.profile, "release-local");
@@ -1271,4 +1284,37 @@ test("refreshed browser inputs publish only under the final digest", async (t) =
   const cached = await useLayer(dir, after, false, () => assert.fail("unexpected rebuild"));
   assert.equal(cached.status, "HIT");
   assert.equal(fs.readFileSync(join(cached.path, "manifest.json"), "utf8"), "fresh");
+});
+
+test("runner profile overrides change nsh-shell cache keys via packEnvFlags", (t) => {
+  const { cwd, put } = fixture(t);
+  const paths = ["clients/nsh/nsh.json"];
+  put(paths[0], "{}");
+
+  const defaultEnv = applyReleaseLocalStripDefaults({});
+  const baseFlags = packEnvFlags(defaultEnv);
+  assert.deepEqual(
+    Object.fromEntries(baseFlags),
+    {
+      CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP: "none",
+      CARGO_PROFILE_RELEASE_LOCAL_STRIP: "none",
+      CARGO_PROFILE_RUNNER_BUILD_OVERRIDE_STRIP: "none",
+      CARGO_PROFILE_RUNNER_CODEGEN_UNITS: "16",
+      CARGO_PROFILE_RUNNER_LTO: "off",
+      CARGO_PROFILE_RUNNER_STRIP: "none",
+    },
+  );
+  const baseKey = layerKeys(cwd, paths, { flags: baseFlags })["nsh-shell"];
+
+  for (const [key, value] of [
+    ["CARGO_PROFILE_RUNNER_LTO", "fat"],
+    ["CARGO_PROFILE_RUNNER_CODEGEN_UNITS", "1"],
+    ["CARGO_PROFILE_RUNNER_STRIP", "true"],
+    ["CARGO_PROFILE_RUNNER_BUILD_OVERRIDE_STRIP", "true"],
+  ]) {
+    const overrideEnv = applyReleaseLocalStripDefaults({ [key]: value });
+    assert.equal(overrideEnv[key], value);
+    const overrideKey = layerKeys(cwd, paths, { flags: packEnvFlags(overrideEnv) })["nsh-shell"];
+    assert.notEqual(overrideKey, baseKey, `${key}=${value} must produce distinct nsh-shell key`);
+  }
 });

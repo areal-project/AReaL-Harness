@@ -2936,6 +2936,142 @@ raise SystemExit(0)
         self.assertEqual(res_b_restored.returncode, 0, res_b_restored.stderr)
         self.assertEqual(len(self._cargo_calls()), expected_cargo_calls)
 
+    def test_acquire_local_cargo_slot_populates_cmd_and_real_worktree_metadata(self):
+        """Item 245(3): nsh-cargo miss holding a build slot logs real cmd and worktree name."""
+        pkg = "nsh-app-areal-nsh-native-e9ecc04b-describe"
+        ready_file = self.tmp / "nsh-slot-holder.ready"
+        release_file = self.tmp / "nsh-slot-holder.release"
+
+        holder_cmd = [
+            sys.executable,
+            str(self.wt_a["nsh_cargo"]),
+            "build",
+            "--manifest-path",
+            str(self.wt_a["manifest"]),
+            "-p",
+            pkg,
+            "--message-format=json-render-diagnostics",
+        ]
+        holder = subprocess.Popen(
+            holder_cmd,
+            cwd=self.wt_a["nsh_root"],
+            env=self._env(
+                AREAL_BUILD_SLOTS="1",
+                TEST_CARGO_BEFORE_READ_SIGNAL=str(ready_file),
+                TEST_CARGO_BEFORE_READ_WAIT=str(release_file),
+            ),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(lambda: holder.kill() if holder.poll() is None else None)
+
+        deadline = time.monotonic() + 10.0
+        while not ready_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(ready_file.exists(), "timed out waiting for nsh-cargo to acquire slot")
+
+        meta_path = Path(f"{self.lock_prefix}.0.meta.json")
+        self.assertTrue(meta_path.is_file(), "expected slot metadata sidecar while slot is held")
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        self.assertEqual(meta["cmd"], f"nsh-cargo build -p {pkg}")
+        self.assertEqual(meta["worktree"], "worktree-alpha")
+
+        # An independent local-cargo waiter must see real cmd & worktree (never cmd='?' worktree=nsh).
+        waiter_stderr = self.tmp / "nsh-slot-waiter.stderr"
+        with waiter_stderr.open("w", encoding="utf-8") as err_fh:
+            waiter = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(self.wt_a["worktree"] / "scripts/local-cargo.py"),
+                    "--lock-exec",
+                    "--",
+                    sys.executable,
+                    "-c",
+                    "print('after-nsh')",
+                ],
+                cwd=self.wt_a["worktree"],
+                env=self._env(AREAL_BUILD_SLOTS="1"),
+                stdout=subprocess.PIPE,
+                stderr=err_fh,
+                text=True,
+            )
+        self.addCleanup(lambda: waiter.kill() if waiter.poll() is None else None)
+
+        wait_deadline = time.monotonic() + 5.0
+        while time.monotonic() < wait_deadline:
+            if waiter_stderr.exists() and "waiting for build slot" in waiter_stderr.read_text(
+                encoding="utf-8"
+            ):
+                break
+            time.sleep(0.02)
+
+        release_file.write_text("go", encoding="utf-8")
+        _, holder_err = holder.communicate(timeout=10)
+        self.assertEqual(holder.returncode, 0, holder_err)
+        waiter_out, _ = waiter.communicate(timeout=10)
+        self.assertEqual(waiter.returncode, 0, waiter_stderr.read_text(encoding="utf-8"))
+        self.assertEqual(waiter_out.strip(), "after-nsh")
+
+        diag = waiter_stderr.read_text(encoding="utf-8")
+        self.assertIn("waiting for build slot", diag)
+        self.assertIn("worktree=worktree-alpha", diag)
+        self.assertIn(f"cmd='nsh-cargo build -p {pkg}'", diag)
+        self.assertNotIn("worktree=nsh", diag)
+        self.assertNotIn("cmd='?'", diag)
+
+    def test_acquire_local_cargo_slot_handles_legacy_acquire_build_slot_without_cmd_kwarg(self):
+        """acquire_local_cargo_slot degrades gracefully if acquire_build_slot lacks cmd=."""
+        from contextlib import contextmanager
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location(
+            "nsh_test_cache_slot_test", SCRIPTS_DIR / "nsh_test_cache.py"
+        )
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        calls: list[dict[str, object]] = []
+
+        class LegacyLocalCargo:
+            @staticmethod
+            @contextmanager
+            def acquire_build_slot(env):
+                calls.append({"env": dict(env)})
+                yield 0
+
+        with mock.patch.object(mod, "_load_local_cargo_module", return_value=LegacyLocalCargo):
+            with mod.acquire_local_cargo_slot(
+                self.wt_a["nsh_root"], {"FOO": "1"}, cmd=["nsh-cargo", "build", "-p", "demo"]
+            ):
+                pass
+        self.assertEqual(calls, [{"env": {"FOO": "1"}}])
+
+        cmd_calls: list[dict[str, object]] = []
+
+        class ModernLocalCargo:
+            @staticmethod
+            @contextmanager
+            def acquire_build_slot(env, *, cmd=None):
+                cmd_calls.append({"env": dict(env), "cmd": cmd})
+                yield 0
+
+        with mock.patch.object(mod, "_load_local_cargo_module", return_value=ModernLocalCargo):
+            with mod.acquire_local_cargo_slot(
+                self.wt_a["nsh_root"], {"FOO": "2"}, cmd=["nsh-cargo", "build", "-p", "demo"]
+            ):
+                pass
+            with mod.acquire_local_cargo_slot(self.wt_a["nsh_root"], {"FOO": "3"}):
+                pass
+        self.assertEqual(
+            cmd_calls,
+            [
+                {"env": {"FOO": "2"}, "cmd": ["nsh-cargo", "build", "-p", "demo"]},
+                {"env": {"FOO": "3"}, "cmd": ["nsh-cargo"]},
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

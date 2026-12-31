@@ -1666,6 +1666,250 @@ time.sleep(30)
         self.assertEqual(free_data["stale_count"], 0)
         self.assertEqual(free_data["slot_states"][0]["state"], "free")
 
+    def test_is_non_compiling_cargo_invocation_classification(self):
+        mod = _load_local_cargo()
+        non_compiling_cases = [
+            ["--version"],
+            ["-V"],
+            ["--help"],
+            ["-h"],
+            ["+stable", "--version"],
+            ["-q", "-V"],
+            ["fmt"],
+            ["fmt", "--all", "--", "--check"],
+            ["+stable", "fmt", "--check"],
+            ["+nightly-2026-01-01", "fmt", "--all", "--", "--check"],
+            ["--color", "always", "metadata", "--no-deps"],
+            ["--color=never", "-q", "-vv", "--frozen", "--locked", "--offline", "tree"],
+            ["--config", "net.offline=true", "locate-project"],
+            ["--config=net.offline=true", "pkgid"],
+            ["--manifest-path", "core/Cargo.toml", "verify-project"],
+            ["--manifest-path=core/Cargo.toml", "read-manifest"],
+            ["-Z", "unstable-options", "metadata"],
+            ["-Zunstable-options", "metadata"],
+            ["-C", "core", "locate-project"],
+            ["version"],
+            ["help"],
+            ["help", "clippy"],
+            ["clippy", "--help"],
+            ["clippy", "-h"],
+            ["build", "-p", "areal-core", "--help"],
+            ["+stable", "--color", "never", "test", "-h"],
+        ]
+        for args in non_compiling_cases:
+            with self.subTest(non_compiling=args):
+                self.assertTrue(mod.is_non_compiling_cargo_invocation(args))
+
+        compiling_or_unsafe_cases = [
+            [],
+            ["--"],
+            ["build"],
+            ["check"],
+            ["clippy"],
+            ["clippy", "--all-targets", "--", "-D", "warnings"],
+            ["test"],
+            ["test", "--", "--help"],
+            ["run", "--", "-h"],
+            ["nextest", "run"],
+            ["run"],
+            ["doc"],
+            ["bench"],
+            ["install", "ripgrep"],
+            ["publish"],
+            ["package"],
+            ["rustc"],
+            ["rustdoc"],
+            ["fix"],
+            ["miri", "test"],
+            ["expand"],
+            ["+stable", "clippy"],
+            ["--color", "always", "check"],
+            # 值参数消费掉看起来像非编译子命令的 token 时必须 fail-closed
+            ["--color", "fmt", "build"],
+            ["--color", "fmt"],
+            ["--config", "fmt"],
+            ["--manifest-path", "metadata"],
+            ["--color"],
+            ["-Z"],
+            # 未知全局标志必须 fail-closed
+            ["--unknown-flag", "fmt"],
+            ["--unknown-flag=1", "metadata"],
+        ]
+        for args in compiling_or_unsafe_cases:
+            with self.subTest(compiling=args):
+                self.assertFalse(mod.is_non_compiling_cargo_invocation(args))
+
+    def test_non_compiling_cargo_bypasses_saturated_slots_while_compiling_waits(self):
+        release_file = self.tmp / "non-compiling-release.flag"
+        ready_file = self.tmp / "non-compiling-holder.ready"
+        holder_script = _write_executable(
+            self.tmp / "non_compiling_holder.py",
+            f"""#!{sys.executable}
+import pathlib, time
+pathlib.Path({str(ready_file)!r}).write_text("ready", encoding="utf-8")
+release = pathlib.Path({str(release_file)!r})
+while not release.exists():
+    time.sleep(0.02)
+""",
+        )
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                str(holder_script),
+            ],
+            env=self._base_env(AREAL_BUILD_SLOTS="1"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(lambda: holder.kill() if holder.poll() is None else None)
+        self._wait_for_file(ready_file)
+
+        # 所有槽位被占满时，非编译命令必须立即穿透不阻塞。
+        for args in (
+            ["fmt", "--all", "--", "--check"],
+            ["+stable", "fmt", "--check"],
+            ["--color", "always", "metadata", "--no-deps"],
+            ["clippy", "--help"],
+        ):
+            with self.subTest(bypass=args):
+                started = time.monotonic()
+                res = subprocess.run(
+                    [sys.executable, str(LOCAL_CARGO), *args],
+                    env=self._base_env(
+                        TEST_JOB_ID="bypass",
+                        TEST_SLEEP_S="0.01",
+                        AREAL_BUILD_SLOTS="1",
+                    ),
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertLess(time.monotonic() - started, 2.0)
+                self.assertNotIn("waiting for build slot", res.stderr)
+
+        # 编译类子命令（含 `test -- --help`）仍必须等待槽位释放。
+        waiters: list[tuple[list[str], subprocess.Popen[str], Path]] = []
+        for idx, args in enumerate(
+            (
+                ["clippy"],
+                ["check"],
+                ["build"],
+                ["test"],
+                ["test", "--", "--help"],
+            )
+        ):
+            stderr_path = self.tmp / f"compile-waiter-{idx}.stderr"
+            with stderr_path.open("w", encoding="utf-8") as err_fh:
+                proc = subprocess.Popen(
+                    [sys.executable, str(LOCAL_CARGO), *args],
+                    env=self._base_env(
+                        TEST_JOB_ID=f"compile-{idx}",
+                        TEST_SLEEP_S="0.01",
+                        AREAL_BUILD_SLOTS="1",
+                    ),
+                    stdout=subprocess.DEVNULL,
+                    stderr=err_fh,
+                    text=True,
+                )
+            self.addCleanup(lambda p=proc: p.kill() if p.poll() is None else None)
+            waiters.append((args, proc, stderr_path))
+
+        # 确认队头等待者确实阻塞在槽位上，且全部 5 个编译子命令尚未退出。
+        self._wait_for_file_contains(waiters[0][2], "waiting for build slot")
+        for args, proc, _ in waiters:
+            self.assertIsNone(proc.poll(), f"compiling command {args!r} must wait for build slot")
+
+        release_file.write_text("go", encoding="utf-8")
+        holder.wait(timeout=5)
+        for args, proc, stderr_path in waiters:
+            proc.communicate(timeout=5)
+            self.assertEqual(
+                proc.returncode, 0, f"{args}: {stderr_path.read_text(encoding='utf-8')}"
+            )
+
+    def test_nsh_cargo_command_summary_and_worktree_resolution(self):
+        mod = _load_local_cargo()
+        self.assertEqual(
+            mod.summarize_command(
+                [
+                    "nsh-cargo",
+                    "build",
+                    "--manifest-path",
+                    "/tmp/secret/Cargo.toml",
+                    "-p",
+                    "nsh-app-areal-test",
+                    "--token",
+                    "secret-val",
+                ]
+            ),
+            "nsh-cargo build -p nsh-app-areal-test",
+        )
+        self.assertEqual(
+            mod.summarize_command(
+                [
+                    "nsh-cargo",
+                    "--config",
+                    "patch.crates-io.x.path=/secret",
+                    "build",
+                    "--package=nsh-app-areal-describe",
+                ]
+            ),
+            "nsh-cargo build -p nsh-app-areal-describe",
+        )
+        self.assertEqual(
+            mod.summarize_command(["nsh-cargo", "check", "--manifest-path", "/a/Cargo.toml"]),
+            "nsh-cargo check",
+        )
+        self.assertEqual(mod.summarize_command(["nsh-cargo"]), "nsh-cargo")
+
+        # 1) Primary git repo: clients/nsh -> worktree name is repo root name, not "nsh"
+        primary_wt = self.tmp / "wt-primary-repo"
+        (primary_wt / ".git").mkdir(parents=True)
+        primary_nsh = primary_wt / "clients/nsh"
+        primary_nsh.mkdir(parents=True)
+        self.assertEqual(
+            mod.build_slot_metadata(["nsh-cargo", "build"], cwd=primary_nsh)["worktree"],
+            "wt-primary-repo",
+        )
+
+        # 2) Linked git worktree (.git is a file): nested .nsh/rust -> worktree root name
+        linked_wt = self.tmp / "triton-demo"
+        linked_wt.mkdir(parents=True)
+        (linked_wt / ".git").write_text(
+            "gitdir: /somewhere/.git/worktrees/triton-demo\n", encoding="utf-8"
+        )
+        linked_rust = linked_wt / "clients/nsh/.nsh/rust"
+        linked_rust.mkdir(parents=True)
+        self.assertEqual(
+            mod.build_slot_metadata(["nsh-cargo", "build"], cwd=linked_rust)["worktree"],
+            "triton-demo",
+        )
+
+        # 3) Non-git checkout with scripts/local-cargo.py: clients/nsh -> checkout root name
+        archive_wt = self.tmp / "wt-archive-checkout"
+        (archive_wt / "scripts").mkdir(parents=True)
+        (archive_wt / "scripts/local-cargo.py").write_text("# stub\n", encoding="utf-8")
+        archive_nsh = archive_wt / "clients/nsh"
+        archive_nsh.mkdir(parents=True)
+        self.assertEqual(
+            mod.build_slot_metadata(["nsh-cargo", "build"], cwd=archive_nsh)["worktree"],
+            "wt-archive-checkout",
+        )
+
+        # 4) Standalone non-git dir falls back to cwd.name
+        standalone = self.tmp / "standalone-dir"
+        standalone.mkdir()
+        self.assertEqual(
+            mod.build_slot_metadata(["cargo", "build"], cwd=standalone)["worktree"],
+            "standalone-dir",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
