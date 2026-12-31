@@ -251,6 +251,20 @@ impl Call<'_> {
         let script = platform_script(&v["environment"]["setup"])?;
         let input = json!([{"type":"text","text":p.first_message}]);
         let mut start = json!({"requestId":self.id,"cwd":target["root"],"dynamicTools":[]});
+        if let Some(model) = p.model {
+            start["model"] = json!(model);
+        }
+        let mut parameters = json!({});
+        if let Some(effort) = p.reasoning_effort {
+            parameters["reasoningEffort"] = json!(effort);
+        }
+        if let Some(tier) = p.service_tier {
+            parameters["serviceTier"] = json!(tier);
+        }
+        start["parameters"] = parameters;
+        if let Some(preset) = p.permission_preset {
+            start["options"] = json!({"permissionPreset":preset,"readOnly":p.read_only.unwrap_or(false),"appendInstructions":p.append_instructions.unwrap_or_default(),"approvalTools":[],"preapprovedTools":[]});
+        }
         if script.is_empty() {
             start["requestId"] = json!(p.send_id);
             start["firstInput"] = input.clone();
@@ -293,7 +307,7 @@ impl Call<'_> {
         let process = uuid::Uuid::new_v4().to_string();
         let setup = stable_id(&format!("{}:{}:setup", self.scope, self.id));
         (self.authorize)()?;
-        v["setup"] = json!({"requestId":setup,"processId":process,"status":"running","kind":"setup","startedAt":timestamp()});
+        v["setup"] = json!({"generation":host.identity.generation,"requestId":setup,"processId":process,"status":"running","kind":"setup","startedAt":timestamp()});
         v["setupOutputTail"] = Value::Null;
         event(v, "settingUp");
         persist_and_notify(host, home, v)?;
@@ -377,6 +391,7 @@ impl Call<'_> {
 fn result(id: &str, v: &Value, status: &str) -> WorktreeResult {
     WorktreeResult {
         worktree_id: id.into(),
+        execution_project_id: v["executionProjectId"].as_str().map(str::to_owned),
         thread_id: v["threadId"].as_str().map(str::to_owned),
         status: status.into(),
         unsnapshottable: vec![],
@@ -527,4 +542,12 @@ pub(crate) async fn mutate(
         .await
         .map(|out| json!(out))
         .map_err(Error::Indeterminate)
+}
+
+pub(crate) fn setup_demand(host: &Host, project: Option<&str>) -> Result<bool> {
+    open(host)?.query_row("SELECT EXISTS(SELECT 1 FROM worktrees w JOIN worktree_requests r USING(worktree_id,logical_project_id)
+        WHERE w.setup_state='running' AND w.setup_request_id IS NOT NULL AND w.setup_process_id IS NOT NULL
+        AND json_extract(r.result_json,'$.setup.generation')=?
+        AND (? IS NULL OR w.execution_project_id=? OR w.logical_project_id=?))",
+        params![host.identity.generation,project,project,project],|r|r.get(0)).map_err(Into::into)
 }

@@ -20,7 +20,18 @@ export type WorktreeKey = {
   readonly worktreeId: string;
 };
 
+export type WorktreeModel = {
+  readonly providerId: string;
+  readonly modelId: string;
+};
+
 export type WorktreeAllocate = {
+  readonly model: WorktreeModel | null;
+  readonly reasoningEffort: string | null;
+  readonly serviceTier: string | null;
+  readonly permissionPreset: string | null;
+  readonly readOnly: boolean | null;
+  readonly appendInstructions: string | null;
   readonly baseBranch: string;
   readonly environmentId: string | null;
   readonly firstMessage: string;
@@ -88,6 +99,7 @@ export type WorktreeSnapshots = {
 };
 
 export type WorktreeResult = {
+  readonly executionProjectId: string | null;
   readonly worktreeId: string;
   readonly threadId: string | null;
   readonly status: string;

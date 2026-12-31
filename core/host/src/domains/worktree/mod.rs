@@ -21,7 +21,18 @@ crate::domain_struct! { pub struct WorktreeKey {
     #[wire("worktreeId")] pub worktree_id: String,
 } }
 
+crate::domain_struct! { pub struct WorktreeModel {
+    #[wire("providerId")] pub provider_id: String,
+    #[wire("modelId")] pub model_id: String,
+} }
+
 crate::domain_struct! { pub struct WorktreeAllocate {
+    #[wire("model")] pub model: Option<WorktreeModel>,
+    #[wire("reasoningEffort")] pub reasoning_effort: Option<String>,
+    #[wire("serviceTier")] pub service_tier: Option<String>,
+    #[wire("permissionPreset")] pub permission_preset: Option<String>,
+    #[wire("readOnly")] pub read_only: Option<bool>,
+    #[wire("appendInstructions")] pub append_instructions: Option<String>,
     #[wire("baseBranch")] pub base_branch: String,
     #[wire("environmentId")] pub environment_id: Option<String>,
     #[wire("firstMessage")] pub first_message: String,
@@ -89,6 +100,7 @@ crate::domain_struct! { pub struct WorktreeSnapshots {
 } }
 
 crate::domain_struct! { pub struct WorktreeResult {
+    #[wire("executionProjectId")] pub execution_project_id: Option<String>,
     #[wire("worktreeId")] pub worktree_id: String,
     #[wire("threadId")] pub thread_id: Option<String>,
     #[wire("status")] pub status: String,
@@ -138,6 +150,7 @@ pub const SPEC: DomainSpec = DomainSpec {
         WorktreeEnvironment::DECL,
         WorktreeOptions::DECL,
         WorktreeKey::DECL,
+        WorktreeModel::DECL,
         WorktreeAllocate::DECL,
         WorktreeLand::DECL,
         WorktreeRelease::DECL,
