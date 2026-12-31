@@ -91,7 +91,6 @@ const NON_UI_JSX_ATTRS = new Set([
   "orientation",
   "type",
   "name",
-  "value",
 ]);
 
 const LOG_RECEIVERS = new Set(["console", "logger", "log"]);
@@ -523,7 +522,13 @@ function tokenize(src, isTsx) {
       const start = i;
       i++;
       while (i < src.length && isIdentPart(src[i])) i++;
-      tokens.push({ kind: "ident", text: src.slice(start, i), start, end: i });
+      tokens.push({
+        kind: "ident",
+        text: src.slice(start, i),
+        start,
+        end: i,
+        inJsxTag: mode.kind === "jsx_tag",
+      });
       continue;
     }
 
@@ -766,6 +771,7 @@ const TS_UTILITY_TYPE_NAMES = new Set([
     // Track non-UI JSX attribute values like `testID={...}` or `data-foo={...}`
     if (
       tok.kind === "ident" &&
+      tok.inJsxTag &&
       (NON_UI_JSX_ATTRS.has(tok.text) || tok.text.startsWith("data-")) &&
       next?.text === "="
     ) {

@@ -53,6 +53,16 @@ test("positive controls: blocks all forbidden internal jargon in UI strings, JSX
       code: `export const desc = tr("Waiting on IPC bridge");`,
       expectedRule: "internal-protocol-ipc",
     },
+    {
+      file: "features/chat/TurnUsagePopover.tsx",
+      code: `export function View({ x }: { x: string }) { return <Row value={"NSH " + x} />; }`,
+      expectedRule: "internal-codename-nsh",
+    },
+    {
+      file: "features/chat/TurnUsagePopover.tsx",
+      code: `export const value = { label: "NSH" };`,
+      expectedRule: "internal-codename-nsh",
+    },
   ];
 
   for (const sample of samples) {
