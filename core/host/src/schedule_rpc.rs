@@ -1,5 +1,7 @@
 use super::*;
 use crate::domains::schedules::{SchedulePort, topic};
+use crate::domains::{DomainExecutionContext, DomainHandlerError};
+use crate::schedule_store::domain::{self, ScheduleBackend};
 use crate::schedule_store::{Caller, Change, Scope, is_v1_manageable};
 use areal_protocol::host::*;
 use rusqlite::Connection;
@@ -525,7 +527,7 @@ impl Host {
     }
 }
 
-impl SchedulePort for Host {
+impl ScheduleBackend for Host {
     fn schedule_store(&self) -> Result<&RefCell<ScheduleStore>> {
         self.admission()?;
         self.refresh_schedule_registrations()?;
@@ -555,6 +557,28 @@ impl SchedulePort for Host {
     fn notify_schedule_change(&self) {
         self.schedules.wake.notify_one();
         self.changed();
+    }
+}
+
+impl SchedulePort for Host {
+    fn tasks(
+        &self,
+        project: Option<&str>,
+        name: &str,
+        id: Option<&str>,
+    ) -> Result<Vec<Value>, DomainHandlerError> {
+        domain::tasks(self, project, name, id)
+    }
+    fn postbacks(&self, project: &str, thread: &str) -> Result<Value, DomainHandlerError> {
+        domain::postbacks(self, project, thread)
+    }
+    fn apply(
+        &self,
+        ctx: &DomainExecutionContext<'_>,
+        name: &str,
+        params: &Value,
+    ) -> Result<Value, DomainHandlerError> {
+        domain::apply(self, ctx, name, params)
     }
     fn watch_revision(&self, project: Option<&str>) -> Result<u32> {
         let store = self.schedules.store()?.borrow();

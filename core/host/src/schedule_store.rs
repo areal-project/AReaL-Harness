@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use uuid::Uuid;
 
+pub(crate) mod domain;
 mod runs;
 pub use runs::{Attempt, Observation};
 #[cfg(test)]

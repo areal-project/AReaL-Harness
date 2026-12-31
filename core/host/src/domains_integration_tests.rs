@@ -872,7 +872,7 @@ async fn domains_remote_grants_aliases_revoke_and_relay_headroom() {
             let schedule_list=json!({"id":"rs","method":"domain.schedules.list","params":{},"context":{"projectId":alias_a}});
             let mark=json!({"id":"mark","method":"domain.schedules.markRead","commandId":uuid::Uuid::new_v4(),"context":{"projectId":alias_a},"params":{"taskId":"relay-task","upToProgressSeq":3}});
             let db=fixture.host.schedules.store().unwrap();
-            let reg=crate::domains::schedules::SchedulePort::binding(fixture.host.as_ref(),&db.borrow().db,"canonical-proj-a","relay-task",None).unwrap();
+            let reg=crate::schedule_store::domain::ScheduleBackend::binding(fixture.host.as_ref(),&db.borrow().db,"canonical-proj-a","relay-task",None).unwrap();
             let scope=crate::schedule_store::Scope{principal:"desktop-owner",source:"local",project:"canonical-proj-a",registration:&reg,source_thread:None};
             let plan=serde_json::from_value(json!({"version":1,"rule":{"kind":"interval","intervalSeconds":3600,"anchorAt":10000},"misfire":{"kind":"coalesce"},"overlap":"skip"})).unwrap();
             db.borrow_mut().write(&scope,"relay-task","seed",0,crate::schedule_store::Change::Create{title:"read",objective:"read",schedule:&plan,model:None,thread:None},1000).unwrap();
@@ -1228,7 +1228,7 @@ async fn domains_schedules_native_scope_replay_postbacks_and_reopen() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn domains_schedules_standalone_latest_finding_global_mark_read_and_orphan_controls() {
-    use crate::domains::schedules::SchedulePort;
+    use crate::schedule_store::domain::ScheduleBackend;
     use crate::schedule_store::{Change, Observation, Scope};
     use areal_protocol::goals::GoalUsage;
     tokio::task::LocalSet::new().run_until(async {
