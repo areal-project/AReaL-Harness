@@ -12,11 +12,13 @@ import {
   cloneTree,
   stageLongbridge,
   withLock,
+  withTargetProfileLock,
 } from "../nsh-local-cache.mjs";
 import {
   CORE_PROFILE as FAST_PACK_CORE_PROFILE,
   applyReleaseLocalStripDefaults,
   coreBuildRecipe,
+  coreSourceInputHash,
 } from "../nsh-fast-pack.mjs";
 import {
   CORE_PROFILE as RESOURCES_CORE_PROFILE,
@@ -241,7 +243,7 @@ test("source bytes invalidate only dependent layers", (t) => {
   assert(!("areal-gui" in base));
   const expected = [
     [],
-    shell,
+    [...shell, ...core],
     core,
     [],
     [],
@@ -399,6 +401,164 @@ test("areal-core cache key ignores non-Core git HEAD churn and preserves fail-cl
   assert.throws(() => verifyApp(app, revB), /missing Core sourceRevision/);
 });
 
+test("canonical Python source_input_hash invalidates areal-core on any tracked Rust file and hits on TS-only commits", async (t) => {
+  const { cwd, raw, put } = fixture(t);
+  const repo = join(cwd, "repo");
+  const writeRepo = (rel, data) => {
+    const file = join(repo, rel);
+    fs.mkdirSync(dirname(file), { recursive: true });
+    fs.writeFileSync(file, data);
+    return file;
+  };
+  const git = (...args) =>
+    execFileSync("git", ["-C", repo, ...args], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "Fixture",
+        GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+        GIT_COMMITTER_NAME: "Fixture",
+        GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+      },
+    }).trim();
+  fs.mkdirSync(repo, { recursive: true });
+  git("init", "-q");
+  writeRepo("core/demo.rs", "pub fn core() -> u32 { 1 }\n");
+  writeRepo("clients/nsh/ext/areal-nsh-native/src/auth.rs", "pub fn auth() -> u32 { 1 }\n");
+  writeRepo("clients/nsh/features/chat/view.tsx", "export const view = 1;\n");
+  git("add", ".");
+  git("commit", "-qm", "initial");
+
+  const trackedPaths = () =>
+    git("ls-files", "--cached", "--others", "--exclude-standard", "-z").split("\0").filter(Boolean);
+  const hash1 = coreSourceInputHash(repo);
+  const keys1 = layerKeys(repo, trackedPaths(), { coreInputHash: hash1, host: "pin" });
+
+  // Unrelated TypeScript-only commit must keep both canonical source_input_hash and areal-core cache key identical.
+  writeRepo("clients/nsh/features/chat/view.tsx", "export const view = 2;\n");
+  git("add", "clients/nsh/features/chat/view.tsx");
+  git("commit", "-qm", "ts-only change");
+  const revTs = git("rev-parse", "HEAD");
+  const hashTs = coreSourceInputHash(repo);
+  assert.equal(hashTs, hash1);
+  const keysTs = layerKeys(repo, trackedPaths(), { coreInputHash: hashTs, host: "pin" });
+  assert.equal(keysTs["areal-core"], keys1["areal-core"]);
+
+  // Editing a tracked Rust file outside the old JS prefix list must invalidate both canonical source_input_hash and areal-core key.
+  writeRepo("clients/nsh/ext/areal-nsh-native/src/auth.rs", "pub fn auth() -> u32 { 2 }\n");
+  const hashRust = coreSourceInputHash(repo);
+  assert.notEqual(hashRust, hash1);
+  const keysRust = layerKeys(repo, trackedPaths(), { coreInputHash: hashRust, host: "pin" });
+  assert.notEqual(keysRust["areal-core"], keys1["areal-core"]);
+  // Even direct layerKeys() without coreInputHash invalidates areal-core for *.rs files.
+  assert.notEqual(
+    layerKeys(repo, trackedPaths(), { host: "pin" })["areal-core"],
+    layerKeys(repo, trackedPaths(), { host: "pin", coreInputHash: hash1 })["areal-core"],
+  );
+
+  // Injecting a stale areal-core/manifest.json with old inputHash must fail closed in sealApp BEFORE signing
+  // even if sourceRevision matches current HEAD.
+  const staleApp = join(cwd, "stale-core.app");
+  cloneTree(join(cwd, raw), staleApp);
+  const arealPath = put(join("stale-core.app", resources, "areal-core/bin/areal"));
+  put(
+    join("stale-core.app", resources, "areal-core/manifest.json"),
+    JSON.stringify({
+      manifestVersion: 2,
+      sourceRevision: revTs,
+      workingTree: false,
+      coreBuild: {
+        sourceRevision: revTs,
+        workingTree: "false",
+        inputHash: hash1,
+        apiVersion: "areal.core.v1",
+        stateVersion: 14,
+      },
+      files: { "bin/areal": sha(arealPath) },
+    }),
+  );
+  assert.throws(
+    () => sealApp(staleApp, { revision: revTs, "skip-browser": true }, {}, hashRust),
+    /Core manifest inputHash mismatch/,
+  );
+  // Matching current canonical hash passes sealApp + verify.
+  sealApp(staleApp, { revision: revTs, "skip-browser": true }, {}, hash1);
+  assert.equal(verifyApp(staleApp, revTs), revTs);
+
+  // buildResources also fails closed immediately when a cached areal-core manifest has stale inputHash.
+  const stage = join(cwd, "stage-stale");
+  const res = join(cwd, "res-stale");
+  fs.mkdirSync(stage, { recursive: true });
+  fs.mkdirSync(join(res, "areal-core"), { recursive: true });
+  fs.writeFileSync(
+    join(res, "areal-core/manifest.json"),
+    JSON.stringify({ manifestVersion: 2, coreBuild: { inputHash: hash1 } }),
+  );
+  await assert.rejects(
+    buildResources({
+      env: { CARGO_HOME: join(cwd, "cargo-home") },
+      args: { "skip-browser": true },
+      stage,
+      res,
+      materialize: async () => {},
+      options: { bundled: false, coreInputHash: hashRust },
+      digests: {},
+      keys: () => ({}),
+      run: () => assert.fail("unexpected run on cache hit"),
+    }),
+    /Core manifest inputHash mismatch/,
+  );
+});
+
+test("withTargetProfileLock serializes concurrent runs across distinct --cache-dir values and realpath aliases", async (t) => {
+  const { cwd } = fixture(t);
+  const sharedTarget = join(cwd, "shared-targets");
+  const aliasTarget = join(cwd, "target-alias");
+  fs.mkdirSync(sharedTarget, { recursive: true });
+  fs.symlinkSync(sharedTarget, aliasTarget);
+  const cacheA = join(cwd, "cache-a");
+  const cacheB = join(cwd, "cache-b");
+  const eventsFile = join(cwd, "events.log");
+  const cacheModule = join(root, "scripts/nsh-local-cache.mjs");
+  const workerScript = join(cwd, "lock-worker.mjs");
+  fs.writeFileSync(
+    workerScript,
+    `import fs from "node:fs";
+import { withLock, withTargetProfileLock } from ${JSON.stringify(cacheModule)};
+const [id, cacheDir, targetDir, eventsFile] = process.argv.slice(2);
+await withLock(cacheDir, async () => {
+  await withTargetProfileLock(targetDir, "release-local", async () => {
+    fs.appendFileSync(eventsFile, "enter:" + id + "\\n");
+    await new Promise((r) => setTimeout(r, 150));
+    fs.appendFileSync(eventsFile, "exit:" + id + "\\n");
+  });
+});
+`,
+  );
+  const { spawn } = await import("node:child_process");
+  const runWorker = (id, cacheDir, targetDir) =>
+    new Promise((resolveExit, reject) => {
+      const child = spawn(process.execPath, [workerScript, id, cacheDir, targetDir, eventsFile], {
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let stderr = "";
+      child.stderr.on("data", (chunk) => (stderr += chunk));
+      child.on("error", reject);
+      child.on("exit", (code) => {
+        if (code === 0) resolveExit();
+        else reject(new Error(`worker ${id} failed (${code}): ${stderr}`));
+      });
+    });
+  await Promise.all([runWorker("1", cacheA, sharedTarget), runWorker("2", cacheB, aliasTarget)]);
+  const events = fs.readFileSync(eventsFile, "utf8").trim().split("\n");
+  assert.equal(events.length, 4);
+  assert(
+    JSON.stringify(events) === JSON.stringify(["enter:1", "exit:1", "enter:2", "exit:2"]) ||
+      JSON.stringify(events) === JSON.stringify(["enter:2", "exit:2", "enter:1", "exit:1"]),
+    "concurrent target/profile lock overlapped: " + JSON.stringify(events),
+  );
+});
+
 test("fast-pack uses release-local profile, AMFI STRIP=none defaults, and shared CARGO_TARGET_DIR", async (t) => {
   assert.equal(FAST_PACK_CORE_PROFILE, "release-local");
   assert.equal(RESOURCES_CORE_PROFILE, "release-local");
@@ -453,12 +613,27 @@ test("fast-pack uses release-local profile, AMFI STRIP=none defaults, and shared
   );
   assert.equal(resolvedExplicit.CARGO_TARGET_DIR, resolve(explicitTarget));
 
-  // Verify buildResources runs release-local (not make release) with shared target dir and target-dir alignment.
+  // Verify buildResources runs release-local (not make release) with shared target dir, target-dir alignment,
+  // and holds the per-(realpath(CARGO_TARGET_DIR), profile) flock across Core build + package.py snapshot copy.
   const calls = [];
   const stage = join(cwd, "stage");
   const res = join(cwd, "res");
   fs.mkdirSync(stage, { recursive: true });
   fs.mkdirSync(res, { recursive: true });
+  const expectedTarget = resolve(join(cwd, "cargo-home/targets"));
+  const probeTargetLock = () => {
+    const lockPath = join(fs.realpathSync(expectedTarget), ".areal-pack-release-local.lock");
+    const result = spawnSync(
+      "python3",
+      [
+        "-c",
+        "import fcntl, sys; f = open(sys.argv[1], 'r+'); fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)",
+        lockPath,
+      ],
+      { encoding: "utf8" },
+    );
+    return result.status === 0;
+  };
   await buildResources({
     env: callerEnv,
     args: { "skip-browser": true },
@@ -472,11 +647,20 @@ test("fast-pack uses release-local profile, AMFI STRIP=none defaults, and shared
     digests: {},
     keys: () => ({}),
     run: (runEnv, cmd, ...argv) => {
+      assert.equal(
+        probeTargetLock(),
+        false,
+        "target/profile lock must be held during " + argv.join(" "),
+      );
       calls.push({ runEnv, cmd, argv });
     },
   });
+  assert.equal(
+    probeTargetLock(),
+    true,
+    "target/profile lock must be released after buildResources",
+  );
   assert.equal(calls.length, 3);
-  const expectedTarget = resolve(join(cwd, "cargo-home/targets"));
   assert.equal(calls[0].cmd, "python3");
   assert.deepEqual(calls[0].argv, [
     "scripts/prepare-runtime-shell.py",

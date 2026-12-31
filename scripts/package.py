@@ -410,144 +410,224 @@ def main():
     for name in names:
         if not (source / name).is_file():
             parser.error(f"missing {name}; build the selected Cargo profile first")
-    runtime_digest = None
     if runtime_dir and (public_key or args.profile in ("release", "release-local")):
         if not public_key or target_platform != "darwin/arm64":
             parser.error("Browser runtime requires a pinned darwin/arm64 Host and public key")
-        runtime_digest = check_browser_runtime(source / "areal", runtime_dir, public_key)
-    elif (
-        not runtime_dir
-        and args.profile in ("release", "release-local")
-        and target_platform == "darwin/arm64"
-        and os.environ.get("AREAL_BROWSER_RUNTIME_PIN")
-    ):
-        runtime_digest = check_browser_runtime_pin(
-            source / "areal", os.environ["AREAL_BROWSER_RUNTIME_PIN"]
-        )
-    shell = private_shell_info(root, source) if platform.system() == "Darwin" else None
-    if shell:
-        names.extend(["shells/bash", "shells/sh"])
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
-    identity = validate_build_info(
-        json.loads(subprocess.check_output([str(source / "areal"), "build-info"], text=True)),
-        revision,
-        source_input_hash(root),
-        metadata,
-        reuse_core=args.reuse_core,
-    )
-    if args.reuse_core:
-        # 复用原构建回执验证全部二进制，保留原提交身份，不把旧构建标成新提交。
-        from verification import check_files, RECEIPT
-
-        receipt = json.loads((source / RECEIPT).read_text())
-        if receipt["inputHash"] != identity["inputHash"]:
-            raise ValueError("Core receipt inputs differ from binary")
-        check_files(source, receipt)
     if args.check_inputs:
+        runtime_digest = None
+        if runtime_dir and (public_key or args.profile in ("release", "release-local")):
+            runtime_digest = check_browser_runtime(source / "areal", runtime_dir, public_key)
+        elif (
+            not runtime_dir
+            and args.profile in ("release", "release-local")
+            and target_platform == "darwin/arm64"
+            and os.environ.get("AREAL_BROWSER_RUNTIME_PIN")
+        ):
+            runtime_digest = check_browser_runtime_pin(
+                source / "areal", os.environ["AREAL_BROWSER_RUNTIME_PIN"]
+            )
+        if platform.system() == "Darwin":
+            private_shell_info(root, source)
+        revision = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=root, text=True
+        ).strip()
+        identity = validate_build_info(
+            json.loads(subprocess.check_output([str(source / "areal"), "build-info"], text=True)),
+            revision,
+            source_input_hash(root),
+            metadata,
+            reuse_core=args.reuse_core,
+        )
+        if args.reuse_core:
+            # 复用原构建回执验证全部二进制，保留原提交身份，不把旧构建标成新提交。
+            from verification import check_files, RECEIPT
+
+            receipt = json.loads((source / RECEIPT).read_text())
+            if receipt["inputHash"] != identity["inputHash"]:
+                raise ValueError("Core receipt inputs differ from binary")
+            check_files(source, receipt)
         print(json.dumps(identity))
         return
+
+    shell_extra = (
+        ["shells/COPYING", "shells/corresponding-source.tar.gz", "shells/build.json"]
+        if platform.system() == "Darwin"
+        else []
+    )
+    if platform.system() == "Darwin":
+        names.extend(["shells/bash", "shells/sh"])
+    copy_items = [*names, *shell_extra]
     signer = (
         os.environ.get("CSC_NAME", "").strip()
         if platform.system() == "Darwin" and not args.unsigned_local
         else ""
     )
-    files = {}
-    (destination / "bin").mkdir(parents=True)
-    shutil.copy2(root / "LICENSE", destination / "LICENSE")
-    files["LICENSE"] = hashlib.sha256((destination / "LICENSE").read_bytes()).hexdigest()
-    for name in names:
-        relative = Path("bin" if name == "areal" else "libexec/areal") / name
-        target = destination / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source / name, target)
-        if platform.system() == "Darwin" and not args.unsigned_local:
-            # 先验证输入，不能用发行签名掩盖无效构建。
-            codesign("--verify", "--strict", str(target))
-            if signer and name == "areal":
-                identifier = "org.areal.harness.core"
-                codesign(
-                    "--force",
-                    "--sign",
-                    signer,
-                    "--identifier",
-                    identifier,
-                    "--options",
-                    "runtime",
-                    "--timestamp",
-                    str(target),
-                )
-                codesign(
-                    "--verify",
-                    "--strict",
-                    "-R",
-                    f'=identifier "{identifier}" and anchor apple generic '
-                    "and certificate leaf[field.1.2.840.113635.100.6.1.13] exists",
-                    str(target),
-                )
-        files[str(relative)] = hashlib.sha256(target.read_bytes()).hexdigest()
-        if (
-            args.unsigned_local
-            and files[str(relative)] != hashlib.sha256((source / name).read_bytes()).hexdigest()
+
+    def _file_sha(path: Path) -> str:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def _staged_rel(name: str) -> Path:
+        return Path("bin" if name == "areal" else "libexec/areal") / name
+
+    # Snapshot-first: copy binaries and private shells into the private destination directory BEFORE
+    # running build-info, browser pin, or receipt validations so concurrent writers to a shared
+    # CARGO_TARGET_DIR cannot switch generations between validation and copy.
+    try:
+        (destination / "bin").mkdir(parents=True)
+        shutil.copy2(root / "LICENSE", destination / "LICENSE")
+        files = {"LICENSE": _file_sha(destination / "LICENSE")}
+        pre_hashes = {name: _file_sha(source / name) for name in copy_items}
+        receipt_bytes = None
+        if args.reuse_core:
+            from verification import RECEIPT, artifact_files, components
+
+            receipt_bytes = (source / RECEIPT).read_bytes()
+        copied_hashes = {}
+        for name in copy_items:
+            target = destination / _staged_rel(name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source / name, target)
+            copied_hashes[name] = _file_sha(target)
+        post_hashes = {name: _file_sha(source / name) for name in copy_items}
+        for name in copy_items:
+            if pre_hashes[name] != copied_hashes[name] or post_hashes[name] != copied_hashes[name]:
+                raise ValueError(f"source artifact changed during packaging copy: {name}")
+        if args.reuse_core and (source / RECEIPT).read_bytes() != receipt_bytes:
+            raise ValueError("source artifact changed during packaging copy: receipt")
+
+        staged_areal = destination / "bin/areal"
+        runtime_digest = None
+        if runtime_dir and (public_key or args.profile in ("release", "release-local")):
+            runtime_digest = check_browser_runtime(staged_areal, runtime_dir, public_key)
+        elif (
+            not runtime_dir
+            and args.profile in ("release", "release-local")
+            and target_platform == "darwin/arm64"
+            and os.environ.get("AREAL_BROWSER_RUNTIME_PIN")
         ):
-            raise ValueError(f"unsigned local copy changed input bytes: {name}")
-    version = subprocess.check_output([str(source / "areal"), "--version"], text=True).strip()
-    if shell:
-        for name in ["COPYING", "corresponding-source.tar.gz", "build.json"]:
-            relative = Path("libexec/areal/shells") / name
+            runtime_digest = check_browser_runtime_pin(
+                staged_areal, os.environ["AREAL_BROWSER_RUNTIME_PIN"]
+            )
+        shell = (
+            private_shell_info(root, destination / "libexec/areal")
+            if platform.system() == "Darwin"
+            else None
+        )
+        revision = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=root, text=True
+        ).strip()
+        identity = validate_build_info(
+            json.loads(subprocess.check_output([str(staged_areal), "build-info"], text=True)),
+            revision,
+            source_input_hash(root),
+            metadata,
+            reuse_core=args.reuse_core,
+        )
+        if args.reuse_core:
+            # Verify all private staged binaries and shells against the snapshotted build receipt.
+            receipt = json.loads(receipt_bytes.decode("utf-8"))
+            if receipt["inputHash"] != identity["inputHash"]:
+                raise ValueError("Core receipt inputs differ from binary")
+            exec_names = set(components()) | {"shells/bash", "shells/sh"}
+            for name in artifact_files():
+                staged_path = destination / _staged_rel(name)
+                if (
+                    staged_path.is_symlink()
+                    or not staged_path.is_file()
+                    or (name in exec_names and not os.access(staged_path, os.X_OK))
+                ):
+                    raise ValueError(f"missing real artifact: {staged_path}")
+                if _file_sha(staged_path) != receipt["files"].get(name):
+                    raise ValueError(f"artifact changed since build/deployment: {staged_path}")
+        version = subprocess.check_output([str(staged_areal), "--version"], text=True).strip()
+
+        for name in names:
+            relative = _staged_rel(name)
             target = destination / relative
-            shutil.copy2(source / "shells" / name, target)
-            files[str(relative)] = hashlib.sha256(target.read_bytes()).hexdigest()
-    manifest = {
-        "manifestVersion": 2,
-        **({"browserRuntimeDescriptorSha256": runtime_digest} if runtime_digest else {}),
-        "productVersion": version,
-        "sourceRevision": identity["sourceRevision"],
-        "workingTree": identity["workingTree"] == "true",
-        "coreBuild": identity,
-        "profile": args.profile,
-        **metadata,
-        "platform": target_platform,
-        "files": files,
-        "thirdPartyComponents": [
-            {
-                "name": "Bash",
-                "version": shell["version"],
-                "license": shell["license"],
-                "licenseFile": "libexec/areal/shells/COPYING",
-                "correspondingSource": "libexec/areal/shells/corresponding-source.tar.gz",
-            }
-        ]
-        if shell
-        else [],
-        "prerequisites": [
-            *(
-                [
-                    {"path": "/usr/bin/sandbox-exec"},
-                    {
-                        "path": "/usr/bin/python3",
-                        "requiredFor": "macOS Runtime and trusted helper launch; executable interpreter required",
-                    },
-                ]
-                if platform.system() == "Darwin"
-                else [
-                    {"glibc": ">=2.35", "verifiedVersion": platform.libc_ver()[1]},
-                    {
-                        "path": "/usr/bin/bwrap",
-                        "requiredFor": "restricted scopes; usable user namespaces required",
-                    },
-                ]
-            ),
-        ],
-        "optionalRuntimes": "Node/Python for configured tool hosts; explicitly supplied by deployment",
-        "signing": "no new signatures; input signatures preserved; local validation only"
-        if args.unsigned_local
-        else "Developer ID Application signed and verified bin/areal; no notarization"
-        if signer
-        else "input signatures preserved and verified; distribution signing and notarization handled separately"
-        if platform.system() == "Darwin"
-        else "unsigned; verify release SHA256SUMS",
-    }
-    (destination / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+            if platform.system() == "Darwin" and not args.unsigned_local:
+                # 先验证输入，不能用发行签名掩盖无效构建。
+                codesign("--verify", "--strict", str(target))
+                if signer and name == "areal":
+                    identifier = "org.areal.harness.core"
+                    codesign(
+                        "--force",
+                        "--sign",
+                        signer,
+                        "--identifier",
+                        identifier,
+                        "--options",
+                        "runtime",
+                        "--timestamp",
+                        str(target),
+                    )
+                    codesign(
+                        "--verify",
+                        "--strict",
+                        "-R",
+                        f'=identifier "{identifier}" and anchor apple generic '
+                        "and certificate leaf[field.1.2.840.113635.100.6.1.13] exists",
+                        str(target),
+                    )
+            files[str(relative)] = _file_sha(target)
+            if args.unsigned_local and files[str(relative)] != copied_hashes[name]:
+                raise ValueError(f"unsigned local copy changed input bytes: {name}")
+        for name in shell_extra:
+            relative = _staged_rel(name)
+            files[str(relative)] = copied_hashes[name]
+        manifest = {
+            "manifestVersion": 2,
+            **({"browserRuntimeDescriptorSha256": runtime_digest} if runtime_digest else {}),
+            "productVersion": version,
+            "sourceRevision": identity["sourceRevision"],
+            "workingTree": identity["workingTree"] == "true",
+            "coreBuild": identity,
+            "profile": args.profile,
+            **metadata,
+            "platform": target_platform,
+            "files": files,
+            "thirdPartyComponents": [
+                {
+                    "name": "Bash",
+                    "version": shell["version"],
+                    "license": shell["license"],
+                    "licenseFile": "libexec/areal/shells/COPYING",
+                    "correspondingSource": "libexec/areal/shells/corresponding-source.tar.gz",
+                }
+            ]
+            if shell
+            else [],
+            "prerequisites": [
+                *(
+                    [
+                        {"path": "/usr/bin/sandbox-exec"},
+                        {
+                            "path": "/usr/bin/python3",
+                            "requiredFor": "macOS Runtime and trusted helper launch; executable interpreter required",
+                        },
+                    ]
+                    if platform.system() == "Darwin"
+                    else [
+                        {"glibc": ">=2.35", "verifiedVersion": platform.libc_ver()[1]},
+                        {
+                            "path": "/usr/bin/bwrap",
+                            "requiredFor": "restricted scopes; usable user namespaces required",
+                        },
+                    ]
+                ),
+            ],
+            "optionalRuntimes": "Node/Python for configured tool hosts; explicitly supplied by deployment",
+            "signing": "no new signatures; input signatures preserved; local validation only"
+            if args.unsigned_local
+            else "Developer ID Application signed and verified bin/areal; no notarization"
+            if signer
+            else "input signatures preserved and verified; distribution signing and notarization handled separately"
+            if platform.system() == "Darwin"
+            else "unsigned; verify release SHA256SUMS",
+        }
+        (destination / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    except BaseException:
+        shutil.rmtree(destination, ignore_errors=True)
+        raise
     print(json.dumps({"bundle": str(destination), "manifest": "manifest.json"}))
 
 

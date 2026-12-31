@@ -13,7 +13,7 @@ import {
   verifyBrowserPins,
   verifyDescriptor,
 } from "./browser-runtime.mts";
-import { bundledInputHashes, cloneTree, sha } from "./nsh-local-cache.mjs";
+import { bundledInputHashes, cloneTree, sha, withTargetProfileLock } from "./nsh-local-cache.mjs";
 import { signCore, signBrowser } from "./package-nsh-local.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -97,50 +97,61 @@ export async function buildResources({
   const coreTargetDir = coreEnv.CARGO_TARGET_DIR;
   await materialize("areal-core", async (out) => {
     let packageTargetDir = coreTargetDir;
-    if (env.AREAL_PREBUILT_CORE !== "1") {
-      run(
-        coreEnv,
-        "python3",
-        "scripts/prepare-runtime-shell.py",
-        "--profile",
-        CORE_PROFILE,
-        "--target-dir",
-        coreTargetDir,
-      );
-      run(
-        coreEnv,
-        "python3",
-        "scripts/local-cargo.py",
-        "build",
-        "--locked",
-        "--profile",
-        CORE_PROFILE,
-        "-p",
-        "areal-cli",
-        "-p",
-        "areal-runtime",
-        "-p",
-        "areal-runtime-fs",
-        "--timings",
-      );
-    } else if (!env.CARGO_TARGET_DIR?.trim()) {
+    if (env.AREAL_PREBUILT_CORE === "1" && !env.CARGO_TARGET_DIR?.trim()) {
       const localTarget = join(root, "target");
       if (fs.existsSync(join(localTarget, CORE_PROFILE, "areal"))) packageTargetDir = localTarget;
     }
-    run(
-      coreEnv,
-      "python3",
-      "scripts/package.py",
-      "--profile",
-      CORE_PROFILE,
-      "--target-dir",
-      packageTargetDir,
-      "--unsigned-local",
-      "--output",
-      out,
-    );
+    await withTargetProfileLock(packageTargetDir, CORE_PROFILE, () => {
+      if (env.AREAL_PREBUILT_CORE !== "1") {
+        run(
+          coreEnv,
+          "python3",
+          "scripts/prepare-runtime-shell.py",
+          "--profile",
+          CORE_PROFILE,
+          "--target-dir",
+          coreTargetDir,
+        );
+        run(
+          coreEnv,
+          "python3",
+          "scripts/local-cargo.py",
+          "build",
+          "--locked",
+          "--profile",
+          CORE_PROFILE,
+          "-p",
+          "areal-cli",
+          "-p",
+          "areal-runtime",
+          "-p",
+          "areal-runtime-fs",
+          "--timings",
+        );
+      }
+      run(
+        coreEnv,
+        "python3",
+        "scripts/package.py",
+        "--profile",
+        CORE_PROFILE,
+        "--target-dir",
+        packageTargetDir,
+        "--unsigned-local",
+        "--output",
+        out,
+      );
+    });
     if (identity) await signCore(out, identity);
   });
+  if (options.coreInputHash) {
+    const manifest = JSON.parse(fs.readFileSync(join(res, "areal-core/manifest.json"), "utf8"));
+    assert.equal(
+      manifest.coreBuild?.inputHash,
+      options.coreInputHash,
+      "Core manifest inputHash mismatch",
+    );
+  }
   if (args["skip-browser"]) return;
   if (!options.bundled) {
     const reference = join(stage, "reference");
@@ -183,23 +194,25 @@ export async function buildResources({
   refreshPins();
   await materialize("areal-browser", async (out) => {
     run(env, "npm", "--prefix", "packages/browser-automation", "run", "build");
-    // stageBrowser invokes Cargo; pass it exactly the same profile, target dir and flags as Core.
-    run(
-      coreEnv,
-      "python3",
-      "scripts/local-cargo.py",
-      "--lock-exec",
-      "--",
-      process.execPath,
-      fileURLToPath(import.meta.url),
-      "--stage",
-      stage,
-    );
     const browser = join(stage, "areal-browser");
-    const initial = await verifyBrowserPins(browser);
-    refreshPins();
-    for (const [name, pin] of Object.entries(initial))
-      assert.equal(pin.sha256, options.browser[name], "browser input changed: " + name);
+    await withTargetProfileLock(coreTargetDir, CORE_PROFILE, async () => {
+      // stageBrowser invokes Cargo; pass it exactly the same profile, target dir and flags as Core.
+      run(
+        coreEnv,
+        "python3",
+        "scripts/local-cargo.py",
+        "--lock-exec",
+        "--",
+        process.execPath,
+        fileURLToPath(import.meta.url),
+        "--stage",
+        stage,
+      );
+      const initial = await verifyBrowserPins(browser);
+      refreshPins();
+      for (const [name, pin] of Object.entries(initial))
+        assert.equal(pin.sha256, options.browser[name], "browser input changed: " + name);
+    });
     if (identity) await signBrowser(browser, identity);
     await verifyBrowserPins(browser);
     cloneTree(browser, out);

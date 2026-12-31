@@ -125,6 +125,21 @@ export function coreBuildRecipe(env, profile = CORE_PROFILE) {
   ).trim();
 }
 
+export function coreSourceInputHash(repoRoot = root, env = process.env) {
+  const digest = execFileSync(
+    "python3",
+    [
+      "-c",
+      "import sys; sys.path.insert(0, sys.argv[1]); import package; print(package.source_input_hash(sys.argv[2]))",
+      join(root, "scripts"),
+      repoRoot,
+    ],
+    { cwd: repoRoot, env, encoding: "utf8" },
+  ).trim();
+  assert(/^[a-f0-9]{64}$/.test(digest), "unable to verify canonical Core source_input_hash");
+  return digest;
+}
+
 function inputs(env, args, config) {
   const cli = fs.realpathSync(text("which", ["nsh"]));
   const flags = Object.entries(env)
@@ -138,6 +153,7 @@ function inputs(env, args, config) {
     arch: process.arch,
     cli: [text("nsh", ["--version"]), sha(fs.readFileSync(cli))],
     rust: coreBuildRecipe(env, CORE_PROFILE),
+    coreInputHash: coreSourceInputHash(root, env),
     nativeRust: text("rustc", ["--version"], join(root, "clients/nsh")),
     icon: join("clients/nsh", config.icon.macos),
     flags,
@@ -201,7 +217,7 @@ export async function fastPack(args, finish) {
           text("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
             .split("\0")
             .filter(Boolean),
-          options,
+          { ...options, coreInputHash: coreSourceInputHash(root, env) },
         );
       const digests = keys();
       const rows = [];
@@ -240,9 +256,11 @@ export async function fastPack(args, finish) {
       const { buildResources } = await import("./nsh-pack-resources.mjs");
       await buildResources({ env, args, stage, res, materialize, options, digests, keys, run });
       assert.equal(head(), args.revision, "checkout changed");
+      const currentCoreInputHash = coreSourceInputHash(root, env);
+      assert.equal(currentCoreInputHash, options.coreInputHash, "Core source inputs changed");
       assert.deepEqual(keys(), digests, "packaging inputs changed");
       const seal = performance.now();
-      await finish(app, args, lsEnv);
+      await finish(app, args, lsEnv, currentCoreInputHash);
       fs.renameSync(app, dest);
       console.table(rows);
       console.log(JSON.stringify({ layers: rows, signVerifyMs: ms(seal), elapsedMs: ms(start) }));

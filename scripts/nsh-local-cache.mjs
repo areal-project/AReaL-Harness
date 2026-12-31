@@ -1,8 +1,23 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+
+function flockExclusive(fd) {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn("python3", ["-c", "import fcntl; fcntl.flock(3, fcntl.LOCK_EX)"], {
+      stdio: ["ignore", "ignore", "pipe", fd],
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("error", reject);
+    child.on("exit", (code) => {
+      if (code === 0) resolvePromise();
+      else reject(new Error(`flock failed (${code}): ${stderr.trim()}`));
+    });
+  });
+}
 
 export const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const hash = (obj) => sha(JSON.stringify(obj));
@@ -56,6 +71,9 @@ export function layerKeys(root, paths, inputs) {
       targets.push(shell);
     if (
       common ||
+      path.endsWith(".rs") ||
+      path.endsWith("Cargo.toml") ||
+      path.endsWith("Cargo.lock") ||
       under(
         "core",
         "runtime",
@@ -110,15 +128,25 @@ export function layerKeys(root, paths, inputs) {
     const row = [path, stat.mode, sha(fs.readFileSync(file))];
     for (const target of targets) target.push(row);
   }
-  const { arch, cli, rust, nativeRust, flags, identity, browser: pins, host } = inputs;
+  const {
+    arch,
+    cli,
+    rust,
+    nativeRust,
+    flags,
+    identity,
+    browser: pins,
+    host,
+    coreInputHash,
+  } = inputs;
   return {
     // lsEnv is only written into Contents/Info.plist inside sealApp() on the staged copy.
     "nsh-shell": hash([shell, arch, cli, nativeRust, flags]),
     // core/server/build.rs embeds AREAL_BUILD_REVISION in bin/areal (read by areal build-info and
-    // core/server/src/telemetry.rs). Cache areal-core by content inputs without git HEAD so 0-Rust
-    // commits hit cache while preserving the compiled manifest.json sourceRevision honestly;
+    // core/server/src/telemetry.rs). Cache areal-core by canonical source_input_hash + content inputs
+    // without git HEAD so 0-Rust commits hit cache while preserving compiled manifest.json honesty;
     // sealApp()/verify() record and verify coreSourceRevision + coreInputHash in build-provenance.json.
-    "areal-core": hash([core, arch, rust, flags, identity, host]),
+    "areal-core": hash([core, coreInputHash, arch, rust, flags, identity, host]),
     "areal-browser": hash([browser, pins, inputs.bundled && [identity, arch, rust, flags]]),
   };
 }
@@ -145,6 +173,30 @@ export async function withLock(root, fn) {
       throw err;
     }
     return await fn();
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// Serialize Core build + snapshot packaging per canonical (realpath(CARGO_TARGET_DIR), profile)
+// so concurrent fast-pack runs with different --cache-dir values cannot overwrite each other mid-copy.
+export async function withTargetProfileLock(targetDir, profile, fn) {
+  assert(
+    typeof profile === "string" && /^[A-Za-z0-9_-]+$/.test(profile),
+    "invalid profile: " + profile,
+  );
+  fs.mkdirSync(targetDir, { recursive: true });
+  const realTarget = fs.realpathSync(targetDir);
+  assert(fs.lstatSync(realTarget).isDirectory(), "unsafe target directory: " + targetDir);
+  const lockPath = join(realTarget, `.areal-pack-${profile}.lock`);
+  const fd = fs.openSync(
+    lockPath,
+    fs.constants.O_CREAT | fs.constants.O_RDWR | fs.constants.O_NOFOLLOW,
+    0o600,
+  );
+  try {
+    await flockExclusive(fd);
+    return await fn(realTarget);
   } finally {
     fs.closeSync(fd);
   }

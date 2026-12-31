@@ -245,7 +245,7 @@ function assembleInputs(args, app) {
   }
 }
 
-export function sealApp(app, args, lsEnv) {
+export function sealApp(app, args, lsEnv, expectedCoreInputHash) {
   const identity = args["sign-identity"];
   assert(!fs.existsSync(join(app, seal)), "expected unsigned raw app");
   const metadata = { sourceRevision: args.revision, executable, signed: !!identity };
@@ -265,6 +265,16 @@ export function sealApp(app, args, lsEnv) {
         infoPlist,
       ]);
     const core = read(join(app, resources, "areal-core/manifest.json"));
+    if (expectedCoreInputHash !== undefined) {
+      assert(
+        typeof expectedCoreInputHash === "string" && /^[a-f0-9]{64}$/.test(expectedCoreInputHash),
+        "invalid expected Core inputHash",
+      );
+      assert(
+        core.manifestVersion === 2 && core.coreBuild?.inputHash === expectedCoreInputHash,
+        "Core manifest inputHash mismatch",
+      );
+    }
     // core/server/build.rs compiles AREAL_BUILD_REVISION into bin/areal (surfaced by `areal build-info`).
     // Preserve areal-core/manifest.json's compiled sourceRevision honestly and record cached Core provenance
     // in build-provenance.json when reusing a content-addressed Core across non-Core commits.
