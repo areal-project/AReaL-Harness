@@ -588,10 +588,11 @@ mod tests {
             };
             storage::write(&path, &pointer).unwrap();
             match case {
-                "unreadable" => {
-                    storage::write_bytes(&wire::operation_path(&host.home, &id), b"{broken")
-                        .unwrap()
-                }
+                "unreadable" => crate::records::fixture::seed(
+                    &wire::operation_path(&host.home, &id),
+                    b"{broken",
+                    0,
+                ),
                 "update" => {
                     storage::write_bytes(&host.home.join("host/update.json"), b"{broken").unwrap()
                 }
@@ -642,7 +643,7 @@ mod tests {
                 assert!(!index.consistent(&host.home));
             }
             host.refresh_recovery().unwrap();
-            std::fs::remove_file(path).unwrap();
+            crate::records::fixture::remove(&path);
             for _ in 0..2 {
                 assert!(
                     host.rebuild_recovery()
@@ -837,7 +838,7 @@ mod tests {
                 full
             );
         }
-        storage::write(
+        crate::records::write(
             &wire::operation_path(&host.home, "0"),
             &json!({"invalid":true}),
         )

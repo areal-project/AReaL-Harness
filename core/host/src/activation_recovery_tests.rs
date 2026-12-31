@@ -57,7 +57,7 @@ fn earlier_missing_workspace(host: &Host) -> String {
             "error":{"code":"internalError","message":"No such file or directory (os error 2)"}}),
         evidence: Value::Null,
     };
-    storage::write(&wire::operation_path(&host.home, &request), &record).unwrap();
+    crate::records::write(&wire::operation_path(&host.home, &request), &record).unwrap();
     request
 }
 
@@ -147,11 +147,12 @@ async fn project_case(root: PathBuf) {
     assert_eq!(stopped.unwrap()["state"], "completed");
     assert!(matches!(task.await.unwrap().unwrap(), HostExit::Stopped));
     assert!(storage::available(&home.join("host.lock")).unwrap());
-    let mut pending: Operation = storage::read(&wire::operation_path(&home, &request)).unwrap();
+    let mut pending: Operation =
+        crate::records::read(&wire::operation_path(&home, &request)).unwrap();
     assert_eq!(pending.evidence["stage"], "preparing");
     pending.receipt["state"] = json!("acceptedPending");
     pending.receipt.as_object_mut().unwrap().remove("error");
-    storage::write(&wire::operation_path(&home, &request), &pending).unwrap();
+    crate::records::write(&wire::operation_path(&home, &request), &pending).unwrap();
     let next = tokio::task::spawn_local(run_local(RunOptions {
         home: home.clone(),
         bin_dir: root.clone(),
@@ -168,11 +169,11 @@ async fn project_case(root: PathBuf) {
         connected.identity().generation
     );
     let path = wire::operation_path(&home, &request);
-    let recovered: Operation = storage::read(&path).unwrap();
+    let recovered: Operation = crate::records::read(&path).unwrap();
     assert_eq!(recovered.receipt["state"], "blocked");
     // 模拟已派发但尚未发布描述符时丢失响应。
     pending.evidence = json!({"stage":"dispatchStarted","owner":{"kind":"host","generation":client.identity().generation,"hostId":client.identity().host_id},"serviceId":"unpublished"});
-    storage::write(&path, &pending).unwrap();
+    crate::records::write(&path, &pending).unwrap();
     let stop = id();
     let blocked = connected
         .stop(
@@ -207,7 +208,7 @@ async fn project_case(root: PathBuf) {
     );
     assert_eq!(connected.list().await.unwrap().len(), 2);
     // 只有测试注入的假派发没有执行者，恢复真实原始拒绝后再验证正常退出。
-    storage::write(&path, &recovered).unwrap();
+    crate::records::write(&path, &recovered).unwrap();
     assert_eq!(
         connected
             .stop(
@@ -242,7 +243,7 @@ async fn old_enoent_alone_never_proves_non_dispatch() {
         std::fs::remove_dir(&service.identity.workspace).unwrap();
         let request = earlier_missing_workspace(&host);
         let path = wire::operation_path(&host.home, &request);
-        let mut op: Operation = storage::read(&path).unwrap();
+        let mut op: Operation = crate::records::read(&path).unwrap();
         let directory = storage::registry(&host.home, &service.identity.service_id).unwrap();
         let _guard;
         match anomaly {
@@ -288,9 +289,10 @@ async fn old_enoent_alone_never_proves_non_dispatch() {
             _ => unreachable!(),
         }
         if anomaly == "missing-evidence" {
-            storage::write(&path, &json!({"receipt":op.receipt,"digest":op.digest})).unwrap();
+            crate::records::write(&path, &json!({"receipt":op.receipt,"digest":op.digest}))
+                .unwrap();
         } else {
-            storage::write(&path, &op).unwrap();
+            crate::records::write(&path, &op).unwrap();
         }
         assert_eq!(
             host.reconcile(&request).await.unwrap().unwrap()["state"],
@@ -875,12 +877,12 @@ async fn r2_group_a_same_generation_cleanup_keeps_blocked_receipt_and_stop_compl
     let root = tempfile::tempdir().unwrap();
     let (mut host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
     let path = wire::operation_path(&host.home, &request);
-    let mut op: Operation = storage::read(&path).unwrap();
+    let mut op: Operation = crate::records::read(&path).unwrap();
     host.identity.generation = op.receipt["generation"].as_str().unwrap().into();
     std::fs::remove_file(dir.join("cleanup.json")).unwrap();
     write_startup_cleanup(&dir, &op, &request);
     op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
-    storage::write(&path, &op).unwrap();
+    crate::records::write(&path, &op).unwrap();
     host.rebuild_recovery().unwrap();
     host.slots
         .borrow_mut()
@@ -932,7 +934,7 @@ async fn r2_group_a_same_generation_cleanup_keeps_blocked_receipt_and_stop_compl
         slot.service = Some(previous);
     }
     let path = wire::operation_path(&host.home, &request);
-    let op: Operation = storage::read(&path).unwrap();
+    let op: Operation = crate::records::read(&path).unwrap();
     let digest = op.digest.clone();
     let _ = host.finish_mutation(
         &request,
@@ -952,12 +954,12 @@ async fn r2_group_b_cross_project_cleanup_reconciles_under_write_lock() {
     let registration = sibling.registration.clone();
     host.slots.borrow_mut().insert("sibling".into(), sibling);
     let path = wire::operation_path(&host.home, &request);
-    let mut op: Operation = storage::read(&path).unwrap();
+    let mut op: Operation = crate::records::read(&path).unwrap();
     op.receipt["projectId"] = json!("sibling");
     op.evidence["registration"] = serde_json::to_value(&registration).unwrap();
     op.evidence["serviceId"] = json!(Host::service_id(&registration));
     op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
-    storage::write(&path, &op).unwrap();
+    crate::records::write(&path, &op).unwrap();
     std::fs::remove_file(dir.join("cleanup.json")).unwrap();
     write_startup_cleanup(&dir, &op, &request);
     host.rebuild_recovery().unwrap();
@@ -978,12 +980,12 @@ async fn r2_group_b_inflight_related_ensure_is_never_reconciled_or_bypassed() {
     let registration = sibling.registration.clone();
     host.slots.borrow_mut().insert("sibling".into(), sibling);
     let path = wire::operation_path(&host.home, &request);
-    let mut op: Operation = storage::read(&path).unwrap();
+    let mut op: Operation = crate::records::read(&path).unwrap();
     op.receipt["projectId"] = json!("sibling");
     op.evidence["registration"] = serde_json::to_value(&registration).unwrap();
     op.evidence["serviceId"] = json!(Host::service_id(&registration));
     op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
-    storage::write(&path, &op).unwrap();
+    crate::records::write(&path, &op).unwrap();
     host.rebuild_recovery().unwrap();
     let _live = host.install_scoped_live_ensure("sibling", &id()).unwrap();
 
@@ -1011,11 +1013,11 @@ async fn r2_group_b_removed_related_target_is_skipped_without_project_not_found(
     let mut registration = host.slots.borrow()["project"].registration.clone();
     registration.project_id = "removed".into();
     let path = wire::operation_path(&host.home, &request);
-    let mut op: Operation = storage::read(&path).unwrap();
+    let mut op: Operation = crate::records::read(&path).unwrap();
     op.receipt["projectId"] = json!("removed");
     op.evidence["registration"] = serde_json::to_value(&registration).unwrap();
     op.evidence["serviceId"] = json!(Host::service_id(&registration));
-    storage::write(&path, &op).unwrap();
+    crate::records::write(&path, &op).unwrap();
     host.rebuild_recovery().unwrap();
 
     let admission = host.admit_ensure(&input(&host), false, None, None).await;
@@ -1030,14 +1032,14 @@ async fn r2_group_c_stopped_previous_generation_reconciles_new_startup_cleanup()
     let root = tempfile::tempdir().unwrap();
     let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
     let path = wire::operation_path(&host.home, &request);
-    let mut op: Operation = storage::read(&path).unwrap();
+    let mut op: Operation = crate::records::read(&path).unwrap();
     let mut previous = cleaned_service(&host);
     previous.owner = Some(serde_json::from_value(op.evidence["owner"].clone()).unwrap());
     previous.state = State::Stopped;
     storage::write(&dir.join("service.json"), &previous).unwrap();
     op.evidence["previousService"] = serde_json::to_value(&previous).unwrap();
     op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
-    storage::write(&path, &op).unwrap();
+    crate::records::write(&path, &op).unwrap();
     std::fs::remove_file(dir.join("cleanup.json")).unwrap();
     write_startup_cleanup(&dir, &op, &request);
     host.rebuild_recovery().unwrap();
@@ -1059,9 +1061,9 @@ async fn r2_group_c_corrupt_startup_cleanup_fails_closed_and_start_lock_blocks()
         let root = tempfile::tempdir().unwrap();
         let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
         let path = wire::operation_path(&host.home, &request);
-        let mut op: Operation = storage::read(&path).unwrap();
+        let mut op: Operation = crate::records::read(&path).unwrap();
         op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
-        storage::write(&path, &op).unwrap();
+        crate::records::write(&path, &op).unwrap();
         std::fs::remove_file(dir.join("cleanup.json")).unwrap();
         write_startup_cleanup(&dir, &op, &request);
         match case {
@@ -1088,9 +1090,9 @@ async fn r2_group_c_corrupt_startup_cleanup_fails_closed_and_start_lock_blocks()
     let root = tempfile::tempdir().unwrap();
     let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
     let path = wire::operation_path(&host.home, &request);
-    let mut op: Operation = storage::read(&path).unwrap();
+    let mut op: Operation = crate::records::read(&path).unwrap();
     op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
-    storage::write(&path, &op).unwrap();
+    crate::records::write(&path, &op).unwrap();
     std::fs::remove_file(dir.join("cleanup.json")).unwrap();
     write_startup_cleanup(&dir, &op, &request);
     host.rebuild_recovery().unwrap();
@@ -1109,9 +1111,9 @@ async fn r2_group_d_retirement_accepts_startup_cleanup_and_ignores_stale_proof()
     let root = tempfile::tempdir().unwrap();
     let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
     let path = wire::operation_path(&host.home, &request);
-    let mut op: Operation = storage::read(&path).unwrap();
+    let mut op: Operation = crate::records::read(&path).unwrap();
     op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
-    storage::write(&path, &op).unwrap();
+    crate::records::write(&path, &op).unwrap();
     std::fs::remove_file(dir.join("cleanup.json")).unwrap();
     write_startup_cleanup(&dir, &op, &request);
     host.rebuild_recovery().unwrap();
@@ -1130,7 +1132,7 @@ async fn r2_group_d_retirement_accepts_startup_cleanup_and_ignores_stale_proof()
     let root = tempfile::tempdir().unwrap();
     let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
     let path = wire::operation_path(&host.home, &request);
-    let op: Operation = storage::read(&path).unwrap();
+    let op: Operation = crate::records::read(&path).unwrap();
     let cleanup: storage::CleanupReceipt = storage::read(&dir.join("cleanup.json")).unwrap();
     std::fs::remove_file(dir.join("cleanup.json")).unwrap();
     storage::write(
@@ -1167,7 +1169,7 @@ async fn r2_group_d_ungranted_launch_handoff_rejects_startup_cleanup() {
     let root = tempfile::tempdir().unwrap();
     let (host, request, dir, _lease) = proof_fixture(root.path(), Some(false)).await;
     let path = wire::operation_path(&host.home, &request);
-    let op: Operation = storage::read(&path).unwrap();
+    let op: Operation = crate::records::read(&path).unwrap();
     write_startup_cleanup(&dir, &op, &request);
     host.rebuild_recovery().unwrap();
     let stopped = host.stop_host(quit(&host)).await.unwrap();
@@ -1181,7 +1183,7 @@ async fn retirement_is_audited_per_stop_and_never_settles_or_replays() {
         let root = tempfile::tempdir().unwrap();
         let (host, request, dir, _lease) = proof_fixture(root.path(), Some(grant)).await;
         let path = wire::operation_path(&host.home, &request);
-        let before = std::fs::read(&path).unwrap();
+        let before = crate::records::fixture::read(&path);
         let stop = quit(&host);
         let stop_id = stop.request_id.clone();
         let result = host.stop_host(stop).await.unwrap();
@@ -1204,7 +1206,7 @@ async fn retirement_is_audited_per_stop_and_never_settles_or_replays() {
             host.receipt(&request).unwrap().unwrap().receipt["state"],
             "admissionUnknown"
         );
-        assert_eq!(std::fs::read(path).unwrap(), before);
+        assert_eq!(crate::records::fixture::read(&path), before);
         assert!(!dir.join("service.json").exists());
         // 模拟下次持有者，不能使用上次的判定。
         *host.stop.borrow_mut() = None;
@@ -1227,7 +1229,7 @@ async fn startup_cleanup_proof_reconciles_prepublication_failure() {
     let root = tempfile::tempdir().unwrap();
     let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
     let path = wire::operation_path(&host.home, &request);
-    let mut op: Operation = storage::read(&path).unwrap();
+    let mut op: Operation = crate::records::read(&path).unwrap();
     let identity = areal_protocol::service::Identity {
         protocol_version: VERSION,
         service_id: op.evidence["serviceId"].as_str().unwrap().into(),
@@ -1255,7 +1257,7 @@ async fn startup_cleanup_proof_reconciles_prepublication_failure() {
     )
     .unwrap();
     op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
-    storage::write(&path, &op).unwrap();
+    crate::records::write(&path, &op).unwrap();
     assert!(host.verified_startup_cleanup(&op, "project").unwrap());
     host.reconcile(&request).await.unwrap();
     assert_eq!(
@@ -1268,7 +1270,7 @@ async fn startup_cleanup_proof_reconciles_prepublication_failure() {
     let root = tempfile::tempdir().unwrap();
     let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
     let path = wire::operation_path(&host.home, &request);
-    let op: Operation = storage::read(&path).unwrap();
+    let op: Operation = crate::records::read(&path).unwrap();
     let identity = areal_protocol::service::Identity {
         protocol_version: VERSION,
         service_id: op.evidence["serviceId"].as_str().unwrap().into(),
@@ -1304,7 +1306,7 @@ async fn startup_cleanup_proof_reconciles_prepublication_failure() {
     let root = tempfile::tempdir().unwrap();
     let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
     let path = wire::operation_path(&host.home, &request);
-    let op: Operation = storage::read(&path).unwrap();
+    let op: Operation = crate::records::read(&path).unwrap();
     std::fs::remove_file(dir.join("cleanup.json")).unwrap();
     storage::write(
         &dir.join("startup-cleanup.json"),
@@ -1425,7 +1427,8 @@ async fn missing_descriptor_negative_evidence_matrix() {
             }
             "brokenRegistration" => {
                 storage::private_dir(&host.home.join("host/projects")).unwrap();
-                storage::write(&host.record_path("unreadable"), &json!({"invalid":true})).unwrap();
+                crate::records::write(&host.record_path("unreadable"), &json!({"invalid":true}))
+                    .unwrap();
             }
             "descriptorLink" => {
                 symlink(dir.join("missing"), dir.join("service.json")).unwrap();
@@ -1476,9 +1479,7 @@ async fn cold_dispatch_remains_authoritative_after_restart_for_all_lifecycle_ent
     let root = tempfile::tempdir().unwrap();
     let (mut host, request, _, lease) = proof_fixture(root.path(), None).await;
     let path = wire::operation_path(&host.home, &request);
-    let file = storage::open_private(&path, false).unwrap();
-    file.set_modified(std::time::SystemTime::now() - Duration::from_secs(90000))
-        .unwrap();
+    crate::records::fixture::seed(&path, &crate::records::fixture::read(&path), 90000);
     host.recovery = recovery_index::Recovery::new(&lease);
     host.rebuild_recovery().unwrap();
     let now = std::time::Instant::now();
@@ -1730,7 +1731,7 @@ endpoint = "http://127.0.0.1:9"
                 .service
                 .unwrap();
             let path = wire::operation_path(&home, &original);
-            let mut op: Operation = storage::read(&path).unwrap();
+            let mut op: Operation = crate::records::read(&path).unwrap();
             let handoff = &op.evidence["launchHandoff"];
             assert_eq!(handoff["state"], "granted");
             assert_eq!(handoff["serviceGeneration"], ready.identity.generation);
@@ -1752,8 +1753,8 @@ endpoint = "http://127.0.0.1:9"
             std::fs::rename(dir.join("service.json"), root.join("saved-service.json")).unwrap();
             op.receipt.as_object_mut().unwrap().remove("result");
             op.receipt["state"] = json!("admissionUnknown");
-            storage::write(&path, &op).unwrap();
-            let before = std::fs::read(&path).unwrap();
+            crate::records::write(&path, &op).unwrap();
+            let before = crate::records::fixture::read(&path);
             let (task, client) = start().await;
             assert_ne!(client.identity().generation, old);
             assert_eq!(
@@ -1774,7 +1775,7 @@ endpoint = "http://127.0.0.1:9"
             assert_eq!(audit["stopId"], stop);
             assert_eq!(audit["requestId"], original);
             assert_eq!(audit["proof"], "cleanup.json");
-            assert_eq!(std::fs::read(&path).unwrap(), before);
+            assert_eq!(crate::records::fixture::read(&path), before);
         })
         .await;
 }
@@ -1856,7 +1857,8 @@ async fn historical_dispatch_with_clean_successor_is_retired_only_for_stop() {
     );
     drop(held);
     let dir = storage::registry(&host.home, &service.identity.service_id).unwrap();
-    let original = std::fs::read(wire::operation_path(&host.home, &request.request_id)).unwrap();
+    let original =
+        crate::records::fixture::read(&wire::operation_path(&host.home, &request.request_id));
     // 服务和清理证明即使相互吻合，也必须属于原 Host。
     let publish = |service: &Service| {
         let mut proof: storage::CleanupReceipt = storage::read(&dir.join("cleanup.json")).unwrap();
@@ -1877,7 +1879,7 @@ async fn historical_dispatch_with_clean_successor_is_retired_only_for_stop() {
     let stopped = host.stop_host(quit(&host)).await.unwrap();
     assert_eq!(stopped["state"], "completed", "{stopped}");
     assert_eq!(
-        std::fs::read(wire::operation_path(&host.home, &request.request_id)).unwrap(),
+        crate::records::fixture::read(&wire::operation_path(&host.home, &request.request_id)),
         original
     );
     let op = host.receipt(&request.request_id).unwrap().unwrap();
@@ -1951,7 +1953,7 @@ async fn v2_stop_rechecks_granted_dispatch_with_only_stopped_predecessor() -> Re
     previous.host_pid = i32::MAX as u32;
     previous.core_pid = i32::MAX as u32 - 1;
     let reg = host.slots.borrow()["project"].registration.clone();
-    storage::write(&host.record_path("project"), &reg)?;
+    crate::records::write(&host.record_path("project"), &reg)?;
     storage::write(&dir.join("service.json"), &previous)?;
     std::fs::set_permissions(&reg.data_dir, std::fs::Permissions::from_mode(0o755))?;
     storage::write(&reg.data_dir.join("service-workspace"), &reg.workspace)?;
@@ -1964,7 +1966,7 @@ async fn v2_stop_rechecks_granted_dispatch_with_only_stopped_predecessor() -> Re
     assert_eq!(op.evidence["launchHandoff"]["state"], "granted");
     let path = wire::operation_path(&host.home, &request);
     host.write_operation(&request, &op)?;
-    let bytes = std::fs::read(&path)?;
+    let bytes = crate::records::fixture::read(&path);
     for lock in [
         dir.join("start.lock"),
         reg.data_dir.join("service.lock"),
@@ -1993,7 +1995,7 @@ async fn v2_stop_rechecks_granted_dispatch_with_only_stopped_predecessor() -> Re
     storage::write(&dir.join("service.json"), &previous)?;
     let stopped = host.stop_host(quit(&host)).await?;
     assert_eq!(stopped["state"], "completed", "{stopped}");
-    assert_eq!(std::fs::read(path)?, bytes);
+    assert_eq!(crate::records::fixture::read(&path), bytes);
     Ok(())
 }
 
@@ -2052,7 +2054,7 @@ fn post_cutover_host_with_peer(
     )?;
     let original = id();
     let path = wire::operation_path(&host.home, &original);
-    storage::write(
+    crate::records::write(
         &path,
         &Operation {
             digest: "fixture".into(),
@@ -2070,7 +2072,7 @@ async fn only_remapped_stop_failures_emit_retirement_faults() -> Result<()> {
     let peer = id();
     let (host, path, locks) = post_cutover_host_with_peer(root.path(), &peer)?;
     let _gate = host.gate(&peer)?.write_owned().await;
-    let mut op: Operation = storage::read(&path)?;
+    let mut op: Operation = crate::records::read(&path)?;
     let target = &mut op.receipt["projects"][1];
     let old_id = target["serviceId"].take();
     target["serviceId"] = json!(Host::service_id(&host.slots.borrow()[&peer].registration));
@@ -2081,19 +2083,19 @@ async fn only_remapped_stop_failures_emit_retirement_faults() -> Result<()> {
             .map(|e| e.code)
             .collect::<Vec<_>>()
     };
-    storage::write(&path, &op)?;
+    crate::records::write(&path, &op)?;
     host.reconcile_pending_blockers_locked(&peer, &id()).await?;
     assert!(faults().is_empty(), "{:?}", faults());
     assert!(!host.remapped_stop_retired(&op, &op.receipt["projects"][1])?);
 
     op.receipt["projects"][1]["serviceId"] = old_id;
     op.receipt["state"] = json!("acceptedPending");
-    storage::write(&path, &op)?;
+    crate::records::write(&path, &op)?;
     host.reconcile_pending_blockers_locked(&peer, &id()).await?;
     assert!(faults().is_empty(), "{:?}", faults());
 
     op.receipt["state"] = json!("admissionUnknown");
-    storage::write(&path, &op)?;
+    crate::records::write(&path, &op)?;
     let lock = locks.last().unwrap();
     lock.try_lock_exclusive()?;
     host.reconcile_pending_blockers_locked(&peer, &id()).await?;
@@ -2131,8 +2133,8 @@ async fn post_cutover_activation_rechecks_old_and_current_stop_targets() -> Resu
     let root = tempfile::tempdir()?;
     let (host, path, mut locks) = post_cutover_host(root.path())?;
     let host = Rc::new(host);
-    let bytes = std::fs::read(&path)?;
-    let op: Operation = storage::read(&path)?;
+    let bytes = crate::records::fixture::read(&path);
+    let op: Operation = crate::records::read(&path)?;
     let original = op.receipt["requestId"].as_str().unwrap();
     let current = host.slots.borrow()["project"].registration.clone();
     locks.push(storage::open_private(
@@ -2158,7 +2160,7 @@ async fn post_cutover_activation_rechecks_old_and_current_stop_targets() -> Resu
     storage::write(&file, &service)?;
     let (_guard, _, prior) = activate().await?;
     assert!(prior.is_none() && live.entry.admitted.get());
-    assert_eq!(std::fs::read(path)?, bytes);
+    assert_eq!(crate::records::fixture::read(&path), bytes);
     Ok(())
 }
 
@@ -2178,7 +2180,7 @@ async fn run_post_cutover_activation(project: &str) -> Result<()> {
     let root = tempfile::tempdir_in("/tmp")?;
     let (mut host, path, _) = post_cutover_host(root.path())?;
     let _lease = hold_host_lease(&mut host);
-    let bytes = std::fs::read(&path)?;
+    let bytes = crate::records::fixture::read(&path);
     let bin = PathBuf::from(std::env::var_os("AREAL_CORE_BIN").unwrap());
     host.bin = bin.parent().unwrap().canonicalize()?;
     let host = Rc::new(host);
@@ -2225,7 +2227,7 @@ async fn run_post_cutover_activation(project: &str) -> Result<()> {
         let stopped = host.stop_project(stop).await?;
         assert_eq!(stopped["state"], "completed", "{stopped}");
     }
-    assert_eq!(std::fs::read(path)?, bytes);
+    assert_eq!(crate::records::fixture::read(&path), bytes);
     let stopped = host.stop_host(quit(&host)).await?;
     assert_eq!(stopped["state"], "completed", "{stopped}");
     runner.abort();
@@ -2236,8 +2238,8 @@ async fn run_post_cutover_activation(project: &str) -> Result<()> {
 async fn post_cutover_peer_start_preserves_retirement_under_contention() -> Result<()> {
     let root = tempfile::tempdir()?;
     let (host, path, _) = post_cutover_host(root.path())?;
-    let bytes = std::fs::read(&path)?;
-    let op: Operation = storage::read(&path)?;
+    let bytes = crate::records::fixture::read(&path);
+    let op: Operation = crate::records::read(&path)?;
     let target = &op.receipt["projects"][1];
     assert_eq!(target["projectId"], "peer");
     let _peer = host.gate("peer")?.write_owned().await;
@@ -2255,7 +2257,7 @@ async fn post_cutover_peer_start_preserves_retirement_under_contention() -> Resu
         "lost peer retirement under contention"
     );
     host.check_send_recovery("peer").await?;
-    assert_eq!(std::fs::read(path)?, bytes);
+    assert_eq!(crate::records::fixture::read(&path), bytes);
     Ok(())
 }
 
@@ -2292,7 +2294,7 @@ async fn post_cutover_cold_failure_allows_retry_and_shutdown() -> Result<()> {
         let root = tempfile::tempdir()?;
         let (mut host, path, _) = post_cutover_host(root.path())?;
         let _lease = hold_host_lease(&mut host);
-        let bytes = std::fs::read(&path)?;
+        let bytes = crate::records::fixture::read(&path);
         fail_cold_activation(&host).await?;
         if retry {
             let (_guard, _, previous) = host.admit_ensure(&input(&host), false, None, None).await?;
@@ -2301,7 +2303,7 @@ async fn post_cutover_cold_failure_allows_retry_and_shutdown() -> Result<()> {
             let stopped = host.stop_host(quit(&host)).await?;
             assert_eq!(stopped["state"], "completed", "{stopped}");
         }
-        assert_eq!(std::fs::read(path)?, bytes);
+        assert_eq!(crate::records::fixture::read(&path), bytes);
     }
     Ok(())
 }
