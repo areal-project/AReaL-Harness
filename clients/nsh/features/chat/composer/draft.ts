@@ -910,8 +910,8 @@ export class DraftComposer {
       if (brief !== undefined) {
         await swarm!.ensureCoordinator({ projectId, threadId }, true);
         if (!current()) return;
+        this.shared.revealSwarm = true;
         if (!brief) {
-          this.shared.revealSwarm = true;
           this.shared.preview = undefined;
           this.settleFirstSend(revision);
           return result;

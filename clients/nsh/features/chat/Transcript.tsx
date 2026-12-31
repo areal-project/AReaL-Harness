@@ -110,6 +110,7 @@ import {
   parseSavedScheduleToolItem,
   resolveScheduledTurnTaskName,
 } from "./ScheduledTriggerNotice";
+import { formatSwarmWakeLabel, parseSwarmWakeEvent } from "../swarm/wakeMessage";
 import type { ReadingSnapshot, TimelineItem, TurnFileSummary } from "./types";
 import type { ExistingThreadWorkflow } from "./workflows";
 
@@ -1773,6 +1774,31 @@ export function Transcript(props: {
                         onSubmit={adv.onSubmitEdit}
                         onCheckStatus={adv.onCheckEditStatus}
                       />
+                    );
+                  }
+
+                  const swarmWake = parseSwarmWakeEvent(view.copyText, {
+                    hasAttachments: view.attachments.length > 0,
+                    isOptimistic: r.turnId === props.optimisticId?.(),
+                  });
+                  if (swarmWake) {
+                    const wakeLabel = formatSwarmWakeLabel(swarmWake);
+                    return (
+                      <View
+                        testID={
+                          currentIndex !== null
+                            ? "chat.match"
+                            : `chat.swarmWakeNotice.${r.itemId}`
+                        }
+                        accessibilityLabel={wakeLabel}
+                        class="w-full flex-row items-center gap-3 py-2"
+                      >
+                        <View class="flex-1 h-px bg-border" />
+                        <Text class="text-[12px] text-muted-foreground shrink-0">
+                          {wakeLabel}
+                        </Text>
+                        <View class="flex-1 h-px bg-border" />
+                      </View>
                     );
                   }
 

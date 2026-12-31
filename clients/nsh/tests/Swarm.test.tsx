@@ -331,9 +331,9 @@ for (const draft of [false, true]) {
         await app.type(input, "Check both routes");
         await app.waitUntil(() => app.accessibility(send)?.disabled === false);
         await app.press(send);
-        await app.waitFor("id:swarm.entry");
-        expect(app.count("id:swarm.sidecar")).toBe(0);
-        await app.press("id:swarm.entry");
+        await app.waitFor("id:swarm.overview");
+        expect(app.count("id:swarm.sidecar")).toBe(1);
+        expect(app.count("id:swarm.entry")).toBe(0);
         await app.waitFor("text:Coordinator received the brief");
         await app.type("id:composer.input", "/swarm Check both routes");
         await app.press("id:composer.send");
@@ -413,11 +413,10 @@ test("stale first open keeps the newly created Swarm selected and clears the dra
     await app.type(input, "/swarm Check both routes");
     await app.waitUntil(() => app.accessibility(send)?.disabled === false);
     await app.press(send);
-    await app.waitFor("id:swarm.entry");
+    await app.waitFor("id:swarm.overview");
     expect(app.value("id:composer.input")).toBe("");
     for (const id of ["draft.phase.created", "draft.error", "chat.error", "swarm.error"])
         expect(app.count("id:" + id)).toBe(0);
-    await app.press("id:swarm.entry");
     await app.waitFor("text:Coordinator received the brief");
     expect(app.texts().some(t => /selection changed|serviceGeneration|Creation notice/i.test(t))).toBe(false);
 });
