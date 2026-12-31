@@ -616,6 +616,11 @@ async fn serve(
         areal_engine::workgroup::native::SharedModel::pool(model, config.model_concurrency)?;
     let mut limits = engine_limits(&config);
     limits.execution_enabled = execution_error.is_none();
+    limits.extension_control_roots = areal_engine::tools::plugins::control_roots(
+        &config.data_dir,
+        inputs.homedir.as_deref(),
+        &inputs.env,
+    );
     limits.ephemeral = args.embedded.as_ref().is_some_and(|p| p.ephemeral);
     let runtime = if let Some(client) = args.client.take() {
         Some((client, args.workspace.clone().context("missing workspace")?))
@@ -681,7 +686,7 @@ async fn serve(
             areal_engine::tools::plugins::RuntimeStdio::new(areal_engine::tools::RuntimeConfig {
                 client: client.clone(), workspace: workspace.clone(), writable: args.allow_write,
                 command_scratch: args.command_scratch.clone(), command_scope: None,
-            }, &config.data_dir)
+            }, limits.extension_control_roots.clone())
         });
         if !defer_mcp && !extensions.mcp_servers.is_empty() {
             let mcp_started = std::time::Instant::now();

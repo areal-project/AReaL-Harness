@@ -75,6 +75,7 @@ use tracing::{Instrument, info_span};
 pub struct Limits {
     /// Set only for a Host-owned temporary project.
     pub ephemeral: bool,
+    pub extension_control_roots: Vec<PathBuf>,
     pub command_timeout_ms: Option<u64>,
     /// 基础读取服务不能启动执行；恢复执行部署后由正常服务接管。
     pub execution_enabled: bool,
@@ -155,6 +156,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             ephemeral: false,
+            extension_control_roots: Vec::new(),
             command_timeout_ms: None,
             execution_enabled: true,
             session_catalog: {

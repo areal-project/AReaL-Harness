@@ -21,9 +21,13 @@ pub struct RuntimeStdio {
     turns: std::sync::OnceLock<(Arc<Semaphore>, usize)>,
 }
 
-pub(crate) fn control_roots(data: &Path) -> Vec<PathBuf> {
+pub fn control_roots(
+    data: &Path,
+    home: Option<&Path>,
+    env: &std::collections::BTreeMap<OsString, OsString>,
+) -> Vec<PathBuf> {
     let mut roots = vec![data.to_owned()];
-    if let Some(home) = std::env::home_dir() {
+    if let Some(home) = home {
         roots.push(home.join(".areal"));
     }
     for name in [
@@ -31,7 +35,10 @@ pub(crate) fn control_roots(data: &Path) -> Vec<PathBuf> {
         "AREAL_HARNESS_SERVICE_HOME",
         "AREAL_CORE_HOME",
     ] {
-        if let Some(path) = std::env::var_os(name).filter(|v| !v.is_empty()) {
+        if let Some(path) = env
+            .get(std::ffi::OsStr::new(name))
+            .filter(|v| !v.is_empty())
+        {
             roots.push(path.into());
         }
     }
@@ -39,10 +46,10 @@ pub(crate) fn control_roots(data: &Path) -> Vec<PathBuf> {
 }
 
 impl RuntimeStdio {
-    pub fn new(runtime: RuntimeConfig, data: &Path) -> Arc<Self> {
+    pub fn new(runtime: RuntimeConfig, control_roots: Vec<PathBuf>) -> Arc<Self> {
         Arc::new(Self {
             runtime,
-            control_roots: control_roots(data),
+            control_roots,
             package: None,
             turns: Default::default(),
         })
@@ -55,6 +62,14 @@ impl RuntimeStdio {
 }
 
 impl Engine {
+    pub(crate) fn extension_control_roots(&self) -> Vec<PathBuf> {
+        if self.limits.extension_control_roots.is_empty() {
+            vec![self.data_dir().to_owned()]
+        } else {
+            self.limits.extension_control_roots.clone()
+        }
+    }
+
     pub(crate) fn extension_stdio(&self) -> Option<Arc<dyn areal_mcp::StdioLauncher>> {
         self.extension_stdio_for(None)
     }
@@ -72,7 +87,7 @@ impl Engine {
                 writable: runtime.writable,
                 command_scope: None,
             },
-            control_roots: control_roots(self.data_dir()),
+            control_roots: self.extension_control_roots(),
             package,
             turns: Default::default(),
         });
