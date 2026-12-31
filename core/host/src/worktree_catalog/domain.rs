@@ -413,7 +413,7 @@ impl Call<'_> {
         for port in &ports {
             admission.push(port.worktree_idle_guard().await.context("worktree busy")?);
         }
-        let status = Engine::land_worktree(
+        let (status, landed) = Engine::land_worktree(
             &source.workspace,
             v,
             &p.expected_oid,
@@ -430,7 +430,7 @@ impl Call<'_> {
         if matches!(status, "merged_local" | "pushed_branch") {
             let mut db = open(host)?;
             let tx = db.transaction()?;
-            ensure!(tx.execute("UPDATE worktrees SET landed_state=?,landed_source_head=?,landed_target_ref=?,landed_commit=?,updated_at_ms=? WHERE logical_project_id=? AND worktree_id=? AND lifecycle_state='active'",params![status,p.expected_oid,format!("refs/heads/{}",p.target_branch),p.expected_oid,chrono::Utc::now().timestamp_millis(),self.project,p.worktree_id])?==1,"landing receipt lost");
+            ensure!(tx.execute("UPDATE worktrees SET landed_state=?,landed_source_head=?,landed_target_ref=?,landed_commit=?,updated_at_ms=? WHERE logical_project_id=? AND worktree_id=? AND lifecycle_state='active'",params![status,p.expected_oid,format!("refs/heads/{}",p.target_branch),landed,chrono::Utc::now().timestamp_millis(),self.project,p.worktree_id])?==1,"landing receipt lost");
             tx.execute("UPDATE worktree_requests SET revision=revision+1, result_json=json_set(result_json,'$.recordRevision',revision+1) WHERE logical_project_id=? AND worktree_id=?",params![self.project,p.worktree_id])?;
             tx.commit()?;
             publish(host, self.project);

@@ -62,37 +62,31 @@ async fn check_target(root: &Path, tree: &Path, branch: &str) -> Result<(String,
     Ok((reference, target))
 }
 
-async fn precheck(root: &Path, old: &str, head: &str, checked: bool) -> Result<&'static str> {
-    let fixed = [
-        "core.hooksPath=/dev/null".into(),
-        "core.fsmonitor=false".into(),
-        "maintenance.auto=false".into(),
-    ];
-    if !git_status(
+async fn precheck(
+    root: &Path,
+    old: &str,
+    head: &str,
+    checked: bool,
+) -> Result<Result<String, &'static str>> {
+    let fixed = git_defaults();
+    let (tree_oid, merged) = git_status(
         root,
         &["merge-tree", "--write-tree", old, head],
         &fixed,
         true,
     )
-    .await?
-    .1
-    {
-        return Ok("conflict");
+    .await?;
+    if !merged {
+        return Ok(Err("conflict"));
     }
     if checked && !clean(root).await? {
-        return Ok("target_dirty");
+        return Ok(Err("target_dirty"));
     }
-    if !git_status(
-        root,
-        &["merge-base", "--is-ancestor", old, head],
-        &fixed,
-        true,
-    )
-    .await?
-    .1
-    {
-        return Ok("not_fast_forward");
-    }
+    let tree_oid = tree_oid.trim();
+    ensure!(
+        tree_oid.len() == old.len() && tree_oid.bytes().all(|c| c.is_ascii_hexdigit()),
+        "invalid merge tree"
+    );
     // read-tree's dry run skips ignored collisions on some Git versions.
     // Refuse incoming additions over local files before merge writes ORIG_HEAD.
     if checked {
@@ -106,7 +100,7 @@ async fn precheck(root: &Path, old: &str, head: &str, checked: bool) -> Result<&
                 "--diff-filter=A",
                 "-z",
                 old,
-                head,
+                tree_oid,
                 "--",
             ],
             false,
@@ -123,7 +117,7 @@ async fn precheck(root: &Path, old: &str, head: &str, checked: bool) -> Result<&
                 match path.symlink_metadata() {
                     Ok(meta) if meta.is_dir() && path != root.join(added) => (),
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
-                    _ => return Ok("would_overwrite"),
+                    _ => return Ok(Err("would_overwrite")),
                 }
             }
         }
@@ -131,15 +125,15 @@ async fn precheck(root: &Path, old: &str, head: &str, checked: bool) -> Result<&
     if checked
         && git(
             root,
-            &["read-tree", "--dry-run", "-m", "-u", old, head],
+            &["read-tree", "--dry-run", "-m", "-u", old, tree_oid],
             true,
         )
         .await
         .is_err()
     {
-        return Ok("would_overwrite");
+        return Ok(Err("would_overwrite"));
     }
-    Ok("ready")
+    Ok(Ok(tree_oid.to_owned()))
 }
 
 async fn untracked(root: &Path, ignored: bool) -> Result<Vec<String>> {
@@ -229,7 +223,10 @@ impl Engine {
             match check_target(&root, &tree, branch).await {
                 Ok((_, Target::SelfBranch)) => "self_branch",
                 Ok((reference, target)) => match oid(&root, &reference).await {
-                    Ok(old) => precheck(&root, &old, &head, target == Target::Source).await?,
+                    Ok(old) => precheck(&root, &old, &head, target == Target::Source)
+                        .await?
+                        .err()
+                        .unwrap_or("ready"),
                     Err(_) => "missing_target",
                 },
                 Err(_) => "checked_out_elsewhere",
@@ -272,7 +269,7 @@ impl Engine {
         branch: &str,
         push: bool,
         authorize: impl Fn() -> Result<()>,
-    ) -> Result<&'static str> {
+    ) -> Result<(&'static str, String)> {
         let (root, tree) = Self::inspect_worktree(source, v, true).await?;
         let (reference, target) = check_target(&root, &tree, branch).await?;
         ensure!(
@@ -307,15 +304,40 @@ impl Engine {
                 .await
                 .context("push timed out")??;
             return match status.code() {
-                Some(0) => Ok("pushed_branch"),
-                Some(_) => Ok("push_rejected"),
+                Some(0) => Ok(("pushed_branch", expected.into())),
+                Some(_) => Ok(("push_rejected", String::new())),
                 None => bail!("push outcome unconfirmed"),
             };
         }
         let old = oid(&root, &reference).await?;
-        let status = precheck(&root, &old, expected, checked).await?;
-        if status != "ready" {
-            return Ok(status);
+        let tree_oid = match precheck(&root, &old, expected, checked).await? {
+            Ok(tree) => tree,
+            Err(status) => return Ok((status, String::new())),
+        };
+        let ancestor = async |a: &str, b: &str| -> Result<bool> {
+            Ok(git_status(
+                &root,
+                &["merge-base", "--is-ancestor", a, b],
+                &git_defaults(),
+                true,
+            )
+            .await?
+            .1)
+        };
+        let fast_forward = ancestor(&old, expected).await?;
+        let already_merged = !fast_forward && ancestor(expected, &old).await?;
+        if checked {
+            ensure!(
+                !git_status(
+                    &root,
+                    &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"],
+                    &git_defaults(),
+                    true
+                )
+                .await?
+                .1,
+                "merge in progress"
+            );
         }
         ensure!(
             check_target(&root, &tree, branch).await?.1 == target
@@ -324,30 +346,75 @@ impl Engine {
             "checkout changed"
         );
         authorize()?;
-        if checked {
-            git(
-                &root,
-                &[
-                    "merge",
-                    "--ff-only",
-                    "--no-overwrite-ignore",
-                    "--no-edit",
-                    expected,
-                ],
-                true,
-            )
-            .await
-            .context("merge outcome unconfirmed")?;
+        if already_merged {
+            return Ok(("merged_local", old));
+        }
+        let message = format!(
+            "Merge worktree {} into {branch}",
+            text(&v["record"], "branch")?
+        );
+        let landed = if checked {
+            let mut args = vec!["merge", "--no-overwrite-ignore", "--no-edit"];
+            if fast_forward {
+                args.push("--ff-only");
+            } else {
+                args.extend(["--no-ff", "-m", &message]);
+            }
+            args.push(expected);
+            if let Err(error) = git(&root, &args, true).await {
+                // Abort only our own unfinished merge, never an unrelated operation.
+                if oid(&root, "MERGE_HEAD").await.as_deref().ok() == Some(expected)
+                    && oid(&root, "HEAD").await? == old
+                    && check_target(&root, &tree, branch).await?.1 == target
+                {
+                    git(&root, &["merge", "--abort"], true)
+                        .await
+                        .context("merge abort unconfirmed")?;
+                }
+                return Err(error.context("merge outcome unconfirmed"));
+            }
+            let commit = oid(&root, &reference).await?;
+            ensure!(
+                oid(&root, &format!("{commit}^{{tree}}")).await? == tree_oid,
+                "unexpected merged tree"
+            );
+            commit
         } else {
+            let commit = if fast_forward {
+                expected.to_owned()
+            } else {
+                let commit = git(
+                    &root,
+                    &[
+                        "commit-tree",
+                        &tree_oid,
+                        "-p",
+                        &old,
+                        "-p",
+                        expected,
+                        "-m",
+                        &message,
+                    ],
+                    false,
+                )
+                .await?;
+                ensure!(
+                    check_target(&root, &tree, branch).await?.1 == target,
+                    "checkout changed"
+                );
+                authorize()?;
+                commit.trim().to_owned()
+            };
             git(
                 &root,
-                &["update-ref", "--no-deref", &reference, expected, &old],
+                &["update-ref", "--no-deref", &reference, &commit, &old],
                 false,
             )
             .await
             .context("ref outcome unconfirmed")?;
-        }
-        Ok("merged_local")
+            commit
+        };
+        Ok(("merged_local", landed))
     }
 
     /// Each line of JSON metadata precedes exactly `size` raw bytes. Keep
@@ -557,12 +624,47 @@ mod tests {
         oid(root, "HEAD").await
     }
     #[tokio::test]
+    async fn parallel_worktrees_land_sequentially_on_main_and_unchecked_branch() -> Result<()> {
+        let (temp, root, first, v) = fixture().await;
+        let dir = temp.path().canonicalize()?;
+        let second = Engine::create_worktree(&root, &json!({"projectId":"project","requestId":uuid::Uuid::new_v4().to_string(),"worktreeRoot":dir.join("trees")}), &dir.join("state")).await?;
+        let tree = Path::new(text(&second["record"], "directory")?);
+        let one = commit(&first, "one").await?;
+        std::fs::write(tree.join("second"), "two")?;
+        git(tree, &["add", "second"], false).await?;
+        git(tree, &["commit", "-qm", "second"], false).await?;
+        let two = oid(tree, "HEAD").await?;
+        git(&root, &["branch", "side"], false).await?;
+        for target in ["side", "main"] {
+            assert_eq!(
+                Engine::land_worktree(&root, &v, &one, target, false, || Ok(())).await?,
+                ("merged_local", one.clone())
+            );
+            assert_eq!(
+                Engine::worktree_diff(&root, &second, Some(target), true).await?["precheck"],
+                "ready"
+            );
+            let (status, merged) =
+                Engine::land_worktree(&root, &second, &two, target, false, || Ok(())).await?;
+            assert_eq!(status, "merged_local");
+            assert_eq!(oid(&root, target).await?, merged);
+            assert_eq!(oid(&root, &format!("{target}^1")).await?, one);
+            assert_eq!(oid(&root, &format!("{target}^2")).await?, two);
+        }
+        assert_eq!(std::fs::read_to_string(root.join("tracked"))?, "one");
+        assert_eq!(std::fs::read_to_string(root.join("second"))?, "two");
+        assert!(clean(&root).await?);
+        Ok(())
+    }
+    #[tokio::test]
     async fn conflict_and_third_checkout_do_not_move_refs() -> Result<()> {
         let (temp, root, tree, v) = fixture().await;
         let head = commit(&tree, "ours").await?;
         let old = commit(&root, "theirs").await?;
         assert_eq!(
-            Engine::land_worktree(&root, &v, &head, "main", false, || Ok(())).await?,
+            Engine::land_worktree(&root, &v, &head, "main", false, || Ok(()))
+                .await?
+                .0,
             "conflict"
         );
         assert_eq!(oid(&root, "HEAD").await?, old);
@@ -602,7 +704,9 @@ mod tests {
         );
         for branch in ["side", "main"] {
             assert_eq!(
-                Engine::land_worktree(&root, &v, &head, branch, false, || Ok(())).await?,
+                Engine::land_worktree(&root, &v, &head, branch, false, || Ok(()))
+                    .await?
+                    .0,
                 "merged_local"
             );
             assert_eq!(oid(&root, branch).await?, head);
@@ -624,7 +728,9 @@ mod tests {
                 .is_err()
         );
         assert_eq!(
-            Engine::land_worktree(&root, &v, &head, branch, true, || Ok(())).await?,
+            Engine::land_worktree(&root, &v, &head, branch, true, || Ok(()))
+                .await?
+                .0,
             "push_rejected"
         );
         let remote = temp.path().join("origin.git");
@@ -632,7 +738,9 @@ mod tests {
         git(&root, &["init", "--bare", path], false).await?;
         git(&root, &["remote", "add", "origin", path], false).await?;
         assert_eq!(
-            Engine::land_worktree(&root, &v, &head, branch, true, || Ok(())).await?,
+            Engine::land_worktree(&root, &v, &head, branch, true, || Ok(()))
+                .await?
+                .0,
             "pushed_branch"
         );
         assert_eq!(oid(&remote, &format!("refs/heads/{branch}")).await?, head);
@@ -649,7 +757,9 @@ mod tests {
         let old = oid(&root, "HEAD").await?;
         let head = commit(&tree, "push").await?;
         assert_eq!(
-            Engine::land_worktree(&root, &v, &head, "main", true, || Ok(())).await?,
+            Engine::land_worktree(&root, &v, &head, "main", true, || Ok(()))
+                .await?
+                .0,
             "pushed_branch"
         );
         assert_eq!(oid(&remote, "refs/heads/main").await?, head);
@@ -671,7 +781,9 @@ mod tests {
                 std::fs::write(root.join(".git/info/exclude"), "/collision\n")?;
                 assert!(clean(&root).await?);
             }
-            let status = Engine::land_worktree(&root, &v, &head, "main", false, || Ok(())).await?;
+            let status = Engine::land_worktree(&root, &v, &head, "main", false, || Ok(()))
+                .await?
+                .0;
             assert_eq!(
                 status,
                 if ignored {
