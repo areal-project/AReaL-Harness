@@ -139,7 +139,10 @@ pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
             completed(&db)
         })();
         match probe {
-            Ok(true) => return Ok(false),
+            Ok(true) => {
+                migrate_schedules_v2(&connect(&path)?)?;
+                return Ok(false);
+            }
             Ok(false) => (),
             Err(e)
                 if matches!(
@@ -176,6 +179,27 @@ pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
     Ok(recovered)
 }
 
+// Only called by the lock owner, after importing the fixed-width legacy tables.
+fn migrate_schedules_v2(db: &Connection) -> Result<()> {
+    let tx = db.unchecked_transaction()?;
+    let version: Option<String> = tx
+        .query_row(
+            "SELECT value FROM meta WHERE key='schedules_feature_version'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if version.as_deref().unwrap_or("0").parse::<u32>()? < 2 {
+        tx.execute_batch(include_str!("schedule_store/v2.sql"))?;
+        tx.execute(
+            "INSERT OR REPLACE INTO meta VALUES('schedules_feature_version','2')",
+            [],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 fn stage(dir: &Path, source: Option<&Path>, recovery: Option<(&Path, Option<&str>)>) -> Result<()> {
     let path = dir.join("host.db.tmp");
     for file in family(&path) {
@@ -195,6 +219,7 @@ fn stage(dir: &Path, source: Option<&Path>, recovery: Option<(&Path, Option<&str
             import::load(&db, src)?;
         }
         db.execute_batch("CREATE TABLE IF NOT EXISTS nsh_browser(key TEXT PRIMARY KEY,payload BLOB NOT NULL) STRICT")?;
+        migrate_schedules_v2(&db)?;
         if let Some((backup, stop)) = recovery {
             let now = chrono::Utc::now();
             if let Some(id) = stop {
