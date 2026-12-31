@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, MutableMapping, Sequence
 from contextlib import contextmanager
 import errno
 import hashlib
@@ -1741,12 +1741,29 @@ def acquire_local_cargo_slot(
         params = inspect.signature(mod.acquire_build_slot).parameters
     except (TypeError, ValueError):
         params = {}
-    if "cmd" in params or any(
-        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
-    ):
+    if "cmd" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
         kwargs["cmd"] = effective_cmd
-    with mod.acquire_build_slot(env, **kwargs):
-        yield
+    with mod.acquire_build_slot(env, **kwargs) as slot_index:
+        if slot_index is None or not isinstance(env, MutableMapping):
+            yield
+            return
+        holder_pgid = os.getpgrp() if hasattr(os, "getpgrp") else os.getpid()
+        token_vars = {
+            "_AREAL_BUILD_LOCK_HELD": "1",
+            "AREAL_BUILD_LOCK_HELD_PGID": str(holder_pgid),
+            "AREAL_BUILD_LOCK_HELD_PID": str(os.getpid()),
+            "AREAL_BUILD_LOCK_HELD_SLOT": str(slot_index),
+        }
+        previous = {k: env.get(k) for k in token_vars}
+        env.update(token_vars)
+        try:
+            yield
+        finally:
+            for k, old_val in previous.items():
+                if old_val is None:
+                    env.pop(k, None)
+                else:
+                    env[k] = old_val
 
 
 def _ensure_private_uds_dir(base: Path, dir_name: str, uid: int) -> Path | None:

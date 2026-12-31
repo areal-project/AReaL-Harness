@@ -1,0 +1,57 @@
+#!/bin/sh
+# Recursion-safe Cargo shim: routes `cargo` through scripts/local-cargo.py
+# (2-slot flock build semaphore + cross-worktree sccache).
+set -eu
+
+shim_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+repo_root=$(CDPATH= cd -- "$shim_dir/../.." && pwd -P)
+local_cargo="$repo_root/scripts/local-cargo.py"
+
+find_next_cargo() {
+  rem="${PATH:-}:"
+  while [ -n "$rem" ]; do
+    entry=${rem%%:*}
+    rem=${rem#*:}
+    [ -n "$entry" ] || continue
+    cand_dir=$(CDPATH= cd -- "$entry" 2>/dev/null && pwd -P) || continue
+    if [ "$cand_dir" = "$shim_dir" ]; then
+      continue
+    fi
+    if [ "$(basename "$cand_dir")" = "cargo-shim" ] && [ -f "$cand_dir/../local-cargo.py" ]; then
+      continue
+    fi
+    if [ -x "$entry/cargo" ] && [ ! -d "$entry/cargo" ]; then
+      printf '%s\n' "$entry/cargo"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Explicit recursion guard: never re-enter local-cargo.py if already dispatched via shim.
+if [ "${_AREAL_CARGO_SHIM_ACTIVE:-0}" = "1" ] || [ ! -f "$local_cargo" ]; then
+  if next_cargo=$(find_next_cargo); then
+    exec "$next_cargo" "$@"
+  fi
+  echo "cargo-shim: underlying cargo not found on PATH" >&2
+  exit 127
+fi
+
+python_bin=""
+if command -v python3 >/dev/null 2>&1; then
+  python_bin=$(command -v python3)
+elif [ -x /usr/bin/python3 ]; then
+  python_bin=/usr/bin/python3
+fi
+
+if [ -z "$python_bin" ]; then
+  if next_cargo=$(find_next_cargo); then
+    exec "$next_cargo" "$@"
+  fi
+  echo "cargo-shim: python3 and underlying cargo not found on PATH" >&2
+  exit 127
+fi
+
+export _AREAL_CARGO_SHIM_ACTIVE=1
+export AREAL_CARGO_SHIM_DIR="$shim_dir"
+exec "$python_bin" "$local_cargo" "$@"

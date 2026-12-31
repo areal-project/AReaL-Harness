@@ -3064,6 +3064,38 @@ raise SystemExit(0)
             ],
         )
 
+    def test_nsh_cargo_does_not_self_deadlock_when_cargo_shim_is_first_on_path(self):
+        """When with-ci-env.sh prepends scripts/cargo-shim, nsh-cargo cold miss reuses its slot cleanly."""
+        shim_dir = self.wt_a["worktree"] / "scripts/cargo-shim"
+        shim_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "scripts/cargo-shim/cargo", shim_dir / "cargo")
+        (shim_dir / "cargo").chmod(0o755)
+
+        env = self._env(AREAL_BUILD_SLOTS="1")
+        env["PATH"] = f"{shim_dir}:{env['PATH']}"
+        env["AREAL_CARGO_SHIM_DIR"] = str(shim_dir)
+
+        res = subprocess.run(
+            [
+                sys.executable,
+                str(self.wt_a["nsh_cargo"]),
+                "build",
+                "--manifest-path",
+                str(self.wt_a["manifest"]),
+                "-p",
+                "nsh-app-areal-nsh-native-e9ecc04b-describe",
+                "--message-format=json-render-diagnostics",
+            ],
+            cwd=self.wt_a["nsh_root"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("reusing parent build slot 0", res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
