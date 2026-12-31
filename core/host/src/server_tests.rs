@@ -2394,8 +2394,9 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
 
     // 场景 B7：host/operations 中存在名为 .tmp-bad 的残留目录时，json_records(..., true) 绝不可因 remove_file(EISDIR) 阻断启动。
     std::fs::create_dir(host.home.join("host/operations/.tmp-bad")).unwrap();
-    let scanned = storage::json_records(&host.home.join("host/operations"), true).unwrap();
-    assert!(!scanned.is_empty());
+    let operations = host.home.join("host/operations");
+    assert!(storage::json_records(&operations, true).unwrap().is_empty());
+    assert!(!crate::records::list(&operations).unwrap().is_empty());
     // 关机路径面对残留指针也必须优雅退出而非报错。
     host.exec_update(false).unwrap();
 }

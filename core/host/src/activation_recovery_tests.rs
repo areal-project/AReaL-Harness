@@ -288,7 +288,9 @@ async fn old_enoent_alone_never_proves_non_dispatch() {
             }
             _ => unreachable!(),
         }
-        if anomaly == "missing-evidence" {
+        if anomaly == "digest" {
+            crate::records::fixture::seed(&path, &serde_json::to_vec(&op).unwrap(), 0);
+        } else if anomaly == "missing-evidence" {
             crate::records::write(&path, &json!({"receipt":op.receipt,"digest":op.digest}))
                 .unwrap();
         } else {
@@ -1419,7 +1421,12 @@ async fn missing_descriptor_negative_evidence_matrix() {
                     .insert("alias".into(), Slot::imported(alias));
             }
             "replacement" => storage::write(&dir.join("replacement.json"), &json!({})).unwrap(),
-            "missingRegistry" => std::fs::remove_dir(host.home.join("host/projects")).unwrap(),
+            "missingRegistry" => {
+                crate::host_db::open(&host.home.join("host"))
+                    .unwrap()
+                    .execute_batch("DROP TABLE projects")
+                    .unwrap();
+            }
             "replacedHostLock" => {
                 let lock = host.home.join("host.lock");
                 std::fs::rename(&lock, host.home.join("old.lock")).unwrap();
@@ -1515,9 +1522,7 @@ async fn cold_dispatch_remains_authoritative_after_restart_for_all_lifecycle_ent
         request
     );
     assert_eq!(
-        storage::json_records(path.parent().unwrap(), false)
-            .unwrap()
-            .len(),
+        crate::records::list(path.parent().unwrap()).unwrap().len(),
         2
     );
 }

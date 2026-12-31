@@ -576,7 +576,7 @@ fn count_corrupt_json_records_with_limit(dir: &Path, max_bytes: u64) -> (u32, bo
             );
             Ok(db.query_row(
                 &sql,
-                rusqlite::params![kind, MAX_SCAN_RECORDS, max_bytes],
+                rusqlite::params![kind, MAX_SCAN_RECORDS as i64, i64::try_from(max_bytes)?],
                 |row| row.get(0),
             )?)
         })();
