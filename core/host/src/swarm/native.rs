@@ -249,7 +249,13 @@ impl Bus {
                 "requestId":request, "options":{"readOnly":ro,"automaticSessionName":false},
                 "model":p["model"]
             }));
-            let thread = if let Some(checkout) = checkout {
+            let mut setting_up = false;
+            let thread = if let Some(mut checkout) = checkout {
+                let library = super::super::library_store::read_source(host,"host")?;
+                if let Some(env) = library["projects"][logical]["worktreeEnvironments"].as_array().and_then(|envs|envs.first())
+                    && !worktree_catalog::platform_script(&env["setup"])?.is_empty() {
+                    checkout["environmentId"] = json!(text(env,"id")?);
+                }
                 let target = worktree_catalog::prepare_thread_target(
                     host,"host",logical,json!({"requestId":request,"worktree":checkout})
                 ).await?;
@@ -261,6 +267,7 @@ impl Bus {
                 )?;
                 self.store.require_open(id)?;
                 let result = worktree_catalog::bind_thread_target(host,"host",logical,&request,args).await?;
+                setting_up = result["state"] == "settingUp";
                 text(&result,"threadId")?.to_owned()
             } else {
                 let c = self.connect(host,logical).await?;
@@ -286,15 +293,23 @@ impl Bus {
             )?;
             host.changed();
             self.store.require_open(id)?;
-            self.bind(host,id,name).await?;
-            let brief = format!("You are {name} ({}). {}",text(p,"role")?,text(p,"brief")?);
-            self.send(host,id,name,&brief,None).await?;
+            if setting_up {
+                self.member_changed(id,name)?;
+            } else {
+                self.start_member(host,id,name).await?;
+            }
             self.store.member(id,name)
         }.await;
         if created.is_err() {
             self.block(id, name, "START_FAILED")?;
         }
         created
+    }
+    async fn start_member(&self, host: &Rc<Host>, id: &str, name: &str) -> Result<()> {
+        let brief=self.store.0.query_row("SELECT role,brief_md FROM swarm_members WHERE swarm_id=? AND member_id=? AND active_turn_id IS NULL AND state='starting'",[id,name],|r|Ok(format!("You are {name} ({}). {}",r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?;
+        self.bind(host, id, name).await?;
+        self.send(host, id, name, &brief, None).await?;
+        Ok(())
     }
     pub async fn send(
         &self,
@@ -586,6 +601,45 @@ impl Bus {
             self.deliveries
                 .borrow_mut()
                 .remove(&(id.into(), name.into()));
+        }
+        Ok(())
+    }
+}
+
+impl Host {
+    pub(in crate::server) fn swarm_owns_checkout(
+        &self,
+        request: &str,
+        execution: &str,
+    ) -> Result<bool> {
+        let db = crate::host_db::domain(&self.home.join("host"), "swarm")?;
+        Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM swarm_members WHERE worktree_request_id=? AND execution_project_id=?)",[request,execution],|r| r.get(0))?)
+    }
+    fn pending_swarm_brief(&self, v: &Value) -> Result<Option<Key>> {
+        let b = self.swarm_bus()?;
+        Ok(b.store.0.query_row("SELECT m.swarm_id,m.member_id FROM swarm_members m JOIN swarms s USING(swarm_id)
+            WHERE m.worktree_request_id=? AND m.execution_project_id=? AND m.thread_id=? AND s.status='open'
+            AND m.active_turn_id IS NULL AND (m.state='starting' OR (m.state='blocked' AND m.blocked_reason='SETUP_FAILED'))",
+            params![text(v,"requestId")?,text(v,"executionProjectId")?,text(v,"threadId")?],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
+    }
+    pub(in crate::server) fn fail_swarm_setup(self: &Rc<Self>, v: &Value) -> Result<()> {
+        if let Some((id, name)) = self.pending_swarm_brief(v)? {
+            let bus = self.swarm_bus()?;
+            bus.block(&id, &name, "SETUP_FAILED")?;
+            bus.fire(self, &id, None)?;
+        }
+        Ok(())
+    }
+    pub(in crate::server) async fn release_swarm_brief(self: &Rc<Self>, v: &Value) -> Result<()> {
+        let Some((id, name)) = self.pending_swarm_brief(v)? else {
+            return Ok(());
+        };
+        let b = self.swarm_bus()?;
+        let _guard = b.enter(&id)?;
+        b.store.0.execute("UPDATE swarm_members SET state='starting',blocked_reason=NULL WHERE swarm_id=? AND member_id=?",[&id,&name])?;
+        if let Err(error) = b.start_member(self, &id, &name).await {
+            b.block(&id, &name, "START_UNCONFIRMED")?;
+            return Err(error);
         }
         Ok(())
     }

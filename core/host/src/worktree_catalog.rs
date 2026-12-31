@@ -755,10 +755,12 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, mut params: Value) -> Re
             if params["snapshotOnly"] == true {
                 return Ok(value);
             }
-            if matches!(
-                value["setup"]["status"].as_str(),
-                Some("running" | "unknown")
-            ) {
+            if value["setup"]["generation"].is_null()
+                && matches!(
+                    value["setup"]["status"].as_str(),
+                    Some("running" | "unknown")
+                )
+            {
                 let script = value["setup"]["script"]
                     .as_str()
                     .unwrap_or_default()
@@ -1507,7 +1509,7 @@ fn deletion_stop_receipt(
     Ok(value)
 }
 
-fn platform_script(value: &Value) -> Result<String> {
+pub(super) fn platform_script(value: &Value) -> Result<String> {
     if value.is_null() {
         return Ok(String::new());
     }
@@ -2230,7 +2232,9 @@ pub(super) async fn bind_thread_target_with_lease(
     let home = super::library_store::source_home(host, source)?;
     let mut value = record(&host.home, &home, id, logical)?;
     ensure!(isolation.allows(&value), "RESOURCE_UNAVAILABLE");
-    if value["state"] == "ready" {
+    if value["state"] == "ready"
+        || (value["state"] == "settingUp" && value["setup"]["generation"].is_string())
+    {
         return Ok(json!({"threadId":value["threadId"],"requestId":id}));
     }
     ensure!(
@@ -2396,6 +2400,10 @@ pub(super) async fn bind_thread_target_with_lease(
     if script.is_empty() {
         event(&mut value, "ready");
         persist_and_notify(host, &home, &mut value)?;
+    } else if source == "host" && host.swarm_owns_checkout(id, &alias)? {
+        ensure!(!recovered, "SUBMISSION_UNKNOWN");
+        domain::start_setup("swarm", id, host, &home, &mut value, script)?;
+        return Ok(json!({"threadId":thread,"requestId":id,"state":"settingUp"}));
     } else {
         if recovered && value.get("setup").is_none() {
             event(&mut value, "unknown");

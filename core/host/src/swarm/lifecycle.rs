@@ -161,7 +161,13 @@ impl Bus {
                 continue;
             }
             let _guard = self.enter(&id)?;
-            let starting = self.store.member(&id, &name)?["state"] == "starting";
+            let member = self.store.member(&id, &name)?;
+            let starting = member["state"] == "starting";
+            if member["blockedReason"] == "SETUP_FAILED"
+                || (starting && name != COORD && project.is_some())
+            {
+                continue;
+            }
             if starting && name != COORD {
                 self.block(&id, &name, "START_UNCONFIRMED")?;
             } else if self.bind(host, &id, &name).await.is_err() {
@@ -212,7 +218,7 @@ pub(in crate::server) fn disconnected(host: &Rc<Host>, c: &Rc<CoreSession>) {
         return;
     }
     bus.cores.borrow_mut().remove(project);
-    if bus.store.0.execute("UPDATE swarm_members SET state='blocked',blocked_reason='CORE_UNAVAILABLE',service_generation=NULL WHERE execution_project_id=? AND state!='retired'",[project]).is_ok() {
+    if bus.store.0.execute("UPDATE swarm_members SET state='blocked',blocked_reason='CORE_UNAVAILABLE',service_generation=NULL WHERE execution_project_id=? AND state!='retired' AND NOT (state='starting' AND member_id!='coordinator') AND blocked_reason IS NOT 'SETUP_FAILED'",[project]).is_ok() {
         for (id,name,_) in bus.tasks(Some(project),None).unwrap_or_default() {
             let _=bus.member_changed(&id,&name);
         }
@@ -315,7 +321,7 @@ pub(in crate::server) fn invalidate(host: &Rc<Host>, c: &Rc<CoreSession>, event:
                 && bus
                     .store
                     .active(&id, &name)
-                    .is_ok_and(|m| m["state"] != "starting")
+                    .is_ok_and(|m| m["state"] != "starting" && m["blockedReason"] != "SETUP_FAILED")
             {
                 let Ok(_guard) = bus.enter(&id) else { return };
                 bus.bind(&host, &id, &name).await
