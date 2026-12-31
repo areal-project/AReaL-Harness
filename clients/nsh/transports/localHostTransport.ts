@@ -17,6 +17,7 @@ import { hostStopMonitor } from "./hostStopMonitor";
 import { isOlderManagementHost } from "../shared/managementHost";
 import { settingsRoute, type SettingsTransport, type LocalSettingsCall } from "../features/settings/controls/wire";
 import { swarmAccess, switchGeneration, type Push, type SwarmTransport } from "../../client-ts/src/swarm/index.ts";
+import { sendReceipt } from "../../client-ts/src/session/receipts.ts";
 import { continuedTurnId } from "../../client-ts/src/composer-session/receipt.ts";
 import { readModelCatalog } from "../../client-ts/src/model-catalog/index.ts";
 import type {
@@ -420,7 +421,6 @@ export function createOrdinaryHostWsAdapter(
   let socket: Socket | undefined;
   let releaseParent: (() => void) | undefined;
   let closed = false;
-  const bridge = new SessionBridge();
   let owner: string | undefined;
   let authority: ReturnType<NonNullable<ShellHostAdapter["authority"]>>;
   let live: (OpenSessionResult["identity"] & { sessionCapabilities?: SessionCapabilities }) | undefined;
@@ -439,9 +439,7 @@ export function createOrdinaryHostWsAdapter(
     thread: string,
   ): ReceiptCheckResult {
     if (!authority) return { outcome: "stillUnknown" };
-    return JSON.parse(
-      bridge.sendReceipt(authority.hostId, project, thread, id, JSON.stringify(value)),
-    );
+    return sendReceipt(project, thread, id, value);
   }
 
   async function start() {

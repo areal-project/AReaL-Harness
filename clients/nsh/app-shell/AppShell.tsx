@@ -392,7 +392,7 @@ export type DraftStorageBackend = {
   setItem(key: string, value: string): Promise<void>;
 };
 
-/** 跨 Thread 切换和进程重启的未决账本/草稿存储：按线程串行串联读盘、变更合并与落盘，切线程/退出时由 flush() 统一等待。 */
+/** 草稿按线程串行保存。切换线程时只在内存中保留待核查的请求，回执归 Host 所有。 */
 export function createThreadPersistenceStore(
   namespace: string,
   storage: DraftStorageBackend = Storage,
@@ -405,19 +405,13 @@ export function createThreadPersistenceStore(
     pending = next;
     return task;
   };
-  const save = (key: string, value: string) => {
-    // Storage 异步完成，按编辑顺序提交，退出时等待已入队的保存。
-    const write = pending.then(() => storage.setItem(key, value));
-    pending = write.catch(() => {});
-    return write;
-  };
   const memoryLedgers = new Map<string, string>();
   type Draft = Parameters<ThreadPersistenceStore["saveDraft"]>[2];
   const { entries: memoryDrafts, key: draftKey } = threadDrafts<Draft>(namespace);
   const serializeDraft = ({ files: _memoryOnly, ...rest }: Draft) => JSON.stringify(rest);
   const draftChains = new Map<string, Promise<Draft | null>>();
   const ledgerKey = (projectId: string, threadId: string) =>
-    JSON.stringify(["areal:nsh", namespace, "ledger", projectId, threadId]);
+    JSON.stringify([projectId, threadId]);
 
   const readDraftFromStorage = async (
     key: string,
@@ -470,22 +464,11 @@ export function createThreadPersistenceStore(
 
   return {
     flush: () => pending,
-    async loadLedger(projectId, threadId) {
-      const key = ledgerKey(projectId, threadId);
-      if (memoryLedgers.has(key)) return memoryLedgers.get(key) ?? null;
-      try {
-        const stored = await storage.getItem(key);
-        if (memoryLedgers.has(key)) return memoryLedgers.get(key) ?? null;
-        if (stored) memoryLedgers.set(key, stored);
-        return stored ?? null;
-      } catch {
-        return null;
-      }
+    loadLedger(projectId, threadId) {
+      return memoryLedgers.get(ledgerKey(projectId, threadId)) ?? null;
     },
-    async saveLedger(projectId, threadId, ledgerJson) {
-      const key = ledgerKey(projectId, threadId);
-      await save(key, ledgerJson);
-      memoryLedgers.set(key, ledgerJson);
+    saveLedger(projectId, threadId, ledgerJson) {
+      memoryLedgers.set(ledgerKey(projectId, threadId), ledgerJson);
     },
     loadDraft(projectId, threadId) {
       const key = draftKey(projectId, threadId);
