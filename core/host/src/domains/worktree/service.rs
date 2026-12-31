@@ -313,11 +313,14 @@ impl Call<'_> {
         persist_and_notify(host, home, v)?;
         let (host, home, mut v) = (host.clone(), home.to_owned(), v.clone());
         tokio::task::spawn_local(async move {
-            let outcome =
-                areal_runtime_exec_native::run_worktree_script(&path, &process, &script).await;
+            let outcome = run_script(&host, &path, &script, |pid| {
+                v["setup"]["processId"] = json!(pid);
+                persist_and_notify(&host, &home, &mut v)
+            })
+            .await;
             let (code, output) = match outcome {
                 Ok((code, raw)) => (code, redacted_tail(&raw)),
-                Err(e) => (None, format!("Setup unavailable ({:?})", e.code)),
+                Err(_) => (None, "Setup unavailable".to_owned()),
             };
             if settle_setup(&host, &home, &mut v, code, output).is_err() {
                 return;
@@ -463,7 +466,11 @@ pub(super) async fn cleanup(
     let process = uuid::Uuid::new_v4().to_string();
     v["cleanup"] = json!({"requestId":stable_id(&format!("{id}:cleanup")),"processId":process,"status":"running"});
     persist_and_notify(host, home, v)?;
-    let (code, _) = areal_runtime_exec_native::run_worktree_script(&path, &process, script).await?;
+    let (code, _) = run_script(host, &path, script, |pid| {
+        v["cleanup"]["processId"] = json!(pid);
+        persist_and_notify(host, home, v)
+    })
+    .await?;
     v["cleanup"]["status"] = json!(if code == Some(0) {
         "succeeded"
     } else {
@@ -550,4 +557,110 @@ pub(crate) fn setup_demand(host: &Host, project: Option<&str>) -> Result<bool> {
         AND json_extract(r.result_json,'$.setup.generation')=?
         AND (? IS NULL OR w.execution_project_id=? OR w.logical_project_id=?))",
         params![host.identity.generation,project,project,project],|r|r.get(0)).map_err(Into::into)
+}
+
+/// A fresh attached Runtime uses its restricted deployment root, independent
+/// of the project's profile. Scripts travel over private stdin, never argv.
+async fn run_script(
+    host: &Host,
+    path: &Path,
+    script: &str,
+    started: impl FnOnce(&str) -> Result<()>,
+) -> Result<(Option<i32>, Vec<u8>)> {
+    use areal_runtime_protocol::{
+        CloseStdin, Limits, ProcessInput, ProcessState, ReadOutput, StartProcess,
+    };
+    ensure!(
+        path.is_absolute() && path.canonicalize()? == path && path.is_dir(),
+        "worktree identity changed"
+    );
+    let bin = areal_local_service::runtime_bin_dir(&host.bin);
+    let runtime = areal_runtime_client::Client::launch_with_command_path(
+        &bin.join("areal-runtime"),
+        &bin.join("areal-runtime-fs"),
+        path,
+        true,
+        &Limits {
+            wall_time_ms: 600_000,
+            ..Limits::default()
+        },
+        "/usr/bin:/bin:/usr/sbin:/sbin",
+    )
+    .await?;
+    let result = async {
+        let process = runtime
+            .start(StartProcess {
+                scope_id: runtime.info().root_scope_id.clone(),
+                operation_id: runtime.operation_id(),
+                required_read_path: None,
+                argv: vec![
+                    "/bin/sh".into(),
+                    "-c".into(),
+                    r#"script=$(cat) || exit 1; eval "$script""#.into(),
+                ],
+                cwd: "workspace://repo".into(),
+                env: BTreeMap::from([("AREAL_WORKTREE_PATH".into(), path.display().to_string())]),
+                tty: false,
+                pipe_stdin: true,
+                detach: false,
+                limits: Default::default(),
+            })
+            .await?
+            .process_id;
+        started(&process)?;
+        for chunk in script.as_bytes().chunks(16384) {
+            runtime
+                .write(ProcessInput {
+                    operation_id: runtime.operation_id(),
+                    process_id: process.clone(),
+                    data_base64: STANDARD.encode(chunk),
+                })
+                .await?;
+        }
+        runtime
+            .close_stdin(CloseStdin {
+                operation_id: runtime.operation_id(),
+                process_id: process.clone(),
+            })
+            .await?;
+        let exit = runtime.wait(&process).await?;
+        ensure!(
+            exit.process_id == process && exit.cleanup_confirmed,
+            "process exit unconfirmed"
+        );
+        let mut after = None;
+        let mut tail = Vec::new();
+        loop {
+            let page = runtime
+                .output(ReadOutput {
+                    process_id: process.clone(),
+                    after,
+                    max_bytes: 65536,
+                    wait_ms: 0,
+                })
+                .await?;
+            for chunk in page.chunks {
+                tail.extend(STANDARD.decode(chunk.data_base64)?);
+                tail.drain(..tail.len().saturating_sub(16384));
+            }
+            if page.closed {
+                break;
+            }
+            after = Some(page.next_cursor);
+        }
+        let code = if exit.state == ProcessState::Exited
+            && exit.signal.is_none()
+            && !exit.sandbox_denied
+            && exit.stop_reason.is_none()
+            && exit.cleanup_error.is_none()
+        {
+            exit.exit_code
+        } else {
+            None
+        };
+        Ok((code, tail))
+    }
+    .await;
+    runtime.shutdown().await?;
+    result
 }
