@@ -1,5 +1,6 @@
 // 直接消费公开 WebSocket 协议；没有产品 SDK 或第二套 Agent loop。
 import WebSocket from "ws";
+import { projectSocket } from "./host-project-stream.mjs";
 import Ajv from "ajv/dist/2020.js";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
@@ -40,6 +41,18 @@ export async function connect(endpoint, authFile, onTool) {
   const config = JSON.parse(await readFile(authFile, "utf8"));
   const token = config.principals[0].token;
   const socket = new WebSocket(endpoint, { headers: { Authorization: `Bearer ${token}` } });
+  return initialize(socket, onTool, endpoint, token);
+}
+export async function connectProject(home, opened) {
+  const createSocket = await projectSocket(
+    WebSocket,
+    home,
+    opened.project.registration.projectId,
+    opened.service,
+  );
+  return initialize(createSocket());
+}
+async function initialize(socket, onTool, endpoint, token) {
   const pending = new Map();
   const events = [];
   let next = 0;

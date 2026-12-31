@@ -1,15 +1,50 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { projectSocket } from "../../../../scripts/host-project-stream.mjs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
 
-const execute = promisify(execFile);
+async function projects(gui, env) {
+  const require = createRequire(join(gui, "app/package.json"));
+  const { HostClient } = require("@areal/client/node");
+  const host = new HostClient();
+  try {
+    await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
+    const status = await host.status();
+    return status.projects.flatMap(({ registration, service }) =>
+      service ? [{ ...service, projectId: registration.projectId }] : [],
+    );
+  } finally {
+    host.close();
+  }
+}
+
+// Use the same authenticated UDS upgrade as CLI and ACP. The Host checks the
+// complete project identity again before admitting the first command.
+export async function connectProject({ gui, env }, descriptor) {
+  const require = createRequire(join(gui, "app/package.json"));
+  const WebSocket = require("ws");
+  const { CoreClient } = await import(pathToFileURL(join(gui, "packages/runtime-client/core.js")));
+  const home = env.AREAL_HARNESS_SERVICE_HOME;
+  const { serviceId, generation } = descriptor;
+  const projectId =
+    descriptor.projectId ??
+    (await projects(gui, env)).find(
+      (item) => item.serviceId === serviceId && item.generation === generation,
+    )?.projectId;
+  const createSocket = await projectSocket(WebSocket, home, projectId, descriptor);
+  const client = new CoreClient({ createSocket });
+  try {
+    await client.connect();
+    return client;
+  } catch (error) {
+    client.close();
+    throw error;
+  }
+}
 
 export async function withCore(
-  { binary, env, gui, threadId, project, workspace, executionWorkspace, inventory, connect },
+  { env, gui, threadId, project, workspace, executionWorkspace, inventory, connect },
   observe,
 ) {
   const execution = project?.state?.threads?.[threadId];
@@ -25,11 +60,7 @@ export async function withCore(
   const core =
     execution?.executionCore ?? (expectedWorkspace === workspace ? project?.core : undefined);
   const generation = core?.serviceGeneration;
-  const records =
-    inventory ??
-    JSON.parse(
-      (await execute(binary, ["service", "list", "--json"], { env, timeout: 20000 })).stdout,
-    );
+  const records = inventory ?? (await projects(gui, env));
   const matches = (Array.isArray(records) ? records : [records]).filter(
     (record) =>
       record.state === "ready" &&
@@ -38,33 +69,7 @@ export async function withCore(
   );
   assert.equal(matches.length, 1, "target workspace must have exactly one matching ready Core");
   const descriptor = matches[0];
-  if (!connect) {
-    const require = createRequire(join(gui, "app/package.json"));
-    const WebSocket = require("ws");
-    const { CoreClient } = await import(
-      pathToFileURL(join(gui, "packages/runtime-client/core.js"))
-    );
-    const auth = JSON.parse(await readFile(descriptor.authFile, "utf8"));
-    const principal = auth.principals.find((item) => item.permissions.includes("observe"));
-    assert.ok(principal?.token, "Core observation principal is required");
-    connect = async () => {
-      const client = new CoreClient({
-        createSocket: () =>
-          new WebSocket(descriptor.endpoint, {
-            headers: { Authorization: `Bearer ${principal.token}` },
-            followRedirects: false,
-          }),
-      });
-      try {
-        await client.connect();
-      } catch (error) {
-        client.close();
-        throw error;
-      }
-      return client;
-    };
-  }
-  const client = await connect(descriptor);
+  const client = await (connect ? connect(descriptor) : connectProject({ gui, env }, descriptor));
   try {
     return await observe(client);
   } finally {

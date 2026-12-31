@@ -5,17 +5,15 @@ import { mkdir, readFile, writeFile, symlink } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CoreClient } from "../packages/runtime-client/core.js";
+import { connectProject } from "./support/core-observation.mjs";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(join(gui, "app/package.json"));
 const { executeCore } = createRequire(import.meta.url)("./support/core-process-fixture.cjs");
 const builtin = {
   id: "openai-skill-creator",
   revision: "fixture-v1",
   root: join(gui, "packages/workbench/assets/builtin-skills/openai-skill-creator"),
 };
-const WebSocket = require("ws");
 assert.ok(process.env.AREAL_CORE_BIN, "Set AREAL_CORE_BIN to the built Core under test");
 const binary = resolve(process.env.AREAL_CORE_BIN);
 const coreSha256 = createHash("sha256")
@@ -99,15 +97,7 @@ async function start(f, deployment) {
   ]);
   const entry = { descriptor, client: null };
   running.add(entry);
-  const auth = JSON.parse(await readFile(descriptor.authFile, "utf8"));
-  const principal = auth.principals.find((p) => p.permissions.includes("manage"));
-  entry.client = new CoreClient({
-    createSocket: () =>
-      new WebSocket(descriptor.endpoint, {
-        headers: { Authorization: `Bearer ${principal.token}` },
-      }),
-  });
-  await entry.client.connect();
+  entry.client = await connectProject({ gui, env: environment }, descriptor);
   entry.request = (method, params) => entry.client.request(method, params);
   return entry;
 }
