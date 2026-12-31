@@ -109,12 +109,19 @@ export function projectIndex(projects: ShellProjectRow[], navigation: Navigation
           };
         });
       const position = nav?.projectOrder?.indexOf(owner.id) ?? -1;
+      // Swarm worktree member threads are filtered out by Host navigation; hide empty worktree rows in the sidebar
+      // while keeping the underlying ShellProject entry in AppShell.projects() for Files/Review/LandingBar.
+      const hiddenEmptyWorktree = Boolean(
+        project.logicalProjectId &&
+          project.logicalProjectId !== project.projectId &&
+          rows.length === 0,
+      );
       return {
         project,
         temporary,
         name,
         rows,
-        hidden: meta?.hidden,
+        hidden: meta?.hidden || hiddenEmptyWorktree,
         position: position < 0 ? Infinity : position,
         sort:
           nav?.preferences?.sidebarSortProjects ?? nav?.preferences?.sidebarSort ?? "updated_at",

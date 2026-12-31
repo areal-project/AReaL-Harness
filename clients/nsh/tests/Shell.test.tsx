@@ -413,3 +413,30 @@ test("duplicate workspace names show parents and temporary projects keep their t
   expect(groups[2].temporary).toBe(true);
   expect(groups[2].rows[0].target.projectId).toBe(uuid);
 });
+
+test("projectIndex hides empty worktree groups while keeping empty main projects and non-empty worktrees visible", () => {
+  const groups = projectIndex([
+    { projectId: "main-empty", name: "Main Empty", summaries: { items: [] } },
+    { projectId: "main-self", logicalProjectId: "main-self", name: "Main Self", summaries: { items: [] } },
+    { projectId: "wt-swarm-empty", logicalProjectId: "main-empty", name: "task-swarm-1", summaries: { items: [] } },
+    {
+      projectId: "wt-swarm-side-only",
+      logicalProjectId: "main-empty",
+      name: "task-swarm-2",
+      summaries: { items: [{ id: "side-1", conversation: { kind: "side" } }] },
+    },
+    {
+      projectId: "wt-user-active",
+      logicalProjectId: "main-empty",
+      name: "wt-user",
+      summaries: { items: [{ id: "thread-user-wt", name: "Feature work" }] },
+    },
+  ], []);
+  const byId = new Map(groups.map((g) => [g.project.projectId, g]));
+  expect(byId.get("main-empty")?.hidden).toBeFalsy();
+  expect(byId.get("main-self")?.hidden).toBeFalsy();
+  expect(byId.get("wt-swarm-empty")?.hidden).toBe(true);
+  expect(byId.get("wt-swarm-side-only")?.hidden).toBe(true);
+  expect(byId.get("wt-user-active")?.hidden).toBeFalsy();
+  expect(groups.length).toBe(5);
+});
