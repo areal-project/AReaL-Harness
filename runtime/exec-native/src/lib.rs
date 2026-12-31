@@ -423,14 +423,14 @@ impl Backend for NativeBackend {
     async fn start(&self, mut execution: Execution) -> Result<mpsc::Receiver<Event>> {
         self.check_scope(
             execution.scope_access,
-            !execution.read_only_paths.is_empty(),
+            !execution.read_only_paths.is_empty() || !execution.control_mask.denied.is_empty(),
         )?;
         prepare_system_python(&mut execution);
         // 准入、路径沙箱与 syscall 策略必须使用同一个有效 Scope，不能只看父部署模式。
         let effective = sandbox::effective_profile(
             self.profile,
             execution.scope_access,
-            !execution.read_only_paths.is_empty(),
+            !execution.read_only_paths.is_empty() || !execution.control_mask.denied.is_empty(),
         );
         {
             let mut state = self.state.lock().unwrap();

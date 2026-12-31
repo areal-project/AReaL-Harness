@@ -281,6 +281,7 @@ pub fn command(execution: &Execution, profile: Profile) -> Result<Vec<String>> {
         if profile == Profile::FullAccess
             && execution.scope_access == ScopeAccess::Unrestricted
             && execution.read_only_paths.is_empty()
+            && execution.control_mask.denied.is_empty()
         {
             return Ok(execution.argv.clone());
         }
@@ -289,6 +290,7 @@ pub fn command(execution: &Execution, profile: Profile) -> Result<Vec<String>> {
     if profile == Profile::FullAccess {
         if execution.scope_access == ScopeAccess::Unrestricted
             && execution.read_only_paths.is_empty()
+            && execution.control_mask.denied.is_empty()
         {
             return Ok(execution.argv.clone());
         }
@@ -398,6 +400,22 @@ pub fn command(execution: &Execution, profile: Profile) -> Result<Vec<String>> {
         policy.push_str(
             "(allow file-read-metadata file-test-existence (regex (param \"METADATA\")))\n",
         );
+    }
+    // Parameters are literal paths. A covering grant (including "/") cannot
+    // override the deny. Exceptions only subtract from it, never grant access.
+    for (i, root) in execution.control_mask.denied.iter().enumerate() {
+        command.push(format!("-DCONTROL{i}={}", absolute_utf8(root)?));
+        let mut filter = format!("(subpath (param \"CONTROL{i}\"))");
+        for (j, dir) in execution.control_mask.plugin_dirs.iter().enumerate() {
+            if dir.starts_with(root) {
+                command.push(format!("-DPLUGIN{j}={}", absolute_utf8(dir)?));
+                filter =
+                    format!("(require-all {filter} (require-not (subpath (param \"PLUGIN{j}\"))))");
+            }
+        }
+        policy.push_str(&format!(
+            "(deny file-read* file-write* process-exec file-map-executable {filter})\n"
+        ));
     }
     command.extend(["-p".into(), policy]);
     // Stop sandbox-exec option parsing before the caller's executable, including
@@ -551,6 +569,38 @@ fn linux_command(execution: &Execution) -> Result<Vec<String>> {
             let path = absolute_utf8(root)?;
             argv.extend(["--ro-bind".into(), path.into(), path.into()]);
         }
+    }
+    // Mask after all broad binds. Rebind only dedicated package/data mounts,
+    // retaining their original write permissions inside the empty control tree.
+    for root in &execution.control_mask.denied {
+        if !root
+            .try_exists()
+            .map_err(|_| invalid("cannot inspect control directory"))?
+        {
+            continue;
+        }
+        if root.canonicalize().ok().as_ref() != Some(root) {
+            return Err(invalid("control directory was redirected"));
+        }
+        let path = absolute_utf8(root)?;
+        argv.extend(["--tmpfs".into(), path.into()]);
+        for dir in &execution.control_mask.plugin_dirs {
+            if !dir.starts_with(root) {
+                continue;
+            }
+            if dir.canonicalize().ok().as_ref() != Some(dir) {
+                return Err(invalid("plugin directory was redirected"));
+            }
+            let writable = execution.write_roots.iter().any(|w| dir.starts_with(w))
+                && !execution
+                    .read_only_paths
+                    .iter()
+                    .any(|ro| dir.starts_with(ro) || ro.starts_with(dir));
+            let bind = if writable { "--bind" } else { "--ro-bind" };
+            let plugin = absolute_utf8(dir)?;
+            argv.extend([bind.into(), plugin.into(), plugin.into()]);
+        }
+        argv.extend(["--remount-ro".into(), path.into()]);
     }
     // full-access 的根挂载不能覆盖私有 PID namespace 的 proc/dev；否则可经宿主 /proc/PID/root 绕过输入挂载。
     #[cfg(target_os = "linux")]
@@ -747,6 +797,7 @@ mod policy_tests {
             read_roots: vec![root.clone()],
             write_roots: vec![root.clone()],
             read_only_paths: vec![public, outside],
+            control_mask: Default::default(),
             scope_access: ScopeAccess::Restricted,
             trusted_executable: None,
             builtin_executables: Vec::new(),
@@ -803,6 +854,7 @@ mod policy_tests {
             read_roots: vec![PathBuf::from("/")],
             write_roots: Vec::new(),
             read_only_paths: Vec::new(),
+            control_mask: Default::default(),
             scope_access: ScopeAccess::Unrestricted,
             trusted_executable: None,
             builtin_executables: Vec::new(),

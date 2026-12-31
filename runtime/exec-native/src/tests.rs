@@ -19,6 +19,7 @@ fn execution(root: &Path, code: &str) -> Execution {
         read_roots: vec![root.into()],
         write_roots: vec![root.into()],
         read_only_paths: Vec::new(),
+        control_mask: Default::default(),
         scope_access: ScopeAccess::Restricted,
         trusted_executable: None,
         builtin_executables: Vec::new(),

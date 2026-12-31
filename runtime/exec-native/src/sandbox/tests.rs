@@ -45,6 +45,7 @@ impl Fixture {
             read_roots: vec![self.allowed.clone(), self.cwd.clone()],
             write_roots: vec![self.allowed.clone()],
             read_only_paths: Vec::new(),
+            control_mask: Default::default(),
             scope_access: ScopeAccess::Restricted,
             trusted_executable: None,
             builtin_executables: Vec::new(),
@@ -480,4 +481,40 @@ fn replaced_toolchain_root_is_rejected_before_sandbox_launch() {
     fs::remove_dir(&root).unwrap();
     symlink(&fixture.outside, &root).unwrap();
     assert!(command(&invocation, Profile::Native).is_err());
+}
+
+#[test]
+fn full_access_masks_control_tree_but_preserves_plugin_data() {
+    let fixture = Fixture::new();
+    let control = fixture.allowed.join(".areal");
+    let data = control.join("plugins/data");
+    fs::create_dir_all(&data).unwrap();
+    fs::create_dir_all(control.join("host")).unwrap();
+    fs::write(control.join("host/auth.json"), "private").unwrap();
+    fs::write(control.join("host.db"), "private").unwrap();
+    let mut execution = fixture.shell(
+        r#"cat "$1/host/auth.json" && exit 1
+           cat "$1/host.db" && exit 2
+           echo fail > "$1/host.db" && exit 3
+           echo ok > "$2/check" && cat "$2/check""#,
+        &[&control, &data],
+    );
+    execution.scope_access = ScopeAccess::Unrestricted;
+    execution.control_mask.denied.push(control.clone());
+    execution.control_mask.plugin_dirs.push(data.clone());
+    let argv = command(&execution, Profile::FullAccess).unwrap();
+    let output = run(&argv, &execution);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"ok\n");
+    assert_eq!(fs::read(control.join("host.db")).unwrap(), b"private");
+    let args = linux_command(&execution).unwrap();
+    let mask = args
+        .windows(2)
+        .position(|a| a[0] == "--tmpfs" && Path::new(&a[1]) == control)
+        .unwrap();
+    assert!(
+        args[mask..]
+            .windows(3)
+            .any(|a| a[0] == "--bind" && Path::new(&a[1]) == data)
+    );
 }
