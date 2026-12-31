@@ -806,3 +806,24 @@ test("asarUnpack worker scripts resolve every import inside isolated app.asar.un
     `Expected relative escape violation, got: ${badAudit.violations.join("\n")}`,
   );
 });
+
+test("macOS GUI build and packaging invoke vp run --no-cache build-suite to avoid vite-plus SIGKILL(137)", async () => {
+  const pkg = JSON.parse(await readFile(join(guiRoot, "package.json"), "utf8"));
+  assert.equal(pkg.scripts.build, "vp run --no-cache build-suite");
+
+  const packageSource = await readFile(join(__dirname, "package.mjs"), "utf8");
+  const match = packageSource.match(/const guiBuildCommand = ([\s\S]*?);/);
+  assert.ok(match, "Missing guiBuildCommand helper in clients/gui/scripts/package.mjs");
+  const guiBuildCommand = require("node:vm").runInNewContext(`(${match[1]})`, {
+    process: { platform: "darwin" },
+  });
+  const normalize = (value) => JSON.parse(JSON.stringify(value));
+  assert.deepEqual(normalize(guiBuildCommand("gui-dir", "darwin")), [
+    "pnpm",
+    ["--dir", "gui-dir", "exec", "vp", "run", "--no-cache", "build-suite"],
+  ]);
+  assert.deepEqual(normalize(guiBuildCommand("gui-dir", "linux")), [
+    "pnpm",
+    ["--dir", "gui-dir", "build"],
+  ]);
+});

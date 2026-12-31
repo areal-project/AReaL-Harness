@@ -237,12 +237,19 @@ try {
     execFileSync("make", ["gui-install"], { cwd: root, stdio: "inherit" });
     await ensureRelayDependencies(join(root, "services/remote-relay"));
   });
+  const guiBuildCommand = (guiDir, platform = process.platform) =>
+    platform === "darwin"
+      ? ["pnpm", ["--dir", guiDir, "exec", "vp", "run", "--no-cache", "build-suite"]]
+      : ["pnpm", ["--dir", guiDir, "build"]];
   const guiBuild = await timings.measure("gui-build", () =>
     cachedBuild({
       receipt: join(gui, "node_modules/.cache/areal-package-gui.json"),
       input: () => guiBuildInput(root),
       outputs: guiOutputs,
-      build: () => execFileSync("pnpm", ["--dir", gui, "build"], { cwd: root, stdio: "inherit" }),
+      build: () => {
+        const [command, args] = guiBuildCommand(gui);
+        return execFileSync(command, args, { cwd: root, stdio: "inherit" });
+      },
     }),
   );
   await withStaging(

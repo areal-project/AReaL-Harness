@@ -19,7 +19,9 @@ evidence = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(evidence)
 
 
-ARTIFACT_DIR_RE = re.compile(r"^ci-checks-(?P<run_id>[^-]+)-(?P<attempt>\d+)-(?P<slot>.+)$")
+ARTIFACT_DIR_RE = re.compile(
+    r"^ci-checks-(?:(?:verify|gui)-)?(?P<run_id>[^-]+)-(?P<attempt>\d+)-(?P<slot>.+)$"
+)
 
 
 def load_reports(reports_dir, ci_run=None):
@@ -273,7 +275,7 @@ def validate(plan, reports, groups, ci_run=None, platform=None, *, event_name=No
     return failures
 
 
-def validate_jobs(plan, workflow, needs, *, event_name=None):
+def validate_jobs(plan, workflow, needs, *, event_name=None, unified_ci=False):
     failures = []
     allow_deferred = tiering_permitted(plan, event_name=event_name)
     allow_slim_main = slim_main_push_permitted(plan, event_name=event_name)
@@ -282,7 +284,12 @@ def validate_jobs(plan, workflow, needs, *, event_name=None):
         "pr-linux",
         "main-cache-warm",
     }
-    for job, groups in scope.JOB_GROUPS[workflow].items():
+    job_groups = (
+        scope.UNIFIED_GUI_JOB_GROUPS
+        if (workflow == "gui" and unified_ci)
+        else scope.JOB_GROUPS[workflow]
+    )
+    for job, groups in job_groups.items():
         if job not in needs:
             failures.append("missing required job " + job)
             continue
@@ -349,9 +356,12 @@ def write_step_summary(workflow, payload):
         f"- **Tier**: `{tiering.get('tier', 'full-native')}` (`enabled={str(bool(tiering.get('enabled'))).lower()}`)",
         "",
     ]
-    if tiering.get("tier") in {"local-macos", "pr-linux", "main-cache-warm"} and payload.get(
-        "localMacOS"
-    ):
+    if tiering.get("tier") in {
+        "local-macos",
+        "macos-verify-diagnostic",
+        "pr-linux",
+        "main-cache-warm",
+    } and payload.get("localMacOS"):
         lines.extend(["### macOS pending local pre-release verification (not run in CI)", ""])
         lines.extend(f"- `{name}`" for name in payload["localMacOS"])
         lines.append("Also run strict codesign, desktop soak and NSH on the release candidate.")
@@ -489,6 +499,16 @@ def main():
         action="store_true",
         help="Recheck live main queue rules before accepting cache-warm-only push(main) mode",
     )
+    parser.add_argument(
+        "--unified-ci",
+        action="store_true",
+        help="Validate unified ci.yml GUI gate job layout sharing plan and linux-rust-build",
+    )
+    parser.add_argument(
+        "--macos-verify-only",
+        action="store_true",
+        help="Keep Verify native macOS checks while omitting GUI macOS groups on Verify workflow_dispatch",
+    )
     parser.add_argument("--reports", type=Path, default=ROOT / "target/ci/checks")
     args = parser.parse_args()
     if args.workflow == "release":
@@ -521,6 +541,10 @@ def main():
         extra_failures.append(
             f"main cache-warm mode is forbidden on {event_name or 'non-push'} ({os.environ.get('GITHUB_REF') or 'unknown-ref'})"
         )
+    if args.macos_verify_only and event_name != "workflow_dispatch":
+        extra_failures.append(
+            f"macos-verify-only mode is forbidden on {event_name or 'non-workflow_dispatch'} event"
+        )
     plan = scope.repository_plan(
         ROOT,
         args.base,
@@ -529,6 +553,7 @@ def main():
         merge_queue_all_macos=args.merge_queue_all_macos,
         merge_queue_linux_tiering=args.merge_queue_linux_tiering,
         slim_main_push=args.slim_main_push,
+        macos_verify_only=args.macos_verify_only,
     )
     if args.merge_queue_all_macos and plan["tiering"]["tier"] != "pr-all-macos":
         extra_failures.append("all-macOS deferral lost its eligibility or live queue proof")
@@ -597,6 +622,7 @@ def main():
         args.workflow,
         json.loads(os.environ.get("NEEDS_JSON", "{}")),
         event_name=gate_event_name,
+        unified_ci=args.unified_ci,
     )
     try:
         journeys = evidence.summarize(

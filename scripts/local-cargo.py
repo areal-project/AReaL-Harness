@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import errno
@@ -33,6 +33,11 @@ DEFAULT_TEARDOWN_GRACE_SECS = 2.0
 DEFAULT_WAIT_REPORT_INTERVAL_SECS = 30.0
 MAX_CMD_SUMMARY_CHARS = 120
 LOCK_HELD_ENV = "_AREAL_BUILD_LOCK_HELD"
+LOCK_HELD_PGID_ENV = "AREAL_BUILD_LOCK_HELD_PGID"
+LOCK_HELD_PID_ENV = "AREAL_BUILD_LOCK_HELD_PID"
+LOCK_HELD_SLOT_ENV = "AREAL_BUILD_LOCK_HELD_SLOT"
+LOCK_TEST_BYPASS_ENV = "AREAL_BUILD_LOCK_TEST_BYPASS"
+SLOT_METADATA_SUFFIX = ".meta.json"
 TRIVIAL_CARGO_ARGS = frozenset({"--version", "-V", "--help", "-h"})
 TIMEOUT_EXIT_CODE = 124
 ORPHAN_EXIT_CODE = 128 + getattr(signal, "SIGHUP", 1)
@@ -286,23 +291,57 @@ def summarize_command(
     return _truncate_summary(summary, max_len)
 
 
+class LockPolicyDecision:
+    __slots__ = ("use_lock", "reason", "diagnostic", "holder")
+
+    def __init__(
+        self,
+        use_lock: bool,
+        reason: str,
+        diagnostic: str | None = None,
+        holder: dict[str, object] | None = None,
+    ) -> None:
+        self.use_lock = use_lock
+        self.reason = reason
+        self.diagnostic = diagnostic
+        self.holder = holder
+
+
+def _is_falsy_env(value: str | None) -> bool:
+    return (value or "").strip().lower() in {"0", "false", "no", "off"}
+
+
+def _is_truthy_env(value: str | None) -> bool:
+    return (value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def slot_metadata_path(prefix: str, slot_index: int) -> str:
+    return f"{prefix}.{slot_index}{SLOT_METADATA_SUFFIX}"
+
+
 def build_slot_metadata(
     cmd: Sequence[str] | None = None,
     *,
     lock_exec: bool = False,
     now: float | None = None,
     cwd: Path | None = None,
+    slot: int | None = None,
+    child_pgid: int | None = None,
 ) -> dict[str, object]:
     now_epoch = time.time() if now is None else now
     try:
-        worktree = _sanitize_text((Path.cwd() if cwd is None else cwd).name)
+        resolved_cwd = Path.cwd() if cwd is None else cwd
+        cwd_text = _sanitize_text(str(resolved_cwd))
+        worktree = _sanitize_text(resolved_cwd.name)
     except OSError:
+        cwd_text = ""
         worktree = ""
     pgid = os.getpgrp() if hasattr(os, "getpgrp") else os.getpid()
-    return {
+    metadata: dict[str, object] = {
         "pid": os.getpid(),
         "pgid": pgid,
         "ppid": os.getppid(),
+        "cwd": cwd_text,
         "worktree": worktree,
         "started_at": round(now_epoch, 3),
         "started_at_iso": datetime.fromtimestamp(now_epoch, tz=timezone.utc).strftime(
@@ -310,6 +349,11 @@ def build_slot_metadata(
         ),
         "cmd": summarize_command(cmd, lock_exec=lock_exec),
     }
+    if slot is not None:
+        metadata["slot"] = slot
+    if child_pgid is not None:
+        metadata["child_pgid"] = child_pgid
+    return metadata
 
 
 def _is_safe_lock_fd(fd: int) -> bool:
@@ -359,7 +403,43 @@ def _clear_slot_metadata(fd: int) -> None:
         pass
 
 
-def read_slot_metadata(path: str) -> dict[str, object] | None:
+def _write_slot_sidecar_metadata(path: str, metadata: Mapping[str, object]) -> None:
+    fd: int | None = None
+    try:
+        fd = _open_lock_fd(path)
+        _write_slot_metadata(fd, metadata)
+    except OSError:
+        pass
+    finally:
+        _close_quietly(fd)
+
+
+def _clear_slot_sidecar_metadata(path: str) -> None:
+    flags = (
+        os.O_RDWR
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd: int | None = None
+    safe_to_unlink = False
+    try:
+        fd = os.open(path, flags)
+        if _is_safe_lock_fd(fd):
+            _clear_slot_metadata(fd)
+            safe_to_unlink = True
+    except OSError:
+        return
+    finally:
+        _close_quietly(fd)
+    if safe_to_unlink:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _read_metadata_file(path: str) -> dict[str, object] | None:
     flags = (
         os.O_RDONLY
         | getattr(os, "O_CLOEXEC", 0)
@@ -383,6 +463,291 @@ def read_slot_metadata(path: str) -> dict[str, object] | None:
     except (UnicodeDecodeError, json.JSONDecodeError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def read_slot_metadata(path: str) -> dict[str, object] | None:
+    data = _read_metadata_file(path)
+    if data is not None:
+        return data
+    if not path.endswith(SLOT_METADATA_SUFFIX):
+        return _read_metadata_file(f"{path}{SLOT_METADATA_SUFFIX}")
+    return None
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _read_ppid(pid: int) -> int | None:
+    if pid <= 1:
+        return None
+    proc_stat = Path(f"/proc/{pid}/stat")
+    if proc_stat.is_file():
+        try:
+            raw = proc_stat.read_text(encoding="utf-8", errors="replace")
+            rparen = raw.rfind(")")
+            if rparen != -1:
+                fields = raw[rparen + 2 :].split()
+                if len(fields) >= 2:
+                    return int(fields[1])
+        except (OSError, ValueError):
+            pass
+    if os.name == "posix":
+        try:
+            res = subprocess.run(
+                ["ps", "-o", "ppid=", "-p", str(pid)],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                check=False,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                return int(res.stdout.strip())
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return None
+    return None
+
+
+def _is_ancestor_pid(candidate_pid: int, *, current_pid: int | None = None) -> bool:
+    if candidate_pid <= 1:
+        return False
+    pid = os.getpid() if current_pid is None else current_pid
+    if pid == candidate_pid:
+        return True
+    if current_pid is None and os.getppid() == candidate_pid:
+        return True
+    visited: set[int] = set()
+    cur = os.getppid() if current_pid is None else pid
+    for _ in range(64):
+        if cur <= 1 or cur in visited:
+            return False
+        if cur == candidate_pid:
+            return True
+        visited.add(cur)
+        parent = _read_ppid(cur)
+        if parent is None or parent == cur:
+            return False
+        cur = parent
+    return False
+
+
+def _is_slot_locked(path: str) -> bool:
+    if fcntl is None:
+        return False
+    flags = (
+        os.O_RDWR
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd: int | None = None
+    try:
+        fd = os.open(path, flags)
+        if not _is_safe_lock_fd(fd):
+            return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                return True
+            return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        return False
+    except OSError:
+        return False
+    finally:
+        _close_quietly(fd)
+
+
+def verify_reentrant_lock_token(
+    env: Mapping[str, str] | None = None,
+) -> dict[str, object] | None:
+    """校验重入父锁令牌：要求目标槽位当前确实持有内核 flock，且持有者与当前进程同 PGID 或为其存活祖先。"""
+    if fcntl is None or os.name != "posix":
+        return None
+    source = os.environ if env is None else env
+    raw_pgid = (source.get(LOCK_HELD_PGID_ENV) or "").strip()
+    if not raw_pgid:
+        return None
+    try:
+        token_pgid = int(raw_pgid)
+    except ValueError:
+        return None
+    if token_pgid <= 0:
+        return None
+
+    token_pid: int | None = None
+    raw_pid = (source.get(LOCK_HELD_PID_ENV) or "").strip()
+    if raw_pid:
+        try:
+            token_pid = int(raw_pid)
+        except ValueError:
+            return None
+        if token_pid <= 0:
+            return None
+
+    slots = parse_build_slots(source)
+    prefix = build_lock_prefix(source)
+    hint_slot: int | None = None
+    raw_slot = (source.get(LOCK_HELD_SLOT_ENV) or "").strip()
+    if raw_slot:
+        try:
+            parsed_slot = int(raw_slot)
+            if parsed_slot >= 0:
+                hint_slot = parsed_slot
+        except ValueError:
+            hint_slot = None
+
+    total_slots = max(slots, (hint_slot + 1) if hint_slot is not None else 0)
+    candidate_indices = list(range(total_slots))
+    if hint_slot is not None and hint_slot in candidate_indices:
+        candidate_indices.remove(hint_slot)
+        candidate_indices.insert(0, hint_slot)
+
+    my_pgid = os.getpgrp() if hasattr(os, "getpgrp") else os.getpid()
+    for idx in candidate_indices:
+        lock_path = f"{prefix}.{idx}"
+        if not _is_slot_locked(lock_path):
+            continue
+        meta = _read_metadata_file(slot_metadata_path(prefix, idx)) or _read_metadata_file(
+            lock_path
+        )
+        if not meta:
+            continue
+        meta_pgid = meta.get("pgid")
+        holder_pid = meta.get("pid")
+        if meta_pgid != token_pgid or not isinstance(holder_pid, int) or holder_pid <= 1:
+            continue
+        if token_pid is not None and holder_pid != token_pid:
+            continue
+        if not _pid_alive(holder_pid):
+            continue
+        child_pgid = meta.get("child_pgid")
+        if (
+            my_pgid == token_pgid
+            or (isinstance(child_pgid, int) and my_pgid == child_pgid)
+            or _is_ancestor_pid(holder_pid)
+        ):
+            return {
+                "slot": idx,
+                "pid": holder_pid,
+                "pgid": token_pgid,
+                "metadata": meta,
+            }
+    return None
+
+
+def inspect_lock_slots(
+    env: Mapping[str, str] | None = None,
+    *,
+    now: float | None = None,
+) -> dict[str, object]:
+    """检查全局编译锁各槽位的活跃持有者与陈旧元数据（如 SIGKILL 残留）。"""
+    source = os.environ if env is None else env
+    slots = parse_build_slots(source)
+    prefix = build_lock_prefix(source)
+    current_now = time.time() if now is None else now
+    slot_states: list[dict[str, object]] = []
+    active_count = 0
+    stale_count = 0
+
+    for idx in range(slots):
+        lock_path = f"{prefix}.{idx}"
+        meta_path = slot_metadata_path(prefix, idx)
+        locked = _is_slot_locked(lock_path)
+        meta = _read_metadata_file(meta_path) or _read_metadata_file(lock_path)
+        holder_alive: bool | None = None
+        pgid_alive: bool | None = None
+        elapsed_s: float | None = None
+        if meta is not None:
+            pid = meta.get("pid")
+            pgid = meta.get("pgid")
+            started_at = meta.get("started_at")
+            if isinstance(pid, int):
+                holder_alive = _pid_alive(pid)
+            if isinstance(pgid, int):
+                pgid_alive = _pgid_has_members(pgid)
+            if isinstance(started_at, (int, float)):
+                elapsed_s = round(max(0.0, current_now - float(started_at)), 3)
+        if locked:
+            state = "held"
+            stale = False
+            active_count += 1
+        elif meta is not None:
+            state = "stale_metadata"
+            stale = True
+            stale_count += 1
+        else:
+            state = "free"
+            stale = False
+        slot_states.append(
+            {
+                "slot": idx,
+                "lock_path": lock_path,
+                "meta_path": meta_path,
+                "state": state,
+                "locked": locked,
+                "stale": stale,
+                "holder_alive": holder_alive,
+                "pgid_alive": pgid_alive,
+                "elapsed_s": elapsed_s,
+                "metadata": meta,
+            }
+        )
+
+    return {
+        "prefix": prefix,
+        "slots": slots,
+        "queue_locked": _is_slot_locked(f"{prefix}.queue"),
+        "active_count": active_count,
+        "stale_count": stale_count,
+        "slot_states": slot_states,
+    }
+
+
+def format_lock_status(status: Mapping[str, object]) -> str:
+    lines = [
+        f"local-cargo lock status: prefix={status['prefix']} slots={status['slots']} "
+        f"active={status['active_count']} stale={status['stale_count']} "
+        f"queue_locked={status['queue_locked']}"
+    ]
+    for entry in status.get("slot_states", []):
+        if not isinstance(entry, Mapping):
+            continue
+        idx = entry.get("slot", "?")
+        state = str(entry.get("state") or "unknown").upper()
+        meta = entry.get("metadata")
+        if not isinstance(meta, Mapping):
+            lines.append(f"  slot {idx}: {state}")
+            continue
+        elapsed = entry.get("elapsed_s")
+        elapsed_str = f"{float(elapsed):.1f}s" if isinstance(elapsed, (int, float)) else "?"
+        cwd = _sanitize_text(str(meta.get("cwd") or meta.get("worktree") or "")) or "?"
+        cmd = _sanitize_text(str(meta.get("cmd") or "")) or "?"
+        extra = ""
+        if entry.get("stale"):
+            extra = (
+                f" (STALE: lock not held, holder_alive={entry.get('holder_alive')}, "
+                f"pgid_alive={entry.get('pgid_alive')})"
+            )
+        lines.append(
+            f"  slot {idx}: {state} pid={meta.get('pid', '?')} pgid={meta.get('pgid', '?')} "
+            f"ppid={meta.get('ppid', '?')} cwd={cwd} elapsed={elapsed_str} cmd={cmd!r}{extra}"
+        )
+    return "\n".join(lines)
 
 
 def _format_active_holders(
@@ -460,23 +825,65 @@ def _install_signal_recorder(
                 pass
 
 
-def should_use_build_lock(env: Mapping[str, str] | None = None) -> bool:
-    """仅在本地非嵌套 POSIX 环境下启用构建槽位信号量；CI=true 与 AREAL_BUILD_LOCK=0 自动跳过。"""
+def evaluate_build_lock_policy(
+    env: Mapping[str, str] | None = None,
+) -> LockPolicyDecision:
+    """判定是否启用全局构建锁：禁止未授权 AREAL_BUILD_LOCK=0 踩踏，仅放行已验重入父锁令牌、显式单测开关或远端 CI。"""
     if fcntl is None:
-        return False
+        return LockPolicyDecision(False, "unsupported_platform")
     source = os.environ if env is None else env
-    if source.get(LOCK_HELD_ENV) == "1":
-        return False
-    explicit = (source.get("AREAL_BUILD_LOCK") or "").strip().lower()
-    if explicit in {"0", "false", "no", "off"}:
-        return False
-    if explicit in {"1", "true", "yes", "on"}:
-        return True
+
+    reentrant = verify_reentrant_lock_token(source)
+    if reentrant is not None:
+        return LockPolicyDecision(
+            use_lock=False,
+            reason="reentrant",
+            diagnostic=(
+                f"local-cargo: reusing parent build slot {reentrant['slot']} "
+                f"(holder pid={reentrant['pid']} pgid={reentrant['pgid']}) "
+                f"via verified re-entrant lock token"
+            ),
+            holder=reentrant,
+        )
+
+    explicit = (source.get("AREAL_BUILD_LOCK") or "").strip()
+    if _is_truthy_env(explicit):
+        return LockPolicyDecision(True, "explicit_enable")
+    if _is_falsy_env(explicit):
+        if _is_truthy_env(source.get(LOCK_TEST_BYPASS_ENV)):
+            return LockPolicyDecision(False, "test_bypass")
+        return LockPolicyDecision(
+            use_lock=True,
+            reason="unauthorized_bypass_denied",
+            diagnostic=(
+                "local-cargo: ignoring unauthorized AREAL_BUILD_LOCK=0 "
+                f"(requires verified {LOCK_HELD_PGID_ENV} parent lock token or "
+                f"{LOCK_TEST_BYPASS_ENV}=1); acquiring build slot"
+            ),
+        )
+
     # 与 desktop-schemas.py 的 in_ci() 一致：仅把 CI=true / GITHUB_ACTIONS=true 视为远端 CI，
     # 避免误跳过本地 smoke.sh 为关闭彩色输出设置的 CI=1。
     if any((source.get(key) or "").strip().lower() == "true" for key in ("CI", "GITHUB_ACTIONS")):
-        return False
-    return True
+        return LockPolicyDecision(False, "ci")
+
+    if source.get(LOCK_HELD_ENV) == "1" or (source.get(LOCK_HELD_PGID_ENV) or "").strip():
+        return LockPolicyDecision(
+            use_lock=True,
+            reason="unverified_reentrant_token",
+            diagnostic=(
+                "local-cargo: ignoring unverified re-entrant lock token "
+                "(no matching live ancestor/PGID holding an active build slot); "
+                "acquiring build slot"
+            ),
+        )
+
+    return LockPolicyDecision(True, "default")
+
+
+def should_use_build_lock(env: Mapping[str, str] | None = None) -> bool:
+    """仅在本地非嵌套 POSIX 环境下启用构建槽位信号量；CI=true 与合法重入/单测开关跳过。"""
+    return evaluate_build_lock_policy(env).use_lock
 
 
 def _open_lock_fd(path: str) -> int:
@@ -508,7 +915,7 @@ def _close_quietly(fd: int | None) -> None:
 
 
 @contextmanager
-def acquire_build_slot(
+def _acquire_build_slot_handle(
     env: Mapping[str, str] | None = None,
     *,
     poll_interval_s: float = 0.05,
@@ -517,10 +924,14 @@ def acquire_build_slot(
     initial_ppid: int | None = None,
     received_signals: list[int] | None = None,
     wait_report_interval_s: float = DEFAULT_WAIT_REPORT_INTERVAL_SECS,
-) -> Iterator[int | None]:
+    emit_policy_diagnostic: bool = True,
+) -> Iterator[tuple[int | None, Callable[[int], None]]]:
     """双阶段非饥饿 N 槽 flock 信号量：queue 锁保证 FIFO 队头不饥饿，slot 锁随进程退出/SIGKILL 由内核自动回收。"""
-    if not should_use_build_lock(env):
-        yield None
+    decision = evaluate_build_lock_policy(env)
+    if emit_policy_diagnostic and decision.diagnostic:
+        _write_stderr(decision.diagnostic)
+    if not decision.use_lock:
+        yield None, lambda _pgid: None
         return
     assert fcntl is not None
     slots = parse_build_slots(env)
@@ -531,6 +942,8 @@ def acquire_build_slot(
     queue_locked = False
     slot_fd: int | None = None
     slot_index: int | None = None
+    sidecar_path: str | None = None
+    slot_metadata: dict[str, object] | None = None
     unavailable_message: str | None = None
     wait_started = time.monotonic()
     first_wait_logged = False
@@ -566,6 +979,14 @@ def acquire_build_slot(
                 f"(reparented to ppid={os.getppid()}) while waiting for build slot; aborting",
             )
 
+    def _update_child_pgid(child_pgid: int) -> None:
+        if slot_fd is None or slot_metadata is None:
+            return
+        slot_metadata["child_pgid"] = child_pgid
+        _write_slot_metadata(slot_fd, slot_metadata)
+        if sidecar_path is not None:
+            _write_slot_sidecar_metadata(sidecar_path, slot_metadata)
+
     try:
         with _install_signal_recorder(received_signals) as sigs:
             try:
@@ -595,7 +1016,10 @@ def acquire_build_slot(
                             raise
                         slot_fd = candidate_fd
                         slot_index = idx
-                        _write_slot_metadata(slot_fd, build_slot_metadata(cmd, lock_exec=lock_exec))
+                        sidecar_path = slot_metadata_path(prefix, idx)
+                        slot_metadata = build_slot_metadata(cmd, lock_exec=lock_exec, slot=idx)
+                        _write_slot_metadata(slot_fd, slot_metadata)
+                        _write_slot_sidecar_metadata(sidecar_path, slot_metadata)
                         break
                     if slot_fd is None:
                         time.sleep(poll_interval_s)
@@ -608,6 +1032,8 @@ def acquire_build_slot(
                 _close_quietly(slot_fd)
                 slot_fd = None
                 slot_index = None
+                sidecar_path = None
+                slot_metadata = None
             finally:
                 if queue_fd is not None:
                     if queue_locked:
@@ -619,15 +1045,40 @@ def acquire_build_slot(
                     queue_fd = None
             if unavailable_message:
                 _write_stderr(unavailable_message)
-        yield slot_index
+        yield slot_index, _update_child_pgid
     finally:
         if slot_fd is not None:
             _clear_slot_metadata(slot_fd)
+            if sidecar_path is not None:
+                _clear_slot_sidecar_metadata(sidecar_path)
             try:
                 fcntl.flock(slot_fd, fcntl.LOCK_UN)
             except OSError:
                 pass
             _close_quietly(slot_fd)
+
+
+@contextmanager
+def acquire_build_slot(
+    env: Mapping[str, str] | None = None,
+    *,
+    poll_interval_s: float = 0.05,
+    cmd: Sequence[str] | None = None,
+    lock_exec: bool = False,
+    initial_ppid: int | None = None,
+    received_signals: list[int] | None = None,
+    wait_report_interval_s: float = DEFAULT_WAIT_REPORT_INTERVAL_SECS,
+) -> Iterator[int | None]:
+    with _acquire_build_slot_handle(
+        env,
+        poll_interval_s=poll_interval_s,
+        cmd=cmd,
+        lock_exec=lock_exec,
+        initial_ppid=initial_ppid,
+        received_signals=received_signals,
+        wait_report_interval_s=wait_report_interval_s,
+    ) as (slot_index, _update_child_pgid):
+        yield slot_index
 
 
 def _pgid_has_members(pgid: int) -> bool:
@@ -714,6 +1165,7 @@ def _run_with_forwarded_signals(
     initial_ppid: int | None = None,
     received_signals: list[int] | None = None,
     poll_interval_s: float = 0.05,
+    on_child_started: Callable[[int], None] | None = None,
 ) -> tuple[int, str | None]:
     """父进程持有非继承 flock FD，在独立进程组运行子进程，并在信号/父进程丢失/超时时整组回收。
 
@@ -742,6 +1194,8 @@ def _run_with_forwarded_signals(
         if os.name == "posix":
             popen_kwargs["start_new_session"] = True
         proc = subprocess.Popen(cmd, **popen_kwargs)
+        if on_child_started is not None:
+            on_child_started(proc.pid)
         started = time.monotonic()
         deadline = None if timeout_s is None else (started + timeout_s)
 
@@ -801,25 +1255,40 @@ def _run_with_forwarded_signals(
                 _terminate_process_group(proc, grace_s=grace_s)
 
 
-def _run_locked_command(cmd: list[str], *, lock_exec: bool = False) -> int:
+def _run_locked_command(
+    cmd: list[str],
+    *,
+    lock_exec: bool = False,
+    emit_policy_diagnostic: bool = True,
+) -> int:
     initial_ppid = os.getppid()
     teardown_message: str | None = None
     with _install_signal_recorder() as received_signals:
         try:
-            with acquire_build_slot(
+            with _acquire_build_slot_handle(
                 os.environ,
                 cmd=cmd,
                 lock_exec=lock_exec,
                 initial_ppid=initial_ppid,
                 received_signals=received_signals,
-            ):
-                child_env = {**os.environ, LOCK_HELD_ENV: "1"}
+                emit_policy_diagnostic=emit_policy_diagnostic,
+            ) as (slot_index, update_child_pgid):
+                holder_pgid = os.getpgrp() if hasattr(os, "getpgrp") else os.getpid()
+                child_env = {
+                    **os.environ,
+                    LOCK_HELD_ENV: "1",
+                    LOCK_HELD_PGID_ENV: str(holder_pgid),
+                    LOCK_HELD_PID_ENV: str(os.getpid()),
+                }
+                if slot_index is not None:
+                    child_env[LOCK_HELD_SLOT_ENV] = str(slot_index)
                 returncode, teardown_message = _run_with_forwarded_signals(
                     cmd,
                     child_env,
                     lock_exec=lock_exec,
                     initial_ppid=initial_ppid,
                     received_signals=received_signals,
+                    on_child_started=update_child_pgid,
                 )
         except _SlotWaitAborted as exc:
             if exc.message:
@@ -832,6 +1301,15 @@ def _run_locked_command(cmd: list[str], *, lock_exec: bool = False) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
+    if args[:1] == ["--status"]:
+        as_json = "--json" in args[1:]
+        status = inspect_lock_slots(os.environ)
+        if as_json:
+            print(json.dumps(status, indent=2, ensure_ascii=True))
+        else:
+            print(format_lock_status(status))
+        return 0
+
     if args[:1] == ["--lock-exec"]:
         rest = args[1:]
         if rest[:1] == ["--"]:
@@ -839,19 +1317,28 @@ def main(argv: list[str] | None = None) -> int:
         if not rest:
             _write_stderr("local-cargo: --lock-exec requires a command")
             return 2
-        if not should_use_build_lock(os.environ):
-            os.environ[LOCK_HELD_ENV] = "1"
+        decision = evaluate_build_lock_policy(os.environ)
+        if decision.diagnostic:
+            _write_stderr(decision.diagnostic)
+        if not decision.use_lock:
+            if decision.reason == "reentrant":
+                os.environ[LOCK_HELD_ENV] = "1"
             os.execvp(rest[0], rest)
-        return _run_locked_command(rest, lock_exec=True)
+        return _run_locked_command(rest, lock_exec=True, emit_policy_diagnostic=False)
 
     _load_desktop_schemas().configure_local_sccache(ROOT)
     cargo = shutil.which("cargo")
     if not cargo:
         _write_stderr("local-cargo: cargo not found on PATH")
         return 127
-    if (args and args[0] in TRIVIAL_CARGO_ARGS) or not should_use_build_lock(os.environ):
+    if args and args[0] in TRIVIAL_CARGO_ARGS:
         os.execvp(cargo, [cargo, *args])
-    return _run_locked_command([cargo, *args], lock_exec=False)
+    decision = evaluate_build_lock_policy(os.environ)
+    if decision.diagnostic:
+        _write_stderr(decision.diagnostic)
+    if not decision.use_lock:
+        os.execvp(cargo, [cargo, *args])
+    return _run_locked_command([cargo, *args], lock_exec=False, emit_policy_diagnostic=False)
 
 
 if __name__ == "__main__":
