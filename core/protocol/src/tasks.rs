@@ -147,6 +147,17 @@ pub enum LastDay {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schedule-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ActiveWindow {
+    pub time_zone: String,
+    pub start_local_time: String,
+    pub end_local_time: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekdays: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "kind",
@@ -161,6 +172,14 @@ pub enum ScheduleRule {
     Interval {
         anchor_at: i64,
         interval_seconds: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        active_window: Option<ActiveWindow>,
+    },
+    Cron {
+        expr: String,
+        time_zone: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        active_window: Option<ActiveWindow>,
     },
     Calendar {
         time_zone: String,
@@ -199,6 +218,14 @@ pub enum ScheduleIntentRule {
     Interval {
         anchor_at: i64,
         interval_seconds: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        active_window: Option<ActiveWindow>,
+    },
+    Cron {
+        expr: String,
+        time_zone: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        active_window: Option<ActiveWindow>,
     },
     Calendar {
         time_zone: String,

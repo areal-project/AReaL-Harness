@@ -15,6 +15,7 @@ fn plan() -> ScheduleV2 {
     ScheduleV2 {
         version: 1,
         rule: ScheduleRule::Interval {
+            active_window: None,
             anchor_at: 10,
             interval_seconds: 10,
         },

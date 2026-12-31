@@ -93,10 +93,21 @@ pub fn resolve(input: ScheduleIntent, now: i64) -> Result<ScheduleV2> {
     use ScheduleIntentRule as I;
     let rule = match input.rule {
         I::Once { at } => ScheduleRule::Once { at },
+        I::Cron {
+            expr,
+            time_zone,
+            active_window,
+        } => ScheduleRule::Cron {
+            expr,
+            time_zone,
+            active_window,
+        },
         I::Interval {
+            active_window,
             anchor_at,
             interval_seconds,
         } => ScheduleRule::Interval {
+            active_window,
             anchor_at,
             interval_seconds,
         },
@@ -136,6 +147,7 @@ pub fn resolve(input: ScheduleIntent, now: i64) -> Result<ScheduleV2> {
             date,
             interval_seconds,
         } => ScheduleRule::Interval {
+            active_window: None,
             anchor_at: civil(&time_zone, &local_time, date, now)?,
             interval_seconds,
         },
@@ -144,6 +156,7 @@ pub fn resolve(input: ScheduleIntent, now: i64) -> Result<ScheduleV2> {
             at_iso,
             interval_seconds,
         } => ScheduleRule::Interval {
+            active_window: None,
             anchor_at: iso(&at_iso)?,
             interval_seconds,
         },
@@ -218,7 +231,9 @@ impl Plan {
         }
         let rule = match &schedule.rule {
             ScheduleRule::Once { at } => Rule::Once(timestamp(*at)?),
+            ScheduleRule::Cron { .. } => return Err(invalid("unsupported cron")),
             ScheduleRule::Interval {
+                active_window: _,
                 anchor_at,
                 interval_seconds,
             } => {
@@ -503,7 +518,9 @@ pub(super) fn preview_in_zone(
     let schedule = resolve(input.schedule, now)?;
     let plan = Plan::versioned(&schedule)?;
     let time_zone = match &schedule.rule {
-        ScheduleRule::Calendar { time_zone, .. } => time_zone.clone(),
+        ScheduleRule::Calendar { time_zone, .. } | ScheduleRule::Cron { time_zone, .. } => {
+            time_zone.clone()
+        }
         _ => display_zone.into(),
     };
     let tz = zone(&time_zone)?;
@@ -703,6 +720,7 @@ fn recovery_splits_offline_and_obeys_misfire_priority() -> Result<()> {
     let mut schedule = ScheduleV2 {
         version: 1,
         rule: ScheduleRule::Interval {
+            active_window: None,
             anchor_at: 10,
             interval_seconds: 10,
         },

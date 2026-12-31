@@ -307,6 +307,7 @@ fn import_task(
                 version: 1,
                 rule: match s.interval_seconds {
                     Some(n) => ScheduleRule::Interval {
+                        active_window: None,
                         anchor_at: s.at,
                         interval_seconds: n,
                     },
