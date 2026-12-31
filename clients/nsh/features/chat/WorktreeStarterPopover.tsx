@@ -135,7 +135,7 @@ export function WorktreeStarterPanel(props: {
             ? ["HEAD", ...rawBranches.filter((b) => b !== "HEAD")]
             : rawBranches;
         const environments = options?.environments ?? [];
-        const selectedRef = selection?.ref ?? "HEAD";
+        const selectedRef = selection?.ref ?? props.tree.defaultBranch;
         const selectedEnvId = selection?.mode === "worktree" ? selection.environmentId : undefined;
         const phase = record ? worktreePhaseMeta(record.state) : null;
 
@@ -286,7 +286,7 @@ export function WorktreeStarterPanel(props: {
                   </ScrollArea>
 
                   {/* 可选新分支名 */}
-                  {enabled ? (
+                  {enabled && !props.tree.usesDomain ? (
                     <Input
                       testID="draft.worktreeBranchName"
                       size="sm"
