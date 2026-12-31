@@ -165,6 +165,15 @@ pub trait DynamicToolHost: Send + Sync {
     ) -> anyhow::Result<Option<areal_protocol::desktop::HostUpdateStatus>> {
         Ok(None)
     }
+    /// Only the in-process schedule owner supports per-turn tracking data.
+    async fn schedule_postbacks(
+        &self,
+        _thread: &str,
+        _turn: &str,
+        _cancel: CancellationToken,
+    ) -> anyhow::Result<Option<Value>> {
+        Ok(None)
+    }
     async fn prepare_schedule(
         &self,
         _request: Value,

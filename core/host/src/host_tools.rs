@@ -66,6 +66,15 @@ impl DynamicToolHost for HostToolProvider {
         .await??;
         Ok(serde_json::from_value(value)?)
     }
+    async fn schedule_postbacks(
+        &self,
+        thread: &str,
+        turn: &str,
+        cancel: CancellationToken,
+    ) -> Result<Option<Value>> {
+        let reply=self.prepare_schedule(json!({"intent":"scheduleControl","operation":"admitPostbacks","source":thread,"params":{"turnId":turn}}),cancel).await?;
+        Ok(reply.get("postbacks").cloned())
+    }
     async fn prepare_schedule(&self, params: Value, cancel: CancellationToken) -> Result<Value> {
         tokio::time::timeout(
             Duration::from_secs(12),
