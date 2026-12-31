@@ -359,6 +359,8 @@ async fn pipe_input_and_output_are_drained_before_completion() {
     let backend = NativeBackend::launch_with_profile(test_profile())
         .await
         .unwrap();
+    assert!(backend.restricted_scope_isolation());
+    backend.check_scope(ScopeAccess::Restricted, false).unwrap();
     let mut exec = execution(
         &root,
         "read -r line; printf '%s' \"$line\"; printf stderr >&2; test -z \"$HOME\"",

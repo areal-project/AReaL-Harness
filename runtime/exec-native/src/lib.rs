@@ -403,9 +403,12 @@ impl Backend for NativeBackend {
         self.profile.name()
     }
     fn restricted_scope_isolation(&self) -> bool {
+        // Both Linux sandbox profiles use linux_command and seccomp. The
+        // supervisor also requires check_scope's native preflight to pass.
+        let restricted = sandbox::effective_profile(self.profile, ScopeAccess::Restricted, false);
         matches!(
-            self.profile,
-            SandboxProfile::Native | SandboxProfile::FullAccess
+            restricted,
+            SandboxProfile::Native | SandboxProfile::OuterContainerPerf
         ) && sandbox::supported(SandboxProfile::Native).is_ok()
     }
     fn check_scope(&self, access: ScopeAccess, has_read_only_paths: bool) -> Result<()> {
