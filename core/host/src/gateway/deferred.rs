@@ -256,6 +256,11 @@ impl Session {
             .context("TARGET_CHANGED")?;
         self.authorize(Some(project), "submit")?;
         self.host.admission()?;
+        worktree_catalog::domain::allow_send(
+            &self.host,
+            &params.execution_project_id,
+            &params.thread_id,
+        )?;
         let input = Input {
             logical_project_id: project.into(),
             source: auth.source,
