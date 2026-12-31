@@ -22,7 +22,11 @@ fn host_db(home: &Path) -> Result<Option<Connection>> {
 
 fn registrations(home: &Path) -> Result<Vec<Value>> {
     let Some(db) = host_db(home)? else {
-        return Ok(Vec::new());
+        // A tracked V2 home may be inspected before the first database import.
+        return storage::json_records(&home.join("host/projects"), false)?
+            .iter()
+            .map(|path| storage::read(path))
+            .collect();
     };
     let mut stmt = db.prepare("SELECT payload FROM projects")?;
     stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))?
@@ -656,7 +660,32 @@ pub fn replace_corrupt_host_db(
     if !tracked(home)? {
         return write(None);
     }
-    let manifest: Manifest = storage::read(&home.join(MANIFEST))?;
+    let manifest: Manifest = match storage::read(&home.join(MANIFEST)) {
+        Ok(manifest) => manifest,
+        Err(error)
+            if error
+                .downcast_ref::<serde_json::Error>()
+                .is_some_and(|e| e.is_syntax() || e.is_eof()) =>
+        {
+            // The normal inventory rebuild runs immediately after database publication.
+            // It cannot read registrations until the damaged database has been replaced.
+            ensure!(pending_plan(home)?.is_none(), "pending inventory change");
+            let stop =
+                storage::read_optional::<Value>(&home.join("host/stop.json"))?.unwrap_or_default();
+            let id = if stop["state"] == "completed" {
+                let id = stop["requestId"].as_str().context("missing stop request")?;
+                ensure!(
+                    stop["projects"].is_array() && uuid::Uuid::parse_str(id).is_ok(),
+                    "invalid stop pointer"
+                );
+                Some(id)
+            } else {
+                None
+            };
+            return write(id);
+        }
+        Err(error) => return Err(error),
+    };
     manifest.verify(home)?;
     ensure!(storage::read::<String>(&home.join(HEAD))? == manifest.checksum);
     let old = manifest.inventory;
