@@ -7,14 +7,16 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 
 const DEFAULT_MAX_MUTANTS = 12;
 const DEFAULT_TIMEOUT_MS = 5000;
@@ -167,7 +169,7 @@ function skipWsAndComments(source, start) {
   return index;
 }
 
-function matchBalancedGeneric(source, start) {
+function matchBalancedGeneric(source, start, { allowJsxAttr = false } = {}) {
   if (source[start] !== "<" || source[start + 1] === "=" || source[start + 1] === "<") return -1;
   let angleDepth = 0;
   let parenDepth = 0;
@@ -243,6 +245,7 @@ function matchBalancedGeneric(source, start) {
         if (
           after === undefined ||
           "(),]};={|&?:>.[".includes(after) ||
+          (allowJsxAttr && (after === "/" || isIdentStart(after))) ||
           source.startsWith("extends", afterIndex) ||
           source.startsWith("implements", afterIndex)
         ) {
@@ -400,7 +403,7 @@ function looksLikeJsxOpeningTag(source, start, prevPunct) {
   // Optional TSX generic type arguments on a JSX component: <List<Item> ... />
   let afterGeneric = nameEnd;
   if (source[cursor] === "<") {
-    const genEnd = matchBalancedGeneric(source, cursor);
+    const genEnd = matchBalancedGeneric(source, cursor, { allowJsxAttr: true });
     if (genEnd > cursor) {
       afterGeneric = genEnd;
       cursor = skipWsAndComments(source, genEnd);
@@ -1314,7 +1317,9 @@ function copyRepository(destination, extraFiles) {
 const SIGNAL_NUMBERS = { SIGINT: 2, SIGTERM: 15 };
 let activeChildPid = null;
 let activeBaseDir = null;
+let activeCheckFile = null;
 let shuttingDown = false;
+let syntaxCheckSeq = 0;
 
 function killProcessGroup(pid, signal) {
   if (!pid) return;
@@ -1425,8 +1430,581 @@ function runCommand(cwd, command, timeoutMs) {
 }
 
 let cachedJsxValidator = undefined;
-let warnedNoJsxValidator = false;
 const scriptDir = dirname(fileURLToPath(import.meta.url));
+
+function parseJsxTagName(source, start) {
+  if (!isIdentStart(source[start] ?? "")) return null;
+  let cursor = start + 1;
+  while (cursor < source.length && (isIdentPart(source[cursor]) || source[cursor] === "-")) {
+    cursor++;
+  }
+  if (source[cursor] === ":") {
+    const nsStart = cursor + 1;
+    if (!isIdentStart(source[nsStart] ?? "")) return null;
+    cursor = nsStart + 1;
+    while (cursor < source.length && (isIdentPart(source[cursor]) || source[cursor] === "-")) {
+      cursor++;
+    }
+    if (source[cursor] === ":" || source[cursor] === ".") return null;
+    return {
+      name: source.slice(start, cursor),
+      end: cursor,
+      isNamespaced: true,
+      isMember: false,
+    };
+  }
+  let isMember = false;
+  if (source[cursor] === ".") {
+    if (source.slice(start, cursor).includes("-")) return null;
+    isMember = true;
+    while (source[cursor] === ".") {
+      const segStart = cursor + 1;
+      if (!isIdentStart(source[segStart] ?? "")) return null;
+      cursor = segStart + 1;
+      while (cursor < source.length && isIdentPart(source[cursor])) cursor++;
+    }
+    if (source[cursor] === ":" || source[cursor] === "-") return null;
+  }
+  return {
+    name: source.slice(start, cursor),
+    end: cursor,
+    isNamespaced: false,
+    isMember,
+  };
+}
+
+function matchTsxGenericParamList(source, start, prevPunct) {
+  if (source[start] !== "<" || source[start + 1] === ">") return -1;
+  if (!isIdentStart(source[start + 1] ?? "")) return -1;
+  let nameEnd = start + 2;
+  while (nameEnd < source.length && isIdentPart(source[nameEnd])) nameEnd++;
+  const tagName = source.slice(start + 1, nameEnd);
+  const cursor = skipWsAndComments(source, nameEnd);
+  if (source[cursor] === "," || source[cursor] === "=") {
+    return matchBalancedGeneric(source, start);
+  }
+  if (tagName === "const" && cursor > nameEnd && isIdentStart(source[cursor] ?? "")) {
+    return matchBalancedGeneric(source, start);
+  }
+  if (source.startsWith("extends", cursor) && !isIdentPart(source[cursor + 7] ?? "")) {
+    return matchBalancedGeneric(source, start);
+  }
+  if (
+    source[cursor] === ">" &&
+    (prevPunct === ":" ||
+      prevPunct === "=" ||
+      prevPunct === "(" ||
+      prevPunct === "," ||
+      prevPunct === "|" ||
+      prevPunct === "&")
+  ) {
+    const afterGt = skipWsAndComments(source, cursor + 1);
+    if (source[afterGt] === "(") {
+      const closeParen = findBalancedDelimiter(source, afterGt, "(", ")");
+      if (closeParen > afterGt) {
+        const afterParen = skipWsAndComments(source, closeParen + 1);
+        if (
+          (source[afterParen] === "=" && source[afterParen + 1] === ">") ||
+          source[afterParen] === ":"
+        ) {
+          return cursor + 1;
+        }
+      }
+    }
+  }
+  return -1;
+}
+
+function desugarJsxElement(source, start, { tsx }) {
+  if (source[start] !== "<") return null;
+  let cursor = start + 1;
+  let tagName = "";
+  let tagExpr = "null";
+  const propEntries = [];
+
+  if (source[cursor] === ">") {
+    // Fragment: <>...</>
+    cursor++;
+  } else {
+    const parsedTag = parseJsxTagName(source, cursor);
+    if (!parsedTag) return null;
+    tagName = parsedTag.name;
+    cursor = parsedTag.end;
+    const isIntrinsic =
+      !parsedTag.isMember &&
+      (parsedTag.isNamespaced || tagName.includes("-") || (tagName[0] >= "a" && tagName[0] <= "z"));
+    tagExpr = isIntrinsic ? JSON.stringify(tagName) : tagName;
+
+    // Optional TSX generic type arguments on a component tag: <List<Item> ... />
+    if (tsx) {
+      const afterName = skipWsAndComments(source, cursor);
+      if (source[afterName] === "<") {
+        const genEnd = matchBalancedGeneric(source, afterName, { allowJsxAttr: true });
+        if (genEnd > afterName) {
+          if (!isIntrinsic) tagExpr = `${tagExpr}${source.slice(afterName, genEnd)}`;
+          cursor = genEnd;
+        }
+      }
+    }
+
+    // Parse opening tag attributes until `>` or `/>`
+    while (cursor < source.length) {
+      cursor = skipWsAndComments(source, cursor);
+      if (cursor >= source.length) return null;
+      const ch = source[cursor];
+      if (ch === "/" && source[cursor + 1] === ">") {
+        const propsExpr = propEntries.length ? `{ ${propEntries.join(", ")} }` : "null";
+        return { code: `(__jsx(${tagExpr}, ${propsExpr}))`, nextIndex: cursor + 2 };
+      }
+      if (ch === ">") {
+        cursor++;
+        break;
+      }
+      if (ch === "{") {
+        const innerStart = skipWsAndComments(source, cursor + 1);
+        if (!source.startsWith("...", innerStart)) return null;
+        const spreadExpr = desugarCode(source, innerStart + 3, source.length, {
+          tsx,
+          stopAtBrace: true,
+        });
+        if (!spreadExpr || source[spreadExpr.nextIndex] !== "}") return null;
+        if (skipWsAndComments(spreadExpr.code, 0) >= spreadExpr.code.length) return null;
+        propEntries.push(`...(${spreadExpr.code})`);
+        cursor = spreadExpr.nextIndex + 1;
+        continue;
+      }
+      if (isIdentStart(ch)) {
+        const attrStart = cursor;
+        cursor++;
+        while (
+          cursor < source.length &&
+          (isIdentPart(source[cursor]) || source[cursor] === "-" || source[cursor] === ":")
+        ) {
+          cursor++;
+        }
+        const attrName = source.slice(attrStart, cursor);
+        cursor = skipWsAndComments(source, cursor);
+        if (source[cursor] === "=") {
+          cursor = skipWsAndComments(source, cursor + 1);
+          const valChar = source[cursor];
+          if (valChar === '"' || valChar === "'") {
+            const valStart = cursor + 1;
+            cursor = valStart;
+            while (cursor < source.length && source[cursor] !== valChar) cursor++;
+            if (cursor >= source.length) return null;
+            const rawVal = source.slice(valStart, cursor);
+            cursor++;
+            propEntries.push(`${JSON.stringify(attrName)}: ${JSON.stringify(rawVal)}`);
+          } else if (valChar === "{") {
+            const attrExpr = desugarCode(source, cursor + 1, source.length, {
+              tsx,
+              stopAtBrace: true,
+            });
+            if (!attrExpr || source[attrExpr.nextIndex] !== "}") return null;
+            if (skipWsAndComments(attrExpr.code, 0) >= attrExpr.code.length) return null;
+            propEntries.push(`${JSON.stringify(attrName)}: (${attrExpr.code})`);
+            cursor = attrExpr.nextIndex + 1;
+          } else if (valChar === "<") {
+            const nestedAttr = desugarJsxElement(source, cursor, { tsx });
+            if (!nestedAttr) return null;
+            propEntries.push(`${JSON.stringify(attrName)}: ${nestedAttr.code}`);
+            cursor = nestedAttr.nextIndex;
+          } else {
+            return null;
+          }
+        } else {
+          propEntries.push(`${JSON.stringify(attrName)}: true`);
+        }
+        continue;
+      }
+      return null;
+    }
+  }
+
+  // Parse children until matching closing tag (`</TagName>` or `</>`)
+  const propsExpr = propEntries.length ? `{ ${propEntries.join(", ")} }` : "null";
+  const childExprs = [];
+  let textStart = cursor;
+
+  while (cursor < source.length) {
+    const ch = source[cursor];
+    if (ch === "}" || ch === ">") return null;
+    if (ch === "{") {
+      if (cursor > textStart) childExprs.push(JSON.stringify(source.slice(textStart, cursor)));
+      const childExpr = desugarCode(source, cursor + 1, source.length, {
+        tsx,
+        stopAtBrace: true,
+      });
+      if (!childExpr || source[childExpr.nextIndex] !== "}") return null;
+      if (skipWsAndComments(childExpr.code, 0) < childExpr.code.length) {
+        childExprs.push(`(${childExpr.code})`);
+      }
+      cursor = childExpr.nextIndex + 1;
+      textStart = cursor;
+      continue;
+    }
+    if (ch === "<" && source[cursor + 1] === "/") {
+      if (cursor > textStart) childExprs.push(JSON.stringify(source.slice(textStart, cursor)));
+      let closePos = skipWsAndComments(source, cursor + 2);
+      if (tagName === "") {
+        if (source[closePos] !== ">") return null;
+        const args = [tagExpr, propsExpr, ...childExprs].join(", ");
+        return { code: `(__jsx(${args}))`, nextIndex: closePos + 1 };
+      }
+      const closeTag = parseJsxTagName(source, closePos);
+      if (!closeTag || closeTag.name !== tagName) return null;
+      closePos = skipWsAndComments(source, closeTag.end);
+      if (source[closePos] !== ">") return null;
+      const args = [tagExpr, propsExpr, ...childExprs].join(", ");
+      return { code: `(__jsx(${args}))`, nextIndex: closePos + 1 };
+    }
+    if (ch === "<") {
+      if (cursor > textStart) childExprs.push(JSON.stringify(source.slice(textStart, cursor)));
+      const nestedChild = desugarJsxElement(source, cursor, { tsx });
+      if (!nestedChild) return null;
+      childExprs.push(nestedChild.code);
+      cursor = nestedChild.nextIndex;
+      textStart = cursor;
+      continue;
+    }
+    cursor++;
+  }
+  return null;
+}
+
+function desugarCode(source, start, end, { tsx = false, stopAtBrace = false } = {}) {
+  const out = [];
+  let prevKind = "start";
+  let prevWord = "";
+  let prevPrevWord = "";
+  let prevPunct = "";
+  const parenStack = [];
+  let braceDepth = 0;
+
+  let index = start;
+  while (index < end) {
+    const char = source[index];
+    const next = source[index + 1];
+
+    if (char === " " || char === "\t" || char === "\r" || char === "\n") {
+      out.push(char);
+      index++;
+      continue;
+    }
+
+    // Line comment
+    if (char === "/" && next === "/") {
+      const commentStart = index;
+      index += 2;
+      while (index < end && source[index] !== "\n") index++;
+      out.push(source.slice(commentStart, index));
+      continue;
+    }
+
+    // Block comment
+    if (char === "/" && next === "*") {
+      const commentStart = index;
+      index += 2;
+      let closed = false;
+      while (index + 1 < end) {
+        if (source[index] === "*" && source[index + 1] === "/") {
+          index += 2;
+          closed = true;
+          break;
+        }
+        index++;
+      }
+      if (!closed) return null;
+      out.push(source.slice(commentStart, index));
+      continue;
+    }
+
+    // Single or double quoted string
+    if (char === "'" || char === '"') {
+      const strStart = index;
+      const quote = char;
+      index++;
+      while (index < end) {
+        if (source[index] === "\\") index += 2;
+        else if (source[index] === quote) {
+          index++;
+          break;
+        } else {
+          index++;
+        }
+      }
+      out.push(source.slice(strStart, Math.min(index, end)));
+      prevKind = "string";
+      prevWord = "";
+      prevPrevWord = "";
+      prevPunct = "";
+      continue;
+    }
+
+    // Template literal (recursively desugars JSX inside ${...})
+    if (char === "`") {
+      out.push("`");
+      index++;
+      while (index < end) {
+        const tChar = source[index];
+        const tNext = source[index + 1];
+        if (tChar === "\\") {
+          out.push(source.slice(index, Math.min(end, index + 2)));
+          index += 2;
+          continue;
+        }
+        if (tChar === "$" && tNext === "{") {
+          out.push("${");
+          const expr = desugarCode(source, index + 2, end, { tsx, stopAtBrace: true });
+          if (!expr || source[expr.nextIndex] !== "}") return null;
+          out.push(expr.code, "}");
+          index = expr.nextIndex + 1;
+          continue;
+        }
+        out.push(tChar);
+        index++;
+        if (tChar === "`") break;
+      }
+      prevKind = "string";
+      prevWord = "";
+      prevPrevWord = "";
+      prevPunct = "";
+      continue;
+    }
+
+    // Braces
+    if (char === "{") {
+      braceDepth++;
+      out.push("{");
+      prevKind = "punct";
+      prevWord = "";
+      prevPrevWord = "";
+      prevPunct = "{";
+      index++;
+      continue;
+    }
+    if (char === "}") {
+      if (stopAtBrace && braceDepth === 0) {
+        return { code: out.join(""), nextIndex: index };
+      }
+      braceDepth = Math.max(0, braceDepth - 1);
+      out.push("}");
+      prevKind = "close";
+      prevWord = "";
+      prevPrevWord = "";
+      prevPunct = "}";
+      index++;
+      continue;
+    }
+
+    // Regex literal vs division
+    if (
+      char === "/" &&
+      (prevKind === "start" ||
+        prevKind === "punct" ||
+        prevKind === "stmt-close" ||
+        (prevKind === "word" && REGEX_PRECEDING_KEYWORDS.has(prevWord)))
+    ) {
+      let pos = index + 1;
+      let inClass = false;
+      let closed = false;
+      while (pos < end && source[pos] !== "\n") {
+        const current = source[pos];
+        if (current === "\\") {
+          pos += 2;
+          continue;
+        }
+        if (current === "[") inClass = true;
+        else if (current === "]") inClass = false;
+        else if (current === "/" && !inClass) {
+          closed = true;
+          pos++;
+          while (pos < end && /[a-zA-Z]/.test(source[pos])) pos++;
+          break;
+        }
+        pos++;
+      }
+      if (closed) {
+        out.push(source.slice(index, pos));
+        index = pos;
+        prevKind = "string";
+        prevWord = "";
+        prevPrevWord = "";
+        prevPunct = "";
+        continue;
+      }
+    }
+
+    // JSX opening tag or fragment vs TSX generic parameter list
+    if (char === "<" && next !== "=" && next !== "<") {
+      const canStartJsx =
+        prevKind === "start" ||
+        prevKind === "punct" ||
+        prevKind === "stmt-close" ||
+        (prevKind === "word" && REGEX_PRECEDING_KEYWORDS.has(prevWord));
+      if (canStartJsx && (next === ">" || isIdentStart(next ?? ""))) {
+        if (tsx) {
+          const genericEnd = matchTsxGenericParamList(source, index, prevPunct);
+          if (genericEnd > index) {
+            out.push(source.slice(index, genericEnd));
+            index = genericEnd;
+            prevKind = "close";
+            prevWord = "";
+            prevPrevWord = "";
+            prevPunct = ">";
+            continue;
+          }
+        }
+        const jsxEl = desugarJsxElement(source, index, { tsx });
+        if (!jsxEl) return null;
+        out.push(jsxEl.code);
+        index = jsxEl.nextIndex;
+        prevKind = "close";
+        prevWord = "";
+        prevPrevWord = "";
+        prevPunct = ")";
+        continue;
+      }
+    }
+
+    // Identifiers and keywords
+    if (isIdentStart(char)) {
+      const wordStart = index;
+      index++;
+      while (index < end && isIdentPart(source[index])) index++;
+      const word = source.slice(wordStart, index);
+      out.push(word);
+      const isProp = prevKind === "punct" && prevPunct === ".";
+      prevPrevWord = prevKind === "word" ? prevWord : "";
+      prevKind = isProp ? "prop" : "word";
+      prevWord = isProp ? "" : word;
+      prevPunct = "";
+      continue;
+    }
+
+    // Numeric literals
+    if (char >= "0" && char <= "9") {
+      const numStart = index;
+      index++;
+      while (index < end && /[0-9a-fA-FxXoObBn._]/.test(source[index])) {
+        if (
+          (source[index] === "e" || source[index] === "E") &&
+          (source[index + 1] === "+" || source[index + 1] === "-")
+        ) {
+          index += 2;
+          continue;
+        }
+        index++;
+      }
+      out.push(source.slice(numStart, index));
+      prevKind = "number";
+      prevWord = "";
+      prevPrevWord = "";
+      prevPunct = "";
+      continue;
+    }
+
+    // Multi-char punctuation
+    if (char === "=" && next === ">") {
+      out.push("=>");
+      prevKind = "punct";
+      prevWord = "";
+      prevPrevWord = "";
+      prevPunct = "=>";
+      index += 2;
+      continue;
+    }
+    if ((char === "+" && next === "+") || (char === "-" && next === "-")) {
+      out.push(char + next);
+      prevKind = "close";
+      prevWord = "";
+      prevPrevWord = "";
+      prevPunct = char + next;
+      index += 2;
+      continue;
+    }
+
+    if (char === "(") {
+      const isStmtHeader =
+        prevKind === "word" &&
+        (STATEMENT_PAREN_KEYWORDS.has(prevWord) ||
+          (prevWord === "await" && prevPrevWord === "for"));
+      parenStack.push(isStmtHeader);
+      out.push("(");
+      prevKind = "punct";
+      prevWord = "";
+      prevPrevWord = "";
+      prevPunct = "(";
+    } else if (char === ")") {
+      const isStmtHeader = parenStack.pop() ?? false;
+      out.push(")");
+      prevKind = isStmtHeader ? "stmt-close" : "close";
+      prevWord = "";
+      prevPrevWord = "";
+      prevPunct = ")";
+    } else if (char === "]") {
+      out.push("]");
+      prevKind = "close";
+      prevWord = "";
+      prevPrevWord = "";
+      prevPunct = "]";
+    } else {
+      out.push(char);
+      prevKind = "punct";
+      prevWord = "";
+      prevPrevWord = "";
+      prevPunct = char;
+    }
+    index++;
+  }
+
+  return { code: out.join(""), nextIndex: index };
+}
+
+export function desugarJsx(source, { tsx = false } = {}) {
+  const result = desugarCode(source, 0, source.length, { tsx, stopAtBrace: false });
+  if (!result || result.nextIndex !== source.length) return null;
+  return result.code;
+}
+
+export async function validateJsxSyntaxWithNode(
+  source,
+  { tsx = false, cwd = root, filePath = tsx ? "module.tsx" : "module.jsx" } = {},
+) {
+  const desugared = desugarJsx(source, { tsx });
+  if (desugared === null) return false;
+  let js = desugared;
+  if (tsx) {
+    try {
+      js = stripTypeScriptTypes(desugared, { mode: "transform" });
+    } catch {
+      return false;
+    }
+  }
+  try {
+    new vm.Script(js, { filename: filePath });
+    return true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const isEsmOnlyError =
+      /Cannot use import statement outside a module|Unexpected token ['"]export['"]|Cannot use ['"]import\.meta['"] outside a module|await is only valid in async functions|export declarations may only appear at top level/.test(
+        msg,
+      );
+    if (!isEsmOnlyError) return false;
+  }
+  const checkFile = join(
+    tmpdir(),
+    `areal-mutation-jsx-check-${process.pid}-${Date.now()}-${++syntaxCheckSeq}.mjs`,
+  );
+  activeCheckFile = checkFile;
+  try {
+    writeFileSync(checkFile, js);
+    return await runSpawnSyntaxCheck(cwd, process.execPath, ["--check", checkFile]);
+  } finally {
+    if (activeCheckFile === checkFile) activeCheckFile = null;
+    rmSync(checkFile, { force: true });
+  }
+}
 
 function resolveOptionalModule(name, searchDirs) {
   for (const dir of searchDirs) {
@@ -1458,7 +2036,7 @@ function getJsxValidator(cwd) {
     cachedJsxValidator = { kind: "bun" };
     return cachedJsxValidator;
   } catch {
-    cachedJsxValidator = { kind: "none" };
+    cachedJsxValidator = { kind: "node-desugar" };
     return cachedJsxValidator;
   }
 }
@@ -1533,13 +2111,12 @@ function checkFileSyntax(cwd, filePath) {
         fullPath,
       ]);
     }
-    if (!warnedNoJsxValidator) {
-      warnedNoJsxValidator = true;
-      console.error(
-        `mutation gate: cannot validate JSX/TSX syntax for ${filePath} (no typescript, esbuild, or bun available); failing closed`,
-      );
+    try {
+      const source = readFileSync(fullPath, "utf8");
+      return validateJsxSyntaxWithNode(source, { tsx: isTsx, cwd, filePath: fullPath });
+    } catch {
+      return Promise.resolve(false);
     }
-    return Promise.resolve(false);
   }
   // Fail closed on any extension without a syntax validator.
   return Promise.resolve(false);
@@ -1605,9 +2182,12 @@ async function main() {
     const signum = SIGNAL_NUMBERS[signalName] ?? 15;
     const pid = activeChildPid;
     const dir = activeBaseDir;
+    const checkFile = activeCheckFile;
     activeBaseDir = null;
+    activeCheckFile = null;
     void (async () => {
       if (pid) await terminateProcessGroup(pid, 200);
+      if (checkFile) rmSync(checkFile, { force: true });
       if (dir) rmSync(dir, { recursive: true, force: true });
       process.exit(128 + signum);
     })();
@@ -1619,51 +2199,74 @@ async function main() {
 
   let evaluated = 0;
   let killed = 0;
+  let baselineFailed = false;
+  let baselineError = undefined;
   const survivors = [];
   try {
     copyRepository(baseDir, files);
     const baseline = await runCommand(baseDir, testCommand, options.timeoutMs);
     if (shuttingDown) return;
     if (!baseline.passed) {
+      baselineFailed = true;
+      baselineError = `baseline failed (status=${baseline.status ?? "signal"})`;
       console.error(
         `mutation gate baseline failed before mutants (status=${baseline.status ?? "signal"})`,
       );
       console.error(baseline.output);
-      process.exitCode = 1;
-      return;
-    }
-    const shadow = baseDir;
-    for (const mutant of orderedCandidates) {
-      if (shuttingDown || evaluated >= options.maxMutants) break;
-      const original = applyMutation(shadow, mutant);
-      const validSyntax = await checkFileSyntax(shadow, mutant.file);
-      if (shuttingDown) {
+    } else {
+      const shadow = baseDir;
+      for (const mutant of orderedCandidates) {
+        if (shuttingDown || evaluated >= options.maxMutants) break;
+        const original = applyMutation(shadow, mutant);
+        const validSyntax = await checkFileSyntax(shadow, mutant.file);
+        if (shuttingDown) {
+          writeFileSync(join(shadow, mutant.file), original);
+          break;
+        }
+        if (!validSyntax) {
+          writeFileSync(join(shadow, mutant.file), original);
+          continue;
+        }
+        const result = await runCommand(shadow, testCommand, options.timeoutMs);
         writeFileSync(join(shadow, mutant.file), original);
-        break;
+        if (shuttingDown) break;
+        if (!result.passed && !result.timedOut && isSyntaxErrorOutput(result.stderr)) {
+          continue;
+        }
+        evaluated++;
+        if (result.passed) survivors.push({ ...mutant, id: evaluated, result });
+        else killed++;
       }
-      if (!validSyntax) {
-        writeFileSync(join(shadow, mutant.file), original);
-        continue;
-      }
-      const result = await runCommand(shadow, testCommand, options.timeoutMs);
-      writeFileSync(join(shadow, mutant.file), original);
-      if (shuttingDown) break;
-      if (!result.passed && !result.timedOut && isSyntaxErrorOutput(result.stderr)) {
-        continue;
-      }
-      evaluated++;
-      if (result.passed) survivors.push({ ...mutant, id: evaluated, result });
-      else killed++;
     }
   } finally {
     process.off("SIGINT", onSigInt);
     process.off("SIGTERM", onSigTerm);
+    if (activeCheckFile) {
+      rmSync(activeCheckFile, { force: true });
+      activeCheckFile = null;
+    }
     if (activeBaseDir) {
       rmSync(activeBaseDir, { recursive: true, force: true });
       activeBaseDir = null;
     }
   }
   if (shuttingDown) return;
+  if (baselineFailed) {
+    console.log(
+      JSON.stringify({
+        total: 0,
+        killed: 0,
+        survived: 0,
+        killRate: 0,
+        maxMutants: options.maxMutants,
+        testCommand,
+        baselineFailed: true,
+        error: baselineError,
+      }),
+    );
+    process.exitCode = 1;
+    return;
+  }
   for (const mutant of survivors) {
     console.error(`SURVIVED ${mutant.file}:${mutant.line} operator=${mutant.operator}`);
     console.error(`  diff: ${mutant.snippet}`);
@@ -1680,8 +2283,31 @@ async function main() {
   if (survivors.length || !evaluated) process.exitCode = 1;
 }
 
-main().catch((cause) => {
-  usage();
-  console.error(cause instanceof Error ? cause.message : cause);
-  process.exitCode = 1;
-});
+const isDirectRun = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+})();
+
+if (isDirectRun) {
+  main().catch((cause) => {
+    usage();
+    const message = cause instanceof Error ? cause.message : String(cause);
+    console.error(message);
+    if (!shuttingDown) {
+      console.log(
+        JSON.stringify({
+          total: 0,
+          killed: 0,
+          survived: 0,
+          killRate: 0,
+          error: message,
+        }),
+      );
+    }
+    process.exitCode = 1;
+  });
+}

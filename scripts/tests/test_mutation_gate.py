@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -30,13 +31,66 @@ class MutationGateTests(unittest.TestCase):
         subprocess.run(["git", "commit", "-qm", "fixture"], cwd=root, check=True)
         return temporary, root
 
-    def run_gate(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    def run_gate(
+        self, root: Path, *args: str, env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             ["node", str(GATE), *args],
             cwd=root,
+            env=env,
             text=True,
             capture_output=True,
             timeout=15,
+        )
+
+    def bare_node_env(self) -> dict[str, str]:
+        bin_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(bin_dir.cleanup)
+        isolated_bin = Path(bin_dir.name)
+        node_bin = shutil.which("node")
+        self.assertIsNotNone(node_bin, "node must be installed")
+        os.symlink(node_bin, isolated_bin / "node")
+        if shutil.which("git", path="/usr/bin:/bin") is None:
+            git_bin = shutil.which("git")
+            if git_bin:
+                os.symlink(git_bin, isolated_bin / "git")
+        isolated_path = f"{isolated_bin}:/usr/bin:/bin"
+        self.assertIsNone(
+            shutil.which("bun", path=isolated_path),
+            "isolated bare-Node PATH must not expose bun",
+        )
+        return {**os.environ, "PATH": isolated_path}
+
+    def write_node_jsx_loader(self, root: Path) -> None:
+        gate_url = GATE.as_uri()
+        (root / "jsx-loader.mjs").write_text(
+            "import { readFileSync } from 'node:fs';\n"
+            "import { registerHooks, stripTypeScriptTypes } from 'node:module';\n"
+            "import { fileURLToPath } from 'node:url';\n"
+            f"import {{ desugarJsx }} from {json.dumps(gate_url)};\n"
+            "globalThis.__jsx = (type, props, ...rawChildren) => {\n"
+            "  const children = rawChildren.filter((c) => !(typeof c === 'string' && c.includes('\\n') && c.trim() === ''));\n"
+            "  return {\n"
+            "    type,\n"
+            "    props: {\n"
+            "      ...(props ?? {}),\n"
+            "      children: children.length === 0 ? undefined : children.length === 1 ? children[0] : children,\n"
+            "    },\n"
+            "  };\n"
+            "};\n"
+            "registerHooks({\n"
+            "  load(url, context, nextLoad) {\n"
+            "    if (url.endsWith('.tsx') || url.endsWith('.jsx')) {\n"
+            "      const tsx = url.endsWith('.tsx');\n"
+            "      const raw = readFileSync(fileURLToPath(url), 'utf8');\n"
+            "      const desugared = desugarJsx(raw, { tsx });\n"
+            "      if (desugared === null) throw new SyntaxError(`Invalid JSX in ${url}`);\n"
+            "      const source = tsx ? stripTypeScriptTypes(desugared, { mode: 'transform' }) : desugared;\n"
+            "      return { format: 'module', shortCircuit: true, source };\n"
+            "    }\n"
+            "    return nextLoad(url, context);\n"
+            "  },\n"
+            "});\n"
         )
 
     def test_fixture_kills_predicate_and_error_mutants_without_dirtying_checkout(self):
@@ -286,6 +340,7 @@ class MutationGateTests(unittest.TestCase):
             with self.subTest(ext=ext):
                 temporary, root = self.fixture("", "")
                 self.addCleanup(temporary.cleanup)
+                self.write_node_jsx_loader(root)
                 (root / f"mod.{ext}").write_text(
                     "export const render = () => <div>Hello</div>;\n"
                     "export const frag = () => <><span>World</span><br /></>;\n"
@@ -300,7 +355,7 @@ class MutationGateTests(unittest.TestCase):
                     "--files",
                     f"mod.{ext}",
                     "--test-cmd",
-                    "bun test.mjs",
+                    "node --import ./jsx-loader.mjs test.mjs",
                     "--max-mutants",
                     "12",
                 )
@@ -313,6 +368,7 @@ class MutationGateTests(unittest.TestCase):
     def test_tsx_expression_inside_jsx_still_detects_survivors_and_kills(self):
         temporary, root = self.fixture("", "")
         self.addCleanup(temporary.cleanup)
+        self.write_node_jsx_loader(root)
         (root / "mod.tsx").write_text(
             "export const badge = (n: number) => <div data-kind='a === b'>{n === 1 ? 'one' : 'other'}</div>;\n"
         )
@@ -330,7 +386,7 @@ class MutationGateTests(unittest.TestCase):
             "--files",
             "mod.tsx",
             "--test-cmd",
-            "bun test_vacuous.mjs",
+            "node --import ./jsx-loader.mjs test_vacuous.mjs",
             "--max-mutants",
             "12",
         )
@@ -345,7 +401,7 @@ class MutationGateTests(unittest.TestCase):
             "--files",
             "mod.tsx",
             "--test-cmd",
-            "bun test_real.mjs",
+            "node --import ./jsx-loader.mjs test_real.mjs",
             "--max-mutants",
             "12",
         )
@@ -354,6 +410,157 @@ class MutationGateTests(unittest.TestCase):
         self.assertEqual(real_summary["total"], 1)
         self.assertEqual(real_summary["killed"], 1)
         self.assertEqual(real_summary["survived"], 0)
+
+    def test_bare_node_only_path_jsx_and_tsx_parity(self):
+        env = self.bare_node_env()
+        for ext, param in (("tsx", "n: number"), ("jsx", "n")):
+            with self.subTest(ext=ext):
+                temporary, root = self.fixture("", "")
+                self.addCleanup(temporary.cleanup)
+                self.write_node_jsx_loader(root)
+                (root / f"mod.{ext}").write_text(
+                    f"export const badge = ({param}) => (\n"
+                    "  <>\n"
+                    "    {/* comment */}\n"
+                    "    <div data-kind='a === b'>{n === 1 ? <span>one</span> : <span>other</span>}</div>\n"
+                    "  </>\n"
+                    ");\n"
+                )
+                (root / "test_vacuous.mjs").write_text(
+                    f"import {{ badge }} from './mod.{ext}';\n"
+                    "if (typeof badge !== 'function') throw Error();\n"
+                )
+                (root / "test_real.mjs").write_text(
+                    "import assert from 'node:assert/strict';\n"
+                    f"import {{ badge }} from './mod.{ext}';\n"
+                    "assert.equal(badge(1).props.children.props.children.props.children, 'one');\n"
+                    "assert.equal(badge(2).props.children.props.children.props.children, 'other');\n"
+                )
+                vacuous = self.run_gate(
+                    root,
+                    "--files",
+                    f"mod.{ext}",
+                    "--test-cmd",
+                    "node --import ./jsx-loader.mjs test_vacuous.mjs",
+                    "--max-mutants",
+                    "12",
+                    env=env,
+                )
+                self.assertNotEqual(vacuous.returncode, 0, vacuous.stdout + vacuous.stderr)
+                vac_summary = json.loads(vacuous.stdout.strip().splitlines()[-1])
+                self.assertEqual(vac_summary["total"], 1, vacuous.stdout + vacuous.stderr)
+                self.assertEqual(vac_summary["killed"], 0, vacuous.stdout + vacuous.stderr)
+                self.assertEqual(vac_summary["survived"], 1, vacuous.stdout + vacuous.stderr)
+
+                real = self.run_gate(
+                    root,
+                    "--files",
+                    f"mod.{ext}",
+                    "--test-cmd",
+                    "node --import ./jsx-loader.mjs test_real.mjs",
+                    "--max-mutants",
+                    "12",
+                    env=env,
+                )
+                self.assertEqual(real.returncode, 0, real.stdout + real.stderr)
+                real_summary = json.loads(real.stdout.strip().splitlines()[-1])
+                self.assertEqual(real_summary["total"], 1, real.stdout + real.stderr)
+                self.assertEqual(real_summary["killed"], 1, real.stdout + real.stderr)
+                self.assertEqual(real_summary["survived"], 0, real.stdout + real.stderr)
+
+    def test_pure_node_jsx_validator_accepts_valid_and_rejects_malformed_jsx(self):
+        env = self.bare_node_env()
+        gate_url = GATE.as_uri()
+        cases = [
+            ("tsx", True, "export const a = () => <div>Hello</div>;"),
+            ("tsx", True, "export const a = () => <><span>World</span><br /></>;"),
+            (
+                "tsx",
+                True,
+                "export const a = (n: number) => <div data-k='x'>{n === 1 ? 'a' : 'b'}</div>;",
+            ),
+            ("tsx", True, "export const a = () => <div>{/* comment */}ok</div>;"),
+            (
+                "tsx",
+                True,
+                "export const a = (p: any) => <Form.Input {...p} disabled style={{ color: 'red' }} />;",
+            ),
+            ("tsx", True, "export const a = <T,>(x: T) => <span>{x}</span>;"),
+            (
+                "tsx",
+                True,
+                "type Item = { id: string }; export const a = (xs: Item[]) => <List<Item> items={xs} />;",
+            ),
+            (
+                "tsx",
+                True,
+                "type Fn = <T>(x: T) => T; export const a = (x: number, y: number) => x < y ? <A /> : <B />;",
+            ),
+            ("jsx", True, "const a = () => <div id='ok'>{1 + 2}</div>;"),
+            ("jsx", True, "export const a = (x, y) => <div>{x < y && <span />}</div>;"),
+            ("tsx", False, "export const bad = () => <=div>Hello</div>;"),
+            ("tsx", False, "export const bad = () => <div>Hello<=/div>;"),
+            ("tsx", False, "export const bad = () => <div>Hello</span>;"),
+            ("tsx", False, "export const bad = () => <div>Hello</>;"),
+            ("tsx", False, "export const bad = () => <>Hello</div>;"),
+            ("tsx", False, "export const bad = () => <div>unclosed;"),
+            ("tsx", False, "export const bad = () => <div a=>hi</div>;"),
+            ("tsx", False, "export const bad = () => <div {props}>hi</div>;"),
+            ("tsx", False, "export const bad = () => <div a={}>hi</div>;"),
+            ("tsx", False, "export const bad = () => <div>{n ===}</div>;"),
+            ("tsx", False, "export const bad = () => <div>a > b</div>;"),
+            ("jsx", False, "export const bad = (n: number) => <div>{n}</div>;"),
+        ]
+        script = (
+            f"import {{ validateJsxSyntaxWithNode }} from {json.dumps(gate_url)};\n"
+            f"const cases = {json.dumps(cases)};\n"
+            "const failures = [];\n"
+            "for (const [ext, expected, code] of cases) {\n"
+            "  const actual = await validateJsxSyntaxWithNode(code, { tsx: ext === 'tsx', filePath: `case.${ext}` });\n"
+            "  if (actual !== expected) failures.push({ ext, expected, actual, code });\n"
+            "}\n"
+            "console.log(JSON.stringify(failures));\n"
+        )
+        result = subprocess.run(
+            ["node", "--input-type=module", "-e", script],
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=15,
+            check=True,
+        )
+        failures = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual(failures, [], f"unexpected JSX validation results: {failures}")
+
+    def test_baseline_failure_and_bad_args_still_emit_valid_json_summary(self):
+        temporary, root = self.fixture(
+            "export function allowed(value) { return value === 'yes'; }\n",
+            "export {};\n",
+        )
+        self.addCleanup(temporary.cleanup)
+        baseline_fail = self.run_gate(
+            root,
+            "--files",
+            "src/module.js",
+            "--test-cmd",
+            "node -e 'process.exit(1)'",
+            "--max-mutants",
+            "4",
+        )
+        self.assertNotEqual(baseline_fail.returncode, 0)
+        self.assertTrue(baseline_fail.stdout.strip(), baseline_fail.stderr)
+        summary = json.loads(baseline_fail.stdout.strip().splitlines()[-1])
+        self.assertEqual(summary["total"], 0)
+        self.assertEqual(summary["killed"], 0)
+        self.assertEqual(summary["survived"], 0)
+        self.assertTrue(summary.get("baselineFailed"))
+
+        bad_arg = self.run_gate(root, "--unknown-flag")
+        self.assertNotEqual(bad_arg.returncode, 0)
+        self.assertTrue(bad_arg.stdout.strip(), bad_arg.stderr)
+        err_summary = json.loads(bad_arg.stdout.strip().splitlines()[-1])
+        self.assertEqual(err_summary["total"], 0)
+        self.assertIn("unknown option", err_summary.get("error", ""))
 
     def test_non_bmp_emoji_does_not_shift_offsets_or_hide_survivor(self):
         temporary, root = self.fixture(
