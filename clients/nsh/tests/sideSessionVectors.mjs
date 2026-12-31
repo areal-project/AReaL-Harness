@@ -1,15 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { applyPatch, sanitize } from "./conversation.ts";
+import { applyPatch, sanitize } from "../../client-ts/src/session/conversation.ts";
 import {
   ShellProjection,
   ThreadIndex,
   sidebarPage,
   sidebarMove,
   sidebarSearch,
-} from "./navigation.ts";
-import { SessionProjection } from "./projection.ts";
+} from "../../client-ts/src/session/navigation.ts";
+import { SessionProjection } from "../../client-ts/src/session/projection.ts";
 import {
   sendReceipt,
   selectReceipt,
@@ -17,11 +17,11 @@ import {
   commandOutcome,
   closedSideOutcome,
   taskDraftTimeZone,
-} from "./receipts.ts";
+} from "../../client-ts/src/session/receipts.ts";
 
 const data = JSON.parse(
   readFileSync(
-    new URL("../../../../schemas/client-state-contract-vectors.json", import.meta.url),
+    new URL("../../../schemas/client-state-contract-vectors.json", import.meta.url),
     "utf8",
   ),
 );

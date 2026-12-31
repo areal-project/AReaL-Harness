@@ -168,6 +168,7 @@ export function move(rows: Row[], row: Row, limit: number, direction: "up" | "do
   const adjacent = rows[i + (direction === "up" ? -1 : 1)];
   if (!adjacent || adjacent.pinned !== row.pinned) return null;
   const result = sidebarMove(rows, i, limit);
+  if ("errorCode" in result) return null;
   return {
     before: (direction === "up" ? result.moveUpBefore : result.moveDownBefore) as string | null,
     expand: (direction === "up" ? result.moveUpExpandTo : result.moveDownExpandTo) as
