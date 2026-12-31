@@ -484,6 +484,8 @@ export function formatScheduleLabel(
   locale: SettingsLocale,
 ): string {
   const copy = schedulesCopy(locale);
+  const rule = task.scheduleV2.rule as { kind: string; expr?: string; timeZone?: string };
+  if (rule.kind === "cron") return [rule.expr, rule.timeZone].filter(Boolean).join(" · ");
   const desc = describeScheduleParts(task);
   switch (desc.kind) {
     case "once":

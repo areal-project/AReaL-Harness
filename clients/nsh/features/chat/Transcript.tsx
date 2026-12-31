@@ -1,3 +1,5 @@
+import { scheduleDomain, listSchedules, markScheduleRead, threadFindings, watchScheduleDomain } from "../tasks/scheduleDomain";
+import type { ScheduleFinding } from "../../../client-ts/src/schedules/index.ts";
 import { ThreadIndex } from "../../../client-ts/src/session/navigation.ts";
 import { SwarmBadge, userBubbleStyle } from "./UserBubble";
 import type { ImageSize, LocalImage } from "../../../client-ts/src/composer-session/index.ts";
@@ -106,7 +108,7 @@ import { TurnExecutionGroup } from "./TurnExecutionGroup";
 import { TurnFileSummaryCard } from "./TurnFileSummaryCard";
 import { PreviewCache } from "./previewCache";
 import {
-  ScheduledTaskCard,
+  ScheduledTaskCard, LiveScheduledTaskCard,
   ScheduledTriggerNotice,
   parseSavedScheduleToolItem,
   resolveScheduledTurnTaskName,
@@ -156,6 +158,40 @@ export function Transcript(props: {
   const { chat, workflow } = props;
   const bridge = new ThreadIndex();
   const source = signal(new Rows(props.snapshot()));
+  const transport = chat.host && scheduleDomain(chat.host);
+  const findings = signal<readonly ScheduleFinding[]>([]);
+  const liveTasks = signal<readonly NormalizedScheduleTask[]>([]);
+  const seen = new Map<string, number>();
+  let request = 0;
+  const refreshSchedules = async () => {
+    if (!transport) return;
+    const visit = ++request;
+    const { projectId, threadId } = chat;
+    try {
+      const [tasks, posts] = await Promise.all([
+        listSchedules(transport, [], projectId), threadFindings(transport, projectId, threadId),
+      ]);
+      if (visit !== request || chat.threadId !== threadId || chat.projectId !== projectId) return;
+      liveTasks.set(tasks);
+      if (JSON.stringify(untracked(findings)) !== JSON.stringify(posts)) findings.set(posts);
+    } catch {
+      if (visit === request) liveTasks.set([]);
+    }
+  };
+  if (transport) {
+    const close = watchScheduleDomain(transport, () => void refreshSchedules(), () => {
+      request++;
+      liveTasks.set([]);
+      findings.set([]);
+    }, chat.projectId);
+    cleanup(() => { request++; close(); });
+  }
+  const liveCard = (taskId: string, rowKey: string) => {
+    if (!transport || !source().scheduleAnchors.has(rowKey)) return null;
+    const task = liveTasks().find(item => item.id === taskId);
+    return task ? <LiveScheduledTaskCard task={task} locale={uiLocale()} transport={transport}
+      onOpen={chat.onOpenScheduledTask} refresh={() => void refreshSchedules()} /> : null;
+  };
   const finding = signal(false),
     query = signal(""),
     hits = signal<Hit[]>([]),
@@ -750,6 +786,7 @@ export function Transcript(props: {
 
   effect(() => {
     const snapshot = props.snapshot();
+    const posts = findings();
     untracked(() => {
       const nextGen = snapshot.generation ?? 0;
       if (nextGen !== lastGeneration || snapshot.threadId !== source().threadId) {
@@ -767,7 +804,7 @@ export function Transcript(props: {
         deferredItems.clear();
       }
       const prevRows = source();
-      const rows = new Rows(snapshot, prevRows, !reduceMotion(), followTail);
+      const rows = new Rows(snapshot, prevRows, !reduceMotion(), followTail, posts);
       if (rows.threadId !== prevRows.threadId || rows.generation !== prevRows.generation || follow.isAtEnd())
         unread.set(false);
       else if (rows.newReply) unread.set(true);
@@ -1183,6 +1220,24 @@ export function Transcript(props: {
         maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 0 }}
         fadingEdgeLength={{ start: EDGE_FADE.start, end: 0 }}
         onViewableItemsChange={(info) => {
+          if (transport && !transport.getConnectionState().readOnly) {
+            const visible = new Map<string, number>();
+            for (const {index} of info.viewableItems) {
+              if (typeof index !== "number") continue;
+              const view = source().at(index)?.view;
+              if (view?.kind !== "scheduleFinding") continue;
+              const { taskId, progressSeq } = view.finding;
+              const task = liveTasks().find(row => row.id === taskId);
+              if (task && progressSeq > Math.max(task.readProgressSeq ?? 0, seen.get(taskId) ?? 0))
+                visible.set(taskId, Math.max(progressSeq, visible.get(taskId) ?? 0));
+            }
+            for (const [id, seq] of visible) {
+              seen.set(id, seq);
+              void markScheduleRead(transport, chat.projectId, id, seq).catch(() => {
+                if (seen.get(id) === seq) seen.delete(id);
+              });
+            }
+          }
           const firstIndex = info.viewableItems
             .map((item) => item.index)
             .filter((idx): idx is number => typeof idx === "number" && idx >= 0)
@@ -1462,6 +1517,16 @@ export function Transcript(props: {
                 const palette = surfacePalette(scheme);
                 const notice = calmNoticeColors(scheme);
 
+                if (view.kind === "scheduleFinding") {
+                  const entry = view.finding;
+                  const zh = uiLocale() === "zh-CN";
+                  const label = entry.outcomeKind === "completed" ? (zh ? "已完成" : "Completed") : (zh ? "进展" : "Progress");
+                  return <View testID={"chat.finding." + entry.postbackId} class="w-full flex-col gap-2 py-2">
+                    <Text class="text-xs font-medium text-muted-foreground">{label + " · " + entry.taskTitleSnapshot}</Text>
+                    <Text class="text-sm text-foreground">{entry.summaryText}</Text>
+                    {liveCard(entry.taskId, r.rowKey)}
+                  </View>;
+                }
                 if (view.kind === "turnFailure") {
                   return (
                     <TurnActivityLine
@@ -1523,6 +1588,11 @@ export function Transcript(props: {
                 if (view.kind === "dynamicToolCall") {
                   const savedSchedule = parseSavedScheduleToolItem(r.source);
                   if (savedSchedule) {
+                    const card = liveCard(savedSchedule.task.id, r.rowKey);
+                    if (card) return card;
+                    if (!source().scheduleAnchors.has(r.rowKey) || transport) {
+                      return <Text class="text-xs text-muted-foreground">{savedSchedule.task.title || savedSchedule.task.objective}</Text>;
+                    }
                     return (
                       <ScheduledTaskCard
                         task={{
@@ -1844,7 +1914,7 @@ export function Transcript(props: {
                   )?.id;
                   const scheduledTriggerName =
                     firstUserItemId === r.itemId
-                      ? resolveScheduledTurnTaskName(r.turn, props.scheduledTasks?.(), chat.threadId)
+                      ? resolveScheduledTurnTaskName(r.turn, transport ? liveTasks() : props.scheduledTasks?.(), chat.threadId)
                       : undefined;
                   return (
                     <View style={{ alignItems: "flex-end", width: "100%", gap: 4 }}>

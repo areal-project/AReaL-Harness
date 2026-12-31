@@ -36,7 +36,7 @@ import {
   ScrollArea,
 } from "nsh-longbridge";
 import {
-  displayTaskTitle,
+  displayTaskTitle, projectAutomations, hasUnreadProgress,
   isOverBudgetTask,
   scheduleTimeZone,
   type NormalizedScheduleTask,
@@ -86,6 +86,8 @@ export type ScheduleListPaneProps = {
   createPending?: boolean;
   resumingProjectId: string;
   nowMs?: number;
+  currentProjectId?: string;
+  tracking?: boolean;
   onSelectTask: (taskId: string) => void;
   onBeginCreate: (initialObjective?: string) => void;
   onResumeProjectScheduling: (projectId: string) => void;
@@ -125,9 +127,9 @@ function computeRowSummary(
           : nextMoment || copy.waitingToStart;
   const mutedNext = Boolean(row.paused || finished || row.deletedAt != null);
   return {
-    title: displayTaskTitle(row),
+    title: (hasUnreadProgress(row) ? "● " : "") + displayTaskTitle(row),
     cadence,
-    nextRunDisplay,
+    nextRunDisplay: row.completionState === "completed" ? copy.finishedGroup : nextRunDisplay,
     mutedNext,
   };
 }
@@ -135,6 +137,11 @@ function computeRowSummary(
 /** 左侧定时任务列表面板：全宽 3 列无框表 vs 分栏 2 行紧凑轨道 + 空态 2×3 模板网格，1:1 对齐 Electron TaskList。 */
 export function ScheduleListPane(props: ScheduleListPaneProps) {
   const search = signal("");
+  const inbox = signal(false);
+  const completed = signal(false);
+  const local = signal(false);
+  const zh = props.locale === "zh-CN";
+  const groups = () => projectAutomations(props.tasks, local() ? props.currentProjectId : undefined);
   const statusFilter = signal<TaskStatusFilter>("all");
   const previewTemplate = signal<{ title: string; objective: string; index: number } | null>(null);
 
@@ -299,6 +306,31 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
         );
       }}
 
+      {() => props.tracking ? (
+        <View class="flex-col gap-2 px-4 pb-3">
+          <View class="flex-row items-center gap-1">
+            <Button size="xs" variant="ghost" selected={inbox()} testID="tasks.inbox" onPress={() => inbox.set(true)}>
+              {(zh ? "待阅进展" : "Inbox") + " " + groups().inbox.length}
+            </Button>
+            <Button size="xs" variant="ghost" selected={!inbox()} testID="tasks.rules" onPress={() => inbox.set(false)}>
+              {zh ? "规则库" : "Rules"}
+            </Button>
+          </View>
+          <View class="flex-row items-center gap-1">
+            {!inbox() ? <>
+              <Button size="xs" variant="ghost" selected={!completed()} testID="tasks.active" onPress={() => completed.set(false)}>
+                {zh ? "进行中" : "Active"}
+              </Button>
+              <Button size="xs" variant="ghost" selected={completed()} testID="tasks.completed" onPress={() => completed.set(true)}>
+                {zh ? "已完成" : "Completed"}
+              </Button>
+            </> : null}
+            {props.currentProjectId ? <Button size="xs" variant="ghost" selected={local()} testID="tasks.currentProject" onPress={() => local.set(!local())}>
+              {zh ? "当前项目" : "This project"}
+            </Button> : null}
+          </View>
+        </View>
+      ) : null}
       {/* Scrollable Body */}
       <ScrollArea class="flex-1 min-h-0">
         {() => {
@@ -308,7 +340,9 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
           const filter = statusFilter();
           const allTasks = props.tasks;
 
-          const visibleRows = allTasks.filter((row) => {
+          const model = groups();
+          const segment = !props.tracking ? allTasks : inbox() ? model.inbox : completed() ? model.completed : model.active;
+          const visibleRows = segment.filter((row) => {
             if (!matchesTaskStatusFilter(row, filter)) return false;
             if (!query) return true;
             const scopeName =
@@ -337,7 +371,7 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
             props.connected &&
             props.catalogSupported &&
             !props.loading &&
-            allTasks.length === 0 &&
+            !inbox() && allTasks.length === 0 &&
             !query &&
             filter === "all";
 
@@ -419,7 +453,7 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
                       {c.colNextRun}
                     </Text>
                     <Text class="flex-[0.85] text-[12px] font-medium text-muted-foreground">
-                      {c.colSchedule}
+                      {inbox() ? (zh ? "最新进展" : "Latest progress") : c.colSchedule}
                     </Text>
                   </View>
                   <View class="flex-col w-full">
@@ -446,7 +480,7 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
                                 {facts.nextRunDisplay}
                               </Text>
                               <Text class="flex-[0.85] min-w-0 text-[13px] text-muted-foreground truncate">
-                                {facts.cadence}
+                                {inbox() ? row.latestFinding || row.completionSummary || row.healthReason || facts.cadence : facts.cadence}
                               </Text>
                             </View>
                           </Button>
@@ -483,7 +517,7 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
                             {facts.title}
                           </Text>
                           <Text class="text-[12px] text-muted-foreground truncate tabular-nums">
-                            {`${facts.nextRunDisplay} · ${facts.cadence}`}
+                            {inbox() ? row.latestFinding || row.completionSummary || row.healthReason || facts.nextRunDisplay : `${facts.nextRunDisplay} · ${facts.cadence}`}
                           </Text>
                         </View>
                       </Button>

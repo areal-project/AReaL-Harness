@@ -1,4 +1,4 @@
-import { Text, View, colorScheme, signal } from "nsh";
+import { Text, View, colorScheme, signal, computed } from "nsh";
 import { Icon } from "nsh-icon";
 import { ChevronDown, ChevronUp } from "nsh-icon-lucide";
 import {
@@ -22,14 +22,14 @@ import {
   isOverBudgetTask,
   scheduleChanged,
   scheduleForm,
-  scheduleIntent,
+  trackingIntent, trackingOptions, type TrackingOptions, type TrackingPlan,
   scheduleTitle,
   type NormalizedScheduleTask,
   type Repeat,
   type ScheduleForm,
   type ScheduleProjectRef,
   type Unit,
-  type WorkbenchManageInputScheduleDefinition,
+
 } from "../../../client-ts/src/schedules/index.ts";
 import {
   isScheduleTargetProject,
@@ -44,11 +44,14 @@ export type ScheduledTaskSubmitValues = {
   projectId?: string;
   title: string;
   objective: string;
-  schedule?: WorkbenchManageInputScheduleDefinition;
+  schedule?: TrackingPlan;
+  workspacePreference: "local" | "worktree";
+  workspaceBaseRef: string | null;
 };
 
 export type ScheduledTaskModalProps = {
   open: boolean;
+  tracking?: boolean;
   task?: NormalizedScheduleTask;
   projects: readonly ScheduleProjectRef[];
   locale: SettingsLocale;
@@ -70,6 +73,20 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
 
   const initialForm = signal<ScheduleForm>(makeInitialForm(props.task, props.initialObjective));
   const form = signal<ScheduleForm>({ ...initialForm() });
+  const initialOptions = signal(trackingOptions(props.task));
+  const options = signal(initialOptions());
+  // Structural switches must not subscribe to every text keystroke. Remounting
+  // a native Input while typing drops focus after the first character.
+  const cron = computed(() => options().cron);
+  const windowEnabled = computed(() => options().windowEnabled);
+  const worktree = computed(() => options().worktree);
+  const patch = (fields: Partial<TrackingOptions>) => options.set({ ...options(), ...fields });
+  const advancedChanged = () => JSON.stringify(options()) !== JSON.stringify(initialOptions());
+  const timingChanged = () => {
+    const {worktree,base,...timing} = options();
+    return JSON.stringify({ ...timing, worktree, base }) !== JSON.stringify({ ...initialOptions(), worktree, base });
+  };
+  const zh = props.locale === "zh-CN";
   const initialTitle = signal<string>(props.task?.title ?? "");
   const title = signal<string>(initialTitle());
   const projectId = signal<string>(props.task?.projectId ?? "global_internal");
@@ -85,6 +102,8 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
 
   const resetForTask = (nextTask: NormalizedScheduleTask, conflictMessage?: string) => {
     baseTask.set(nextTask);
+    initialOptions.set(trackingOptions(nextTask));
+    options.set(initialOptions());
     const nextForm = makeInitialForm(nextTask);
     initialForm.set(nextForm);
     form.set({ ...nextForm });
@@ -105,7 +124,7 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
     return isEditing()
       ? title().trim() !== initialTitle().trim() ||
           f.objective.trim() !== initialForm().objective.trim() ||
-          scheduleChanged(initialForm(), f)
+          scheduleChanged(initialForm(), f) || advancedChanged()
       : f.objective.trim().length > 0;
   };
 
@@ -116,9 +135,9 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
     const currentForm = form();
     const objective = currentForm.objective.trim();
     const trimmedTitle = title().trim();
-    const changed = editing ? scheduleChanged(initialForm(), currentForm) : true;
+    const changed = editing ? scheduleChanged(initialForm(), currentForm) || timingChanged() : true;
     const nextSchedule =
-      editing && !changed ? undefined : scheduleIntent(currentForm, currentTask ?? {});
+      editing && !changed ? undefined : trackingIntent(currentForm, options(), currentTask);
 
     if (!objective || nextSchedule === null) {
       error.set(c.invalidEdit);
@@ -155,6 +174,8 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
           ...(targetProject ? { projectId: scheduleProjectId(targetProject) } : {}),
           title: scheduleTitle(trimmedTitle || currentTask?.title, objective),
           objective,
+          workspacePreference: worktree() ? "worktree" : "local",
+          workspaceBaseRef: worktree() ? options().base.trim() || null : null,
           ...(nextSchedule ? { schedule: nextSchedule } : {}),
         },
         currentTask,
@@ -182,12 +203,13 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
   };
 
   const c0 = copy();
-  const repeatItems: { value: Repeat; title: string }[] = [
+  const repeatItems: { value: Repeat | "cron"; title: string }[] = [
     { value: "interval", title: c0.repeatInterval },
     { value: "daily", title: c0.repeatDaily },
     { value: "weekly", title: c0.repeatWeekly },
     { value: "once", title: c0.repeatOnce },
   ];
+  if (props.tracking) repeatItems.push({ value: "cron", title: "Cron" });
   const unitItems: { value: Unit; title: string }[] = [
     { value: "minutes", title: c0.minutesUnit },
     { value: "hours", title: c0.hoursUnit },
@@ -261,11 +283,13 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
                 testID="tasks.modal.repeat"
                 size="sm"
                 accessibilityLabel={c0.repeat}
-                value={form().repeat}
+                value={cron() ? "cron" : form().repeat}
                 items={repeatItems}
                 disabled={saving()}
                 onChange={(ev) => {
-                  if (ev.value) patchForm({ repeat: ev.value as Repeat });
+                  if (!ev.value) return;
+                  patch({ cron: ev.value === "cron" });
+                  patchForm({ repeat: ev.value === "cron" ? "interval" : ev.value as Repeat });
                 }}
               />
             </View>
@@ -278,7 +302,14 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
               const needsTime = currentForm.repeat === "daily" || currentForm.repeat === "weekly";
               return (
                 <>
-                  {currentForm.repeat === "interval" ? (
+                  {cron() ? (
+                    <View class="flex-row items-center gap-2 px-3 py-2">
+                      <Input testID="tasks.modal.cron" class="flex-1" accessibilityLabel="Cron" value={options().expr}
+                        placeholder="0 9 * * 1-5" onChange={ev => patch({expr: ev.value})} />
+                      <Input testID="tasks.modal.cronZone" class="flex-1" accessibilityLabel={zh ? "时区" : "Time zone"}
+                        value={options().zone} onChange={ev => patch({zone: ev.value})} />
+                    </View>
+                  ) : currentForm.repeat === "interval" ? (
                     <View class="flex-row items-center justify-between px-3.5 py-2 gap-2">
                       <Text class="text-[13px] text-foreground">{c.every}</Text>
                       <View class="flex-row items-center gap-2">
@@ -394,6 +425,29 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
             ) : null
           }
 
+          {() => props.tracking && (cron() || form().repeat === "interval") ? (
+            <View class="flex-col gap-2">
+              <Button size="xs" variant="outline" selected={windowEnabled()} testID="tasks.modal.window"
+                onPress={() => patch({windowEnabled: !windowEnabled()})}>
+                {zh ? "限制运行时段" : "Limit to an active window"}
+              </Button>
+              {windowEnabled() ? (
+                <View class="flex-col gap-2">
+                  <View class="flex-row gap-2">
+                    <Input class="flex-1" testID="tasks.modal.windowZone" accessibilityLabel={zh ? "时段时区" : "Window time zone"}
+                      value={options().windowZone} onChange={ev => patch({windowZone: ev.value})}/>
+                    <Input class="flex-1" testID="tasks.modal.windowStart" accessibilityLabel={zh ? "开始" : "Start"}
+                      value={options().start} onChange={ev => patch({start: ev.value})}/>
+                    <Input class="flex-1" testID="tasks.modal.windowEnd" accessibilityLabel={zh ? "结束" : "End"}
+                      value={options().end} onChange={ev => patch({end: ev.value})}/>
+                  </View>
+                  <Input testID="tasks.modal.windowDays" accessibilityLabel={zh ? "星期" : "Weekdays"}
+                    placeholder={zh ? "周一至周日填 1–7，逗号分隔，留空为每天" : "Weekdays 1–7, comma separated. Blank for every day."}
+                    value={options().days} onChange={ev => patch({days: ev.value})}/>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
           {/* Advanced Settings Toggle */}
           <Button
             variant="ghost"
@@ -435,6 +489,17 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
 
             return (
               <View testID="tasks.modal.advancedPanel" class="flex-col gap-2.5">
+                {props.tracking ? (
+                  <View class="flex-col gap-2">
+                    <Select testID="tasks.modal.workspace" size="sm" accessibilityLabel={zh ? "工作目录" : "Workspace"}
+                      value={worktree() ? "worktree" : "local"}
+                      items={[{value:"local",title:zh ? "本地目录" : "Local directory"},{value:"worktree",title:zh ? "新建工作树" : "New Worktree"}]}
+                      onChange={ev => patch({worktree:ev.value === "worktree"})} />
+                    {worktree() ? <Input testID="tasks.modal.base" accessibilityLabel={zh ? "基准分支" : "Base branch"}
+                      placeholder={zh ? "基准分支（可选）" : "Base branch (optional)"} value={options().base}
+                      onChange={ev => patch({base:ev.value})}/> : null}
+                  </View>
+                ) : null}
                 {!editing ? (
                   <View class="flex-col gap-1.5">
                     <Text class="text-[12.5px] font-medium text-muted-foreground">{c.name}</Text>

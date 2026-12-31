@@ -1,3 +1,5 @@
+import { mergeScheduleTimeline, type ScheduleFinding } from "../../../client-ts/src/schedules/index.ts";
+import { parseSavedScheduleToolItem } from "./ScheduledTriggerNotice";
 import {
   groupTurnExecutionItems,
   projectItem,
@@ -41,6 +43,7 @@ export type TurnActivityRowView = {
 };
 
 export type TranscriptRowView =
+  | { kind: "scheduleFinding"; finding: ScheduleFinding; text: string }
   | RowView
   | ExecutionGroupRowView
   | TurnFileSummaryRowView
@@ -166,6 +169,7 @@ export class Row {
 export class Rows implements ReadonlyListSource<Row> {
   static renderKey(row: Row) { return row.renderKey; }
   readonly rows: Row[] = [];
+  readonly scheduleAnchors = new Set<string>();
   readonly index = new Map<string, number>();
   readonly generation: number;
   readonly threadId: string;
@@ -173,7 +177,7 @@ export class Rows implements ReadonlyListSource<Row> {
   streaming?: Row["streaming"];
   newReply = false;
   private serial = 0;
-  constructor(snapshot: ReadingSnapshot, previous?: Rows, smooth = false, onStreamFrame?: () => void) {
+  constructor(snapshot: ReadingSnapshot, previous?: Rows, smooth = false, onStreamFrame?: () => void, findings: readonly ScheduleFinding[] = []) {
     this.threadId = snapshot.threadId;
     this.tail = snapshot.turns.at(-1);
     this.serial = previous?.serial ?? 0;
@@ -182,6 +186,7 @@ export class Rows implements ReadonlyListSource<Row> {
       ? previous : undefined;
     const live = prior?.tail;
     let finalAssistant: TimelineItem | undefined;
+    const schedules = new Map<string, string>();
     const append = (
       turn: TimelineTurn,
       itemId: string,
@@ -192,6 +197,10 @@ export class Rows implements ReadonlyListSource<Row> {
       attachTurn?: TimelineTurn,
     ) => {
       const text = view.text;
+      if (view.kind === "dynamicToolCall") {
+        const saved = parseSavedScheduleToolItem(source);
+        if (saved) schedules.set(key, saved.task.id);
+      }
       if (view.kind === "agentMessage" && !text.trim()) return;
       const assistant = type === "agentMessage";
       if (assistant) attachTurn = turn;
@@ -399,6 +408,25 @@ export class Rows implements ReadonlyListSource<Row> {
           undefined,
           turn,
         );
+      }
+    }
+    if (schedules.size || findings.length) {
+      const started = new Map(snapshot.turns.map(turn => [turn.id, turn.startedAt]));
+      const entries = mergeScheduleTimeline(this.rows.map(item => {
+        const start = started.get(item.turnId);
+        return { item, taskId: schedules.get(item.rowKey),
+          atMs: item.source?.createdAtMs ?? (start === undefined ? undefined : start * 1000) };
+      }), findings);
+      this.rows.length = 0;
+      this.index.clear();
+      for (const entry of entries) {
+        const finding = entry.finding;
+        const row = finding ? new Row("schedule:" + finding.postbackId, finding.postbackId,
+          "scheduleFinding", finding.summaryText, JSON.stringify([snapshot.threadId, "postback", finding.postbackId]),
+          1, { kind: "scheduleFinding", text: finding.summaryText, finding }) : entry.item!;
+        if (entry.anchor) this.scheduleAnchors.add(row.rowKey);
+        this.index.set(row.rowKey, this.rows.length);
+        this.rows.push(row);
       }
     }
     if (previous?.streaming !== this.streaming) previous?.streaming?.flush();
