@@ -623,10 +623,9 @@ export type ThreadDraftMutation =
   | { kind: "set_content"; text: string; pastedBlocks: PersistedPastedBlock[] }
   | { kind: "clear"; expectedRevision?: number };
 
-/** 跨 Thread 切换与客户端重启持久化的提交账本与草稿存储契约（具体存储后端由 app-shell 注入）。 */
+/** 草稿可持久化，未决提交仅在当前窗口切换线程时共享。 */
 export type ThreadPersistenceStore = {
-  loadLedger(projectId: string, threadId: string): Promise<string | null> | string | null;
-  saveLedger(projectId: string, threadId: string, ledgerJson: string): Promise<void> | void;
+  submissions?: Map<string, Map<string, import("../../../client-ts/src/session/receipts.ts").Submission>>;
   loadDraft(
     projectId: string,
     threadId: string,

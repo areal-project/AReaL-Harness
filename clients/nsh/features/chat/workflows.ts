@@ -1,5 +1,5 @@
 import { DecisionController, failure, type LoadState } from "./decisions";
-import { SessionBridge } from "../../shared/sessionStateRuntime";
+import { SessionProjection } from "../../../client-ts/src/session/projection.ts";
 import type {
   ChatHostAdapter,
   SessionActions,
@@ -32,25 +32,10 @@ type HistoryState = {
   snapshotId?: string;
 };
 
-type RecoveryEffect =
-  | {
-      kind: "checkCommandReceipt";
-      requestId: string;
-      projectId: string;
-      threadId: string;
-    }
-  | {
-      kind: "clearDraftIfRevisionMatches";
-      projectId: string;
-      threadId: string;
-      expectedDraftRevision: number;
-    };
-
 type ClientEffect =
   | { kind: "historyRefetchRequired"; nextCursor?: string }
   | { kind: "itemsChanged"; threadId: string; sequence: number }
-  | { kind: "resubscribeSession"; projectId: string; threadId: string; reason: string }
-  | { kind: "recovery"; effect: RecoveryEffect };
+  | { kind: "resubscribeSession"; projectId: string; threadId: string; reason: string };
 
 type Snapshot = {
   thread?: {
@@ -68,14 +53,13 @@ type Snapshot = {
 
 /**
  * 已有 Thread 的发送与恢复 Workflow：
- * 所有代际校验、增量补丁合并、UNKNOWN 不重发和草稿修订号保护全部委托给纯 Rust `SessionBridge`。
+ * 所有代际校验、增量补丁合并、UNKNOWN 不重发和草稿修订号保护全部委托给共享 `SessionProjection`。
  */
 export class ExistingThreadWorkflow {
-  readonly bridge: SessionBridge;
+  readonly bridge: SessionProjection;
   private readonly adapter: ChatHostAdapter;
   private readonly projectId: string;
   private readonly threadId: string;
-  private readonly store?: ThreadPersistenceStore;
   private generation = 0;
 
   private complete = false;
@@ -83,7 +67,6 @@ export class ExistingThreadWorkflow {
   onMessageReceipt?: (requestId: string, receipt: ReceiptCheckResult) => void;
   onTurnAccepted?: (requestId: string, turnId: string, generation: string) => void;
   private draftRevision = 1;
-  private ledgerHydrated = false;
   private resubscribing = false;
   private opened?: OpenSessionResult;
   private benchmarkSequence = 1;
@@ -112,14 +95,16 @@ export class ExistingThreadWorkflow {
     adapter: ChatHostAdapter,
     projectId: string,
     threadId: string,
-    bridge?: SessionBridge,
+    bridge?: SessionProjection,
     store?: ThreadPersistenceStore,
   ) {
     this.adapter = adapter;
     this.projectId = projectId;
     this.threadId = threadId;
-    this.bridge = bridge ?? new SessionBridge();
-    this.store = store;
+    const key = JSON.stringify([projectId, threadId]);
+    const records = store?.submissions?.get(key) ?? new Map();
+    store?.submissions?.set(key, records);
+    this.bridge = bridge ?? new SessionProjection(records);
   }
 
   setDraftRevision(revision: number): void {
@@ -128,17 +113,6 @@ export class ExistingThreadWorkflow {
 
   currentDraftRevision(): number {
     return this.draftRevision;
-  }
-
-  async hydrateLedger(): Promise<void> {
-    if (this.ledgerHydrated || !this.store) return;
-    const saved = await this.store.loadLedger(this.projectId, this.threadId);
-    if (saved) this.bridge.restoreLedgerJson(saved);
-    this.ledgerHydrated = true;
-  }
-
-  private async persistLedger(): Promise<void> {
-    await this.store?.saveLedger(this.projectId, this.threadId, this.bridge.exportLedgerJson());
   }
 
   private decisionScope(): string {
@@ -286,7 +260,7 @@ export class ExistingThreadWorkflow {
     }[] = [];
     for (const { item, sourceTurnId } of page.data) {
       if (item.type !== "historyDeferred") continue;
-      // 翻页可能与已装载的轮次重叠，Rust 去重时不会替换已有正文。
+      // 翻页可能与已装载的轮次重叠，分页去重时不会替换已有正文。
       const existing = this.projection?.rows.get("t:" + sourceTurnId) as TimelineTurn | undefined;
       if (existing?.items.some((e) => e.id === item.id)) continue;
       let part = item.cursor,
@@ -423,16 +397,12 @@ export class ExistingThreadWorkflow {
     this.stopObservingDisconnect?.();
     if (this.opened && this.bridge.freshness === "fresh")
       this.bridge.onTransportLost("Session switched");
-    await this.hydrateLedger();
     if (this.disposed || opening !== this.opening) return this.readSnapshot();
     this.stopObservingDisconnect = this.adapter.onDisconnect?.(() => {
       if (this.disposed || opening !== this.opening) return;
       this.opening++;
       this.cancelFlush();
       this.bridge.onTransportLost("Host disconnected");
-      void this.persistLedger().catch(() => {
-        /* 原在途记录重启后仍为未知 */
-      });
       onChange(this.readSnapshot());
     });
     const opened = await this.adapter.openThread(
@@ -606,29 +576,7 @@ export class ExistingThreadWorkflow {
       ?.configuration?.revision;
     const revisionAtSend = submittedRevision ?? this.draftRevision;
     const expectedTurnId = this.publishedTurns?.find((t) => t.status === "inProgress")?.id;
-    const previous = this.bridge.exportLedgerJson();
-    const acceptedInLedger = this.bridge.beginSubmission(
-      requestId,
-      this.projectId,
-      this.threadId,
-      revisionAtSend,
-    );
-    if (!acceptedInLedger) {
-      return;
-    }
-    try {
-      await this.persistLedger();
-    } catch {
-      this.bridge.restoreLedgerJson(previous);
-      throw Error("Could not save submission");
-    }
-    if (this.disposed) return;
-    if (original !== this.opened) return;
-    if (this.bridge.freshness !== "fresh") {
-      this.bridge.onTransportLost("Session changed");
-      onChange(this.readSnapshot());
-      return;
-    }
+    if (!this.bridge.beginSubmission(requestId, this.projectId, this.threadId, revisionAtSend)) return;
     let result: ReceiptCheckResult;
     try {
       result = await this.adapter.sendTurn({
@@ -645,41 +593,27 @@ export class ExistingThreadWorkflow {
         expectedConfigRevision,
       });
     } catch (error) {
-      // 原连接迟到的拒绝不能清空新订阅的提交队列。换代时原账本已标记为 UNKNOWN。
+      // 原连接迟到的拒绝不能清空新订阅的提交队列。换代时原请求已标记为 UNKNOWN。
       if (this.disposed || original !== this.opened) return;
       this.cancelFlush();
       this.bridge.onTransportLost(error instanceof Error ? error.message : "transport_lost");
       onChange(this.readSnapshot());
-      await this.persistLedger();
       return;
     }
-    // 视图离开不会撤销已派发的发送，精确的 Stop 交接也不能等待本地账本落盘。
+    // 视图离开不会撤销已派发的发送，收到 turnId 即可交接 Stop。
     if (result.outcome === "accepted" && result.turnId)
       this.onTurnAccepted?.(requestId, result.turnId, original.identity.serviceGeneration);
     if (this.disposed) return;
-    await this.settle(requestId, result, onClearDraft, onChange);
+    this.settle(requestId, result, onClearDraft, onChange);
   }
 
-  private async settle(
+  private settle(
     requestId: string,
     receipt: ReceiptCheckResult,
     onClearDraft: () => void,
     onChange: (snapshot: ReadingSnapshot) => void,
   ) {
-    const pending = this.bridge.exportLedgerJson();
-    const effects = this.bridge.settleSubmissionReceipt(
-      requestId,
-      JSON.stringify(receipt),
-      this.draftRevision,
-    );
-    try {
-      await this.persistLedger();
-    } catch {
-      // 确认结果未能落盘时仍按同一请求核查，不能让用户以新 ID 再发。
-      this.bridge.restoreLedgerJson(pending);
-      onChange(this.readSnapshot());
-      throw Error("Could not save receipt");
-    }
+    const clear = this.bridge.settleSubmissionReceipt(requestId, receipt, this.draftRevision);
     if (this.disposed) return;
     // 已确认接受且对应轮次已进入时间线时不再保留临时回执，避免在输入框上方长期滞留。
     const acceptedVisible =
@@ -687,41 +621,26 @@ export class ExistingThreadWorkflow {
       Boolean(receipt.turnId && this.publishedTurns?.some((t) => t.id === receipt.turnId));
     this.receipt = acceptedVisible ? undefined : receipt;
     this.onMessageReceipt?.(requestId, receipt);
-    this.applyClearDraftEffects(effects, onClearDraft);
+    if (!this.disposed && clear?.expectedDraftRevision === this.draftRevision) onClearDraft();
     onChange(this.readSnapshot());
   }
 
-  /** 重连或重启后按原 `requestId` 只读核查回执，不重放未决提交。 */
+  /** 重连或切回线程后按原 `requestId` 只读核查回执，不重放未决提交。 */
   async reconcileUnknown(
     onClearDraft: () => void,
     onChange: (snapshot: ReadingSnapshot) => void,
   ): Promise<void> {
-    await this.hydrateLedger();
     if (this.bridge.freshness !== "fresh" && !this.disposed) await this.open(onChange);
     if (this.disposed) return;
-    const effects = JSON.parse(this.bridge.onConnected()) as ClientEffect[];
-    for (const item of effects) {
-      if (item.kind === "recovery" && item.effect.kind === "checkCommandReceipt") {
-        const { requestId, projectId, threadId } = item.effect;
-        const receipt = await this.adapter.checkCommandReceipt(requestId, projectId, threadId);
-        if (this.disposed) return;
-        await this.settle(requestId, receipt, onClearDraft, onChange);
-      }
+    for (const { requestId, projectId, threadId } of this.bridge.onConnected()) {
+      const receipt = await this.adapter.checkCommandReceipt(requestId, projectId, threadId);
+      if (this.disposed) return;
+      this.settle(requestId, receipt, onClearDraft, onChange);
     }
     onChange(this.readSnapshot());
   }
 
-  private applyClearDraftEffects(effectsJson: string, onClearDraft: () => void): void {
-    if (this.disposed) return;
-    const effects = JSON.parse(effectsJson) as ClientEffect[];
-    for (const item of effects) {
-      if (item.kind === "recovery" && item.effect.kind === "clearDraftIfRevisionMatches") {
-        if (item.effect.expectedDraftRevision === this.draftRevision) onClearDraft();
-      }
-    }
-  }
-
-  /** 仅用于对比压测台：经真实 Rust `SessionBridge.installSession` 灌入合成历史并计量耗时。 */
+  /** 仅用于对比压测台：经共享 `SessionProjection.installSession` 灌入合成历史并计量耗时。 */
   installSyntheticBenchmark(
     turns: TimelineTurn[],
     onChange: (snapshot: ReadingSnapshot) => void,
@@ -758,7 +677,7 @@ export class ExistingThreadWorkflow {
     return { turnCount: turns.length, installMs };
   }
 
-  /** 仅用于对比压测台：经真实 Rust `SessionBridge.applyEvent` 推送一条流式增量或新轮次补丁。 */
+  /** 仅用于对比压测台：经共享 `SessionProjection.applyEvent` 推送一条流式增量或新轮次补丁。 */
   applySyntheticPatch(
     patch: Record<string, unknown>,
     onChange?: (snapshot: ReadingSnapshot) => void,

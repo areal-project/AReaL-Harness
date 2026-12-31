@@ -12,6 +12,7 @@ import { isPlainRecord } from "../shared/hostRpcError";
 import type { BrowserProviderEffective } from "../../client-ts/generated/host-protocol";
 import { Application, FileDialog, Window, titleBar, windowState } from "nsh/desktop";
 import { SessionBridge } from "areal-nsh-native";
+import { ShellProjection } from "../../client-ts/src/session/navigation.ts";
 import {
   Notifications,
   Scroll,
@@ -278,7 +279,7 @@ export type AppShellProps = {
   featureModules?: Readonly<Record<string, FeaturePluginModule>>;
   /** 可选注入持久化草稿/账本存储（测试延迟读盘与切换线程合并时使用）。 */
   store?: ReturnType<typeof createThreadPersistenceStore>;
-  /** 可选注入独立 Side-chat 草稿与 journal 恢复存储。 */
+  /** 可选注入旁聊草稿和窗口内的未决请求。 */
   sideStore?: SideChatStore;
   /** 可选终端预览态（仅用于离线视觉矩阵复现运行输出与诊断态）。 */
   terminalPreview?: Parameters<typeof TerminalPane>[0]["initialPreview"];
@@ -391,7 +392,7 @@ export type DraftStorageBackend = {
   setItem(key: string, value: string): Promise<void>;
 };
 
-/** 跨 Thread 切换和进程重启的未决账本/草稿存储：按线程串行串联读盘、变更合并与落盘，切线程/退出时由 flush() 统一等待。 */
+/** 草稿按线程串行保存。切换线程时只在内存中保留待核查的请求，回执归 Host 所有。 */
 export function createThreadPersistenceStore(
   namespace: string,
   storage: DraftStorageBackend = Storage,
@@ -404,20 +405,10 @@ export function createThreadPersistenceStore(
     pending = next;
     return task;
   };
-  const save = (key: string, value: string) => {
-    // Storage 异步完成，按编辑顺序提交，退出时等待已入队的保存。
-    const write = pending.then(() => storage.setItem(key, value));
-    pending = write.catch(() => {});
-    return write;
-  };
-  const memoryLedgers = new Map<string, string>();
   type Draft = Parameters<ThreadPersistenceStore["saveDraft"]>[2];
   const { entries: memoryDrafts, key: draftKey } = threadDrafts<Draft>(namespace);
   const serializeDraft = ({ files: _memoryOnly, ...rest }: Draft) => JSON.stringify(rest);
   const draftChains = new Map<string, Promise<Draft | null>>();
-  const ledgerKey = (projectId: string, threadId: string) =>
-    JSON.stringify(["areal:nsh", namespace, "ledger", projectId, threadId]);
-
   const readDraftFromStorage = async (
     key: string,
     projectId: string,
@@ -469,23 +460,7 @@ export function createThreadPersistenceStore(
 
   return {
     flush: () => pending,
-    async loadLedger(projectId, threadId) {
-      const key = ledgerKey(projectId, threadId);
-      if (memoryLedgers.has(key)) return memoryLedgers.get(key) ?? null;
-      try {
-        const stored = await storage.getItem(key);
-        if (memoryLedgers.has(key)) return memoryLedgers.get(key) ?? null;
-        if (stored) memoryLedgers.set(key, stored);
-        return stored ?? null;
-      } catch {
-        return null;
-      }
-    },
-    async saveLedger(projectId, threadId, ledgerJson) {
-      const key = ledgerKey(projectId, threadId);
-      await save(key, ledgerJson);
-      memoryLedgers.set(key, ledgerJson);
-    },
+    submissions: new Map(),
     loadDraft(projectId, threadId) {
       const key = draftKey(projectId, threadId);
       return ensureDraftChain(key, projectId, threadId);
@@ -541,7 +516,7 @@ export function createThreadPersistenceStore(
  * 实时原生 FPS/内存观测与持久化账本。
  */
 export function AppShell(props: AppShellProps) {
-  const shellBridge = new SessionBridge();
+  const shellBridge = new ShellProjection();
   const appUpdates = createStandaloneUpdater().settings();
   cleanup(appUpdates.dispose);
   let threadStore: ReturnType<typeof createThreadPersistenceStore> = props.store!;

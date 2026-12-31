@@ -3,10 +3,8 @@ import { Window } from "nsh/desktop";
 import { AppShell } from "../app-shell/AppShell";
 import { ChatFeature } from "../features/chat/ChatFeature";
 import { SidePane } from "../features/side/SidePane";
-import {
-  SIDE_LEDGER_NEW_START,
-  createSideChatStore,
-} from "../features/side/sideController";
+import { SIDE_START } from "../../client-ts/src/side-chat-session/requests.ts";
+import { createSideChatStore } from "../features/side/sideController";
 import type { ShellHostAdapter, WorkbenchReadMethod } from "../features/chat/types";
 import { createProductionAdapter } from "./visual/ProductionMatrixApp";
 import { COMPOSER_PROJECT, createDraftWorktreeFixture } from "./visual/composerFixtures";
@@ -154,19 +152,17 @@ if (scene === "workbench-swarm") {
       memory.delete(k);
     },
   });
-  void store.savePending(
-    "proj-areal",
-    "thread-chrome",
+  store.requests("proj-areal", "thread-chrome").set(
+    SIDE_START,
     {
       requestId: "req-narrow-recovery-1",
       method: "areal/side/start",
       sourceThreadId: "thread-chrome",
-      ledgerKey: SIDE_LEDGER_NEW_START,
+      key: SIDE_START,
       draftTargetKey: "__new__",
       draftRevision: 1,
       createdAt: Date.now() - 5000,
     },
-    SIDE_LEDGER_NEW_START,
   );
   const adapter: ShellHostAdapter = {
     ...base,

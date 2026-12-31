@@ -137,16 +137,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "areal-client-core"
-version = "0.1.45"
-dependencies = [
- "areal-protocol",
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
 name = "areal-client-transport"
 version = "0.1.45"
 dependencies = [
@@ -170,7 +160,6 @@ name = "areal-nsh-native"
 version = "0.1.0"
 dependencies = [
  "areal-browser-webkit",
- "areal-client-core",
  "areal-client-transport",
  "areal-protocol",
  "base64 0.22.1",

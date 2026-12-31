@@ -1,3 +1,4 @@
+import "./sideSessionVectors.mjs";
 import assert from "node:assert/strict";
 import { createRequire, registerHooks } from "node:module";
 import { test } from "node:test";
@@ -13,7 +14,7 @@ const hooks = registerHooks({
   resolve(name, context, next) {
     if (name === "areal-nsh-native" || name === "websocket" || name === "nsh") {
       const source =
-        "export class SessionBridge { static confirmNativeParent() { return true; } static releaseNativeParent() {} static async localSettings() { throw Error(this.failure); } sendReceipt() { return '{}'; } } export const Storage = {}, connect = undefined, signal = value => Object.assign(() => value, { set: next => { value = next; } })";
+        "export class SessionBridge { static confirmNativeParent() { return true; } static releaseNativeParent() {} static async localSettings() { throw Error(this.failure); } } export const Storage = {}, connect = undefined, signal = value => Object.assign(() => value, { set: next => { value = next; } })";
       return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(source) };
     }
     return next(name.startsWith(".") && !name.endsWith(".ts") ? name + ".ts" : name, context);
@@ -948,7 +949,7 @@ test("persisted selection reconciles a worktree ledger without requiring activat
   assert.deepEqual(reads, [["parent", original]]);
 });
 
-test("an unnegotiated connection keeps ledger decoding on the native bridge", async (t) => {
+test("an unnegotiated connection cannot treat a deferred phase as admission", async (t) => {
   const { host } = await transport(t, {}, undefined, hello, undefined, undefined, (frame) => {
     if (frame.method === "command.read")
       return {
@@ -959,20 +960,9 @@ test("an unnegotiated connection keeps ledger decoding on the native bridge", as
       };
   });
   await host.openThread(context.projectId, "thread");
-  const calls = [];
-  const native = SessionBridge.prototype.sendReceipt;
-  SessionBridge.prototype.sendReceipt = (...args) => {
-    calls.push(args.slice(1, 4));
-    return JSON.stringify({ outcome: "stillUnknown" });
-  };
-  try {
-    assert.deepEqual(await host.checkCommandReceipt(original, context.projectId, "thread"), {
-      outcome: "stillUnknown",
-    });
-    assert.deepEqual(calls, [[context.projectId, "thread", original]]);
-  } finally {
-    SessionBridge.prototype.sendReceipt = native;
-  }
+  assert.deepEqual(await host.checkCommandReceipt(original, context.projectId, "thread"), {
+    outcome: "stillUnknown",
+  });
 });
 
 test("a throwing command observer cannot suppress a sibling or report a bad wire frame", async (t) => {

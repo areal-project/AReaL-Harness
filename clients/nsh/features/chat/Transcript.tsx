@@ -1,3 +1,4 @@
+import { ThreadIndex } from "../../../client-ts/src/session/navigation.ts";
 import { userBubbleStyle } from "./UserBubble";
 import type { ImageSize, LocalImage } from "../../../client-ts/src/composer-session/index.ts";
 import type { NormalizedScheduleTask } from "../../../client-ts/src/schedules/index.ts";
@@ -152,7 +153,7 @@ export function Transcript(props: {
   horizontalPadding?: () => number;
 }) {
   const { chat, workflow } = props;
-  const bridge = workflow.bridge;
+  const bridge = new ThreadIndex();
   const source = signal(new Rows(props.snapshot()));
   const finding = signal(false),
     query = signal(""),

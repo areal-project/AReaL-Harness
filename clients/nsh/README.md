@@ -15,9 +15,9 @@
 
 - `app-shell/`：唯一组合根，装配传输适配与 Feature 入口。
 - `ui-kit/`：对齐 `packages/ui-tokens/tokens.json` 的单一设计原语，禁止导入 Feature 或传输实现。
-- `features/chat/`：首个垂直切片，消费 `timeline + readingState + editor + availableActions`，经 `areal-nsh-native` 委托纯 Rust 共享状态机 `clients/client-core`。
+- `features/chat/`：首个垂直切片，消费 `timeline + readingState + editor + availableActions`，通过 `clients/client-ts/src/session` 投影会话、核查回执。
 - `transports/`：通过原生父连接、窗口票据和 GUI WebSocket 消费 Host 的权威状态。
-- `ext/areal-nsh-native/`：独立 `[workspace]` nshm crate，桥接 `clients/client-core`。
+- `ext/areal-nsh-native/`：独立 `[workspace]` nshm crate，负责原生系统能力、WebKit、Markdown 和 Host 传输。
 
 ## 本地验证
 
@@ -41,7 +41,7 @@ Rust 读取 `host/auth-binding.json`，核验私有目录、启动标识、锁�
 
 离线样本入口为 `scripts/nsh.sh dev verification/Demo.tsx`。仅带 `isolated-verification` 的独立验证 runner 允许夹具通过 `AREAL_NSH_TICKET_FILE` 指定同用户的 0600 文件。
 
-NSH 使用票据绑定的 `Origin` 升级连接，在 `hello` 帧发送票据并核对 Host 身份、代际和协商能力。侧栏消费 `shell.subscribe` 和 `shell.updated`。打开已有会话调用 `session.open`，`session.updated` 由 Rust `SessionClientCore` 校验身份和序号后应用。发送使用 `session.send`，带原订阅代际、配置修订号和独立的命令 UUID。断线后先重新订阅并打开原会话，也可点 **Check Receipt**。客户端按原项目和 UUID 调用 `command.read`，未决回执继续显示 UNKNOWN。
+NSH 使用票据绑定的 `Origin` 升级连接，在 `hello` 帧发送票据并核对 Host 身份、代际和协商能力。侧栏消费 `shell.subscribe` 和 `shell.updated`。打开已有会话调用 `session.open`，`session.updated` 由 共享 TS `SessionProjection` 校验身份和序号后应用。发送使用 `session.send`，带原订阅代际、配置修订号和独立的命令 UUID。断线后先重新订阅并打开原会话，也可点 **Check Receipt**。客户端按原项目和 UUID 调用 `command.read`，未决回执继续显示 UNKNOWN。
 
 ## Swarm V1
 
@@ -77,13 +77,15 @@ node verification/local-host-e2e.mjs "$AREAL_TEST_BIN_DIR/areal" \
   verification/target/debug/nsh-host-verification .nsh/live-app .nsh/live-probe
 ```
 
-脚本在短临时目录启动 Host、Core 和本地流式模型。先用实际 App 打开种子历史，再在同一 Host 上丢弃测试提交的真实受理响应。它断言 `textAppend` 已合入 Rust 会话投影、原连接关闭后提交进入 UNKNOWN、第二条连接核对同一回执、模型只收到一次提交。另用独立的 observe+approve 设备读取审批、答复并重复核查，检查一次工具写入、双向越权拒绝、撤权与中断。最后由默认原生入口连接，验证过期票据拒绝和 Host 换代后的重新发现。夹具退出时按原代际停止 Host，核对记录的进程已退出并删除临时目录。
+脚本在短临时目录启动 Host、Core 和本地流式模型。先用实际 App 打开种子历史，再在同一 Host 上丢弃测试提交的真实受理响应。它断言 `textAppend` 已合入 TS 会话投影、原连接关闭后提交进入 UNKNOWN、第二条连接核对同一回执、模型只收到一次提交。另用独立的 observe+approve 设备读取审批、答复并重复核查，检查一次工具写入、双向越权拒绝、撤权与中断。最后由默认原生入口连接，验证过期票据拒绝和 Host 换代后的重新发现。夹具退出时按原代际停止 Host，核对记录的进程已退出并删除临时目录。
 
 ## 0.12.0 兼容性样本
 
 - 图标依赖为 crates.io 的 `nsh-icon` 和 `nsh-icon-lucide` 0.2.5。清单、NSH 锁文件和验证工作区固定 `longbridge/nsh-longbridge` 到 `dd2ea6f530912af43a46eae66582a07fb851571e`（0.1.0，由 `nsh` 0.12.0 CLI 与 `scripts/nsh.sh prepare-longbridge` 重定向到 `0.12.0`）。验证时检查各工作区仅解析一份 crates.io 的 `nsh-core 0.12.0`。
 - `verification/tests/markdown.rs` 用独立测试模块将增量 Document 直接传给 JS，回传 Rust 后逐步比较完整解析，覆盖中文、未闭合标记和替换。`tests/EditorProbe.tsx` 用 RichEditorPlugin.captureKeys 捕获 Enter，测试先键入字符取得编辑焦点。已有会话和新对话草稿共用 `RichComposer`，基于 `RichEditor` 编辑纯文本，统一处理输入法组合、发送快捷键和长文本粘贴折叠。粘贴和拖入的文件经内容检查后沿用附件上传流程，图片可以在上传期间预览。`SessionBridge.pickFiles()` 使用系统多选对话框，返回路径数组，取消返回 null，错误拒绝 Promise。清单只打开 picker，不开放通用文件读写。
-- `AppShellProps.slots` 的 sidebar、diff、surfaces 接收 ShellSlotProps，chat 复用 ChatFeatureProps。A2 消费 SessionBridge 的 sidebarPage、sidebarMove、sidebarSearch 和 sidebarExempt。A3 使用 MarkdownDocument.update、replaceFindRows、findInThread、isCurrentHit 及 pickFiles。命令先用 settleCommand 判断是否需继续核查，最终以 admitCommand 和 sendReceipt 结算。selectReceipt 确定原 owner 和候补来源。跨代显示经 sanitizedDisplay 清除交互字段。
+- `AppShellProps.slots` 的 sidebar、diff、surfaces 接收 ShellSlotProps，chat 复用 ChatFeatureProps。侧栏与线程搜索使用 `client-ts/src/session/navigation.ts`。发送回执由 `sendReceipt` 核对原命令、项目与线程。跨代显示经 `sanitizedDisplay` 清除交互字段。
+- 旁聊只保存可编辑草稿。窗口内按原请求核查未确认操作，不重发。冷启动通过 `side.list` 读取 Host 保留的讨论，通过 `session.watch` 订阅所选线程。可执行旁聊由 Host 按连接管理，创建时可协商 `sideCreateWatchV1`，结果不明时用原请求 ID 调用 `side.recover`。
+
 
 ## 验证入口
 

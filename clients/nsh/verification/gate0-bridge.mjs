@@ -21,7 +21,6 @@ export async function clients(root, env, validate) {
   );
   const exited = once(bridge, "exit");
   await once(bridge, "spawn");
-  let count = 0;
   function invoke(index, method, ...args) {
     const data = Buffer.from(JSON.stringify([index, [method, ...args]]) + "\n");
     for (let i = 0; i < data.length;) i += writeSync(input, data, i, data.length - i);
@@ -58,25 +57,13 @@ export async function clients(root, env, validate) {
     static releaseNativeParent(...args) {
       return invoke(0, "releaseNativeParent", ...args);
     }
-    constructor() {
-      const index = ++count;
-      return new Proxy(this, {
-        get(_, name) {
-          if (
-            ["freshness", "historyStateJson", "pendingUnknownCount", "snapshotJson"].includes(name)
-          )
-            return invoke(index, name);
-          return (...args) => invoke(index, name, ...args);
-        },
-      });
-    }
   }
   globalThis.gateBridge = SessionBridge;
   const hooks = registerHooks({
     resolve(name, ctx, next) {
       if (["areal-nsh-native", "nsh", "websocket"].includes(name)) {
         const stub =
-          "export const SessionBridge=new Proxy(class {},{get(_,name){return globalThis.gateBridge[name]},construct(_,args){return new globalThis.gateBridge(...args)}}),connect=undefined,signal=v=>()=>v,Storage={on(){return ()=>{}}};";
+          "export const SessionBridge=globalThis.gateBridge,connect=undefined,signal=v=>()=>v,Storage={on(){return ()=>{}}};";
         return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(stub) };
       }
       return next(name.startsWith(".") && !/\.[a-z]+$/.test(name) ? name + ".ts" : name, ctx);

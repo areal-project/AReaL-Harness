@@ -515,14 +515,14 @@ class ReleaseTests(unittest.TestCase):
             lock = self.root / rel
             lock.write_text(
                 lock.read_text().replace(
-                    f'name = "areal-client-core"\nversion = "{current}"',
-                    'name = "areal-client-core"\nversion = "0.0.0"',
+                    f'name = "areal-client-transport"\nversion = "{current}"',
+                    'name = "areal-client-transport"\nversion = "0.0.0"',
                     1,
                 )
             )
             self.assertEqual(
                 fallback.check_versions(self.root),
-                [f"{rel}: areal-client-core is 0.0.0 (expected {current})"],
+                [f"{rel}: areal-client-transport is 0.0.0 (expected {current})"],
             )
             fallback.set_version(self.root, next_version)
             self.assertEqual(fallback.current(self.root), (next_version, [next_version] * 2))

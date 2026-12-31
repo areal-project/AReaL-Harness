@@ -1,8 +1,13 @@
+import {
+  SIDE_START, SIDE_CREATE, sideKeyForClose, sideKeyForSend,
+  sideRequests, pendingFor, resolveExecutableCreate, recoverSideRequest, type PendingSideRequest,
+} from "../../../client-ts/src/side-chat-session/requests.ts";
+
 import { tr } from "../../shared/i18n";
-import { SessionBridge } from "../../shared/sessionStateRuntime";
+import { SessionProjection } from "../../../client-ts/src/session/projection.ts";
 import { Storage } from "nsh";
-import { isNotDispatchedError, preDispatchError, settledReceiptError } from "../../shared/hostRpcError";
-import { resolveExecutableCreate, validateSideDesktopCommand } from "./command";
+import { isNotDispatchedError, settledReceiptError } from "../../shared/hostRpcError";
+import { validateSideDesktopCommand } from "./command";
 import {
   awaitingCreation,
   beginSideSubmit,
@@ -42,26 +47,6 @@ export type SideExecutableThreadEntry = {
 export type SideDraftRecord = {
   text: string;
   revision: number;
-};
-
-export const SIDE_LEDGER_NEW_START = "new:start";
-export const SIDE_LEDGER_V2_CREATE = "v2:create";
-export const sideLedgerKeyForSend = (threadId: string) => `send:${threadId}`;
-export const sideLedgerKeyForClose = (threadId: string) => `close:${threadId}`;
-
-export type SidePendingJournalEntry = {
-  requestId: string;
-  method: SideRecoverMethod;
-  sourceThreadId: string;
-  threadId?: string;
-  /** 独立未决账本键（与草稿键彻底分离）：new:start / v2:create / send:<id> / close:<id>。 */
-  ledgerKey: string;
-  /** 发送时关联的草稿目标键与持久化草稿版本号。 */
-  draftTargetKey: string;
-  draftRevision: number;
-  /** 发起创建/启动时的选择身份，避免跨面板自动恢复抢走用户后来切换的讨论焦点。 */
-  originSelection?: SideSelectionState;
-  createdAt: number;
 };
 
 /**
@@ -150,51 +135,9 @@ export type SideChatStore = {
     sideThreadId: string,
     expectedRevision: number,
   ): Promise<boolean>;
-  loadPending(
-    projectId: string,
-    sourceThreadId: string,
-    ledgerKey: string,
-  ): Promise<SidePendingJournalEntry | null>;
-  listPendingKeys?(projectId: string, sourceThreadId: string): Promise<string[]>;
-  claimPending(
-    projectId: string,
-    sourceThreadId: string,
-    ledgerKey: string,
-    entry: SidePendingJournalEntry,
-  ): Promise<void>;
-  savePending(
-    projectId: string,
-    sourceThreadId: string,
-    entry: SidePendingJournalEntry | null,
-    ledgerKey: string,
-  ): Promise<void>;
-  clearPendingIfMatches(
-    projectId: string,
-    sourceThreadId: string,
-    ledgerKey: string,
-    requestId: string,
-  ): Promise<boolean>;
+  requests: ReturnType<typeof sideRequests>;
   flush(): Promise<void>;
 };
-
-function isValidRecoverMethod(value: unknown): value is SideRecoverMethod {
-  return (
-    value === "areal/side/start" ||
-    value === "areal/side/create" ||
-    value === "areal/side/close" ||
-    value === "areal/turn/start"
-  );
-}
-
-function parseSelectionState(value: unknown): SideSelectionState | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const rec = value as { mode?: unknown; sideId?: unknown };
-  if (rec.mode === "new") return { mode: "new" };
-  if (rec.mode === "thread" && typeof rec.sideId === "string" && rec.sideId.length > 0) {
-    return { mode: "thread", sideId: rec.sideId };
-  }
-  return undefined;
-}
 
 function parseDraftRecord(raw: string | null): SideDraftRecord {
   if (!raw) return { text: "", revision: 0 };
@@ -216,11 +159,7 @@ function parseDraftRecord(raw: string | null): SideDraftRecord {
   return { text: raw, revision: 1 };
 }
 
-/**
- * 独立于主对话草稿/账本的 Side-chat 存储：
- * - 草稿按目标键串行持久化 `{ text, revision }`，跨重挂载保留单调递增版本号并支持条件清理；
- * - 未决账本按独立 `ledgerKey` 串行读写，读失败严格 fail-closed，且 `claimPending` 原子防覆盖已有未决记录。
- */
+/** Storage 仅用于可编辑草稿。Host 持有讨论与回执。 */
 export function createSideChatStore(
   namespace: string,
   storage: SideStorageBackend = Storage,
@@ -232,16 +171,9 @@ export function createSideChatStore(
   };
   const drafts = new Map<string, SideDraftRecord>();
   const draftChains = new Map<string, Promise<SideDraftRecord>>();
-  const journals = new Map<string, SidePendingJournalEntry | null>();
-  const journalIndex = new Map<string, Set<string>>();
-  const journalChains = new Map<string, Promise<void>>();
 
   const draftKey = (projectId: string, sourceThreadId: string, sideThreadId: string) =>
     JSON.stringify(["areal:nsh:side", namespace, "draft", projectId, sourceThreadId, sideThreadId]);
-  const pendingKey = (projectId: string, sourceThreadId: string, ledgerKey: string) =>
-    JSON.stringify(["areal:nsh:side", namespace, "journal", projectId, sourceThreadId, ledgerKey]);
-  const pendingIndexKey = (projectId: string, sourceThreadId: string) =>
-    JSON.stringify(["areal:nsh:side", namespace, "journal-index", projectId, sourceThreadId]);
 
   const readDraftFromStorage = async (key: string): Promise<SideDraftRecord> => {
     if (drafts.has(key)) return drafts.get(key)!;
@@ -262,121 +194,6 @@ export function createSideChatStore(
     const initial = readDraftFromStorage(key);
     draftChains.set(key, initial);
     return initial;
-  };
-
-  const serializeJournal = <T,>(key: string, fn: () => Promise<T>): Promise<T> => {
-    const prev = journalChains.get(key) ?? Promise.resolve();
-    const run = prev.then(fn, fn);
-    const tail = run.then(
-      () => {},
-      () => {},
-    );
-    journalChains.set(key, tail);
-    return track(run);
-  };
-
-  const readPendingRaw = async (
-    key: string,
-    ledgerKey: string,
-  ): Promise<SidePendingJournalEntry | null> => {
-    if (journals.has(key)) return journals.get(key) ?? null;
-    // fail-closed：读取持久化未决账本失败时向上抛错，绝不返回 null 放行覆盖写入。
-    const raw = await storage.getItem(key);
-    if (journals.has(key)) return journals.get(key) ?? null;
-    if (!raw) {
-      journals.set(key, null);
-      return null;
-    }
-    let parsed: Partial<SidePendingJournalEntry>;
-    try {
-      parsed = JSON.parse(raw) as Partial<SidePendingJournalEntry>;
-    } catch {
-      throw Error("Corrupted side-chat journal entry");
-    }
-    if (
-      typeof parsed.requestId === "string" &&
-      typeof parsed.sourceThreadId === "string" &&
-      isValidRecoverMethod(parsed.method)
-    ) {
-      const parsedOrigin = parseSelectionState(parsed.originSelection);
-      const entry: SidePendingJournalEntry = {
-        requestId: parsed.requestId,
-        method: parsed.method,
-        sourceThreadId: parsed.sourceThreadId,
-        ...(typeof parsed.threadId === "string" ? { threadId: parsed.threadId } : {}),
-        ledgerKey: typeof parsed.ledgerKey === "string" ? parsed.ledgerKey : ledgerKey,
-        draftTargetKey: typeof parsed.draftTargetKey === "string" ? parsed.draftTargetKey : "",
-        draftRevision:
-          typeof parsed.draftRevision === "number" && Number.isSafeInteger(parsed.draftRevision)
-            ? parsed.draftRevision
-            : 0,
-        ...(parsedOrigin ? { originSelection: parsedOrigin } : {}),
-        createdAt: typeof parsed.createdAt === "number" ? parsed.createdAt : Date.now(),
-      };
-      journals.set(key, entry);
-      return entry;
-    }
-    throw Error("Invalid side-chat journal entry");
-  };
-
-  const readPendingIndexRaw = async (indexKey: string): Promise<Set<string>> => {
-    if (journalIndex.has(indexKey)) return new Set(journalIndex.get(indexKey)!);
-    // 索引读失败同样严格 fail-closed，避免丢失已关闭 V2 的未决追问入口。
-    const raw = await storage.getItem(indexKey);
-    if (journalIndex.has(indexKey)) return new Set(journalIndex.get(indexKey)!);
-    if (!raw) {
-      const empty = new Set<string>();
-      journalIndex.set(indexKey, empty);
-      return new Set(empty);
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      throw Error("Corrupted side-chat journal index");
-    }
-    if (!Array.isArray(parsed) || !parsed.every((k) => typeof k === "string" && k.length > 0)) {
-      throw Error("Invalid side-chat journal index");
-    }
-    const set = new Set<string>(parsed);
-    journalIndex.set(indexKey, set);
-    return new Set(set);
-  };
-
-  const updatePendingIndex = (
-    projectId: string,
-    sourceThreadId: string,
-    ledgerKey: string,
-    present: boolean,
-  ): Promise<void> => {
-    const idxKey = pendingIndexKey(projectId, sourceThreadId);
-    return serializeJournal(idxKey, async () => {
-      const set = await readPendingIndexRaw(idxKey);
-      const changed = present ? !set.has(ledgerKey) : set.has(ledgerKey);
-      if (!changed) return;
-      if (present) set.add(ledgerKey);
-      else set.delete(ledgerKey);
-      if (set.size === 0 && storage.removeItem) {
-        await storage.removeItem(idxKey);
-      } else {
-        await storage.setItem(idxKey, JSON.stringify([...set]));
-      }
-      journalIndex.set(idxKey, set);
-    });
-  };
-
-  const writePendingRaw = async (
-    key: string,
-    entry: SidePendingJournalEntry | null,
-  ): Promise<void> => {
-    if (entry === null) {
-      const op = storage.removeItem ? storage.removeItem(key) : storage.setItem(key, "");
-      await op;
-      journals.set(key, null);
-    } else {
-      await storage.setItem(key, JSON.stringify(entry));
-      journals.set(key, entry);
-    }
   };
 
   return {
@@ -418,56 +235,7 @@ export function createSideChatStore(
       draftChains.set(key, next);
       return track(next.then(() => cleared));
     },
-    loadPending(projectId, sourceThreadId, ledgerKey) {
-      const key = pendingKey(projectId, sourceThreadId, ledgerKey);
-      return serializeJournal(key, () => readPendingRaw(key, ledgerKey));
-    },
-    listPendingKeys(projectId, sourceThreadId) {
-      const idxKey = pendingIndexKey(projectId, sourceThreadId);
-      return serializeJournal(idxKey, async () => [...(await readPendingIndexRaw(idxKey))]);
-    },
-    claimPending(projectId, sourceThreadId, ledgerKey, entry) {
-      const key = pendingKey(projectId, sourceThreadId, ledgerKey);
-      return serializeJournal(key, async () => {
-        // 先验证磁盘可读且无其它未决记录，再并发落账与登记父线程索引；任一失败自动回滚未发记录。
-        const existing = await readPendingRaw(key, ledgerKey);
-        if (existing && existing.requestId !== entry.requestId) {
-          throw preDispatchError("Pending side-chat journal entry already exists for this target");
-        }
-        const [writeRes, indexRes] = await Promise.allSettled([
-          writePendingRaw(key, entry),
-          updatePendingIndex(projectId, sourceThreadId, ledgerKey, true),
-        ]);
-        if (writeRes.status === "rejected" || indexRes.status === "rejected") {
-          if (!existing && writeRes.status === "fulfilled") {
-            await writePendingRaw(key, null).catch(() => {});
-          }
-          if (writeRes.status === "rejected" && indexRes.status === "fulfilled") {
-            await updatePendingIndex(projectId, sourceThreadId, ledgerKey, false).catch(() => {});
-          }
-          throw writeRes.status === "rejected"
-            ? writeRes.reason
-            : (indexRes as PromiseRejectedResult).reason;
-        }
-      });
-    },
-    savePending(projectId, sourceThreadId, entry, ledgerKey) {
-      const key = pendingKey(projectId, sourceThreadId, ledgerKey);
-      return serializeJournal(key, async () => {
-        await writePendingRaw(key, entry);
-        await updatePendingIndex(projectId, sourceThreadId, ledgerKey, entry !== null);
-      });
-    },
-    clearPendingIfMatches(projectId, sourceThreadId, ledgerKey, requestId) {
-      const key = pendingKey(projectId, sourceThreadId, ledgerKey);
-      return serializeJournal(key, async () => {
-        const existing = await readPendingRaw(key, ledgerKey);
-        if (existing?.requestId !== requestId) return false;
-        await writePendingRaw(key, null);
-        await updatePendingIndex(projectId, sourceThreadId, ledgerKey, false);
-        return true;
-      });
-    },
+    requests: sideRequests(),
   };
 }
 
@@ -504,12 +272,11 @@ export type SidePaneSnapshot = {
   canSend: boolean;
   canCreateExecutable: boolean;
   sendDisabledReason: string;
-  journalBlocked: boolean;
   recoveryPhase: SideRecoveryPhase;
   recoveryMessage: string;
   dismissibleRequestId?: string;
-  pendingEntry: SidePendingJournalEntry | null;
-  pendingEntries: SidePendingJournalEntry[];
+  pendingEntry: PendingSideRequest | null;
+  pendingEntries: PendingSideRequest[];
   error: string;
 };
 
@@ -540,7 +307,7 @@ type SnapshotThread = {
   };
 };
 
-function readTurnsFromBridge(bridge: SessionBridge): {
+function readTurnsFromBridge(bridge: SessionProjection): {
   turns: TimelineTurn[];
   policy: SideActivePolicy;
   snapshotId: string;
@@ -564,15 +331,7 @@ function readTurnsFromBridge(bridge: SessionBridge): {
   }
 }
 
-/**
- * Side-chat 独立控制器（R2 全部 7 项审查整改版）：
- * - [P1-2] 账本读失败严格标记 `journalBlocked` 禁发，且 `new:start` / `v2:create` / `send:<id>` / `close:<id>` 分键防覆盖；
- * - [P1-3] 草稿版本号共享持久化于 `SideChatStore`，跨重挂载条件清理且绝不误删新编辑；
- * - [P1-4] 按操作 ID 维护与释放忙态，切线程绝不卡死；V2 迟到成功仅在当前选择代次切换视图；
- * - [P1-7a] `close` 未确认 `cleanupConfirmed === true` 前保留原 `requestId`，重试复用同 ID 杜绝 Host `COMMAND_CONFLICT`；
- * - [P1-7b] V2 创建与关闭结果先落跨面板 `SideParentOwner`、再清理精确 `ledgerKey`，卸载面板绝不丢失运行中的 V2 任务；
- * - [P1-7c] `serviceGeneration` 支持外部响应式同步，旧代调用被传输层严格拦截。
- */
+/** 视图负责草稿和选择，订阅与请求恢复由 client-ts 处理。 */
 export class SideChatController {
   private readonly host: ShellHostAdapter;
   private readonly projectId: string;
@@ -585,7 +344,7 @@ export class SideChatController {
   private readonly onSelectionChange?: (selection: SideSelectionState) => void;
   private readonly onExecutableThreadsChange?: (threads: SideExecutableThreadEntry[]) => void;
   private readonly onChange: (state: SidePaneSnapshot) => void;
-  private readonly bridge = new SessionBridge();
+  private readonly bridge = new SessionProjection();
   private state: SidePaneSnapshot;
   private activeWatch?: OpenSessionResult["identity"];
   private unsubscribeWatch?: () => void;
@@ -598,8 +357,7 @@ export class SideChatController {
   private draftEditSeq = 0;
   private disposed = false;
   private currentDraftRevision = 0;
-  private readonly pendingByLedger = new Map<string, SidePendingJournalEntry>();
-  private readonly unreadableLedgers = new Set<string>();
+  private readonly requests: Map<string, PendingSideRequest>;
   private readonly activeSendOps = new Map<string, { targetKey: string }>();
   private activeCreate?: SideSlot;
 
@@ -611,6 +369,7 @@ export class SideChatController {
     this.serviceGeneration = options.serviceGeneration;
     this.sourceThreadId = options.sourceThreadId;
     this.store = options.store;
+    this.requests = this.store.requests(this.projectId, this.sourceThreadId);
     this.owner =
       options.owner ??
       createSideParentOwner({
@@ -654,7 +413,6 @@ export class SideChatController {
       canSend: false,
       canCreateExecutable: false,
       sendDisabledReason: "",
-      journalBlocked: false,
       recoveryPhase: "idle",
       recoveryMessage: "",
       pendingEntry: null,
@@ -715,41 +473,6 @@ export class SideChatController {
     return { canSideRead, canSideSubmit };
   }
 
-  private relevantLedgerKeys(activeSideId: string): string[] {
-    if (!activeSideId) {
-      return [SIDE_LEDGER_NEW_START, SIDE_LEDGER_V2_CREATE];
-    }
-    return [
-      sideLedgerKeyForSend(activeSideId),
-      sideLedgerKeyForClose(activeSideId),
-      SIDE_LEDGER_V2_CREATE,
-    ];
-  }
-
-  private primaryPendingFor(activeSideId: string): {
-    primary: SidePendingJournalEntry | null;
-    all: SidePendingJournalEntry[];
-  } {
-    const keys = this.relevantLedgerKeys(activeSideId);
-    const seen = new Set<string>();
-    const all: SidePendingJournalEntry[] = [];
-    for (const key of keys) {
-      const entry = this.pendingByLedger.get(key);
-      if (entry) {
-        all.push(entry);
-        seen.add(key);
-      }
-    }
-    // 保留所有尚未结算的其它未决账本（例如 V2 关闭确认后遗留的 send:<v2Id>），确保始终可见且可独立查询原 UUID！
-    const extras: SidePendingJournalEntry[] = [];
-    for (const [key, entry] of this.pendingByLedger) {
-      if (!seen.has(key)) extras.push(entry);
-    }
-    extras.sort((a, b) => a.createdAt - b.createdAt || a.ledgerKey.localeCompare(b.ledgerKey));
-    for (const entry of extras) all.push(entry);
-    return { primary: all[0] ?? null, all };
-  }
-
   private selectionMatchesOrigin(
     method: SideRecoverMethod,
     origin?: SideSelectionState,
@@ -776,10 +499,10 @@ export class SideChatController {
     return { projectId: this.projectId, parentThreadId: this.sourceThreadId };
   }
 
-  // 面板重挂后只从未决账本投影创建槽，不读取可能已被修改的草稿，也不重发创建。
+  // 面板重挂后只从未决请求投影创建槽，不读取可能已被修改的草稿，也不重发创建。
   private get createSlot(): SideSlot | undefined {
     if (this.activeCreate) return this.activeCreate;
-    const entry = this.pendingByLedger.get(SIDE_LEDGER_V2_CREATE);
+    const entry = this.requests.get(SIDE_CREATE);
     if (!entry) return;
     return {
       ...this.createOwner,
@@ -794,22 +517,19 @@ export class SideChatController {
 
   private withDerivedState(next: SidePaneSnapshot): SidePaneSnapshot {
     const { canSideRead, canSideSubmit } = this.getCapabilities();
-    const journalBlocked = this.unreadableLedgers.size > 0;
-    const { primary, all } = this.primaryPendingFor(next.activeSideId);
+    const { primary, all } = pendingFor(this.requests, next.activeSideId);
     const sending = this.hasActiveSendFor(next.activeSideId);
-    const activeSendLedger = next.activeSideId
-      ? sideLedgerKeyForSend(next.activeSideId)
-      : SIDE_LEDGER_NEW_START;
-    const activeCloseLedger = next.activeSideId ? sideLedgerKeyForClose(next.activeSideId) : "";
+    const sendKey = next.activeSideId
+      ? sideKeyForSend(next.activeSideId)
+      : SIDE_START;
+    const closeKey = next.activeSideId ? sideKeyForClose(next.activeSideId) : "";
     const blockedByPending =
-      this.pendingByLedger.has(activeSendLedger) ||
-      (activeCloseLedger !== "" && this.pendingByLedger.has(activeCloseLedger));
+      this.requests.has(sendKey) ||
+      (closeKey !== "" && this.requests.has(closeKey));
 
     let reason = "";
     if (!canSideRead || !canSideSubmit) {
       reason = "Side chat requires manage and submit permissions on Host";
-    } else if (journalBlocked) {
-      reason = "Side-chat journal unreadable; submissions blocked until storage recovers";
     } else if (next.switching) {
       reason = "Switching side discussion…";
     } else if (sending) {
@@ -829,7 +549,6 @@ export class SideChatController {
       next.sideExecutableV2 &&
       canSideRead &&
       canSideSubmit &&
-      !journalBlocked &&
       !next.switching &&
       !(createSlot && awaitingCreation(createSlot));
 
@@ -839,7 +558,6 @@ export class SideChatController {
       dismissibleRequestId: next.recoveryPhase === "unconfirmed" &&
         next.dismissibleRequestId === primary?.requestId && primary?.draftTargetKey === next.activeSideId &&
         !sending ? next.dismissibleRequestId : undefined,
-      journalBlocked,
       pendingEntry: primary,
       pendingEntries: all,
       canSend,
@@ -870,94 +588,9 @@ export class SideChatController {
     };
   }
 
-  private async loadLedgersForView(activeSideId: string, epoch: number): Promise<boolean> {
-    const initialKeySet = new Set<string>(this.relevantLedgerKeys(activeSideId));
-    for (const existingKey of this.pendingByLedger.keys()) {
-      initialKeySet.add(existingKey);
-    }
-    const readKeys = (keys: string[]) =>
-      Promise.all(
-        keys.map(async (ledgerKey) => {
-          try {
-            const entry = await this.store.loadPending(this.projectId, this.sourceThreadId, ledgerKey);
-            return { ledgerKey, ok: true as const, entry };
-          } catch (error) {
-            return {
-              ledgerKey,
-              ok: false as const,
-              error: error instanceof Error ? error.message : String(error),
-            };
-          }
-        }),
-      );
-
-    let readFailed = false;
-    let firstError = "";
-    const initialKeys = [...initialKeySet];
-    const [initialResults, indexResult] = await Promise.all([
-      readKeys(initialKeys),
-      this.store.listPendingKeys
-        ? this.store
-            .listPendingKeys(this.projectId, this.sourceThreadId)
-            .then((keys) => ({ ok: true as const, keys }))
-            .catch((error) => ({
-              ok: false as const,
-              error: error instanceof Error ? error.message : String(error),
-            }))
-        : Promise.resolve({ ok: true as const, keys: [] as string[] }),
-    ]);
-    if (this.disposed || epoch !== this.selectionEpoch) return false;
-
-    const allResults = [...initialResults];
-    if (indexResult.ok) {
-      this.unreadableLedgers.delete("__index__");
-      const extraKeys = indexResult.keys.filter((k) => !initialKeySet.has(k));
-      if (extraKeys.length > 0) {
-        const extraResults = await readKeys(extraKeys);
-        if (this.disposed || epoch !== this.selectionEpoch) return false;
-        allResults.push(...extraResults);
-      }
-    } else {
-      this.unreadableLedgers.add("__index__");
-      readFailed = true;
-      firstError ||= indexResult.error;
-    }
-
-    for (const result of allResults) {
-      if (result.ok) {
-        this.unreadableLedgers.delete(result.ledgerKey);
-        if (result.entry) this.pendingByLedger.set(result.ledgerKey, result.entry);
-        else this.pendingByLedger.delete(result.ledgerKey);
-      } else {
-        // 读失败严格 fail-closed：锁定该账本键，严禁把未读出的记录当作 null 覆盖！
-        this.unreadableLedgers.add(result.ledgerKey);
-        readFailed = true;
-        firstError ||= result.error;
-      }
-    }
-    if (readFailed) {
-      this.emit({
-        error: tr("Could not read side-chat journal: {0}", firstError),
-      });
-      return false;
-    }
-    return true;
-  }
-
-  private async clearLedgerAfterSettle(ledgerKey: string, requestId: string): Promise<void> {
-    try {
-      await this.store.clearPendingIfMatches(
-        this.projectId,
-        this.sourceThreadId,
-        ledgerKey,
-        requestId,
-      );
-      if (this.pendingByLedger.get(ledgerKey)?.requestId === requestId) {
-        this.pendingByLedger.delete(ledgerKey);
-      }
-    } catch {
-      // 存储清理失败时保留内存记录，防误重发。
-    }
+  private settle(key: string, requestId: string) {
+    if (this.requests.get(key)?.requestId !== requestId) return false;
+    return this.requests.delete(key);
   }
 
   private async applyConditionalDraftClear(
@@ -1009,7 +642,7 @@ export class SideChatController {
       }
       this.emit({
         dismissibleRequestId: undefined,
-        ...(this.activeCreate && this.pendingByLedger.has(SIDE_LEDGER_V2_CREATE)
+        ...(this.activeCreate && this.requests.has(SIDE_CREATE)
           ? { recoveryPhase: "unconfirmed" as const, recoveryMessage: "Executable side-chat create unconfirmed; original requestId preserved." }
           : {}),
         watchState: this.state.activeSideId ? "stale" : "idle",
@@ -1023,23 +656,20 @@ export class SideChatController {
 
     const initialKey = this.state.activeSideId;
     const editSeqAtLoad = this.draftEditSeq;
-    const [draftRecord, ledgersOk] = await Promise.all([
-      this.store.loadDraftEntry(this.projectId, this.sourceThreadId, initialKey),
-      this.loadLedgersForView(initialKey, epoch),
-    ]);
+    const draftRecord = await this.store.loadDraftEntry(this.projectId, this.sourceThreadId, initialKey);
     if (this.disposed || epoch !== this.selectionEpoch) return;
     const draftUntouched = this.draftEditSeq === editSeqAtLoad;
     if (draftUntouched) {
       this.currentDraftRevision = draftRecord.revision;
     }
 
-    const { primary } = this.primaryPendingFor(initialKey);
+    const { primary } = pendingFor(this.requests, initialKey);
     this.emit({
       ...(draftUntouched ? { draft: draftRecord.text } : {}),
       ...(primary
         ? {
             recoveryPhase: "unconfirmed" as const,
-            recoveryMessage: "Pending side-chat journal entry found; verifying outcome…",
+            recoveryMessage: "Pending side-chat request found; verifying outcome…",
           }
         : {}),
     });
@@ -1047,8 +677,8 @@ export class SideChatController {
     await this.refreshCapabilities(this.serviceGeneration);
     if (this.disposed || epoch !== this.selectionEpoch) return;
 
-    if (ledgersOk && primary) {
-      await this.recoverPending(primary.ledgerKey);
+    if (primary) {
+      await this.recoverPending(primary.key);
       if (this.disposed || epoch !== this.selectionEpoch) return;
     }
 
@@ -1067,11 +697,10 @@ export class SideChatController {
     const epoch = ++this.selectionEpoch;
     await this.refreshCapabilities();
     if (this.disposed || epoch !== this.selectionEpoch) return;
-    const ledgersOk = await this.loadLedgersForView(this.state.activeSideId, epoch);
     if (this.disposed || epoch !== this.selectionEpoch) return;
-    const { primary } = this.primaryPendingFor(this.state.activeSideId);
-    if (ledgersOk && primary) {
-      await this.recoverPending(primary.ledgerKey);
+    const { primary } = pendingFor(this.requests, this.state.activeSideId);
+    if (primary) {
+      await this.recoverPending(primary.key);
       if (this.disposed || epoch !== this.selectionEpoch) return;
     }
     if (this.state.activeSideId) {
@@ -1126,6 +755,10 @@ export class SideChatController {
       );
       if (this.disposed || epoch !== this.listEpoch) return;
       const rows = Array.isArray(page?.data) ? page.data : [];
+      for (const row of rows) {
+        if (row.conversation?.policy?.kind === "sideExecutableV2")
+          this.owner.registerExecutableThread(row.id);
+      }
       this.emit({ discussions: rows, busy: false });
       if (this.state.selectionMode === "auto" && !this.state.activeSideId && rows.length > 0) {
         await this.selectSideThread(rows[0].id);
@@ -1133,7 +766,7 @@ export class SideChatController {
         this.state.activeSideId &&
         (this.state.watchState !== "fresh" || this.state.activePolicy === "unknown")
       ) {
-        // 首次 watch 失败或订阅陈旧时，刷新/重试需重建当前活动旁聊的 session.watch，且不覆盖待核查的 UNKNOWN 账本。
+        // 首次 watch 失败或订阅陈旧时，刷新/重试需重建当前活动旁聊的 session.watch，且不覆盖待核查的请求。
         await this.watchSideThread(this.state.activeSideId);
       }
     } catch (error) {
@@ -1204,23 +837,20 @@ export class SideChatController {
     await this.unwatchActive();
     if (this.disposed || epoch !== this.selectionEpoch) return;
 
-    const [draftRecord, ledgersOk] = await Promise.all([
-      this.store.loadDraftEntry(this.projectId, this.sourceThreadId, ""),
-      this.loadLedgersForView("", epoch),
-    ]);
+    const draftRecord = await this.store.loadDraftEntry(this.projectId, this.sourceThreadId, "");
     if (this.disposed || epoch !== this.selectionEpoch) return;
     const draftUntouched = this.draftEditSeq === editSeqAtLoad;
     if (draftUntouched) {
       this.currentDraftRevision = draftRecord.revision;
     }
-    const { primary } = this.primaryPendingFor("");
+    const { primary } = pendingFor(this.requests, "");
     this.emit({
       switching: false,
       ...(draftUntouched ? { draft: draftRecord.text } : {}),
-      ...(ledgersOk && primary
+      ...(primary
         ? {
             recoveryPhase: "unconfirmed" as const,
-            recoveryMessage: "Pending side-chat journal entry found; verify before sending.",
+            recoveryMessage: "Pending side-chat request found; verify before sending.",
           }
         : {}),
     });
@@ -1265,23 +895,20 @@ export class SideChatController {
     await this.unwatchActive();
     if (this.disposed || epoch !== this.selectionEpoch) return;
 
-    const [draftRecord, ledgersOk] = await Promise.all([
-      this.store.loadDraftEntry(this.projectId, this.sourceThreadId, sideThreadId),
-      this.loadLedgersForView(sideThreadId, epoch),
-    ]);
+    const draftRecord = await this.store.loadDraftEntry(this.projectId, this.sourceThreadId, sideThreadId);
     if (this.disposed || epoch !== this.selectionEpoch) return;
-    // 若加载草稿/账本期间用户已经输入新内容，绝不用旧快照覆盖界面输入！
+    // 若加载草稿/请求期间用户已经输入新内容，绝不用旧快照覆盖界面输入！
     const draftUntouched = this.draftEditSeq === editSeqAtLoad;
     if (draftUntouched) {
       this.currentDraftRevision = draftRecord.revision;
     }
-    const { primary } = this.primaryPendingFor(sideThreadId);
+    const { primary } = pendingFor(this.requests, sideThreadId);
     this.emit({
       ...(draftUntouched ? { draft: draftRecord.text } : {}),
-      ...(ledgersOk && primary
+      ...(primary
         ? {
             recoveryPhase: "unconfirmed" as const,
-            recoveryMessage: "Pending side-chat journal entry found; verify before resending.",
+            recoveryMessage: "Pending side-chat request found; verify before resending.",
           }
         : {}),
     });
@@ -1491,22 +1118,14 @@ export class SideChatController {
   async sendQuestion(): Promise<void> {
     if (!this.host.sideCommand || this.disposed) return;
     const targetSideId = this.state.activeSideId;
-    const ledgerKey = targetSideId ? sideLedgerKeyForSend(targetSideId) : SIDE_LEDGER_NEW_START;
+    const key = targetSideId ? sideKeyForSend(targetSideId) : SIDE_START;
     if (
       !this.state.draft.trim() ||
       this.state.switching ||
       this.hasActiveSendFor(targetSideId) ||
-      this.pendingByLedger.has(ledgerKey) ||
-      (targetSideId && this.pendingByLedger.has(sideLedgerKeyForClose(targetSideId)))
+      this.requests.has(key) ||
+      (targetSideId && this.requests.has(sideKeyForClose(targetSideId)))
     ) {
-      return;
-    }
-
-    // 读账本失败时严格 fail-closed，绝不覆盖磁盘未知未决记录。
-    if (this.unreadableLedgers.size > 0) {
-      this.emit({
-        error: "Side-chat journal unreadable; submissions blocked until storage recovers",
-      });
       return;
     }
 
@@ -1585,43 +1204,19 @@ export class SideChatController {
         return;
       }
 
-      const journalEntry: SidePendingJournalEntry = {
+      const pendingRequest: PendingSideRequest = {
         requestId,
         method: targetSideId ? "areal/turn/start" : "areal/side/start",
         sourceThreadId: this.sourceThreadId,
         ...(targetSideId ? { threadId: targetSideId } : {}),
-        ledgerKey,
+        key,
         draftTargetKey: targetSideId,
         draftRevision: sendDraftRevision,
         originSelection: targetSideId ? { mode: "thread", sideId: targetSideId } : { mode: "new" },
         createdAt: Date.now(),
       };
-      try {
-        await this.store.claimPending(this.projectId, this.sourceThreadId, ledgerKey, journalEntry);
-      } catch (error) {
-        this.unreadableLedgers.add(ledgerKey);
-        if (!this.disposed) {
-          this.emit({
-            error: tr("Could not persist side-chat journal: {0}", error instanceof Error ? error.message : String(error)),
-          });
-        }
-        return;
-      }
-
-      if (
-        this.disposed ||
-        sendEpoch !== this.selectionEpoch ||
-        genEpoch !== this.generationEpoch ||
-        this.serviceGeneration !== pinnedGeneration
-      ) {
-        await this.clearLedgerAfterSettle(ledgerKey, requestId);
-        if (!this.disposed && (genEpoch !== this.generationEpoch || this.serviceGeneration !== pinnedGeneration)) {
-          this.emit({ error: "Project service generation changed; resyncing side-chat state" });
-        }
-        return;
-      }
-
-      this.pendingByLedger.set(ledgerKey, journalEntry);
+      if (this.requests.has(key)) return;
+      this.requests.set(key, pendingRequest);
       this.emit();
 
       if (!targetSideId) {
@@ -1629,7 +1224,7 @@ export class SideChatController {
           const result = await this.host.sideCommand<SideStartResult>(
             this.sideParams(sideRequest, pinnedGeneration),
           );
-          if (!result?.threadId) {
+          if (!result?.threadId || (result.requestId && result.requestId !== requestId)) {
             if (!this.disposed && sendEpoch === this.selectionEpoch) {
               this.emit({
                 recoveryPhase: "unconfirmed",
@@ -1639,7 +1234,7 @@ export class SideChatController {
             }
             return;
           }
-          await this.clearLedgerAfterSettle(ledgerKey, requestId);
+          if (!this.settle(key, requestId)) return;
           await this.applyConditionalDraftClear("", sendDraftRevision);
           if (this.disposed) return;
           if (sendEpoch !== this.selectionEpoch) {
@@ -1670,7 +1265,7 @@ export class SideChatController {
           if (!this.disposed) await this.refreshDiscussions();
         } catch (error) {
           if (isNotDispatchedError(error) || settledReceiptError(error, requestId)) {
-            await this.clearLedgerAfterSettle(ledgerKey, requestId);
+            this.settle(key, requestId);
             if (!this.disposed && sendEpoch === this.selectionEpoch) {
               this.emit({
                 recoveryPhase: "idle",
@@ -1692,10 +1287,10 @@ export class SideChatController {
         return;
       }
 
-      // 追问 send（独立 ledgerKey = send:<targetSideId>，严格沿用发起时代际 pinnedGeneration）
+      // 追问 send（独立 key = send:<targetSideId>，严格沿用发起时代际 pinnedGeneration）
       try {
         await this.host.sideCommand(this.sideParams(sideRequest, pinnedGeneration));
-        await this.clearLedgerAfterSettle(ledgerKey, requestId);
+        if (!this.settle(key, requestId)) return;
         await this.applyConditionalDraftClear(targetSideId, sendDraftRevision);
         if (!this.disposed && sendEpoch === this.selectionEpoch) {
           this.emit({
@@ -1705,7 +1300,7 @@ export class SideChatController {
         }
       } catch (error) {
         if (isNotDispatchedError(error) || settledReceiptError(error, requestId)) {
-          await this.clearLedgerAfterSettle(ledgerKey, requestId);
+          this.settle(key, requestId);
           if (!this.disposed && sendEpoch === this.selectionEpoch) {
             this.emit({
               recoveryPhase: "idle",
@@ -1735,23 +1330,13 @@ export class SideChatController {
     const entry = this.state.pendingEntry;
     if (this.disposed || !entry || entry.requestId !== requestId ||
         this.state.dismissibleRequestId !== requestId) return;
-    const epoch = this.selectionEpoch;
-    this.emit({ recoveryPhase: "recovering" });
-    const cleared = await this.store.clearPendingIfMatches(
-      this.projectId, this.sourceThreadId, entry.ledgerKey, requestId,
-    ).catch(() => false);
-    if (this.disposed || this.pendingByLedger.get(entry.ledgerKey)?.requestId !== requestId) return;
-    if (!cleared) {
-      if (epoch === this.selectionEpoch) this.emit({ recoveryPhase: "failed", recoveryMessage: "STORAGE_FAILED" });
-      return;
-    }
-    this.pendingByLedger.delete(entry.ledgerKey);
-    this.emit(epoch === this.selectionEpoch ? { recoveryPhase: "idle", recoveryMessage: "", error: "" } : {});
+    if (this.settle(entry.key, requestId))
+      this.emit({ recoveryPhase: "idle", recoveryMessage: "", error: "" });
   }
 
-  async recoverPending(targetLedgerKey?: string): Promise<void> {
-    const entry = targetLedgerKey
-      ? this.pendingByLedger.get(targetLedgerKey)
+  async recoverPending(targetKey?: string): Promise<void> {
+    const entry = targetKey
+      ? this.requests.get(targetKey)
       : this.state.pendingEntry;
     if (!entry || !this.host.sideCommand || this.disposed || this.activeSendOps.has(entry.requestId)) return;
     const { canSideRead } = this.getCapabilities();
@@ -1775,7 +1360,7 @@ export class SideChatController {
     const genEpoch = this.generationEpoch;
     if (entry.method === "areal/side/close") {
       if (!entry.threadId || entry.sourceThreadId !== this.sourceThreadId ||
-          entry.ledgerKey !== sideLedgerKeyForClose(entry.threadId)) return;
+          entry.key !== sideKeyForClose(entry.threadId)) return;
       const owner = this.closeOwner(entry.threadId);
       if (owner?.closeRequestId && owner.closeRequestId !== entry.requestId) return;
       if (owner && !owner.closeRequestId) {
@@ -1784,10 +1369,10 @@ export class SideChatController {
     }
     const recoverEpoch = this.selectionEpoch;
     const pinnedGeneration = this.serviceGeneration;
-    const ledgerKey = entry.ledgerKey;
+    const key = entry.key;
     this.emit({
       recoveryPhase: "recovering",
-      recoveryMessage: tr("Recovering journal entry {0}…", entry.requestId.slice(0, 8)),
+      recoveryMessage: tr("Recovering request {0}…", entry.requestId.slice(0, 8)),
       error: "",
     });
     try {
@@ -1808,11 +1393,13 @@ export class SideChatController {
         return this.settleExecutableClose(entry, genEpoch, recoverEpoch, result);
       }
       const creating = entry.method === "areal/side/create";
-      if (this.pendingByLedger.get(ledgerKey)?.requestId !== entry.requestId) return;
+      if (this.requests.get(key)?.requestId !== entry.requestId) return;
       const createOutcome = creating
         ? resolveExecutableCreate(this.createOwner, this.createSlot, result)
         : undefined;
-      if (!result?.confirmed || (creating && !createOutcome)) {
+      if (genEpoch !== this.generationEpoch) return;
+      const resolution = recoverSideRequest(entry, result);
+      if (resolution === "unknown" || (creating && !createOutcome)) {
         if (!this.disposed && recoverEpoch === this.selectionEpoch) {
           // 未查到回执不代表请求不会迟到。仅用户可放弃本次发送的跟踪，不重放或清空草稿。
           const dismissible = result?.confirmed === false &&
@@ -1824,17 +1411,14 @@ export class SideChatController {
             dismissibleRequestId: dismissible ? entry.requestId : undefined,
             recoveryMessage: dismissible
               ? "The original request may still succeed. Dismissing keeps your draft and does not resend it."
-              : "Journal outcome still unconfirmed; will not resend.",
+              : "Request outcome still unconfirmed; will not resend.",
           });
         }
         return;
       }
 
-      const failed = creating
-        ? createOutcome?.kind === "failed"
-        : result.status === "failed" || result.accepted === false;
-      if (failed) {
-        await this.clearLedgerAfterSettle(ledgerKey, entry.requestId);
+      if (resolution === "failed") {
+        this.settle(key, entry.requestId);
         if (!this.disposed && recoverEpoch === this.selectionEpoch) {
           this.emit({
             recoveryPhase: "failed",
@@ -1845,7 +1429,7 @@ export class SideChatController {
       }
 
       if (entry.method === "areal/turn/start") {
-        await this.clearLedgerAfterSettle(ledgerKey, entry.requestId);
+        this.settle(key, entry.requestId);
         await this.applyConditionalDraftClear(entry.draftTargetKey, entry.draftRevision);
         if (!this.disposed && recoverEpoch === this.selectionEpoch) {
           this.emit({
@@ -1864,7 +1448,7 @@ export class SideChatController {
         if (createOutcome?.kind === "watching") {
           this.owner.registerExecutableThread(childId);
         }
-        await this.clearLedgerAfterSettle(ledgerKey, entry.requestId);
+        this.settle(key, entry.requestId);
         await this.applyConditionalDraftClear(entry.draftTargetKey, entry.draftRevision);
         if (this.disposed || recoverEpoch !== this.selectionEpoch) return;
 
@@ -1906,11 +1490,11 @@ export class SideChatController {
         await this.watchSideThreadForEpoch(childId, nextEpoch);
         if (!this.disposed) await this.refreshDiscussions();
       } else {
-        await this.clearLedgerAfterSettle(ledgerKey, entry.requestId);
+        this.settle(key, entry.requestId);
         if (!this.disposed && recoverEpoch === this.selectionEpoch) {
           this.emit({
             recoveryPhase: "recovered",
-            recoveryMessage: "Journal entry settled.",
+            recoveryMessage: "Request settled.",
           });
         }
       }
@@ -1930,19 +1514,13 @@ export class SideChatController {
 
   /**
    * 仅在 Host 明确宣告当前代际 `sideExecutableV2 === true` 时允许创建可执行 Side Chat：
-   * - 使用独立账本键 `v2:create`（绝不覆盖 `new:start`）；
-   * - 创建结果无条件先写入跨面板 `SideParentOwner` 再清账，即使面板卸载也不丢失运行中的 V2；
+   * - 使用独立请求键 `v2:create`（绝不覆盖 `new:start`）；
+   * - 创建结果无条件先写入跨面板 `SideParentOwner` 再释放请求，即使面板卸载也不丢失运行中的 V2；
    * - 仅当当前选择代次未变时才切换视图，绝不打断用户已切走的其它讨论输入。
    */
   async createExecutableSide(): Promise<void> {
     if (!this.state.sideExecutableV2) {
       this.emit({ error: "Executable side-chat unavailable (sideExecutableV2 disabled)" });
-      return;
-    }
-    if (this.unreadableLedgers.size > 0) {
-      this.emit({
-        error: "Side-chat journal unreadable; executable creation blocked until storage recovers",
-      });
       return;
     }
     const { canSideRead, canSideSubmit } = this.getCapabilities();
@@ -2006,45 +1584,18 @@ export class SideChatController {
         return;
       }
 
-      const journalEntry: SidePendingJournalEntry = {
+      const pendingRequest: PendingSideRequest = {
         requestId,
         method: "areal/side/create",
         sourceThreadId: this.sourceThreadId,
-        ledgerKey: SIDE_LEDGER_V2_CREATE,
+        key: SIDE_CREATE,
         draftTargetKey,
         draftRevision: sendDraftRevision,
         originSelection,
         createdAt: slot.createdAt,
       };
-      try {
-        await this.store.claimPending(
-          this.projectId,
-          this.sourceThreadId,
-          SIDE_LEDGER_V2_CREATE,
-          journalEntry,
-        );
-      } catch (error) {
-        this.unreadableLedgers.add(SIDE_LEDGER_V2_CREATE);
-        if (!this.disposed) {
-          this.emit({
-            error: tr("Could not persist executable side journal: {0}", error instanceof Error ? error.message : String(error)),
-          });
-        }
-        return;
-      }
-      if (
-        this.disposed ||
-        sendEpoch !== this.selectionEpoch ||
-        genEpoch !== this.generationEpoch ||
-        this.serviceGeneration !== pinnedGeneration
-      ) {
-        await this.clearLedgerAfterSettle(SIDE_LEDGER_V2_CREATE, requestId);
-        if (!this.disposed && (genEpoch !== this.generationEpoch || this.serviceGeneration !== pinnedGeneration)) {
-          this.emit({ error: "Project service generation changed; executable creation aborted" });
-        }
-        return;
-      }
-      this.pendingByLedger.set(SIDE_LEDGER_V2_CREATE, journalEntry);
+      if (this.requests.has(SIDE_CREATE)) return;
+      this.requests.set(SIDE_CREATE, pendingRequest);
       this.emit();
 
       let releaseWatch: (() => void) | undefined;
@@ -2053,7 +1604,7 @@ export class SideChatController {
           this.sideParams(createRequest, pinnedGeneration),
           release => { releaseWatch = release; },
         );
-        if (this.pendingByLedger.get(SIDE_LEDGER_V2_CREATE)?.requestId !== requestId) return;
+        if (this.requests.get(SIDE_CREATE)?.requestId !== requestId) return;
         const outcome = resolveExecutableCreate(this.createOwner, slot, result);
         if (outcome?.kind !== "watching") {
           if (!this.disposed && sendEpoch === this.selectionEpoch) {
@@ -2065,9 +1616,9 @@ export class SideChatController {
           }
           return;
         }
-        // 先无条件落到跨面板 owner 并清理 v2:create 账本（即使面板已卸载也绝不丢 V2 句柄）！
+        // 先无条件落到跨面板 owner 并清理 v2:create 请求（即使面板已卸载也绝不丢 V2 句柄）！
         this.owner.registerExecutableThread(outcome.childId);
-        await this.clearLedgerAfterSettle(SIDE_LEDGER_V2_CREATE, requestId);
+        this.settle(SIDE_CREATE, requestId);
         if (text) await this.applyConditionalDraftClear(draftTargetKey, sendDraftRevision);
 
         // 仅在仍处于发起创建时的同一选择代次时，才切换可见目标与草稿，绝不打断用户切走后的输入！
@@ -2094,7 +1645,7 @@ export class SideChatController {
         await this.watchSideThreadForEpoch(outcome.childId, nextEpoch);
       } catch (error) {
         if (isNotDispatchedError(error)) {
-          await this.clearLedgerAfterSettle(SIDE_LEDGER_V2_CREATE, requestId);
+          this.settle(SIDE_CREATE, requestId);
           if (!this.disposed && sendEpoch === this.selectionEpoch) {
             this.emit({
               recoveryPhase: "idle",
@@ -2126,18 +1677,18 @@ export class SideChatController {
   }
 
   private async settleExecutableClose(
-    entry: SidePendingJournalEntry,
+    entry: PendingSideRequest,
     genEpoch: number,
     recoverEpoch: number | undefined,
     result?: Partial<SideRecoverResult>,
     error?: unknown,
   ): Promise<void> {
-    const { threadId, ledgerKey, requestId } = entry;
-    if (!threadId || ledgerKey !== sideLedgerKeyForClose(threadId)) return;
+    const { threadId, key, requestId } = entry;
+    if (!threadId || key !== sideKeyForClose(threadId)) return;
     const current = () => {
       const owner = this.closeOwner(threadId);
       return genEpoch === this.generationEpoch &&
-        this.pendingByLedger.get(ledgerKey)?.requestId === requestId &&
+        this.requests.get(key)?.requestId === requestId &&
         (!owner || owner.closeRequestId === requestId);
     };
     if (!current()) return;
@@ -2150,7 +1701,7 @@ export class SideChatController {
       originalRequest: requestId,
       parentTarget: this.sourceThreadId,
       childTarget: threadId,
-      currentRecord: this.pendingByLedger.get(ledgerKey),
+      currentRecord: this.requests.get(key),
       receipt: result,
       definiteRejection: (!recovering && isNotDispatchedError(error)) ||
         (confirmed && (result?.status === "failed" || result?.accepted === false)),
@@ -2167,14 +1718,7 @@ export class SideChatController {
       });
     };
     if (decision === "keep") return keep(error);
-    try {
-      const cleared = await this.store.clearPendingIfMatches(this.projectId, this.sourceThreadId, ledgerKey, requestId);
-      // 另一个面板可能在清账期间接管同一子线程，不能用旧回执更新新 owner。
-      if (!cleared || !current()) return;
-    } catch (cause) {
-      return keep(cause);
-    }
-    this.pendingByLedger.delete(ledgerKey);
+    if (!this.settle(key, requestId)) return;
     if (decision === "fail") {
       this.owner.updateExecutableThread(threadId, { closing: false, closeRequestId: undefined });
       if (visible()) this.emit({
@@ -2196,10 +1740,10 @@ export class SideChatController {
 
   /**
    * 显式关闭可执行 V2 旁聊：
-   * - 使用独立账本键 `close:<threadId>`（绝不覆盖 `send:<threadId>`）；
-   * - 若已有 `close:<threadId>` 账本记录，绝不再重复提交 `close` 变更（避免 Host `RejectKnown` 返回 COMMAND_FAILED），
+   * - 使用独立请求键 `close:<threadId>`（绝不覆盖 `send:<threadId>`）；
+   * - 若已有 `close:<threadId>` 请求记录，绝不再重复提交 `close` 变更（避免 Host `RejectKnown` 返回 COMMAND_FAILED），
    *   而是直接以原 `requestId` 调用 `recover` 查询确认；
-   * - 仅在 `cleanupConfirmed === true` 时才清账并从跨面板 owner 移出，同时保留尚未结算的 `send:<threadId>` 恢复入口。
+   * - 仅在 `cleanupConfirmed === true` 时才释放请求并从跨面板 owner 移出，同时保留尚未结算的 `send:<threadId>` 恢复入口。
    */
   async closeExecutableSide(threadId: string): Promise<void> {
     if (!this.state.sideExecutableV2) {
@@ -2211,38 +1755,15 @@ export class SideChatController {
 
     const pinnedGeneration = this.serviceGeneration;
     const genEpoch = this.generationEpoch;
-    const ledgerKey = sideLedgerKeyForClose(threadId);
+    const key = sideKeyForClose(threadId);
     const ownerEntry = this.closeOwner(threadId);
     if (!ownerEntry) return;
-    let existingClose: SidePendingJournalEntry | null = null;
-    try {
-      existingClose = await this.store.loadPending(this.projectId, this.sourceThreadId, ledgerKey);
-      this.unreadableLedgers.delete(ledgerKey);
-    } catch (error) {
-      this.unreadableLedgers.add(ledgerKey);
-      if (!this.disposed) {
-        this.emit({
-          error: tr("Could not read executable close journal: {0}", error instanceof Error ? error.message : String(error)),
-        });
-      }
-      return;
-    }
-    if (this.disposed || genEpoch !== this.generationEpoch || this.serviceGeneration !== pinnedGeneration) {
-      return;
-    }
-
-    // 已有 close 账本时必须走 recover 查询原 requestId，绝不重复提交 close 变更！
-    const afterRead = this.closeOwner(threadId);
-    if (!afterRead || afterRead.closeRequestId !== ownerEntry.closeRequestId) return;
-    const inMemory = this.pendingByLedger.get(ledgerKey);
-    if (existingClose && inMemory && existingClose.requestId !== inMemory.requestId) return;
-    const knownPending = existingClose ?? inMemory;
+    const knownPending = this.requests.get(key);
     if (knownPending) {
       if (knownPending.method !== "areal/side/close" || knownPending.threadId !== threadId ||
-          knownPending.ledgerKey !== ledgerKey || knownPending.sourceThreadId !== this.sourceThreadId ||
+          knownPending.key !== key || knownPending.sourceThreadId !== this.sourceThreadId ||
           (ownerEntry.closeRequestId && ownerEntry.closeRequestId !== knownPending.requestId)) return;
-      this.pendingByLedger.set(ledgerKey, knownPending);
-      await this.recoverPending(ledgerKey);
+      await this.recoverPending(key);
       return;
     }
 
@@ -2264,41 +1785,20 @@ export class SideChatController {
       return;
     }
 
-    const journalEntry: SidePendingJournalEntry = {
+    const pendingRequest: PendingSideRequest = {
       requestId,
       method: "areal/side/close",
       sourceThreadId: this.sourceThreadId,
       threadId,
-      ledgerKey,
+      key,
       draftTargetKey: threadId,
       draftRevision: 0,
       createdAt: Date.now(),
     };
 
-    try {
-      await this.store.claimPending(this.projectId, this.sourceThreadId, ledgerKey, journalEntry);
-    } catch (error) {
-      this.unreadableLedgers.add(ledgerKey);
-      if (!this.disposed) {
-        this.emit({
-          error: tr("Could not persist executable close journal: {0}", error instanceof Error ? error.message : String(error)),
-        });
-      }
-      return;
-    }
-    const latest = this.closeOwner(threadId);
-    if (!latest || latest.closeRequestId !== ownerEntry.closeRequestId || this.disposed ||
-        genEpoch !== this.generationEpoch || this.serviceGeneration !== pinnedGeneration) {
-      if (!ownerEntry.closeRequestId) await this.clearLedgerAfterSettle(ledgerKey, requestId);
-      if (!this.disposed && (genEpoch !== this.generationEpoch || this.serviceGeneration !== pinnedGeneration)) {
-        this.emit({ error: "Project service generation changed; close aborted" });
-      }
-      return;
-    }
-
-    this.pendingByLedger.set(ledgerKey, journalEntry);
+    this.requests.set(key, pendingRequest);
     // 跨面板 owner 仍记得未决请求时，只补回原记录并查询，不能再次发送关闭命令。
-    if (ownerEntry.closeRequestId) return this.recoverPending(ledgerKey);
+    if (ownerEntry.closeRequestId) return this.recoverPending(key);
     this.owner.updateExecutableThread(threadId, { closing: true, closeRequestId: requestId });
     this.emit({ error: "" });
 
@@ -2306,9 +1806,9 @@ export class SideChatController {
       const result = await this.host.sideCommand<Partial<SideRecoverResult>>(
         this.sideParams(closeRequest, pinnedGeneration),
       );
-      return this.settleExecutableClose(journalEntry, genEpoch, undefined, result);
+      return this.settleExecutableClose(pendingRequest, genEpoch, undefined, result);
     } catch (error) {
-      return this.settleExecutableClose(journalEntry, genEpoch, undefined, undefined, error);
+      return this.settleExecutableClose(pendingRequest, genEpoch, undefined, undefined, error);
     }
   }
 

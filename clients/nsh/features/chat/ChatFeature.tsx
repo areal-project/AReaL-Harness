@@ -1123,10 +1123,7 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
   const restore = async () => {
     const seqAtStart = localMutationSeq;
-    const [saved] = await Promise.all([
-      props.store?.loadDraft(props.projectId, props.threadId),
-      workflow.hydrateLedger(),
-    ]);
+    const saved = await props.store?.loadDraft(props.projectId, props.threadId);
     if (!disposed && saved && localMutationSeq === seqAtStart) {
       workflow.setDraftRevision(Math.max(workflow.currentDraftRevision(), saved.revision));
       batch(() => {

@@ -96,12 +96,8 @@ const busyFix = createActiveComposerFixture({
 
 // 共享内存草稿存储，供跨重挂载粘贴块 ID 防碰撞与迟到发送清空旧稿 UI 回归测试使用。
 const probeDrafts = new Map<string, ThreadDraftPayload>();
-const probeLedgers = new Map<string, string>();
 const probeStore: ThreadPersistenceStore = {
-  loadLedger: (p, t) => probeLedgers.get(`${p}:${t}`) ?? null,
-  saveLedger: (p, t, json) => {
-    probeLedgers.set(`${p}:${t}`, json);
-  },
+  submissions: new Map(),
   loadDraft: (p, t) => probeDrafts.get(`${p}:${t}`) ?? null,
   saveDraft: (p, t, draft) => {
     probeDrafts.set(`${p}:${t}`, draft);

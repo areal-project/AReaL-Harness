@@ -24,9 +24,8 @@ fn wait<T>(f: impl Future<Output = T>) -> T {
         }
     }
 }
-fn invoke(b: &mut SessionBridge, v: &Value) -> Result<Value, String> {
+fn invoke(v: &Value) -> Result<Value, String> {
     let arg = |n: usize| v[n].as_str().expect("argument").to_string();
-    let num = |n: usize| v[n].as_u64().unwrap().try_into().unwrap();
     Ok(match v[0].as_str().unwrap() {
         "connectHost" => json!(wait(SessionBridge::connect_host())?),
         "confirmNativeParent" => json!(SessionBridge::confirm_native_parent(arg(1), arg(2))),
@@ -41,32 +40,6 @@ fn invoke(b: &mut SessionBridge, v: &Value) -> Result<Value, String> {
             arg(4),
             arg(5)
         ))?),
-        "installSession" => {
-            b.install_session(arg(1), arg(2), arg(3))?;
-            Value::Null
-        }
-        "installCommitRows" => {
-            b.install_commit_rows(num(1), arg(2))?;
-            Value::Null
-        }
-        "reconcileCommitRows" => {
-            b.reconcile_commit_rows(num(1), arg(2))?;
-            Value::Null
-        }
-        "applyStreamEvent" => json!(b.apply_stream_event(arg(1))?),
-        "applyEvent" => json!(b.apply_event(arg(1))?),
-        "applyHistoryPage" => json!(b.apply_history_page(arg(1))?),
-        "flushCommits" => json!(b.flush_commits(num(1))?),
-        "onTransportLost" => json!(b.on_transport_lost(arg(1))?),
-        "onConnected" => json!(b.on_connected()?),
-        "snapshotJson" => json!(b.snapshot_json()),
-        "freshness" => json!(b.freshness()),
-        "pendingUnknownCount" => json!(b.pending_unknown_count()),
-        "historyStateJson" => json!(b.history_state_json()),
-        "sanitizedDisplay" => json!(b.sanitized_display()),
-        "sendReceipt" => json!(b.send_receipt(arg(1), arg(2), arg(3), arg(4), arg(5))?),
-        "admitCommand" => json!(b.admit_command(arg(1))?),
-        "settleCommand" => json!(b.settle_command(arg(1))?),
         _ => return Err(format!("Unknown bridge operation {}", arg(0))),
     })
 }
@@ -90,14 +63,13 @@ fn main() {
         let dir = std::path::PathBuf::from(std::env::var_os(key).unwrap());
         assert!(dir.canonicalize().unwrap().starts_with(&home));
     }
-    let mut sessions = std::collections::HashMap::<u64, SessionBridge>::new();
     let mut output = std::fs::OpenOptions::new()
         .write(true)
         .open(home.join("results"))
         .unwrap();
     for line in std::io::stdin().lock().lines() {
-        let (id, request): (u64, Value) = serde_json::from_str(&line.unwrap()).unwrap();
-        let result = invoke(sessions.entry(id).or_default(), &request);
+        let (_, request): (u64, Value) = serde_json::from_str(&line.unwrap()).unwrap();
+        let result = invoke(&request);
         writeln!(output, "{}", json!(result)).unwrap();
     }
 }

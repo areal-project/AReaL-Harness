@@ -1,12 +1,14 @@
 import { expect, open, test } from "nsh/test";
-import { SessionBridge } from "areal-nsh-native";
+import { SessionProjection } from "../client-ts/src/session/projection.ts";
+import { ShellProjection, ThreadIndex } from "../client-ts/src/session/navigation.ts";
+import { decideCommand } from "../client-ts/src/session/receipts.ts";
 import { clampSidebarWidth, createThreadPersistenceStore } from "./app-shell/AppShell";
 import { ComposerController } from "./features/chat/composerState";
 import type { ReadingSnapshot } from "./features/chat/types";
 import { ExistingThreadWorkflow } from "./features/chat/workflows";
 import { createDeterministicTestAdapter } from "./transports/localHostTransport";
 
-test("renders AppShell split layout and chat view backed by Rust SessionBridge", async () => {
+test("renders AppShell split layout and chat view backed by SessionProjection", async () => {
   const app = await open("./verification/Demo.tsx");
   expect(app.texts()).toContain("AReaL Demo");
   expect(app.texts()).toContain("Thread: thread-stage0");
@@ -19,14 +21,14 @@ test("renders AppShell split layout and chat view backed by Rust SessionBridge",
 
 test("applies streaming patch and recovers UNKNOWN without duplicate resend or draft clobber", async () => {
   const adapter = createDeterministicTestAdapter({ dropFirstSend: true });
-  const workflow = new ExistingThreadWorkflow(adapter, "proj-1", "thread-1", new SessionBridge());
+  const workflow = new ExistingThreadWorkflow(adapter, "proj-1", "thread-1", new SessionProjection());
   let latest: ReadingSnapshot = workflow.readSnapshot();
   latest = await workflow.open((next) => {
     latest = next;
   });
   expect(latest.freshness).toBe("fresh");
 
-  // 1. 连续流式补丁通过 Rust SessionClientCore 合入投影。
+  // 1. 连续流式补丁通过 SessionProjection 合入投影。
   adapter.emitEvent({
     event: "session.updated",
     identity: {
@@ -49,7 +51,7 @@ test("applies streaming patch and recovers UNKNOWN without duplicate resend or d
               value: {
                 id: "item-0",
                 type: "agentMessage",
-                text: "Stage 0 streaming delta applied via Rust",
+                text: "Stage 0 streaming delta applied via client-ts",
               },
             },
           ],
@@ -57,7 +59,7 @@ test("applies streaming patch and recovers UNKNOWN without duplicate resend or d
       ],
     },
   });
-  expect(latest.turns[0].items[0].text).toBe("Stage 0 streaming delta applied via Rust");
+  expect(latest.turns[0].items[0].text).toBe("Stage 0 streaming delta applied via client-ts");
 
   // 2. 发送响应丢失 -> 转入 UNKNOWN，零自动重发。
   let draftCleared = false;
@@ -91,9 +93,9 @@ test("applies streaming patch and recovers UNKNOWN without duplicate resend or d
   workflow.dispose();
 });
 
-test("streams 200 conversationTextAppendV1 deltas to 64 KiB cleanly via Rust SessionBridge", async () => {
+test("streams 200 conversationTextAppendV1 deltas to 64 KiB cleanly via SessionProjection", async () => {
   const adapter = createDeterministicTestAdapter();
-  const workflow = new ExistingThreadWorkflow(adapter, "proj-stream", "thread-64k", new SessionBridge());
+  const workflow = new ExistingThreadWorkflow(adapter, "proj-stream", "thread-64k", new SessionProjection());
   let latest: ReadingSnapshot = workflow.readSnapshot();
   latest = await workflow.open((next) => {
     latest = next;
@@ -171,10 +173,10 @@ test("guards multi-line composer Enter/Esc priority during IME composition", () 
 });
 
 test("pending is not admission and stale find hits expire", () => {
-  const bridge = new SessionBridge();
-  const raw = JSON.stringify({ commandId: "r", admissionState: "pending" });
-  expect(JSON.parse(bridge.settleCommand(raw)).kind).toBe("continue");
-  expect(JSON.parse(bridge.admitCommand(raw)).kind).toBe("unconfirmed");
+  const bridge = new ThreadIndex();
+  const raw = { commandId: "r", admissionState: "pending" };
+  expect(decideCommand(raw, "settle").kind).toBe("continue");
+  expect(decideCommand(raw, "admit").kind).toBe("unconfirmed");
   const rows = (revision: number) => JSON.stringify([{ turnId: "v", itemId: "i", text: "😀中", revision }]);
   bridge.replaceFindRows("t", rows(1), true);
   const hit = JSON.parse(bridge.findInThread("中")).hits[0];
@@ -184,8 +186,8 @@ test("pending is not admission and stale find hits expire", () => {
   expect(bridge.isCurrentHit(hit.rowKey, hit.revision)).toBe(false);
 });
 
-test("projects shell snapshot and delta via Rust SessionBridge with stale generation protection", () => {
-  const bridge = new SessionBridge();
+test("projects shell snapshot and delta via ShellProjection with stale generation protection", () => {
+  const bridge = new ShellProjection();
   bridge.installShellSnapshot(
     JSON.stringify({
       connectionId: "conn-1",
@@ -241,8 +243,8 @@ test("projects shell snapshot and delta via Rust SessionBridge with stale genera
   expect(staleErr).toContain("stale or foreign shell stream identity");
 });
 
-test("handles 1,500-turn thread install and 200 textAppend deltas via the NSH Rust bridge within budget", () => {
-  const bridge = new SessionBridge();
+test("handles 1,500-turn thread install and 200 textAppend deltas via the NSH projection within budget", () => {
+  const bridge = new SessionProjection();
   const turns = Array.from({ length: 1500 }, (_, i) => ({
     id: `turn-${i}`,
     status: i === 1499 ? "inProgress" : "completed",
@@ -310,11 +312,11 @@ test("handles 1,500-turn thread install and 200 textAppend deltas via the NSH Ru
   expect(streamMs).toBeLessThan(200);
 });
 
-test("persists UNKNOWN ledger across thread switch/recreate and auto-resubscribes on sequence gap", async () => {
+test("retains pending UNKNOWN in the window across thread switches and auto-resubscribes on sequence gap", async () => {
   const store = createThreadPersistenceStore("test-recovery");
   const adapter = createDeterministicTestAdapter({ dropFirstSend: true });
 
-  // 1. 第一个 workflow 发送丢响应 -> 进入 UNKNOWN 并持久化账本。
+  // 1. 第一个 workflow 发送丢响应 -> 进入 UNKNOWN 并保留原请求。
   const wf1 = new ExistingThreadWorkflow(adapter, "proj-rec", "thread-rec", undefined, store);
   let latest: ReadingSnapshot = wf1.readSnapshot();
   latest = await wf1.open((next) => {
@@ -332,7 +334,7 @@ test("persists UNKNOWN ledger across thread switch/recreate and auto-resubscribe
   expect(latest.pendingUnknownCount).toBe(1);
   wf1.dispose();
 
-  // 2. 模拟切到其他线程再切回（或重启后新建全新 SessionBridge）：必须恢复原 UNKNOWN 并阻止重复发送。
+  // 2. 模拟切到其他线程再切回（重建 SessionProjection）：必须恢复原 UNKNOWN 并阻止重复发送。
   const wf2 = new ExistingThreadWorkflow(adapter, "proj-rec", "thread-rec", undefined, store);
   latest = await wf2.open((next) => {
     latest = next;
@@ -363,7 +365,7 @@ test("persists UNKNOWN ledger across thread switch/recreate and auto-resubscribe
   expect(draftCleared).toBe(true);
   expect(adapter.sendCount()).toBe(1);
 
-  // 3. 收到跳号事件 -> Rust 发出 ResubscribeSession -> workflow 自动重订恢复 fresh。
+  // 3. 收到跳号事件 -> 投影发出 ResubscribeSession -> workflow 自动重订恢复 fresh。
   adapter.emitEvent({
     event: "session.updated",
     identity: {
