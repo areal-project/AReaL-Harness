@@ -9,6 +9,7 @@ use std::{
 };
 
 enum Route {
+    Ephemeral(Box<std::sync::Mutex<Option<crate::rpc::Rpc>>>),
     External {
         endpoint: String,
         token: String,
@@ -25,9 +26,13 @@ enum Route {
 pub struct Local {
     route: Route,
     pub profile: Option<Value>,
-    mapping: Option<PathBuf>,
-    run_dir: Option<PathBuf>,
-    _lock: Option<File>,
+    run: Option<SessionRun>,
+}
+
+struct SessionRun {
+    mapping: PathBuf,
+    dir: PathBuf,
+    _lock: File,
 }
 fn protected(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
@@ -96,41 +101,10 @@ fn register_builtin(
     Ok(profile)
 }
 
-impl Local {
-    pub async fn start(args: &Cli, private: Option<&areal_host::Client>) -> Result<Self> {
-        if let Some(endpoint) = &args.endpoint {
-            ensure!(
-                args.mcp_config.is_empty() && !args.strict_mcp_config,
-                "run-scoped MCP requires an owned Core instance"
-            );
-            return Ok(Self {
-                route: Route::External {
-                    endpoint: endpoint.clone(),
-                    token: token(
-                        args.auth_file
-                            .as_deref()
-                            .context("--endpoint requires --auth-file")?,
-                    )?,
-                },
-                profile: args
-                    .agent
-                    .as_deref()
-                    .map(areal_local_service::parse_agent_profile)
-                    .transpose()?
-                    .map(|profile| json!(profile)),
-                mapping: None,
-                run_dir: None,
-                _lock: None,
-            });
-        }
-        let workspace = args
-            .workspace
-            .clone()
-            .unwrap_or(std::env::current_dir()?)
-            .canonicalize()?;
-        let root = private
-            .map(|host| host.home().to_owned())
-            .or_else(|| std::env::var_os("AREAL_HARNESS_HOME").map(PathBuf::from))
+impl SessionRun {
+    fn acquire(args: &Cli, workspace: &std::path::Path) -> Result<Self> {
+        let root = std::env::var_os("AREAL_HARNESS_HOME")
+            .map(PathBuf::from)
             .unwrap_or(
                 std::env::home_dir()
                     .context("home unavailable")?
@@ -138,7 +112,7 @@ impl Local {
             )
             .join("cli");
         ensure!(
-            !root.starts_with(&workspace),
+            !root.starts_with(workspace),
             "CLI state must be outside the workspace"
         );
         std::fs::create_dir_all(root.join("sessions"))?;
@@ -174,9 +148,44 @@ impl Local {
             .open(run_dir.join("client.lock"))?;
         lock.try_lock_exclusive()
             .context("session already has an active CLI owner")?;
-        let temporary = tempfile::Builder::new()
-            .prefix("launch-")
-            .tempdir_in(&run_dir)?;
+        Ok(Self {
+            mapping: root.join("sessions"),
+            dir: run_dir,
+            _lock: lock,
+        })
+    }
+}
+
+impl Local {
+    pub async fn start(args: &Cli) -> Result<Self> {
+        if let Some(endpoint) = &args.endpoint {
+            ensure!(
+                args.mcp_config.is_empty() && !args.strict_mcp_config,
+                "run-scoped MCP requires an owned Core instance"
+            );
+            return Ok(Self {
+                route: Route::External {
+                    endpoint: endpoint.clone(),
+                    token: token(
+                        args.auth_file
+                            .as_deref()
+                            .context("--endpoint requires --auth-file")?,
+                    )?,
+                },
+                profile: args
+                    .agent
+                    .as_deref()
+                    .map(areal_local_service::parse_agent_profile)
+                    .transpose()?
+                    .map(|profile| json!(profile)),
+                run: None,
+            });
+        }
+        let workspace = args
+            .workspace
+            .clone()
+            .unwrap_or(std::env::current_dir()?)
+            .canonicalize()?;
         let mut deployment = if let Some(path) = &args.desktop_config {
             let mut d: Value = serde_json::from_str(&read_text(path)?)?;
             if let Some(skills) = d.get_mut("skills").and_then(Value::as_array_mut) {
@@ -221,8 +230,6 @@ impl Local {
         };
         let read_only = args.permission_mode == "plan";
         let profile = register_builtin(&mut deployment, args, &instructions, &skill_refs)?;
-        let deployment_path = temporary.path().join("deployment.json");
-        protected(&deployment_path, &serde_json::to_vec(&deployment)?)?;
         let mut env = BTreeMap::<String, String>::new();
         let mut mcp = Vec::new();
         for source in &args.mcp_config {
@@ -309,9 +316,7 @@ impl Local {
             }
         }
         let options = areal_local_service::LocalArgs {
-            workspace: Some(workspace),
-            data_dir: Some(run_dir.join("state")),
-            desktop_config: Some(deployment_path),
+            workspace: Some(workspace.clone()),
             permissions: args.permissions.clone(),
             scratch: args.scratch.clone(),
             config: args.config.clone(),
@@ -326,55 +331,87 @@ impl Local {
             no_deployment_mcp: args.strict_mcp_config && mcp.is_empty(),
             ..Default::default()
         };
-        let resolve = || -> Result<areal_host::ResolveProject> {
-            let mut input = areal_host::ResolveProject::from_exec_args(&options)?;
-            if !mcp.is_empty() {
-                // 单次运行的 MCP 合并进本次临时工具扩展文件，作为部署声明的服务，不写进用户插件库。
-                let mut extensions = match &input.tool_extensions_file {
-                    Some(path) => serde_json::from_slice(&std::fs::read(path)?)
-                        .context("invalid tool extensions JSON")?,
-                    None => json!({}),
-                };
-                let fields = extensions
-                    .as_object_mut()
-                    .context("tool extensions must be an object")?;
-                if args.strict_mcp_config {
-                    fields.remove("mcpServers");
-                }
-                let servers = fields
-                    .entry("mcpServers")
-                    .or_insert_with(|| json!({}))
-                    .as_object_mut()
-                    .context("tool extensions mcpServers must be an object")?;
-                for (id, config) in &mcp {
-                    ensure!(
-                        servers.insert(id.clone(), config.clone()).is_none(),
-                        "--mcp-config server duplicates a configured MCP server"
+        let resolve =
+            |stage: &std::path::Path, data_dir: PathBuf| -> Result<areal_host::ResolveProject> {
+                let deployment_path = stage.join("deployment.json");
+                protected(&deployment_path, &serde_json::to_vec(&deployment)?)?;
+                let mut input =
+                    areal_host::ResolveProject::from_exec_args(&areal_local_service::LocalArgs {
+                        desktop_config: Some(deployment_path),
+                        data_dir: Some(data_dir),
+                        ..options.clone()
+                    })?;
+                if !mcp.is_empty() {
+                    // 单次运行的 MCP 合并进本次临时工具扩展文件，作为部署声明的服务，不写进用户插件库。
+                    let mut extensions = match &input.tool_extensions_file {
+                        Some(path) => serde_json::from_slice(&std::fs::read(path)?)
+                            .context("invalid tool extensions JSON")?,
+                        None => json!({}),
+                    };
+                    let fields = extensions
+                        .as_object_mut()
+                        .context("tool extensions must be an object")?;
+                    if args.strict_mcp_config {
+                        fields.remove("mcpServers");
+                    }
+                    let servers = fields
+                        .entry("mcpServers")
+                        .or_insert_with(|| json!({}))
+                        .as_object_mut()
+                        .context("tool extensions mcpServers must be an object")?;
+                    for (id, config) in &mcp {
+                        ensure!(
+                            servers.insert(id.clone(), config.clone()).is_none(),
+                            "--mcp-config server duplicates a configured MCP server"
+                        );
+                    }
+                    let path = stage.join("tool-extensions.json");
+                    protected(&path, &serde_json::to_vec(&extensions)?)?;
+                    input.launch_inputs.environment.insert(
+                        "AREAL_HARNESS_TOOL_EXTENSIONS".into(),
+                        path.to_string_lossy().into_owned(),
                     );
                 }
-                let path = temporary.path().join("tool-extensions.json");
-                protected(&path, &serde_json::to_vec(&extensions)?)?;
-                input.launch_inputs.environment.insert(
-                    "AREAL_HARNESS_TOOL_EXTENSIONS".into(),
-                    path.to_string_lossy().into_owned(),
-                );
-            }
-            for (name, value) in &env {
-                if let Some(old) = input.credentials.insert(name.clone(), value.clone()) {
-                    ensure!(&old == value, "conflicting model and MCP environment");
+                for (name, value) in &env {
+                    if let Some(old) = input.credentials.insert(name.clone(), value.clone()) {
+                        ensure!(&old == value, "conflicting model and MCP environment");
+                    }
+                    if !input.launch_inputs.credential_names.contains(name) {
+                        input.launch_inputs.credential_names.push(name.clone());
+                    }
                 }
-                if !input.launch_inputs.credential_names.contains(name) {
-                    input.launch_inputs.credential_names.push(name.clone());
-                }
-            }
-            Ok(input)
+                Ok(input)
+            };
+        let profile = args
+            .agent
+            .as_deref()
+            .map(areal_local_service::parse_agent_profile)
+            .transpose()?
+            .map(|profile| json!(profile))
+            .or_else(|| Some(json!({"id":profile["id"],"revision":profile["revision"]})));
+        if args.ephemeral {
+            let client = areal_host::Client::connect_or_start().await?;
+            let socket = client
+                .ephemeral_stream(|stage| resolve(stage, stage.join("state")))
+                .await?;
+            return Ok(Self {
+                route: Route::Ephemeral(Box::new(std::sync::Mutex::new(Some(
+                    crate::rpc::Rpc::from_socket(socket),
+                )))),
+                profile,
+                run: None,
+            });
+        }
+        let run = SessionRun::acquire(args, &workspace)?;
+        let prepare = || -> Result<_> {
+            let stage = tempfile::Builder::new()
+                .prefix("launch-")
+                .tempdir_in(&run.dir)?;
+            let input = resolve(stage.path(), run.dir.join("state"))?;
+            Ok((stage, input))
         };
-        // 启动参数先校验，无效时不拉起 Host。
-        let input = resolve()?;
-        let client = match private {
-            Some(host) => host.clone(),
-            None => areal_host::Client::connect_or_start().await?,
-        };
+        let (_stage, input) = prepare()?;
+        let client = areal_host::Client::connect_or_start().await?;
         // 任务凭据只在 Runtime 启动时接收：带任务凭据就重启空闲服务刷新成本次的；
         // 服务正忙时直接报错，不让本次运行沿用上一个任务的身份。
         let opened = match if !args.task_credential_command.is_empty() {
@@ -390,22 +427,15 @@ impl Local {
                     && format!("{error:#}")
                         .contains(areal_local_service::CONFIGURATION_CONFLICT) =>
             {
+                let (_stage, input) = prepare()?;
                 client
-                    .restart(resolve()?, areal_host::StopStrategy::IfIdle)
+                    .restart(input, areal_host::StopStrategy::IfIdle)
                     .await?
             }
             opened => opened?,
         };
         let service = opened.service()?;
         let identity = service.identity.clone();
-        let profile = args
-            .agent
-            .as_deref()
-            .map(areal_local_service::parse_agent_profile)
-            .transpose()?
-            .map(|profile| json!(profile))
-            .or_else(|| Some(json!({"id":profile["id"],"revision":profile["revision"]})));
-        drop(temporary);
         Ok(Self {
             route: Route::Project {
                 host: Box::new(client),
@@ -413,17 +443,20 @@ impl Local {
                 identity,
             },
             profile,
-            mapping: (!args.ephemeral).then(|| root.join("sessions")),
-            run_dir: Some(run_dir),
-            _lock: Some(lock),
+            run: Some(run),
         })
     }
-    pub fn is_managed(&self) -> bool {
-        !matches!(self.route, Route::External { .. })
+    pub fn can_reconnect(&self) -> bool {
+        !matches!(self.route, Route::External { .. } | Route::Ephemeral(_))
     }
     pub async fn connect(&self) -> Result<crate::rpc::Rpc> {
         use crate::rpc::Rpc;
         match &self.route {
+            Route::Ephemeral(rpc) => rpc
+                .lock()
+                .unwrap()
+                .take()
+                .context("Ephemeral stream disconnected; original result is UNKNOWN"),
             Route::Project {
                 host,
                 project_id,
@@ -444,19 +477,17 @@ impl Local {
         Self {
             route: Route::Rotatable(slot),
             profile: None,
-            mapping: None,
-            run_dir: None,
-            _lock: None,
+            run: None,
         }
     }
     pub fn record(&self, session: &str, workspace: &str) -> Result<()> {
-        if let (Some(root), Some(run)) = (&self.mapping, &self.run_dir) {
-            let path = root.join(format!("{session}.json"));
+        if let Some(run) = &self.run {
+            let path = run.mapping.join(format!("{session}.json"));
             if !path.exists() {
                 protected(
                     &path,
                     &serde_json::to_vec(
-                        &json!({"version":1,"runId":run.file_name().unwrap().to_string_lossy(),"workspace":workspace}),
+                        &json!({"version":1,"runId":run.dir.file_name().unwrap().to_string_lossy(),"workspace":workspace}),
                     )?,
                 )?;
             }

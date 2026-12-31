@@ -1128,27 +1128,82 @@ fn acp_private_recovery_refuses_unowned_successor_and_foreign_registration() {
     foreign.exit(None);
 }
 
-#[test]
-fn ephemeral_exec_leaves_shared_host_and_session_registry_untouched() {
+#[tokio::test]
+async fn ephemeral_exec_and_tui_share_host_without_registering_or_retaining_state() {
     let fixture = Fixture::new();
     let home = fixture.root.path().join("home");
-    let mut child = spawn_areal(
-        &fixture.root.path().join("workspace"),
+    let workspace = fixture.root.path().join("workspace");
+    let env = &[("TEST_LOCAL_KEY", "synthetic")];
+    fs::remove_file(home.join("config.toml")).unwrap();
+    let setup = invoke_areal(
+        &workspace,
         &home,
-        &["exec", "--ephemeral", "--no-session-name", "hello"],
-        &[("TEST_LOCAL_KEY", "synthetic")],
+        &["--setup"],
+        Some(&format!(
+            "local\nhttp://{}/v1/chat/completions\necho\nTEST_LOCAL_KEY\n",
+            fixture.provider.local_addr().unwrap()
+        )),
+        env,
     );
-    drop(child.stdin.take());
-    Fixture::answer(fixture.request(), "temporary");
-    let out = child.wait_with_output().unwrap();
     assert!(
-        out.status.success(),
+        setup.status.success(),
         "{}",
-        String::from_utf8_lossy(&out.stderr)
+        String::from_utf8_lossy(&setup.stderr)
     );
-    assert_eq!(out.stdout, b"temporary\n");
-    assert!(!home.join("host.lock").exists());
-    assert!(!home.join("cli").exists());
+    let host = areal_host::Client::connect_at(home.canonicalize().unwrap())
+        .await
+        .unwrap();
+    let streams = || {
+        fs::read_dir(&home)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("stream-"))
+            .map(|entry| entry.path())
+            .collect::<Vec<_>>()
+    };
+    let dropped = host
+        .ephemeral_stream(|stage| {
+            fs::write(stage.join("deployment.json"), b"{}")?;
+            anyhow::bail!("client closed during staging")
+        })
+        .await;
+    assert!(dropped.is_err());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !streams().is_empty() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(streams().is_empty());
+    for args in [
+        &["exec", "--ephemeral", "--no-session-name", "hello"][..],
+        &["-p", "hello", "--ephemeral", "--no-session-name"],
+        &["--ephemeral", "--prompt", "hello", "--no-session-name"],
+    ] {
+        let mut child = spawn_areal(&workspace, &home, args, env);
+        drop(child.stdin.take());
+        let request = fixture.request();
+        let active = streams();
+        assert_eq!(active.len(), 1);
+        assert!(active[0].join("state/service.lock").exists());
+        assert!(!active[0].join("host.lock").exists());
+        let status = host.status().await.unwrap();
+        assert_eq!(status.generation, host.identity().generation);
+        assert!(status.projects.is_empty());
+        Fixture::answer(request, "temporary");
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, b"temporary\n");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !streams().is_empty() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(streams().is_empty());
+        assert!(host.status().await.unwrap().projects.is_empty());
+        assert!(!home.join("cli").exists());
+    }
 }
 
 #[tokio::test]

@@ -278,10 +278,36 @@ impl Client {
         project_id: &str,
         identity: &areal_protocol::service::Identity,
     ) -> Result<tokio_tungstenite::WebSocketStream<BufReader<UnixStream>>> {
-        use tokio_tungstenite::{
-            WebSocketStream,
-            tungstenite::protocol::{Role, WebSocketConfig},
-        };
+        let connection = self
+            .open_stream(json!({"projectId":project_id, "identity":identity}))
+            .await?;
+        Self::upgrade_stream(connection).await
+    }
+
+    /// The Host owns the staging directory before the first file is written.
+    pub async fn ephemeral_stream(
+        &self,
+        prepare: impl FnOnce(&Path) -> Result<ResolveProject>,
+    ) -> Result<tokio_tungstenite::WebSocketStream<BufReader<UnixStream>>> {
+        let mut connection = self.open_stream(json!({"ephemeral":true})).await?;
+        let stage = tokio::time::timeout(Duration::from_secs(10), wire::read(&mut connection))
+            .await??
+            .context("Host disconnected before ephemeral launch")?;
+        let directory: PathBuf = serde_json::from_value(stage["stagingDir"].clone())?;
+        ensure!(
+            directory.parent() == Some(self.home()),
+            "unexpected Host staging directory"
+        );
+        let input = prepare(&directory)?;
+        wire::write(
+            connection.get_mut(),
+            &json!({"inputs":input.launch_inputs, "credentials":input.credentials}),
+        )
+        .await?;
+        Self::upgrade_stream(connection).await
+    }
+
+    async fn open_stream(&self, params: Value) -> Result<BufReader<UnixStream>> {
         let (mut connection, hello) = self.hello(&["projectStreamV1"]).await?;
         ensure!(
             hello["capabilities"]
@@ -293,10 +319,20 @@ impl Client {
             connection.get_mut(),
             &json!({
                 "version":VERSION, "id":"stream", "method":"project.stream",
-                "params":{"projectId":project_id, "identity":identity}
+                "params":params
             }),
         )
         .await?;
+        Ok(connection)
+    }
+
+    async fn upgrade_stream(
+        mut connection: BufReader<UnixStream>,
+    ) -> Result<tokio_tungstenite::WebSocketStream<BufReader<UnixStream>>> {
+        use tokio_tungstenite::{
+            WebSocketStream,
+            tungstenite::protocol::{Role, WebSocketConfig},
+        };
         let response = tokio::time::timeout(Duration::from_secs(15), wire::read(&mut connection))
             .await??
             .context("Host disconnected while opening project stream")?;

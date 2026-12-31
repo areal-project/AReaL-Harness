@@ -332,49 +332,7 @@ pub async fn execute(args: &Cli) -> Result<i32> {
             "unsupported effort"
         );
     }
-    if !args.ephemeral {
-        return execute_on(args, None).await;
-    }
-    // A run must never register a temporary project in the user's Host.
-    let root = tempfile::Builder::new().prefix("areal-exec-").tempdir()?;
-    let host = areal_host::Client::connect_or_start_at(root.path().canonicalize()?).await?;
-    let result = execute_on(args, Some(&host)).await;
-    if let Err(error) = stop_temporary_host(&host).await {
-        let path = root.keep();
-        return Err(error.context(format!(
-            "Temporary Host shutdown unconfirmed at {}",
-            path.display()
-        )));
-    }
-    root.close()?;
-    result
-}
-
-async fn stop_temporary_host(host: &areal_host::Client) -> Result<()> {
-    let identity = host.identity();
-    let request = key();
-    let receipt = host
-        .stop(
-            &request,
-            &identity.generation,
-            areal_host::StopStrategy::Cancel,
-        )
-        .await?;
-    ensure!(
-        areal_host::completed_stop(&receipt),
-        "temporary Host stop incomplete"
-    );
-    areal_host::wait_released_for_stop(
-        host.home(),
-        identity.generation.parse()?,
-        &identity.host_id,
-        Some(&request),
-    )
-    .await
-}
-
-async fn execute_on(args: &Cli, private: Option<&areal_host::Client>) -> Result<i32> {
-    let local = local::Local::start(args, private).await?;
+    let local = local::Local::start(args).await?;
     let (code, results) = execute_connected(args, &local).await?;
     for value in results {
         output_result(args, &value)?;
@@ -567,12 +525,12 @@ async fn execute_session(
                 .await
         }
     } else {
-        rpc.call(
-            "areal/thread/start",
-            // 显式模型参与创建预检，不能先依赖可能尚未装配的默认供应商。
-            json!({"requestId":key(),"agentProfile":profile,"model":model_reference}),
-        )
-        .await
+        // 显式模型参与创建预检，不能先依赖可能尚未装配的默认供应商。
+        let mut params = json!({"requestId":key(),"agentProfile":profile,"model":model_reference});
+        if args.ephemeral {
+            params["ephemeral"] = json!(true);
+        }
+        rpc.call("areal/thread/start", params).await
     };
     let thread = match thread {
         Ok(value) => value,

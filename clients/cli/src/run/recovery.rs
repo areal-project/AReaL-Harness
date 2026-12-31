@@ -9,7 +9,7 @@ pub(super) async fn connect(local: &local::Local, include_native_events: bool) -
     let rpc = loop {
         match local.connect().await {
             Ok(rpc) => break rpc,
-            Err(error) if local.is_managed() && std::time::Instant::now() < deadline => {
+            Err(error) if local.can_reconnect() && std::time::Instant::now() < deadline => {
                 let _ = error;
                 tokio::time::sleep(backoff).await;
                 backoff = (backoff * 2).min(Duration::from_millis(250));

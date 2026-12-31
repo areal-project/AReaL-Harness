@@ -148,7 +148,7 @@ struct Cli {
     #[arg(long)]
     no_session_name: bool,
 
-    /// Use a temporary local Host and discard the session after execution.
+    /// Run on the shared Host and discard the session on disconnect.
     #[arg(long, conflicts_with_all = ["resume", "endpoint"])]
     ephemeral: bool,
     #[arg(short = 'r', long)]

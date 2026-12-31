@@ -1527,13 +1527,16 @@ async fn project_stream(
     mut reader: BufReader<tokio::net::unix::OwnedReadHalf>,
     mut writer: tokio::net::unix::OwnedWriteHalf,
 ) -> Result<()> {
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-
     #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    struct Target {
-        project_id: String,
-        identity: areal_protocol::service::Identity,
+    #[serde(untagged, deny_unknown_fields, rename_all_fields = "camelCase")]
+    enum Target {
+        Registered {
+            project_id: String,
+            identity: areal_protocol::service::Identity,
+        },
+        Ephemeral {
+            ephemeral: bool,
+        },
     }
     let value = tokio::time::timeout(Duration::from_secs(10), wire::read(&mut reader))
         .await??
@@ -1544,17 +1547,80 @@ async fn project_stream(
         "invalid project stream request"
     );
     let target: Target = serde_json::from_value(request.params)?;
+    let (service, temporary) = match target {
+        Target::Registered {
+            project_id,
+            identity,
+        } => {
+            let service = async {
+                ensure!(
+                    host.slots.borrow().contains_key(&project_id),
+                    "unknown project"
+                );
+                let project = host.project_status(&project_id).await;
+                let service = project.service.context("missing project service")?;
+                ensure!(
+                    project.state == "ready" && service.identity == identity,
+                    "project service changed"
+                );
+                anyhow::Ok(service)
+            };
+            (
+                tokio::time::timeout(Duration::from_secs(10), service).await?,
+                None,
+            )
+        }
+        Target::Ephemeral { ephemeral } => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Launch {
+                inputs: LaunchInputs,
+                credentials: BTreeMap<String, String>,
+            }
+            ensure!(ephemeral, "invalid stream target");
+            host.admission()?;
+            let root = tempfile::Builder::new()
+                .prefix("stream-")
+                .tempdir_in(&host.home)?;
+            wire::write(&mut writer, &json!({"stagingDir":root.path()})).await?;
+            let Some(value) =
+                tokio::time::timeout(Duration::from_secs(10), wire::read(&mut reader)).await??
+            else {
+                return Ok(());
+            };
+            let launch: Launch = serde_json::from_value(value)?;
+            let (writer, lifetime) = OwnerLifetime::pair()?;
+            let service = host
+                .ephemeral_service(launch.inputs, launch.credentials, root.path(), &lifetime)
+                .await;
+            (service, Some((root, writer)))
+        }
+    };
+    let result = relay_project_stream(host, service, reader, writer, request.id).await;
+    if let Some((root, writer)) = temporary {
+        // Owner EOF also covers SIGKILL and a client that vanished during startup.
+        drop(writer);
+        let data = root.path().join("state");
+        while !matches!(storage::project_locks(&data)?, storage::ProjectLocks::Free) {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        root.close()?;
+    }
+    result
+}
+
+async fn relay_project_stream(
+    host: &Host,
+    service: Result<Service>,
+    mut reader: BufReader<tokio::net::unix::OwnedReadHalf>,
+    mut writer: tokio::net::unix::OwnedWriteHalf,
+    id: String,
+) -> Result<()> {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     let connect = async {
+        let service = service?;
         ensure!(
-            host.slots.borrow().contains_key(&target.project_id),
-            "unknown project"
-        );
-        let project = host.project_status(&target.project_id).await;
-        let service = project.service.context("missing project service")?;
-        ensure!(
-            project.state == "ready"
-                && service.identity == target.identity
-                && service.owner.as_ref() == Some(&host.owner()),
+            service.owner.as_ref() == Some(&host.owner()),
             "project service changed"
         );
         let mut upstream = service.endpoint.as_str().into_client_request()?;
@@ -1574,12 +1640,12 @@ async fn project_stream(
         anyhow::Ok(tokio_tungstenite::connect_async(upstream).await?.0)
     };
     let Ok(Ok(mut core)) = tokio::time::timeout(Duration::from_secs(10), connect).await else {
-        return wire::write(&mut writer, &json!({"version":VERSION, "id":request.id,
+        return wire::write(&mut writer, &json!({"version":VERSION, "id":id,
             "error":{"code":"projectUnavailable","message":"Project service unavailable or generation changed; original result is UNKNOWN"}})).await;
     };
     wire::write(
         &mut writer,
-        &json!({"version":VERSION, "id":request.id, "result":{}}),
+        &json!({"version":VERSION, "id":id, "result":{}}),
     )
     .await?;
     // Core waits for initialize. After both handshakes, relay the original
@@ -3609,6 +3675,39 @@ impl Host {
         }
         self.changed();
     }
+    async fn ephemeral_service(
+        &self,
+        mut inputs: LaunchInputs,
+        credentials: BTreeMap<String, String>,
+        home: &std::path::Path,
+        lifetime: &OwnerLifetime,
+    ) -> Result<Service> {
+        // The Host chooses both the identity and storage. Never reuse or publish a
+        // workspace binding, even when another client has this workspace open.
+        let data_dir = home.join("state");
+        inputs.options.data_dir = Some(data_dir.clone());
+        let registration = ProjectRegistration {
+            project_id: uuid::Uuid::new_v4().to_string(),
+            workspace: inputs.workspace.clone(),
+            data_dir,
+            source: crate::ProjectSource::Cli,
+            default_binding: false,
+        };
+        let input = Ensure {
+            no_auto_restart: true,
+            resume_scheduling: false,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            expected_generation: self.identity.generation.clone(),
+            project_id: registration.project_id.clone(),
+            launch_inputs: Some(inputs),
+            credentials,
+        };
+        self.launch_project(&input, registration, Some((home, lifetime)))
+            .await?
+            .service
+            .context("missing ephemeral service")
+    }
+
     async fn ensure_inner(&self, input: &Ensure) -> Result<Value> {
         self.inventory()?;
         if self.registry.unpublished_reserved(&input.project_id)? {
@@ -3618,6 +3717,18 @@ impl Host {
             ));
         }
         let registration = self.slots.borrow()[&input.project_id].registration.clone();
+        Ok(serde_json::to_value(
+            self.launch_project(input, registration, None).await?,
+        )?)
+    }
+
+    async fn launch_project(
+        &self,
+        input: &Ensure,
+        registration: ProjectRegistration,
+        temporary: Option<(&std::path::Path, &OwnerLifetime)>,
+    ) -> Result<OpenResult> {
+        let service_home = temporary.map_or(self.home.as_path(), |(home, _)| home);
         // 缺失工作区必须在派发前留下明确拒绝，不能让启动输入读取失败掩盖原原因。
         ensure!(
             registration.workspace.try_exists()?,
@@ -3635,7 +3746,7 @@ impl Host {
             .map(|(name, value)| (name.clone(), storage::digest(value.as_bytes())))
             .collect();
         let service_id = Self::service_id(&registration);
-        let directory = storage::registry(&self.home, &service_id)?;
+        let directory = storage::registry(service_home, &service_id)?;
         let previous = storage::read_optional::<Service>(&directory.join("service.json"))?;
         let current = if let Some(previous) = &previous {
             ensure!(
@@ -3892,7 +4003,13 @@ impl Host {
         check_bindings()?;
         let mut credentials: BTreeMap<_, _> = {
             let mut slots = self.slots.borrow_mut();
-            let slot = slots.get_mut(&input.project_id).unwrap();
+            let mut transient;
+            let slot = if temporary.is_some() {
+                transient = Slot::imported(registration.clone());
+                &mut transient
+            } else {
+                slots.get_mut(&input.project_id).unwrap()
+            };
             for name in std::mem::take(&mut slot.imported_credentials) {
                 if deferred_credentials.contains(&name) {
                     slot.imported_credentials.insert(name);
@@ -3932,7 +4049,8 @@ impl Host {
         let stopped = current
             .as_ref()
             .is_none_or(|service| service.state == State::Stopped);
-        if inputs.schedule_preparation.is_none()
+        if temporary.is_none()
+            && inputs.schedule_preparation.is_none()
             && (matches!(registration.source, crate::ProjectSource::Gui { .. })
                 || uses_shared_host_config)
         {
@@ -3968,7 +4086,7 @@ impl Host {
             }
         }
         let prepare = launch::prepare_activation_task(
-            &self.home,
+            service_home,
             &self.bin,
             &registration,
             &inputs,
@@ -3991,6 +4109,39 @@ impl Host {
             }
         }
         prepared.spec.owner = Some(self.owner());
+        if let Some((_, lifetime)) = temporary {
+            self.admission()?;
+            prepared
+                .spec
+                .context
+                .as_mut()
+                .context("missing launch context")?
+                .environment
+                .insert(
+                    "AREAL_EPHEMERAL_DATA_DIR".into(),
+                    registration.data_dir.as_os_str().into(),
+                );
+            let service = areal_local_service::ensure_with_lifetime_checked(
+                &prepared.spec,
+                lifetime,
+                true,
+                |_, _| anyhow::bail!("unexpected ephemeral restart"),
+                check_bindings,
+            )
+            .await?;
+            return Ok(OpenResult {
+                project: ProjectStatus {
+                    registration,
+                    state: "ready".into(),
+                    service: Some(service.clone()),
+                    migration: None,
+                    uses_shared_model_config: uses_shared_host_config,
+                    schedule_activation_suppressed: false,
+                    schedule_activation_error: None,
+                },
+                service: Some(service),
+            });
+        }
         let launch_generation = uuid::Uuid::new_v4().to_string();
         prepared.spec.launch_grant = Some((input.request_id.clone(), launch_generation.clone()));
         let spec = &prepared.spec;
@@ -4066,7 +4217,7 @@ impl Host {
                 if stopped.state != StopOperationState::Completed {
                     let slots = self.slots.borrow();
                     let slot = &slots[&input.project_id];
-                    return Ok(serde_json::to_value(OpenResult {
+                    return Ok(OpenResult {
                         project: ProjectStatus {
                             uses_shared_model_config: uses_shared_host_config,
                             schedule_activation_suppressed: self
@@ -4079,7 +4230,7 @@ impl Host {
                             migration: slot.migration.clone(),
                         },
                         service: None,
-                    })?);
+                    });
                 }
             } else if service.owner.as_ref() != Some(&self.owner()) {
                 return Err(error(
@@ -4244,10 +4395,10 @@ impl Host {
             slot.uncertain_start = false;
             slot.migration = None;
         }
-        Ok(serde_json::to_value(OpenResult {
+        Ok(OpenResult {
             project,
             service: Some(service),
-        })?)
+        })
     }
     // 迁移沿用原停机子请求，只有监督进程的同代回执可以结束排空。
     async fn reconcile_migration_locked(&self, id: &str, record: &mut Operation) -> Result<()> {

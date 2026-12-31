@@ -40,6 +40,9 @@ pub struct Args {
     /// Connect to an existing Core instead of starting a local Harness.
     #[arg(long, visible_alias = "remote", conflicts_with = "LocalArgs")]
     endpoint: Option<String>,
+    /// 通过共享 Host 运行临时会话，断开时丢弃。
+    #[arg(long, conflicts_with_all = ["resume", "endpoint"])]
+    ephemeral: bool,
     /// 本地连接使用共享 Host；owned 保留为 shared 的兼容参数。
     #[arg(long, value_parser = ["shared", "owned"], conflicts_with = "endpoint")]
     local_mode: Option<String>,
@@ -165,36 +168,40 @@ pub async fn run_with_notices(
         None
     };
     let selects_default_profile = args.selects_default_profile();
-    if args.endpoint.is_none() {
-        let input = areal_host::ResolveProject::from_local_args(&args.local)?;
-        let host = areal_host::Client::connect_or_start().await?;
-        let opened = if !args.local.task_credential_command.is_empty() {
-            host.restart(input, areal_host::StopStrategy::IfIdle)
-                .await?
-        } else {
-            host.open(input).await?
-        };
-        let service = opened.service()?;
-        eprintln!(
-            "Shared Harness: {} · instance {}",
-            service.identity.workspace.display(),
-            service.identity.service_id
-        );
-        args.host_project = Some(local::HostProject {
-            identity: service.identity.clone(),
-            client: host,
-            project_id: opened.project.registration.project_id,
-        });
-    }
     let opt_out = if args.is_headless() {
         headless::OPT_OUT_NOTIFICATIONS
     } else {
         &[]
     };
-    let mut client = if let Some(project) = &args.host_project {
-        Client::connect_project(project, opt_out).await
+    let mut client = if let Some(endpoint) = &args.endpoint {
+        Client::connect_with_opt_out(endpoint, args.auth_file.as_deref(), opt_out).await
     } else {
-        Client::connect_with_opt_out(args.endpoint.as_deref().context("missing endpoint")?, args.auth_file.as_deref(), opt_out).await
+        let input = areal_host::ResolveProject::from_local_args(&args.local)?;
+        let host = areal_host::Client::connect_or_start().await?;
+        if args.ephemeral {
+            Client::connect_ephemeral(&host, input, opt_out).await
+        } else {
+            let opened = if !args.local.task_credential_command.is_empty() {
+                host.restart(input, areal_host::StopStrategy::IfIdle)
+                    .await?
+            } else {
+                host.open(input).await?
+            };
+            let service = opened.service()?;
+            eprintln!(
+                "Shared Harness: {} · instance {}",
+                service.identity.workspace.display(),
+                service.identity.service_id
+            );
+            let project = local::HostProject {
+                identity: service.identity.clone(),
+                client: host,
+                project_id: opened.project.registration.project_id,
+            };
+            let client = Client::connect_project(&project, opt_out).await;
+            args.host_project = Some(project);
+            client
+        }
     }
         .context(
             "Cannot connect to Core. Start the server first, or omit --endpoint to start a local Harness.",
@@ -225,6 +232,7 @@ async fn run_connected(
     if agent_profile.is_none() && args.resume.is_none() && selects_default_profile {
         agent_profile = client.default_profile().await?;
     }
+    let ephemeral = args.ephemeral;
     let reconnect_endpoint = args.endpoint.clone();
     let reconnect_auth = args.auth_file.clone();
     let reconnect_project = args.host_project.clone();
@@ -233,6 +241,10 @@ async fn run_connected(
         let auth_file = reconnect_auth.clone();
         let host_project = reconnect_project.clone();
         Box::pin(async move {
+            anyhow::ensure!(
+                !ephemeral,
+                "Ephemeral stream disconnected; original result is UNKNOWN"
+            );
             if let Some(project) = host_project {
                 Client::connect_project(
                     &project.observe_service().await?,
@@ -357,6 +369,9 @@ async fn interactive(
             app.reconnect_requested = false;
             app.disconnect("manual reconnect");
             next_retry = Instant::now();
+        }
+        if !app.connected && args.ephemeral {
+            anyhow::bail!("Ephemeral stream disconnected; original result is UNKNOWN");
         }
         if !app.connected
             && updating.is_none()

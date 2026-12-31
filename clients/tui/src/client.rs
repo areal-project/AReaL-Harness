@@ -46,6 +46,7 @@ impl EventSource {
 }
 
 pub(crate) struct Client {
+    ephemeral: bool,
     pub(crate) tx: mpsc::Sender<Value>,
     rx: EventSource,
     next: u64,
@@ -105,6 +106,19 @@ impl Client {
         Self::from_socket(socket, diagnostics)
             .initialize(opt_out_notifications)
             .await
+    }
+
+    pub(crate) async fn connect_ephemeral(
+        host: &areal_host::Client,
+        input: areal_host::ResolveProject,
+        opt_out: &[&str],
+    ) -> Result<Self> {
+        let mut client = Self::from_socket(
+            host.ephemeral_stream(|_| Ok(input)).await?,
+            Diagnostics::from_env(),
+        );
+        client.ephemeral = true;
+        client.initialize(opt_out).await
     }
 
     pub(crate) async fn connect_project(
@@ -208,6 +222,7 @@ impl Client {
         Self {
             tx,
             rx: EventSource::Coalescing(rx),
+            ephemeral: false,
             next: 1,
             end,
             diagnostics,
@@ -241,6 +256,7 @@ impl Client {
         Self {
             tx,
             rx: EventSource::Plain(rx),
+            ephemeral: false,
             next: 1,
             end: Arc::default(),
             diagnostics: Diagnostics::default(),
@@ -271,8 +287,11 @@ impl Client {
     fn enqueue(
         &mut self,
         method: &str,
-        params: Value,
+        mut params: Value,
     ) -> Result<u64, mpsc::error::TrySendError<Value>> {
+        if self.ephemeral && matches!(method, "thread/start" | "areal/thread/start") {
+            params["ephemeral"] = json!(true);
+        }
         let id = self.next;
         self.tx
             .try_send(json!({"id":id,"method":method,"params":params}))?;
