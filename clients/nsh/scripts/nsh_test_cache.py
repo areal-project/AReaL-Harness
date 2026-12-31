@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 import errno
 import hashlib
 import importlib.util
+import inspect
 import json
 import os
 from pathlib import Path
@@ -1724,13 +1725,28 @@ def acquire_target_build_lock(nsh_root: Path, env: Mapping[str, str]) -> Iterato
 
 
 @contextmanager
-def acquire_local_cargo_slot(nsh_root: Path, env: Mapping[str, str]) -> Iterator[None]:
+def acquire_local_cargo_slot(
+    nsh_root: Path,
+    env: Mapping[str, str],
+    *,
+    cmd: Sequence[str] | None = None,
+) -> Iterator[None]:
     """Acquire scripts/local-cargo.py build slot only during real Cargo compilation."""
     mod = _load_local_cargo_module(nsh_root)
     if mod is None or not hasattr(mod, "acquire_build_slot"):
         yield
         return
-    with mod.acquire_build_slot(env):
+    effective_cmd = list(cmd) if cmd else ["nsh-cargo"]
+    kwargs: dict[str, object] = {}
+    try:
+        params = inspect.signature(mod.acquire_build_slot).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if "cmd" in params or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    ):
+        kwargs["cmd"] = effective_cmd
+    with mod.acquire_build_slot(env, **kwargs):
         yield
 
 
@@ -2182,7 +2198,7 @@ def run_cached_build(
         if recheck_rc is not None:
             return recheck_rc
 
-        with acquire_local_cargo_slot(nsh_root, env):
+        with acquire_local_cargo_slot(nsh_root, env, cmd=["nsh-cargo", *args]):
             # Recompute full input digest + stat snapshot AFTER acquiring build slot.
             try:
                 digest, pre_snapshot = _compute_cache_state(
@@ -2923,7 +2939,7 @@ def run_cached_ext_check(
                     return 0
                 _discard_dir(recheck_entry)
 
-        with acquire_local_cargo_slot(nsh_root, env):
+        with acquire_local_cargo_slot(nsh_root, env, cmd=["nsh-cargo", *args]):
             try:
                 digest, pre_snapshot = _compute_ext_cache_state(
                     nsh_root=nsh_root, manifest=manifest, parsed=parsed, env=env, cwd=cwd
@@ -3161,7 +3177,7 @@ def run_cached_ext_test(
                 compiled_to_run, cwd=ext_dir, parsed_target=parsed["target"], env=env
             )
 
-        with acquire_local_cargo_slot(nsh_root, env):
+        with acquire_local_cargo_slot(nsh_root, env, cmd=["nsh-cargo", *args]):
             if _ext_has_doctests(ext_dir):
                 return None
             try:

@@ -47,7 +47,7 @@ if manifest == ext_manifest and args[:1] in (["check"], ["test"]):
     if cached_rc is not None:
         sys.exit(cached_rc)
     with acquire_target_build_lock(root, os.environ):
-        with acquire_local_cargo_slot(root, os.environ):
+        with acquire_local_cargo_slot(root, os.environ, cmd=["nsh-cargo", *args]):
             build_env = prepare_miss_build_env(os.environ, root)
             sys.exit(sp.run(["cargo", *args], env=build_env).returncode)
 
@@ -104,7 +104,7 @@ if not ((identity or record) and args[:1] == ["build"]
         and re.fullmatch(r"nsh-app-[\w-]+-(describe|test|macos-host)", package)):
     if args[:1] == ["build"]:
         with acquire_target_build_lock(root, os.environ):
-            with acquire_local_cargo_slot(root, os.environ):
+            with acquire_local_cargo_slot(root, os.environ, cmd=["nsh-cargo", *args]):
                 build_env = prepare_miss_build_env(os.environ, root)
                 sys.exit(sp.run(cargo + args, env=build_env).returncode)
     os.execvp("cargo", cargo + args)
@@ -132,7 +132,7 @@ if record and package.endswith("-describe"):
 else:
     args.append("--message-format=json-render-diagnostics")
 with acquire_target_build_lock(root, os.environ):
-    with acquire_local_cargo_slot(root, os.environ):
+    with acquire_local_cargo_slot(root, os.environ, cmd=["nsh-cargo", *args]):
         build_env = prepare_miss_build_env(os.environ, root)
         result = sp.run(cargo + args, env=build_env, stdout=sp.PIPE)
 if result.returncode:

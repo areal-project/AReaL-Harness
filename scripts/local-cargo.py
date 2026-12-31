@@ -39,6 +39,52 @@ LOCK_HELD_SLOT_ENV = "AREAL_BUILD_LOCK_HELD_SLOT"
 LOCK_TEST_BYPASS_ENV = "AREAL_BUILD_LOCK_TEST_BYPASS"
 SLOT_METADATA_SUFFIX = ".meta.json"
 TRIVIAL_CARGO_ARGS = frozenset({"--version", "-V", "--help", "-h"})
+NON_COMPILING_CARGO_SUBCOMMANDS = frozenset(
+    {
+        "fmt",
+        "metadata",
+        "locate-project",
+        "pkgid",
+        "verify-project",
+        "read-manifest",
+        "tree",
+        "version",
+        "help",
+    }
+)
+HELP_BYPASS_CARGO_SUBCOMMANDS = NON_COMPILING_CARGO_SUBCOMMANDS | frozenset(
+    {
+        "build",
+        "check",
+        "clippy",
+        "test",
+        "nextest",
+        "run",
+        "doc",
+        "bench",
+        "clean",
+        "update",
+        "fetch",
+        "package",
+        "publish",
+        "install",
+        "rustc",
+        "rustdoc",
+        "fix",
+        "add",
+        "remove",
+        "vendor",
+        "search",
+    }
+)
+_CARGO_HELP_ARGS = frozenset({"--help", "-h"})
+_CARGO_VERBOSE_FLAG_RE = re.compile(r"^-v+$")
+_CARGO_GLOBAL_BOOL_FLAGS = frozenset(
+    {"-q", "--quiet", "--verbose", "--frozen", "--locked", "--offline"}
+)
+_CARGO_GLOBAL_VALUE_FLAGS = frozenset({"--color", "--config", "--manifest-path"})
+_CARGO_GLOBAL_SHORT_VALUE_FLAGS = frozenset({"-Z", "-C"})
+_CARGO_TOOL_BASENAMES = frozenset({"cargo", "cargo.exe", "nsh-cargo"})
 TIMEOUT_EXIT_CODE = 124
 ORPHAN_EXIT_CODE = 128 + getattr(signal, "SIGHUP", 1)
 _CARGO_SUBCMD_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
@@ -200,20 +246,83 @@ def _truncate_summary(summary: str, max_len: int) -> str:
     return summary[: max_len - 3].rstrip() + "..."
 
 
-def _summarize_cargo_command(cmd: Sequence[str]) -> str:
-    tokens = ["cargo"]
+def _cargo_global_flag_step(args: Sequence[str], idx: int) -> int | None:
+    tok = str(args[idx])
+    if tok in _CARGO_GLOBAL_BOOL_FLAGS or _CARGO_VERBOSE_FLAG_RE.fullmatch(tok):
+        return 1
+    if tok in _CARGO_GLOBAL_VALUE_FLAGS:
+        return 2 if idx + 1 < len(args) else None
+    if any(tok.startswith(f"{flag}=") for flag in _CARGO_GLOBAL_VALUE_FLAGS):
+        return 1
+    if tok in _CARGO_GLOBAL_SHORT_VALUE_FLAGS:
+        return 2 if idx + 1 < len(args) else None
+    if len(tok) > 2 and tok[:2] in _CARGO_GLOBAL_SHORT_VALUE_FLAGS:
+        return 1
+    return None
+
+
+def is_non_compiling_cargo_invocation(args: Sequence[str]) -> bool:
+    """判定 Cargo 调用是否确定为不触发编译的零负载子命令或帮助/版本查询（未知参数 fail-closed）。"""
+    if not args:
+        return False
+    idx = 0
+    total = len(args)
+    if _CARGO_TOOLCHAIN_RE.fullmatch(args[0]):
+        idx = 1
+
+    while idx < total:
+        tok = args[idx]
+        if tok in TRIVIAL_CARGO_ARGS:
+            return True
+        if tok == "--":
+            return False
+        if tok.startswith("-"):
+            step = _cargo_global_flag_step(args, idx)
+            if step is None:
+                return False
+            idx += step
+            continue
+        break
+
+    if idx >= total:
+        return False
+
+    subcmd = args[idx]
+    if subcmd in NON_COMPILING_CARGO_SUBCOMMANDS:
+        return True
+
+    if subcmd in HELP_BYPASS_CARGO_SUBCOMMANDS:
+        rest = args[idx + 1 :]
+        return len(rest) == 1 and rest[0] in _CARGO_HELP_ARGS
+
+    return False
+
+
+def _summarize_cargo_command(cmd: Sequence[str], *, tool: str = "cargo") -> str:
+    tokens = [tool]
     idx = 1
     total = len(cmd)
     if idx < total:
         first = _sanitize_text(str(cmd[idx]))
         if _CARGO_TOOLCHAIN_RE.fullmatch(first):
             idx += 1
+    while idx < total:
+        arg = _sanitize_text(str(cmd[idx]))
+        if arg == "--":
+            return tool
+        if arg.startswith("-"):
+            step = _cargo_global_flag_step(cmd, idx)
+            if step is None:
+                return tool
+            idx += step
+            continue
+        break
     if idx >= total:
-        return "cargo"
+        return tool
 
     subcmd = _sanitize_text(str(cmd[idx]))
     if not _CARGO_SUBCMD_RE.fullmatch(subcmd):
-        return "cargo"
+        return tool
     tokens.append(subcmd)
     idx += 1
 
@@ -229,7 +338,7 @@ def _summarize_cargo_command(cmd: Sequence[str]) -> str:
                     break
                 idx += 2
                 continue
-        elif arg.startswith("--package="):
+        elif arg.startswith(("--package=", "-p=")):
             pkg = arg.split("=", 1)[1]
             if _CARGO_PKG_RE.fullmatch(pkg):
                 tokens.extend(["-p", pkg])
@@ -284,8 +393,9 @@ def summarize_command(
     if not cmd:
         return ""
     exec_basename = _sanitize_basename(str(cmd[0]))
-    if not lock_exec and exec_basename in {"cargo", "cargo.exe"}:
-        summary = _summarize_cargo_command(cmd)
+    if not lock_exec and exec_basename in _CARGO_TOOL_BASENAMES:
+        tool = "nsh-cargo" if exec_basename == "nsh-cargo" else "cargo"
+        summary = _summarize_cargo_command(cmd, tool=tool)
     else:
         summary = _summarize_lock_exec_command(cmd)
     return _truncate_summary(summary, max_len)
@@ -319,6 +429,27 @@ def slot_metadata_path(prefix: str, slot_index: int) -> str:
     return f"{prefix}.{slot_index}{SLOT_METADATA_SUFFIX}"
 
 
+def _derive_worktree_name(resolved_cwd: Path) -> str:
+    try:
+        current = resolved_cwd.resolve()
+    except OSError:
+        current = resolved_cwd
+    candidates = (current, *current.parents)
+    for ancestor in candidates:
+        try:
+            if (ancestor / ".git").exists():
+                return _sanitize_text(ancestor.name)
+        except OSError:
+            continue
+    for ancestor in candidates:
+        try:
+            if (ancestor / "scripts" / "local-cargo.py").is_file():
+                return _sanitize_text(ancestor.name)
+        except OSError:
+            continue
+    return _sanitize_text(current.name)
+
+
 def build_slot_metadata(
     cmd: Sequence[str] | None = None,
     *,
@@ -332,7 +463,7 @@ def build_slot_metadata(
     try:
         resolved_cwd = Path.cwd() if cwd is None else cwd
         cwd_text = _sanitize_text(str(resolved_cwd))
-        worktree = _sanitize_text(resolved_cwd.name)
+        worktree = _derive_worktree_name(resolved_cwd)
     except OSError:
         cwd_text = ""
         worktree = ""
@@ -1331,7 +1462,7 @@ def main(argv: list[str] | None = None) -> int:
     if not cargo:
         _write_stderr("local-cargo: cargo not found on PATH")
         return 127
-    if args and args[0] in TRIVIAL_CARGO_ARGS:
+    if is_non_compiling_cargo_invocation(args):
         os.execvp(cargo, [cargo, *args])
     decision = evaluate_build_lock_policy(os.environ)
     if decision.diagnostic:

@@ -110,7 +110,21 @@ async function shellLayer(dir, digest, noCache, env, stage, name, validate) {
 export function applyReleaseLocalStripDefaults(env) {
   env.CARGO_PROFILE_RELEASE_LOCAL_STRIP ??= "none";
   env.CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP ??= "none";
+  env.CARGO_PROFILE_RUNNER_LTO ??= "off";
+  env.CARGO_PROFILE_RUNNER_CODEGEN_UNITS ??= "16";
+  env.CARGO_PROFILE_RUNNER_STRIP ??= "none";
+  env.CARGO_PROFILE_RUNNER_BUILD_OVERRIDE_STRIP ??= "none";
   return env;
+}
+
+export function packEnvFlags(env) {
+  return Object.entries(env)
+    .filter(([key]) =>
+      /^(CARGO_PROFILE_|CARGO_TARGET_.*_LINKER|RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|MACOSX_DEPLOYMENT_TARGET|SDKROOT|NSH_HELPER_IDENTITY)/.test(
+        key,
+      ),
+    )
+    .sort();
 }
 
 export function coreBuildRecipe(env, profile = CORE_PROFILE) {
@@ -142,13 +156,7 @@ export function coreSourceInputHash(repoRoot = root, env = process.env) {
 
 function inputs(env, args, config) {
   const cli = fs.realpathSync(text("which", ["nsh"]));
-  const flags = Object.entries(env)
-    .filter(([key]) =>
-      /^(CARGO_PROFILE_|CARGO_TARGET_.*_LINKER|RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|MACOSX_DEPLOYMENT_TARGET|SDKROOT|NSH_HELPER_IDENTITY)/.test(
-        key,
-      ),
-    )
-    .sort();
+  const flags = packEnvFlags(env);
   return {
     arch: process.arch,
     cli: [text("nsh", ["--version"]), sha(fs.readFileSync(cli))],
