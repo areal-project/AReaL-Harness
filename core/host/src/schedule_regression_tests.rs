@@ -425,10 +425,10 @@ async fn cutover_seeds_watermark_and_quarantines_duplicate_slot_only() -> Result
     // 手工重置后，旧台账中已执行过的任务不能再次进入调度库。
     let lock = storage::open_private(&home.join("host.lock"), true)?;
     fs2::FileExt::try_lock_exclusive(&lock)?;
-    crate::workbench_cutover::activate(&home, &lock, false)?;
+    crate::host_db::activate(&home, &lock)?;
     drop(lock);
     areal_local_service::inventory::initialize(&home, &[(json!(r), false)])?;
-    std::fs::write(home.join("host/schedules.db"), b"broken")?;
+    crate::host_db::open(&home.join("host"))?.execute_batch("DROP TRIGGER immutable_run_intent")?;
     let status = crate::offline_status(&home, None)?;
     crate::repair(
         &home,
