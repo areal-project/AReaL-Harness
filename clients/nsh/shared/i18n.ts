@@ -553,6 +553,8 @@ const zhCN = {
   "Explorer": "文件",
   "Workbench": "工作台",
   "Right workbench": "右侧工作台",
+  "Pin panel": "固定面板",
+  "Unpin panel": "取消固定",
   "Expand workbench": "加宽工作台",
   "Restore workbench width": "恢复工作台宽度",
   "Close workbench": "关闭工作台",

@@ -3,7 +3,9 @@ import {
   RIGHT_WORKBENCH_WIDTHS,
   computeRightWorkbenchDefaultWidth,
   computeRightWorkbenchMaxWidth,
+  shouldAutoCollapseRightWorkbench,
 } from "../app-shell/RightWorkbenchTabBar";
+import { NAV_ICON_SPRING, hoverRevealStyle } from "../ui-kit/AnimatedNavIcon";
 
 test("right workbench width helpers default files to ~620px and allow resizing up to 960px", () => {
   expect(RIGHT_WORKBENCH_WIDTHS.files).toBe(620);
@@ -322,4 +324,209 @@ test("native Browser isolates project strips and retains the original address on
   await app.press("id:workbench.tab.browser");
   expect(app.value("id:browser.url")).toBe("http://localhost:3000/");
   expect(app.count("id:browser.runtime.install")).toBe(0);
+});
+
+test("right workbench pin keeps panel open across draft/thread transitions while unpinned auto-collapses, and compact Swarm tab shows running dot + badge", async () => {
+  expect(shouldAutoCollapseRightWorkbench(false)).toBe(true);
+  expect(shouldAutoCollapseRightWorkbench(true)).toBe(false);
+
+  // 1. Pinned vs unpinned behavior across thread & draft transitions.
+  const app = await open("./Stage2UiP1FixesProbe.tsx", {
+    platform: "macos",
+    width: 1440,
+    height: 900,
+    host: { params: { scene: "sidebar-selection" } },
+  });
+  await app.waitFor("id:sidebar.thread/proj-areal/thread-chrome");
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:workbench.action.pin");
+  expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(false);
+  expect(app.accessibility("id:workbench.action.pin")?.name).toBe("Pin panel");
+
+  // Unpinned default: entering New conversation auto-collapses the right pane, so switching to another thread leaves it closed.
+  await app.press("id:sidebar.newConversation");
+  await app.waitFor("id:draft.composer.view");
+  await app.press("id:sidebar.thread/proj-harness-demo/thread-demo-1");
+  await app.waitUntil(
+    () => app.accessibility("id:sidebar.thread/proj-harness-demo/thread-demo-1")?.selected === true,
+  );
+  expect(app.count("id:workbench.tabbar")).toBe(0);
+
+  // Re-open, switch to Changes, and pin the panel.
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:workbench.tab.changes");
+  await app.press("id:workbench.tab.changes");
+  await app.press("id:workbench.action.pin");
+  expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(true);
+  expect(app.accessibility("id:workbench.action.pin")?.name).toBe("Unpin panel");
+
+  // Pinned: switching across projects/threads preserves the open panel and pin state.
+  await app.press("id:sidebar.thread/proj-areal/thread-bench");
+  await app.waitUntil(
+    () => app.accessibility("id:sidebar.thread/proj-areal/thread-bench")?.selected === true,
+  );
+  expect(app.count("id:workbench.tabbar")).toBe(1);
+  expect(app.accessibility("id:workbench.tab.changes")?.selected).toBe(true);
+  expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(true);
+
+  // Pinned: entering New conversation and returning to a thread restores the right panel without auto-collapsing.
+  await app.press("id:sidebar.newConversation");
+  await app.waitFor("id:draft.composer.view");
+  expect(app.count("id:workbench.tabbar")).toBe(0);
+  await app.press("id:sidebar.thread/proj-areal/thread-chrome");
+  await app.waitFor("id:workbench.tabbar");
+  expect(app.accessibility("id:workbench.tab.changes")?.selected).toBe(true);
+  expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(true);
+
+  // Manual close collapses the panel and resets pin cleanly.
+  await app.press("id:workbench.close");
+  await app.waitFor("id:workbench.tabbar", { state: "gone" });
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:workbench.action.pin");
+  expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(false);
+
+  // 2. Swarm compact icon button: shows running green dot + unclipped badge when active, monochrome at rest.
+  const activeSwarm = await open("./visual/SwarmApp.tsx", {
+    platform: "macos",
+    width: 1440,
+    height: 900,
+  });
+  await activeSwarm.waitFor("id:workbench.toggle");
+  await activeSwarm.press("id:workbench.toggle");
+  await activeSwarm.waitFor("id:workbench.tab.swarm");
+  await activeSwarm.press("id:workbench.tab.swarm");
+  await activeSwarm.waitFor("id:swarm.start");
+  await activeSwarm.press("id:swarm.start");
+  await activeSwarm.waitFor("id:workbench.tab.swarm.running");
+  await activeSwarm.waitFor("id:workbench.tab.swarm.badge");
+  const runningDot = activeSwarm.layout("id:workbench.tab.swarm.running")!;
+  const badge = activeSwarm.layout("id:workbench.tab.swarm.badge")!;
+  const swarmTab = activeSwarm.layout("id:workbench.tab.swarm")!;
+  expect(runningDot.hidden).toBe(false);
+  expect(runningDot.clipped).toBe(false);
+  expect(badge.hidden).toBe(false);
+  expect(badge.clipped).toBe(false);
+  expect(swarmTab.width).toBeGreaterThanOrEqual(24);
+  expect(swarmTab.width).toBeLessThan(48);
+
+  const restingSwarm = await open("./visual/SwarmApp.tsx", {
+    platform: "macos",
+    width: 1440,
+    height: 900,
+    storage: { scene: "ready" },
+  });
+  await restingSwarm.waitFor("id:workbench.toggle");
+  await restingSwarm.press("id:workbench.toggle");
+  await restingSwarm.waitFor("id:workbench.tab.swarm");
+  await restingSwarm.press("id:workbench.tab.swarm");
+  await restingSwarm.waitFor("id:swarm.start");
+  await restingSwarm.press("id:swarm.start");
+  await restingSwarm.waitFor("id:swarm.overview");
+  expect(restingSwarm.count("id:workbench.tab.swarm.running")).toBe(0);
+  expect(restingSwarm.count("id:workbench.tab.swarm.badge")).toBe(0);
+});
+
+test("sidebar project '+' button hides at rest, springs in on hover, respects reduceMotion, and remains directly pressable", async () => {
+  const hiddenSpring = hoverRevealStyle(false, false);
+  expect(hiddenSpring.opacity).toBe(0);
+  expect(hiddenSpring.transitionProperty).toBe("opacity, transform");
+  expect(hiddenSpring.transitionTimingFunction).toBe(NAV_ICON_SPRING);
+  expect(hiddenSpring.transform).toBe("translateX(2px) scale(0.86)");
+
+  const visibleSpring = hoverRevealStyle(true, false);
+  expect(visibleSpring.opacity).toBe(1);
+  expect(visibleSpring.transform).toBe("none");
+
+  const reducedHidden = hoverRevealStyle(false, true);
+  expect(reducedHidden.opacity).toBe(0);
+  expect(reducedHidden.transform).toBe("none");
+  expect(reducedHidden.transitionProperty).toBeUndefined();
+
+  const reducedVisible = hoverRevealStyle(true, true);
+  expect(reducedVisible.opacity).toBe(1);
+  expect(reducedVisible.transform).toBe("none");
+  expect(reducedVisible.transitionProperty).toBeUndefined();
+
+  const app = await open("./Stage2UiP1FixesProbe.tsx", {
+    platform: "macos",
+    width: 1440,
+    height: 900,
+    host: { params: { scene: "sidebar-selection" } },
+  });
+  await app.waitFor("id:sidebar.projectHeader/proj-areal");
+  const projectNew = "id:sidebar.projectNew/proj-areal";
+  const projectHeader = "id:sidebar.projectHeader/proj-areal";
+
+  // Mounted at rest with effectiveOpacity === 0 (clean Alma/Codex idle sidebar).
+  expect(app.count(projectNew)).toBe(1);
+  expect(app.viewStyle(projectNew)?.effectiveOpacity).toBe(0);
+
+  // Hovering the project row reveals '+' smoothly (effectiveOpacity -> 1).
+  await app.hover(projectHeader);
+  await app.waitUntil(() => app.viewStyle(projectNew)?.effectiveOpacity === 1);
+  expect(app.viewStyle(projectNew)?.effectiveOpacity).toBe(1);
+
+  // Leaving the project row hides '+' back to 0.
+  await app.hover("id:sidebar.newConversation");
+  await app.waitUntil(() => app.viewStyle(projectNew)?.effectiveOpacity === 0);
+  expect(app.viewStyle(projectNew)?.effectiveOpacity).toBe(0);
+
+  // Remains directly pressable without hovering first (preserves automation & accessibility contract).
+  await app.press(projectNew);
+  await app.waitFor("id:draft.composer.view");
+});
+
+test("opening sidebar during a narrow draft preserves pinned right-pane restoration while keeping non-draft narrow conflict intact", async () => {
+  const app = await open("./Stage2UiP1FixesProbe.tsx", {
+    platform: "macos",
+    width: 1440,
+    height: 900,
+    host: { params: { scene: "sidebar-selection" } },
+  });
+  await app.waitFor("id:sidebar.thread/proj-areal/thread-chrome");
+
+  // Open Changes and pin the right workbench at 1440pt.
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:workbench.tab.changes");
+  await app.press("id:workbench.tab.changes");
+  await app.press("id:workbench.action.pin");
+  expect(app.accessibility("id:workbench.tab.changes")?.selected).toBe(true);
+  expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(true);
+
+  // Enter New conversation draft: right pane hides while pinned state stays armed.
+  await app.press("id:sidebar.newConversation");
+  await app.waitFor("id:draft.composer.view");
+  expect(app.count("id:workbench.tabbar")).toBe(0);
+
+  // Resize to narrow 840pt in draft: hidden right pane must not hide the sidebar or consume its space.
+  await app.setViewport(840, 900);
+  await app.waitUntil(() => (app.layout("id:sidebar.root")?.width ?? 0) > 0);
+  expect(app.count("id:workbench.tabbar")).toBe(0);
+
+  // Collapse and press Show sidebar while still in narrow draft: sidebar opens without wiping pinned inspectorOpen.
+  await app.press("id:sidebar.collapse");
+  await app.waitFor("id:sidebar.expand");
+  await app.press("id:sidebar.expand");
+  await app.waitFor("id:sidebar.collapse");
+  await app.waitUntil(() => (app.layout("id:sidebar.root")?.width ?? 0) > 0);
+  expect(app.count("id:draft.composer.view")).toBe(1);
+
+  // Widen back to 1440pt and select another thread: Changes returns open and remains pinned.
+  await app.setViewport(1440, 900);
+  await app.press("id:sidebar.thread/proj-areal/thread-bench");
+  await app.waitUntil(
+    () => app.accessibility("id:sidebar.thread/proj-areal/thread-bench")?.selected === true,
+  );
+  await app.waitFor("id:workbench.tabbar");
+  expect(app.accessibility("id:workbench.tab.changes")?.selected).toBe(true);
+  expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(true);
+  expect(app.accessibility("id:workbench.action.pin")?.name).toBe("Unpin panel");
+
+  // Non-draft narrow width conflict remains intact when the right pane is actually visible.
+  await app.setViewport(840, 900);
+  await app.waitFor("id:sidebar.expand");
+  expect(app.count("id:workbench.tabbar")).toBe(1);
+  await app.press("id:sidebar.expand");
+  await app.waitFor("id:workbench.tabbar", { state: "gone" });
+  await app.waitUntil(() => (app.layout("id:sidebar.root")?.width ?? 0) > 0);
 });

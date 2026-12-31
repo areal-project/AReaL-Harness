@@ -197,6 +197,7 @@ import {
   RightWorkbenchTabBar,
   computeRightWorkbenchDefaultWidth,
   computeRightWorkbenchMaxWidth,
+  shouldAutoCollapseRightWorkbench,
   type RightWorkbenchMode,
 } from "./RightWorkbenchTabBar";
 import {
@@ -532,6 +533,7 @@ export function AppShell(props: AppShellProps) {
   const sidebarCollapsed = signal(false);
   const inspectorMode = signal<RightWorkbenchMode>("files");
   const inspectorExpanded = signal(false);
+  const rightPanePinned = signal(false);
   const sideMountNonce = signal(0);
   const filesTarget = signal<StreamFileTarget | null>(null);
   const reviewTarget = signal<StreamReviewTarget | null>(null);
@@ -779,6 +781,14 @@ export function AppShell(props: AppShellProps) {
 
   const swarm = createDesktopSwarm(active, target => select(target), message => notify(message));
   const swarmVisible = () => inspectorOpen() && inspectorMode() === "swarm";
+  const swarmRunning = () => {
+    const snap = swarm.current();
+    return Boolean(
+      snap &&
+        snap.status === "open" &&
+        snap.members.some((m) => m.state === "working" || m.state === "starting"),
+    );
+  };
   const autoOpenedSwarms = new Set<string>();
   const swarmLaunchKey = (snap?: { swarmId: string; swarmGeneration: number }) =>
     snap ? `${snap.swarmId}:${snap.swarmGeneration}` : undefined;
@@ -908,12 +918,15 @@ export function AppShell(props: AppShellProps) {
     }
   });
   function enterDraft(draft: NonNullable<ReturnType<typeof draftTarget>>) {
-    // 草稿首发前 active 仍指向原线程，收起右侧工作台并清理旧文件目标，避免展示上一线程内容或跨项目终端。
+    // 草稿首发前 active 仍指向原线程，未固定时收起右侧工作台并清理旧文件目标，避免展示上一线程内容或跨项目终端；
+    // 已固定时保留 inspectorOpen 状态，切回会话或创建完成即恢复右侧面板。
     batch(() => {
       filesTarget.set(null);
       reviewTarget.set(null);
-      inspectorOpen.set(false);
-      inspectorExpanded.set(false);
+      if (shouldAutoCollapseRightWorkbench(rightPanePinned())) {
+        inspectorOpen.set(false);
+        inspectorExpanded.set(false);
+      }
       if (active()?.projectId !== draft.project.projectId) terminalOpen.set(false);
       draftTarget.set(draft);
     });
@@ -1884,10 +1897,24 @@ export function AppShell(props: AppShellProps) {
     });
   });
 
+  // 固定右侧面板时，从 Swarm 会话切换到不支持 Swarm 的会话自动回退到文件面板，避免面板静默消失。
+  effect(() => {
+    if (
+      rightPanePinned() &&
+      inspectorOpen() &&
+      inspectorMode() === "swarm" &&
+      threadVisible() &&
+      !swarmAvailable()
+    ) {
+      untracked(() => inspectorMode.set("files"));
+    }
+  });
+
   const closeWorkbench = () => {
     markSwarmHandled();
     inspectorOpen.set(false);
     inspectorExpanded.set(false);
+    rightPanePinned.set(false);
   };
 
   const closeWorkbenchWithFocusReturn = () => {
@@ -2264,7 +2291,7 @@ export function AppShell(props: AppShellProps) {
 
   const sidebarVisible = () => {
     if (sidebarCollapsed()) return false;
-    if (!inspectorOpen()) return true;
+    if (!inspectorVisible()) return true;
     return sidebarFitsWithInspector();
   };
 
@@ -2272,12 +2299,12 @@ export function AppShell(props: AppShellProps) {
     computeEffectiveSidebarWidth({
       windowWidth: windowState()?.contentBounds.size.width ?? 1120,
       preferredWidth: sidebarWidth(),
-      inspectorOpen: inspectorOpen(),
+      inspectorOpen: inspectorVisible(),
       demo: props.demo,
     });
 
   const inspectorMaxWidth = () =>
-    !inspectorOpen()
+    !inspectorVisible()
       ? RIGHT_WORKBENCH_WIDTHS.max
       : computeRightWorkbenchMaxWidth({
           windowWidth: windowState()?.contentBounds.size.width ?? 1120,
@@ -2563,7 +2590,7 @@ export function AppShell(props: AppShellProps) {
           Math.min(
             MAX_SIDEBAR_WIDTH,
             (windowState()?.contentBounds.size.width ?? 1120) -
-              (inspectorOpen() && !props.demo
+              (inspectorVisible() && !props.demo
                 ? RIGHT_WORKBENCH_WIDTHS.min + RIGHT_WORKBENCH_WIDTHS.minChat
                 : BREAKPOINTS.minMainWidth),
           ),
@@ -2571,7 +2598,7 @@ export function AppShell(props: AppShellProps) {
         onResize={(event) => {
           const next = clampSidebarWidth(event.size);
           // 仅当不是受三栏弹性上限被动夹紧时更新用户偏好宽度，保留关闭右侧栏或拉宽窗口后的自动恢复。
-          if (inspectorOpen() && !props.demo && next === renderedSidebarWidth() && sidebarWidth() > next) {
+          if (inspectorVisible() && !props.demo && next === renderedSidebarWidth() && sidebarWidth() > next) {
             return;
           }
           sidebarWidth.set(next);
@@ -2765,7 +2792,7 @@ export function AppShell(props: AppShellProps) {
                   }),
                   onExpandSidebar: () => {
                     sidebarCollapsed.set(false);
-                    if (inspectorOpen() && !sidebarFitsWithInspector()) {
+                    if (inspectorVisible() && !sidebarFitsWithInspector()) {
                       inspectorOpen.set(false);
                     }
                   },
@@ -2827,7 +2854,7 @@ export function AppShell(props: AppShellProps) {
                     tooltip={<Tooltip>{tr("Show sidebar")}</Tooltip>}
                     onPress={() => {
                       sidebarCollapsed.set(false);
-                      if (inspectorOpen() && !sidebarFitsWithInspector()) {
+                      if (inspectorVisible() && !sidebarFitsWithInspector()) {
                         inspectorOpen.set(false);
                       }
                     }}
@@ -3512,7 +3539,7 @@ export function AppShell(props: AppShellProps) {
         fixed
         testID="inspector.root"
         size={
-          inspectorOpen()
+          inspectorVisible()
             ? Math.min(inspectorDefaultWidth(), inspectorMaxWidth())
             : inspectorDefaultWidth()
         }
@@ -3549,6 +3576,8 @@ export function AppShell(props: AppShellProps) {
                 browserDisabled={() => !active()?.projectId}
                 swarmAvailable={swarmAvailable}
                 swarmOpenAskCount={() => swarm.current()?.openAsks.length ?? 0}
+                swarmRunning={swarmRunning}
+                pinned={rightPanePinned}
                 expanded={inspectorExpanded}
                 swarmPatchVisible={swarmPatchVisible}
                 panelWidth={() => Math.min(inspectorDefaultWidth(), inspectorMaxWidth())}
@@ -3559,6 +3588,7 @@ export function AppShell(props: AppShellProps) {
                   disabled: () => !canRunPluginSlot(tab),
                 }))}
                 onSelectMode={selectWorkbenchMode}
+                onTogglePin={() => rightPanePinned.set(!rightPanePinned())}
                 onToggleExpand={() => inspectorExpanded.set(!inspectorExpanded())}
                 onClose={closeWorkbenchWithFocusReturn}
               />

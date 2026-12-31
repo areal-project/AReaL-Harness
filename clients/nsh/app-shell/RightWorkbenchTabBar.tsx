@@ -9,6 +9,8 @@ import {
   Maximize2,
   MessageSquare,
   Minimize2,
+  Pin,
+  PinOff,
   Plug,
   Users,
   X,
@@ -85,6 +87,10 @@ export function computeRightWorkbenchMaxWidth(options: {
   );
 }
 
+export function shouldAutoCollapseRightWorkbench(pinned: boolean): boolean {
+  return !pinned;
+}
+
 export type RightWorkbenchPluginTabItem = {
   readonly slotKey: `plugin:${string}`;
   readonly iconName?: string;
@@ -99,11 +105,14 @@ export type RightWorkbenchTabBarProps = {
   browserDisabled: () => boolean;
   swarmAvailable: () => boolean;
   swarmOpenAskCount: () => number;
+  swarmRunning?: () => boolean;
+  pinned: () => boolean;
   expanded: () => boolean;
   swarmPatchVisible: () => boolean;
   panelWidth?: () => number;
   pluginTabs?: readonly RightWorkbenchPluginTabItem[];
   onSelectMode: (mode: RightWorkbenchMode) => void;
+  onTogglePin: () => void;
   onToggleExpand: () => void;
   onClose: () => void;
 };
@@ -143,9 +152,9 @@ const CORE_TABS: readonly TabSpec[] = [
 ];
 
 /**
- * 右侧统一工作台顶部单行标签栏（46pt，与主工作区 TitleBar 底线对齐）：
- * 承载 Explorer / Changes / Browser / Side Chat（及协商启用时的 Swarm）切换、加宽与关闭操作；
- * 窄宽时自动退化为“当前页签带文字 + 其余紧凑图标”或全紧凑图标胶囊，确保所有页签零截断可达。
+ * 右侧统一工作台顶部单行紧凑图标栏（46pt，与主工作区 TitleBar 底线对齐）：
+ * 默认采用 Alma 风格紧凑图标页签（Explorer / Changes / Browser / Side Chat / Swarm 及插件页签），
+ * 配完整 Tooltip、Swarm 运行绿点与待处理徽标，以及右上角 Pin / Expand / Close 三联控制。
  */
 export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
   ObserveWorkbenchMode()?.(() => props.activeMode());
@@ -154,21 +163,7 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
     const measured = measuredWidth();
     return measured > 0 ? measured : (props.panelWidth?.() ?? RIGHT_WORKBENCH_WIDTHS.browser);
   };
-  const layoutDensity = (): "full" | "compact-full" | "active-only" | "icons-only" => {
-    const width = availableWidth() - (props.pluginTabs?.length ?? 0) * 80;
-    const hasSwarm = props.swarmAvailable();
-    const hasBadge = hasSwarm && props.swarmOpenAskCount() > 0;
-    if (hasSwarm) {
-      if (width >= 520) return "full";
-      if (width >= (hasBadge ? 440 : 415)) return "compact-full";
-      if (width >= 295) return "active-only";
-      return "icons-only";
-    }
-    if (width >= 400) return "full";
-    if (width >= 340) return "compact-full";
-    if (width >= 240) return "active-only";
-    return "icons-only";
-  };
+  const isNarrow = () => availableWidth() < 296;
 
   const renderTab = (
     id: RightWorkbenchMode,
@@ -176,52 +171,40 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
     label: () => string,
     disabled: () => boolean,
     badge?: () => number,
+    runningDot?: () => boolean,
   ) => {
     const selected = () => props.activeMode() === id;
-    const density = () => layoutDensity();
-    const showLabel = () => {
-      const mode = density();
-      return mode === "full" || mode === "compact-full" || (mode === "active-only" && selected());
-    };
-    const isTight = () => density() === "compact-full";
+    const hasBadge = () => (badge ? badge() > 0 : false);
     return (
       <Tab
         testID={"workbench.tab." + id}
         selected={selected()}
         disabled={disabled()}
         accessibilityLabel={label()}
-        tooltip={showLabel() ? undefined : <Tooltip>{label()}</Tooltip>}
+        tooltip={<Tooltip>{label()}</Tooltip>}
         class={
-          showLabel()
-            ? isTight()
-              ? "flex-row items-center h-7 px-1 gap-1 shrink-0 rounded-(--radius-nav) hover:bg-nav-hover selected:hover:bg-nav-selected-hover disabled:opacity-45 focus-visible:border focus-visible:border-foreground"
-              : "flex-row items-center h-7 px-1.5 gap-1 shrink-0 rounded-(--radius-nav) hover:bg-nav-hover selected:hover:bg-nav-selected-hover disabled:opacity-45 focus-visible:border focus-visible:border-foreground"
+          hasBadge()
+            ? "flex-row items-center justify-center h-7 px-1 gap-0.5 shrink-0 rounded-(--radius-nav) hover:bg-nav-hover selected:hover:bg-nav-selected-hover disabled:opacity-45 focus-visible:border focus-visible:border-foreground"
             : "flex-row items-center justify-center h-7 w-7 shrink-0 rounded-(--radius-nav) hover:bg-nav-hover selected:hover:bg-nav-selected-hover disabled:opacity-45 focus-visible:border focus-visible:border-foreground"
         }
         onPress={() => props.onSelectMode(id)}
       >
-        <Icon
-          icon={icon}
-          size={isTight() ? 12 : 13}
-          class={iconClassFor(colorScheme(), selected() ? "default" : "muted")}
-        />
-        {() =>
-          showLabel() ? (
-            <Text
-              class={
-                selected()
-                  ? isTight()
-                    ? "text-[11px] font-semibold text-foreground"
-                    : "text-xs font-semibold text-foreground"
-                  : isTight()
-                    ? "text-[11px] font-medium text-muted-foreground"
-                    : "text-xs font-medium text-muted-foreground"
-              }
-            >
-              {label()}
-            </Text>
-          ) : null
-        }
+        <View class="relative items-center justify-center w-4 h-4">
+          <Icon
+            icon={icon}
+            size={14}
+            class={iconClassFor(colorScheme(), selected() ? "default" : "muted")}
+          />
+          {runningDot
+            ? () =>
+                runningDot() ? (
+                  <View
+                    testID={"workbench.tab." + id + ".running"}
+                    class="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-success"
+                  />
+                ) : null
+            : null}
+        </View>
         {badge
           ? () => {
               const count = badge();
@@ -247,13 +230,17 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
         const next = Math.round(e.bounds.size.width);
         if (next > 0 && next !== measuredWidth()) measuredWidth.set(next);
       }}
-      class="h-[46px] flex-row items-center px-1.5 gap-1 border-b border-border bg-surface"
+      class={
+        isNarrow()
+          ? "h-[46px] flex-row items-center px-1.5 gap-1 border-b border-border bg-surface"
+          : "h-[46px] flex-row items-center px-2 gap-1 border-b border-border bg-surface"
+      }
     >
       <View class="flex-1 min-w-0 flex-row items-center">
         <Tabs
           orientation="horizontal"
           accessibilityLabel={tr("Right workbench")}
-          class="flex-row items-center gap-0.5"
+          class={isNarrow() ? "flex-row items-center gap-0.5" : "flex-row items-center gap-1"}
           indicatorClass="inset-y-0 rounded-(--radius-nav) bg-nav-selected"
         >
           {CORE_TABS.map((item) =>
@@ -267,6 +254,7 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
                   () => "Swarm",
                   () => false,
                   props.swarmOpenAskCount,
+                  props.swarmRunning,
                 )
               : null
           }
@@ -282,7 +270,26 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
           }
         </Tabs>
       </View>
-      <View class="flex-row items-center gap-0.5 shrink-0">
+      <View class={isNarrow() ? "flex-row items-center gap-0.5 shrink-0" : "flex-row items-center gap-1 shrink-0"}>
+        <Button
+          variant="ghost"
+          size="xs"
+          iconOnly
+          class={props.pinned() ? "w-6 h-6 bg-nav-selected hover:bg-nav-selected-hover" : "w-6 h-6"}
+          testID="workbench.action.pin"
+          selected={props.pinned()}
+          accessibilityLabel={props.pinned() ? tr("Unpin panel") : tr("Pin panel")}
+          tooltip={
+            <Tooltip>{props.pinned() ? tr("Unpin panel") : tr("Pin panel")}</Tooltip>
+          }
+          onPress={props.onTogglePin}
+        >
+          <Icon
+            icon={props.pinned() ? PinOff : Pin}
+            size={13}
+            class={iconClassFor(colorScheme(), props.pinned() ? "default" : "muted")}
+          />
+        </Button>
         {() => props.swarmPatchVisible() ? null : (
           <Button
             variant="ghost"

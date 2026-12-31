@@ -17,9 +17,13 @@ for (const theme of ["dark", "light"] as const) {
     await app.press("id:workbench.tab.browser");
     await app.waitFor("id:browser.pane");
     const swarmTab = app.layout("id:workbench.tab.swarm")!;
+    const pin1440 = app.layout("id:workbench.action.pin")!;
     const expand1440 = app.layout("id:workbench.expand")!;
     expect(swarmTab.clipped).toBe(false);
-    expect(swarmTab.x + swarmTab.width).toBeLessThanOrEqual(expand1440.x + 1);
+    expect(swarmTab.width).toBeGreaterThanOrEqual(24);
+    expect(swarmTab.width).toBeLessThan(44);
+    expect(swarmTab.x + swarmTab.width).toBeLessThanOrEqual(pin1440.x + 1);
+    expect(pin1440.x + pin1440.width).toBeLessThanOrEqual(expand1440.x + 1);
     await app.screenshot(`${OUT}/p1-1-tabs-1440-${theme}.png`);
 
     await app.press("id:workbench.tab.side");
@@ -30,12 +34,16 @@ for (const theme of ["dark", "light"] as const) {
       return w > 0 && w <= 320;
     });
     expect(app.layout("id:inspector.root")!.width).toBe(316);
+    const pin840 = app.layout("id:workbench.action.pin")!;
     const expand840 = app.layout("id:workbench.expand")!;
+    expect(pin840.x + pin840.width).toBeLessThanOrEqual(expand840.x + 1);
     for (const id of ["files", "changes", "browser", "side", "swarm"]) {
       const tab = app.layout(`id:workbench.tab.${id}`)!;
       expect(tab.hidden).toBe(false);
       expect(tab.clipped).toBe(false);
-      expect(tab.x + tab.width).toBeLessThanOrEqual(expand840.x + 1);
+      expect(tab.width).toBeGreaterThanOrEqual(24);
+      expect(tab.width).toBeLessThan(44);
+      expect(tab.x + tab.width).toBeLessThanOrEqual(pin840.x + 1);
     }
     const card840 = app.layout("id:composer.card")!;
     const perm840 = app.layout("id:composer.permissionMenu")!;
@@ -54,12 +62,16 @@ for (const theme of ["dark", "light"] as const) {
     });
     expect(app.layout("id:sidebar.root")!.width).toBe(260);
     expect(app.layout("id:inspector.root")!.width).toBe(260);
+    const pin1044 = app.layout("id:workbench.action.pin")!;
     const expand1044 = app.layout("id:workbench.expand")!;
+    expect(pin1044.x + pin1044.width).toBeLessThanOrEqual(expand1044.x + 1);
     for (const id of ["files", "changes", "browser", "side", "swarm"]) {
       const tab = app.layout(`id:workbench.tab.${id}`)!;
       expect(tab.hidden).toBe(false);
       expect(tab.clipped).toBe(false);
-      expect(tab.x + tab.width).toBeLessThanOrEqual(expand1044.x + 1);
+      expect(tab.width).toBeGreaterThanOrEqual(24);
+      expect(tab.width).toBeLessThan(44);
+      expect(tab.x + tab.width).toBeLessThanOrEqual(pin1044.x + 1);
     }
     await app.press("id:workbench.tab.swarm");
     expect(app.accessibility("id:workbench.tab.swarm")?.selected).toBe(true);
