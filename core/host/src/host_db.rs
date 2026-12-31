@@ -51,7 +51,24 @@ pub(crate) fn open(dir: &Path) -> Result<Connection> {
         }
     }
     storage::check_private_dir(dir)?;
-    let db = connect(&dir.canonicalize()?.join("host.db"))?;
+    let path = dir.canonicalize()?.join("host.db");
+    let db = if dir.metadata()?.mode() & 0o200 == 0 {
+        // Sealed homes cannot create WAL sidecars. Only read a complete checkpoint.
+        for suffix in ["db-wal", "db-journal"] {
+            ensure!(
+                !path.with_extension(suffix).try_exists()?,
+                "uncheckpointed sealed Host"
+            );
+        }
+        let mut uri =
+            url::Url::from_file_path(&path).map_err(|_| anyhow::anyhow!("invalid Host path"))?;
+        uri.set_query(Some("immutable=1"));
+        let db = Connection::open_with_flags(uri.as_str(), READ | OpenFlags::SQLITE_OPEN_URI)?;
+        db.execute_batch("PRAGMA trusted_schema=OFF")?;
+        db
+    } else {
+        connect(&path)?
+    };
     ensure!(completed(&db)?, "incomplete host.db");
     Ok(db)
 }
