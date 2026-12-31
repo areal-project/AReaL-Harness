@@ -215,3 +215,13 @@ export class Submissions {
     this.markLost("client_restarted");
   }
 }
+
+export function taskDraftTimeZone(configuration: { options?: { appendInstructions?: string } }) {
+  const [header, zone] = configuration?.options?.appendInstructions?.split("\n") ?? [];
+  return header === "AREAL_TASK_DRAFT_V1" && zone?.startsWith("Time zone: ")
+    ? zone.slice(11)
+    : null;
+}
+export function closedSideOutcome(threadId: string) {
+  return { method: "areal/side/close", threadId, accepted: true, cleanupConfirmed: true };
+}
