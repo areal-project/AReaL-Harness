@@ -268,6 +268,47 @@ async fn scenario(schedule: bool, bot: bool, malformed: bool) -> Result<()> {
 async fn db_after_cutover() -> Result<()> {
     scenario(true, false, false).await
 }
+
+#[tokio::test]
+async fn damaged_schedule_upgrade_can_be_repaired_offline() -> Result<()> {
+    let root = Rc::new(tempfile::tempdir()?);
+    let home = root.path().canonicalize()?.join("home");
+    let dir = home.join("host");
+    crate::host_db::open(&dir)?.execute_batch(
+        "DELETE FROM meta WHERE key='schedules_feature_version';
+         DROP TABLE scheduled_task_runs;
+         DROP TABLE schedule_postbacks;
+         CREATE TABLE schedule_postbacks(stale TEXT);",
+    )?;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = boot(root.clone(), false).await?;
+            assert_eq!(
+                lifecycle(&f).await?["degradedDomains"],
+                json!(["schedules"])
+            );
+            assert!(f.host.schedules.store().is_err());
+            Ok::<_, anyhow::Error>(())
+        })
+        .await?;
+    let status = crate::offline_status(&home, None)?;
+    let digest = status["scopes"]["db"]["sha256"]
+        .as_str()
+        .context("missing digest")?;
+    crate::repair(&home, "db", digest, true)?;
+    let db = crate::host_db::open(&dir)?;
+    db.prepare("SELECT injected_turn_id FROM schedule_postbacks")?;
+    assert_eq!(
+        db.query_row(
+            "SELECT value FROM meta WHERE key='schedules_feature_version'",
+            [],
+            |r| r.get::<_, String>(0)
+        )?,
+        "2"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn bot_http_loader() -> Result<()> {
     scenario(false, true, false).await

@@ -188,6 +188,7 @@ fn repair_files(
         db.execute_batch("PRAGMA foreign_keys=OFF")?;
         let tx = db.transaction()?;
         // Reset only the scheduling schema, preserving all other Host domains.
+        tx.execute_batch("DROP TABLE IF EXISTS schedule_postbacks;")?;
         let schema = include_str!("../schedule_store/schema.sql");
         for line in schema.lines().rev() {
             for kind in ["TABLE", "VIEW"] {
