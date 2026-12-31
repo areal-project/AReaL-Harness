@@ -513,7 +513,7 @@ impl Engine {
                 "appServer"
             }
             .into(),
-            ephemeral: false,
+            ephemeral: self.limits.ephemeral,
             turns: Vec::new(),
             context_checkpoint: None,
             dynamic_tools,

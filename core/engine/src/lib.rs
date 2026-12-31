@@ -73,6 +73,8 @@ use tracing::{Instrument, info_span};
 
 #[derive(Clone, Debug)]
 pub struct Limits {
+    /// Set only for a Host-owned temporary project.
+    pub ephemeral: bool,
     /// 基础读取服务不能启动执行；恢复执行部署后由正常服务接管。
     pub execution_enabled: bool,
     pub session_catalog: areal_config::SessionCatalog,
@@ -151,6 +153,7 @@ pub fn effective_model_request_timeout(
 impl Default for Limits {
     fn default() -> Self {
         Self {
+            ephemeral: false,
             execution_enabled: true,
             session_catalog: {
                 #[cfg(any(test, feature = "test-support"))]
@@ -637,6 +640,9 @@ fn restore_sessions(
 }
 
 impl Engine {
+    pub fn ephemeral(&self) -> bool {
+        self.limits.ephemeral
+    }
     pub fn open(root: &Path, model: Arc<dyn Model>, limits: Limits) -> anyhow::Result<Arc<Self>> {
         Self::open_with_extensions(root, model, limits, None, tools::ToolExtensions::default())
     }

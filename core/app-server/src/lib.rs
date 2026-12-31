@@ -1293,9 +1293,7 @@ impl Connection {
         let ephemeral =
             matches!(method, "thread/start" | "areal/thread/start") && params["ephemeral"] == true;
         if ephemeral {
-            if std::env::var_os("AREAL_EPHEMERAL_DATA_DIR").as_deref()
-                != Some(engine.data_dir().as_os_str())
-            {
+            if !engine.ephemeral() {
                 return Err(RpcError::invalid(
                     "ephemeral thread requires an ephemeral project stream",
                 ));
@@ -1380,11 +1378,10 @@ impl Connection {
                 }
                 let request_id = p.request_id.clone();
                 let first_input = p.first_input.is_some();
-                let mut thread = engine
+                let thread = engine
                     .create_configured(self.principal.id.clone(), p, self.tool_host.clone())
                     .await
                     .map_err(map_error)?;
-                thread.ephemeral = ephemeral;
                 self.subscribe(engine, &thread.id).await?;
                 self.send(areal_protocol::notification(
                     "thread/started",
@@ -1534,11 +1531,10 @@ impl Connection {
                 }
                 validate_model(engine, p.model.as_deref())?;
                 let cwd = p.cwd.unwrap_or_else(|| engine.default_cwd());
-                let mut thread = engine
+                let thread = engine
                     .create_with_tools(cwd, p.dynamic_tools, self.tool_host.clone())
                     .await
                     .map_err(map_error)?;
-                thread.ephemeral = ephemeral;
                 self.subscribe(engine, &thread.id).await?;
                 self.send(areal_protocol::notification(
                     "thread/started",
