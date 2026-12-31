@@ -425,7 +425,12 @@ pub(crate) async fn stop(
             if status["restartSafe"] != true {
                 receipt.operation.state = StopOperationState::SettlementIncomplete;
                 receipt.operation.message = Some("service drain is incomplete".into());
-            } else {
+            }
+            // Explicit cancellation must still reap an unresponsive Runtime.
+            // Its missing acknowledgement cannot become a clean receipt.
+            if status["restartSafe"] == true
+                || (cancel && status["runtime"]["state"] == "unavailable")
+            {
                 let mut record = service.clone();
                 record.state = State::Stopping;
                 storage::write(&directory.join("service.json"), &record)?;
@@ -436,8 +441,11 @@ pub(crate) async fn stop(
                     .await
                     .context("Engine shutdown lost")?
                     == Some(true);
-                receipt.cleanup_confirmed = clean;
-                if clean {
+                receipt.cleanup_confirmed = clean && status["restartSafe"] == true;
+                if !clean {
+                    receipt.operation.state = StopOperationState::SettlementIncomplete;
+                    receipt.operation.message = Some("Engine shutdown was not confirmed".into());
+                } else {
                     record.state = State::Stopped;
                     storage::write(&directory.join("service.json"), &record)?;
                 }
