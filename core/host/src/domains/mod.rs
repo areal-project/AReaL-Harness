@@ -8,6 +8,7 @@ pub mod nsh_browser;
 pub mod ping;
 pub mod schema;
 pub mod watch;
+pub mod worktree;
 
 use crate::domain_store::DomainStore;
 use anyhow::Result;
@@ -25,7 +26,12 @@ pub const METHOD_DOMAIN_RECEIPT: &str = "domain.receipt";
 pub const METHOD_DOMAIN_UNSUBSCRIBE: &str = "domain.unsubscribe";
 
 /// Authoritative registry of all compiled Host V2 domains (`G2`).
-pub const REGISTERED_DOMAINS: &[DomainSpec] = &[ping::SPEC, nsh_browser::SPEC, bookmarks::SPEC];
+pub const REGISTERED_DOMAINS: &[DomainSpec] = &[
+    ping::SPEC,
+    nsh_browser::SPEC,
+    bookmarks::SPEC,
+    worktree::SPEC,
+];
 
 pub fn is_domain_wire_method(method: &str) -> bool {
     method == METHOD_DOMAIN_RECEIPT
@@ -569,6 +575,7 @@ pub(crate) fn dispatch_prepare_mutation(
     raw_params: &Value,
 ) -> Result<(Value, Option<String>), DomainHandlerError> {
     match spec.domain {
+        "worktree" => worktree::prepare(spec.name, raw_params),
         "bookmarks" => bookmarks::prepare_mutation_target(spec.name, raw_params),
         "_ping" => ping::prepare_mutation_target(spec.name, raw_params),
         _ => Err(DomainHandlerError::Rejected {
