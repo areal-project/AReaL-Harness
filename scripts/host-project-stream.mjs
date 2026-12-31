@@ -61,21 +61,48 @@ export async function rotateIdleRuntime(home, descriptor, params) {
   });
 }
 
+export async function resolveProjectId(home, descriptor) {
+  const { serviceId, generation } = descriptor;
+  return projectControl(home, descriptor, "lifecycleV2", async (socket, exchange) => {
+    const { projects } = await exchange("status", "host.status", {});
+    socket.destroy();
+    const matches = projects.filter(
+      ({ service }) => service?.serviceId === serviceId && service.generation === generation,
+    );
+    assert.equal(matches.length, 1, "expected one original Host project generation");
+    return matches[0].registration.projectId;
+  });
+}
+
+export async function checkStopOperations(home, descriptor) {
+  return projectControl(home, descriptor, "stopOperations", async (socket) => socket.destroy());
+}
+
+export async function discardStopResponse(home, descriptor, requestId) {
+  const projectId = await resolveProjectId(home, descriptor);
+  return projectControl(home, descriptor, "lifecycleV2", async (socket) => {
+    const params = {
+      projectId,
+      requestId,
+      expectedGeneration: descriptor.owner.generation,
+      serviceGeneration: descriptor.generation,
+      strategy: "cancel",
+    };
+    await new Promise((resolve, reject) =>
+      socket.end(
+        JSON.stringify({ version: 1, id: "stop", method: "project.stop", params }) + "\n",
+        (error) => (error ? reject(error) : resolve()),
+      ),
+    );
+    socket.destroy();
+  });
+}
+
 // Project streams use WebSocket framing over an already authenticated UDS.
 export async function projectSocket(WebSocket, home, projectId, descriptor) {
   const { protocolVersion, serviceId, generation, workspace, dataDir, configFingerprint } =
     descriptor;
-  if (projectId == null) {
-    projectId = await projectControl(home, descriptor, "lifecycleV2", async (socket, exchange) => {
-      const { projects } = await exchange("status", "host.status", {});
-      socket.destroy();
-      const matches = projects.filter(
-        ({ service }) => service?.serviceId === serviceId && service.generation === generation,
-      );
-      assert.equal(matches.length, 1, "expected one original Host project generation");
-      return matches[0].registration.projectId;
-    });
-  }
+  projectId ??= await resolveProjectId(home, descriptor);
   return projectControl(home, descriptor, "projectStreamV1", async (socket, exchange) => {
     await exchange("stream", "project.stream", {
       projectId,
