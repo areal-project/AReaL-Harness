@@ -77,7 +77,10 @@ fn intent(mut plan: Value) -> Result<areal_protocol::schedules::ScheduleIntent> 
         }
     }
     compact(&mut plan);
-    if let Some(days) = plan["rule"]["monthDays"].as_array_mut() {
+    if let Some(days) = plan["rule"]
+        .get_mut("monthDays")
+        .and_then(Value::as_array_mut)
+    {
         for d in days {
             if let Some(s) = d.as_str()
                 && s != "last"

@@ -869,6 +869,18 @@ async fn domains_remote_grants_aliases_revoke_and_relay_headroom() {
 
             drop(observe_only);
             let mut relay_reader = connect_remote(fixture.host.clone(), crate::server::gateway_owner::TransportKind::Relay).await;
+            let schedule_list=json!({"id":"rs","method":"domain.schedules.list","params":{},"context":{"projectId":alias_a}});
+            let mark=json!({"id":"mark","method":"domain.schedules.markRead","commandId":uuid::Uuid::new_v4(),"context":{"projectId":alias_a},"params":{"taskId":"relay-task","upToProgressSeq":3}});
+            let db=fixture.host.schedules.store().unwrap();
+            let reg=crate::domains::schedules::SchedulePort::binding(fixture.host.as_ref(),&db.borrow().db,"canonical-proj-a","relay-task",None).unwrap();
+            let scope=crate::schedule_store::Scope{principal:"desktop-owner",source:"local",project:"canonical-proj-a",registration:&reg,source_thread:None};
+            let plan=serde_json::from_value(json!({"version":1,"rule":{"kind":"interval","intervalSeconds":3600,"anchorAt":10000},"misfire":{"kind":"coalesce"},"overlap":"skip"})).unwrap();
+            db.borrow_mut().write(&scope,"relay-task","seed",0,crate::schedule_store::Change::Create{title:"read",objective:"read",schedule:&plan,model:None,thread:None},1000).unwrap();
+            db.borrow_mut().db.execute("UPDATE scheduled_tasks SET progress_seq=3",[]).unwrap();
+            let observed=remote_rpc(&mut relay_reader,schedule_list.clone()).await;
+            assert_eq!(observed["result"]["tasks"][0]["projectId"],alias_a,"{observed}");
+            assert_eq!(remote_rpc(&mut relay_reader,mark.clone()).await["error"]["code"],"FORBIDDEN");
+            assert_eq!(remote_rpc(&mut relay_reader,json!({"id":"host","method":"domain.schedules.hostOverview","params":{}})).await["error"]["code"],"FORBIDDEN");
             let bookmark = json!({"id":"pin","method":"domain.bookmarks.upsert","context":{"projectId":alias_a},
                 "commandId":uuid::Uuid::new_v4(),"params":{"bookmarkId":"mobile","filePath":"README.md","label":"Read","note":""}});
             let list = |alias: &str| json!({"id":"list","method":"domain.bookmarks.list","params":{},"context":{"projectId":alias}});
@@ -932,6 +944,9 @@ async fn domains_remote_grants_aliases_revoke_and_relay_headroom() {
                 assert_eq!(ready["event"], "ready");
                 ch
             };
+            let marked=remote_rpc(&mut restored,mark).await;
+            assert_eq!(marked["result"]["readProgressSeq"],3,"{marked}");
+            assert_eq!(remote_rpc(&mut restored,json!({"id":"write","method":"domain.schedules.control","context":{"projectId":alias_a},"params":{"taskId":"relay-task","expectedRevision":1,"action":"pause"},"commandId":uuid::Uuid::new_v4()})).await["error"]["code"],"FORBIDDEN");
             let pinned = remote_rpc(&mut restored, bookmark).await;
             assert_eq!(pinned["result"]["revision"], 1, "{pinned}");
             let listed = remote_rpc(&mut restored, list(&alias_a)).await;
@@ -1134,4 +1149,65 @@ async fn bookmarks_loopback_watch_read_only_and_reconnect_receipt() {
         let reopened = crate::domain_store::DomainStore::open(&fixture.host.home).unwrap();
         assert_eq!(reopened.bookmarks("a").unwrap().revision, 2);
     }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn domains_schedules_native_scope_replay_postbacks_and_reopen() {
+    tokio::task::LocalSet::new().run_until(async {
+    let fixture=Fixture::start().await;
+    let host=&fixture.host;
+    register_fixture_project(host,"a",None);
+    register_fixture_project(host,"b",None);
+    let (mut parent,nonce)=v2_parent(host).await;
+    let ticket=v2_call(&mut parent,host,"web.ticket",json!({"origin":NSH_ORIGIN,"ownerNonce":nonce})).await;
+    let ticket:LocalWebTicketResult=serde_json::from_value(ticket["result"].clone()).unwrap();
+    let mut socket=connect(&ticket,NSH_ORIGIN).await;
+    let mut handshake=hello(&ticket);
+    handshake["params"]["capabilities"]=json!(["gui-read-v1","gui-write-v1","domainsV1"]);
+    write(&mut socket,handshake).await;
+    assert!(read(&mut socket).await["result"].is_object());
+    let rpc=async |socket:&mut ClientSocket,req:Value|{write(socket,req).await;read(socket).await};
+    let ctx=json!({"projectId":"a"});
+    let create=json!({"version":1,"id":"c","method":"domain.schedules.create","context":ctx,"commandId":uuid::Uuid::new_v4(),"params":{"title":"Track","objective":"Observe","workspacePreference":"worktree","workspaceBaseRef":"main","schedule":{"version":1,"rule":{"kind":"cron","expr":"0 10 * * *","timeZone":"UTC","activeWindow":{"timeZone":"UTC","startLocalTime":"09:00","endLocalTime":"11:00"}},"misfire":{"kind":"coalesce"},"overlap":"skip"}}});
+    let reply=rpc(&mut socket,create.clone()).await;
+    assert_eq!(reply["result"]["revision"],1,"{reply}");
+    let duplicate=rpc(&mut socket,create.clone()).await;
+    assert_eq!(duplicate["error"]["reason"],"rejectKnown","{duplicate}");
+    let receipt=rpc(&mut socket,json!({"version":1,"id":"receipt","method":"domain.receipt","context":ctx,"params":{"commandId":create["commandId"]}})).await;
+    assert_eq!(receipt["result"]["result"],reply["result"],"{receipt}");
+    let id=reply["result"]["taskId"].as_str().unwrap();
+    let get=|name:&str|json!({"version":1,"id":"q","method":format!("domain.schedules.{name}"),"params":{}});
+    let mut global=create;
+    global.as_object_mut().unwrap().remove("context");
+    global["method"]=json!("domain.schedules.globalCreate");
+    let g=rpc(&mut socket,global).await;
+    assert_eq!(g["result"]["revision"],1,"{g}");
+    assert_eq!(rpc(&mut socket,get("globalList")).await["result"]["tasks"].as_array().unwrap().len(),1);
+    let overview=rpc(&mut socket,get("hostOverview")).await;
+    assert_eq!(overview["result"]["tasks"].as_array().unwrap().len(),2);
+    let mut wrong=get("globalGet");
+    wrong["params"]=json!({"taskId":id});
+    assert_eq!(rpc(&mut socket,wrong).await["error"]["code"],"FORBIDDEN");
+    let mut detail=get("get");
+    detail["context"]=json!({"projectId":"b"});
+    detail["params"]=json!({"taskId":id});
+    assert_eq!(rpc(&mut socket,detail.clone()).await["error"]["code"],"FORBIDDEN");
+    detail["context"]=ctx.clone();
+    let t=rpc(&mut socket,detail).await;
+    assert_eq!(t["result"]["task"]["workspaceBaseRef"],"main","{t}");
+    {
+        let db=&host.schedules.store().unwrap().borrow().db;
+        db.execute("UPDATE scheduled_tasks SET completion_state='completed',paused=1,progress_seq=1 WHERE task_id=?",[id]).unwrap();
+        db.execute("INSERT INTO schedule_postbacks(postback_id,logical_project_id,registration_id,target_thread_id,task_id,run_id,progress_seq,task_title_snapshot,outcome_kind,summary_text,created_at_ms) SELECT 'p','a',execution_registration_id,'thread',task_id,'r',1,title,'completed','Found',123 FROM scheduled_tasks WHERE task_id=?",[id]).unwrap();
+    }
+    let mut posts=get("threadPostbacks");
+    posts["params"]=json!({"threadId":"thread"});
+    posts["context"]=ctx.clone();
+    assert_eq!(rpc(&mut socket,posts.clone()).await["result"]["postbacks"][0]["summaryText"],"Found");
+    posts["context"]=json!({"projectId":"b"});
+    assert_eq!(rpc(&mut socket,posts).await["result"]["postbacks"],json!([]));
+    let control=|action:&str|json!({"version":1,"id":"control","method":"domain.schedules.control","context":ctx,"commandId":uuid::Uuid::new_v4(),"params":{"taskId":id,"action":action,"expectedRevision":1}});
+    assert_eq!(rpc(&mut socket,control("resume")).await["result"]["error"],"completed");
+    assert_eq!(rpc(&mut socket,control("reopen")).await["result"]["revision"],2);
+}).await;
 }
