@@ -148,7 +148,9 @@ pub(crate) fn store(
         db.execute("INSERT INTO projects VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET payload=excluded.payload,modified=excluded.modified",params![name,bytes,modified])?;
     } else {
         let op = if kind == "operations" {
-            Some(serde_json::from_slice::<serde_json::Value>(bytes)?)
+            // Keep a damaged legacy receipt as evidence. The typed reader must still
+            // report a read error rather than treating this request as new.
+            serde_json::from_slice::<serde_json::Value>(bytes).ok()
         } else {
             None
         };
@@ -262,7 +264,17 @@ pub(crate) mod fixture {
     }
     pub(crate) fn seed(path: &Path, bytes: &[u8], age: u64) {
         let (db, kind, name) = key(path).unwrap();
-        store(&db, kind, name, bytes, now() - age as i64 * 1_000_000_000).unwrap();
+        let modified = now() - age as i64 * 1_000_000_000;
+        if kind == "operations" {
+            // Fault injection must bypass the normal conflict checks.
+            db.execute(
+                "INSERT OR REPLACE INTO host_journal(kind,name,payload,modified) VALUES(?,?,?,?)",
+                params![kind, name, bytes, modified],
+            )
+            .unwrap();
+        } else {
+            store(&db, kind, name, bytes, modified).unwrap();
+        }
     }
     pub(crate) fn remove(path: &Path) {
         let (db, kind, name) = key(path).unwrap();

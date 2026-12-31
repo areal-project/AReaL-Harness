@@ -42,7 +42,7 @@ async fn offline_receipt_requires_named_lock_and_original_generation() -> Result
     let mut record = json!({"receipt":{"version":1,"requestId":item.request_id,
         "hostId":item.target_host_id,"generation":item.target_generation,"strategy":"ifIdle",
         "state":"blocked","hostBlocked":true,"projects":[]}});
-    storage::write(&path, &record)?;
+    crate::records::write(&path, &record)?;
     let busy = execute(&home, status(None)).await;
     assert_eq!(busy["outcome"], "UNKNOWN");
     assert_eq!(busy["requestId"], json!(item.request_id));
@@ -50,7 +50,7 @@ async fn offline_receipt_requires_named_lock_and_original_generation() -> Result
     drop(lock);
     assert_eq!(execute(&home, status(None)).await["outcome"], "blocked");
     record["receipt"]["generation"] = json!(Uuid::new_v4());
-    storage::write(&path, &record)?;
+    crate::records::write(&path, &record)?;
     assert_eq!(execute(&home, status(None)).await["outcome"], "UNKNOWN");
     let another = Uuid::new_v4();
     let result = execute(
@@ -109,7 +109,7 @@ async fn interrupted_restart_import_preserves_original_ids_and_never_applies() -
     let mut prepared = json!({"receipt":{"version":1,"requestId":prepare_id,"method":"host.update",
         "action":"prepare","hostId":item.target_host_id,"generation":item.target_generation,
         "targetVersion":"0.2.0","state":"prepared"}});
-    storage::write(
+    crate::records::write(
         &wire::operation_path(&home, &prepare_id.to_string()),
         &prepared,
     )?;
@@ -118,13 +118,13 @@ async fn interrupted_restart_import_preserves_original_ids_and_never_applies() -
     prepared["receipt"]["state"] = json!("blocked");
     prepared["receipt"]["blocker"] = json!({"reason":"offerExpired"});
     let path = wire::operation_path(&home, &prepare_id.to_string());
-    storage::write(&path, &prepared)?;
+    crate::records::write(&path, &prepared)?;
     let result = execute(&home, status(None)).await;
     assert_eq!(result["blocker"]["reason"], "offerExpired");
     prepared["receipt"]["generation"] = json!(Uuid::new_v4());
-    storage::write(&path, &prepared)?;
+    crate::records::write(&path, &prepared)?;
     assert_eq!(execute(&home, status(None)).await["outcome"], "UNKNOWN");
-    std::fs::remove_file(path)?;
+    crate::records::fixture::remove(&path);
     let mut settle = install_probe();
     if let Command::Settle { check_only, .. } = &mut settle.command {
         *check_only = false;
@@ -132,7 +132,10 @@ async fn interrupted_restart_import_preserves_original_ids_and_never_applies() -
     assert_eq!(execute(&home, settle).await["readiness"], "offline");
     assert!(anchor::pending(&home)?.is_empty());
     assert!(anchor::previous(&home, item.request_id)?.is_some());
-    assert!(!wire::operation_path(&home, &item.request_id.to_string()).exists());
+    assert!(
+        crate::records::modified(&wire::operation_path(&home, &item.request_id.to_string()))?
+            .is_none()
+    );
     Ok(())
 }
 
@@ -221,7 +224,7 @@ async fn socket_closed_stop_waits_for_publication_and_named_lock_release() -> Re
         result = &mut recovery => panic!("premature settlement: {result:?}"),
         () = std::future::ready(()) => (),
     }
-    storage::write(
+    crate::records::write(
         &wire::operation_path(&home, &item.request_id.to_string()),
         &json!({"receipt":{"version":1,"requestId":item.request_id,"hostId":item.target_host_id,
         "generation":item.target_generation,"state":"completed","strategy":"ifIdle","projects":[]}}),
@@ -300,7 +303,7 @@ async fn read_only_import_unlocks_before_the_first_rpc_and_preserves_refusals() 
         storage::open_private(&home.join("host.lock"), true)?;
         storage::private_dir(&dir.join("operations"))?;
         storage::write(&dir.join("identity.json"), &item.target_host_id)?;
-        storage::write(
+        crate::records::write(
             &wire::operation_path(&home, &item.request_id.to_string()),
             &json!({"receipt":{"version":1,"requestId":item.request_id,"hostId":item.target_host_id,
             "generation":item.target_generation,"state":"blocked","hostBlocked":true,"strategy":"ifIdle","projects":[]}}),
@@ -488,7 +491,7 @@ async fn idle_install_forced_exit_requires_original_pid_and_fences() -> Result<(
     let receipt = json!({"version":VERSION,"requestId":item.request_id,"hostId":item.target_host_id,"generation":item.target_generation,"state":"completed","strategy":"ifIdle","projects":[],"localRelay":{"state":"completed"}});
     let path = wire::operation_path(&home, &item.request_id.to_string());
     storage::private_dir(path.parent().unwrap())?;
-    storage::write(&path, &json!({"receipt":receipt}))?;
+    crate::records::write(&path, &json!({"receipt":receipt}))?;
     areal_local_service::inventory::change(
         &home,
         |inv| {
