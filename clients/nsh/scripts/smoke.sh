@@ -8,13 +8,15 @@ NSH_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 MANIFEST_ONLY=0
 REQUIRE_NSH=0
 SKIP_VISUAL=0
+COLD_START=0
 for arg in "$@"; do
   case "$arg" in
     --manifest-only) MANIFEST_ONLY=1 ;;
     --require-nsh) REQUIRE_NSH=1 ;;
     --skip-visual) SKIP_VISUAL=1 ;;
+    --cold-start) COLD_START=1 ;;
     -h|--help)
-      echo "Usage: bash clients/nsh/scripts/smoke.sh [--manifest-only] [--require-nsh] [--skip-visual]"
+      echo "Usage: bash clients/nsh/scripts/smoke.sh [--manifest-only] [--require-nsh] [--skip-visual] [--cold-start]"
       exit 0
       ;;
     *)
@@ -30,6 +32,14 @@ if [ "$MANIFEST_ONLY" -eq 1 ] && [ "$REQUIRE_NSH" -eq 1 ]; then
 fi
 if [ "$SKIP_VISUAL" -eq 1 ] && [ "$REQUIRE_NSH" -eq 1 ]; then
   echo "[nsh-smoke] --skip-visual conflicts with --require-nsh" >&2
+  exit 2
+fi
+if [ "$COLD_START" -eq 1 ] && [ "$MANIFEST_ONLY" -eq 1 ]; then
+  echo "[nsh-smoke] --cold-start conflicts with --manifest-only" >&2
+  exit 2
+fi
+if [ "$COLD_START" -eq 1 ] && [ "$SKIP_VISUAL" -eq 1 ]; then
+  echo "[nsh-smoke] --cold-start conflicts with --skip-visual" >&2
   exit 2
 fi
 if [ "${AREAL_NSH_FULL_VISUAL:-0}" = "1" ]; then
@@ -84,11 +94,12 @@ if ! command -v nsh >/dev/null 2>&1; then
 fi
 
 # macOS 下仅在当前 Cargo 为 huacnlee/cargo 或缺失/不可用时，经 NSH 目录实测可用后再切回 stock rustup cargo，
-# 同时隔离 NSH 的默认 CARGO_TARGET_DIR（保留用户显式设置，延迟由 Cargo 按需创建）。
+# 同时导出 AREAL_USE_RUSTUP_CARGO=1（避免下游 scripts/nsh.sh -> with-ci-env.sh 告警并切回 huacnlee-cargo）
+# 并隔离 NSH 的默认 CARGO_TARGET_DIR（保留用户显式设置，延迟由 Cargo 按需创建）。
 prefer_rustup_cargo_for_nsh() {
   [[ "$(uname -s)" == Darwin ]] || return 0
   local nsh_dir="$NSH_DIR"
-  local current_cargo="" current_ver="" need_override=0
+  local current_cargo="" current_ver="" need_override=0 stock_cargo_ready=0
   current_cargo="$(command -v cargo 2>/dev/null || true)"
   if [[ -z "$current_cargo" ]]; then
     need_override=1
@@ -96,6 +107,8 @@ prefer_rustup_cargo_for_nsh() {
     need_override=1
   elif [[ "$current_cargo" == *huacnlee* || "$current_ver" == *huacnlee* ]]; then
     need_override=1
+  else
+    stock_cargo_ready=1
   fi
 
   if [[ "$need_override" -eq 1 ]]; then
@@ -126,8 +139,13 @@ prefer_rustup_cargo_for_nsh() {
         ":$candidate_dir:"*) ;;
         *) export PATH="$candidate_dir:$PATH" ;;
       esac
+      stock_cargo_ready=1
       break
     done
+  fi
+
+  if [[ "$stock_cargo_ready" -eq 1 ]] && [[ -z "${AREAL_USE_RUSTUP_CARGO:-}" || "${AREAL_USE_RUSTUP_CARGO}" == "0" ]]; then
+    export AREAL_USE_RUSTUP_CARGO=1
   fi
 
   if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
@@ -172,7 +190,13 @@ run_nsh_clean() {
     ) >"$log_file" 2>&1
   else
     local -a command=(scripts/nsh.sh "$subcmd" .)
-    if [[ "$REQUIRE_NSH" == 1 && "$subcmd" == test && "$(uname -sm)" == "Darwin arm64" ]]; then
+    local use_cold_start=0
+    if [[ "$COLD_START" == 1 || "${AREAL_NSH_COLD_START:-}" == "1" ]]; then
+      use_cold_start=1
+    elif [[ "${AREAL_NSH_COLD_START:-}" != "0" && "${GITHUB_ACTIONS:-}" == "true" ]]; then
+      use_cold_start=1
+    fi
+    if [[ "$REQUIRE_NSH" == 1 && "$subcmd" == test && "$(uname -sm)" == "Darwin arm64" && "$use_cold_start" == 1 ]]; then
       command=(python3 verification/cold-start.py test)
     fi
     (cd "$NSH_DIR" && CI=1 NO_COLOR=1 TERM=dumb "${command[@]}" >"$log_file" 2>&1)
