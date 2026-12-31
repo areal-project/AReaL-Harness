@@ -197,6 +197,7 @@ import {
   RightWorkbenchTabBar,
   computeRightWorkbenchDefaultWidth,
   computeRightWorkbenchMaxWidth,
+  shouldAutoCollapseRightWorkbench,
   type RightWorkbenchMode,
 } from "./RightWorkbenchTabBar";
 import {
@@ -532,6 +533,7 @@ export function AppShell(props: AppShellProps) {
   const sidebarCollapsed = signal(false);
   const inspectorMode = signal<RightWorkbenchMode>("files");
   const inspectorExpanded = signal(false);
+  const rightPanePinned = signal(false);
   const sideMountNonce = signal(0);
   const filesTarget = signal<StreamFileTarget | null>(null);
   const reviewTarget = signal<StreamReviewTarget | null>(null);
@@ -779,6 +781,14 @@ export function AppShell(props: AppShellProps) {
 
   const swarm = createDesktopSwarm(active, target => select(target), message => notify(message));
   const swarmVisible = () => inspectorOpen() && inspectorMode() === "swarm";
+  const swarmRunning = () => {
+    const snap = swarm.current();
+    return Boolean(
+      snap &&
+        snap.status === "open" &&
+        snap.members.some((m) => m.state === "working" || m.state === "starting"),
+    );
+  };
   const autoOpenedSwarms = new Set<string>();
   const swarmLaunchKey = (snap?: { swarmId: string; swarmGeneration: number }) =>
     snap ? `${snap.swarmId}:${snap.swarmGeneration}` : undefined;
@@ -908,12 +918,15 @@ export function AppShell(props: AppShellProps) {
     }
   });
   function enterDraft(draft: NonNullable<ReturnType<typeof draftTarget>>) {
-    // 草稿首发前 active 仍指向原线程，收起右侧工作台并清理旧文件目标，避免展示上一线程内容或跨项目终端。
+    // 草稿首发前 active 仍指向原线程，未固定时收起右侧工作台并清理旧文件目标，避免展示上一线程内容或跨项目终端；
+    // 已固定时保留 inspectorOpen 状态，切回会话或创建完成即恢复右侧面板。
     batch(() => {
       filesTarget.set(null);
       reviewTarget.set(null);
-      inspectorOpen.set(false);
-      inspectorExpanded.set(false);
+      if (shouldAutoCollapseRightWorkbench(rightPanePinned())) {
+        inspectorOpen.set(false);
+        inspectorExpanded.set(false);
+      }
       if (active()?.projectId !== draft.project.projectId) terminalOpen.set(false);
       draftTarget.set(draft);
     });
@@ -1884,10 +1897,24 @@ export function AppShell(props: AppShellProps) {
     });
   });
 
+  // 固定右侧面板时，从 Swarm 会话切换到不支持 Swarm 的会话自动回退到文件面板，避免面板静默消失。
+  effect(() => {
+    if (
+      rightPanePinned() &&
+      inspectorOpen() &&
+      inspectorMode() === "swarm" &&
+      threadVisible() &&
+      !swarmAvailable()
+    ) {
+      untracked(() => inspectorMode.set("files"));
+    }
+  });
+
   const closeWorkbench = () => {
     markSwarmHandled();
     inspectorOpen.set(false);
     inspectorExpanded.set(false);
+    rightPanePinned.set(false);
   };
 
   const closeWorkbenchWithFocusReturn = () => {
@@ -3549,6 +3576,8 @@ export function AppShell(props: AppShellProps) {
                 browserDisabled={() => !active()?.projectId}
                 swarmAvailable={swarmAvailable}
                 swarmOpenAskCount={() => swarm.current()?.openAsks.length ?? 0}
+                swarmRunning={swarmRunning}
+                pinned={rightPanePinned}
                 expanded={inspectorExpanded}
                 swarmPatchVisible={swarmPatchVisible}
                 panelWidth={() => Math.min(inspectorDefaultWidth(), inspectorMaxWidth())}
@@ -3559,6 +3588,7 @@ export function AppShell(props: AppShellProps) {
                   disabled: () => !canRunPluginSlot(tab),
                 }))}
                 onSelectMode={selectWorkbenchMode}
+                onTogglePin={() => rightPanePinned.set(!rightPanePinned())}
                 onToggleExpand={() => inspectorExpanded.set(!inspectorExpanded())}
                 onClose={closeWorkbenchWithFocusReturn}
               />

@@ -1,4 +1,4 @@
-import { View, reduceMotion, signal, type ViewStyle } from "nsh";
+import { View, reduceMotion, signal, type ViewProps, type ViewStyle } from "nsh";
 import { Icon } from "nsh-icon";
 
 export type NavIconMotion = "spin" | "nudge" | "pop" | "tilt";
@@ -14,6 +14,58 @@ export interface AnimatedNavIconProps {
   hovered?: boolean;
   reducedMotion?: boolean;
   testID?: string;
+}
+
+export interface HoverRevealProps {
+  visible: boolean;
+  reducedMotion?: boolean;
+  testID?: string;
+  onFocusIn?: () => void;
+  onFocusOut?: () => void;
+  children?: ViewProps["children"];
+}
+
+/**
+ * 计算侧栏项目操作等 hover 浮现控件的原生弹簧样式：
+ * 静止态保持挂载（opacity: 0 + 轻微右移缩放，0 FPS），hover/focus 时按 spring(360, 26) 平滑显现；
+ * 开启 reducedMotion 时立即关闭过渡与位移动效，直接切换可见性。
+ */
+export function hoverRevealStyle(visible: boolean, reduced: boolean): ViewStyle {
+  if (reduced) {
+    return {
+      alignItems: "center",
+      justifyContent: "center",
+      flexShrink: 0,
+      opacity: visible ? 1 : 0,
+      transform: "none",
+    };
+  }
+  return {
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+    opacity: visible ? 1 : 0,
+    transitionProperty: "opacity, transform",
+    transitionTimingFunction: NAV_ICON_SPRING,
+    transform: visible ? "none" : "translateX(2px) scale(0.86)",
+  };
+}
+
+/**
+ * 保持子元素常驻节点树（确保自动化与键盘焦点可达），在静止态隐藏并在 hover/focus 时以原生弹簧显现。
+ */
+export function HoverReveal(props: HoverRevealProps) {
+  const isReduced = () => Boolean(props.reducedMotion) || reduceMotion();
+  return (
+    <View
+      testID={props.testID}
+      onFocusIn={props.onFocusIn}
+      onFocusOut={props.onFocusOut}
+      style={hoverRevealStyle(props.visible, isReduced())}
+    >
+      {props.children}
+    </View>
+  );
 }
 
 /**

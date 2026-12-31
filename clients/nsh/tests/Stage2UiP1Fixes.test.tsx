@@ -11,17 +11,27 @@ test("P1-1: right workbench 5-tab strip fits Swarm cleanly at 1440pt and keeps a
   await app.press("id:workbench.toggle");
   await app.waitFor("id:workbench.tab.swarm");
 
-  // Switch to Browser (460pt default width) with 5 tabs including Swarm: Swarm MUST NOT clip!
+  // Switch to Browser (460pt default width) with 5 compact icon-only tabs including Swarm + Pin/Expand/Close triad.
   await app.press("id:workbench.tab.browser");
   await app.waitFor("id:browser.pane");
   const tabBar1440 = app.layout("id:workbench.tabbar")!;
+  const pin1440 = app.layout("id:workbench.action.pin")!;
   const expand1440 = app.layout("id:workbench.expand")!;
-  const swarmTab = app.layout("id:workbench.tab.swarm")!;
-  expect(swarmTab.hidden).toBe(false);
-  expect(swarmTab.clipped).toBe(false);
-  expect(swarmTab.width).toBeGreaterThanOrEqual(52);
-  expect(swarmTab.x + swarmTab.width).toBeLessThanOrEqual(expand1440.x + 1);
-  expect(swarmTab.x + swarmTab.width).toBeLessThanOrEqual(tabBar1440.x + tabBar1440.width);
+  const close1440 = app.layout("id:workbench.close")!;
+  expect(pin1440.hidden).toBe(false);
+  expect(pin1440.clipped).toBe(false);
+  expect(pin1440.x + pin1440.width).toBeLessThanOrEqual(expand1440.x + 1);
+  expect(expand1440.x + expand1440.width).toBeLessThanOrEqual(close1440.x + 1);
+  for (const id of ["files", "changes", "browser", "side", "swarm"]) {
+    const tab = app.layout(`id:workbench.tab.${id}`)!;
+    expect(tab.hidden).toBe(false);
+    expect(tab.clipped).toBe(false);
+    expect(tab.width).toBeGreaterThanOrEqual(24);
+    expect(tab.width).toBeLessThan(44);
+    expect(tab.x).toBeGreaterThanOrEqual(tabBar1440.x);
+    expect(tab.x + tab.width).toBeLessThanOrEqual(pin1440.x + 1);
+    expect(tab.x + tab.width).toBeLessThanOrEqual(tabBar1440.x + tabBar1440.width);
+  }
 
   // Narrow 840×900 with active Side Chat: clamps to 316pt (840 - 524) and keeps all 5 tabs + composer unclipped.
   await app.press("id:workbench.tab.side");
@@ -34,14 +44,17 @@ test("P1-1: right workbench 5-tab strip fits Swarm cleanly at 1440pt and keeps a
   expect(app.layout("id:inspector.root")!.width).toBe(316);
 
   const tabBar840 = app.layout("id:workbench.tabbar")!;
+  const pin840 = app.layout("id:workbench.action.pin")!;
   const expand840 = app.layout("id:workbench.expand")!;
+  expect(pin840.x + pin840.width).toBeLessThanOrEqual(expand840.x + 1);
   for (const id of ["files", "changes", "browser", "side", "swarm"]) {
     const tab = app.layout(`id:workbench.tab.${id}`)!;
     expect(tab.hidden).toBe(false);
     expect(tab.clipped).toBe(false);
     expect(tab.width).toBeGreaterThanOrEqual(24);
+    expect(tab.width).toBeLessThan(44);
     expect(tab.x).toBeGreaterThanOrEqual(tabBar840.x);
-    expect(tab.x + tab.width).toBeLessThanOrEqual(expand840.x + 1);
+    expect(tab.x + tab.width).toBeLessThanOrEqual(pin840.x + 1);
   }
   expect(app.accessibility("id:workbench.tab.side")?.selected).toBe(true);
   const card840 = app.layout("id:composer.card")!;
@@ -61,14 +74,17 @@ test("P1-1: right workbench 5-tab strip fits Swarm cleanly at 1440pt and keeps a
   expect(app.layout("id:sidebar.root")!.width).toBe(260);
   expect(app.layout("id:inspector.root")!.width).toBe(260);
   const tabBar1044 = app.layout("id:workbench.tabbar")!;
+  const pin1044 = app.layout("id:workbench.action.pin")!;
   const expand1044 = app.layout("id:workbench.expand")!;
+  expect(pin1044.x + pin1044.width).toBeLessThanOrEqual(expand1044.x + 1);
   for (const id of ["files", "changes", "browser", "side", "swarm"]) {
     const tab = app.layout(`id:workbench.tab.${id}`)!;
     expect(tab.hidden).toBe(false);
     expect(tab.clipped).toBe(false);
     expect(tab.width).toBeGreaterThanOrEqual(24);
+    expect(tab.width).toBeLessThan(44);
     expect(tab.x).toBeGreaterThanOrEqual(tabBar1044.x);
-    expect(tab.x + tab.width).toBeLessThanOrEqual(expand1044.x + 1);
+    expect(tab.x + tab.width).toBeLessThanOrEqual(pin1044.x + 1);
   }
   // Verify tabs remain selectable in icons-only mode and composer controls stay contained & separated.
   await app.press("id:workbench.tab.swarm");

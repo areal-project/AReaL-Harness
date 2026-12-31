@@ -33,6 +33,7 @@ import {
   Tooltip,
 } from "nsh-longbridge";
 
+import { HoverReveal } from "../../ui-kit/AnimatedNavIcon";
 import { SurfaceButton } from "../../ui-kit/SurfacePrimitives";
 import { Palette, RowMenu } from "../../ui-kit/Workbench";
 import {
@@ -85,6 +86,8 @@ export function Sidebar(props: {
   const query = signal("");
   const collapsed = signal(new Map<string, boolean>());
   const limits = signal(new Map<string, number>());
+  const hoveredProject = signal<string | null>(null);
+  const focusedProjectNew = signal<string | null>(null);
   function expand(project: string, count: number) {
     limits.set(new Map(limits()).set(project, count));
   }
@@ -256,32 +259,66 @@ export function Sidebar(props: {
           if (e.key === "ArrowLeft" || e.key === "ArrowRight") collapse(id, e.key === "ArrowLeft");
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-        <BaseButton
-          accessibilityLabel={g.name}
-          onPress={() => collapse(id, !closed)}
-          class="flex-row items-center gap-1.5 rounded-(--radius-nav) px-2 hover:bg-nav-hover flex-1 h-7 min-w-0"
+        <View
+          testID={"sidebar.projectHeader/" + encodeURIComponent(id)}
+          onMouseEnter={() => hoveredProject.set(id)}
+          onMouseLeave={() => {
+            if (hoveredProject() === id) hoveredProject.set(null);
+          }}
+          class="group flex-row items-center gap-0.5 h-7 rounded-(--radius-nav) hover:bg-nav-hover pr-0.5"
         >
-          <Icon icon={Folder} size={14} class={iconClassFor(scheme, "muted")} />
-          <Text
-            style={{
-              flex: 1,
-              fontSize: 12.5,
-              fontWeight: "400",
-              color: palette.text,
-              numberOfLines: 1,
-              textOverflow: "ellipsis",
-            }}
+          <BaseButton
+            accessibilityLabel={g.name}
+            onPress={() => collapse(id, !closed)}
+            class="flex-row items-center gap-1.5 pl-1.5 pr-1 flex-1 h-7 min-w-0"
           >
-            {g.name}
-          </Text>
-          <Icon
-            icon={closed ? ChevronRight : ChevronDown}
-            size={13}
-            class={iconClassFor(scheme, "muted")}
-          />
-        </BaseButton>
-        {props.onNewProjectConversation || props.newConversation ? <Button variant="ghost" size="xs" iconOnly testID={"sidebar.projectNew/" + encodeURIComponent(id)} disabled={!!props.busy} accessibilityLabel={tr("New conversation in {0}", g.name)} onPress={() => props.onNewProjectConversation ? props.onNewProjectConversation(id) : props.newConversation?.()}><Icon icon={Plus} size={13} class={iconClassFor(scheme, "muted")} /></Button> : null}
+            <View class="opacity-55 group-hover:opacity-100 shrink-0">
+              <Icon
+                icon={closed ? ChevronRight : ChevronDown}
+                size={12}
+                class={iconClassFor(scheme, "muted")}
+              />
+            </View>
+            <Icon icon={Folder} size={14} class={iconClassFor(scheme, "muted")} />
+            <Text
+              style={{
+                flex: 1,
+                fontSize: 12.5,
+                fontWeight: "400",
+                color: palette.text,
+                numberOfLines: 1,
+                textOverflow: "ellipsis",
+              }}
+            >
+              {g.name}
+            </Text>
+          </BaseButton>
+          {props.onNewProjectConversation || props.newConversation ? (
+            <HoverReveal
+              visible={hoveredProject() === id || focusedProjectNew() === id}
+              onFocusIn={() => focusedProjectNew.set(id)}
+              onFocusOut={() => {
+                if (focusedProjectNew() === id) focusedProjectNew.set(null);
+              }}
+            >
+              <Button
+                variant="ghost"
+                size="xs"
+                iconOnly
+                testID={"sidebar.projectNew/" + encodeURIComponent(id)}
+                disabled={!!props.busy}
+                accessibilityLabel={tr("New conversation in {0}", g.name)}
+                tooltip={<Tooltip>{tr("New conversation")}</Tooltip>}
+                onPress={() =>
+                  props.onNewProjectConversation
+                    ? props.onNewProjectConversation(id)
+                    : props.newConversation?.()
+                }
+              >
+                <Icon icon={Plus} size={13} class={iconClassFor(scheme, "muted")} />
+              </Button>
+            </HoverReveal>
+          ) : null}
         </View>
         {!closed &&
           visible.map((row) => {
