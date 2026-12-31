@@ -29,6 +29,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
   CARGO_INCREMENTAL: '0'
+  NO_PROXY: 127.0.0.1,localhost
 
 # 仅取消同一 PR 的旧运行。其他事件按 run ID 隔离，避免后续推送中断主干验证。
 concurrency:
@@ -61,6 +62,19 @@ jobs:
       container_full: ${{ steps.plan.outputs.container_full }}
       audit: ${{ steps.plan.outputs.audit }}
       advisory_audit: ${{ steps.plan.outputs.advisory_audit }}
+      gui_health: ${{ steps.plan.outputs.gui_health }}
+      gui_portable_build: ${{ steps.plan.outputs.gui_portable_build }}
+      gui_portable: ${{ steps.plan.outputs.gui_portable }}
+      gui_unit: ${{ steps.plan.outputs.gui_unit }}
+      gui_browser: ${{ steps.plan.outputs.gui_browser }}
+      gui_web_core_build: ${{ steps.plan.outputs.gui_web_core_build }}
+      gui_web_core: ${{ steps.plan.outputs.gui_web_core }}
+      linux_core_contracts: ${{ steps.plan.outputs.linux_core_contracts }}
+      relay: ${{ steps.plan.outputs.relay }}
+      portable_matrix: ${{ steps.plan.outputs.portable_matrix }}
+      browser_matrix: ${{ steps.plan.outputs.browser_matrix }}
+      web_core_shards: ${{ steps.plan.outputs.web_core_shards }}
+      web_core_matrix: ${{ steps.plan.outputs.web_core_matrix }}
       plan_hash: ${{ steps.plan.outputs.plan_hash }}
       input_hash: ${{ steps.plan.outputs.input_hash }}
       comparison_base: ${{ steps.plan.outputs.comparison_base }}
@@ -113,6 +127,7 @@ jobs:
           ENABLE_MERGE_QUEUE_TIERING: ${{ github.event_name == 'pull_request' && vars.ENABLE_MERGE_QUEUE_TIERING == 'true' }}
           ENABLE_MERGE_QUEUE_ALL_MACOS: ${{ github.event_name == 'pull_request' && vars.ENABLE_MERGE_QUEUE_ALL_MACOS == 'true' }}
           DISABLE_MERGE_QUEUE_TIERING: ${{ vars.DISABLE_MERGE_QUEUE_TIERING == 'true' }}
+          MACOS_DIAGNOSTIC: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_diagnostic }}
           MERGE_QUEUE_RULES: ${{ steps.queue-rules.outputs.rules }}
           MERGE_QUEUE_RULESET: ${{ steps.queue-rules.outputs.detail }}
         run: |
@@ -126,6 +141,9 @@ jobs:
             args+=(--merge-queue-linux-tiering)
           elif [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$DISABLE_MERGE_QUEUE_TIERING" != "true" ]; then
             args+=(--slim-main-push)
+          fi
+          if [ "$MACOS_DIAGNOSTIC" = "true" ]; then
+            args+=(--macos-verify-only)
           fi
           python3 scripts/ci-scope.py --local-macos "${args[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -345,14 +363,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # 唯一 Linux Core v2 发布者：仅负责 Core v2 恢复/构建并尽快释放 linux-integration-extended，
-  # 与 linux-nextest-build、linux-native-schema-build 三路并行以压低关键路径。
+  # 唯一 Linux Core v2 发布者：同时服务 Verify 与 GUI 消费者，每次提交至多编译一次 Linux Core；
+  # 与 linux-nextest-build、linux-native-schema-build、gui-linux-build 并行以压低关键路径。
   linux-rust-build:
     name: Linux Core build (v2 mold)
     needs: plan
-    if: ${{ needs.plan.outputs.verify_build == 'true' }}
+    if: ${{ needs.plan.outputs.verify_build == 'true' || needs.plan.outputs.gui_web_core_build == 'true' || (needs.plan.outputs.gui_portable == 'true' && needs.plan.outputs.web_core_matrix != '{"include":[]}') }}
     outputs:
       build_ready: ${{ steps.core-artifact.outputs.artifact-id != '' && steps.finalize-linux-core.outputs.manifest_sha256 != '' }}
+      gui_core_ready: ${{ steps.core-artifact.outputs.artifact-id != '' && steps.finalize-linux-core.outputs.manifest_sha256 != '' && (needs.plan.outputs.gui_web_core_build != 'true' || steps.build-gui-core.outputs.linux_gui_core_ready == 'true') }}
       linux_core_manifest_sha256: ${{ steps.finalize-linux-core.outputs.manifest_sha256 }}
       cache_saved: ${{ steps.core-cache-save.outcome == 'success' }}
     runs-on: ubuntu-24.04
@@ -365,6 +384,15 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.13'
+      - name: Compute canonical Linux Core v2 cache key
+        id: core-key
+        run: python3 scripts/core-cache.py key --target-os Linux --target-arch X64 --github-output "$GITHUB_OUTPUT"
+      - name: Restore prebuilt Linux Core v2 cache (exact key only)
+        id: core-cache-restore
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: target/ci/core-prebuilt
+          key: ${{ steps.core-key.outputs.cache_key }}
       - name: Restore or cache pinned CI Rust tools
         uses: ./.github/actions/shared-cache
         with:
@@ -388,8 +416,10 @@ jobs:
           clang --version
           cmake --version
       - name: Verify effective clang + mold linking
+        if: ${{ needs.plan.outputs.verify_build == 'true' || steps.core-cache-restore.outputs.cache-hit != 'true' }}
         run: python3 scripts/ci-rust-tools.py verify-linux-mold
       - name: Restore sccache (read-only)
+        if: steps.core-cache-restore.outputs.cache-hit != 'true'
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: ${{ runner.temp }}/sccache
@@ -397,46 +427,87 @@ jobs:
           restore-keys: |
             sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
             sccache-v1-${{ runner.os }}-${{ runner.arch }}-
-      - name: Compute canonical Linux Core v2 cache key
-        id: core-key
-        run: python3 scripts/core-cache.py key --target-os Linux --target-arch X64 --github-output "$GITHUB_OUTPUT"
-      - name: Restore prebuilt Linux Core v2 cache (exact key only)
-        id: core-cache-restore
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          path: target/ci/core-prebuilt
-          key: ${{ steps.core-key.outputs.cache_key }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: ci-plan-${{ github.run_id }}
           path: target/ci
       - name: Restore or build Linux Core (v2 mold recipe)
         id: build
+        if: ${{ needs.plan.outputs.verify_build == 'true' }}
         env:
           NO_PROXY: 127.0.0.1,localhost
         run: |
+          set -eo pipefail
           t0=$(date +%s)
           python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups verify-build --item verify-core-build --output target/ci/checks/linux-rust-build/core 2>&1 | tee target/ci/linux-rust-build-core.log
           echo "canary: verify-core-build elapsed=$(( $(date +%s) - t0 ))s"
+      - name: Restore or build Linux Core for shadow consumers
+        id: build-shadow
+        if: ${{ needs.plan.outputs.verify_build != 'true' && needs.plan.outputs.gui_web_core_build != 'true' }}
+        run: |
+          python3 scripts/core-cache.py restore-or-build \
+            --target-os Linux \
+            --target-arch X64 \
+            --cache-dir target/ci/core-prebuilt \
+            --manifest-out target/ci/linux-core-manifest.json \
+            --plan-hash "${{ needs.plan.outputs.plan_hash }}" \
+            --ci-run-id "${{ github.run_id }}"
+      - name: Record verified Linux Core check for GUI consumers
+        id: build-gui-core
+        if: ${{ always() && !cancelled() && needs.plan.outputs.gui_web_core_build == 'true' && (needs.plan.outputs.verify_build != 'true' || steps.build.outputs.linux_build_ready == 'true') }}
+        env:
+          VERIFY_BUILD: ${{ needs.plan.outputs.verify_build }}
+        run: |
+          set -euo pipefail
+          t0=$(date +%s)
+          mkdir -p target/ci/gui
+          preflight_args=()
+          if [ "$VERIFY_BUILD" = "true" ]; then
+            # verify-core-build 已在同一作业中完成构建/恢复；将封包复制到只读恢复目录，
+            # 并以 --core-cache-verify-only 严格校验与签发 GUI 回执，任何异常均 fail-closed 禁止二次 make build。
+            if [ -f target/ci/core-prebuilt-pack/core-prebuilt-receipt.json ] && [ -f target/ci/core-prebuilt-pack/core-prebuilt.tar.gz ]; then
+              mkdir -p target/ci/core-prebuilt
+              cp target/ci/core-prebuilt-pack/core-prebuilt-receipt.json target/ci/core-prebuilt/core-prebuilt-receipt.json
+              cp target/ci/core-prebuilt-pack/core-prebuilt.tar.gz target/ci/core-prebuilt/core-prebuilt.tar.gz
+            fi
+            preflight_args+=(--core-cache-verify-only)
+          fi
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups gui-web-core-build "${preflight_args[@]}" --output target/ci/checks/gui-linux-core-build 2>&1 | tee target/ci/gui-linux-core-build.log
+          echo "canary: gui-linux-core-build elapsed=$(( $(date +%s) - t0 ))s"
       - name: Finalize Linux Core build outputs and manifest
         id: finalize-linux-core
-        if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' }}
+        if: ${{ always() && !cancelled() && ((needs.plan.outputs.verify_build == 'true' && steps.build.outputs.linux_build_ready == 'true') || (needs.plan.outputs.verify_build != 'true' && ((needs.plan.outputs.gui_web_core_build == 'true' && steps.build-gui-core.outputs.linux_gui_core_ready == 'true') || (needs.plan.outputs.gui_web_core_build != 'true' && steps.build-shadow.outcome == 'success')))) }}
+        env:
+          VERIFY_BUILD: ${{ needs.plan.outputs.verify_build }}
+          GUI_WEB_CORE_BUILD: ${{ needs.plan.outputs.gui_web_core_build }}
         run: |
+          set -euo pipefail
+          manifest_in="target/ci/linux-core-manifest.json"
+          extra_args=()
+          if [ "$VERIFY_BUILD" = "true" ]; then
+            extra_args+=(--pack-dir target/ci/core-prebuilt-pack --sync-cache-dir target/ci/core-prebuilt)
+          elif [ "$GUI_WEB_CORE_BUILD" = "true" ]; then
+            manifest_in="target/ci/gui/linux-core-manifest.json"
+          fi
+          if [ -f target/ci/checks/linux-rust-build/core/report.json ]; then
+            extra_args+=(--report target/ci/checks/linux-rust-build/core/report.json)
+          fi
+          if [ -f target/ci/checks/gui-linux-core-build/report.json ]; then
+            extra_args+=(--report target/ci/checks/gui-linux-core-build/report.json)
+          fi
           python3 scripts/core-cache.py finalize-artifact \
             --target-os Linux \
             --target-arch X64 \
-            --manifest-in target/ci/linux-core-manifest.json \
+            --manifest-in "$manifest_in" \
             --manifest-out target/ci/linux-core-manifest.json \
             --archive-out target/ci/linux-core-build.tar.gz \
-            --report target/ci/checks/linux-rust-build/core/report.json \
-            --pack-dir target/ci/core-prebuilt-pack \
-            --sync-cache-dir target/ci/core-prebuilt \
             --plan-hash "${{ needs.plan.outputs.plan_hash }}" \
             --ci-run-id "${{ github.run_id }}" \
-            --github-output "$GITHUB_OUTPUT"
+            --github-output "$GITHUB_OUTPUT" \
+            "${extra_args[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         id: core-artifact
-        if: ${{ always() && !cancelled() && steps.build.outputs.linux_build_ready == 'true' && steps.finalize-linux-core.outputs.manifest_sha256 != '' && needs.plan.outputs.selected_tier != 'main-cache-warm' }}
+        if: ${{ always() && !cancelled() && steps.finalize-linux-core.outputs.manifest_sha256 != '' && needs.plan.outputs.selected_tier != 'main-cache-warm' }}
         with:
           name: linux-core-build-${{ github.run_id }}
           path: |
@@ -448,7 +519,7 @@ jobs:
           retention-days: 7
       - name: Save prebuilt Linux Core v2 cache on main
         id: core-cache-save
-        if: ${{ success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && steps.finalize-linux-core.outputs.packed_ready == 'true' && steps.core-cache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ success() && needs.plan.outputs.verify_build == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && steps.finalize-linux-core.outputs.packed_ready == 'true' && steps.core-cache-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: target/ci/core-prebuilt
@@ -457,10 +528,17 @@ jobs:
         if: always()
         run: sccache --show-stats
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always()
+        if: ${{ always() && needs.plan.outputs.verify_build == 'true' }}
         with:
           name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-linux-rust-build
           path: target/ci/checks/linux-rust-build/
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ always() && needs.plan.outputs.gui_web_core_build == 'true' }}
+        with:
+          name: ci-checks-gui-${{ github.run_id }}-${{ github.run_attempt }}-gui-linux-core-build
+          path: target/ci/checks/gui-linux-core-build/
           if-no-files-found: warn
           retention-days: 7
 
@@ -1409,10 +1487,6 @@ jobs:
     name: Linux checks and container Runtime
     needs: [plan, host-protocol, nsh-typecheck, host, linux-rust-build, linux-nextest-build, linux-native-schema-build, rust-tests, linux-integration, linux-integration-extended, domain-relay-contracts, native-macos, container, container-full, dependencies]
     if: always()
-    permissions:
-      contents: read
-      actions: write
-      pull-requests: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -1438,6 +1512,7 @@ jobs:
           NEEDS_JSON: ${{ toJSON(needs) }}
           TIERING_ENABLED: ${{ needs.plan.outputs.tiering_enabled }}
           SELECTED_TIER: ${{ needs.plan.outputs.selected_tier }}
+          MACOS_DIAGNOSTIC: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_diagnostic }}
           MERGE_QUEUE_RULES: ${{ steps.queue-rules.outputs.rules }}
           MERGE_QUEUE_RULESET: ${{ steps.queue-rules.outputs.detail }}
         run: |
@@ -1451,9 +1526,777 @@ jobs:
           elif [ "$TIERING_ENABLED" = "true" ]; then
             args+=(--merge-queue-tiering)
           fi
+          if [ "$MACOS_DIAGNOSTIC" = "true" ]; then
+            args+=(--macos-verify-only)
+          fi
           python3 scripts/ci-gate.py --local-macos --workflow verify --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" "${args[@]}"
+
+  # 以下 Linux GUI 作业与 Verify 共享 plan 及唯一 linux-rust-build 产物，消除 gui-linux-core-build 重复编译，
+  # 并由顶层 job `gate` 以精确检查名 `GUI gate` 汇总校验（满足 Ruleset 29554267）。
+  gui-health:
+    name: Linux GUI static health
+    needs: plan
+    if: needs.plan.outputs.gui_health == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
+      - name: Install pinned health dependencies
+        run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - name: Check health contracts and reviewed baseline
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups gui-health --output target/ci/checks/gui-health
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: linux-gui-health
+          path: target/ci/gui/health.json
+          if-no-files-found: warn
+          overwrite: true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-gui-${{ github.run_id }}-${{ github.run_attempt }}-gui-health
+          path: target/ci/checks/gui-health/
+          if-no-files-found: warn
+          retention-days: 7
+
+  gui-linux-build:
+    name: Linux GUI build
+    needs: plan
+    if: needs.plan.outputs.gui_portable_build == 'true'
+    outputs:
+      portable_ready: ${{ steps.browser-inputs.outputs.artifact-id != '' && steps.finalize-portable.outputs.manifest_sha256 != '' }}
+      portable_manifest_sha256: ${{ steps.finalize-portable.outputs.manifest_sha256 }}
+      cache_saved: ${{ steps.vite-cache-save.outcome == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
+      - name: Install locked GUI dependencies without Electron binary
+        id: tools
+        run: |
+          pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+          echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
+      - name: Restore Vite+ task cache
+        id: vite-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: clients/gui/node_modules/.vite/task-cache
+          key: gui-tasks-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            gui-tasks-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}-
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - name: Build shared Linux GUI bundles for downstream jobs
+        id: build
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups gui-portable-build --output target/ci/checks/gui-linux-build
+      - name: Save Vite+ task cache on main
+        id: vite-cache-save
+        if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && steps.build.outputs.portable_ready == 'true' && steps.vite-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: clients/gui/node_modules/.vite/task-cache
+          key: gui-tasks-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}-${{ github.sha }}
+      - name: Finalize portable inputs archive and manifest
+        id: finalize-portable
+        if: ${{ always() && !cancelled() && steps.build.outputs.portable_ready == 'true' && needs.plan.outputs.selected_tier != 'main-cache-warm' }}
+        run: |
+          mkdir -p target/ci/gui
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --finalize-portable-inputs --archive-out target/ci/gui/gui-browser-inputs.tar.gz --manifest-out target/ci/gui/portable-inputs-manifest.json --ci-run-id "${{ github.run_id }}" --github-output "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        id: browser-inputs
+        if: ${{ always() && !cancelled() && steps.build.outputs.portable_ready == 'true' && steps.finalize-portable.outputs.manifest_sha256 != '' && needs.plan.outputs.selected_tier != 'main-cache-warm' }}
+        with:
+          name: linux-gui-browser-inputs-${{ github.run_id }}
+          path: |
+            target/ci/gui/gui-browser-inputs.tar.gz
+            target/ci/gui/portable-inputs-manifest.json
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-gui-${{ github.run_id }}-${{ github.run_attempt }}-gui-linux-build
+          path: target/ci/checks/gui-linux-build/
+          if-no-files-found: warn
+          retention-days: 7
+
+  gui-portable:
+    name: Linux GUI portable contracts (${{ matrix.shard }})
+    needs: [plan, gui-linux-build]
+    if: ${{ always() && !cancelled() && needs.plan.outputs.gui_portable == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.portable_matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Start measured portable interval
+        run: echo "GUI_PORTABLE_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
+      - name: Install locked GUI dependencies without Electron binary
+        run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-gui-browser-inputs-${{ github.run_id }}
+          path: target/ci/gui
+      - name: Restore and verify matching Linux GUI build
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
+      - name: Execute the required portable plan and collect independent failures
+        id: portable
+        env:
+          PORTABLE_ITEMS: ${{ matrix.items }}
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups gui-portable --item "$PORTABLE_ITEMS" --dependencies target/ci/checks/gui-linux-build/report.json --output target/ci/checks/gui-portable-${{ matrix.shard }}
+      - name: Record portable interval
+        if: always()
+        run: |
+          mkdir -p target/ci/gui
+          node --input-type=module - <<'NODE'
+          import { writeFileSync } from 'node:fs';
+          const elapsedMs = Date.now() - Number(process.env.GUI_PORTABLE_STARTED) * 1000;
+          writeFileSync('target/ci/gui/portable-interval.json', JSON.stringify({ elapsedMs, withinTenMinutes: elapsedMs < 600000, scope: 'first run step through final report; excludes runner provisioning and artifact upload', runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT, sha: process.env.GITHUB_SHA }, null, 2) + '\n');
+          NODE
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: linux-gui-portable-${{ matrix.shard }}
+          path: |
+            target/ci/gui/portable-*.json
+            target/ci/gui/portable/**/report.json
+          if-no-files-found: warn
+          overwrite: true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-gui-${{ github.run_id }}-${{ github.run_attempt }}-gui-portable-${{ matrix.shard }}
+          path: target/ci/checks/gui-portable-${{ matrix.shard }}/
+          if-no-files-found: warn
+          retention-days: 7
+
+  gui-unit:
+    name: Linux GUI unit tests
+    needs: [plan, gui-linux-build]
+    if: ${{ always() && !cancelled() && needs.plan.outputs.gui_unit == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
+      - name: Install locked GUI dependencies without Electron binary
+        run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-gui-browser-inputs-${{ github.run_id }}
+          path: target/ci/gui
+      - name: Restore and verify matching Linux GUI build
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
+      - name: Run GUI unit tests from the shared plan
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups gui-unit --dependencies target/ci/checks/gui-linux-build/report.json --output target/ci/checks/gui-unit
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-gui-${{ github.run_id }}-${{ github.run_attempt }}-gui-unit
+          path: target/ci/checks/gui-unit/
+          if-no-files-found: warn
+          retention-days: 7
+
+  gui-browser:
+    name: Linux GUI browser (${{ matrix.shard }})
+    needs: [plan, gui-linux-build]
+    if: ${{ always() && !cancelled() && needs.plan.outputs.gui_browser == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.browser_matrix) }}
+    steps:
+      - name: Prepare isolated browser temporary root
+        run: |
+          mkdir -p "$RUNNER_TEMP/gui-browser"
+          echo "TMPDIR=$RUNNER_TEMP/gui-browser" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
+      - name: Install locked GUI dependencies without Electron binary
+        run: |
+          mkdir -p "$TMPDIR"
+          pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+          chrome="$(command -v google-chrome)"
+          test -x "$chrome"
+          echo "AREAL_GUI_TEST_BROWSER=$chrome" >> "$GITHUB_ENV"
+          "$chrome" --version
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-gui-browser-inputs-${{ github.run_id }}
+          path: target/ci/gui
+      - name: Restore CJK fonts for browser layout checks
+        uses: ./.github/actions/shared-cache
+        with:
+          path: ~/.local/share/fonts/areal-cjk
+          key: cjk-v2-${{ runner.os }}-ubuntu-24.04-fonts-noto-cjk
+      - name: Install and verify CJK fonts for browser layout checks
+        shell: bash
+        run: |
+          fonts="$HOME/.local/share/fonts/areal-cjk"
+          config=70-fonts-noto-cjk.conf
+          verify_cjk_fonts() {
+            local lang
+            [[ -s "$fonts/NotoSansCJK-Regular.ttc" ]] || return 1
+            fc-cache -f "$(dirname "$fonts")" || return 1
+            for lang in zh-cn ja ko; do
+              fc-list ":lang=$lang" -f '%{file}\n' | grep -Fx "$fonts/NotoSansCJK-Regular.ttc" >/dev/null || return 1
+            done
+          }
+          if ! verify_cjk_fonts; then
+            rm -rf -- "$fonts"
+            if ! dpkg-query -W -f='${Status}' fonts-noto-cjk 2>/dev/null | grep -q 'install ok installed'; then
+              apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Lock::Timeout=60)
+              for attempt in 1 2 3; do
+                if timeout 180 sudo apt-get "${apt_opts[@]}" update && timeout 180 sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends fonts-noto-cjk; then
+                  break
+                fi
+                if [ "$attempt" -eq 3 ]; then
+                  echo "apt-get failed after 3 attempts" >&2
+                  exit 1
+                fi
+                sleep $((attempt * 5))
+              done
+            fi
+            mkdir -p "$fonts"
+            dpkg-query -L fonts-noto-cjk | grep -E '\.(ttc|otf|ttf)$' | while read -r file; do
+              cp "$file" "$fonts/"
+            done
+            if [[ -f "/etc/fonts/conf.d/$config" ]]; then
+              cp -L "/etc/fonts/conf.d/$config" "$fonts/"
+            fi
+            verify_cjk_fonts
+          elif [[ -f "$fonts/$config" && ! -e "/etc/fonts/conf.d/$config" ]]; then
+            install -Dm644 "$fonts/$config" "$HOME/.config/fontconfig/conf.d/$config"
+          fi
+      - name: Restore and verify matching browser build
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
+      - name: Run ${{ matrix.shard }} browser checks
+        env:
+          BROWSER_ITEMS: ${{ matrix.items }}
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups gui-browser --item "$BROWSER_ITEMS" --dependencies target/ci/checks/gui-linux-build/report.json --output "target/ci/checks/gui-browser-${{ matrix.shard }}" 2>&1 | tee target/ci/gui/browser.log
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: linux-gui-browser-${{ matrix.shard }}-evidence
+          path: |
+            target/ci/gui/browser.log
+            ${{ runner.temp }}/gui-browser/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-gui-${{ github.run_id }}-${{ github.run_attempt }}-gui-browser-${{ matrix.shard }}
+          path: target/ci/checks/gui-browser-${{ matrix.shard }}/
+          if-no-files-found: warn
+          retention-days: 7
+
+  # 零 Electron 真实 Host/Core 旅程，直接消费 linux-rust-build 产出的单份 linux-core-build 产物（零重复 Rust 编译）。
+  gui-web-core:
+    name: Linux Web+Core (${{ matrix.shard }})
+    needs: [plan, gui-linux-build, linux-rust-build]
+    if: ${{ always() && !cancelled() && needs.plan.outputs.gui_web_core == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.linux-rust-build.outputs.gui_core_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(needs.plan.outputs.web_core_shards) }}
+    steps:
+      - name: Prepare isolated Web+Core temporary root
+        run: |
+          mkdir -p "$RUNNER_TEMP/gui-web-core"
+          echo "TMPDIR=$RUNNER_TEMP/gui-web-core" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
+      - name: Restore cached bubblewrap packages
+        uses: ./.github/actions/shared-cache
+        with:
+          path: ${{ runner.temp }}/bwrap-debs
+          key: bwrap-deb-ubuntu-24.04-${{ runner.arch }}-v1
+      - name: Prepare native Linux sandbox and headless GUI dependencies
+        run: |
+          bash scripts/ci-bwrap-install.sh
+          mkdir -p "$TMPDIR"
+          npm ci --ignore-scripts
+          pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+          chrome="$(command -v google-chrome)"
+          test -x "$chrome"
+          echo "AREAL_GUI_TEST_BROWSER=$chrome" >> "$GITHUB_ENV"
+          echo "AREAL_CHROMIUM=$chrome" >> "$GITHUB_ENV"
+          "$chrome" --version
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-core-build-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-gui-browser-inputs-${{ github.run_id }}
+          path: target/ci/gui
+      - name: Restore and verify matching Core and renderer builds
+        run: |
+          python3 scripts/core-cache.py verify-artifact --target-os Linux --target-arch X64 --archive target/ci/linux-core-build.tar.gz --manifest target/ci/linux-core-manifest.json --expected-manifest-sha256 "${{ needs.linux-rust-build.outputs.linux_core_manifest_sha256 }}" --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --expected-ci-run-id "${{ github.run_id }}"
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
+      - name: Run ${{ matrix.shard }} Web+Core (${{ matrix.scenarios }})
+        timeout-minutes: 18
+        env:
+          WEB_CORE_ITEMS: ${{ matrix.items }}
+          AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups gui-web-core --item "$WEB_CORE_ITEMS" --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-linux-core-build/report.json --output "target/ci/checks/gui-web-core-${{ matrix.shard }}" 2>&1 | tee target/ci/gui/web-core.log
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: linux-gui-web-core-required-${{ matrix.shard }}-evidence
+          path: |
+            target/ci/gui/web-core.log
+            target/ci/checks/gui-web-core-${{ matrix.shard }}/evidence/
+            .scratch/gui-evidence/
+            ${{ runner.temp }}/gui-web-core/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-gui-${{ github.run_id }}-${{ github.run_attempt }}-gui-web-core-${{ matrix.shard }}
+          path: target/ci/checks/gui-web-core-${{ matrix.shard }}/
+          if-no-files-found: warn
+          retention-days: 7
+
+  # 非阻断 Linux 影子通道：复用同一 linux-core-build 产物收集尚未转正的零 Electron Web+Core 样本。
+  gui-web-core-shadow:
+    name: Linux Web+Core shadow (${{ matrix.scenario }})
+    needs: [plan, gui-linux-build, linux-rust-build]
+    if: ${{ always() && !cancelled() && needs.plan.outputs.gui_portable_build == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.linux-rust-build.outputs.build_ready == 'true' && needs.plan.outputs.web_core_matrix != '{"include":[]}' }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix: ${{ fromJSON(needs.plan.outputs.web_core_matrix) }}
+    steps:
+      - name: Prepare isolated shadow temporary root
+        run: |
+          mkdir -p "$RUNNER_TEMP/gui-web-core"
+          echo "TMPDIR=$RUNNER_TEMP/gui-web-core" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
+      - name: Restore cached bubblewrap packages
+        uses: ./.github/actions/shared-cache
+        with:
+          path: ${{ runner.temp }}/bwrap-debs
+          key: bwrap-deb-ubuntu-24.04-${{ runner.arch }}-v1
+      - name: Prepare native Linux sandbox and headless GUI dependencies
+        run: |
+          bash scripts/ci-bwrap-install.sh
+          mkdir -p "$TMPDIR"
+          npm ci --ignore-scripts
+          pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+          chrome="$(command -v google-chrome)"
+          test -x "$chrome"
+          echo "AREAL_GUI_TEST_BROWSER=$chrome" >> "$GITHUB_ENV"
+          echo "AREAL_CHROMIUM=$chrome" >> "$GITHUB_ENV"
+          "$chrome" --version
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-core-build-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-gui-browser-inputs-${{ github.run_id }}
+          path: target/ci/gui
+      - name: Restore and verify matching Core and renderer builds
+        run: |
+          python3 scripts/core-cache.py verify-artifact --target-os Linux --target-arch X64 --archive target/ci/linux-core-build.tar.gz --manifest target/ci/linux-core-manifest.json --expected-manifest-sha256 "${{ needs.linux-rust-build.outputs.linux_core_manifest_sha256 }}" --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --expected-ci-run-id "${{ github.run_id }}"
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
+      - name: Run headless Web+Core shadow journey (${{ matrix.script }})
+        env:
+          SHADOW_SCRIPT: ${{ matrix.script }}
+          SHADOW_SCENARIO: ${{ matrix.scenario }}
+          AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
+        run: |
+          out_dir="${GITHUB_WORKSPACE}/target/ci/gui/linux-web-core-${SHADOW_SCENARIO}"
+          mkdir -p "$out_dir"
+          AREAL_JOURNEY_REPORT="${out_dir}/report.json" pnpm --dir clients/gui run "$SHADOW_SCRIPT" 2>&1 | tee "${out_dir}/run.log"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: linux-gui-web-core-${{ matrix.scenario }}-evidence
+          path: target/ci/gui/linux-web-core-${{ matrix.scenario }}/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 7
+
+  linux-core-contracts:
+    name: Linux Core contracts
+    needs: [plan, gui-linux-build, linux-rust-build]
+    if: ${{ always() && !cancelled() && needs.plan.outputs.linux_core_contracts == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.linux-rust-build.outputs.gui_core_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Prepare isolated contract temporary root
+        run: |
+          mkdir -p "$RUNNER_TEMP/gui-linux-core-contracts"
+          echo "TMPDIR=$RUNNER_TEMP/gui-linux-core-contracts" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: Install locked Relay dependencies
+        run: npm ci --ignore-scripts --prefix services/remote-relay
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
+      - name: Restore cached bubblewrap packages
+        uses: ./.github/actions/shared-cache
+        with:
+          path: ${{ runner.temp }}/bwrap-debs
+          key: bwrap-deb-ubuntu-24.04-${{ runner.arch }}-v1
+      - name: Prepare native Linux sandbox and headless GUI dependencies
+        run: |
+          bash scripts/ci-bwrap-install.sh
+          mkdir -p "$TMPDIR"
+          npm ci --ignore-scripts
+          pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-core-build-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-gui-browser-inputs-${{ github.run_id }}
+          path: target/ci/gui
+      - name: Restore and verify matching Core and GUI builds
+        run: |
+          python3 scripts/core-cache.py verify-artifact --target-os Linux --target-arch X64 --archive target/ci/linux-core-build.tar.gz --manifest target/ci/linux-core-manifest.json --expected-manifest-sha256 "${{ needs.linux-rust-build.outputs.linux_core_manifest_sha256 }}" --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --expected-ci-run-id "${{ github.run_id }}"
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
+      - name: Verify cross-platform Core-dependent contracts on Linux
+        env:
+          AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups linux-core-contracts --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-linux-core-build/report.json --output target/ci/checks/linux-core-contracts 2>&1 | tee target/ci/gui/linux-core-contracts.log
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: linux-core-contracts-evidence
+          path: |
+            target/ci/gui/linux-core-contracts.log
+            target/ci/gui/core-contracts/**/report.json
+            ${{ runner.temp }}/gui-linux-core-contracts/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-gui-${{ github.run_id }}-${{ github.run_attempt }}-linux-core-contracts
+          path: target/ci/checks/linux-core-contracts/
+          if-no-files-found: warn
+          retention-days: 7
+
+  relay-contracts:
+    name: Linux Relay transport contracts
+    needs: [plan, gui-linux-build, linux-rust-build]
+    if: ${{ always() && !cancelled() && needs.plan.outputs.relay == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.linux-rust-build.outputs.gui_core_ready == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
+      - name: Install locked GUI dependencies without Electron binary
+        run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-core-build-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: linux-gui-browser-inputs-${{ github.run_id }}
+          path: target/ci/gui
+      - name: Restore and verify matching Core and GUI builds
+        run: |
+          python3 scripts/core-cache.py verify-artifact --target-os Linux --target-arch X64 --archive target/ci/linux-core-build.tar.gz --manifest target/ci/linux-core-manifest.json --expected-manifest-sha256 "${{ needs.linux-rust-build.outputs.linux_core_manifest_sha256 }}" --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --expected-ci-run-id "${{ github.run_id }}"
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: ~/.npm/_cacache
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('services/remote-relay/package-lock.json') }}
+      - name: Verify Relay contracts with their required runtime
+        if: ${{ !cancelled() }}
+        env:
+          AREAL_CORE_BIN: ${{ github.workspace }}/target/debug/areal
+        run: |
+          mkdir -p target/ci/gui
+          node --version > target/ci/gui/relay-node-version.txt
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups relay --dependencies target/ci/checks/gui-linux-build/report.json --dependencies target/ci/checks/gui-linux-core-build/report.json --output target/ci/checks/relay 2>&1 | tee target/ci/gui/relay-contracts.log
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: linux-relay-contracts
+          path: |
+            target/ci/gui/relay-contracts.log
+            target/ci/gui/relay-node-version.txt
+          if-no-files-found: warn
+          overwrite: true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-gui-${{ github.run_id }}-${{ github.run_attempt }}-relay
+          path: target/ci/checks/relay/
+          if-no-files-found: warn
+          retention-days: 7
+
+  # 顶层必需门禁，保持精确检查名 `GUI gate`（Ruleset 29554267）；独立复核规则并验证全部 GUI 报告。
+  gate:
+    name: GUI gate
+    needs: [plan, gui-health, gui-linux-build, gui-portable, gui-unit, gui-browser, linux-rust-build, gui-web-core, linux-core-contracts, relay-contracts]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - *read-queue-rules
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: ci-checks-gui-${{ github.run_id }}-*
+          path: target/ci/checks
+      - name: Require every applicable current-run check and runner test (${{ needs.plan.outputs.selected_tier }})
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          TIERING_ENABLED: ${{ needs.plan.outputs.tiering_enabled }}
+          SELECTED_TIER: ${{ needs.plan.outputs.selected_tier }}
+          MACOS_DIAGNOSTIC: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_diagnostic }}
+          MERGE_QUEUE_RULES: ${{ steps.queue-rules.outputs.rules }}
+          MERGE_QUEUE_RULESET: ${{ steps.queue-rules.outputs.detail }}
+        run: |
+          args=()
+          if [ "$SELECTED_TIER" = "pr-all-macos" ]; then
+            args+=(--merge-queue-all-macos)
+          elif [ "$SELECTED_TIER" = "pr-linux" ]; then
+            args+=(--merge-queue-linux-tiering)
+          elif [ "$SELECTED_TIER" = "main-cache-warm" ]; then
+            args+=(--slim-main-push)
+          elif [ "$TIERING_ENABLED" = "true" ]; then
+            args+=(--merge-queue-tiering)
+          fi
+          if [ "$MACOS_DIAGNOSTIC" = "true" ]; then
+            args+=(--macos-verify-only)
+          fi
+          python3 scripts/ci-gate.py --local-macos --workflow gui --unified-ci --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" "${args[@]}"
+
+  # 单一主干缓存裁剪作业：等待 Verify 与 GUI 的全部缓存写入作业完成后仅执行一次，消除双工作流并发竞争。
+  prune-caches:
+    name: Prune stale main-branch Actions caches
+    needs: [plan, host, linux-rust-build, linux-nextest-build, native-macos, container, container-full, gui-linux-build]
+    if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (needs.host.result == 'success' || needs.linux-rust-build.outputs.cache_saved == 'true' || needs.linux-nextest-build.outputs.cache_saved == 'true' || needs.native-macos.outputs.cache_saved == 'true' || needs.container.result == 'success' || needs.container-full.result == 'success' || needs.gui-linux-build.outputs.cache_saved == 'true' || (github.event_name == 'push' && needs.plan.outputs.selected_tier == 'main-cache-warm')) }}
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
       - name: Prune stale main-branch Actions caches after saves
-        if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (needs.host.result == 'success' || needs.linux-rust-build.outputs.cache_saved == 'true' || needs.linux-nextest-build.outputs.cache_saved == 'true' || needs.native-macos.outputs.cache_saved == 'true' || needs.container.result == 'success' || needs.container-full.result == 'success' || (github.event_name == 'push' && needs.plan.outputs.selected_tier == 'main-cache-warm')) }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000 --include-closed-prs

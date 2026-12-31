@@ -147,7 +147,7 @@ JOB_GROUPS = {
         "host-protocol": {"host-protocol"},
         "nsh-typecheck": {"nsh-typecheck"},
         "host": {"early", "verify"},
-        "linux-rust-build": {"verify-build"},
+        "linux-rust-build": {"verify-build", "gui-web-core-build"},
         "linux-nextest-build": {"verify-tests", "verify-doc-tests"},
         "linux-native-schema-build": {"verify-native-schema"},
         "rust-tests": {"verify-tests"},
@@ -159,6 +159,20 @@ JOB_GROUPS = {
         "container-full": {"container"},
         "dependencies": {"audit"},
     },
+}
+# ci.yml 统一执行自动化 Verify 与 Linux GUI 时的 GUI gate 作业表：
+# 共享 plan 与唯一 Linux Core 生产者 linux-rust-build，不含仅限 gui.yml workflow_dispatch 的 macOS 作业。
+UNIFIED_GUI_JOB_GROUPS = {
+    "plan": None,
+    "gui-health": {"gui-health"},
+    "gui-linux-build": {"gui-portable-build"},
+    "gui-portable": {"gui-portable"},
+    "gui-unit": {"gui-unit"},
+    "gui-browser": {"gui-browser"},
+    "linux-rust-build": {"verify-build", "gui-web-core-build"},
+    "gui-web-core": {"gui-web-core"},
+    "linux-core-contracts": {"linux-core-contracts"},
+    "relay-contracts": {"relay"},
 }
 # 经 main 分支 workflow_dispatch qualification=linux-web-core（run 46993138264 与 47046691776）
 # 连续 10/10 通过，正式从 macOS smoke 分片迁入 Linux 必选门禁的零 Electron 真实 Host/Core 旅程。
@@ -1490,6 +1504,7 @@ def repository_plan(
     merge_queue_linux_tiering=False,
     slim_main_push=False,
     local_macos=False,
+    macos_verify_only=False,
 ):
     event_path = os.environ.get("GITHUB_EVENT_PATH")
     event = json.loads(Path(event_path).read_text()) if event_path else {}
@@ -1684,22 +1699,24 @@ def repository_plan(
         dispatch_inputs.get("macos_diagnostic") == "true"
         or dispatch_inputs.get("qualification") == "macos-baseline"
     )
-    if local_macos and not diagnostic:
+    if local_macos and (not diagnostic or macos_verify_only):
+        verify_only_diag = bool(diagnostic and macos_verify_only)
+        omitted_macos = DEFERRED_MACOS_GROUPS if verify_only_diag else ALL_MACOS_GROUPS
         # 保留原本由 macOS 冒烟清单派生的 Linux 影子样本，以及带标签 PR 的 Linux 扩展范围。
         shadow_matrix = linux_web_core_matrix(plan, manifest) if not routine_pr else None
-        omitted = set(ALL_MACOS_GROUPS)
+        omitted = set(omitted_macos)
         if event_name in {"pull_request", "merge_group", "push"}:
             omitted.add("audit")
             plan["advisoryAudit"] = any(item["group"] == "audit" for item in plan["items"])
         plan["localMacOS"] = [
-            item["id"] for item in plan["items"] if item["group"] in ALL_MACOS_GROUPS
+            item["id"] for item in plan["items"] if item["group"] in omitted_macos
         ]
         plan["items"] = [item for item in plan["items"] if item["group"] not in omitted]
         for item in plan["items"]:
             item["executionTier"] = "pr-push"
         plan["tiering"] = {
             "enabled": False,
-            "tier": "local-macos",
+            "tier": "macos-verify-diagnostic" if verify_only_diag else "local-macos",
             "deferredGroups": [],
             "reason": "pre-release",
             "fallbackReason": None,
@@ -3194,6 +3211,11 @@ if __name__ == "__main__":
         action="store_true",
         help="Run cache-warmer producers only on verified refs/heads/main push events",
     )
+    parser.add_argument(
+        "--macos-verify-only",
+        action="store_true",
+        help="Keep Verify native macOS checks while omitting GUI macOS groups on Verify workflow_dispatch",
+    )
     args = parser.parse_args()
     plan = repository_plan(
         ROOT,
@@ -3203,6 +3225,7 @@ if __name__ == "__main__":
         merge_queue_all_macos=args.merge_queue_all_macos,
         merge_queue_linux_tiering=args.merge_queue_linux_tiering,
         slim_main_push=args.slim_main_push,
+        macos_verify_only=args.macos_verify_only,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(plan, indent=2, ensure_ascii=False) + "\n")

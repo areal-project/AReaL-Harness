@@ -1,8 +1,9 @@
 name: GUI checks
 
+# 自动化 PR / merge_group / push(main) / schedule 的 Linux GUI 校验与顶层 `GUI gate` 已统一并入
+# `.github/workflows/ci.yml`（共享单一 linux-rust-build 产物，消除重复 Rust 编译）。
+# 本工作流保留为手动 workflow_dispatch 入口，承担远程 macOS GUI 诊断、qualification 与指定基点回放。
 on:
-  schedule:
-    - cron: '45 18 * * *'
   workflow_dispatch:
     inputs:
       macos_diagnostic:
@@ -25,12 +26,6 @@ on:
         type: choice
         options: ['3', '4', '5']
         default: '3'
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
-  merge_group:
-    types: [checks_requested]
-  push:
-    branches: [main]
 
 permissions:
   contents: read
@@ -45,7 +40,7 @@ env:
   CARGO_INCREMENTAL: '0'
   NO_PROXY: 127.0.0.1,localhost
 
-# 仅取消同一 PR 的旧运行。其他事件按 run ID 隔离，避免后续推送中断主干验证。
+# 仅取消同一 PR 的旧运行。其他事件按 run ID 隔离，避免互相中断。
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -86,38 +81,6 @@ jobs:
       selected_tier: ${{ steps.scope.outputs.selected_tier }}
       baseline_matrix: ${{ steps.tests.outputs.baseline }}
     steps:
-      # 仅从 GitHub 读取 main 生效规则。令牌不进入检出的代码，读失败时保留全量验证。
-      - &read-queue-rules
-        name: Read enforced main merge queue rules
-        id: queue-rules
-        if: (github.event_name == 'pull_request' && github.base_ref == 'main' && (vars.DISABLE_MERGE_QUEUE_TIERING != 'true' || vars.ENABLE_MERGE_QUEUE_ALL_MACOS == 'true' || vars.ENABLE_MERGE_QUEUE_TIERING == 'true')) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DISABLE_MERGE_QUEUE_TIERING != 'true')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eo pipefail
-          if ! rules=$(gh api -H 'Cache-Control: no-cache' "repos/${GITHUB_REPOSITORY}/rules/branches/main?per_page=100" | jq -ce 'select(type == "array" and length < 100)'); then
-            echo "::warning::Main branch rules unavailable. Full checks are required."
-            exit 0
-          fi
-          printf 'rules=%s\n' "$rules" >> "$GITHUB_OUTPUT"
-          # 保留 RepositoryRole 角色编号供管理员绕过核验；其余主体编号一律脱敏，不向检出代码泄露私有身份。
-          if id=$(jq -er '
-            [.[] | select(.type == "merge_queue" and .ruleset_source_type == "Repository"
-                          and .ruleset_source == env.GITHUB_REPOSITORY) | .ruleset_id]
-            | select(length == 1) | .[0] | numbers
-          ' <<< "$rules") &&
-             detail=$(gh api -H 'Cache-Control: no-cache' "repos/${GITHUB_REPOSITORY}/rulesets/$id" | jq -ce '
-               if has("bypass_actors") and (.bypass_actors | type == "array")
-               then .bypass_actors |= map({
-                 actor_type: (.actor_type // null),
-                 actor_id: (if .actor_type == "RepositoryRole" then (.actor_id // null) else null end),
-                 bypass_mode: (.bypass_mode // null)
-               }) else del(.bypass_actors) end
-             '); then
-            printf 'detail=%s\n' "$detail" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::Main queue ruleset unavailable. Full checks are required."
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -128,25 +91,7 @@ jobs:
       - name: Validate workflow definitions before scheduling builds
         run: python3 scripts/check-workflows.py
       - id: scope
-        env:
-          ENABLE_MERGE_QUEUE_TIERING: ${{ github.event_name == 'pull_request' && vars.ENABLE_MERGE_QUEUE_TIERING == 'true' }}
-          ENABLE_MERGE_QUEUE_ALL_MACOS: ${{ github.event_name == 'pull_request' && vars.ENABLE_MERGE_QUEUE_ALL_MACOS == 'true' }}
-          DISABLE_MERGE_QUEUE_TIERING: ${{ vars.DISABLE_MERGE_QUEUE_TIERING == 'true' }}
-          MERGE_QUEUE_RULES: ${{ steps.queue-rules.outputs.rules }}
-          MERGE_QUEUE_RULESET: ${{ steps.queue-rules.outputs.detail }}
-        run: |
-          args=()
-          if [ "$ENABLE_MERGE_QUEUE_ALL_MACOS" = "true" ]; then
-            args+=(--merge-queue-all-macos)
-          elif [ "$ENABLE_MERGE_QUEUE_TIERING" = "true" ]; then
-            args+=(--merge-queue-tiering)
-          fi
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ "$DISABLE_MERGE_QUEUE_TIERING" != "true" ]; then
-            args+=(--merge-queue-linux-tiering)
-          elif [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$DISABLE_MERGE_QUEUE_TIERING" != "true" ]; then
-            args+=(--slim-main-push)
-          fi
-          python3 scripts/ci-scope.py --local-macos "${args[@]}"
+        run: python3 scripts/ci-scope.py --local-macos
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: ci-plan-${{ github.run_id }}
@@ -174,13 +119,7 @@ jobs:
           node-version: '24.22.1'
           package-manager-cache: false
       - id: tests
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          args=()
-          if [ -n "$PR_BASE" ]; then
-            args+=("--base=$(git merge-base "$PR_BASE" HEAD)")
-          fi
           node --input-type=module - <<'NODE' >> "$GITHUB_OUTPUT"
           import { readTestManifest } from './clients/gui/scripts/test-manifest.mjs';
           const entries = (await readTestManifest()).filter(entry => entry.layer === 'e2e' && entry.platforms.includes('darwin') && !entry.requires.includes('desktop-input'));
@@ -1503,8 +1442,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      # 独立复核。若规划后撤销强制队列或读不到规则，禁止接受已推迟的计划。
-      - *read-queue-rules
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -1525,22 +1462,9 @@ jobs:
           NEEDS_JSON: ${{ toJSON(needs) }}
           TIERING_ENABLED: ${{ needs.scope.outputs.tiering_enabled }}
           SELECTED_TIER: ${{ needs.scope.outputs.selected_tier }}
-          MERGE_QUEUE_RULES: ${{ steps.queue-rules.outputs.rules }}
-          MERGE_QUEUE_RULESET: ${{ steps.queue-rules.outputs.detail }}
-        run: |
-          args=()
-          if [ "$SELECTED_TIER" = "pr-all-macos" ]; then
-            args+=(--merge-queue-all-macos)
-          elif [ "$SELECTED_TIER" = "pr-linux" ]; then
-            args+=(--merge-queue-linux-tiering)
-          elif [ "$SELECTED_TIER" = "main-cache-warm" ]; then
-            args+=(--slim-main-push)
-          elif [ "$TIERING_ENABLED" = "true" ]; then
-            args+=(--merge-queue-tiering)
-          fi
-          python3 scripts/ci-gate.py --local-macos --workflow gui --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" "${args[@]}"
+        run: python3 scripts/ci-gate.py --local-macos --workflow gui --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}"
       - name: Prune stale main-branch Actions caches after saves
-        if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (needs.gui-linux-build.outputs.cache_saved == 'true' || needs.gui.outputs.cache_saved == 'true') }}
+        if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (needs.gui-linux-build.outputs.cache_saved == 'true' || needs.gui.outputs.cache_saved == 'true') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000 --include-closed-prs

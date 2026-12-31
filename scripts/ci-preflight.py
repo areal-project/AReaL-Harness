@@ -797,6 +797,7 @@ def run_plan(
     platform=None,
     metadata=None,
     shadow=None,
+    core_cache_verify_only=False,
 ):
     if (output / "report.json").exists():
         raise ValueError("refusing to overwrite an existing verification attempt")
@@ -932,6 +933,14 @@ def run_plan(
                         command = [
                             argument.replace("{root}", str(root)) for argument in item["command"]
                         ]
+                        if (
+                            core_cache_verify_only
+                            and len(command) >= 3
+                            and Path(command[1]).name == "core-cache.py"
+                            and command[2] == "restore-or-build"
+                            and "--verify-only" not in command
+                        ):
+                            command = [*command, "--verify-only"]
                         prebuilt_native_dir = env.get("AREAL_PREBUILT_NATIVE_TESTS_DIR", "").strip()
                         if prebuilt_native_dir and item["id"] in (
                             "native-replay",
@@ -1201,6 +1210,11 @@ def main():
     parser.add_argument("--expected-ci-run-id")
     parser.add_argument("--no-extract", action="store_true")
     parser.add_argument("--github-output", type=Path)
+    parser.add_argument(
+        "--core-cache-verify-only",
+        action="store_true",
+        help="Pass --verify-only to core-cache.py restore-or-build commands so shared producers fail closed instead of rebuilding",
+    )
     args = parser.parse_args()
     if args.report:
         report = json.loads(args.report.read_text())
@@ -1315,6 +1329,7 @@ def main():
         input_probe=input_probe,
         dependencies=dependencies,
         metadata=fingerprint,
+        core_cache_verify_only=args.core_cache_verify_only,
     )
     report["startedAt"] = began_at
     fresh = input_probe() == plan["source"]["inputHash"]

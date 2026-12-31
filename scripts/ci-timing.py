@@ -95,6 +95,7 @@ def predecessors(job, jobs):
             "Linux Electron repeated qualification",
             "macOS repeated baseline (",
             "Assemble draft release",
+            "Prune stale main-branch Actions caches",
         )
         return [
             entry
@@ -120,7 +121,7 @@ def predecessors(job, jobs):
     elif name in ("Linux Core contracts", "Linux Relay transport contracts") or name.startswith(
         ("Linux Web+Core (", "Linux Web+Core shadow (")
     ):
-        required.update(("Linux GUI build", "Linux Web+Core build"))
+        required.update(("Linux GUI build", "Linux Core build (v2 mold)", "Linux Web+Core build"))
     elif name.startswith(
         ("macOS GUI smoke (", "macOS Core contracts (", "macOS repeated baseline (")
     ):
@@ -155,7 +156,7 @@ def planned_tier(jobs):
             continue
         for step in job.get("steps", []):
             match = re.fullmatch(
-                r"Require every .+ \((full-native|pr-fast-renderer|pr-all-macos|pr-linux|local-macos|main-cache-warm)\)",
+                r"Require every .+ \((full-native|pr-fast-renderer|pr-all-macos|pr-linux|local-macos|macos-verify-diagnostic|main-cache-warm)\)",
                 step["name"],
             )
             if match:

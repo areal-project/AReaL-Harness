@@ -563,10 +563,15 @@ class CiContracts(unittest.TestCase):
             "github.event_name == 'schedule' || inputs.platform == 'both' || inputs.platform == 'linux'",
             soak,
         )
-        for name in ("gui", "ci", "dependency-audit"):
+        for name in ("ci", "dependency-audit"):
             text = (workflows / f"{name}.yml").read_text()
             self.assertIn("  schedule:", text)
             self.assertIn("  workflow_dispatch:", text)
+        # gui.yml 仅保留手动 workflow_dispatch（自动化 PR / merge_group / push / schedule 的 Linux GUI 门禁统一由 ci.yml 执行）。
+        gui_on = (workflows / "gui.yml").read_text().split("permissions:")[0].split("on:\n", 1)[1]
+        self.assertIn("  workflow_dispatch:", gui_on)
+        for automated_trigger in ("  pull_request:", "  merge_group:", "  push:", "  schedule:"):
+            self.assertNotIn(automated_trigger, gui_on)
         for workflow in sorted(workflows.glob("*.yml")):
             name = workflow.stem
             text = workflow.read_text()
@@ -579,7 +584,8 @@ class CiContracts(unittest.TestCase):
                     if "actions/setup-node@" in step:
                         self.assertIn("package-manager-cache: false", step)
             if name in {"ci", "gui"}:
-                self.assertIn("labeled, unlabeled", text)
+                if name == "ci":
+                    self.assertIn("labeled, unlabeled", text)
                 self.assertIn("macos_diagnostic:", text)
                 for job in re.split(r"(?m)^  [a-z-]+:\n", text.split("jobs:\n", 1)[1]):
                     if "runs-on: macos-" in job:
@@ -598,6 +604,7 @@ class CiContracts(unittest.TestCase):
             ci,
         )
         self.assertIn("name: Linux checks and container Runtime", ci)
+        self.assertIn("name: GUI gate", ci)
         self.assertIn("name: GUI gate", (workflows / "gui.yml").read_text())
         self.assertIn("name: Release gate", (workflows / "release.yml").read_text())
         self.assertIn(
@@ -4337,13 +4344,14 @@ class CiContracts(unittest.TestCase):
         self.assertIn("/usr/bin/codesign --verify --strict", native_macos)
         self.assertIn("sccache --show-stats", native_macos)
 
-        # Verify gate 在 refs/heads/main 裁剪受管前缀缓存（含 host clippy-target 缓存发布）
-        linux_gate = job_blocks["linux"]
+        # ci.yml 独立 prune-caches 作业在 refs/heads/main 等待 Verify 与 GUI 全部缓存保存完成后裁剪一次，避免双门禁并发竞争。
+        prune_job = job_blocks["prune-caches"]
         self.assertIn(
-            "python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000", linux_gate
+            "python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000", prune_job
         )
-        self.assertIn("needs.host.result == 'success'", linux_gate)
-        self.assertIn("github.ref == 'refs/heads/main'", linux_gate)
+        self.assertIn("needs.host.result == 'success'", prune_job)
+        self.assertIn("needs.gui-linux-build.outputs.cache_saved == 'true'", prune_job)
+        self.assertIn("github.ref == 'refs/heads/main'", prune_job)
 
         # 4. 文档测试保留独立回执，schema 与反例同组，rust-tests 为 7 片三归档 nextest。
         plan, _ = self.gate_fixture(workflow="verify", paths=("core/engine/src/lib.rs",))
@@ -4692,8 +4700,9 @@ class CiContracts(unittest.TestCase):
             )
 
     def test_pr4_merge_group_workflows_concurrency_and_release_contracts(self):
-        # 1. 四个必需工作流全部无 paths 过滤地声明 merge_group (checks_requested)，且并发策略绝不取消 merge_group。
-        for filename in ("gui.yml", "ci.yml", "workflow-lint.yml", "release.yml"):
+        # 1. 三个自动化必需工作流（ci.yml 同时提供 `Linux checks and container Runtime` 与 `GUI gate`）
+        # 全部无 paths 过滤地声明 merge_group (checks_requested)，且并发策略绝不取消 merge_group。
+        for filename in ("ci.yml", "workflow-lint.yml", "release.yml"):
             text = (ROOT / ".github/workflows" / filename).read_text()
             on_block = text.split("on:\n", 1)[1].split("\npermissions:", 1)[0]
             concurrency = text.split("concurrency:\n", 1)[1].split("\njobs:", 1)[0]
@@ -4733,18 +4742,24 @@ class CiContracts(unittest.TestCase):
         )
         self.assertIn("test_release.py", gate_block)
 
-        # 3. gui.yml 默认不启用 tiering（依赖未设置的 vars.ENABLE_MERGE_QUEUE_TIERING == 'true' 且限定 pull_request），
-        # 并将 tiering_enabled 显式透传给 gate 独立重算；不引入 Draft PR 推迟。
+        # 3. ci.yml 统一执行 PR/merge_group 的 GUI gate，并将 tiering_enabled 显式透传给 gate 独立重算；不引入 Draft PR 推迟。
+        ci_text = (ROOT / ".github/workflows/ci.yml").read_text()
         gui_text = (ROOT / ".github/workflows/gui.yml").read_text()
+        self.assertNotIn("pull_request.draft", ci_text)
         self.assertNotIn("pull_request.draft", gui_text)
-        scope_block = gui_text.split("  scope:\n", 1)[1].split("  gui-health:\n", 1)[0]
+        plan_block = ci_text.split("  plan:\n", 1)[1].split("  host-protocol:\n", 1)[0]
         self.assertIn(
             "ENABLE_MERGE_QUEUE_TIERING: ${{ github.event_name == 'pull_request' && vars.ENABLE_MERGE_QUEUE_TIERING == 'true' }}",
-            scope_block,
+            plan_block,
         )
-        self.assertIn("tiering_enabled: ${{ steps.scope.outputs.tiering_enabled }}", scope_block)
+        self.assertIn("tiering_enabled: ${{ steps.plan.outputs.tiering_enabled }}", plan_block)
+        ci_gui_gate_block = ci_text.split("  gate:\n", 1)[1].split("  prune-caches:\n", 1)[0]
+        self.assertIn(
+            "TIERING_ENABLED: ${{ needs.plan.outputs.tiering_enabled }}", ci_gui_gate_block
+        )
+        self.assertIn("--plan-file target/ci/plan.json", ci_gui_gate_block)
+        self.assertIn("--workflow gui --unified-ci", ci_gui_gate_block)
         gui_gate_block = gui_text.split("  gate:\n", 1)[1]
-        self.assertIn("TIERING_ENABLED: ${{ needs.scope.outputs.tiering_enabled }}", gui_gate_block)
         self.assertIn("--plan-file target/ci/plan.json", gui_gate_block)
         self.assertIn("core-contracts, smoke", gui_gate_block)
 
@@ -5119,42 +5134,41 @@ class CiContracts(unittest.TestCase):
         self.assertEqual(hidden["reason"], "bypass-not-visible")
 
     def test_verify_and_gui_use_identical_eligibility_and_recheck_live_rules_before_checkout(self):
-        for name, producer, summary in (("ci", "plan", "linux"), ("gui", "scope", "gate")):
-            workflow = (ROOT / f".github/workflows/{name}.yml").read_text()
-            rules = workflow.split("      - &read-queue-rules\n", 1)[1].split("      - uses:", 1)[0]
-            self.assertIn("github.event_name == 'pull_request' && github.base_ref == 'main'", rules)
-            self.assertIn("vars.ENABLE_MERGE_QUEUE_ALL_MACOS == 'true'", rules)
-            self.assertIn("repos/${GITHUB_REPOSITORY}/rules/branches/main?per_page=100", rules)
-            gate_job = workflow.split(f"  {summary}:\n", 1)[1]
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        rules = workflow.split("      - &read-queue-rules\n", 1)[1].split("      - uses:", 1)[0]
+        self.assertIn("github.event_name == 'pull_request' && github.base_ref == 'main'", rules)
+        self.assertIn("vars.ENABLE_MERGE_QUEUE_ALL_MACOS == 'true'", rules)
+        self.assertIn("repos/${GITHUB_REPOSITORY}/rules/branches/main?per_page=100", rules)
+        self.assertIn("repos/${GITHUB_REPOSITORY}/rulesets/", rules)
+        self.assertIn('has("bypass_actors")', rules)
+        # plan、linux 门禁与 GUI gate 三处均在 checkout 前独立读取并校验实时队列规则。
+        self.assertEqual(
+            workflow.count("MERGE_QUEUE_RULES: ${{ steps.queue-rules.outputs.rules }}"), 3
+        )
+        self.assertEqual(
+            workflow.count("MERGE_QUEUE_RULESET: ${{ steps.queue-rules.outputs.detail }}"), 3
+        )
+        self.assertEqual(workflow.count("args+=(--merge-queue-all-macos)"), 3)
+        self.assertIn(
+            "ENABLE_MERGE_QUEUE_ALL_MACOS: ${{ github.event_name == 'pull_request' && vars.ENABLE_MERGE_QUEUE_ALL_MACOS == 'true' }}",
+            workflow,
+        )
+        self.assertIn("selected_tier: ${{ steps.plan.outputs.selected_tier }}", workflow)
+        plan_job = workflow.split("  plan:\n", 1)[1].split("  host-protocol:\n", 1)[0]
+        linux_gate = workflow.split("  linux:\n", 1)[1].split("  gui-health:\n", 1)[0]
+        gui_gate = workflow.split("  gate:\n", 1)[1].split("  prune-caches:\n", 1)[0]
+        for gate_job in (linux_gate, gui_gate):
             self.assertLess(
                 gate_job.index("- *read-queue-rules"), gate_job.index("actions/checkout@")
             )
-            self.assertEqual(
-                workflow.count("MERGE_QUEUE_RULES: ${{ steps.queue-rules.outputs.rules }}"), 2
-            )
-            self.assertEqual(workflow.count("args+=(--merge-queue-all-macos)"), 2)
-            self.assertIn(
-                "ENABLE_MERGE_QUEUE_ALL_MACOS: ${{ github.event_name == 'pull_request' && vars.ENABLE_MERGE_QUEUE_ALL_MACOS == 'true' }}",
-                workflow,
-            )
-            self.assertIn(
-                "SELECTED_TIER: ${{ needs." + producer + ".outputs.selected_tier }}", gate_job
-            )
-            self.assertIn(
-                "selected_tier: ${{ steps." + producer + ".outputs.selected_tier }}", workflow
-            )
+            self.assertIn("SELECTED_TIER: ${{ needs.plan.outputs.selected_tier }}", gate_job)
             self.assertIn('if [ "$SELECTED_TIER" = "pr-all-macos" ]', gate_job)
-            self.assertIn("repos/${GITHUB_REPOSITORY}/rulesets/", rules)
-            self.assertIn('has("bypass_actors")', rules)
-            self.assertEqual(
-                workflow.count("MERGE_QUEUE_RULESET: ${{ steps.queue-rules.outputs.detail }}"), 2
-            )
-            for job in (workflow.split(f"  {producer}:\n", 1)[1], gate_job):
-                checkout = job.split("actions/checkout@", 1)[1].split("      - ", 1)[0]
-                self.assertIn("fetch-depth: 0", checkout)
-                self.assertIn("persist-credentials: false", checkout)
-                self.assertNotIn("repository:", checkout)
-                self.assertNotIn("ref:", checkout)
+        for job in (plan_job, linux_gate, gui_gate):
+            checkout = job.split("actions/checkout@", 1)[1].split("      - ", 1)[0]
+            self.assertIn("fetch-depth: 0", checkout)
+            self.assertIn("persist-credentials: false", checkout)
+            self.assertNotIn("repository:", checkout)
+            self.assertNotIn("ref:", checkout)
 
     def test_all_macos_keeps_gates_unknown_paths_and_fallback_plans_native(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
@@ -6566,14 +6580,12 @@ class CiContracts(unittest.TestCase):
                     self.assertEqual(fb_push["planHash"], fb_push_gate["planHash"])
                     self.assertTrue(all(i["executionTier"] == "pr-push" for i in fb_push["items"]))
 
-            # 工作流契约：ci.yml 与 gui.yml 默认开启 Linux 分层与 push(main) 瘦身，并保留 kill-switch。
-            for wf_name in ("ci", "gui"):
-                wf_text = (ROOT / f".github/workflows/{wf_name}.yml").read_text()
-                self.assertIn("DISABLE_MERGE_QUEUE_TIERING", wf_text)
-                self.assertIn("--merge-queue-linux-tiering", wf_text)
-                self.assertIn("--slim-main-push", wf_text)
-                self.assertIn('actor_type == "RepositoryRole"', wf_text)
+            # 工作流契约：ci.yml 默认开启 Linux 分层与 push(main) 瘦身（覆盖 Verify 与 GUI 双门禁），并保留 kill-switch。
             ci_text = (ROOT / ".github/workflows/ci.yml").read_text()
+            self.assertIn("DISABLE_MERGE_QUEUE_TIERING", ci_text)
+            self.assertIn("--merge-queue-linux-tiering", ci_text)
+            self.assertIn("--slim-main-push", ci_text)
+            self.assertIn('actor_type == "RepositoryRole"', ci_text)
             self.assertIn(
                 "cargo test --no-run --locked --workspace --exclude areal-runtime-exec-native",
                 ci_text,
@@ -7069,6 +7081,362 @@ class CiContracts(unittest.TestCase):
                                 for err in payload_no_flag["failures"]
                             )
                         )
+
+    def test_wave2a_unified_linux_core_build_sharing_and_top_level_gui_gate(self):
+        ci_text = (ROOT / ".github/workflows/ci.yml").read_text()
+        gui_text = (ROOT / ".github/workflows/gui.yml").read_text()
+
+        # 1. ci.yml 顶层同时声明 Ruleset 29554267 所需的精确检查名 `Linux checks and container Runtime` 与 `GUI gate`，
+        #    不经 workflow_call 包装 GUI gate（防止被加上 `<caller> / <callee>` 前缀破坏规则集）。
+        job_blocks = {}
+        matches = list(re.finditer(r"^  ([a-z0-9-]+):\n", ci_text, re.MULTILINE))
+        for idx, match in enumerate(matches):
+            start = match.end()
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(ci_text)
+            job_blocks[match.group(1)] = ci_text[start:end]
+
+        self.assertIn("name: Linux checks and container Runtime\n", job_blocks["linux"])
+        self.assertIn("name: GUI gate\n", job_blocks["gate"])
+        self.assertNotIn("uses:", job_blocks["gate"].split("steps:", 1)[0])
+        self.assertNotIn("gui-linux-core-build", job_blocks)
+
+        # 2. 唯一 Linux Core 生产者：ci.yml 中只有 linux-rust-build 产出 linux-core-build-${run_id}，
+        #    Verify 与 GUI 全部 Linux Core 消费者（含 domain-relay-contracts）均复用同一产物并校验 linux_core_manifest_sha256。
+        self.assertEqual(ci_text.count("name: linux-core-build-${{ github.run_id }}"), 10)
+        self.assertNotIn("linux-gui-core-build-", ci_text)
+        producer = job_blocks["linux-rust-build"]
+        self.assertIn(
+            "needs.plan.outputs.verify_build == 'true' || needs.plan.outputs.gui_web_core_build == 'true'",
+            producer,
+        )
+        self.assertIn("--groups verify-build --item verify-core-build", producer)
+        self.assertIn(
+            '--groups gui-web-core-build "${preflight_args[@]}" --output target/ci/checks/gui-linux-core-build',
+            producer,
+        )
+        # Verify 已在同一 job 构建/恢复 Core 时，GUI 回执步骤必须向 ci-preflight 传入 --core-cache-verify-only，
+        # 严禁因归档校验失败或 build-info 超时静默回退触发第二次 make build；GUI-only 路径保留 fallback。
+        gui_core_step = producer.split("id: build-gui-core\n", 1)[1].split(
+            "id: finalize-linux-core\n", 1
+        )[0]
+        self.assertIn("VERIFY_BUILD: ${{ needs.plan.outputs.verify_build }}", gui_core_step)
+        self.assertIn('if [ "$VERIFY_BUILD" = "true" ]; then', gui_core_step)
+        self.assertIn("preflight_args+=(--core-cache-verify-only)", gui_core_step)
+
+        # 验证 ci-preflight.run_plan 在 core_cache_verify_only=True 时自动追加 --verify-only，False 时保持 fallback。
+        gui_core_plan, _ = self.gate_fixture(
+            workflow="gui", paths=("clients/gui/renderer/src/App.tsx",)
+        )
+        gui_core_item = next(i for i in gui_core_plan["items"] if i["id"] == "gui-linux-core-build")
+        with tempfile.TemporaryDirectory() as pf_dir:
+            pf_root = Path(pf_dir)
+            (pf_root / "target/debug").mkdir(parents=True)
+            for name in (
+                "areal",
+                "areal-runtime",
+                "areal-runtime-fs",
+                "areal-runtime-reaper",
+            ):
+                (pf_root / "target/debug" / name).write_text("bin")
+            for verify_only_flag, expect_flag in ((True, True), (False, False)):
+                observed_cmds = []
+
+                def fake_runner(cmd, cwd=None, env=None):
+                    observed_cmds.append(list(cmd))
+                    return subprocess.CompletedProcess(cmd, 0)
+
+                report = preflight.run_plan(
+                    gui_core_plan,
+                    pf_root,
+                    [gui_core_item],
+                    pf_root / f"out-{verify_only_flag}",
+                    runner=fake_runner,
+                    capability_probe=lambda *_: set(gui_core_item["requires"]),
+                    input_probe=lambda: gui_core_plan["source"]["inputHash"],
+                    platform="linux",
+                    core_cache_verify_only=verify_only_flag,
+                )
+                self.assertEqual(report["status"], "passed")
+                self.assertEqual(len(observed_cmds), 1)
+                self.assertEqual("--verify-only" in observed_cmds[0], expect_flag)
+        self.assertIn(
+            "name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-linux-rust-build",
+            producer,
+        )
+        self.assertIn(
+            "name: ci-checks-gui-${{ github.run_id }}-${{ github.run_attempt }}-gui-linux-core-build",
+            producer,
+        )
+        # 仅在 Core 缓存未命中时恢复 2.3 GiB sccache，GUI-only 路径可 15-20s 恢复 prebuilt Core 而不等待 Rust lint/nextest。
+        self.assertIn("if: steps.core-cache-restore.outputs.cache-hit != 'true'", producer)
+        for consumer in (
+            "gui-web-core",
+            "gui-web-core-shadow",
+            "linux-core-contracts",
+            "relay-contracts",
+        ):
+            block = job_blocks[consumer]
+            self.assertIn("needs: [plan, gui-linux-build, linux-rust-build]", block)
+            self.assertIn("name: linux-core-build-${{ github.run_id }}", block)
+            self.assertIn(
+                '--expected-manifest-sha256 "${{ needs.linux-rust-build.outputs.linux_core_manifest_sha256 }}"',
+                block,
+            )
+            self.assertIn("core-cache.py verify-artifact", block)
+
+        # 3. Verify 与 GUI 门禁报告命名空间严格隔离（ci-checks-${run_id}-* vs ci-checks-gui-${run_id}-*），
+        #    避免同 run 内下载互相污染；且 ci-gate.py 接受两种命名并按 slot 取最新 attempt。
+        self.assertIn("pattern: ci-checks-${{ github.run_id }}-*", job_blocks["linux"])
+        self.assertIn("pattern: ci-checks-gui-${{ github.run_id }}-*", job_blocks["gate"])
+        gui_gate_needs = set(
+            re.search(r"needs:\s*\[([^\]]+)\]", job_blocks["gate"])
+            .group(1)
+            .replace(" ", "")
+            .split(",")
+        )
+        self.assertEqual(gui_gate_needs, set(scope.UNIFIED_GUI_JOB_GROUPS))
+        self.assertIn("--workflow gui --unified-ci", job_blocks["gate"])
+
+        # 4. gui.yml 仅保留手动 workflow_dispatch（零 PR/MQ/push/schedule 重复触发）且保留 macOS 诊断/qualification。
+        gui_on = gui_text.split("on:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertIn("workflow_dispatch:", gui_on)
+        for event in ("pull_request:", "merge_group:", "push:", "schedule:"):
+            self.assertNotIn(event, gui_on)
+        self.assertIn("macos_diagnostic:", gui_on)
+        self.assertIn("qualification:", gui_on)
+
+        # 5. 端到端验证：Rust merge_group、GUI-only merge_group、pr-linux 与 main-cache-warm 在统一 ci.yml 布局下
+        #    均通过 Verify 与 GUI gate 校验，且 ci-checks-gui-<run>-<attempt>-<slot> 解析与 fail-closed 完整生效。
+        with tempfile.TemporaryDirectory() as directory:
+            root_dir = Path(directory)
+            repo = self._init_temp_repo(root_dir / "repo")
+            base = scope.git(repo, "rev-parse", "HEAD").decode().strip()
+
+            headgreen_rules = copy.deepcopy(self.queue_rules())
+            headgreen_rules[3]["parameters"]["grouping_strategy"] = "HEADGREEN"
+            unknown_bypass_detail = {
+                k: v
+                for k, v in {
+                    **self.queue_detail(),
+                    "rules": [
+                        {k: v for k, v in r.items() if k in ("type", "parameters")}
+                        for r in headgreen_rules
+                    ],
+                }.items()
+                if k != "bypass_actors"
+            }
+
+            def commit_branch(branch, rel_path, content):
+                scope.git(repo, "checkout", "-qb", branch, base)
+                target = repo / rel_path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content)
+                scope.git(repo, "add", rel_path)
+                scope.git(repo, "commit", "-qm", branch)
+                return scope.git(repo, "rev-parse", "HEAD").decode().strip()
+
+            def run_unified_gates(plan, event_env, *, extra_args=(), tag="case"):
+                plan_file = root_dir / f"plan-{tag}.json"
+                plan_file.write_text(json.dumps(plan))
+                active_groups = {
+                    i["group"]
+                    for i in plan["items"]
+                    if i.get("executionTier", "pr-push") == "pr-push"
+                }
+                full_container = scope.plan_requires_full_container(
+                    plan, event_env.get("GITHUB_EVENT_NAME")
+                )
+                for workflow, unified_ci, prefix, job_map in (
+                    ("verify", False, "ci-checks-run-2-", scope.JOB_GROUPS["verify"]),
+                    ("gui", True, "ci-checks-gui-run-2-", scope.UNIFIED_GUI_JOB_GROUPS),
+                ):
+                    _, reports = self.gate_fixture(workflow=workflow, plan=plan)
+                    reports_dir = root_dir / f"reports-{tag}-{workflow}"
+                    reports_dir.mkdir()
+                    for idx, report in enumerate(reports):
+                        slot = reports_dir / f"{prefix}slot{idx}"
+                        slot.mkdir()
+                        (slot / "report.json").write_text(json.dumps(report))
+                    needs = {}
+                    for job, groups in job_map.items():
+                        if job in {"container", "container-full"}:
+                            selected = bool(groups & active_groups) and (
+                                (job == "container-full") == full_container
+                            )
+                        else:
+                            selected = groups is None or bool(groups & active_groups)
+                        needs[job] = {"result": "success" if selected else "skipped"}
+                    argv = [
+                        "ci-gate.py",
+                        "--local-macos",
+                        "--workflow",
+                        workflow,
+                        *(["--unified-ci"] if unified_ci else []),
+                        "--plan-file",
+                        str(plan_file),
+                        "--expected-plan-hash",
+                        plan["planHash"],
+                        *extra_args,
+                        "--reports",
+                        str(reports_dir),
+                    ]
+                    out = io.StringIO()
+                    with (
+                        patch.dict(
+                            os.environ,
+                            {
+                                **event_env,
+                                "GITHUB_RUN_ID": "run",
+                                "GITHUB_RUN_ATTEMPT": "2",
+                                "NEEDS_JSON": json.dumps(needs),
+                            },
+                        ),
+                        patch.object(gate, "ROOT", repo),
+                        patch.object(sys, "argv", argv),
+                        contextlib.redirect_stdout(out),
+                    ):
+                        rc = gate.main()
+                    payload = json.loads(out.getvalue())
+                    self.assertEqual(rc, 0, (tag, workflow, payload["failures"]))
+
+            # 5a. Rust merge_group：linux-rust-build 同时满足 Verify 与 GUI，双门禁全通过。
+            rust_head = commit_branch(
+                "rust-mq", "core/engine/src/lib.rs", "pub fn a() -> u32 { 1 }\n"
+            )
+            rust_merge = self.merge_checkout(repo, base, rust_head)
+            mg_event = root_dir / "mg-rust.json"
+            mg_event.write_text(
+                json.dumps({"merge_group": {"base_sha": base, "head_sha": rust_merge}})
+            )
+            rust_mg_env = {
+                "GITHUB_EVENT_PATH": str(mg_event),
+                "GITHUB_EVENT_NAME": "merge_group",
+                "GITHUB_REPOSITORY": "owner/repo",
+                "GITHUB_REF": "refs/heads/gh-readonly-queue/main/pr-1",
+                "GITHUB_SHA": rust_merge,
+            }
+            with patch.dict(os.environ, rust_mg_env):
+                rust_mg_plan = scope.repository_plan(repo, local_macos=True)
+            active_rust_mg = {i["group"] for i in rust_mg_plan["items"]}
+            self.assertTrue({"verify-build", "gui-web-core-build"} <= active_rust_mg)
+            run_unified_gates(rust_mg_plan, rust_mg_env, tag="rust-mq")
+
+            # 5b. GUI-only merge_group：linux-rust-build 仅执行 gui-web-core-build 恢复，无 Rust nextest/lint，双门禁全通过。
+            gui_head = commit_branch(
+                "gui-mq", "clients/gui/renderer/src/App.tsx", "export const x = 1;\n"
+            )
+            gui_merge = self.merge_checkout(repo, base, gui_head)
+            mg_gui_event = root_dir / "mg-gui.json"
+            mg_gui_event.write_text(
+                json.dumps({"merge_group": {"base_sha": base, "head_sha": gui_merge}})
+            )
+            gui_mg_env = {
+                "GITHUB_EVENT_PATH": str(mg_gui_event),
+                "GITHUB_EVENT_NAME": "merge_group",
+                "GITHUB_REPOSITORY": "owner/repo",
+                "GITHUB_REF": "refs/heads/gh-readonly-queue/main/pr-2",
+                "GITHUB_SHA": gui_merge,
+            }
+            with patch.dict(os.environ, gui_mg_env):
+                gui_mg_plan = scope.repository_plan(repo, local_macos=True)
+            active_gui_mg = {i["group"] for i in gui_mg_plan["items"]}
+            self.assertIn("gui-web-core-build", active_gui_mg)
+            self.assertFalse(
+                active_gui_mg
+                & {"verify-build", "verify-tests", "verify-native-schema", "container"}
+            )
+            run_unified_gates(gui_mg_plan, gui_mg_env, tag="gui-mq")
+
+            # 5c. pr-linux 与 main-cache-warm 在统一 GUI gate 布局下完全保留 Wave 1C 分层。
+            scope.git(repo, "checkout", "--quiet", "--detach", rust_merge)
+            pr_event = root_dir / "pr-rust.json"
+            pr_event.write_text(
+                json.dumps(
+                    {
+                        "pull_request": {
+                            "number": 42,
+                            "base": {
+                                "sha": base,
+                                "ref": "main",
+                                "repo": {"full_name": "owner/repo", "id": 101},
+                            },
+                            "head": {
+                                "sha": rust_head,
+                                "repo": {"full_name": "owner/repo", "id": 101, "fork": False},
+                            },
+                        }
+                    }
+                )
+            )
+            pr_env = {
+                **self.pr_environment(pr_event, rust_merge),
+                "MERGE_QUEUE_RULES": json.dumps(headgreen_rules),
+                "MERGE_QUEUE_RULESET": json.dumps(unknown_bypass_detail),
+            }
+            with patch.dict(os.environ, pr_env):
+                pr_plan = scope.repository_plan(
+                    repo, local_macos=True, merge_queue_linux_tiering=True
+                )
+            self.assertEqual(pr_plan["tiering"]["tier"], "pr-linux")
+            run_unified_gates(
+                pr_plan, pr_env, extra_args=("--merge-queue-linux-tiering",), tag="pr-linux"
+            )
+
+            push_event = root_dir / "push-rust.json"
+            push_event.write_text(json.dumps({"before": base, "after": rust_merge}))
+            push_env = {
+                "GITHUB_EVENT_PATH": str(push_event),
+                "GITHUB_EVENT_NAME": "push",
+                "GITHUB_REPOSITORY": "owner/repo",
+                "GITHUB_REF": "refs/heads/main",
+                "GITHUB_SHA": rust_merge,
+                "MERGE_QUEUE_RULES": json.dumps(headgreen_rules),
+                "MERGE_QUEUE_RULESET": json.dumps(unknown_bypass_detail),
+            }
+            with patch.dict(os.environ, push_env):
+                push_plan = scope.repository_plan(repo, local_macos=True, slim_main_push=True)
+            self.assertEqual(push_plan["tiering"]["tier"], "main-cache-warm")
+            run_unified_gates(
+                push_plan, push_env, extra_args=("--slim-main-push",), tag="main-warm"
+            )
+
+            # 5d. --macos-verify-only 在非 workflow_dispatch 事件下必须 fail-closed 拒绝。
+            bad_out = io.StringIO()
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        **rust_mg_env,
+                        "GITHUB_RUN_ID": "run",
+                        "GITHUB_RUN_ATTEMPT": "1",
+                        "NEEDS_JSON": json.dumps(
+                            {job: {"result": "skipped"} for job in scope.UNIFIED_GUI_JOB_GROUPS}
+                        ),
+                    },
+                ),
+                patch.object(gate, "ROOT", repo),
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "ci-gate.py",
+                        "--local-macos",
+                        "--workflow",
+                        "gui",
+                        "--unified-ci",
+                        "--macos-verify-only",
+                        "--reports",
+                        str(root_dir / "empty-diag"),
+                    ],
+                ),
+                contextlib.redirect_stdout(bad_out),
+            ):
+                self.assertEqual(gate.main(), 1)
+            self.assertTrue(
+                any(
+                    "macos-verify-only" in err for err in json.loads(bad_out.getvalue())["failures"]
+                )
+            )
 
 
 class PreflightExecution(unittest.TestCase):

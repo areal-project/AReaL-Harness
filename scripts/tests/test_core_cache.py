@@ -1579,6 +1579,292 @@ class TestPackVerifyRestoreAndFailClosed(CoreCacheFixtureBase):
             self.assertTrue((sync_cache_dir / core_cache.RECEIPT_NAME).is_file())
             self.assertTrue((sync_cache_dir / core_cache.ARCHIVE_NAME).is_file())
 
+    def test_finalize_core_artifact_supports_multiple_reports_for_shared_verify_and_gui_core(self):
+        repo, _ = self._create_fixture_repo()
+        self._populate_target_debug(repo, "Linux", "X64")
+        env = core_cache.build_subprocess_env(
+            core_cache.resolved_profile(repo, "Linux", "X64"),
+            {"PATH": os.environ.get("PATH", "")},
+        )
+        manifest_path = repo / "target/ci/linux-core-manifest.json"
+        archive_path = repo / "target/ci/linux-core-build.tar.gz"
+        pack_dir = repo / "target/ci/core-prebuilt-pack"
+        verify_report = repo / "target/ci/checks/linux-rust-build/core/report.json"
+        gui_report = repo / "target/ci/checks/gui-linux-core-build/report.json"
+        verify_report.parent.mkdir(parents=True, exist_ok=True)
+        gui_report.parent.mkdir(parents=True, exist_ok=True)
+        verify_report.write_text('{"kind":"verification-report","id":"verify-core-build"}\n')
+        gui_report.write_text('{"kind":"verification-report","id":"gui-linux-core-build"}\n')
+
+        with patch.object(
+            core_cache, "observe_rustc", return_value=self._mock_rustc("x86_64-unknown-linux-gnu")
+        ):
+            core_cache.pack(
+                repo,
+                "Linux",
+                "X64",
+                pack_dir,
+                manifest_out=manifest_path,
+                plan_hash="plan-shared-1",
+                ci_run_id="9001",
+                env=env,
+            )
+            rc = core_cache.main(
+                [
+                    "--root",
+                    str(repo),
+                    "finalize-artifact",
+                    "--target-os",
+                    "Linux",
+                    "--target-arch",
+                    "X64",
+                    "--manifest-in",
+                    str(manifest_path),
+                    "--manifest-out",
+                    str(manifest_path),
+                    "--archive-out",
+                    str(archive_path),
+                    "--report",
+                    str(verify_report),
+                    "--report",
+                    str(gui_report),
+                    "--pack-dir",
+                    str(pack_dir),
+                    "--plan-hash",
+                    "plan-shared-1",
+                    "--ci-run-id",
+                    "9001",
+                ]
+            )
+            self.assertEqual(rc, 0)
+
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertIn("target/ci/checks/linux-rust-build/core/report.json", manifest["members"])
+        self.assertIn("target/ci/checks/gui-linux-core-build/report.json", manifest["members"])
+
+        verify_report.unlink()
+        gui_report.unlink()
+        core_cache.wipe_core_outputs(repo / "target/debug")
+        verified = core_cache.verify_core_artifact(
+            repo,
+            "Linux",
+            "X64",
+            manifest_path=manifest_path,
+            archive_path=archive_path,
+            expected_manifest_sha256=core_cache.file_sha256(manifest_path),
+            expected_plan_hash="plan-shared-1",
+            expected_ci_run_id="9001",
+        )
+        self.assertTrue(verified["passed"])
+        self.assertTrue(verify_report.is_file())
+        self.assertTrue(gui_report.is_file())
+        self.assertIn("verify-core-build", verify_report.read_text(encoding="utf-8"))
+        self.assertIn("gui-linux-core-build", gui_report.read_text(encoding="utf-8"))
+
+    def test_verify_only_blocks_second_make_build_on_faults_while_gui_only_miss_still_builds(self):
+        repo, rev = self._create_fixture_repo("shared-verify-only")
+        env = self._clean_env()
+        cache_dir = repo / "target/ci/core-prebuilt"
+        pack_dir = repo / "target/ci/core-prebuilt-pack"
+        verify_manifest = repo / "target/ci/linux-core-manifest.json"
+        gui_manifest = repo / "target/ci/gui/linux-core-manifest.json"
+
+        make_build_calls: list[list[str]] = []
+        real_run = subprocess.run
+        real_check_output = subprocess.check_output
+
+        def fake_run(cmd, **kwargs):
+            if cmd == ["make", "build"]:
+                make_build_calls.append(list(cmd))
+                self._populate_target_debug(repo, "Linux", "X64")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return real_run(cmd, **kwargs)
+
+        with (
+            patch.object(
+                core_cache,
+                "observe_rustc",
+                return_value=self._mock_rustc("x86_64-unknown-linux-gnu"),
+            ),
+            patch.object(core_cache.subprocess, "run", side_effect=fake_run),
+        ):
+            # 1. Verify Core 冷编译（1 次 make build）并封包到 core-prebuilt-pack。
+            verify_res = core_cache.restore_or_build(
+                repo,
+                "Linux",
+                "X64",
+                cache_dir=cache_dir,
+                manifest_out=verify_manifest,
+                pack_out=pack_dir,
+                plan_hash="plan-shared-r2",
+                ci_run_id="9101",
+                env=env,
+            )
+            self.assertFalse(verify_res["cacheHit"])
+            self.assertEqual(len(make_build_calls), 1)
+            self.assertTrue((pack_dir / core_cache.RECEIPT_NAME).is_file())
+            self.assertTrue((pack_dir / core_cache.ARCHIVE_NAME).is_file())
+
+            # 复制封包到只读恢复目录后，正常 --verify-only 成功签发 GUI manifest 且不触发二次 make build。
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(pack_dir / core_cache.RECEIPT_NAME, cache_dir / core_cache.RECEIPT_NAME)
+            shutil.copyfile(pack_dir / core_cache.ARCHIVE_NAME, cache_dir / core_cache.ARCHIVE_NAME)
+            gui_ok = core_cache.restore_or_build(
+                repo,
+                "Linux",
+                "X64",
+                cache_dir=cache_dir,
+                manifest_out=gui_manifest,
+                plan_hash="plan-shared-r2",
+                ci_run_id="9101",
+                verify_only=True,
+                env=env,
+            )
+            self.assertTrue(gui_ok["passed"])
+            self.assertTrue(gui_ok["cacheHit"])
+            self.assertEqual(gui_ok["cachedFromRevision"], rev)
+            self.assertEqual(len(make_build_calls), 1)
+            self.assertTrue(gui_manifest.is_file())
+
+            # 2. 故障注入 A：篡改复制后的中间归档字节（SHA-256 不匹配），--verify-only 必须 fail-closed 且零二次 make build。
+            archive_copy = cache_dir / core_cache.ARCHIVE_NAME
+            archive_copy.write_bytes(archive_copy.read_bytes() + b"corrupt")
+            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+                core_cache.restore_or_build(
+                    repo,
+                    "Linux",
+                    "X64",
+                    cache_dir=cache_dir,
+                    manifest_out=gui_manifest,
+                    plan_hash="plan-shared-r2",
+                    ci_run_id="9101",
+                    verify_only=True,
+                    env=env,
+                )
+            self.assertEqual(len(make_build_calls), 1)
+            self.assertFalse((repo / "target/debug/areal").exists())
+
+            # 通过 CLI 入口同样返回非零且零二次 make build。
+            stderr_buf = io.StringIO()
+            with patch.object(sys, "stderr", stderr_buf):
+                rc = core_cache.main(
+                    [
+                        "--root",
+                        str(repo),
+                        "restore-or-build",
+                        "--target-os",
+                        "Linux",
+                        "--target-arch",
+                        "X64",
+                        "--cache-dir",
+                        str(cache_dir),
+                        "--manifest-out",
+                        str(gui_manifest),
+                        "--plan-hash",
+                        "plan-shared-r2",
+                        "--ci-run-id",
+                        "9101",
+                        "--verify-only",
+                    ]
+                )
+            self.assertEqual(rc, 1)
+            self.assertIn("SHA-256 mismatch", stderr_buf.getvalue())
+            self.assertEqual(len(make_build_calls), 1)
+
+            # 3. 故障注入 B：恢复完好归档，但 GUI 侧 areal build-info 探针超时，--verify-only 必须 fail-closed 且零二次 make build。
+            shutil.copyfile(pack_dir / core_cache.ARCHIVE_NAME, cache_dir / core_cache.ARCHIVE_NAME)
+
+            def timeout_build_info(cmd, *args, **kwargs):
+                if isinstance(cmd, (list, tuple)) and len(cmd) >= 2 and cmd[1] == "build-info":
+                    raise subprocess.TimeoutExpired(cmd, timeout=30)
+                return real_check_output(cmd, *args, **kwargs)
+
+            with (
+                patch.object(core_cache.subprocess, "check_output", side_effect=timeout_build_info),
+                self.assertRaises(subprocess.TimeoutExpired),
+            ):
+                core_cache.restore_or_build(
+                    repo,
+                    "Linux",
+                    "X64",
+                    cache_dir=cache_dir,
+                    manifest_out=gui_manifest,
+                    plan_hash="plan-shared-r2",
+                    ci_run_id="9101",
+                    verify_only=True,
+                    env=env,
+                )
+            self.assertEqual(len(make_build_calls), 1)
+            self.assertFalse((repo / "target/debug/areal").exists())
+
+            # 通过 CLI 入口触发 build-info 超时同样返回非零且零二次 make build。
+            stderr_timeout = io.StringIO()
+            with (
+                patch.object(core_cache.subprocess, "check_output", side_effect=timeout_build_info),
+                patch.object(sys, "stderr", stderr_timeout),
+            ):
+                rc_timeout = core_cache.main(
+                    [
+                        "--root",
+                        str(repo),
+                        "restore-or-build",
+                        "--target-os",
+                        "Linux",
+                        "--target-arch",
+                        "X64",
+                        "--cache-dir",
+                        str(cache_dir),
+                        "--manifest-out",
+                        str(gui_manifest),
+                        "--plan-hash",
+                        "plan-shared-r2",
+                        "--ci-run-id",
+                        "9101",
+                        "--verify-only",
+                    ]
+                )
+            self.assertEqual(rc_timeout, 1)
+            self.assertIn("timed out", stderr_timeout.getvalue())
+            self.assertEqual(len(make_build_calls), 1)
+
+        # 4. GUI-only 缓存未命中（Verify 未运行，不传 --verify-only）：仍允许回退 1 次 make build 并成功产出 GUI manifest。
+        gui_only_repo, _ = self._create_fixture_repo("gui-only-miss")
+        gui_only_cache = gui_only_repo / "target/ci/core-prebuilt"
+        gui_only_manifest = gui_only_repo / "target/ci/gui/linux-core-manifest.json"
+        gui_only_calls: list[list[str]] = []
+
+        def fake_gui_only_run(cmd, **kwargs):
+            if cmd == ["make", "build"]:
+                gui_only_calls.append(list(cmd))
+                self._populate_target_debug(gui_only_repo, "Linux", "X64")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return real_run(cmd, **kwargs)
+
+        with (
+            patch.object(
+                core_cache,
+                "observe_rustc",
+                return_value=self._mock_rustc("x86_64-unknown-linux-gnu"),
+            ),
+            patch.object(core_cache.subprocess, "run", side_effect=fake_gui_only_run),
+        ):
+            gui_only_res = core_cache.restore_or_build(
+                gui_only_repo,
+                "Linux",
+                "X64",
+                cache_dir=gui_only_cache,
+                manifest_out=gui_only_manifest,
+                plan_hash="plan-gui-only",
+                ci_run_id="9102",
+                verify_only=False,
+                env=env,
+            )
+            self.assertTrue(gui_only_res["passed"])
+            self.assertFalse(gui_only_res["cacheHit"])
+            self.assertEqual(gui_only_res["coreSource"], "fresh-build")
+            self.assertEqual(len(gui_only_calls), 1)
+            self.assertTrue(gui_only_manifest.is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

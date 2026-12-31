@@ -17,7 +17,7 @@ import sys
 import tarfile
 import tempfile
 import tomllib
-from typing import Any
+from typing import Any, Sequence
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
@@ -957,6 +957,7 @@ def restore_or_build(
     pack_out: Path | None = None,
     plan_hash: str | None = None,
     ci_run_id: str | None = None,
+    verify_only: bool = False,
     env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     root = Path(root).resolve()
@@ -967,6 +968,24 @@ def restore_or_build(
 
     resolved_cache_dir = Path(cache_dir).resolve() if cache_dir is not None else None
     resolved_pack_out = Path(pack_out).resolve() if pack_out is not None else None
+    if verify_only:
+        if resolved_cache_dir is None:
+            raise ValueError("--verify-only requires --cache-dir")
+        verified = verify(
+            root,
+            target_os,
+            target_arch,
+            resolved_cache_dir,
+            manifest_out=manifest_out,
+            plan_hash=plan_hash,
+            ci_run_id=ci_run_id,
+            env=active_env,
+        )
+        if resolved_pack_out is not None and resolved_pack_out != resolved_cache_dir:
+            for stale_name in (RECEIPT_NAME, ARCHIVE_NAME):
+                (resolved_pack_out / stale_name).unlink(missing_ok=True)
+        return verified
+
     if resolved_cache_dir is not None and (resolved_cache_dir / RECEIPT_NAME).is_file():
         try:
             verified = verify(
@@ -1068,6 +1087,7 @@ def finalize_core_artifact(
     manifest_out: Path,
     archive_out: Path,
     report_path: Path | None = None,
+    report_paths: Sequence[Path] | None = None,
     pack_dir: Path | None = None,
     sync_cache_dir: Path | None = None,
     plan_hash: str | None = None,
@@ -1147,13 +1167,18 @@ def finalize_core_artifact(
         member_modes[member_rel] = 0o755 if rel in execs else 0o644
         members[member_rel] = dict(normalized_files[rel])
 
+    all_reports: list[Path] = []
     if report_path is not None:
-        resolved_report = Path(report_path).resolve()
+        all_reports.append(report_path)
+    if report_paths is not None:
+        all_reports.extend(report_paths)
+    for candidate in all_reports:
+        resolved_report = Path(candidate).resolve()
         if resolved_report.is_symlink():
-            raise ValueError(f"refusing symlink report path: {report_path}")
+            raise ValueError(f"refusing symlink report path: {candidate}")
         if resolved_report.is_file():
             if not resolved_report.is_relative_to(root):
-                raise ValueError(f"report path escapes repository root: {report_path}")
+                raise ValueError(f"report path escapes repository root: {candidate}")
             report_rel = resolved_report.relative_to(root).as_posix()
             member_modes[report_rel] = 0o644
             members[report_rel] = {
@@ -1425,6 +1450,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_rob.add_argument("--pack-out", type=Path)
     p_rob.add_argument("--plan-hash")
     p_rob.add_argument("--ci-run-id")
+    p_rob.add_argument(
+        "--verify-only",
+        action="store_true",
+        help="Verify and restore from --cache-dir strictly; fail closed without falling back to make build",
+    )
 
     p_fin = sub.add_parser(
         "finalize-artifact",
@@ -1434,7 +1464,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_fin.add_argument("--manifest-in", type=Path, required=True)
     p_fin.add_argument("--manifest-out", type=Path, required=True)
     p_fin.add_argument("--archive-out", type=Path, required=True)
-    p_fin.add_argument("--report", type=Path)
+    p_fin.add_argument("--report", type=Path, action="append", default=[])
     p_fin.add_argument("--pack-dir", type=Path)
     p_fin.add_argument("--sync-cache-dir", type=Path)
     p_fin.add_argument("--plan-hash")
@@ -1511,7 +1541,7 @@ def main(argv: list[str] | None = None) -> int:
                 manifest_in=args.manifest_in,
                 manifest_out=args.manifest_out,
                 archive_out=args.archive_out,
-                report_path=args.report,
+                report_paths=args.report,
                 pack_dir=args.pack_dir,
                 sync_cache_dir=args.sync_cache_dir,
                 plan_hash=args.plan_hash,
@@ -1548,6 +1578,7 @@ def main(argv: list[str] | None = None) -> int:
             pack_out=args.pack_out,
             plan_hash=args.plan_hash,
             ci_run_id=args.ci_run_id,
+            verify_only=args.verify_only,
         )
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0
