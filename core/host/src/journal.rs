@@ -7,7 +7,7 @@ use std::{
     cell::RefCell,
     collections::BTreeMap,
     fs::{File, OpenOptions},
-    io::{BufReader, Read},
+    io::Read,
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
@@ -229,34 +229,11 @@ fn write_record_with_stamp<T: Serialize>(path: &Path, value: &T) -> Result<Optio
         wait.recv_timeout(std::time::Duration::from_secs(5))
             .expect("LocalSet stalled during journal write");
     }
-    let metadata = storage::write_returning_metadata(path, value)?;
-    Ok(metadata
-        .as_ref()
-        .and_then(|meta| record_stamp_metadata(meta).ok()))
+    Ok(Some(crate::records::put(path, value)?))
 }
-
-type RecordStamp = [u64; 9];
-fn record_stamp_metadata(metadata: &std::fs::Metadata) -> Result<RecordStamp> {
-    ensure!(
-        metadata.is_file()
-            && metadata.uid() == unsafe { libc::geteuid() }
-            && metadata.permissions().mode() & 0o077 == 0,
-        "journal file must be private and owned by current UID"
-    );
-    Ok([
-        metadata.dev(),
-        metadata.ino(),
-        metadata.len(),
-        metadata.mtime() as u64,
-        metadata.mtime_nsec() as u64,
-        metadata.ctime() as u64,
-        metadata.ctime_nsec() as u64,
-        metadata.mode() as u64,
-        metadata.uid() as u64,
-    ])
-}
+type RecordStamp = i64;
 fn record_stamp(path: &Path) -> Result<RecordStamp> {
-    record_stamp_metadata(&std::fs::symlink_metadata(path)?)
+    crate::records::modified(path)?.context("missing journal record")
 }
 
 pub(crate) mod deferred;
@@ -325,7 +302,7 @@ impl Store {
         };
         let Some(operation) = journal.prepared(id)? else {
             let directory = journal.root.join("records");
-            for path in storage::json_records(&directory, false)? {
+            for path in crate::records::list(&directory)? {
                 let record: Record = read_large(&path)?;
                 if let Some(committed) =
                     record.last_operation.filter(|value| value.request_id == id)
@@ -347,12 +324,7 @@ impl Store {
     }
     pub(crate) fn new(home: &Path) -> Result<Self> {
         let root = home.join("host/journals");
-        for path in [
-            &root,
-            &root.join("records"),
-            &root.join("operations"),
-            &root.join("transfers"),
-        ] {
+        for path in [&root, &root.join("transfers")] {
             storage::private_dir(path)?;
             File::open(path.parent().context("journal directory parent")?)?.sync_all()?;
         }
@@ -365,7 +337,7 @@ impl Store {
             pending_cache: RefCell::new(BTreeMap::new()),
             corrupt_paths: Default::default(),
         };
-        for path in storage::json_records(&journal.root.join("records"), true)? {
+        for path in crate::records::list(&journal.root.join("records"))? {
             match read_large::<Record>(&path)
                 .and_then(|record| journal.recover_deferred(&path, record))
             {
@@ -392,8 +364,8 @@ impl Store {
                 }
             }
         }
-        for path in storage::json_records(&journal.root.join("operations"), true)? {
-            match storage::read::<Prepared>(&path) {
+        for path in crate::records::list(&journal.root.join("operations"))? {
+            match crate::records::read::<Prepared>(&path) {
                 Ok(operation) => {
                     if operation.receipt["state"] == "prepared" {
                         if journal.expire(operation).is_err() {
@@ -409,8 +381,8 @@ impl Store {
                                 false,
                             );
                         }
-                    } else if storage::past_retention(&path)? {
-                        let _ = std::fs::remove_file(&path);
+                    } else {
+                        crate::records::purge(&path)?;
                     }
                 }
                 Err(_) => {
@@ -434,7 +406,7 @@ impl Store {
     fn assert_not_corrupt(&self, path: &Path) -> Result<()> {
         let reason = self.corrupt_paths.lock().unwrap().get(path).cloned();
         if let Some(reason) = reason {
-            if std::fs::symlink_metadata(path).is_err() {
+            if crate::records::modified(path)?.is_none() {
                 self.corrupt_paths.lock().unwrap().remove(path);
                 return Ok(());
             }
@@ -451,7 +423,7 @@ impl Store {
         let digest = storage::digest(&serde_json::to_vec(&snapshot)?);
         let path = self.record_path(project_id)?;
         self.assert_not_corrupt(&path)?;
-        if path.exists() {
+        if crate::records::modified(&path)?.is_some() {
             let record = self.load(project_id)?;
             ensure!(
                 record.initial_digest == digest,
@@ -476,15 +448,12 @@ impl Store {
     fn ensure_empty(&self, project_id: &str) -> Result<()> {
         let path = self.record_path(project_id)?;
         self.assert_not_corrupt(&path)?;
-        match std::fs::symlink_metadata(&path) {
-            Ok(_) => self.with_record(project_id, |_| ()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                self.initialize(project_id, json!({"version":1,"pending":[],"outcomes":{}}))
-            }
-            Err(error) => Err(error.into()),
+        if crate::records::modified(&path)?.is_some() {
+            self.with_record(project_id, |_| ())
+        } else {
+            self.initialize(project_id, json!({"version":1,"pending":[],"outcomes":{}}))
         }
     }
-
     pub(crate) fn native_revision(&self, project: &str) -> Result<u64> {
         self.ensure_empty(project)?;
         self.with_record(project, |record| record.revision)
@@ -511,14 +480,10 @@ impl Store {
     }
     pub(crate) fn pending_read(&self, project_id: &str) -> Result<Vec<Value>> {
         let path = self.record_path(project_id)?;
-        let metadata = match std::fs::symlink_metadata(&path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                self.pending_cache.borrow_mut().remove(project_id);
-                return Ok(Vec::new());
-            }
-            other => other?,
+        let Some(stamp) = crate::records::modified(&path)? else {
+            self.pending_cache.borrow_mut().remove(project_id);
+            return Ok(Vec::new());
         };
-        let stamp = record_stamp_metadata(&metadata)?;
         if let Some((cached_stamp, pending)) = self.pending_cache.borrow().get(project_id)
             && *cached_stamp == stamp
         {
@@ -910,12 +875,10 @@ impl Store {
         if self.assert_not_corrupt(&path).is_err() {
             return Ok(DomainJournalLookup::IncompleteEvidence);
         }
-        match std::fs::symlink_metadata(&path) {
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                Ok(DomainJournalLookup::NotFound)
-            }
+        match crate::records::modified(&path) {
+            Ok(None) => Ok(DomainJournalLookup::NotFound),
             Err(_) => Ok(DomainJournalLookup::IncompleteEvidence),
-            Ok(_) => match self.with_record(scope_record_key, |record| {
+            Ok(Some(_)) => match self.with_record(scope_record_key, |record| {
                 record
                     .snapshot
                     .outcomes
@@ -979,8 +942,8 @@ impl Store {
     }
 
     pub(crate) fn disconnect(&self, connection_id: &str) -> Result<()> {
-        for path in storage::json_records(&self.root.join("operations"), false)? {
-            let operation: Prepared = storage::read(&path)?;
+        for path in crate::records::list(&self.root.join("operations"))? {
+            let operation: Prepared = crate::records::read(&path)?;
             if operation.epoch == self.epoch
                 && operation.connection_id == connection_id
                 && operation.receipt["state"] == "prepared"
@@ -1018,7 +981,7 @@ impl Store {
             .join(format!("{}.json", storage::digest(id.as_bytes())))
     }
     fn prepared(&self, id: &str) -> Result<Option<Prepared>> {
-        storage::read_optional(&self.operation_path(id))
+        crate::records::optional(&self.operation_path(id))
     }
     /// 冷落盘：写入前失效两份缓存且写后不回填；用于初始化导入与带 `last_operation` 的两阶段提交，
     /// 确保外部导入仍走首次时间戳归一化，且 `journal.commit` 后续独立回执文件写失败时下次读取必执行 `recover()`。
@@ -1048,7 +1011,7 @@ impl Store {
         let (opened_stamp, mut record): (RecordStamp, Record) = match read_large_with_stamp(path) {
             Ok(loaded) => loaded,
             Err(cause) => {
-                if path.exists() {
+                if crate::records::modified(path)?.is_some() {
                     self.corrupt_paths
                         .lock()
                         .unwrap()
@@ -1126,12 +1089,8 @@ impl Store {
         if let Some(operation) = &record.last_operation {
             let current = self.prepared(&operation.request_id)?;
             if current.as_ref().map(|v| &v.receipt) != Some(&operation.receipt) {
-                File::open(self.record_path(&record.project_id)?)?.sync_all()?;
-                File::open(self.root.join("records"))?.sync_all()?;
-                storage::write(&self.operation_path(&operation.request_id), operation)?;
+                crate::records::write(&self.operation_path(&operation.request_id), operation)?;
             }
-            File::open(self.operation_path(&operation.request_id))?.sync_all()?;
-            File::open(self.root.join("operations"))?.sync_all()?;
         }
         Ok(())
     }
@@ -1219,7 +1178,7 @@ impl Store {
             write_path: path,
             receipt: receipt.clone(),
         };
-        storage::write(&self.operation_path(&operation.request_id), &operation)?;
+        crate::records::write(&self.operation_path(&operation.request_id), &operation)?;
         Ok(receipt)
     }
     fn commit(&self, request: Commit, connection_id: &str) -> Result<Value> {
@@ -1252,7 +1211,7 @@ impl Store {
         }
         if record.revision != operation.expected_revision {
             operation.receipt = json!({"requestId":operation.request_id,"projectId":operation.project_id,"method":"journal.commit","state":"blocked","error":{"code":"revisionConflict","revision":record.revision}});
-            storage::write(&self.operation_path(&operation.request_id), &operation)?;
+            crate::records::write(&self.operation_path(&operation.request_id), &operation)?;
             remove_transfer(&operation.write_path)?;
             return Ok(operation.receipt);
         }
@@ -1285,13 +1244,13 @@ impl Store {
         };
         reclaim(&mut next, now_secs());
         self.store_record_cold(&self.record_path(&operation.project_id)?, &next)?;
-        storage::write(&self.operation_path(&operation.request_id), &operation)?;
+        crate::records::write(&self.operation_path(&operation.request_id), &operation)?;
         remove_transfer(&operation.write_path)?;
         Ok(operation.receipt)
     }
     fn expire(&self, mut operation: Prepared) -> Result<()> {
         operation.receipt = json!({"requestId":operation.request_id,"projectId":operation.project_id,"method":"journal.commit","state":"blocked","error":{"code":"slotExpired"}});
-        storage::write(&self.operation_path(&operation.request_id), &operation)?;
+        crate::records::write(&self.operation_path(&operation.request_id), &operation)?;
         remove_transfer(&operation.write_path)
     }
 }
@@ -1493,24 +1452,26 @@ fn preserve_pending_identity(before: &Snapshot, after: &Snapshot) -> Result<()> 
     }
     Ok(())
 }
-fn open_read_with_stamp(path: &Path) -> Result<(File, RecordStamp)> {
+fn open_read(path: &Path) -> Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(path)?;
-    let stamp = record_stamp_metadata(&file.metadata()?)?;
-    Ok((file, stamp))
-}
-fn open_read(path: &Path) -> Result<File> {
-    Ok(open_read_with_stamp(path)?.0)
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file()
+            && meta.uid() == unsafe { libc::geteuid() }
+            && meta.permissions().mode() & 0o077 == 0,
+        "unsafe journal transfer"
+    );
+    Ok(file)
 }
 #[cfg(test)]
 thread_local! { static RECORD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 fn read_large_with_stamp<T: DeserializeOwned>(path: &Path) -> Result<(RecordStamp, T)> {
     #[cfg(test)]
     RECORD_READS.with(|count| count.set(count.get() + 1));
-    let (file, stamp) = open_read_with_stamp(path)?;
-    Ok((stamp, serde_json::from_reader(BufReader::new(file))?))
+    Ok((record_stamp(path)?, crate::records::read(path)?))
 }
 fn read_large<T: DeserializeOwned>(path: &Path) -> Result<T> {
     Ok(read_large_with_stamp(path)?.1)

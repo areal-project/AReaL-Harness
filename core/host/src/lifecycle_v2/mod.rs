@@ -8,8 +8,8 @@ pub(super) use tombstone::{tombstone, validate};
 
 pub(super) fn bootstrap(home: &Path, slots: &BTreeMap<String, Slot>) -> Result<()> {
     let mut direct = std::collections::BTreeSet::new();
-    for path in storage::json_records(&home.join("host/projects"), false)? {
-        let Ok(record) = storage::read::<ProjectRegistration>(&path) else {
+    for path in crate::records::list(&home.join("host/projects"))? {
+        let Ok(record) = crate::records::read::<ProjectRegistration>(&path) else {
             // 旧版目录的损坏项只能提供诊断，不可发布不完整的清单。
             if !inventory::tracked(home)? {
                 return Ok(());

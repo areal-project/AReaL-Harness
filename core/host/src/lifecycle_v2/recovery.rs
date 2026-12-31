@@ -101,8 +101,8 @@ pub(crate) fn clean_install(home: &Path) -> Result<()> {
 
 pub(super) fn rebuild(home: &Path, owner: &File) -> Result<()> {
     let mut registrations = vec![];
-    for path in storage::json_records(&home.join("host/projects"), false)? {
-        let r: ProjectRegistration = storage::read(&path)?;
+    for path in crate::records::list(&home.join("host/projects"))? {
+        let r: ProjectRegistration = crate::records::read(&path)?;
         ensure!(
             path.file_stem().and_then(|s| s.to_str())
                 == Some(storage::digest(r.project_id.as_bytes()).as_str())

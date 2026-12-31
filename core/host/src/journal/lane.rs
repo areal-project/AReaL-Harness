@@ -60,7 +60,7 @@ impl Journal {
             .root
             .join("operations")
             .join(format!("{}.json", storage::digest(id.as_bytes())));
-        Ok(storage::read_optional::<Prepared>(&path)?.map(|op| op.receipt))
+        Ok(crate::records::optional::<Prepared>(&path)?.map(|op| op.receipt))
     }
     // 退出或换代必须等写者完成，后到的断连清理不能再修改下一代的日志。
     pub(crate) async fn close(&self) {
@@ -147,10 +147,9 @@ impl Journal {
         self.run(move |store| {
             let path = store.record_path(&project)?;
             store.assert_not_corrupt(&path)?;
-            match std::fs::symlink_metadata(&path) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(error.into()),
-                Ok(_) => Ok(Some(store.with_record(&project, |record| {
+            match crate::records::modified(&path)? {
+                None => Ok(None),
+                Some(_) => Ok(Some(store.with_record(&project, |record| {
                     serde_json::to_value(&record.snapshot)
                 })??)),
             }
