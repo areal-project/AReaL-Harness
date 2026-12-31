@@ -1120,6 +1120,19 @@ export function SkillsSection(props: {
       tasks.push(
         taskReader.load(async () => {
           const ctx = await resolveManagedContext(snap);
+          const current = readScope();
+          if (
+            disposed ||
+            request !== loadEpoch ||
+            epoch !== scopeEpoch ||
+            current.ctrl !== snap.ctrl ||
+            current.key !== snap.key ||
+            current.project?.projectId !== snap.project?.projectId ||
+            !current.liveGen ||
+            current.liveGen !== snap.liveGen
+          ) {
+            return { data: [], loaded: null };
+          }
           if (!ctx) {
             props.onResetManaged?.();
             return { data: [], loaded: null };

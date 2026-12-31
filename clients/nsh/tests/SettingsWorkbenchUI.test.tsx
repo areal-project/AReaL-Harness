@@ -1137,3 +1137,66 @@ test("Cold stopped project with threads skips manage.read skills, renders User s
   expect(app.texts("id:probe.managedSkillsMeta")).toContain("managed=1 last=profile:areal-standard");
   expect(app.count("id:settings.plugins.readError")).toBe(0);
 });
+
+test("Deferred composerModels on warm project A aborts silently if A stops before catalog resolves", async () => {
+  const app = await open("./DeferredSkillsCatalogProbe.tsx", {
+    platform: "macos",
+    width: 1160,
+    height: 820,
+    colorScheme: "light",
+  });
+  await app.waitFor("id:settings.page.plugins");
+  await app.press("id:settings.plugins.tab.skills");
+  await app.waitUntil(() =>
+    app.texts("id:probe.meta").some((t) => t.includes("pendingA=1")),
+  );
+
+  // Stop project A (serviceGeneration -> undefined) while composerModels is still in flight.
+  await app.press("id:probe.stopA");
+  await app.waitUntil(() =>
+    app.texts("id:probe.meta").some((t) => t.includes("stateA=stopped")),
+  );
+  await app.waitFor("id:settings.skills.item.user.tdd-guard");
+
+  // Resolve stale composerModels with a valid profile; must NOT dispatch manage.read(skills) or show banner.
+  await app.press("id:probe.resolveAValid");
+  await app.waitUntil(() =>
+    app.texts("id:probe.meta").some((t) => t.includes("resolvedA=1")),
+  );
+  expect(app.texts("id:probe.meta").some((t) => t.includes("managedA=0"))).toBe(true);
+  expect(app.count("id:settings.plugins.readError")).toBe(0);
+  expect(app.texts().some((t) => t.includes("Managed skills"))).toBe(false);
+});
+
+for (const resolveMode of ["empty", "valid"] as const) {
+  test(`Deferred composerModels (${resolveMode} profile) on warm project A neither dispatches managed() nor clears project B error after A -> B switch`, async () => {
+    const app = await open("./DeferredSkillsCatalogProbe.tsx", {
+      platform: "macos",
+      width: 1160,
+      height: 820,
+      colorScheme: "light",
+    });
+    await app.waitFor("id:settings.page.plugins");
+    await app.press("id:settings.plugins.tab.skills");
+    await app.waitUntil(() =>
+      app.texts("id:probe.meta").some((t) => t.includes("pendingA=1")),
+    );
+
+    // Switch to project B while A's composerModels is still in flight; B triggers an active Managed skills error.
+    await app.press("id:settings.plugins.project.select");
+    await app.press("text:Zero-Thread Sandbox");
+    await app.waitFor("id:settings.plugins.readError");
+    expect(app.texts()).toContain("Managed skills");
+
+    // Resolve stale composerModels for A (empty or valid profile); must neither call managed() for A nor clear B's error.
+    await app.press(
+      resolveMode === "empty" ? "id:probe.resolveAEmpty" : "id:probe.resolveAValid",
+    );
+    await app.waitUntil(() =>
+      app.texts("id:probe.meta").some((t) => t.includes("resolvedA=1")),
+    );
+    expect(app.texts("id:probe.meta").some((t) => t.includes("managedA=0"))).toBe(true);
+    expect(app.count("id:settings.plugins.readError")).toBe(1);
+    expect(app.texts()).toContain("Managed skills");
+  });
+}
