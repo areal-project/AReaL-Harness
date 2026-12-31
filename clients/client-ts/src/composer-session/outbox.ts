@@ -3,7 +3,7 @@ export type OutgoingDraft<Attachment = unknown, Context = unknown> = {
   text: string;
   files: Attachment[];
   steer: boolean;
-  /** Set once at submission. Starting the RPC must not turn an idle send into a follow-up. */
+  /** Set at submission or retry. Starting the RPC must not turn an idle send into a follow-up. */
   optimistic?: boolean;
   /** 捕获 steer 意图时锁定的目标轮次；等待期间轮次切换时不得误引导后续新轮次。 */
   expectedTurnId?: string;
@@ -59,9 +59,10 @@ export function outboxFrame<T extends OutgoingDraft>(
   items: readonly T[], echo?: { row: T; turnId: string }, publishedTurnId?: string,
 ) {
   const inline = (row: T) => row.optimistic && (row.status === "waiting" || row.status === "active");
+  const optimistic = items.find(inline);
   return {
-    optimistic: items.find(inline) ?? (echo && echo.turnId !== publishedTurnId ? echo.row : undefined),
-    queuedMessages: items.filter(row => !inline(row)),
+    optimistic: optimistic ?? (echo && echo.turnId !== publishedTurnId ? echo.row : undefined),
+    queuedMessages: items.filter(row => row !== optimistic),
   };
 }
 
@@ -76,20 +77,16 @@ export function nextDraft<T extends OutgoingDraft>(items: readonly T[]) {
   return items.find((item) => item.status === "waiting");
 }
 
-export function retryFailedDraft<T extends OutgoingDraft>(items: readonly T[], id: string) {
+export function retryFailedDraft<T extends OutgoingDraft>(items: readonly T[], id: string, isTurnActive = false) {
   const item = items.find((row) => row.id === id && row.status === "failed");
-  if (item)
-    return [
-      ...items.filter((row) => row.id !== id),
-      {
-        ...item,
-        status: "waiting" as const,
-        requestId: undefined,
-        stopOnAcceptance: undefined,
-        queueItemId: undefined,
-        reason: undefined,
-      },
-    ];
+  if (!item) return;
+  return submitDraft<T>(items.filter(row => row.id !== id), {
+    ...item,
+    requestId: undefined,
+    stopOnAcceptance: undefined,
+    queueItemId: undefined,
+    reason: undefined,
+  }, isTurnActive);
 }
 
 // 建会失败/取消时，仅结算归属该次 creationCommandId 的依赖行，防止残留 waiting 串入下一次新建会话。

@@ -262,6 +262,36 @@ test("idle submit has a transcript bubble from frame zero through ack and no que
   same(running.queuedMessages.map(row => row.id), ["first"]);
 });
 
+test("retry stays queued behind a waiting or active optimistic draft", () => {
+  const failed = settleDraft(submitDraft([], message, false), message.id, "failed");
+  for (const status of ["waiting", "active"] as const) {
+    const rows = settleDraft(submitDraft(failed, { ...message, id: "second" }, false), "second", status);
+    const retried = retryFailedDraft(rows, message.id, false)!;
+    const frame = outboxFrame(retried);
+    equal(frame.optimistic?.id, "second");
+    same(frame.queuedMessages.map(row => row.id), [message.id]);
+    equal(frame.queuedMessages[0].optimistic, false);
+    equal(frame.queuedMessages[0].status, "waiting");
+  }
+});
+
+test("retry during a running turn clears the failed idle draft's optimistic bubble", () => {
+  const failed = settleDraft(submitDraft([], message, false), message.id, "failed");
+  const retried = retryFailedDraft(failed, message.id, true)!;
+  const frame = outboxFrame(retried);
+  equal(frame.optimistic, undefined);
+  same(frame.queuedMessages.map(row => row.id), [message.id]);
+  equal(frame.queuedMessages[0].optimistic, false);
+});
+
+test("only the first inline candidate is removed from the queue", () => {
+  const first = { ...message, optimistic: true };
+  const second = { ...first, id: "second" };
+  const frame = outboxFrame([first, second]);
+  equal(frame.optimistic, first);
+  same(frame.queuedMessages, [second]);
+});
+
 test("rejections and unknown submissions remain actionable without a second bubble", () => {
   for (const status of ["failed", "unknown"] as const) {
     const frame = outboxFrame(settleDraft(submitDraft([], message, false), message.id, status));

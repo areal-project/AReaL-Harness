@@ -3413,7 +3413,7 @@ export function ChatFeature(props: ChatFeatureProps) {
             onRetry={id => {
               const revision = effectiveConfig()?.revision;
               if (revision === undefined) return error.set(tr("Session unavailable"));
-              outgoing?.retry(id, revision);
+              outgoing?.retry(id, revision, Boolean(runningTurn()?.id));
             }}
             onRemove={id => outgoing?.remove(id)}
             queue={() => snapshot().desktop?.queue}

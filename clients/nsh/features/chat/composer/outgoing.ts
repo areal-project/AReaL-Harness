@@ -206,8 +206,8 @@ export class ThreadOutbox {
     this.publish(settleDraft(this.rows, row.id, "active"));
     return { row, target };
   }
-  retry(id: string, revision: number) {
-    const next = retryFailedDraft(this.rows, id);
+  retry(id: string, revision: number, isTurnActive: boolean) {
+    const next = retryFailedDraft(this.rows, id, Boolean(isTurnActive || this.prior || this.direct));
     if (next) this.publish(next.map(row => row.id === id
       ? { ...row, context: { ...row.context, revision } }
       : row));
