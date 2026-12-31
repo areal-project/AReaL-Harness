@@ -62,13 +62,13 @@ async fn external_store_lease_and_alias_are_not_treated_as_clean() -> Result<()>
         source: crate::ProjectSource::Cli,
         default_binding: false,
     };
-    storage::write(&path.join("p.json"), &project)?;
+    crate::records::write(&path.join("p.json"), &project)?;
     assert!(Locks::default().projects(&home).is_err());
     drop(lock);
     Locks::default().projects(&home)?;
     project.data_dir = roots.long.join("alias");
     std::os::unix::fs::symlink(&external, &project.data_dir)?;
-    storage::write(&path.join("p.json"), &project)?;
+    crate::records::write(&path.join("p.json"), &project)?;
     assert!(Locks::default().projects(&home).is_err());
     assert!(roots.pending()?);
     Ok(())
@@ -559,12 +559,12 @@ async fn live_current_dispatch_blocks_cutover_until_original_request_settles() -
             "evidence":{"stage":"dispatchStarted","owner":{"kind":"host","hostId":id.host_id,"generation":id.generation},
                 "registration":project,"serviceId":&storage::digest(project.data_dir.as_os_str().as_encoded_bytes())[..24],
                 "previousService":null,"fingerprint":"requested"}});
-        storage::write(&path,&op)?;
+        crate::records::write(&path,&op)?;
         assert!(roots.retire().await.is_err());
         assert!(!home.join("host/stop.json").exists());
         let mut refusals=vec![];
-        for path in storage::json_records(&home.join("host/operations"),false)? {
-            let op:Value=storage::read(&path)?;
+        for path in crate::records::list(&home.join("host/operations"))? {
+            let op:Value=crate::records::read(&path)?;
             if op["receipt"]["blocker"]["blockerRequestId"]==request {refusals.push(op["receipt"].clone());}
         }
         assert_eq!(refusals.len(),1);
@@ -575,7 +575,7 @@ async fn live_current_dispatch_blocks_cutover_until_original_request_settles() -
         assert!(!roots.receipt().exists());
         assert_eq!(client.list().await?.len(),1);
         op["receipt"]["state"] = json!("blocked");
-        storage::write(&path,&op)?;
+        crate::records::write(&path,&op)?;
         let final_stop = client.stop(&Uuid::new_v4().to_string(),&id.generation,StopStrategy::IfIdle).await?;
         assert_eq!(final_stop["state"],"completed");
         assert!(matches!(task.await??,crate::HostExit::Stopped));

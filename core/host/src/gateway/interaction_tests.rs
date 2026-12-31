@@ -1355,7 +1355,7 @@ async fn cold_project_create_reports_no_admission_for_new_command() {
             let prior = insert_cold_dispatch(&f.host, "project");
             for expected in ["admissionUnknown", "readError"] {
                 if expected == "readError" {
-                    areal_local_service::storage::write(
+                    crate::records::write(
                         &crate::wire::operation_path(&f.host.home, &prior),
                         &json!({"corrupt":true}),
                     )
@@ -1427,7 +1427,7 @@ async fn project_activation_reconciles_the_original_unknown_ensure_without_repla
         { let mut slots = f.host.slots.borrow_mut(); let slot = slots.get_mut("project").unwrap();
           slot.state = "starting".into(); slot.service = None; }
         let original = uuid::Uuid::new_v4().to_string();
-        storage::write(&crate::wire::operation_path(&f.host.home, &original), &json!({
+        crate::records::write(&crate::wire::operation_path(&f.host.home, &original), &json!({
             "digest":"original", "receipt":{"requestId":original,"method":"project.ensure","projectId":"project","state":"acceptedPending"},"evidence":{}
         })).unwrap();
         let request = f.request("project.activate", json!({}), None);
@@ -1436,7 +1436,7 @@ async fn project_activation_reconciles_the_original_unknown_ensure_without_repla
             assert_eq!(pending["state"], "pending");
             assert_eq!(pending["activationId"], original);
         }
-        assert_eq!(storage::json_records(&f.host.home.join("host/operations"), false).unwrap().len(), 1);
+        assert_eq!(crate::records::list(&f.host.home.join("host/operations")).unwrap().len(), 1);
         assert!(f.host.gateway.workbench.active_source().is_none());
     }).await;
 }
@@ -1460,7 +1460,7 @@ async fn project_activation_coalesces_live_in_flight_ensure_and_waits_for_comple
             tokio::task::spawn_local(async move {
                 let _live = live_guard;
                 tokio::time::sleep(Duration::from_millis(30)).await;
-                storage::write(
+                crate::records::write(
                     &crate::wire::operation_path(&host.home, &id_for_task),
                     &json!({
                         "digest": "live",
@@ -1488,7 +1488,7 @@ async fn project_activation_coalesces_live_in_flight_ensure_and_waits_for_comple
             assert_eq!(ready["serviceGeneration"], "core-generation");
             assert_eq!(ready["activationId"], live_id);
             assert_eq!(
-                storage::json_records(&f.host.home.join("host/operations"), false)
+                crate::records::list(&f.host.home.join("host/operations"))
                     .unwrap()
                     .len(),
                 1
@@ -1521,7 +1521,7 @@ async fn project_activation_waits_for_live_idle_stop_and_never_replays_unknown_s
                 }
                 tokio::task::spawn_local(async move {
                     tokio::time::sleep(Duration::from_millis(30)).await;
-                    storage::write(
+                    crate::records::write(
                         &crate::wire::operation_path(&host.home, &stop_req),
                         &json!({
                             "digest": "stop-blocked",
@@ -1570,7 +1570,7 @@ async fn project_activation_waits_for_live_idle_stop_and_never_replays_unknown_s
                 }
                 tokio::task::spawn_local(async move {
                     tokio::time::sleep(Duration::from_millis(30)).await;
-                    storage::write(
+                    crate::records::write(
                         &crate::wire::operation_path(&host.home, &stop_req),
                         &json!({
                             "digest": "stop-unknown",
@@ -1600,7 +1600,7 @@ async fn project_activation_waits_for_live_idle_stop_and_never_replays_unknown_s
             assert_eq!(pending["state"], "pending");
             assert_eq!(pending["reason"], "activationIncomplete");
             assert!(
-                storage::json_records(&f.host.home.join("host/operations"), false)
+                crate::records::list(&f.host.home.join("host/operations"))
                     .unwrap()
                     .iter()
                     .all(|path| {
@@ -4265,13 +4265,10 @@ async fn stable_account_skips_provider_list_until_reconnect_or_account_write() {
 fn insert_cold_dispatch(host: &Host, project: &str) -> String {
     let id = uuid::Uuid::new_v4().to_string();
     let path = crate::wire::operation_path(&host.home, &id);
-    storage::write(&path,&json!({"digest":"fixture","receipt":{"version":1,"hostId":host.identity.host_id,
+    crate::records::write(&path,&json!({"digest":"fixture","receipt":{"version":1,"hostId":host.identity.host_id,
         "generation":uuid::Uuid::new_v4().to_string(),"requestId":id,"method":"project.ensure","projectId":project,
         "state":"admissionUnknown"},"evidence":{"stage":"dispatchStarted"}})).unwrap();
-    storage::open_private(&path, false)
-        .unwrap()
-        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(90000))
-        .unwrap();
+    crate::records::fixture::seed(&path, &crate::records::fixture::read(&path), 90000);
     id
 }
 

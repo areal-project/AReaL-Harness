@@ -298,9 +298,22 @@ headers_env="FIXTURE_FEEDBACK_HEADERS"
     let generation = &client.identity().generation;
     let binding: Value = storage::read(&home.join("host/auth-binding.json")).unwrap();
     assert_eq!(binding["identity"]["generation"], *generation);
-    let marker: Value = storage::read(&home.join("host/cutover-v2.json")).unwrap();
-    assert_eq!(marker["phase"], "committed");
-    assert_eq!(marker["empty"], true);
+    assert!(!home.join("host/cutover-v2.json").exists());
+    {
+        let db = rusqlite::Connection::open_with_flags(
+            home.join("host/host.db"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let marker: (bool, i64) = db
+            .query_row(
+                "SELECT completed, (SELECT count(*) FROM projects) FROM cutover_state",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(marker, (true, 0));
+    }
     assert!(!home.join("workbench/backend-launch.json").exists());
     let path = home.join("host/host.json");
     assert!(!path.exists());
