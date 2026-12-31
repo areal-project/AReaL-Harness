@@ -75,7 +75,7 @@ use tracing::{Instrument, info_span};
 pub struct Limits {
     /// Set only for a Host-owned temporary project.
     pub ephemeral: bool,
-    pub extension_control_roots: Vec<PathBuf>,
+    pub extension_control_roots: Vec<std::path::PathBuf>,
     pub command_timeout_ms: Option<u64>,
     /// 基础读取服务不能启动执行；恢复执行部署后由正常服务接管。
     pub execution_enabled: bool,
@@ -488,7 +488,7 @@ pub struct Engine {
     permits: Arc<Semaphore>,
     active_turns: Arc<Semaphore>,
     shutdown: CancellationToken,
-    tasks: TaskTracker,
+    tasks: concurrency::EngineTasks,
     runtime: Option<tools::RuntimeConfig>,
     tool_permits: Semaphore,
     registry: deployment_mcp::DeploymentRegistry,
@@ -933,7 +933,7 @@ impl Engine {
             active_turns: Arc::new(Semaphore::new(limits.max_active_turns)),
             limits,
             shutdown: CancellationToken::new(),
-            tasks: TaskTracker::new(),
+            tasks: concurrency::EngineTasks::new(),
             runtime,
             tool_permits: Semaphore::new(4),
             registry: registry.into(),

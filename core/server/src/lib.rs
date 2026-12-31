@@ -462,9 +462,16 @@ async fn run_configured(
             Err(cause) => return Err(cause),
         }
     };
+    let (telemetry, dispatch) = telemetry::TelemetryGuard::init(
+        telemetry_config,
+        &config.log_filter,
+        &config.trajectory,
+        args.embedded.is_some(),
+    )?;
     if let Some(project) = &args.embedded {
+        use tracing::instrument::WithSubscriber;
         let stopping = project.stop.clone();
-        return serve(
+        let result = serve(
             args,
             config,
             ExecutionSetup {
@@ -477,10 +484,11 @@ async fn run_configured(
             extensions,
             inputs,
         )
+        .with_subscriber(dispatch.expect("embedded telemetry"))
         .await;
+        tokio::task::spawn_blocking(move || telemetry.shutdown()).await?;
+        return result;
     }
-    let telemetry =
-        telemetry::TelemetryGuard::init(telemetry_config, &config.log_filter, &config.trajectory)?;
     tracing::debug!(
         config_ms,
         model_ms,
