@@ -47,10 +47,10 @@ pub(crate) fn open(dir: &Path) -> Result<Connection> {
         let _guard = INIT.lock().unwrap();
         if !path.try_exists()? {
             storage::private_dir(dir)?;
-            stage(dir, None, false)?;
+            stage(&dir.canonicalize()?, None, None)?;
         }
     }
-    let db = connect(&path)?;
+    let db = connect(&dir.canonicalize()?.join("host.db"))?;
     ensure!(completed(&db)?, "incomplete host.db");
     Ok(db)
 }
@@ -111,6 +111,7 @@ pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
     let path = dir.join("host.db");
     verify_files(&path)?;
     let mut recovered = false;
+    let mut recovery_backup = None;
     if path.try_exists()? {
         let probe = Connection::open_with_flags(&path, READ).and_then(|db| {
             db.busy_timeout(Duration::from_secs(3))?;
@@ -134,6 +135,9 @@ pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
             Err(e) => return Err(e.into()),
         }
         let dst = backup(&dir, if recovered { "corrupt" } else { "incomplete" })?;
+        if recovered {
+            recovery_backup = Some(dst.clone());
+        }
         for file in family(&path) {
             if file.try_exists()? {
                 // Keep the corrupt predecessor in place until publication. If killed while
@@ -148,11 +152,11 @@ pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
     } else {
         import::snapshot(&dir)?
     };
-    stage(&dir, source.as_deref(), recovered)?;
+    stage(&dir, source.as_deref(), recovery_backup.as_deref())?;
     Ok(recovered)
 }
 
-fn stage(dir: &Path, source: Option<&Path>, recovered: bool) -> Result<()> {
+fn stage(dir: &Path, source: Option<&Path>, recovery_backup: Option<&Path>) -> Result<()> {
     let path = dir.join("host.db.tmp");
     for file in family(&path) {
         if file.try_exists()? {
@@ -171,13 +175,19 @@ fn stage(dir: &Path, source: Option<&Path>, recovered: bool) -> Result<()> {
             import::load(&db, src)?;
         }
         db.execute_batch("CREATE TABLE IF NOT EXISTS nsh_browser(key TEXT PRIMARY KEY,payload BLOB NOT NULL) STRICT")?;
-        if recovered {
+        if let Some(backup) = recovery_backup {
+            // No job is eligible until the user explicitly creates a new one. The recovery
+            // notice also prevents re-importing stale schedules from project catalogues.
+            let metadata = serde_json::json!({"backupPath":backup,"recoveredAt":chrono::Utc::now().timestamp_millis()});
             db.execute(
-                "INSERT INTO degraded VALUES('schedules','recovered from corrupt database')",
-                [],
+                "INSERT INTO meta VALUES('schedulesRecovery',?)",
+                [metadata.to_string()],
             )?;
         }
-        db.execute("INSERT INTO cutover_state VALUES(1,?)", [recovered])?;
+        db.execute(
+            "INSERT INTO cutover_state VALUES(1,?)",
+            [recovery_backup.is_some()],
+        )?;
         ensure!(
             db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r
                 .get::<_, i64>(0))?

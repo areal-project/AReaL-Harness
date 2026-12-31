@@ -659,9 +659,19 @@ mod recovery_tests {
         crate::host_db::activate(home, &lock)?;
         inventory::initialize(home, &[])?;
         fs::write(home.join("host/host.db"), b"corrupt")?;
-        check_home(home, &lock)?;
         assert!(crate::host_db::activate(home, &lock)?);
-        assert!(schedules::Schedules::after_cutover(home)?.store().is_err());
+        check_home(home, &lock)?;
+        let schedules = schedules::Schedules::after_cutover(home)?;
+        let store = schedules.store()?.borrow();
+        assert!(!store.demand()?.1);
+        assert_eq!(
+            store.db.query_row(
+                "SELECT count(*) FROM meta WHERE key='schedulesRecovery'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
+            1
+        );
         let backup = fs::read_dir(home.join("host/backups"))?
             .next()
             .unwrap()?

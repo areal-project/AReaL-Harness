@@ -34,7 +34,15 @@ fn path(root: &Path) -> PathBuf {
 }
 
 pub(crate) fn connection(root: &Path, write: bool) -> Result<Option<Connection>> {
-    let path = path(root);
+    let mut path = path(root);
+    if path.try_exists()? {
+        let parent = path.parent().unwrap();
+        ensure!(
+            parent.symlink_metadata()?.is_dir(),
+            "unsafe task database directory"
+        );
+        path = parent.canonicalize()?.join("host.db");
+    }
     if !path.try_exists()? {
         if !write {
             return Ok(None);
@@ -57,6 +65,7 @@ pub(crate) fn connection(root: &Path, write: bool) -> Result<Option<Connection>>
                 .mode(0o600)
                 .open(&path)?,
         );
+        path = root.join("host").canonicalize()?.join("host.db");
         let db = Connection::open_with_flags(
             &path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,

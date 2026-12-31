@@ -12,7 +12,7 @@ fn host_db(home: &Path) -> Result<Option<Connection>> {
         return Ok(None);
     }
     let db = Connection::open_with_flags(
-        path,
+        home.canonicalize()?.join("host/host.db"),
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
     db.busy_timeout(std::time::Duration::from_secs(3))?;
