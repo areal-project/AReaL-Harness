@@ -6,7 +6,7 @@ import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import WebSocket from "ws";
-import { connect } from "../../../scripts/core-ws-client.mjs";
+import { connectProject } from "../../../scripts/core-ws-client.mjs";
 import { checkSwarmFrame } from "./swarm-wire.mjs";
 import { swarmSession, destination } from "../../client-ts/src/swarm/index.ts";
 
@@ -167,7 +167,8 @@ export async function runSwarm({ workspace, env, service, logicalProjectId, unti
       },
     };
   });
-  const core = await connect(service.endpoint, service.authFile);
+  assert.equal(service.corePid, service.hostPid);
+  const core = await connectProject(env.AREAL_HARNESS_SERVICE_HOME ?? env.AREAL_HARNESS_HOME, { service, projectId: logicalProjectId });
   try {
     const start = async () =>
       (await core.call("areal/thread/start", { requestId: crypto.randomUUID(), cwd: workspace }))
