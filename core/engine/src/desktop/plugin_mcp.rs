@@ -895,7 +895,8 @@ impl Engine {
             return Err(invalid("plugin generation capacity reached"));
         }
         let mut options = areal_mcp::ConnectionOptions {
-            stdio: self.extension_stdio(),
+            stdio: self
+                .extension_stdio_for(Some((component.root.clone(), component.data_root.clone()))),
             ..Default::default()
         };
         let mut eligible = BTreeMap::new();

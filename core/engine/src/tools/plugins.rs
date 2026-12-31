@@ -17,6 +17,7 @@ use tokio_util::codec::{FramedRead, LinesCodec};
 pub struct RuntimeStdio {
     runtime: RuntimeConfig,
     control_roots: Vec<PathBuf>,
+    package: Option<(PathBuf, PathBuf)>,
     turns: std::sync::OnceLock<(Arc<Semaphore>, usize)>,
 }
 
@@ -42,6 +43,7 @@ impl RuntimeStdio {
         Arc::new(Self {
             runtime,
             control_roots: control_roots(data),
+            package: None,
             turns: Default::default(),
         })
     }
@@ -54,17 +56,26 @@ impl RuntimeStdio {
 
 impl Engine {
     pub(crate) fn extension_stdio(&self) -> Option<Arc<dyn areal_mcp::StdioLauncher>> {
+        self.extension_stdio_for(None)
+    }
+
+    pub(crate) fn extension_stdio_for(
+        &self,
+        package: Option<(PathBuf, PathBuf)>,
+    ) -> Option<Arc<dyn areal_mcp::StdioLauncher>> {
         let runtime = self.runtime.as_ref()?;
-        let launcher = RuntimeStdio::new(
-            RuntimeConfig {
+        let launcher = Arc::new(RuntimeStdio {
+            runtime: RuntimeConfig {
                 client: runtime.client.clone(),
                 workspace: runtime.workspace.clone(),
                 command_scratch: runtime.command_scratch.clone(),
                 writable: runtime.writable,
                 command_scope: None,
             },
-            self.data_dir(),
-        );
+            control_roots: control_roots(self.data_dir()),
+            package,
+            turns: Default::default(),
+        });
         launcher.track_turns(self);
         Some(launcher)
     }
@@ -136,26 +147,25 @@ impl areal_mcp::StdioLauncher for RuntimeStdio {
                 &self.runtime,
             )
         };
-        let cwd = uri(&command.cwd.canonicalize()?)?;
         let root = &client.info().root_scope_id;
         let parent: rt::ScopeInfo = client.call("scope.get", json!({"scopeId":root})).await?;
         let mut reads = parent.read_roots;
         let mut writes = Vec::new();
         let mut dirs = Vec::new();
-        for dir in &command.plugin_dirs {
-            let dir = dir.canonicalize()?;
-            let path = uri(&dir)?;
-            if command
-                .env
-                .get("PLUGIN_DATA")
-                .is_some_and(|data| Path::new(data) == dir)
-                && self.runtime.writable
-            {
-                writes.push(path.clone());
+        // Only the installed component can name exceptions. A manifest's env
+        // (including PLUGIN_ROOT / PLUGIN_DATA) is never a filesystem grant.
+        if let Some((package, data)) = &self.package {
+            areal_plugins::prepare_data_directory(data)?;
+            for dir in [package, data] {
+                ensure!(dir.canonicalize()? == *dir, "plugin directory redirected");
+                reads.push(uri(dir)?);
+                dirs.push(dir.clone());
             }
-            reads.push(path);
-            dirs.push(dir);
+            if self.runtime.writable {
+                writes.push(uri(data)?);
+            }
         }
+        let cwd = uri(&command.cwd.canonicalize()?)?;
         let scope = client
             .create_participant_scope(rt::CreateParticipantScope {
                 authority_scope_id: root.clone(),
@@ -482,7 +492,6 @@ impl PluginHost {
                     argv: config.argv.clone(),
                     cwd: base.to_path_buf(),
                     env: vars,
-                    plugin_dirs: vec![],
                 })
                 .await?;
             let (output, input) = tokio::io::split(io);

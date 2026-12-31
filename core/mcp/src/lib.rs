@@ -820,14 +820,8 @@ async fn connect_one(
                     .with_context(|| format!("missing MCP environment variable {key}"))?;
                 vars.insert(key.clone(), value.to_owned());
             }
-            let mut plugin_dirs = Vec::new();
             if let Some(p) = plugin {
                 vars.extend(p.env.clone());
-                for key in ["PLUGIN_ROOT", "PLUGIN_DATA"] {
-                    if let Some(dir) = p.env.get(key) {
-                        plugin_dirs.push(dir.into());
-                    }
-                }
             }
             let cwd = cwd
                 .as_ref()
@@ -841,7 +835,6 @@ async fn connect_one(
                             .collect(),
                         cwd,
                         env: vars,
-                        plugin_dirs,
                     },
                     process: None,
                 });

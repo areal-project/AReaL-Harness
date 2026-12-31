@@ -11,7 +11,6 @@ pub struct StdioCommand {
     pub argv: Vec<String>,
     pub cwd: std::path::PathBuf,
     pub env: BTreeMap<String, String>,
-    pub plugin_dirs: Vec<std::path::PathBuf>,
 }
 
 #[async_trait::async_trait]
