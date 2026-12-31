@@ -41,7 +41,7 @@ Core owns cross-restart creation admission evidence in the existing submissions 
 |---|---|
 | `clients/cli`, `clients/tui` | CLI and terminal; connection setup, projections and requests |
 | `clients/gui` | React/Electron desktop client; narrow IPC, native resources, public service discovery and rebuildable projections |
-| iOS | NSH client with shared Rust [client core](../development/client-core-mobile-alignment.en.md). The React/Capacitor mobile shell is deprecated. |
+| iOS | NSH client with shared [TypeScript session state](../development/client-core-mobile-alignment.en.md). The React/Capacitor mobile shell is deprecated. |
 | `core/config` | User configuration, provenance, credential references, Skill directories and the tool-host proxy environment allowlist; no Engine/Runtime dependency |
 | `core/host-protocol` | Rust types generated from the Host contract. Depends only on serde and serde_json. |
 | `core/protocol` | Client protocol projections and shared types. Re-exports Host types under `areal_protocol::host`. Schema derives are off by default. The engine enables only `schedule-schema` for scheduled tool inputs. Run the `desktop-schema` and `service-schema` examples with `--features schema`. |
