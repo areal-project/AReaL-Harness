@@ -2,8 +2,33 @@
 use crate::storage;
 use anyhow::{Context, Result, ensure};
 use fs2::FileExt;
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+fn host_db(home: &Path) -> Result<Option<Connection>> {
+    let path = home.join("host/host.db");
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    db.busy_timeout(std::time::Duration::from_secs(3))?;
+    db.execute_batch("PRAGMA trusted_schema=OFF")?;
+    Ok(Some(db))
+}
+
+fn registrations(home: &Path) -> Result<Vec<Value>> {
+    let Some(db) = host_db(home)? else {
+        return Ok(Vec::new());
+    };
+    let mut stmt = db.prepare("SELECT payload FROM projects")?;
+    stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))?
+        .map(|bytes| Ok(serde_json::from_slice(&bytes?)?))
+        .collect()
+}
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -299,14 +324,13 @@ impl Inventory {
                 .unwrap_or_default(),
         );
         ensure!(actual == *self, "managed stop changed");
-        let paths = storage::json_records(&home.join("host/projects"), false)?;
+        let paths = registrations(home)?;
         ensure!(
             paths.len() == self.projects.values().filter(|p| p.direct).count(),
             "registration inventory changed"
         );
         let mut seen = std::collections::BTreeSet::new();
-        for path in paths {
-            let r: Value = storage::read(&path)?;
+        for r in paths {
             let id = r["projectId"].as_str().context("invalid registration")?;
             ensure!(seen.insert(id.to_owned()) && self.projects.get(id).is_some_and(|p| p.direct));
             self.verify_registration(&r)?;
@@ -424,10 +448,19 @@ fn stop_committed(home: &Path, p: &Pending) -> Result<bool> {
     let committed = if let Some(id) = p.new.inventory.completed_stop()
         && p.old.inventory.completed_stop() != Some(id)
     {
-        let operation = home
-            .join("host/operations")
-            .join(format!("{}.json", storage::digest(id.as_bytes())));
-        storage::read_optional::<Value>(&operation)?.is_some_and(|op| {
+        let Some(db) = host_db(home)? else {
+            return Ok(false);
+        };
+        let name = format!("{}.json", storage::digest(id.as_bytes()));
+        db.query_row(
+            "SELECT payload FROM host_journal WHERE kind='operations' AND name=?1",
+            [name],
+            |row| row.get::<_, Vec<u8>>(0),
+        )
+        .optional()?
+        .map(|bytes| serde_json::from_slice::<Value>(&bytes))
+        .transpose()?
+        .is_some_and(|op| {
             op["receipt"]["requestId"] == id
                 && op["receipt"]["state"] == "completed"
                 && (op["receipt"]["method"] == "host.stop" || op["receipt"]["projects"].is_array())
@@ -657,13 +690,10 @@ mod tests {
         recover(&home)?;
         assert_eq!(load(&home)?, old);
         storage::write(&home.join(PENDING), &pending)?;
-        storage::private_dir(&home.join("host/operations"))?;
-        storage::write(
-            &home
-                .join("host/operations")
-                .join(format!("{}.json", storage::digest(b"prior"))),
-            &json!({"receipt":{"state":"completed","requestId":"prior","method":"host.stop"}}),
-        )?;
+        assert!(!home.join("host/host.db").exists());
+        let db = Connection::open(home.join("host/host.db"))?;
+        db.execute_batch("CREATE TABLE projects(payload BLOB); CREATE TABLE host_journal(kind TEXT,name TEXT,payload BLOB)")?;
+        db.execute("INSERT INTO host_journal VALUES('operations',?1,?2)",rusqlite::params![format!("{}.json",storage::digest(b"prior")),serde_json::to_vec(&json!({"receipt":{"state":"completed","requestId":"prior","method":"host.stop"}}))?])?;
         recover(&home)?;
         assert_eq!(load(&home)?, new);
         assert!(new.latched());
