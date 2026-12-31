@@ -3,7 +3,7 @@
 pub fn executable(source: &std::path::Path, dir: &std::path::Path) -> std::path::PathBuf {
     use std::process::Command;
     let signature = Command::new("/usr/bin/codesign")
-        .arg("-dv")
+        .arg("-dvv")
         .arg(source)
         .output()
         .unwrap();
