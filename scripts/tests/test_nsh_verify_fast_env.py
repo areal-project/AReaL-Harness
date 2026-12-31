@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import platform
@@ -10,14 +11,18 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 VERIFY_SH = ROOT / "clients/nsh/verification/verify.sh"
 CHECK_NSH_MACOS_SH = ROOT / "scripts/check-nsh-macos.sh"
+NSH_SH = ROOT / "clients/nsh/scripts/nsh.sh"
 NSH_TEST_CACHE_PY = ROOT / "clients/nsh/scripts/nsh_test_cache.py"
+LOCAL_CARGO_PY = ROOT / "scripts/local-cargo.py"
 
 LONGBRIDGE_REV = "dd2ea6f530912af43a46eae66582a07fb851571e"
+PINNED_LONGBRIDGE_SOURCE_SHA256 = "642f2f43b81c100d0d9949074184ca7876ca0664e498720c1ac7a5969d61ab4d"
 
 
 def _write_executable(path: Path, content: str) -> Path:
@@ -299,6 +304,7 @@ if log_path:
         fh.write(json.dumps({{
             "args": sys.argv[1:],
             "target_dir": os.environ.get("CARGO_TARGET_DIR"),
+            "allow_private_target_dir": os.environ.get("AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR"),
             "lock_held": os.environ.get("_AREAL_BUILD_LOCK_HELD"),
             "rustc_wrapper": os.environ.get("RUSTC_WRAPPER"),
             "sccache_uds": os.environ.get("SCCACHE_SERVER_UDS"),
@@ -528,7 +534,8 @@ if log_path:
         self.assertIn("unexpected ui-probe feature", res_ui_probe.stderr)
 
     def test_verify_respects_ci_reentrant_lock_private_target_and_caller_overrides(self) -> None:
-        # 1) CI=true with explicit non-nsh-target preserves target & CI sccache env
+        # 1) CI=true with explicit non-nsh-target preserves target, propagates private-target
+        #    permission to NSH children, and preserves CI sccache env
         ci_target = str(self.tmp / "ci-target")
         res_ci = self._run_verify(
             "rust-tests",
@@ -546,15 +553,23 @@ if log_path:
             self.assertEqual(call["rustc_wrapper"], "/ci/custom-sccache")
             self.assertIsNone(call["sccache_uds"])
             self.assertEqual(call["cargo_incremental"], "1")
+        nsh_calls_ci = self._read_jsonl(self.nsh_sh_log)
+        test_native_ci = [c for c in nsh_calls_ci if c["args"] == ["test-native"]][0]
+        self.assertEqual(test_native_ci["target_dir"], ci_target)
+        self.assertEqual(test_native_ci["allow_private_target_dir"], "1")
 
-        # 2) _AREAL_BUILD_LOCK_HELD=1 skips local-cargo.py --lock-exec
+        # 2) Stale/unverified _AREAL_BUILD_LOCK_HELD=1 still delegates to local-cargo.py --lock-exec
         self._clear_logs()
-        res_reentrant = self._run_verify(
+        res_stale_marker = self._run_verify(
             "rust-tests",
             env_extra={"_AREAL_BUILD_LOCK_HELD": "1"},
         )
-        self.assertEqual(res_reentrant.returncode, 0, res_reentrant.stdout + res_reentrant.stderr)
-        self.assertEqual(self._read_jsonl(self.lock_log), [])
+        self.assertEqual(
+            res_stale_marker.returncode, 0, res_stale_marker.stdout + res_stale_marker.stderr
+        )
+        stale_lock_calls = self._read_jsonl(self.lock_log)
+        self.assertEqual(len(stale_lock_calls), 3, stale_lock_calls)
+        self.assertTrue(all(c["lock_held_in"] == "1" for c in stale_lock_calls), stale_lock_calls)
 
         # 3) Private /tmp CARGO_TARGET_DIR without escape hatch warns & overrides NSH to shared nsh-target
         self._clear_logs()
@@ -688,6 +703,273 @@ PY
         records_ci = run_check_local(CI="true")
         for rec in records_ci:
             self.assertEqual(rec["target_dir"], private_pwd_target, rec)
+
+    def _wait_for_path(self, path: Path, timeout_s: float = 5.0) -> None:
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if path.exists():
+                return
+            time.sleep(0.02)
+        self.fail(f"timed out waiting for {path}")
+
+    def _wait_for_file_contains(self, path: Path, needle: str, timeout_s: float = 5.0) -> str:
+        deadline = time.monotonic() + timeout_s
+        last_text = ""
+        while time.monotonic() < deadline:
+            if path.exists():
+                last_text = path.read_text(encoding="utf-8", errors="replace")
+                if needle in last_text:
+                    return last_text
+            time.sleep(0.02)
+        self.fail(f"timed out waiting for {needle!r} in {path}; got:\n{last_text}")
+
+    def test_verify_real_local_cargo_rejects_stale_lock_marker_and_allows_verified_reentry(
+        self,
+    ) -> None:
+        shutil.copy2(LOCAL_CARGO_PY, self.repo / "scripts/local-cargo.py")
+        (self.repo / "scripts/local-cargo.py").chmod(0o755)
+        lock_prefix = str(self.tmp / "verify-real-lock")
+        lock_env_common = {
+            "AREAL_BUILD_LOCK_PREFIX": lock_prefix,
+            "AREAL_BUILD_SLOTS": "1",
+            "AREAL_BUILD_LOCK_GRACE_SECS": "0.5",
+        }
+
+        # 1) Unverified stale _AREAL_BUILD_LOCK_HELD=1 must NOT bypass real local-cargo.py:
+        #    while an unrelated holder occupies the only slot, verify.sh must reject the stale
+        #    marker and wait for the build slot before completing.
+        holder_ready = self.tmp / "holder-ready"
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                str(self.repo / "scripts/local-cargo.py"),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                "-c",
+                f"from pathlib import Path; import time; Path({str(holder_ready)!r}).write_text('held'); time.sleep(10)",
+            ],
+            cwd=self.nsh_root,
+            env=self._base_env(**lock_env_common),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(lambda: holder.kill() if holder.poll() is None else None)
+        self._wait_for_path(holder_ready)
+
+        stale_stderr_file = self.tmp / "verify-stale-lock.stderr"
+        self._clear_logs()
+        with stale_stderr_file.open("w", encoding="utf-8") as stderr_fh:
+            verify_proc = subprocess.Popen(
+                ["bash", str(self.nsh_root / "verification/verify.sh"), "rust-tests"],
+                cwd=self.nsh_root,
+                env=self._base_env(_AREAL_BUILD_LOCK_HELD="1", **lock_env_common),
+                stdout=subprocess.PIPE,
+                stderr=stderr_fh,
+                text=True,
+            )
+        self.addCleanup(lambda: verify_proc.kill() if verify_proc.poll() is None else None)
+
+        self._wait_for_file_contains(stale_stderr_file, "waiting for build slot")
+        self.assertIsNone(
+            verify_proc.poll(),
+            "verify.sh with unverified _AREAL_BUILD_LOCK_HELD=1 must wait while slot 0 is held",
+        )
+        holder.terminate()
+        holder.wait(timeout=5)
+
+        stdout_stale, _ = verify_proc.communicate(timeout=20)
+        stderr_stale = stale_stderr_file.read_text(encoding="utf-8")
+        self.assertEqual(verify_proc.returncode, 0, stdout_stale + stderr_stale)
+        self.assertIn("ignoring unverified re-entrant lock token", stderr_stale)
+        self.assertIn("waiting for build slot", stderr_stale)
+        stale_cargo_calls = self._read_jsonl(self.cargo_log)
+        self.assertTrue(
+            any(c["args"][:1] == ["clippy"] for c in stale_cargo_calls), stale_cargo_calls
+        )
+        self.assertTrue(
+            any(
+                "verification/Cargo.toml" in c["args"] and c["args"][:1] == ["test"]
+                for c in stale_cargo_calls
+            ),
+            stale_cargo_calls,
+        )
+
+        # 2) Live verified reentrant parent holding the only slot (AREAL_BUILD_SLOTS=1)
+        #    reuses the parent slot without deadlocking or waiting.
+        self._clear_logs()
+        res_reentrant = subprocess.run(
+            [
+                sys.executable,
+                str(self.repo / "scripts/local-cargo.py"),
+                "--lock-exec",
+                "--",
+                "bash",
+                str(self.nsh_root / "verification/verify.sh"),
+                "rust-tests",
+            ],
+            cwd=self.nsh_root,
+            env=self._base_env(**lock_env_common),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(res_reentrant.returncode, 0, res_reentrant.stdout + res_reentrant.stderr)
+        self.assertIn("reusing parent build slot", res_reentrant.stderr)
+        self.assertNotIn("ignoring unverified re-entrant lock token", res_reentrant.stderr)
+        self.assertNotIn("waiting for build slot", res_reentrant.stderr)
+        reentrant_cargo_calls = self._read_jsonl(self.cargo_log)
+        self.assertTrue(
+            any(c["args"][:1] == ["clippy"] for c in reentrant_cargo_calls), reentrant_cargo_calls
+        )
+        self.assertTrue(
+            any(
+                "verification/Cargo.toml" in c["args"] and c["args"][:1] == ["test"]
+                for c in reentrant_cargo_calls
+            ),
+            reentrant_cargo_calls,
+        )
+
+    def _seed_prepared_longbridge(self) -> None:
+        dest = self.nsh_root / ".nsh" / f"nsh-longbridge-{LONGBRIDGE_REV[:12]}-0.11.1"
+        (dest / "src").mkdir(parents=True, exist_ok=True)
+        cargo_toml = dest / "Cargo.toml"
+        lib_rs = dest / "src/lib.rs"
+        cargo_toml.write_text(
+            '[package]\nname = "nsh-longbridge"\nversion = "0.1.0"\n', encoding="utf-8"
+        )
+        lib_rs.write_text("pub fn stub() {}\n", encoding="utf-8")
+        h = hashlib.sha256()
+        for rel, p in (("Cargo.toml", cargo_toml), ("src/lib.rs", lib_rs)):
+            data = p.read_bytes()
+            h.update(f"{rel}\0{len(data)}\0".encode("utf-8"))
+            h.update(data)
+        (dest / ".nsh-longbridge-stamp.json").write_text(
+            json.dumps(
+                {
+                    "commit": LONGBRIDGE_REV,
+                    "version": "0.11.1",
+                    "source_sha256": PINNED_LONGBRIDGE_SOURCE_SHA256,
+                    "prepared_sha256": h.hexdigest(),
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    def test_verify_real_nsh_sh_preserves_ci_temp_target_dir_and_redirects_non_ci_private_tmp(
+        self,
+    ) -> None:
+        shutil.copy2(NSH_SH, self.nsh_root / "scripts/nsh.sh")
+        (self.nsh_root / "scripts/nsh.sh").chmod(0o755)
+        self._seed_prepared_longbridge()
+
+        macos_src = self.tmp / "nsh-platform-macos-src"
+        macos_src.mkdir(parents=True, exist_ok=True)
+        _write_executable(
+            self.nsh_root / "scripts/nsh_patch.py",
+            f"#!{sys.executable}\nprint({str(macos_src)!r})\n",
+        )
+
+        nsh_cargo_log = self.tmp / "nsh-cargo.jsonl"
+        _write_executable(
+            self.nsh_root / "scripts/nsh-cargo",
+            f"""#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import nsh_test_cache
+nsh_test_cache.enforce_shared_target_dir(os.environ)
+with open(os.environ["TEST_NSH_CARGO_LOG"], "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({{
+        "args": sys.argv[1:],
+        "target_dir": os.environ.get("CARGO_TARGET_DIR"),
+        "allow_private_target_dir": os.environ.get("AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR"),
+    }}) + "\\n")
+""",
+        )
+
+        expected_shared = str(self.cargo_home / "nsh-target")
+        ci_target = "/tmp/areal-ci-target-verify-test"
+
+        # 1) Under CI with an explicit /tmp CARGO_TARGET_DIR, REAL nsh.sh test-native (and
+        #    nsh_test_cache.enforce_shared_target_dir) must keep /tmp/ci-target without overriding
+        #    back to $CARGO_HOME/nsh-target.
+        for label, ci_env in (
+            ("CI=true", {"CI": "true"}),
+            ("CI=1", {"CI": "1"}),
+            ("GITHUB_ACTIONS=true", {"GITHUB_ACTIONS": "true"}),
+        ):
+            with self.subTest(label):
+                self._clear_logs()
+                if nsh_cargo_log.exists():
+                    nsh_cargo_log.unlink()
+                res = self._run_verify(
+                    "rust-tests",
+                    env_extra={
+                        **ci_env,
+                        "CARGO_TARGET_DIR": ci_target,
+                        "TEST_NSH_CARGO_LOG": str(nsh_cargo_log),
+                    },
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertNotIn("overriding private temp CARGO_TARGET_DIR", res.stderr)
+                for call in self._read_jsonl(self.cargo_log):
+                    self.assertEqual(call["target_dir"], ci_target, call)
+                if platform.system() == "Darwin":
+                    nsh_cargo_calls = self._read_jsonl(nsh_cargo_log)
+                    self.assertEqual(len(nsh_cargo_calls), 1, nsh_cargo_calls)
+                    self.assertIn("ext/areal-nsh-native/Cargo.toml", nsh_cargo_calls[0]["args"])
+                    self.assertEqual(nsh_cargo_calls[0]["target_dir"], ci_target)
+                    self.assertEqual(nsh_cargo_calls[0]["allow_private_target_dir"], "1")
+
+        # 2) Non-CI private /tmp CARGO_TARGET_DIR still redirects to shared $CARGO_HOME/nsh-target
+        #    through both verify.sh and real nsh.sh.
+        self._clear_logs()
+        if nsh_cargo_log.exists():
+            nsh_cargo_log.unlink()
+        private_target = "/tmp/areal-non-ci-private-target-test"
+        res_non_ci = self._run_verify(
+            "rust-tests",
+            env_extra={
+                "CARGO_TARGET_DIR": private_target,
+                "TEST_NSH_CARGO_LOG": str(nsh_cargo_log),
+            },
+        )
+        self.assertEqual(res_non_ci.returncode, 0, res_non_ci.stdout + res_non_ci.stderr)
+        self.assertIn(
+            "[verify.sh] WARN: overriding private temp CARGO_TARGET_DIR", res_non_ci.stderr
+        )
+        if platform.system() == "Darwin":
+            nsh_cargo_calls = self._read_jsonl(nsh_cargo_log)
+            self.assertEqual(len(nsh_cargo_calls), 1, nsh_cargo_calls)
+            self.assertEqual(nsh_cargo_calls[0]["target_dir"], expected_shared)
+            self.assertIsNone(nsh_cargo_calls[0]["allow_private_target_dir"])
+
+            # Direct non-CI invocation of real nsh.sh test-native with private /tmp also redirects
+            # (proving the Darwin target-selection guard in real nsh.sh is active in this harness).
+            nsh_cargo_log.unlink()
+            res_direct_nsh = subprocess.run(
+                ["bash", str(self.nsh_root / "scripts/nsh.sh"), "test-native"],
+                cwd=self.nsh_root,
+                env=self._base_env(
+                    CARGO_TARGET_DIR=private_target,
+                    TEST_NSH_CARGO_LOG=str(nsh_cargo_log),
+                ),
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(
+                res_direct_nsh.returncode, 0, res_direct_nsh.stdout + res_direct_nsh.stderr
+            )
+            self.assertIn(
+                "[nsh.sh] WARN: overriding private temp CARGO_TARGET_DIR",
+                res_direct_nsh.stderr,
+            )
+            direct_calls = self._read_jsonl(nsh_cargo_log)
+            self.assertEqual(len(direct_calls), 1, direct_calls)
+            self.assertEqual(direct_calls[0]["target_dir"], expected_shared)
 
 
 if __name__ == "__main__":

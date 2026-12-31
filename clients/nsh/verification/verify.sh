@@ -141,11 +141,15 @@ resolve_target_dirs() {
   fi
 
   # NSH crates (ext/areal-nsh-native、verification) 与 clients/nsh/scripts/nsh.sh 保持一致。
+  local is_ci=0
+  case "${CI:-}:${GITHUB_ACTIONS:-}" in
+    true:*|TRUE:*|1:*|*:true|*:TRUE) is_ci=1 ;;
+  esac
   if [[ -z "$caller_target" ]]; then
     if [[ -n "$shared_nsh_target" ]]; then
       export CARGO_TARGET_DIR="$shared_nsh_target"
     fi
-  elif [[ "${CI:-}" != "true" && "${GITHUB_ACTIONS:-}" != "true" ]] \
+  elif [[ "$is_ci" -eq 0 ]] \
     && [[ "${AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR:-0}" != "1" ]] \
     && [[ -z "${NSH_BUILD_RECORD:-}" ]] \
     && [[ -z "${NSH_TEST_RECORD:-}" ]] \
@@ -171,6 +175,9 @@ resolve_target_dirs() {
     fi
   else
     export CARGO_TARGET_DIR="$caller_target"
+    if [[ "$is_ci" -eq 1 ]]; then
+      export AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR=1
+    fi
   fi
 }
 
@@ -230,7 +237,7 @@ setup_verify_cargo_env() {
 }
 
 run_locked_cargo() {
-  if [[ "${_AREAL_BUILD_LOCK_HELD:-0}" != "1" ]] && [[ -f "../../scripts/local-cargo.py" ]]; then
+  if [[ -f "../../scripts/local-cargo.py" ]]; then
     python3 "../../scripts/local-cargo.py" --lock-exec -- cargo "$@"
   else
     cargo "$@"
