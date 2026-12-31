@@ -422,6 +422,7 @@ impl NativeSession<'_> {
         );
         let (id, current_generation) = self.project(project)?;
         ensure!(current_generation == generation, "RESYNC_REQUIRED");
+        crate::server::worktree_catalog::domain::allow_send(&self.host, &id, thread_id)?;
         let scope = self
             .host
             .schedules

@@ -24,16 +24,20 @@ fn list(host: &Host, logical: &str, local: bool) -> Result<WorktreeList> {
     let mut stmt=db.prepare("SELECT w.worktree_id,w.branch_name,w.base_ref,w.base_commit,w.execution_project_id,
         json_extract(r.result_json,'$.threadId'),w.setup_state,CASE WHEN ? THEN w.setup_output_tail END,
         w.held_first_send_json IS NOT NULL,w.lifecycle_state,w.landed_state,w.landed_source_head,
-        json_extract(r.result_json,'$.continuedFrom'),r.revision
+        json_extract(r.result_json,'$.continuedFrom')
         FROM worktrees w JOIN worktree_requests r USING(worktree_id,logical_project_id)
         WHERE w.logical_project_id=? ORDER BY w.created_at_ms DESC")?;
-    let mut revision = 0u32;
+    // Include the initial provisioning event before checkout has a tree ID.
+    // Auxiliary land/retry/release receipts do not publish a tree transition.
+    let revision = db.query_row(
+        "SELECT coalesce(sum(revision),0) FROM worktree_requests
+         WHERE logical_project_id=? AND (worktree_id IS NOT NULL OR json_extract(result_json,'$.kind')='checkout')",
+        [logical],
+        |r| r.get(0),
+    )?;
     let mut worktrees = Vec::new();
     let mut rows = stmt.query(params![local, logical])?;
     while let Some(r) = rows.next()? {
-        revision = revision
-            .checked_add(r.get::<_, u32>(13)?)
-            .context("worktree revision exhausted")?;
         worktrees.push(WorktreeItem {
             worktree_id: r.get(0)?,
             branch_name: r.get(1)?,
@@ -234,6 +238,7 @@ impl Call<'_> {
         })
         .await?;
         *dispatched = false;
+        v["heldFirstSend"] = Value::Null;
         v["deleted"] = json!(true);
         v["deletedAt"] = json!(timestamp());
         v["deletion"]["status"] = json!("succeeded");
@@ -351,7 +356,12 @@ impl Call<'_> {
         Ok(())
     }
 
-    async fn land(&self, host: &Rc<Host>, v: &Value) -> Result<WorktreeResult> {
+    async fn land(
+        &self,
+        host: &Rc<Host>,
+        v: &Value,
+        dispatched: &std::cell::Cell<bool>,
+    ) -> Result<WorktreeResult> {
         let p: WorktreeLand = serde_json::from_value(self.params.clone())?;
         let creation = required(v, "requestId")?;
         let check = || {
@@ -393,7 +403,11 @@ impl Call<'_> {
             &p.expected_oid,
             &p.target_branch,
             p.strategy == "push_branch",
-            check,
+            || {
+                check()?;
+                dispatched.set(true);
+                Ok(())
+            },
         )
         .await?;
         let mut out = result(&p.worktree_id, v, status);
@@ -518,10 +532,15 @@ pub(crate) async fn mutate(
         authorize,
         params,
     };
+    // A known refusal before Git dispatch must not strand the caller in
+    // receipt recovery. From the write boundary onwards, preserve uncertainty.
+    let dispatched = std::cell::Cell::new(false);
+    let recorded = std::cell::Cell::new(false);
     let execute = async {
         let home = library_store::source_home(host, "host")?;
         authorize()?;
         if name == "allocate" {
+            dispatched.set(true);
             return call.allocate(host, &home).await;
         }
         let key = required(params, "worktreeId")?;
@@ -531,6 +550,7 @@ pub(crate) async fn mutate(
         let now = chrono::Utc::now().timestamp_millis();
         open(host)?.execute("INSERT INTO worktree_requests(source_scope_key,logical_project_id,external_request_id,params_digest,status,result_json,created_at_ms,updated_at_ms) VALUES(?,?,?,?,'pending',?,?,?)",
             params![call.scope,project,id,storage::digest(&serde_json::to_vec(params)?),json!({"operation":name,"worktreeId":key}).to_string(),now,now])?;
+        recorded.set(true);
         let out = match name {
             "retrySetup" => {
                 ensure!(
@@ -538,11 +558,13 @@ pub(crate) async fn mutate(
                     "setup not retryable"
                 );
                 let script = platform_script(&v["environment"]["setup"])?;
+                dispatched.set(true);
                 call.setup(host, &home, &mut v, script)?;
                 result(key, &v, "queued")
             }
-            "land" => call.land(host, &v).await?,
+            "land" => call.land(host, &v, &dispatched).await?,
             "release" => {
+                dispatched.set(true);
                 let removed=Box::pin(run_command(host,"host",json!({"operation":"worktreeDelete","worktreeRequestId":creation,"requestId":id,"projectId":project}),Some(&call))).await?;
                 ensure!(
                     removed["deletion"]["status"] != "unknown",
@@ -564,10 +586,36 @@ pub(crate) async fn mutate(
         open(host)?.execute("UPDATE worktree_requests SET status='created',result_json=?,updated_at_ms=? WHERE source_scope_key=? AND logical_project_id=? AND external_request_id=?",params![json!(out).to_string(),chrono::Utc::now().timestamp_millis(),call.scope,project,id])?;
         Ok::<_, anyhow::Error>(out)
     };
-    execute
-        .await
-        .map(|out| json!(out))
-        .map_err(Error::Indeterminate)
+    execute.await.map(|out| json!(out)).map_err(|err| {
+        if recorded.get() && let Ok(db) = open(host) {
+            let _ = db.execute(
+                "UPDATE worktree_requests SET status=?,updated_at_ms=? WHERE source_scope_key=? AND logical_project_id=? AND external_request_id=? AND status='pending'",
+                params![if dispatched.get() { "unknown" } else { "failed" }, chrono::Utc::now().timestamp_millis(),call.scope,project,id],
+            );
+        }
+        if dispatched.get() {
+            Error::Indeterminate(err)
+        } else {
+            Error::Rejected {
+                code: "RESOURCE_UNAVAILABLE",
+                message: "worktree unavailable".into(),
+            }
+        }
+    })
+}
+
+/// Other clients can address the empty thread as soon as it is registered.
+/// Only release_first_send may dispatch while the original input is held.
+pub(crate) fn allow_send(host: &Host, execution: &str, thread: &str) -> Result<()> {
+    let held: bool = open(host)?.query_row(
+        "SELECT EXISTS(SELECT 1 FROM worktrees w JOIN worktree_requests r USING(worktree_id, logical_project_id)
+         WHERE w.execution_project_id=? AND json_extract(r.result_json,'$.threadId')=?
+         AND (w.held_first_send_json IS NOT NULL OR w.lifecycle_state IN ('removed','deleting')))",
+        params![execution, thread],
+        |r| r.get(0),
+    )?;
+    ensure!(!held, "RESOURCE_UNAVAILABLE");
+    Ok(())
 }
 
 pub(crate) fn setup_demand(host: &Host, project: Option<&str>) -> Result<bool> {

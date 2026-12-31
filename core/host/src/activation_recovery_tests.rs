@@ -2776,9 +2776,14 @@ async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
         )
         .await
     };
+    let execution = out["executionProjectId"].as_str().unwrap();
+    let thread = out["threadId"].as_str().unwrap();
+    ensure!(domain::allow_send(host, execution, thread).is_err());
+    ensure!(domain::allow_send(host, "project", thread).is_ok());
     ensure!(inspect().await?["thread"]["turns"] == json!([]));
     mutate("retrySetup", json!({"worktreeId":key})).await?;
     wait("succeeded").await?;
+    domain::allow_send(host, execution, thread)?;
     ensure!(std::fs::read_to_string(checkout.join("ready"))? == "done\n");
     ensure!(
         inspect().await?["thread"]["turns"]

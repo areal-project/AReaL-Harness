@@ -275,3 +275,39 @@ pub(crate) fn prepare(
         .map_err(|_| invalid())?;
     Ok((canonical, target))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn worktree_wire_surface_and_closed_mutation_parameters() {
+        assert_eq!(SPEC.methods.len(), 9);
+        for m in SPEC.methods {
+            assert!(matches!(
+                m.target_scope,
+                DomainTargetScope::ProjectScope { .. }
+            ));
+            if matches!(m.kind, DomainMethodKind::Mutation) {
+                assert_eq!(m.surfaces, &[DomainSurface::NativeDesktopLoopback]);
+                assert_eq!(m.required_grant, DomainGrant::NativeOwnerOnly);
+            }
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let key = json!({"worktreeId":id});
+        assert_eq!(
+            prepare("retrySetup", &key).unwrap().1,
+            Some(format!("worktree:{id}"))
+        );
+        assert!(prepare("retrySetup", &json!({"worktreeId":id,"projectId":"other"})).is_err());
+        assert!(
+            prepare(
+                "allocate",
+                &json!({"sendId":id,"firstMessage":"x","baseBranch":"main","setup":"untrusted"})
+            )
+            .is_err()
+        );
+        assert!(prepare("land", &json!({"worktreeId":id,"expectedOid":"HEAD","targetBranch":"main","strategy":"merge_local"})).is_err());
+    }
+}
