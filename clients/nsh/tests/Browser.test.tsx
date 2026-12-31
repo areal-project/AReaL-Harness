@@ -1,4 +1,4 @@
-import { test, expect, open } from "nsh/test";
+import { test, expect, open, type LayoutTreeNode } from "nsh/test";
 import { createThreadPersistenceStore, type DraftStorageBackend } from "../app-shell/AppShell";
 import { displayBrowserHost, normalizeBrowserAddress } from "../features/browser/address";
 import { validateHttpUrl } from "../shared/urls";
@@ -228,4 +228,54 @@ test("Native Browser validates URLs without Chromium recovery, takeover, or untr
   await app.type("id:browser.url", ":5173");
   await app.submit("id:browser.url");
   expect(app.value("id:browser.url")).toBe("http://localhost:5173/");
+});
+
+function findTestIds(roots: LayoutTreeNode[], prefix: string): string[] {
+  const out: string[] = [];
+  const walk = (node: LayoutTreeNode) => {
+    if (node.testID?.startsWith(prefix)) out.push(node.testID);
+    for (const child of node.children ?? []) walk(child);
+  };
+  for (const root of roots) walk(root);
+  return out;
+}
+
+test("Browser tab strip bounds single-tab width (Alma 3A) and keeps + immediately trailing", async () => {
+  const app = await open("./visual/ProdChatApp.tsx", {
+    platform: "macos",
+    width: 1280,
+    height: 820,
+    host: { params: { browserFixture: true } },
+  });
+  await app.waitFor("id:chat.turn/turn-1/a1");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.browser");
+  await app.waitFor("id:browser.tabs");
+  await app.type("id:browser.url", ":5173");
+  await app.submit("id:browser.url");
+  await app.waitFor("AReaL Local Fixture");
+
+  const container = app.layout("id:browser.tabs")!;
+  const chipIds = findTestIds(app.layoutTree(), "browser.tabChip.");
+  expect(chipIds.length).toBe(1);
+  const tabBox = app.layout("id:" + chipIds[0])!;
+  const plusBox = app.layout("id:browser.add")!;
+
+  expect(container.width).toBeGreaterThanOrEqual(400);
+  expect(tabBox.width).toBeLessThanOrEqual(220);
+  expect(tabBox.width).toBeLessThan(container.width * 0.55);
+  expect(plusBox.x - (tabBox.x + tabBox.width)).toBeLessThanOrEqual(16);
+  expect(plusBox.x).toBeGreaterThanOrEqual(tabBox.x + tabBox.width - 1);
+
+  // Opening a second tab keeps both bounded and + immediately trailing the second tab.
+  await app.press("id:browser.add");
+  await app.press("id:browser.new");
+  const twoChipIds = findTestIds(app.layoutTree(), "browser.tabChip.");
+  expect(twoChipIds.length).toBe(2);
+  const firstChip = app.layout("id:" + twoChipIds[0])!;
+  const secondChip = app.layout("id:" + twoChipIds[1])!;
+  const plusAfterTwo = app.layout("id:browser.add")!;
+  expect(firstChip.width).toBeLessThanOrEqual(220);
+  expect(secondChip.width).toBeLessThanOrEqual(220);
+  expect(plusAfterTwo.x - (secondChip.x + secondChip.width)).toBeLessThanOrEqual(16);
 });

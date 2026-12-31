@@ -63,6 +63,21 @@ test("positive controls: blocks all forbidden internal jargon in UI strings, JSX
       code: `export const value = { label: "NSH" };`,
       expectedRule: "internal-codename-nsh",
     },
+    {
+      file: "features/chat/composer/uiHelpers.ts",
+      code: `export const label = tr("Image attachment");`,
+      expectedRule: "banned-image-attachment",
+    },
+    {
+      file: "features/swarm/Sidecar.tsx",
+      code: `export const empty = tr("No open asks");`,
+      expectedRule: "banned-no-open-asks",
+    },
+    {
+      file: "features/swarm/Sidecar.tsx",
+      code: `export const notice = tr("Creation notice");`,
+      expectedRule: "banned-creation-notice",
+    },
   ];
 
   for (const sample of samples) {
@@ -132,18 +147,16 @@ test("negative controls: ignores comments, code identifiers, test files, logs, w
 test("denylist is trivially extensible for future UI copy bans in a single array entry", () => {
   const extended = [
     ...FORBIDDEN_UI_COPY_PATTERNS,
-    { id: "banned-image-attachment", pattern: /\bImage attachment\b/, reason: "Use concise filename." },
-    { id: "banned-no-open-asks", pattern: /\bNo open asks\b/, reason: "Avoid jargon." },
-    { id: "banned-creation-notice", pattern: /\bCreation notice\b/, reason: "Avoid jargon." },
+    { id: "banned-synthetic-jargon", pattern: /\bSynthetic internal jargon\b/, reason: "Avoid jargon." },
   ];
   const findings = scanUiCopySource(
     "features/chat/DraftComposer.tsx",
-    `export const a = tr("Image attachment"); export const b = tr("No open asks"); export const c = tr("Creation notice");`,
+    `export const a = tr("Image attachment"); export const b = tr("No open asks"); export const c = tr("Creation notice"); export const d = tr("Synthetic internal jargon");`,
     extended,
   );
   assert.deepEqual(
     findings.map((f) => f.ruleId),
-    ["banned-image-attachment", "banned-no-open-asks", "banned-creation-notice"],
+    ["banned-image-attachment", "banned-no-open-asks", "banned-creation-notice", "banned-synthetic-jargon"],
   );
 });
 

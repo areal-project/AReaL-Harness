@@ -54,7 +54,7 @@ test("composer uiHelpers enforce mode restrictions, trigger replacement and loss
   expect(canInlineEditQueueItem({ input: [{ type: "text", text: "ok" }], hasAttachments: true })).toBe(false);
   expect(canInlineEditQueueItem({ input: [{ type: "text", text: "ok" }, { type: "image" }] })).toBe(false);
   expect(queueItemHasAttachments({ input: [{ type: "text", text: "ok" }, { type: "image" }] })).toBe(true);
-  expect(queueItemPreviewText({ input: [{ type: "localImage" }] })).toBe("Image attachment");
+  expect(queueItemPreviewText({ input: [{ type: "localImage" }] })).toBe("Image");
   expect(canInlineEditQueueItem({ input: [{ type: "text", text: "a".repeat(512) }, { type: "text", text: "b".repeat(512) }] })).toBe(true);
   expect(canInlineEditQueueItem({ input: [{ type: "text", text: "a".repeat(512) }, { type: "text", text: "b".repeat(513) }] })).toBe(false);
   expect(canInlineEditQueueItem({ input: [{ type: "text", text: "ok" }], truncated: true })).toBe(false);
@@ -174,6 +174,19 @@ test("Composer busy queue, dual Stop+Send, @ trigger, pasted-text expand, and cr
   await app.waitFor("id:composer.interrupt");
   await app.waitFor("id:composer.send");
   expect(app.count("id:composer.busyMode")).toBe(0);
+
+  // Shift-Left Anti Box-in-Box Invariant (Option 4A): fused queue tray has no 4-sided box border and zero per-row borders.
+  const queueBarBorders = app.viewStyle("id:composer.queueBar")?.borderWidths ?? [0, 0, 0, 0];
+  expect(queueBarBorders.filter((w) => w > 0).length).toBeLessThanOrEqual(1);
+  expect(queueBarBorders[0] ?? 0).toBe(0);
+  expect(queueBarBorders[1] ?? 0).toBe(0);
+  expect(queueBarBorders[3] ?? 0).toBe(0);
+  for (const qid of ["q-1", "q-2"]) {
+    const rowBorders = app.viewStyle(`id:composer.queue.item.${qid}`)?.borderWidths ?? [];
+    expect(rowBorders.every((w) => w === 0)).toBe(true);
+  }
+  expect(app.count("id:composer.queue.divider.q-1")).toBe(0);
+  expect(app.count("id:composer.queue.divider.q-2")).toBe(1);
 
   // 队列操作：不展示 "Queued (N)" 标题栏与 Pause 按钮；带附件项 q-2 禁止行内编辑；文本项 q-1 可重排/编辑
   expect(app.count("id:composer.queue.pauseToggle")).toBe(0);

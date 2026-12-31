@@ -1,4 +1,4 @@
-import { cleanup, colorScheme, computed, effect, signal, Text, untracked, View, WebView } from "nsh";
+import { cleanup, colorScheme, computed, effect, Scroll, signal, Text, untracked, View, WebView } from "nsh";
 import { Input } from "nsh/base";
 import { Button, Tooltip } from "nsh-longbridge";
 import { Icon } from "nsh-icon";
@@ -10,6 +10,7 @@ import {
   Cookie,
   ExternalLink,
   Glasses,
+  Globe,
   Plus,
   RotateCw,
   Trash2,
@@ -449,42 +450,78 @@ export function BrowserWorkbench(props: Props) {
       {() =>
         visible() ? (
           <View testID="browser.pane" class="gap-1 p-1">
-            <View testID="browser.tabs" class="flex-row items-center gap-1">
-              <Each of={list()} key={(tab) => tab.id}>
-                {(tab) => (
-                  <View
-                    class="flex-1 min-w-0 flex-row items-center rounded-md"
-                    classList={{ "bg-muted": selected() === tab() }}
-                  >
-                    <View
-                      testID={"browser.tab." + tab().id}
-                      class="flex-1 min-w-0 flex-row items-center px-1"
-                      role="button"
-                      accessibilityLabel={label(tab())}
-                      onPress={() => change(() => pool.activate(tab()))}
-                    >
-                      {tab().ephemeral && (
-                        <Icon icon={Glasses} size={13} class={iconClassFor(colorScheme(), "muted")} />
-                      )}
-                      <Text class="text-xs text-foreground flex-1 truncate">
-                        {() => (state(tab()).loading ? "… " : "") + label(tab())}
-                      </Text>
-                    </View>
-                    <Action
-                      id={"close." + tab().id}
-                      label={tr("Close tab")}
-                      icon={X}
-                      press={() => close(tab())}
-                    />
-                  </View>
-                )}
-              </Each>
-              <Action
-                id="add"
-                label={t("New Tab")}
-                icon={Plus}
-                press={() => menu.set(menu() === "add" ? "" : "add")}
-              />
+            <View testID="browser.tabs" class="h-7 flex-row items-center rounded-md bg-sidebar px-1">
+              <Scroll horizontal class="flex-1 min-w-0">
+                <View class="flex-row items-center gap-1">
+                  <Each of={list()} key={(tab) => tab.id}>
+                    {(tab) => {
+                      const active = () => selected() === tab();
+                      return (
+                        <View
+                          testID={"browser.tabChip." + tab().id}
+                          class="group flex-row items-center h-6 min-w-[96px] max-w-[180px] shrink-0 rounded-md border pl-2 pr-0.5 gap-1"
+                          classList={{
+                            "bg-background": active(),
+                            "border-border": active(),
+                            "border-transparent": !active(),
+                            "hover:bg-nav-hover": !active(),
+                          }}
+                        >
+                          <View
+                            testID={"browser.tab." + tab().id}
+                            class="flex-1 min-w-0 flex-row items-center gap-1.5"
+                            role="button"
+                            accessibilityLabel={label(tab())}
+                            onPress={() => change(() => pool.activate(tab()))}
+                          >
+                            <Icon
+                              icon={tab().ephemeral ? Glasses : Globe}
+                              size={12}
+                              class={iconClassFor(colorScheme(), active() ? "default" : "muted")}
+                            />
+                            <Text
+                              class="text-xs flex-1 truncate"
+                              classList={{
+                                "text-foreground": active(),
+                                "font-medium": active(),
+                                "text-muted-foreground": !active(),
+                              }}
+                            >
+                              {() => (state(tab()).loading ? "… " : "") + label(tab())}
+                            </Text>
+                          </View>
+                          <View
+                            class={
+                              active()
+                                ? "shrink-0 opacity-100"
+                                : "shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+                            }
+                          >
+                            <Button
+                              testID={"browser.close." + tab().id}
+                              variant="ghost"
+                              size="xs"
+                              iconOnly
+                              class="size-5 rounded-sm"
+                              accessibilityLabel={tr("Close tab")}
+                              tooltip={<Tooltip>{tr("Close tab")}</Tooltip>}
+                              onPress={() => close(tab())}
+                            >
+                              <Icon icon={X} size={11} class={iconClassFor(colorScheme(), "muted")} />
+                            </Button>
+                          </View>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                  <Action
+                    id="add"
+                    label={t("New Tab")}
+                    icon={Plus}
+                    press={() => menu.set(menu() === "add" ? "" : "add")}
+                  />
+                </View>
+              </Scroll>
             </View>
             <View class="flex-row items-center gap-1" testID="browser.toolbar">
               <Action

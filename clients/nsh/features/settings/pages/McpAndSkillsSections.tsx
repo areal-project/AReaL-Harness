@@ -68,6 +68,7 @@ import {
   PluginController,
   SettingsReader,
   SkillsController,
+  activeServiceGeneration,
   mcpConfig,
   mcpJson,
   mcpName,
@@ -989,6 +990,7 @@ export function SkillsSection(props: {
   initialSkillId?: string;
   onOpenPlugin: (id: string) => void;
   registerRefresh: (reload: () => void) => () => void;
+  onResetManaged?: () => void;
 }) {
   const userReader = new SettingsReader<ResourceSkillList>();
   const projectReader = new SettingsReader<ResourceSkillList>();
@@ -1020,16 +1022,18 @@ export function SkillsSection(props: {
   const readScope = () => {
     const ctrl = props.controller();
     const project = props.selectedProject();
-    const threadId = props.activeThreadId() ?? project?.threads[0]?.threadId;
+    const liveGen = activeServiceGeneration(project);
+    const threadId = props.activeThreadId();
     const sourceId = ctrl.target.sourceId;
     const canonicalProjectId = project?.alias?.projectId ?? project?.projectId ?? "";
     return {
       ctrl,
       project,
+      liveGen,
       threadId,
       sourceId,
       canonicalProjectId,
-      key: `${sourceId}::${canonicalProjectId}::${threadId ?? ""}`,
+      key: `${sourceId}::${canonicalProjectId}::${liveGen ?? ""}::${threadId ?? ""}`,
     };
   };
 
@@ -1078,10 +1082,11 @@ export function SkillsSection(props: {
   ): Promise<
     { threadId: string } | { agentProfile: { id: string; revision: string } } | null
   > => {
-    if (snap.threadId) return { threadId: snap.threadId };
     const project = snap.project;
-    if (!project || !project.serviceGeneration || !props.ctx.host.composerModels) return null;
-    const cat = await props.ctx.host.composerModels(project.projectId, project.serviceGeneration);
+    if (!project || !snap.liveGen) return null;
+    if (snap.threadId) return { threadId: snap.threadId };
+    if (!props.ctx.host.composerModels) return null;
+    const cat = await props.ctx.host.composerModels(project.projectId, snap.liveGen);
     const profiles = (cat as { profiles?: Array<{ id?: string; revision?: string }> }).profiles ?? [];
     const chosen = profiles.find((p) => p.id === "areal-standard") ?? profiles[0];
     if (chosen?.id && chosen.revision) {
@@ -1105,19 +1110,39 @@ export function SkillsSection(props: {
         projectReader.invalidate();
       }
     }
-    if (snap.threadId) {
+    if (!snap.liveGen) {
+      taskReader.invalidate();
+      props.onResetManaged?.();
+    } else if (snap.threadId) {
       tasks.push(taskReader.load(() => snap.ctrl.managed({ threadId: snap.threadId! })));
     } else if (snap.project) {
-      // 零线程项目支持通过完整模型目录 profiles 的 agentProfile 读取受管技能；若查询失败显式记录在 reader 错误态，不静默吞错。
+      // 无活动会话或零线程项目仅在 Core 就绪时通过模型目录 profiles 的 agentProfile 读取受管技能，避免传入未水合的旧 threadId 触发 RESOURCE_UNAVAILABLE。
       tasks.push(
         taskReader.load(async () => {
           const ctx = await resolveManagedContext(snap);
-          if (!ctx) return { data: [], loaded: null };
+          const current = readScope();
+          if (
+            disposed ||
+            request !== loadEpoch ||
+            epoch !== scopeEpoch ||
+            current.ctrl !== snap.ctrl ||
+            current.key !== snap.key ||
+            current.project?.projectId !== snap.project?.projectId ||
+            !current.liveGen ||
+            current.liveGen !== snap.liveGen
+          ) {
+            return { data: [], loaded: null };
+          }
+          if (!ctx) {
+            props.onResetManaged?.();
+            return { data: [], loaded: null };
+          }
           return snap.ctrl.managed(ctx);
         }),
       );
     } else {
       taskReader.invalidate();
+      props.onResetManaged?.();
     }
     await Promise.allSettled(tasks);
     if (disposed || request !== loadEpoch || epoch !== scopeEpoch || syncScopeIfChanged()) return;
