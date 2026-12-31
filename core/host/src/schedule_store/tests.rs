@@ -591,3 +591,57 @@ fn cancelled_stale_deleted_or_failed_reports_never_advance_tracking() -> Result<
     }
     Ok(())
 }
+
+#[test]
+fn domain_schedule_read_receipts_are_monotonic_and_undo_checks_claim_in_transaction() -> Result<()>
+{
+    let (_dir, mut store) = setup()?;
+    store
+        .db
+        .execute("UPDATE scheduled_tasks SET progress_seq=6", [])?;
+    let caller = DomainWrite {
+        principal: "relay",
+        ledger_method: "domain.schedules:project:p",
+        workspace: None,
+        safe_undo: false,
+    };
+    for (command, up_to, read) in [("a", 4, 4), ("b", 2, 4), ("c", 99, 6), ("a", 4, 4)] {
+        let result = store.write_as(
+            (&scope(), Caller::Domain(caller)),
+            "t",
+            command,
+            0,
+            Change::MarkRead(up_to),
+            10000,
+        )?;
+        assert_eq!(result["readProgressSeq"], read);
+    }
+    assert_eq!(
+        number(&store, "SELECT read_progress_seq FROM scheduled_tasks"),
+        6
+    );
+    assert!(
+        store
+            .write_as(
+                (&scope(), Caller::Domain(caller)),
+                "t",
+                "a",
+                0,
+                Change::MarkRead(5),
+                10000
+            )
+            .is_err()
+    );
+    store.claim("t", 10000, 10)?.unwrap();
+    let undo = Caller::Domain(DomainWrite {
+        principal: "owner",
+        safe_undo: true,
+        ..caller
+    });
+    assert_eq!(
+        store.write_as((&scope(), undo), "t", "a", 1, Change::Delete, 10000)?["error"],
+        "unsafeUndo"
+    );
+    assert_eq!(number(&store, "SELECT revision FROM scheduled_tasks"), 1);
+    Ok(())
+}
