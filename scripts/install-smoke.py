@@ -158,6 +158,7 @@ def main():
         )
         host = json.loads((root / "home/host/auth-binding.json").read_text())["identity"]
         assert service["state"] == "ready", service
+        assert service["corePid"] == service["hostPid"] == host["pid"]
         original = {key: service[key] for key in ["serviceId", "generation", "hostPid", "corePid"]}
         config_before = config.read_bytes()
         # 通过公开协议挂住真实 Turn；入口切换不得取消任务或重新提交模型请求。
@@ -167,9 +168,9 @@ def main():
                 "--input-type=module",
                 "-e",
                 """
-const { connect } = await import(process.argv[1]);
+const { connectProject } = await import(process.argv[1]);
 const service = JSON.parse(process.argv[2]);
-const client = await connect(service.endpoint, service.authFile);
+const client = await connectProject(process.env.AREAL_HARNESS_HOME, { service });
 try {
   const { thread } = await client.call("areal/thread/start", {
     requestId: crypto.randomUUID(), cwd: process.argv[3],

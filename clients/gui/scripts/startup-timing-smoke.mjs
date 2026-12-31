@@ -1,3 +1,4 @@
+import { projectSocket } from "../../../scripts/host-project-stream.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { readHostSnapshot, readProjectService } from "./support/host-observation.mts";
 import { preparePrivateFixtureDirectories } from "./support/desktop-fixture.mjs";
@@ -467,22 +468,12 @@ function timingRecords(text) {
     });
 }
 
-async function measureCatalog(descriptor) {
+async function measureCatalog(descriptor, registry) {
   if (!catalogReads) return [];
-  const auth = JSON.parse(await readFile(descriptor.authFile, "utf8"));
-  const principal = auth.principals.find((item) =>
-    ["observe", "interact", "manage"].every((permission) => item.permissions?.includes(permission)),
-  );
-  assert.ok(principal?.token);
-  const WebSocket = require("ws");
+  assert.equal(descriptor.corePid, descriptor.hostPid);
+  const open = await projectSocket(require("ws"), registry, null, descriptor);
   let socket;
-  const client = new CoreClient({
-    createSocket: () =>
-      (socket = new WebSocket(descriptor.endpoint, {
-        headers: { Authorization: `Bearer ${principal.token}` },
-        followRedirects: false,
-      })),
-  });
+  const client = new CoreClient({ createSocket: () => (socket = open()) });
   try {
     await client.connect();
     const proof = await client.request("areal/server/modelConfiguration/read", {
@@ -709,7 +700,7 @@ try {
       const stages = [...records, ...mainRecords]
         .filter((record) => record.previous)
         .map((record) => ({ scope: record.scope, ...record.previous }));
-      const catalogReadMs = await measureCatalog(descriptor);
+      const catalogReadMs = await measureCatalog(descriptor, registry);
       assert.equal(
         modelRequests.length,
         initialRequests,

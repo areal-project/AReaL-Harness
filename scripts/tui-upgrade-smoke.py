@@ -17,7 +17,6 @@ import runpy
 import select
 import shutil
 import signal
-import socket
 import struct
 import subprocess
 import sys
@@ -25,7 +24,6 @@ import tempfile
 import termios
 import threading
 import time
-import urllib.request
 from pathlib import Path
 
 
@@ -263,36 +261,24 @@ endpoint = "http://127.0.0.1:{model.server_port}"
         return service
 
     def record_processes(self, service):
-        pids = {service["hostPid"], service["corePid"]}
-        log = Path(service["logFile"])
-        if log.is_file():
-            pids.update(
-                int(pid) for pid in re.findall(r"AReaL launcher [^\n]* PID: (\d+)", log.read_text())
-            )
-        self.report["processes"] = sorted(set(self.report["processes"]) | pids)
+        require(service["corePid"] == service["hostPid"], "Core must run inside Host")
+        self.report["processes"] = sorted(set(self.report["processes"]) | {service["hostPid"]})
 
     def identity(self, service):
-        auth = json.loads(Path(service["authFile"]).read_text())
-        url = service["endpoint"].replace("ws://", "http://").rstrip("/") + "/areal/service"
-        request = urllib.request.Request(
-            url,
-            headers={
-                "Authorization": "Bearer " + auth["principals"][0]["token"],
-            },
+        value = self.rpc(
+            service,
+            "areal/server/modelConfiguration/read",
+            {"expectedGeneration": service["generation"]},
         )
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
-            request, timeout=3
-        ) as response:
-            value = json.load(response)
-        require(value["generation"] == service["generation"], "HTTP identity changed generation")
-        require(value["serviceId"] == service["serviceId"], "HTTP identity changed service")
+        require(value["generation"] == service["generation"], "project generation changed")
+        require(value["serviceId"] == service["serviceId"], "project service changed")
         return value
 
     def rpc(self, service, method, params):
         program = f"""
-import {{connect}} from {json.dumps((ROOT / "scripts/core-ws-client.mjs").as_uri())};
+import {{connectProject}} from {json.dumps((ROOT / "scripts/core-ws-client.mjs").as_uri())};
 const [service, method, params] = JSON.parse(process.argv[1]);
-const client = await connect(service.endpoint, service.authFile);
+const client = await connectProject(process.env.AREAL_HARNESS_SERVICE_HOME, {{ service }});
 try {{ console.log(JSON.stringify(await client.call(method, params))); }}
 finally {{ await client.close(); }}
 """
@@ -381,16 +367,26 @@ finally {{ await client.close(); }}
                 ],
             )
             require(stopped["state"] == "stopped", "owned backend did not stop")
+            self.command(
+                self.new,
+                [
+                    "host",
+                    "stop",
+                    "--json",
+                    "--cancel",
+                    "--expected-generation",
+                    service["owner"]["generation"],
+                ],
+            )
             pids = self.report["processes"]
             self.until(
                 lambda: all(not alive(pid) for pid in pids),
                 f"owned backend processes leaked: {pids}",
                 timeout=8,
             )
-            port = int(service["endpoint"].rsplit(":", 1)[1].rstrip("/"))
-            with socket.socket() as connection:
-                connection.settimeout(1)
-                require(connection.connect_ex(("127.0.0.1", port)) != 0, "owned listener leaked")
+            require(
+                not (self.root / "registry/host/auth-binding.json").exists(), "Host binding leaked"
+            )
         self.report["cleanup"] = {
             "passed": True,
             "tuiPids": [s.child.pid for s in self.sessions],
