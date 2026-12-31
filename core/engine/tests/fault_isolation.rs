@@ -363,18 +363,17 @@ async fn goal_resume_preserves_quarantined_task_catalog_head_and_leaf() {
     engine.shutdown().await;
     drop(engine);
 
-    let catalog_path = dir.path().join("desktop/task-mode.json");
     let original_catalog: Value =
-        serde_json::from_slice(&std::fs::read(&catalog_path).unwrap()).unwrap();
+        serde_json::from_slice(&ledger_fixture::read(dir.path(), "head").unwrap()).unwrap();
     let task_key = format!(
         "{:x}",
         <sha2::Sha256 as sha2::Digest>::digest(goal_id.as_bytes())
     );
     let original_head = original_catalog["tasks"][&task_key].clone();
     let original_body = original_head["body"].as_str().unwrap().to_owned();
-    let leaf_path = dir.path().join("desktop/task-ledger").join(&original_body);
+
     let corrupt_leaf = b"{corrupt-goal-task-leaf".to_vec();
-    std::fs::write(&leaf_path, &corrupt_leaf).unwrap();
+    ledger_fixture::write(dir.path(), &original_body, &corrupt_leaf).unwrap();
 
     let reopened = Engine::open(dir.path(), model.clone(), Limits::default()).unwrap();
     let view_after = reopened.goal_get(&goal_thread.id).await.unwrap();
@@ -398,9 +397,12 @@ async fn goal_resume_preserves_quarantined_task_catalog_head_and_leaf() {
         "expected CORRUPTED_TASK, got: {resume_err}"
     );
     let catalog_after: Value =
-        serde_json::from_slice(&std::fs::read(&catalog_path).unwrap()).unwrap();
+        serde_json::from_slice(&ledger_fixture::read(dir.path(), "head").unwrap()).unwrap();
     assert_eq!(catalog_after["tasks"][&task_key], original_head);
-    assert_eq!(std::fs::read(&leaf_path).unwrap(), corrupt_leaf);
+    assert_eq!(
+        ledger_fixture::read(dir.path(), &original_body).unwrap(),
+        corrupt_leaf
+    );
 
     // 其他健康会话仍可正常创建新 Goal 并完成一轮对话。
     let healthy_goal = reopened
@@ -425,9 +427,12 @@ async fn goal_resume_preserves_quarantined_task_catalog_head_and_leaf() {
     wait_turn_done(&reopened, &healthy_thread.id, healthy_turn).await;
     // 写入健康 Goal 后，原损坏任务的 catalog head 与 leaf 字节依然原样保留。
     let catalog_final: Value =
-        serde_json::from_slice(&std::fs::read(&catalog_path).unwrap()).unwrap();
+        serde_json::from_slice(&ledger_fixture::read(dir.path(), "head").unwrap()).unwrap();
     assert_eq!(catalog_final["tasks"][&task_key], original_head);
-    assert_eq!(std::fs::read(&leaf_path).unwrap(), corrupt_leaf);
+    assert_eq!(
+        ledger_fixture::read(dir.path(), &original_body).unwrap(),
+        corrupt_leaf
+    );
     reopened.shutdown().await;
 }
 
@@ -503,8 +508,9 @@ async fn corrupted_scheduled_task_does_not_block_healthy_sessions_or_auto_rerun(
     drop(engine);
 
     // 精确损坏 task_a 的正文文件，保留 task_b 完好。
-    let catalog_path = dir.path().join("desktop/task-mode.json");
-    let catalog: Value = serde_json::from_slice(&std::fs::read(&catalog_path).unwrap()).unwrap();
+
+    let catalog: Value =
+        serde_json::from_slice(&ledger_fixture::read(dir.path(), "head").unwrap()).unwrap();
     let task_a_key = format!(
         "{:x}",
         <sha2::Sha256 as sha2::Digest>::digest(task_a_id.as_bytes())
@@ -513,8 +519,8 @@ async fn corrupted_scheduled_task_does_not_block_healthy_sessions_or_auto_rerun(
         .as_str()
         .unwrap()
         .to_owned();
-    let bad_leaf = dir.path().join("desktop/task-ledger").join(&task_a_body);
-    std::fs::write(&bad_leaf, b"{corrupt-task-leaf").unwrap();
+
+    ledger_fixture::write(dir.path(), &task_a_body, b"{corrupt-task-leaf").unwrap();
 
     let reopened = Engine::open(dir.path(), model.clone(), Limits::default()).unwrap();
     reopened
@@ -679,12 +685,15 @@ async fn corrupted_scheduled_task_does_not_block_healthy_sessions_or_auto_rerun(
         .await
         .unwrap();
     let updated_catalog: Value =
-        serde_json::from_slice(&std::fs::read(&catalog_path).unwrap()).unwrap();
+        serde_json::from_slice(&ledger_fixture::read(dir.path(), "head").unwrap()).unwrap();
     assert_eq!(
         updated_catalog["tasks"][&task_a_key]["body"].as_str(),
         Some(task_a_body.as_str())
     );
-    assert_eq!(std::fs::read(&bad_leaf).unwrap(), b"{corrupt-task-leaf");
+    assert_eq!(
+        ledger_fixture::read(dir.path(), &task_a_body).unwrap(),
+        b"{corrupt-task-leaf"
+    );
 
     // 健康会话仍可打开并完成完整对话，且可创建新会话。
     let turn = reopened
@@ -798,16 +807,16 @@ async fn corrupted_task_hot_bytes_does_not_exhaust_healthy_task_write_budget() {
     drop(engine);
 
     // 将坏任务 head 的 hot_bytes 篡改为超过 32 MiB，而实际 leaf 文件很小。
-    let catalog_path = dir.path().join("desktop/task-mode.json");
+
     let mut catalog: Value =
-        serde_json::from_slice(&std::fs::read(&catalog_path).unwrap()).unwrap();
+        serde_json::from_slice(&ledger_fixture::read(dir.path(), "head").unwrap()).unwrap();
     let task_a_key = format!(
         "{:x}",
         <sha2::Sha256 as sha2::Digest>::digest(task_a_id.as_bytes())
     );
     catalog["tasks"][&task_a_key]["hot_bytes"] = json!(100_000_000u64);
     let tampered_head = catalog["tasks"][&task_a_key].clone();
-    std::fs::write(&catalog_path, serde_json::to_vec(&catalog).unwrap()).unwrap();
+    ledger_fixture::write(dir.path(), "head", serde_json::to_vec(&catalog).unwrap()).unwrap();
 
     let reopened = Engine::open(dir.path(), model, Limits::default()).unwrap();
     assert_eq!(reopened.corrupted_tasks().await.len(), 1);
@@ -841,7 +850,7 @@ async fn corrupted_task_hot_bytes_does_not_exhaust_healthy_task_write_budget() {
     assert!(created["id"].as_str().is_some());
     // 原坏任务的 catalog head 仍原样保留。
     let updated_catalog: Value =
-        serde_json::from_slice(&std::fs::read(&catalog_path).unwrap()).unwrap();
+        serde_json::from_slice(&ledger_fixture::read(dir.path(), "head").unwrap()).unwrap();
     assert_eq!(updated_catalog["tasks"][&task_a_key], tampered_head);
     reopened.shutdown().await;
 }
@@ -1124,3 +1133,5 @@ async fn quarantined_plugin_profile_isolation_keeps_independent_profiles_working
     ));
     reopened3.shutdown().await;
 }
+
+use crate::ledger_fixture;

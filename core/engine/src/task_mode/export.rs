@@ -326,3 +326,48 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+pub(crate) mod ledger_fixture {
+    use super::ledger::db;
+    use anyhow::Result;
+    use rusqlite::params;
+    use std::{collections::BTreeMap, os::unix::ffi::OsStrExt, path::Path};
+    pub(crate) fn read(root: &Path, key: &str) -> Result<Vec<u8>> {
+        db::get(root, key, i64::MAX as usize)?.ok_or_else(|| anyhow::anyhow!("missing fixture row"))
+    }
+    pub(crate) fn write(root: &Path, key: &str, bytes: impl AsRef<[u8]>) -> Result<()> {
+        db::connection(root, true)?.unwrap().execute(
+            "INSERT OR REPLACE INTO task_ledger(project,digest,payload) VALUES(?,?,?)",
+            params![root.as_os_str().as_bytes(), key, bytes.as_ref()],
+        )?;
+        Ok(())
+    }
+    pub(crate) fn delete(root: &Path, key: &str) -> Result<()> {
+        assert_eq!(
+            db::connection(root, true)?.unwrap().execute(
+                "DELETE FROM task_ledger WHERE project=? AND digest=?",
+                params![root.as_os_str().as_bytes(), key]
+            )?,
+            1
+        );
+        Ok(())
+    }
+    pub(crate) fn age(root: &Path, key: &str) -> Result<()> {
+        db::connection(root, true)?.unwrap().execute(
+            "UPDATE task_ledger SET created=100 WHERE project=? AND digest=?",
+            params![root.as_os_str().as_bytes(), key],
+        )?;
+        Ok(())
+    }
+    pub(crate) fn rows(root: &Path) -> Result<BTreeMap<String, (i64, Vec<u8>)>> {
+        let conn = db::connection(root, false)?.unwrap();
+        let mut stmt =
+            conn.prepare("SELECT digest,created,payload FROM task_ledger WHERE project=?")?;
+        Ok(stmt
+            .query_map([root.as_os_str().as_bytes()], |r| {
+                Ok((r.get(0)?, (r.get(1)?, r.get(2)?)))
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+}
