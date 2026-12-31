@@ -162,8 +162,13 @@ run_nsh_clean() {
       shopt -s nullglob
       headless_tests=(*.test.ts *.test.tsx tests/*.test.ts tests/*.test.tsx tests/unit/*.test.ts)
       (( ${#headless_tests[@]} > 0 )) || { echo "[nsh-smoke] no headless test files matched" >&2; exit 1; }
-      CI=1 NO_COLOR=1 TERM=dumb cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml &&
-        CI=1 NO_COLOR=1 TERM=dumb scripts/nsh.sh test "${headless_tests[@]}"
+      if [[ -x scripts/nsh-cargo ]]; then
+        CI=1 NO_COLOR=1 TERM=dumb scripts/nsh.sh test-native &&
+          CI=1 NO_COLOR=1 TERM=dumb scripts/nsh.sh test "${headless_tests[@]}"
+      else
+        CI=1 NO_COLOR=1 TERM=dumb cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml &&
+          CI=1 NO_COLOR=1 TERM=dumb scripts/nsh.sh test "${headless_tests[@]}"
+      fi
     ) >"$log_file" 2>&1
   else
     local -a command=(scripts/nsh.sh "$subcmd" .)

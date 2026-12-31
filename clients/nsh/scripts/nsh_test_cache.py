@@ -395,6 +395,11 @@ def _record_stat(
         stat_tracker.append((str(path.resolve()), st.st_mtime_ns, st.st_size, st.st_ino))
 
 
+def _normalized_file_mode(st_mode: int) -> int:
+    """Normalize POSIX permissions to exec-bit only so umask/git-archive diffs never split keys."""
+    return 0o755 if (stat.S_IMODE(st_mode) & 0o111) else 0o644
+
+
 def _hash_tree(
     root: Path,
     *,
@@ -409,7 +414,7 @@ def _hash_tree(
     if root.is_file():
         st = root.lstat()
         _record_stat(root, st, stat_tracker)
-        return [[root.name, stat.S_IMODE(st.st_mode), _sha256_file(root)]]
+        return [[root.name, _normalized_file_mode(st.st_mode), _sha256_file(root)]]
     if not root.is_dir():
         raise UnsafeInputError(f"non-regular input root: {root}")
 
@@ -431,7 +436,7 @@ def _hash_tree(
                 raise UnsafeInputError(f"non-regular file in cache input: {fpath}")
             _record_stat(fpath, st, stat_tracker)
             rel = fpath.relative_to(root).as_posix()
-            rows.append([rel, stat.S_IMODE(st.st_mode), _sha256_file(fpath)])
+            rows.append([rel, _normalized_file_mode(st.st_mode), _sha256_file(fpath)])
     return rows
 
 
@@ -557,6 +562,9 @@ def _resolve_external_crate_dir(path: Path) -> Path:
     return path
 
 
+EXTERNAL_NON_LIB_TOP_DIRS = frozenset({"tests", "benches", "examples"})
+
+
 def _scan_external_crate_tree(
     crate_dir: Path,
     *,
@@ -570,10 +578,16 @@ def _scan_external_crate_tree(
 
     entries: list[tuple[str, int, str, str | None]] = []
     path_independent = True
+    nested_crate_dirs: set[Path] = set()
     for dirpath, dirnames, filenames in os.walk(crate_dir, followlinks=False):
         dirnames.sort()
         filenames.sort()
         base = Path(dirpath)
+        if base != crate_dir and "Cargo.toml" in filenames:
+            nested_crate_dirs.add(base)
+        in_nested_crate = any(
+            base == nested or _is_under_root(base, nested) for nested in nested_crate_dirs
+        )
         for dname in dirnames:
             dpath = base / dname
             if dname in EXTERNAL_UNSUPPORTED_TREE_DIRS:
@@ -589,23 +603,25 @@ def _scan_external_crate_tree(
                 raise UnsafeInputError(f"non-regular file in external crate input: {fpath}")
             _record_stat(fpath, st, stat_tracker)
             rel = fpath.relative_to(crate_dir).as_posix()
-            mode = stat.S_IMODE(st.st_mode)
+            top_dir = rel.split("/", 1)[0] if "/" in rel else ""
+            is_compiled_lib_file = not in_nested_crate and top_dir not in EXTERNAL_NON_LIB_TOP_DIRS
+            mode = _normalized_file_mode(st.st_mode)
             manifest_text: str | None = None
             if fname == "Cargo.toml":
                 try:
                     manifest_text = fpath.read_text(encoding="utf-8")
                 except UnicodeDecodeError as exc:
                     raise UnsafeInputError(f"non-utf8 external manifest: {fpath}") from exc
-                if tomllib is not None:
+                if rel == "Cargo.toml" and tomllib is not None:
                     try:
                         pkg_build = tomllib.loads(manifest_text).get("package", {}).get("build")
                         if isinstance(pkg_build, str) and pkg_build.strip():
                             path_independent = False
                     except Exception:
                         path_independent = False
-            elif fname == "build.rs":
+            elif rel == "build.rs":
                 path_independent = False
-            elif fpath.suffix == ".rs":
+            elif fpath.suffix == ".rs" and is_compiled_lib_file:
                 try:
                     rs_text = fpath.read_text(encoding="utf-8")
                 except UnicodeDecodeError:
@@ -942,7 +958,8 @@ def _collect_relevant_env(
                 if raw_path != canonical and raw_path.is_file() and not raw_path.is_symlink():
                     _record_stat(raw_path, raw_path.lstat(), stat_tracker)
                 _record_stat(canonical, canonical.lstat(), stat_tracker)
-                rows.append([key, "file", str(canonical), _sha256_file(canonical)])
+                canonical_str = str(canonical)
+                rows.append([key, "file", canonical_str, canonical_str, _sha256_file(canonical)])
                 continue
             candidate = Path(val)
             if candidate.is_file():
@@ -950,11 +967,74 @@ def _collect_relevant_env(
                 if resolved_candidate.is_file() and not resolved_candidate.is_symlink():
                     _record_stat(resolved_candidate, resolved_candidate.lstat(), stat_tracker)
                     rows.append(
-                        [key, "file", val, str(resolved_candidate), _sha256_file(resolved_candidate)]
+                        [
+                            key,
+                            "file",
+                            val,
+                            str(resolved_candidate),
+                            _sha256_file(resolved_candidate),
+                        ]
                     )
                     continue
         rows.append([key, val])
     return rows
+
+
+def _resolve_rustc_identity(
+    *,
+    env: Mapping[str, str],
+    cwd: Path,
+    version_cwd: Path,
+    stat_tracker: list[tuple[str, int, int, int]] | None = None,
+) -> dict[str, object]:
+    """Resolve effective rustc binary (RUSTC -> CARGO_BUILD_RUSTC -> PATH) and hash it fail-closed."""
+    rustc_spec = (
+        (env.get("RUSTC") or "").strip() or (env.get("CARGO_BUILD_RUSTC") or "").strip() or "rustc"
+    )
+    has_sep = os.path.sep in rustc_spec or (
+        os.path.altsep is not None and os.path.altsep in rustc_spec
+    )
+    if has_sep:
+        candidate = Path(rustc_spec).expanduser()
+        if not candidate.is_absolute():
+            candidate = cwd / candidate
+        if not candidate.is_file() or not os.access(candidate, os.X_OK):
+            raise UnsafeInputError(f"unable to resolve executable rustc binary: {rustc_spec}")
+        exec_path = Path(os.path.abspath(candidate))
+    else:
+        search_path = env.get("PATH") if "PATH" in env else os.defpath
+        found = shutil.which(rustc_spec, path=search_path)
+        if not found:
+            raise UnsafeInputError(f"unable to resolve rustc executable on PATH: {rustc_spec}")
+        exec_path = Path(os.path.abspath(found))
+
+    try:
+        real_path = exec_path.resolve(strict=True)
+        st = real_path.lstat()
+    except OSError as exc:
+        raise UnsafeInputError(f"unable to stat rustc binary {exec_path}: {exc}") from exc
+    if not stat.S_ISREG(st.st_mode) or not os.access(real_path, os.X_OK):
+        raise UnsafeInputError(f"rustc binary is not a regular executable file: {real_path}")
+    try:
+        bin_sha256 = _sha256_file(real_path)
+    except OSError as exc:
+        raise UnsafeInputError(f"unable to hash rustc binary {real_path}: {exc}") from exc
+    _record_stat(real_path, st, stat_tracker)
+
+    # Invoke via exec_path (preserving symlink basename for multicall shims like rustup).
+    rustc_ver = _command_output(
+        [str(exec_path), "--version", "--verbose"], cwd=version_cwd, env=env
+    )
+    if not rustc_ver:
+        rustc_ver = _command_output([str(exec_path), "--version"], cwd=version_cwd, env=env)
+    if not rustc_ver:
+        raise UnsafeInputError(f"unable to query {rustc_spec} --version")
+    return {
+        "version": rustc_ver,
+        "realpath": str(real_path),
+        "size": st.st_size,
+        "sha256": bin_sha256,
+    }
 
 
 def _compute_cache_payload(
@@ -985,13 +1065,10 @@ def _compute_cache_payload(
             _record_stat(p, p.lstat(), stat_tracker)
             script_hashes.append([name, _sha256_file(p)])
 
-    # 2. Toolchain & CLI versions.
-    rustc_bin = (env.get("RUSTC") or env.get("CARGO_BUILD_RUSTC") or "").strip() or "rustc"
-    rustc_ver = _command_output([rustc_bin, "--version", "--verbose"], cwd=nsh_resolved, env=env)
-    if not rustc_ver:
-        rustc_ver = _command_output([rustc_bin, "--version"], cwd=nsh_resolved, env=env)
-    if not rustc_ver:
-        raise UnsafeInputError(f"unable to query {rustc_bin} --version")
+    # 2. Toolchain & CLI versions (+ effective compiler binary identity).
+    rustc_identity = _resolve_rustc_identity(
+        env=env, cwd=effective_cwd, version_cwd=nsh_resolved, stat_tracker=stat_tracker
+    )
     nsh_ver = _command_output(["nsh", "--version"], cwd=nsh_resolved, env=env)
 
     # 3. Generated workspace files (read first so NSH_HOME/nshms roots can be normalized cleanly).
@@ -1134,7 +1211,7 @@ def _compute_cache_payload(
         "schema": CACHE_SCHEMA_VERSION,
         "scripts": script_hashes,
         "host": [sys.platform, platform.machine()],
-        "rustc": rustc_ver,
+        "rustc": rustc_identity,
         "nsh": nsh_ver,
         "invocation": {
             "workspace": workspace.name,
@@ -1214,12 +1291,45 @@ def _open_lock_fd(path: Path) -> int:
     return fd
 
 
+def _dest_lock_key(expected: Path) -> str:
+    return _sha256_bytes(str(expected.resolve()).encode("utf-8"))[:32]
+
+
+def _dest_state_path(target_dir: Path, expected: Path) -> Path:
+    return target_dir / f".nsh-test-cache-dest-{_dest_lock_key(expected)}.state"
+
+
+def _read_dest_token(state_path: Path) -> str:
+    """Read the destination writer token (must be called while holding _dest_flock)."""
+    if state_path.is_symlink() or not state_path.is_file():
+        return ""
+    try:
+        return state_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _write_dest_token(state_path: Path, token: str) -> None:
+    """Atomically record the destination writer token (must be called while holding _dest_flock)."""
+    tmp = state_path.with_name(f".{state_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        fd = _open_lock_fd(tmp)
+        try:
+            os.write(fd, (token + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.replace(tmp, state_path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 @contextmanager
 def _dest_flock(target_dir: Path, expected: Path) -> Iterator[None]:
-    """Serialize all hit materializers and miss builders targeting the same output binary path.
+    """Serialize atomic restore/publish operations targeting the same output binary path.
 
     Anchored in the resolved destination target directory (NOT cache_root) so processes using
     different AREAL_NSH_TEST_CACHE_DIR roots against one CARGO_TARGET_DIR serialize cleanly.
+    NEVER held across multi-minute Cargo compilations so cache hits never suffer HOL blocking.
     """
     target_dir.mkdir(parents=True, exist_ok=True)
     if target_dir.is_symlink() or not target_dir.is_dir():
@@ -1227,7 +1337,7 @@ def _dest_flock(target_dir: Path, expected: Path) -> Iterator[None]:
     if fcntl is None:
         yield
         return
-    dest_key = _sha256_bytes(str(expected.resolve()).encode("utf-8"))[:32]
+    dest_key = _dest_lock_key(expected)
     fd = _open_lock_fd(target_dir / f".nsh-test-cache-dest-{dest_key}.lock")
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
@@ -1680,7 +1790,11 @@ def _is_sccache_wrapper(wrapper: str) -> bool:
 def _canonicalize_linker_path(
     key: str, raw: str, nsh_root: Path, env: Mapping[str, str]
 ) -> Path | None:
-    """Canonicalize our worktree .agents/scripts/local-linker-wrapper.sh to primary when identical."""
+    """Canonicalize our worktree .agents/scripts/local-linker-wrapper.sh to primary when identical.
+
+    Works both inside git worktrees AND inside non-git checkouts (such as `git archive` temp dirs)
+    when the linker path itself resides in a git worktree's `.agents/scripts/local-linker-wrapper.sh`.
+    """
     if key != "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER" or not raw:
         return None
     current = Path(raw)
@@ -1690,31 +1804,36 @@ def _canonicalize_linker_path(
         or not current.is_file()
     ):
         return None
-    nsh_resolved = nsh_root.resolve()
-    if len(nsh_resolved.parents) < 2:
-        return None
-    repo_root = nsh_resolved.parents[1]
-    if not (repo_root / ".git").exists():
-        return None
-    wt_out = _command_output(["git", "worktree", "list", "--porcelain"], cwd=repo_root, env=env)
-    worktree_roots: list[Path] = []
-    for line in wt_out.splitlines():
-        if line.startswith("worktree "):
-            worktree_roots.append(Path(line[len("worktree ") :]).resolve())
-    if not worktree_roots:
-        return None
     current_resolved = current.resolve()
-    allowed_linkers = {wt / ".agents/scripts/local-linker-wrapper.sh" for wt in worktree_roots}
-    if current_resolved not in allowed_linkers:
-        return None
-    primary_linker = worktree_roots[0] / ".agents/scripts/local-linker-wrapper.sh"
-    if (
-        primary_linker.is_file()
-        and not primary_linker.is_symlink()
-        and os.access(primary_linker, os.X_OK)
-        and _sha256_file(primary_linker) == _sha256_file(current_resolved)
-    ):
-        return primary_linker.resolve()
+    git_probe_roots: list[Path] = []
+    nsh_resolved = nsh_root.resolve()
+    if len(nsh_resolved.parents) >= 2:
+        maybe_repo = nsh_resolved.parents[1]
+        if (maybe_repo / ".git").exists():
+            git_probe_roots.append(maybe_repo)
+    if len(current_resolved.parents) >= 3:
+        linker_repo = current_resolved.parents[2]
+        if (linker_repo / ".git").exists() and linker_repo not in git_probe_roots:
+            git_probe_roots.append(linker_repo)
+    for git_root in git_probe_roots:
+        wt_out = _command_output(["git", "worktree", "list", "--porcelain"], cwd=git_root, env=env)
+        worktree_roots: list[Path] = []
+        for line in wt_out.splitlines():
+            if line.startswith("worktree "):
+                worktree_roots.append(Path(line[len("worktree ") :]).resolve())
+        if not worktree_roots:
+            continue
+        allowed_linkers = {wt / ".agents/scripts/local-linker-wrapper.sh" for wt in worktree_roots}
+        if current_resolved not in allowed_linkers:
+            continue
+        primary_linker = worktree_roots[0] / ".agents/scripts/local-linker-wrapper.sh"
+        if (
+            primary_linker.is_file()
+            and not primary_linker.is_symlink()
+            and os.access(primary_linker, os.X_OK)
+            and _sha256_file(primary_linker) == _sha256_file(current_resolved)
+        ):
+            return primary_linker.resolve()
     return None
 
 
@@ -1802,9 +1921,9 @@ def prepare_miss_build_env(env: Mapping[str, str], nsh_root: Path) -> dict[str, 
         child_env["RUSTC_WRAPPER"] = wrapper_bin
         child_env["SCCACHE_DIR"] = str(sccache_dir)
         child_env.setdefault("SCCACHE_CACHE_SIZE", "20G")
-        if not (child_env.get("CARGO_INCREMENTAL") or "").strip():
-            # sccache cannot cache rustc invocations that pass -C incremental=...
-            child_env["CARGO_INCREMENTAL"] = "0"
+        # sccache cannot cache rustc invocations that pass -C incremental=...; force 0 even if
+        # the caller inherited CARGO_INCREMENTAL=1 from an interactive shell.
+        child_env["CARGO_INCREMENTAL"] = "0"
         if (
             not (child_env.get("SCCACHE_SERVER_UDS") or "").strip()
             and not (child_env.get("SCCACHE_SERVER_PORT") or "").strip()
@@ -1828,8 +1947,10 @@ def prepare_miss_build_env(env: Mapping[str, str], nsh_root: Path) -> dict[str, 
     if not sccache_bin:
         return child_env
 
-    rustc_bin = (child_env.get("RUSTC") or "").strip() or shutil.which(
-        "rustc", path=child_env.get("PATH")
+    rustc_bin = (
+        (child_env.get("RUSTC") or "").strip()
+        or (child_env.get("CARGO_BUILD_RUSTC") or "").strip()
+        or shutil.which("rustc", path=child_env.get("PATH"))
     )
     if not rustc_bin:
         return child_env
@@ -1982,34 +2103,62 @@ def run_cached_build(
     pkg_dir = cache_root / parsed["package"]
     entry = pkg_dir / digest
     retention = keep_generations(env)
+    state_path = _dest_state_path(target_dir, expected)
 
-    # Phase 1: Lock-free-of-build-slot fast check under strict Dest -> Key ordering.
-    # Holding _dest_flock prevents a concurrent hit from clobbering an in-progress miss on
-    # the same target/profile/package path before that miss captures & publishes its binary.
-    with _dest_flock(target_dir, expected):
-        with _key_flock(pkg_dir, digest):
-            if entry.exists() or entry.is_symlink():
-                ready = _verify_ready_entry(entry, digest, parsed)
-                if ready is not None:
-                    files = _materialize_entry(entry, ready, dest_dir)
-                    _touch_and_prune(pkg_dir, digest, keep=retention)
-                    _emit_cargo_json(
-                        parsed=parsed,
-                        manifest=manifest,
-                        executable=files[0],
-                        filenames=files,
-                        fresh=True,
-                        artifact_template=ready.get("artifact"),
+    def _try_materialize_hit(hit_digest: str, hit_entry: Path, *, warn_corrupt: bool) -> int | None:
+        """Check & materialize a cached entry under strict Key -> short Dest lock order."""
+        with _key_flock(pkg_dir, hit_digest):
+            if not (hit_entry.exists() or hit_entry.is_symlink()):
+                return None
+            ready = _verify_ready_entry(hit_entry, hit_digest, parsed)
+            if ready is None:
+                if warn_corrupt:
+                    print(
+                        f"[nsh-test-cache] corrupt or stale cache entry {hit_digest[:12]} for "
+                        f"{parsed['package']}; rebuilding",
+                        file=sys.stderr,
                     )
-                    return 0
-                print(
-                    f"[nsh-test-cache] corrupt or stale cache entry {digest[:12]} for "
-                    f"{parsed['package']}; rebuilding",
-                    file=sys.stderr,
-                )
-                _discard_dir(entry)
+                _discard_dir(hit_entry)
+                return None
+            with _dest_flock(target_dir, expected):
+                files = _materialize_entry(hit_entry, ready, dest_dir)
+                _write_dest_token(state_path, f"hit:{uuid.uuid4().hex}")
+            _touch_and_prune(pkg_dir, hit_digest, keep=retention)
+            _emit_cargo_json(
+                parsed=parsed,
+                manifest=manifest,
+                executable=files[0],
+                filenames=files,
+                fresh=True,
+                artifact_template=ready.get("artifact"),
+            )
+            return 0
 
-    # Phase 2: Cache MISS — strict global lock order: TargetDir -> Slot -> Dest -> Key.
+    def _extract_artifact(stdout: bytes) -> tuple[dict, Path]:
+        messages = [json.loads(line) for line in stdout.splitlines() if line.startswith(b"{")]
+        matching = [
+            m
+            for m in messages
+            if m.get("reason") == "compiler-artifact"
+            and m.get("executable")
+            and m.get("target", {}).get("name") == parsed["package"]
+        ]
+        if not matching:
+            sys.exit(f"nsh-cargo: missing compiler-artifact executable for {parsed['package']}")
+        artifact = matching[-1]
+        built_path = Path(artifact["executable"]).resolve()
+        if built_path != expected.resolve() or expected.is_symlink():
+            sys.exit(f"unexpected helper path: {built_path} vs {expected}")
+        return artifact, built_path
+
+    # Phase 1: Lock-free-of-build-slot fast check under strict Key -> short Dest ordering.
+    # Because Miss builds NEVER hold _dest_flock across multi-minute Cargo compilations, a
+    # cache hit for digest A restores in <10ms even while digest B is cold-compiling!
+    hit_rc = _try_materialize_hit(digest, entry, warn_corrupt=True)
+    if hit_rc is not None:
+        return hit_rc
+
+    # Phase 2: Cache MISS — strict global lock order: TargetDir -> Slot -> Key -> short Dest.
     # Acquiring TargetDir BEFORE Slot prevents two concurrent NSH misses targeting the same
     # CARGO_TARGET_DIR from hogging both heavy-build slots while one sits idle on Cargo's lock.
     with acquire_target_build_lock(nsh_root, env):
@@ -2027,14 +2176,37 @@ def run_cached_build(
         except UnsafeInputError as exc:
             print(f"[nsh-test-cache] bypassing cache ({exc})", file=sys.stderr)
             return None
-        recheck_entry = pkg_dir / recheck_digest
-        with _dest_flock(target_dir, expected):
-            with _key_flock(pkg_dir, recheck_digest):
-                if recheck_entry.exists() or recheck_entry.is_symlink():
-                    ready = _verify_ready_entry(recheck_entry, recheck_digest, parsed)
+        recheck_rc = _try_materialize_hit(
+            recheck_digest, pkg_dir / recheck_digest, warn_corrupt=False
+        )
+        if recheck_rc is not None:
+            return recheck_rc
+
+        with acquire_local_cargo_slot(nsh_root, env):
+            # Recompute full input digest + stat snapshot AFTER acquiring build slot.
+            try:
+                digest, pre_snapshot = _compute_cache_state(
+                    nsh_root=nsh_root,
+                    workspace=manifest.parent,
+                    platform_source=platform_source,
+                    parsed=parsed,
+                    env=env,
+                    cwd=cwd,
+                )
+            except UnsafeInputError as exc:
+                print(f"[nsh-test-cache] bypassing cache ({exc})", file=sys.stderr)
+                return None
+
+            entry = pkg_dir / digest
+            with _key_flock(pkg_dir, digest):
+                # Re-check after acquiring per-key lock in case a concurrent builder already published.
+                if entry.exists() or entry.is_symlink():
+                    ready = _verify_ready_entry(entry, digest, parsed)
                     if ready is not None:
-                        files = _materialize_entry(recheck_entry, ready, dest_dir)
-                        _touch_and_prune(pkg_dir, recheck_digest, keep=retention)
+                        with _dest_flock(target_dir, expected):
+                            files = _materialize_entry(entry, ready, dest_dir)
+                            _write_dest_token(state_path, f"hit:{uuid.uuid4().hex}")
+                        _touch_and_prune(pkg_dir, digest, keep=retention)
                         _emit_cargo_json(
                             parsed=parsed,
                             manifest=manifest,
@@ -2044,72 +2216,44 @@ def run_cached_build(
                             artifact_template=ready.get("artifact"),
                         )
                         return 0
-                    _discard_dir(recheck_entry)
+                    _discard_dir(entry)
 
-        with acquire_local_cargo_slot(nsh_root, env):
-            with _dest_flock(target_dir, expected):
-                # Recompute full input digest + stat snapshot AFTER acquiring slot & destination lock.
-                try:
-                    digest, pre_snapshot = _compute_cache_state(
-                        nsh_root=nsh_root,
-                        workspace=manifest.parent,
-                        platform_source=platform_source,
-                        parsed=parsed,
-                        env=env,
-                        cwd=cwd,
-                    )
-                except UnsafeInputError as exc:
-                    print(f"[nsh-test-cache] bypassing cache ({exc})", file=sys.stderr)
-                    return None
+                build_args = list(args)
+                if not _has_json_message_format(build_args):
+                    build_args.append("--message-format=json-render-diagnostics")
+                build_env = prepare_miss_build_env(env, nsh_root)
 
-                entry = pkg_dir / digest
-                with _key_flock(pkg_dir, digest):
-                    # Re-check after acquiring locks in case a concurrent builder already published.
-                    if entry.exists() or entry.is_symlink():
-                        ready = _verify_ready_entry(entry, digest, parsed)
-                        if ready is not None:
-                            files = _materialize_entry(entry, ready, dest_dir)
-                            _touch_and_prune(pkg_dir, digest, keep=retention)
-                            _emit_cargo_json(
-                                parsed=parsed,
-                                manifest=manifest,
-                                executable=files[0],
-                                filenames=files,
-                                fresh=True,
-                                artifact_template=ready.get("artifact"),
-                            )
-                            return 0
-                        _discard_dir(entry)
+                # Stamp a unique build token under a brief (<1ms) _dest_flock, then RELEASE
+                # _dest_flock before running Cargo so concurrent cache-hit workers never wait
+                # on this multi-minute compilation.
+                miss_token = f"miss:{uuid.uuid4().hex}"
+                with _dest_flock(target_dir, expected):
+                    _write_dest_token(state_path, miss_token)
 
-                    build_args = list(args)
-                    if not _has_json_message_format(build_args):
-                        build_args.append("--message-format=json-render-diagnostics")
-                    build_env = prepare_miss_build_env(env, nsh_root)
-                    result = sp.run(cargo_cmd_prefix + build_args, env=build_env, stdout=sp.PIPE)
-                    if result.returncode != 0:
-                        return result.returncode
+                result = sp.run(cargo_cmd_prefix + build_args, env=build_env, stdout=sp.PIPE)
+                if result.returncode != 0:
+                    return result.returncode
 
-                    messages = [
-                        json.loads(line)
-                        for line in result.stdout.splitlines()
-                        if line.startswith(b"{")
-                    ]
-                    matching = [
-                        m
-                        for m in messages
-                        if m.get("reason") == "compiler-artifact"
-                        and m.get("executable")
-                        and m.get("target", {}).get("name") == parsed["package"]
-                    ]
-                    if not matching:
-                        sys.exit(
-                            f"nsh-cargo: missing compiler-artifact executable for {parsed['package']}"
+                # Acquire _dest_flock ONLY for final verification, optional warm relink (if a
+                # concurrent hit touched `expected` during our build), codesign, and publish.
+                stable = False
+                with _dest_flock(target_dir, expected):
+                    if _read_dest_token(state_path) != miss_token:
+                        # A concurrent cache-hit materialized a different digest to `expected`
+                        # while Cargo was compiling. Fail closed: remove `expected` and perform a
+                        # fast warm relink under _dest_flock (all deps are already compiled in
+                        # CARGO_TARGET_DIR) so we NEVER publish another digest's binary.
+                        try:
+                            expected.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        result = sp.run(
+                            cargo_cmd_prefix + build_args, env=build_env, stdout=sp.PIPE
                         )
-                    artifact = matching[-1]
-                    built_path = Path(artifact["executable"]).resolve()
-                    if built_path != expected.resolve() or expected.is_symlink():
-                        sys.exit(f"unexpected helper path: {built_path} vs {expected}")
+                        if result.returncode != 0:
+                            return result.returncode
 
+                    artifact, built_path = _extract_artifact(result.stdout)
                     _codesign_if_needed(built_path, identity)
 
                     extras: list[Path] = []
@@ -2126,7 +2270,6 @@ def run_cached_build(
 
                     # Recompute full input digest + stat snapshot AFTER Cargo completes so mid-build
                     # source/lockfile/config mutations NEVER poison the original cache key.
-                    stable = False
                     try:
                         post_digest, post_snapshot = _compute_cache_state(
                             nsh_root=nsh_root,
@@ -2160,14 +2303,938 @@ def run_cached_build(
                             extras=extras,
                             artifact=artifact,
                         )
-                        _touch_and_prune(pkg_dir, digest, keep=retention)
+                    _write_dest_token(state_path, f"pub:{uuid.uuid4().hex}")
 
-                    _emit_cargo_json(
-                        parsed=parsed,
-                        manifest=manifest,
-                        executable=built_path,
-                        filenames=[built_path, *extras],
-                        fresh=bool(artifact.get("fresh", False)),
-                        artifact_template=artifact,
-                    )
+                if stable:
+                    _touch_and_prune(pkg_dir, digest, keep=retention)
+
+                _emit_cargo_json(
+                    parsed=parsed,
+                    manifest=manifest,
+                    executable=built_path,
+                    filenames=[built_path, *extras],
+                    fresh=bool(artifact.get("fresh", False)),
+                    artifact_template=artifact,
+                )
+                return 0
+
+
+EXT_CHECK_CACHE_BUCKET = "ext-areal-nsh-native-check"
+EXT_TEST_CACHE_BUCKET = "ext-areal-nsh-native-test"
+DOCTEST_LINE_CODE_RE = re.compile(r"(?:```|~~~|^(?:[ \t]*\t| {4,})\S)")
+
+
+def parse_ext_invocation(args: list[str], expected_manifest: Path) -> dict | None:
+    """Parse cacheable `cargo check` or `cargo test` for ext/areal-nsh-native (fail-closed)."""
+    if not args or args[0] not in ("check", "test"):
+        return None
+    subcmd = args[0]
+    manifest_path = ""
+    profile = ""
+    release = False
+    target = ""
+    features: list[str] = []
+    all_features = False
+    no_default_features = False
+    all_targets = False
+    locked = False
+    frozen = False
+    offline = False
+    extra_configs: list[str] = []
+
+    i = 1
+    while i < len(args):
+        tok = args[i]
+        key, sep, val = tok.partition("=")
+        if tok == "--manifest-path":
+            if i + 1 >= len(args):
+                return None
+            manifest_path = args[i + 1]
+            i += 2
+        elif sep and key == "--manifest-path":
+            manifest_path = val
+            i += 1
+        elif tok == "--profile":
+            if i + 1 >= len(args):
+                return None
+            profile = args[i + 1]
+            i += 2
+        elif sep and key == "--profile":
+            profile = val
+            i += 1
+        elif tok in ("--release", "-r"):
+            release = True
+            i += 1
+        elif tok == "--target":
+            if i + 1 >= len(args):
+                return None
+            target = args[i + 1]
+            i += 2
+        elif sep and key == "--target":
+            target = val
+            i += 1
+        elif tok in ("--features", "-F"):
+            if i + 1 >= len(args):
+                return None
+            features.extend(re.split(r"[\s,]+", args[i + 1].strip()))
+            i += 2
+        elif sep and key in ("--features", "-F"):
+            features.extend(re.split(r"[\s,]+", val.strip()))
+            i += 1
+        elif tok == "--all-features":
+            all_features = True
+            i += 1
+        elif tok == "--no-default-features":
+            no_default_features = True
+            i += 1
+        elif tok == "--all-targets" and subcmd == "check":
+            all_targets = True
+            i += 1
+        elif tok == "--locked":
+            locked = True
+            i += 1
+        elif tok == "--frozen":
+            frozen = True
+            i += 1
+        elif tok == "--offline":
+            offline = True
+            i += 1
+        elif tok == "--config":
+            if i + 1 >= len(args):
+                return None
+            extra_configs.append(args[i + 1])
+            i += 2
+        elif sep and key == "--config":
+            extra_configs.append(val)
+            i += 1
+        elif tok in ("--color", "-j", "--jobs"):
+            if i + 1 >= len(args):
+                return None
+            i += 2
+        elif sep and key in ("--color", "-j", "--jobs"):
+            i += 1
+        elif tok in ("-q", "--quiet", "-v", "--verbose", "-vv", "--keep-going"):
+            i += 1
+        else:
+            # Fail closed on --doc, --no-run, --message-format, --, test filters, or unknown flags.
+            return None
+
+    if not manifest_path:
+        return None
+    try:
+        if Path(manifest_path).resolve() != expected_manifest.resolve():
+            return None
+    except OSError:
+        return None
+
+    default_profile = "test" if subcmd == "test" else "debug"
+    resolved_profile = profile or ("release" if release else default_profile)
+    return {
+        "subcmd": subcmd,
+        "manifest_path": manifest_path,
+        "profile": resolved_profile,
+        "target": target,
+        "features": sorted({f for f in features if f}),
+        "all_features": all_features,
+        "no_default_features": no_default_features,
+        "all_targets": all_targets,
+        "locked": locked,
+        "frozen": frozen,
+        "offline": offline,
+        "extra_configs": extra_configs,
+    }
+
+
+def _skip_rust_raw_string(text: str, i: int) -> tuple[int, bool] | None:
+    """If text[i:] starts a Rust raw string (r/br/cr + #* + \"), return (next_i, ok)."""
+    n = len(text)
+    if i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_"):
+        return None
+    if text[i] == "r":
+        j = i + 1
+    elif text[i : i + 2] in ("br", "cr"):
+        j = i + 2
+    else:
+        return None
+    hashes = 0
+    while j < n and text[j] == "#":
+        hashes += 1
+        j += 1
+    if j >= n or text[j] != '"':
+        return None
+    end_delim = '"' + ("#" * hashes)
+    end_idx = text.find(end_delim, j + 1)
+    if end_idx == -1:
+        return n, False
+    return end_idx + len(end_delim), True
+
+
+def _skip_rust_string(text: str, i: int) -> tuple[int, bool]:
+    """Skip a Rust quoted string starting at text[i] == '\"'; return (next_i, ok)."""
+    n = len(text)
+    j = i + 1
+    while j < n:
+        ch = text[j]
+        if ch == "\\":
+            j += 2
+            continue
+        if ch == '"':
+            return j + 1, True
+        j += 1
+    return n, False
+
+
+def _skip_rust_char_literal(text: str, i: int) -> int | None:
+    """If text[i:] is a Rust char/byte literal (not a lifetime), return next_i."""
+    n = len(text)
+    if i + 2 < n and text[i + 1] == "\\" and text[i + 2] != "\n":
+        # Always skip the escaped character immediately after '\' (handles '\'' and '\\').
+        j = i + 3
+        while j < n and text[j] not in ("'", "\n"):
+            j += 1
+        if j < n and text[j] == "'":
+            return j + 1
+        return None
+    if i + 2 < n and text[i + 1] not in ("'", "\n") and text[i + 2] == "'":
+        return i + 3
+    return None
+
+
+def _is_rust_block_doc_comment(text: str, i: int) -> bool:
+    """Return True if text[i:] ('/*') starts a Rust block doc comment (/** or /*!)."""
+    n = len(text)
+    if i + 2 >= n:
+        return True
+    third = text[i + 2]
+    if third == "!":
+        return True
+    if third == "*":
+        # /**/ (empty block comment) and /***... (3+ stars) are ordinary comments in Rust.
+        return i + 3 >= n or text[i + 3] not in ("*", "/")
+    return False
+
+
+def _skip_rust_block_comment(text: str, i: int) -> tuple[int, bool]:
+    """Skip a nested Rust block comment starting at text[i:i+2] == '/*'; return (next_i, ok)."""
+    n = len(text)
+    depth = 1
+    j = i + 2
+    while j < n and depth > 0:
+        pair = text[j : j + 2]
+        if pair == "/*":
+            depth += 1
+            j += 2
+        elif pair == "*/":
+            depth -= 1
+            j += 2
+        else:
+            j += 1
+    return j, depth == 0
+
+
+def _scan_rust_line_comment(text: str, i: int) -> tuple[int, bool]:
+    """Scan a Rust line comment; return (next_i, has_potential_doctest)."""
+    n = len(text)
+    end = text.find("\n", i + 2)
+    line_end = n if end == -1 else end
+    is_doc = False
+    if i + 2 < n:
+        if text[i + 2] == "!":
+            is_doc = True
+        elif text[i + 2] == "/" and (i + 3 >= n or text[i + 3] != "/"):
+            is_doc = True
+    if is_doc:
+        body = text[i + 3 : line_end].rstrip("\r")
+        if DOCTEST_LINE_CODE_RE.search(body):
+            return line_end, True
+    return (line_end + 1 if end != -1 else n), False
+
+
+def _skip_rust_ws_and_comments(text: str, i: int) -> tuple[int, bool]:
+    """Skip whitespace and non-doc comments; return (next_i, fail_closed_doctest)."""
+    n = len(text)
+    while i < n:
+        if text[i].isspace():
+            i += 1
+        elif text[i : i + 2] == "//":
+            i, has_doc = _scan_rust_line_comment(text, i)
+            if has_doc:
+                return i, True
+        elif text[i : i + 2] == "/*":
+            if _is_rust_block_doc_comment(text, i):
+                return i, True
+            i, ok = _skip_rust_block_comment(text, i)
+            if not ok:
+                return i, True
+        else:
+            break
+    return i, False
+
+
+def _source_may_have_doctests(text: str) -> bool:
+    """Conservatively return True (fail-closed) if Rust source may contain any doctest form.
+
+    Detects:
+    - Line doc comments (///, //!) with fenced (``` / ~~~) or indented code blocks.
+    - Any block doc comment (/** ... */, /*! ... */).
+    - Any attribute (#[...] / #![...]) containing `doc = ...` (including cfg_attr / include_str!).
+    - Any unterminated string/comment or unbalanced attribute bracket (fail-closed).
+    """
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if ch in ("r", "b", "c"):
+            raw = _skip_rust_raw_string(text, i)
+            if raw is not None:
+                i, ok = raw
+                if not ok:
+                    return True
+                continue
+            i += 1
+            continue
+        if ch == '"':
+            i, ok = _skip_rust_string(text, i)
+            if not ok:
+                return True
+            continue
+        if ch == "'":
+            after_char = _skip_rust_char_literal(text, i)
+            i = after_char if after_char is not None else i + 1
+            continue
+        if ch == "/" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt == "/":
+                i, has_doc = _scan_rust_line_comment(text, i)
+                if has_doc:
+                    return True
+                continue
+            if nxt == "*":
+                if _is_rust_block_doc_comment(text, i):
+                    return True
+                i, ok = _skip_rust_block_comment(text, i)
+                if not ok:
+                    return True
+                continue
+        if ch == "#":
+            j, flagged = _skip_rust_ws_and_comments(text, i + 1)
+            if flagged:
+                return True
+            if j < n and text[j] == "!":
+                j, flagged = _skip_rust_ws_and_comments(text, j + 1)
+                if flagged:
+                    return True
+            if j < n and text[j] == "[":
+                depth = 1
+                j += 1
+                while j < n and depth > 0:
+                    ach = text[j]
+                    if ach in ("r", "b", "c"):
+                        raw = _skip_rust_raw_string(text, j)
+                        if raw is not None:
+                            j, ok = raw
+                            if not ok:
+                                return True
+                            continue
+                    if ach == '"':
+                        j, ok = _skip_rust_string(text, j)
+                        if not ok:
+                            return True
+                        continue
+                    if ach == "'":
+                        after_char = _skip_rust_char_literal(text, j)
+                        j = after_char if after_char is not None else j + 1
+                        continue
+                    if ach == "/" and j + 1 < n:
+                        anxt = text[j + 1]
+                        if anxt == "/":
+                            j, has_doc = _scan_rust_line_comment(text, j)
+                            if has_doc:
+                                return True
+                            continue
+                        if anxt == "*":
+                            if _is_rust_block_doc_comment(text, j):
+                                return True
+                            j, ok = _skip_rust_block_comment(text, j)
+                            if not ok:
+                                return True
+                            continue
+                    if ach == "[":
+                        depth += 1
+                        j += 1
+                        continue
+                    if ach == "]":
+                        depth -= 1
+                        j += 1
+                        continue
+                    if ach.isalpha() or ach == "_":
+                        k = j + 1
+                        while k < n and (text[k].isalnum() or text[k] == "_"):
+                            k += 1
+                        if text[j:k] == "doc":
+                            peek, flagged = _skip_rust_ws_and_comments(text, k)
+                            if flagged:
+                                return True
+                            if (
+                                peek < n
+                                and text[peek] == "="
+                                and (peek + 1 >= n or text[peek + 1] != "=")
+                            ):
+                                return True
+                        j = k
+                        continue
+                    j += 1
+                if depth != 0:
+                    return True
+                i = j
+                continue
+        i += 1
+    return False
+
+
+def _ext_has_doctests(ext_root: Path) -> bool:
+    """Return True (fail-closed) if any Rust source under ext_root may contain doctests."""
+    if ext_root.is_symlink() or not ext_root.is_dir():
+        return True
+    try:
+        for dirpath, dirnames, filenames in os.walk(ext_root, followlinks=False):
+            dirnames[:] = sorted(d for d in dirnames if d not in EXCLUDED_TREE_DIRS)
+            filenames.sort()
+            base = Path(dirpath)
+            for dname in dirnames:
+                if (base / dname).is_symlink():
+                    return True
+            for fname in filenames:
+                if not fname.endswith(".rs"):
+                    continue
+                path = base / fname
+                if path.is_symlink() or not path.is_file():
+                    return True
+                try:
+                    text = path.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError):
+                    return True
+                if _source_may_have_doctests(text):
+                    return True
+    except OSError:
+        return True
+    return False
+
+
+def _compute_ext_cache_state(
+    *,
+    nsh_root: Path,
+    manifest: Path,
+    parsed: dict,
+    env: Mapping[str, str],
+    cwd: Path | None = None,
+) -> tuple[str, tuple[tuple[str, int, int, int], ...]]:
+    """Compute fail-closed 64-hex SHA-256 content key + stat snapshot for ext/areal-nsh-native."""
+    nsh_resolved = nsh_root.resolve()
+    ext_dir = manifest.resolve().parent
+    effective_cwd = (cwd or Path.cwd()).resolve()
+    stat_tracker: list[tuple[str, int, int, int]] = []
+    repo_root: Path | None = None
+    if len(nsh_resolved.parents) >= 2:
+        maybe_repo = nsh_resolved.parents[1]
+        if (maybe_repo / "Cargo.toml").is_file() or (maybe_repo / "core").is_dir():
+            repo_root = maybe_repo
+
+    scripts_dir = nsh_resolved / "scripts"
+    script_hashes: list[list] = []
+    for name in ("nsh-cargo", "nsh_test_cache.py"):
+        p = scripts_dir / name
+        if p.is_file() and not p.is_symlink():
+            _record_stat(p, p.lstat(), stat_tracker)
+            script_hashes.append([name, _sha256_file(p)])
+
+    rustc_identity = _resolve_rustc_identity(
+        env=env, cwd=effective_cwd, version_cwd=ext_dir, stat_tracker=stat_tracker
+    )
+
+    manifest_text = manifest.read_text(encoding="utf-8")
+
+    native_trees: dict[str, list[list]] = {
+        "ext/areal-nsh-native": _hash_tree(ext_dir, stat_tracker=stat_tracker),
+        "rust-toolchain.toml": _hash_tree(
+            nsh_resolved / "rust-toolchain.toml", stat_tracker=stat_tracker
+        ),
+        ".cargo": _hash_tree(nsh_resolved / ".cargo", stat_tracker=stat_tracker),
+    }
+    if repo_root is not None:
+        for rel in (
+            "Cargo.toml",
+            "rust-toolchain.toml",
+            ".cargo",
+            "core/protocol",
+            "core/host-protocol",
+            "clients/client-core",
+            "clients/client-transport",
+            "schemas",
+        ):
+            target_path = repo_root / rel
+            if target_path.exists():
+                native_trees[f"repo:{rel}"] = _hash_tree(target_path, stat_tracker=stat_tracker)
+
+    cargo_configs, cargo_cfg_has_profile = _collect_cargo_configs(
+        workspace=ext_dir,
+        nsh_root=nsh_resolved,
+        repo_root=repo_root,
+        env=env,
+        stat_tracker=stat_tracker,
+    )
+    extra_configs, extra_cfg_has_profile = _collect_extra_configs(
+        parsed["extra_configs"],
+        effective_cwd,
+        stat_tracker=stat_tracker,
+    )
+    active_profiles, known_profiles = _resolve_active_profiles(
+        profile=parsed["profile"],
+        workspace_manifest_text=manifest_text,
+        has_profile_config_override=cargo_cfg_has_profile or extra_cfg_has_profile,
+        env=env,
+    )
+
+    payload = {
+        "schema": CACHE_SCHEMA_VERSION,
+        "kind": f"ext-areal-nsh-native-{parsed['subcmd']}",
+        "scripts": script_hashes,
+        "host": [sys.platform, platform.machine()],
+        "rustc": rustc_identity,
+        "invocation": {
+            "subcmd": parsed["subcmd"],
+            "profile": parsed["profile"],
+            "target": parsed["target"],
+            "features": parsed["features"],
+            "all_features": parsed["all_features"],
+            "no_default_features": parsed["no_default_features"],
+            "all_targets": parsed["all_targets"],
+            "locked": parsed["locked"],
+            "frozen": parsed["frozen"],
+            "offline": parsed["offline"],
+            "extra_configs": extra_configs,
+        },
+        "env": _collect_relevant_env(
+            env,
+            nsh_root=nsh_resolved,
+            active_profiles=active_profiles,
+            known_profiles=known_profiles,
+            stat_tracker=stat_tracker,
+        ),
+        "cargo_configs": cargo_configs,
+        "native_trees": native_trees,
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return _sha256_bytes(canonical), tuple(sorted(set(stat_tracker)))
+
+
+def _verify_ext_check_entry(entry: Path, digest: str, parsed: dict) -> bool:
+    if entry.is_symlink() or not entry.is_dir():
+        return False
+    ready_path = entry / ".ready.json"
+    if ready_path.is_symlink() or not ready_path.is_file():
+        return False
+    try:
+        ready = json.loads(ready_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (
+        isinstance(ready, dict)
+        and ready.get("schema") == CACHE_SCHEMA_VERSION
+        and ready.get("kind") == EXT_CHECK_CACHE_BUCKET
+        and ready.get("digest") == digest
+        and ready.get("profile") == parsed["profile"]
+        and ready.get("target") == parsed["target"]
+        and ready.get("all_targets") is parsed["all_targets"]
+        and ready.get("passed") is True
+    )
+
+
+def _publish_ext_check_entry(pkg_dir: Path, digest: str, parsed: dict) -> None:
+    stage = Path(tempfile.mkdtemp(prefix=f".building-{os.getpid()}-", dir=pkg_dir))
+    try:
+        ready = {
+            "schema": CACHE_SCHEMA_VERSION,
+            "kind": EXT_CHECK_CACHE_BUCKET,
+            "digest": digest,
+            "profile": parsed["profile"],
+            "target": parsed["target"],
+            "all_targets": parsed["all_targets"],
+            "passed": True,
+        }
+        (stage / ".ready.json").write_text(
+            json.dumps(ready, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        entry = pkg_dir / digest
+        if entry.exists() or entry.is_symlink():
+            _discard_dir(entry)
+        os.rename(stage, entry)
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage, ignore_errors=True)
+
+
+def run_cached_ext_check(
+    *,
+    nsh_root: Path,
+    args: list[str],
+    manifest: Path,
+    env: Mapping[str, str],
+) -> int | None:
+    """Content-addressed fail-closed cache for `cargo check` on ext/areal-nsh-native."""
+    if not cache_enabled(env):
+        return None
+    parsed = parse_ext_invocation(args, manifest)
+    if parsed is None or parsed["subcmd"] != "check":
+        return None
+    cwd = Path.cwd().resolve()
+    try:
+        digest, _ = _compute_ext_cache_state(
+            nsh_root=nsh_root, manifest=manifest, parsed=parsed, env=env, cwd=cwd
+        )
+    except UnsafeInputError as exc:
+        print(f"[nsh-test-cache] bypassing ext check cache ({exc})", file=sys.stderr)
+        return None
+
+    cache_root = default_cache_dir(env)
+    pkg_dir = cache_root / EXT_CHECK_CACHE_BUCKET
+    entry = pkg_dir / digest
+    retention = keep_generations(env)
+
+    with _key_flock(pkg_dir, digest):
+        if entry.exists() or entry.is_symlink():
+            if _verify_ext_check_entry(entry, digest, parsed):
+                _touch_and_prune(pkg_dir, digest, keep=retention)
+                return 0
+            _discard_dir(entry)
+
+    with acquire_target_build_lock(nsh_root, env):
+        try:
+            recheck_digest, _ = _compute_ext_cache_state(
+                nsh_root=nsh_root, manifest=manifest, parsed=parsed, env=env, cwd=cwd
+            )
+        except UnsafeInputError:
+            return None
+        recheck_entry = pkg_dir / recheck_digest
+        with _key_flock(pkg_dir, recheck_digest):
+            if recheck_entry.exists() or recheck_entry.is_symlink():
+                if _verify_ext_check_entry(recheck_entry, recheck_digest, parsed):
+                    _touch_and_prune(pkg_dir, recheck_digest, keep=retention)
                     return 0
+                _discard_dir(recheck_entry)
+
+        with acquire_local_cargo_slot(nsh_root, env):
+            try:
+                digest, pre_snapshot = _compute_ext_cache_state(
+                    nsh_root=nsh_root, manifest=manifest, parsed=parsed, env=env, cwd=cwd
+                )
+            except UnsafeInputError:
+                return None
+            entry = pkg_dir / digest
+            with _key_flock(pkg_dir, digest):
+                if entry.exists() or entry.is_symlink():
+                    if _verify_ext_check_entry(entry, digest, parsed):
+                        _touch_and_prune(pkg_dir, digest, keep=retention)
+                        return 0
+                    _discard_dir(entry)
+
+                build_env = prepare_miss_build_env(env, nsh_root)
+                result = sp.run(["cargo", *args], env=build_env)
+                if result.returncode != 0:
+                    return result.returncode
+
+                try:
+                    post_digest, post_snapshot = _compute_ext_cache_state(
+                        nsh_root=nsh_root, manifest=manifest, parsed=parsed, env=env, cwd=cwd
+                    )
+                    if post_digest == digest and post_snapshot == pre_snapshot:
+                        _publish_ext_check_entry(pkg_dir, digest, parsed)
+                        _touch_and_prune(pkg_dir, digest, keep=retention)
+                except UnsafeInputError:
+                    pass
+                return 0
+
+
+def _verify_ext_test_entry(entry: Path, digest: str, parsed: dict) -> list[Path] | None:
+    if entry.is_symlink() or not entry.is_dir():
+        return None
+    ready_path = entry / ".ready.json"
+    if ready_path.is_symlink() or not ready_path.is_file():
+        return None
+    try:
+        ready = json.loads(ready_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (
+        not isinstance(ready, dict)
+        or ready.get("schema") != CACHE_SCHEMA_VERSION
+        or ready.get("kind") != EXT_TEST_CACHE_BUCKET
+        or ready.get("digest") != digest
+        or ready.get("profile") != parsed["profile"]
+        or ready.get("target") != parsed["target"]
+    ):
+        return None
+    binaries = ready.get("executables")
+    if not isinstance(binaries, list) or not binaries:
+        return None
+    payload = entry / "payload"
+    if payload.is_symlink() or not payload.is_dir():
+        return None
+    verified: list[Path] = []
+    for item in binaries:
+        if not isinstance(item, dict):
+            return None
+        name = item.get("name")
+        sha = item.get("sha256")
+        size = item.get("size")
+        if (
+            not isinstance(name, str)
+            or not name
+            or "/" in name
+            or "\\" in name
+            or name in (".", "..")
+            or not isinstance(sha, str)
+            or not HEX64_RE.fullmatch(sha)
+            or not isinstance(size, int)
+            or size <= 0
+        ):
+            return None
+        bpath = payload / name
+        if bpath.is_symlink() or not bpath.is_file():
+            return None
+        st = bpath.lstat()
+        if st.st_size != size or not (st.st_mode & 0o111):
+            return None
+        if _sha256_file(bpath) != sha:
+            return None
+        verified.append(bpath)
+    return verified
+
+
+def _publish_ext_test_entry(
+    pkg_dir: Path, digest: str, parsed: dict, executables: list[tuple[str, Path]]
+) -> list[Path]:
+    stage = Path(tempfile.mkdtemp(prefix=f".building-{os.getpid()}-", dir=pkg_dir))
+    try:
+        payload = stage / "payload"
+        payload.mkdir(mode=0o700)
+        rows: list[dict] = []
+        for idx, (label, exe_path) in enumerate(executables):
+            safe_label = re.sub(r"[^A-Za-z0-9_.-]+", "_", label) or f"test-{idx}"
+            staged_name = f"{idx:02d}-{safe_label}"
+            exe_sha = _sha256_file(exe_path)
+            exe_st = exe_path.lstat()
+            staged_exe = payload / staged_name
+            _copy_apfs(exe_path, staged_exe)
+            os.chmod(staged_exe, stat.S_IMODE(exe_st.st_mode) | 0o111)
+            if _sha256_file(staged_exe) != exe_sha:
+                raise RuntimeError(f"staged ext test binary SHA-256 mismatch: {staged_name}")
+            rows.append(
+                {
+                    "name": staged_name,
+                    "label": label,
+                    "sha256": exe_sha,
+                    "size": exe_st.st_size,
+                    "mode": stat.S_IMODE(exe_st.st_mode),
+                }
+            )
+        ready = {
+            "schema": CACHE_SCHEMA_VERSION,
+            "kind": EXT_TEST_CACHE_BUCKET,
+            "digest": digest,
+            "profile": parsed["profile"],
+            "target": parsed["target"],
+            "executables": rows,
+        }
+        (stage / ".ready.json").write_text(
+            json.dumps(ready, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        entry = pkg_dir / digest
+        if entry.exists() or entry.is_symlink():
+            _discard_dir(entry)
+        os.rename(stage, entry)
+        return [entry / "payload" / row["name"] for row in rows]
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage, ignore_errors=True)
+
+
+def _runner_env_key(parsed_target: str, env: Mapping[str, str]) -> str | None:
+    triple = (parsed_target or env.get("CARGO_BUILD_TARGET") or "").strip()
+    if not triple and sys.platform == "darwin" and platform.machine() == "arm64":
+        triple = "aarch64-apple-darwin"
+    if not triple:
+        return None
+    return f"CARGO_TARGET_{triple.upper().replace('-', '_')}_RUNNER"
+
+
+def _execute_ext_test_binaries(
+    binaries: list[Path], *, cwd: Path, parsed_target: str, env: Mapping[str, str]
+) -> int:
+    runner_key = _runner_env_key(parsed_target, env)
+    runner_raw = (env.get(runner_key) or "").strip() if runner_key else ""
+    runner = (
+        runner_raw
+        if (runner_raw and os.path.isfile(runner_raw) and os.access(runner_raw, os.X_OK))
+        else ""
+    )
+    run_env = dict(env)
+    run_env.setdefault("CARGO_MANIFEST_DIR", str(cwd))
+    run_env.setdefault("CARGO_PKG_NAME", "areal-nsh-native")
+    for binary in binaries:
+        cmd = [runner, str(binary)] if runner else [str(binary)]
+        res = sp.run(cmd, cwd=cwd, env=run_env)
+        if res.returncode != 0:
+            return res.returncode
+    return 0
+
+
+def run_cached_ext_test(
+    *,
+    nsh_root: Path,
+    args: list[str],
+    manifest: Path,
+    identity: str | None,
+    env: Mapping[str, str],
+) -> int | None:
+    """Cache compiled test binaries for ext/areal-nsh-native and ALWAYS execute them (zero coverage loss)."""
+    if not cache_enabled(env):
+        return None
+    parsed = parse_ext_invocation(args, manifest)
+    if parsed is None or parsed["subcmd"] != "test":
+        return None
+    ext_dir = manifest.resolve().parent
+    if _ext_has_doctests(ext_dir):
+        return None
+    cwd = Path.cwd().resolve()
+    try:
+        digest, _ = _compute_ext_cache_state(
+            nsh_root=nsh_root, manifest=manifest, parsed=parsed, env=env, cwd=cwd
+        )
+    except UnsafeInputError as exc:
+        print(f"[nsh-test-cache] bypassing ext test cache ({exc})", file=sys.stderr)
+        return None
+
+    cache_root = default_cache_dir(env)
+    pkg_dir = cache_root / EXT_TEST_CACHE_BUCKET
+    entry = pkg_dir / digest
+    retention = keep_generations(env)
+
+    # Phase 1: Cache HIT -> verify & execute cached test binaries immediately (no build slot needed).
+    hit_binaries: list[Path] | None = None
+    with _key_flock(pkg_dir, digest):
+        if entry.exists() or entry.is_symlink():
+            verified = _verify_ext_test_entry(entry, digest, parsed)
+            if verified is not None:
+                _touch_and_prune(pkg_dir, digest, keep=retention)
+                hit_binaries = verified
+            else:
+                _discard_dir(entry)
+    if hit_binaries is not None:
+        return _execute_ext_test_binaries(
+            hit_binaries, cwd=ext_dir, parsed_target=parsed["target"], env=env
+        )
+
+    # Phase 2: Cache MISS -> compile via `cargo test --no-run` under TargetDir -> Slot -> Key,
+    # publish verified test binaries, then execute them.
+    compiled_to_run: list[Path] | None = None
+    with acquire_target_build_lock(nsh_root, env):
+        if _ext_has_doctests(ext_dir):
+            return None
+        try:
+            recheck_digest, _ = _compute_ext_cache_state(
+                nsh_root=nsh_root, manifest=manifest, parsed=parsed, env=env, cwd=cwd
+            )
+        except UnsafeInputError:
+            return None
+        recheck_entry = pkg_dir / recheck_digest
+        with _key_flock(pkg_dir, recheck_digest):
+            if recheck_entry.exists() or recheck_entry.is_symlink():
+                verified = _verify_ext_test_entry(recheck_entry, recheck_digest, parsed)
+                if verified is not None:
+                    _touch_and_prune(pkg_dir, recheck_digest, keep=retention)
+                    compiled_to_run = verified
+                else:
+                    _discard_dir(recheck_entry)
+        if compiled_to_run is not None:
+            return _execute_ext_test_binaries(
+                compiled_to_run, cwd=ext_dir, parsed_target=parsed["target"], env=env
+            )
+
+        with acquire_local_cargo_slot(nsh_root, env):
+            if _ext_has_doctests(ext_dir):
+                return None
+            try:
+                digest, pre_snapshot = _compute_ext_cache_state(
+                    nsh_root=nsh_root, manifest=manifest, parsed=parsed, env=env, cwd=cwd
+                )
+            except UnsafeInputError:
+                return None
+            entry = pkg_dir / digest
+            with _key_flock(pkg_dir, digest):
+                if entry.exists() or entry.is_symlink():
+                    verified = _verify_ext_test_entry(entry, digest, parsed)
+                    if verified is not None:
+                        _touch_and_prune(pkg_dir, digest, keep=retention)
+                        compiled_to_run = verified
+                    else:
+                        _discard_dir(entry)
+                if compiled_to_run is None:
+                    build_args = [
+                        "test",
+                        "--no-run",
+                        "--message-format=json-render-diagnostics",
+                        *args[1:],
+                    ]
+                    build_env = prepare_miss_build_env(env, nsh_root)
+                    result = sp.run(["cargo", *build_args], env=build_env, stdout=sp.PIPE)
+                    if result.returncode != 0:
+                        return result.returncode
+                    messages = [
+                        json.loads(line)
+                        for line in result.stdout.splitlines()
+                        if line.startswith(b"{")
+                    ]
+                    exes: list[tuple[str, Path]] = []
+                    seen_exes: set[Path] = set()
+                    for m in messages:
+                        if (
+                            m.get("reason") == "compiler-artifact"
+                            and m.get("profile", {}).get("test") is True
+                            and m.get("executable")
+                        ):
+                            epath = Path(m["executable"]).resolve()
+                            if (
+                                epath.is_file()
+                                and not epath.is_symlink()
+                                and epath not in seen_exes
+                            ):
+                                seen_exes.add(epath)
+                                tname = str(m.get("target", {}).get("name") or epath.name)
+                                exes.append((tname, epath))
+                    if not exes:
+                        return None
+                    exes.sort(key=lambda pair: (pair[0], pair[1].name))
+                    for _, epath in exes:
+                        _codesign_if_needed(epath, identity)
+
+                    stable = False
+                    try:
+                        post_digest, post_snapshot = _compute_ext_cache_state(
+                            nsh_root=nsh_root, manifest=manifest, parsed=parsed, env=env, cwd=cwd
+                        )
+                        if post_digest == digest and post_snapshot == pre_snapshot:
+                            stable = True
+                    except UnsafeInputError:
+                        pass
+
+                    if stable:
+                        compiled_to_run = _publish_ext_test_entry(pkg_dir, digest, parsed, exes)
+                        _touch_and_prune(pkg_dir, digest, keep=retention)
+                    else:
+                        compiled_to_run = [epath for _, epath in exes]
+
+    assert compiled_to_run is not None
+    return _execute_ext_test_binaries(
+        compiled_to_run, cwd=ext_dir, parsed_target=parsed["target"], env=env
+    )

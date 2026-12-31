@@ -14,6 +14,43 @@ def option(key, default=None):
 
 
 manifest = Path(option("--manifest-path", ".")).resolve()
+ext_manifest = (root / "ext/areal-nsh-native/Cargo.toml").resolve()
+if manifest == ext_manifest and args[:1] in (["check"], ["test"]):
+    import subprocess as sp
+
+    os.environ.pop("CARGO", None)
+    from nsh_test_cache import (
+        acquire_local_cargo_slot,
+        acquire_target_build_lock,
+        enforce_shared_target_dir,
+        prepare_miss_build_env,
+        run_cached_ext_check,
+        run_cached_ext_test,
+    )
+
+    enforce_shared_target_dir(os.environ)
+    if args[:1] == ["check"]:
+        cached_rc = run_cached_ext_check(
+            nsh_root=root,
+            args=args,
+            manifest=manifest,
+            env=os.environ,
+        )
+    else:
+        cached_rc = run_cached_ext_test(
+            nsh_root=root,
+            args=args,
+            manifest=manifest,
+            identity=os.getenv("NSH_HELPER_IDENTITY"),
+            env=os.environ,
+        )
+    if cached_rc is not None:
+        sys.exit(cached_rc)
+    with acquire_target_build_lock(root, os.environ):
+        with acquire_local_cargo_slot(root, os.environ):
+            build_env = prepare_miss_build_env(os.environ, root)
+            sys.exit(sp.run(["cargo", *args], env=build_env).returncode)
+
 if manifest not in [root / ".nsh" / ws / "Cargo.toml" for ws in ("rust", "rust-describe")]:
     os.environ.pop("CARGO", None)
     os.execvp("cargo", ["cargo", *args])
