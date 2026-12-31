@@ -90,7 +90,7 @@ pub(super) fn owners(home: &Path, logical_id: &str) -> Result<Vec<Value>> {
 }
 
 /// 只读旧生命周期记录，UNKNOWN 不触发重放。
-fn file_operations(home: &Path) -> Result<Vec<Value>> {
+fn file_operations(home: &Path, known: &BTreeSet<String>) -> Result<Vec<Value>> {
     let directory = home.join("worktree-requests");
     if directory.try_exists()? {
         ensure!(
@@ -110,7 +110,7 @@ fn file_operations(home: &Path) -> Result<Vec<Value>> {
         let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".json")) else {
             continue;
         };
-        if uuid::Uuid::parse_str(id).is_err() {
+        if known.contains(id) || uuid::Uuid::parse_str(id).is_err() {
             continue;
         }
         let bytes = storage::read_bytes(&entry.path())?.context("worktree record disappeared")?;
@@ -744,6 +744,7 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, mut params: Value) -> Re
             isolation.check(logical)?;
             let id = required(&params, "requestId")?;
             let Some(mut value) = db::lookup(&host.home, &home, id, logical)? else {
+                ensure!(!db::request_exists(&host.home, &home, id)?, "FORBIDDEN");
                 return Ok(json!({"state":"missing"}));
             };
             ensure!(isolation.allows(&value), "RESOURCE_UNAVAILABLE");
@@ -1217,6 +1218,7 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
                 info["removing"]=json!(id);
                 value["engineReceipt"]=info.clone();
                 persist_and_notify(host,&home,&mut value)?;
+                params.as_object_mut().unwrap().remove("sourceId");
                 params["worktreeRequestId"]=json!(engine_id);
                 params["legacyOperation"] = value.clone();
                 dispatched = true;
@@ -1709,11 +1711,12 @@ async fn register_target(
         required(&value["record"], "cwd").or_else(|_| required(&value["record"], "directory"))?,
     )
     .canonicalize()?;
-    let _tree = host
-        .gateway
-        .workbench
-        .workspace_ops
-        .claim_tree(Path::new(required(&value["record"], "directory")?))?;
+    let _tree = host.gateway.workbench.workspace_ops.claim_tree(
+        value["record"]["directory"]
+            .as_str()
+            .map(Path::new)
+            .unwrap_or(&root),
+    )?;
     ensure!(
         value["deleted"] != true
             && !matches!(
@@ -2530,7 +2533,8 @@ pub(super) async fn register_test_worktree(
     };
     let (digest, _) = host.accepted(&input.request_id, "project.ensure", &input, &project)?;
     host.finish_mutation(&input.request_id, &digest, Ok(json!({})))?;
-    let mut value = json!({"requestId":id,"record":{"directory":root}});
+    let mut value =
+        json!({"requestId":id,"projectId":logical,"state":"created","record":{"directory":root}});
     let err = register_target(host, source, logical, &home, &mut value, &id)
         .await
         .unwrap_err();

@@ -42,6 +42,11 @@ fn import(db: &mut Connection, home: &Path, scope: &str, rows: Vec<Value>) -> Re
         .with_context(|| format!("import worktrees from {}", home.display()))
 }
 
+pub(super) fn request_exists(root: &Path, home: &Path, id: &str) -> Result<bool> {
+    Ok(open(root)?.query_row("SELECT EXISTS(SELECT 1 FROM worktree_requests WHERE source_scope_key=? AND external_request_id=?)",
+        params![scope(home)?,uuid::Uuid::parse_str(id)?.to_string()],|r|r.get(0))?)
+}
+
 pub(super) fn lookup(root: &Path, home: &Path, id: &str, logical: &str) -> Result<Option<Value>> {
     let id = uuid::Uuid::parse_str(id)?.to_string();
     let mut db = open(root)?;
@@ -49,6 +54,7 @@ pub(super) fn lookup(root: &Path, home: &Path, id: &str, logical: &str) -> Resul
     if let Some(row) = load(&db, &key, &id, logical)? {
         return Ok(Some(row));
     }
+    if db.query_row("SELECT EXISTS(SELECT 1 FROM worktree_requests WHERE source_scope_key=? AND external_request_id=? AND engine_receipt_json IS NULL)",params![key,id],|r|r.get::<_,bool>(0))?{return Ok(None)}
     let dir = home.join("worktree-requests");
     if !dir.try_exists()? {
         return Ok(None);
@@ -74,7 +80,11 @@ pub(crate) fn record(root: &Path, home: &Path, id: &str, logical: &str) -> Resul
 pub(crate) fn operations(root: &Path, home: &Path) -> Result<Vec<Value>> {
     let mut db = open(root)?;
     let key = scope(home)?;
-    import(&mut db, home, &key, file_operations(home)?)?;
+    if home.join("worktree-requests").try_exists()? {
+        let known=db.prepare("SELECT external_request_id FROM worktree_requests WHERE source_scope_key=? AND engine_receipt_json IS NULL")?
+          .query_map([&key],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<BTreeSet<_>>>()?;
+        import(&mut db, home, &key, file_operations(home, &known)?)?;
+    }
     let mut statement=db.prepare("SELECT result_json FROM worktree_requests WHERE source_scope_key=? ORDER BY external_request_id,logical_project_id")?;
     statement
         .query_map([key], |r| r.get::<_, String>(0))?
