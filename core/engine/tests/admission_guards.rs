@@ -252,7 +252,7 @@ fn task_fixture(thread: &str, statuses: &[&str], workers: serde_json::Value) -> 
 }
 fn write_tasks(root: &std::path::Path, value: &serde_json::Value) {
     std::fs::create_dir_all(root.join("desktop")).unwrap();
-    crate::ledger_fixture::write(root, "head", serde_json::to_vec(value).unwrap()).unwrap();
+    ledger_fixture::write(root, "head", serde_json::to_vec(value).unwrap()).unwrap();
 }
 #[tokio::test]
 async fn pause_targets_current_run_but_accepted_replay_survives_new_run_and_restart() {
@@ -306,13 +306,13 @@ async fn pause_targets_current_run_but_accepted_replay_survives_new_run_and_rest
     drop(engine);
 
     let mut persisted: serde_json::Value =
-        serde_json::from_slice(&crate::ledger_fixture::read(root.path(), "head").unwrap()).unwrap();
+        serde_json::from_slice(&ledger_fixture::read(root.path(), "head").unwrap()).unwrap();
     assert_eq!(persisted["version"], 6);
     let task_key = format!("{:x}", Sha256::digest(b"task"));
     let head = &mut persisted["tasks"][task_key];
 
     let mut task: serde_json::Value = serde_json::from_slice(
-        &crate::ledger_fixture::read(root.path(), head["body"].as_str().unwrap()).unwrap(),
+        &ledger_fixture::read(root.path(), head["body"].as_str().unwrap()).unwrap(),
     )
     .unwrap();
     task["revision"] = json!(20);
@@ -322,7 +322,7 @@ async fn pause_targets_current_run_but_accepted_replay_survives_new_run_and_rest
     let bytes = serde_json::to_vec(&task).unwrap();
     let digest = format!("{:x}", Sha256::digest(&bytes));
     // 只发布新不可变叶；保留根中的原始回执索引，验证跨新 Run 的受理重放。
-    crate::ledger_fixture::write(root.path(), &digest, &bytes).unwrap();
+    ledger_fixture::write(root.path(), &digest, &bytes).unwrap();
     head["body"] = json!(digest);
     head["hot_bytes"] = json!(bytes.len());
     head["settlement_limit"] = json!(
@@ -681,4 +681,27 @@ async fn guarded_interrupt_rejects_task_reservation_before_queue_mutation() {
         .is_err()
     );
     engine.shutdown().await;
+}
+
+mod ledger_fixture {
+    use rusqlite::{Connection, params};
+    use std::{os::unix::ffi::OsStrExt, path::Path};
+    pub fn write(root: &Path, key: &str, bytes: impl AsRef<[u8]>) -> anyhow::Result<()> {
+        std::fs::create_dir_all(root.join("host"))?;
+        let db = Connection::open(root.join("host/host.db"))?;
+        db.execute_batch("PRAGMA application_id=0x41524C48;PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;
+        CREATE TABLE IF NOT EXISTS task_ledger(project BLOB NOT NULL,digest TEXT NOT NULL,payload BLOB NOT NULL,created INTEGER DEFAULT(unixepoch()),PRIMARY KEY(project,digest)) WITHOUT ROWID;")?;
+        db.execute(
+            "INSERT OR REPLACE INTO task_ledger(project,digest,payload) VALUES(?,?,?)",
+            params![root.as_os_str().as_bytes(), key, bytes.as_ref()],
+        )?;
+        Ok(())
+    }
+    pub fn read(root: &Path, key: &str) -> anyhow::Result<Vec<u8>> {
+        Ok(Connection::open(root.join("host/host.db"))?.query_row(
+            "SELECT payload FROM task_ledger WHERE project=? AND digest=?",
+            params![root.as_os_str().as_bytes(), key],
+            |row| row.get(0),
+        )?)
+    }
 }

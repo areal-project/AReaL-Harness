@@ -67,7 +67,8 @@ async fn project_registration_is_idempotent_and_rejects_duplicate_data_dir_befor
     let other = host.home.join("other/workspace");
     storage::private_dir(&other).unwrap();
     let path = host.record_path(&registration.project_id);
-    let original = std::fs::read(&path).unwrap();
+    let original: Value = crate::records::read(&path).unwrap();
+    assert!(!path.exists());
     for (workspace, same) in [(alias, true), (other, false)] {
         let result = host
             .register(Register {
@@ -90,7 +91,7 @@ async fn project_registration_is_idempotent_and_rejects_duplicate_data_dir_befor
             );
             assert!(!registration.data_dir.exists());
         }
-        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert_eq!(crate::records::read::<Value>(&path).unwrap(), original);
     }
 
     // 两个客户端登记不能共享同一个 dataDir 却使用不同 canonical projectId。
@@ -250,7 +251,11 @@ async fn project_registration_rejects_cli_gui_alias_collision_in_either_order() 
             assert_eq!(receipt["state"], "blocked");
             assert_eq!(receipt["error"]["code"], "aliasConflict");
         }
-        assert!(!host.record_path(&second.project_id).exists());
+        assert!(
+            crate::records::modified(&host.record_path(&second.project_id))
+                .unwrap()
+                .is_none()
+        );
         assert!(!second.data_dir.exists());
         assert!(!host.home.join("workspaces").exists());
         assert_eq!(host.registrations(), vec![first]);
@@ -354,7 +359,12 @@ async fn project_registration_competing_binds_leave_only_the_winners_mapping() {
             storage::digest(base.join(project).as_os_str().as_encoded_bytes())
         ));
         let receipt = host.receipt(&id).unwrap().unwrap().receipt;
-        assert_eq!(host.record_path(project).exists(), result.is_ok());
+        assert_eq!(
+            crate::records::modified(&host.record_path(project))
+                .unwrap()
+                .is_some(),
+            result.is_ok()
+        );
         if let Err(err) = result {
             assert_eq!(
                 err.downcast_ref::<wire::Error>().unwrap().code,
@@ -850,7 +860,7 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
         core.join(&alias).join("scratch").to_str().unwrap()
     );
     let persisted: ProjectRegistration =
-        storage::read(&host.record_path(&gui_registration.project_id)).unwrap();
+        crate::records::read(&host.record_path(&gui_registration.project_id)).unwrap();
     let restarted = crate::workbench_owner::WorkbenchOwner::new(&home).unwrap();
     let restarted_view = restarted
         .source(
