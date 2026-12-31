@@ -550,7 +550,7 @@ test("loopback serves a complete response after keep-alive idle time", async (t)
 
 test("project Core restart revokes the old lease and admits the successor", async (t) => {
   const { projectCoreRestart } = require("./support/lifecycle-fault-matrix.mts");
-  const { connect } = await import("../../../scripts/core-ws-client.mjs");
+  const { connectProject } = await import("../../../scripts/core-ws-client.mjs");
   const { home } = await fixture(t);
   const client = new HostClient({ nativeDesktop: true });
   const workspace = join(home, "workspace");
@@ -568,7 +568,7 @@ test("project Core restart revokes the old lease and admits the successor", asyn
     let service = (await client.ensureProject(randomUUID(), projectId)).service;
     await projectCoreRestart(
       async () => {
-        const session = await connect(service.endpoint, service.authFile);
+        const session = await connectProject(home, { projectId, service });
         sessions.set(session.socket, session);
         return { projectId, generation: service.generation, lease: session.socket };
       },

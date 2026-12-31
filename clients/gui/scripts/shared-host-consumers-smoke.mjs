@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { connect } from "../../../scripts/core-ws-client.mjs";
+import { connectProject } from "../../../scripts/core-ws-client.mjs";
 import { respondToSessionName } from "../../../scripts/model-fixture.mjs";
 import { stopAndAssertFixtureHost } from "./application-cleanup.mjs";
 
@@ -170,7 +170,7 @@ try {
     cliConfig,
   );
 
-  core = await connect(guiStarted.service.endpoint, guiStarted.service.authFile);
+  core = await connectProject(home, { projectId: gui.projectId, service: guiStarted.service });
   const { thread } = await core.call("areal/thread/start", {
     requestId: randomUUID(),
     cwd: guiWorkspace,

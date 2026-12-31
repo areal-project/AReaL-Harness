@@ -48,8 +48,8 @@ test("real Core observation reads the created thread", { timeout: 120000 }, asyn
         )
       ).stdout,
     );
-    const { connect } = await import("../../../../scripts/core-ws-client.mjs");
-    client = await connect(service.endpoint, service.authFile);
+    const { connectProject } = await import("../../../../scripts/core-ws-client.mjs");
+    client = await connectProject(env.AREAL_HARNESS_SERVICE_HOME, { service });
     const { thread } = await client.call("areal/thread/start", {
       requestId: randomUUID(),
       cwd: workspace,

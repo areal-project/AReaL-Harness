@@ -177,6 +177,7 @@ pub async fn diagnose_with_binding(args: ConfigCli, check: BindingCheck) -> Resu
 
 #[derive(Parser, Default)]
 #[command(version, about = "AReaL-Harness Core app-server")]
+#[command(group(clap::ArgGroup::new("execution").args(["runtime", "runtime_stdio"]).multiple(false)))]
 pub struct Args {
     #[command(flatten)]
     config: ConfigArgs,
@@ -194,23 +195,31 @@ pub struct Args {
     pub ready_metadata_file: Option<PathBuf>,
     #[arg(skip)]
     pub embedded: Option<Embedded>,
-    #[arg(long, hide = true)]
-    service_info: Option<PathBuf>,
     #[arg(skip)]
     pub client: Option<Arc<areal_runtime_client::Client>>,
+    #[arg(long, hide = true, requires = "runtime_stdio")]
+    service_info: Option<PathBuf>,
+    /// 启动器死亡时通过 EOF 关闭 Core，避免 SIGKILL 留下孤儿服务。
+    #[arg(long, hide = true, requires = "runtime_stdio")]
+    supervisor_fd: Option<i32>,
     /// Enable tools with this trusted Runtime binary over private pipes.
     #[arg(long, requires = "workspace")]
     runtime: Option<PathBuf>,
-    #[arg(skip)]
+    /// Use a Runtime created by the trusted launcher over inherited stdin/stdout.
+    #[arg(long, requires = "workspace")]
+    runtime_stdio: bool,
+    /// 普通命令工具的墙钟上限；桌面进程使用 Runtime 根 Scope 的额度。
+    #[arg(long, requires = "runtime_stdio")]
     pub command_timeout_ms: Option<u64>,
-    #[arg(long, requires = "runtime")]
+    #[arg(long, requires = "execution")]
     pub workspace: Option<PathBuf>,
-    #[arg(skip)]
+    /// Scratch already granted by the trusted Runtime launcher.
+    #[arg(long, requires = "runtime_stdio")]
     pub command_scratch: Option<PathBuf>,
     #[arg(long, requires = "runtime")]
     file_helper: Option<PathBuf>,
     /// Trusted deployment grant. Model/client arguments cannot enable writes.
-    #[arg(long, requires = "runtime")]
+    #[arg(long, requires = "execution")]
     pub allow_write: bool,
     /// Trusted write ownership, final checks, and shared worker limits (JSON).
     #[arg(long, requires = "allow_write")]
@@ -394,6 +403,7 @@ async fn run_configured(
     if let Some(command) = diagnostic {
         anyhow::ensure!(
             args.runtime.is_none()
+                && !args.runtime_stdio
                 && args.client.is_none()
                 && args.workspace.is_none()
                 && !args.allow_write
@@ -478,6 +488,22 @@ async fn run_configured(
         "Core startup configuration"
     );
     let stopping = tokio_util::sync::CancellationToken::new();
+    #[cfg(unix)]
+    let supervisor_task = if let Some(fd) = args.supervisor_fd {
+        use std::os::fd::{FromRawFd, OwnedFd};
+        use tokio::io::AsyncReadExt;
+        anyhow::ensure!(fd >= 3, "invalid supervisor descriptor");
+        let mut pipe =
+            tokio::net::unix::pipe::Receiver::from_owned_fd(unsafe { OwnedFd::from_raw_fd(fd) })?;
+        let stop = stopping.clone();
+        Some(tokio::spawn(async move {
+            let mut byte = [0u8; 1];
+            let _ = pipe.read(&mut byte).await;
+            stop.cancel();
+        }))
+    } else {
+        None
+    };
     let signal = stopping.clone();
     #[cfg(unix)]
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -533,6 +559,11 @@ async fn run_configured(
     let _ = diagnostics_task.await;
     signal_task.abort();
     let _ = signal_task.await;
+    #[cfg(unix)]
+    if let Some(task) = supervisor_task {
+        task.abort();
+        let _ = task.await;
+    }
     telemetry.shutdown();
     result
 }
@@ -609,6 +640,23 @@ async fn serve(
                 .await?,
             workspace,
         ))
+    } else if args.runtime_stdio {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsFd;
+            let read = tokio::net::unix::pipe::Receiver::from_owned_fd(
+                std::io::stdin().as_fd().try_clone_to_owned()?,
+            )?;
+            let write = tokio::net::unix::pipe::Sender::from_owned_fd(
+                std::io::stdout().as_fd().try_clone_to_owned()?,
+            )?;
+            Some((
+                areal_runtime_client::Client::connect(read, write).await?,
+                args.workspace.as_ref().unwrap().canonicalize()?,
+            ))
+        }
+        #[cfg(not(unix))]
+        anyhow::bail!("inherited Runtime pipes require Unix");
     } else {
         None
     };
