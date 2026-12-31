@@ -2686,6 +2686,10 @@ async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
     git(&["add", ".gitignore", ".worktreeinclude", "src/lib.rs"])?;
     git(&["commit", "-qm", "initial", "--allow-empty"])?;
     storage::private_dir(&host.home.join("host/projects"))?;
+    storage::write(
+        &host.home.join("host/identity.json"),
+        &host.identity.host_id,
+    )?;
     host.gateway.workbench.test_source("host");
     session_commands::ensure_project(host, "project").await?;
     let home = host.home.join("workbench/native");
@@ -2830,6 +2834,26 @@ async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
         [second],
         |r| r.get::<_, String>(0),
     )?);
+    let child = other["executionProjectId"].as_str().unwrap();
+    let mut library: Value = storage::read(&home.join("library.json"))?;
+    library["projects"][child]["navigationSummaries"] =
+        json!([{"id":other["threadId"],"desktop":{"archived":false}}]);
+    storage::write(&home.join("library.json"), &library)?;
+    let archived = async || -> Result<bool> {
+        let view = host.read_models.shell(host).await?;
+        let project = view
+            .projects
+            .iter()
+            .find(|p| p.project_id == child)
+            .context("missing execution project")?;
+        ensure!(project.worktree.is_some(), "missing checkout projection");
+        let crate::shell::Summaries::Cached { items } = &project.summaries else {
+            anyhow::bail!("missing cached summary")
+        };
+        ensure!(items.len() == 1 && items[0].id == other["threadId"]);
+        Ok(items[0].desktop.archived)
+    };
+    ensure!(!archived().await?);
     let oversized = dir.join("oversize");
     std::fs::write(&oversized, vec![b'x'; 2 * 1024 * 1024 + 1])?;
     let release = json!({"worktreeId":second,"confirmPermanentLoss":false});
@@ -2849,6 +2873,7 @@ async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
     std::fs::write(&oversized, "lossless")?;
     let removed = mutate("release", release).await?;
     ensure!(removed["status"] == "removed" && !dir.exists(), "{removed}");
+    ensure!(archived().await?);
     let snapshot = async |context: &DomainExecutionContext<'_>| {
         domain::query(context, "snapshots", &json!({"worktreeId":second}))
             .await
@@ -2895,5 +2920,18 @@ async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
         ensure!(!text.contains("big.bin") && !text.contains("original"));
         ensure!(text.contains(".env") == changed && text.contains("replaced") == changed);
     }
+    // Only the clean, archived checkout is eligible for the native cleanup pass.
+    let plain_child = plain["executionProjectId"].as_str().unwrap();
+    library["settings"]["worktrees"] = json!({"autoCleanup":true,"keepCount":1});
+    library["projects"][plain_child]["navigationSummaries"] =
+        json!([{"id":plain["threadId"],"desktop":{"archived":true}}]);
+    storage::write(&home.join("library.json"), &library)?;
+    worktree_catalog::auto_cleanup(host, "host").await?;
+    let state: String = db.query_row(
+        "SELECT lifecycle_state FROM worktrees WHERE execution_project_id=?",
+        [plain_child],
+        |r| r.get(0),
+    )?;
+    ensure!(state == "removed", "archived checkout was not cleaned up");
     Ok(())
 }
