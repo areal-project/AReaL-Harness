@@ -164,7 +164,8 @@ pub(super) fn verify(home: &Path, default: &Path) -> Result<Abandoned> {
     } else {
         ensure!(
             stop["state"] == "admissionUnknown"
-                && !exists(&crate::wire::operation_path(home, request))?,
+                && crate::records::optional::<Value>(&crate::wire::operation_path(home, request))?
+                    .is_none(),
             "unconfirmed abandoned stop"
         );
         ("admissionUnknown", "missingStopOperation", Vec::new())

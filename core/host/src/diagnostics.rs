@@ -597,10 +597,9 @@ fn inspect_update_state(home: &Path) -> &'static str {
         Some(Value::String(id)) if uuid::Uuid::parse_str(id).is_ok() => (id.as_str(), "apply"),
         Some(_) => return "unknown",
     };
-    let Ok(Some(op)) = read_bounded_private_json_optional::<Value>(
-        &crate::wire::operation_path(home, target_id),
-        MAX_PRIVATE_JSON_BYTES,
-    ) else {
+    let Ok(Some(op)) =
+        crate::records::optional::<Value>(&crate::wire::operation_path(home, target_id))
+    else {
         return "unknown";
     };
     if op["digest"].as_str().is_none_or(|d| d.is_empty())
