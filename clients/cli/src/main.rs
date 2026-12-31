@@ -86,7 +86,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// 前台启动 Core + Runtime；参数遵循嵌入式可信 launcher。
+    /// 前台启动独立 Core 端点，按需启动 Runtime。
     #[command(trailing_var_arg = true, disable_help_flag = true)]
     Serve {
         #[arg(allow_hyphen_values = true)]
@@ -110,15 +110,6 @@ enum Command {
     Workgroup {
         #[command(subcommand)]
         command: areal_server::workgroup::Command,
-    },
-    /// 本地服务内部宿主，由服务发现模块启动。
-    #[command(hide = true)]
-    ServiceHost,
-    /// 仅供可信本地入口使用的 Core/Runtime 进程宿主。
-    #[command(hide = true, trailing_var_arg = true, disable_help_flag = true)]
-    Launcher {
-        #[arg(allow_hyphen_values = true)]
-        args: Vec<std::ffi::OsString>,
     },
 }
 
@@ -368,13 +359,7 @@ async fn run_cli() {
             service_result(service::web(json).await);
             return;
         }
-        Some(Command::Serve { args }) => {
-            if let Err(error) = areal_service_host::launcher::run(args).await {
-                areal_service_host::launcher::write_stderr_line(&format!("AReaL: {error:#}"));
-                std::process::exit(1);
-            }
-            return;
-        }
+        Some(Command::Serve { args }) => areal_local_service::deployment::serve(args).await,
         Some(Command::AppServer(args)) => areal_server::run(*args).await,
         Some(Command::Config(args)) => {
             areal_server::diagnose_with_binding(*args, models::validate_binding).await
@@ -391,14 +376,6 @@ async fn run_cli() {
                 .expect("resolve executable path");
             let runtime_bin = areal_local_service::runtime_bin_dir(executable.parent().unwrap());
             areal_server::workgroup::run(command, runtime_bin).await
-        }
-        Some(Command::ServiceHost) => areal_service_host::run().await,
-        Some(Command::Launcher { args }) => {
-            if let Err(error) = areal_service_host::launcher::run(args).await {
-                areal_service_host::launcher::write_stderr_line(&format!("AReaL: {error:#}"));
-                std::process::exit(1);
-            }
-            return;
         }
     };
     if let Err(error) = result {
@@ -616,7 +593,6 @@ mod tests {
             "workgroup",
             "service",
             "web",
-            "service-host",
             "help",
         ] {
             assert!(is_subcommand(command.as_ref()));
@@ -624,6 +600,8 @@ mod tests {
                 assert!(MultitoolCli::try_parse_from(["areal", command, "-p"]).is_err());
             }
         }
+        assert!(!is_subcommand("service-host".as_ref()));
+        assert!(!is_subcommand("launcher".as_ref()));
         assert!(!is_subcommand("-p".as_ref()));
         for raw in [
             vec!["areal", "-p", "hello", "--output-format", "stream-json"],

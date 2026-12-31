@@ -191,7 +191,6 @@ dependencies = [
  "areal-plugins",
  "areal-protocol",
  "areal-server",
- "areal-service-host",
  "areal-trajectory",
  "areal-tui",
  "clap",
@@ -597,26 +596,6 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "url",
- "uuid",
-]
-
-[[package]]
-name = "areal-service-host"
-version = "0.1.45"
-dependencies = [
- "anyhow",
- "areal-local-service",
- "areal-protocol",
- "areal-runtime-host-tools",
- "clap",
- "fs2",
- "futures-util",
- "libc",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
  "uuid",
 ]
 
