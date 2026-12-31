@@ -7101,8 +7101,8 @@ class CiContracts(unittest.TestCase):
         self.assertNotIn("gui-linux-core-build", job_blocks)
 
         # 2. 唯一 Linux Core 生产者：ci.yml 中只有 linux-rust-build 产出 linux-core-build-${run_id}，
-        #    Verify 与 GUI 全部 Linux Core 消费者均复用同一产物并校验 linux_core_manifest_sha256。
-        self.assertEqual(ci_text.count("name: linux-core-build-${{ github.run_id }}"), 9)
+        #    Verify 与 GUI 全部 Linux Core 消费者（含 domain-relay-contracts）均复用同一产物并校验 linux_core_manifest_sha256。
+        self.assertEqual(ci_text.count("name: linux-core-build-${{ github.run_id }}"), 10)
         self.assertNotIn("linux-gui-core-build-", ci_text)
         producer = job_blocks["linux-rust-build"]
         self.assertIn(
@@ -7151,7 +7151,7 @@ class CiContracts(unittest.TestCase):
                     [gui_core_item],
                     pf_root / f"out-{verify_only_flag}",
                     runner=fake_runner,
-                    capability_probe=lambda *_: set(),
+                    capability_probe=lambda *_: set(gui_core_item["requires"]),
                     input_probe=lambda: gui_core_plan["source"]["inputHash"],
                     platform="linux",
                     core_cache_verify_only=verify_only_flag,
