@@ -897,9 +897,12 @@ async fn status_unlocked(root: &Path, id: &str) -> Result<Service> {
         }
     }
     if record.endpoint.starts_with("in-process://") {
-        if record.state == State::Ready
-            && crate::engine(&record).is_err()
-            && record.host_pid == std::process::id()
+        // Runtime inherits service.lock. After Host death it can outlive the
+        // Engine, but it cannot hold the Store lease or serve new requests.
+        if storage::store_available(&record.identity.data_dir)?
+            || (record.state == State::Ready
+                && record.host_pid == std::process::id()
+                && crate::engine(&record).is_err())
         {
             record.state = State::Unavailable;
         }
