@@ -387,6 +387,16 @@ fn runtime_env(
             command.env(name, value);
         }
     }
+    // Supervisor consumes these as deny roots, never as extension environment.
+    for name in [
+        "AREAL_HARNESS_HOME",
+        "AREAL_HARNESS_SERVICE_HOME",
+        "AREAL_CORE_HOME",
+    ] {
+        if let Some(value) = std::env::var_os(name).filter(|v| !v.is_empty()) {
+            command.env(name, value);
+        }
+    }
     // SSH agent 是宿主认证能力；只交给完整授权部署，Runtime 再按有效 Scope 收窄。
     // 不透传 token、私钥或 askpass 程序，也不把该能力放入普通工具链发现环境。
     if full_access {

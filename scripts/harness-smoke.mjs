@@ -35,6 +35,7 @@ await writeFile(join(workspace, "conflict-target"), "preserved");
 await writeFile(join(workspace, "check.sh"), "test 1 -eq 2\n");
 await writeFile(join(workspace, "AGENTS.md"), "Project rule: run check.sh after edits.\n");
 await writeFile(join(workspace, "tool-hooks.sh"), await readFile("tests/fixtures/tool-hooks.sh"));
+await writeFile(join(workspace, "mcp-server.py"), await readFile("tests/fixtures/mcp-server.py"));
 const extensionCommand = (mode) => ["/bin/sh", "./tool-hooks.sh", mode];
 await writeFile(
   join(root, "tools.json"),
@@ -74,8 +75,9 @@ await writeFile(
       fixture: {
         transport: {
           type: "stdio",
-          command: "python3",
-          args: [resolve("tests/fixtures/mcp-server.py"), join(root, "mcp-calls.jsonl")],
+          cwd: workspace,
+          command: "/usr/bin/python3",
+          args: ["-I", "-S", "mcp-server.py", "--stdio-audit"],
         },
         enabledTools: ["echo"],
         callTimeoutMs: 300,
@@ -650,7 +652,8 @@ async function completed(server, id) {
   throw Error("turn did not finish");
 }
 try {
-  server = await start();
+  // Keep the zero-process cleanup probe independent of the persistent MCP peer.
+  server = await start(["--no-deployment-mcp"]);
   const projectRule = "Project rule: run check.sh after edits.";
   await mkdir(join(workspace, "packages/app"), { recursive: true });
   await mkdir(join(workspace, "sibling"));
@@ -880,6 +883,12 @@ try {
   assert.deepEqual(cleanup.resources, []);
   assert.deepEqual(cleanup.unresolvedTools, []);
   console.log("PASS interrupt automatic wait, retain terminal receipt and confirm Runtime cleanup");
+  const commandStopped = once(server.child, "exit");
+  server.ws.close();
+  server.child.kill("SIGTERM");
+  assert.equal((await commandStopped)[0], 0);
+  server = await start();
+  assert.equal((await server.call("areal/server/status", {})).runtime.activeProcesses, 1);
   for (const action of [
     "echo",
     "echo-large",
@@ -975,10 +984,19 @@ try {
     else assert.equal(item.execution.hooks?.length ?? 0, 0);
     console.log(`PASS MCP tool/schema/hooks ${action}`);
   }
-  const mcpRecords = (await readFile(join(root, "mcp-calls.jsonl"), "utf8"))
-    .trim()
-    .split("\n")
-    .map(JSON.parse);
+  // Deployment MCP has no writable roots. Read its transcript over the same stdio connection.
+  const auditSession = (await server.call("thread/start", {})).thread.id;
+  await server.call("turn/start", {
+    threadId: auditSession,
+    input: [{ type: "text", text: "mcp:read-audit" }],
+  });
+  const auditTurn = (await completed(server, auditSession)).turns[0];
+  assert.equal(auditTurn.status, "completed", JSON.stringify(auditTurn));
+  const auditCall = auditTurn.items.find((item) => item.type === "dynamicToolCall");
+  const transcript = JSON.parse(auditCall.contentItems[0].text).contentItems[0].text;
+  const auditPath = join(workspace, "mcp-calls.jsonl");
+  await writeFile(auditPath, transcript);
+  const mcpRecords = (await readFile(auditPath, "utf8")).trim().split("\n").map(JSON.parse);
   assert.equal(
     mcpRecords.filter((r) => r.method === "tools/call").length,
     4,

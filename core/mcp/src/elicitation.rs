@@ -156,6 +156,7 @@ impl ElicitationBroker {
 }
 #[derive(Clone, Default)]
 pub struct ConnectionOptions {
+    pub stdio: Option<std::sync::Arc<dyn crate::StdioLauncher>>,
     pub credentials: BTreeMap<String, AuthorizedCredential>,
     pub elicitation: Option<ElicitationBroker>,
 }

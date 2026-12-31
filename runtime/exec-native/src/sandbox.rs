@@ -281,6 +281,7 @@ pub fn command(execution: &Execution, profile: Profile) -> Result<Vec<String>> {
         if profile == Profile::FullAccess
             && execution.scope_access == ScopeAccess::Unrestricted
             && execution.read_only_paths.is_empty()
+            && execution.control_mask.denied.is_empty()
         {
             return Ok(execution.argv.clone());
         }
@@ -289,6 +290,7 @@ pub fn command(execution: &Execution, profile: Profile) -> Result<Vec<String>> {
     if profile == Profile::FullAccess {
         if execution.scope_access == ScopeAccess::Unrestricted
             && execution.read_only_paths.is_empty()
+            && execution.control_mask.denied.is_empty()
         {
             return Ok(execution.argv.clone());
         }
@@ -399,6 +401,22 @@ pub fn command(execution: &Execution, profile: Profile) -> Result<Vec<String>> {
             "(allow file-read-metadata file-test-existence (regex (param \"METADATA\")))\n",
         );
     }
+    // Parameters are literal paths. A covering grant (including "/") cannot
+    // override the deny. Exceptions only subtract from it, never grant access.
+    for (i, root) in execution.control_mask.denied.iter().enumerate() {
+        command.push(format!("-DCONTROL{i}={}", absolute_utf8(root)?));
+        let mut filter = format!("(subpath (param \"CONTROL{i}\"))");
+        for (j, dir) in execution.control_mask.plugin_dirs.iter().enumerate() {
+            if dir.starts_with(root) {
+                command.push(format!("-DPLUGIN{j}={}", absolute_utf8(dir)?));
+                filter =
+                    format!("(require-all {filter} (require-not (subpath (param \"PLUGIN{j}\"))))");
+            }
+        }
+        policy.push_str(&format!(
+            "(deny file-read* file-write* process-exec file-map-executable {filter})\n"
+        ));
+    }
     command.extend(["-p".into(), policy]);
     // Stop sandbox-exec option parsing before the caller's executable, including
     // an executable name starting with '-'. No shell joins or fallback path.
@@ -431,10 +449,14 @@ fn linux_command(execution: &Execution) -> Result<Vec<String>> {
         "ALL",
         "--dev",
         "/dev",
+        "--clearenv",
     ]
     .into_iter()
     .map(str::to_owned)
     .collect();
+    for (key, value) in &execution.env {
+        argv.extend(["--setenv".into(), key.clone(), value.clone()]);
+    }
     if execution.network == areal_runtime_protocol::NetworkRequest::Inherit {
         argv.push("--share-net".into());
     }
@@ -551,6 +573,56 @@ fn linux_command(execution: &Execution) -> Result<Vec<String>> {
             let path = absolute_utf8(root)?;
             argv.extend(["--ro-bind".into(), path.into(), path.into()]);
         }
+    }
+    // Mask after all broad binds. Rebind only dedicated package/data mounts,
+    // retaining their original write permissions inside the empty control tree.
+    for root in &execution.control_mask.denied {
+        if !root
+            .try_exists()
+            .map_err(|_| invalid("cannot inspect control directory"))?
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            // A broad bind would expose a control directory created after launch.
+            if !execution
+                .read_roots
+                .iter()
+                .any(|read| root.starts_with(read))
+            {
+                continue;
+            }
+            if let Err(e) = std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(root)
+            {
+                if matches!(e.raw_os_error(), Some(libc::EROFS | libc::EACCES)) {
+                    continue;
+                }
+                return Err(invalid("cannot create control directory"));
+            }
+        }
+        if root.canonicalize().ok().as_ref() != Some(root) {
+            return Err(invalid("control directory was redirected"));
+        }
+        let path = absolute_utf8(root)?;
+        argv.extend(["--tmpfs".into(), path.into()]);
+        for dir in &execution.control_mask.plugin_dirs {
+            if !dir.starts_with(root) {
+                continue;
+            }
+            if dir.canonicalize().ok().as_ref() != Some(dir) {
+                return Err(invalid("plugin directory was redirected"));
+            }
+            let writable = execution.write_roots.iter().any(|w| dir.starts_with(w))
+                && !execution
+                    .read_only_paths
+                    .iter()
+                    .any(|ro| dir.starts_with(ro) || ro.starts_with(dir));
+            let bind = if writable { "--bind" } else { "--ro-bind" };
+            let plugin = absolute_utf8(dir)?;
+            argv.extend([bind.into(), plugin.into(), plugin.into()]);
+        }
+        argv.extend(["--remount-ro".into(), path.into()]);
     }
     // full-access 的根挂载不能覆盖私有 PID namespace 的 proc/dev；否则可经宿主 /proc/PID/root 绕过输入挂载。
     #[cfg(target_os = "linux")]
@@ -747,6 +819,7 @@ mod policy_tests {
             read_roots: vec![root.clone()],
             write_roots: vec![root.clone()],
             read_only_paths: vec![public, outside],
+            control_mask: Default::default(),
             scope_access: ScopeAccess::Restricted,
             trusted_executable: None,
             builtin_executables: Vec::new(),
@@ -794,8 +867,72 @@ mod policy_tests {
     }
 
     #[test]
-    fn full_access_unrestricted_scope_does_not_require_native_sandbox() {
-        let execution = Execution {
+    fn bubblewrap_sets_only_child_environment_and_masks_pending_visible_controls() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let visible = base.join("visible");
+        std::fs::create_dir(&visible).unwrap();
+        let control = visible.join("pending/control");
+        let hidden = base.join("hidden");
+        let mut execution = full_access_execution();
+        execution
+            .env
+            .insert("MCP_OPTION".into(), "two words".into());
+        execution.read_roots = vec![visible];
+        execution.control_mask.denied = vec![control.clone(), hidden.clone()];
+        let argv = linux_command(&execution).unwrap();
+        assert!(
+            argv.windows(4)
+                .any(|a| a == ["--clearenv", "--setenv", "MCP_OPTION", "two words"])
+        );
+        let path = control.to_str().unwrap();
+        assert!(
+            argv.windows(4)
+                .any(|a| a == ["--tmpfs", path, "--remount-ro", path])
+        );
+        assert_eq!(
+            control.metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert!(!hidden.exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bubblewrap_masks_control_files_after_root_bind_and_restores_only_plugin_data() {
+        let temp = tempfile::tempdir().unwrap();
+        let control = temp.path().canonicalize().unwrap().join("control-home");
+        let data = control.join("plugins/data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(control.join("host")).unwrap();
+        std::fs::write(control.join("host/auth.json"), "private").unwrap();
+        std::fs::write(control.join("host.db"), "private").unwrap();
+        let mut execution = full_access_execution();
+        execution.control_mask.denied.push(control.clone());
+        execution.control_mask.plugin_dirs.push(data.clone());
+        execution.write_roots.push(data.clone());
+        execution.argv = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            r#"test ! -e "$1/host/auth.json" && test ! -e "$1/host.db" && echo ok > "$2/check""#
+                .into(),
+            "probe".into(),
+            control.display().to_string(),
+            data.display().to_string(),
+        ];
+        let argv = command(&execution, Profile::FullAccess).unwrap();
+        assert_eq!(argv[0], "/usr/bin/bwrap");
+        let output = std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(std::fs::read(data.join("check")).unwrap(), b"ok\n");
+    }
+
+    fn full_access_execution() -> Execution {
+        Execution {
             process_id: "test-process".into(),
             argv: vec!["/bin/true".into()],
             cwd: PathBuf::from("/"),
@@ -803,6 +940,7 @@ mod policy_tests {
             read_roots: vec![PathBuf::from("/")],
             write_roots: Vec::new(),
             read_only_paths: Vec::new(),
+            control_mask: Default::default(),
             scope_access: ScopeAccess::Unrestricted,
             trusted_executable: None,
             builtin_executables: Vec::new(),
@@ -811,8 +949,12 @@ mod policy_tests {
             pipe_stdin: false,
             detach: false,
             network: areal_runtime_protocol::NetworkRequest::Inherit,
-        };
+        }
+    }
 
+    #[test]
+    fn full_access_unrestricted_scope_does_not_require_native_sandbox() {
+        let execution = full_access_execution();
         assert_eq!(
             command(&execution, Profile::FullAccess).unwrap(),
             execution.argv

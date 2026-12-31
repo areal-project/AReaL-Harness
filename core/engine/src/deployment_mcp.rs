@@ -52,8 +52,12 @@ impl Engine {
         let engine = self.clone();
         Ok(self.tasks.spawn(async move {
             let started = std::time::Instant::now();
-            let connected = areal_mcp::Connections::connect(
+            let connected = areal_mcp::Connections::connect_with_options(
                 &engine.extensions.mcp_servers,
+                &areal_mcp::ConnectionOptions {
+                    stdio: engine.extension_stdio(),
+                    ..Default::default()
+                },
                 &env,
                 &base,
                 engine.shutdown.clone(),
@@ -144,3 +148,7 @@ impl Engine {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "../tests/mcp_runtime_sandbox.rs"]
+mod runtime_sandbox;

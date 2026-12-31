@@ -403,9 +403,12 @@ impl Backend for NativeBackend {
         self.profile.name()
     }
     fn restricted_scope_isolation(&self) -> bool {
+        // Both Linux sandbox profiles use linux_command and seccomp. The
+        // supervisor also requires check_scope's native preflight to pass.
+        let restricted = sandbox::effective_profile(self.profile, ScopeAccess::Restricted, false);
         matches!(
-            self.profile,
-            SandboxProfile::Native | SandboxProfile::FullAccess
+            restricted,
+            SandboxProfile::Native | SandboxProfile::OuterContainerPerf
         ) && sandbox::supported(SandboxProfile::Native).is_ok()
     }
     fn check_scope(&self, access: ScopeAccess, has_read_only_paths: bool) -> Result<()> {
@@ -423,14 +426,14 @@ impl Backend for NativeBackend {
     async fn start(&self, mut execution: Execution) -> Result<mpsc::Receiver<Event>> {
         self.check_scope(
             execution.scope_access,
-            !execution.read_only_paths.is_empty(),
+            !execution.read_only_paths.is_empty() || !execution.control_mask.denied.is_empty(),
         )?;
         prepare_system_python(&mut execution);
         // 准入、路径沙箱与 syscall 策略必须使用同一个有效 Scope，不能只看父部署模式。
         let effective = sandbox::effective_profile(
             self.profile,
             execution.scope_access,
-            !execution.read_only_paths.is_empty(),
+            !execution.read_only_paths.is_empty() || !execution.control_mask.denied.is_empty(),
         );
         {
             let mut state = self.state.lock().unwrap();
@@ -463,7 +466,7 @@ impl Backend for NativeBackend {
         let mut command = Command::new(&argv[0]);
         #[cfg(target_os = "linux")]
         let (mut command, mut reaper) =
-            linux_reaper::prepare(&argv, execution.tty, detach, filter.as_ref())
+            linux_reaper::prepare(&argv, &execution, detach, filter.as_ref())
                 .map_err(spawn_error)?;
         #[cfg(not(target_os = "linux"))]
         {
@@ -473,9 +476,10 @@ impl Backend for NativeBackend {
         command
             .current_dir(&execution.cwd)
             .env_clear()
-            .envs(&execution.env)
             // Linux 关闭生命周期管道会触发回收；不能先杀掉负责 wait 的 helper。
             .kill_on_drop(!cfg!(target_os = "linux"));
+        #[cfg(not(target_os = "linux"))]
+        command.envs(&execution.env);
         // No await between admission, spawn and ownership handoff. Shutdown
         // cannot miss a child even if the caller drops its start future.
         let (child, process, outputs) = {

@@ -222,7 +222,7 @@ async fn command_run(
     let mut input = serde_json::to_vec(input)?;
     ensure!(input.len() < INPUT_LIMIT, "hook stdin exceeds budget");
     input.push(b'\n');
-    let env: BTreeMap<String, String> = if hook.packaged {
+    let mut env: BTreeMap<String, String> = if hook.packaged {
         [
             ("PLUGIN_ROOT", root),
             ("PLUGIN_DATA", data),
@@ -306,6 +306,29 @@ async fn command_run(
                 .push(data_uri.clone());
         }
     }
+    let mut plugin_dirs = if hook.packaged {
+        vec![hook.root.clone(), hook.data_root.clone()]
+    } else {
+        vec![]
+    };
+    // Service scratch may live under the masked service home. Restore only
+    // this thread's existing write grant, never the shared scratch parent.
+    if let Some(scratch) = engine.command_scratch(cell)
+        && let Some(writes) = &permissions.write_roots
+        && writes.contains(&engine.scratch_uri(cell))
+    {
+        let scratch_uri = engine.scratch_uri(cell);
+        if let Some(reads) = &mut permissions.read_roots
+            && !reads.contains(&scratch_uri)
+        {
+            reads.push(scratch_uri);
+        }
+        env.insert(
+            "TMPDIR".into(),
+            scratch.to_str().context("non UTF-8 scratch")?.into(),
+        );
+        plugin_dirs.push(scratch);
+    }
     let writes = permissions.write_roots.as_ref().unwrap();
     // A read grant cannot subtract a covering write grant. Reject that layout instead
     // of describing the installed package as immutable while granting writes to it.
@@ -324,8 +347,10 @@ async fn command_run(
     let scope = match client
         .create_participant_scope(rt::CreateParticipantScope {
             authority_scope_id: client.info().root_scope_id.clone(),
-            participation: rt::ScopeParticipation::Hook {
-                task_scope_id: parent.clone(),
+            participation: rt::ScopeParticipation::Extension {
+                hook_task_scope_id: Some(parent.clone()),
+                control_roots: crate::tools::plugins::control_roots(engine.data_dir()),
+                plugin_dirs,
             },
             scope: rt::CreateScope {
                 operation_id: create_operation.clone(),

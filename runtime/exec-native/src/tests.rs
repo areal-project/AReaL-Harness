@@ -19,6 +19,7 @@ fn execution(root: &Path, code: &str) -> Execution {
         read_roots: vec![root.into()],
         write_roots: vec![root.into()],
         read_only_paths: Vec::new(),
+        control_mask: Default::default(),
         scope_access: ScopeAccess::Restricted,
         trusted_executable: None,
         builtin_executables: Vec::new(),
@@ -358,6 +359,8 @@ async fn pipe_input_and_output_are_drained_before_completion() {
     let backend = NativeBackend::launch_with_profile(test_profile())
         .await
         .unwrap();
+    assert!(backend.restricted_scope_isolation());
+    backend.check_scope(ScopeAccess::Restricted, false).unwrap();
     let mut exec = execution(
         &root,
         "read -r line; printf '%s' \"$line\"; printf stderr >&2; test -z \"$HOME\"",
@@ -543,10 +546,11 @@ async fn native_profile_enforces_path_roots_without_outer_container() {
     let mut exec = execution(
         &allowed,
         &format!(
-            "test \"$(cat visible)\" = visible && test ! -e '{}'",
+            "test \"$MCP_OPTION\" = 'two words' && test \"$(cat visible)\" = visible && test ! -e '{}'",
             outside.join("secret").display()
         ),
     );
+    exec.env.insert("MCP_OPTION".into(), "two words".into());
     exec.process_id = "native-path-policy".into();
     let mut rx = backend.start(exec).await.unwrap();
     let (output, code) = collect(&mut rx, &backend).await;

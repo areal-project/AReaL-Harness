@@ -52,7 +52,7 @@ pub fn helper_path() -> io::Result<std::path::PathBuf> {
 
 pub fn prepare(
     argv: &[String],
-    tty: bool,
+    execution: &crate::Execution,
     detach: bool,
     filter: Option<&File>,
 ) -> io::Result<(Command, Reaper)> {
@@ -62,7 +62,20 @@ pub fn prepare(
             "empty execution",
         ));
     }
-    if argv
+    let tty = execution.tty;
+    // Keep bwrap options (including environment values) out of both host cmdlines.
+    // The sealed file contains command argv first, followed by bwrap --args data
+    // or key/value pairs for the unrestricted child.
+    let mut args: Vec<_> = argv.iter().collect();
+    let argc = if filter.is_some() {
+        // linux_command ends with "--" and the original payload.
+        args[1..].rotate_right(execution.argv.len() + 1);
+        execution.argv.len() + 2
+    } else {
+        args.extend(execution.env.iter().flat_map(|(k, v)| [k, v]));
+        argv.len()
+    };
+    if args
         .iter()
         .try_fold(0usize, |size, argument| {
             size.checked_add(argument.len() + 1)
@@ -77,7 +90,6 @@ pub fn prepare(
     let (child_lifetime, lifetime) = pipe()?;
     let (receipt, child_receipt) = pipe()?;
     // 不把用户命令复制进回收进程的 cmdline，避免按命令行清理工作负载时误杀回收者。
-    // 密封匿名文件只供 helper 读取，payload exec 前关闭，不增加公开路径或继承描述符。
     let descriptor = unsafe {
         libc::memfd_create(
             c"areal-command".as_ptr(),
@@ -88,7 +100,7 @@ pub fn prepare(
         return Err(io::Error::last_os_error());
     }
     let mut arguments = unsafe { File::from_raw_fd(descriptor) };
-    for argument in argv {
+    for argument in args {
         if argument.as_bytes().contains(&0) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -138,6 +150,7 @@ pub fn prepare(
         })
         .arg(child_fds[2].to_string())
         .arg(child_fds[3].to_string())
+        .arg(argc.to_string())
         .kill_on_drop(false);
     // 这里只执行 async-signal-safe fcntl；复杂回收逻辑在 exec 后的独立进程中运行。
     unsafe {

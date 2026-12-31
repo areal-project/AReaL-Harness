@@ -481,7 +481,8 @@ async fn cleanup_continues_after_response_deadline_and_updates_original_receipt(
             let request: Value = serde_json::from_str(&line).unwrap();
             let method = request["method"].as_str().unwrap();
             if method == "scope.createParticipant"
-                && request["params"]["participation"]["kind"] == "hook"
+                && request["params"]["participation"]["kind"] == "extension"
+                && request["params"]["participation"]["hookTaskScopeId"] == "hook-task"
             {
                 peer_observed
                     .lock()

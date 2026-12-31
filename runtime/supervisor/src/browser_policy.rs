@@ -272,6 +272,7 @@ impl BrowserDeployment {
                 read_roots: roots,
                 write_roots: vec![lease.profile.clone()],
                 read_only_paths: vec![],
+                control_mask: Default::default(),
                 scope_access: ScopeAccess::Restricted,
                 trusted_executable: Some(self.provider.path.clone()),
                 builtin_executables: vec![self.chromium.path.clone()],

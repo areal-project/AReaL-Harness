@@ -322,8 +322,15 @@ max_tool_calls = 32
                         "inventory": {
                             "transport": {
                                 "type": "stdio",
-                                "command": sys.executable,
-                                "args": [str(root / "tests/fixtures/inventory-mcp.py")],
+                                # Runtime only grants the temporary repo, not the checkout or venv.
+                                "cwd": "repo",
+                                "command": "/usr/bin/python3",
+                                "args": [
+                                    "-I",
+                                    "-S",
+                                    "-c",
+                                    (root / "tests/fixtures/inventory-mcp.py").read_text(),
+                                ],
                             }
                         }
                     },

@@ -9,12 +9,284 @@ use std::{
     process::Stdio,
     sync::atomic::{AtomicBool, Ordering},
 };
-use tokio::{
-    io::AsyncWriteExt,
-    process::{Child, ChildStdin},
-    sync::Mutex,
-};
+use tokio::{io::AsyncWriteExt, process::Child, sync::Mutex};
 use tokio_util::codec::{FramedRead, LinesCodec};
+
+/// The shared extension boundary. Only trusted Core can admit participant
+/// scopes. The child sees two byte streams and never the Runtime control pipe.
+pub struct RuntimeStdio {
+    runtime: RuntimeConfig,
+    control_roots: Vec<PathBuf>,
+    package: Option<(PathBuf, PathBuf)>,
+    turns: std::sync::OnceLock<(Arc<Semaphore>, usize)>,
+}
+
+pub(crate) fn control_roots(data: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![data.to_owned()];
+    if let Some(home) = std::env::home_dir() {
+        roots.push(home.join(".areal"));
+    }
+    for name in [
+        "AREAL_HARNESS_HOME",
+        "AREAL_HARNESS_SERVICE_HOME",
+        "AREAL_CORE_HOME",
+    ] {
+        if let Some(path) = std::env::var_os(name).filter(|v| !v.is_empty()) {
+            roots.push(path.into());
+        }
+    }
+    roots
+}
+
+impl RuntimeStdio {
+    pub fn new(runtime: RuntimeConfig, data: &Path) -> Arc<Self> {
+        Arc::new(Self {
+            runtime,
+            control_roots: control_roots(data),
+            package: None,
+            turns: Default::default(),
+        })
+    }
+    pub fn track_turns(&self, engine: &Engine) {
+        let _ = self
+            .turns
+            .set((engine.active_turns.clone(), engine.limits.max_active_turns));
+    }
+}
+
+impl Engine {
+    pub(crate) fn extension_stdio(&self) -> Option<Arc<dyn areal_mcp::StdioLauncher>> {
+        self.extension_stdio_for(None)
+    }
+
+    pub(crate) fn extension_stdio_for(
+        &self,
+        package: Option<(PathBuf, PathBuf)>,
+    ) -> Option<Arc<dyn areal_mcp::StdioLauncher>> {
+        let runtime = self.runtime.as_ref()?;
+        let launcher = Arc::new(RuntimeStdio {
+            runtime: RuntimeConfig {
+                client: runtime.client.clone(),
+                workspace: runtime.workspace.clone(),
+                command_scratch: runtime.command_scratch.clone(),
+                writable: runtime.writable,
+                command_scope: None,
+            },
+            control_roots: control_roots(self.data_dir()),
+            package,
+            turns: Default::default(),
+        });
+        launcher.track_turns(self);
+        Some(launcher)
+    }
+}
+
+struct RuntimeChild {
+    client: Arc<Client>,
+    scope: Option<String>,
+    pump: Option<tokio::task::JoinHandle<()>>,
+}
+
+#[async_trait::async_trait]
+impl areal_mcp::StdioProcess for RuntimeChild {
+    async fn close(&mut self) -> anyhow::Result<()> {
+        if let Some(pump) = self.pump.take() {
+            pump.abort();
+            let _ = pump.await;
+        }
+        if let Some(scope) = &self.scope {
+            let closed = self.client.close_scope(scope).await?;
+            ensure!(
+                closed.state == rt::ScopeState::Closed
+                    && closed.active_processes == 0
+                    && closed.cleanup_error.is_none(),
+                "extension cleanup unconfirmed"
+            );
+            self.scope = None;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for RuntimeChild {
+    fn drop(&mut self) {
+        if let Some(pump) = self.pump.take() {
+            pump.abort();
+        }
+        if let Some(scope) = self.scope.take()
+            && let Ok(handle) = tokio::runtime::Handle::try_current()
+        {
+            let client = self.client.clone();
+            handle.spawn(async move {
+                let _ = client.close_scope(&scope).await;
+            });
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl areal_mcp::StdioLauncher for RuntimeStdio {
+    fn active_turns(&self) -> bool {
+        self.turns
+            .get()
+            .is_none_or(|(turns, max)| turns.available_permits() < *max)
+    }
+    async fn start(
+        &self,
+        command: &areal_mcp::StdioCommand,
+    ) -> anyhow::Result<(tokio::io::DuplexStream, Box<dyn areal_mcp::StdioProcess>)> {
+        use areal_mcp::StdioProcess;
+        let client = &self.runtime.client;
+        ensure!(
+            client.info().capabilities["restrictedScopeIsolation"] == true,
+            "extension requires native Runtime isolation"
+        );
+        let uri = |dir: &Path| {
+            resource_uri(
+                dir.to_str().context("non UTF-8 extension path")?,
+                &self.runtime,
+            )
+        };
+        let root = &client.info().root_scope_id;
+        let parent: rt::ScopeInfo = client.call("scope.get", json!({"scopeId":root})).await?;
+        let mut reads = parent.read_roots;
+        let mut writes = Vec::new();
+        let mut dirs = Vec::new();
+        // Only the installed component can name exceptions. A manifest's env
+        // (including PLUGIN_ROOT / PLUGIN_DATA) is never a filesystem grant.
+        if let Some((package, data)) = &self.package {
+            areal_plugins::prepare_data_directory(data)?;
+            for dir in [package, data] {
+                ensure!(dir.canonicalize()? == *dir, "plugin directory redirected");
+                reads.push(uri(dir)?);
+                dirs.push(dir.clone());
+            }
+            if self.runtime.writable {
+                writes.push(uri(data)?);
+            }
+        }
+        let cwd = uri(&command.cwd.canonicalize()?)?;
+        let scope = client
+            .create_participant_scope(rt::CreateParticipantScope {
+                authority_scope_id: root.clone(),
+                participation: rt::ScopeParticipation::Extension {
+                    hook_task_scope_id: None,
+                    control_roots: self.control_roots.clone(),
+                    plugin_dirs: dirs,
+                },
+                scope: rt::CreateScope {
+                    operation_id: client.operation_id(),
+                    parent_scope_id: root.clone(),
+                    owner: rt::Owner {
+                        task_id: "extension".into(),
+                        plugin_instance_id: Some(client.operation_id()),
+                    },
+                    permissions: rt::PermissionRequest {
+                        read_roots: Some(reads),
+                        write_roots: Some(writes),
+                        network: parent.network,
+                    },
+                    limits: rt::LimitRequest {
+                        max_processes: Some(1),
+                        ..Default::default()
+                    },
+                },
+            })
+            .await?;
+        let mut child = RuntimeChild {
+            client: client.clone(),
+            scope: Some(scope.scope_id.clone()),
+            pump: None,
+        };
+        let process = match client
+            .start(rt::StartProcess {
+                operation_id: client.operation_id(),
+                scope_id: scope.scope_id,
+                required_read_path: None,
+                argv: command.argv.clone(),
+                cwd,
+                env: command.env.clone(),
+                tty: false,
+                pipe_stdin: true,
+                detach: false,
+                limits: Default::default(),
+            })
+            .await
+        {
+            Ok(process) => process,
+            Err(error) => {
+                child
+                    .close()
+                    .await
+                    .map_err(|_| areal_mcp::CleanupUnconfirmed)?;
+                return Err(error.into());
+            }
+        };
+        let (io, pipe) = tokio::io::duplex(rt::MAX_READ_BYTES);
+        let client = client.clone();
+        child.pump = Some(tokio::spawn(async move {
+            let _ = pump(&client, &process.process_id, pipe).await;
+        }));
+        Ok((io, Box::new(child)))
+    }
+}
+
+async fn pump(client: &Client, id: &str, pipe: tokio::io::DuplexStream) -> anyhow::Result<()> {
+    use tokio::io::AsyncReadExt;
+    let (mut input, mut output) = tokio::io::split(pipe);
+    let send = async {
+        let mut bytes = vec![0; 32 * 1024];
+        loop {
+            let n = input.read(&mut bytes).await?;
+            if n == 0 {
+                client
+                    .close_stdin(rt::CloseStdin {
+                        operation_id: client.operation_id(),
+                        process_id: id.into(),
+                    })
+                    .await?;
+                return Ok::<_, anyhow::Error>(());
+            }
+            client
+                .write(rt::ProcessInput {
+                    operation_id: client.operation_id(),
+                    process_id: id.into(),
+                    data_base64: STANDARD.encode(&bytes[..n]),
+                })
+                .await?;
+        }
+    };
+    let receive = async {
+        let mut after = None;
+        loop {
+            let page = client
+                .output(rt::ReadOutput {
+                    process_id: id.into(),
+                    after,
+                    max_bytes: 32 * 1024,
+                    wait_ms: 250,
+                })
+                .await?;
+            ensure!(!page.gap && !page.truncated, "incomplete extension stream");
+            for chunk in page.chunks {
+                if chunk.stream == rt::OutputStream::Stdout {
+                    output
+                        .write_all(&STANDARD.decode(chunk.data_base64)?)
+                        .await?;
+                }
+            }
+            after = Some(page.next_cursor);
+            if page.closed {
+                return Ok::<_, anyhow::Error>(());
+            }
+        }
+    };
+    tokio::pin!(receive);
+    tokio::select! {
+        result = send => { result?; receive.await }
+        result = &mut receive => result,
+    }
+}
 
 const FRAME_LIMIT: usize = 128 * 1024;
 pub const MAX_OPERATIONS: usize = 32;
@@ -128,10 +400,15 @@ pub enum NativeHostMessage {
     },
 }
 
+enum PluginProcess {
+    Standalone(Child),
+    Runtime(Box<dyn areal_mcp::StdioProcess>),
+}
+
 struct Session {
-    child: Child,
-    input: ChildStdin,
-    output: FramedRead<tokio::process::ChildStdout, LinesCodec>,
+    child: PluginProcess,
+    input: Box<dyn tokio::io::AsyncWrite + Unpin + Send>,
+    output: FramedRead<Box<dyn tokio::io::AsyncRead + Unpin + Send>, LinesCodec>,
 }
 impl Session {
     async fn read<T: serde::de::DeserializeOwned>(&mut self) -> anyhow::Result<T> {
@@ -151,10 +428,14 @@ impl Session {
         Ok(())
     }
     async fn stop(&mut self) -> anyhow::Result<()> {
-        // This is process ownership, not an OS sandbox. The Host remains trusted.
-        self.child.start_kill()?;
-        tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await??;
-        Ok(())
+        match &mut self.child {
+            PluginProcess::Runtime(process) => process.close().await,
+            PluginProcess::Standalone(child) => {
+                child.start_kill()?;
+                tokio::time::timeout(Duration::from_secs(5), child.wait()).await??;
+                Ok(())
+            }
+        }
     }
 }
 
@@ -182,33 +463,60 @@ impl PluginHost {
         base: &Path,
         env: &BTreeMap<OsString, OsString>,
     ) -> anyhow::Result<Arc<Self>> {
+        Self::launch_with_stdio(id, config, base, env, None).await
+    }
+
+    pub async fn launch_with_stdio(
+        id: &str,
+        config: &PluginConfig,
+        base: &Path,
+        env: &BTreeMap<OsString, OsString>,
+        launcher: Option<&dyn areal_mcp::StdioLauncher>,
+    ) -> anyhow::Result<Arc<Self>> {
         config.validate()?;
-        let mut command = tokio::process::Command::new(&config.argv[0]);
-        command
-            .args(&config.argv[1..])
-            .current_dir(base)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .kill_on_drop(true);
-        for key in ["PATH", "LANG", "LC_ALL", "SYSTEMROOT"]
+        let vars = ["PATH", "LANG", "LC_ALL", "SYSTEMROOT"]
             .into_iter()
             .chain(areal_config::PROXY_ENV_VARS)
             .chain(areal_config::TLS_ENV_VARS)
-        {
-            if let Some(value) = env.get(std::ffi::OsStr::new(key)) {
-                command.env(key, value);
+            .filter_map(|key| {
+                Some((
+                    key.to_owned(),
+                    env.get(std::ffi::OsStr::new(key))?.to_str()?.to_owned(),
+                ))
+            })
+            .collect();
+        let codec = LinesCodec::new_with_max_length(FRAME_LIMIT);
+        let mut session = if let Some(launcher) = launcher {
+            let (io, child) = launcher
+                .start(&areal_mcp::StdioCommand {
+                    argv: config.argv.clone(),
+                    cwd: base.to_path_buf(),
+                    env: vars,
+                })
+                .await?;
+            let (output, input) = tokio::io::split(io);
+            Session {
+                input: Box::new(input),
+                output: FramedRead::new(Box::new(output), codec),
+                child: PluginProcess::Runtime(child),
             }
-        }
-        let mut child = command.spawn().context("cannot launch plugin Host")?;
-        let mut session = Session {
-            input: child.stdin.take().unwrap(),
-            output: FramedRead::new(
-                child.stdout.take().unwrap(),
-                LinesCodec::new_with_max_length(FRAME_LIMIT),
-            ),
-            child,
+        } else {
+            let mut child = tokio::process::Command::new(&config.argv[0])
+                .args(&config.argv[1..])
+                .current_dir(base)
+                .env_clear()
+                .envs(vars)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .kill_on_drop(true)
+                .spawn()
+                .context("cannot launch plugin Host")?;
+            Session {
+                input: Box::new(child.stdin.take().unwrap()),
+                output: FramedRead::new(Box::new(child.stdout.take().unwrap()), codec),
+                child: PluginProcess::Standalone(child),
+            }
         };
         let ready =
             tokio::time::timeout(Duration::from_secs(10), session.read::<NativeHostReady>()).await;
