@@ -52,6 +52,31 @@ NON_COMPILING_CARGO_SUBCOMMANDS = frozenset(
         "help",
     }
 )
+HELP_BYPASS_CARGO_SUBCOMMANDS = NON_COMPILING_CARGO_SUBCOMMANDS | frozenset(
+    {
+        "build",
+        "check",
+        "clippy",
+        "test",
+        "nextest",
+        "run",
+        "doc",
+        "bench",
+        "clean",
+        "update",
+        "fetch",
+        "package",
+        "publish",
+        "install",
+        "rustc",
+        "rustdoc",
+        "fix",
+        "add",
+        "remove",
+        "vendor",
+        "search",
+    }
+)
 _CARGO_HELP_ARGS = frozenset({"--help", "-h"})
 _CARGO_VERBOSE_FLAG_RE = re.compile(r"^-v+$")
 _CARGO_GLOBAL_BOOL_FLAGS = frozenset(
@@ -266,11 +291,9 @@ def is_non_compiling_cargo_invocation(args: Sequence[str]) -> bool:
     if subcmd in NON_COMPILING_CARGO_SUBCOMMANDS:
         return True
 
-    for arg in args[idx + 1 :]:
-        if arg == "--":
-            break
-        if arg in _CARGO_HELP_ARGS:
-            return True
+    if subcmd in HELP_BYPASS_CARGO_SUBCOMMANDS:
+        rest = args[idx + 1 :]
+        return len(rest) == 1 and rest[0] in _CARGO_HELP_ARGS
 
     return False
 

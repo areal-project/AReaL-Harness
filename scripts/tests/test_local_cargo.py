@@ -1691,9 +1691,10 @@ time.sleep(30)
             ["version"],
             ["help"],
             ["help", "clippy"],
+            ["run", "--help"],
+            ["run", "-h"],
             ["clippy", "--help"],
             ["clippy", "-h"],
-            ["build", "-p", "areal-core", "--help"],
             ["+stable", "--color", "never", "test", "-h"],
         ]
         for args in non_compiling_cases:
@@ -1704,12 +1705,17 @@ time.sleep(30)
             [],
             ["--"],
             ["build"],
+            ["build", "-p", "areal-core", "--help"],
             ["check"],
             ["clippy"],
             ["clippy", "--all-targets", "--", "-D", "warnings"],
             ["test"],
             ["test", "--", "--help"],
             ["run", "--", "-h"],
+            ["run", "foo", "--help"],
+            ["run", "--bin", "foo", "--help"],
+            ["preview", "--help"],
+            ["preview", "-h"],
             ["nextest", "run"],
             ["run"],
             ["doc"],
@@ -1773,6 +1779,7 @@ while not release.exists():
             ["fmt", "--all", "--", "--check"],
             ["+stable", "fmt", "--check"],
             ["--color", "always", "metadata", "--no-deps"],
+            ["run", "--help"],
             ["clippy", "--help"],
         ):
             with self.subTest(bypass=args):
@@ -1793,7 +1800,7 @@ while not release.exists():
                 self.assertLess(time.monotonic() - started, 2.0)
                 self.assertNotIn("waiting for build slot", res.stderr)
 
-        # 编译类子命令（含 `test -- --help`）仍必须等待槽位释放。
+        # 编译类子命令及带额外参数或未知/别名子命令的 `--help` 仍必须等待槽位释放。
         waiters: list[tuple[list[str], subprocess.Popen[str], Path]] = []
         for idx, args in enumerate(
             (
@@ -1802,6 +1809,9 @@ while not release.exists():
                 ["build"],
                 ["test"],
                 ["test", "--", "--help"],
+                ["run", "foo", "--help"],
+                ["run", "--bin", "foo", "--help"],
+                ["preview", "--help"],
             )
         ):
             stderr_path = self.tmp / f"compile-waiter-{idx}.stderr"
@@ -1820,7 +1830,7 @@ while not release.exists():
             self.addCleanup(lambda p=proc: p.kill() if p.poll() is None else None)
             waiters.append((args, proc, stderr_path))
 
-        # 确认队头等待者确实阻塞在槽位上，且全部 5 个编译子命令尚未退出。
+        # 确认队头等待者确实阻塞在槽位上，且全部需持锁子命令尚未退出。
         self._wait_for_file_contains(waiters[0][2], "waiting for build slot")
         for args, proc, _ in waiters:
             self.assertIsNone(proc.poll(), f"compiling command {args!r} must wait for build slot")
