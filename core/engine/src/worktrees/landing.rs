@@ -345,7 +345,19 @@ impl Engine {
                 blocked.insert(path.to_owned());
             }
         }
-        let mut paths: BTreeSet<_> = untracked(&tree, true).await?.into_iter().collect();
+        let mut paths: BTreeSet<_> = untracked(&tree, false).await?.into_iter().collect();
+        for item in v["copiedFiles"].as_array().into_iter().flatten() {
+            let path = text(item, "path")?.to_owned();
+            match include::changed(&tree, item) {
+                Ok(true) => {
+                    paths.insert(path);
+                }
+                Ok(false) => (),
+                Err(_) => {
+                    blocked.insert(path);
+                }
+            }
+        }
         let tracked = git(
             &tree,
             &[
@@ -419,9 +431,6 @@ impl Engine {
                     blocked.insert(path);
                 }
             }
-        }
-        if !blocked.is_empty() {
-            bytes.clear()
         }
         Ok((head, bytes, blocked.into_iter().collect()))
     }
@@ -639,7 +648,9 @@ mod tests {
         let remote = Engine::worktree_diff(&root, &v, None, false).await?;
         assert!(remote["patchBytes"].is_null() && remote["untracked"] == json!([]));
         std::fs::write(tree.join("other"), vec![b'a'; SNAPSHOT_LIMIT + 1])?;
-        assert_eq!(Engine::worktree_snapshot(&root, &v).await?.2, ["other"]);
+        let (_, subset, blocked) = Engine::worktree_snapshot(&root, &v).await?;
+        assert_eq!(blocked, ["other"]);
+        assert!(String::from_utf8_lossy(&subset).contains("unstaged change"));
         assert!(
             Engine::discard_worktree(&root, &v, &head, &bytes, false, || Ok(()))
                 .await

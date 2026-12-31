@@ -182,6 +182,13 @@ pub(super) struct Call<'a> {
     pub(super) authorize: &'a dyn Fn() -> Result<()>,
     params: &'a Value,
 }
+// Copy digests belong to the Engine receipt, never the desktop projection.
+fn snapshot_input(v: &Value, info: &Value) -> Value {
+    let mut input = v.clone();
+    input["copiedFiles"] = info["copiedFiles"].clone();
+    input
+}
+
 impl Call<'_> {
     pub(super) fn original(&self, host: &Host, creation: &str) -> Result<Value> {
         let v = tree(host, self.project, required(self.params, "worktreeId")?)?;
@@ -198,14 +205,16 @@ impl Call<'_> {
     ) -> Result<(String, Vec<u8>)> {
         let id = required(self.params, "worktreeId")?;
         let permanent = self.params["confirmPermanentLoss"] == true;
-        let (head, bytes, blocked) = Engine::worktree_snapshot(source, v).await?;
+        let (head, bytes, blocked) =
+            Engine::worktree_snapshot(source, &snapshot_input(v, info)).await?;
         ensure!(info["deleteHead"] == head, "worktree head changed");
         (self.authorize)()?;
         if !blocked.is_empty() && !permanent {
             v["deletion"]["unsnapshottable"] = json!(blocked);
             anyhow::bail!("permanent loss confirmation required")
         }
-        if !bytes.is_empty() {
+        // The snapshot table only accepts complete, lossless checkpoints.
+        if blocked.is_empty() && !bytes.is_empty() {
             ensure!(open(host)?.execute("INSERT INTO worktree_snapshots(snapshot_id,worktree_id,logical_project_id,thread_id,base_commit,head_commit,branch_name,lossless,patch_bytes,created_at_ms)
                 SELECT ?,worktree_id,logical_project_id,?,base_commit,?,branch_name,1,?,? FROM worktrees
                 WHERE logical_project_id=? AND worktree_id=? AND lifecycle_state='deleting'",
@@ -231,11 +240,18 @@ impl Call<'_> {
         persist_and_notify(host, &home, v)?;
         *dispatched = true;
         let creation = required(v, "requestId")?.to_owned();
-        Engine::discard_worktree(source, v, &head, &bytes, permanent, || {
-            (self.authorize)()?;
-            ensure!(!host.swarm_protects(&creation)?, "worktree protected");
-            lifecycle::stopped(host, v)
-        })
+        Engine::discard_worktree(
+            source,
+            &snapshot_input(v, info),
+            &head,
+            &bytes,
+            permanent,
+            || {
+                (self.authorize)()?;
+                ensure!(!host.swarm_protects(&creation)?, "worktree protected");
+                lifecycle::stopped(host, v)
+            },
+        )
         .await?;
         *dispatched = false;
         v["heldFirstSend"] = Value::Null;

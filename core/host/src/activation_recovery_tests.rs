@@ -2678,6 +2678,12 @@ async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
         Ok(())
     };
     git(&["init", "-q", "-b", "main"])?;
+    std::fs::create_dir(root.join("src"))?;
+    std::fs::write(root.join("src/lib.rs"), "// base")?;
+    std::fs::write(root.join(".gitignore"), "target/\n.env\n")?;
+    std::fs::write(root.join(".worktreeinclude"), ".env\n")?;
+    std::fs::write(root.join(".env"), "original")?;
+    git(&["add", ".gitignore", ".worktreeinclude", "src/lib.rs"])?;
     git(&["commit", "-qm", "initial", "--allow-empty"])?;
     storage::private_dir(&host.home.join("host/projects"))?;
     host.gateway.workbench.test_source("host");
@@ -2853,5 +2859,41 @@ async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
     ensure!(snapshot(&remote).await["patchBytes"].is_null());
     let bytes:Vec<u8>=db.query_row("SELECT patch_bytes FROM worktree_snapshots WHERE logical_project_id='project' AND worktree_id=? AND lossless=1",[second],|r|r.get(0))?;
     ensure!(bytes.len() <= 2 * 1024 * 1024 && String::from_utf8_lossy(&bytes).contains("lossless"));
+    for changed in [false, true] {
+        let allocated = mutate(
+            "allocate",
+            json!({"baseBranch":"main","firstMessage":"held","sendId":id(),"environmentId":"test"}),
+        )
+        .await?;
+        let key = allocated["worktreeId"].as_str().unwrap();
+        ensure!(wait("failed").await?["worktreeId"] == key);
+        let dir = PathBuf::from(db.query_row(
+            "SELECT worktree_path FROM worktrees WHERE worktree_id=?",
+            [key],
+            |r| r.get::<_, String>(0),
+        )?);
+        ensure!(std::fs::read_to_string(dir.join(".env"))? == "original");
+        std::fs::create_dir(dir.join("target"))?;
+        std::fs::write(dir.join("target/big.bin"), vec![0; 2 * 1024 * 1024 + 1])?;
+        std::fs::write(dir.join("src/lib.rs"), "// modified")?;
+        if changed {
+            std::fs::write(dir.join(".env"), "replaced")?;
+        }
+        let removed = mutate(
+            "release",
+            json!({"worktreeId":key,"confirmPermanentLoss":false}),
+        )
+        .await?;
+        ensure!(removed["status"] == "removed" && !dir.exists(), "{removed}");
+        let bytes: Vec<u8> = db.query_row(
+            "SELECT patch_bytes FROM worktree_snapshots WHERE worktree_id=? AND lossless=1",
+            [key],
+            |r| r.get(0),
+        )?;
+        let text = String::from_utf8(bytes)?;
+        ensure!(text.contains("src/lib.rs") && text.contains("// modified"));
+        ensure!(!text.contains("big.bin") && !text.contains("original"));
+        ensure!(text.contains(".env") == changed && text.contains("replaced") == changed);
+    }
     Ok(())
 }
