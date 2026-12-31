@@ -10,13 +10,15 @@ import {
   type LocalTicket,
 } from "../transports/localHostTransport";
 import {
-  SIDE_LEDGER_NEW_START,
-  SIDE_LEDGER_V2_CREATE,
+  SIDE_START,
+  SIDE_CREATE,
+  sideKeyForClose,
+  sideKeyForSend,
+} from "../../client-ts/src/side-chat-session/requests.ts";
+import {
   SideChatController,
   createSideChatStore,
   createSideParentOwner,
-  sideLedgerKeyForClose,
-  sideLedgerKeyForSend,
   type SideExecutableThreadEntry,
   type SidePaneSnapshot,
   type SideSelectionState,
@@ -842,9 +844,9 @@ test("(c) validateSideDesktopCommand and transport strictly reject out-of-allowl
 // (e) Journal recovery restores prior side-chat turns cleanly without resending
 // =============================================================================
 
-test("(e) SideChatController persists requestId before start, never resends on lost reply, and recovers prior turns + derived context via journal recover", async () => {
+test("(e) SideChatController tracks requestId in memory, never resends on lost reply, and recovers prior turns + derived context via side.recover", async () => {
   const storage = createMemorySideStorage();
-  const store = createSideChatStore("journal-test", storage);
+  const store = createSideChatStore("reconnect-test", storage);
   let starts = 0;
   let recovers = 0;
   let capturedReqId = "";
@@ -916,7 +918,7 @@ test("(e) SideChatController persists requestId before start, never resends on l
     },
     async sideCommand<T>(params: SideCommandParams): Promise<T> {
       const req = params.request;
-      if (req.operation === "list") return { data: [], nextCursor: null } as T;
+      if (req.operation === "list") return { data: starts ? [{ id: "side-j-1" }] : [], nextCursor: null } as T;
       if (req.operation === "context") {
         return {
           snapshotId: "snap-j-1",
@@ -945,7 +947,7 @@ test("(e) SideChatController persists requestId before start, never resends on l
     close() {},
   });
 
-  // 第一次挂载：发起 start 但连接丢回包 → pendingEntry 落盘、草稿保留、未确认态且不自动重发。
+  // 第一次挂载：发起 start 但连接丢回包 → 保留原请求、草稿保留、未确认态且不自动重发。
   let latest!: SidePaneSnapshot;
   const ctrl1 = new SideChatController({
     host: makeAdapter(true),
@@ -971,8 +973,12 @@ test("(e) SideChatController persists requestId before start, never resends on l
   expect(starts).toBe(1);
   await ctrl1.dispose();
 
-  // 模拟重连/重启后以同一持久化存储重新挂载：自动走 recover（复核原 requestId），恢复历史轮次与派生上下文。
-  const store2 = createSideChatStore("journal-test", storage);
+  // Clearing all draft storage must not affect recovery on a remounted pane.
+  for (const key of Object.keys(storage.dump())) {
+    expect(key.includes('"draft"')).toBe(true);
+    await storage.removeItem!(key);
+  }
+  const store2 = store;
   let recoveredState!: SidePaneSnapshot;
   const ctrl2 = new SideChatController({
     host: makeAdapter(false),
@@ -1001,6 +1007,19 @@ test("(e) SideChatController persists requestId before start, never resends on l
 
   await ctrl2.dispose();
   expect(unwatchedSubs).toEqual(["sub-watch-1"]);
+
+  // Cold start has no request IDs. Host side.list and session.watch restore the thread.
+  const cold = new SideChatController({
+    host: makeAdapter(false), projectId: "proj-j", sourceThreadId: "main-1",
+    serviceGeneration: "svc-j", store: createSideChatStore("reconnect-test", storage),
+    onChange: () => {},
+  });
+  await cold.init();
+  expect(cold.snapshot().activeSideId).toBe("side-j-1");
+  expect(cold.snapshot().turns.length).toBe(1);
+  expect(starts).toBe(1);
+  expect(recovers).toBe(1);
+  await cold.dispose();
 });
 
 // =============================================================================
@@ -1064,7 +1083,7 @@ test("pane recovery: dismiss only after a negative lookup and keep the edited dr
   await app.waitFor("Side answer baseline");
 });
 
-test("(b)(d) AppShell SidePane preserves main streaming/draft/Find focus, enforces read-only label when sideExecutableV2=false, and recovers journal in UI", async () => {
+test("(b)(d) AppShell SidePane preserves main streaming/draft/Find focus, enforces read-only label when sideExecutableV2=false, and recovers receipts in UI", async () => {
   const app = await open("./SideChatProbe.tsx", {
     platform: "macos",
     width: 1180,
@@ -1089,7 +1108,7 @@ test("(b)(d) AppShell SidePane preserves main streaming/draft/Find focus, enforc
   expect(app.texts().some((t) => t === "Read-only")).toBe(true);
   expect(app.count("id:side.executable.create")).toBe(0);
 
-  // 在 Side Chat 独立输入框输入并模拟丢回包的 start → 触发 journal recovery 提示，主草稿丝毫未受影响。
+  // 在 Side Chat 独立输入框输入并模拟丢回包的 start → 触发 receipt recovery 提示，主草稿丝毫未受影响。
   await app.press("id:probe.arm.drop");
   await app.type("id:side.composer.input", "Explain derived context");
   await app.press("id:side.composer.send");
@@ -1097,7 +1116,7 @@ test("(b)(d) AppShell SidePane preserves main streaming/draft/Find focus, enforc
   expect(app.value("id:composer.input")).toBe("Main draft stays intact");
   expect(app.value("id:side.composer.input")).toBe("Explain derived context");
 
-  // 点击 Check recovery 走 journal recover（不重发 start），恢复 side thread、派生上下文与 watch 订阅。
+  // 点击 Check recovery 走 side.recover（不重发 start），恢复 side thread、派生上下文与 watch 订阅。
   await app.press("id:side.recovery.check");
   await app.waitFor("Side answer baseline");
   await app.waitFor("Frozen excerpt from main thread");
@@ -1295,7 +1314,7 @@ test("R1 [P1-1] default observe+submit pairing without manage rejects pre-dispat
   expect(wireCalls).toBe(0);
   expect(snap.pendingEntry).toBe(null);
   expect(snap.recoveryPhase).toBe("idle");
-  expect(await store.loadPending("proj-1", "main-1", SIDE_LEDGER_NEW_START)).toBe(null);
+  expect(store.requests("proj-1", "main-1").get(SIDE_START) ?? null).toBe(null);
 
   // 补齐 manage 权限后可正常发出。
   hasManage = true;
@@ -1305,12 +1324,12 @@ test("R1 [P1-1] default observe+submit pairing without manage rejects pre-dispat
   expect(snap.pendingEntry).toBe(null);
   await ctrl.dispose();
 
-  // 写完 pending 但发包前被关闭（dispose）时，撤销本次未发出的记录。
+  // 读取草稿但发包前被关闭（dispose）时，撤销本次未发出的记录。
   let releaseSave!: () => void;
   const delayedStore: SideStorageBackend = {
     getItem: storage.getItem,
     async setItem(k, v) {
-      if (k.includes('"journal"')) {
+      if (k.includes('"draft"')) {
         await new Promise<void>((r) => (releaseSave = r));
       }
       await storage.setItem(k, v);
@@ -1344,19 +1363,14 @@ test("R1 [P1-1] default observe+submit pairing without manage rejects pre-dispat
   await disposePromise;
   await store2.flush();
   expect(startDispatched).toBe(0);
-  expect(await store2.loadPending("proj-1", "main-2", SIDE_LEDGER_NEW_START)).toBe(null);
+  expect(store2.requests("proj-1", "main-2").get(SIDE_START) ?? null).toBe(null);
 });
 
-test("R1 [P1-2] storage failure fails closed, and follow-up send persists requestId & reconciles via desktop.command/reconcile without minting a new UUID", async () => {
-  // 1. 落盘失败必须 fail-closed 阻断提交（0 RPC）。
+test("R1 [P1-2] storage failure does not block Host, and follow-up send retains requestId & reconciles via desktop.command/reconcile without minting a new UUID", async () => {
   let sendAttempted = 0;
   const brokenStorage: SideStorageBackend = {
-    async getItem() {
-      return null;
-    },
-    async setItem(key) {
-      if (key.includes('"journal"')) throw Error("disk_full");
-    },
+    async getItem() { throw Error("disk_unavailable"); },
+    async setItem() { throw Error("disk_full"); },
   };
   const brokenStore = createSideChatStore("p1-2-broken", brokenStorage);
   let brokenSnap!: SidePaneSnapshot;
@@ -1379,7 +1393,7 @@ test("R1 [P1-2] storage failure fails closed, and follow-up send persists reques
       async sideCommand<T>(params: SideCommandParams): Promise<T> {
         if (params.request.operation === "list") return { data: [], nextCursor: null } as T;
         sendAttempted += 1;
-        return { threadId: "never", requestId: UUID_1 } as T;
+        throw Error("reply_lost");
       },
       close() {},
     },
@@ -1390,10 +1404,12 @@ test("R1 [P1-2] storage failure fails closed, and follow-up send persists reques
     onChange: (s) => (brokenSnap = s),
   });
   await brokenCtrl.init();
-  brokenCtrl.setDraft("Blocked by disk failure");
+  brokenCtrl.setDraft("Available despite disk failure");
   await brokenCtrl.sendQuestion();
-  expect(sendAttempted).toBe(0);
-  expect(brokenSnap.error).toContain("disk_full");
+  expect(sendAttempted).toBe(1);
+  expect(brokenSnap.recoveryPhase).toBe("unconfirmed");
+  await brokenCtrl.sendQuestion();
+  expect(sendAttempted).toBe(1);
   await brokenCtrl.dispose();
 
   // 2. 追问 send 丢回包：经真实 createOrdinaryHostWsAdapter 保留原 UUID，拒绝二次发送，并以 desktop.command/reconcile 结算。
@@ -1485,7 +1501,7 @@ test("R1 [P1-2] storage failure fails closed, and follow-up send persists reques
   expect(snap.pendingEntry).toBe(null);
   expect(snap.recoveryPhase).toBe("recovered");
   expect(snap.draft).toBe("");
-  expect(await store.loadPending("proj-1", "main-thread", sideLedgerKeyForSend("side-followup-1"))).toBe(null);
+  expect(store.requests("proj-1", "main-thread").get(sideKeyForSend("side-followup-1")) ?? null).toBe(null);
 
   await ctrl.dispose();
   adapter.close();
@@ -2088,15 +2104,12 @@ test("R1 [P2-2] validateSideDesktopCommand enforces lowercase UUIDs, non-whitesp
 // Codex R2 Regression Tests (All 7 findings: P1-2, P1-3, P1-4, P1-7a/b/c, P2-1)
 // =============================================================================
 
-test("R2 [P1-2] journal read failure blocks start/create/send (0 RPCs) and distinct ledger keys never overwrite New start or follow-up send", async () => {
-  // 1. 读 journal 抛错、写成功：必须 fail-closed 禁发，0 次 start/create RPC！
+test("R2 [P1-2] only drafts touch storage and distinct requests never overwrite New start or follow-up send", async () => {
+  const storageKeys: string[] = [];
   let rpcSent = 0;
   const readFailStorage: SideStorageBackend = {
-    async getItem(key) {
-      if (key.includes('"journal"')) throw Error("journal_read_io_error");
-      return null;
-    },
-    async setItem() {},
+    async getItem(key) { storageKeys.push(key); return null; },
+    async setItem(key) { storageKeys.push(key); },
   };
   const readFailStore = createSideChatStore("r2-p1-2-readfail", readFailStorage);
   let failSnap!: SidePaneSnapshot;
@@ -2119,7 +2132,7 @@ test("R2 [P1-2] journal read failure blocks start/create/send (0 RPCs) and disti
       async sideCommand<T>(params: SideCommandParams): Promise<T> {
         if (params.request.operation === "list") return { data: [], nextCursor: null } as T;
         rpcSent += 1;
-        return { threadId: "never", requestId: UUID_1 } as T;
+        throw Error("reply_lost");
       },
       close() {},
     },
@@ -2130,13 +2143,13 @@ test("R2 [P1-2] journal read failure blocks start/create/send (0 RPCs) and disti
     onChange: (s) => (failSnap = s),
   });
   await failCtrl.init();
-  expect(failSnap.journalBlocked).toBe(true);
-  expect(failSnap.canSend).toBe(false);
-  expect(failSnap.canCreateExecutable).toBe(false);
-  failCtrl.setDraft("Must not send when journal unreadable");
+  expect(failSnap.canCreateExecutable).toBe(true);
+  failCtrl.setDraft("A draft");
   await failCtrl.sendQuestion();
   await failCtrl.createExecutableSide();
-  expect(rpcSent).toBe(0);
+  expect(rpcSent).toBe(2);
+  expect(storageKeys.length > 0).toBe(true);
+  expect(storageKeys.every(key => key.includes('"draft"'))).toBe(true);
   await failCtrl.dispose();
 
   // 2. 分键防覆盖：New 的 start 未确认 → 切到 A 创建 V2 不覆盖 new:start；V2 追问未确认 → 点关闭不覆盖 send:<id>！
@@ -2234,7 +2247,7 @@ test("R2 [P1-2] journal read failure blocks start/create/send (0 RPCs) and disti
   // New 的 start 丢回包 → new:start 落账。
   ctrl.setDraft("Pending New start");
   await ctrl.sendQuestion();
-  expect((await store.loadPending("proj-1", "main-1", SIDE_LEDGER_NEW_START))?.requestId).toBe(
+  expect((store.requests("proj-1", "main-1").get(SIDE_START) ?? null)?.requestId).toBe(
     startReqId,
   );
 
@@ -2242,20 +2255,20 @@ test("R2 [P1-2] journal read failure blocks start/create/send (0 RPCs) and disti
   await ctrl.selectSideThread("side-A");
   await ctrl.createExecutableSide();
   expect(snap.activeSideId).toBe("side-v2-1");
-  expect((await store.loadPending("proj-1", "main-1", SIDE_LEDGER_NEW_START))?.requestId).toBe(
+  expect((store.requests("proj-1", "main-1").get(SIDE_START) ?? null)?.requestId).toBe(
     startReqId,
   );
-  expect(await store.loadPending("proj-1", "main-1", SIDE_LEDGER_V2_CREATE)).toBe(null);
+  expect(store.requests("proj-1", "main-1").get(SIDE_CREATE) ?? null).toBe(null);
 
   // V2 追问丢回包 → send:side-v2-1 落账；随后点关闭 → 走 close:side-v2-1，绝不覆盖 send:side-v2-1！
   ctrl.setDraft("Pending V2 follow-up");
   await ctrl.sendQuestion();
   await ctrl.closeExecutableSide("side-v2-1");
   expect(
-    (await store.loadPending("proj-1", "main-1", sideLedgerKeyForSend("side-v2-1")))?.requestId,
+    (store.requests("proj-1", "main-1").get(sideKeyForSend("side-v2-1")) ?? null)?.requestId,
   ).toBe(sendReqId);
   expect(
-    (await store.loadPending("proj-1", "main-1", sideLedgerKeyForClose("side-v2-1")))?.requestId,
+    (store.requests("proj-1", "main-1").get(sideKeyForClose("side-v2-1")) ?? null)?.requestId,
   ).toBe(closeReqId);
   expect(sendReqId).not.toBe(closeReqId);
   await ctrl.dispose();
@@ -2592,13 +2605,13 @@ test("R2 [P1-7a] close preserves original requestId and retries via recover (nev
   expect(closeAttempts).toBe(1);
   expect(owner.getExecutableThreads()[0]?.closeRequestId).toBe(firstId);
   expect(
-    (await store.loadPending("proj-1", "main-1", sideLedgerKeyForClose("side-v2-close")))?.requestId,
+    (store.requests("proj-1", "main-1").get(sideKeyForClose("side-v2-close")) ?? null)?.requestId,
   ).toBe(firstId);
 
   // recover 返回 cleanupConfirmed=false → 依然保留原 requestId 绝不提前清账！
-  await ctrl.recoverPending(sideLedgerKeyForClose("side-v2-close"));
+  await ctrl.recoverPending(sideKeyForClose("side-v2-close"));
   expect(
-    (await store.loadPending("proj-1", "main-1", sideLedgerKeyForClose("side-v2-close")))?.requestId,
+    (store.requests("proj-1", "main-1").get(sideKeyForClose("side-v2-close")) ?? null)?.requestId,
   ).toBe(firstId);
 
   // 再次点关闭（cleanupConfirmed=true）：必须走 recover 查询原 firstId（0 次重复 close 变更），完成后清账并移出列表！
@@ -2608,7 +2621,7 @@ test("R2 [P1-7a] close preserves original requestId and retries via recover (nev
   expect(recoverIds).toEqual([firstId, firstId]);
   expect(owner.getExecutableThreads()).toEqual([]);
   expect(
-    await store.loadPending("proj-1", "main-1", sideLedgerKeyForClose("side-v2-close")),
+    store.requests("proj-1", "main-1").get(sideKeyForClose("side-v2-close")) ?? null,
   ).toBe(null);
   expect(snap.executableThreads).toEqual([]);
   await ctrl.dispose();
@@ -2805,7 +2818,7 @@ test("V2 create keeps one pending slot until its own receipt identifies a watcha
       expect(ctrl.snapshot().executableThreads).toEqual([]);
       expect(fake.sent.some((frame) => frame.method === "session.watch")).toBe(false);
       await ctrl.createExecutableSide();
-      await ctrl.recoverPending(SIDE_LEDGER_V2_CREATE);
+      await ctrl.recoverPending(SIDE_CREATE);
     }
     expect(fake.sent.filter((frame) => frame.method === "side.create").length).toBe(1);
     expect(fake.sent.filter((frame) => frame.method === "side.recover")
@@ -2813,11 +2826,11 @@ test("V2 create keeps one pending slot until its own receipt identifies a watcha
     expect(ctrl.snapshot().activeSideId).toBe("real-child");
     expect(ctrl.snapshot().watchState).toBe("fresh");
     expect(ctrl.snapshot().canCreateExecutable).toBe(true);
-    expect(await store.loadPending("proj-1", "main-thread", SIDE_LEDGER_V2_CREATE)).toBe(null);
+    expect(store.requests("proj-1", "main-thread").get(SIDE_CREATE) ?? null).toBe(null);
     ctrl.setDraft("preserve on rejection");
     await ctrl.createExecutableSide();
     expect(ctrl.snapshot().pendingEntry?.requestId).toBe(original);
-    await ctrl.recoverPending(SIDE_LEDGER_V2_CREATE);
+    await ctrl.recoverPending(SIDE_CREATE);
     expect(ctrl.snapshot().recoveryPhase).toBe("failed");
     expect(ctrl.snapshot().draft).toBe("preserve on rejection");
     expect(ctrl.snapshot().canCreateExecutable).toBe(true);
@@ -2909,7 +2922,7 @@ test("R2 [P1-7b] unmounting SidePane during in-flight V2 create still registers 
   expect(owner.getExecutableThreads().map((t) => t.threadId)).toEqual([
     "side-v2-survived-unmount",
   ]);
-  expect(await store.loadPending("proj-1", "main-1", SIDE_LEDGER_V2_CREATE)).toBe(null);
+  expect(store.requests("proj-1", "main-1").get(SIDE_CREATE) ?? null).toBe(null);
 
   let snap2!: SidePaneSnapshot;
   const ctrl2 = new SideChatController({
@@ -3029,26 +3042,19 @@ test("R2 [P2-1] Find IME wiring targets 'find' owner (not 'composer') and SidePa
 // R3 Final 5 surgical regression tests
 // =============================================================================
 
-test("R3 [P1-3] delayed ledger load never overwrites newer edits and sendQuestion atomically binds (text, revision)", async () => {
-  const raw = new Map<string, string>();
-  let holdSendBLedger = false;
-  let releaseSendBLedger!: () => void;
-  const storage: SideStorageBackend = {
-    async getItem(key) {
-      if (holdSendBLedger && key.includes(sideLedgerKeyForSend("side-B"))) {
-        holdSendBLedger = false;
-        await new Promise<void>((r) => (releaseSendBLedger = r));
-      }
-      return raw.get(key) ?? null;
-    },
-    async setItem(key, value) {
-      raw.set(key, value);
-    },
-    async removeItem(key) {
-      raw.delete(key);
-    },
+test("R3 [P1-3] delayed draft load never overwrites newer edits and sendQuestion atomically binds (text, revision)", async () => {
+  let holdDraft = false;
+  let releaseDraft!: () => void;
+  const store = createSideChatStore("r3-p1-3", createMemorySideStorage());
+  const load = store.loadDraftEntry;
+  store.loadDraftEntry = async (...args) => {
+    const record = await load(...args);
+    if (holdDraft && args[2] === "side-B") {
+      holdDraft = false;
+      await new Promise<void>(r => (releaseDraft = r));
+    }
+    return record;
   };
-  const store = createSideChatStore("r3-p1-3", storage);
   await store.saveDraft("proj-1", "main-1", "side-B", "old");
   await store.flush();
 
@@ -3118,15 +3124,15 @@ test("R3 [P1-3] delayed ledger load never overwrites newer edits and sendQuestio
   });
   await ctrl.init();
 
-  // 切到 B 时故意延迟 send:side-B 账本读取；用户在加载期间直接输入 "new"！
-  holdSendBLedger = true;
+  // 切到 B 时故意延迟 side-B 草稿读取；用户在加载期间直接输入 "new"！
+  holdDraft = true;
   const selectB = ctrl.selectSideThread("side-B");
   await flushMicrotasks();
   ctrl.setDraft("new");
   await flushMicrotasks();
 
-  // 放行延迟账本读取：界面绝不能回退成 "old"，必须保持 "new"！
-  releaseSendBLedger();
+  // 放行延迟草稿读取：界面绝不能回退成 "old"，必须保持 "new"！
+  releaseDraft();
   await selectB;
   await store.flush();
   expect(snap.draft).toBe("new");
@@ -3147,26 +3153,17 @@ test("R3 [P1-3] delayed ledger load never overwrites newer edits and sendQuestio
 });
 
 test("R3 [P1-7c] serviceGeneration rotation aborts in-flight pre-dispatch create (even if svc-2 also supports V2) and re-watches active thread", async () => {
-  const raw = new Map<string, string>();
   let holdCreateClaim = false;
   let releaseCreateClaim!: () => void;
-  const storage: SideStorageBackend = {
-    async getItem(key) {
-      return raw.get(key) ?? null;
-    },
-    async setItem(key, value) {
-      if (holdCreateClaim && key.includes(SIDE_LEDGER_V2_CREATE)) {
-        holdCreateClaim = false;
-        await new Promise<void>((r) => (releaseCreateClaim = r));
-      }
-      raw.set(key, value);
-    },
-    async removeItem(key) {
-      raw.delete(key);
-    },
+  const store = createSideChatStore("r3-p1-7c", createMemorySideStorage());
+  const load = store.loadDraftEntry;
+  store.loadDraftEntry = async (...args) => {
+    if (holdCreateClaim) {
+      holdCreateClaim = false;
+      await new Promise<void>(r => (releaseCreateClaim = r));
+    }
+    return load(...args);
   };
-  const store = createSideChatStore("r3-p1-7c", storage);
-
   let currentGen = "svc-1";
   let watchCount = 0;
   const fake = createFakeHostSocket({
@@ -3253,7 +3250,7 @@ test("R3 [P1-7c] serviceGeneration rotation aborts in-flight pre-dispatch create
   expect(snap.watchState).toBe("fresh");
   expect(snap.sideExecutableV2).toBe(true);
 
-  // 在 svc-1 通过预检并卡在落账期间，项目换代到 svc-2（且 svc-2 同样支持 V2）！
+  // 在 svc-1 通过预检并卡在读取草稿期间，项目换代到 svc-2（且 svc-2 同样支持 V2）！
   holdCreateClaim = true;
   const createPromise = ctrl.createExecutableSide();
   await flushMicrotasks();
@@ -3279,7 +3276,7 @@ test("R3 [P1-7c] serviceGeneration rotation aborts in-flight pre-dispatch create
   await flushMicrotasks();
   ctrl.setServiceGeneration("svc-2");
 
-  // 放行 svc-1 的落账：必须立即中止并清理未发账本，严禁改投 svc-2 发出 create！
+  // 放行 svc-1 的草稿读取：必须立即中止并清理未发账本，严禁改投 svc-2 发出 create！
   releaseCreateClaim();
   await createPromise;
   await flushMicrotasks();
@@ -3290,7 +3287,7 @@ test("R3 [P1-7c] serviceGeneration rotation aborts in-flight pre-dispatch create
       f.method === "side.create",
   );
   expect(createSent.length).toBe(0);
-  expect(await store.loadPending("proj-1", "main-1", SIDE_LEDGER_V2_CREATE)).toBe(null);
+  expect(store.requests("proj-1", "main-1").get(SIDE_CREATE) ?? null).toBe(null);
 
   // 换代后旧 watch 已被撤销并按 svc-2 重新 watch 确认策略，直接追问必须成功（不再报 policy unconfirmed）！
   expect(snap.watchState).toBe("fresh");
@@ -3410,7 +3407,7 @@ test("R3 [P1-2] unsettled send:<v2Id> remains visible and recoverable across V2 
   await ctrl1.closeExecutableSide("side-v2-orphan");
   expect(owner.getExecutableThreads()).toEqual([]);
   expect(snap1.activeSideId).toBe("");
-  expect(snap1.pendingEntries.some((e) => e.ledgerKey === sideLedgerKeyForSend("side-v2-orphan"))).toBe(true);
+  expect(snap1.pendingEntries.some((e) => e.key === sideKeyForSend("side-v2-orphan"))).toBe(true);
   await ctrl1.dispose();
 
   // 3. 重开 SidePane：管理列表为空、Host list 为空，但未决 send:side-v2-orphan 依然可见且可按原 UUID 恢复！
@@ -3427,15 +3424,15 @@ test("R3 [P1-2] unsettled send:<v2Id> remains visible and recoverable across V2 
   await ctrl2.init();
   expect(snap2.executableThreads).toEqual([]);
   expect(snap2.pendingEntries.map((e) => e.requestId)).toEqual([capturedSendId]);
-  expect(snap2.pendingEntry?.ledgerKey).toBe(sideLedgerKeyForSend("side-v2-orphan"));
+  expect(snap2.pendingEntry?.key).toBe(sideKeyForSend("side-v2-orphan"));
 
   // 4. 结算后彻底清账并移除恢复入口。
   recoverSettled = true;
-  await ctrl2.recoverPending(sideLedgerKeyForSend("side-v2-orphan"));
+  await ctrl2.recoverPending(sideKeyForSend("side-v2-orphan"));
   expect(recoveredIds.every((id) => id === capturedSendId)).toBe(true);
   expect(snap2.pendingEntries).toEqual([]);
   expect(
-    await store.loadPending("proj-1", "main-1", sideLedgerKeyForSend("side-v2-orphan")),
+    store.requests("proj-1", "main-1").get(sideKeyForSend("side-v2-orphan")) ?? null,
   ).toBe(null);
   await ctrl2.dispose();
 });
@@ -3547,7 +3544,7 @@ test("R3 [P2-5 / P1-4] auto-recovery of stale V2 create registers V2 handle with
   expect(snap2.watchState).toBe("fresh");
   expect(snap2.executableThreads.map((t) => t.threadId)).toEqual(["side-v2-recovered"]);
   expect(owner.getExecutableThreads().map((t) => t.threadId)).toEqual(["side-v2-recovered"]);
-  expect(await store.loadPending("proj-1", "main-1", SIDE_LEDGER_V2_CREATE)).toBe(null);
+  expect(store.requests("proj-1", "main-1").get(SIDE_CREATE) ?? null).toBe(null);
   await ctrl2.dispose();
 });
 
@@ -4058,8 +4055,8 @@ test("Swarm drill-in uses session.open and keeps identity with four occupied wat
 async function closeFixture(reply: (operation: "close" | "recover", requestId: string) => unknown) {
   const owner = createSideParentOwner({ executableThreads: [{ threadId: "child" }, { threadId: "other" }] });
   const store = createSideChatStore("close-settlement", createMemorySideStorage());
-  const key = sideLedgerKeyForClose("child");
-  const pending = () => store.loadPending("proj", "parent", key);
+  const key = sideKeyForClose("child");
+  const pending = () => store.requests("proj", "parent").get(key) ?? null;
   const host: ShellHostAdapter = {
     async subscribeShell() {},
     async openThread() { throw Error("unused"); },
@@ -4120,14 +4117,11 @@ test("a close receipt from the old service generation cannot clear the pending c
   await ctrl.dispose();
 });
 
-test("close rechecks the shared owner after conditional journal cleanup", async () => {
-  const { ctrl, store, owner } = await closeFixture(() => ({ cleanupConfirmed: true }));
-  const clear = store.clearPendingIfMatches;
-  store.clearPendingIfMatches = async (...args) => {
-    const cleared = await clear(...args);
+test("close rechecks the shared owner when cleanup is confirmed", async () => {
+  const { ctrl, owner } = await closeFixture(() => {
     owner.updateExecutableThread("child", { closeRequestId: UUID_2, closing: true });
-    return cleared;
-  };
+    return { cleanupConfirmed: true };
+  });
   await ctrl.closeExecutableSide("child");
   expect(owner.getExecutableThreads()[0]).toEqual({ threadId: "child", closeRequestId: UUID_2, closing: true });
   await ctrl.dispose();
@@ -4148,9 +4142,9 @@ test("an owner-only close is recovered by original ID even when the recovery que
   await ctrl.dispose();
 });
 
-test("a replacement close in storage prevents removal by an earlier cleanup receipt", async () => {
+test("a replacement in-flight close prevents removal by an earlier cleanup receipt", async () => {
   const { ctrl, owner, store, pending, key } = await closeFixture(async () => {
-    await store.savePending("proj", "parent", { ...(await pending())!, requestId: UUID_2 }, key);
+    store.requests("proj", "parent").set(key, { ...(await pending())!, requestId: UUID_2 });
     return { cleanupConfirmed: true };
   });
   await ctrl.closeExecutableSide("child");

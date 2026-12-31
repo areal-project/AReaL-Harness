@@ -563,7 +563,7 @@ export function SidePane(props: SidePaneProps) {
                       size="xs"
                       testID="side.recovery.check"
                       disabled={s.recoveryPhase === "recovering"}
-                      onPress={() => void controller.recoverPending(s.pendingEntry!.ledgerKey)}
+                      onPress={() => void controller.recoverPending(s.pendingEntry!.key)}
                     >
                       {s.recoveryPhase === "recovering" ? tr("Recovering…") : tr("Check recovery")}
                     </Button>
@@ -584,15 +584,15 @@ export function SidePane(props: SidePaneProps) {
             {s.pendingEntry && s.pendingEntries.length > 1 ? (
               <View class="flex-row flex-wrap gap-1 mt-1.5">
                 {s.pendingEntries
-                  .filter((entry) => entry.ledgerKey !== s.pendingEntry!.ledgerKey)
+                  .filter((entry) => entry.key !== s.pendingEntry!.key)
                   .map((entry) => (
                     <SurfaceButton
-                      testID={`side.recovery.check.${entry.ledgerKey}`}
-                      label={tr("Recover {0} ({1})", entry.ledgerKey, entry.requestId.slice(0, 8))}
+                      testID={`side.recovery.check.${entry.key}`}
+                      label={tr("Recover {0} ({1})", entry.key, entry.requestId.slice(0, 8))}
                       compact
                       variant="ghost"
                       disabled={s.recoveryPhase === "recovering"}
-                      onPress={() => void controller.recoverPending(entry.ledgerKey)}
+                      onPress={() => void controller.recoverPending(entry.key)}
                     />
                   ))}
               </View>
