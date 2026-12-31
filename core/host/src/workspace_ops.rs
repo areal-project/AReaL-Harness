@@ -15,9 +15,10 @@ use std::{
     path::{Component, Path, PathBuf},
     process::Stdio,
     rc::Rc,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Weak},
     time::Duration,
 };
+use tokio::sync::Mutex;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command,
@@ -221,7 +222,33 @@ fn validate_request(request: &Value) -> Result<&str> {
     Ok(op)
 }
 
+pub(super) struct WorktreeClaims {
+    _trees: Vec<Arc<TreeClaim>>,
+    _commit: tokio::sync::OwnedMutexGuard<()>,
+}
+
 impl WorkspaceOps {
+    pub(super) fn claim_worktrees(&self, roots: &[&Path]) -> Result<WorktreeClaims> {
+        let ordered = roots
+            .iter()
+            .map(|p| p.canonicalize())
+            .collect::<std::io::Result<BTreeSet<_>>>()?;
+        ensure!(ordered.len() == roots.len(), "duplicate worktree");
+        let trees = ordered
+            .iter()
+            .map(|p| self.claim_tree(p))
+            .collect::<Result<Vec<_>>>()?;
+        let commit = self
+            .file_save_commit
+            .clone()
+            .try_lock_owned()
+            .context("file save pending")?;
+        Ok(WorktreeClaims {
+            _trees: trees,
+            _commit: commit,
+        })
+    }
+
     pub(super) fn claim_tree(&self, path: &Path) -> Result<Arc<TreeClaim>> {
         self.claim(path, TreeClaim::Exclusive)
     }
@@ -803,7 +830,7 @@ fn save_text(
         out.write_all(text.as_bytes())?;
     }
     // 同一个 Host 的保存共享最终复核与替换；写临时文件仍可并行。
-    let _commit = commit.lock().map_err(|_| cmd_err("无法完成文本保存"))?;
+    let _commit = commit.blocking_lock();
     let rechecked = resolve_file(root, relative)?;
     let latest_bytes = std::fs::read(&file).map_err(|e| cmd_err(format!("读取文件失败：{e}")))?;
     if rechecked != file || sha256_hex(&latest_bytes) != expected_revision {
@@ -4556,5 +4583,33 @@ mod tests {
                 server.abort();
             })
             .await;
+    }
+}
+
+#[cfg(test)]
+mod worktree_claim_tests {
+    use super::*;
+    #[test]
+    fn worktree_claim_excludes_both_saves_and_releases_partial_claims() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let a = tmp.path().join("a");
+        let b = tmp.path().join("b");
+        std::fs::create_dir(&a)?;
+        std::fs::create_dir(&b)?;
+        let ops = WorkspaceOps::default();
+        let save = ops.claim(&b, TreeClaim::Save)?;
+        assert!(ops.claim_worktrees(&[&b, &a]).is_err());
+        assert!(ops.claim_tree(&a).is_ok());
+        drop(save);
+        let commit = ops.file_save_commit.try_lock()?;
+        assert!(ops.claim_worktrees(&[&a, &b]).is_err());
+        drop(commit);
+        let both = ops.claim_worktrees(&[&b, &a])?;
+        assert!(ops.claim(&a, TreeClaim::Save).is_err());
+        assert!(ops.claim_tree(&b).is_err());
+        assert!(ops.file_save_commit.try_lock().is_err());
+        drop(both);
+        assert!(ops.claim_worktrees(&[&a, &b]).is_ok());
+        Ok(())
     }
 }

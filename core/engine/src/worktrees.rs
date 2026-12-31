@@ -13,6 +13,7 @@ use std::{
 use tokio::io::AsyncReadExt;
 
 mod include;
+mod landing;
 
 const LIMIT: usize = 8 * 1024 * 1024;
 fn text<'a>(input: &'a Value, key: &str) -> Result<&'a str> {
@@ -112,8 +113,8 @@ fn save(path: &Path, value: &Value, once: bool) -> Result<()> {
     File::open(root)?.sync_all()?;
     Ok(())
 }
-async fn git(root: &Path, args: &[&str], checkout: bool) -> Result<String> {
-    let mut fixed: Vec<String> = [
+fn git_defaults() -> Vec<String> {
+    [
         "core.hooksPath=/dev/null",
         "core.fsmonitor=false",
         "core.untrackedCache=false",
@@ -123,7 +124,10 @@ async fn git(root: &Path, args: &[&str], checkout: bool) -> Result<String> {
     ]
     .into_iter()
     .map(str::to_owned)
-    .collect();
+    .collect()
+}
+async fn git(root: &Path, args: &[&str], checkout: bool) -> Result<String> {
+    let mut fixed = git_defaults();
     if checkout {
         let names = git_config_filters(root).await?;
         for driver in names {
@@ -166,6 +170,9 @@ async fn git_with(
     fixed: &[String],
     allow_missing: bool,
 ) -> Result<String> {
+    Ok(git_status(root, args, fixed, allow_missing).await?.0)
+}
+fn git_command(root: &Path, args: &[&str], fixed: &[String]) -> tokio::process::Command {
     let mut command = tokio::process::Command::new("git");
     command.arg("-C").arg(root);
     for config in fixed {
@@ -189,6 +196,15 @@ async fn git_with(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    command
+}
+async fn git_status(
+    root: &Path,
+    args: &[&str],
+    fixed: &[String],
+    allow_missing: bool,
+) -> Result<(String, bool)> {
+    let mut command = git_command(root, args, fixed);
     let mut child = command.spawn()?;
     let mut stdout = child
         .stdout
@@ -219,7 +235,7 @@ async fn git_with(
             status.success() || (allow_missing && status.code() == Some(1)),
             "Git operation failed ({status})"
         );
-        Ok::<_, anyhow::Error>(String::from_utf8(out)?)
+        Ok::<_, anyhow::Error>((String::from_utf8(out)?, status.success()))
     })
     .await
     .context("git operation timed out")?;
@@ -768,10 +784,11 @@ impl Engine {
             include::clean(&destination, value).await?;
         }
         ensure!(
-            !git(&destination, &["ls-files", "--stage"], false)
-                .await?
-                .lines()
-                .any(|line| line.starts_with("160000 ")),
+            allow_dirty
+                || !git(&destination, &["ls-files", "--stage"], false)
+                    .await?
+                    .lines()
+                    .any(|line| line.starts_with("160000 ")),
             "worktree has submodules"
         );
         let head = git(&destination, &["rev-parse", "HEAD"], false)

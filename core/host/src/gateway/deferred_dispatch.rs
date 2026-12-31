@@ -412,7 +412,10 @@ impl Host {
         if let Some(hook) = self.gateway.before_deferred_rpc.take() {
             hook(self);
         }
-        let action = if let Err(error) = self.revalidate_deferred(row) {
+        let action = if let Err(error) = self.revalidate_deferred(row).and_then(|_| {
+            crate::server::worktree_catalog::domain::allow_send(self, id, &key.thread_id)
+                .context("RESOURCE_UNAVAILABLE")
+        }) {
             Action::Finish(
                 Completion::Dispatched(token),
                 Phase::rejected(&error.to_string()),

@@ -95,7 +95,7 @@ mod workbench_utility;
 #[path = "workspace_ops.rs"]
 mod workspace_ops;
 #[path = "worktree_catalog.rs"]
-mod worktree_catalog;
+pub(crate) mod worktree_catalog;
 use crate::{
     Activity, CAPABILITIES, HostIdentity, HostStatus, LaunchInputs, OpenResult, ProjectActivity,
     ProjectRegistration, ProjectStatus, StopStrategy, VERSION, launch,
@@ -357,7 +357,7 @@ impl StopAdmission {
         ActiveStop(&self.stopping)
     }
 }
-struct Host {
+pub(crate) struct Host {
     clients: RefCell<BTreeMap<String, Option<u32>>>,
     home: PathBuf,
     bin: PathBuf,
