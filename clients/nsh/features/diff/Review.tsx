@@ -36,10 +36,12 @@ import {
   filePatch,
   readReview,
   readGitState,
+  summarizeReviewFiles,
   writeGit,
   type TreeScope,
   type Scope,
   type Review,
+  type ReviewFileStats,
   type GitWrite,
   type GitState,
   type FileChange,
@@ -55,7 +57,7 @@ import {
   type ReviewBatch,
 } from "./reviewComments";
 import { normalizeWorkspacePath, type StreamReviewTarget } from "../files/fileRouting";
-export { filePatch, readReview } from "./workspace";
+export { filePatch, readReview, summarizeReviewFiles, type ReviewFileStats } from "./workspace";
 
 export function matchReviewFile<T extends { path: string }>(files: T[], path: string, root?: string) {
   const target = normalizeWorkspacePath(path, root);
@@ -80,11 +82,7 @@ export type ReviewTurnSummary = {
   hasChanges?: boolean;
 };
 
-type TurnProbeStats = {
-  fileCount: number;
-  additions: number;
-  deletions: number;
-};
+type TurnProbeStats = ReviewFileStats;
 
 type TurnProbeState =
   | { kind: "ready"; stats: TurnProbeStats }
@@ -103,18 +101,6 @@ function normalizeTurnEntry(entry: string | ReviewTurnSummary, fallbackNumber: n
   };
 }
 
-function summarizeReviewFiles(files: readonly FileChange[]): TurnProbeStats {
-  let additions = 0;
-  let deletions = 0;
-  for (const file of files) {
-    if (!file.binary) {
-      additions += file.additions;
-      deletions += file.deletions;
-    }
-  }
-  return { fileCount: files.length, additions, deletions };
-}
-
 export function ReviewPane(
   props: Scope & {
     turns: readonly (string | ReviewTurnSummary)[];
@@ -123,6 +109,8 @@ export function ReviewPane(
     onSendComments?: (batch: ReviewBatch) => boolean;
     /** 当前会话是否已完成 Host 订阅；未就绪前不派发 workspace review，避免切换/分叉瞬间误报 Changes unavailable。 */
     threadReady?: () => boolean;
+    /** 当工作区 diff（非单 Turn 回顾）刷新完成时，将真实文件统计同步回宿主（如 Overview）。 */
+    onWorkspaceSummary?: (stats: ReviewFileStats) => void;
   },
 ) {
   const tree = signal<TreeScope>("unstaged");
@@ -248,9 +236,11 @@ export function ReviewPane(
       const review = await readReview(props, turnId ? { turnId } : "detail", tree());
       if (id !== epoch) return;
       data.set(review);
+      const stats = summarizeReviewFiles(review.files);
       if (turnId) {
-        const stats = summarizeReviewFiles(review.files);
         turnProbes.set({ ...turnProbes(), [turnId]: { kind: "ready", stats } });
+      } else {
+        props.onWorkspaceSummary?.(stats);
       }
       draft.set(readReviewComments(key()));
       if (!turnId && props.project.alias && review.git !== false && props.host.command) {

@@ -220,3 +220,94 @@ test("Bottom TerminalPane stays mounted at height 0 across hide/show and cleans 
   await app.waitUntil(() => !flattenLayout(app.layoutTree()).some((node) => node.testID === "terminal.pane"));
   await app.waitUntil(() => firstText(app, "id:probe.events").includes("term.stop:2"));
 });
+
+test("P1-1: live schedules.subscribe updates closed-state attention dot without Swarm/Tasks and updates open OverviewPanel rows live", async () => {
+  const app = await open("./OverviewHubProbe.tsx", {
+    platform: "macos",
+    width: 1440,
+    height: 900,
+    storage: { scene: "schedule-live" },
+  });
+  await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
+
+  // schedules.subscribe must be active immediately on connected session even while Overview is closed and Tasks was never opened!
+  await app.waitUntil(() => firstText(app, "id:probe.events").includes("sched.sub:sub-ov-1"));
+  expect(app.count("id:overview.panel")).toBe(0);
+  expect(app.count("id:native.tasks.root")).toBe(0);
+  expect(app.count("id:overview.toggle.attention")).toBe(0);
+
+  // Pushed schedule failure (delivered ONLY because schedules.subscribe is active) lights closed-state attention dot without Swarm!
+  await app.press("id:probe.sched.fail");
+  await app.waitFor("id:overview.toggle.attention");
+  expect(app.count("id:overview.panel")).toBe(0);
+
+  // Pushed recovery clears closed-state attention dot cleanly while Overview stays closed.
+  await app.press("id:probe.sched.recover");
+  await app.waitFor("id:overview.toggle.attention", { state: "gone" });
+  expect(app.count("id:overview.panel")).toBe(0);
+
+  // Open OverviewPanel -> shows initial healthy schedule row.
+  await app.press("id:overview.toggle");
+  await app.waitFor("id:overview.panel");
+  await app.waitFor("id:overview.section.schedules");
+  expect(firstText(app, "id:overview.schedules.count")).toBe("1");
+  expect(app.count("id:overview.schedule.sched-live.status.enabled")).toBe(1);
+
+  // While OverviewPanel remains open (no close/reopen!), pushed transitions update rows & statuses live.
+  await app.press("id:probe.sched.running");
+  await app.waitFor("id:overview.schedule.sched-live.status.running");
+  await app.waitFor("id:overview.schedule.sched-added");
+  expect(firstText(app, "id:overview.schedules.count")).toBe("2");
+  expect(app.count("id:overview.schedule.sched-added.status.attention")).toBe(1);
+
+  await app.press("id:probe.sched.fail");
+  await app.waitFor("id:overview.schedule.sched-live.status.attention");
+  expect(app.count("id:overview.schedule.sched-added")).toBe(0);
+  expect(firstText(app, "id:overview.schedules.count")).toBe("1");
+  expect(app.count("id:overview.panel")).toBe(1);
+});
+
+test("P1-2: overview.row.changes renders live +42 / -9 workspace diff badge, preserves/updates across Changes open/close, and clears on clean target switch", async () => {
+  const app = await open("./OverviewHubProbe.tsx", {
+    platform: "macos",
+    width: 1440,
+    height: 900,
+    storage: { scene: "empty" },
+  });
+  await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
+
+  // Open Overview on initial active conversation (without ever opening Changes) -> renders +42 / -9 badge!
+  await app.press("id:overview.toggle");
+  await app.waitFor("id:overview.panel");
+  await app.waitFor("id:overview.row.changes.stats");
+  expect(firstText(app, "id:overview.row.changes.stats")).toContain("+42");
+  expect(firstText(app, "id:overview.row.changes.stats")).toContain("-9");
+
+  // Open Changes -> close Changes -> resident Overview restores and preserves +42 / -9 badge!
+  await app.press("id:overview.row.changes");
+  await app.waitFor("id:review.pane");
+  await app.press("id:workbench.close");
+  await app.waitFor("id:overview.panel");
+  await app.waitFor("id:overview.row.changes.stats");
+  expect(firstText(app, "id:overview.row.changes.stats")).toContain("+42");
+  expect(firstText(app, "id:overview.row.changes.stats")).toContain("-9");
+
+  // Open Changes, update workspace diff & refresh inside ReviewPane -> closing Changes reflects updated +55 / -12!
+  await app.press("id:overview.row.changes");
+  await app.waitFor("id:review.pane");
+  await app.press("id:probe.review.update");
+  await app.press("id:review.refresh");
+  await app.press("id:workbench.close");
+  await app.waitFor("id:overview.panel");
+  await app.waitUntil(() => firstText(app, "id:overview.row.changes.stats").includes("+55"));
+  expect(firstText(app, "id:overview.row.changes.stats")).toContain("-12");
+
+  // Switch to clean target thread -> badge clears cleanly without stale stats from previous conversation!
+  await app.press("id:sidebar.thread/proj-areal/thread-review");
+  await app.waitFor("id:overview.row.changes.stats", { state: "gone" });
+
+  // Switch back to dirty thread -> live badge restores cleanly.
+  await app.press("id:sidebar.thread/proj-areal/thread-chrome");
+  await app.waitUntil(() => firstText(app, "id:overview.row.changes.stats").includes("+55"));
+  expect(firstText(app, "id:overview.row.changes.stats")).toContain("-12");
+});

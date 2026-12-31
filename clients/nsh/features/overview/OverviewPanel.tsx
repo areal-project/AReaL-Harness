@@ -318,7 +318,10 @@ export function OverviewPanel(props: OverviewPanelProps) {
                       class="w-full flex-col gap-0.5 px-2.5 py-1.5 rounded-(--radius-nav) hover:bg-nav-hover focus-visible:border focus-visible:border-foreground"
                     >
                       <View class="w-full flex-row items-center gap-2">
-                        <View class={scheduleDotClass(item.statusKind)} />
+                        <View
+                          testID={`overview.schedule.${item.id}.status.${item.statusKind}`}
+                          class={scheduleDotClass(item.statusKind)}
+                        />
                         <Text class="flex-1 min-w-0 text-[12.5px] font-medium text-foreground truncate">
                           {item.title}
                         </Text>

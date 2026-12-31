@@ -1,9 +1,11 @@
-import { mount, signal, Storage, Text } from "nsh";
+import { mount, signal, Storage, Text, View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { AppShell } from "../app-shell/AppShell";
 import { createProductionAdapter } from "./visual/ProductionMatrixApp";
 import type { ScheduleRecord, SwarmSnapshot } from "../../client-ts/generated/host-protocol.ts";
 import type { SwarmTransport } from "../../client-ts/src/swarm/index.ts";
+import type { ScheduleEvent } from "../features/chat/types";
 import type { TerminalChannelLike } from "../features/terminal/TerminalPane";
 
 const events = signal<string[]>([]);
@@ -12,13 +14,19 @@ const record = (entry: string) => events.update((list) => [...list, entry]);
 const host = createProductionAdapter("changes-diff");
 const baseAuthority = host.authority?.bind(host);
 const baseSubscribeShell = host.subscribeShell.bind(host);
+const baseRequest = host.request?.bind(host);
 
 const scenePromise = Storage.getItem("scene");
 
 const makeSchedule = (
   taskId: string,
   title: string,
-  opts?: { sourceThreadId?: string; paused?: boolean; healthState?: string },
+  opts?: {
+    sourceThreadId?: string;
+    paused?: boolean;
+    healthState?: string;
+    activeRunStatus?: "running" | "waitingForAgents" | null;
+  },
 ): ScheduleRecord => ({
   taskId,
   scopeKind: "project",
@@ -46,7 +54,19 @@ const makeSchedule = (
   reservedTokens: 0,
   remainingBudget: 100000,
   deleteRequested: false,
-  runs: [],
+  runs: opts?.activeRunStatus
+    ? [
+        {
+          runId: `run-${taskId}`,
+          status: opts.activeRunStatus,
+          scheduledAt: 1_700_000_100,
+          cancelRequested: false,
+          trigger: "schedule",
+          threadId: opts.sourceThreadId ?? null,
+          completedAt: null,
+        },
+      ]
+    : [],
 });
 
 const populatedSchedules: ScheduleRecord[] = [
@@ -273,6 +293,7 @@ host.authority = () => {
         ...(base?.capabilities.writeMethods ?? []),
         "schedules.list",
         "schedules.subscribe",
+        "schedules.unsubscribe",
         "schedules.read",
       ],
     },
@@ -280,31 +301,141 @@ host.authority = () => {
 };
 
 let activeScene = "empty";
+let reviewVariant: "initial" | "updated" = "initial";
+let scheduleSubSeq = 0;
+let currentSchedules: ScheduleRecord[] = [];
+const activeScheduleSubs = new Map<string, { viewEpoch: string; streamSeq: number }>();
+const scheduleListeners = new Set<(event: ScheduleEvent) => void>();
+
+const pushScheduleChange = (next: ScheduleRecord[]) => {
+  currentSchedules = next;
+  // Real Host semantics (core/host/src/schedule_rpc.rs): deliver push events ONLY to active subscriptions.
+  if (activeScheduleSubs.size === 0) return;
+  for (const [subscriptionId, sub] of activeScheduleSubs.entries()) {
+    const prevStreamSeq = sub.streamSeq;
+    sub.streamSeq = prevStreamSeq + 1;
+    const event: ScheduleEvent = {
+      event: "schedules.changed",
+      subscriptionId,
+      viewEpoch: sub.viewEpoch,
+      prevStreamSeq,
+      streamSeq: sub.streamSeq,
+    };
+    for (const listener of scheduleListeners) listener(event);
+  }
+};
+
+const UPDATED_REVIEW_FILES = [
+  {
+    path: "clients/nsh/app-shell/AppShell.tsx",
+    additions: 27,
+    deletions: 6,
+    hunks: [
+      {
+        oldStart: 1490,
+        oldLines: 1,
+        newStart: 1490,
+        newLines: 2,
+        lines: [
+          { kind: "del" as const, text: "old line" },
+          { kind: "add" as const, text: "new line" },
+        ],
+      },
+    ],
+  },
+  {
+    path: "clients/nsh/features/browser/address.ts",
+    additions: 28,
+    deletions: 6,
+    hunks: [
+      {
+        oldStart: 12,
+        oldLines: 1,
+        newStart: 12,
+        newLines: 2,
+        lines: [
+          { kind: "del" as const, text: "old addr" },
+          { kind: "add" as const, text: "new addr" },
+        ],
+      },
+    ],
+  },
+];
+
+host.request = async <T,>(method: string, params?: Record<string, unknown>): Promise<T> => {
+  if (method === "desktop.command" && params?.command === "workspace") {
+    const req = params.request as { operation?: string; threadId?: string } | undefined;
+    if (req?.operation === "review") {
+      if (req.threadId === "thread-review") {
+        return { token: "rev-clean-1", scope: "unstaged", files: [] } as T;
+      }
+      if (req.threadId === "thread-chrome" && reviewVariant === "updated") {
+        return { token: "rev-diff-2", scope: "unstaged", files: UPDATED_REVIEW_FILES } as T;
+      }
+    }
+  }
+  if (baseRequest) return baseRequest(method, params);
+  return {} as T;
+};
+
 host.schedules = {
   call: async (method, params) => {
     if (method === "schedules.list") {
       return {
-        tasks: activeScene === "populated" ? populatedSchedules : [],
+        tasks: currentSchedules,
         warnings: [],
+        subscriptionId: "",
+        viewEpoch: "ep-1",
+        streamSeq: 0,
       } as never;
     }
     if (method === "schedules.subscribe") {
-      return { subscriptionId: "sub-ov", viewEpoch: "ep-1", streamSeq: 1 } as never;
+      const subscriptionId = `sub-ov-${++scheduleSubSeq}`;
+      activeScheduleSubs.set(subscriptionId, { viewEpoch: "ep-1", streamSeq: 0 });
+      record(`sched.sub:${subscriptionId}`);
+      return {
+        tasks: currentSchedules,
+        warnings: [],
+        subscriptionId,
+        viewEpoch: "ep-1",
+        streamSeq: 0,
+      } as never;
+    }
+    if (method === "schedules.unsubscribe") {
+      const subscriptionId = (params as { subscriptionId?: string })?.subscriptionId ?? "";
+      const closed = activeScheduleSubs.delete(subscriptionId);
+      if (closed) record(`sched.unsub:${subscriptionId}`);
+      return { closed } as never;
     }
     if (method === "schedules.read") {
       const taskId = (params as { taskId?: string })?.taskId;
-      const found = populatedSchedules.find((t) => t.taskId === taskId) ?? populatedSchedules[0];
+      const found = currentSchedules.find((t) => t.taskId === taskId) ?? currentSchedules[0];
       return { task: found } as never;
     }
     return {} as never;
   },
-  listen: () => () => {},
+  listen: (listener) => {
+    scheduleListeners.add(listener);
+    return () => {
+      scheduleListeners.delete(listener);
+    };
+  },
 };
 
 host.subscribeShell = async (listener) => {
   activeScene = (await scenePromise) ?? "empty";
   if (activeScene === "populated") {
+    currentSchedules = populatedSchedules;
     host.swarm = () => swarmTransport;
+  } else if (activeScene === "schedule-live") {
+    currentSchedules = [
+      makeSchedule("sched-live", "Hourly Smoke", {
+        sourceThreadId: "thread-chrome",
+        healthState: "healthy",
+      }),
+    ];
+  } else {
+    currentSchedules = [];
   }
   return baseSubscribeShell((frame) => {
     if (activeScene === "populated" && frame.snapshot?.projects) {
@@ -328,9 +459,63 @@ host.subscribeShell = async (listener) => {
 
 mount(() => (
   <Window id="main" title="OverviewHubProbe" defaultSize={{ width: 1440, height: 900 }}>
-    <Text testID="probe.events" class="text-[1px] text-background">
-      {() => events().join(",")}
-    </Text>
+    <View class="flex-row items-center gap-1">
+      <Text testID="probe.events" class="text-[1px] text-background">
+        {() => events().join(",")}
+      </Text>
+      <BaseButton
+        testID="probe.sched.fail"
+        onPress={() => {
+          pushScheduleChange([
+            makeSchedule("sched-live", "Hourly Smoke", {
+              sourceThreadId: "thread-chrome",
+              healthState: "attention",
+            }),
+          ]);
+        }}
+      >
+        <Text class="text-[1px] text-background">fail</Text>
+      </BaseButton>
+      <BaseButton
+        testID="probe.sched.recover"
+        onPress={() => {
+          pushScheduleChange([
+            makeSchedule("sched-live", "Hourly Smoke", {
+              sourceThreadId: "thread-chrome",
+              healthState: "healthy",
+            }),
+          ]);
+        }}
+      >
+        <Text class="text-[1px] text-background">recover</Text>
+      </BaseButton>
+      <BaseButton
+        testID="probe.sched.running"
+        onPress={() => {
+          pushScheduleChange([
+            makeSchedule("sched-live", "Hourly Smoke", {
+              sourceThreadId: "thread-chrome",
+              healthState: "healthy",
+              activeRunStatus: "running",
+            }),
+            makeSchedule("sched-added", "Nightly Audit", {
+              healthState: "attention",
+              paused: true,
+            }),
+          ]);
+        }}
+      >
+        <Text class="text-[1px] text-background">running</Text>
+      </BaseButton>
+      <BaseButton
+        testID="probe.review.update"
+        onPress={() => {
+          reviewVariant = "updated";
+        }}
+      >
+        <Text class="text-[1px] text-background">review</Text>
+      </BaseButton>
+    </View>
     <AppShell
       adapter={host}
       demo={false}

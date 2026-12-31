@@ -13,6 +13,24 @@ export type FileChange = {
     lines: Array<{ kind: "add" | "del" | "context" | "meta"; text: string }>;
   }>;
 };
+export type ReviewFileStats = {
+  fileCount: number;
+  additions: number;
+  deletions: number;
+};
+
+export function summarizeReviewFiles(files: readonly FileChange[]): ReviewFileStats {
+  let additions = 0;
+  let deletions = 0;
+  for (const file of files) {
+    if (!file.binary) {
+      additions += Math.max(0, file.additions);
+      deletions += Math.max(0, file.deletions);
+    }
+  }
+  return { fileCount: files.length, additions, deletions };
+}
+
 export type TreeScope = "unstaged" | "staged" | "uncommitted";
 export type Review = {
   root?: string;

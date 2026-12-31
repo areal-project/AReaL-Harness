@@ -84,7 +84,13 @@ import {
 } from "../features/sidebar/index";
 import { windowChannel } from "../features/terminal/windowChannel";
 import { TerminalPane, type TerminalChannelLike } from "../features/terminal/TerminalPane";
-import { ReviewPane, type ReviewTurnSummary } from "../features/diff/Review";
+import {
+  ReviewPane,
+  readReview,
+  summarizeReviewFiles,
+  type ReviewFileStats,
+  type ReviewTurnSummary,
+} from "../features/diff/Review";
 import { toolCategory } from "../features/chat/projection";
 import type { TimelineItem } from "../features/chat/types";
 
@@ -160,7 +166,12 @@ import {
   type SkillDraftBinding,
 } from "../features/settings";
 import type { SettingsPageId } from "../features/settings/copy";
-import { ScheduledTasksWorkspace, formatScheduleLabel, hasHostSchedules } from "../features/tasks";
+import {
+  ScheduledTasksWorkspace,
+  formatScheduleLabel,
+  hasHostSchedules,
+  watchSchedules,
+} from "../features/tasks";
 import { scheduleRow, type NormalizedScheduleTask } from "../../client-ts/src/schedules/index.ts";
 import {
   OverviewPanel,
@@ -173,6 +184,7 @@ import {
   shouldShowOverviewAttentionDot,
   summarizeOverviewDiff,
   toggleOverviewState,
+  type OverviewDiffSummary,
 } from "../features/overview";
 import { layerStack, useLayerEntry } from "../ui-kit/layerStack";
 import { keymap } from "nsh";
@@ -578,7 +590,10 @@ export function AppShell(props: AppShellProps) {
   const overviewOpenByThread = new Map<string, boolean>();
   const overviewOpen = signal(false);
   const overviewOverlayOpen = signal(false);
+  const hostConnectionScope = signal("");
   const overviewSchedules = signal<NormalizedScheduleTask[]>([]);
+  const overviewWorkspaceReview = signal<(ReviewFileStats & { scopeKey: string }) | null>(null);
+  const overviewReviewRefreshSeq = signal(0);
   const selectedTaskIdForSurface = signal<string | null>(null);
   const missing = signal<readonly string[]>([]);
   const diagnostic = signal<Partial<SessionCapabilities> | undefined>(undefined);
@@ -1791,7 +1806,10 @@ export function AppShell(props: AppShellProps) {
             syncActiveThreadGuard(nextActive ? keyOf(nextActive) : null);
           }
           // 身份与初始选择同批次就绪后再切换连接态，避免先卸载本地草稿或分帧绘制。
-          if (snapshot) connectionPhase.set("connected");
+          if (snapshot) {
+            hostConnectionScope.set(`${identity.connectionId}:${identity.gatewayGeneration}`);
+            connectionPhase.set("connected");
+          }
         });
         if (snapshot) swarm.connect(host.swarm?.());
         mutations.updated();
@@ -1832,6 +1850,7 @@ export function AppShell(props: AppShellProps) {
         if (disposed) return;
         const text = String(error);
         batch(() => {
+          hostConnectionScope.set("");
           connectionPhase.set("offline");
           rawError.set(text);
           status.set(text);
@@ -1877,7 +1896,9 @@ export function AppShell(props: AppShellProps) {
       terminalSummary.set({ tabCount: 0, runningCount: 0 });
       browserSummary.set({ tabCount: 0 });
       overviewOverlayOpen.set(false);
+      hostConnectionScope.set("");
       overviewSchedules.set([]);
+      overviewWorkspaceReview.set(null);
       browserProviderEffective.set(null);
       if (untracked(browserOpen)) {
         inspectorOpen.set(false);
@@ -2540,23 +2561,38 @@ export function AppShell(props: AppShellProps) {
     cleanup(() => stopEscape?.());
   });
 
-  // Lazily load scheduled tasks when Overview opens and refresh passively on push events (no polling timers).
+  // Maintain a single live Host schedule subscription per active connection scope (even while Overview is closed)
+  // so closed-state attention dots and open Scheduled Tracking rows stay live without polling timers.
+  let overviewSchedulesGen = 0;
   effect(() => {
-    if (
-      props.demo ||
-      overviewPresentation() === "closed" ||
-      connectionPhase() !== "connected" ||
-      !hasHostSchedules(host)
-    ) {
+    const phase = connectionPhase();
+    const connScope = hostConnectionScope();
+    if (props.demo || phase !== "connected" || !connScope || !hasHostSchedules(host)) {
+      overviewSchedulesGen++;
+      if (untracked(overviewSchedules).length > 0) overviewSchedules.set([]);
       return;
     }
     const api = host.schedules;
-    if (!api) return;
-    let activeLoad = true;
+    if (!api) {
+      overviewSchedulesGen++;
+      if (untracked(overviewSchedules).length > 0) overviewSchedules.set([]);
+      return;
+    }
+    let activeSubscription = true;
+    const scopeGen = ++overviewSchedulesGen;
     const refreshSchedules = async () => {
+      const reqGen = ++overviewSchedulesGen;
       try {
         const result = await api.call("schedules.list", {});
-        if (!activeLoad || disposed || !Array.isArray(result.tasks)) return;
+        if (
+          !activeSubscription ||
+          disposed ||
+          reqGen !== overviewSchedulesGen ||
+          untracked(hostConnectionScope) !== connScope ||
+          !Array.isArray(result.tasks)
+        ) {
+          return;
+        }
         const projRefs = untracked(groups).map((g) => ({
           id: g.project.projectId,
           name: g.name,
@@ -2567,16 +2603,116 @@ export function AppShell(props: AppShellProps) {
         }));
         overviewSchedules.set(result.tasks.map((row) => scheduleRow(row, projRefs)));
       } catch {
-        // Keep existing cached list on transient read error.
+        // Keep existing cached list on transient read error within this connection scope.
       }
     };
-    void refreshSchedules();
-    const off = api.listen(() => {
-      if (activeLoad && !disposed) void refreshSchedules();
-    });
+    let stopWatch: (() => void) | undefined;
+    try {
+      stopWatch = watchSchedules(
+        host,
+        () => {
+          if (activeSubscription && !disposed) void refreshSchedules();
+        },
+        () => {
+          // Transient subscribe failure leaves cached state untouched until reconnect.
+        },
+      );
+    } catch {
+      overviewSchedules.set([]);
+      return;
+    }
     cleanup(() => {
-      activeLoad = false;
-      off();
+      activeSubscription = false;
+      if (overviewSchedulesGen >= scopeGen) overviewSchedulesGen++;
+      stopWatch?.();
+      overviewSchedules.set([]);
+    });
+  });
+
+  const overviewReviewScopeKeyFor = (
+    target: Target | null,
+    project: ShellProjectRow | undefined,
+  ): string => {
+    const auth = host.authority?.();
+    if (!auth || !target || !project || project.projectId !== target.projectId) return "";
+    return JSON.stringify([auth.hostId, auth.principal, target.projectId, target.threadId]);
+  };
+  const currentOverviewReviewScopeKey = () => {
+    if (props.demo || connectionPhase() !== "connected" || draftTarget()) return "";
+    return overviewReviewScopeKeyFor(active(), workspaceProject());
+  };
+  let overviewReviewGen = 0;
+  effect(() => {
+    const scopeKey = currentOverviewReviewScopeKey();
+    hostConnectionScope();
+    overviewReviewGen++;
+    const prev = untracked(overviewWorkspaceReview);
+    if (prev && prev.scopeKey !== scopeKey) {
+      overviewWorkspaceReview.set(null);
+    }
+  });
+  let overviewReviewWasStreaming = false;
+  effect(() => {
+    const scopeKey = currentOverviewReviewScopeKey();
+    const streaming = Boolean(metrics().streaming);
+    if (!scopeKey) {
+      overviewReviewWasStreaming = false;
+      return;
+    }
+    if (overviewReviewWasStreaming && !streaming) {
+      overviewReviewRefreshSeq.set(untracked(overviewReviewRefreshSeq) + 1);
+    }
+    overviewReviewWasStreaming = streaming;
+  });
+  effect(() => {
+    const presentation = overviewPresentation();
+    const scopeKey = currentOverviewReviewScopeKey();
+    const connScope = hostConnectionScope();
+    const target = active();
+    const project = workspaceProject();
+    const readyKey = openedThreadKey();
+    const serviceGen = project?.serviceGeneration ?? "";
+    void overviewReviewRefreshSeq();
+    if (
+      props.demo ||
+      presentation === "closed" ||
+      !scopeKey ||
+      !connScope ||
+      !target ||
+      !project ||
+      project.projectId !== target.projectId ||
+      readyKey !== keyOf(target) ||
+      !host.request
+    ) {
+      return;
+    }
+    const reqGen = ++overviewReviewGen;
+    let currentFetch = true;
+    void readReview({ host, target, project }, "summary", "unstaged")
+      .then((review) => {
+        if (
+          !currentFetch ||
+          disposed ||
+          reqGen !== overviewReviewGen ||
+          untracked(currentOverviewReviewScopeKey) !== scopeKey ||
+          untracked(hostConnectionScope) !== connScope ||
+          (untracked(workspaceProject)?.serviceGeneration ?? "") !== serviceGen
+        ) {
+          return;
+        }
+        const stats = summarizeReviewFiles(review.files);
+        overviewWorkspaceReview.set({
+          scopeKey,
+          fileCount: stats.fileCount,
+          additions: stats.additions,
+          deletions: stats.deletions,
+        });
+      })
+      .catch(() => {
+        // Keep existing cached summary for this scope on transient read error.
+      });
+    cleanup(() => {
+      currentFetch = false;
     });
   });
 
@@ -2585,7 +2721,19 @@ export function AppShell(props: AppShellProps) {
       workspaceProject(),
       swarm.member()?.target.worktreeRef,
     );
-  const overviewDiffSummary = () => summarizeOverviewDiff(turns());
+  const overviewDiffSummary = (): OverviewDiffSummary => {
+    const scopeKey = currentOverviewReviewScopeKey();
+    const ws = overviewWorkspaceReview();
+    if (ws && scopeKey && ws.scopeKey === scopeKey) {
+      return {
+        additions: ws.additions,
+        deletions: ws.deletions,
+        changedFiles: ws.fileCount,
+        changedTurns: 0,
+      };
+    }
+    return summarizeOverviewDiff(turns());
+  };
   const overviewScheduledSection = () => {
     const target = active();
     const locale = settingsLocale();
@@ -4045,6 +4193,22 @@ export function AppShell(props: AppShellProps) {
                         turns={turns()}
                         targetReview={reviewTarget}
                         threadReady={() => openedThreadKey() === keyOf(target)}
+                        onWorkspaceSummary={(stats) => {
+                          const expectedScope = overviewReviewScopeKeyFor(target, project);
+                          if (
+                            !expectedScope ||
+                            untracked(currentOverviewReviewScopeKey) !== expectedScope
+                          ) {
+                            return;
+                          }
+                          overviewReviewGen++;
+                          overviewWorkspaceReview.set({
+                            scopeKey: expectedScope,
+                            fileCount: stats.fileCount,
+                            additions: stats.additions,
+                            deletions: stats.deletions,
+                          });
+                        }}
                         close={closeWorkbenchWithFocusReturn}
                         onSendComments={(batch) =>
                           activeComposer?.instance === activeChatInstanceId &&
