@@ -639,6 +639,7 @@ impl Host {
         b.store.0.execute("UPDATE swarm_members SET state='starting',blocked_reason=NULL WHERE swarm_id=? AND member_id=?",[&id,&name])?;
         if let Err(error) = b.start_member(self, &id, &name).await {
             b.block(&id, &name, "START_UNCONFIRMED")?;
+            let _ = b.fire(self, &id, None);
             return Err(error);
         }
         Ok(())

@@ -2397,18 +2397,19 @@ pub(super) async fn bind_thread_target_with_lease(
         pending.commit(&host.browsers().router, &thread, browser_lease);
     }
     value["threadId"] = json!(thread);
+    const UNCONFIRMED_SETUP: &str = "SUBMISSION_UNKNOWN";
     if script.is_empty() {
         event(&mut value, "ready");
         persist_and_notify(host, &home, &mut value)?;
     } else if source == "host" && host.swarm_owns_checkout(id, &alias)? {
-        ensure!(!recovered, "SUBMISSION_UNKNOWN");
+        ensure!(!recovered, UNCONFIRMED_SETUP);
         domain::start_setup("swarm", id, host, &home, &mut value, script)?;
         return Ok(json!({"threadId":thread,"requestId":id,"state":"settingUp"}));
     } else {
         if recovered && value.get("setup").is_none() {
             event(&mut value, "unknown");
             persist_and_notify(host, &home, &mut value)?;
-            anyhow::bail!("SUBMISSION_UNKNOWN");
+            anyhow::bail!(UNCONFIRMED_SETUP);
         }
         event(&mut value, "settingUp");
         persist_and_notify(host, &home, &mut value)?;

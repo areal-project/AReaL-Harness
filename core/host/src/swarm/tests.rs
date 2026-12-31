@@ -660,6 +660,9 @@ pub(in crate::server) async fn exercise_swarm_worktree(host: &Rc<Host>) -> Resul
         let command = uid();
         let ctx = DomainExecutionContext {
             host,
+            schedules: host.as_ref(),
+            command_id: Some(&command),
+            canonical_scope: "project:project",
             store: host.gateway.domains.store(&host.home)?,
             watches: &host.gateway.domains.watches,
             host_id: &host.identity.host_id,
@@ -719,6 +722,39 @@ pub(in crate::server) async fn exercise_swarm_worktree(host: &Rc<Host>) -> Resul
             == format!("refs/heads/{}", text(&first["workspace"], "branchName")?),
         "{child}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn unconfirmed_worktree_brief_fires_parked_coordinator_wait() -> Result<()> {
+    for condition in ["all_done", "any_blocked"] {
+        let (_root, host, id) = fixture()?;
+        let b = host.swarm_bus()?;
+        let request = uid();
+        b.store.0.execute(
+            "UPDATE swarm_members SET state='waiting' WHERE swarm_id=? AND member_id=?",
+            [&id, COORD],
+        )?;
+        // The execution project is unavailable when setup releases the brief.
+        b.store.0.execute("INSERT INTO swarm_members(swarm_id,member_id,role,logical_project_id,execution_project_id,store_binding,thread_id,workspace_mode,context_mode,read_only,state,created_at_ms,updated_at_ms,worktree_request_id,brief_md) VALUES(?,'writer','test','project','worker','key','thread','worktree','fresh',0,'starting',1,1,?,'verify')",params![id,request])?;
+        let wait = b.arm(&id, COORD, &json!({"condition":condition}))?;
+        assert_eq!(wait["status"], "armed");
+        let v = json!({"requestId":request,"executionProjectId":"worker","threadId":"thread"});
+        assert!(host.release_swarm_brief(&v).await.is_err());
+        let member = b.store.member(&id, "writer")?;
+        assert_eq!(member["state"], "blocked");
+        assert_eq!(member["blockedReason"], "START_UNCONFIRMED");
+        let reason: String = b.store.0.query_row(
+            "SELECT fired_reason FROM swarm_waits WHERE wait_id=? AND status='fired'",
+            [text(&wait, "waitId")?],
+            |r| r.get(0),
+        )?;
+        assert_eq!(reason, condition);
+        assert_eq!(
+            b.pending.borrow()[&(id, COORD.into())].wait_id,
+            wait["waitId"]
+        );
+    }
     Ok(())
 }
 

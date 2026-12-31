@@ -121,6 +121,7 @@ fn git_defaults() -> Vec<String> {
         "submodule.recurse=false",
         "gc.auto=0",
         "maintenance.auto=false",
+        "commit.gpgsign=false",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -187,6 +188,11 @@ fn git_command(root: &Path, args: &[&str], fixed: &[String]) -> tokio::process::
             command.env_remove(key);
         }
     }
+    // Keep fixture identities independent of the developer's Git configuration.
+    #[cfg(test)]
+    command
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null");
     command
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")

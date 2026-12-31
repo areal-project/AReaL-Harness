@@ -38,6 +38,36 @@ enum Target {
     SelfBranch,
 }
 
+async fn landing_identity(root: &Path) -> Result<Vec<&'static str>> {
+    // Probe in the same sanitized environment as merge and commit-tree.
+    let mut resolved = true;
+    for ident in ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"] {
+        let mut probe = git_command(root, &["var", ident], &git_defaults());
+        probe
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let status = tokio::time::timeout(Duration::from_secs(120), probe.status()).await??;
+        match status.code() {
+            Some(0) => (),
+            Some(1 | 128) => resolved = false,
+            _ => bail!("Git identity probe failed ({status})"),
+        }
+    }
+    let mut args = Vec::new();
+    if !resolved {
+        for (key, fallback) in [
+            ("user.name", "user.name=AReaL"),
+            ("user.email", "user.email=areal@local"),
+        ] {
+            let value = git_with(root, &["config", "--get", key], &git_defaults(), true).await?;
+            if value.trim().is_empty() {
+                args.extend(["-c", fallback]);
+            }
+        }
+    }
+    Ok(args)
+}
+
 async fn check_target(root: &Path, tree: &Path, branch: &str) -> Result<(String, Target)> {
     ensure!(
         !branch.starts_with('-') && !branch.is_empty(),
@@ -326,6 +356,11 @@ impl Engine {
         };
         let fast_forward = ancestor(&old, expected).await?;
         let already_merged = !fast_forward && ancestor(expected, &old).await?;
+        let mut args = if fast_forward || already_merged {
+            Vec::new()
+        } else {
+            landing_identity(&root).await?
+        };
         if checked {
             ensure!(
                 !git_status(
@@ -354,7 +389,7 @@ impl Engine {
             text(&v["record"], "branch")?
         );
         let landed = if checked {
-            let mut args = vec!["merge", "--no-overwrite-ignore", "--no-edit"];
+            args.extend(["merge", "--no-overwrite-ignore", "--no-edit"]);
             if fast_forward {
                 args.push("--ff-only");
             } else {
@@ -383,21 +418,17 @@ impl Engine {
             let commit = if fast_forward {
                 expected.to_owned()
             } else {
-                let commit = git(
-                    &root,
-                    &[
-                        "commit-tree",
-                        &tree_oid,
-                        "-p",
-                        &old,
-                        "-p",
-                        expected,
-                        "-m",
-                        &message,
-                    ],
-                    false,
-                )
-                .await?;
+                args.extend([
+                    "commit-tree",
+                    &tree_oid,
+                    "-p",
+                    &old,
+                    "-p",
+                    expected,
+                    "-m",
+                    &message,
+                ]);
+                let commit = git(&root, &args, false).await?;
                 ensure!(
                     check_target(&root, &tree, branch).await?.1 == target,
                     "checkout changed"
@@ -623,6 +654,42 @@ mod tests {
         git(root, &["commit", "-qam", "update"], false).await?;
         oid(root, "HEAD").await
     }
+    #[tokio::test]
+    async fn non_ff_landing_skips_signing_and_only_fills_missing_identity() -> Result<()> {
+        for (unset, identity) in [
+            (&[][..], "Fixture <fixture@example.test>"),
+            (&["user.email"][..], "Fixture <areal@local>"),
+            (&["user.name", "user.email"][..], "AReaL <areal@local>"),
+        ] {
+            let (_temp, root, tree, v) = fixture().await;
+            let head = commit(&tree, "worker").await?;
+            git(&root, &["commit", "--allow-empty", "-qm", "target"], false).await?;
+            let old = oid(&root, "HEAD").await?;
+            git(&root, &["branch", "side"], false).await?;
+            for key in unset {
+                git(&root, &["config", "--unset", key], false).await?;
+            }
+            git(&root, &["config", "user.useConfigOnly", "true"], false).await?;
+            git(&root, &["config", "commit.gpgsign", "true"], false).await?;
+            git(&root, &["config", "gpg.program", "/bin/false"], false).await?;
+            for target in ["side", "main"] {
+                let (status, merged) =
+                    Engine::land_worktree(&root, &v, &head, target, false, || Ok(())).await?;
+                assert_eq!(status, "merged_local");
+                assert_eq!(oid(&root, target).await?, merged);
+                let info = git(
+                    &root,
+                    &["show", "-s", "--format=%P%n%an <%ae>%n%cn <%ce>", target],
+                    false,
+                )
+                .await?;
+                assert_eq!(info.trim(), format!("{old} {head}\n{identity}\n{identity}"));
+            }
+            assert!(clean(&root).await?);
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     async fn parallel_worktrees_land_sequentially_on_main_and_unchecked_branch() -> Result<()> {
         let (temp, root, first, v) = fixture().await;
