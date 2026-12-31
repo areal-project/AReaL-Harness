@@ -279,7 +279,7 @@ export type AppShellProps = {
   featureModules?: Readonly<Record<string, FeaturePluginModule>>;
   /** 可选注入持久化草稿/账本存储（测试延迟读盘与切换线程合并时使用）。 */
   store?: ReturnType<typeof createThreadPersistenceStore>;
-  /** 可选注入独立 Side-chat 草稿与 journal 恢复存储。 */
+  /** 可选注入旁聊草稿和窗口内的未决请求。 */
   sideStore?: SideChatStore;
   /** 可选终端预览态（仅用于离线视觉矩阵复现运行输出与诊断态）。 */
   terminalPreview?: Parameters<typeof TerminalPane>[0]["initialPreview"];
@@ -405,14 +405,10 @@ export function createThreadPersistenceStore(
     pending = next;
     return task;
   };
-  const memoryLedgers = new Map<string, string>();
   type Draft = Parameters<ThreadPersistenceStore["saveDraft"]>[2];
   const { entries: memoryDrafts, key: draftKey } = threadDrafts<Draft>(namespace);
   const serializeDraft = ({ files: _memoryOnly, ...rest }: Draft) => JSON.stringify(rest);
   const draftChains = new Map<string, Promise<Draft | null>>();
-  const ledgerKey = (projectId: string, threadId: string) =>
-    JSON.stringify([projectId, threadId]);
-
   const readDraftFromStorage = async (
     key: string,
     projectId: string,
@@ -464,12 +460,7 @@ export function createThreadPersistenceStore(
 
   return {
     flush: () => pending,
-    loadLedger(projectId, threadId) {
-      return memoryLedgers.get(ledgerKey(projectId, threadId)) ?? null;
-    },
-    saveLedger(projectId, threadId, ledgerJson) {
-      memoryLedgers.set(ledgerKey(projectId, threadId), ledgerJson);
-    },
+    submissions: new Map(),
     loadDraft(projectId, threadId) {
       const key = draftKey(projectId, threadId);
       return ensureDraftChain(key, projectId, threadId);

@@ -145,7 +145,7 @@ export function selectReceipt(r: {
   return { source, owner: gatewayOwner ?? r.fallbackOwner, key: JSON.stringify([r.hostId, id]) };
 }
 
-type Submission = {
+export type Submission = {
   requestId: string;
   projectId: string;
   threadId: string;
@@ -153,7 +153,10 @@ type Submission = {
   state: { kind: "inFlight" | "unknown" | "accepted" | "rejected"; reason?: string };
 };
 export class Submissions {
-  private records = new Map<string, Submission>();
+  private readonly records: Map<string, Submission>;
+  constructor(records = new Map<string, Submission>()) {
+    this.records = records;
+  }
   beginSubmission(requestId: string, projectId: string, threadId: string, draftRevision: number) {
     if (this.records.has(requestId)) return false;
     this.records.set(requestId, {
@@ -206,14 +209,7 @@ export class Submissions {
         ])
       : "[]";
   }
-  exportLedgerJson() {
-    return JSON.stringify({ records: Object.fromEntries(this.records) });
-  }
-  restoreLedgerJson(raw: string) {
-    const { records } = JSON.parse(raw);
-    this.records = new Map(Object.entries(records));
-    this.markLost("client_restarted");
-  }
+
 }
 
 export function taskDraftTimeZone(configuration: { options?: { appendInstructions?: string } }) {
