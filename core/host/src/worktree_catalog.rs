@@ -5,6 +5,8 @@ use std::{collections::BTreeSet, path::Path};
 
 #[path = "worktree_catalog/db.rs"]
 mod db;
+#[path = "domains/worktree/service.rs"]
+pub(crate) mod domain;
 #[path = "worktree_catalog/lifecycle.rs"]
 pub(super) mod lifecycle;
 pub(super) use db::{operations, persist, record};
@@ -534,6 +536,7 @@ async fn request(host: &Rc<Host>, id: &str, method: &str, params: Value) -> Resu
 }
 fn persist_and_notify(host: &Host, home: &Path, value: &mut Value) -> Result<()> {
     persist(&host.home, home, value)?;
+    domain::publish(host, required(value, "projectId")?);
     host.changed();
     Ok(())
 }
@@ -864,10 +867,15 @@ pub(super) fn validate_admission(host: &Host, source: &str, params: &Value) -> R
 pub(super) async fn command(host: &Rc<Host>, source: &str, params: Value) -> Result<Value> {
     // Keep the multi-stage stop and checkout state out of every gateway
     // request's stack frame, including ordinary thread creation.
-    Box::pin(run_command(host, source, params)).await
+    Box::pin(run_command(host, source, params, None)).await
 }
 
-async fn run_command(host: &Rc<Host>, source: &str, mut params: Value) -> Result<Value> {
+async fn run_command(
+    host: &Rc<Host>,
+    source: &str,
+    mut params: Value,
+    domain: Option<&domain::Call<'_>>,
+) -> Result<Value> {
     host.admission()?;
     let home = super::library_store::source_home(host, source)?;
     let operation = required(&params, "operation")?.to_owned();
@@ -888,7 +896,11 @@ async fn run_command(host: &Rc<Host>, source: &str, mut params: Value) -> Result
     let source_project = isolation.resolve(host, source, &alias)?;
     let id = uuid::Uuid::parse_str(required(&params, "requestId")?)?.to_string();
     let existing = |creation: &str| -> Result<Value> {
-        let value = record(&host.home, &home, creation, &alias)?;
+        let value = if let Some(call) = domain {
+            call.original(host, creation)?
+        } else {
+            record(&host.home, &home, creation, &alias)?
+        };
         ensure!(isolation.allows(&value), "RESOURCE_UNAVAILABLE");
         Ok(value)
     };
@@ -906,7 +918,7 @@ async fn run_command(host: &Rc<Host>, source: &str, mut params: Value) -> Result
             {
                 parameters["ref"] = value.clone();
             }
-            if db::lookup(&host.home, &home, &id, &alias)?.is_some() {
+            if domain.is_none() && db::lookup(&host.home, &home, &id, &alias)?.is_some() {
                 let original = existing(&id)?;
                 ensure!(original["parameters"] == parameters, "COMMAND_CONFLICT");
                 return Ok(original);
@@ -964,6 +976,15 @@ async fn run_command(host: &Rc<Host>, source: &str, mut params: Value) -> Result
             let engine_id = uuid::Uuid::new_v4().to_string();
             let info = json!({"engineId":engine_id,"managed":params["branch"].is_null()});
             let mut value = json!({"requestId":id,"projectId":alias,"kind":"checkout","state":"creating","parameters":parameters,"events":[],"engineReceipt":info});
+            if let Some(call) = domain {
+                (call.authorize)()?;
+                value["domainScope"] = json!(call.scope);
+                value["continuedFrom"] = params
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("continuedFrom")
+                    .unwrap_or(Value::Null);
+            }
             if let Some(environment) = selected_environment {
                 value["environment"] = environment;
                 value["environmentRevision"] = json!(environment_revision);
@@ -1060,7 +1081,14 @@ async fn run_command(host: &Rc<Host>, source: &str, mut params: Value) -> Result
                 "worktree process unconfirmed"
             );
             let path = Path::new(required(&value["record"], "directory")?).to_owned();
-            let _tree = host.gateway.workbench.workspace_ops.claim_tree(&path)?;
+            let _tree = host
+                .gateway
+                .workbench
+                .workspace_ops
+                .claim_worktrees(&[&path])?;
+            if let Some(call) = domain {
+                (call.authorize)()?;
+            }
             if let Some(execution) = value["executionProjectId"].as_str() {
                 let execution = project(host, source, execution)?;
                 // Establish the management connection before closing admission.
@@ -1082,7 +1110,7 @@ async fn run_command(host: &Rc<Host>, source: &str, mut params: Value) -> Result
             persist_and_notify(host, &home, &mut value)?;
             let mut dispatched = false;
             let outcome = async {
-                let observed=request(host,&source_project.project_id,"areal/worktree/read",json!({"operation":"worktreeInspect","requestId":engine_id,"legacyOperation":value,"allowDirty":false})).await?;
+                let observed=request(host,&source_project.project_id,"areal/worktree/read",json!({"operation":"worktreeInspect","requestId":engine_id,"legacyOperation":value,"allowDirty":domain.is_some()})).await?;
                 ensure!(observed["record"]["directory"]==value["record"]["directory"] && observed["record"]["branch"]==value["record"]["branch"],"worktree identity changed");
                 info["deleteHead"]=observed["deleteHead"].clone();
                 value["record"]["gitDir"]=observed["record"]["gitDir"].clone();
@@ -1148,7 +1176,10 @@ async fn run_command(host: &Rc<Host>, source: &str, mut params: Value) -> Result
                         after = next.clone();
                     }
                     let cleanup = platform_script(&value["environment"]["cleanup"])?;
-                    if !cleanup.is_empty() {
+                    if !cleanup.is_empty() && domain.is_some(){
+                        (domain.context("missing owner")?.authorize)()?;
+                        domain::cleanup(host,&home,&mut value,&cleanup,&id).await?;
+                    } else if !cleanup.is_empty() {
                         let attempt = environment_attempt(
                             host,
                             source,
@@ -1222,6 +1253,9 @@ async fn run_command(host: &Rc<Host>, source: &str, mut params: Value) -> Result
                 }
                 ensure!(!host.swarm_protects(&creation)?,"worktree belongs to an open Swarm");
                 lifecycle::stopped(host,&value)?;
+                if let Some(call)=domain{
+                    return call.discard(host,&home,&mut value,&mut info,&source_project.workspace,&mut dispatched).await;
+                }
                 info["removing"]=json!(id);
                 value["engineReceipt"]=info.clone();
                 persist_and_notify(host,&home,&mut value)?;

@@ -89,7 +89,7 @@ pub(super) async fn finish_branch(root: &Path, home: &Path, v: &Value) -> Result
     let row=db.query_row("SELECT w.base_ref,json_extract(r.engine_receipt_json,'$.deleteHead') FROM worktrees w JOIN worktree_requests r USING(worktree_id)
         WHERE w.source_scope_key=? AND w.logical_project_id=? AND w.external_request_id=? AND w.lifecycle_state='removed'
         AND w.branch_managed=1 AND w.slot_index IS NULL AND w.base_ref IS NOT NULL AND json_extract(r.engine_receipt_json,'$.deleteHead') IS NOT NULL",
-        params![db::scope(home)?,required(v,"projectId")?,required(v,"requestId")?],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()?;
+        params![db::origin(home,v)?,required(v,"projectId")?,required(v,"requestId")?],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()?;
     drop(db);
     if let Some((base, expected)) = row {
         Engine::remove_merged_worktree_branch(&v["record"], &base, &expected).await?;

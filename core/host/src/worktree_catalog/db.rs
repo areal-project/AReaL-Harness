@@ -16,7 +16,7 @@ fn open(root: &Path) -> Result<Connection> {
     crate::host_db::open(&root.join("host"))
 }
 
-fn load(db: &Connection, scope: &str, id: &str, logical: &str) -> Result<Option<Value>> {
+pub(super) fn load(db: &Connection, scope: &str, id: &str, logical: &str) -> Result<Option<Value>> {
     let row:Option<String>=db.query_row("SELECT result_json FROM worktree_requests WHERE source_scope_key=? AND logical_project_id=? AND external_request_id=?",params![scope,logical,id], |r|r.get(0)).optional()?;
     row.map(|s| Ok(serde_json::from_str(&s)?)).transpose()
 }
@@ -27,6 +27,7 @@ fn import(db: &mut Connection, home: &Path, scope: &str, rows: Vec<Value>) -> Re
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     for row in rows {
+        ensure!(row.get("domainScope").is_none(), "invalid legacy source");
         if load(
             &tx,
             scope,
@@ -92,9 +93,17 @@ pub(crate) fn operations(root: &Path, home: &Path) -> Result<Vec<Value>> {
         .collect()
 }
 
+pub(super) fn origin(home: &Path, v: &Value) -> Result<String> {
+    if let Some(key) = v["domainScope"].as_str() {
+        ensure!(key.starts_with("domain:"), "invalid domain scope");
+        return Ok(key.to_owned());
+    }
+    scope(home)
+}
+
 pub(crate) fn persist(root: &Path, home: &Path, value: &mut Value) -> Result<()> {
     let mut db = open(root)?;
-    let scope = scope(home)?;
+    let scope = origin(home, value)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let id = required(value, "requestId")?;
     uuid::Uuid::parse_str(id)?;
@@ -129,7 +138,15 @@ pub(crate) fn persist(root: &Path, home: &Path, value: &mut Value) -> Result<()>
     next["recordRevision"] = json!(expected.checked_add(1).context("revision exhausted")?);
     // Keep Engine-only evidence out of the desktop contract.
     let receipt = next.as_object_mut().unwrap().remove("engineReceipt");
+    let held = next.as_object_mut().unwrap().remove("heldFirstSend");
+    let tail = next.as_object_mut().unwrap().remove("setupOutputTail");
     write(&tx, &scope, &next, false, receipt.as_ref())?;
+    if held.is_some() || tail.is_some() {
+        tx.execute("UPDATE worktrees SET held_first_send_json=CASE WHEN ? THEN ? ELSE held_first_send_json END,
+            setup_output_tail=CASE WHEN ? THEN ? ELSE setup_output_tail END
+            WHERE source_scope_key=? AND logical_project_id=? AND external_request_id=?",
+            params![held.is_some(),held.filter(|v|!v.is_null()).map(|v|v.to_string()),tail.is_some(),tail.as_ref().and_then(Value::as_str),scope,logical,id])?;
+    }
     tx.commit()?;
     *value = next;
     Ok(())
@@ -207,14 +224,14 @@ fn write(
         _ => "none",
     };
     db.execute("UPDATE worktrees SET lifecycle_state=?,execution_project_id=coalesce(?,execution_project_id),slot_index=CASE WHEN ?='removed' THEN NULL ELSE slot_index END,
-       environment_id=?,setup_state=?,setup_request_id=?,setup_process_id=?,setup_exit_code=?,delete_receipt_json=?,updated_at_ms=? WHERE worktree_id=?",
-       params![state,v["executionProjectId"].as_str(),state,v["environment"]["id"].as_str(),setup_state,setup["requestId"].as_str(),setup["processId"].as_str(),setup["exitCode"].as_i64(),v.get("deletion").map(Value::to_string),now,tree])?;
+       environment_id=?,setup_state=?,setup_request_id=?,setup_process_id=?,setup_exit_code=?,delete_receipt_json=?,updated_at_ms=? WHERE worktree_id=? AND logical_project_id=?",
+       params![state,v["executionProjectId"].as_str(),state,v["environment"]["id"].as_str(),setup_state,setup["requestId"].as_str(),setup["processId"].as_str(),setup["exitCode"].as_i64(),v.get("deletion").map(Value::to_string),now,tree,logical])?;
     Ok(())
 }
 
 pub(super) fn evidence(root: &Path, home: &Path, v: &Value) -> Result<Value> {
     let db = open(root)?;
-    let info:Option<String>=db.query_row("SELECT engine_receipt_json FROM worktree_requests WHERE source_scope_key=? AND logical_project_id=? AND external_request_id=?",params![scope(home)?,required(v,"projectId")?,required(v,"requestId")?],|r|r.get(0))?;
+    let info:Option<String>=db.query_row("SELECT engine_receipt_json FROM worktree_requests WHERE source_scope_key=? AND logical_project_id=? AND external_request_id=?",params![origin(home,v)?,required(v,"projectId")?,required(v,"requestId")?],|r|r.get(0))?;
     Ok(info
         .map(|v| serde_json::from_str(&v))
         .transpose()?
