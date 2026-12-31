@@ -3,6 +3,10 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/clients/nsh"
+_check_is_ci=0
+case "${CI:-}:${GITHUB_ACTIONS:-}" in
+  true:*|TRUE:*|1:*|*:true|*:TRUE) _check_is_ci=1 ;;
+esac
 if [[ "${1:-}" == --local ]]; then
   archive="${NSH_ARCHIVE:?Set NSH_ARCHIVE to the absolute path of nsh-macos-arm64.tar.gz}"
   echo "d9256eac09a4ace10a65efadf1b0251a7bd8da655676c7fa828d42bcad7ecbbd  $archive" | shasum -a 256 -c -
@@ -12,12 +16,15 @@ if [[ "${1:-}" == --local ]]; then
   export PATH="$dest/nsh/bin:$PATH"
   if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
     cargo_home="${CARGO_HOME:-${HOME:+$HOME/.cargo}}"
-    if [[ "${CI:-}" != "true" && "${GITHUB_ACTIONS:-}" != "true" && -n "$cargo_home" ]]; then
+    if [[ "$_check_is_ci" -eq 0 && -n "$cargo_home" ]]; then
       export CARGO_TARGET_DIR="$cargo_home/nsh-target"
     else
       export CARGO_TARGET_DIR="$PWD/target"
     fi
   fi
+fi
+if [[ "$_check_is_ci" -eq 1 && -n "${CARGO_TARGET_DIR:-}" && -z "${AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR:-}" ]]; then
+  export AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR=1
 fi
 npm --prefix "$ROOT/packages/ui-tokens" run build
 node "$ROOT"/scripts/sync-nsh-tokens.mjs --check

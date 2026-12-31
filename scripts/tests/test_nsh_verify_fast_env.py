@@ -971,6 +971,217 @@ with open(os.environ["TEST_NSH_CARGO_LOG"], "a", encoding="utf-8") as fh:
             self.assertEqual(len(direct_calls), 1, direct_calls)
             self.assertEqual(direct_calls[0]["target_dir"], expected_shared)
 
+    def test_check_nsh_macos_and_verify_graph_real_nsh_sh_ci_temp_target_dir(self) -> None:
+        shutil.copy2(NSH_SH, self.nsh_root / "scripts/nsh.sh")
+        (self.nsh_root / "scripts/nsh.sh").chmod(0o755)
+        self._seed_prepared_longbridge()
+
+        macos_src = self.tmp / "nsh-platform-macos-src"
+        macos_src.mkdir(parents=True, exist_ok=True)
+        _write_executable(
+            self.nsh_root / "scripts/nsh_patch.py",
+            f"#!{sys.executable}\nprint({str(macos_src)!r})\n",
+        )
+
+        nsh_cargo_log = self.tmp / "check-macos-nsh-cargo.jsonl"
+        nsh_cli_log = self.tmp / "check-macos-nsh-cli.jsonl"
+        smoke_log = self.tmp / "check-macos-smoke.jsonl"
+
+        _write_executable(
+            self.nsh_root / "scripts/nsh-cargo",
+            f"""#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import nsh_test_cache
+nsh_test_cache.enforce_shared_target_dir(os.environ)
+with open(os.environ["TEST_NSH_CARGO_LOG"], "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({{
+        "args": sys.argv[1:],
+        "target_dir": os.environ.get("CARGO_TARGET_DIR"),
+        "allow_private_target_dir": os.environ.get("AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR"),
+    }}) + "\\n")
+if sys.argv[1:2] == ["metadata"]:
+    print(json.dumps({{
+        "packages": [
+            {{
+                "name": "nsh-core",
+                "version": "0.11.1",
+                "source": "registry+https://github.com/rust-lang/crates.io-index",
+            }},
+            {{
+                "name": "nsh-platform-macos",
+                "version": "0.11.1",
+                "source": None,
+                "manifest_path": str(Path(os.environ["NSH_MACOS_SOURCE"]) / "Cargo.toml"),
+            }},
+        ]
+    }}))
+""",
+        )
+
+        _write_executable(
+            self.bin_dir / "nsh",
+            f"""#!{sys.executable}
+import json, os, sys
+if sys.argv[1:] == ["--version"]:
+    print("nsh 0.11.1 (test-ci)")
+    raise SystemExit(0)
+with open(os.environ["TEST_NSH_CLI_LOG"], "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({{
+        "args": sys.argv[1:],
+        "target_dir": os.environ.get("CARGO_TARGET_DIR"),
+        "allow_private_target_dir": os.environ.get("AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR"),
+    }}) + "\\n")
+""",
+        )
+        _write_executable(
+            self.nsh_root / "scripts/smoke.sh",
+            f"""#!/usr/bin/env bash
+"{sys.executable}" - "$@" <<'PY'
+import json, os, sys
+with open(os.environ["TEST_SMOKE_LOG"], "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({{
+        "args": sys.argv[1:],
+        "target_dir": os.environ.get("CARGO_TARGET_DIR"),
+        "allow_private_target_dir": os.environ.get("AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR"),
+    }}) + "\\n")
+PY
+""",
+        )
+        _write_executable(self.bin_dir / "npm", "#!/bin/sh\nexit 0\n")
+        _write_executable(
+            self.bin_dir / "rustup",
+            f"""#!{sys.executable}
+import sys
+if sys.argv[1:3] == ["which", "cargo"]:
+    print({str(self.rustup_bin / "cargo")!r})
+""",
+        )
+        _write_executable(self.bin_dir / "git", "#!/bin/sh\nexit 0\n")
+        _write_executable(self.nsh_root / "node_modules/.bin/tsc", "#!/bin/sh\nexit 0\n")
+        _write_executable(self.repo / "scripts/sync-nsh-types.py", "#!/usr/bin/env python3\n")
+
+        def clear_extra_logs() -> None:
+            self._clear_logs()
+            for p in (nsh_cargo_log, nsh_cli_log, smoke_log):
+                if p.exists():
+                    p.unlink()
+
+        extra_log_env = {
+            "TEST_NSH_CARGO_LOG": str(nsh_cargo_log),
+            "TEST_NSH_CLI_LOG": str(nsh_cli_log),
+            "TEST_SMOKE_LOG": str(smoke_log),
+        }
+        expected_shared = str(self.cargo_home / "nsh-target")
+        ci_target = "/tmp/areal-ci-check-nsh-macos-target"
+
+        # 1) Under CI with explicit /tmp CARGO_TARGET_DIR, REAL scripts/check-nsh-macos.sh ->
+        #    REAL scripts/nsh.sh (build, build-macos-backend, verify-graph, test-native) keeps
+        #    ci_target uniformly without splitting across $CARGO_HOME/nsh-target.
+        for label, ci_env in (
+            ("CI=true", {"CI": "true"}),
+            ("CI=1", {"CI": "1"}),
+            ("GITHUB_ACTIONS=true", {"GITHUB_ACTIONS": "true"}),
+        ):
+            with self.subTest(f"check-nsh-macos {label}"):
+                clear_extra_logs()
+                res = subprocess.run(
+                    ["bash", str(self.repo / "scripts/check-nsh-macos.sh")],
+                    cwd=self.repo,
+                    env=self._base_env(**ci_env, CARGO_TARGET_DIR=ci_target, **extra_log_env),
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertNotIn("overriding private temp CARGO_TARGET_DIR", res.stderr)
+
+                cli_calls = self._read_jsonl(nsh_cli_log)
+                self.assertEqual(len(cli_calls), 1, cli_calls)
+                self.assertEqual(cli_calls[0]["args"][:1], ["build"])
+                self.assertEqual(cli_calls[0]["target_dir"], ci_target)
+                self.assertEqual(cli_calls[0]["allow_private_target_dir"], "1")
+
+                smoke_calls = self._read_jsonl(smoke_log)
+                self.assertEqual(len(smoke_calls), 1, smoke_calls)
+                self.assertEqual(smoke_calls[0]["target_dir"], ci_target)
+                self.assertEqual(smoke_calls[0]["allow_private_target_dir"], "1")
+
+                for call in self._read_jsonl(self.cargo_log):
+                    self.assertEqual(call["target_dir"], ci_target, call)
+
+                if platform.system() == "Darwin":
+                    nsh_cargo_calls = self._read_jsonl(nsh_cargo_log)
+                    self.assertEqual(len(nsh_cargo_calls), 4, nsh_cargo_calls)
+                    self.assertEqual(nsh_cargo_calls[0]["args"][:1], ["build"])
+                    self.assertEqual(nsh_cargo_calls[1]["args"][:1], ["metadata"])
+                    self.assertEqual(nsh_cargo_calls[2]["args"][:1], ["metadata"])
+                    self.assertEqual(nsh_cargo_calls[3]["args"][:1], ["test"])
+                    for call in nsh_cargo_calls:
+                        self.assertEqual(call["target_dir"], ci_target, call)
+                        self.assertEqual(call["allow_private_target_dir"], "1", call)
+
+            with self.subTest(f"verify-graph direct {label}"):
+                clear_extra_logs()
+                res_vg = self._run_verify(
+                    "verify-graph",
+                    env_extra={**ci_env, "CARGO_TARGET_DIR": ci_target, **extra_log_env},
+                )
+                self.assertEqual(res_vg.returncode, 0, res_vg.stdout + res_vg.stderr)
+                self.assertNotIn("overriding private temp CARGO_TARGET_DIR", res_vg.stderr)
+                if platform.system() == "Darwin":
+                    vg_calls = self._read_jsonl(nsh_cargo_log)
+                    self.assertEqual(len(vg_calls), 2, vg_calls)
+                    for call in vg_calls:
+                        self.assertEqual(call["args"][:1], ["metadata"])
+                        self.assertEqual(call["target_dir"], ci_target, call)
+                        self.assertEqual(call["allow_private_target_dir"], "1", call)
+
+        # 2) Non-CI private /tmp CARGO_TARGET_DIR must STILL redirect to $CARGO_HOME/nsh-target
+        #    through both scripts/check-nsh-macos.sh and verification/verify.sh verify-graph.
+        private_target = "/tmp/areal-non-ci-check-nsh-macos-target"
+        clear_extra_logs()
+        res_non_ci = subprocess.run(
+            ["bash", str(self.repo / "scripts/check-nsh-macos.sh")],
+            cwd=self.repo,
+            env=self._base_env(CARGO_TARGET_DIR=private_target, **extra_log_env),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(res_non_ci.returncode, 0, res_non_ci.stdout + res_non_ci.stderr)
+        if platform.system() == "Darwin":
+            self.assertIn(
+                "[nsh.sh] WARN: overriding private temp CARGO_TARGET_DIR", res_non_ci.stderr
+            )
+            cli_calls = self._read_jsonl(nsh_cli_log)
+            self.assertEqual(len(cli_calls), 1, cli_calls)
+            self.assertEqual(cli_calls[0]["target_dir"], expected_shared)
+            self.assertIsNone(cli_calls[0]["allow_private_target_dir"])
+
+            nsh_cargo_calls = self._read_jsonl(nsh_cargo_log)
+            self.assertEqual(len(nsh_cargo_calls), 4, nsh_cargo_calls)
+            for call in nsh_cargo_calls:
+                self.assertEqual(call["target_dir"], expected_shared, call)
+                self.assertIsNone(call["allow_private_target_dir"], call)
+
+        clear_extra_logs()
+        res_vg_non_ci = self._run_verify(
+            "verify-graph",
+            env_extra={"CARGO_TARGET_DIR": private_target, **extra_log_env},
+        )
+        self.assertEqual(res_vg_non_ci.returncode, 0, res_vg_non_ci.stdout + res_vg_non_ci.stderr)
+        if platform.system() == "Darwin":
+            self.assertIn(
+                "[nsh.sh] WARN: overriding private temp CARGO_TARGET_DIR", res_vg_non_ci.stderr
+            )
+            vg_calls = self._read_jsonl(nsh_cargo_log)
+            self.assertEqual(len(vg_calls), 2, vg_calls)
+            for call in vg_calls:
+                self.assertEqual(call["target_dir"], expected_shared, call)
+                self.assertIsNone(call["allow_private_target_dir"], call)
+
 
 if __name__ == "__main__":
     unittest.main()

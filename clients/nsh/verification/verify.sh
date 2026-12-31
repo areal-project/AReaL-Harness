@@ -265,6 +265,13 @@ case "${1:-all}" in
     bash verification/verify.sh host
     ;;
   verify-graph)
+    case "${CI:-}:${GITHUB_ACTIONS:-}" in
+      true:*|TRUE:*|1:*|*:true|*:TRUE)
+        if [[ -n "${CARGO_TARGET_DIR:-}" && -z "${AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR:-}" ]]; then
+          export AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR=1
+        fi
+        ;;
+    esac
     for workspace in .nsh/rust-describe .nsh/rust; do
       scripts/nsh.sh verify-graph "$workspace/Cargo.toml"
     done
