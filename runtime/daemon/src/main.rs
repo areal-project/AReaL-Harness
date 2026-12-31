@@ -95,6 +95,12 @@ async fn main() -> Result<()> {
         .context("workspace must exist")?;
     anyhow::ensure!(workspace.is_dir(), "workspace must be a directory");
     let mut config = Config::read_only(workspace);
+    if let Ok(epoch) = std::env::var("AREAL_RUNTIME_EPOCH") {
+        config.reserved_identity = Some((
+            epoch.parse()?,
+            std::env::var("AREAL_RUNTIME_ROOT")?.parse()?,
+        ));
+    }
     // 只有私有启动环境能接入软件工具链；process.start 的 PATH 不能增加只读根。
     let startup_path = std::env::var_os("PATH").unwrap_or_default();
     let environment = areal_runtime_host_tools::command_environment(&startup_path);

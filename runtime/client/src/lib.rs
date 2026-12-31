@@ -40,8 +40,17 @@ struct Transport {
     stop: CancellationToken,
     stopped: watch::Sender<Option<Result<()>>>,
 }
+type Startup = watch::Receiver<Option<Result<Arc<Client>>>>;
+enum Binding {
+    Attached(Arc<Transport>),
+    Deferred {
+        command: Mutex<Option<Box<Command>>>,
+        startup: OnceLock<Option<Startup>>,
+        active: Arc<OnceLock<Arc<Client>>>,
+    },
+}
 pub struct Client {
-    transport: Arc<Transport>,
+    binding: Binding,
     info: ConnectionInfo,
     shutdown: OnceLock<watch::Receiver<Option<Result<()>>>>,
     admission_open: AtomicBool,
@@ -263,7 +272,7 @@ impl Client {
             Ok(info) if info.protocol_version == VERSION => {
                 startup_guard.disarm();
                 Ok(Arc::new(Self {
-                    transport,
+                    binding: Binding::Attached(transport),
                     info,
                     shutdown: OnceLock::new(),
                     admission_open: AtomicBool::new(true),
@@ -284,11 +293,113 @@ impl Client {
             }
         }
     }
+    /// Reserve operation identities before admitting effects. One owned startup
+    /// survives cancellation of its first waiter and is never replayed.
+    pub fn deferred(mut command: Command, capabilities: Value) -> Arc<Self> {
+        let epoch = uuid::Uuid::new_v4().to_string();
+        let root = uuid::Uuid::new_v4().to_string();
+        command
+            .env("AREAL_RUNTIME_EPOCH", &epoch)
+            .env("AREAL_RUNTIME_ROOT", &root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true);
+        Arc::new(Self {
+            binding: Binding::Deferred {
+                command: Mutex::new(Some(Box::new(command))),
+                startup: OnceLock::new(),
+                active: Default::default(),
+            },
+            info: ConnectionInfo {
+                protocol_version: VERSION.into(),
+                root_scope_id: format!("{epoch}:scope:{root}"),
+                runtime_epoch: epoch,
+                connection_id: String::new(),
+                capabilities,
+            },
+            shutdown: OnceLock::new(),
+            admission_open: AtomicBool::new(true),
+        })
+    }
+    pub fn dormant(&self) -> bool {
+        matches!(&self.binding, Binding::Deferred {startup,..} if startup.get().is_none())
+    }
     pub fn info(&self) -> &ConnectionInfo {
+        if let Binding::Deferred { active, .. } = &self.binding
+            && let Some(client) = active.get()
+        {
+            return &client.info;
+        }
         &self.info
     }
     pub fn is_closed(&self) -> bool {
-        self.transport.stop.is_cancelled()
+        match &self.binding {
+            Binding::Attached(t) => t.stop.is_cancelled(),
+            Binding::Deferred {
+                active, startup, ..
+            } => {
+                self.shutdown.get().is_some()
+                    || active.get().is_some_and(|c| c.is_closed())
+                    || startup.get().is_some_and(|rx| {
+                        rx.as_ref()
+                            .is_none_or(|rx| matches!(&*rx.borrow(), Some(Err(_))))
+                    })
+            }
+        }
+    }
+    async fn transport(&self) -> Result<Arc<Transport>> {
+        match &self.binding {
+            Binding::Attached(t) => Ok(t.clone()),
+            Binding::Deferred {
+                command,
+                startup,
+                active,
+            } => {
+                let mut ready = startup
+                    .get_or_init(|| {
+                        let (tx, rx) = watch::channel(None);
+                        let command = command.lock().unwrap().take();
+                        let expected = self.info.clone();
+                        let active = active.clone();
+                        tokio::spawn(async move {
+                            let result = async {
+                                let mut child = command
+                                    .ok_or_else(|| unavailable("Runtime closed"))?
+                                    .spawn()
+                                    .map_err(|_| unavailable("cannot launch Runtime"))?;
+                                let client = Self::attach(
+                                    child.stdout.take().unwrap(),
+                                    child.stdin.take().unwrap(),
+                                    Some(child),
+                                )
+                                .await?;
+                                if client.info.runtime_epoch != expected.runtime_epoch
+                                    || client.info.root_scope_id != expected.root_scope_id
+                                {
+                                    return Err(unavailable("Runtime identity mismatch"));
+                                }
+                                let _ = active.set(client.clone());
+                                Ok(client)
+                            }
+                            .await;
+                            tx.send_replace(Some(result));
+                        });
+                        Some(rx)
+                    })
+                    .clone()
+                    .ok_or_else(|| unavailable("Runtime closed"))?;
+                let client = ready
+                    .wait_for(Option::is_some)
+                    .await
+                    .map_err(|_| unavailable("Runtime startup lost"))?
+                    .clone()
+                    .unwrap()?;
+                let Binding::Attached(t) = &client.binding else {
+                    unreachable!()
+                };
+                Ok(t.clone())
+            }
+        }
     }
     pub fn admission_open(&self) -> bool {
         !self.is_closed() && self.admission_open.load(Ordering::Acquire)
@@ -313,9 +424,10 @@ impl Client {
             // lifetime. The transport must not fence a valid long command.
             timeout = timeout.max(Duration::from_millis(wall).saturating_add(TIMEOUT));
         }
-        let result = rpc_timed(&self.transport, method, params, timeout).await?;
+        let transport = self.transport().await?;
+        let result = rpc_timed(&transport, method, params, timeout).await?;
         serde_json::from_value(result).map_err(|_| {
-            self.transport.stop.cancel();
+            transport.stop.cancel();
             unavailable("Runtime response violates its contract")
         })
     }
@@ -427,13 +539,29 @@ impl Client {
         self.call("process.closeStdin", request).await
     }
     pub async fn shutdown(&self) -> Result<()> {
+        if let Binding::Deferred {
+            command, startup, ..
+        } = &self.binding
+        {
+            if startup
+                .get_or_init(|| {
+                    command.lock().unwrap().take();
+                    None
+                })
+                .is_none()
+            {
+                self.admission_open.store(false, Ordering::Release);
+                return Ok(());
+            }
+        }
+        let transport = self.transport().await?;
         // Own the close operation independently of any caller waiting for it.
         // An unexpected EOF is not evidence that the Runtime cleaned up.
         let mut done = self
             .shutdown
             .get_or_init(|| {
                 let (done, received) = watch::channel(None);
-                let transport = self.transport.clone();
+                let transport = transport.clone();
                 tokio::spawn(async move {
                     let closed = if transport.stop.is_cancelled() {
                         Err(unavailable(
@@ -471,7 +599,9 @@ impl Client {
 }
 impl Drop for Client {
     fn drop(&mut self) {
-        self.transport.stop.cancel();
+        if let Binding::Attached(transport) = &self.binding {
+            transport.stop.cancel();
+        }
     }
 }
 
