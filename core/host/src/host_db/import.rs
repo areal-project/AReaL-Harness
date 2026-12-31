@@ -138,17 +138,7 @@ pub(super) fn load(db: &Connection, src: &Path) -> Result<()> {
                 .context("invalid legacy filename")?;
             let bytes = fs::read(&file)?;
             let modified = file.metadata()?.mtime() * 1_000_000_000 + file.metadata()?.mtime_nsec();
-            if kind == "projects" {
-                tx.execute(
-                    "INSERT INTO projects VALUES(?,?,?)",
-                    params![name, bytes, modified],
-                )?;
-            } else {
-                tx.execute(
-                    "INSERT INTO host_journal(kind,name,payload,modified) VALUES(?,?,?,?)",
-                    params![kind, name, bytes, modified],
-                )?;
-            }
+            crate::records::store(&tx, kind, name, &bytes, modified)?;
         }
     }
     let tasks = src.join("tasks");

@@ -123,6 +123,27 @@ pub(crate) fn put(path: &Path, v: &impl Serialize) -> Result<i64> {
     let (db, kind, name) = key(path)?;
     let bytes = serde_json::to_vec(v)?;
     let modified = now();
+    let tx = db.unchecked_transaction()?;
+    store(&tx, kind, name, &bytes, modified)?;
+    tx.commit()?;
+    Ok(modified)
+}
+
+pub(crate) fn store(
+    db: &Connection,
+    kind: &str,
+    name: &str,
+    bytes: &[u8],
+    modified: i64,
+) -> Result<()> {
+    if kind == "journals/records"
+        && let Ok(record) = serde_json::from_slice::<serde_json::Value>(bytes)
+        && let Some(principal) = record["projectId"]
+            .as_str()
+            .filter(|s| s.starts_with("workbench-"))
+    {
+        index_commands(db, principal, &record["snapshot"], modified)?;
+    }
     if kind == "projects" {
         db.execute("INSERT INTO projects VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET payload=excluded.payload,modified=excluded.modified",params![name,bytes,modified])?;
     } else {
@@ -144,5 +165,85 @@ pub(crate) fn put(path: &Path, v: &impl Serialize) -> Result<i64> {
             params![kind,name,bytes,modified,principal,id.map(|v|v.to_string()),digest])?;
         ensure!(changed == 1, "CONFLICT");
     }
-    Ok(modified)
+    Ok(())
+}
+
+// A command row indexes its containing snapshot. Only the snapshot contains the actual
+// receipt. Reclamation of the snapshot's settled entries also drops their index keys.
+fn index_commands(
+    db: &Connection,
+    principal: &str,
+    snapshot: &serde_json::Value,
+    modified: i64,
+) -> Result<()> {
+    let mut insert=db.prepare_cached(
+        "INSERT INTO host_journal(kind,name,payload,modified,principal_id,command_id,payload_digest)
+         VALUES('command',?1||'/'||?2,x'',?3,?1,?2,?4)
+         ON CONFLICT(principal_id,command_id) DO UPDATE SET modified=excluded.modified
+         WHERE host_journal.payload_digest IS excluded.payload_digest")?;
+    let pending = snapshot["pending"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| Some((p["requestId"].as_str()?, &p["result"])));
+    let settled = snapshot["outcomes"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(id, row)| (id.as_str(), row));
+    for (id, row) in pending.chain(settled) {
+        let Ok(uuid) = uuid::Uuid::parse_str(id) else {
+            continue;
+        };
+        let Some(digest) = row["semanticDigest"].as_str() else {
+            continue;
+        };
+        ensure!(
+            insert.execute(params![principal, uuid.to_string(), modified, digest])? == 1,
+            "COMMAND_CONFLICT"
+        );
+    }
+    db.execute(
+        "DELETE FROM host_journal WHERE kind='command' AND principal_id=? AND modified<>?",
+        params![principal, modified],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn command_dedup_is_principal_scoped_and_rejects_digest_conflicts() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path();
+        let db = crate::host_db::open(&home.join("host"))?;
+        let command = uuid::Uuid::new_v4().to_string();
+        let save = |owner: &str, digest: &str| {
+            let row = json!({"projectId":format!("workbench-{owner}"),"snapshot":{"pending":[{"requestId":command,"result":{"semanticDigest":digest}}]}});
+            write(
+                &home.join(format!("host/journals/records/{owner}.json")),
+                &row,
+            )
+        };
+        save("a", "1")?;
+        save("a", "1")?;
+        save("b", "2")?;
+        assert_eq!(save("a", "2").unwrap_err().to_string(), "COMMAND_CONFLICT");
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM host_journal WHERE command_id=?",
+                [command],
+                |r| r.get::<_, i64>(0)
+            )?,
+            2
+        );
+        let saved: serde_json::Value = read(&home.join("host/journals/records/a.json"))?;
+        assert_eq!(
+            saved["snapshot"]["pending"][0]["result"]["semanticDigest"],
+            "1"
+        );
+        Ok(())
+    }
 }
