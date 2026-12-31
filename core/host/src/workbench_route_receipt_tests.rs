@@ -562,11 +562,13 @@ async fn prepared_creation_cannot_rebind_to_a_later_core_generation() {
         }).unwrap();
         let id=uuid::Uuid::new_v4().to_string();let request=json!({"projectId":TEST_PROJECT_ALIAS,"requestId":id,"browserEnabled":false});
         host.gateway.workbench.prepare_execution(&host,"owner","project","workbench/thread/create",request.clone()).await.unwrap().unwrap();
-        let path=super::super::library_store::source_home(&host,&source).unwrap().join("worktree-requests").join(format!("{id}.json"));
-        let mut original:Value=storage::read(&path).unwrap();original["preparedCore"]["generation"]=json!("original-retired-generation");storage::write(&path,&original).unwrap();
-        let frozen=std::fs::read(&path).unwrap();
+        let home=super::super::library_store::source_home(&host,&source).unwrap();
+        let read=||super::super::worktree_catalog::record(&host.home,&home,&id,TEST_PROJECT_ALIAS).unwrap();
+        let mut original=read();original["preparedCore"]["generation"]=json!("original-retired-generation");
+        super::super::worktree_catalog::persist(&host.home,&home,&mut original).unwrap();
+        let frozen=read();
         assert!(host.gateway.workbench.prepare_execution(&host,"owner","project","workbench/thread/create",request).await.is_err());
-        assert_eq!(std::fs::read(path).unwrap(),frozen);
+        assert_eq!(read(),frozen);
         close();server.await.unwrap();
     }).await;
 }

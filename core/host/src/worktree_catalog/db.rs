@@ -210,3 +210,60 @@ pub(super) fn evidence(root: &Path, home: &Path, v: &Value) -> Result<Value> {
         .transpose()?
         .unwrap_or_else(|| json!({})))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn composite_ids_reentrant_import_and_slots() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        let a = root.join("a");
+        let b = root.join("b");
+        let dir = a.join("worktree-requests");
+        storage::private_dir(&dir)?;
+        storage::private_dir(&b)?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let old = json!({"projectId":"p","requestId":id,"state":"created","recordRevision":9,"record":{"directory":root.join("legacy"),"target":root,"base":"base","branch":"wt-0123456789ab"}});
+        storage::write(&dir.join(format!("{id}.json")), &old)?;
+        assert_eq!(operations(&root, &a)?, vec![old.clone()]);
+        let mut current = record(&root, &a, &id, "p")?;
+        current["intent"] = json!("cancel");
+        persist(&root, &a, &mut current)?;
+        assert_eq!(operations(&root, &a)?, vec![current]);
+        for (home, logical) in [(&a, "q"), (&b, "p")] {
+            let mut v =
+                json!({"projectId":logical,"requestId":id,"state":"created","usesSource":true});
+            persist(&root, home, &mut v)?;
+            assert_eq!(record(&root, home, &id, logical)?, v);
+        }
+        let db = open(&root)?;
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM worktree_requests", [], |r| r
+                .get::<_, i64>(0))?,
+            3
+        );
+        assert!(
+            !db.query_row("SELECT branch_managed FROM worktrees", [], |r| r
+                .get::<_, bool>(0))?
+        );
+        for i in 0..64 {
+            let mut v = json!({"projectId":"p","requestId":uuid::Uuid::new_v4().to_string(),"state":"created","record":{"directory":root.join(i.to_string()),"target":root,"base":"base","branch":format!("test-{i}")}});
+            persist(&root, &a, &mut v)?;
+        }
+        let counts = db.query_row(
+            "SELECT count(*),count(slot_index),count(distinct slot_index) FROM worktrees",
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            },
+        )?;
+        assert_eq!(counts, (65, 64, 64));
+        Ok(())
+    }
+}

@@ -2338,13 +2338,13 @@ async fn one_rtt_create_with_large_mcp_blocks_keeps_worktree_catalog_compact() {
 
             // 验证落盘的 worktree catalog 记录远小于 1 MiB（仅存摘要而非原始大块文本），且 operations() 正常读取。
             let home = crate::server::library_store::source_home(&f.host, &f.source).unwrap();
-            let record_path = home.join("worktree-requests").join(format!("{cmd}.json"));
-            let persisted_size = std::fs::metadata(&record_path).unwrap().len();
+            let ops = crate::server::worktree_catalog::operations(&f.host.home, &home).unwrap();
+            let persisted_size = serde_json::to_vec(&ops[0]).unwrap().len();
             assert!(
                 persisted_size < 16 * 1024,
                 "worktree catalog record must stay compact (got {persisted_size} bytes)"
             );
-            let ops = crate::server::worktree_catalog::operations(&home).unwrap();
+
             assert_eq!(ops.len(), 1);
             assert_eq!(ops[0]["requestId"], cmd);
 
