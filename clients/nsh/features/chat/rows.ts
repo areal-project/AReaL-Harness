@@ -120,6 +120,9 @@ export class Row {
       }
     }
   }
+  get isTurnSettled() {
+    return Boolean(this.turn?.status) && this.turn?.status !== "inProgress";
+  }
   get isTurnCompleted() {
     return this.turn?.status === "completed";
   }

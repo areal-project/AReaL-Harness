@@ -4,6 +4,28 @@ import { markdownViewStyles } from "../ui-kit/design";
 import { formatProjectlessProviderName } from "../features/chat/ProjectlessEmptyComposer";
 import { resolveDraftModel } from "../features/chat/composer/catalog";
 
+for (const status of ["inProgress", "interrupted", "failed", "completed"]) {
+  test(`assistant footer shows diagnostics only after settlement and feedback only on completion (${status})`, async () => {
+    const app = await open("./DogfoodUiPolishProbe.tsx", {
+      platform: "macos",
+      width: 960,
+      height: 760,
+      host: { params: { footerStatus: status } },
+    });
+    await app.waitUntil(() => app.texts().some((text) => text.includes("Explored")));
+    const settled = status !== "inProgress";
+    const footer = "id:chat.assistantFooter.chat.turn/turn/answer";
+    expect(app.count("id:chat.assistantFooter.chat.turn/turn/commentary")).toBe(0);
+    expect(app.count("id:copy.chat.turn/turn/commentary")).toBe(0);
+    expect(app.count(footer)).toBe(settled ? 1 : 0);
+    expect(app.count("id:copy.chat.turn/turn/answer")).toBe(settled ? 1 : 0);
+    expect(app.count("id:chat.usage.trigger.turn")).toBe(settled ? 1 : 0);
+    expect(app.count("id:chat.trajectory.trigger.turn")).toBe(settled ? 1 : 0);
+    expect(app.count("id:chat.feedback.root.answer")).toBe(status === "completed" ? 1 : 0);
+    expect(app.texts().includes("2.5s")).toBe(settled);
+  });
+}
+
 test("P2-4 & P2-7: empty agentMessage rows render zero ghost action bars and narrow 840pt table stays framed", async () => {
   const app = await open("./DogfoodUiPolishProbe.tsx", {
     platform: "macos",

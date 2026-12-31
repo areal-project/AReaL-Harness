@@ -1644,7 +1644,7 @@ export function Transcript(props: {
                             }}
                             onLinkPress={(event) => handleStreamLinkPress(event.url)}
                           />
-                          {r.isTurnCompleted && r.isFinalAssistantInTurn ? (
+                          {r.isTurnSettled && r.isFinalAssistantInTurn ? (
                             <View class="flex-row items-center gap-1 pt-0.5">
                               {() => messageCopyButton(r.key, () => void handleCopyText(r.key, loadedView.text))}
                             </View>
@@ -1994,7 +1994,7 @@ export function Transcript(props: {
                         }}
                         onLinkPress={(event) => handleStreamLinkPress(event.url)}
                       />
-                      {r.isTurnCompleted && r.isFinalAssistantInTurn ? <View
+                      {r.isTurnSettled && r.isFinalAssistantInTurn ? <View
                         testID={`chat.assistantFooter.${r.key}`}
                         style={{
                           flexDirection: "row",
@@ -2050,7 +2050,7 @@ export function Transcript(props: {
                                 class={iconClassFor(scheme, "muted")}
                               />
                             </Button> : null}
-                            <UserFeedbackBar quiet
+                            {r.isTurnCompleted ? <UserFeedbackBar quiet
                               target={{ turnId: r.turnId, itemId: r.itemId }}
                               snapshot={() => adv.snapshot()!}
                               onRate={adv.onRate}
@@ -2058,7 +2058,7 @@ export function Transcript(props: {
                               onSubmit={adv.onSubmitFeedback}
                               onCheckStatus={adv.onCheckFeedbackStatus}
                               onRetryAvailability={adv.onRetryAvailability}
-                            />
+                            /> : null}
                           </>
                         ) : null}
                       </View> : null}
