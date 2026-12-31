@@ -9,7 +9,8 @@ import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs"
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { connect } from "./core-ws-client.mjs";
+import { resolveProjectId, rotateIdleRuntime } from "./host-project-stream.mjs";
+import { connectProject } from "./core-ws-client.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
 import { spawnNative } from "./native-child.mjs";
 
@@ -114,7 +115,7 @@ async function trial(kind, capacity) {
     }
   }
   async function client(descriptor) {
-    const result = await connect(descriptor.endpoint, descriptor.authFile);
+    const result = await connectProject(env.AREAL_HARNESS_HOME, { service: descriptor });
     clients.push(result);
     return result;
   }
@@ -133,6 +134,7 @@ async function trial(kind, capacity) {
         ? ["--command-output-bytes", String(capacity), "--runtime-output-bytes", String(capacity)]
         : [`--runtime-max-${kind}`, String(capacity)];
     service = await cli(["ensure", "--workspace", workspace, "--config", config, ...limits]);
+    assert.equal(service.hostPid, service.corePid);
     const original = service,
       first = await client(service);
     const { thread } = await first.call("areal/thread/start", {
@@ -194,14 +196,17 @@ async function trial(kind, capacity) {
       }
       await writeFile(config, originalConfig);
     }
-    service = await until(
-      async () => {
-        const next = await cli(["status", "--instance", original.serviceId]);
-        return next.corePid !== original.corePid ? next : null;
-      },
-      "safe capacity rotation",
-      25000,
-    );
+    const home = env.AREAL_HARNESS_HOME;
+    const epoch = await rotateIdleRuntime(home, service, {
+      requestId: randomUUID(),
+      projectId: await resolveProjectId(home, service),
+      expectedHostGeneration: service.owner.generation,
+      expectedServiceGeneration: service.generation,
+      expectedRuntimeEpoch: busy.runtime.runtimeEpoch,
+      strategy: "ifIdle",
+      timeoutMs: 18000,
+    });
+    service = await cli(["status", "--instance", original.serviceId]);
     assert.equal(
       service.generation,
       original.generation,
@@ -209,13 +214,13 @@ async function trial(kind, capacity) {
     );
     assert.equal(service.hostPid, original.hostPid);
     assert.equal(service.dataDir, original.dataDir);
-    assert.throws(() => process.kill(original.corePid, 0), { code: "ESRCH" });
+    assert.equal(service.corePid, original.corePid);
     assert.throws(() => process.kill(oldRuntimePid, 0), { code: "ESRCH" });
     const next = await client(service);
     const status = await next.call("areal/server/status");
     assert.notEqual(status.runtime.runtimeEpoch, busy.runtime.runtimeEpoch);
-    assert.equal(status.runtime.rotationRecommended, false);
-    assert(status.runtime[kind].used < busy.runtime[kind].used);
+    assert.equal(status.runtime.runtimeEpoch, epoch);
+    assert.equal(status.runtime.state, "dormant");
     let restored = (await next.call("thread/resume", { threadId: thread.id })).thread;
     assert.equal(restored.turns.length, 4);
     assert(restored.turns.every((turn) => turn.status === "completed"));
@@ -236,6 +241,9 @@ async function trial(kind, capacity) {
       (await next.waitEvent("turn/completed", (value) => value.threadId === thread.id)).turn.status,
       "completed",
     );
+    const launched = (await next.call("areal/server/status")).runtime;
+    assert.equal(launched.rotationRecommended, false);
+    assert(launched[kind].used < busy.runtime[kind].used);
     restored = (await next.call("thread/read", { threadId: thread.id, includeTurns: true })).thread;
     assert.equal(restored.turns.length, 5);
     assert.equal(calls.length, 5);
@@ -243,15 +251,16 @@ async function trial(kind, capacity) {
       kind,
       capacity,
       warningUsed: busy.runtime[kind].used,
-      afterRotationUsed: status.runtime[kind].used,
+      afterRotationUsed: launched[kind].used,
       historyTurns: restored.turns.length,
-      oldCoreExited: true,
+      sameHost: true,
       oldRuntimeExited: true,
       deduplicated: true,
       deploymentDriftProtected: kind === "scopes",
     });
   } catch (error) {
-    if (service) console.error((await readFile(service.logFile, "utf8")).slice(-8000));
+    if (service?.logFile)
+      console.error((await readFile(service.logFile, "utf8").catch(() => "")).slice(-8000));
     throw error;
   } finally {
     for (const finish of held) finish();
@@ -265,6 +274,12 @@ async function trial(kind, capacity) {
         service.generation,
         "--cancel",
       ]);
+    if (service)
+      await exec(
+        binary,
+        ["host", "stop", "--cancel", "--json", "--expected-generation", service.owner.generation],
+        { env },
+      );
     await new Promise((resolve) => model.close(resolve));
     await rm(root, { recursive: true, force: true });
   }

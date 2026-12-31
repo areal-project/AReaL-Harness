@@ -13,7 +13,6 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
-    process::Stdio,
     sync::OnceLock,
     time::Duration,
 };
@@ -274,124 +273,10 @@ async fn ensure_inner(
         );
     }
     before_launch()?;
-    launch_unlocked(spec, lifetime, &directory).await
+    crate::project::open(spec, lifetime, &directory).await
 }
 
-async fn launch_unlocked(
-    spec: &LaunchSpec,
-    lifetime: Option<&OwnerLifetime>,
-    directory: &Path,
-) -> Result<Service> {
-    let started = Instant::now();
-    let deadline = started + Duration::from_secs(65);
-    let log = storage::open_private(&directory.join("host.log"), true)?;
-    log.set_len(0)?;
-    // 宿主定期截断日志时，继承描述符必须 append，避免旧偏移产生稀疏大文件。
-    use std::os::fd::AsRawFd;
-    unsafe {
-        let flags = libc::fcntl(log.as_raw_fd(), libc::F_GETFL);
-        ensure!(
-            flags >= 0 && libc::fcntl(log.as_raw_fd(), libc::F_SETFL, flags | libc::O_APPEND) >= 0,
-            "could not configure service log append mode"
-        );
-    }
-    if let Some(lifetime) = lifetime {
-        lifetime.check_open()?;
-    }
-    let binary = spec.bin_dir.join("areal");
-    let path = spec
-        .args
-        .data_dir
-        .as_ref()
-        .context("missing data directory")?
-        .join("service.lock");
-    let tracked = crate::inventory::tracked(&spec.home)?;
-    if tracked {
-        crate::inventory::load(&spec.home)?.verify_data(&path)?;
-    }
-    let lease = storage::open_private(&path, !tracked)?;
-    lease
-        .try_lock_exclusive()
-        .context("another service owns the data directory")?;
-    storage::check_lock_identity(&lease, &path)?;
-    let mut command = crate::native_process::TrustedCommand::service_host(
-        &binary,
-        lease.as_raw_fd(),
-        lifetime.map(|l| l.as_raw_fd()),
-    )?;
-    if let Some(context) = &spec.context {
-        command.env_clear().envs(&context.environment);
-    }
-    if let Some(lifetime) = lifetime {
-        command
-            .env(
-                gui_owner::SERVICE_LIFETIME_FD_ENV,
-                lifetime.as_raw_fd().to_string(),
-            )
-            .env(
-                gui_owner::SERVICE_OWNER_ENV,
-                serde_json::to_string(spec.owner.as_ref().unwrap())?,
-            );
-    }
-    command.env(crate::SERVICE_LEASE_ENV, lease.as_raw_fd().to_string());
-    command
-        .env_remove(gui_owner::OWNER_ENV)
-        .env_remove(gui_owner::LIFETIME_FD_ENV)
-        .arg("service-host");
-    command
-        .current_dir(&spec.launch_cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(log)
-        .kill_on_drop(false);
-    storage::check_lock_identity(&lease, &path)?;
-    if crate::inventory::tracked(&spec.home)? {
-        crate::inventory::load(&spec.home)?;
-    }
-    let mut child = command.spawn().await.context("start service host")?;
-    drop(command);
-    drop(lease);
-    let mut input = child.stdin.take().unwrap();
-    input.write_all(&serde_json::to_vec(spec)?).await?;
-    input.shutdown().await?;
-    drop(input);
-    loop {
-        if let Some(lifetime) = lifetime {
-            lifetime.check_open()?;
-        }
-        if let Some(exit) = child.try_wait()? {
-            let diagnostic =
-                std::fs::read_to_string(directory.join("host.log")).unwrap_or_default();
-            bail!(
-                "service host exited ({exit}); log: {}\n{}",
-                directory.join("host.log").display(),
-                diagnostic.chars().take(4000).collect::<String>()
-            );
-        }
-        // 启动门仍由本客户端持有；只认本次子进程发布的身份与 Core 探测，不能等旧控制连接耗尽启动预算。
-        if let Some(service) = started_service(directory, child.id()).await? {
-            check_compatible(spec, &service, directory)?;
-            if spec.owner.is_some() {
-                eprintln!(
-                    "[startup] {}",
-                    crate::startup_timing("service.launch", started.elapsed())
-                );
-            }
-            // 后台 wait 回收同进程内退出的子进程；客户端退出不会发送终止信号。
-            tokio::spawn(async move {
-                let _ = child.wait().await;
-            });
-            return Ok(service);
-        }
-        ensure!(
-            Instant::now() < deadline,
-            "service startup timed out; inspect {}",
-            directory.join("host.log").display()
-        );
-        tokio::time::sleep(crate::startup_poll_delay(started.elapsed())).await;
-    }
-}
-
+#[cfg(test)]
 async fn started_service(directory: &Path, child_pid: Option<u32>) -> Result<Option<Service>> {
     let Some(service) = storage::read_optional::<Service>(&directory.join("service.json"))? else {
         return Ok(None);
@@ -563,7 +448,7 @@ pub async fn recover_crashed(
         },
     )?;
     fresh.recovery_origin = Some(service.identity);
-    launch_unlocked(&fresh, Some(lifetime), &directory).await
+    crate::project::open(&fresh, Some(lifetime), &directory).await
 }
 
 fn check_model_restart(state: &Value) -> Result<()> {
@@ -702,6 +587,16 @@ pub async fn runtime_drain(
     deadline: tokio::time::Instant,
     persist: impl FnOnce() -> Result<()>,
 ) -> Result<Option<String>> {
+    let directory = storage::registry(root, id)?;
+    if let Some(service) = storage::read_optional::<Service>(&directory.join("service.json"))?
+        && service.endpoint.starts_with("in-process://")
+    {
+        ensure!(
+            service.identity.service_id == id,
+            "service identity mismatch"
+        );
+        return crate::project::rotate(&service, command, deadline, persist).await;
+    }
     use tokio::io::AsyncReadExt;
     let (mut stream, response) = tokio::time::timeout_at(deadline, async {
         let mut stream = control_socket(root, id).await?;
@@ -877,6 +772,14 @@ async fn stop_operation_unlocked(
         );
         return Ok(operation);
     }
+    let service: Service = storage::read(&directory.join("service.json"))?;
+    if service.endpoint.starts_with("in-process://") {
+        ensure!(
+            service.identity.generation == generation && service.identity.service_id == id,
+            "service generation changed"
+        );
+        return tokio::spawn(crate::project::stop(service, request_id.to_owned(), cancel)).await?;
+    }
     let capabilities = capabilities_unlocked(root, id, generation)
         .await
         .map_err(|error| anyhow::Error::new(StopNotDispatched(format!("{error:#}"))))?;
@@ -992,6 +895,18 @@ async fn status_unlocked(root: &Path, id: &str) -> Result<Service> {
             };
             return Ok(record);
         }
+    }
+    if record.endpoint.starts_with("in-process://") {
+        // Runtime inherits service.lock. After Host death it can outlive the
+        // Engine, but it cannot hold the Store lease or serve new requests.
+        if storage::store_available(&record.identity.data_dir)?
+            || (record.state == State::Ready
+                && record.host_pid == std::process::id()
+                && crate::engine(&record).is_err())
+        {
+            record.state = State::Unavailable;
+        }
+        return Ok(record);
     }
     let mut live = match request(root, id, Request::Status { version: VERSION }).await {
         Ok(live) => live,
@@ -1192,6 +1107,10 @@ fn probe_client() -> Result<&'static reqwest::Client> {
 }
 
 pub async fn probe(service: &Service) -> Result<()> {
+    if service.endpoint.starts_with("in-process://") {
+        crate::engine(service)?;
+        return Ok(());
+    }
     let mut url = http_endpoint(service)?;
     url.set_path("/areal/service");
     let identity: Identity = probe_client()?
@@ -1210,6 +1129,23 @@ pub async fn probe(service: &Service) -> Result<()> {
 }
 
 pub async fn rpc(service: &Service, method: &str, params: Value) -> Result<Value> {
+    if service.endpoint.starts_with("in-process://") {
+        let mut session = crate::engine(service)?.session(None);
+        return timeout(Duration::from_secs(62),async {
+            for value in [
+                json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"areal_host","version":env!("CARGO_PKG_VERSION")}}}),
+                json!({"method":"initialized"}),
+                json!({"id":2,"method":method,"params":params})
+            ]{session.requests.send(value).await.map_err(|_|anyhow::anyhow!("Engine closed"))?;}
+            while let Some(reply)=session.recv().await {
+                if reply["id"]==2 {
+                    if let Some(error)=reply.get("error"){return Err(CoreRpcError{raw:error.clone()}.into());}
+                    return Ok(reply["result"].clone());
+                }
+            }
+            bail!("Engine disconnected before replying")
+        }).await?;
+    }
     use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
     let mut request = service.endpoint.as_str().into_client_request()?;
     request.headers_mut().insert(

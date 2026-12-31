@@ -210,6 +210,7 @@ impl MediaCache {
 }
 
 /// Core 的 blob HTTP 入口只认本机主人令牌；地址由 Core 服务登记给出，不写进构建产物。
+#[cfg(test)]
 fn core_blob_url(service: &Service, path: &str, thread_id: &str) -> Result<(url::Url, String)> {
     let auth: Value = areal_local_service::storage::read(&service.auth_file)
         .map_err(|_| anyhow::anyhow!("RESOURCE_UNAVAILABLE"))?;
@@ -302,30 +303,53 @@ pub(crate) async fn upload_owned(
     bytes: Vec<u8>,
     owner: Option<areal_protocol::blob::ToolBlobOwner>,
 ) -> Result<Value> {
-    use areal_protocol::blob::ToolBlobOwner;
-    let (mut url, token) = core_blob_url(service, "/areal/blobs", thread_id)?;
-    match owner {
-        Some(ToolBlobOwner::ByCallId {
-            call_id,
-            generation,
-        }) => {
-            url.query_pairs_mut()
-                .append_pair("callId", &call_id)
-                .append_pair("hostGeneration", &generation);
+    #[cfg(test)]
+    if service.endpoint.starts_with("ws://") {
+        use areal_protocol::blob::ToolBlobOwner;
+        let (mut url, token) = core_blob_url(service, "/areal/blobs", thread_id)?;
+        match owner {
+            Some(ToolBlobOwner::ByCallId {
+                call_id,
+                generation,
+            }) => {
+                url.query_pairs_mut()
+                    .append_pair("callId", &call_id)
+                    .append_pair("hostGeneration", &generation);
+            }
+            Some(ToolBlobOwner::ByItem {
+                turn_id,
+                item_id,
+                generation,
+            }) => {
+                url.query_pairs_mut()
+                    .append_pair("turnId", &turn_id)
+                    .append_pair("itemId", &item_id)
+                    .append_pair("hostGeneration", &generation);
+            }
+            None => {}
         }
-        Some(ToolBlobOwner::ByItem {
-            turn_id,
-            item_id,
-            generation,
-        }) => {
-            url.query_pairs_mut()
-                .append_pair("turnId", &turn_id)
-                .append_pair("itemId", &item_id)
-                .append_pair("hostGeneration", &generation);
-        }
-        None => {}
+        return upload_to(url, token, mime, bytes).await;
     }
-    upload_to(url, token, mime, bytes).await
+    ensure!(
+        !bytes.is_empty() && bytes.len() <= MAX_BYTES,
+        "LIMIT_EXCEEDED"
+    );
+    let port = areal_local_service::engine(service).map_err(|_| fail("RESOURCE_UNAVAILABLE"))?;
+    let size = bytes.len() as u64;
+    let expected = format!("areal://blob/{:x}", Sha256::digest(&bytes));
+    let media = port
+        .upload_blob(thread_id.into(), owner, mime.into(), bytes)
+        .await
+        .map_err(|error| upload_error(Some(error.code)))?;
+    upload_receipt(json!(media), &expected, size)
+}
+fn upload_error(code: Option<i64>) -> anyhow::Error {
+    fail(match code {
+        Some(-32001) => "LIMIT_EXCEEDED",
+        Some(-32000 | -32004 | -32009) => "RESOURCE_UNAVAILABLE",
+        Some(-32602) => "ATTACHMENT_UNSUPPORTED",
+        _ => "SUBMISSION_UNKNOWN",
+    })
 }
 async fn upload_to(url: url::Url, token: String, mime: &str, bytes: Vec<u8>) -> Result<Value> {
     ensure!(
@@ -363,17 +387,14 @@ async fn upload_to(url: url::Url, token: String, mime: &str, bytes: Vec<u8>) -> 
         .await
         .map_err(|_| anyhow::anyhow!("SUBMISSION_UNKNOWN"))?;
     if status == 400 {
-        match body["error"]["code"].as_i64() {
-            Some(-32001) => anyhow::bail!("LIMIT_EXCEEDED"),
-            // Closed 在接收新工作前返回；它与写入后无法取得原回执不同。
-            Some(-32000 | -32004 | -32009) => anyhow::bail!("RESOURCE_UNAVAILABLE"),
-            Some(-32602) => anyhow::bail!("ATTACHMENT_UNSUPPORTED"),
-            // 内部持久化错误未证明原操作被拒绝；不把它归为内容不支持。
-            _ => anyhow::bail!("SUBMISSION_UNKNOWN"),
-        }
+        return Err(upload_error(body["error"]["code"].as_i64()));
     }
+    upload_receipt(body, &expected, size)
+}
+
+fn upload_receipt(body: Value, expected: &str, size: u64) -> Result<Value> {
     ensure!(
-        body["uri"] == expected.as_str()
+        body["uri"] == expected
             && body["sizeBytes"] == size
             && body["mimeType"].as_str().is_some_and(|m| !m.is_empty()),
         "SUBMISSION_UNKNOWN"
@@ -393,49 +414,67 @@ pub(super) async fn fetch(
             && reference.size.is_none_or(|size| size <= MAX_BYTES),
         "RESOURCE_UNAVAILABLE"
     );
-    let (url, token) = core_blob_url(
-        service,
-        &format!("/areal/blobs/{}", digest(&reference.uri)?),
-        thread_id,
-    )?;
-    let response = core_client()
-        .await?
-        .get(url)
-        .bearer_auth(token)
-        .send()
-        .await;
-    guard()?;
-    let mut response = response.map_err(|_| anyhow::anyhow!("RESOURCE_UNAVAILABLE"))?;
-    ensure!(response.status().is_success(), "RESOURCE_UNAVAILABLE");
-    if let Some(size) = response.content_length() {
-        ensure!(
-            size <= MAX_BYTES as u64
-                && reference
-                    .size
-                    .is_none_or(|expected| expected as u64 == size),
-            "RESOURCE_UNAVAILABLE"
-        );
-    }
-    let mut bytes = Vec::new();
-    loop {
-        let chunk = response.chunk().await;
+    let bytes = read_sized(service, thread_id, &reference.uri, reference.size, guard).await?;
+    from_bytes(reference, bytes)
+}
+
+pub(super) async fn read_sized(
+    service: &Service,
+    thread_id: &str,
+    uri: &str,
+    expected_size: Option<usize>,
+    guard: impl Fn() -> Result<()>,
+) -> Result<Vec<u8>> {
+    #[cfg(test)]
+    if service.endpoint.starts_with("ws://") {
+        let (url, token) = core_blob_url(
+            service,
+            &format!("/areal/blobs/{}", digest(uri)?),
+            thread_id,
+        )?;
+        let response = core_client()
+            .await?
+            .get(url)
+            .bearer_auth(token)
+            .send()
+            .await;
         guard()?;
-        let Some(chunk) = chunk.map_err(|_| anyhow::anyhow!("RESOURCE_UNAVAILABLE"))? else {
-            break;
-        };
+        let mut response = response.map_err(|_| anyhow::anyhow!("RESOURCE_UNAVAILABLE"))?;
+        ensure!(response.status().is_success(), "RESOURCE_UNAVAILABLE");
+        if let Some(size) = response.content_length() {
+            ensure!(
+                size <= MAX_BYTES as u64
+                    && expected_size.is_none_or(|expected| expected as u64 == size),
+                "RESOURCE_UNAVAILABLE"
+            );
+        }
+        let mut bytes = Vec::new();
+        loop {
+            let chunk = response.chunk().await;
+            guard()?;
+            let Some(chunk) = chunk.map_err(|_| anyhow::anyhow!("RESOURCE_UNAVAILABLE"))? else {
+                break;
+            };
+            ensure!(
+                bytes.len() + chunk.len() <= expected_size.unwrap_or(MAX_BYTES),
+                "RESOURCE_UNAVAILABLE"
+            );
+            bytes.extend_from_slice(&chunk);
+        }
         ensure!(
-            bytes.len() + chunk.len() <= reference.size.unwrap_or(MAX_BYTES),
+            expected_size.is_none_or(|size| size == bytes.len())
+                && format!("{:x}", Sha256::digest(&bytes)) == digest(uri)?,
             "RESOURCE_UNAVAILABLE"
         );
-        bytes.extend_from_slice(&chunk);
+        guard()?;
+        return Ok(bytes);
     }
+    let (bytes, _) = read_blob_bytes(service, thread_id, uri, guard).await?;
     ensure!(
-        reference.size.is_none_or(|size| size == bytes.len())
-            && format!("{:x}", Sha256::digest(&bytes)) == digest(&reference.uri)?,
+        expected_size.is_none_or(|size| size == bytes.len()),
         "RESOURCE_UNAVAILABLE"
     );
-    guard()?;
-    from_bytes(reference, bytes)
+    Ok(bytes)
 }
 
 pub(super) fn from_bytes(reference: MediaReference, bytes: Vec<u8>) -> Result<MediaCache> {
@@ -714,8 +753,24 @@ pub(super) async fn read_blob_bytes(
     guard: impl Fn() -> Result<()>,
 ) -> Result<(Vec<u8>, String)> {
     guard()?;
-    let (url, token) = core_blob_url(service, &format!("/areal/blobs/{}", digest(uri)?), thread)?;
-    read_blob_from(url, token, uri, guard).await
+    #[cfg(test)]
+    if service.endpoint.starts_with("ws://") {
+        let (url, token) =
+            core_blob_url(service, &format!("/areal/blobs/{}", digest(uri)?), thread)?;
+        return read_blob_from(url, token, uri, guard).await;
+    }
+    let port = areal_local_service::engine(service).map_err(|_| fail("RESOURCE_UNAVAILABLE"))?;
+    let bytes = port
+        .thread_blob(thread, digest(uri)?)
+        .await
+        .map_err(|_| fail("RESOURCE_UNAVAILABLE"))?;
+    guard()?;
+    ensure!(bytes.len() <= MAX_BYTES, "LIMIT_EXCEEDED");
+    ensure!(
+        format!("{:x}", Sha256::digest(&bytes)) == digest(uri)?,
+        "RESOURCE_UNAVAILABLE"
+    );
+    Ok((bytes, "application/octet-stream".into()))
 }
 async fn read_blob_from(
     url: url::Url,

@@ -24,6 +24,33 @@ impl Engine {
             || client.info().root_scope_id.clone(),
             |scope| scope.scope_id.clone(),
         );
+        if let Some(timeout) = self.limits.command_timeout_ms {
+            parent = self
+                .command_parent
+                .get_or_init(|| async {
+                    client
+                        .create_scope(rt::CreateScope {
+                            operation_id: self
+                                .command_parent_operation
+                                .get_or_init(|| client.operation_id())
+                                .clone(),
+                            parent_scope_id: client.info().root_scope_id.clone(),
+                            owner: rt::Owner {
+                                task_id: "core-command-tools".into(),
+                                plugin_instance_id: None,
+                            },
+                            permissions: Default::default(),
+                            limits: rt::LimitRequest {
+                                wall_time_ms: Some(timeout),
+                                ..Default::default()
+                            },
+                        })
+                        .await
+                        .map(|scope| scope.scope_id)
+                })
+                .await
+                .clone()?;
+        }
         let parent_thread = cell.state.lock().await.thread.parent_thread_id.clone();
         if let Some(parent_id) = parent_thread {
             let owner = self

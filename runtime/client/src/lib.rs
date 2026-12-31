@@ -28,6 +28,10 @@ const TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_PENDING: usize = 128;
 const MAX_WORK: usize = MAX_PENDING - 16;
 const MAX_WAITS: usize = 112;
+enum Owner {
+    External,
+    Child(Child),
+}
 struct Pending {
     process_wait: bool,
     reply: oneshot::Sender<Result<Value>>,
@@ -40,8 +44,17 @@ struct Transport {
     stop: CancellationToken,
     stopped: watch::Sender<Option<Result<()>>>,
 }
+type Startup = watch::Receiver<Option<Result<Arc<Client>>>>;
+enum Binding {
+    Attached(Arc<Transport>),
+    Deferred {
+        command: Mutex<Option<Box<Command>>>,
+        startup: OnceLock<Option<Startup>>,
+        active: Arc<OnceLock<Arc<Client>>>,
+    },
+}
 pub struct Client {
-    transport: Arc<Transport>,
+    binding: Binding,
     info: ConnectionInfo,
     shutdown: OnceLock<watch::Receiver<Option<Result<()>>>>,
     admission_open: AtomicBool,
@@ -126,18 +139,7 @@ impl Client {
                 "invalid Runtime limits",
             ));
         }
-        // Use the same trusted Python parent as the local launcher on macOS.
-        // Direct Rust-to-Rust spawning can be rejected by the host's AMFI before
-        // main. Pipes still belong exclusively to this client and the Runtime.
-        #[cfg(target_os = "macos")]
-        let mut command = {
-            let mut command = Command::new("/usr/bin/python3");
-            command.args(["-I", "-S", "-c", "import subprocess,sys; p=subprocess.run(sys.argv[1:]); sys.exit(p.returncode if p.returncode>=0 else 128-p.returncode)"]);
-            command.arg(binary);
-            command
-        };
-        #[cfg(not(target_os = "macos"))]
-        let mut command = Command::new(binary);
+        let mut command = Self::deployment_command(binary);
         command
             .arg("--file-helper")
             .arg(helper)
@@ -174,7 +176,7 @@ impl Client {
         Self::attach(
             child.stdout.take().unwrap(),
             child.stdin.take().unwrap(),
-            Some(child),
+            Owner::Child(child),
         )
         .await
     }
@@ -185,10 +187,10 @@ impl Client {
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
     {
-        Self::attach(read, write, None).await
+        Self::attach(read, write, Owner::External).await
     }
 
-    async fn attach<R, W>(read: R, write: W, mut child: Option<Child>) -> Result<Arc<Self>>
+    async fn attach<R, W>(mut read: R, write: W, owner: Owner) -> Result<Arc<Self>>
     where
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
@@ -205,7 +207,7 @@ impl Client {
         let startup_guard = transport.stop.clone().drop_guard();
         tokio::spawn(async move {
             let reason = {
-                let read = read_loop(read, &owned);
+                let read = read_loop(&mut read, &owned);
                 let write = write_loop(write, outgoing);
                 let timer = async {
                     let mut interval = tokio::time::interval(Duration::from_millis(100));
@@ -231,21 +233,22 @@ impl Client {
                     "{reason}; outcome may be UNKNOWN; do not replay"
                 ))));
             }
-            let result = if let Some(child) = child.as_mut() {
-                match tokio::time::timeout(Duration::from_secs(8), child.wait()).await {
-                    Ok(Ok(status)) if status.success() => Ok(()),
-                    other => {
-                        if other.is_err() {
-                            let _ = child.kill().await;
+            let result = match owner {
+                Owner::External => Ok(()),
+                Owner::Child(mut child) => {
+                    match tokio::time::timeout(Duration::from_secs(8), child.wait()).await {
+                        Ok(Ok(status)) if status.success() => Ok(()),
+                        other => {
+                            if other.is_err() {
+                                let _ = child.kill().await;
+                            }
+                            Err(Error::new(
+                                ErrorCode::CleanupFailed,
+                                format!("Runtime did not confirm a clean shutdown: {other:?}"),
+                            ))
                         }
-                        Err(Error::new(
-                            ErrorCode::CleanupFailed,
-                            format!("Runtime did not confirm a clean shutdown: {other:?}"),
-                        ))
                     }
                 }
-            } else {
-                Ok(())
             };
             owned.stopped.send_replace(Some(result));
         });
@@ -263,7 +266,7 @@ impl Client {
             Ok(info) if info.protocol_version == VERSION => {
                 startup_guard.disarm();
                 Ok(Arc::new(Self {
-                    transport,
+                    binding: Binding::Attached(transport),
                     info,
                     shutdown: OnceLock::new(),
                     admission_open: AtomicBool::new(true),
@@ -284,11 +287,148 @@ impl Client {
             }
         }
     }
+    pub fn deployment_command(binary: &Path) -> Command {
+        let mut command = Command::new(binary);
+        // SAFETY: setsid is async-signal-safe. Command installs the stdio
+        // pipes before exec and the deployment adds its own lease hook.
+        #[cfg(unix)]
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        command
+    }
+    /// Reserve operation identities before admitting effects. One owned startup
+    /// survives cancellation of its first waiter and is never replayed.
+    pub fn deferred(mut command: Command, capabilities: Value) -> Arc<Self> {
+        let epoch = uuid::Uuid::new_v4().to_string();
+        let root = uuid::Uuid::new_v4().to_string();
+        command
+            .env("AREAL_RUNTIME_EPOCH", &epoch)
+            .env("AREAL_RUNTIME_ROOT", &root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true);
+        Arc::new(Self {
+            binding: Binding::Deferred {
+                command: Mutex::new(Some(Box::new(command))),
+                startup: OnceLock::new(),
+                active: Default::default(),
+            },
+            info: ConnectionInfo {
+                protocol_version: VERSION.into(),
+                root_scope_id: format!("{epoch}:scope:{root}"),
+                runtime_epoch: epoch,
+                connection_id: String::new(),
+                capabilities,
+            },
+            shutdown: OnceLock::new(),
+            admission_open: AtomicBool::new(true),
+        })
+    }
+    pub fn dormant(&self) -> bool {
+        matches!(&self.binding, Binding::Deferred {startup,..} if startup.get().is_none())
+    }
     pub fn info(&self) -> &ConnectionInfo {
+        if let Binding::Deferred { active, .. } = &self.binding
+            && let Some(client) = active.get()
+        {
+            return &client.info;
+        }
         &self.info
     }
     pub fn is_closed(&self) -> bool {
-        self.transport.stop.is_cancelled()
+        match &self.binding {
+            Binding::Attached(t) => t.stop.is_cancelled(),
+            Binding::Deferred {
+                active, startup, ..
+            } => {
+                self.shutdown.get().is_some()
+                    || active.get().is_some_and(|c| c.is_closed())
+                    || startup.get().is_some_and(|rx| {
+                        rx.as_ref()
+                            .is_none_or(|rx| matches!(&*rx.borrow(), Some(Err(_))))
+                    })
+            }
+        }
+    }
+    async fn transport(&self) -> Result<Arc<Transport>> {
+        match &self.binding {
+            Binding::Attached(t) => Ok(t.clone()),
+            Binding::Deferred {
+                command,
+                startup,
+                active,
+            } => {
+                let mut ready = startup
+                    .get_or_init(|| {
+                        let (tx, rx) = watch::channel(None);
+                        let command = command.lock().unwrap().take();
+                        let expected = self.info.clone();
+                        let active = active.clone();
+                        tokio::spawn(async move {
+                            let result = async {
+                                let mut child = command
+                                    .ok_or_else(|| unavailable("Runtime closed"))?
+                                    .spawn()
+                                    .map_err(|_| unavailable("cannot launch Runtime"))?;
+                                let read = child.stdout.take().unwrap();
+                                let write = child.stdin.take().unwrap();
+                                let owner = Owner::Child(child);
+                                let client = Self::attach(read, write, owner).await?;
+                                if client.info.runtime_epoch != expected.runtime_epoch
+                                    || client.info.root_scope_id != expected.root_scope_id
+                                {
+                                    client.close_attached().await?;
+                                    return Err(unavailable("Runtime identity mismatch"));
+                                }
+                                let required = &expected.capabilities;
+                                let actual = &client.info.capabilities;
+                                if [
+                                    "restrictedScopeIsolation",
+                                    "sandbox",
+                                    "fullAccess",
+                                    "rootNetwork",
+                                ]
+                                .iter()
+                                .any(|key| required[*key] != actual[*key])
+                                    || required["filesystem"].as_object().is_some_and(|fields| {
+                                        fields.iter().any(|(name, value)| {
+                                            actual["filesystem"][name] != *value
+                                        })
+                                    })
+                                {
+                                    client.close_attached().await?;
+                                    return Err(unavailable(
+                                        "Runtime deployment capabilities do not match",
+                                    ));
+                                }
+                                let _ = active.set(client.clone());
+                                Ok(client)
+                            }
+                            .await;
+                            tx.send_replace(Some(result));
+                        });
+                        Some(rx)
+                    })
+                    .clone()
+                    .ok_or_else(|| unavailable("Runtime closed"))?;
+                let client = ready
+                    .wait_for(Option::is_some)
+                    .await
+                    .map_err(|_| unavailable("Runtime startup lost"))?
+                    .clone()
+                    .unwrap()?;
+                let Binding::Attached(t) = &client.binding else {
+                    unreachable!()
+                };
+                Ok(t.clone())
+            }
+        }
     }
     pub fn admission_open(&self) -> bool {
         !self.is_closed() && self.admission_open.load(Ordering::Acquire)
@@ -313,9 +453,10 @@ impl Client {
             // lifetime. The transport must not fence a valid long command.
             timeout = timeout.max(Duration::from_millis(wall).saturating_add(TIMEOUT));
         }
-        let result = rpc_timed(&self.transport, method, params, timeout).await?;
+        let transport = self.transport().await?;
+        let result = rpc_timed(&transport, method, params, timeout).await?;
         serde_json::from_value(result).map_err(|_| {
-            self.transport.stop.cancel();
+            transport.stop.cancel();
             unavailable("Runtime response violates its contract")
         })
     }
@@ -427,13 +568,37 @@ impl Client {
         self.call("process.closeStdin", request).await
     }
     pub async fn shutdown(&self) -> Result<()> {
+        if let Binding::Deferred {
+            command, startup, ..
+        } = &self.binding
+            && startup
+                .get_or_init(|| {
+                    command.lock().unwrap().take();
+                    None
+                })
+                .is_none()
+        {
+            self.admission_open.store(false, Ordering::Release);
+            return Ok(());
+        }
+        self.close_transport(self.transport().await?).await
+    }
+
+    async fn close_attached(&self) -> Result<()> {
+        let Binding::Attached(transport) = &self.binding else {
+            return Err(unavailable("no attached Runtime"));
+        };
+        self.close_transport(transport.clone()).await
+    }
+
+    async fn close_transport(&self, transport: Arc<Transport>) -> Result<()> {
         // Own the close operation independently of any caller waiting for it.
         // An unexpected EOF is not evidence that the Runtime cleaned up.
         let mut done = self
             .shutdown
             .get_or_init(|| {
                 let (done, received) = watch::channel(None);
-                let transport = self.transport.clone();
+                let transport = transport.clone();
                 tokio::spawn(async move {
                     let closed = if transport.stop.is_cancelled() {
                         Err(unavailable(
@@ -471,7 +636,9 @@ impl Client {
 }
 impl Drop for Client {
     fn drop(&mut self) {
-        self.transport.stop.cancel();
+        if let Binding::Attached(transport) = &self.binding {
+            transport.stop.cancel();
+        }
     }
 }
 

@@ -179,10 +179,7 @@ async fn host_update_status_fences_authenticated_socket_disconnect_and_replaceme
     engine.shutdown().await;
 }
 fn validate(name: &str, value: &Value) {
-    let schemas: Value = serde_json::from_str(include_str!(
-        "../../../schemas/app-server/codex-0.145.0.json"
-    ))
-    .unwrap();
+    let schemas: Value = serde_json::from_str(include_str!("endpoint-contract.json")).unwrap();
     let mut schema = schemas["schemas"][name].clone();
     schema["definitions"] = schemas["definitions"].clone();
     let validator = jsonschema::validator_for(&schema).unwrap();
@@ -194,7 +191,7 @@ fn validate(name: &str, value: &Value) {
 }
 
 #[test]
-fn tool_journal_projection_preserves_pinned_upstream_item_schemas() {
+fn tool_journal_projection_preserves_standalone_endpoint_item_schemas() {
     use areal_protocol::{Item, ToolExecution, ToolOutcome, ToolStatus};
     for (status, outcome, success) in [
         (ToolStatus::InProgress, ToolOutcome::Running, None),
@@ -318,7 +315,7 @@ async fn initialized_observer_receives_model_catalog_changes() {
 }
 
 #[tokio::test]
-async fn websocket_lifecycle_matches_pinned_upstream_schemas() {
+async fn websocket_lifecycle_matches_standalone_endpoint_schemas() {
     let dir = tempfile::tempdir().unwrap();
     let engine = Engine::open(dir.path(), Arc::new(TextModel), Limits::default()).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

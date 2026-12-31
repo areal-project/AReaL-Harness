@@ -48,7 +48,7 @@ Core owns cross-restart creation admission evidence in the existing submissions 
 | `core/engine` | Models, tools, history, persistence, child tasks and Workgroups |
 | `core/app-server` | WebSocket, authentication, subscriptions and callback correlation; no separate history |
 | `core/local-service` | Shared discovery, configuration compatibility and control client; depends on config/protocol |
-| `core/service-host` | Rust trusted launcher and independent local service host; manages Core/Runtime lifecycles, private pipes and idle capacity rotation |
+| `core/app-server/src/port.rs` | In-process project sessions and typed lifecycle operations |
 | `core/server` | Configuration, models, MCP, Hosts, Runtime and shutdown assembly |
 | `core/trajectory` | Shared persistent OTLP queue, capture health, upload worker and bounded export status |
 | `core/plugins` | Codex-compatible package parsing, local marketplaces, digest caches and installation/activation transactions; never executes package code |
@@ -129,7 +129,7 @@ Desktop conversations submit schedule tool calls through the authenticated Host 
 
 [draw.io source](diagrams/task-mode-mailbox-architecture.drawio) · [Asynchronous interaction flow](diagrams/task-mode-mailbox-flow.svg) · [Flow source](diagrams/task-mode-mailbox-flow.drawio)
 
-`clients/cli` provides the Rust command executable, `areal`, dispatching to library entry points for TUI, noninteractive execution, Core server and the service host. Core never depends on clients. The Rust launcher in `core/service-host` owns separate Core/Runtime processes and private lifetime pipes without Python on Linux; on macOS, `/usr/bin/python3` is the actual launching parent of the trusted service-host, launcher, Core and Runtime processes to accommodate local executable launch constraints. `core/local-service/native_process` only adapts service-chain process identity, explicit descriptors and lifecycles; it does not make Runtime sandbox or permission decisions. `scripts/launch.py` remains available for development scripts and independent benchmark entry points. The bundle exposes only `areal` in `bin`; Runtime daemon/file helpers live in `libexec/areal` and are not linked into the client process. See the [client guide](../guides/clients.en.md) for commands.
+The Host opens a project Engine through EnginePort and retains its service lock. Each project starts a Runtime over private pipes on first use. The CLI connects through the authenticated Host project stream. Explicit `--endpoint` clients can use `areal serve`. See the [client guide](../guides/clients.en.md).
 
 Historical evidence records a direct Rust launch receiving SIGKILL, success through Python, and a later successful direct launch. The signal sender remains unknown. These observations do not establish AMFI, TCC, quarantine, or a security product as the cause. The GUI prerequisite check validates selected developer tools and system Python before starting a new backend. It does not change parent identity, descriptors, signals, exit receipts, or Runtime permissions.
 

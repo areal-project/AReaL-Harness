@@ -32,7 +32,7 @@ import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
-import { connect as connectCore } from "../../../scripts/core-ws-client.mjs";
+import { connectProject } from "../../../scripts/core-ws-client.mjs";
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(gui, "../..");
 const selection = migrationSelection(
@@ -947,7 +947,7 @@ try {
       (item) => item.workspace === workspace && item.state === "ready",
     );
     assert.ok(service, "original project service descriptor");
-    terminalObserver = await connectCore(service.endpoint, service.authFile);
+    terminalObserver = await connectProject(env.AREAL_HARNESS_SERVICE_HOME, { service });
     await writeFile(
       join(scratch, "terminal-identities.json"),
       JSON.stringify(

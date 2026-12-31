@@ -1,3 +1,4 @@
+import { projectSocket } from "../../../scripts/host-project-stream.mjs";
 import {
   createFixtureThread,
   fixtureWorkbench,
@@ -433,17 +434,11 @@ async function coreClient(drop = null) {
   assert.equal(instances.length, 1, "one Core owns the scheduled workspace");
   const [descriptor] = instances;
   assert.equal(descriptor.workspace, workspace);
-  const auth = JSON.parse(await readFile(descriptor.authFile, "utf8"));
-  const principal = auth.principals.find((item) =>
-    ["observe", "interact", "manage"].every((permission) => item.permissions?.includes(permission)),
-  );
-  assert.ok(principal?.token);
+  assert.equal(descriptor.corePid, descriptor.hostPid);
+  const open = await projectSocket(WebSocket, env.AREAL_HARNESS_SERVICE_HOME, null, descriptor);
   const client = new CoreClient({
     createSocket: () => {
-      const socket = new WebSocket(descriptor.endpoint, {
-        headers: { Authorization: `Bearer ${principal.token}` },
-        followRedirects: false,
-      });
+      const socket = open();
       if (drop) {
         const send = socket.send.bind(socket),
           listen = socket.addEventListener.bind(socket);

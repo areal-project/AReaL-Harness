@@ -4,10 +4,11 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { resolve, join } from "node:path";
+import { basename, resolve, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { connect } from "../core-ws-client.mjs";
+import { rotateIdleRuntime } from "../host-project-stream.mjs";
+import { connectProject } from "../core-ws-client.mjs";
 import { respondToSessionName } from "../model-fixture.mjs";
 const bin = resolve(process.argv[2] ?? "target/debug/areal");
 const root = await realpath(await mkdtemp("/tmp/swm-"));
@@ -26,6 +27,31 @@ const env = {
 const options = { env, cwd: root, timeout: 45000 };
 const cli = async (...args) => JSON.parse((await promisify(execFile)(bin, args, options)).stdout);
 const swarm = (action, params) => cli("swarm", action, "--params", JSON.stringify(params));
+const processSamples = [];
+async function assertEmbedded(service, active = false) {
+  assert.equal(service.corePid, service.hostPid);
+  const { stdout } = await promisify(execFile)(
+    "/bin/ps",
+    ["-A", "-o", "pid=,ppid=,comm="],
+    options,
+  );
+  const rows = stdout
+    .trim()
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/));
+  const children = rows.filter(([, parent]) => Number(parent) === service.hostPid);
+  assert.ok(rows.some(([pid]) => Number(pid) === service.hostPid));
+  if (active) {
+    // Power protection is a Host-wide OS utility while the worker is running.
+    for (const [, , binary] of children)
+      assert.ok(["/usr/bin/caffeinate", "/usr/bin/systemd-inhibit"].includes(binary), binary);
+  } else assert.deepEqual(children, [], "idle Host must have no child processes");
+  processSamples.push({
+    host: service.hostPid,
+    children: children.length,
+    utilities: children.map(([, , binary]) => basename(binary)),
+  });
+}
 let calls = 0,
   modelFailure;
 const releaseWorker = Promise.withResolvers();
@@ -180,7 +206,30 @@ try {
     "--json",
   );
   const logicalProjectId = opened.project.registration.projectId;
-  core = await connect(opened.service.endpoint, opened.service.authFile);
+  core = await connectProject(home, opened);
+  await assertEmbedded(opened.service);
+  const proof = await core.call("areal/server/modelConfiguration/read", {
+    expectedGeneration: opened.service.generation,
+  });
+  assert.equal(proof.serviceId, opened.service.serviceId);
+  assert.equal(proof.generation, opened.service.generation);
+  const before = await core.call("areal/server/status");
+  assert.equal(before.runtime.state, "dormant");
+  await core.close();
+  const epoch = await rotateIdleRuntime(home, opened.service, {
+    requestId: randomUUID(),
+    projectId: logicalProjectId,
+    expectedHostGeneration: opened.service.owner.generation,
+    expectedServiceGeneration: opened.service.generation,
+    expectedRuntimeEpoch: before.runtime.runtimeEpoch,
+    strategy: "ifIdle",
+    timeoutMs: 18000,
+  });
+  core = await connectProject(home, opened);
+  const after = await core.call("areal/server/status");
+  assert.equal(after.runtime.runtimeEpoch, epoch);
+  assert.equal(after.runtime.state, "dormant");
+  await assertEmbedded(opened.service);
   const parent = await core.call("areal/thread/start", { requestId: randomUUID(), cwd: workspace });
   const openedSwarm = await swarm("open", { logicalProjectId, parentThreadId: parent.thread.id });
   const swarmId = openedSwarm.swarmId;
@@ -256,7 +305,9 @@ try {
     config,
     "--json",
   );
-  core = await connect(restarted.service.endpoint, restarted.service.authFile);
+  core = await connectProject(home, restarted);
+  // Recovery can still be executing the bind when ensure returns.
+  await assertEmbedded(restarted.service, true);
   const expectProjectBlocked = async () => {
     const identity = restarted.service;
     const receipt = await cli(
@@ -282,6 +333,9 @@ try {
     await until((e) => waiting(e) && e.target.bound);
   }
   assert.equal(calls, 2);
+  // Sample idle only after the reviewer has rebound and Host has polled power.
+  await new Promise((resolve) => setTimeout(resolve, 2200));
+  await assertEmbedded(restarted.service);
   await swarm("post", { swarmId, text: "Follow up", mentions: ["reviewer"] });
   await until((e) => e.memberId === "reviewer" && e.state === "working");
   await until(waiting);
@@ -344,6 +398,7 @@ try {
   await until((e) => e.plan === "Check timer");
   await until(parked);
   assert.equal(managerCalls, 5);
+  await assertEmbedded(restarted.service, true);
   const snapshot = await swarm("read", { swarmId });
   assert.equal(snapshot.members.find((m) => m.memberId === "isolated").state, "working");
   const child = snapshot.members.find((m) => m.memberId === "forked");
@@ -384,10 +439,25 @@ try {
     projects.find((p) => p.registration.projectId === worker.target.executionProjectId)?.state,
     "stopped",
   );
+  const side = await core.call("areal/side/create", {
+    sourceThreadId: parent.thread.id,
+    requestId: randomUUID(),
+  });
+  assert.ok(side.thread.id);
+  const closed = await core.call("areal/side/close", {
+    threadId: side.thread.id,
+    requestId: randomUUID(),
+  });
+  assert.equal(closed.cleanupConfirmed, true);
+  // Let Host observe the idle transition on its two-second power poll.
+  await new Promise((resolve) => setTimeout(resolve, 2200));
+  await assertEmbedded(restarted.service);
   const final = await swarm("read", { swarmId, includeRetired: true });
   assert(final.members.every((m) => m.state === "retired" && !m.target.bound));
   console.log(
     JSON.stringify({
+      processSamples,
+      sideClosed: closed.cleanupConfirmed,
       recoveredWait: true,
       forkSeen,
       managerCalls,

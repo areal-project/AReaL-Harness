@@ -26,6 +26,7 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 #[derive(Clone)]
 pub struct Config {
+    pub reserved_identity: Option<(uuid::Uuid, uuid::Uuid)>,
     pub workspace: PathBuf,
     /// Explicit deployment-owned scratch, shared across commands, outside repo.
     pub scratch: Option<PathBuf>,
@@ -56,6 +57,7 @@ pub struct Config {
 impl Config {
     pub fn read_only(workspace: PathBuf) -> Self {
         Self {
+            reserved_identity: None,
             workspace,
             scratch: None,
             read_only_paths: Vec::new(),
@@ -241,8 +243,11 @@ impl Supervisor {
         if let Some(path) = &config.scratch {
             workspace.set_scratch(path)?;
         }
-        let epoch = uuid::Uuid::new_v4().to_string();
-        let root = handle(&epoch, "scope");
+        let (epoch, root) = config
+            .reserved_identity
+            .unwrap_or_else(|| (uuid::Uuid::new_v4(), uuid::Uuid::new_v4()));
+        let epoch = epoch.to_string();
+        let root = format!("{epoch}:scope:{root}");
         let mut reads = if config.full_access {
             vec![PathBuf::from("/")]
         } else {

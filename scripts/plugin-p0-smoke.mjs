@@ -1,5 +1,6 @@
 // Actual Core/Store/CLI acceptance; only the external model is deterministic.
 import assert from "node:assert/strict";
+import { projectSocket } from "./host-project-stream.mjs";
 import { mkdir, writeFile, readFile, realpath } from "node:fs/promises";
 import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs";
 import { createServer } from "node:http";
@@ -77,14 +78,14 @@ async function cli(args) {
   const r = await exec(bin, args, { env, timeout: 90_000, maxBuffer: 2 * 1024 * 1024 });
   return JSON.parse(r.stdout);
 }
-async function connect(token, endpoint = service.endpoint, authFile = service.authFile) {
-  const auth = JSON.parse(await readFile(authFile, "utf8"));
+async function connect(token, endpoint) {
+  const open = endpoint
+    ? () => new WebSocket(endpoint, { headers: { Authorization: "Bearer " + token } })
+    : await projectSocket(WebSocket, env.AREAL_HARNESS_SERVICE_HOME, null, service);
   let ignoredReplyId = null;
   const c = new CoreClient({
     createSocket: () => {
-      const socket = new WebSocket(endpoint, {
-        headers: { Authorization: "Bearer " + (token ?? auth.principals[0].token) },
-      });
+      const socket = open();
       const add = socket.addEventListener.bind(socket);
       socket.addEventListener = (name, listener, options) =>
         add(
@@ -175,11 +176,11 @@ async function authorizationMatrix() {
         await new Promise((r) => setTimeout(r, 50));
       }
     }
-    const admin = await connect(principals[0].token, metadata.endpoint, authFile);
+    const admin = await connect(principals[0].token, metadata.endpoint);
     const before = await admin.request("areal/plugin/list", {});
     assert(before.data.some((x) => x.id === "reviewer@p0-market"));
     for (const principal of principals.slice(1)) {
-      const restricted = await connect(principal.token, metadata.endpoint, authFile);
+      const restricted = await connect(principal.token, metadata.endpoint);
       for (const [method, params] of [
         ["areal/plugin/list", {}],
         ["areal/plugin/read", { id: "reviewer@p0-market" }],

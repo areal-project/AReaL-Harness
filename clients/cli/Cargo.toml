@@ -22,7 +22,6 @@ areal-client-transport.workspace = true
 areal-trajectory.workspace = true
 areal-tui.workspace = true
 areal-server.workspace = true
-areal-service-host.workspace = true
 areal-local-service.workspace = true
 areal-host.workspace = true
 areal-engine.workspace = true

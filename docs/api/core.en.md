@@ -2,7 +2,7 @@
 
 # Core API
 
-Core implements a subset of pinned Codex app-server 0.145.0 plus AReaL extensions, not full official-client compatibility. See the [baseline schema](../../schemas/app-server/codex-0.145.0.json) and [desktop API](desktop.en.md) for authentication and product extensions.
+Local Host sessions and standalone endpoints use the same AReaL Core dispatcher. See the [desktop API](desktop.en.md) for authentication and product methods.
 
 `Turn` optionally includes `startedAt`, `completedAt` (Unix seconds), and `durationMs` (milliseconds). Admission persists the start; settlement persists and publishes the end and final duration. A monotonic clock measures `durationMs` from activation through model/tool/approval waits and cleanup, excluding the queue before admission. Clients refresh only the running display; they must not sum tool durations or restart timing when a view opens. Old records and unconfirmed end/duration after crash recovery remain absent, not zero or the restart time. Normal cancellation and failure settlement also persist final timing.
 

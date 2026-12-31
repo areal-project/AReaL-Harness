@@ -1616,34 +1616,26 @@ async fn project_stream(
 async fn relay_project_stream(
     host: &Host,
     service: Result<Service>,
-    mut reader: BufReader<tokio::net::unix::OwnedReadHalf>,
+    reader: BufReader<tokio::net::unix::OwnedReadHalf>,
     mut writer: tokio::net::unix::OwnedWriteHalf,
     id: String,
 ) -> Result<()> {
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    let connect = async {
-        let service = service?;
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{
+        WebSocketStream,
+        tungstenite::{
+            Message,
+            protocol::{Role, WebSocketConfig},
+        },
+    };
+    let session = service.and_then(|service| {
         ensure!(
             service.owner.as_ref() == Some(&host.owner()),
             "project service changed"
         );
-        let mut upstream = service.endpoint.as_str().into_client_request()?;
-        ensure!(
-            upstream.uri().scheme_str() == Some("ws")
-                && matches!(upstream.uri().host(), Some("127.0.0.1" | "[::1]")),
-            "expected local service"
-        );
-        let auth: Value = storage::read(&service.auth_file)?;
-        let token = auth["principals"][0]["token"]
-            .as_str()
-            .filter(|v| !v.is_empty())
-            .context("missing service token")?;
-        upstream
-            .headers_mut()
-            .insert("authorization", format!("Bearer {token}").parse()?);
-        anyhow::Ok(tokio_tungstenite::connect_async(upstream).await?.0)
-    };
-    let Ok(Ok(mut core)) = tokio::time::timeout(Duration::from_secs(10), connect).await else {
+        Ok(areal_local_service::engine(&service)?.session(None))
+    });
+    let Ok(mut core) = session else {
         return wire::write(&mut writer, &json!({"version":VERSION, "id":id,
             "error":{"code":"projectUnavailable","message":"Project service unavailable or generation changed; original result is UNKNOWN"}})).await;
     };
@@ -1652,13 +1644,38 @@ async fn relay_project_stream(
         &json!({"version":VERSION, "id":id, "result":{}}),
     )
     .await?;
-    // Core waits for initialize. After both handshakes, relay the original
-    // masked client frames and unmasked Core frames, including ping and close.
-    let (mut down, mut up) = tokio::io::split(core.get_mut());
-    tokio::select! {
-        result = tokio::io::copy(&mut reader, &mut up) => result?,
-        result = tokio::io::copy(&mut down, &mut writer) => result?,
-    };
+    // The authenticated UDS upgrade already negotiated the framing. Keep the
+    // buffered reader, including any first frame pipelined after the upgrade.
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(areal_protocol::MAX_FRAME_BYTES))
+        .max_frame_size(Some(areal_protocol::MAX_FRAME_BYTES));
+    let mut client = WebSocketStream::from_raw_socket(
+        tokio::io::join(reader, writer),
+        Role::Server,
+        Some(config),
+    )
+    .await;
+    let requests = core.requests.clone();
+    loop {
+        tokio::select! {
+            incoming=async {
+                let permit = requests.reserve().await.context("project command channel unavailable")?;
+                Ok::<_,anyhow::Error>((permit, client.next().await.transpose()?))
+            }=>{
+                let (permit, frame) = incoming?;
+                match frame {
+                Some(Message::Text(text))=>permit.send(serde_json::from_str(&text)?),
+                Some(Message::Close(_))|None=>break,
+                Some(Message::Ping(_))=>client.flush().await?,
+                _=>{}
+                }
+            },
+            frame=core.recv()=>match frame{
+                Some(value)=>client.send(Message::Text(serde_json::to_string(&value)?.into())).await?,
+                None=>break,
+            }
+        }
+    }
     Ok(())
 }
 
@@ -3169,8 +3186,19 @@ impl Host {
     }
     async fn ensure(&self, input: Ensure) -> Result<Value> {
         let id = input.project_id.clone();
+        let explicit = input.launch_inputs.is_some();
         let result = self.ensure_cause(input, false).await?;
+        // A CLI launch may share a GUI registration without owning its schedule
+        // configuration. Only wait for preparation if the scheduler can attach.
+        let unprepared_gui = explicit
+            && self.slots.borrow().get(&id).is_some_and(|slot| {
+                matches!(slot.registration.source, crate::ProjectSource::Gui { .. })
+            })
+            && schedule_connection::inputs(self, &id)?
+                .schedule_preparation
+                .is_none();
         if let Some(generation) = result["service"]["generation"].as_str()
+            && !unprepared_gui
             && !self.schedules.suppressed(&id)
             && !self.schedules.import_blocked(&id)
         {
@@ -4116,16 +4144,7 @@ impl Host {
         prepared.spec.owner = Some(self.owner());
         if let Some((_, lifetime)) = temporary {
             self.admission()?;
-            prepared
-                .spec
-                .context
-                .as_mut()
-                .context("missing launch context")?
-                .environment
-                .insert(
-                    "AREAL_EPHEMERAL_DATA_DIR".into(),
-                    registration.data_dir.as_os_str().into(),
-                );
+            prepared.spec.ephemeral = true;
             let service = areal_local_service::ensure_with_lifetime_checked(
                 &prepared.spec,
                 lifetime,
@@ -4320,7 +4339,7 @@ impl Host {
             record.receipt["state"] = json!(ReceiptState::Blocked);
             record.receipt["error"] = json!({
                 "code":"activationInterrupted",
-                "message":"launcher failed before service publication; child cleanup is confirmed"
+                "message":"Engine failed before project publication; cleanup is confirmed"
             });
             self.save(&input.request_id, &record.digest, &record.receipt)?;
         }
@@ -4504,6 +4523,7 @@ impl Host {
         project_id: &str,
         service_id: &Value,
         generation: Option<&str>,
+        allow_stopped: bool,
     ) -> Result<bool> {
         let Some(generation) = generation.filter(|g| uuid::Uuid::parse_str(g).is_ok()) else {
             return Ok(false);
@@ -4531,10 +4551,11 @@ impl Host {
             && service.identity.workspace == registration.workspace
             && matches!(&service.owner, Some(Owner::Host { host_id, .. }) if host_id == &self.identity.host_id)
             && (service.identity.generation != generation
-                || areal_local_service::activation_status(&self.home, &service, &self.owner())
-                    .await?
-                    .state
-                    == State::Stopped))
+                || allow_stopped
+                    && areal_local_service::activation_status(&self.home, &service, &self.owner())
+                        .await?
+                        .state
+                        == State::Stopped))
     }
     async fn find_pending_blocker(
         &self,
@@ -4583,6 +4604,7 @@ impl Host {
                                 project_id,
                                 &target["serviceId"],
                                 target["serviceGeneration"].as_str(),
+                                true,
                             )
                             .await?
                     {
@@ -4640,7 +4662,14 @@ impl Host {
                 {
                     continue;
                 }
-                if (matches!(intent, PendingIntent::Activate) || drain)
+                // A new stop may target a verified successor. Keep the old
+                // generation's UNKNOWN receipt and never replay its request.
+                let allow_stopped = matches!(intent, PendingIntent::Activate) || drain;
+                if (allow_stopped
+                    || record
+                        .receipt
+                        .get("method")
+                        .is_none_or(|m| m == "project.stop"))
                     && record.receipt["version"] == VERSION
                     && serde_json::from_value::<StopStrategy>(record.receipt["strategy"].clone())
                         .is_ok()
@@ -4649,6 +4678,7 @@ impl Host {
                             project_id,
                             &record.receipt["serviceId"],
                             record.receipt["serviceGeneration"].as_str(),
+                            allow_stopped,
                         )
                         .await?
                 {

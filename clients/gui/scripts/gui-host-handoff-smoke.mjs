@@ -293,7 +293,7 @@ try {
   const matches = status.projects.filter((p) => p.registration?.workspace === workspace);
   assert.equal(matches.length, 1);
   ({ registration, service: descriptor } = matches[0]);
-  assert.ok(descriptor?.endpoint && descriptor.authFile);
+  assert.equal(descriptor.corePid, descriptor.hostPid);
   assert.equal(descriptor.owner.kind, "host");
   assert.equal(descriptor.owner.generation, host.generation);
   assert.ok(registration.dataDir.startsWith(env.AREAL_CORE_HOME + "/"));
@@ -330,10 +330,10 @@ try {
   checks.push("Closing the window preserves the original Host and Core for TUI approval");
   const requestCount = requests.length;
   pty = await startPty([
-    "--endpoint",
-    descriptor.endpoint,
-    "--auth-file",
-    descriptor.authFile,
+    "--workspace",
+    descriptor.workspace,
+    "--data-dir",
+    descriptor.dataDir,
     "--resume",
     tid,
     "--mouse=false",

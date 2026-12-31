@@ -2,7 +2,9 @@
 mod environment;
 mod managed;
 pub use environment::{CommandEnvironment, command_environment};
-pub use managed::{deployment_environment, is_toolchain_discovery_variable};
+pub use managed::{
+    deployment_environment, deployment_environment_from, is_toolchain_discovery_variable,
+};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -62,10 +64,16 @@ pub const UNRESTRICTED_RUNTIME_ENVIRONMENT: &[&str] = &[
 /// Non-secret toolchain and package-index environment for unrestricted full-access execution.
 pub fn unrestricted_runtime_environment() -> std::collections::BTreeMap<String, std::ffi::OsString>
 {
+    unrestricted_runtime_environment_from(|key| std::env::var_os(key))
+}
+
+pub fn unrestricted_runtime_environment_from(
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> std::collections::BTreeMap<String, std::ffi::OsString> {
     UNRESTRICTED_RUNTIME_ENVIRONMENT
         .iter()
         .filter_map(|key| {
-            let value = std::env::var_os(key)?;
+            let value = get(key)?;
             value
                 .to_str()
                 .filter(|s| !s.is_empty() && s.len() <= 4096 && !s.contains('\0'))?;
@@ -81,6 +89,12 @@ pub fn is_unrestricted_runtime_variable(name: &str) -> bool {
 
 /// Network configuration for explicitly authorized host network access.
 pub fn network_environment() -> std::collections::BTreeMap<String, std::ffi::OsString> {
+    network_environment_from(|key| std::env::var_os(key))
+}
+
+pub fn network_environment_from(
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> std::collections::BTreeMap<String, std::ffi::OsString> {
     [
         "HTTP_PROXY",
         "HTTPS_PROXY",
@@ -98,7 +112,7 @@ pub fn network_environment() -> std::collections::BTreeMap<String, std::ffi::OsS
         "GIT_SSL_CAINFO",
     ]
     .into_iter()
-    .filter_map(|key| std::env::var_os(key).map(|value| (key.to_owned(), value)))
+    .filter_map(|key| get(key).map(|value| (key.to_owned(), value)))
     .collect()
 }
 

@@ -349,7 +349,7 @@ async fn command_run(
             authority_scope_id: client.info().root_scope_id.clone(),
             participation: rt::ScopeParticipation::Extension {
                 hook_task_scope_id: Some(parent.clone()),
-                control_roots: crate::tools::plugins::control_roots(engine.data_dir()),
+                control_roots: engine.extension_control_roots(),
                 plugin_dirs,
             },
             scope: rt::CreateScope {

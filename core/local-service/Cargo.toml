@@ -7,6 +7,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+areal-server.workspace = true
+areal-runtime-client.workspace = true
+tokio-util.workspace = true
 anyhow.workspace = true
 areal-config.workspace = true
 areal-protocol.workspace = true

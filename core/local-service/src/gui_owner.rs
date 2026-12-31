@@ -154,6 +154,9 @@ impl OwnerLifetime {
         self.0.get_ref().as_raw_fd()
     }
 
+    pub(crate) fn duplicate(&self) -> Result<Self> {
+        Self::from_owned(self.0.get_ref().try_clone()?.into())
+    }
     pub fn check_open(&self) -> Result<()> {
         let mut byte = 0u8;
         let count = unsafe { libc::read(self.as_raw_fd(), (&mut byte as *mut u8).cast(), 1) };

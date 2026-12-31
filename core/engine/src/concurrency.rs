@@ -3,6 +3,40 @@ use std::future::Future;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
+// Tokio does not propagate the project subscriber to spawned mutations and
+// turns. Capture it at Engine construction, before Host sessions can attach.
+pub(crate) struct EngineTasks {
+    tracker: tokio_util::task::TaskTracker,
+    dispatch: tracing::Dispatch,
+}
+
+impl EngineTasks {
+    pub fn new() -> Self {
+        Self {
+            tracker: tokio_util::task::TaskTracker::new(),
+            dispatch: tracing::dispatcher::get_default(Clone::clone),
+        }
+    }
+
+    pub fn spawn<F>(&self, future: F) -> tokio::task::JoinHandle<F::Output>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        use tracing::instrument::WithSubscriber;
+        self.tracker
+            .spawn(future.with_subscriber(self.dispatch.clone()))
+    }
+}
+
+impl std::ops::Deref for EngineTasks {
+    type Target = tokio_util::task::TaskTracker;
+
+    fn deref(&self) -> &Self::Target {
+        &self.tracker
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum GroupError {
     #[error("task group is closed")]

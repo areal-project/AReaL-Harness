@@ -47,7 +47,7 @@ GUI Renderer 只在 `desktop-services.ts` 读取 preload 对象，由 `initializ
 | `core/engine` | 模型、工具、历史、持久化、父子任务和 Workgroup |
 | `core/app-server` | WebSocket、认证、订阅、回调关联；不拥有另一份历史 |
 | `core/local-service` | 共享服务发现、配置兼容性和控制客户端，只依赖 config/protocol |
-| `core/service-host` | Rust 可信 launcher 和独立本地服务宿主，管理 Core/Runtime 生命周期、私有管道与空闲容量轮换 |
+| `core/app-server/src/port.rs` | 进程内项目会话与生命周期操作 |
 | `core/server` | 装配配置、模型、MCP、Host、Runtime 和关闭流程 |
 | `core/trajectory` | 共享的持久 OTLP 队列、采集健康、上传进程与有界导出状态 |
 | `core/plugins` | Codex 兼容插件包解析、本地 marketplace、摘要缓存与安装/启用事务；不执行包代码 |
@@ -128,7 +128,7 @@ Host 在启动锁、服务锁和所有者锁保护下逐个读取已停机的来
 
 [draw.io 源文件](diagrams/task-mode-mailbox-architecture.drawio) · [异步交互流程](diagrams/task-mode-mailbox-flow.svg) · [流程源文件](diagrams/task-mode-mailbox-flow.drawio)
 
-`clients/cli` 提供 Rust 命令入口 `areal`，分派到 TUI、非交互客户端、Core server 和服务宿主的库入口；Core 不依赖客户端。`core/service-host` 的 Rust launcher 持有独立 Core/Runtime 进程与私有生命周期管道，Linux 不依赖 Python；macOS 的可信 service-host、launcher、Core 和 Runtime 由 `/usr/bin/python3` 作为实际父进程启动，以满足本地可执行文件的启动约束；`core/local-service/native_process` 只适配服务链的进程身份、显式描述符与生命周期，不参与 Runtime sandbox 或权限决策。`scripts/launch.py` 保留用于开发脚本与独立评测入口。发行目录 `bin` 只含 `areal`，Runtime daemon/file helper 放在 `libexec/areal`，不并入客户端进程。命令契约见[客户端指南](../guides/clients.md)。
+Host 通过 EnginePort 打开项目 Engine 并持有项目锁。每个项目首次执行时通过私有管道启动 Runtime。CLI 经认证的 Host 项目流接入，显式指定 `--endpoint` 的客户端可连接 `areal serve`。命令契约见[客户端指南](../guides/clients.md)。
 
 历史记录只证实直接 Rust 启动曾收到 SIGKILL、Python 路径成功，以及后续直接启动也曾成功。发送信号的一方仍未归因，不能据此认定 AMFI、TCC、隔离属性或某个安全产品是根因。GUI 的依赖预检只在启动新后台前检查所选开发工具及系统 Python，不改变父进程身份、描述符、信号、退出回执或 Runtime 权限。
 

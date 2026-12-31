@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify inherited Host and legacy GUI ownership with real Core/Runtime processes."""
+"""Verify standalone and desktop Host lifetimes with an embedded Core and real Runtime."""
 
 import argparse
 import fcntl
@@ -12,8 +12,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
-from urllib.parse import urlsplit
 import uuid
 
 
@@ -106,210 +104,157 @@ class LifetimeFixture:
             NO_PROXY="127.0.0.1,localhost",
             no_proxy="127.0.0.1,localhost",
         )
-        self.owner = (
-            {"kind": "host", "hostId": str(uuid.uuid4()), "generation": str(uuid.uuid4())}
-            if kind == "host"
-            else {"kind": "gui", "appRunId": str(uuid.uuid4()), "profile": str(self.profile)}
+        self.env.update(
+            AREAL_HARNESS_SERVICE_HOME=str(self.home),
+            AREAL_CORE_HOME=str(self.root / "core"),
+            AREAL_GUI_USER_DATA=str(self.profile),
         )
-        self.prefix = "AREAL_SERVICE" if kind == "host" else "AREAL_GUI"
-        self.reader, self.writer = os.pipe()
-        self.service = None
-        self.owned = {}
+        self.desktop = kind == "gui"
         self.evidence = evidence
-        evidence.update(
-            kind=kind,
-            root=str(self.root),
-            owner=self.owner,
-            configSha256=sha256(self.config),
-            checks=[],
-            commands=[],
+        evidence.update(kind=kind, root=str(self.root), configSha256=sha256(self.config), checks=[])
+
+    def cli(self, *args):
+        return json.loads(
+            subprocess.check_output(
+                [self.binary, *args, "--json"],
+                cwd=self.workspace,
+                env=self.env,
+                timeout=80,
+            )
         )
 
-    def cli(self, args, owner=None, reader=None, success=True):
-        env = dict(self.env)
-        if owner is not None:
-            env[self.prefix + "_OWNER"] = json.dumps(owner)
-            env[self.prefix + "_LIFETIME_FD"] = str(reader)
-        result = subprocess.run(
-            [str(self.binary), "service", *args],
-            cwd=self.workspace,
-            env=env,
-            pass_fds=() if reader is None else (reader,),
-            capture_output=True,
-            text=True,
-            timeout=80,
-        )
-        self.evidence["commands"].append(
-            {"args": args, "exitCode": result.returncode, "stderr": result.stderr}
-        )
-        require(
-            (result.returncode == 0) == success,
-            f"unexpected CLI exit {result.returncode}: {result.stderr}",
-        )
-        return json.loads(result.stdout) if success else result.stderr
-
-    def ensure(self, owner=None, reader=None, success=True):
+    def ensure(self):
         return self.cli(
+            "service",
+            "ensure",
+            "--workspace",
+            self.workspace,
+            "--data-dir",
+            self.data,
+            "--config",
+            self.config,
+        )
+
+    def probe(self, service):
+        client = (Path(__file__).parent / "core-ws-client.mjs").resolve().as_uri()
+        subprocess.run(
             [
-                "ensure",
-                "--json",
-                "--workspace",
-                str(self.workspace),
-                "--data-dir",
-                str(self.data),
-                "--config",
-                str(self.config),
+                "node",
+                "--input-type=module",
+                "-e",
+                """
+const {connectProject} = await import(process.argv[1]);
+const service = JSON.parse(process.argv[2]);
+const client = await connectProject(process.env.AREAL_HARNESS_SERVICE_HOME, {service});
+try {
+  const status = await client.call("areal/server/status");
+  if (status.runtime.state !== "dormant") throw Error("unexpected eager runtime");
+  const {thread} = await client.call("areal/thread/start", {requestId:crypto.randomUUID(),cwd:service.workspace});
+  const {turn} = await client.call("areal/turn/start", {threadId:thread.id,requestId:crypto.randomUUID(),input:[{type:"text",text:"fixture"}]});
+  while ((await client.call("areal/server/status")).runtime.state === "dormant") {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  await client.call("turn/interrupt", {threadId:thread.id,turnId:turn.id});
+  await client.waitEvent("turn/completed", p => p.threadId === thread.id);
+  if ((await client.call("areal/server/status")).runtime.state === "dormant") throw Error("missing demand launch");
+} finally {await client.close();}
+""",
+                client,
+                json.dumps(service),
             ],
-            owner=self.owner if owner is None else owner,
-            reader=self.reader if reader is None else reader,
-            success=success,
+            env=self.env,
+            cwd=self.workspace,
+            check=True,
+            timeout=60,
         )
-
-    def ready(self):
-        current = self.cli(["status", "--json", "--instance", self.service["serviceId"]])
-        require(current["state"] == "ready", "service must remain ready with owner writer open")
-        for key in ["serviceId", "generation", "hostPid", "corePid", "owner"]:
-            require(current[key] == self.service[key], f"service changed {key}")
-        endpoint = urlsplit(current["endpoint"])
-        require(endpoint.hostname == "127.0.0.1", "fixture Core must use loopback")
-        auth = json.loads(Path(current["authFile"]).read_text())
-        request = urllib.request.Request(
-            f"http://{endpoint.netloc}/areal/service",
-            headers={"Authorization": "Bearer " + auth["principals"][0]["token"]},
-        )
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
-            request, timeout=5
-        ) as response:
-            identity = json.load(response)
-        for key in [
-            "protocolVersion",
-            "serviceId",
-            "generation",
-            "workspace",
-            "dataDir",
-            "configFingerprint",
-        ]:
-            require(identity[key] == current[key], f"Core probe identity changed {key}")
-        require(not lock_available(self.data / "service.lock"), "live host must own service.lock")
-        require(not lock_available(self.data / "owner.lock"), "live Core must own owner.lock")
-        return current
-
-    def capture_chain(self):
-        rows = processes()
-        parent = rows[self.service["hostPid"]]["parent"]
-        bridge = rows.get(parent)
-        root = (
-            parent
-            if bridge and str(self.binary) + " service-host" in bridge["command"]
-            else self.service["hostPid"]
-        )
-        owned = descendants(rows, root)
-        self.owned.update({pid: rows[pid] for pid in owned if pid in rows})
-        require(self.service["corePid"] in owned, "Core must belong to the owned host chain")
-        launchers = [
-            row
-            for row in self.owned.values()
-            if row["command"].startswith(str(self.binary) + " launcher ")
-        ]
-        runtimes = [
-            row
-            for row in self.owned.values()
-            if row["command"].split()[0] == str(self.binary.parent / "areal-runtime")
-        ]
-        require(len(launchers) == 1, "owned chain must contain one real launcher")
-        require(len(runtimes) == 1, "owned chain must contain one real Runtime")
-        launcher_chain = descendants(rows, launchers[0]["pid"])
-        require(self.service["corePid"] in launcher_chain, "launcher must supervise Core")
-        require(runtimes[0]["pid"] in launcher_chain, "launcher must supervise Runtime")
-        self.evidence["processes"] = list(self.owned.values())
-
-    def ended(self):
-        rows = processes()
-        remaining = [
-            pid for pid in self.owned if pid in rows and not rows[pid]["state"].startswith("Z")
-        ]
-        self.evidence["remainingPids"] = remaining
-        return not remaining
-
-    def shutdown_observed(self):
-        current = self.cli(["status", "--json", "--instance", self.service["serviceId"]])
-        require(current["generation"] == self.service["generation"], "shutdown changed generation")
-        locks = {name: lock_available(self.data / name) for name in ["service.lock", "owner.lock"]}
-        self.evidence["shutdown"] = {"state": current["state"], "locksAvailable": locks}
-        return current["state"] == "stopped" and all(locks.values()) and self.ended()
-
-    def close_writer(self):
-        if self.writer is not None:
-            os.close(self.writer)
-            self.writer = None
 
     def run(self):
+        (self.workspace / "AGENTS.md").write_text("Use the isolated fixture.\n")
+        args = [self.binary, "host", "run"]
+        reader, writer = os.pipe()
+        generation = str(uuid.uuid4())
+        if self.desktop:
+            args.extend(["--desktop-owner", str(uuid.uuid4()), "--desktop-generation", generation])
+        # The desktop protocol reserves fd 3. Pass it only to this child.
+        proc = subprocess.Popen(
+            args,
+            env=self.env,
+            cwd=self.workspace,
+            pass_fds=(reader,),
+            preexec_fn=lambda: os.dup2(reader, 3, inheritable=True),
+        )
+        os.close(reader)
         try:
-            self.service = self.ensure()
-            self.evidence["service"] = self.service
+            binding = self.home / "host/auth-binding.json"
+            wait_for(lambda: binding.is_file() or proc.poll() is not None, "Host readiness")
+            identity = json.loads(binding.read_text())["identity"]
+            require(identity["pid"] == proc.pid, "different Host discovered")
+            if self.desktop:
+                require(identity["generation"] == generation, "desktop owner generation changed")
+            service = self.ensure()
+            self.evidence["service"] = service
+            require(service["corePid"] == service["hostPid"] == proc.pid, "project is not embedded")
+            require(service["dataDir"] == str(self.data), "service used another data directory")
             require(
-                self.service.get("owner") == self.owner, "service did not publish supplied owner"
+                service["owner"]
+                == {
+                    "kind": "host",
+                    "hostId": identity["hostId"],
+                    "generation": identity["generation"],
+                },
+                "wrong owner",
+            )
+            require(self.ensure() == service, "same owner must reuse the ready generation")
+            self.probe(service)
+            rows = processes()
+            owned = descendants(rows, proc.pid)
+            runtime = [
+                pid
+                for pid in owned
+                if Path(rows[pid]["command"].split()[0]).name == "areal-runtime"
+            ]
+            require(
+                len(runtime) == 1 and rows[runtime[0]]["parent"] == proc.pid,
+                "Runtime not directly owned by Host",
+            )
+            self.evidence["processes"] = list(owned)
+            for name in ["owner.lock", "service.lock"]:
+                require(not lock_available(self.data / name), f"live project lost {name}")
+            self.evidence["checks"].append("project stream closed while original Host stays ready")
+            rejected = subprocess.run(
+                [self.binary, "host", "stop", "--expected-generation", str(uuid.uuid4()), "--json"],
+                env=self.env,
+                cwd=self.workspace,
+                capture_output=True,
+                timeout=30,
             )
             require(
-                self.service["dataDir"] == str(self.data), "service used another data directory"
+                rejected.returncode != 0 and self.ensure() == service,
+                "foreign generation displaced owner",
             )
-            self.capture_chain()
-            self.ready()
-            self.evidence["checks"].append("ensure caller exited while original owner stays ready")
-            reused = self.ensure()
-            require(reused == self.service, "same owner must reuse the ready generation")
-            self.evidence["checks"].append("same owner reuses the exact generation")
-            fields = ["hostId", "generation"] if self.owner["kind"] == "host" else ["appRunId"]
-            for field in fields:
-                wrong = {**self.owner, field: str(uuid.uuid4())}
-                reader, writer = os.pipe()
-                try:
-                    error = self.ensure(owner=wrong, reader=reader, success=False)
-                    require(
-                        "owner mismatch" in error, "wrong owner failed outside the owner boundary"
-                    )
-                finally:
-                    os.close(reader)
-                    os.close(writer)
-                self.ready()
-                self.evidence["checks"].append(f"different {field} refused without stopping owner")
-            self.close_writer()
-            wait_for(self.shutdown_observed, "EOF shutdown, stopped status and both released locks")
-            self.evidence["checks"].append("owner EOF stops process chain and releases both locks")
-            self.evidence["passed"] = True
+            os.close(writer)
+            writer = None
+            if not self.desktop:
+                require(self.ensure() == service, "ordinary client exit stopped the Host")
+                result = self.cli(
+                    "host", "stop", "--expected-generation", identity["generation"], "--cancel"
+                )
+                require(result["state"] == "completed", "Host stop incomplete")
+            require(proc.wait(timeout=30) == 0, "Host failed to exit")
+            wait_for(lambda: not owned.intersection(processes()), "Host and Runtime exit")
+            require(
+                all(lock_available(self.data / name) for name in ["owner.lock", "service.lock"]),
+                "project locks retained",
+            )
+            self.evidence["checks"].append(
+                "owner exit released both locks and all recorded processes"
+            )
         finally:
-            self.close_writer()
-            os.close(self.reader)
-            if self.service is None:
-                records = list((self.home / "services").glob("*/service.json"))
-                if records:
-                    self.service = json.loads(records[0].read_text())
-            if self.service is not None:
-                if not self.owned:
-                    rows = processes()
-                    self.owned = {
-                        pid: rows[pid]
-                        for pid in descendants(rows, self.service["hostPid"])
-                        if pid in rows
-                    }
-                    self.evidence["processes"] = list(self.owned.values())
-                try:
-                    wait_for(self.ended, "owned process cleanup", timeout=10)
-                except AssertionError:
-                    self.evidence["cleanupStop"] = self.cli(
-                        [
-                            "stop",
-                            "--json",
-                            "--instance",
-                            self.service["serviceId"],
-                            "--expected-generation",
-                            self.service["generation"],
-                            "--cancel",
-                        ]
-                    )
-                    wait_for(self.ended, "explicit owned generation cleanup")
-                self.evidence["cleanupComplete"] = self.shutdown_observed()
-                require(self.evidence["cleanupComplete"], "owned generation cleanup is incomplete")
+            if writer is not None:
+                os.close(writer)
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=30)
 
 
 def deleted_project_quit(binary, root):

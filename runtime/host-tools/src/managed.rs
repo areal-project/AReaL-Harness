@@ -37,9 +37,15 @@ pub fn is_toolchain_discovery_variable(name: &str) -> bool {
 
 /// 只传递发现所需的路径/版本提示到 Runtime，绝不直接注入受限任务。
 pub fn deployment_environment() -> BTreeMap<String, OsString> {
+    deployment_environment_from(|key| std::env::var_os(key))
+}
+
+pub fn deployment_environment_from(
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> BTreeMap<String, OsString> {
     let mut values = BTreeMap::new();
     for name in DIRECTORY_VARIABLES.iter().chain(VERSION_VARIABLES) {
-        if let Some(value) = std::env::var_os(name)
+        if let Some(value) = get(name)
             && value
                 .to_str()
                 .is_some_and(|s| s.len() <= 4096 && !s.contains('\0'))

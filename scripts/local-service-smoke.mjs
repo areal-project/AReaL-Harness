@@ -10,7 +10,12 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, realpath, rm, symlink } from "node:fs/promises";
 import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs";
 import { basename, join, resolve } from "node:path";
-import { connect } from "./core-ws-client.mjs";
+import {
+  checkStopOperations,
+  discardStopResponse,
+  resolveProjectId,
+} from "./host-project-stream.mjs";
+import { connectProject } from "./core-ws-client.mjs";
 import { waitForFaultStatus } from "./local-service-wait.mjs";
 const exec = promisify(execFile);
 const root = await realpath(await trackedMkdtemp("/tmp/as-"));
@@ -135,7 +140,8 @@ const requestStop = (s, requestId, cancel = false) =>
     ...(cancel ? ["--cancel"] : []),
   ]);
 async function client(s) {
-  const c = await connect(s.endpoint, s.authFile);
+  assert.equal(s.corePid, s.hostPid);
+  const c = await connectProject(home, { service: s });
   clients.push(c);
   return c;
 }
@@ -178,44 +184,35 @@ async function children(pid, recursive = false) {
   return found;
 }
 async function serviceProcesses(service) {
-  const executable = await realpath(bin);
-  const descendants = await children(service.hostPid, true);
-  const rows = await Promise.all(
-    descendants.map(async (pid) => {
-      const { stdout } = await exec("/bin/ps", ["-p", String(pid), "-o", "pid=,ppid=,comm="]);
-      const fields = stdout.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/);
-      assert(fields, `missing owned process ${pid}`);
-      const row = {
-        pid: Number(fields[1]),
-        parent: Number(fields[2]),
-        executable: basename(fields[3]),
-      };
-      if (row.executable === basename(executable)) {
-        row.args = (await exec("/bin/ps", ["-p", String(pid), "-o", "args="])).stdout.trim();
-      }
-      return row;
-    }),
-  );
-  // 系统 Python 是持有者而非故障目标；按实际可执行文件和参数识别受控后代。
-  const launchers = rows.filter(
-    (row) =>
-      row.executable === basename(executable) &&
-      (row.args === `${executable} launcher` || row.args?.startsWith(`${executable} launcher `)),
-  );
-  const runtimes = rows.filter((row) => row.executable === "areal-runtime");
-  assert.equal(launchers.length, 1, "exactly one actual launcher belongs to this host");
-  assert.equal(runtimes.length, 1, "exactly one actual Runtime belongs to this host");
-  const launcher = launchers[0].pid;
-  const processes = await children(launcher, true);
-  assert(processes.includes(service.corePid));
-  assert(processes.includes(runtimes[0].pid));
-  return {
-    launcher,
-    launcherBridge: launchers[0].parent,
-    runtime: runtimes[0].pid,
-    runtimeOwner: runtimes[0].parent,
-    processes,
-  };
+  assert.equal(service.corePid, service.hostPid);
+  const processes = await children(service.hostPid, true);
+  const runtimes = [];
+  for (const pid of processes) {
+    const { stdout } = await exec("/bin/ps", ["-p", String(pid), "-o", "ppid=,comm="]);
+    const [, parent, name] = stdout.trim().match(/^(\d+)\s+(.+)$/);
+    if (basename(name) === "areal-runtime") {
+      assert.equal(Number(parent), service.hostPid);
+      runtimes.push(pid);
+    }
+  }
+  assert.equal(runtimes.length, 1, "expected one demand-launched Runtime");
+  return { runtime: runtimes[0], processes };
+}
+async function launchRuntime(service) {
+  const c = await client(service);
+  const { thread } = await c.call("areal/thread/start", {
+    requestId: crypto.randomUUID(),
+    cwd: workspace,
+  });
+  await c.call("areal/turn/start", {
+    requestId: crypto.randomUUID(),
+    threadId: thread.id,
+    input: [{ type: "text", text: "launch runtime" }],
+  });
+  const done = await c.waitEvent("turn/completed", (p) => p.threadId === thread.id);
+  assert.equal(done.turn.status, "completed");
+  await c.close();
+  return serviceProcesses(service);
 }
 async function dead(pid, timeoutMs = 20000) {
   await until(async () => {
@@ -228,25 +225,30 @@ async function dead(pid, timeoutMs = 20000) {
     }
   }, timeoutMs);
 }
-async function control(s, request) {
-  const socket = unixConnect(join(home, "services", s.serviceId, "control.sock"));
+async function rejectUnauthenticatedStream(service) {
+  const { identity } = JSON.parse(await readFile(join(home, "host/auth-binding.json"), "utf8"));
+  assert.equal(identity.pid, service.hostPid);
+  const socket = unixConnect(identity.socketPath);
   await once(socket, "connect");
-  socket.end(JSON.stringify(request) + "\n");
+  socket.end(
+    JSON.stringify({
+      version: 1,
+      id: "stream",
+      method: "project.stream",
+      params: { projectId: await resolveProjectId(home, service) },
+    }) + "\n",
+  );
   let output = "";
-  for await (const b of socket) output += b;
-  return JSON.parse(output);
-}
-async function discardControlResponse(s, request) {
-  const socket = unixConnect(join(home, "services", s.serviceId, "control.sock"));
-  await once(socket, "connect");
-  await new Promise((resolve, reject) => {
-    socket.write(JSON.stringify(request) + "\n", (error) => (error ? reject(error) : resolve()));
-  });
-  socket.destroy();
+  for await (const chunk of socket) output += chunk;
+  assert(!output || JSON.parse(output).error);
 }
 let current;
 try {
   await mkdir(workspace);
+  await writeFile(
+    join(workspace, "AGENTS.md"),
+    "Use the local fixture and preserve previous turns.\n",
+  );
   setPhase("managed-model-reconnect");
   const managedWorkspace = join(root, "managed-workspace");
   const managedConfig = join(root, "managed-config.toml");
@@ -322,57 +324,23 @@ try {
     () => ensure(["--permissions", "ASK_PERMISSIONS"]),
     /configuration conflict.*permissions/s,
   );
-  // Core 不再内嵌网页，浏览器只经 Host；描述里的 webUrl 只剩用来定位本机端口。
-  assert.equal((await fetch(current.webUrl)).status, 404);
-  const url = new URL("/areal/service", current.webUrl);
-  assert.equal((await fetch(url)).status, 401);
-  const auth = JSON.parse(await readFile(current.authFile, "utf8")).principals[0].token;
-  assert.equal(
-    (
-      await fetch(url, {
-        headers: { Authorization: `Bearer ${auth}`, Origin: "https://untrusted.example" },
-      })
-    ).status,
-    403,
+  assert.equal(current.corePid, current.hostPid);
+  assert(!current.webUrl && !current.authFile);
+  await rejectUnauthenticatedStream(current);
+  const projectId = await resolveProjectId(home, current);
+  await assert.rejects(
+    connectProject(home, { projectId, service: { ...current, generation: crypto.randomUUID() } }),
   );
-  assert.equal(
-    (await (await fetch(url, { headers: { Authorization: `Bearer ${auth}` } })).json()).generation,
-    current.generation,
-  );
-  assert(!JSON.stringify(current).includes(auth));
   setPhase("stop-operation-capabilities");
-  assert.deepEqual(
-    await cli([
-      "service",
-      "capabilities",
-      "--json",
-      "--instance",
-      current.serviceId,
-      "--expected-generation",
-      current.generation,
-    ]),
-    { version: 1, stopOperations: 1 },
-  );
+  await checkStopOperations(home, current);
   assert.deepEqual(await operation(current, crypto.randomUUID()), { operation: null });
-  assert.equal(
-    (await control(current, { method: "stop", version: 1, generation: "stale", cancel: true }))
-      .result,
-    "error",
+  await rejected(
+    () => requestStop({ ...current, generation: crypto.randomUUID() }, crypto.randomUUID(), true),
+    /generation|stale/i,
   );
-  for (const cancel of [false, true]) {
-    const response = await control(current, {
-      method: "stop",
-      version: 1,
-      generation: current.generation,
-      cancel,
-    });
-    assert.equal(response.result, "error");
-    assert.match(response.message, /legacy stop requests are disabled/);
-    const observed = await cli(["service", "status", "--instance", current.serviceId]);
-    assert.equal(observed.state, "ready");
-    assert.equal(observed.generation, current.generation);
-    assert.equal(observed.corePid, current.corePid);
-  }
+  const observed = await cli(["service", "status", "--instance", current.serviceId]);
+  assert.equal(observed.state, "ready");
+  assert.equal(observed.generation, current.generation);
   const first = await client(current),
     second = await client(current);
   setPhase("busy-service-and-shared-windows");
@@ -548,30 +516,15 @@ try {
   await until(() => held.length > 0);
   const stopRequestId = crypto.randomUUID();
   const stoppedTopology = await serviceProcesses(current);
-  process.kill(stoppedTopology.launcher, "SIGSTOP");
+  process.kill(stoppedTopology.runtime, "SIGSTOP");
   try {
-    await discardControlResponse(current, {
-      method: "stopOperation",
-      version: 1,
-      generation: current.generation,
-      requestId: stopRequestId,
-      cancel: true,
-    });
+    await discardStopResponse(home, current, stopRequestId);
     await until(
-      async () =>
-        (await operation(current, stopRequestId)).operation?.lifecycle?.settled?.allowed === true,
+      async () => (await operation(current, stopRequestId)).operation?.state === "acceptedPending",
     );
-    assert.equal(
-      (await operation(current, stopRequestId)).operation?.state,
-      "acceptedPending",
-      "Core settlement must not complete a stop while the launcher still holds the service lease",
-    );
+    process.kill(stoppedTopology.runtime, 0);
   } finally {
-    try {
-      process.kill(stoppedTopology.launcher, "SIGCONT");
-    } catch (error) {
-      if (error.code !== "ESRCH") throw error;
-    }
+    process.kill(stoppedTopology.runtime, "SIGCONT");
   }
   let completedStop;
   await until(async () => {
@@ -586,7 +539,8 @@ try {
     "stopped",
   );
   assert.deepEqual(await requestStop(current, stopRequestId, true), completedStop);
-  await dead(current.corePid);
+  await dead(stoppedTopology.runtime);
+  process.kill(current.hostPid, 0);
   const old = current;
   current = await ensure();
   assert.equal(current.serviceId, old.serviceId);
@@ -605,40 +559,25 @@ try {
   const snapshot = await resumed.call("thread/resume", { threadId: thread.id });
   assert.equal(snapshot.thread.turns.length, 2);
   await resumed.close();
-  // 强杀启动器和宿主均须关闭旧 Core/Runtime，然后才能产生下一代实例。
-  for (const victim of ["launcher", "host"]) {
-    setPhase(`${victim}-killed`);
-    const { launcher, runtime, processes } = await serviceProcesses(current);
-    let interruptedRequestId;
+  // A stalled Runtime keeps the lease across a Host crash.
+  {
+    setPhase("host-killed");
+    const { runtime, processes } = await launchRuntime(current);
+    const interruptedRequestId = crypto.randomUUID();
     let fencedReplacement;
-    if (victim === "host") {
+    {
       // 让 Runtime 清理停在可观测窗口：Core 锁已释放，Runtime 租约仍须阻止替代实例。
       process.kill(runtime, "SIGSTOP");
       try {
-        interruptedRequestId = crypto.randomUUID();
-        await discardControlResponse(current, {
-          method: "stopOperation",
-          version: 1,
-          generation: current.generation,
-          requestId: interruptedRequestId,
-          cancel: true,
-        });
+        await discardStopResponse(home, current, interruptedRequestId);
         await until(
           async () =>
             (await operation(current, interruptedRequestId)).operation?.state === "acceptedPending",
         );
         process.kill(current.hostPid, "SIGKILL");
-        try {
-          process.kill(current.corePid, "SIGKILL");
-        } catch (error) {
-          if (error.code !== "ESRCH") throw error;
-        }
         await dead(current.hostPid);
-        await dead(current.corePid);
         // Core 锁已释放但 Runtime 仍持 service.lock：状态须为 unavailable，且并发 ensure 须等待清理完成后才能换代。
-        const blockedStatus = await cli(["service", "status", "--instance", current.serviceId]);
-        assert.equal(blockedStatus.generation, current.generation);
-        assert.equal(blockedStatus.state, "unavailable");
+        await faultStatus(current, "unavailable");
         let settledEarly = false;
         fencedReplacement = ensure();
         fencedReplacement.then(
@@ -665,29 +604,26 @@ try {
           if (error.code !== "ESRCH") throw error;
         }
       }
-    } else {
-      process.kill(launcher, "SIGKILL");
     }
     for (const pid of processes) await dead(pid);
-    const lifecycleCheck = { fault: `${victim}-killed`, descendantsExited: processes };
+    const lifecycleCheck = { fault: "host-killed", descendantsExited: processes };
     lifecycleChecks.push(lifecycleCheck);
-    if (!fencedReplacement) {
-      await faultStatus(current, "stopped");
-    }
     const previous = current;
     // 恢复期间并发查询发现状态，探测不能临时抢走新宿主的实例锁。
     const [replacement, ...statuses] = await Promise.all([
-      fencedReplacement ?? ensure(),
+      fencedReplacement,
       ...Array.from({ length: 3 }, () =>
         cli(["service", "status", "--instance", previous.serviceId]),
       ),
     ]);
     current = replacement;
     assert.notEqual(current.generation, previous.generation);
-    if (interruptedRequestId) {
+    {
       const interrupted = (await operation(previous, interruptedRequestId)).operation;
       assert.equal(interrupted.state, "admissionUnknown");
-      assert.deepEqual(await requestStop(previous, interruptedRequestId, true), interrupted);
+      assert.notEqual(previous.owner.generation, current.owner.generation);
+      await rejected(() => requestStop(previous, interruptedRequestId, true), /request.*conflict/i);
+      assert.deepEqual((await operation(previous, interruptedRequestId)).operation, interrupted);
       assert.equal(
         (await cli(["service", "status", "--instance", current.serviceId])).state,
         "ready",
@@ -698,7 +634,7 @@ try {
       assert.equal(status.serviceId, current.serviceId);
       if (status.generation === previous.generation) {
         assert(
-          status.state === "stopped" || (fencedReplacement && status.state === "unavailable"),
+          status.state === "stopped" || status.state === "unavailable",
           `unexpected previous generation state: ${status.state}`,
         );
       } else {
@@ -711,38 +647,19 @@ try {
       state,
     }));
   }
-  if (process.platform === "darwin") {
-    setPhase("launcher-bridge-killed");
-    // 桥死亡且租约均释放后允许新代启动；历史操作仍依赖原回执。
-    const topology = await serviceProcesses(current);
-    assert.notEqual(topology.launcherBridge, current.hostPid);
-    process.kill(topology.launcherBridge, "SIGKILL");
-    await dead(topology.launcherBridge);
-    for (const pid of [topology.launcher, ...topology.processes]) await dead(pid);
-    await faultStatus(current, "stopped");
-    lifecycleChecks.push({
-      fault: "launcher-bridge-killed",
-      state: "stopped",
-      descendantsExited: [topology.launcher, ...topology.processes],
-    });
-    const previousBridgeGeneration = current.generation;
-    current = await ensure();
-    assert.notEqual(current.generation, previousBridgeGeneration);
+  {
     setPhase("runtime-stalled");
-    const { launcher, runtimeOwner, runtime, processes } = await serviceProcesses(current);
-    assert.notEqual(
-      runtimeOwner,
-      launcher,
-      "macOS Runtime must have a waiting system Python parent",
-    );
-    const { stdout } = await exec("/bin/ps", ["-p", `${runtimeOwner},${runtime}`, "-o", "pgid="]);
-    assert.deepEqual(stdout.trim().split(/\s+/).map(Number), [runtimeOwner, runtimeOwner]);
-    // Runtime 停住时启动器必须强制清理整组，不能只杀中转进程就释放实例锁。
+    const { runtime } = await launchRuntime(current);
+    const processes = [runtime, ...(await children(runtime, true))];
+    const { stdout } = await exec("/bin/ps", ["-p", String(runtime), "-o", "pgid="]);
+    assert.equal(Number(stdout), runtime);
     process.kill(runtime, "SIGSTOP");
     try {
-      process.kill(launcher, "SIGTERM");
-      for (const pid of processes) await dead(pid, 60000);
-      await dead(launcher);
+      const requestId = crypto.randomUUID();
+      const result = await requestStop(current, requestId, true);
+      assert.equal(result.state, "settlementIncomplete");
+      await dead(runtime);
+      assert.equal((await operation(current, requestId)).operation.state, result.state);
     } finally {
       try {
         process.kill(runtime, "SIGCONT");
@@ -750,10 +667,9 @@ try {
         if (error.code !== "ESRCH") throw error;
       }
     }
+    for (const pid of processes) await dead(pid);
     lifecycleChecks.push({ fault: "runtime-stalled", descendantsExited: processes });
-    const previous = current;
     current = await ensure();
-    assert.notEqual(current.generation, previous.generation);
   }
   setPhase("explicit-stop-with-open-window");
   await exec("python3", ["-I", "-S", resolve("scripts/local-service-pty.py"), bin, ...local], {
@@ -972,6 +888,18 @@ try {
   for (const c of clients) await c.close().catch(() => {});
   for (const s of await cli(["service", "list"]).catch(() => []))
     if (s.state === "ready") await stop(s, true).catch((e) => console.error(e.stderr ?? e));
+  if (current)
+    await cli([
+      "host",
+      "stop",
+      "--json",
+      "--cancel",
+      "--expected-generation",
+      current.owner.generation,
+    ]).catch((error) => {
+      if (passed) throw error;
+      console.error(error.stderr);
+    });
   model.closeAllConnections();
   model.close();
   await writeFile(

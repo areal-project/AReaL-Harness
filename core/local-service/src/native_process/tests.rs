@@ -374,7 +374,7 @@ async fn suspended_service_inherits_lease_before_adoption_and_tools_cannot_inher
     lease.try_lock_exclusive()?;
     let relay = crate::storage::open_private(&temp.path().join("writer.lock"), true)?;
     relay.try_lock_exclusive()?;
-    let mut cmd = TrustedCommand::service_host(python(), lease.as_raw_fd(), None)?;
+    let mut cmd = TrustedCommand::owned_host(python(), lease.as_raw_fd())?;
     cmd.args([
         "-I",
         "-S",

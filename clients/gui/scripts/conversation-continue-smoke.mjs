@@ -1,3 +1,4 @@
+import { projectSocket } from "../../../scripts/host-project-stream.mjs";
 import { evaluateFrames } from "./support/frame-wait.mjs";
 import { measureFocusRing, assertFocusRing } from "./support/ui-geometry.mjs";
 import {
@@ -326,14 +327,14 @@ async function rpc(method, params, capture = true) {
         timeout: 30000,
       }),
     );
-    const auth = JSON.parse(await readFile(descriptor.authFile, "utf8"));
-    const principal = auth.principals.find((p) => p.id === "desktop-owner");
-    assert.ok(principal, "isolated desktop owner exists");
+    assert.equal(descriptor.corePid, descriptor.hostPid);
     rpcClient = new CoreClient({
-      createSocket: () =>
-        new WebSocket(descriptor.endpoint, {
-          headers: { Authorization: `Bearer ${principal.token}` },
-        }),
+      createSocket: await projectSocket(
+        WebSocket,
+        env.AREAL_HARNESS_SERVICE_HOME,
+        null,
+        descriptor,
+      ),
     });
     await rpcClient.connect();
   }

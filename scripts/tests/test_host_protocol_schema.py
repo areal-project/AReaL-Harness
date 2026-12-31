@@ -224,12 +224,20 @@ class HostProtocolSchemaTests(unittest.TestCase):
         extensions = (src / "gateway/browser.rs").read_text().split("const EXTENSIONS:", 1)[1]
         groups = set(re.findall(r'"(browser\w+V\d+)"', extensions.split("];", 1)[0]))
         self.assertTrue(groups)
+        constants = dict(
+            re.findall(
+                r'const (CAPABILITY_\w+): &str = "([^"]+)"',
+                (src / "domains/mod.rs").read_text(),
+            )
+        )
         for file, name in (
             ("gateway/session.rs", "RemoteReady"),
             ("loopback.rs", "LoopbackHelloResult"),
         ):
             source = (src / file).read_text().split("#[cfg(test)]\nmod tests", 1)[0]
             capabilities = set(re.findall(r'"([A-Za-z]+V\d+|gui-[a-z]+-v\d+)"', source))
+            for constant in re.findall(r"crate::domains::(CAPABILITY_\w+)", source):
+                capabilities.add(constants[constant])
             # 仅声明原生父连接资格，不作为协商结果返回。
             capabilities.discard("browserNativeParentV1")
             declared = self.schema["$defs"][name]["properties"]["negotiatedCapabilities"]

@@ -73,6 +73,10 @@ use tracing::{Instrument, info_span};
 
 #[derive(Clone, Debug)]
 pub struct Limits {
+    /// Set only for a Host-owned temporary project.
+    pub ephemeral: bool,
+    pub extension_control_roots: Vec<std::path::PathBuf>,
+    pub command_timeout_ms: Option<u64>,
     /// 基础读取服务不能启动执行；恢复执行部署后由正常服务接管。
     pub execution_enabled: bool,
     pub session_catalog: areal_config::SessionCatalog,
@@ -151,6 +155,9 @@ pub fn effective_model_request_timeout(
 impl Default for Limits {
     fn default() -> Self {
         Self {
+            ephemeral: false,
+            extension_control_roots: Vec::new(),
+            command_timeout_ms: None,
             execution_enabled: true,
             session_catalog: {
                 #[cfg(any(test, feature = "test-support"))]
@@ -464,6 +471,8 @@ pub struct Engine {
     default_models: std::sync::RwLock<default_model::DefaultModels>,
     pending_default_models: Vec<String>,
     configuration_status: std::sync::RwLock<Value>,
+    command_parent: tokio::sync::OnceCell<areal_runtime_protocol::Result<String>>,
+    command_parent_operation: std::sync::OnceLock<String>,
     runtime_budget_sample: std::sync::RwLock<Option<generation::RuntimeBudgetSample>>,
     goals: goals::Goals,
     task_modes: task_mode::Tasks,
@@ -479,7 +488,7 @@ pub struct Engine {
     permits: Arc<Semaphore>,
     active_turns: Arc<Semaphore>,
     shutdown: CancellationToken,
-    tasks: TaskTracker,
+    tasks: concurrency::EngineTasks,
     runtime: Option<tools::RuntimeConfig>,
     tool_permits: Semaphore,
     registry: deployment_mcp::DeploymentRegistry,
@@ -637,6 +646,9 @@ fn restore_sessions(
 }
 
 impl Engine {
+    pub fn ephemeral(&self) -> bool {
+        self.limits.ephemeral
+    }
     pub fn open(root: &Path, model: Arc<dyn Model>, limits: Limits) -> anyhow::Result<Arc<Self>> {
         Self::open_with_extensions(root, model, limits, None, tools::ToolExtensions::default())
     }
@@ -805,9 +817,13 @@ impl Engine {
         if let Some(runtime) = &runtime {
             if let Some(scope) = &runtime.command_scope {
                 registry = registry.with_runtime_limits(&scope.limits)?;
-            } else if let Some(limits) = runtime.client.info().capabilities.get("processLimits") {
-                registry =
-                    registry.with_runtime_limits(&serde_json::from_value(limits.clone())?)?;
+            } else if let Some(value) = runtime.client.info().capabilities.get("processLimits") {
+                let mut budget: areal_runtime_protocol::Limits =
+                    serde_json::from_value(value.clone())?;
+                if let Some(ms) = limits.command_timeout_ms {
+                    budget.wall_time_ms = ms;
+                }
+                registry = registry.with_runtime_limits(&budget)?;
             }
         }
         let threads = if limits.session_catalog.is_lazy() {
@@ -894,6 +910,8 @@ impl Engine {
             default_models: Default::default(),
             pending_default_models,
             configuration_status: Default::default(),
+            command_parent: Default::default(),
+            command_parent_operation: Default::default(),
             runtime_budget_sample: Default::default(),
             goals,
             task_modes,
@@ -915,7 +933,7 @@ impl Engine {
             active_turns: Arc::new(Semaphore::new(limits.max_active_turns)),
             limits,
             shutdown: CancellationToken::new(),
-            tasks: TaskTracker::new(),
+            tasks: concurrency::EngineTasks::new(),
             runtime,
             tool_permits: Semaphore::new(4),
             registry: registry.into(),

@@ -1381,6 +1381,7 @@ impl Session {
         if self.gui_write {
             value["writeLimits"] = write_limits();
         }
+        let domains = areal_protocol::host::RemoteReadyFieldNegotiatedCapabilitiesItem::Value15;
         if self.gui_read {
             let mut negotiated = vec!["gui-read-v1"];
             if self.gui_write {
@@ -1412,10 +1413,11 @@ impl Session {
             if self.swarm_v1 {
                 negotiated.push("swarmV1");
             }
+            let mut negotiated: Vec<_> = negotiated.into_iter().map(Value::from).collect();
             if self.domains_v1 {
-                negotiated.push(crate::domains::CAPABILITY_DOMAINS_V1);
+                negotiated.push(json!(domains));
             }
-            value["negotiatedCapabilities"] = json!(negotiated);
+            value["negotiatedCapabilities"] = Value::Array(negotiated);
             value["authorityHostId"] = json!(self.host.identity.host_id);
             value["hostGeneration"] = json!(self.host.identity.generation);
             value["readMethods"] = json!([
@@ -1440,7 +1442,7 @@ impl Session {
             }
             value["readLimits"] = json!({"historyPageBytes":131072,"mediaChunkBytes":65536});
         } else if self.domains_v1 {
-            value["negotiatedCapabilities"] = json!([crate::domains::CAPABILITY_DOMAINS_V1]);
+            value["negotiatedCapabilities"] = json!([domains]);
         }
         if self.host.gateway.push_supported.get() {
             value["capabilities"]

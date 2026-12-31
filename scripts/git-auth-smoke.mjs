@@ -27,9 +27,8 @@ import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs"
 import { constants } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
-import { CoreClient } from "../clients/gui/packages/runtime-client/core.js";
+import { connectProject } from "./core-ws-client.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
 
 process.umask(0o077);
@@ -66,7 +65,7 @@ const keychain = {
 };
 let keychainHelper, keychainQuery, keychainSettings, keychainRecovery;
 let keychainMayExist = false;
-let root, workspace, home, data, registry, config, env, service, client, socket, agent;
+let root, workspace, home, data, registry, config, env, service, client, agent;
 let modelFailure, serverFailure, failure;
 let phase = "preflight";
 let passed = false;
@@ -580,12 +579,12 @@ ${isolatedGit}test "$HOME" = ${quote(env.HOME)}
     },
   };
   scenarios.set(prompt, spec);
-  const { thread } = await client.request("areal/thread/start", {
+  const { thread } = await client.call("areal/thread/start", {
     requestId: randomUUID(),
     cwd: workspace,
     options: { permissionPreset: "fullAccess" },
   });
-  const { turn } = await client.request("areal/turn/start", {
+  const { turn } = await client.call("areal/turn/start", {
     requestId: randomUUID(),
     threadId: thread.id,
     input: [{ type: "text", text: prompt }],
@@ -594,7 +593,7 @@ ${isolatedGit}test "$HOME" = ${quote(env.HOME)}
   await until(
     async () => {
       if (modelFailure || serverFailure) throw Error(modelFailure ?? serverFailure);
-      const history = await client.request("thread/read", {
+      const history = await client.call("thread/read", {
         threadId: thread.id,
         includeTurns: true,
       });
@@ -675,7 +674,8 @@ async function stopService(target) {
   assert(Number.isSafeInteger(target.hostPid) && target.hostPid > 1, "invalid service host PID");
   assert(Number.isSafeInteger(target.corePid) && target.corePid > 1, "invalid Core PID");
   const tree = await processTree(target.hostPid);
-  const ownedPids = new Set([target.hostPid, target.corePid, ...tree.map((row) => row.pid)]);
+  assert.equal(target.hostPid, target.corePid);
+  const ownedPids = new Set(tree.filter((row) => row.pid !== target.hostPid).map((row) => row.pid));
   const requestId = randomUUID();
   // UNKNOWN 停止结果只查询原操作，不重放 ensure 或切到默认桌面实例。
   let stopError;
@@ -750,8 +750,6 @@ try {
   );
   assert(["darwin", "linux"].includes(process.platform), "requires macOS or Linux");
   await access(bin, constants.X_OK);
-  const require = createRequire(import.meta.url);
-  const WebSocket = require("ws");
   // macOS 默认 TMPDIR 经 realpath 后常超过服务的 AF_UNIX 上限；使用明确的短目录契约。
   const temporaryRoot =
     process.env.AREAL_GIT_AUTH_TMPDIR ?? (process.platform === "darwin" ? "/tmp" : tmpdir());
@@ -901,37 +899,24 @@ endpoint = "http://127.0.0.1:${modelPort}"
   assert.equal(service.state, "ready");
   assert.equal(service.workspace, workspace);
   assert.equal(service.dataDir, data);
+  assert.equal(service.hostPid, service.corePid);
+  client = await connectProject(registry, { service });
+  if (keychainMode) await recordKeychainRecovery();
+  const head = async (cwd = workspace) => (await git(["rev-parse", "HEAD"], cwd)).stdout.trim();
+  await scenario("default-identity", "git add fixture.txt\ngit commit -qm default-identity");
   const topology = await processTree(service.hostPid);
   assert(
-    topology.some((row) => /(?:^|\/)areal-runtime$/.test(row.command)),
-    "shared service must own a real Runtime",
+    topology.some(
+      (row) => row.parent === service.hostPid && /(?:^|\/)areal-runtime$/.test(row.command),
+    ),
+    "the first command must launch a Runtime owned by Host",
   );
-  assert(
-    topology.some((row) => row.pid === service.corePid),
-    "Core must belong to the shared service",
-  );
-  const endpoint = new URL(service.endpoint);
-  assert.equal(endpoint.hostname, "127.0.0.1");
-  const auth = JSON.parse(await readFile(service.authFile, "utf8"));
-  client = new CoreClient({
-    timeoutMs: 15000,
-    createSocket: () => {
-      socket = new WebSocket(service.endpoint, {
-        headers: { Authorization: `Bearer ${auth.principals[0].token}` },
-      });
-      return socket;
-    },
-  });
-  await client.connect();
-  if (keychainMode) await recordKeychainRecovery();
   checks.push({
     name: "public-service-Core-Runtime",
     serviceId: service.serviceId,
     generation: service.generation,
     topology,
   });
-  const head = async (cwd = workspace) => (await git(["rev-parse", "HEAD"], cwd)).stdout.trim();
-  await scenario("default-identity", "git add fixture.txt\ngit commit -qm default-identity");
   const identity = (await git(["log", "-1", "--format=%an <%ae>|%cn <%ce>"])).stdout.trim();
   assert.equal(
     identity,
@@ -1002,7 +987,7 @@ endpoint = "http://127.0.0.1:${modelPort}"
       "missing credential invoked receive-pack",
     );
   }
-  assert.equal((await client.request("areal/server/status")).runtime.activeProcesses, 0);
+  assert.equal((await client.call("areal/server/status")).runtime.activeProcesses, 0);
   await configurationUnchanged();
   checks.push({
     name: "git-state-invariants",
@@ -1023,8 +1008,7 @@ endpoint = "http://127.0.0.1:${modelPort}"
   cleaningUp = true;
   let serviceCleanupConfirmed = !serviceAttempted;
   try {
-    client?.close();
-    socket?.terminate();
+    await client?.close();
   } catch (error) {
     cleanup.errors.push(safeError(error));
   }
@@ -1038,6 +1022,8 @@ endpoint = "http://127.0.0.1:${modelPort}"
         if (target.state === "stopped") continue;
         await stopService(target);
       }
+      await cli(["host", "stop", "--json", "--cancel"], 45000);
+      for (const target of targets) await until(() => !alive(target.hostPid), 10000, "Host exit");
       // ensure 被中断且列表为空不能证明未创建；保留未确认状态和恢复记录。
       serviceCleanupConfirmed = targets.length === 1;
     } catch (error) {

@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
-import { connect } from "../../../scripts/core-ws-client.mjs";
+import { connectProject } from "../../../scripts/core-ws-client.mjs";
 import {
   assertApplicationStopped,
   readFixtureHost,
@@ -326,7 +326,7 @@ const observeCore = async ({ activate = false } = {}) => {
       match.service ??
       (activate && (await host.ensureProject(randomUUID(), match.registration.projectId)).service);
     if (!service) return false;
-    observer = await connect(service.endpoint, service.authFile);
+    observer = await connectProject(env.AREAL_HARNESS_SERVICE_HOME, { service });
     return true;
   } finally {
     host.close();

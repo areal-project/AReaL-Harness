@@ -800,7 +800,7 @@ impl WorkbenchOwner {
         Ok(sources)
     }
     pub fn power_sources(&self) -> Result<BTreeMap<String, PathBuf>> {
-        if let Some(owner) = self.committed_owner()? {
+        if let Some(owner) = self.native_owner()? {
             return Ok(BTreeMap::from([(
                 owner,
                 self.home.join("workbench/native"),

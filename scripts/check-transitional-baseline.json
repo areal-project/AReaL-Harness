@@ -85,6 +85,5 @@
   "core/protocol/src/desktop.rs": 1,
   "core/protocol/src/lib.rs": 4,
   "core/server/src/telemetry/events.rs": 8,
-  "core/service-host/src/lib.rs": 1,
   "core/trajectory/src/tests.rs": 15
 }

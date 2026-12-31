@@ -128,8 +128,11 @@ impl TelemetryGuard {
         config: TelemetryConfig,
         filter: &str,
         trajectory: &areal_config::TrajectoryConfig,
-    ) -> Result<Self> {
-        global::set_text_map_propagator(TraceContextPropagator::new());
+        embedded: bool,
+    ) -> Result<(Self, Option<tracing::Dispatch>)> {
+        if !embedded {
+            global::set_text_map_propagator(TraceContextPropagator::new());
+        }
         let log_filter = EnvFilter::try_new(filter).context("invalid log filter")?;
         let resource = Resource::builder()
             .with_service_name(config.service_name)
@@ -206,7 +209,9 @@ impl TelemetryGuard {
             None
         };
         let trace_layer = provider.as_ref().map(|provider| {
-            global::set_tracer_provider(provider.clone());
+            if !embedded {
+                global::set_tracer_provider(provider.clone());
+            }
             tracing_opentelemetry::layer()
                 .with_tracer(provider.tracer("areal-core"))
                 .with_filter(filter_fn(|metadata| {
@@ -230,7 +235,7 @@ impl TelemetryGuard {
                 .with_filter(filter_fn(move |m| {
                     durable_enabled && m.target() == "areal::trajectory"
                 }));
-        tracing_subscriber::registry()
+        let subscriber = tracing_subscriber::registry()
             .with(
                 tracing_subscriber::fmt::layer()
                     .with_writer(std::io::stderr)
@@ -242,15 +247,24 @@ impl TelemetryGuard {
             )
             .with(trace_layer)
             .with(events)
-            .with(durable_events)
-            .try_init()
-            .context("install OpenTelemetry tracing subscriber")?;
-        Ok(Self {
-            provider,
-            logger_provider,
-            durable_provider,
-            capture_health,
-        })
+            .with(durable_events);
+        let dispatch = if embedded {
+            Some(tracing::Dispatch::new(subscriber))
+        } else {
+            subscriber
+                .try_init()
+                .context("install OpenTelemetry tracing subscriber")?;
+            None
+        };
+        Ok((
+            Self {
+                provider,
+                logger_provider,
+                durable_provider,
+                capture_health,
+            },
+            dispatch,
+        ))
     }
 
     pub(crate) fn capture_health(&self) -> Option<areal_trajectory::CaptureHealth> {

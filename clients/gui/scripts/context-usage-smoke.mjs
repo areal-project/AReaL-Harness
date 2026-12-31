@@ -1,3 +1,4 @@
+import { projectSocket } from "../../../scripts/host-project-stream.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { callHost } from "./support/host-command-test-helper.mts";
 import {
@@ -475,18 +476,9 @@ async function verifyAccountCapacity() {
     descriptor.dataDir.startsWith(join(scratch, "core") + "/"),
     "Core data stays in this fixture",
   );
-  const auth = JSON.parse(await readFile(descriptor.authFile, "utf8"));
-  const principal = auth.principals.find((item) =>
-    ["observe", "interact", "manage"].every((permission) => item.permissions?.includes(permission)),
-  );
-  assert.equal(typeof principal?.token, "string");
+  assert.equal(descriptor.corePid, descriptor.hostPid);
   const client = new CoreClient({
-    createSocket: () =>
-      new WebSocket(descriptor.endpoint, {
-        headers: { Authorization: `Bearer ${principal.token}` },
-        followRedirects: false,
-        maxPayload: 4 * 1024 * 1024,
-      }),
+    createSocket: await projectSocket(WebSocket, env.AREAL_HARNESS_SERVICE_HOME, null, descriptor),
   });
   try {
     await client.connect();

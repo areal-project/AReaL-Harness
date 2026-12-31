@@ -1320,10 +1320,39 @@ fn write_sealed(home: &Path, service: &str, entry: &str, bytes: &[u8]) -> Result
     Ok(())
 }
 
+#[cfg(all(test, target_os = "macos"))]
+#[path = "../tests/host_boundary/signed_fixture.rs"]
+mod signed_fixture;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use fs2::FileExt;
+
+    // Host and helper must execute the same inode for peer authentication.
+    // Re-enter the test itself before taking the owner lock.
+    #[cfg(target_os = "macos")]
+    fn run_signed() -> bool {
+        let source = std::env::current_exe().unwrap();
+        if source.file_name().unwrap() == "signed-fixture" {
+            return false;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let binary = signed_fixture::executable(&source, dir.path());
+        if binary == source {
+            return false;
+        }
+        let test = std::thread::current();
+        let output = Command::new(binary)
+            .args(["--exact", test.name().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        true
+    }
 
     struct Fixture {
         root: tempfile::TempDir,
@@ -1390,6 +1419,10 @@ mod tests {
 
     #[test]
     fn helper_rejects_unlocked_arbitrary_owner() {
+        #[cfg(target_os = "macos")]
+        if run_signed() {
+            return;
+        }
         let fixture = Fixture::new();
         let owner =
             storage::open_private(&fixture.root.path().join("not-a-host.lock"), true).unwrap();
@@ -1405,7 +1438,12 @@ mod tests {
 
     #[test]
     fn helper_rejects_changed_generation_authentication_and_unrecorded_entry() {
+        #[cfg(target_os = "macos")]
+        if run_signed() {
+            return;
+        }
         let fixture = Fixture::new();
+        assert!(fixture.held(Some(&fixture.owner), fixture.authority.clone()));
         let mut stale = fixture.authority.clone();
         stale.generation = uuid::Uuid::new_v4().to_string();
         assert!(!fixture.held(Some(&fixture.owner), stale));
@@ -1563,6 +1601,10 @@ mod tests {
 
     #[test]
     fn unverified_writer_blocks_only_its_own_entry_until_exit() {
+        #[cfg(target_os = "macos")]
+        if run_signed() {
+            return;
+        }
         let fixture = Fixture::new();
         let (child, mut channel) = spawn(Some(&fixture.owner)).unwrap();
         let authority = fixture.authority;
@@ -1594,6 +1636,10 @@ mod tests {
 
     #[test]
     fn helper_retains_inherited_owner_until_io_ends() {
+        #[cfg(target_os = "macos")]
+        if run_signed() {
+            return;
+        }
         let Fixture {
             root,
             owner,
@@ -1636,6 +1682,10 @@ mod tests {
 
     #[test]
     fn execute_with_options_timeout_kills_and_reaps_helper_releasing_lock() {
+        #[cfg(target_os = "macos")]
+        if run_signed() {
+            return;
+        }
         let Fixture {
             root,
             owner,
@@ -1678,6 +1728,10 @@ mod tests {
 
     #[test]
     fn execute_with_options_cancel_signal_kills_and_reaps_helper_promptly() {
+        #[cfg(target_os = "macos")]
+        if run_signed() {
+            return;
+        }
         let Fixture {
             root,
             owner,
@@ -1712,6 +1766,10 @@ mod tests {
 
     #[test]
     fn execute_with_options_reaps_helper_that_hangs_after_replying() {
+        #[cfg(target_os = "macos")]
+        if run_signed() {
+            return;
+        }
         let Fixture {
             root,
             owner,

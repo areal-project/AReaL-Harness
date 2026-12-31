@@ -4,7 +4,8 @@ import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import * as fs from "node:fs";
 import { createServer } from "node:http";
-import * as net from "node:net";
+import WebSocket, { WebSocketServer } from "ws";
+import { projectSocket } from "./host-project-stream.mjs";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
@@ -50,7 +51,7 @@ export function inventory(rows, root, previous) {
   }
   const live = rows.filter((r) => owned.has(r.pid));
   for (const row of live) assert(!row.state?.startsWith("Z"), `zombie ${row.pid}`);
-  for (const role of ["Host", "Core", "Runtime"])
+  for (const role of ["Host", "Runtime"])
     assert(
       live.some((r) => r.role === role),
       `missing ${role}`,
@@ -71,7 +72,7 @@ export function checkSeries(rows, baseline, round, { warmup, growth, ceiling }) 
   }
 }
 
-function processes(host, service) {
+function processes(host) {
   const table = execFileSync("ps", ["-axo", "pid=,ppid=,state=,rss=,comm="], {
     encoding: "utf8",
     maxBuffer: 16 << 20,
@@ -85,8 +86,6 @@ function processes(host, service) {
         name = path.join(" ").split("/").pop();
       let role = "Helper";
       if (pid === host) role = "Host";
-      else if (pid === service?.corePid) role = "Core";
-      else if (pid === service?.hostPid) role = "Service";
       else if (name === "areal-runtime") role = "Runtime";
       return { pid, parent: Number(parent), state, rss: Number(rss), role };
     });
@@ -121,21 +120,34 @@ async function listen(server) {
 }
 
 // 用真实 CLI 验证失联结果。模型已收到唯一提示词时切断下行，客户端拿不到完成回执。
-async function loss(binary, options, { endpoint, authFile }, fixture) {
-  const sockets = new Set();
-  const proxy = net.createServer((client) => {
-    const upstream = net.connect(Number(new URL(endpoint).port), "127.0.0.1");
-    for (const socket of [client, upstream]) {
-      sockets.add(socket);
-      socket.on("error", () => socket.destroy());
-    }
-    client.pipe(upstream).pipe(client);
+async function loss(binary, options, service, fixture) {
+  const token = uuid();
+  const authFile = resolve(options.cwd, "proxy-auth.json");
+  fs.writeFileSync(authFile, JSON.stringify({ principals: [{ token }] }), { mode: 0o600 });
+  const open = await projectSocket(
+    WebSocket,
+    options.env.AREAL_HARNESS_SERVICE_HOME,
+    "soak",
+    service,
+  );
+  const proxy = new WebSocketServer({
+    host: "127.0.0.1",
+    port: 0,
+    verifyClient: ({ req }) => req.headers.authorization === `Bearer ${token}`,
   });
-  const address = await listen(proxy);
+  await once(proxy, "listening");
+  const address = "127.0.0.1:" + proxy.address().port;
+  const upstream = open();
+  upstream.on("error", () => upstream.terminate());
+  proxy.once("connection", (client) => {
+    client.on("error", () => client.terminate());
+    client.on("message", (data) => upstream.send(data, { binary: false }));
+    upstream.on("message", (data) => client.send(data, { binary: false }));
+  });
   fixture.marker = uuid();
   fixture.cut = () => {
-    if (proxy.listening) proxy.close();
-    for (const socket of sockets) socket.destroy();
+    for (const client of proxy.clients) client.terminate();
+    upstream.terminate();
   };
   try {
     const url = "ws://" + address;
@@ -147,6 +159,8 @@ async function loss(binary, options, { endpoint, authFile }, fixture) {
     assert.equal(fixture.hits, 1, "missed fault or replayed turn");
   } finally {
     fixture.cut();
+    proxy.close();
+    fs.unlinkSync(authFile);
   }
 }
 
@@ -196,7 +210,7 @@ async function main() {
     process.once(signal, () => {
       interrupted = true;
     });
-  const { connect } = await import("./core-ws-client.mjs");
+  const { connectProject } = await import("./core-ws-client.mjs");
   const binary = resolve(process.env.AREAL_TEST_BIN_DIR ?? "target/debug", "areal");
   const root = fs.realpathSync(fs.mkdtempSync("/tmp/ahs-"));
   const home = root + "/h",
@@ -249,6 +263,7 @@ endpoint = "http://${endpoint}/v1/chat/completions"
 `,
     );
     fs.mkdirSync(workspace);
+    fs.writeFileSync(resolve(workspace, "AGENTS.md"), "Use the local fixture.\n");
     for (let cycle = 1; cycle <= cycles; cycle++) {
       const host = spawn(binary, ["host", "run"], {
         env,
@@ -298,11 +313,12 @@ endpoint = "http://${endpoint}/v1/chat/completions"
         assert(
           serviceGeneration && !generations.some((g) => g.serviceGeneration === serviceGeneration),
         );
-        rows = inventory(processes(host.pid, service), host.pid, rows);
+        assert.equal(service.corePid, host.pid);
+        assert.equal(service.hostPid, host.pid);
         const until = (cycle * duration) / cycles;
         do {
           assert(!interrupted, "soak interrupted");
-          c = await connect(service.endpoint, service.authFile);
+          c = await connectProject(home, ready);
           await activity(c);
           await c.close();
           c = undefined;
@@ -313,8 +329,8 @@ endpoint = "http://${endpoint}/v1/chat/completions"
           const identity = json(binding).identity;
           assert.equal(identity.pid, host.pid);
           assert.equal(identity.generation, generation);
-          rows = inventory(processes(host.pid, service), host.pid, rows);
-          assert(rows.some((r) => r.role === "Service"));
+          rows = inventory(processes(host.pid), host.pid, rows);
+          assert(rows.some((r) => r.role === "Runtime" && r.parent === host.pid));
           sample(rows);
           checkSeries(rows, baseline, series.length + 1, limits);
           series.push({ ms: elapsed(), rows });
@@ -322,7 +338,7 @@ endpoint = "http://${endpoint}/v1/chat/completions"
         } while (series.length < limits.warmup + 2 || elapsed() < until);
         if (cycle === 1) {
           await loss(binary, options, service, fixture);
-          c = await connect(service.endpoint, service.authFile);
+          c = await connectProject(home, ready);
           const deadline = elapsed() + timeout;
           while ((await c.call("areal/server/status")).activeTurns.length !== 0) {
             assert(elapsed() < deadline, "disconnected turn still active");
@@ -330,7 +346,7 @@ endpoint = "http://${endpoint}/v1/chat/completions"
           }
           await c.close();
         }
-        rows = inventory(processes(host.pid, service), host.pid, rows);
+        rows = inventory(processes(host.pid), host.pid, rows);
         const requestId = uuid();
         const stop = await cli(...stopArgs, requestId);
         assert.equal(stop.generation, generation);

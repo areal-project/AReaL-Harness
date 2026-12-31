@@ -17,6 +17,7 @@ static CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(super) struct ToolHost {
     pub sequence: u64,
+    pub(super) local: Option<Arc<dyn DynamicToolHost>>,
     id: String,
     identity: String,
     callback_item_id: AtomicBool,
@@ -26,6 +27,10 @@ pub(super) struct ToolHost {
     pending: StdMutex<HashMap<String, PendingReply>>,
 }
 impl ToolHost {
+    pub fn provider(self: &Arc<Self>) -> Arc<dyn DynamicToolHost> {
+        self.local.clone().unwrap_or_else(|| self.clone())
+    }
+
     #[cfg(test)]
     pub fn new(tx: connection_transport::OutboundSender, stop: ConnectionStop) -> Arc<Self> {
         Self::authenticated(tx, stop, "trusted-embedded-host".into())
@@ -38,6 +43,7 @@ impl ToolHost {
         let sequence = CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
         Arc::new(Self {
             sequence,
+            local: None,
             id: format!(
                 "client-{}-{}",
                 std::time::SystemTime::now()

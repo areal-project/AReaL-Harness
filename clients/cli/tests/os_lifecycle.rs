@@ -22,8 +22,15 @@ use uuid::Uuid;
 fn id() -> String {
     Uuid::new_v4().to_string()
 }
+#[cfg(target_os = "macos")]
+#[path = "../../../core/host/tests/host_boundary/signed_fixture.rs"]
+mod signed_fixture;
+
 fn cli(home: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_areal"));
+    let binary = Path::new(env!("CARGO_BIN_EXE_areal"));
+    #[cfg(target_os = "macos")]
+    let binary = signed_fixture::executable(binary, home);
+    let mut cmd = Command::new(binary);
     cmd.env_clear()
         .env("HOME", home)
         .env("PATH", "/usr/bin:/bin")

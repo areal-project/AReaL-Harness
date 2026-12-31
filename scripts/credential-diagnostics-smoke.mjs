@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { readFixtureHost } from "../clients/gui/scripts/application-cleanup.mjs";
 import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs";
-import { connect } from "./core-ws-client.mjs";
+import { connectProject } from "./core-ws-client.mjs";
 
 const exec = promisify(execFile);
 const root = await realpath(await trackedMkdtemp("/tmp/ah-credential-"));
@@ -42,7 +42,7 @@ async function checkReadyReuse() {
   const original = { AREAL_CREDENTIAL_b: "synthetic-shared" };
   const ensure = async (extra) => JSON.parse((await run(args, extra)).stdout);
   const available = async (service) => {
-    const client = await connect(service.endpoint, service.authFile);
+    const client = await connectProject(home, { service });
     try {
       const models = (await client.call("areal/model/list", {})).data;
       return models.find((row) => row.providerId === "b" && row.modelId === "alpha").available;
@@ -146,7 +146,7 @@ try {
   assert.equal(status.projects.length, 4);
   let archived = 0;
   for (const { service } of status.projects) {
-    const client = await connect(service.endpoint, service.authFile);
+    const client = await connectProject(home, { service });
     try {
       const ready = await client.call("areal/server/status", {});
       assert.equal(ready.readReady, true);

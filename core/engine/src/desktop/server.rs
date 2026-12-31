@@ -269,6 +269,9 @@ impl Engine {
             }
         }
         let runtime = match &self.runtime {
+            Some(r) if r.client.dormant() => {
+                json!({"state":"dormant","runtimeEpoch":r.client.info().runtime_epoch,"admissionOpen":true,"activeProcesses":0})
+            }
             Some(r) => match r.client.status().await {
                 Ok(v) => {
                     *self.runtime_budget_sample.write().unwrap() =

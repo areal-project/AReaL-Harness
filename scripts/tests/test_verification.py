@@ -952,6 +952,12 @@ class VerificationTests(unittest.TestCase):
                         )
 
     def _prepare_nsh_smoke_fixture(self, fake):
+        native = fake / "ext/areal-nsh-native"
+        (native / "src").mkdir(parents=True, exist_ok=True)
+        (native / "Cargo.toml").write_text(
+            '[package]\nname = "areal-nsh-native"\nversion = "0.1.0"\nedition = "2021"\n'
+        )
+        (native / "src/lib.rs").touch()
         (fake / "package.json").write_text(
             json.dumps({"scripts": {"lint": "echo lint >> calls.log"}})
         )

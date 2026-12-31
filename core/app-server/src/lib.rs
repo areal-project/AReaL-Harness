@@ -1,5 +1,4 @@
 pub mod auth;
-mod codex_plugins;
 mod connection_transport;
 use connection_transport::{ConnectionStop, Disconnect, WireError};
 pub mod configuration;
@@ -7,6 +6,7 @@ mod delegations;
 mod desktop;
 mod dynamic_tools;
 mod plugin_runtime;
+pub mod port;
 mod processes;
 mod rpc_error;
 use rpc_error::{map_error, rejected};
@@ -421,7 +421,7 @@ async fn connection(
     configuration: Option<Arc<dyn configuration::ModelConfigurationControl>>,
     stop: CancellationToken,
 ) {
-    let (sink, mut stream) = socket.split();
+    let (sink, stream) = socket.split();
     let (tx, rx) = connection_transport::outbound_channel(256);
     let stop = ConnectionStop::with_parent(stop);
     let writer = tokio::spawn(connection_transport::write_connection(
@@ -429,13 +429,33 @@ async fn connection(
         rx,
         stop.clone(),
     ));
+    let requests = stream.filter_map(|message| {
+        std::future::ready(match message {
+            Ok(Message::Text(text)) => Some(Ok(serde_json::from_str(&text).ok())),
+            Ok(Message::Close(frame)) => Some(Err(Disconnect::PeerClose(frame.map(|f| f.code)))),
+            Ok(_) => None,
+            Err(e) => Some(Err(Disconnect::Read(WireError::from_axum(e)))),
+        })
+    });
+    let tools =
+        dynamic_tools::ToolHost::authenticated(tx.clone(), stop.clone(), principal.id.clone());
+    drive(requests, engine, principal, configuration, stop, tx, tools).await;
+    let _ = writer.await;
+}
+
+async fn drive(
+    stream: impl futures_util::Stream<Item = Result<Option<Value>, Disconnect>>,
+    engine: Arc<Engine>,
+    principal: Arc<auth::Principal>,
+    configuration: Option<Arc<dyn configuration::ModelConfigurationControl>>,
+    stop: ConnectionStop,
+    tx: connection_transport::OutboundSender,
+    tool_host: Arc<dynamic_tools::ToolHost>,
+) {
+    tokio::pin!(stream);
     let mut conn = Connection {
         configuration,
-        tool_host: dynamic_tools::ToolHost::authenticated(
-            tx.clone(),
-            stop.clone(),
-            principal.id.clone(),
-        ),
+        tool_host,
         principal,
         initialized: false,
         experimental_api: false,
@@ -452,25 +472,17 @@ async fn connection(
     };
     loop {
         let message = tokio::select! { biased; _ = stop.token.cancelled() => break, message = stream.next() => message };
-        let text = match message {
-            Some(Ok(Message::Text(text))) => text,
-            Some(Ok(Message::Close(frame))) => {
-                stop.end(Disconnect::PeerClose(frame.map(|f| f.code)));
-                break;
-            }
-            Some(Ok(_)) => continue,
-            Some(Err(e)) => {
-                stop.end(Disconnect::Read(WireError::from_axum(e)));
+        let request = match message {
+            Some(Ok(Some(request))) => request,
+            Some(Err(reason)) => {
+                stop.end(reason);
                 break;
             }
             None => {
                 stop.end(Disconnect::StreamEnded);
                 break;
             }
-        };
-        let request: Value = match serde_json::from_str(&text) {
-            Ok(request) => request,
-            Err(_) => {
+            Some(Ok(None)) => {
                 conn.send(response(
                     Value::Null,
                     Err(RpcError {
@@ -556,7 +568,6 @@ async fn connection(
             && params["decision"] == "allowProject")
             || method.starts_with("areal/permissions/")
             || method.starts_with("areal/plugin/")
-            || codex_plugins::METHODS.contains(&method)
             || plugin_runtime::METHODS.contains(&method);
         if (method == "areal/thread/tools/set" && !conn.principal.allows(auth::Permission::Tools))
             || (project_permission
@@ -621,7 +632,6 @@ async fn connection(
                 || processes::METHODS.contains(&method)
                 || method == "areal/provider/probe"
                 || method.starts_with("areal/workflow/")
-                || codex_plugins::METHODS.contains(&method)
                 || plugin_runtime::METHODS.contains(&method)
                 || method.starts_with("areal/plugin/")
                 || method.starts_with("areal/mcp/")
@@ -742,8 +752,6 @@ async fn connection(
                             &engine, &identity, &method, params,
                         ))
                         .await
-                    } else if codex_plugins::METHODS.contains(&method.as_str()) {
-                        Box::pin(codex_plugins::dispatch(&engine, &identity, &method, params)).await
                     } else if delegations::METHODS.contains(&method.as_str()) {
                         Box::pin(delegations::dispatch(&engine, &method, params)).await
                     } else if processes::METHODS.contains(&method.as_str()) {
@@ -828,7 +836,6 @@ async fn connection(
     {
         tracing::warn!(%error, "connection process cleanup remains unconfirmed");
     }
-    let _ = writer.await;
 }
 
 // Side 策略仍在调用 Core 前验证；已允许的方法无需读取目标状态锁。
@@ -1131,7 +1138,7 @@ impl Connection {
                 });
             }
             engine
-                .register_schedule_tools(request, self.tool_host.clone())
+                .register_schedule_tools(request, self.tool_host.provider())
                 .await
                 .map_err(map_error)?;
             return Ok(json!({"ready":true}));
@@ -1160,7 +1167,7 @@ impl Connection {
             }
             engine
                 .register_schedule_host_session(
-                    self.tool_host.clone(),
+                    self.tool_host.provider(),
                     ready.prepare_create,
                     cutoff,
                 )
@@ -1238,9 +1245,6 @@ impl Connection {
         if plugin_runtime::METHODS.contains(&method) {
             return plugin_runtime::dispatch(engine, &self.principal.id, method, params).await;
         }
-        if codex_plugins::METHODS.contains(&method) {
-            return codex_plugins::dispatch(engine, &self.principal.id, method, params).await;
-        }
         if method == "areal/request/read" && params.get("taskId").is_some() {
             return engine
                 .task_run_now_receipt_for_threads(
@@ -1301,9 +1305,7 @@ impl Connection {
         let ephemeral =
             matches!(method, "thread/start" | "areal/thread/start") && params["ephemeral"] == true;
         if ephemeral {
-            if std::env::var_os("AREAL_EPHEMERAL_DATA_DIR").as_deref()
-                != Some(engine.data_dir().as_os_str())
-            {
+            if !engine.ephemeral() {
                 return Err(RpcError::invalid(
                     "ephemeral thread requires an ephemeral project stream",
                 ));
@@ -1314,7 +1316,7 @@ impl Connection {
             "areal/thread/tools/set" => {
                 let request = parse(params)?;
                 let result = engine
-                    .set_thread_tools(request, self.tool_host.clone())
+                    .set_thread_tools(request, self.tool_host.provider())
                     .await
                     .map_err(control_mutation_error)
                     .map_err(map_error)?;
@@ -1351,7 +1353,7 @@ impl Connection {
                     return engine
                         .bind_swarm_host(
                             &id,
-                            self.tool_host.clone(),
+                            self.tool_host.provider(),
                             self.tool_host.sequence,
                             tools,
                         )
@@ -1363,7 +1365,7 @@ impl Connection {
                     .attach_browser_tools(
                         self.principal.id.clone(),
                         request,
-                        self.tool_host.clone(),
+                        self.tool_host.provider(),
                     )
                     .await
                     .map_err(|error| map_error(atomic_mutation_error(error)))
@@ -1388,11 +1390,10 @@ impl Connection {
                 }
                 let request_id = p.request_id.clone();
                 let first_input = p.first_input.is_some();
-                let mut thread = engine
-                    .create_configured(self.principal.id.clone(), p, self.tool_host.clone())
+                let thread = engine
+                    .create_configured(self.principal.id.clone(), p, self.tool_host.provider())
                     .await
                     .map_err(map_error)?;
-                thread.ephemeral = ephemeral;
                 self.subscribe(engine, &thread.id).await?;
                 self.send(areal_protocol::notification(
                     "thread/started",
@@ -1449,7 +1450,6 @@ impl Connection {
                     methods.extend_from_slice(configuration::METHODS);
                 }
                 methods.extend_from_slice(desktop::METHODS);
-                methods.extend_from_slice(codex_plugins::METHODS);
                 methods.extend_from_slice(plugin_runtime::METHODS);
                 methods.extend_from_slice(task_mode::METHODS);
                 methods.extend_from_slice(&additional_methods::METHODS[..2]);
@@ -1543,11 +1543,10 @@ impl Connection {
                 }
                 validate_model(engine, p.model.as_deref())?;
                 let cwd = p.cwd.unwrap_or_else(|| engine.default_cwd());
-                let mut thread = engine
-                    .create_with_tools(cwd, p.dynamic_tools, self.tool_host.clone())
+                let thread = engine
+                    .create_with_tools(cwd, p.dynamic_tools, self.tool_host.provider())
                     .await
                     .map_err(map_error)?;
-                thread.ephemeral = ephemeral;
                 self.subscribe(engine, &thread.id).await?;
                 self.send(areal_protocol::notification(
                     "thread/started",
@@ -1577,7 +1576,7 @@ impl Connection {
                 }
                 if self.principal.allows(auth::Permission::Tools) {
                     engine
-                        .bind_tool_host(&p.thread_id, self.tool_host.clone())
+                        .bind_tool_host(&p.thread_id, self.tool_host.provider())
                         .await
                         .map_err(map_error)?;
                 }
@@ -1774,7 +1773,6 @@ fn method_semantics(method: &str) -> Option<areal_protocol::desktop::MethodSeman
         .or_else(|| configuration::method_semantics(method))
         .or_else(|| task_mode::method_semantics(method))
         .or_else(|| processes::method_semantics(method))
-        .or_else(|| codex_plugins::method_semantics(method))
         .or_else(|| plugin_runtime::method_semantics(method))
         .or_else(|| additional_methods::method_semantics(method))
 }

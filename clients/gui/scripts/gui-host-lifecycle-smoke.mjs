@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { connect } from "../../../scripts/core-ws-client.mjs";
+import { connectProject } from "../../../scripts/core-ws-client.mjs";
 import { respondToSessionName } from "../../../scripts/model-fixture.mjs";
 import {
   assertApplicationStopped,
@@ -219,7 +219,7 @@ try {
       sandbox_profile: "native",
     },
   });
-  core = await connect(cliStarted.service.endpoint, cliStarted.service.authFile);
+  core = await connectProject(home, cliStarted);
   const thread = await core.call("areal/thread/start", {
     requestId: randomUUID(),
     cwd: cliWorkspace,

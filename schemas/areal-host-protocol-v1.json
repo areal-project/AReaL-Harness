@@ -12550,7 +12550,8 @@
               "sessionCapabilitiesV1",
               "modelsCatalogV1",
               "deferredSendV1",
-              "swarmV1"
+              "swarmV1",
+              "domainsV1"
             ]
           }
         },
@@ -14860,7 +14861,8 @@
               "modelsCatalogV1",
               "sideCreateWatchV1",
               "deferredSendV1",
-              "swarmV1"
+              "swarmV1",
+              "domainsV1"
             ]
           }
         },

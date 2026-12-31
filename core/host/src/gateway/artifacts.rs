@@ -196,63 +196,14 @@ impl Session {
             .get(&id)
             .and_then(|slot| slot.service.clone())
             .context("CORE_UNAVAILABLE")?;
-        let auth: Value = areal_local_service::storage::read(&service.auth_file)?;
-        let token = auth["principals"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|principal| principal["id"] == "desktop-owner")
-            .and_then(|principal| principal["token"].as_str())
-            .context("RESOURCE_UNAVAILABLE")?;
-        let mut url = url::Url::parse(&service.endpoint)?;
-        let scheme = if url.scheme() == "wss" {
-            "https"
-        } else {
-            "http"
-        };
-        url.set_scheme(scheme)
-            .map_err(|_| fail("RESOURCE_UNAVAILABLE"))?;
-        url.set_path(&format!(
-            "/areal/blobs/{}",
-            media.uri.strip_prefix("areal://blob/").unwrap()
-        ));
-        url.set_query(None);
-        url.set_fragment(None);
-        url.query_pairs_mut()
-            .append_pair("threadId", &reference.thread_id);
-        let client = areal_http::builder()?
-            .no_proxy()
-            .retry(reqwest::retry::never())
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(30))
-            .build()?;
-        let mut response = client
-            .get(url)
-            .bearer_auth(token)
-            .send()
-            .await
-            .map_err(|_| fail("RESOURCE_UNAVAILABLE"))?;
-        guard()?;
-        ensure!(
-            response.status().is_success()
-                && response
-                    .content_length()
-                    .is_none_or(|length| length == media.size as u64),
-            "RESOURCE_UNAVAILABLE"
-        );
-        let mut bytes = Vec::with_capacity(media.size);
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| fail("RESOURCE_UNAVAILABLE"))?
-        {
-            guard()?;
-            ensure!(
-                bytes.len() + chunk.len() <= media.size,
-                "RESOURCE_UNAVAILABLE"
-            );
-            bytes.extend_from_slice(&chunk);
-        }
+        let bytes = crate::server::conversation_media::read_sized(
+            &service,
+            &reference.thread_id,
+            media.uri,
+            Some(media.size),
+            &guard,
+        )
+        .await?;
         ensure!(
             bytes.len() == media.size
                 && format!("{:x}", Sha256::digest(&bytes))
