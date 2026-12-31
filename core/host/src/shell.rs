@@ -622,6 +622,66 @@ fn apply_navigation_source(
     })
 }
 
+/// 专用读连接不会触发 Swarm 启动和恢复。即使本次未协商 Swarm，也要识别历史成员。
+#[derive(Default)]
+pub(crate) struct SwarmNavigation {
+    db: Option<rusqlite::Connection>,
+    version: Option<i64>,
+    members: BTreeMap<(String, String), BTreeSet<String>>,
+}
+
+impl SwarmNavigation {
+    pub(crate) fn filter(
+        &mut self,
+        home: &Path,
+        view: &mut ShellView,
+        binding: impl Fn(&str) -> Option<String>,
+    ) -> Result<()> {
+        if self.db.is_none() {
+            self.db = Some(crate::host_db::domain(&home.join("host"), "swarm")?);
+        }
+        let db = self.db.as_ref().unwrap();
+        // 只有其他连接提交变更时才重新读取。成员写入可能晚于 Core 的线程创建通知。
+        let version = db.query_row("PRAGMA data_version", [], |row| row.get(0))?;
+        if self.version != Some(version) {
+            let mut query = db.prepare_cached(
+                "SELECT execution_project_id, store_binding, thread_id FROM swarm_members
+                 WHERE execution_project_id IS NOT NULL AND thread_id IS NOT NULL
+                 GROUP BY execution_project_id, store_binding, thread_id
+                 HAVING min(role != 'coordinator')",
+            )?;
+            let mut members = BTreeMap::<_, BTreeSet<String>>::new();
+            let mut rows = query.query([])?;
+            while let Some(row) = rows.next()? {
+                members
+                    .entry((row.get(0)?, row.get(1)?))
+                    .or_default()
+                    .insert(row.get(2)?);
+            }
+            self.members = members;
+            self.version = Some(version);
+        }
+        if self.members.is_empty() {
+            return Ok(());
+        }
+        for project in &mut view.projects {
+            let Some(store) = binding(&project.project_id) else {
+                continue;
+            };
+            let Some(hidden) = self.members.get(&(project.project_id.clone(), store)) else {
+                continue;
+            };
+            let items = match &mut project.summaries {
+                Summaries::Fresh { items }
+                | Summaries::Cached { items }
+                | Summaries::Unknown { items } => items,
+            };
+            items.retain(|item| !hidden.contains(&item.id));
+        }
+        Ok(())
+    }
+}
+
 impl ShellProject {
     fn set_summaries(&mut self, mut summaries: Summaries) {
         if self.worktree_removed {

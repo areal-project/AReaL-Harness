@@ -1,6 +1,14 @@
 type Target = { projectId: string; threadId: string };
 type Request = Target & { requestId: string };
-export type Channel = { call(operation: string, params: string): Promise<string>; close(): void | Promise<void> };
+type RetrySettlement = () => Promise<void>;
+export type Channel = {
+  call(operation: string, params: string): Promise<string>;
+  close(): void | Promise<void | RetrySettlement>;
+};
+
+// A pane can unmount while its original parent is still settling the window.
+// Keep only the settlement capability, never a socket for resuming input or start.
+const terminalOwners = new Map<string, { requestId: string; retry?: RetrySettlement }>();
 type Store = {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<void>;
@@ -150,6 +158,7 @@ function clearRequest(store: Store, key: string, requestId: string) {
     const current = await store.getItem(key);
     if (current !== requestId) return current === null;
     await store.removeItem(key);
+    if (terminalOwners.get(key)?.requestId === requestId) terminalOwners.delete(key);
     return true;
   });
 }
@@ -162,11 +171,21 @@ export async function reconcile(
   signal?: AbortSignal,
   terminated?: string,
   onLive?: () => void,
+  onPending?: () => void,
 ) {
   const requestId = await update(key, () => store.getItem(key));
   if (signal?.aborted) return false;
   if (requestId === null) return true;
   if (terminated && requestId !== terminated) return false;
+  if (!terminated) onPending?.();
+  const owner = terminalOwners.get(key);
+  if (owner?.requestId === requestId) {
+    if (!owner.retry) return false;
+    await owner.retry();
+    if (terminalOwners.get(key) === owner) terminalOwners.delete(key);
+    const pending = await update(key, () => store.getItem(key));
+    if (signal?.aborted || pending !== requestId) return false;
+  }
   const channel = connect();
   let cancel!: () => void;
   const cancelled = new Promise<null>((resolve) => (cancel = () => resolve(null)));
@@ -311,7 +330,7 @@ export class Session {
     private target: Target,
     private connect: () => Channel,
     private write: (s: string) => void,
-    private ended: (terminated?: string) => void,
+    private ended: (terminated?: string, settlementPending?: boolean) => void,
     private onPageMeta?: (meta: {
       exitCode: number | null;
       truncated: boolean;
@@ -349,6 +368,7 @@ export class Session {
       await clearRequest(this.store, this.key, requestId);
       throw new StartRejected("NOT_SENT", "connect", "SOCKET_UNAVAILABLE");
     }
+    terminalOwners.set(this.key, { requestId });
     const lease: Partial<Lease> & Record<string, unknown> = await this.rpc("processStart", {
       terminal: true,
       tty: true,
@@ -409,8 +429,14 @@ export class Session {
     this.input.close();
     this.output?.flush();
     const finish = async () => {
-      await this.channel?.close();
-      this.ended(this.lease ? this.requestId : undefined);
+      const requestId = this.requestId;
+      const retry = await this.channel?.close();
+      const owner = terminalOwners.get(this.key);
+      if (owner && owner.requestId === requestId) {
+        if (retry) owner.retry = retry;
+        else terminalOwners.delete(this.key);
+      }
+      this.ended(this.lease ? requestId : undefined, Boolean(owner?.requestId === requestId && retry));
     };
     // 即使终止响应丢失，仍须释放窗口并用原启动请求查询清理回执。
     this.stopping = this.lease ? this.rpc("processTerminate", {}).then(finish, finish) : finish();

@@ -373,8 +373,12 @@ test("right workbench pin keeps panel open across draft/thread transitions while
   await app.press("id:sidebar.newConversation");
   await app.waitFor("id:draft.composer.view");
   expect(app.count("id:workbench.tabbar")).toBe(0);
+  expect(app.accessibility("id:workbench.toggle")?.disabled).toBe(true);
+  expect(app.accessibility("id:workbench.toggle")?.selected).toBe(false);
   await app.press("id:sidebar.thread/proj-areal/thread-chrome");
   await app.waitFor("id:workbench.tabbar");
+  expect(app.accessibility("id:workbench.toggle")?.disabled).toBe(false);
+  expect(app.accessibility("id:workbench.toggle")?.selected).toBe(true);
   expect(app.accessibility("id:workbench.tab.changes")?.selected).toBe(true);
   expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(true);
 
@@ -529,4 +533,30 @@ test("opening sidebar during a narrow draft preserves pinned right-pane restorat
   await app.press("id:sidebar.expand");
   await app.waitFor("id:workbench.tabbar", { state: "gone" });
   await app.waitUntil(() => (app.layout("id:sidebar.root")?.width ?? 0) > 0);
+});
+
+test("retained Explorer waits for Swarm member open before listing or reading Git status", async () => {
+  const app = await open("./visual/SwarmApp.tsx", {
+    platform: "macos", width: 1440, height: 900, storage: { scene: "explorer" },
+  });
+  await app.waitFor("id:workbench.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.swarm");
+  await app.press("id:swarm.start");
+  await app.waitFor("id:swarm.overview");
+  await app.press("id:workbench.tab.files");
+  await app.waitFor("thread-chrome.ts");
+  await app.press("id:workbench.tab.swarm");
+  await app.press("id:swarm.tab.Members");
+  await app.press("id:swarm.open.reader");
+  await app.waitFor("id:probe.release");
+  await app.press("id:workbench.tab.files");
+  const reads = () => app.accessibility("id:probe.release")?.name?.trim();
+  expect(reads()).toBe("Member reads:");
+  await app.press("id:probe.release");
+  await app.waitFor("thread-review.ts");
+  expect(reads()).toBe("Member reads: list,status");
+  expect(app.texts().some(t => /Could not list|Git status unavailable/.test(t))).toBe(false);
+  await app.press("id:files.refresh");
+  await app.waitUntil(() => reads() === "Member reads: list,status,list,status");
 });

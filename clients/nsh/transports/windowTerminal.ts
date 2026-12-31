@@ -26,6 +26,7 @@ export function terminalWindow(
   const origin = "areal-nsh://app";
   let ws: Socket | undefined;
   let closed = false;
+  let settled: NativeTerminalsSettleResult | undefined;
   let abortExchange: (() => void) | undefined;
   let reserved = false;
   let queue = Promise.resolve();
@@ -191,11 +192,14 @@ export function terminalWindow(
         }
       }),
     async settle() {
-      if (closed) throw preDispatchError("Window already settled");
-      closed = true;
-      disconnect();
+      // Stop all socket traffic permanently. Only parent-side settlement may be retried.
+      if (!closed) {
+        closed = true;
+        disconnect();
+      }
       return serial(async () => {
-        if (!reserved) return;
+        if (settled || !reserved) return settled;
+        if (!parent.current()) throw preDispatchError("Terminal disconnected");
         const proof = await parent.localCall<NativeTerminalsSettleResult>(
           "terminals.settle",
           key,
@@ -203,9 +207,10 @@ export function terminalWindow(
         if (
           proof.clientInstanceId !== key.clientInstanceId ||
           proof.windowEpoch !== key.windowEpoch ||
-          !proof.cleanupConfirmed
+          proof.cleanupConfirmed !== true
         )
           throw Error("Terminal cleanup unconfirmed");
+        settled = proof;
         return proof;
       });
     },

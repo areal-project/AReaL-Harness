@@ -90,7 +90,6 @@ import { ComposerQuoteReferences, SelectionQuoteBar } from "./SelectionQuoteBar"
 import { Transcript, type TranscriptAdvancedCallbacks } from "./Transcript";
 import { TurnNavigationRail } from "./TurnNavigationRail";
 import type { DesktopSwarm } from "../swarm/desktop";
-import { EntryPill } from "../swarm/Sidecar";
 import {
   COMPOSER_CLUSTER_GAPS,
   composerCardStyle,
@@ -157,7 +156,6 @@ export type ChatFeatureProps = {
   swarm?: DesktopSwarm;
   expandSwarm?: () => void;
   onSwarmLaunched?: () => void;
-  swarmVisible?: () => boolean;
   swarmAvailable?: () => boolean;
   adapter: ChatHostAdapter;
   /** 可选完整宿主适配器，供 Stage A Composer 控制器（模型目录/用量/队列/斜杠/旁聊）使用。 */
@@ -3057,8 +3055,6 @@ export function ChatFeature(props: ChatFeatureProps) {
             horizontalPadding={horizontalPadding}
             advanced={shellHost ? transcriptAdvanced : undefined}
           />
-          {() => props.swarm && props.expandSwarm && !props.swarmVisible?.() && props.swarm.current()
-            ? <EntryPill swarm={props.swarm} expand={props.expandSwarm} /> : null}
         </View>
 
         {() => {

@@ -207,7 +207,7 @@ import { createWorktreeController, type SettingsContext } from "../features/sett
 import { buildSettingsContext } from "../features/settings/pages/slice5aSupport";
 import { Notices, notify } from "../ui-kit/Workbench";
 import { createDesktopSwarm } from "../features/swarm/desktop";
-import { Breadcrumb, Sidecar } from "../features/swarm/Sidecar";
+import { SwarmHeader, Sidecar } from "../features/swarm/Sidecar";
 import { threadDrafts } from "../../client-ts/src/swarm/index.ts";
 import {
   ChatFeature,
@@ -3471,14 +3471,14 @@ export function AppShell(props: AppShellProps) {
                       testID="workbench.toggle"
                       accessibilityLabel={tr("Workbench")}
                       tooltip={<Tooltip>{tr("Workbench")}</Tooltip>}
-                      selected={inspectorOpen()}
+                      selected={inspectorVisible()}
                       disabled={!threadVisible()}
                       onPress={toggleWorkbench}
                     >
                       <Icon
                         icon={PanelRight}
                         size={16}
-                        class={iconClassFor(colorScheme(), inspectorOpen() ? "default" : "muted")}
+                        class={iconClassFor(colorScheme(), inspectorVisible() ? "default" : "muted")}
                       />
                     </Button>
                   </>
@@ -3534,7 +3534,9 @@ export function AppShell(props: AppShellProps) {
         ) : null}
         <View class={props.demo ? "flex-1 relative" : "flex-1 relative flex-row min-h-0"}>
         <View class="flex-1 min-w-0 min-h-0 relative">
-        {() => threadVisible() && swarm.current() ? <Breadcrumb swarm={swarm} /> : null}
+        {() => threadVisible() && swarm.current() ? (
+          <SwarmHeader swarm={swarm} expand={swarmVisible() ? undefined : expandSwarm} />
+        ) : null}
         {/* 固定双槽位（生产态由持久化 Chat 槽在前、启动草稿槽在后；demo 态直出不增包装层以守住布局预算）：
             配合 batch() 原子提交，确保逆序 AX 遍历与首帧交接在任意时序交错下均不会丢失输入框。 */}
         {(() => {
@@ -3681,7 +3683,6 @@ export function AppShell(props: AppShellProps) {
               onSwarmLaunched={() => {
                 revealNewSwarm();
               }}
-              swarmVisible={swarmVisible}
               coldProject={host.deferred?.() ? {
                 logicalProjectId: activeGroup()?.project.logicalProjectId,
                 kind: activeGroup()?.project.kind,
@@ -4174,6 +4175,7 @@ export function AppShell(props: AppShellProps) {
                     if (!scope || !mountedFiles()) return null;
                     const target = untracked(active);
                     const project = workspaceProject();
+                    if (target && openedThreadKey() !== keyOf(target)) return null;
                     return target && project ? (
                       <FilesPane
                         host={host}

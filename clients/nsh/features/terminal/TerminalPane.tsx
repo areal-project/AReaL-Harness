@@ -236,7 +236,7 @@ function TerminalSession(options: {
     try {
       clear = await reconcile(Storage, key, target, connect, lifetime.signal, terminated, () => {
         reason = uiLocale() === "zh-CN" ? "服务报告终端仍在运行。" : "Host reports the terminal is still running.";
-      });
+      }, () => reconcileAllowed.set(true));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const detail = error instanceof Error && "reason" in error ? error.reason : undefined;
@@ -285,8 +285,13 @@ function TerminalSession(options: {
       (text) => {
         if (!lifetime.signal.aborted && text) tab.ref?.write(text);
       },
-      (terminated) => {
+      (terminated, settlementPending) => {
         session = undefined;
+        if (lifetime.signal.aborted) return;
+        if (settlementPending) {
+          state.set("Cleanup unknown");
+          return;
+        }
         void check(terminated);
       },
       (meta) => {

@@ -1036,3 +1036,26 @@ test("streaming growth and async settle preserve follow until a real upward scro
   expect(visible()).toBe(false);
   expect(follow.shouldAutoFollow()).toBe(true);
 });
+
+test("pending tail follow absorbs native jitter but yields to drag and cumulative upward motion", () => {
+  for (const intent of ["settle", "drag", "up"]) {
+    const follow = new ReadingFollowController();
+    const scroll = (contentHeight: number, offsetY: number) => {
+      follow.onScroll({ contentHeight, offsetY, viewportHeight: 600, isProgrammatic: false });
+      return follow.jumpToBottomButton(() => {}).visible;
+    };
+    expect(scroll(1000, 400)).toBe(false);
+    const generation = follow.interactionGeneration();
+    follow.expectScrollToEnd();
+    expect(scroll(1040, 400)).toBe(false);
+    if (intent === "drag") follow.onUserDragStart();
+    expect(scroll(1040, 398)).toBe(intent === "drag");
+    if (intent === "up") expect(scroll(1040, 396)).toBe(true);
+    if (intent === "settle") {
+      expect(scroll(1040, 440)).toBe(false);
+      expect(follow.interactionGeneration()).toBe(generation);
+      scroll(1040, 438);
+      expect(follow.shouldAutoFollow()).toBe(false);
+    }
+  }
+});

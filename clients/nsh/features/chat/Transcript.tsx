@@ -487,11 +487,13 @@ export function Transcript(props: {
     // Wait for the measured row heights. Scrolling against estimates can move the tail upwards.
     const node = list;
     const generation = follow.interactionGeneration();
+    const { threadId, generation: targetGeneration } = source();
     follow.expectScrollToEnd();
     void node.measureScrollPosition().then(() => {
       if (disposed || restoring || node !== list || !follow.shouldAutoFollow() ||
-          generation !== follow.interactionGeneration()) return;
-      node.scrollToEnd({ animated: false });
+          generation !== follow.interactionGeneration() ||
+          source().threadId !== threadId || source().generation !== targetGeneration) return;
+      runProgrammaticScroll(() => node.scrollToEnd({ animated: false }));
     });
   }
 
@@ -751,6 +753,7 @@ export function Transcript(props: {
     untracked(() => {
       const nextGen = snapshot.generation ?? 0;
       if (nextGen !== lastGeneration || snapshot.threadId !== source().threadId) {
+        follow.cancelPendingEnd();
         props.advanced?.clearQuote();
         forgetShown(selectionOwner);
         deferredMarkdownCache.clear();
@@ -1187,6 +1190,11 @@ export function Transcript(props: {
           if (firstIndex !== undefined) {
             props.advanced?.onVisibleRowChange(firstIndex, follow.isAtEnd());
           }
+        }}
+        onWheel={(event) => {
+          if (event.delta.y >= 0) return;
+          follow.onUserDragStart();
+          bumpFollow();
         }}
         onScrollDragStart={() => {
           follow.onUserDragStart();

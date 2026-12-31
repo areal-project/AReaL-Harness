@@ -2599,14 +2599,14 @@ struct TextVersion {
 }
 
 #[derive(Clone)]
-struct ChangedVersion {
-    before: String,
-    after: String,
+pub(super) struct ChangedVersion {
+    pub(super) before: String,
+    pub(super) after: String,
 }
 
 type ReconstructedTurnChanges = (Vec<(String, ChangedVersion)>, Vec<Value>);
 
-fn reconstruct_turn_changes(
+pub(super) fn reconstruct_turn_changes(
     turn: &Value,
     item_id: Option<&str>,
     file_befores: &BTreeMap<String, Vec<u8>>,
@@ -3238,8 +3238,20 @@ async fn fetch_live_turn_and_blobs(
     let Some(turn) = turn else {
         return Err(cmd_err("轮次不属于当前任务"));
     };
+    let file_befores =
+        fetch_live_file_befores(host, canonical_id, thread_id, &turn, item_id).await?;
+    Ok((turn, file_befores))
+}
+
+pub(super) async fn fetch_live_file_befores(
+    host: &Host,
+    canonical_id: &str,
+    thread_id: &str,
+    turn: &Value,
+    item_id: Option<&str>,
+) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut file_befores = BTreeMap::new();
-    for (item_id_key, reference) in needed_file_before_items(&turn, item_id)? {
+    for (item_id_key, reference) in needed_file_before_items(turn, item_id)? {
         let (digest, expected_size) = validate_file_before_ref(&reference)?;
         let uri = reference["uri"].as_str().unwrap();
         let bytes = host
@@ -3254,7 +3266,7 @@ async fn fetch_live_turn_and_blobs(
         file_befores.insert(item_id_key, bytes);
     }
 
-    Ok((turn, file_befores))
+    Ok(file_befores)
 }
 
 #[cfg(test)]
