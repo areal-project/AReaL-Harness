@@ -680,6 +680,35 @@ mod recovery_tests {
             &reg,
         )?;
         inventory::initialize(home, &[(json!(reg), true)])?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let op = Operation {
+            digest: storage::digest(id.as_bytes()),
+            receipt: json!({"requestId":id,"method":"host.stop","state":"completed","strategy":"ifIdle","projects":[]}),
+            evidence: Value::Null,
+        };
+        inventory::change(
+            home,
+            |inv| {
+                inv.set_stop(&op.receipt);
+                Ok(())
+            },
+            || crate::records::write(&crate::wire::operation_path(home, &id), &op),
+        )?;
+        assert_eq!(crate::service_run::last_stop(home)?, Some(op.receipt));
+        let prepare = |lock: &File| -> Result<()> {
+            check_home(home, lock)?;
+            let publication = crate::publication::Publication::new(home, lock)?;
+            let delay = crate::service_run::ServiceRun::prepare(
+                home,
+                false,
+                &publication,
+                false,
+                Some(lock),
+            )?;
+            assert!(delay.is_some());
+            assert_eq!(inventory::load(home)?.completed_stop(), Some(id.as_str()));
+            Ok(())
+        };
         let path = dir.join("host.db");
         let mut corrupt = fs::read(&path)?;
         let offset = if cutover_page {
@@ -701,7 +730,7 @@ mod recovery_tests {
         assert_eq!(fs::read(&path)?, corrupt);
         drop(held);
         assert!(crate::host_db::activate(home, &lock)?);
-        check_home(home, &lock)?;
+        prepare(&lock)?;
         let schedules = schedules::Schedules::after_cutover(home)?;
         let store = schedules.store()?.borrow();
         assert!(!store.demand()?.1);
@@ -725,7 +754,7 @@ mod recovery_tests {
         let lock = storage::open_private(&home.join("host.lock"), false)?;
         lock.try_lock_exclusive()?;
         assert!(!crate::host_db::activate(home, &lock)?);
-        check_home(home, &lock)?;
+        prepare(&lock)?;
         Ok(())
     }
 }

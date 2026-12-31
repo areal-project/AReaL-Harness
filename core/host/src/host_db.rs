@@ -149,8 +149,8 @@ pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
     }
     // A corrupt predecessor must never reactivate jobs from an older cold snapshot.
     if let Some(backup) = recovery_backup {
-        areal_local_service::inventory::replace_corrupt_host_db(home, lock, || {
-            stage(&dir, None, Some(&backup))
+        areal_local_service::inventory::replace_corrupt_host_db(home, lock, |stop| {
+            stage(&dir, None, Some((&backup, stop)))
         })?;
     } else {
         let source = import::snapshot(&dir)?;
@@ -159,7 +159,7 @@ pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
     Ok(recovered)
 }
 
-fn stage(dir: &Path, source: Option<&Path>, recovery_backup: Option<&Path>) -> Result<()> {
+fn stage(dir: &Path, source: Option<&Path>, recovery: Option<(&Path, Option<&str>)>) -> Result<()> {
     let path = dir.join("host.db.tmp");
     for file in family(&path) {
         if file.try_exists()? {
@@ -178,10 +178,26 @@ fn stage(dir: &Path, source: Option<&Path>, recovery_backup: Option<&Path>) -> R
             import::load(&db, src)?;
         }
         db.execute_batch("CREATE TABLE IF NOT EXISTS nsh_browser(key TEXT PRIMARY KEY,payload BLOB NOT NULL) STRICT")?;
-        if let Some(backup) = recovery_backup {
+        if let Some((backup, stop)) = recovery {
+            let now = chrono::Utc::now();
+            if let Some(id) = stop {
+                // Restore only the verified stop latch, without a replayable digest or clean-exit proof.
+                let op = serde_json::json!({"digest":"recovered-stop","receipt":{
+                    "method":"host.stop","requestId":id,"state":"completed","strategy":"ifIdle","projects":[]
+                }});
+                let name = format!("{}.json", storage::digest(id.as_bytes()));
+                crate::records::store(
+                    &db,
+                    "operations",
+                    &name,
+                    &serde_json::to_vec(&op)?,
+                    now.timestamp_nanos_opt().unwrap_or_default(),
+                )?;
+            }
             // No job is eligible until the user explicitly creates a new one. The recovery
             // notice also prevents re-importing stale schedules from project catalogues.
-            let metadata = serde_json::json!({"backupPath":backup,"recoveredAt":chrono::Utc::now().timestamp_millis()});
+            let metadata =
+                serde_json::json!({"backupPath":backup,"recoveredAt":now.timestamp_millis()});
             db.execute(
                 "INSERT INTO meta VALUES('schedulesRecovery',?)",
                 [metadata.to_string()],
@@ -189,7 +205,7 @@ fn stage(dir: &Path, source: Option<&Path>, recovery_backup: Option<&Path>) -> R
         }
         db.execute(
             "INSERT INTO cutover_state VALUES(1,?)",
-            [recovery_backup.is_some()],
+            [recovery.is_some()],
         )?;
         ensure!(
             db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r

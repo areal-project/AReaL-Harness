@@ -649,17 +649,19 @@ pub fn change<T>(
 pub fn replace_corrupt_host_db(
     home: &Path,
     owner: &File,
-    write: impl FnOnce() -> Result<()>,
+    write: impl FnOnce(Option<&str>) -> Result<()>,
 ) -> Result<()> {
     storage::check_lock_identity(owner, &home.join("host.lock"))?;
     owner.try_lock_exclusive()?;
     if !tracked(home)? {
-        return write();
+        return write(None);
     }
     let manifest: Manifest = storage::read(&home.join(MANIFEST))?;
     manifest.verify(home)?;
     ensure!(storage::read::<String>(&home.join(HEAD))? == manifest.checksum);
     let old = manifest.inventory;
+    let stop = old.completed_stop.clone();
+    let write = || write(stop.as_deref());
     let mut held = Vec::new();
     for (id, project) in &old.projects {
         if project.direct {
