@@ -9,6 +9,7 @@ mod db;
 pub(crate) mod domain;
 #[path = "worktree_catalog/lifecycle.rs"]
 pub(super) mod lifecycle;
+pub(crate) use db::{catalog_revision, display_row};
 pub(super) use db::{operations, persist, record};
 
 /// 直接读取既有项目登记，不维护第二份逻辑项目/执行项目映射。

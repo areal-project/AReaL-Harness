@@ -43,17 +43,71 @@ fn import(db: &mut Connection, home: &Path, scope: &str, rows: Vec<Value>) -> Re
         .with_context(|| format!("import worktrees from {}", home.display()))
 }
 
+// Native registrations share a read view with domain checkouts. Keep command
+// receipts out of that view and retain the exact owner key for all writes.
+const VISIBLE: &str = "(r.source_scope_key=?1 OR
+    (?2 AND r.source_scope_key LIKE 'domain:%' AND
+     (r.worktree_id IS NOT NULL OR json_extract(r.result_json,'$.kind') IN ('checkout','thread'))))";
+
+fn reader(root: &Path, home: &Path) -> Result<(String, bool)> {
+    let key = scope(home)?;
+    let native = key == scope(&root.join("workbench/native"))?;
+    Ok((key, native))
+}
+
+pub(crate) fn display_row(
+    db: &Connection,
+    root: &Path,
+    home: &Path,
+    logical: &str,
+    id: &str,
+    execution: &str,
+) -> Result<Option<(String, bool)>> {
+    let (key, native) = reader(root, home)?;
+    Ok(db
+        .query_row(
+            &format!(
+                "SELECT r.result_json,w.lifecycle_state='removed'
+        FROM worktree_requests r JOIN worktrees w USING(worktree_id)
+        WHERE {VISIBLE} AND r.logical_project_id=?3 AND r.external_request_id=?4
+        AND w.execution_project_id=?5"
+            ),
+            params![key, native, logical, id, execution],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+}
+
+pub(crate) fn catalog_revision(root: &Path, home: &Path) -> Result<i64> {
+    let (key, native) = reader(root, home)?;
+    Ok(open(root)?.query_row(
+        &format!("SELECT coalesce(sum(revision),0) FROM worktree_requests r WHERE {VISIBLE}"),
+        params![key, native],
+        |r| r.get(0),
+    )?)
+}
+
 pub(super) fn request_exists(root: &Path, home: &Path, id: &str) -> Result<bool> {
-    Ok(open(root)?.query_row("SELECT EXISTS(SELECT 1 FROM worktree_requests WHERE source_scope_key=? AND external_request_id=?)",
-        params![scope(home)?,uuid::Uuid::parse_str(id)?.to_string()],|r|r.get(0))?)
+    let (key, native) = reader(root, home)?;
+    Ok(open(root)?.query_row(&format!("SELECT EXISTS(SELECT 1 FROM worktree_requests r WHERE {VISIBLE} AND external_request_id=?3)"),
+        params![key,native,uuid::Uuid::parse_str(id)?.to_string()],|r|r.get(0))?)
 }
 
 pub(super) fn lookup(root: &Path, home: &Path, id: &str, logical: &str) -> Result<Option<Value>> {
     let id = uuid::Uuid::parse_str(id)?.to_string();
     let mut db = open(root)?;
-    let key = scope(home)?;
-    if let Some(row) = load(&db, &key, &id, logical)? {
-        return Ok(Some(row));
+    let (key, native) = reader(root, home)?;
+    {
+        let mut query = db.prepare(&format!(
+            "SELECT result_json FROM worktree_requests r
+            WHERE {VISIBLE} AND external_request_id=?3 AND logical_project_id=?4 LIMIT 2"
+        ))?;
+        let mut rows = query.query(params![key, native, id, logical])?;
+        if let Some(row) = rows.next()? {
+            let value = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            ensure!(rows.next()?.is_none(), "ambiguous worktree request");
+            return Ok(Some(value));
+        }
     }
     if db.query_row("SELECT EXISTS(SELECT 1 FROM worktree_requests WHERE source_scope_key=? AND external_request_id=? AND engine_receipt_json IS NULL)",params![key,id],|r|r.get::<_,bool>(0))?{return Ok(None)}
     let dir = home.join("worktree-requests");
@@ -80,15 +134,15 @@ pub(crate) fn record(root: &Path, home: &Path, id: &str, logical: &str) -> Resul
 
 pub(crate) fn operations(root: &Path, home: &Path) -> Result<Vec<Value>> {
     let mut db = open(root)?;
-    let key = scope(home)?;
+    let (key, native) = reader(root, home)?;
     if home.join("worktree-requests").try_exists()? {
         let known=db.prepare("SELECT external_request_id FROM worktree_requests WHERE source_scope_key=? AND engine_receipt_json IS NULL")?
           .query_map([&key],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<BTreeSet<_>>>()?;
         import(&mut db, home, &key, file_operations(home, &known)?)?;
     }
-    let mut statement=db.prepare("SELECT result_json FROM worktree_requests WHERE source_scope_key=? ORDER BY external_request_id,logical_project_id")?;
+    let mut statement=db.prepare(&format!("SELECT result_json FROM worktree_requests r WHERE {VISIBLE} ORDER BY external_request_id,logical_project_id"))?;
     statement
-        .query_map([key], |r| r.get::<_, String>(0))?
+        .query_map(params![key, native], |r| r.get::<_, String>(0))?
         .map(|row| Ok(serde_json::from_str(&row?)?))
         .collect()
 }
@@ -241,6 +295,27 @@ pub(super) fn evidence(root: &Path, home: &Path, v: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_native_readers_see_domain_checkouts_without_command_receipts() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let home = root.join("workbench/native");
+        let other = root.join("other");
+        let id = uuid::Uuid::new_v4().to_string();
+        let command = uuid::Uuid::new_v4().to_string();
+        let mut v = json!({"domainScope":"domain:test:p","requestId":id,"projectId":"p","kind":"checkout","state":"creating"});
+        persist(root, &home, &mut v)?;
+        open(root)?.execute("INSERT INTO worktree_requests(source_scope_key,logical_project_id,external_request_id,params_digest,status,result_json,created_at_ms,updated_at_ms) VALUES('domain:test:p','p',?,'x','created','{}',0,0)",[&command])?;
+        assert_eq!(operations(root, &home)?, vec![v.clone()]);
+        assert_eq!(record(root, &home, &id, "p")?, v);
+        assert!(lookup(root, &home, &command, "p")?.is_none());
+        assert!(operations(root, &other)?.is_empty());
+        assert!(lookup(root, &other, &id, "p")?.is_none());
+        assert_eq!(catalog_revision(root, &home)?, 1);
+        assert_eq!(catalog_revision(root, &other)?, 0);
+        Ok(())
+    }
 
     #[test]
     fn composite_ids_reentrant_import_and_slots() -> Result<()> {

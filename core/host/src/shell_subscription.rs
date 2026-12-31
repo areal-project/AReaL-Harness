@@ -153,8 +153,7 @@ impl ReadModels {
                 .iter()
                 .any(|b| b.logical_project_id.is_some())
             {
-                crate::host_db::open(&host.home.join("host"))?.query_row("SELECT coalesce(sum(revision),0) FROM worktree_requests WHERE source_scope_key=?",
-                    [source.core_home.canonicalize().unwrap_or_else(|_|source.core_home.clone()).to_string_lossy().as_ref()],|r|r.get::<_,i64>(0))?
+                super::worktree_catalog::catalog_revision(&host.home, &source.core_home)?
             } else {
                 0
             };
