@@ -1,9 +1,12 @@
-import { Text, View, colorScheme } from "nsh";
+import { controlSchedule, getSchedule, saveSchedule } from "../tasks/scheduleDomain";
+import { ScheduledTaskModal } from "../tasks/ScheduledTaskModal";
+import type { DomainTransport } from "../../shared/domainTransport";
+import { Text, View, colorScheme, signal } from "nsh";
 import { Icon } from "nsh-icon";
 import { Clock } from "nsh-icon-lucide";
 import { Button } from "nsh-longbridge";
 import {
-  classifyScheduledTaskState,
+  canSafeUndo, scheduleAction, classifyScheduledTaskState,
   scheduleTimeZone,
   scheduledTaskName,
   type NormalizedScheduleTask,
@@ -41,7 +44,7 @@ export type SavedScheduleToolReceipt = {
 };
 
 const RECEIPT_METHOD_RE =
-  /^areal\/task\/(create|update|pause|resume|runNow|delete|stopRun)$/;
+  /^areal\/task\/(create|update|pause|resume|runNow|delete|stopRun|reopen)$/;
 
 /** 解析 `scheduled_task_create/update/control` 工具调用的结构化回执，对齐 Electron `savedSchedule`。 */
 export function parseSavedScheduleToolItem(
@@ -77,7 +80,7 @@ export function parseSavedScheduleToolItem(
       const schedule = hostSchedule ? task.schedule : undefined;
       const scheduleV2 = (schedule ?? (task.mode === "scheduled" ? task.scheduleV2 : undefined)) as
         NormalizedScheduleTask["scheduleV2"] | undefined;
-      if (!scheduleV2?.rule || !["calendar", "once", "interval"].includes(scheduleV2.rule.kind)) continue;
+      if (!scheduleV2?.rule || !["calendar", "once", "interval", "cron"].includes(scheduleV2.rule.kind)) continue;
       return {
         task: {
           ...task, id: task.id, objective: task.objective, mode: "scheduled", scheduleV2,
@@ -191,7 +194,8 @@ export function ScheduledTaskCard(props: ScheduledTaskCardProps) {
       : nextMoment
         ? `${cadence} · ${copy.nextShort(nextMoment)}`
         : cadence;
-  const stateLabel = formatStateLabel(state, props.locale);
+  const stateLabel = "completionState" in props.task && props.task.completionState === "completed"
+    ? copy.finishedGroup : formatStateLabel(state, props.locale);
 
   const cardInner = (
     <View class="w-full flex-row items-center justify-between gap-3">
@@ -232,6 +236,74 @@ export function ScheduledTaskCard(props: ScheduledTaskCardProps) {
       class="w-full rounded-xl border border-border bg-surface px-4 py-3"
     >
       {cardInner}
+    </View>
+  );
+}
+
+
+export function LiveScheduledTaskCard(props: {
+  task: NormalizedScheduleTask;
+  transport: DomainTransport;
+  locale: SettingsLocale;
+  onOpen?: (taskId: string) => void;
+  refresh: () => void;
+}) {
+  const { task, transport, locale } = props;
+  const busy = signal(false);
+  const editing = signal(false);
+  const confirm = signal(false);
+  const failure = signal("");
+  const state = transport.getConnectionState();
+  const writable = state.nativeParent && !state.readOnly && !task.deleteRequested;
+  const action = scheduleAction(task);
+  const safe = canSafeUndo(task);
+  const zh = locale === "zh-CN";
+  const copy = schedulesCopy(locale);
+  const id = "chat.schedule." + task.id + ".";
+  const projects = [{id: task.projectId, name: task.projectName ?? task.projectId}];
+  const run = async (operation: string, undo = false) => {
+    if (busy() || !writable) return;
+    busy.set(true);
+    failure.set("");
+    try {
+      await controlSchedule(transport, task, operation, task.activeRun?.runId && operation === "stopRun" ? task.activeRun.runId : undefined, undo);
+      props.refresh();
+    } catch (error) {
+      failure.set(String(error));
+      confirm.set(false);
+    } finally { busy.set(false); }
+  };
+  return (
+    <View class="w-full flex-col gap-2">
+      <ScheduledTaskCard task={task} locale={locale} onOpen={props.onOpen} />
+      {writable ? <View class="flex-row items-center gap-1">
+        <Button size="xs" variant="outline" testID={id + action} disabled={busy()} onPress={() => void run(action)}>
+          {action === "reopen" ? (zh ? "重新启用" : "Reopen") : action === "pause" ? copy.pauseTask : (zh ? "恢复" : "Resume")}
+        </Button>
+        <Button size="xs" variant="ghost" testID={id + "edit"} disabled={busy()} onPress={() => editing.set(true)}>
+          {zh ? "编辑" : "Edit"}
+        </Button>
+        {action !== "reopen" ? <Button size="xs" variant="ghost" testID={id + "runNow"}
+          disabled={busy() || Boolean(task.activeRun)} onPress={() => void run("runNow")}>{copy.runNow}</Button> : null}
+        <Button size="xs" variant="ghost" testID={id + (safe ? "undo" : "delete")} disabled={busy()}
+          onPress={() => safe ? void run("delete", true) : confirm.set(true)}>
+          {safe ? (zh ? "撤回" : "Undo") : (zh ? "停止并删除" : "Stop & Delete")}
+        </Button>
+      </View> : null}
+      {() => confirm() ? <View class="flex-col gap-1">
+        <Text class="text-xs text-muted-foreground">{copy.deleteDialogDescription}</Text>
+        <View class="flex-row gap-2">
+          <Button size="xs" variant="outline" onPress={() => confirm.set(false)}>{copy.deleteDialogCancel}</Button>
+          <Button size="xs" variant="destructive" testID={id + "confirm"} disabled={busy()}
+            onPress={() => void run("delete")}>{copy.deleteDialogConfirm}</Button>
+        </View>
+      </View> : null}
+      {() => editing() ? <ScheduledTaskModal open tracking task={task} projects={projects} locale={locale}
+        onClose={() => editing.set(false)}
+        onReloadLatest={() => getSchedule(transport, task, projects)}
+        onSubmit={async (values, base) => { await saveSchedule(transport, values, base); props.refresh(); }}
+      /> : null}
+      {() => failure() ? <Text class="text-xs text-destructive">{failure()}</Text> : null}
     </View>
   );
 }
