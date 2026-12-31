@@ -1,189 +1,6 @@
 use super::*;
-use sha2::{Digest, Sha256};
-use std::collections::HashMap;
-
-struct Version {
-    path: String,
-    before: String,
-    after: String,
-}
-fn hash(text: &str) -> String {
-    format!("{:x}", Sha256::digest(text.as_bytes()))
-}
-fn succeeded(item: &Value) -> bool {
-    item["type"] == "dynamicToolCall"
-        && item["status"] == "completed"
-        && item["success"] == true
-        && item["execution"]["backend"] == "runtime"
-        && item["execution"]["outcome"] == "succeeded"
-}
-fn write_tool(tool: &str) -> bool {
-    matches!(
-        tool,
-        "fs_create" | "fs_write" | "fs_apply_patch" | "fs_apply_patches"
-    )
-}
-fn versions(turn: &Value, item_id: Option<&str>) -> Result<Vec<Version>> {
-    ensure!(
-        turn["status"] == "completed",
-        "historical Turn is incomplete"
-    );
-    let items = turn["items"].as_array().context("missing native items")?;
-    if let Some(id) = item_id {
-        let selected: Vec<_> = items.iter().filter(|item| item["id"] == id).collect();
-        ensure!(
-            selected.len() == 1
-                && succeeded(selected[0])
-                && write_tool(selected[0]["tool"].as_str().unwrap_or_default()),
-            "selected Item is not a verified write"
-        );
-    }
-    let mut observed: HashMap<String, String> = HashMap::new();
-    let mut changed: Vec<Version> = vec![];
-    for item in items {
-        if !succeeded(item) {
-            continue;
-        }
-        let tool = item["tool"].as_str().unwrap_or_default();
-        if !write_tool(tool) && tool != "fs_read" {
-            continue;
-        }
-        let parts: Vec<_> = item["contentItems"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|part| matches!(part["type"].as_str(), Some("inputText" | "text")))
-            .collect();
-        ensure!(parts.len() == 1, "missing native result");
-        let result: Value = serde_json::from_str(
-            parts[0]["text"]
-                .as_str()
-                .context("missing native result text")?,
-        )?;
-        let args = item["execution"]
-            .get("effectiveArguments")
-            .unwrap_or(&item["arguments"]);
-        ensure!(args.is_object(), "invalid effective arguments");
-        let uri = result["path"].as_str().context("missing result path")?;
-        let path = uri
-            .strip_prefix("workspace://repo/")
-            .context("non-workspace result")?;
-        ensure!(
-            args["path"] == uri
-                && !path.is_empty()
-                && !path.contains(['\r', '\n', '\t'])
-                && path.split('/').all(|part| !matches!(part, "" | "." | "..")),
-            "unverified native path"
-        );
-        let digest = result["sha256"].as_str().context("missing native digest")?;
-        ensure!(
-            digest.len() == 64
-                && digest
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
-            "invalid native digest"
-        );
-        let size = result["size"]
-            .as_u64()
-            .filter(|size| *size <= 8 * 1024 * 1024)
-            .context("invalid native byte length")? as usize;
-        if tool == "fs_read" {
-            let offset = args.get("offset").filter(|value| !value.is_null());
-            let Some(text) = result["text"].as_str().filter(|text| {
-                offset.is_none_or(|value| value.as_u64() == Some(0))
-                    && result["eof"] == true
-                    && text.len() == size
-                    && hash(text) == digest
-            }) else {
-                continue;
-            };
-            ensure!(
-                changed
-                    .iter()
-                    .find(|version| version.path == path)
-                    .is_none_or(|version| hash(&version.after) == digest),
-                "external change between native tools"
-            );
-            observed.insert(path.into(), text.into());
-            continue;
-        }
-        // Remote 不提供 fileBefores；不能将当前磁盘或未验证 blob 充当写前版本。
-        ensure!(
-            item["execution"].get("fileBefore").is_none(),
-            "historical before bytes are unavailable"
-        );
-        let patch = matches!(tool, "fs_apply_patch" | "fs_apply_patches");
-        let creation =
-            !patch && (tool == "fs_create" || args.get("expectedSha256") == Some(&Value::Null));
-        let previous = observed.get(path);
-        if !creation {
-            ensure!(
-                previous.is_some_and(
-                    |text| args["expectedSha256"].as_str() == Some(hash(text).as_str())
-                ),
-                "missing verified before version"
-            );
-        }
-        let after = if patch {
-            let patches = args["patches"]
-                .as_array()
-                .filter(|patches| (1..=32).contains(&patches.len()))
-                .context("invalid recorded patches")?;
-            let mut after = previous.context("missing patch before version")?.clone();
-            for patch in patches {
-                let old = patch["oldText"]
-                    .as_str()
-                    .filter(|old| !old.is_empty())
-                    .context("invalid old patch text")?;
-                let new = patch["newText"]
-                    .as_str()
-                    .context("invalid new patch text")?;
-                ensure!(
-                    after.find(old).is_some() && after.find(old) == after.rfind(old),
-                    "recorded patch is not unique"
-                );
-                after = after.replacen(old, new, 1);
-            }
-            after
-        } else {
-            ensure!(
-                !creation || changed.iter().all(|version| version.path != path),
-                "repeated native creation"
-            );
-            args["text"]
-                .as_str()
-                .context("missing native write text")?
-                .into()
-        };
-        ensure!(
-            after.len() == size && hash(&after) == digest,
-            "write result does not match native confirmation"
-        );
-        let before = if creation {
-            String::new()
-        } else {
-            previous.unwrap().clone()
-        };
-        if item_id.is_some_and(|id| item["id"] == id) {
-            return Ok(vec![Version {
-                path: path.into(),
-                before,
-                after,
-            }]);
-        }
-        observed.insert(path.into(), after.clone());
-        if let Some(version) = changed.iter_mut().find(|version| version.path == path) {
-            version.after = after;
-        } else {
-            changed.push(Version {
-                path: path.into(),
-                before,
-                after,
-            });
-        }
-    }
-    Ok(changed)
-}
+use crate::server::workspace_ops;
+use std::collections::BTreeMap;
 
 struct ReviewScratch(std::path::PathBuf);
 impl Drop for ReviewScratch {
@@ -257,14 +74,17 @@ async fn historical_diff(
     home: &std::path::Path,
     turn: &Value,
     item_id: Option<&str>,
+    file_befores: &BTreeMap<String, Vec<u8>>,
 ) -> Result<Value> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    let versions = versions(turn, item_id)?;
+    // Gateway 的整轮审查要求所有写入都可验证，不发布部分重建结果。
+    let (versions, _) =
+        workspace_ops::reconstruct_turn_changes(turn, item_id, file_befores, false)?;
     ensure!(
         versions
             .iter()
-            .all(|version| !version.before.contains('\0') && !version.after.contains('\0')),
+            .all(|(_, version)| !version.before.contains('\0') && !version.after.contains('\0')),
         "binary historical version"
     );
     let scratch = ReviewScratch(home.join(format!("review-{}", uuid::Uuid::new_v4())));
@@ -272,10 +92,7 @@ async fn historical_diff(
     let before = scratch.0.join("before");
     let after = scratch.0.join("after");
     let mut files = vec![];
-    for version in versions {
-        if version.before == version.after {
-            continue;
-        }
+    for (path, version) in versions {
         for (path, text) in [(&before, &version.before), (&after, &version.after)] {
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
@@ -316,9 +133,7 @@ async fn historical_diff(
             "historical diff unavailable"
         );
         let (hunks, additions, deletions) = hunks(std::str::from_utf8(&output.stdout)?)?;
-        files.push(
-            json!({"path":version.path,"hunks":hunks,"additions":additions,"deletions":deletions}),
-        );
+        files.push(json!({"path":path,"hunks":hunks,"additions":additions,"deletions":deletions}));
     }
     if files.is_empty() {
         return Ok(
@@ -364,6 +179,7 @@ impl Session {
             )
             .await?;
         let thread = &response["thread"];
+        ensure!(thread["id"] == thread_id, "RESOURCE_UNAVAILABLE");
         let turn = thread["turns"]
             .as_array()
             .and_then(|turns| turns.iter().find(|turn| turn["id"] == turn_id))
@@ -379,7 +195,14 @@ impl Session {
             let text=if i["type"]=="agentMessage"{i["text"].as_str().unwrap_or_default().to_owned()}else{i["contentItems"].as_array().map(|c|c.iter().filter(|c|matches!(c["type"].as_str(),Some("inputText"|"text"))).filter_map(|c|c["text"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default()};
             json!({"itemId":i["id"],"type":i["type"],"phase":i["phase"],"status":i["status"],"success":i["success"],"executionOutcome":i["execution"]["outcome"],"text":text})
         }).collect();
-        let diff = historical_diff(&self.host.home, turn, params.get("itemId").and_then(Value::as_str)).await.unwrap_or_else(|_|json!({"state":"unavailable","notice":"此 Turn/Item 无法重建完整历史版本；不会使用当前工作区替代。"}));
+        self.authorize(Some(project), "review")?;
+        let item_id = params.get("itemId").and_then(Value::as_str);
+        let diff = async {
+            let befores = workspace_ops::fetch_live_file_befores(
+                &self.host, &id, thread_id, turn, item_id,
+            ).await?;
+            historical_diff(&self.host.home, turn, item_id, &befores).await
+        }.await.unwrap_or_else(|_|json!({"state":"unavailable","notice":"此 Turn/Item 无法重建完整历史版本；不会使用当前工作区替代。"}));
         self.authorize(Some(project), "review")?;
         ensure!(
             self.project(project)?.1 == generation
@@ -434,6 +257,17 @@ impl Session {
 mod tests {
     use super::*;
 
+    fn hash(text: &str) -> String {
+        areal_local_service::storage::digest(text.as_bytes())
+    }
+
+    fn versions(
+        turn: &Value,
+        item_id: Option<&str>,
+    ) -> Result<Vec<(String, workspace_ops::ChangedVersion)>> {
+        Ok(workspace_ops::reconstruct_turn_changes(turn, item_id, &BTreeMap::new(), false)?.0)
+    }
+
     fn record(id: &str, tool: &str, args: Value, after: &str, extra: Value) -> Value {
         let mut result =
             json!({"path":"workspace://repo/native.txt","size":after.len(),"sha256":hash(after)});
@@ -468,7 +302,9 @@ mod tests {
         );
         let turn = json!({"id":"turn","status":"completed","items":[read,write,patch]});
         let home = tempfile::tempdir().unwrap();
-        let diff = historical_diff(home.path(), &turn, None).await.unwrap();
+        let diff = historical_diff(home.path(), &turn, None, &BTreeMap::new())
+            .await
+            .unwrap();
         assert_eq!(diff["state"], "available");
         assert_eq!(diff["base"], "turn:turn:before");
         assert_eq!(diff["files"][0]["path"], "native.txt");
@@ -483,7 +319,7 @@ mod tests {
                 .iter()
                 .any(|line| line["kind"] == "add" && line["text"] == "Final")
         );
-        let selected = historical_diff(home.path(), &turn, Some("write"))
+        let selected = historical_diff(home.path(), &turn, Some("write"), &BTreeMap::new())
             .await
             .unwrap();
         assert_eq!(selected["scope"], "tool");
@@ -507,7 +343,7 @@ mod tests {
             json!({}),
         );
         let mut turn = json!({"id":"turn","status":"completed","items":[create]});
-        assert_eq!(versions(&turn, None).unwrap()[0].after, "Original\n");
+        assert_eq!(versions(&turn, None).unwrap()[0].1.after, "Original\n");
         turn["items"][0]["execution"]["effectiveArguments"] = Value::Null;
         assert!(versions(&turn, None).is_err());
         turn["items"][0]["execution"]
@@ -578,7 +414,9 @@ mod tests {
             );
             let turn = json!({"id":"turn","status":"completed","items":[read,write]});
             let home = tempfile::tempdir().unwrap();
-            let diff = historical_diff(home.path(), &turn, None).await.unwrap();
+            let diff = historical_diff(home.path(), &turn, None, &BTreeMap::new())
+                .await
+                .unwrap();
             assert_eq!(diff["files"][0]["hunks"], expected);
             assert_eq!(diff["files"][0]["additions"], count);
             assert_eq!(diff["files"][0]["deletions"], count);
