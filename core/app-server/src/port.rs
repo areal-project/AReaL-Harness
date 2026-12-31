@@ -1,7 +1,7 @@
 //! Host-owned sessions share the authenticated dispatcher and observation barriers
 //! with standalone endpoints. No bearer token crosses the process boundary.
 use super::*;
-use areal_engine::tools::DynamicToolHost;
+use areal_engine::{dispatch::ReclaimOutcome, tools::DynamicToolHost};
 use tokio::sync::mpsc;
 
 pub struct Session {
@@ -37,6 +37,12 @@ pub trait EnginePort: Send + Sync {
     fn session(&self, tools: Option<Arc<dyn DynamicToolHost>>) -> Session;
     async fn status(&self) -> Value;
     async fn worktree_idle_guard(&self) -> Option<tokio::sync::MutexGuard<'_, ()>>;
+    async fn reclaim_schedule_session(
+        &self,
+        registration: &str,
+        run: &str,
+        thread: &str,
+    ) -> ReclaimOutcome;
     async fn drain(
         &self,
         strategy: String,
@@ -131,6 +137,16 @@ impl EnginePort for InProcess {
     }
     async fn worktree_idle_guard(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
         self.engine.worktree_idle_guard().await
+    }
+    async fn reclaim_schedule_session(
+        &self,
+        registration: &str,
+        run: &str,
+        thread: &str,
+    ) -> ReclaimOutcome {
+        self.engine
+            .reclaim_schedule_session(registration, run, thread)
+            .await
     }
     async fn status(&self) -> Value {
         self.engine.server_status().await

@@ -203,7 +203,11 @@ pub fn projections() -> (Value, Value) {
         json!({"type":"object","properties":{
             "state":schema::<areal_engine::dispatch::DispatchState>(),
             "usage":schema::<areal_protocol::goals::GoalUsage>(),
-            "threadId":nullable(string.clone()),"goalId":string
+            "threadId":nullable(string.clone()),"goalId":string,
+            "report":{"type":"object","properties":{
+                "outcome":{"enum":["no_change","progress","completed"]},
+                "summary":string,"next_state":{}
+            },"required":["outcome","summary","next_state"],"additionalProperties":false}
         },"required":["state","usage"],"additionalProperties":false}),
     );
     insert(&["task/runNow"], run_now.clone());

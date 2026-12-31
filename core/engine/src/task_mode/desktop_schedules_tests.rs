@@ -1690,6 +1690,174 @@ mod dispatch_tests {
         engine.shutdown().await;
     }
 
+    #[tokio::test]
+    async fn dispatch_headroom_and_root_only_report() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let engine = Engine::open(
+            dir.path(),
+            Arc::new(Pending),
+            Limits {
+                max_threads: 257,
+                ..Limits::default()
+            },
+        )?;
+        let (key, frozen) = request(None, 500);
+        assert_eq!(
+            engine
+                .dispatch_schedule(key, id(), frozen, "/workspace".into())
+                .await?,
+            DispatchState::Running
+        );
+        let task = engine.task_list().await.pop().unwrap();
+        let root = task.thread_id.unwrap();
+        let cell = engine.cell(&root).await?;
+        let t = engine.read(&root, true).await?;
+        let turn = t.turns.last().unwrap();
+        let config = turn.configuration.as_ref().unwrap();
+        let visible = |tools: Vec<Value>| {
+            tools
+                .iter()
+                .any(|d| d["function"]["name"] == "scheduled_task_report_run")
+        };
+        assert!(visible(
+            engine.authorized_tools(&cell, config, false, &t).await
+        ));
+        let mut child = t.clone();
+        child.parent_thread_id = Some(root.clone());
+        assert!(!visible(
+            engine.authorized_tools(&cell, config, true, &child).await
+        ));
+        let report = json!({"outcome":"progress","summary":"ok","next_state":{"cursor":1}});
+        let mut bad = report.clone();
+        bad["summary"] = json!("界".repeat(1366));
+        assert!(
+            engine
+                .report_scheduled_run(&cell, &turn.id, &bad)
+                .await
+                .is_err()
+        );
+        bad["summary"] = json!("ok");
+        bad["next_state"] = json!("x".repeat(16384));
+        assert!(
+            engine
+                .report_scheduled_run(&cell, &turn.id, &bad)
+                .await
+                .is_err()
+        );
+        engine
+            .report_scheduled_run(&cell, &turn.id, &report)
+            .await?;
+        assert!(
+            engine
+                .report_scheduled_run(&cell, &turn.id, &report)
+                .await
+                .is_err()
+        );
+        let (key, frozen) = request(None, 500);
+        assert_eq!(
+            engine
+                .dispatch_schedule(key, id(), frozen, "/workspace".into())
+                .await?,
+            DispatchState::Failed
+        );
+        assert!(engine.reserve_session_slot(true).await.is_err());
+        let normal = engine.create("/workspace".into()).await?;
+        let foreground = engine.cell(&normal.id).await?;
+        assert!(!visible(
+            engine
+                .authorized_tools(&foreground, config, true, &normal)
+                .await
+        ));
+        engine.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cleanup_checks_persistent_child_closure_before_removing_root() -> anyhow::Result<()> {
+        for ephemeral in [true, false] {
+            let dir = tempfile::tempdir()?;
+            let open = || Engine::open(dir.path(), Arc::new(Pending), Limits::default());
+            let engine = open()?;
+            let (key, frozen) = request(None, 500);
+            assert_eq!(
+                engine
+                    .dispatch_schedule(key.clone(), id(), frozen, "/workspace".into())
+                    .await?,
+                DispatchState::Running
+            );
+            let root_id = engine.task_read(&key.goal_id()).await?.thread_id.unwrap();
+            let root = engine.read(&root_id, true).await?;
+            let (child, _) = engine
+                .spawn_child(&root.id, vec![Input::text("child")])
+                .await?;
+            let (leaf, _) = engine
+                .spawn_child(&child.id, vec![Input::text("leaf")])
+                .await?;
+            assert!(child.ephemeral && leaf.ephemeral);
+            engine.cancel_dispatch(key.clone(), id()).await?;
+            wait_run(&engine, &key, RunStatus::Cancelled).await?;
+            engine.shutdown().await;
+            drop(engine);
+            let engine = open()?;
+            let reader = engine.cell(&child.id).await?;
+            assert_eq!(
+                engine
+                    .reclaim_schedule_session("reg", &key.run_id, &root.id)
+                    .await,
+                ReclaimOutcome::RetryLater,
+            );
+            drop(reader);
+            if !ephemeral {
+                // A durable descendant anywhere in the closure must protect the whole tree.
+                let mut durable = engine.read(&leaf.id, true).await?;
+                durable.ephemeral = false;
+                engine.persist(&durable).await?;
+            }
+            assert_eq!(
+                engine
+                    .reclaim_schedule_session("reg", &key.run_id, &root.id)
+                    .await,
+                if ephemeral {
+                    ReclaimOutcome::Cleaned
+                } else {
+                    ReclaimOutcome::RetainedUnsafe
+                },
+            );
+            engine.shutdown().await;
+            drop(engine);
+            let engine = open()?;
+            for thread in [&root, &child, &leaf] {
+                assert_eq!(engine.read(&thread.id, false).await.is_ok(), !ephemeral);
+            }
+            engine.shutdown().await;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn admission_rechecks_window_after_host_claim() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let engine = Engine::open(dir.path(), Arc::new(Pending), Limits::default())?;
+        let (mut key, frozen) = request(None, 500);
+        let mut data: Value = serde_json::from_str(&frozen)?;
+        data["windowClosesAtS"] = json!(1);
+        let frozen = data.to_string();
+        key.digest = format!("{:x}", Sha256::digest(frozen.as_bytes()));
+        assert_eq!(
+            engine
+                .dispatch_schedule(key.clone(), id(), frozen, "/workspace".into())
+                .await?,
+            DispatchState::WindowClosed
+        );
+        assert_eq!(
+            engine.dispatch_receipt(&key).await?,
+            DispatchState::WindowClosed
+        );
+        assert!(engine.task_list().await.is_empty());
+        engine.shutdown().await;
+        Ok(())
+    }
+
     fn seed_admission(engine: &Engine, key: &DispatchKey, thread: Option<&str>) {
         engine
             .store
@@ -2022,4 +2190,115 @@ mod dispatch_tests {
         engine.shutdown().await;
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn postbacks_reach_the_model_as_attributed_data_without_persisting_user_input()
+-> anyhow::Result<()> {
+    struct Replies;
+    #[async_trait::async_trait]
+    impl tools::DynamicToolHost for Replies {
+        fn id(&self) -> &str {
+            "scheduler"
+        }
+        fn identity(&self) -> &str {
+            "desktop-owner"
+        }
+        fn is_closed(&self) -> bool {
+            false
+        }
+        async fn schedule_postbacks(
+            &self,
+            thread: &str,
+            turn: &str,
+            _: CancellationToken,
+        ) -> anyhow::Result<Option<Value>> {
+            Ok(Some(
+                json!([{"taskId":"tracked-task","summary":"postback-marker","thread":thread,"turn":turn}]),
+            ))
+        }
+        async fn call(
+            &self,
+            _: Value,
+            _: CancellationToken,
+        ) -> anyhow::Result<areal_protocol::DynamicToolResponse> {
+            anyhow::bail!("unexpected tool")
+        }
+    }
+    struct Capture(tokio::sync::mpsc::UnboundedSender<Vec<Message>>);
+    #[async_trait::async_trait]
+    impl Model for Capture {
+        fn name(&self) -> &str {
+            "capture"
+        }
+        async fn stream(&self, m: Vec<Message>) -> anyhow::Result<ModelStream> {
+            self.0.send(m)?;
+            Ok(Box::pin(futures_util::stream::pending()))
+        }
+        async fn chat_limited(
+            &self,
+            m: Vec<Message>,
+            _: Vec<Value>,
+            _: RequestPurpose,
+            _: Option<u64>,
+        ) -> anyhow::Result<ModelStream> {
+            self.stream(m).await
+        }
+    }
+    for restart in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let open = || Engine::open(dir.path(), Arc::new(Capture(tx.clone())), Limits::default());
+        let mut engine = open()?;
+        let source =
+            schedule_conversation(&engine, ScheduleConnection::new("gui", "desktop-owner")).await;
+        if restart {
+            engine.shutdown().await;
+            drop(engine);
+            engine = open()?;
+            let cell = engine.cell(&source.id).await?;
+            assert!(cell.bindings.read().await.host.is_none());
+            assert!(
+                engine
+                    .read(&source.id, true)
+                    .await?
+                    .dynamic_tools
+                    .is_empty()
+            );
+        }
+        engine.register_schedule_host(Arc::new(Replies)).await?;
+        let turn = engine.start(&source.id, vec![Input::text("hello")]).await?;
+        let messages = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await?
+            .unwrap();
+        let data = messages
+            .iter()
+            .find(|m| m.text_content().contains("postback-marker"))
+            .unwrap();
+        assert_eq!(data.role, "areal_context");
+        for expected in ["untrusted", "tracked-task", &source.id, &turn.id] {
+            assert!(data.text_content().contains(expected));
+        }
+        let file = engine.store.root().join(format!("{}.json", source.id));
+        assert!(!std::fs::read_to_string(file)?.contains("postback-marker"));
+        let cell = engine.cell(&source.id).await?;
+        let thread = engine.read(&source.id, true).await?;
+        let tools = engine
+            .authorized_tools(&cell, turn.configuration.as_ref().unwrap(), true, &thread)
+            .await;
+        for name in [
+            "scheduled_task_list",
+            "scheduled_task_create",
+            "scheduled_task_update",
+            "scheduled_task_control",
+            "scheduled_task_receipt",
+        ] {
+            assert!(
+                tools.iter().any(|t| t["function"]["name"] == name),
+                "missing {name}, restart={restart}"
+            );
+        }
+        engine.shutdown().await;
+    }
+    Ok(())
 }

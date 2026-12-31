@@ -359,3 +359,235 @@ fn schedule_connection_requires_the_original_schema() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn coalesced_slots_use_the_latest_open_window_within_grace() -> Result<()> {
+    let (_dir, mut store) = setup()?;
+    let rule = json!({"kind":"interval","anchorAt":60,"intervalSeconds":180,
+        "activeWindow":{"timeZone":"UTC","startLocalTime":"00:01","endLocalTime":"23:59"}});
+    store.db.execute(
+        "UPDATE scheduled_tasks SET schedule_json=json_set(schedule_json,'$.rule',json(?)),
+         next_run_at_s=86280,missed_run_grace_s=300",
+        [rule.to_string()],
+    )?;
+    // Yesterday 23:58 and today 00:01 coalesce at 00:01:30.
+    let run = store.claim("t", 86_490_000, 86_490)?.unwrap();
+    let slots: (i64, i64, i64, i64) = store.db.query_row(
+        "SELECT due_first_s,due_through_s,due_count,window_closes_at_s FROM active_runs WHERE run_id=? AND status='pending'",
+        [&run], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
+    )?;
+    assert_eq!(slots, (86_280, 86_460, 2, 172_740));
+    assert!(store.dispatch(&run, 86_490_000)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn pending_and_held_cannot_start_at_close() -> Result<()> {
+    for held in [false, true] {
+        let (_dir, mut s) = setup()?;
+        s.db.execute("UPDATE scheduled_tasks SET schedule_json=json_set(schedule_json,'$.rule.activeWindow',json(?))",[json!({"timeZone":"UTC","startLocalTime":"00:00","endLocalTime":"00:01"}).to_string()])?;
+        let id = s.claim("t", 10000, 10)?.unwrap();
+        assert_eq!(number(&s, "SELECT window_closes_at_s FROM active_runs"), 60);
+        if held {
+            let a = s.dispatch(&id, 11000)?.unwrap();
+            s.observe(&a, Observation::ThreadBusy, 12000)?;
+            assert_eq!(
+                number(&s, "SELECT hold_expires_at_ms FROM active_runs"),
+                60000
+            );
+        }
+        assert!(s.dispatch(&id, 60000)?.is_none());
+        assert_eq!(
+            number(
+                &s,
+                "SELECT count(*) FROM scheduled_task_runs WHERE status='missed' AND reason='windowClosed'"
+            ),
+            1
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn v1_and_agent_rights_are_checked_against_the_stored_task() -> Result<()> {
+    for mutation in [
+        "workspace_preference='worktree'",
+        "execution_policy='workspace_write'",
+        "schedule_json=json_set(schedule_json,'$.rule',json('{\"kind\":\"cron\",\"expr\":\"0 3 * * *\",\"timeZone\":\"UTC\"}'))",
+        "schedule_json=json_set(schedule_json,'$.rule.activeWindow',json('{\"timeZone\":\"UTC\",\"startLocalTime\":\"01:00\",\"endLocalTime\":\"02:00\"}'))",
+    ] {
+        let (_dir, mut s) = setup()?;
+        s.db.execute(&format!("UPDATE scheduled_tasks SET {mutation}"), [])?;
+        for caller in [Caller::V1, Caller::Agent] {
+            if caller == Caller::Agent && mutation.starts_with("schedule_json") {
+                continue;
+            }
+            for change in [
+                Change::Edit {
+                    title: "t",
+                    objective: "other",
+                    model: None,
+                    schedule: None,
+                },
+                Change::Pause(false),
+                Change::RunNow,
+                Change::Reopen,
+                Change::Delete,
+            ] {
+                let result = s.write_as(
+                    (&scope(), caller),
+                    "t",
+                    &Uuid::new_v4().to_string(),
+                    1,
+                    change,
+                    10000,
+                )?;
+                assert_eq!(result["error"], "forbidden");
+            }
+        }
+        assert_eq!(
+            s.write(&scope(), "t", "pause", 1, Change::Pause(true), 10000)?["revision"],
+            2
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn observe_settles_one_report_and_requires_explicit_reopen() -> Result<()> {
+    for kind in ["no_change", "progress", "completed"] {
+        let (_dir, mut s) = setup()?;
+        s.db.execute("UPDATE scheduled_tasks SET postback_thread_id='source',delivery_mode='new_thread',bound_thread_id=NULL",[])?;
+        let run = s.claim("t", 10000, 10)?.unwrap();
+        let a = s.dispatch(&run, 10001)?.unwrap();
+        let edit = Change::Edit {
+            title: "title",
+            objective: "other",
+            model: None,
+            schedule: None,
+        };
+        assert_eq!(
+            s.write(&scope(), "t", "change", 1, edit, 10002)?["error"],
+            "activeRunExists"
+        );
+        let reply = json!({"threadId":"check","goalId":"goal","report":{"outcome":kind,"summary":"changed","next_state":{"offset":2}}});
+        s.attach_session(&a, &reply)?;
+        s.attach_session(&a,&json!({"threadId":"check","report":{"outcome":"progress","summary":"ignored","next_state":null}}))?;
+        let done = Observation::Completed(&GoalUsage::default());
+        s.observe(&a, done, 10003)?;
+        assert!(
+            s.observe(&a, Observation::Completed(&GoalUsage::default()), 10004)
+                .is_err()
+        );
+        assert_eq!(
+            number(
+                &s,
+                "SELECT json_extract(tracking_state_json,'$.offset') FROM scheduled_tasks"
+            ),
+            2
+        );
+        assert_eq!(
+            number(&s, "SELECT progress_seq FROM scheduled_tasks"),
+            i64::from(kind != "no_change")
+        );
+        assert_eq!(
+            number(&s, "SELECT count(*) FROM schedule_postbacks"),
+            i64::from(kind != "no_change")
+        );
+        if kind == "no_change" {
+            assert_eq!(
+                number(&s, "SELECT eligible_after_ms FROM cleanup_refs"),
+                10003
+            );
+            continue;
+        }
+        assert_eq!(
+            s.admit_postbacks("other", "source", "user", 10004)?["postbacks"],
+            json!([])
+        );
+        assert_eq!(
+            s.admit_postbacks("reg", "source", "user", 10004)?["postbacks"][0]["summary"],
+            "changed"
+        );
+        assert_eq!(
+            s.admit_postbacks("reg", "source", "later", 10005)?["postbacks"],
+            json!([])
+        );
+        if kind == "completed" {
+            assert_eq!(
+                number(
+                    &s,
+                    "SELECT paused AND next_run_at_s IS NULL FROM scheduled_tasks"
+                ),
+                1
+            );
+            for change in [Change::Pause(false), Change::RunNow] {
+                assert_eq!(
+                    s.write(&scope(), "t", &Uuid::new_v4().to_string(), 2, change, 10006)?["error"],
+                    "completed"
+                );
+            }
+            s.write_as(
+                (&scope(), Caller::Agent),
+                "t",
+                "reopen",
+                2,
+                Change::Reopen,
+                30000,
+            )?;
+            assert_eq!(number(&s, "SELECT next_run_at_s FROM scheduled_tasks"), 40);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cancelled_stale_deleted_or_failed_reports_never_advance_tracking() -> Result<()> {
+    for case in ["cancelled", "stale", "deleted", "failed"] {
+        let (_dir, mut s) = setup()?;
+        let id = s.claim("t", 10000, 10)?.unwrap();
+        let attempt = s.dispatch(&id, 10001)?.unwrap();
+        s.attach_session(&attempt,&json!({"threadId":"thread","goalId":"goal","report":{"summary":"done","outcome":"completed","next_state":5}}))?;
+        match case {
+            "cancelled" => {
+                s.db.execute("UPDATE scheduled_task_runs SET cancel_requested=1", [])?;
+            }
+            "stale" => {
+                s.db.execute("UPDATE scheduled_tasks SET tracking_generation=2", [])?;
+            }
+            "deleted" => {
+                s.db.execute(
+                    "UPDATE scheduled_tasks SET delete_requested_at_ms=10002",
+                    [],
+                )?;
+            }
+            _ => {}
+        }
+        let usage = GoalUsage::default();
+        s.observe(
+            &attempt,
+            if case == "failed" {
+                Observation::Failed(&usage)
+            } else {
+                Observation::Completed(&usage)
+            },
+            10003,
+        )?;
+        assert_eq!(
+            number(
+                &s,
+                "SELECT tracking_state_json IS NULL AND progress_seq=0 AND completion_state='active' FROM scheduled_tasks"
+            ),
+            1
+        );
+        assert_eq!(
+            number(
+                &s,
+                "SELECT settled_outcome_kind IS NULL FROM scheduled_task_runs"
+            ),
+            1
+        );
+        assert_eq!(number(&s, "SELECT count(*) FROM schedule_postbacks"), 0);
+    }
+    Ok(())
+}

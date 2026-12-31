@@ -316,7 +316,8 @@ fn import_task(
                 overlap: Overlap::Skip,
             }
         }
-    };
+    }
+    .into();
     areal_engine::schedule::Plan::versioned(&plan)?;
     let source_thread = t.source_thread_id.clone();
     let thread = if t.delivery == TaskDelivery::Thread {

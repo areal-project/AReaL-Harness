@@ -317,6 +317,12 @@ fn common_native(name: &str) -> bool {
     matches!(
         name,
         "tool_search"
+            | "scheduled_task_list"
+            | "scheduled_task_create"
+            | "scheduled_task_update"
+            | "scheduled_task_control"
+            | "scheduled_task_receipt"
+            | "scheduled_task_report_run"
             | "skill_load"
             | "skill_resource_read"
             | "tool_program"

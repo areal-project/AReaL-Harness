@@ -2,6 +2,8 @@
 
 use super::*;
 
+const FOREGROUND_SESSION_HEADROOM: usize = 256;
+
 // 读取与订阅快照共用当前执行状态；冻结历史不持久化模型容量等待。
 fn project_side_capacity(thread: &mut Thread, active: Option<&Active>) {
     if thread.is_read_only_side()
@@ -24,6 +26,7 @@ pub(crate) struct ChildPreparation {
     parent_cancel: CancellationToken,
     turn_id: String,
     session_id: String,
+    ephemeral: bool,
     goal_owner: Option<areal_protocol::goals::GoalOwner>,
     hooks: Vec<plugin_hooks::BoundHook>,
     bindings: tools::Bindings,
@@ -274,7 +277,15 @@ impl Engine {
         let mut guard = cell.state.lock().await;
         let slot = match root_slot {
             Some(slot) => slot,
-            None => self.reserve_thread_slot().await?,
+            None => {
+                self.reserve_session_slot(
+                    thread
+                        .goal_owner
+                        .as_ref()
+                        .is_some_and(|owner| crate::dispatch::is_dispatch_goal(&owner.goal_id)),
+                )
+                .await?
+            }
         };
         if !self.accepting_work()
             || initial
@@ -363,6 +374,10 @@ impl Engine {
 
     /// 所有创建入口共用不可见名额。目录读锁保证已发布计数与并发预留代表同一时刻。
     pub(super) async fn reserve_thread_slot(&self) -> Result<ThreadSlot<'_>> {
+        self.reserve_session_slot(false).await
+    }
+
+    pub(crate) async fn reserve_session_slot(&self, scheduled: bool) -> Result<ThreadSlot<'_>> {
         let threads = self.threads.read().await;
         if !self.accepting_work() {
             return Err(Error::Closed);
@@ -373,7 +388,12 @@ impl Engine {
             .saturating_sub(self.thread_capacity_used(threads.len()));
         self.pending_thread_creations
             .try_update(Ordering::AcqRel, Ordering::Acquire, |pending| {
-                (pending < available).then(|| pending + 1)
+                let reserved = if scheduled {
+                    FOREGROUND_SESSION_HEADROOM
+                } else {
+                    0
+                };
+                (available.saturating_sub(pending) > reserved).then(|| pending + 1)
             })
             .map_err(|_| Error::Exhausted("thread capacity reached".into()))?;
         Ok(ThreadSlot(self))
@@ -513,7 +533,7 @@ impl Engine {
                 "appServer"
             }
             .into(),
-            ephemeral: self.limits.ephemeral,
+            ephemeral: self.limits.ephemeral || parent.is_some_and(|p| p.ephemeral),
             turns: Vec::new(),
             context_checkpoint: None,
             dynamic_tools,
@@ -1121,6 +1141,10 @@ impl Engine {
             bindings,
             slots,
             session_id: state.thread.session_id.clone(),
+            ephemeral: state.thread.ephemeral
+                || goal_owner
+                    .as_ref()
+                    .is_some_and(|owner| crate::dispatch::is_dispatch_goal(&owner.goal_id)),
             model_owned: model_parent_turn.is_some(),
             research,
             goal_owner,
