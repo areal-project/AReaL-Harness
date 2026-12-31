@@ -173,8 +173,18 @@ pub struct CreateParticipantScope {
     deny_unknown_fields
 )]
 pub enum ScopeParticipation {
-    Task { admission_window_ms: u64 },
-    Hook { task_scope_id: String },
+    Task {
+        admission_window_ms: u64,
+    },
+    Hook {
+        task_scope_id: String,
+    },
+    /// Trusted Core supplies its resolved control directories, never child argv/env.
+    Extension {
+        hook_task_scope_id: Option<String>,
+        control_roots: Vec<std::path::PathBuf>,
+        plugin_dirs: Vec<std::path::PathBuf>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]

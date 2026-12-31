@@ -88,7 +88,65 @@ fn count_scope(totals: &mut [usize; 3], state: ScopeState) {
     }] += 1;
 }
 
+fn control_mask(
+    mut roots: Vec<PathBuf>,
+    plugin_dirs: Vec<PathBuf>,
+    reads: &[PathBuf],
+) -> Result<backend::ControlMask> {
+    if let Some(home) = std::env::home_dir() {
+        roots.push(home.join(".areal"));
+    }
+    for name in [
+        "AREAL_HARNESS_HOME",
+        "AREAL_HARNESS_SERVICE_HOME",
+        "AREAL_CORE_HOME",
+    ] {
+        if let Some(path) = std::env::var_os(name) {
+            roots.push(path.into());
+        }
+    }
+    let mut denied = BTreeSet::new();
+    for root in roots {
+        if !root.is_absolute() || root.parent().is_none() {
+            return Err(invalid("invalid control directory"));
+        }
+        match root.canonicalize() {
+            Ok(path) if path.is_dir() && path.parent().is_some() => {
+                denied.insert(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                denied.insert(root);
+            }
+            _ => return Err(invalid("unavailable control directory")),
+        }
+    }
+    let mut exceptions = Vec::new();
+    for dir in plugin_dirs {
+        if !reads.contains(&dir)
+            || dir.canonicalize().ok().as_ref() != Some(&dir)
+            || denied.iter().any(|root| root.starts_with(&dir))
+        {
+            return Err(invalid("invalid dedicated plugin directory"));
+        }
+        if denied.iter().any(|root| dir.starts_with(root)) {
+            exceptions.push(dir);
+        }
+    }
+    let mut minimal = Vec::new();
+    for root in denied {
+        if !within(&root, &minimal) {
+            minimal.push(root);
+        }
+    }
+    Ok(backend::ControlMask {
+        denied: minimal,
+        plugin_dirs: exceptions,
+    })
+}
+
 struct Scope {
+    control_mask: backend::ControlMask,
+    extension: bool,
     owner_kind: &'static str,
     executing: usize,
     participant: Option<writes::Participant>,
@@ -199,6 +257,8 @@ impl Supervisor {
             Scope {
                 executing: 0,
                 participant: None,
+                control_mask: Default::default(),
+                extension: false,
                 owner_kind: "root",
                 directories: bind_directories(&reads, &writes)?,
                 info: ScopeInfo {
@@ -549,7 +609,33 @@ impl Supervisor {
         }
         let limits = narrow(&parent.info.limits, &request.limits)?;
         let scope_id = handle(&self.epoch, "scope");
+        let mut mask = parent.control_mask.clone();
+        let mut extension = parent.extension;
+        let role = match role {
+            Some(ScopeParticipation::Extension {
+                hook_task_scope_id,
+                control_roots,
+                plugin_dirs,
+            }) => {
+                if extension
+                    || control_roots.is_empty()
+                    || request.owner.plugin_instance_id.is_none()
+                {
+                    return Err(invalid("invalid extension scope"));
+                }
+                mask = control_mask(control_roots, plugin_dirs, &reads)?;
+                extension = true;
+                hook_task_scope_id.map(|task_scope_id| ScopeParticipation::Hook { task_scope_id })
+            }
+            Some(hook @ ScopeParticipation::Hook { .. }) if !extension => {
+                mask = control_mask(Vec::new(), Vec::new(), &reads)?;
+                extension = true;
+                Some(hook)
+            }
+            other => other,
+        };
         let participant = match role {
+            Some(ScopeParticipation::Extension { .. }) => unreachable!(),
             None => parent.participant.clone(),
             Some(ScopeParticipation::Task {
                 admission_window_ms,
@@ -600,7 +686,11 @@ impl Supervisor {
         };
         let directories = bind_directories(&reads, &writes)?;
         self.backend.check_scope(
-            self.scope_access(&reads, &writes, info.network),
+            if extension {
+                ScopeAccess::Restricted
+            } else {
+                self.scope_access(&reads, &writes, info.network)
+            },
             !self.config.read_only_paths.is_empty(),
         )?;
         state.scopes.insert(
@@ -608,6 +698,8 @@ impl Supervisor {
             Scope {
                 executing: 0,
                 participant,
+                control_mask: mask,
+                extension,
                 owner_kind: if info.owner.plugin_instance_id.is_some() {
                     "plugin"
                 } else {
@@ -700,7 +792,13 @@ impl Supervisor {
             return Ok(existing);
         }
         self.admit_operation(state)?;
-        validate_process(request)?;
+        validate_process(
+            request,
+            state
+                .scopes
+                .get(&request.scope_id)
+                .is_some_and(|scope| scope.extension && scope.participant.is_none()),
+        )?;
         ensure_active(state.scopes.get(&request.scope_id).ok_or_else(not_found)?)?;
         let result = self.register_process(state, request, helper, digest, wait_for_capacity);
         // 显式排队入口已经受理，准入阶段确定的拒绝也必须按原键留存。
@@ -782,7 +880,11 @@ impl Supervisor {
         let trusted_executable = helper
             .map(|helper| helper.executable.clone())
             .or_else(|| task_program.clone());
-        let scope_access = self.scope_access(&scope.reads, &scope.writes, scope.info.network);
+        let scope_access = if scope.extension {
+            ScopeAccess::Restricted
+        } else {
+            self.scope_access(&scope.reads, &scope.writes, scope.info.network)
+        };
         let mut execution = Execution {
             process_id: handle(&self.epoch, "process"),
             argv: request.argv.clone(),
@@ -792,6 +894,7 @@ impl Supervisor {
             write_roots: scope.writes.clone(),
             read_only_paths: self.config.read_only_paths.clone(),
             scope_access,
+            control_mask: scope.control_mask.clone(),
             trusted_executable,
             builtin_executables: self.config.file_helper.iter().cloned().collect(),
             toolchain_roots: self.config.toolchain_roots.clone(),
@@ -819,7 +922,8 @@ impl Supervisor {
         if helper.is_some_and(|helper| !helper.writes) {
             execution.write_roots.clear();
         }
-        let unrestricted_environment = self.config.full_access
+        let unrestricted_environment = !scope.extension
+            && self.config.full_access
             && execution.read_only_paths.is_empty()
             && execution
                 .write_roots
@@ -1665,7 +1769,7 @@ fn release_process(state: &mut Registry, process_id: &str) {
     close_empty_scopes(state);
     schedule_waiters(state);
 }
-fn validate_process(request: &StartProcess) -> Result<()> {
+fn validate_process(request: &StartProcess, extension_env: bool) -> Result<()> {
     if request.limits.max_processes.is_some() {
         return Err(Error::new(
             ErrorCode::Unsupported,
@@ -1680,27 +1784,29 @@ fn validate_process(request: &StartProcess) -> Result<()> {
         return Err(invalid("argv must contain 1..256 arguments without NUL"));
     }
     for (key, value) in &request.env {
-        if ![
-            "PATH",
-            "LANG",
-            "LC_ALL",
-            "TERM",
-            "CI",
-            "RUST_BACKTRACE",
-            "TMPDIR",
-            "PYTHONDONTWRITEBYTECODE",
-            "PLUGIN_ROOT",
-            "PLUGIN_DATA",
-            "CLAUDE_PLUGIN_ROOT",
-            "CLAUDE_PLUGIN_DATA",
-        ]
-        .contains(&key.as_str())
+        if !extension_env
+            && ![
+                "PATH",
+                "LANG",
+                "LC_ALL",
+                "TERM",
+                "CI",
+                "RUST_BACKTRACE",
+                "TMPDIR",
+                "PYTHONDONTWRITEBYTECODE",
+                "PLUGIN_ROOT",
+                "PLUGIN_DATA",
+                "CLAUDE_PLUGIN_ROOT",
+                "CLAUDE_PLUGIN_DATA",
+            ]
+            .contains(&key.as_str())
         {
             return Err(denied(
                 "environment variable is not in the deployment allowlist",
             ));
         }
-        if value.contains('\0') || value.len() > 4096 {
+        if key.is_empty() || key.contains(['=', '\0']) || value.contains('\0') || value.len() > 4096
+        {
             return Err(invalid("invalid environment value"));
         }
     }
