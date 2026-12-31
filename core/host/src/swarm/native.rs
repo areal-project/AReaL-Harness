@@ -213,6 +213,7 @@ impl Bus {
                 "UPDATE swarm_members SET thread_id=? WHERE swarm_id=? AND member_id=?",
                 params![thread,id,name],
             )?;
+            host.changed();
             self.store.require_open(id)?;
             self.bind(host,id,name).await?;
             let brief = format!("You are {name} ({}). {}",text(p,"role")?,text(p,"brief")?);

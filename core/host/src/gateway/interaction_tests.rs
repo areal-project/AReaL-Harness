@@ -151,6 +151,12 @@ impl Fixture {
         Self::with_write_hook(None).await
     }
     async fn with_write_hook(hook: Option<std::sync::Arc<dyn Fn() + Send + Sync>>) -> Self {
+        Self::with_core(hook, None).await
+    }
+    async fn with_core(
+        hook: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+        blob_http: Option<mpsc::UnboundedSender<tokio::net::TcpStream>>,
+    ) -> Self {
         let root = tempfile::tempdir().unwrap();
         let mut host = crate::server::schedules::tests::fixture(root.path());
         Rc::get_mut(&mut host.registry).unwrap().vault =
@@ -224,8 +230,14 @@ impl Fixture {
         let (incoming, calls) = mpsc::unbounded_channel();
         let server = tokio::task::spawn_local(async move {
             let mut connections = tokio::task::JoinSet::new();
+            let mut connected = false;
             loop {
                 let (stream, _) = listener.accept().await.unwrap();
+                if connected && let Some(http) = &blob_http {
+                    http.send(stream).unwrap();
+                    continue;
+                }
+                connected = true;
                 let incoming = incoming.clone();
                 connections.spawn_local(async move {
                     let socket = tokio_tungstenite::accept_hdr_async(stream,
@@ -4491,4 +4503,104 @@ async fn check_swarm_frames() {
             assert_eq!(frame["state"], "waiting");
         }
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn shell_swarm_members_are_hidden_from_navigation_but_open_directly() -> Result<()> {
+    Box::pin(tokio::task::LocalSet::new().run_until(check_swarm_navigation())).await
+}
+
+async fn check_swarm_navigation() -> Result<()> {
+    use crate::server::shell_subscription;
+    let mut f = Fixture::new().await;
+    let host = f.host.clone();
+    let gate = host.slots.borrow()["project"].gate.clone();
+    let _guard = gate.write().await;
+    let binding = Host::service_id(&host.slots.borrow()["project"].registration);
+    let db = crate::host_db::domain(&host.home.join("host"), "swarm")?;
+    db.execute("INSERT INTO swarms(swarm_id,logical_project_id,store_binding,parent_thread_id,title,status,host_generation,created_at_ms,updated_at_ms) VALUES('group','project',?,'parent','Group','open','generation',1,1)",[&binding])?;
+    let insert = |thread: &str, role: &str, project: &str, key: &str| {
+        db.execute(
+            "INSERT INTO swarm_members(swarm_id,member_id,role,logical_project_id,execution_project_id,store_binding,thread_id,workspace_mode,context_mode,read_only,state,created_at_ms,updated_at_ms) VALUES('group',?1,?2,'project',?3,?4,?1,'inherit','fresh',1,'working',1,1)",
+            [thread,role,project,key])
+    };
+    insert("parent", "coordinator", "project", &binding)?;
+    // A coordinator must stay visible even if it previously served as a worker.
+    insert("retired", "analyst", "project", &binding)?;
+    db.execute(
+        "UPDATE swarm_members SET state='retired', thread_id='parent' WHERE member_id='retired'",
+        [],
+    )?;
+    insert("other-store", "analyst", "project", "stale")?;
+    insert("other-project", "analyst", "elsewhere", &binding)?;
+    let mut changes = host.changes.subscribe();
+    let worker = tokio::task::spawn_local(shell_subscription::run(host.clone()));
+    shell_subscription::Subscription::open(&host, "first").await?;
+    let items = [
+        "parent",
+        "thread",
+        "other-store",
+        "other-project",
+        "ordinary",
+    ]
+    .map(|id| json!({"id":id,"preview":"You are src-analyst (Analyst)"}));
+    f.call("areal/conversation/list")
+        .await
+        .reply(json!({"data":items}));
+    let overview = f.call("areal/work/overview").await;
+    changes.borrow_and_update();
+    overview.reply(json!({"data":[]}));
+    tokio::time::timeout(Duration::from_secs(3), changes.changed()).await??;
+    worker.abort();
+    let view = serde_json::to_value(host.read_models.shell(&host).await?)?;
+    assert_eq!(
+        view["projects"][0]["summaries"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    // The creation notification can precede persistence of the member's thread ID.
+    insert("thread", "analyst", "project", &binding)?;
+    let fresh = serde_json::to_value(host.read_models.shell(&host).await?)?;
+    let (_, cached) = shell_subscription::Subscription::open(&host, "next").await?;
+    for (state, view) in [("fresh", &fresh), ("cached", &cached["snapshot"])] {
+        let summaries = &view["projects"][0]["summaries"];
+        assert_eq!(summaries["state"], state);
+        let ids = summaries["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            ["parent", "other-store", "other-project", "ordinary"],
+            "{state}"
+        );
+    }
+    let mut session = f.session("a");
+    session.gui_read = true;
+    let opening = Fixture::dispatch(
+        session,
+        f.native_read_request(
+            "session.open",
+            json!({"threadId":"thread","view":"conversation"}),
+        ),
+    );
+    f.call("areal/capabilities")
+        .await
+        .reply(json!({"features":{"conversationObservation":true}}));
+    let observe = f.call("areal/thread/observe").await;
+    assert_eq!(observe.request["params"]["threadId"], "thread");
+    observe.reply(json!({"thread":{"id":"thread","turns":[]},"ownership":{"kind":"main"},"history":{"complete":true}}));
+    let (session, opened) = opening.await?;
+    let opened = opened?;
+    assert_eq!(opened["snapshot"]["thread"]["id"], "thread");
+    let reading=Fixture::dispatch(session,f.native_read_request("session.history",json!({"threadId":"thread","subscriptionId":opened["subscriptionId"],"view":"own","maxBytes":4096})));
+    let history = f.call("areal/conversation/history").await;
+    assert_eq!(history.request["params"]["threadId"], "thread");
+    history.reply(json!({"data":[],"complete":true}));
+    assert_eq!(reading.await?.1?["page"]["complete"], true);
+    Ok(())
 }

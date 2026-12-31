@@ -37,6 +37,7 @@ pub(super) struct ReadModels {
     #[cfg(test)]
     pub(super) read_started: tokio::sync::Notify,
     cached: RefCell<Option<(Value, ShellView)>>,
+    swarm_navigation: RefCell<shell::SwarmNavigation>,
     online: RefCell<BTreeMap<String, Online>>,
     pub(super) native_projects: RefCell<super::project_inputs::NativeProjects>,
     /// 按项目缓存 `inputs.json` 是否使用共享配置，由文件元数据印记保证写/改/删立即失效。
@@ -94,6 +95,31 @@ impl ReadModels {
     }
 
     async fn read(&self, host: &Host, fresh: bool) -> Result<ShellView> {
+        let mut view = self.unfiltered(host, fresh).await?;
+        // 仅过滤返回的导航副本，保留完整目录和资料库用于会话直达及恢复。
+        let slots = host.slots.borrow();
+        if self
+            .swarm_navigation
+            .borrow_mut()
+            .filter(&host.home, &mut view, |id| {
+                slots
+                    .get(id)
+                    .map(|slot| Host::service_id(&slot.registration))
+            })
+            .is_err()
+        {
+            crate::fault_events::record(
+                "swarmNavigationFailed",
+                "host.shell",
+                "domain",
+                "swarm",
+                false,
+            );
+        }
+        Ok(view)
+    }
+
+    async fn unfiltered(&self, host: &Host, fresh: bool) -> Result<ShellView> {
         #[cfg(test)]
         self.read_started.notify_one();
         let _guard = self.gate.lock().await;
