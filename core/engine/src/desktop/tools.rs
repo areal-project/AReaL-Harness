@@ -49,6 +49,7 @@ impl Engine {
     ) -> Result<Value> {
         let thread_id = cell.state.lock().await.thread.id.clone();
         match tool {
+            "scheduled_task_report_run" => self.report_scheduled_run(cell, turn_id, args).await,
             name if name.starts_with("scheduled_task_") => Ok(self
                 .scheduled_task_tool(cell, turn_id, call_id, tool, args)
                 .await),

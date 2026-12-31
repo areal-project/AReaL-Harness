@@ -84,6 +84,11 @@ pub(crate) fn definitions() -> Vec<ToolDefinition> {
     };
     vec![
         definition(
+            "scheduled_task_report_run",
+            "Stage the first outcome for the current check before goal_update. Use no_change for silent cursor updates, progress to send a summary, completed to send the final summary and pause. Summary max 4096 UTF-8 bytes and next_state max 16384 JSON bytes.",
+            json!({"type":"object","properties":{"outcome":{"enum":["no_change","progress","completed"]},"summary":{"type":"string","maxLength":4096},"next_state":{}},"required":["outcome","summary","next_state"],"additionalProperties":false}),
+        ),
+        definition(
             "scheduled_task_list",
             "List schedules created in this conversation (including deleted history), or pass taskId to refresh one task and its current revision before updating/controlling it. Execution requires Core and the schedule Host online.",
             json!({"type":"object","properties":{"taskId":{"type":"string"}},"additionalProperties":false}),
