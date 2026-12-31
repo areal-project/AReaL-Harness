@@ -38,6 +38,7 @@ pub enum DispatchState {
     Failed,
     Cancelled,
     ThreadBusy,
+    WindowClosed,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -59,6 +60,9 @@ struct Frozen {
     max_turns: u64,
     max_active_seconds: u64,
     token_budget: u64,
+    window_closes_at_s: Option<i64>,
+    #[serde(rename = "priorTrackingState")]
+    _prior_tracking_state: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -272,6 +276,14 @@ impl Engine {
             }
             if !engine.accepting_work() {
                 return Err(Error::Closed);
+            }
+            if input
+                .window_closes_at_s
+                .is_some_and(|end| engine.schedule_now() >= end)
+            {
+                record.state = DispatchState::WindowClosed;
+                engine.save_dispatch(&record)?;
+                return Ok(record.state);
             }
             record.state = DispatchState::Accepted;
             engine.save_dispatch(&record)?;

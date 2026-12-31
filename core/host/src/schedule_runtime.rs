@@ -408,6 +408,9 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
     }
     let Some((task,project,binding,status,thread))=store.borrow().db.query_row("SELECT task_id,logical_project_id,execution_registration_id,status,bound_thread_id FROM active_runs JOIN scheduled_tasks USING(task_id) WHERE run_id=?",[run],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?))).optional()? else{return Ok(())};
     let fresh = matches!(status.as_str(), "pending" | "held");
+    if fresh && store.borrow_mut().expire_window(run, now())? {
+        return Ok(());
+    }
     let previous_exited;
     let mut global = None;
     let mut connection = None;
@@ -481,6 +484,9 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
                 return Ok(());
             }
             if !host.schedule_recovery_due(id, std::time::Instant::now())? {
+                return Ok(());
+            }
+            if fresh && store.borrow_mut().expire_window(run, now())? {
                 return Ok(());
             }
             let result = activate(host, id).await;
@@ -614,6 +620,7 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
         store.borrow().db.execute("INSERT INTO cleanup_refs(ref_id,task_id,run_id,registration_id,thread_id,eligible_after_ms,status) VALUES(?,?,?,?,?,?,'pending') ON CONFLICT(ref_id) DO NOTHING",params![run,task,run,binding,thread,now()+30*86400000])?;
     }
     let event = match state {
+        DispatchState::WindowClosed => Observation::WindowClosed,
         DispatchState::ThreadBusy if cancelled => return Ok(()),
         DispatchState::ThreadBusy => Observation::ThreadBusy,
         DispatchState::Running | DispatchState::Accepted if status == "running" || cancelled => {

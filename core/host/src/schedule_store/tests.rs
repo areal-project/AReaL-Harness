@@ -359,3 +359,30 @@ fn schedule_connection_requires_the_original_schema() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn pending_and_held_cannot_start_at_close() -> Result<()> {
+    for held in [false, true] {
+        let (_dir, mut s) = setup()?;
+        s.db.execute("UPDATE scheduled_tasks SET schedule_json=json_set(schedule_json,'$.rule.activeWindow',json(?))",[json!({"timeZone":"UTC","startLocalTime":"00:00","endLocalTime":"00:01"}).to_string()])?;
+        let id = s.claim("t", 10000, 10)?.unwrap();
+        assert_eq!(number(&s, "SELECT window_closes_at_s FROM active_runs"), 60);
+        if held {
+            let a = s.dispatch(&id, 11000)?.unwrap();
+            s.observe(&a, Observation::ThreadBusy, 12000)?;
+            assert_eq!(
+                number(&s, "SELECT hold_expires_at_ms FROM active_runs"),
+                60000
+            );
+        }
+        assert!(s.dispatch(&id, 60000)?.is_none());
+        assert_eq!(
+            number(
+                &s,
+                "SELECT count(*) FROM scheduled_task_runs WHERE status='missed' AND reason='windowClosed'"
+            ),
+            1
+        );
+    }
+    Ok(())
+}
