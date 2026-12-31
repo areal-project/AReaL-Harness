@@ -1,3 +1,4 @@
+import { swarmBrief } from "./composer/catalog";
 import { reviewCommentsFromContextParts } from "../diff/reviewComments";
 import type {
   ContentPart,
@@ -321,14 +322,16 @@ export function projectItem(item: TimelineItem, turnId: string) {
       return { ...part, text: [part.text, ...blocks].filter(Boolean).join("\n\n") };
     });
     const copyText = parts?.map((p) => p.text).filter(Boolean).join("\n") ?? text;
+    const brief = kind === "userMessage" ? swarmBrief(copyText) : undefined;
     return {
       kind,
       attachments: media,
-      copyText,
-      text:
+      swarm: Boolean(brief),
+      copyText: brief || copyText,
+      text: brief || (
         parts?.map((p) => p.text ?? p.name ?? p.type)
           .join("\n") ??
-        (text || item.media?.name || item.modality || kind),
+        (text || item.media?.name || item.modality || kind)),
     } as const;
   }
   if (kind === "reasoning") {

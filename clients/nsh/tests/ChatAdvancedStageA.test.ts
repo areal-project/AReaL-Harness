@@ -569,3 +569,21 @@ test("fork definite rejection surfaces safe Host error, clears pending lock, and
   expect(c.snapshot().forkError).toBe("INVALID_PARAMS");
   c.dispose();
 });
+
+test("selection quote expires on deselect or remount while attached references survive", () => {
+  const { c, mount } = setup("expire");
+  const select = () => c.select({ text: "quoted", startUtf16: 0, endUtf16: 6,
+    sourceSessionId: "thread", sourceRowId: "reply" }, "composer");
+  select();
+  expect(c.addReference()).toBe("added");
+  select();
+  expect(c.snapshot().quote?.part.text).toBe("quoted");
+  c.clearQuote();
+  expect(c.snapshot().quote).toBe(undefined);
+  select();
+  c.dispose();
+  const reopened = mount();
+  expect(reopened.snapshot().quote).toBe(undefined);
+  expect(reopened.snapshot().references.length).toBe(1);
+  reopened.dispose();
+});

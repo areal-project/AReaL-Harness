@@ -1,5 +1,5 @@
 import { ThreadIndex } from "../../../client-ts/src/session/navigation.ts";
-import { userBubbleStyle } from "./UserBubble";
+import { SwarmBadge, userBubbleStyle } from "./UserBubble";
 import type { ImageSize, LocalImage } from "../../../client-ts/src/composer-session/index.ts";
 import type { NormalizedScheduleTask } from "../../../client-ts/src/schedules/index.ts";
 import { expandInherited } from "../../../client-ts/src/history-projection/inherited.ts";
@@ -132,6 +132,7 @@ export type TranscriptAdvancedCallbacks = {
   providerName?: (id: string) => string | undefined;
   onInspectTrajectory: (turnId: string) => void;
   onSelectText: (selection: Selection) => void;
+  clearQuote: (rowKey?: string) => void;
   onRowsChange: (anchors: TranscriptAnchor[]) => void;
   onVisibleRowChange: (firstVisibleRow: number, atEnd: boolean) => void;
   onRetryInherited: () => void;
@@ -482,8 +483,16 @@ export function Transcript(props: {
   }
 
   function followTail() {
-    if (!disposed && !restoring && follow.shouldAutoFollow())
-      runProgrammaticScroll(() => list?.scrollToEnd({ animated: false }));
+    if (disposed || restoring || !list || !follow.shouldAutoFollow()) return;
+    // Wait for the measured row heights. Scrolling against estimates can move the tail upwards.
+    const node = list;
+    const generation = follow.interactionGeneration();
+    follow.expectScrollToEnd();
+    void node.measureScrollPosition().then(() => {
+      if (disposed || restoring || node !== list || !follow.shouldAutoFollow() ||
+          generation !== follow.interactionGeneration()) return;
+      node.scrollToEnd({ animated: false });
+    });
   }
 
   function search() {
@@ -742,6 +751,8 @@ export function Transcript(props: {
     untracked(() => {
       const nextGen = snapshot.generation ?? 0;
       if (nextGen !== lastGeneration || snapshot.threadId !== source().threadId) {
+        props.advanced?.clearQuote();
+        forgetShown(selectionOwner);
         deferredMarkdownCache.clear();
         lastGeneration = nextGen;
         toolStores.toolDetails.clear();
@@ -1180,6 +1191,19 @@ export function Transcript(props: {
         onScrollDragStart={() => {
           follow.onUserDragStart();
           bumpFollow();
+          const adv = props.advanced;
+          const quote = adv?.snapshot()?.quote;
+          if (adv && quote) {
+            const key = quote.part.sourceRowId;
+            const node = textViewRefs.get(key);
+            const clearIfCurrent = () => {
+              if (!disposed && adv.snapshot()?.quote === quote) adv.clearQuote(key);
+            };
+            if (!node) clearIfCurrent();
+            else void node.selectedText().then(text => {
+              if (!text.trim()) clearIfCurrent();
+            }, clearIfCurrent);
+          }
         }}
         onLoadMoreAtStart={() => void older()}
         onScroll={(e) => {
@@ -1555,6 +1579,7 @@ export function Transcript(props: {
                             testID={`deferred.loaded.${r.key}`}
                             style={userBubbleStyle(palette.userBubble)}
                           >
+                            {loadedView.swarm ? <SwarmBadge itemId={r.itemId} /> : null}
                             {hasText ? promptText(loadedView.copyText) : null}
                             {loadedView.attachments.length > 0 ? (
                               <AttachmentPreviewList
@@ -1619,16 +1644,11 @@ export function Transcript(props: {
                             }}
                             onLinkPress={(event) => handleStreamLinkPress(event.url)}
                           />
-                          <View
-                            style={{
-                              flexDirection: "row",
-                              alignItems: "center",
-                              gap: 4,
-                              paddingTop: 2,
-                            }}
-                          >
-                            {() => messageCopyButton(r.key, () => void handleCopyText(r.key, loadedView.text))}
-                          </View>
+                          {r.isTurnCompleted && r.isFinalAssistantInTurn ? (
+                            <View class="flex-row items-center gap-1 pt-0.5">
+                              {() => messageCopyButton(r.key, () => void handleCopyText(r.key, loadedView.text))}
+                            </View>
+                          ) : null}
                         </View>
                       );
                     }
@@ -1784,7 +1804,7 @@ export function Transcript(props: {
                       threadId: chat.threadId,
                     }),
                   );
-                  const swarmWake = parseSwarmWakeEvent(view.copyText, {
+                  const swarmWake = !view.swarm && parseSwarmWakeEvent(view.copyText, {
                     isSwarmThread,
                     hasAttachments: view.attachments.length > 0,
                     isOptimistic: r.turnId === props.optimisticId?.(),
@@ -1830,6 +1850,7 @@ export function Transcript(props: {
                         testID={attachmentMatch ? "chat.match" : r.turnId === props.optimisticId?.() ? "chat.user.bubble.optimistic" : `chat.user.bubble.${r.itemId}`}
                         style={userBubbleStyle(attachmentMatch ? palette.accent : palette.userBubble)}
                       >
+                        {view.swarm ? <SwarmBadge itemId={r.itemId} /> : null}
                         {hasText ? promptText(view.copyText, textMatches, attachmentMatch ? null : currentIndex) : null}
 
                         {view.attachments.length > 0 ? (
@@ -1918,7 +1939,6 @@ export function Transcript(props: {
                 }
 
                 if (view.kind === "agentMessage") {
-                  if (row().text.trim().length === 0) return null;
                   const adv = props.advanced;
                   const durationLabel = formatDurationMs(
                     r.turn?.durationMs ??
@@ -1946,13 +1966,13 @@ export function Transcript(props: {
                         renderImage={renderMarkdownImage}
                         onSelectionChange={(event) => {
                           const selected = event.text ?? "";
-                          if (selected.trim()) {
-                            selectShown(selectionOwner, selected, () => selected);
-                          } else {
+                          if (!selected.trim()) {
                             forgetShown(selectionOwner);
+                            adv?.clearQuote(r.key);
+                            return;
                           }
+                          selectShown(selectionOwner, selected, () => selected);
                           if (!adv || event.dragging) return;
-                          if (!selected.trim()) return;
                           const fullText = row().searchableText();
                           const start =
                             typeof event.start === "number" && event.start >= 0
@@ -1974,7 +1994,7 @@ export function Transcript(props: {
                         }}
                         onLinkPress={(event) => handleStreamLinkPress(event.url)}
                       />
-                      <View
+                      {r.isTurnCompleted && r.isFinalAssistantInTurn ? <View
                         testID={`chat.assistantFooter.${r.key}`}
                         style={{
                           flexDirection: "row",
@@ -2041,7 +2061,7 @@ export function Transcript(props: {
                             />
                           </>
                         ) : null}
-                      </View>
+                      </View> : null}
                     </View>
                   );
                 }
@@ -2121,7 +2141,7 @@ export function Transcript(props: {
         const label = incoming ? tr("New messages") : tr("Jump to bottom");
         const button = follow.jumpToBottomButton(() => {
           unread.set(false);
-          runProgrammaticScroll(() => list?.scrollToEnd({ animated: false }));
+          followTail();
           props.advanced?.onVisibleRowChange(source().length - 1, true);
           bumpFollow();
         });

@@ -393,7 +393,9 @@ test("foreign history, unsafe blob, invalid range and failed reviews propagate e
 });
 test("jump to bottom clears the held reading position and restores follow", () => {
   const follow = new ReadingFollowController();
+  follow.onScroll({ contentHeight: 900, viewportHeight: 600, offsetY: 300, isProgrammatic: true });
   follow.onUserDragStart();
+  follow.onScroll({ contentHeight: 900, viewportHeight: 600, offsetY: 200, isProgrammatic: false });
   let jumps = 0;
   const button = follow.jumpToBottomButton(() => jumps++);
   expect(button.visible).toBe(true);
@@ -1002,4 +1004,35 @@ test("approval denial needs no detail token and retains the original UNKNOWN loc
     }]);
     expect(controller.snapshot().submission?.kind).toBe("unknown");
   }
+});
+
+test("non-scrollable drag and bounce never detach follow or show jump", () => {
+  const follow = new ReadingFollowController();
+  for (const offsetY of [0, -400, 0]) {
+    follow.onScroll({ contentHeight: 300, viewportHeight: 600, offsetY, isProgrammatic: false });
+    follow.onUserDragStart();
+    expect(follow.jumpToBottomButton(() => {}).visible).toBe(false);
+    expect(follow.shouldAutoFollow()).toBe(true);
+  }
+});
+
+test("streaming growth and async settle preserve follow until a real upward scroll", () => {
+  const follow = new ReadingFollowController();
+  const scroll = (contentHeight: number, offsetY: number) =>
+    follow.onScroll({ contentHeight, viewportHeight: 600, offsetY, isProgrammatic: false });
+  const visible = () => follow.jumpToBottomButton(() => {}).visible;
+  for (const [height, y] of [[900, 300], [980, 300], [980, 300], [980, 345], [980, 380]]) {
+    scroll(height, y);
+    expect(visible()).toBe(false);
+    expect(follow.shouldAutoFollow()).toBe(true);
+  }
+  follow.expectScrollToEnd();
+  scroll(1020, 350);
+  expect(visible()).toBe(true);
+  expect(follow.shouldAutoFollow()).toBe(false);
+  scroll(1140, 350);
+  expect(visible()).toBe(true);
+  scroll(400, 0);
+  expect(visible()).toBe(false);
+  expect(follow.shouldAutoFollow()).toBe(true);
 });

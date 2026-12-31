@@ -494,7 +494,19 @@ export class ReadingFollowController {
   private userHolding = false;
   private interactionSeq = 0;
   private lastOffsetY: number | undefined;
+  private lastContentHeight = 0;
+  private lastViewportHeight = 0;
+  private lastDistanceFromEnd = 0;
+  private awaitingEnd = false;
   private stableAnchor: StampedAnchor | null = null;
+
+  isScrollable(): boolean {
+    return this.lastContentHeight > this.lastViewportHeight + BOTTOM_STICK_THRESHOLD_PT;
+  }
+
+  expectScrollToEnd(): void {
+    this.awaitingEnd = true;
+  }
 
   isAtEnd(): boolean {
     return this.atEnd;
@@ -531,7 +543,8 @@ export class ReadingFollowController {
 
   jumpToBottomButton(scrollToEnd: () => void) {
     return {
-      visible: !this.shouldAutoFollow(),
+      visible: !this.shouldAutoFollow() && this.isScrollable() &&
+        this.lastDistanceFromEnd > BOTTOM_STICK_THRESHOLD_PT,
       onPress: () => {
         this.interactionSeq++;
         this.invalidateStableAnchor();
@@ -542,15 +555,16 @@ export class ReadingFollowController {
   }
 
   setRestoredAtEnd(atEnd: boolean): void {
+    this.awaitingEnd = false;
     this.atEnd = atEnd;
     this.userHolding = !atEnd;
   }
 
   onUserDragStart(): void {
     this.interactionSeq += 1;
-    this.userHolding = true;
-    this.atEnd = false;
     this.stableAnchor = null;
+    // A drag before the first measurement must still cancel a pending restore.
+    this.setRestoredAtEnd(this.lastOffsetY !== undefined && !this.isScrollable());
   }
 
   onScroll(event: {
@@ -560,12 +574,27 @@ export class ReadingFollowController {
     isProgrammatic: boolean;
   }): void {
     const distanceFromEnd = Math.max(0, event.contentHeight - event.offsetY - event.viewportHeight);
+    const previousY = this.lastOffsetY;
+    const grew = previousY !== undefined && event.contentHeight > this.lastContentHeight;
+    const movedUp = previousY !== undefined && event.offsetY < previousY - (grew ? 0.5 : 0);
+    this.lastOffsetY = event.offsetY;
+    this.lastContentHeight = event.contentHeight;
+    this.lastViewportHeight = event.viewportHeight;
+    this.lastDistanceFromEnd = distanceFromEnd;
+    if (!this.isScrollable()) {
+      this.setRestoredAtEnd(true);
+      return;
+    }
+    // Native layout can report the new height, the old offset, then several settle frames.
+    // Only accept motion towards the end. A wheel up or a drag always takes ownership.
+    if (this.shouldAutoFollow() && !movedUp && (grew || this.awaitingEnd)) {
+      this.awaitingEnd = distanceFromEnd > 0.5;
+      return;
+    }
+    this.awaitingEnd = false;
     if (!event.isProgrammatic) {
-      const movedUp = this.lastOffsetY !== undefined && event.offsetY < this.lastOffsetY;
-      const movedDown = this.lastOffsetY !== undefined && event.offsetY > this.lastOffsetY;
-      const offsetChanged =
-        this.lastOffsetY === undefined || Math.abs(event.offsetY - this.lastOffsetY) > 0.5;
-      if (offsetChanged || movedUp) {
+      const movedDown = previousY !== undefined && event.offsetY > previousY;
+      if (previousY === undefined || Math.abs(event.offsetY - previousY) > 0.5 || movedUp) {
         this.interactionSeq += 1;
         this.stableAnchor = null;
       }
@@ -578,7 +607,7 @@ export class ReadingFollowController {
         this.userHolding = true;
       } else if (distanceFromEnd <= BOTTOM_STICK_THRESHOLD_PT) {
         // 仅在向下返回贴底阈值（或初始未脱离底部）时恢复跟随，避免静止/近底上拖后被拉回底部。
-        if (movedDown || (this.lastOffsetY === undefined && !this.userHolding)) {
+        if (movedDown || (previousY === undefined && !this.userHolding)) {
           this.atEnd = true;
           this.userHolding = false;
         }
@@ -589,6 +618,5 @@ export class ReadingFollowController {
     } else if (distanceFromEnd <= BOTTOM_STICK_THRESHOLD_PT) {
       this.setRestoredAtEnd(true);
     }
-    this.lastOffsetY = event.offsetY;
   }
 }

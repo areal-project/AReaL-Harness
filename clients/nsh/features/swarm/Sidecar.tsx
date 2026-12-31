@@ -22,7 +22,7 @@ import {
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { iconClassFor } from "../../ui-kit/design";
 import { SurfaceButton } from "../../ui-kit/SurfacePrimitives";
-import { tr } from "../../shared/i18n";
+import { tr, uiLocale } from "../../shared/i18n";
 import { destination } from "../../../client-ts/src/swarm/index.ts";
 import type { SwarmMember, SwarmModel, SwarmSnapshot } from "../../../client-ts/generated/host-protocol.ts";
 import { Graph } from "./Graph";
@@ -243,13 +243,13 @@ function PlanTaskRow(props: { task: SwarmPlanTask }) {
     );
 }
 
-function PlanContent(props: { raw?: string }) {
+function PlanContent(props: { raw?: string; active: boolean }) {
     return () => {
         const parsed = parseSwarmPlanDisplay(props.raw);
         if (parsed.kind === "empty") {
             return (
                 <Text testID="swarm.plan.empty" class="text-xs text-muted-foreground">
-                    {tr("No plan yet")}
+                    {props.active ? (uiLocale() === "zh-CN" ? "正在规划…" : "Planning…") : tr("No plan yet")}
                 </Text>
             );
         }
@@ -397,7 +397,7 @@ function Overview(props: { swarm: DesktopSwarm }) {
                             </View>
                         </View>
                     ) : (
-                        <PlanContent raw={snap().plan} />
+                        <PlanContent raw={snap().plan} active={snap().status === "open" && swarmActiveCount(snap()) > 0} />
                     )
                 }
             </View>

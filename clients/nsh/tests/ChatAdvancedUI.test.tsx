@@ -385,3 +385,23 @@ test("all public Host workbench rejection reasons localize specifically in en an
   expect(localizedStatus("UNRECOGNIZED_FUTURE_CODE", "en")).toBe("Could not complete this operation.");
   expect(localizedStatus("UNRECOGNIZED_FUTURE_CODE", "zh-CN")).toBe("未能完成此操作。");
 });
+
+test("selection quote docks between transcript and composer and clears on deselect", async () => {
+  const app = await open("./visual/SwarmApp.tsx", {
+    platform: "macos", width: 1140, height: 1050, storage: { scene: "stream" },
+  });
+  const answer = "text:The test architecture includes unit and integration tests for each project.";
+  await app.waitFor(answer);
+  const top = app.layout("id:chat.list")!.y;
+  await app.wheel("id:chat.list", { y: -120 });
+  expect(app.count("id:chat.jumpToBottom")).toBe(0);
+  await app.drag(answer, { x: -110 });
+  await app.waitFor("id:chat.quote.bar");
+  const bar = app.layout("id:chat.quote.bar")!, list = app.layout("id:chat.list")!;
+  expect(list.y).toBe(top);
+  expect(bar.height > 0 && bar.height <= 48).toBe(true);
+  expect(bar.y >= list.y + list.height - 1).toBe(true);
+  expect(bar.y + bar.height <= app.layout("id:composer.card")!.y + 1).toBe(true);
+  await app.drag(answer, { x: 0 });
+  expect(app.count("id:chat.quote.bar")).toBe(0);
+});

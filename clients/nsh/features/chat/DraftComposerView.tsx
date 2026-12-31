@@ -1,4 +1,4 @@
-import { InlineImage, userBubbleStyle } from "./UserBubble";
+import { InlineImage, SwarmBadge, userBubbleStyle } from "./UserBubble";
 import { creationNotice, type FirstMessagePreview } from "../../../client-ts/src/composer-session/index.ts";
 import { ComposerQueueBar } from "./ComposerQueueBar";
 import { RichComposer, type ComposerRef } from "./RichComposer";
@@ -53,6 +53,7 @@ import {
   permissionMenu,
   triggerAt,
   swarmBrief,
+  swarmMessage,
   type Candidate,
   type Catalog,
   type Effort,
@@ -110,11 +111,13 @@ export type DraftComposerViewProps = {
 };
 
 export function FirstMessageBubble(props: { preview: FirstMessagePreview }) {
+  const brief = swarmBrief(props.preview.text);
   return (
     <View class="w-full gap-3 pt-5">
       <View class="flex-row justify-end">
         <View testID="draft.preview" style={userBubbleStyle(surfacePalette(colorScheme()).userBubble)}>
-          {props.preview.text ? <Text style={{ color: surfacePalette(colorScheme()).text, fontSize: tokens.typography.body, lineHeight: 21, numberOfLines: 6 }}>{props.preview.text}</Text> : null}
+          {brief ? <SwarmBadge /> : null}
+          {props.preview.text ? <Text style={{ color: surfacePalette(colorScheme()).text, fontSize: tokens.typography.body, lineHeight: 21, numberOfLines: 6 }}>{brief || props.preview.text}</Text> : null}
           {props.preview.images.map(image => <InlineImage image={image} />)}
           {props.preview.attachments.length ? (
             <Text style={{ color: surfacePalette(colorScheme()).muted, fontSize: tokens.typography.meta, numberOfLines: 2 }}>{props.preview.attachments.join(" · ")}</Text>
@@ -588,7 +591,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     // 绝不把 pastedBlocks 写回 ctrl.draft.text，保持块与正文独立，失败重试不二次拼入。
     if (chips().length > 0) {
       const brief = swarmBrief(ctrl.draft.text);
-      const textWithRefs = (brief === undefined ? "" : "/swarm ") + composeFinalMessageText(brief ?? ctrl.draft.text, [], chips());
+      const body = composeFinalMessageText(brief ?? ctrl.draft.text, [], chips());
+      const textWithRefs = brief === undefined ? body : swarmMessage(body);
       if (textWithRefs !== ctrl.draft.text) {
         ctrl.change({ text: textWithRefs });
       }

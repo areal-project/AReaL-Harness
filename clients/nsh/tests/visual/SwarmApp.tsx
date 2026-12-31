@@ -107,6 +107,11 @@ const REAL_MODEL_JSON_PLAN = JSON.stringify({
 });
 
 function prepare(scene: string | null) {
+    if (scene === "planning" || scene === "idle") {
+        snapshot.plan = "";
+        snapshot.openAsks = [];
+        snapshot.members[0].state = scene === "planning" ? "working" : "waiting";
+    }
     if (scene === "no-post") postAllowed = false;
     if (scene === "polish") {
         snapshot.title = "Swarm";
@@ -190,6 +195,28 @@ host.openThread = async (...args) => {
     if (args[1] === "thread-new-swarm" && activeScene === "stale" && staleOpens++ === 0)
         throw Object.assign(Error("Project serviceGeneration mismatch"), { code: "STALE_SERVICE_GENERATION" });
     const result = await open(...args);
+    if (activeScene === "stream" && args[1] === "thread-chrome") {
+        const thread = result.snapshot.thread as { turns: unknown[]; desktop: unknown };
+        host.workbenchRead = async <T,>(method: string) => {
+            if (method === "desktop.command") return thread.desktop as T;
+            if (method === "feedback.read") return { enabled: true, connected: true, opted_in: true } as T;
+            return {} as T;
+        };
+        thread.turns = ["completed", "inProgress"].map((status) => ({
+            id: status, status,
+            ...(status === "completed" ? { durationMs: 2400 } : {}),
+            items: [
+                { id: "u-" + status, type: "userMessage", text: "/swarm 调研一下目前的测试架构。" },
+                { id: "intro-" + status, type: "agentMessage", text: "I will check the test architecture and report what I find in the project." },
+                ...[1, 2].flatMap(i => [
+                    { id: "t" + i, type: "dynamicToolCall", tool: "fs_read", status: "completed", arguments: { path: i + ".ts" }, text: "" },
+                    { id: "shell" + i, type: "agentMessage", text: "   " },
+                ]),
+                ...(status === "completed" ? [{ id: "answer", type: "agentMessage", text: "The test architecture includes unit and integration tests for each project." }] : []),
+                { id: "empty", type: "agentMessage", text: "" },
+            ],
+        }));
+    }
     if (activeScene === "non-swarm-wake" && args[1] === "thread-chrome") {
         const thread = result.snapshot.thread as { turns: unknown[] };
         thread.turns = [
@@ -329,7 +356,7 @@ host.sendTurn = async (request) => {
     return baseSendTurn(request);
 };
 host.composerSend = async (identity, commandId, params) => {
-    if (!opened || identity.threadId !== target.threadId || params.text !== "Check both routes")
+    if (!opened || identity.threadId !== target.threadId || params.text !== "/swarm Check both routes")
         throw Error("Unexpected coordinator send");
     push({ event: "swarm.updated", subscriptionId: "test", hostGeneration: "gen-prod-1", swarmId: "audit",
         eventSeq: ++eventSeq, status: "open", metaRevision: 3, plan: ++sent === 1 ? "Coordinator received the brief" : "Coordinator received a second brief" });
