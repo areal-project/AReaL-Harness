@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createPublicKey } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -31,19 +31,31 @@ function sharedTargetDir(env) {
   return resolve(root, env.CARGO_TARGET_DIR?.trim() || defaultCoreTargetDir(env));
 }
 
-export function coreBuildEnv(env, targetDir) {
-  // Both local-cargo.py and stageBrowser resolve "cargo" from PATH. The huacnlee
-  // fork ignores both directory overrides, so select the checkout's rustup toolchain.
-  const cargo = execFileSync("rustup", ["which", "cargo"], {
+function cargoPath(env) {
+  // Both local-cargo.py and stageBrowser use PATH. The huacnlee fork ignores
+  // both directory overrides, but standalone stock Cargo needs no rustup.
+  const options = {
     cwd: root,
-    env,
+    env: { ...env, PATH: env.PATH || process.env.PATH },
     encoding: "utf8",
-  }).trim();
-  fs.accessSync(cargo, fs.constants.X_OK);
+  };
+  function stock(command) {
+    const { status, stdout } = spawnSync(command, ["--version"], options);
+    return status === 0 && /^cargo \d/.test(stdout) && !stdout.includes("huacnlee");
+  }
+  if (stock("cargo")) return options.env.PATH;
+  const cargo = execFileSync("rustup", ["which", "cargo"], options).trim();
+  assert(stock(cargo), "stock Cargo required for isolated packaging");
+  return env.PATH ? dirname(cargo) + delimiter + env.PATH : dirname(cargo);
+}
+
+export function coreBuildEnv(env, targetDir) {
   return {
     ...env,
-    PATH: dirname(cargo) + delimiter + env.PATH,
-    CARGO_BUILD_BUILD_DIR: resolve(root, env.CARGO_BUILD_BUILD_DIR?.trim() || sharedTargetDir(env)),
+    PATH: cargoPath(env),
+    // Cargo checks relative dep-info by mtime. Keep fingerprints local to this
+    // checkout and leave cross-worktree reuse to local-cargo.py's sccache.
+    CARGO_BUILD_BUILD_DIR: resolve(root, env.CARGO_BUILD_BUILD_DIR?.trim() || "target"),
     CARGO_TARGET_DIR: targetDir,
     CARGO_PROFILE_RELEASE_LOCAL_STRIP: env.CARGO_PROFILE_RELEASE_LOCAL_STRIP ?? "none",
     CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP:
@@ -109,7 +121,7 @@ export async function buildResources({
     const prebuilt = env.AREAL_PREBUILT_CORE === "1";
     let packageTargetDir = sharedTarget;
     if (!prebuilt) {
-      // Only intermediates are shared. Ordinary Cargo writers do not take our pack lock.
+      // Ordinary Cargo writers do not take our pack lock.
       packageTargetDir = fs.mkdtempSync(join(fs.realpathSync(stage), "core-target-"));
     } else if (!env.CARGO_TARGET_DIR?.trim()) {
       const localTarget = join(root, "target");

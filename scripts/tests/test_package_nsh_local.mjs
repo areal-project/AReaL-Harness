@@ -230,6 +230,7 @@ test("source bytes invalidate only dependent layers", (t) => {
     "schemas/demo.json",
     "core/host/assets/builtin-skills/demo.md",
     "scripts/macos-signing-paths.mjs",
+    "scripts/nsh-pack-resources.mjs",
     "scripts/browser-runtime.mts",
     "scripts/support/script-ajv.mjs",
   ];
@@ -254,6 +255,7 @@ test("source bytes invalidate only dependent layers", (t) => {
     core,
     core,
     [...core, ...browser],
+    core,
     browser,
     browser,
   ];
@@ -565,15 +567,13 @@ test("an ordinary Cargo writer during package pre-hashing cannot replace a Core 
   fs.mkdirSync(stage);
   const shared = join(cwd, "cargo-home/targets");
   const out = join(cwd, "out-core");
-  put("path-first/cargo", "#!/bin/sh\nexit 97\n");
   const env = {
     ...process.env,
-    PATH: join(cwd, "path-first") + ":" + process.env.PATH,
     CARGO_HOME: join(cwd, "cargo-home"),
     AREAL_BUILD_LOCK_PREFIX: join(cwd, "build-lock"),
   };
   delete env.CARGO_TARGET_DIR;
-  delete env.CARGO_BUILD_BUILD_DIR;
+  env.CARGO_BUILD_BUILD_DIR = join(cwd, "A/target");
   delete env.AREAL_PREBUILT_CORE;
   delete env.AREAL_BROWSER_RUNTIME_DIR;
   delete env.AREAL_BROWSER_RUNTIME_PIN;
@@ -650,7 +650,164 @@ package.main()
   assert.equal(sha(join(out, "libexec/areal/areal-runtime-fs")), built);
 });
 
-test("fast-pack shares intermediates and isolates release-local outputs with AMFI STRIP=none", async (t) => {
+test("older main packages its own same-version CLI and helper before and after removing feat", async (t) => {
+  const { cwd, put } = fixture(t);
+  const main = join(cwd, "main"),
+    feat = join(cwd, "feat");
+  const env = {
+    ...process.env,
+    CARGO_HOME: join(cwd, "cargo-home"),
+    CARGO_NET_OFFLINE: "true",
+    AREAL_BUILD_LOCK_PREFIX: join(cwd, "build-lock"),
+  };
+  for (const name of [
+    "CARGO_TARGET_DIR",
+    "CARGO_BUILD_BUILD_DIR",
+    "AREAL_PREBUILT_CORE",
+    "AREAL_BROWSER_RUNTIME_DIR",
+    "AREAL_BROWSER_RUNTIME_PIN",
+  ])
+    delete env[name];
+  const git = (dir, ...args) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.email=test@example.org",
+        "-c",
+        "user.name=Test",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      { cwd: dir, encoding: "utf8", stdio: "pipe" },
+    ).trim();
+  put("main/.gitignore", "/target/\n__pycache__/\n");
+  for (const file of [
+    "scripts/nsh-pack-resources.mjs",
+    "scripts/package.py",
+    "rust-toolchain.toml",
+    "LICENSE",
+  ])
+    put("main/" + file, fs.readFileSync(join(root, file)));
+  for (const file of ["browser-runtime.mts", "nsh-local-cache.mjs", "package-nsh-local.mjs"])
+    fs.symlinkSync(join(root, "scripts", file), join(main, "scripts", file));
+  put("main/schemas/areal-core-v1.json", '{"apiVersion":"test"}');
+  put("main/core/engine/src/store.rs", "pub(crate) const STATE_VERSION: u32 = 42;\n");
+  put(
+    "main/Cargo.toml",
+    '[workspace]\nmembers=["cli","runtime","fs"]\nresolver="2"\n[profile.release-local]\ninherits="release"\n',
+  );
+  for (const [dir, name] of [
+    ["cli", "areal-cli"],
+    ["runtime", "areal-runtime"],
+    ["fs", "areal-runtime-fs"],
+  ]) {
+    put(
+      "main/" + dir + "/Cargo.toml",
+      '[package]\nname="' +
+        name +
+        '"\nversion="0.1.0"\nedition="2021"\n' +
+        (dir === "cli" ? '[[bin]]\nname="areal"\npath="src/main.rs"\n' : ""),
+    );
+  }
+  // The CLI tracks an absolute input, whereas the plain helper uses Cargo's relative dep-info.
+  put(
+    "main/cli/build.rs",
+    `fn main() {
+    println!("cargo:rerun-if-changed={}/fs/src/main.rs", std::env::current_dir().unwrap().parent().unwrap().display());
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(out.join("info"), std::env::var("FIXTURE_INFO").unwrap()).unwrap();
+}`,
+  );
+  put(
+    "main/cli/src/main.rs",
+    'fn main() { println!("{}", include_str!(concat!(env!("OUT_DIR"), "/info"))); }',
+  );
+  put("main/runtime/src/main.rs", "fn main() {}");
+  put("main/fs/src/main.rs", 'fn main() { println!("helper MAIN"); }');
+  execFileSync("cargo", ["generate-lockfile", "--offline"], {
+    cwd: main,
+    env: coreBuildEnv(env, join(cwd, "lockfile")),
+  });
+  git(main, "init", "-b", "main");
+  git(main, "add", ".");
+  git(main, "commit", "-m", "main");
+  git(main, "worktree", "add", "-b", "feat", feat);
+  put("feat/fs/src/main.rs", 'fn main() { println!("helper FEAT"); }');
+  git(feat, "commit", "-am", "feat");
+  const now = Date.now() / 1000;
+  for (const [dir, age] of [
+    [main, 100],
+    [feat, 10],
+  ])
+    for (const file of git(dir, "ls-files")
+      .split("\n")
+      .filter((f) => f.endsWith(".rs")))
+      fs.utimesSync(join(dir, file), now - age, now - age);
+
+  async function pack(dir, label) {
+    const { buildResources } = await import(join(dir, "scripts/nsh-pack-resources.mjs"));
+    const stage = fs.mkdtempSync(join(cwd, "stage-")),
+      out = join(stage, "core");
+    const info = {
+      apiVersion: "test",
+      stateVersion: 42,
+      workingTree: "false",
+      sourceRevision: git(dir, "rev-parse", "HEAD"),
+      inputHash: coreSourceInputHash(dir, env),
+    };
+    await buildResources({
+      env: { ...env, FIXTURE_INFO: JSON.stringify(info) },
+      stage,
+      args: { "skip-browser": true },
+      options: {},
+      materialize: (_, build) => build(out),
+      run(runEnv, cmd, script, ...args) {
+        const options = { cwd: dir, env: runEnv, stdio: "pipe" };
+        if (script === "scripts/prepare-runtime-shell.py") return;
+        if (script === "scripts/local-cargo.py")
+          return execFileSync(cmd, [join(root, script), ...args], options);
+        assert.equal(script, "scripts/package.py");
+        const source = join(runEnv.CARGO_TARGET_DIR, "release-local");
+        fs.copyFileSync(join(source, "areal-runtime"), join(source, "areal-runtime-reaper"));
+        execFileSync(
+          cmd,
+          [
+            "-c",
+            'import sys; sys.path.insert(0,"scripts"); import package; package.platform.system=lambda:"Linux"; package.platform.machine=lambda:"x86_64"; package.main()',
+            ...args,
+          ],
+          options,
+        );
+      },
+    });
+    const run = (file) =>
+      execFileSync(join(out, file), ["build-info"], { encoding: "utf8" }).trim();
+    assert.deepEqual(JSON.parse(run("bin/areal")), info);
+    assert.equal(run("libexec/areal/areal-runtime-fs"), "helper " + label);
+  }
+  await pack(feat, "FEAT");
+  await t.test("while feat exists", () => pack(main, "MAIN"));
+  git(main, "worktree", "remove", "feat");
+  await t.test("after feat is removed", () => pack(main, "MAIN"));
+});
+
+test("Core selects stock Cargo with or without rustup and handles a missing PATH", (t) => {
+  const { cwd, put } = fixture(t);
+  const standalone = dirname(put("standalone/cargo", "#!/bin/sh\necho 'cargo 1.100.0'\n"));
+  const target = join(cwd, "target");
+  assert.equal(coreBuildEnv({ PATH: standalone }, target).PATH, standalone);
+  const bin = dirname(put("bin/rustup", '#!/bin/sh\necho "$STOCK"\n'));
+  const env = { PATH: bin, STOCK: join(standalone, "cargo") };
+  for (const probe of ["exit 97", "echo 'cargo 1.102.0 (huacnlee/cargo)'"]) {
+    put("bin/cargo", "#!/bin/sh\n" + probe + "\n");
+    assert.equal(coreBuildEnv(env, target).PATH, standalone + ":" + bin);
+  }
+  assert.doesNotMatch(coreBuildEnv({}, target).PATH, /(^|:)undefined(:|$)/);
+});
+
+test("fast-pack scopes intermediates per worktree and isolates release-local outputs with AMFI STRIP=none", async (t) => {
   assert.equal(FAST_PACK_CORE_PROFILE, "release-local");
   assert.equal(RESOURCES_CORE_PROFILE, "release-local");
 
@@ -677,7 +834,7 @@ test("fast-pack shares intermediates and isolates release-local outputs with AMF
     resolve(join(cwd, "cargo-home/targets")),
   );
 
-  // Share intermediates without mutating the caller or dropping sccache settings.
+  // Keep Cargo fingerprints local without mutating the caller or dropping sccache settings.
   const privateTarget = join(cwd, "private-target");
   const callerEnv = {
     PATH: process.env.PATH,
@@ -690,10 +847,10 @@ test("fast-pack shares intermediates and isolates release-local outputs with AMF
   const resolvedDefault = coreBuildEnv(callerEnv, privateTarget);
   assert.equal(callerEnv.CARGO_TARGET_DIR, undefined);
   assert.equal(resolvedDefault.CARGO_TARGET_DIR, privateTarget);
-  assert.equal(resolvedDefault.CARGO_BUILD_BUILD_DIR, resolve(join(cwd, "cargo-home/targets")));
-  assert.equal(
-    execFileSync("which", ["cargo"], { env: resolvedDefault, encoding: "utf8" }).trim(),
-    execFileSync("rustup", ["which", "cargo"], { cwd: root, encoding: "utf8" }).trim(),
+  assert.equal(resolvedDefault.CARGO_BUILD_BUILD_DIR, join(root, "target"));
+  assert.doesNotMatch(
+    execFileSync("cargo", ["--version"], { cwd: root, env: resolvedDefault, encoding: "utf8" }),
+    /huacnlee/,
   );
   assert.equal(resolvedDefault.RUSTC_WRAPPER, "/opt/homebrew/bin/sccache");
   assert.equal(resolvedDefault.SCCACHE_DIR, join(cwd, "sccache"));
@@ -708,7 +865,12 @@ test("fast-pack shares intermediates and isolates release-local outputs with AMF
     { ...callerEnv, CARGO_TARGET_DIR: explicitTarget },
     privateTarget,
   );
-  assert.equal(resolvedExplicit.CARGO_BUILD_BUILD_DIR, resolve(explicitTarget));
+  assert.equal(resolvedExplicit.CARGO_BUILD_BUILD_DIR, join(root, "target"));
+  assert.equal(
+    coreBuildEnv({ ...callerEnv, CARGO_BUILD_BUILD_DIR: explicitTarget }, privateTarget)
+      .CARGO_BUILD_BUILD_DIR,
+    explicitTarget,
+  );
   assert.equal(resolvedExplicit.CARGO_TARGET_DIR, privateTarget);
 
   // Hold the shared target lock while preparing, building and packaging one private generation.
@@ -761,7 +923,7 @@ test("fast-pack shares intermediates and isolates release-local outputs with AMF
   const expectedTarget = calls[1].runEnv.CARGO_TARGET_DIR;
   assert.equal(dirname(expectedTarget), fs.realpathSync(stage));
   for (const { runEnv } of calls) {
-    assert.equal(runEnv.CARGO_BUILD_BUILD_DIR, sharedTarget);
+    assert.equal(runEnv.CARGO_BUILD_BUILD_DIR, join(root, "target"));
     assert.equal(runEnv.CARGO_TARGET_DIR, expectedTarget);
   }
   assert.equal(calls[0].cmd, "python3");
@@ -844,6 +1006,7 @@ test("only bundled browser keys track worker dependencies, build settings and si
     "packages/browser-automation/package.json",
     "packages/browser-automation/src/worker.ts",
     "scripts/browser-jit.plist",
+    "scripts/nsh-pack-resources.mjs",
   ];
   for (const path of paths) put(path);
   for (const bundled of [false, true]) {

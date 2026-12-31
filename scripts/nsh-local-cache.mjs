@@ -87,6 +87,7 @@ export function layerKeys(root, paths, inputs) {
         "LICENSE",
         "Makefile",
         "scripts/package.py",
+        "scripts/nsh-pack-resources.mjs",
         "scripts/prepare-runtime-shell.py",
         "scripts/local-cargo.py",
         "scripts/verification.py",
@@ -115,9 +116,13 @@ export function layerKeys(root, paths, inputs) {
         "runtime/supervisor",
         ".cargo",
       ) ||
-        ["scripts/browser-jit.plist", "Cargo.lock", "Cargo.toml", "rust-toolchain.toml"].includes(
-          path,
-        ))
+        [
+          "scripts/browser-jit.plist",
+          "scripts/nsh-pack-resources.mjs",
+          "Cargo.lock",
+          "Cargo.toml",
+          "rust-toolchain.toml",
+        ].includes(path))
     )
       targets.push(browser);
     if (!targets.length) continue;
