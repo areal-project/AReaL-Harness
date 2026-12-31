@@ -4,7 +4,7 @@ import type { Accessor } from "./index";
 import type { AndroidDialogHostProps, AndroidNavPageHostProps, Bounds, ColorValue, CommonProps, ComponentHostProps, DialogHostProps, Edges, IOSDialogHostProps, IOSInputHostProps, IOSNavPageHostProps, IOSProps, ImageAsset, InputHostProps, InputRef, InputStyle, JSX, MacOSProps, Modifiers, NavPageHostProps, PasteEvent, Point, Size, StyleProp, TextStyle, ViewRef, ViewStyle, WindowsProps } from "./types";
 
 /** What an element is, for assistive technologies (`role`). */
-export type AccessibilityRole = "none" | "button" | "link" | "search" | "textbox" | "image" | "imagebutton" | "keyboardkey" | "text" | "adjustable" | "header" | "summary" | "alert" | "status" | "checkbox" | "combobox" | "menu" | "menubar" | "menuitem" | "progressbar" | "radio" | "radiogroup" | "scrollbar" | "spinbutton" | "switch" | "tab" | "tablist" | "timer" | "toolbar" | "list" | "grid" | "table" | "row" | "cell" | "columnheader" | "rowgroup" | "listbox" | "option" | "group" | "region" | "navigation" | "tree" | "treeitem" | "menuitemcheckbox" | "menuitemradio" | "dialog" | "alertdialog" | "tabpanel";
+export type AccessibilityRole = "none" | "button" | "link" | "search" | "textbox" | "image" | "imagebutton" | "keyboardkey" | "text" | "adjustable" | "header" | "summary" | "alert" | "status" | "checkbox" | "combobox" | "menu" | "menubar" | "menuitem" | "progressbar" | "radio" | "radiogroup" | "scrollbar" | "spinbutton" | "switch" | "tab" | "tablist" | "timer" | "toolbar" | "list" | "grid" | "table" | "row" | "cell" | "columnheader" | "rowgroup" | "listbox" | "option" | "group" | "region" | "navigation" | "tree" | "treeitem" | "menuitemcheckbox" | "menuitemradio" | "dialog" | "alertdialog" | "tabpanel" | "splitter";
 
 /** The state assistive technologies report (`accessibilityState`). */
 export interface AccessibilityState {
@@ -302,7 +302,7 @@ export interface DataTableColumn {
   fixed?: boolean | "left" | "right";
   /** Its share of the width the columns leave free while they are narrower than the table, added to its width, as CSS's `flex-grow` (default none: it keeps its width). Shares follow the table's width; a column the user or the app resizes keeps that width instead. */
   grow?: number | null;
-  /** Fits it to its widest text and title, as the ref's `fitColumn` does, once the table first holds rows with text in it (default false). Later data leaves the width as it is; it grows from the fitted width. */
+  /** Fits it once to its widest text and title, as the ref's `fitColumn` does (default false). If the sample is empty, it tries again when text scrolls into view or new data arrives. The column grows from the fitted width. */
   autoFit?: boolean;
   /** Whether a drag of its edge resizes it (default the table's `resizableColumns`). */
   resizable?: boolean | null;
@@ -926,6 +926,14 @@ export interface EditorBounds {
   pageBounds: Bounds;
 }
 
+/** A change of an editor's text (`onChange`). */
+export interface EditorChange {
+  /** The whole new text. */
+  value: string;
+  /** The edits that turn the text before into `value`, the last in the text first: applied one after another, each range is still where it was. The text before is the last one reported, or the `value` the app set since. Every caret and every match replaced has an edit of its own (those that touch are one), undo and redo are edits too, and an input method's text is one once it is committed. */
+  edits: (EditorEdit)[];
+}
+
 /** Tailwind classes of an `Editor`'s parts (`classes={{ gutter: "bg-muted", lineNumber: "text-xs" }}`), after the part's own styles: at equal rank they win. */
 export interface EditorClasses {
   /** The gutter: the column of line numbers and fold markers at the start of the rows (its padding is the room around them). */
@@ -1409,7 +1417,7 @@ export interface EditorTextPressEvent {
 }
 
 /** A kind of token of an editor's syntax highlighting, as the built-in highlighter colors it (the palette `TextView`'s code blocks share), for the app's tokens (`EditorDecoration::token`). */
-export type EditorToken = "comment" | "keyword" | "string" | "number" | "title" | "attr" | "built" | "deletion";
+export type EditorToken = "comment" | "keyword" | "string" | "number" | "title" | "attr" | "built" | "deletion" | "bold" | "italic" | "operator";
 
 /** An emoji's name and keywords in the app's language (emojibase's `compact.json` of a locale has them as `unicode`, `label` and `tags`). */
 export interface EmojiAnnotation {
@@ -1539,6 +1547,8 @@ export interface MenuButtonItem {
   disabled?: boolean;
   /** It destroys or removes something: iOS draws it in red, Android in the theme's error color; the desktops show it as any item. */
   destructive?: boolean;
+  /** Choosing it closes the menu. With `false` the menu stays open on iOS 16 and later and on Android, and shows the `items` the choice gives it at once (checks turned on in a row); iOS 15, Mac Catalyst and the desktops close their menus on every choice. */
+  closeOnSelect?: boolean;
   /** The items under it, in order: with any, it is a submenu (or a section, with `inline`). */
   items?: (MenuButtonItem)[];
   /** With `items`, a section shown in place of a submenu: on iOS `UIMenuOptions.displayInline`, titled by its `label`; on the desktops its items between separators. */
@@ -1671,15 +1681,15 @@ export type RichCommandName = "toggleMark" | "setMark" | "unsetMark" | "setBlock
 export interface RichDecoration {
   /** Where it starts. */
   from: number;
-  /** Where it ends (`from` for a widget). */
+  /** Where it ends (`from` for a view). */
   to?: number | null;
   /** What it draws. */
   kind: RichDecorationKind;
-  /** `inline` and `node`: the attributes it gives (`class`, `style`). */
+  /** `inline` and `node`: the attributes it gives, `class` and `style` (CSS declarations, `"color: #f00"`, over the classes). */
   attrs?: Record<string, unknown> | null;
-  /** `widget`: what the view makes the widget from. */
-  widget?: string | null;
-  /** `widget`: negative to stay before content inserted at its position. */
+  /** `view`: the component drawn at `from`. */
+  view?: (props: RichDecorationViewProps) => JSX.Element | null;
+  /** `view`: negative to stay before content inserted at its position. */
   side?: number | null;
   /** `inline`: content inserted at its start joins it. */
   inclusiveStart?: boolean | null;
@@ -1690,7 +1700,7 @@ export interface RichDecoration {
 }
 
 /** What a `RichDecoration` draws. */
-export type RichDecorationKind = "inline" | "widget" | "node";
+export type RichDecorationKind = "inline" | "view" | "node";
 
 /** A change of a `RichEditor`'s document. The document itself is read on demand (`docJson()`), never sent with every change. */
 export interface RichEditorChange {
@@ -3085,7 +3095,7 @@ export interface ButtonProps extends Omit<ComponentHostProps, "accessibilityLabe
   accessibilityHint?: string | null;
   /** What it is for screen readers (default `"button"`: a link, a tab, a menu item, ...). */
   role?: AccessibilityRole | null;
-  /** The app's state for screen readers, as a view's `accessibilityState`: a toggle button's `pressed`, a radio's `checked`. `selected`, `busy` and `hasPopup` are on when either the prop or this says so; `expanded` given as a prop wins over this. */
+  /** The app's state for screen readers, as a view's `accessibilityState`: a toggle button's `pressed`, a radio's `checked`. `selected`, `busy` and `hasPopup` are on when either the prop or this says so; `expanded` given as a prop wins over this. `disabled` here has no effect: the `disabled` prop says it. */
   accessibilityState?: AccessibilityState;
   /** How far outside its bounds presses still count, as a view's `hitSlop`: one number for every side, or the sides named (each left out 0). A small target (an icon) takes presses a finger lands near it, with no change to its layout or look. */
   hitSlop?: number | Partial<Edges>;
@@ -3536,6 +3546,8 @@ export interface ComboboxProps extends Omit<ComponentHostProps, "ref" | "accessi
   prefix?: JSX.Element;
   /** Content after the trigger button (`gpui-component`'s `suffix`). */
   suffix?: JSX.Element;
+  /** What the popup (the sheet on touch screens) shows above the rows: a title. It stays in place while the rows scroll, and its element is the app's, styled by its own classes. The keyboard stays with the input and the list (Tab closes it), so it holds no controls. */
+  header?: JSX.Element;
   /** What the list shows while no item does (a search that matches nothing, no items; not while `loading`). */
   empty?: JSX.Element;
   /** What shows below the rows (`gpui-component`'s `footer`): an action, a count. */
@@ -3562,7 +3574,7 @@ export interface ComboboxProps extends Omit<ComponentHostProps, "ref" | "accessi
   onPosition?: (event: { placement: Placement; bounds: Bounds; available: Size }) => void;
 }
 
-/** One value or several chosen from a list of items (`items`: a value and a title each, optionally disabled or in a section), typed into an input that filters them: typing, Down or Up, or a press on `triggerButton` opens the list, as a popup under the field and as wide as it on the desktops and as a sheet at the bottom on phones and tablets (`presentation` picks one on any device). Up and Down move the highlight by one item, Page Up and Page Down by a page. Home and End stay with the focused input for text editing. Return or a press choose (with `multiple`, toggle and stay open), Cmd+Return confirms and closes, Escape, back and a press outside close it; with `cleanable` a button after the input clears the value, and `footer` shows below the rows. The value is `value` and `onChange` (or the combobox's own, from `defaultValue`), `onConfirm` tells it as the list closes. With `filterable={false}` the app answers the query itself (`items`, `loading`). It looks like nothing: the app styles every part or draws the rows (`renderItem`, `renderGroup`). In a terminal the input is one row as wide as the room left (no `inputClass` / `inputStyle`), then the terminal's own ` ×` in place of `clearButton` and ` ▾` in place of `triggerButton`, on the input's row; the list's rows are the items' titles from the row's start, with `✓` at the row's end while chosen, one full-width row each, which the terminal marks while highlighted (no `renderItem`, `renderGroup` or row classes there) (`crate::terminal`). */
+/** One value or several chosen from a list of items (`items`: a value and a title each, optionally disabled or in a section), typed into an input that filters them: typing, Down or Up, or a press on `triggerButton` opens the list, as a popup under the field and as wide as it on the desktops and as a sheet at the bottom on phones and tablets (`presentation` picks one on any device). Up and Down move the highlight by one item, Page Up and Page Down by a page. Home and End stay with the focused input for text editing. Return or a press choose (with `multiple`, toggle and stay open), Cmd+Return confirms and closes, Escape, back and a press outside close it; with `cleanable` a button after the input clears the value; `header` shows above the rows and `footer` below them. The value is `value` and `onChange` (or the combobox's own, from `defaultValue`), `onConfirm` tells it as the list closes. With `filterable={false}` the app answers the query itself (`items`, `loading`). It looks like nothing: the app styles every part or draws the rows (`renderItem`, `renderGroup`). In a terminal the input is one row as wide as the room left (no `inputClass` / `inputStyle`), then the terminal's own ` ×` in place of `clearButton` and ` ▾` in place of `triggerButton`, on the input's row; the list's rows are the items' titles from the row's start, with `✓` at the row's end while chosen, one full-width row each, which the terminal marks while highlighted (no `renderItem`, `renderGroup` or row classes there) (`crate::terminal`). */
 export declare const Combobox: ((props: ComboboxProps) => JSX.Element);
 
 /** The ref of `Command`: its methods. */
@@ -3695,13 +3707,15 @@ export interface ContextMenuProps extends ComponentHostProps {
   grabberContent?: JSX.Element;
   /** As a sheet: what screen readers call the grabber. */
   grabberAccessibilityLabel?: string | null;
+  /** What the popup or sheet shows above the items, as `Menu`'s `header`. Not used by the system's menu (`items`), which has `title`. */
+  header?: JSX.Element;
   /** What it is about: the secondary button on it (desktops), a finger held on it (touch screens), Shift+F10 or the Menu key while it has the focus (the web, Linux, Windows, Android) or a screen reader's "show menu" action (macOS, Windows) opens the menu. */
   trigger?: JSX.Element;
-  /** iOS and Android: the menu as data, for the system's own context menu. On iOS (and Mac Catalyst) any items make the menu the system's (`UIContextMenuInteraction`: the trigger lifts as its preview over the blurred screen, with the system's haptics, placement and motion), on Android the system's popup menu by the trigger, in place of the children; a chosen item comes back as `onSelect({ id })`. `MenuButton`'s items: ids, labels, SF Symbols (SVG icons on Android), checks, single choices, disabled and destructive items, submenus and sections. On every other platform `items`, `title` and `onSelect` are not used: the children are the menu, drawn as without `items`. */
+  /** iOS and Android: the menu as data, for the system's own context menu. On iOS (and Mac Catalyst) any items make the menu the system's (`UIContextMenuInteraction`: the trigger lifts as its preview over the blurred screen, with the system's haptics, placement and motion), on Android the system's popup menu by the trigger, in place of the children; a chosen item comes back as `onSelect({ id })`. `MenuButton`'s items: ids, labels, SF Symbols (SVG icons on Android), checks, single choices, disabled and destructive items, submenus and sections, and items that keep the menu open (`closeOnSelect`); new items change an open menu at once. On every other platform `items`, `title` and `onSelect` are not used: the children are the menu, drawn as without `items`. */
   items?: (MenuButtonItem)[];
   /** iOS and Android: the system's menu's title, above its items (`items`); none when unset. Not used on the other platforms. */
   title?: string | null;
-  /** iOS only, with `items`: what the system lifts beside the menu in place of the trigger (a message's or a document's content, a conversation's last lines). Made when a finger goes down on the trigger and laid out at its own size out of sight, then shown as a picture of how it looked when the menu opened; gone once the menu closed. A press on it closes the menu and reports `onPreviewPress`. Without it, or when it is not laid out yet, the trigger lifts. Not used on the other platforms, nor for the secondary click's compact menu, which has no preview. */
+  /** iOS only, with `items`: what the system lifts beside the menu in place of the trigger (a message's or a document's content, a conversation's last lines). Made when a finger goes down on the trigger and laid out at its own size out of sight, then shown as a picture that redraws when its content changes (throttled for rapid updates, with running animations showing their end state rather than moving frame by frame); gone once the menu closed. A press on it closes the menu and reports `onPreviewPress`. Without it, or when it is not laid out yet, the trigger lifts. Not used on the other platforms, nor for the secondary click's compact menu, which has no preview. */
   preview?: JSX.Element;
   /** The items, made on each opening. */
   children?: JSX.Element;
@@ -3796,7 +3810,7 @@ export interface DataTableProps<T = any> extends Omit<ComponentHostProps, "ref" 
   cellRangeSelectable?: boolean;
   /** Whether a press with Shift or the platform's secondary modifier (Command on Apple platforms, Control elsewhere) held selects, as a press without it does (default true): a row, a cell or a title. An app that keeps its own selection of several rows, cells or columns sets false and handles those presses itself (`onRowPress`, `onColumnPress`). It applies where the platform reports the modifiers of a press. */
   selectOnModifierPress?: boolean;
-  /** What is selected, when the app sets it (a user's selection is reported by `onSelectionChange` either way). A selection of a kind that does not select (a column when `columnSelectable` is false, ...) is cleared. */
+  /** What is selected, when the app sets it (a user's selection is reported by `onSelectionChange` either way). Going from a selection to `null` clears the table's. A selection of a kind that does not select (a column when `columnSelectable` is false, ...) is cleared. */
   selection?: DataTableSelection | null;
   /** The arrow keys go around the ends. */
   loopSelection?: boolean;
@@ -4382,7 +4396,7 @@ export interface EditorRef {
   presentCompletions(id: number, items: (EditorCompletionItem)[], incomplete?: boolean | null): void;
   /** Closes the completion list. */
   hideCompletions(): void;
-  /** Answers inline completion request `id` with `text`, shown at the caret until Tab inserts it or an edit or a move clears it; dropped when stale (the caret or the text changed since). */
+  /** Answers inline completion request `id` with `text`, shown at the caret. Mod+Right inserts one word, Tab the rest. Escape, a move or an edit clears the suggestion. Stale answers are dropped. */
   presentInlineCompletion(id: number, text: string): void;
   /** Clears the inline completion. */
   hideInlineCompletion(): void;
@@ -4406,8 +4420,8 @@ export interface EditorProps extends Omit<ComponentHostProps, "ref" | "accessibi
   readOnly?: boolean;
   /** The editor takes the focus when it appears. */
   autoFocus?: boolean;
-  /** The gutter's line numbers (default true). */
-  lineNumbers?: boolean;
+  /** The gutter's line numbers (default true), or the text a function gives each line, counted from 0. */
+  lineNumbers?: boolean | ((line: number) => string);
   /** Long lines wrap at the editor's width, rather than scrolling sideways. */
   softWrap?: boolean;
   /** The columns of a tab and of an indentation level (default the language's: 4, 2 for web languages). */
@@ -4474,8 +4488,8 @@ export interface EditorProps extends Omit<ComponentHostProps, "ref" | "accessibi
   inlineCompletionDelay?: number;
   /** What a paste does: `Insert` (default) inserts the pasted text after reporting `onPaste`; `Report` inserts nothing, for the app to handle what `onPaste` reports. Images and files are never inserted. */
   pasteBehavior?: PasteBehavior;
-  /** The text changed (the whole new text). */
-  onChange?: (event: { value: string }) => void;
+  /** The text changed: the whole new text, and the edits that made it. */
+  onChange?: (event: EditorChange) => void;
   /** The selections changed: every one, the primary (newest) last. */
   onSelectionChange?: (event: { selections: (EditorSelection)[] }) => void;
   /** The editor took the focus. */
@@ -4743,6 +4757,8 @@ export interface MenuProps extends ComponentHostProps {
   grabberContent?: JSX.Element;
   /** As a sheet: what screen readers call the grabber. */
   grabberAccessibilityLabel?: string | null;
+  /** What the popup or sheet shows above the items: a title. It stays in place while the items scroll and while a submenu's items take their place in a sheet; a submenu's popup has none. Its element is the app's, styled by its own classes. The keys stay with the items, so it holds no controls. */
+  header?: JSX.Element;
   /** What opens it when pressed. */
   trigger?: JSX.Element;
   /** The items (`MenuItem`, `MenuSeparator`, `Submenu`, anything else), made on each opening. */
@@ -4781,7 +4797,7 @@ export interface MenuBarProps extends ComponentHostProps {
 export declare const MenuBar: ((props: MenuBarProps) => JSX.Element);
 
 export interface MenuButtonProps extends Omit<ComponentHostProps, "accessibilityLabel" | "accessibilityHint"> {
-  /** The menu's items, in order, top to bottom wherever the menu opens (on iOS 15, a menu opening upward lists them from the bottom). New items change the menu the next time it opens; one open keeps the items it opened with. */
+  /** The menu's items, in order, top to bottom wherever the menu opens (on iOS 15, a menu opening upward lists them from the bottom). On iOS and Android new items change an open menu at once; on the desktops they are the next opening's. */
   items?: (MenuButtonItem)[];
   /** The menu's title, above its items on iOS and Android (an account's address, a file's name); the desktops show none. */
   title?: string | null;
@@ -4793,7 +4809,7 @@ export interface MenuButtonProps extends Omit<ComponentHostProps, "accessibility
   accessibilityHint?: string | null;
   /** The content: what the button shows, laid out by its `class` and `style` as a view's children. */
   children?: JSX.Element;
-  /** The user chose an item: its `id`. The menu has closed. */
+  /** The user chose an item: its `id`. The menu has closed, unless the item keeps it open (`MenuButtonItem::close_on_select`). */
   onSelect?: (event: { id: string }) => void;
 }
 
@@ -4848,7 +4864,7 @@ export interface NumberInputRef {
 
 export interface NumberInputProps extends Omit<ComponentHostProps, "ref" | "accessibilityLabel" | "accessibilityDescribedBy"> {
   ref?: NumberInputRef | ((ref: NumberInputRef) => void);
-  /** The value (controlled): a number, or `null` for an empty field. The app owns it and sets the one `onChange` reports; whenever it sets one the input did not report, the field shows it. Without it the input keeps its own, from `defaultValue`. */
+  /** The value (controlled): a number, or `null` for an empty field. The app owns it and sets the one `onChange` reports; whenever it sets one the input did not report, the field shows it. `null` from the start is the same as no `value`: the input keeps its own value, from `defaultValue`, until the app passes a number; from then on `null` empties the field. */
   value?: number | null;
   /** The value at first while `value` is not set (default none: an empty field). */
   defaultValue?: number | null;
@@ -5373,6 +5389,8 @@ export interface SelectProps extends Omit<ComponentHostProps, "accessibilityLabe
   clearButtonAccessibilityLabel?: string | null;
   /** What opens the list when pressed: the app's element, which the list is placed against. It is the combobox screen readers hear: the select sets its role, label, value, `expanded`, `hasPopup` and `disabled`, and the states the app gives the element itself stay (`invalid` for a select the app's checks reject, `busy`). */
   trigger?: JSX.Element;
+  /** What the popup (the sheet on touch screens) shows above the search field and the rows: a title. It stays in place while the rows scroll, and its element is the app's, styled by its own classes. The keyboard stays with the list (Tab closes it), so it holds no controls. */
+  header?: JSX.Element;
   /** What the list shows while no item does (a search that matches nothing, no items). */
   empty?: JSX.Element;
   /** An item's row drawn by the app from what the item is, never its state (the row's classes are), once per item in view; without it a row shows the item's title. */
@@ -5395,7 +5413,7 @@ export interface SelectProps extends Omit<ComponentHostProps, "accessibilityLabe
   onPosition?: (event: { placement: Placement; bounds: Bounds; available: Size }) => void;
 }
 
-/** One value chosen from a list of items (`items`: a value and a title each, optionally disabled or in a section): the app's `trigger` opens the list, as a popup at the trigger on the desktops (at least as wide, never taller than the room beside it) and as a sheet at the bottom on phones and tablets (`presentation` picks one on any device). The keys move the highlight (Up, Down, Home, End, Page Up and Down; letters and digits by typeahead), Return, Space or a press choose, Escape, back and a press outside close it; with `searchable` a field above the items filters them, with `cleanable` a button after the trigger clears the value. The value is `value` and `onChange` (or the select's own, from `defaultValue`), the open state `open` and `onOpenChange` (or its own), the search's query `query` and `onQueryChange` (or the field's own, from `defaultQuery`). It looks like nothing: the app styles the trigger, the popup (`popupClass`), the list (`listClass`), the rows (`itemClass`, with `focus:` for the highlighted row and `selected:` for the chosen one) and the headers (`groupClass`), or draws them (`renderItem`, `renderGroup`). In a terminal the trigger is one row: the app's `trigger` content, or without one the chosen title (titles, comma separated) or, while nothing is chosen, the app's `placeholder`, muted; `▾` on the Cell before the last of its band (the last blank, as the first) and, with `cleanable`, a `×` three Cells before it that clears the value, in place of `clearButton`, each mark the middle of a slot three Cells wide that a press anywhere on takes (`crate::terminal`'s `trigger_marks` and `mark_slot`: muted, in the accent while focused, open or under the pointer). The trigger is as wide as the select (the app's `trigger` too: a width the app gives the select reaches its band), and the app's `trigger` leaves those Cells free (three, six with the `×`). The list's rows are the items' titles from the row's start, with `✓` at the row's end while chosen, one full-width row each, which the terminal marks while highlighted (no `renderItem`, `renderGroup` or row classes there) (`crate::terminal`). */
+/** One value chosen from a list of items (`items`: a value and a title each, optionally disabled or in a section): the app's `trigger` opens the list, as a popup at the trigger on the desktops (at least as wide, never taller than the room beside it) and as a sheet at the bottom on phones and tablets (`presentation` picks one on any device). The keys move the highlight (Up, Down, Home, End, Page Up and Down; letters and digits by typeahead), Return, Space or a press choose, Escape, back and a press outside close it; with `searchable` a field above the items filters them, with `cleanable` a button after the trigger clears the value; `header` shows above the search field and the items. The value is `value` and `onChange` (or the select's own, from `defaultValue`), the open state `open` and `onOpenChange` (or its own), the search's query `query` and `onQueryChange` (or the field's own, from `defaultQuery`). It looks like nothing: the app styles the trigger, the popup (`popupClass`), the list (`listClass`), the rows (`itemClass`, with `focus:` for the highlighted row and `selected:` for the chosen one) and the headers (`groupClass`), or draws them (`renderItem`, `renderGroup`). In a terminal the trigger is one row: the app's `trigger` content, or without one the chosen title (titles, comma separated) or, while nothing is chosen, the app's `placeholder`, muted; `▾` on the Cell before the last of its band (the last blank, as the first) and, with `cleanable`, a `×` three Cells before it that clears the value, in place of `clearButton`, each mark the middle of a slot three Cells wide that a press anywhere on takes (`crate::terminal`'s `trigger_marks` and `mark_slot`: muted, in the accent while focused, open or under the pointer). The trigger is as wide as the select (the app's `trigger` too: a width the app gives the select reaches its band), and the app's `trigger` leaves those Cells free (three, six with the `×`). The list's rows are the items' titles from the row's start, with `✓` at the row's end while chosen, one full-width row each, which the terminal marks while highlighted (no `renderItem`, `renderGroup` or row classes there) (`crate::terminal`). */
 export declare const Select: ((props: SelectProps) => JSX.Element);
 
 export interface SheetProps extends Omit<ComponentHostProps, "accessibilityLabel"> {
@@ -5765,7 +5783,7 @@ export interface TerminalProps extends Omit<ComponentHostProps, "ref" | "accessi
   readOnly?: boolean;
   /** Default text, background and ANSI colors. */
   palette?: TerminalPalette | null;
-  /** Bytes for the program, as text: what the user typed or pasted, and the emulator's answers to the program's queries. */
+  /** Bytes for the program, as text: what the user typed or pasted, the mouse while the program tracks it, and the emulator's answers to the program's queries. */
   onData?: (event: { data: string }) => void;
   /** The terminal's size in cells changed (first once it is laid out): tell the program (a pseudo-terminal's window size). */
   onResize?: (event: { cols: number; rows: number }) => void;
@@ -5775,7 +5793,7 @@ export interface TerminalProps extends Omit<ComponentHostProps, "ref" | "accessi
   onBell?: () => void;
 }
 
-/** A terminal: a program's output drawn with the platform's text engine, the user's keys sent back to it. It owns the emulation, the scrollback (scrolled like a list, following the end while the user is there), the keyboard (text, arrows and control keys as the program expects them, bracketed pastes) and its size in cells, and leaves the rest to the app: the program and how bytes reach it, its background, padding and cursor look. Colors are those the program asks for: the 16 ANSI colors in a customizable palette (VS Code's by default), 256 and 24-bit colors as given. The default foreground is the theme's `foreground`, the default background the view's own. Rust apps replace the emulator with `TerminalEmulatorFactory`. */
+/** A terminal: a program's output drawn with the platform's text engine, the user's keys sent back to it. It owns the emulation, the scrollback (scrolled like a list, following the end while the user is there), the keyboard (text, arrows and control keys as the program expects them, bracketed pastes), the mouse while the program tracks it (with Shift held it selects text) and its size in cells, and leaves the rest to the app: the program and how bytes reach it, its background, padding and cursor look. Colors are those the program asks for: the 16 ANSI colors in a customizable palette (VS Code's by default), 256 and 24-bit colors as given. The default foreground is the theme's `foreground`, the default background the view's own. Rust apps replace the emulator with `TerminalEmulatorFactory`. */
 export declare const Terminal: ((props: TerminalProps) => JSX.Element);
 
 /** The ref of `TextView`: its methods. */
@@ -6179,7 +6197,7 @@ export declare function insertContent(content: string | RichNodeJSON | RichNodeJ
 /** Sets attribute `attr` of the node at position `pos` to `value` (an undoable change: a resized image, a checked task). */
 export declare function setNodeAttribute(pos: number, attr: string, value: unknown): RichCommand;
 
-/** Selects text from `anchor` to `head` (a cursor at `anchor` without one). */
+/** Selects text from `anchor` to `head` (a cursor at `anchor` without one), each kept inside the document's first and last text positions. */
 export declare function setTextSelection(anchor: number, head?: number | null): RichCommand;
 
 /** Selects the node at position `pos`. */
@@ -6665,6 +6683,19 @@ export declare class Paragraph {
   [Symbol.dispose](): void;
 }
 
+/** What the component of a view decoration (`setDecorations`' `view`) gets. */
+export declare class RichDecorationViewProps {
+  /** Made by the class's members only. */
+  private constructor();
+  /** The editor it is in. */
+  get editor(): RichEditorSession;
+  /** Where it is in the current document; `null` once it is gone. */
+  getPos(): number | null;
+  /** Frees the Rust value now (else when the object is collected); the object throws after. */
+  dispose(): void;
+  [Symbol.dispose](): void;
+}
+
 /** A plugin whose behavior is the app's: keys it captures while it says so (a suggestion list's arrows and Enter), decorations it hands over (`editor.setDecorations(key, ...)`), and `filterTransaction` / `appendTransaction` for the transactions the app's own calls make. Typing never waits for JS: captured keys are consumed natively and reported after, and the transaction hooks are not asked about the platform's input (an editor's `on("revision", …)` hears every change). */
 export declare class RichEditorPlugin {
   /** A plugin with the unique key `key` (its decorations and metadata are found by it). */
@@ -6677,7 +6708,7 @@ export declare class RichEditorPlugin {
   appendTransaction(hook: (trs: (RichTransactionJSON)[], state: RichEditorStateJSON) => RichTransactionJSON | null): RichEditorPlugin;
   /** Changes pasted content before it is inserted (ProseMirror's `transformPasted`): each plugin's in turn. A paste through a JS hook goes in once the hooks answered, a JS turn later. */
   transformPasted(hook: (slice: RichSliceJSON) => RichSliceJSON): RichEditorPlugin;
-  /** Asks `hook` to handle a paste itself (ProseMirror's `handlePaste`): `true` when it did (the editor inserts nothing), with what the clipboard held. */
+  /** Asks `hook` to handle a paste itself (ProseMirror's `handlePaste`): `true` when it did (the editor inserts nothing), with what the clipboard held. The slice has no `content` when there is nothing to insert, such as an image pasted in a terminal. */
   handlePaste(hook: (slice: RichSliceJSON, clipboard: RichClipboardContent) => boolean): RichEditorPlugin;
   /** Consumes `keys` (`"ArrowUp"`, `"Enter"`, `"Mod-k"`) while the plugin is capturing and tells `handler` which one was pressed, after. A handler that returns `false` hands the key back: the editor does with it what it does with a key no plugin takes, unless the document or selection changed meanwhile. */
   captureKeys(keys: (string)[], handler: (key: string) => unknown): RichEditorPlugin;
@@ -6710,7 +6741,7 @@ export declare class RichEditorSession {
   get redoDepth(): number;
   /** Whether an input method is composing (its text is not in the document until it commits). */
   get composing(): boolean;
-  /** Runs `command` (`toggleMark("bold")`, `chain([...])`): whether it applied. Its transaction goes through `dispatchTransaction` when one is set. Throws a `TypeError` for a command the editor does not know. */
+  /** Runs `command` (`toggleMark("bold")`, `chain([...])`): whether it applied. It did not when a plugin refuses its transaction (the character limit). Its transaction goes through `dispatchTransaction` when one is set, and the answer is then the command's own. Throws a `TypeError` for a command the editor does not know. */
   run(command: RichCommand): boolean;
   /** Whether `command` applies now (it changes nothing): what a toolbar enables its buttons by. Throws a `TypeError` for a command the editor does not know. */
   can(command: RichCommand): boolean;
@@ -6766,9 +6797,9 @@ export declare class RichEditorSession {
   setContent(content: string | RichNodeJSON | RichNodeJSON[], format?: RichFormat | null): void;
   /** Inserts `content` (a string in `format`, plain text by default, or JSON) over the selection. Plain text, Markdown and JSON open at their edges and fit the insertion point, joining the text around the caret when those edges are inline; an HTML string follows Tiptap's `insertContent`. */
   insertContent(content: string | RichNodeJSON | RichNodeJSON[], format?: RichFormat | null): boolean;
-  /** Pastes `html` at the selection as a paste of it would go in (ProseMirror's `pasteHTML`): read by the schema's parse rules for a paste and fitted to the selection, then through the editor's own paste steps (links, character limits). What a `handlePaste` calls with HTML it cleaned up; the plugins' `transformPasted` and `handlePaste` are not asked again. Whether it pasted: HTML that parses to nothing, or HTML into a code block, pastes nothing. */
+  /** Pastes `html` at the selection as a paste of it would go in (ProseMirror's `pasteHTML`): read by the schema's parse rules for a paste and fitted to the selection, then through the editor's own paste steps (links, character limits). What a `handlePaste` calls with HTML it cleaned up; the plugins' `transformPasted` and `handlePaste` are not asked again. Whether it pasted: HTML that parses to nothing, or HTML into a code block, pastes nothing, nor does a call from inside a plugin's transaction hook. */
   pasteHTML(html: string): boolean;
-  /** Pastes `text` at the selection as a paste of plain text would go in (ProseMirror's `pasteText`): a paragraph per line, through the editor's own paste steps; the plugins' `transformPasted` and `handlePaste` are not asked again. Whether it pasted. */
+  /** Pastes `text` at the selection as a paste of plain text would go in (ProseMirror's `pasteText`): a paragraph per line, through the editor's own paste steps; the plugins' `transformPasted` and `handlePaste` are not asked again. Whether it pasted: a call from inside a plugin's transaction hook does not. */
   pasteText(text: string): boolean;
   /** The document as JSON (ProseMirror's shape), named as Tiptap's `getJSON`: `#[class]` keeps a name's case past its first letter. */
   getJSON(): RichNodeJSON;
@@ -6780,7 +6811,7 @@ export declare class RichEditorSession {
   getText(): string;
   /** The text between positions `from` and `to` (the whole document when left out), blocks separated by `blockSeparator` (a line break by default). */
   textBetween(from?: number | null, to?: number | null, blockSeparator?: string | null): string;
-  /** Gives a `RichEditorPlugin`'s decorations (keyed by its `key`): highlights, placeholders, widgets. They map through every change natively until set again. */
+  /** Gives a `RichEditorPlugin`'s decorations (keyed by its `key`): highlights, placeholders, components in the text. They map through every change natively until set again. */
   setDecorations(key: string, decorations: (RichDecoration)[]): void;
   /** Asks the views showing the editor to take the keyboard focus. */
   focus(): void;
@@ -6824,7 +6855,7 @@ export declare class RichExtension {
   [Symbol.dispose](): void;
 }
 
-/** Images (`image`, Tiptap's `Image`): `![alt](src)`; `setImage`. */
+/** Images (`image`, Tiptap's `Image`): `![alt](src)`; `setImage`. An image is a block; its option `inline` (false) set to `true` makes it part of the text. */
 export declare class RichImage {
   /** Made by the class's members only. */
   private constructor();

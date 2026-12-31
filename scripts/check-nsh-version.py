@@ -558,7 +558,7 @@ def _check_nsh_manifest_and_lock(root: Path, errors: list[str]) -> NshLockPins:
                     errors.append(
                         f"{lock_rel}: `nsh-longbridge` source is `{lb_lock.get('source')!r}` (expected `{expected_source}`)"
                     )
-                expected_dir = f"github.com/{effective_github}/{effective_rev[:12]}"
+                expected_dir = f"github.com/{effective_github}/{effective_rev}"
                 if lb_lock.get("dir") != expected_dir:
                     errors.append(
                         f"{lock_rel}: `nsh-longbridge` dir is `{lb_lock.get('dir')!r}` (expected `{expected_dir}`)"

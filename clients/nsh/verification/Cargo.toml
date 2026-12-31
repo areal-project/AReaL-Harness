@@ -8,15 +8,15 @@ publish = false
 
 [dependencies]
 areal-nsh-native = { path = "../ext/areal-nsh-native", features = ["isolated-verification"] }
-nsh-base = "=0.11.1"
-nsh-engine = { version = "=0.11.1", features = ["websocket"] }
-nsh-testing = "=0.11.1"
+nsh-base = "=0.12.0"
+nsh-engine = { version = "=0.12.0", features = ["websocket"] }
+nsh-testing = "=0.12.0"
 nsh-icon = "=0.2.5"
 nsh-longbridge = { git = "https://github.com/longbridge/nsh-longbridge", rev = "dd2ea6f530912af43a46eae66582a07fb851571e" }
 nsh-icon-lucide = "=0.2.5"
 
 [dev-dependencies]
-nsh-core = "=0.11.1"
+nsh-core = "=0.12.0"
 
 [patch."https://github.com/longbridge/nsh-longbridge"]
-nsh-longbridge = { path = "../.nsh/nsh-longbridge-dd2ea6f53091-0.11.1" }
+nsh-longbridge = { path = "../.nsh/nsh-longbridge-dd2ea6f53091-0.12.0" }

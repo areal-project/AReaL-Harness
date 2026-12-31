@@ -20,7 +20,7 @@ test("card highlights only a file drag and clears on leave or before delivering 
   expect(card.highlighted()).toBe(false);
   expect(delivered.length).toBe(0);
   card.enter(files);
-  card.drop({ ...files, files: [] });
+  card.drop({ ...files, files: [], modifiers: { control: false, alt: false, shift: false, platform: false, altGraph: false } });
   expect(delivered).toEqual(files.uris);
 });
 

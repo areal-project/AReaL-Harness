@@ -2771,11 +2771,7 @@ export function AppShell(props: AppShellProps) {
               borderBottomWidth: active() || draftTarget() ? 1 : 0,
               borderColor: surfacePalette(colorScheme()).border,
               backgroundColor: surfacePalette(colorScheme()).bg,
-              paddingLeft: workspaceHeaderPaddingLeft({
-                sidebarVisible: sidebarVisible(),
-                windowMode: windowState()?.mode,
-                titleBarLeftInset: titleBar()?.left,
-              }),
+              paddingLeft: 12,
               paddingRight: 12,
               alignItems: "center",
               gap: 8,

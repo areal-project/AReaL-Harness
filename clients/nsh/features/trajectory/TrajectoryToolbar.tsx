@@ -105,7 +105,7 @@ export function TrajectoryToolbar(p: { state: Trajectory; chrome: WorkspaceProps
             <TitleBar
                 class={
                     p.chrome.sidebarHidden
-                        ? "flex-row items-center gap-1 pl-20 pr-2 h-11"
+                        ? "flex-row items-center gap-1 px-2 h-11"
                         : "flex-row items-center gap-1 px-2 h-11"
                 }
             >

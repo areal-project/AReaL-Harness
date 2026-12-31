@@ -13,11 +13,11 @@ if [[ "${_AREAL_BUILD_LOCK_HELD:-0}" != "1" ]] && [[ -f "../../scripts/local-car
 fi
 if [[ "${1:-}" == prepare-longbridge ]]; then
   # nsh-longbridge 锁定提交仍声明 nsh-core/nsh-base 0.10；与 nsh 0.11 CLI 的 write_retargeted 一致，
-  # 为独立 verification 工作区生成重定向清单，保持单一 0.11.1 依赖图。
+  # 为独立 verification 工作区生成重定向清单，保持单一 0.12.0 依赖图。
   # 复用本地缓存或已生成目录前校验完整源树摘要，避免被篡改的源码按固定提交静默复用。
   if (( $# > 2 )); then echo "unexpected prepare-longbridge arguments" >&2; exit 1; fi
   export NSH_LONGBRIDGE_STAGE="${2:-}"
-  python3 - "$PWD" "0.11.1" <<'PY'
+  python3 - "$PWD" "0.12.0" <<'PY'
 import hashlib, json, os, re, shutil, subprocess as sp, sys, tempfile
 from pathlib import Path
 
@@ -250,9 +250,9 @@ if [[ "$(uname)" == Darwin ]]; then
     python3 scripts/nsh_patch.py "$@"
   }
 
-  crate=nsh-platform-macos-0.11.1
+  crate=nsh-platform-macos-0.12.0
   NSH_MACOS_SOURCE=$(
-    unpack_crate nsh-platform-macos 0.11.1 0a0336c791ce8c021382a6bebb69ff37c6d2aa427c8112e8faf0a3bcb1e80b03 "patches/$crate.patch"
+    unpack_crate nsh-platform-macos 0.12.0 67dfc24b591cf9f1dd1f1cf3e2163d8600b4bdcdac1e885a100ee53ceff385d0 "patches/$crate.patch"
   )
   export NSH_MACOS_SOURCE
 
@@ -354,7 +354,7 @@ from pathlib import Path
 packages = json.load(sys.stdin)["packages"]
 cores = [(p["version"], p["source"]) for p in packages if p["name"] == "nsh-core"]
 platform = [Path(p["manifest_path"]).parent for p in packages if p["name"] == "nsh-platform-macos"]
-if cores != [("0.11.1", "registry+https://github.com/rust-lang/crates.io-index")] or platform != [Path(os.environ["NSH_MACOS_SOURCE"])]:
+if cores != [("0.12.0", "registry+https://github.com/rust-lang/crates.io-index")] or platform != [Path(os.environ["NSH_MACOS_SOURCE"])]:
     sys.exit(f"unexpected CLI dependencies: {cores}, {platform}")
 print(cores, platform)'
   exit

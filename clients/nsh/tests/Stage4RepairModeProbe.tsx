@@ -25,7 +25,7 @@ mount(() => {
             readShellInfo: () => ({
               version: "0.1.0",
               build: 1,
-              nshVersion: "0.11.1",
+              nshVersion: "0.12.0",
               packages: true,
             }),
           })

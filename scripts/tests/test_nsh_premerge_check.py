@@ -252,7 +252,7 @@ class NshPremergeCheckTests(unittest.TestCase):
                     link.symlink_to(found)
         if include_nsh:
             fake_nsh = bin_dir / "nsh"
-            fake_nsh.write_text("#!/bin/sh\necho 'nsh 0.11.1'\n")
+            fake_nsh.write_text("#!/bin/sh\necho 'nsh 0.12.0'\n")
             fake_nsh.chmod(fake_nsh.stat().st_mode | stat.S_IXUSR)
         return bin_dir
 

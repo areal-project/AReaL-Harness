@@ -489,7 +489,7 @@ export function Sidebar(props: {
         testID="sidebar.titlebar"
         style={{
           height: TITLE_BAR_HEIGHT,
-          paddingLeft: 78,
+          paddingLeft: 8,
           paddingRight: 10,
           alignItems: "center",
           justifyContent: "space-between",

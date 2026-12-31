@@ -3,7 +3,7 @@
 import type { Bounds, ComponentHostProps, Edges, ImageAsset, InputStyle, JSX, Modifiers, Point, StyleProp, TextStyle, ViewRef, ViewStyle } from "./nsh/types";
 
 /** What an element is, for assistive technologies (`role`). */
-export type AccessibilityRole = "none" | "button" | "link" | "search" | "textbox" | "image" | "imagebutton" | "keyboardkey" | "text" | "adjustable" | "header" | "summary" | "alert" | "status" | "checkbox" | "combobox" | "menu" | "menubar" | "menuitem" | "progressbar" | "radio" | "radiogroup" | "scrollbar" | "spinbutton" | "switch" | "tab" | "tablist" | "timer" | "toolbar" | "list" | "grid" | "table" | "row" | "cell" | "columnheader" | "rowgroup" | "listbox" | "option" | "group" | "region" | "navigation" | "tree" | "treeitem" | "menuitemcheckbox" | "menuitemradio" | "dialog" | "alertdialog" | "tabpanel";
+export type AccessibilityRole = "none" | "button" | "link" | "search" | "textbox" | "image" | "imagebutton" | "keyboardkey" | "text" | "adjustable" | "header" | "summary" | "alert" | "status" | "checkbox" | "combobox" | "menu" | "menubar" | "menuitem" | "progressbar" | "radio" | "radiogroup" | "scrollbar" | "spinbutton" | "switch" | "tab" | "tablist" | "timer" | "toolbar" | "list" | "grid" | "table" | "row" | "cell" | "columnheader" | "rowgroup" | "listbox" | "option" | "group" | "region" | "navigation" | "tree" | "treeitem" | "menuitemcheckbox" | "menuitemradio" | "dialog" | "alertdialog" | "tabpanel" | "splitter";
 
 /** An alert's colors. */
 export type AlertVariant = "default" | "destructive" | "success" | "warning" | "info";
@@ -224,7 +224,7 @@ export interface DataTableColumn {
   fixed?: boolean | "left" | "right";
   /** Its share of the width the columns leave free while they are narrower than the table, added to its width, as CSS's `flex-grow` (default none: it keeps its width). Shares follow the table's width; a column the user or the app resizes keeps that width instead. */
   grow?: number | null;
-  /** Fits it to its widest text and title, as the ref's `fitColumn` does, once the table first holds rows with text in it (default false). Later data leaves the width as it is; it grows from the fitted width. */
+  /** Fits it once to its widest text and title, as the ref's `fitColumn` does (default false). If the sample is empty, it tries again when text scrolls into view or new data arrives. The column grows from the fitted width. */
   autoFit?: boolean;
   /** Whether a drag of its edge resizes it (default the table's `resizableColumns`). */
   resizable?: boolean | null;
@@ -544,7 +544,7 @@ export type ItemMediaVariant = "default" | "icon" | "image";
 export type ItemVariant = "default" | "outline" | "muted";
 
 /** Keyboard layout of an input (`keyboardType`). */
-export type KeyboardType = "default" | "number-pad" | "decimal-pad" | "numeric" | "numbers-and-punctuation" | "email-address" | "phone-pad" | "url";
+export type KeyboardType = "default" | "number-pad" | "decimal-pad" | "numeric" | "numbers-and-punctuation" | "ascii-capable" | "email-address" | "phone-pad" | "url";
 
 /** A word the library says itself (TS: its key, `"loading"`). */
 export type Label = "loading" | "close" | "back" | "weekday-0" | "weekday-1" | "weekday-2" | "weekday-3" | "weekday-4" | "weekday-5" | "weekday-6" | "month-1" | "month-2" | "month-3" | "month-4" | "month-5" | "month-6" | "month-7" | "month-8" | "month-9" | "month-10" | "month-11" | "month-12" | "month-short-1" | "month-short-2" | "month-short-3" | "month-short-4" | "month-short-5" | "month-short-6" | "month-short-7" | "month-short-8" | "month-short-9" | "month-short-10" | "month-short-11" | "month-short-12" | "previous-month" | "next-month" | "time" | "pick-a-date" | "previous" | "next" | "go-to-previous-page" | "go-to-next-page" | "pagination" | "select-row" | "select-all" | "no-items" | "clear" | "remove" | "value-range" | "start-date" | "end-date" | "date" | "cancel" | "apply" | "done" | "search" | "create" | "show-password" | "count-selected" | "clear-selection" | "close-tab-hint" | "command-palette" | "breadcrumb" | "step-of" | "step-of-completed" | "more-tabs";

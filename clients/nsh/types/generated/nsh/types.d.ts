@@ -185,7 +185,7 @@ export interface OverlayProps extends CommonProps, OverlayHostProps {
  * accessibility, its tooltip, whether it is a stop of Tab, layout events, desktop file drops on it, the mouse over it, a context menu
  * asked for over it, the keyboard focus coming into it and leaving it, the text an input method committed into it and that composition's progress, the actions assistive technologies perform, the platform-only props
  * (`android={{ ripple }}`) and the ref (`ref.command(name, args)`). */
-export type ComponentHostProps = { [K in "class" | "classList" | "style" | "activeStyle" | "hoverStyle" | "focusStyle" | "focusWithinStyle" | "focusVisibleStyle" | "disabledStyle" | "testID" | "accessible" | "accessibilityLabel" | "accessibilityHint" | "accessibilityDescription" | "role" | "accessibilityState" | "accessibilityValue" | "accessibilityElementsHidden" | "importantForAccessibility" | "accessibilityLiveRegion" | "accessibilityActions" | "accessibilityLevel" | "accessibilityActiveDescendant" | "accessibilityControls" | "accessibilityDescribedBy" | "tooltip" | "focusable" | "onLayout" | "onFileDragEnter" | "onFileDragLeave" | "onFileDrop" | "onMouseEnter" | "onMouseMove" | "onMouseLeave" | "onMouseUp" | "onContextMenu" | "onFocusIn" | "onFocusOut" | "onAccessibilityAction" | "onTextInput" | "onCompositionChange" | "ios" | "android" | "macos" | "windows" | "desktop" | "web" | "ref"]?: ViewProps[K] };
+export type ComponentHostProps = { [K in "class" | "classList" | "style" | "activeStyle" | "hoverStyle" | "focusStyle" | "focusWithinStyle" | "focusVisibleStyle" | "disabledStyle" | "testID" | "accessible" | "accessibilityLabel" | "accessibilityHint" | "accessibilityDescription" | "role" | "accessibilityState" | "accessibilityValue" | "accessibilityElementsHidden" | "importantForAccessibility" | "accessibilityLiveRegion" | "accessibilityActions" | "accessibilityLevel" | "accessibilityActiveDescendant" | "accessibilityControls" | "accessibilityDescribedBy" | "tooltip" | "focusable" | "onLayout" | "onFileDragEnter" | "onFileDragOver" | "onFileDragLeave" | "onFileDrop" | "onMouseEnter" | "onMouseMove" | "onMouseLeave" | "onMouseUp" | "onContextMenu" | "onFocusIn" | "onFocusOut" | "onAccessibilityAction" | "onTextInput" | "onCompositionChange" | "ios" | "android" | "macos" | "windows" | "desktop" | "web" | "ref"]?: ViewProps[K] };
 
 /** An operating system (`platform.os`). */
 export type OS = "ios" | "android" | "macos" | "windows" | "linux" | "web";
@@ -284,8 +284,10 @@ export interface LayoutStyle {
   alignContent?: Distribute;
   width?: DimensionValue | "min-content" | "max-content" | "fit-content";
   height?: DimensionValue | "min-content" | "max-content" | "fit-content";
-  minWidth?: LengthValue;
-  minHeight?: LengthValue;
+  /** Default 0; `"auto"` is CSS's automatic minimum, which keeps a flex item from shrinking below its content's smallest size. */
+  minWidth?: DimensionValue;
+  /** Default 0; `"auto"` is CSS's automatic minimum, which keeps a flex item from shrinking below its content's smallest size. */
+  minHeight?: DimensionValue;
   maxWidth?: LengthValue;
   maxHeight?: LengthValue;
   /** Width over height: a number (`1.5`) or CSS's ratio (`"16 / 9"`); `"auto"` is none. */
@@ -356,7 +358,7 @@ export interface ViewStyle extends LayoutStyle {
   backgroundImage?: string;
   /** Where `backgroundImage` and `backgroundColor` are drawn: `"border-box"` (the default) fills the view, `"text"` fills only the glyphs of its text, so with `color: "transparent"` a gradient becomes the text's color. */
   backgroundClip?: "border-box" | "text";
-  /** CSS filters of the view and its content: `brightness()`, `contrast()`, `grayscale()`, `hue-rotate()`, `invert()`, `saturate()`, `sepia()`, `opacity()`, `blur()`, `drop-shadow()`. With `transitionProperty: "filter"` (or `all`), the native transition engine animates a lone `blur()` radius, including to or from `none`, and applies other filter lists at once; Web forwards CSS `transition-property: filter` to the browser. */
+  /** CSS filters of the view and its content: `brightness()`, `contrast()`, `grayscale()`, `hue-rotate()`, `invert()`, `saturate()`, `sepia()`, `opacity()`, `blur()`, `drop-shadow()`. With `transitionProperty: "filter"` (or `all`), Windows and Linux animate lists with the same functions in the same order, and changes to or from `none`. Other lists change at once. The web uses CSS transitions. */
   filter?: string;
   /** CSS filters of what is behind the view (`blur(10px)`). */
   backdropFilter?: string;
@@ -772,7 +774,7 @@ export interface WebViewDownload {
 }
 
 /** What an element is, for assistive technologies (`role`). */
-export type AccessibilityRole = "none" | "button" | "link" | "search" | "textbox" | "image" | "imagebutton" | "keyboardkey" | "text" | "adjustable" | "header" | "summary" | "alert" | "status" | "checkbox" | "combobox" | "menu" | "menubar" | "menuitem" | "progressbar" | "radio" | "radiogroup" | "scrollbar" | "spinbutton" | "switch" | "tab" | "tablist" | "timer" | "toolbar" | "list" | "grid" | "table" | "row" | "cell" | "columnheader" | "rowgroup" | "listbox" | "option" | "group" | "region" | "navigation" | "tree" | "treeitem" | "menuitemcheckbox" | "menuitemradio" | "dialog" | "alertdialog" | "tabpanel";
+export type AccessibilityRole = "none" | "button" | "link" | "search" | "textbox" | "image" | "imagebutton" | "keyboardkey" | "text" | "adjustable" | "header" | "summary" | "alert" | "status" | "checkbox" | "combobox" | "menu" | "menubar" | "menuitem" | "progressbar" | "radio" | "radiogroup" | "scrollbar" | "spinbutton" | "switch" | "tab" | "tablist" | "timer" | "toolbar" | "list" | "grid" | "table" | "row" | "cell" | "columnheader" | "rowgroup" | "listbox" | "option" | "group" | "region" | "navigation" | "tree" | "treeitem" | "menuitemcheckbox" | "menuitemradio" | "dialog" | "alertdialog" | "tabpanel" | "splitter";
 
 /** The state assistive technologies report (`accessibilityState`). */
 export interface AccessibilityState {
@@ -840,7 +842,7 @@ export type KeyboardAppearance = "default" | "light" | "dark";
 export type KeyboardDismissMode = "none" | "on-drag" | "interactive";
 
 /** Keyboard layout of an input (`keyboardType`). */
-export type KeyboardType = "default" | "number-pad" | "decimal-pad" | "numeric" | "numbers-and-punctuation" | "email-address" | "phone-pad" | "url";
+export type KeyboardType = "default" | "number-pad" | "decimal-pad" | "numeric" | "numbers-and-punctuation" | "ascii-capable" | "email-address" | "phone-pad" | "url";
 
 /** Where a list rests (`alignment`), as GPUI's `ListAlignment`. */
 export type ListAlignment = "top" | "bottom";
@@ -1084,10 +1086,12 @@ export interface HostProps {
   onContextMenu?: (e: ContextMenuEvent) => void;
   /** A drag of local files or web links entered this destination (desktops, iOS and Android) with its offered file URLs and each one's MIME type by its name (`""` when the name says none), and its `http:`/`https:` `links` (a link or an image dragged out of a web page); no file is read. GTK waits for its file-list preload; iOS and Android read files only on drop, so they offer no URLs; the Web offers no URLs, only the types the browser shows. */
   onFileDragEnter?: (e: { uris: string[]; mimeTypes: string[]; links: string[] }) => void;
+  /** A drag of local files or web links moved over this destination (a view with `onFileDrop`), or a modifier key changed while it rests there, at most once per frame (macOS, Windows, Linux and the Web). `e` is where the drag is, with the modifier keys held; `onFileDragEnter` told the files. On Wayland the compositor may keep the keys of a drag from another app to itself: `e.modifiers` holds none then. */
+  onFileDragOver?: (e: MouseEvent) => void;
   /** A drag of local files or web links left this destination (desktops, iOS, Android and the Web). */
   onFileDragLeave?: () => void;
-  /** Local file URLs or web links dropped on this destination (desktops, iOS, Android and the Web), with each one's MIME type by its name (`""` when the name says none); `pagePosition`: where, in the window's coordinates as a mouse event's (macOS, Windows, Linux, iOS, Android and the Web; absent on the GPUI backend). On the Web `uris` is empty and `files` holds the dropped regular files with their contents (`status` `"tooLarge"` past 512 MiB a drop; at most 100); elsewhere `files` is empty. `links` holds the `http:` and `https:` links dropped (a link or an image dragged out of a web page), never in `uris`; an item also offered as a file arrives as that file only. */
-  onFileDrop?: (e: { uris: string[]; mimeTypes: string[]; pagePosition?: { x: number; y: number }; files: { file: File | null; name: string; type: string; size: number; status: "read" | "tooLarge" }[]; links: string[] }) => void;
+  /** Local file URLs or web links dropped on this destination (desktops, iOS, Android and the Web), with each one's MIME type by its name (`""` when the name says none); `pagePosition`: where, in the window's coordinates as a mouse event's (macOS, Windows, Linux, iOS, Android and the Web; absent on the GPUI backend); `modifiers`: the keys held as they were let go (macOS, Windows, Linux and the Web; none elsewhere). On the Web `uris` is empty and `files` holds the dropped regular files with their contents (`status` `"tooLarge"` past 512 MiB a drop; at most 100); elsewhere `files` is empty. `links` holds the `http:` and `https:` links dropped (a link or an image dragged out of a web page), never in `uris`; an item also offered as a file arrives as that file only. */
+  onFileDrop?: (e: { uris: string[]; mimeTypes: string[]; pagePosition?: { x: number; y: number }; files: { file: File | null; name: string; type: string; size: number; status: "read" | "tooLarge" }[]; links: string[]; modifiers: Modifiers }) => void;
   /** A drag this drop destination takes (`canDrop`) came over it; `data-drag-over:` styles it until it leaves. */
   onDragEnter?: (e: { value: unknown }) => void;
   /** A drag this drop destination takes moved over it, and as it came: `x`, `y`, the pointer in logical points from the destination's top left corner as laid out (scrolling counted, its transforms not), in a box `width` by `height` (an insertion line goes before it while `y < height / 2`). */
@@ -1170,8 +1174,8 @@ export interface WebHostProps {
 export interface ViewHostProps {
   /** The texts in it share one selection, as a browser page's do (`crate::selection`); texts with `selectable={false}` stay out of it, a selectable view inside another is part of the outer one. */
   selectable?: boolean;
-  /** The app's items of the system's selection menu (iOS's edit menu, Android's floating text actions, the desktops' secondary-click menu), after the system's own, which stay. Plain items and separators only: submenus, roles, shortcuts and check marks are left out. A chosen item is reported as the root's `EventKind::Menu` with its id, as a menu's; the web shows the browser's menu alone. Empty is unset. */
-  selectionMenu?: import("nsh/desktop").MenuItem[];
+  /** The menu of its selection, plain items and separators only. Unset keeps each native platform's own selection menu (Copy, Select All, Look Up, Share…, or the desktops' secondary-click menu; the web keeps the browser's menu); set to a list, the app's items replace the system menu entirely, with no automatic item merged in. An empty list shows no menu, for an app drawing its own bar of actions over the selection from `onSelectionChange`'s `pageBounds`, while the highlight, the handles, copying, `clearSelection()`, `selectAll()` and `onSelectionChange` stay. Copy and Select All roles act on the selection with the system's labels; other roles, submenus, shortcuts and check marks are left out. A chosen item is reported as the root's `EventKind::Menu` with its id, as a menu's. */
+  contextMenu?: import("nsh/desktop").MenuItem[];
   /** The selection across the texts of a `selectable` view changed: `text` is what a copy would give, empty once nothing is selected; `start` is where it starts in the view's whole text (UTF-16 units) when the platform knows it; `bounds` is the box around the selected text in the view and `pageBounds` in the root view it is in, as of the event (an `Overlay`'s `anchor`: a bar of actions on the selection), while something is selected and the platform knows them. `anchor` (where the selection started) and `focus` (where it goes now, before `anchor` when the user selected backward) name the `List` item each end is in by its key, with the offset in that item's text, while something is selected and the end is in a list item. `dragging` is `true` while a pointer or selection-handle drag is still extending the selection, then flips to `false` once the drag ends. Only the outermost selectable view of an area reports it. */
   onSelectionChange?: (e: { text: string; start?: number; bounds?: Bounds; pageBounds?: Bounds; anchor?: TextSelectionEndpoint; focus?: TextSelectionEndpoint; dragging: boolean }) => void;
   /** An input method's composition in a view that listens with `onTextInput` started, changed or ended (including a cancel): `text` is what is being composed, empty once it ends. The committed text reaches `onTextInput` before the end. */
@@ -1221,7 +1225,7 @@ export interface ScrollingHostProps {
   pagingEnabled?: boolean;
   /** Stops at multiples of this length (0: off). */
   snapToInterval?: number;
-  /** Stops at these offsets. */
+  /** Stops at these offsets. A fling past the last or first one goes on to that end of the content, except on the web. */
   snapToOffsets?: number[];
   /** Which point of an item aligns with the viewport with `snapToInterval`. */
   snapToAlignment?: SnapAlignment;
@@ -1231,8 +1235,10 @@ export interface ScrollingHostProps {
   bounces?: boolean;
   /** A tap at the top of the window (the status bar's) scrolls it to its top (default true; iOS and Mac Catalyst, where UIKit does it: elsewhere ignored). */
   scrollsToTop?: boolean;
-  /** A mouse wheel's notches glide to where they point, eased in and out over 100–200 ms as Chromium's do, a run of notches one motion (default false: the platform's own, which lands at once on macOS and Linux and glides briefly on Windows). The desktops (macOS, Windows, Linux, GPUI); iOS and Android scroll with the system's views, the web with the browser's (both ignore it), as they do when the system reduces motion. */
+  /** A mouse wheel's notches glide to where they point, eased in and out over 100–200 ms as Chromium's do, a run of notches one motion; false is the platform's own, which lands at once on macOS and glides on Windows and Linux. Unset, the view follows its window's `smoothWheel` (default false). The desktops (macOS, Windows, Linux, GPUI); iOS and Android scroll with the system's views, the web with the browser's (both ignore it), as they do when the system reduces motion. */
   smoothWheel?: boolean;
+  /** A mouse wheel scrolls with momentum: a notch moves at once and eases to rest, a fast run goes farther by the notch and coasts on a little once it stops, and turning back stops it (default false). In place of `smoothWheel`'s glide, on the same platforms and likewise not while the system reduces motion. */
+  wheelMomentum?: boolean;
   /** How far a mouse wheel's line scrolls, in points (0, the default: the platform's own, 10 on macOS, 16 on Windows, a notch's length after the view's on Linux). A line is the platform's: a notch on Linux, a third of one on Windows (the system's default), about one per notch on macOS, which accelerates quick runs. The desktops; ignored where `smoothWheel` is. */
   wheelLineHeight?: number;
   /** Room around the content. */
@@ -1353,15 +1359,17 @@ export interface InputHostProps {
   returnKeyType?: ReturnKeyType;
   /** Automatic capitalization (default `"sentences"`). */
   autoCapitalize?: AutoCapitalize;
-  /** The system's corrections (default true). */
+  /** The system's autocorrection and, on iOS and macOS, smart quotes, dashes and text replacement (default true), separate from `spellCheck`. */
   autoCorrect?: boolean;
+  /** Whether misspelled words are underlined, with the system's suggestions. Unset follows `autoCorrect` on Android, Windows, the web and macOS multiline fields, leaves the choice to the system on iOS (which underlines nothing while `autoCorrect` is off), and keeps AppKit's own state on macOS single-line fields. Linux ignores it and draws no underline. Passwords and read-only Windows fields never check. On Android, spelling off asks the keyboard for no suggestions and `autoCorrect` off does not ask it for autocorrection; the keyboard decides, and Gboard may correct words in either case. On Windows, spelling off also stops autocorrection. */
+  spellCheck?: boolean;
   /** Several lines; return inserts a line break. */
   multiline?: boolean;
   /** The most characters the user can enter, counted as Unicode code points on every platform (an emoji such as 😀 is one). A longer paste goes in cut to what fits, never inside a character such as an emoji with its skin tone. */
   maxLength?: number;
   /** The user can select and copy the text but not change it. */
   readonly?: boolean;
-  /** What return does: `"submit"` (reports `onSubmit`, keeps the focus), `"blurAndSubmit"` (also unfocuses), `"newline"` (inserts a line break; multiline inputs only). Default: `"blurAndSubmit"` for one line, `"newline"` for several. A multiline input that submits still takes line breaks from Shift+Return or Option / Alt+Return on desktops. */
+  /** What return does: `"submit"` (reports `onSubmit`, keeps the focus), `"blurAndSubmit"` (also unfocuses), `"newline"` (inserts a line break; multiline inputs only). Default: `"blurAndSubmit"` for one line, `"newline"` for several. A multiline input that submits still takes line breaks from Shift+Return or Option / Alt+Return on hardware keyboards, and on Android those the on-screen keyboard types. */
   submitBehavior?: SubmitBehavior;
   /** What a paste does: `"insert"` (default) inserts its text, `"report"` inserts nothing; `onPaste` reports what was pasted either way. Decided natively when the user pastes. */
   pasteBehavior?: PasteBehavior;
@@ -1529,7 +1537,7 @@ export interface WebViewHostProps {
   baseUrl?: string;
   /** One more origin this web view may show and navigate to besides `webview.hosts`, for an origin known only while the app runs: `scheme://host[:port]`, `http` or `https`, matched exactly (`crate::access::WebOrigin`). It needs `"runtimeOrigin": true` in `capabilities.webview`; another value or no grant is refused with a message and the web view has none. Set with `src` in the same render, it applies to that `src`; changed later, it applies from the next navigation. Other web views and the windows a page opens do not have it. */
   allowOrigin?: string;
-  /** The hosts this web view may show and navigate to, narrower than `webview.hosts`: the same host patterns (`*`, `*.example.com`, a host name), and an empty list refuses every web page (`crate::access::WebHosts`). The platform refuses any other `http` or `https` page before its request is made and reports `onError` with `ERR_ACCESS_DENIED` and the `url`. It never widens the app's grant. A list with a pattern that does not read is refused with a message and the web view is not narrowed. */
+  /** The hosts this web view may show and navigate to, narrower than `webview.hosts`: the same host patterns (`*`, `*.example.com`, a host name), and an empty list refuses every web page (`crate::access::WebHosts`). The platform refuses any other `http` or `https` page before its request is made (on Windows its `GET` may still be sent) and reports `onError` with `ERR_ACCESS_DENIED` and the `url`. It never widens the app's grant. A list with a pattern that does not read is refused with a message and the web view is not narrowed. */
   allowNavigation?: string[];
   /** Runs after each page loads. */
   injectedJavaScript?: string;
@@ -1541,7 +1549,7 @@ export interface WebViewHostProps {
   scrollable?: boolean;
   /** Pages run scripts (default true). */
   javaScriptEnabled?: boolean;
-  /** The page's website data (cookies, storage, the cache) lives only as long as the web view, apart from the app's other web views; on Android, where every web view shares the app's cookies and storage, it loads without the HTTP cache and saves no form data. Read when the web view is made; a later change is ignored (with a warning): render a new element to change it. */
+  /** The page's website data (cookies, storage, the cache) lives only as long as the web view, apart from the app's other web views; on Windows the incognito web views open at the same time share theirs, until the last of them closes; on Android, where every web view shares the app's cookies and storage, it loads without the HTTP cache and saves no form data. Read when the web view is made; a later change is ignored (with a warning): render a new element to change it. */
   incognito?: boolean;
   /** The person can pinch to zoom the page, also past the scale limits of its viewport (Android's built-in zoom with no on-screen buttons, WebKit ignoring the viewport's scale limits on iOS, magnification on macOS). False keeps each platform's own behavior: Android and macOS do not zoom, iOS zooms as far as the page's viewport allows, WebView2 (Windows) zooms by default. Read when the web view is made, as `incognito`. */
   zoomable?: boolean;

@@ -98,7 +98,7 @@ def _create_worktree_fixture(
     )
     patches = nsh_root / "patches"
     patches.mkdir(parents=True, exist_ok=True)
-    (patches / "nsh-platform-macos-0.11.1.patch").write_text(
+    (patches / "nsh-platform-macos-0.12.0.patch").write_text(
         "--- a/src/lib.rs\n+++ b/src/lib.rs\n", encoding="utf-8"
     )
     (nsh_root / "rust-toolchain.toml").write_text(
@@ -252,7 +252,7 @@ with open(os.environ["TEST_RUSTC_LOG"], "a", encoding="utf-8") as fh:
             f"""#!{sys.executable}
 import os, sys
 if sys.argv[1:2] == ["--version"]:
-    print("nsh 0.11.1 (test)")
+    print("nsh 0.12.0 (test)")
     raise SystemExit(0)
 print(
     "nsh-ran",
@@ -524,7 +524,7 @@ if sub in ("build", "rustc"):
         self.assertEqual(len(self._cargo_calls()), 2)
 
         # 2) 1-byte change in clients/nsh/patches/*.patch -> MISS
-        patch_file = self.wt_a["patches"] / "nsh-platform-macos-0.11.1.patch"
+        patch_file = self.wt_a["patches"] / "nsh-platform-macos-0.12.0.patch"
         patch_file.write_text(patch_file.read_text(encoding="utf-8") + " ", encoding="utf-8")
         res3 = self._run_nsh_cargo(self.wt_a)
         self.assertEqual(res3.returncode, 0, res3.stderr)
@@ -1035,26 +1035,26 @@ if sub in ("build", "rustc"):
         #    _AREAL_BUILD_LOCK_HELD across `nsh test`!
         fake_patch_archive = (
             self.cargo_home
-            / "registry/cache/index.crates.io-1949cf8c6b5b557f/nsh-platform-macos-0.11.1.crate"
+            / "registry/cache/index.crates.io-1949cf8c6b5b557f/nsh-platform-macos-0.12.0.crate"
         )
         fake_patch_archive.parent.mkdir(parents=True, exist_ok=True)
         # Prepare a matching patch crate for nsh.sh
         import tarfile
 
-        src_dir = self.tmp / "nsh-platform-macos-0.11.1"
+        src_dir = self.tmp / "nsh-platform-macos-0.12.0"
         (src_dir / "src").mkdir(parents=True)
         (src_dir / "src/lib.rs").write_text("old\n", encoding="utf-8")
         (src_dir / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
-        (self.wt_a["patches"] / "nsh-platform-macos-0.11.1.patch").write_text(
+        (self.wt_a["patches"] / "nsh-platform-macos-0.12.0.patch").write_text(
             "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n",
             encoding="utf-8",
         )
         with tarfile.open(fake_patch_archive, "w:gz") as tar:
-            tar.add(src_dir, arcname="nsh-platform-macos-0.11.1")
+            tar.add(src_dir, arcname="nsh-platform-macos-0.12.0")
         nsh_sh = self.wt_a["nsh_sh"]
         nsh_sh.write_text(
             nsh_sh.read_text(encoding="utf-8").replace(
-                "0a0336c791ce8c021382a6bebb69ff37c6d2aa427c8112e8faf0a3bcb1e80b03",
+                "67dfc24b591cf9f1dd1f1cf3e2163d8600b4bdcdac1e885a100ee53ceff385d0",
                 _sha256_file(fake_patch_archive),
             ),
             encoding="utf-8",
@@ -1280,7 +1280,7 @@ raise SystemExit(0)
         )
 
         # Create two distinct NSH_HOME trees with identical nsh-icon 0.2.5 sources + icon.svg asset
-        nsh_home_a = self.tmp / "nsh-home-bins/0.11.1"
+        nsh_home_a = self.tmp / "nsh-home-bins/0.12.0"
         nsh_home_b = self.tmp / "nsh-home-dot-nsh"
         for nh in (nsh_home_a, nsh_home_b):
             icon_dir = nh / "nshms/nsh-icon/0.2.5"

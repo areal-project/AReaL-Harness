@@ -26,8 +26,8 @@ jobs:
       RUSTC_WRAPPER: sccache
       SCCACHE_CACHE_SIZE: 1200M
       CARGO_TARGET_DIR: ${{ github.workspace }}/clients/nsh/target
-      NSH_VERSION: '0.11.1'
-      NSH_SHA256: d9256eac09a4ace10a65efadf1b0251a7bd8da655676c7fa828d42bcad7ecbbd
+      NSH_VERSION: '0.12.0'
+      NSH_SHA256: 630bf19f5a5c056029a3d6d87053ba3432773b0d5abc936663c8932dd75ed5b2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
