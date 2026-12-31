@@ -97,7 +97,7 @@ fn register_builtin(
 }
 
 impl Local {
-    pub async fn start(args: &Cli) -> Result<Self> {
+    pub async fn start(args: &Cli, private: Option<&areal_host::Client>) -> Result<Self> {
         if let Some(endpoint) = &args.endpoint {
             ensure!(
                 args.mcp_config.is_empty() && !args.strict_mcp_config,
@@ -128,8 +128,9 @@ impl Local {
             .clone()
             .unwrap_or(std::env::current_dir()?)
             .canonicalize()?;
-        let root = std::env::var_os("AREAL_HARNESS_HOME")
-            .map(PathBuf::from)
+        let root = private
+            .map(|host| host.home().to_owned())
+            .or_else(|| std::env::var_os("AREAL_HARNESS_HOME").map(PathBuf::from))
             .unwrap_or(
                 std::env::home_dir()
                     .context("home unavailable")?
@@ -370,7 +371,10 @@ impl Local {
         };
         // 启动参数先校验，无效时不拉起 Host。
         let input = resolve()?;
-        let client = areal_host::Client::connect_or_start().await?;
+        let client = match private {
+            Some(host) => host.clone(),
+            None => areal_host::Client::connect_or_start().await?,
+        };
         // 任务凭据只在 Runtime 启动时接收：带任务凭据就重启空闲服务刷新成本次的；
         // 服务正忙时直接报错，不让本次运行沿用上一个任务的身份。
         let opened = match if !args.task_credential_command.is_empty() {
@@ -409,7 +413,7 @@ impl Local {
                 identity,
             },
             profile,
-            mapping: Some(root.join("sessions")),
+            mapping: (!args.ephemeral).then(|| root.join("sessions")),
             run_dir: Some(run_dir),
             _lock: Some(lock),
         })

@@ -1127,3 +1127,122 @@ fn acp_private_recovery_refuses_unowned_successor_and_foreign_registration() {
     }
     foreign.exit(None);
 }
+
+#[test]
+fn ephemeral_exec_leaves_shared_host_and_session_registry_untouched() {
+    let fixture = Fixture::new();
+    let home = fixture.root.path().join("home");
+    let mut child = spawn_areal(
+        &fixture.root.path().join("workspace"),
+        &home,
+        &["exec", "--ephemeral", "--no-session-name", "hello"],
+        &[("TEST_LOCAL_KEY", "synthetic")],
+    );
+    drop(child.stdin.take());
+    Fixture::answer(fixture.request(), "temporary");
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.stdout, b"temporary\n");
+    assert!(!home.join("host.lock").exists());
+    assert!(!home.join("cli").exists());
+}
+
+#[tokio::test]
+async fn exec_and_tui_stream_on_one_host_and_reject_stale_project_generation() {
+    let fixture = Fixture::new();
+    let home = fixture.root.path().join("home");
+    let mut generation = None;
+    for args in [
+        ["exec", "--no-session-name", "hello"],
+        ["--prompt", "hello", "--no-session-name"],
+    ] {
+        let mut child = spawn_areal(
+            &fixture.root.path().join("workspace"),
+            &home,
+            &args,
+            &[("TEST_LOCAL_KEY", "synthetic")],
+        );
+        drop(child.stdin.take());
+        Fixture::answer(fixture.request(), "streamed");
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, b"streamed\n");
+        let current = fixture.generation();
+        assert_eq!(*generation.get_or_insert(current.clone()), current);
+    }
+    let host = areal_host::Client::connect_at(home.canonicalize().unwrap())
+        .await
+        .unwrap();
+    let projects = host.status().await.unwrap().projects;
+    assert_eq!(projects.len(), 2);
+    for project in projects {
+        let id = &project.registration.project_id;
+        let mut identity = project.service.unwrap().identity;
+        let stream = host.project_stream(id, &identity).await.unwrap();
+        // The listener is atomically renamed after bind. Its peer address
+        // may still contain the staging name, so verify the serving process.
+        assert_eq!(
+            stream.get_ref().get_ref().peer_cred().unwrap().pid(),
+            Some(host.identity().pid as i32)
+        );
+        drop(stream);
+        identity.generation = uuid::Uuid::new_v4().to_string();
+        assert!(host.project_stream(id, &identity).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn explicit_endpoint_disconnect_never_starts_a_local_host() {
+    use futures_util::StreamExt;
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let home = fixture.root.path().join("home");
+    let auth = home.join("external.json");
+    fs::write(
+        &auth,
+        json!({"principals":[{"token":"fixture"}]}).to_string(),
+    )
+    .unwrap();
+    fs::set_permissions(&auth, fs::Permissions::from_mode(0o600)).unwrap();
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("ws://{}", socket.local_addr().unwrap());
+    for mode in ["exec", "--prompt"] {
+        let mut child = spawn_areal(
+            &fixture.root.path().join("workspace"),
+            &home,
+            &[
+                mode,
+                "hello",
+                "--endpoint",
+                &endpoint,
+                "--auth-file",
+                auth.to_str().unwrap(),
+            ],
+            &[],
+        );
+        drop(child.stdin.take());
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let (tcp, _) = socket.accept().await.unwrap();
+            let mut peer = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            let message = peer.next().await.unwrap().unwrap();
+            let request: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            assert_eq!(request["method"], "initialize");
+            peer.close(None).await.unwrap();
+        })
+        .await
+        .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(!out.status.success());
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("Usage:"));
+        assert!(!home.join("host.lock").exists());
+        assert!(!home.join("cli").exists());
+    }
+}
