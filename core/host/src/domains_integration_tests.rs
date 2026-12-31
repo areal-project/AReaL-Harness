@@ -947,6 +947,20 @@ async fn domains_remote_grants_aliases_revoke_and_relay_headroom() {
             let marked=remote_rpc(&mut restored,mark).await;
             assert_eq!(marked["result"]["readProgressSeq"],3,"{marked}");
             assert_eq!(remote_rpc(&mut restored,json!({"id":"write","method":"domain.schedules.control","context":{"projectId":alias_a},"params":{"taskId":"relay-task","expectedRevision":1,"action":"pause"},"commandId":uuid::Uuid::new_v4()})).await["error"]["code"],"FORBIDDEN");
+            db.borrow_mut().db.execute("UPDATE scheduled_tasks SET health_state='orphan' WHERE task_id='relay-task'",[]).unwrap();
+            for (method,params) in [
+                ("globalGet",json!({"taskId":"relay-task"})),
+                ("globalRuns",json!({"taskId":"relay-task"})),
+                ("globalMarkRead",json!({"taskId":"relay-task","upToProgressSeq":3})),
+                ("globalControl",json!({"taskId":"relay-task","expectedRevision":1,"action":"delete"})),
+            ] {
+                let mut req=json!({"id":"owner","method":format!("domain.schedules.{method}"),"params":params});
+                if matches!(method,"globalMarkRead" | "globalControl") {
+                    req["commandId"]=json!(uuid::Uuid::new_v4());
+                }
+                let denied=remote_rpc(&mut restored,req).await;
+                assert_eq!(denied["error"]["code"],"FORBIDDEN","{denied}");
+            }
             let pinned = remote_rpc(&mut restored, bookmark).await;
             assert_eq!(pinned["result"]["revision"], 1, "{pinned}");
             let listed = remote_rpc(&mut restored, list(&alias_a)).await;
@@ -1210,4 +1224,98 @@ async fn domains_schedules_native_scope_replay_postbacks_and_reopen() {
     assert_eq!(rpc(&mut socket,control("resume")).await["result"]["error"],"completed");
     assert_eq!(rpc(&mut socket,control("reopen")).await["result"]["revision"],2);
 }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn domains_schedules_standalone_latest_finding_global_mark_read_and_orphan_controls() {
+    use crate::domains::schedules::SchedulePort;
+    use crate::schedule_store::{Change, Observation, Scope};
+    use areal_protocol::goals::GoalUsage;
+    tokio::task::LocalSet::new().run_until(async {
+        let fixture = Fixture::start().await;
+        let host = &fixture.host;
+        register_fixture_project(host, "a", None);
+        let (mut parent, nonce) = v2_parent(host).await;
+        let ticket = v2_call(&mut parent,host,"web.ticket",json!({"origin":NSH_ORIGIN,"ownerNonce":nonce})).await;
+        let ticket: LocalWebTicketResult = serde_json::from_value(ticket["result"].clone()).unwrap();
+        let mut socket = connect(&ticket, NSH_ORIGIN).await;
+        let mut handshake = hello(&ticket);
+        handshake["params"]["capabilities"] = json!(["gui-read-v1","gui-write-v1","domainsV1"]);
+        write(&mut socket,handshake).await;
+        assert!(read(&mut socket).await["result"].is_object());
+        let rpc = async |socket: &mut ClientSocket, req: Value| {
+            write(socket,req).await;
+            read(socket).await
+        };
+        let request = |name: &str, params: Value| {
+            let mut req = json!({"version":1,"id":"q","method":format!("domain.schedules.{name}"),"params":params});
+            if name.ends_with("Control") || name.ends_with("MarkRead") || name == "control" || name == "markRead" {
+                req["commandId"] = json!(uuid::Uuid::new_v4());
+            }
+            req
+        };
+        let seed = |project: &str| {
+            let id = uuid::Uuid::new_v4().to_string();
+            let mut store = host.schedules.store().unwrap().borrow_mut();
+            let registration = host.binding(&store.db,project,&id,None).unwrap();
+            let scope = Scope {principal:"desktop-owner",source:"local",project,registration:&registration,source_thread:None};
+            let plan = serde_json::from_value(json!({"version":1,"rule":{"kind":"interval","intervalSeconds":3600,"anchorAt":10000},"misfire":{"kind":"coalesce"},"overlap":"skip"})).unwrap();
+            store.write(&scope,&id,&id,0,Change::Create{title:"Standalone",objective:"Monitor",schedule:&plan,model:None,thread:None},1000).unwrap();
+            let start = |store: &mut crate::schedule_store::ScheduleStore, revision| {
+                let reply = store.write(&scope,&id,&uuid::Uuid::new_v4().to_string(),revision,Change::RunNow,2000).unwrap();
+                store.dispatch(reply["runId"].as_str().unwrap(),2001).unwrap().unwrap()
+            };
+            let attempt = start(&mut store,1);
+            store.attach_session(&attempt,&json!({"threadId":"check","report":{"outcome":"progress","summary":"Standalone finding","next_state":1}})).unwrap();
+            store.observe(&attempt,Observation::Completed(&GoalUsage::default()),2002).unwrap();
+            let active = (!project.is_empty()).then(|| start(&mut store,2).run);
+            (id, active)
+        };
+        let (global, _) = seed("");
+        let (id, active) = seed("a");
+        let overview = rpc(&mut socket, request("hostOverview",json!({}))).await;
+        let tasks = overview["result"]["tasks"].as_array().unwrap();
+        assert_eq!(tasks.len(),2);
+        for task in tasks {
+            assert_eq!(task["latestFinding"],"Standalone finding");
+            assert_eq!(task["progressSeq"],1);
+            assert_eq!(task["readProgressSeq"],0);
+        }
+        let mark = |id: &str| request("globalMarkRead",json!({"taskId":id,"upToProgressSeq":1}));
+        let control = |action: &str, rev: i64| request("globalControl",json!({"taskId":id,"expectedRevision":rev,"action":action}));
+        assert_eq!(rpc(&mut socket,mark(&global)).await["result"]["readProgressSeq"],1);
+        assert_eq!(rpc(&mut socket,request("globalGet",json!({"taskId":global}))).await["result"]["task"]["readProgressSeq"],1);
+        assert_eq!(rpc(&mut socket,mark(&id)).await["error"]["code"],"FORBIDDEN");
+        assert_eq!(rpc(&mut socket,control("pause",3)).await["error"]["code"],"FORBIDDEN");
+
+        host.slots.borrow_mut().remove("a");
+        let detail = || request("globalGet",json!({"taskId":id}));
+        let orphan = rpc(&mut socket,detail()).await;
+        assert_eq!(orphan["result"]["task"]["healthState"],"orphan","{orphan}");
+        assert_eq!(orphan["result"]["task"]["latestFinding"],"Standalone finding");
+        assert_eq!(rpc(&mut socket,request("globalRuns",json!({"taskId":id}))).await["result"]["runs"][0]["runId"],json!(active));
+        register_fixture_project(host, "a", None);
+        host.slots.borrow_mut().get_mut("a").unwrap().registration.data_dir = host.home.join("other-state");
+        for (method, params) in [
+            ("get",json!({"taskId":id})), ("runs",json!({"taskId":id})),
+            ("control",json!({"taskId":id,"expectedRevision":3,"action":"pause"})),
+            ("markRead",json!({"taskId":id,"upToProgressSeq":1})),
+        ] {
+            let mut req = request(method,params);
+            req["context"] = json!({"projectId":"a"});
+            let reply = rpc(&mut socket,req).await;
+            assert_eq!(reply["error"]["code"],"FORBIDDEN","{reply}");
+        }
+        for action in ["resume","runNow","reopen"] {
+            assert_eq!(rpc(&mut socket,control(action,3)).await["error"]["code"],"FORBIDDEN");
+        }
+        assert_eq!(rpc(&mut socket,mark(&id)).await["result"]["readProgressSeq"],1);
+        assert_eq!(rpc(&mut socket,control("pause",3)).await["result"]["revision"],4);
+        let mut stop = control("stopRun",4);
+        stop["params"]["expectedRunId"] = json!(active);
+        assert_eq!(rpc(&mut socket,stop).await["result"]["revision"],5);
+        assert_eq!(rpc(&mut socket,detail()).await["result"]["task"]["runs"][0]["cancelRequested"],true);
+        assert_eq!(rpc(&mut socket,control("delete",5)).await["result"]["revision"],6);
+        assert_eq!(rpc(&mut socket,detail()).await["result"]["task"]["deleteRequested"],true);
+    }).await;
 }

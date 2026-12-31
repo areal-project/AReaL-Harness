@@ -328,6 +328,14 @@ pub const SPEC: DomainSpec = DomainSpec {
             ScheduleReceipt
         ),
         method!(
+            "globalMarkRead",
+            true,
+            Mutation,
+            NativeOwnerOnly,
+            ScheduleMarkRead,
+            ScheduleReceipt
+        ),
+        method!(
             "hostWatch",
             true,
             Watch,

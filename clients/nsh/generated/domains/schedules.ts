@@ -276,6 +276,13 @@ export const SCHEDULES_METHODS = {
     requiredGrant: "nativeOwnerOnly",
     surfaces: ["nativeDesktopLoopback"],
   },
+  globalMarkRead: {
+    method: "domain.schedules.globalMarkRead",
+    kind: "mutation",
+    scope: "host",
+    requiredGrant: "nativeOwnerOnly",
+    surfaces: ["nativeDesktopLoopback"],
+  },
   hostWatch: {
     method: "domain.schedules.hostWatch",
     kind: "watch",
@@ -383,6 +390,12 @@ export interface SchedulesDomainContract {
     readonly kind: "mutation";
     readonly scope: "host";
     readonly params: ScheduleControl;
+    readonly result: ScheduleReceipt;
+  };
+  readonly "domain.schedules.globalMarkRead": {
+    readonly kind: "mutation";
+    readonly scope: "host";
+    readonly params: ScheduleMarkRead;
     readonly result: ScheduleReceipt;
   };
   readonly "domain.schedules.hostWatch": {

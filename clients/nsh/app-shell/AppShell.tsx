@@ -2564,6 +2564,8 @@ export function AppShell(props: AppShellProps) {
 
   // Maintain a single live Host schedule subscription per active connection scope (even while Overview is closed)
   // so closed-state attention dots and open Scheduled Tracking rows stay live without polling timers.
+  const schedulesProjectId = () => active()?.projectId ??
+    (scheduleDomain(host)?.getConnectionState().nativeParent === false ? groups()[0]?.project.projectId : undefined);
   let overviewSchedulesGen = 0;
   effect(() => {
     const phase = connectionPhase();
@@ -2574,7 +2576,7 @@ export function AppShell(props: AppShellProps) {
       return;
     }
     const domain = scheduleDomain(host);
-    const projectId = domain && !domain.getConnectionState().nativeParent ? active()?.projectId : undefined;
+    const projectId = domain && !domain.getConnectionState().nativeParent ? schedulesProjectId() : undefined;
     const api = host.schedules;
     if (!api && !domain) {
       overviewSchedulesGen++;
@@ -3252,7 +3254,7 @@ export function AppShell(props: AppShellProps) {
           if (nativeTasksActive()) {
             return (
               <ScheduledTasksWorkspace
-                currentProjectId={active()?.projectId}
+                currentProjectId={schedulesProjectId()}
                 host={host}
                 initial={
                   selectedTaskIdForSurface()

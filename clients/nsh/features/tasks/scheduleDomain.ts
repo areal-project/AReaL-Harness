@@ -12,8 +12,15 @@ export function scheduleDomain(host: ShellHostAdapter) {
   return transport?.getConnectionState().domainsV1Negotiated ? transport : undefined;
 }
 
-export function scheduleScope(projectId?: string | null): DomainScope {
-  return projectId && projectId !== "global_internal" ? { kind: "project", projectId } : { kind: "host" };
+function scheduleScope(transport: DomainTransport, projectId?: string | null): DomainScope | undefined {
+  if (projectId && projectId !== "global_internal") return { kind: "project", projectId };
+  return transport.getConnectionState().nativeParent ? { kind: "host" } : undefined;
+}
+
+export function taskProjectId(transport: DomainTransport, task: NormalizedScheduleTask, projects?: readonly ScheduleProjectRef[]) {
+  if (transport.getConnectionState().nativeParent &&
+      (task.healthState === "orphan" || (projects && !projects.some(p => p.id === task.projectId)))) return undefined;
+  return task.projectId;
 }
 
 function normalize(row: ScheduleTask, projects: readonly ScheduleProjectRef[]) {
@@ -27,14 +34,16 @@ function normalize(row: ScheduleTask, projects: readonly ScheduleProjectRef[]) {
 }
 
 export async function listSchedules(transport: DomainTransport, projects: readonly ScheduleProjectRef[], projectId?: string) {
-  const scope = scheduleScope(projectId);
+  const scope = scheduleScope(transport, projectId);
+  if (!scope) return [];
   const method = scope.kind === "host" ? methods.hostOverview.method : methods.list.method;
   const result = await transport.call<{}, ScheduleList>({ kind: "query", domain, method, scope, params: {} });
   return result.tasks.map(row => normalize(row, projects));
 }
 
 export async function getSchedule(transport: DomainTransport, task: NormalizedScheduleTask, projects: readonly ScheduleProjectRef[]) {
-  const scope = scheduleScope(task.projectId);
+  const scope = scheduleScope(transport, taskProjectId(transport, task, projects));
+  if (!scope) throw new Error("Schedule project unavailable");
   const method = scope.kind === "host" ? methods.globalGet.method : methods.get.method;
   const result = await transport.call<{taskId:string}, ScheduleDetail>({
     kind: "query", domain, method, scope, params: { taskId: task.id },
@@ -51,8 +60,10 @@ export async function threadFindings(transport: DomainTransport, projectId: stri
 }
 
 export function watchScheduleDomain(transport: DomainTransport, refresh: () => void, fail: (cause: unknown) => void, projectId?: string) {
-  const scope = scheduleScope(projectId);
-  const method = scope.kind === "host" ? methods.hostWatch.method : methods.watch.method;
+  if (!scheduleScope(transport, projectId)) {
+    refresh();
+    return () => {};
+  }
   let subscription: DomainSubscriptionHandle | undefined;
   let generation = 0;
   let disposed = false;
@@ -61,6 +72,9 @@ export function watchScheduleDomain(transport: DomainTransport, refresh: () => v
     const current = () => !disposed && generation === epoch;
     void subscription?.dispose();
     if (transport.getConnectionState().phase !== "connected") return;
+    const scope = scheduleScope(transport, projectId);
+    if (!scope) return refresh();
+    const method = scope.kind === "host" ? methods.hostWatch.method : methods.watch.method;
     try {
       const next = await transport.watch<{}, ScheduleVersion>({
         domain, method, scope, params: {},
@@ -85,12 +99,14 @@ type PendingWrite = { commandId: string; method: string; scope: DomainScope; tas
 const pending = new WeakMap<DomainTransport, Map<string, PendingWrite>>();
 
 export async function writeSchedule(
-  transport: DomainTransport, scope: DomainScope, operation: "create" | "update" | "control" | "markRead",
+  transport: DomainTransport, scope: DomainScope | undefined, operation: "create" | "update" | "control" | "markRead",
   params: Record<string, unknown>,
 ) {
+  if (!scope) throw new Error("Schedule project unavailable");
   const method = scope.kind === "project" ? methods[operation].method
     : operation === "create" ? methods.globalCreate.method
-    : operation === "update" ? methods.globalUpdate.method : methods.globalControl.method;
+    : operation === "update" ? methods.globalUpdate.method
+    : operation === "markRead" ? methods.globalMarkRead.method : methods.globalControl.method;
   const taskId = typeof params.taskId === "string" ? params.taskId : undefined;
   const state = transport.getConnectionState();
   const key = JSON.stringify([state.hostId, scope, taskId, operation === "markRead"]);
@@ -133,19 +149,19 @@ export async function writeSchedule(
 }
 
 export function controlSchedule(transport: DomainTransport, task: NormalizedScheduleTask,
-  action: string, expectedRunId?: string, safeUndo = false) {
-  return writeSchedule(transport, scheduleScope(task.projectId), "control", {
+  action: string, expectedRunId?: string, safeUndo = false, projects?: readonly ScheduleProjectRef[]) {
+  return writeSchedule(transport, scheduleScope(transport, taskProjectId(transport, task, projects)), "control", {
     taskId: task.id, expectedRevision: task.revision, action, expectedRunId: expectedRunId ?? null, safeUndo,
   } satisfies ScheduleControl);
 }
 
-export function markScheduleRead(transport: DomainTransport, projectId: string, taskId: string, upToProgressSeq: number) {
-  return writeSchedule(transport, { kind: "project", projectId }, "markRead", { taskId, upToProgressSeq });
+export function markScheduleRead(transport: DomainTransport, projectId: string | undefined, taskId: string, upToProgressSeq: number) {
+  return writeSchedule(transport, scheduleScope(transport, projectId), "markRead", { taskId, upToProgressSeq });
 }
 
 export function saveSchedule(transport: DomainTransport,
   values: import("./ScheduledTaskModal").ScheduledTaskSubmitValues, base?: NormalizedScheduleTask) {
-  const scope = scheduleScope(base?.projectId ?? values.projectId);
+  const scope = scheduleScope(transport, base?.projectId ?? values.projectId);
   const { title, objective, schedule, workspacePreference, workspaceBaseRef } = values;
   return writeSchedule(transport, scope, base ? "update" : "create", {
     title, objective, schedule: schedule ?? null, workspacePreference, workspaceBaseRef,

@@ -1,4 +1,4 @@
-import { scheduleDomain, controlSchedule, markScheduleRead, saveSchedule } from "./scheduleDomain";
+import { scheduleDomain, controlSchedule, markScheduleRead, saveSchedule, taskProjectId } from "./scheduleDomain";
 import { hasUnreadProgress, type WorkbenchManageInputScheduleDefinition } from "../../../client-ts/src/schedules/index.ts";
 import { Text, View, cleanup, signal, effect } from "nsh";
 import { windowState } from "nsh/desktop";
@@ -132,12 +132,13 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
   let viewed = "";
   effect(() => {
     const task = store.detail();
-    if (!task || !transport || task.scopeKind !== "project" || task.id !== store.selectedTaskId() ||
+    if (!task || !transport || task.id !== store.selectedTaskId() ||
+        (task.scopeKind !== "project" && !(task.scopeKind === "global_internal" && transport.getConnectionState().nativeParent)) ||
         !hasUnreadProgress(task) || transport.getConnectionState().readOnly) return;
     const key = JSON.stringify([task.id, task.progressSeq]);
     if (key === viewed) return;
     viewed = key;
-    void markScheduleRead(transport, task.projectId, task.id, task.progressSeq ?? 0)
+    void markScheduleRead(transport, taskProjectId(transport, task, scheduleProjects()), task.id, task.progressSeq ?? 0)
       .catch(error => { if (!disposed) store.setFailure(String(error)); });
   });
   if (props.initial?.modalOpen) {
@@ -183,7 +184,7 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
       if (transport) {
         const action = method === "stop" ? "stopRun" :
           method === "resume" && task.completionState === "completed" ? "reopen" : method;
-        await store.domainMutation(() => controlSchedule(transport, task, action, expectedRunId), task, method === "delete");
+        await store.domainMutation(() => controlSchedule(transport, task, action, expectedRunId, false, scheduleProjects()), task, method === "delete");
         if (method === "delete") deletingTask.set(null);
         return;
       }
@@ -468,7 +469,8 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
             <AlertDialog
               open={pendingDelete !== null}
               onOpenChange={(ev) => {
-                if (!ev.open && !store.busyTaskId()) deletingTask.set(null);
+                // AlertDialog requests close before Action.onPress. Keep the target mounted until confirmation runs.
+                if (!ev.open && ev.reason !== "select" && !store.busyTaskId()) deletingTask.set(null);
               }}
             >
               {() => {

@@ -163,6 +163,8 @@ export type SchedulesStoreOptions = {
 
 export function createSchedulesStore(options: SchedulesStoreOptions) {
   const domain = options.staticSnapshot ? undefined : scheduleDomain(options.host);
+  const projectScope = () => domain?.getConnectionState().nativeParent ? undefined
+    : options.currentProjectId ?? options.getProjects()[0]?.id;
   const tasks = signal<NormalizedScheduleTask[]>([]);
   const detail = signal<NormalizedScheduleTask | undefined>(undefined);
   const selectedTaskId = signal<string>(options.initialSelectedTaskId ?? "");
@@ -266,7 +268,7 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
     const req = ++snapshotSeq;
     try {
       if (domain) {
-        const rows = await listSchedules(domain, options.getProjects(), domain.getConnectionState().nativeParent ? undefined : options.currentProjectId);
+        const rows = await listSchedules(domain, options.getProjects(), projectScope());
         if (disposed || req !== snapshotSeq) return;
         tasks.set(rows);
         loading.set(false);
@@ -357,7 +359,7 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
       unsubscribeEvents = watchScheduleDomain(domain, () => void refreshListAndDetail(), (cause) => {
         loading.set(false);
         failure.set(errorMessageOf(cause));
-      }, domain.getConnectionState().nativeParent ? undefined : options.currentProjectId);
+      }, projectScope());
       return;
     }
     const api = options.host.schedules;

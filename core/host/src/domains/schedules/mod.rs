@@ -12,6 +12,7 @@ use std::cell::RefCell;
 
 pub(crate) trait SchedulePort {
     fn schedule_store(&self) -> Result<&RefCell<ScheduleStore>>;
+    fn registered(&self, project: &str) -> bool;
     fn binding(
         &self,
         db: &Connection,
@@ -115,7 +116,7 @@ pub(super) fn prepare(
             }
             serde_json::to_value(control)
         }
-        "markRead" => serde_json::to_value(parse::<ScheduleMarkRead>(&p)?),
+        "markRead" | "globalMarkRead" => serde_json::to_value(parse::<ScheduleMarkRead>(&p)?),
         _ => return Err(invalid()),
     }
     .map_err(|_| invalid())?;
@@ -204,6 +205,34 @@ fn rejected() -> DomainHandlerError {
     }
 }
 
+// schedule_store refreshed registration drift before this lookup. Quarantined
+// rows can retain their health state even after the project was removed.
+fn orphan_binding(
+    port: &dyn SchedulePort,
+    db: &Connection,
+    id: &str,
+) -> Result<Option<(String, String)>, DomainHandlerError> {
+    let row = db
+        .query_row(
+            "SELECT logical_project_id, execution_registration_id, health_state='orphan'
+         FROM scheduled_tasks WHERE task_id=? AND logical_project_id IS NOT NULL
+         AND owner_principal='desktop-owner' AND source_id='local'",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, bool>(2)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| DomainHandlerError::Indeterminate(e.into()))?;
+    Ok(row
+        .filter(|(project, _, orphan)| *orphan || !port.registered(project))
+        .map(|(project, registration, _)| (project, registration)))
+}
+
 pub(super) fn query(
     ctx: &DomainExecutionContext<'_>,
     name: &str,
@@ -237,14 +266,21 @@ pub(super) fn query(
         }
         _ => Some(parse::<ScheduleId>(raw)?.task_id),
     };
-    let filter = if name == "hostOverview" {
-        None
-    } else {
-        Some(project.unwrap_or_default())
+    let retained = match (name, id.as_deref()) {
+        ("globalGet" | "globalRuns", Some(id)) => orphan_binding(port, db, id)?,
+        _ => None,
+    };
+    let (filter, binding) = match &retained {
+        Some((project, registration)) => (Some(project.as_str()), Some(registration.as_str())),
+        None if name == "hostOverview" => (None, None),
+        None => (Some(project.unwrap_or_default()), binding.as_deref()),
     };
     let mut tasks = port
-        .rows(db, id.as_deref(), filter, binding.as_deref())
+        .rows(db, id.as_deref(), filter, binding)
         .map_err(DomainHandlerError::Indeterminate)?;
+    if project.is_some() {
+        tasks.retain(|task| task["healthState"] != "orphan");
+    }
     for task in &mut tasks {
         if project.is_some() {
             task["projectId"] = json!(ctx.caller_project_id);
@@ -290,13 +326,32 @@ pub(super) fn mutate(
         p["taskId"].as_str().ok_or_else(invalid)?.to_owned()
     };
     let thread = p["threadId"].as_str();
-    let registration = port
-        .binding(&store.db, project, &id, thread)
-        .map_err(|_| rejected())?;
+    let retained = if name == "globalMarkRead"
+        || (name == "globalControl"
+            && matches!(p["action"].as_str(), Some("pause" | "stopRun" | "delete")))
+    {
+        orphan_binding(port, &store.db, &id)?
+    } else {
+        None
+    };
+    let (project, registration) = match &retained {
+        Some((project, registration)) => (project.as_str(), registration.clone()),
+        None => (
+            project,
+            port.binding(&store.db, project, &id, thread)
+                .map_err(|_| rejected())?,
+        ),
+    };
     let source: Option<String> = if create {
         None
     } else {
-        store.db.query_row("SELECT source_thread_id FROM scheduled_tasks WHERE task_id=? AND logical_project_id IS nullif(?,'') AND execution_registration_id=? AND owner_principal='desktop-owner' AND source_id='local'",params![id,project,registration],|r|r.get(0)).map_err(|_|rejected())?
+        store.db.query_row(
+            "SELECT source_thread_id FROM scheduled_tasks WHERE task_id=? AND logical_project_id IS nullif(?,'')
+             AND execution_registration_id=? AND owner_principal='desktop-owner' AND source_id='local'
+             AND (? OR health_state!='orphan')",
+            params![id,project,registration,ctx.canonical_project_id.is_none()],
+            |r|r.get(0),
+        ).map_err(|_|rejected())?
     };
     let scope = Scope {
         principal: "desktop-owner",
@@ -340,7 +395,9 @@ pub(super) fn mutate(
             schedule: schedule.as_ref(),
             model: None,
         },
-        "markRead" => Change::MarkRead(p["upToProgressSeq"].as_i64().ok_or_else(invalid)?),
+        "markRead" | "globalMarkRead" => {
+            Change::MarkRead(p["upToProgressSeq"].as_i64().ok_or_else(invalid)?)
+        }
         _ => match p["action"].as_str().ok_or_else(invalid)? {
             "pause" => Change::Pause(true),
             "resume" => Change::Pause(false),

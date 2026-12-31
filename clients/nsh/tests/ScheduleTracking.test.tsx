@@ -1,4 +1,7 @@
 import { expect, open, test } from "nsh/test";
+import { createSchedulesStore } from "../features/tasks/schedulesStore";
+import type { ShellHostAdapter } from "../features/chat/types";
+import type { DomainSubscribeSpec, DomainCallSpec } from "../shared/domainTransport";
 
 async function start() {
   const app = await open("./ScheduleTrackingProbe.tsx", { platform: "macos", width: 1450, height: 1200 });
@@ -82,4 +85,67 @@ test("Cron with an active window and a worktree base arrives in globalCreate", a
   expect(payload).toContain('"kind":"cron"');
   expect(payload).toContain('"weekdays":[1,3]');
   expect(payload).toContain('"workspacePreference":"worktree"');
+});
+
+test("standalone global progress appears in Inbox and inspector and clears the unread badge", async () => {
+  const app = await start();
+  await app.press("id:surface.tasks");
+  await app.waitFor("id:tasks.row.watch");
+  await app.press("id:tasks.inbox");
+  await app.waitFor("text:Standalone progress");
+  await app.press("id:tasks.row.done");
+  await app.waitFor("text:read done 1");
+  await app.waitFor("id:surface.tasks.unread");
+  await app.press("id:tasks.inbox");
+  await app.press("id:tasks.row.global");
+  await app.waitFor("text:globalMarkRead global 1");
+  await app.waitFor("id:tasks.inspector.finding");
+  await app.waitUntil(() => app.count("id:surface.tasks.unread") === 0);
+  expect(app.texts("id:tasks.inspector.finding")).toContain("Standalone progress");
+  await app.press("id:tasks.inbox");
+  await app.waitFor("id:tasks.row.orphan");
+  expect(app.count("id:tasks.row.global")).toBe(0);
+});
+
+test("desktop owner inspects, pauses, stops and deletes an orphan from Inbox", async () => {
+  const app = await start();
+  await app.press("id:surface.tasks");
+  await app.waitFor("id:tasks.row.watch");
+  await app.press("id:tasks.inbox");
+  await app.press("id:tasks.row.orphan");
+  await app.waitFor("text:Stored owner detail");
+  for (const action of ["togglePause", "stopRun", "delete"]) {
+    if (!app.count("id:tasks.inspector.action." + action)) await app.press("id:tasks.inspector.more");
+    await app.waitFor("id:tasks.inspector.action." + action);
+    await app.press("id:tasks.inspector.action." + action);
+    if (action === "delete") await app.press("id:tasks.delete.confirm");
+    await app.waitFor("text:globalControl orphan " + (action === "togglePause" ? "pause" : action));
+  }
+  await app.waitUntil(() => app.count("id:tasks.row.orphan") === 0);
+  expect(app.count("id:tasks.failure.banner")).toBe(0);
+});
+
+test("non-native schedules without an active thread watch the first project or stay empty", async () => {
+  for (const projects of [[{ id: "alias", name: "Allowed" }], []]) {
+    const calls: string[] = [];
+    const record = ({method, scope}: DomainSubscribeSpec | DomainCallSpec) =>
+      calls.push(method + "/" + (scope.kind === "project" ? scope.projectId : "host"));
+    const host = { domainTransport: {
+      getConnectionState: () => ({ phase: "connected", domainsV1Negotiated: true, nativeParent: false }),
+      onConnectionStateChange: () => () => {},
+      watch: async (spec: DomainSubscribeSpec) => {
+        record(spec);
+        return { dispose: async () => {} };
+      },
+      call: async (spec: DomainCallSpec) => { record(spec); return { tasks: [] }; },
+    } } as unknown as ShellHostAdapter;
+    const store = createSchedulesStore({ host, currentProjectId: undefined, getProjects: () => projects, getNativeProject: () => undefined });
+    store.start();
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(store.loaded()).toBe(true);
+    expect(store.failure()).toBe("");
+    expect(store.tasks()).toEqual([]);
+    expect(calls).toEqual(projects.length ? ["domain.schedules.watch/alias", "domain.schedules.list/alias"] : []);
+    store.dispose();
+  }
 });

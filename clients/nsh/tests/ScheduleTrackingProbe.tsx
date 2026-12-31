@@ -16,6 +16,12 @@ function rule(id: string, completed = false) {
     sourceThreadId: "thread-task-101", workspacePreference: "local", lastProgressAtMs: "2000" };
 }
 let tasks = [rule("watch"), rule("done", true), rule("undo")];
+let ownerTasks = [
+  { ...rule("global"), scopeKind: "global_internal", projectId: null, sourceThreadId: null,
+    progressSeq: 1, latestFinding: "Standalone progress", claimedRunCount: 1 },
+  { ...rule("orphan"), healthState: "orphan", healthReason: "registrationChanged",
+    runs: [{ ...sample.runs[0], runId: "live", status: "running", completedAt: null }] },
+];
 const openThread = host.openThread;
 function tool(id: string, task: ReturnType<typeof rule>): TimelineItem {
   const body = { task: { ...task, id: task.taskId }, result: { status: "completed", taskId: task.taskId },
@@ -54,8 +60,12 @@ Object.assign(host, { domainTransport: {
       progressSeq: 1, createdAtMs: "2000", outcomeKind: "completed",
     }] : [] };
     if (method === "domain.schedules.get") return { task: tasks.find(t => t.taskId === params.taskId) };
-    if (method === "domain.schedules.list" && scope.kind === "project" ||
-        method === "domain.schedules.hostOverview" && scope.kind === "host") return { tasks };
+    if (method === "domain.schedules.globalGet" && scope.kind === "host") {
+      const task = ownerTasks.find(t => t.taskId === params.taskId);
+      return { task: task?.taskId === "orphan" ? { ...task, title: "Stored owner detail" } : task };
+    }
+    if (method === "domain.schedules.list" && scope.kind === "project") return { tasks };
+    if (method === "domain.schedules.hostOverview" && scope.kind === "host") return { tasks: [...tasks, ...ownerTasks] };
     throw Error(method);
   },
   mutate: async ({method,params,scope}: DomainMutationSpec) => {
@@ -63,6 +73,21 @@ Object.assign(host, { domainTransport: {
     if (method.endsWith("Create")) {
       summary.set(JSON.stringify(params));
       return {taskId:"new",status:"completed"};
+    }
+    const ownerTask = ownerTasks.find(t => t.taskId === params.taskId);
+    if (scope.kind === "host" && ownerTask) {
+      if (method === "domain.schedules.globalMarkRead") {
+        ownerTask.readProgressSeq = Number(params.upToProgressSeq);
+        summary.set("globalMarkRead " + ownerTask.taskId + " " + ownerTask.readProgressSeq);
+      } else if (method === "domain.schedules.globalControl") {
+        if (params.action === "pause") ownerTask.paused = true;
+        if (params.action === "stopRun" && params.expectedRunId !== "live") throw Error("wrong run");
+        if (params.action === "delete") ownerTasks = ownerTasks.filter(t => t !== ownerTask);
+        ownerTask.revision++;
+        summary.set("globalControl " + ownerTask.taskId + " " + params.action);
+      } else throw Error(method);
+      notify();
+      return { taskId: ownerTask.taskId, status: "completed" };
     }
     if (!task || scope.kind !== "project") throw Error(method);
     if (method.endsWith("markRead")) {
