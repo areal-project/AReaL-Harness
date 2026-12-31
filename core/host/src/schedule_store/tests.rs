@@ -1,4 +1,5 @@
 use super::*;
+use std::os::unix::fs::MetadataExt;
 #[path = "../../tests/host_boundary/schedule_store/fixture.rs"]
 mod fixture;
 use fixture::{PLAN, create, scope, setup};
@@ -13,7 +14,7 @@ fn offline_cutover_requires_no_active_run_or_pending_request() -> Result<()> {
     store
         .db
         .execute("INSERT INTO meta VALUES('controls','{}')", [])?;
-    let host = dir.path().canonicalize()?;
+    let host = dir.path().join("host").canonicalize()?;
     let verify = || ScheduleStore::offline_controls(&host);
     verify()?;
     store.db.execute(
@@ -34,16 +35,16 @@ fn offline_cutover_requires_no_active_run_or_pending_request() -> Result<()> {
 #[test]
 fn hardened_receipt_before_cas_and_access_before_replay() -> Result<()> {
     let (dir, mut s) = setup()?;
-    assert_eq!(dir.path().metadata()?.mode() & 0o777, 0o700);
+    assert_eq!(dir.path().join("host").metadata()?.mode() & 0o777, 0o700);
     assert_eq!(
-        dir.path().join("schedules.db").metadata()?.mode() & 0o777,
+        dir.path().join("host/host.db").metadata()?.mode() & 0o777,
         0o600
     );
     for (name, value) in [
-        ("synchronous", 2),
+        ("synchronous", 1),
         ("trusted_schema", 0),
         ("foreign_keys", 1),
-        ("application_id", 0x41524c53),
+        ("application_id", 0x41524c48),
         ("user_version", 1),
     ] {
         assert_eq!(number(&s, &format!("PRAGMA {name}")), value);
@@ -238,7 +239,7 @@ fn exhausted_budget_releases_demand_and_replays_rejection() -> Result<()> {
         let result = s.write(&scope(), "t", "manual", 1, Change::RunNow, 20000)?;
         assert_eq!(result, json!({"error":"budgetExhausted"}));
         drop(s);
-        let mut s = ScheduleStore::open(dir.path(), "reopened".into())?;
+        let mut s = ScheduleStore::open(&dir.path().join("host"), "reopened".into())?;
         assert_eq!(
             s.write(&scope(), "t", "manual", 1, Change::RunNow, 21000)?,
             result
@@ -317,7 +318,7 @@ fn simultaneous_initialization_shares_one_schema() -> Result<()> {
             .map(|_| {
                 ctx.spawn(|| {
                     barrier.wait();
-                    ScheduleStore::open(dir.path(), "a".into())
+                    ScheduleStore::open(&dir.path().join("host"), "a".into())
                 })
             })
             .collect();
@@ -331,7 +332,7 @@ fn simultaneous_initialization_shares_one_schema() -> Result<()> {
             .db
             .query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
         assert_eq!(mode, "wal");
-        assert_eq!(number(store, "PRAGMA synchronous"), 2);
+        assert_eq!(number(store, "PRAGMA synchronous"), 1);
         assert_eq!(store.demand()?, (0, false));
     }
     stores[0].write(&scope(), "t", "r", 0, create(), 10000)?;
@@ -342,28 +343,19 @@ fn simultaneous_initialization_shares_one_schema() -> Result<()> {
 }
 
 #[test]
-fn initialization_mutex_and_file_share_a_monotonic_deadline() -> Result<()> {
-    use std::time::{Duration, Instant};
+fn schedule_connection_requires_the_original_schema() -> Result<()> {
     let root = tempfile::tempdir()?;
-    let mutex = Mutex::new(());
-    let lock =
-        areal_local_service::storage::open_private(&root.path().join("schedules.init.lock"), true)?;
-    fs2::FileExt::try_lock_exclusive(&lock)?;
-    for held in [true, false] {
-        let _guard = held.then(|| mutex.lock().unwrap());
-        let start = Instant::now();
-        let result = ScheduleStore::open_until(
-            root.path(),
-            "new".into(),
-            &mutex,
-            true,
-            start + Duration::from_millis(80),
-        );
-        assert!(result.err().unwrap().to_string().contains("budget"));
-        assert!(start.elapsed() < Duration::from_secs(1));
-        assert!(!root.path().join("schedules.db").exists());
-    }
-    drop(lock);
-    ScheduleStore::open(root.path(), "next".into())?;
+    let store = ScheduleStore::open(&root.path().join("host"), "a".into())?;
+    store
+        .db
+        .execute_batch("DROP TRIGGER immutable_run_intent")?;
+    assert!(ScheduleStore::open(&root.path().join("host"), "b".into()).is_err());
+    assert_eq!(
+        store
+            .db
+            .query_row("SELECT completed FROM cutover_state", [], |r| r
+                .get::<_, i64>(0))?,
+        1
+    );
     Ok(())
 }

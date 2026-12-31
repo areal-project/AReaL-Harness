@@ -1,4 +1,5 @@
 //! 使用真正的 CLI、隔离目录和仅提供上一代方法的控制 socket 验证升级边界。
+use super::operations;
 use areal_local_service::storage;
 use serde_json::{Value, json};
 use std::{
@@ -722,18 +723,13 @@ fn convergence_recovers_dead_default_host_blocked_by_superseded_dispatch() -> an
     let dispatch = Uuid::new_v4();
     let stop = Uuid::new_v4();
     let previous_host = Uuid::new_v4();
-    let operation = |id: Uuid| {
-        host.join("operations").join(format!(
-            "{}.json",
-            storage::digest(id.to_string().as_bytes())
-        ))
-    };
     let project = json!({"projectId":"p","workspace":workspace,"dataDir":data,"source":{"kind":"cli"},"defaultBinding":false});
-    storage::write(
-        &host
-            .join("projects")
-            .join(format!("{}.json", storage::digest(b"p"))),
-        &project,
+    operations::open(&home)?.execute(
+        "INSERT INTO projects(name,payload,modified) VALUES(?,?,0)",
+        rusqlite::params![
+            format!("{}.json", storage::digest(b"p")),
+            serde_json::to_vec(&project)?
+        ],
     )?;
     // P0.1b 核对旧版离线归档策略时同步处理此 V1 夹具。
     storage::write(
@@ -756,12 +752,14 @@ fn convergence_recovers_dead_default_host_blocked_by_superseded_dispatch() -> an
             "state":"blocked","hostBlocked":true,"projects":[],"localRelay":{"state":"blocked"},
             "blocker":{"projectId":"p","method":"project.ensure","stage":"dispatchStarted","generation":owner,"blockerRequestId":dispatch}});
         storage::write(&host.join("stop.json"), &refusal)?;
-        storage::write(
-            &operation(stop),
+        operations::seed(
+            &home,
+            &stop.to_string(),
             &json!({"digest":"fixture","receipt":refusal}),
         )?;
-        storage::write(
-            &operation(dispatch),
+        operations::seed(
+            &home,
+            &dispatch.to_string(),
             &json!({"digest":"fixture","receipt":{"version":1,"requestId":dispatch,
             "method":"project.ensure","projectId":"p","hostId":host_id,"generation":owner,"state":"admissionUnknown"},
             "evidence":{"registration":project,"serviceId":instance,"fingerprint":"requested","stage":"dispatchStarted",
@@ -815,15 +813,21 @@ fn convergence_recovers_dead_default_host_blocked_by_superseded_dispatch() -> an
     anchor[0]["requestId"] = json!(stop);
     storage::write(&host.join("lifecycle.json"), &anchor)?;
     let extra = Uuid::new_v4();
-    let mut current: Value = storage::read(&operation(dispatch))?;
+    let mut current: Value = operations::read(&home, &dispatch.to_string())?;
     current["receipt"]["generation"] = json!(generation);
     current["evidence"]["owner"]["generation"] = json!(generation);
     current["receipt"]["requestId"] = json!(extra);
-    storage::write(&operation(extra), &current)?;
+    operations::seed(&home, &extra.to_string(), &current)?;
     blocked()?;
-    fs::remove_file(operation(extra))?;
-    let original = fs::read(operation(dispatch))?;
-    let refusal = fs::read(operation(stop))?;
+    assert_eq!(
+        operations::open(&home)?.execute(
+            "DELETE FROM host_journal WHERE kind='operations' AND command_id=?",
+            [extra.to_string()],
+        )?,
+        1
+    );
+    let original = operations::bytes(&home, &dispatch.to_string())?.unwrap();
+    let refusal = operations::bytes(&home, &stop.to_string())?.unwrap();
     let report = convergence(&root, true);
     assert_eq!(report["status"], "ready");
     let manifest: Value =
@@ -833,8 +837,14 @@ fn convergence_recovers_dead_default_host_blocked_by_superseded_dispatch() -> an
         manifest["abandonedHosts"][0]["dispatches"][0]["requestId"],
         json!(dispatch)
     );
-    assert_eq!(fs::read(operation(dispatch))?, original);
-    assert_eq!(fs::read(operation(stop))?, refusal);
+    assert_eq!(
+        operations::bytes(&home, &dispatch.to_string())?.unwrap(),
+        original
+    );
+    assert_eq!(
+        operations::bytes(&home, &stop.to_string())?.unwrap(),
+        refusal
+    );
     assert_eq!(convergence(&root, true), json!({"status":"ready"}));
     let next = installed(&root)
         .args(["ensure-running", "--json"])
@@ -866,7 +876,13 @@ fn offline_cutover_requires_confirmation_and_never_starts_host() {
     storage::private_dir(&core).unwrap();
     storage::write(&core.join("library.json"), &json!({"setting":true})).unwrap();
     let listed = run(&home, &["cutover-workbench", "--list"]);
-    assert_eq!(listed["sources"][0]["root"], json!(core));
+    assert!(
+        listed["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["root"] == json!(core))
+    );
     assert!(!home.join("host.lock").exists());
     let path = core.to_str().unwrap();
     for args in [
@@ -933,6 +949,12 @@ fn native_cutover_isolates_home_and_canonicalizes_profile() {
         "--confirm",
     ]);
     assert_eq!(result["phase"], "committed");
-    assert_eq!(result["deletionEligible"], true);
-    assert!(home.join("workbench/native/library.json").is_file());
+    assert_eq!(result["projects"], 0);
+    assert!(root.join("isolated/host/host.db").is_file());
+    assert!(!home.join("workbench/native/library.json").exists());
+    assert_eq!(
+        storage::read::<Value>(&profile.join("areal-core/library.json")).unwrap(),
+        json!({"settings":{}})
+    );
+    assert!(!fake.join(".areal/host/host.db").exists());
 }

@@ -29,7 +29,7 @@ impl<'a> Source<'a> {
                 storage::check_lock_identity(lock, &home.join("host.lock"))?;
                 // 这里只查 Host 操作，不进入 operation_offline 的迁移、日志或凭据后备读取入口。
                 let Some(record) =
-                    storage::read_optional::<Value>(&wire::operation_path(home, id))?
+                    crate::records::optional::<Value>(&wire::operation_path(home, id))?
                 else {
                     return Ok(Value::Null);
                 };

@@ -296,10 +296,11 @@ pub(in crate::server) fn inherit(home: &Path, managed: bool) -> Result<Option<(F
     let (lock, nonce) = take_fds(home, pair.to_str().context("invalid upgrade descriptors")?)?;
     let p = pending(home)?.context("missing upgrade")?;
     let id = p.apply_request_id.context("missing apply")?;
-    let op: Operation = storage::read(&wire::operation_path(home, &id))?;
+    let op: Operation = crate::records::read(&wire::operation_path(home, &id))?;
     let transition: Transition = serde_json::from_value(op.evidence["upgradeTransition"].clone())?;
     let target: Target = serde_json::from_value(op.evidence["target"].clone())?;
-    let prepared: Operation = storage::read(&wire::operation_path(home, &p.prepare_request_id))?;
+    let prepared: Operation =
+        crate::records::read(&wire::operation_path(home, &p.prepare_request_id))?;
     ensure!(
         transition.one_use_handoff_nonce == nonce
             && transition.original_request_id == id
@@ -328,7 +329,7 @@ pub(in crate::server) fn inherit(home: &Path, managed: bool) -> Result<Option<(F
     let stop_id = op.receipt["stopRequestId"]
         .as_str()
         .context("missing stop")?;
-    let stop: Operation = storage::read(&wire::operation_path(home, stop_id))?;
+    let stop: Operation = crate::records::read(&wire::operation_path(home, stop_id))?;
     ensure!(
         matching_stop(&op, &stop, stop_id)
             && super::super::completed_stop(&stop.receipt)
@@ -622,7 +623,7 @@ mod tests {
         let lock = storage::open_private(&home.join("host.lock"), false)?;
         lock.try_lock_exclusive()?;
         let publication = crate::publication::Publication::new(&home, &lock)?;
-        let op: Operation = storage::read(&wire::operation_path(&home, "apply"))?;
+        let op: Operation = crate::records::read(&wire::operation_path(&home, "apply"))?;
         assert_eq!(op.receipt["state"], "acceptedPending");
         assert!(op.evidence["upgradeTransition"].is_object());
         assert!(areal_local_service::inventory::load(&home)?.latched());
@@ -728,7 +729,7 @@ mod tests {
                 assert!(inventory.latched());
                 assert_eq!(inventory.completed_stop(), Some("stop"));
             }
-            let op: Operation = storage::read(&wire::operation_path(&home, "apply"))?;
+            let op: Operation = crate::records::read(&wire::operation_path(&home, "apply"))?;
             assert_eq!(
                 op.receipt["state"],
                 if case == "success" {

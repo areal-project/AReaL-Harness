@@ -34,7 +34,7 @@ pub(super) fn create() -> Change<'static> {
 pub(super) static PLAN: std::sync::LazyLock<ScheduleV2> = std::sync::LazyLock::new(plan);
 pub(super) fn setup() -> Result<(tempfile::TempDir, ScheduleStore)> {
     let dir = tempfile::tempdir()?;
-    let mut s = ScheduleStore::open(dir.path(), "a".into())?;
+    let mut s = ScheduleStore::open(&dir.path().join("host"), "a".into())?;
     s.write(&scope(), "t", "r", 0, create(), 10000)?;
     Ok((dir, s))
 }

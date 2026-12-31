@@ -1,4 +1,5 @@
 use super::*;
+use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
@@ -52,16 +53,9 @@ fn message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 }
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
-        let db = Connection::open(path)?;
-        db.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
-        )?;
-        if db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 0 {
-            let tx = db.unchecked_transaction()?;
-            tx.execute_batch(include_str!("schema.sql"))?;
-            tx.execute_batch("PRAGMA user_version=1")?;
-            tx.commit()?;
-        }
+        let db = crate::host_db::domain(path, "swarm")?;
+        db.prepare("SELECT swarm_id FROM swarms LIMIT 0")
+            .context("swarm Degraded")?;
         Ok(Self(db))
     }
     pub fn create(

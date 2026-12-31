@@ -87,7 +87,9 @@ impl Host {
         };
         let model = HttpModel::with_protocol(m.endpoint, m.name, key, protocol)?;
         // 内置 Core 不装配 Runtime、浏览器、MCP 或外部工具宿主。
-        let engine = Engine::open(&root.join("data"), Arc::new(model), Limits::default())?;
+        let data = root.join("data");
+        areal_engine::bind_task_host(&data, &self.home);
+        let engine = Engine::open(&data, Arc::new(model), Limits::default())?;
         self.schedules.engines.borrow_mut().insert(
             id.into(),
             InternalGlobal {
@@ -1007,7 +1009,10 @@ mod tests {
                 .len(),
             1
         );
-        std::fs::write(r.data_dir.join("desktop/task-mode.json"), b"changed")?;
+        crate::host_db::open(&host.home.join("host"))?.execute(
+            "UPDATE task_ledger SET payload=x'00' WHERE digest='head'",
+            [],
+        )?;
         let lock = storage::open_private(&r.data_dir.join("service.lock"), true)?;
         lock.try_lock_exclusive()?;
         host.cutover(&r)?;

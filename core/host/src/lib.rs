@@ -28,7 +28,9 @@ pub mod domains;
 mod fault_events;
 mod gateway;
 mod history_snapshot;
+mod host_db;
 mod journal;
+mod records;
 pub use history_snapshot::{HistorySnapshot, read_history_snapshot};
 mod file_inputs;
 mod launch;
@@ -58,10 +60,11 @@ pub use staged_runtime::{
 mod subscription;
 mod vault;
 mod wire;
-pub mod workbench_cutover;
+// Frozen CLI import path for the offline migration command.
 use areal_local_service::LocalArgs;
 use areal_protocol::service::Service;
 pub use client::{Client, Subscription};
+pub use host_db::offline as workbench_cutover;
 pub use launch::ResolveProject;
 pub use schedule_resources::SchedulePreparation;
 use serde::{Deserialize, Serialize};
@@ -273,8 +276,7 @@ pub fn operation_offline(
     request_id: &str,
 ) -> anyhow::Result<Option<Value>> {
     wire::request_id(request_id)?;
-    let record: Option<Value> =
-        areal_local_service::storage::read_optional(&wire::operation_path(home, request_id))?;
+    let record: Option<Value> = records::optional(&wire::operation_path(home, request_id))?;
     if let Some(record) = record {
         if record["receipt"]["method"] == "project.runtimeDrain" {
             return server::runtime_drain::offline(home, request_id, record).map(Some);

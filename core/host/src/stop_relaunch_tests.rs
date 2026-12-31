@@ -25,6 +25,7 @@ endpoint = "http://127.0.0.1:9"
 "#,
     )?;
     let mut targets = Vec::new();
+    let mut routes = Vec::new();
     for project in ["first", "second", "third"] {
         let workspace = home.join(project);
         let data = root.join(project).join("state");
@@ -41,11 +42,23 @@ endpoint = "http://127.0.0.1:9"
             },
             default_binding: true,
         };
+        let new = crate::ProjectRegistration {
+            data_dir: home.join("projects").join(project).join("state"),
+            ..registration.clone()
+        };
+        storage::private_dir(&new.data_dir)?;
+        let registry = storage::registry(home, &Host::service_id(&registration))?;
+        storage::private_dir(&registry)?;
+        storage::open_private(&registry.join("start.lock"), true)?;
+        for owner in [&registration, &new] {
+            storage::open_private(&owner.data_dir.join("service.lock"), true)?;
+            storage::open_private(&owner.data_dir.join("owner.lock"), true)?;
+        }
+        routes.push(json!({"old":registration,"new":new,
+            "old_binding":crate::workbench_cutover::binding(&registration)?,
+            "new_binding":crate::workbench_cutover::binding(&new)?}));
         let key = storage::digest(project.as_bytes());
-        storage::write(
-            &home.join(format!("host/projects/{key}.json")),
-            &registration,
-        )?;
+        storage::write(&home.join(format!("host/projects/{key}.json")), &new)?;
         let launch = home.join("host/launch").join(key);
         storage::private_dir(&launch)?;
         storage::write(
@@ -61,7 +74,7 @@ endpoint = "http://127.0.0.1:9"
                 environment: BTreeMap::new(),
                 credential_names: vec![],
                 options: areal_local_service::LocalArgs {
-                    data_dir: Some(data),
+                    data_dir: Some(new.data_dir),
                     ..Default::default()
                 },
             },
@@ -77,6 +90,15 @@ endpoint = "http://127.0.0.1:9"
         target["dispatch"] = json!("started");
         targets.push(target);
     }
+    let job = id();
+    storage::write(
+        &home.join("host/cutover-v2.json"),
+        &json!({"version":2,"phase":"committed","host_owner_id":host_id,"job":job,"projects":3}),
+    )?;
+    storage::write(
+        &home.join("host/workbench-identities-v2.json"),
+        &json!({"version":2,"host_owner_id":host_id,"job":job,"routes":routes}),
+    )?;
     crate::workbench_cutover::offline(home, &[], root.to_str(), false)?;
     for (old, new) in crate::workbench_cutover::routes(home)?.values() {
         assert_ne!(Host::service_id(old), Host::service_id(new));
@@ -189,7 +211,7 @@ async fn relaunch(restore_before_boot: usize) -> Result<()> {
     let mut previous: Option<(String, String)> = None;
     for boot in 0..2 {
         if boot == restore_before_boot {
-            storage::write(&path, &prior)?;
+            crate::records::write(&path, &prior)?;
         }
         let options = RunOptions {
             home: home.clone(),
@@ -231,7 +253,7 @@ async fn relaunch(restore_before_boot: usize) -> Result<()> {
         assert!(storage::available(&home.join("host.lock"))?);
         previous = Some((generation.clone(), stop));
     }
-    assert_eq!(storage::read::<Value>(&path)?, prior);
+    assert_eq!(crate::records::read::<Value>(&path)?, prior);
     Ok(())
 }
 
@@ -260,7 +282,7 @@ async fn remapped_stop_rechecks_each_owner_before_releasing_admission() -> Resul
     host.identity.host_id = storage::read(&home.join("host/identity.json"))?;
     let original = prior["receipt"]["requestId"].as_str().unwrap();
     let path = wire::operation_path(&home, original);
-    storage::write(&path, &prior)?;
+    crate::records::write(&path, &prior)?;
     let routes = crate::workbench_cutover::routes(&home)?;
     *host.slots.get_mut() = routes
         .iter()
@@ -277,7 +299,7 @@ async fn remapped_stop_rechecks_each_owner_before_releasing_admission() -> Resul
     };
     let mut damaged = prior.clone();
     damaged["receipt"]["projects"][0]["serviceGeneration"] = json!("invalid");
-    storage::write(&path, &damaged)?;
+    crate::records::write(&path, &damaged)?;
     assert!(
         check("first")
             .await
@@ -286,8 +308,8 @@ async fn remapped_stop_rechecks_each_owner_before_releasing_admission() -> Resul
             .contains(original)
     );
     check("second").await?;
-    assert_eq!(storage::read::<Value>(&path)?, damaged);
-    storage::write(&path, &prior)?;
+    assert_eq!(crate::records::read::<Value>(&path)?, damaged);
+    crate::records::write(&path, &prior)?;
     let (old, new) = &routes["first"];
     for owner in [old, new] {
         let held = storage::open_private(&owner.data_dir.join("service.lock"), false)?;
@@ -298,6 +320,6 @@ async fn remapped_stop_rechecks_each_owner_before_releasing_admission() -> Resul
         drop(held);
         check("first").await?;
     }
-    assert_eq!(storage::read::<Value>(&path)?, prior);
+    assert_eq!(crate::records::read::<Value>(&path)?, prior);
     Ok(())
 }

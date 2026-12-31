@@ -1,3 +1,6 @@
+#[path = "../operations.rs"]
+mod operations;
+
 use anyhow::{Result, ensure};
 use areal_host::{
     Client, HostExit, ProjectRegistration, ProjectSource, RunOptions, StopStrategy, VERSION, run,
@@ -41,13 +44,13 @@ async fn interrupted_activation_requires_evidence_and_blocks_new_stop_ids() {
         let registration=ProjectRegistration {project_id:"interrupted".into(),workspace:workspace.canonicalize().unwrap(),data_dir:home.join("data"),source:ProjectSource::Cli,default_binding:false};
         client.register(&uuid::Uuid::new_v4().to_string(),registration.clone()).await.unwrap();
         let request=uuid::Uuid::new_v4().to_string();let instance=service_id(&registration);let owner=Owner::Host {host_id:client.identity().host_id.clone(),generation:uuid::Uuid::new_v4().to_string()};
-        let record=Operation {digest:"fixture".into(),receipt:json!({"version":1,"requestId":request,"method":"project.ensure","hostId":client.identity().host_id,"generation":client.identity().generation,"projectId":registration.project_id,"state":"acceptedPending"}),evidence:json!({"serviceId":instance,"fingerprint":"fixture","owner":owner,"registration":registration,"previousService":null})};storage::write(&operation_path(&home,&request),&record).unwrap();
+        let record=Operation {digest:"fixture".into(),receipt:json!({"version":1,"requestId":request,"method":"project.ensure","hostId":client.identity().host_id,"generation":client.identity().generation,"projectId":registration.project_id,"state":"acceptedPending"}),evidence:json!({"serviceId":instance,"fingerprint":"fixture","owner":owner,"registration":registration,"previousService":null})};operations::seed(&home,&request,&record).unwrap();
         assert_eq!(client.operation(&request).await.unwrap().unwrap()["state"],"acceptedPending");
         let new_stop=uuid::Uuid::new_v4().to_string();let error=client.stop_project(&new_stop,&registration.project_id,"old",StopStrategy::Cancel).await.unwrap_err();assert!(format!("{error:#}").contains("admissionUnknown"));assert!(client.operation(&new_stop).await.unwrap().is_none());
         let new_host_stop=uuid::Uuid::new_v4().to_string();assert!(client.stop(&new_host_stop,&client.identity().generation,StopStrategy::Cancel).await.is_err());assert!(client.operation(&new_host_stop).await.unwrap().is_none());
         let directory=storage::registry(&home,&instance).unwrap();storage::private_dir(&directory).unwrap();storage::private_dir(&registration.data_dir).unwrap();
         let service:Service=serde_json::from_value(json!({"protocolVersion":1,"serviceId":instance,"generation":uuid::Uuid::new_v4().to_string(),"workspace":registration.workspace,"dataDir":registration.data_dir,"configFingerprint":"fixture","owner":owner,"endpoint":"http://127.0.0.1:1","webUrl":"http://127.0.0.1:1","authFile":directory.join("auth.json"),"logFile":directory.join("host.log"),"hostPid":1,"corePid":1,"state":"stopped"})).unwrap();storage::write(&directory.join("service.json"),&service).unwrap();storage::write(&directory.join("crash.json"),&storage::CrashReceipt {version:1,unexpected_core_exit:true,identity:service.identity.clone(),owner:service.owner.clone(),components:BTreeMap::new(),cleanup_confirmed:true}).unwrap();
-        let mut interrupted:Operation=storage::read(&operation_path(&home,&request)).unwrap();interrupted.evidence["previousService"]=serde_json::to_value(&service).unwrap();storage::write(&operation_path(&home,&request),&interrupted).unwrap();
+        let mut interrupted:Operation=operations::read(&home,&request).unwrap();interrupted.evidence["previousService"]=serde_json::to_value(&service).unwrap();operations::seed(&home,&request,&interrupted).unwrap();
         assert_eq!(client.operation(&request).await.unwrap().unwrap()["state"],"acceptedPending");
         let mut successor=service.clone();successor.identity.generation=uuid::Uuid::new_v4().to_string();storage::write(&directory.join("service.json"),&successor).unwrap();storage::write(&directory.join("crash.json"),&storage::CrashReceipt {version:1,unexpected_core_exit:true,identity:successor.identity.clone(),owner:successor.owner.clone(),components:BTreeMap::new(),cleanup_confirmed:true}).unwrap();
         assert_eq!(client.operation(&request).await.unwrap().unwrap()["state"],"blocked");
@@ -134,7 +137,7 @@ async fn interrupted_ready_activation_settles_only_after_exact_cleanup_and_lock_
                         "previousService": previous
                     }),
                 };
-                storage::write(&operation_path(&home, &request), &record).unwrap();
+                operations::seed(&home, &request, &record).unwrap();
                 assert_eq!(
                     client.operation(&request).await.unwrap().unwrap()["state"],
                     "acceptedPending"
@@ -673,7 +676,7 @@ async fn check_fresh_host_stop(case: OldStop) {
             assert!(format!("{error:#}").contains("stopInProgress"));
         }
         assert_eq!(std::fs::read(home.join("host/stop.json")).unwrap(), pointer);
-        assert!(!operation_path(&home, &next).exists());
+        assert!(operations::bytes(&home, &next).unwrap().is_none());
         task.abort();
         assert!(matches!(task.await, Err(error) if error.is_cancelled()));
         return;
@@ -683,7 +686,7 @@ async fn check_fresh_host_stop(case: OldStop) {
     assert_ne!(status.generation, snapshot["generation"]);
     assert!(!home.join("host/stop.json").exists());
     // 查询 host.operation 本身会结算回执，必须先直接检查启动时的持久结果。
-    let record: Operation = storage::read(&operation_path(&home, &request)).unwrap();
+    let record: Operation = operations::read(&home, &request).unwrap();
     let target = &record.receipt["projects"][0];
     let settled = matches!(case, OldStop::NotStarted | OldStop::Blocked);
     assert_eq!(
@@ -771,7 +774,7 @@ async fn upgrade_v17_startup_releases_only_unowned_corrupt_stop_pointer() {
                     .await
                     .unwrap();
                 task.await.unwrap().unwrap();
-                let op: Operation = storage::read(&operation_path(&home, &id)).unwrap();
+                let op: Operation = operations::read(&home, &id).unwrap();
                 assert_eq!(op.receipt["state"], "completed");
                 assert_eq!(op.evidence["cleanExit"]["requestId"], id);
             }

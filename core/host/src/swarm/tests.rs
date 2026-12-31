@@ -20,7 +20,7 @@ fn wal_recovers_posts_and_a_single_replaced_wait() -> Result<()> {
     let b = host.swarm_bus()?;
     assert_eq!(
         b.store.0.query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type='table'",
+            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name GLOB 'swarm*'",
             [],
             |r| r.get::<_, i64>(0)
         )?,
@@ -30,7 +30,7 @@ fn wal_recovers_posts_and_a_single_replaced_wait() -> Result<()> {
         b.store
             .0
             .query_row("PRAGMA synchronous", [], |r| r.get::<_, i64>(0))?,
-        2
+        1
     );
     assert_eq!(
         b.store

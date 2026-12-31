@@ -265,8 +265,7 @@ pub(super) fn published_catalog(
         )?)?
     } else if (matches!(registration.source, crate::ProjectSource::Gui { .. })
         && !target.data_dir.try_exists()?)
-        || (!target.workspace_available
-            && matches!(std::fs::symlink_metadata(target.data_dir.join("desktop/task-mode.json")),Err(e) if e.kind()==std::io::ErrorKind::NotFound))
+        || (!target.workspace_available && !areal_engine::has_task_catalog(&target.data_dir)?)
     {
         // GUI 预分配的槽位可能从未启动。已有未绑定数据不可当成空目录。
         json!({"kind":"empty"})
@@ -1535,9 +1534,9 @@ pub(super) mod tests {
         assert!(host.schedules.suppressed("project"));
         assert_eq!(host.slots.borrow()["project"].state, "stopped");
         assert_eq!(
-            std::fs::read_dir(host.home.join("host/operations"))
+            crate::records::list(&host.home.join("host/operations"))
                 .unwrap()
-                .count(),
+                .len(),
             0,
             "被动基线不得受理 project.ensure"
         );
@@ -1556,16 +1555,23 @@ pub(super) mod tests {
         use areal_engine::{Engine, Limits, model::ChatModel};
         // 先用真正的引擎发布目录，再完全关闭引擎，模拟冷启动时只有磁盘记录。
         storage::private_dir(&data.join("desktop")).unwrap();
-        storage::write(
-            &data.join("desktop/task-mode.json"),
-            &json!({"version":3,"tasks":{"daily":{
+        let home = data.parent().unwrap().canonicalize().unwrap();
+        areal_engine::bind_task_host(data, &home);
+        let db = crate::host_db::open(&home.join("host")).unwrap();
+        let head = json!({"version":3,"tasks":{"daily":{
             "id":"daily","revision":1,"channelSequence":0,"owner":"owner",
             "mode":"scheduled","interactionMode":"interactive","objective":"Daily review",
             "threadId":null,"schedule":{"at":at,"intervalSeconds":1},
             "nextRunAt":at,"paused":false,"cancelled":false,
             "tokenBudget":100000,"maxTurns":null,"maxActiveSeconds":null,
             "runs":[],"messages":[]
-        }},"receipts":[]}),
+        }},"receipts":[]});
+        db.execute(
+            "INSERT OR REPLACE INTO task_ledger(project,digest,payload) VALUES(?,'head',?)",
+            rusqlite::params![
+                data.as_os_str().as_encoded_bytes(),
+                serde_json::to_vec(&head).unwrap()
+            ],
         )
         .unwrap();
         let model = ChatModel::new("http://127.0.0.1:9".into(), "unused".into(), None).unwrap();
@@ -1613,9 +1619,9 @@ pub(super) mod tests {
             assert!(host.schedules.task_views.borrow().is_empty());
             assert_eq!(host.slots.borrow()["project"].state, state);
             assert_eq!(
-                std::fs::read_dir(host.home.join("host/operations"))
+                crate::records::list(&host.home.join("host/operations"))
                     .unwrap()
-                    .count(),
+                    .len(),
                 0
             );
         }
@@ -1662,9 +1668,9 @@ pub(super) mod tests {
         assert_eq!(batch["errors"][0]["projectId"], "orphan");
         assert_eq!(host.slots.borrow()["project"].state, "failed");
         assert_eq!(
-            std::fs::read_dir(host.home.join("host/operations"))
+            crate::records::list(&host.home.join("host/operations"))
                 .unwrap()
-                .count(),
+                .len(),
             0
         );
         assert!(
@@ -1702,9 +1708,9 @@ pub(super) mod tests {
         assert_eq!(result["owners"][0]["coverage"]["kind"], "empty");
         assert_eq!(host.slots.borrow()["project"].state, "stopped");
         assert_eq!(
-            std::fs::read_dir(host.home.join("host/operations"))
+            crate::records::list(&host.home.join("host/operations"))
                 .unwrap()
-                .count(),
+                .len(),
             0
         );
     }

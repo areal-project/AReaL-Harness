@@ -132,7 +132,7 @@ impl Host {
         if let Some(bus) = self.gateway.swarm.get() {
             return Ok(bus);
         }
-        let store = Store::open(&self.home.join("host/swarm.db"))?;
+        let store = Store::open(&self.home.join("host"))?;
         store.0.execute(
             "UPDATE swarms SET host_generation=? WHERE status!='closed'",
             [&self.identity.generation],

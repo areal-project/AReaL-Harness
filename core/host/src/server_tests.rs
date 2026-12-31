@@ -67,7 +67,8 @@ async fn project_registration_is_idempotent_and_rejects_duplicate_data_dir_befor
     let other = host.home.join("other/workspace");
     storage::private_dir(&other).unwrap();
     let path = host.record_path(&registration.project_id);
-    let original = std::fs::read(&path).unwrap();
+    let original: Value = crate::records::read(&path).unwrap();
+    assert!(!path.exists());
     for (workspace, same) in [(alias, true), (other, false)] {
         let result = host
             .register(Register {
@@ -90,7 +91,7 @@ async fn project_registration_is_idempotent_and_rejects_duplicate_data_dir_befor
             );
             assert!(!registration.data_dir.exists());
         }
-        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert_eq!(crate::records::read::<Value>(&path).unwrap(), original);
     }
 
     // 两个客户端登记不能共享同一个 dataDir 却使用不同 canonical projectId。
@@ -250,7 +251,11 @@ async fn project_registration_rejects_cli_gui_alias_collision_in_either_order() 
             assert_eq!(receipt["state"], "blocked");
             assert_eq!(receipt["error"]["code"], "aliasConflict");
         }
-        assert!(!host.record_path(&second.project_id).exists());
+        assert!(
+            crate::records::modified(&host.record_path(&second.project_id))
+                .unwrap()
+                .is_none()
+        );
         assert!(!second.data_dir.exists());
         assert!(!host.home.join("workspaces").exists());
         assert_eq!(host.registrations(), vec![first]);
@@ -354,7 +359,12 @@ async fn project_registration_competing_binds_leave_only_the_winners_mapping() {
             storage::digest(base.join(project).as_os_str().as_encoded_bytes())
         ));
         let receipt = host.receipt(&id).unwrap().unwrap().receipt;
-        assert_eq!(host.record_path(project).exists(), result.is_ok());
+        assert_eq!(
+            crate::records::modified(&host.record_path(project))
+                .unwrap()
+                .is_some(),
+            result.is_ok()
+        );
         if let Err(err) = result {
             assert_eq!(
                 err.downcast_ref::<wire::Error>().unwrap().code,
@@ -441,12 +451,16 @@ async fn stop_state_stays_bounded_on_authenticated_connection_with_large_status_
         assert!(serde_json::to_vec(&host.status().await).unwrap().len() > wire::MAX_FRAME);
         host.save_host_stop(&id, &receipt.digest, &receipt.receipt)
             .unwrap();
-        for path in [
-            wire::operation_path(&host.home, &id),
-            host.home.join("host/stop.json"),
-        ] {
-            assert!(std::fs::metadata(path).unwrap().len() > 256 * 1024);
-        }
+        assert!(
+            crate::records::fixture::read(&wire::operation_path(&host.home, &id)).len()
+                > 256 * 1024
+        );
+        assert!(
+            std::fs::metadata(host.home.join("host/stop.json"))
+                .unwrap()
+                .len()
+                > 256 * 1024
+        );
         for _ in 0..2 {
             assert_eq!(
                 query(&mut reader, "host.stopState", json!({})).await,
@@ -850,7 +864,7 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
         core.join(&alias).join("scratch").to_str().unwrap()
     );
     let persisted: ProjectRegistration =
-        storage::read(&host.record_path(&gui_registration.project_id)).unwrap();
+        crate::records::read(&host.record_path(&gui_registration.project_id)).unwrap();
     let restarted = crate::workbench_owner::WorkbenchOwner::new(&home).unwrap();
     let restarted_view = restarted
         .source(
@@ -1213,9 +1227,9 @@ async fn authenticated_registry_receipts_survive_restart_without_activation() {
         let id=uuid::Uuid::new_v4().to_string();let registration=ProjectRegistration {project_id:"test-project".into(),workspace:workspace.canonicalize().unwrap(),data_dir:storage::canonical_pending(&root.path().join("data")).unwrap(),source:ProjectSource::Cli,default_binding:true};
         assert_eq!(client.register(&id,registration.clone()).await.unwrap(),registration);
         let journal_record = home.join("host/journals/records").join(format!("{}.json", storage::digest(registration.project_id.as_bytes())));
-        assert!(!journal_record.exists());
+        assert!(crate::records::modified(&journal_record).unwrap().is_none());
         assert!(crate::operation_offline(&home, &uuid::Uuid::new_v4().to_string()).unwrap().is_none());
-        assert!(!journal_record.exists());
+        assert!(crate::records::modified(&journal_record).unwrap().is_none());
         let mut journal_connection = BufReader::new(UnixStream::connect(&identity.socket_path).await.unwrap());
         let auth: String = storage::read(&identity.auth_file).unwrap();
         wire::write(journal_connection.get_mut(), &json!({"version":1,"id":"hello-journal","method":"hello","params":{"protocolVersions":[1],"capabilities":["submissionJournal"],"authToken":auth}})).await.unwrap();
@@ -1229,7 +1243,7 @@ async fn authenticated_registry_receipts_survive_restart_without_activation() {
         ] {
             wire::write(journal_connection.get_mut(), &json!({"version":1,"id":"invalid-journal","method":method,"params":params})).await.unwrap();
             assert!(wire::read(&mut journal_connection).await.unwrap().unwrap().get("error").is_some());
-            assert!(!journal_record.exists(), "invalid journal request must not initialize storage");
+            assert!(crate::records::modified(&journal_record).unwrap().is_none(), "invalid journal request must not initialize storage");
         }
         wire::write(journal_connection.get_mut(), &json!({"version":1,"id":"read-journal","method":"journal.read","params":{"projectId":registration.project_id}})).await.unwrap();
         let read = wire::read(&mut journal_connection).await.unwrap().unwrap();
@@ -1240,12 +1254,13 @@ async fn authenticated_registry_receipts_survive_restart_without_activation() {
         let snapshot_bytes = serde_json::to_vec(&snapshot).unwrap();
         wire::write(journal_connection.get_mut(), &json!({"version":1,"id":"prepare-journal","method":"journal.prepare","params":{"requestId":prepare_request,"expectedGeneration":identity.generation,"projectId":registration.project_id,"expectedRevision":0,"sha256":storage::digest(&snapshot_bytes),"byteLength":snapshot_bytes.len()}})).await.unwrap();
         assert!(wire::read(&mut journal_connection).await.unwrap().unwrap()["result"]["slotId"].is_string());
-        assert!(journal_record.exists());
+        assert!(crate::records::modified(&journal_record).unwrap().is_some());
+        assert!(!journal_record.exists());
         drop(journal_connection);
         assert_eq!(client.register(&id,registration.clone()).await.unwrap(),registration);
         let mut changed=registration.clone();changed.data_dir=root.path().join("different");assert!(format!("{:#}",client.register(&id,changed).await.unwrap_err()).contains("requestConflict"));
         let event=tokio::time::timeout(Duration::from_secs(3),subscription.next()).await.unwrap().unwrap().unwrap();assert_eq!(event["method"],"host.statusChanged");assert_eq!(event["params"]["sequence"],1);
-        let path=wire::operation_path(&home,&id);let mut interrupted:Operation=storage::read(&path).unwrap();interrupted.receipt["state"]=json!("acceptedPending");interrupted.receipt.as_object_mut().unwrap().remove("result");storage::write(&path,&interrupted).unwrap();
+        let path=wire::operation_path(&home,&id);let mut interrupted:Operation=crate::records::read(&path).unwrap();interrupted.receipt["state"]=json!("acceptedPending");interrupted.receipt.as_object_mut().unwrap().remove("result");crate::records::write(&path,&interrupted).unwrap();
         let receipt=client.operation(&id).await.unwrap().unwrap();assert_eq!(receipt["state"],"completed");assert_eq!(client.status().await.unwrap().projects[0].state,"stopped");
         assert!(client.reconnect("test-project").await.is_err());
         let mut nondefault=registration.clone();nondefault.default_binding=false;client.register(&uuid::Uuid::new_v4().to_string(),nondefault).await.unwrap();
@@ -1256,13 +1271,13 @@ async fn authenticated_registry_receipts_survive_restart_without_activation() {
         let stop_id=uuid::Uuid::new_v4().to_string();let stop=client.stop(&stop_id,&identity.generation,StopStrategy::IfIdle).await.unwrap();assert_eq!(stop["state"],"completed");assert!(matches!(task.await.unwrap().unwrap(),HostExit::Stopped));
         assert!(!home.join("host/auth-binding.json").exists());
         assert!(!home.join("host/stop.json").exists());
-        let stopped_record=std::fs::read(wire::operation_path(&home,&stop_id)).unwrap();
+        let stopped_record=crate::records::fixture::read(&wire::operation_path(&home,&stop_id));
         match run_local_mode(RunOptions {home:home.clone(),bin_dir:bin.clone()},true,false).await.unwrap() {
             HostExit::Stopped => {},
             HostExit::AlreadyRunning => panic!("stopped Host retained its exclusive lock"),
         }
         assert!(!home.join("host/auth-binding.json").exists());
-        assert_eq!(std::fs::read(wire::operation_path(&home,&stop_id)).unwrap(),stopped_record);
+        assert_eq!(crate::records::fixture::read(&wire::operation_path(&home,&stop_id)),stopped_record);
         let offline=crate::offline_service_status(&home).unwrap();
         assert_eq!(offline["state"],"stopped");
         assert_eq!(offline["stopIntent"],true);
@@ -1322,7 +1337,7 @@ async fn interrupted_activation_reconciles_alongside_status_readers() {
             receipt: json!({"requestId":request,"method":"project.ensure","projectId":"project","state":"acceptedPending"}),
             evidence: json!({"serviceId":instance,"fingerprint":fingerprint,"owner":host.owner(),"registration":registration,"previousService":previous}),
         };
-        storage::write(&wire::operation_path(&host.home, &request), &record).unwrap();
+        crate::records::write(&wire::operation_path(&host.home, &request), &record).unwrap();
         let gate = host.gate("project").unwrap();
         // 状态读者不改变生命周期，也不能阻止已有精确清理证明的回执结算。
         let reading = gate.read().await;
@@ -1330,7 +1345,7 @@ async fn interrupted_activation_reconciles_alongside_status_readers() {
         assert_eq!(receipt["state"], "blocked", "{fingerprint}");
         assert_eq!(receipt["error"]["code"], "activationInterrupted");
         drop(reading);
-        storage::write(&wire::operation_path(&host.home, &request), &record).unwrap();
+        crate::records::write(&wire::operation_path(&host.home, &request), &record).unwrap();
         let _changing = gate.write().await;
         assert_eq!(
             host.reconcile(&request).await.unwrap().unwrap()["state"],
@@ -1349,7 +1364,7 @@ async fn host_stop_waits_for_live_activation_before_classifying_pending_admissio
         let (changes,_)=watch::channel(0);let host=Rc::new(Host {home:home.clone(),bin:root.path().into(),identity:HostIdentity {version:1,host_id:uuid::Uuid::new_v4().to_string(),generation:uuid::Uuid::new_v4().to_string(),socket_path:home.join("control.sock"),auth_file:home.join("auth.json"),pid:std::process::id(),executable_version:"fixture".into(),executable_digest: None},token:"fixture".into(),slots:RefCell::new(slots),stop:RefCell::new(None),recovery:Default::default(),host_stop_gate:Mutex::new(()),stop_admission: Default::default(),clients: Default::default(),changes,exit:Notify::new(),registry:crate::workbench_owner::WorkbenchOwner::new(&home).unwrap().into(),gateway:gateway_owner::Gateway::default(),subscriptions:subscriptions::Subscriptions::default(),power:power::Power::default(), read_models: Default::default(),loopback:loopback::Loopback::default(),journal:crate::journal::Journal::new(&home).unwrap(),remote:crate::remote_state::RemoteState::new(&home),schedules:schedules::Schedules::load(&home).unwrap(),bots:bots::Bots::load(&home).unwrap()});
         let activation=uuid::Uuid::new_v4().to_string();
         let mut record=Operation {digest:"fixture".into(),receipt:json!({"requestId":activation,"method":"project.ensure","projectId":"project","state":"acceptedPending"}),evidence:Value::Null};
-        storage::write(&wire::operation_path(&home,&activation),&record).unwrap();
+        crate::records::write(&wire::operation_path(&home,&activation),&record).unwrap();
         let held=host.gate("project").unwrap().write_owned().await;
         let request=uuid::Uuid::new_v4().to_string();
         let stopping=host.stop_host(Stop {suppress_scheduling:true,request_id:request.clone(),expected_generation:host.identity.generation.clone(),strategy:StopStrategy::IfIdle,project_id:None,service_generation:None});
@@ -1357,7 +1372,7 @@ async fn host_stop_waits_for_live_activation_before_classifying_pending_admissio
         assert!(futures_util::poll!(&mut stopping).is_pending(), "live activation must settle before stop admission is classified");
         assert!(host.receipt(&request).unwrap().is_none());
         record.receipt["state"]=json!("blocked");
-        storage::write(&wire::operation_path(&home,&activation),&record).unwrap();
+        crate::records::write(&wire::operation_path(&home,&activation),&record).unwrap();
         drop(held);
         assert_eq!(stopping.await.unwrap()["state"],"completed");
     }).await;
@@ -1374,7 +1389,7 @@ async fn stop_barrier_closes_pre_admission_awaits_and_reconciliation_observes_bu
         let (changes,_)=watch::channel(0);let host=Rc::new(Host {home:home.clone(),bin:root.path().into(),identity:HostIdentity {version:1,host_id:uuid::Uuid::new_v4().to_string(),generation:uuid::Uuid::new_v4().to_string(),socket_path:home.join("control.sock"),auth_file:home.join("auth.json"),pid:std::process::id(),executable_version:"fixture".into(),executable_digest: None},token:"fixture".into(),slots:RefCell::new(slots),stop:RefCell::new(None),recovery:Default::default(),host_stop_gate:Mutex::new(()),stop_admission: Default::default(),clients: Default::default(),changes,exit:Notify::new(),registry:crate::workbench_owner::WorkbenchOwner::new(&home).unwrap().into(),gateway:gateway_owner::Gateway::default(),subscriptions:subscriptions::Subscriptions::default(),power:power::Power::default(), read_models: Default::default(),loopback:loopback::Loopback::default(),journal:crate::journal::Journal::new(&home).unwrap(),remote:crate::remote_state::RemoteState::new(&home),schedules:schedules::Schedules::load(&home).unwrap(),bots:bots::Bots::load(&home).unwrap()});
         let registration=host.slots.borrow()["b"].registration.clone();storage::private_dir(&registration.data_dir).unwrap();let instance=Host::service_id(&registration);let directory=storage::registry(&home,&instance).unwrap();storage::private_dir(&directory).unwrap();
         let service:Service=serde_json::from_value(json!({"protocolVersion":1,"serviceId":instance,"generation":uuid::Uuid::new_v4().to_string(),"workspace":workspace,"dataDir":registration.data_dir,"configFingerprint":"fixture","owner":host.owner(),"endpoint":"http://127.0.0.1:1","webUrl":"http://127.0.0.1:1","authFile":directory.join("auth.json"),"logFile":directory.join("host.log"),"hostPid":1,"corePid":1,"state":"stopped"})).unwrap();storage::write(&directory.join("service.json"),&service).unwrap();storage::write(&directory.join("crash.json"),&storage::CrashReceipt {version:1,unexpected_core_exit:true,identity:service.identity.clone(),owner:service.owner.clone(),components:BTreeMap::new(),cleanup_confirmed:true}).unwrap();
-        let activation=uuid::Uuid::new_v4().to_string();let record=Operation {digest:"fixture".into(),receipt:json!({"version":1,"requestId":activation,"method":"project.ensure","projectId":"b","state":"acceptedPending"}),evidence:json!({"serviceId":instance,"fingerprint":"fixture","owner":host.owner(),"registration":registration,"previousService":null})};storage::write(&wire::operation_path(&home,&activation),&record).unwrap();
+        let activation=uuid::Uuid::new_v4().to_string();let record=Operation {digest:"fixture".into(),receipt:json!({"version":1,"requestId":activation,"method":"project.ensure","projectId":"b","state":"acceptedPending"}),evidence:json!({"serviceId":instance,"fingerprint":"fixture","owner":host.owner(),"registration":registration,"previousService":null})};crate::records::write(&wire::operation_path(&home,&activation),&record).unwrap();
         let held_b=host.gate("b").unwrap().write_owned().await;
         assert_eq!(host.reconcile(&activation).await.unwrap().unwrap()["state"],"acceptedPending");assert_eq!(host.receipt(&activation).unwrap().unwrap().receipt["state"],"acceptedPending");drop(held_b);
         assert_eq!(host.reconcile(&activation).await.unwrap().unwrap()["state"],"blocked");
@@ -1583,7 +1598,7 @@ async fn interrupted_host_stop_preparation_recovers_without_replaying_stop() {
     let request = uuid::Uuid::new_v4().to_string();
     let receipt = json!({"version":1,"requestId":request,"method":"host.stop","hostId":"same-host","generation":"original-generation","state":"acceptedPending","projectId":""});
     let snapshot = json!({"version":1,"requestId":request,"hostId":"same-host","generation":"original-generation","strategy":"cancel","state":"acceptedPending","projects":[],"localRelay":{"state":"acceptedPending"}});
-    storage::write(
+    crate::records::write(
         &wire::operation_path(&home, &request),
         &Operation {
             digest: "fixture".into(),
@@ -1698,7 +1713,7 @@ async fn reconcile_pending_blockers_settles_confirmed_stop_and_keeps_unconfirmed
         },
     )
     .unwrap();
-    storage::write(
+    crate::records::write(
         &wire::operation_path(&host.home, &settled_req),
         &Operation {
             digest: "fixture-1".into(),
@@ -1729,12 +1744,12 @@ async fn reconcile_pending_blockers_settles_confirmed_stop_and_keeps_unconfirmed
     .await
     .expect("settled single-project stop must no longer block host.stop");
     let updated: Operation =
-        storage::read(&wire::operation_path(&host.home, &settled_req)).unwrap();
+        crate::records::read(&wire::operation_path(&host.home, &settled_req)).unwrap();
     assert_eq!(updated.receipt["state"], "blocked");
 
     // 2. 若仍存在另一条无服务回执的 admissionUnknown，绝不能漏放。
     let unknown_req = uuid::Uuid::new_v4().to_string();
-    storage::write(
+    crate::records::write(
         &wire::operation_path(&host.home, &unknown_req),
         &Operation {
             digest: "fixture-2".into(),
@@ -2017,7 +2032,7 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
     // 场景 A：已完成更新的回执超过 24h 保留期；先 settle_update_start 清理指针，再 prune 回收过期回执。
     let completed_id = uuid::Uuid::new_v4().to_string();
     let completed_op = wire::operation_path(&host.home, &completed_id);
-    storage::write(
+    crate::records::write(
         &completed_op,
         &Operation {
             digest: "d1".into(),
@@ -2032,7 +2047,11 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
         },
     )
     .unwrap();
-    backdate_past_retention(&completed_op);
+    crate::records::fixture::seed(
+        &completed_op,
+        &crate::records::fixture::read(&completed_op),
+        90000,
+    );
     let pointer = host.home.join("host/update.json");
     storage::write(
         &pointer,
@@ -2049,7 +2068,7 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
     );
     prune_expired_operations(&host.home, None).unwrap();
     assert!(
-        !completed_op.exists(),
+        crate::records::modified(&completed_op).unwrap().is_none(),
         "expired settled op should be pruned after pointer cleared"
     );
 
@@ -2057,7 +2076,7 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
     let missing_apply = uuid::Uuid::new_v4().to_string();
     let surviving_prepare = uuid::Uuid::new_v4().to_string();
     let surviving_prepare_op = wire::operation_path(&host.home, &surviving_prepare);
-    storage::write(
+    crate::records::write(
         &surviving_prepare_op,
         &Operation {
             digest: "d2".into(),
@@ -2071,7 +2090,11 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
         },
     )
     .unwrap();
-    backdate_past_retention(&surviving_prepare_op);
+    crate::records::fixture::seed(
+        &surviving_prepare_op,
+        &crate::records::fixture::read(&surviving_prepare_op),
+        90000,
+    );
     storage::write(
         &pointer,
         &json!({
@@ -2087,7 +2110,9 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
     );
     prune_expired_operations(&host.home, None).unwrap();
     assert!(
-        surviving_prepare_op.exists(),
+        crate::records::modified(&surviving_prepare_op)
+            .unwrap()
+            .is_some(),
         "protected prepare receipt referenced by preserved update.json must not be pruned"
     );
     assert!(updates::restart_pending(&host.home).unwrap());
@@ -2116,7 +2141,7 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
     // 通过真实 stop_host 入口传入原 stop ID 也必须被拒绝，且 update_status 必须报 admissionUnknown。
     let missing_stop_id = uuid::Uuid::new_v4().to_string();
     let active_apply_id = uuid::Uuid::new_v4().to_string();
-    storage::write(
+    crate::records::write(
         &wire::operation_path(&host.home, &active_apply_id),
         &Operation {
             digest: "d-active-apply".into(),
@@ -2181,7 +2206,7 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
         host.reserved_update_stop().unwrap(),
         updates::UpdateStopReservation::BlockedUnknown
     );
-    storage::write(
+    crate::records::write(
         &wire::operation_path(&host.home, &missing_prepare),
         &json!({"digest": "x", "receipt": {}}),
     )
@@ -2213,7 +2238,7 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
 
     // 场景 B4：已派发关联 stop 的回执为 `{"digest":"x","receipt":{}}` 结构损坏记录时，
     // update_status 必须报 admissionUnknown，且 stop_host 必须拒绝原 stop ID。
-    storage::write(
+    crate::records::write(
         &wire::operation_path(&host.home, &missing_stop_id),
         &json!({"digest": "x", "receipt": {}}),
     )
@@ -2237,7 +2262,7 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
     // 场景 B5：apply 回执仅剩 {"state":"completed"}（缺 requestId/method/action）时，
     // 启动结算绝不可删除 update.json，且 offline_service_status / restart_pending 必须返回 Ok(true) 而非报错。
     let partial_corrupt_apply = uuid::Uuid::new_v4().to_string();
-    storage::write(
+    crate::records::write(
         &wire::operation_path(&host.home, &partial_corrupt_apply),
         &json!({"digest": "x", "receipt": {"state": "completed"}}),
     )
@@ -2261,7 +2286,7 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
     );
     assert!(updates::restart_pending(&host.home).unwrap());
     // 空回执 {} 的离线状态检查同样必须返回 Ok(true) 而不崩溃 offline_service_status。
-    storage::write(
+    crate::records::write(
         &wire::operation_path(&host.home, &partial_corrupt_apply),
         &json!({"digest": "x", "receipt": {}}),
     )
@@ -2289,7 +2314,7 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
     for partial_state in ["partial", "settlementIncomplete"] {
         let partial_apply_id = uuid::Uuid::new_v4().to_string();
         let partial_stop_id = uuid::Uuid::new_v4().to_string();
-        storage::write(
+        crate::records::write(
             &wire::operation_path(&host.home, &partial_stop_id),
             &Operation {
                 digest: "d-partial-stop".into(),
@@ -2305,7 +2330,7 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
             },
         )
         .unwrap();
-        storage::write(
+        crate::records::write(
             &wire::operation_path(&host.home, &partial_apply_id),
             &Operation {
                 digest: "d-partial-apply".into(),
@@ -2344,7 +2369,7 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
         // 对照：若 prepare-only 指针指向的 prepare 回执状态被损坏为 partial / settlementIncomplete，
         // 必须视为结构损坏并冻结（BlockedUnknown），绝不可放行新建停止或新 prepare。
         let bad_prepare_id = uuid::Uuid::new_v4().to_string();
-        storage::write(
+        crate::records::write(
             &wire::operation_path(&host.home, &bad_prepare_id),
             &Operation {
                 digest: "d-bad-prepare".into(),
@@ -2369,8 +2394,9 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
 
     // 场景 B7：host/operations 中存在名为 .tmp-bad 的残留目录时，json_records(..., true) 绝不可因 remove_file(EISDIR) 阻断启动。
     std::fs::create_dir(host.home.join("host/operations/.tmp-bad")).unwrap();
-    let scanned = storage::json_records(&host.home.join("host/operations"), true).unwrap();
-    assert!(!scanned.is_empty());
+    let operations = host.home.join("host/operations");
+    assert!(storage::json_records(&operations, true).unwrap().is_empty());
+    assert!(!crate::records::list(&operations).unwrap().is_empty());
     // 关机路径面对残留指针也必须优雅退出而非报错。
     host.exec_update(false).unwrap();
 }
@@ -2383,7 +2409,7 @@ fn gc_pauses_when_update_pointer_schema_or_apply_receipt_is_incomplete() {
 
     let old_stop_id = uuid::Uuid::new_v4().to_string();
     let old_stop_path = wire::operation_path(home, &old_stop_id);
-    storage::write(
+    crate::records::write(
         &old_stop_path,
         &Operation {
             digest: "d-stop".into(),
@@ -2397,13 +2423,17 @@ fn gc_pauses_when_update_pointer_schema_or_apply_receipt_is_incomplete() {
         },
     )
     .unwrap();
-    backdate_past_retention(&old_stop_path);
+    crate::records::fixture::seed(
+        &old_stop_path,
+        &crate::records::fixture::read(&old_stop_path),
+        90000,
+    );
 
     // 场景 1：update.json 是合法 JSON `{}` 但无法反序列化为 Pending；GC 必须保守暂停，不删过期回执。
     storage::write(&home.join("host/update.json"), &json!({})).unwrap();
     prune_expired_operations(home, None).unwrap();
     assert!(
-        old_stop_path.exists(),
+        crate::records::modified(&old_stop_path).unwrap().is_some(),
         "structurally invalid update.json must pause host/operations GC"
     );
 
@@ -2419,7 +2449,7 @@ fn gc_pauses_when_update_pointer_schema_or_apply_receipt_is_incomplete() {
     .unwrap();
     prune_expired_operations(home, None).unwrap();
     assert!(
-        old_stop_path.exists(),
+        crate::records::modified(&old_stop_path).unwrap().is_some(),
         "unreadable apply receipt must pause host/operations GC to protect associated stop receipt"
     );
 }
@@ -2719,12 +2749,11 @@ async fn diagnostics_collect_requires_local_manage_and_health_summary_is_scope_i
                 Some(("/var/tmp/secret-machine/core/host/src/server.rs", 123, 4)),
                 "   0: areal_host::server::run\n             at /var/tmp/secret-machine/core/host/src/server.rs:123:4\n",
             );
-            storage::private_dir(&host.home.join("host/projects")).unwrap();
-            std::fs::write(
-                host.home.join("host/projects/private-client-alpha.json"),
+            crate::records::fixture::seed(
+                &host.home.join("host/projects/private-client-alpha.json"),
                 b"{broken-project-body}",
-            )
-            .unwrap();
+                0,
+            );
 
             let reg_a = ProjectRegistration {
                 project_id: "proj-a".into(),
@@ -2981,7 +3010,7 @@ async fn desktop_owned_host_ignores_prior_generation_unsettled_stop_pointer() {
                 "projects": []
             });
             storage::write(&home.join("host/stop.json"), &stale_stop).unwrap();
-            storage::write(
+            crate::records::write(
                 &wire::operation_path(&home, &request),
                 &Operation {
                     digest: "fixture".into(),
@@ -3280,7 +3309,7 @@ async fn find_pending_blocker_preserves_same_generation_host_stop_block() {
 
     // 同代 Host 停止未结算目标：禁止新停止（activating=false），但允许已停止服务启动后继（activating=true）。
     let same_gen_req = uuid::Uuid::new_v4().to_string();
-    storage::write(
+    crate::records::write(
         &wire::operation_path(&host.home, &same_gen_req),
         &Operation {
             digest: "fixture-same-gen".into(),
@@ -3654,7 +3683,7 @@ async fn upgrade_v17_managed_startup_keeps_unacknowledged_stop_intent() {
                 evidence: json!({"cleanExit":{"hostId":"host","generation":"old","requestId":id}}),
                 receipt: stop,
             };
-            storage::write(&wire::operation_path(&home,&id),&op).unwrap();
+            crate::records::write(&wire::operation_path(&home,&id),&op).unwrap();
             assert!(clean_stop_exit(&home,"host","old",&id));
             let run = home.join("host/service-run.json");
             storage::write(&run,&crate::service_run::ServiceRun::default()).unwrap();

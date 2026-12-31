@@ -544,6 +544,44 @@ fn count_corrupt_json_records(dir: &Path) -> (u32, bool) {
 }
 
 fn count_corrupt_json_records_with_limit(dir: &Path, max_bytes: u64) -> (u32, bool) {
+    let storage = if dir.ends_with("host/journals/records") {
+        dir.ancestors()
+            .nth(2)
+            .map(|host| (host, "journals/records"))
+    } else if dir.ends_with("host/operations") {
+        dir.parent().map(|host| (host, "operations"))
+    } else if dir.ends_with("host/projects") {
+        dir.parent().map(|host| (host, "projects"))
+    } else {
+        None
+    };
+    if let Some((host, kind)) = storage
+        && host.join("host.db").exists()
+    {
+        let result = (|| -> anyhow::Result<u32> {
+            storage::check_private_dir(host)?;
+            let db = rusqlite::Connection::open_with_flags(
+                host.canonicalize()?.join("host.db"),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+            )?;
+            db.busy_timeout(std::time::Duration::from_millis(250))?;
+            let query = if kind == "projects" {
+                "SELECT payload FROM projects WHERE ?1='projects' LIMIT ?2"
+            } else {
+                "SELECT payload FROM host_journal WHERE kind=?1 LIMIT ?2"
+            };
+            let sql = format!(
+                "SELECT count(*) FROM ({query}) WHERE CASE WHEN length(payload)>?3 THEN 1 ELSE NOT json_valid(CAST(payload AS TEXT)) END"
+            );
+            Ok(db.query_row(
+                &sql,
+                rusqlite::params![kind, MAX_SCAN_RECORDS as i64, i64::try_from(max_bytes)?],
+                |row| row.get(0),
+            )?)
+        })();
+        return result.map(|bad| (bad, false)).unwrap_or((1, true));
+    }
     match std::fs::symlink_metadata(dir) {
         Ok(meta) if meta.file_type().is_dir() => {}
         Ok(_) => return (1, true),
@@ -597,10 +635,9 @@ fn inspect_update_state(home: &Path) -> &'static str {
         Some(Value::String(id)) if uuid::Uuid::parse_str(id).is_ok() => (id.as_str(), "apply"),
         Some(_) => return "unknown",
     };
-    let Ok(Some(op)) = read_bounded_private_json_optional::<Value>(
-        &crate::wire::operation_path(home, target_id),
-        MAX_PRIVATE_JSON_BYTES,
-    ) else {
+    let Ok(Some(op)) =
+        crate::records::optional::<Value>(&crate::wire::operation_path(home, target_id))
+    else {
         return "unknown";
     };
     if op["digest"].as_str().is_none_or(|d| d.is_empty())
@@ -1454,7 +1491,7 @@ mod tests {
             &json!({"prepareRequestId": req_id}),
         )
         .unwrap();
-        storage::write(
+        crate::records::write(
             &crate::wire::operation_path(home, req_id),
             &json!({"digest": "d", "receipt": {"state": "completed"}}),
         )
@@ -1462,7 +1499,7 @@ mod tests {
         assert_eq!(inspect_update_state(home), "unknown");
 
         // 合法完整 prepare 回执（含无连字符 UUID）必须识别为 prepared。
-        storage::write(
+        crate::records::write(
             &crate::wire::operation_path(home, req_id),
             &json!({
                 "digest": "d",

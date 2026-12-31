@@ -524,7 +524,7 @@ async fn check_provider_receipts() {
         .home
         .join("host/journals/records")
         .join(format!("{}.json", storage::digest(scope.as_bytes())));
-    std::fs::create_dir(&path).unwrap();
+    crate::records::fixture::seed(&path, b"{", 0);
     let result = backend_command(&host, principal, &save).await.unwrap();
     let bytes = std::fs::read(&config).unwrap();
     let desired = backend_read(&host, principal, &list).await.unwrap();
@@ -546,7 +546,7 @@ async fn check_provider_receipts() {
         "params":{"sourceId":source,"operation":"apply","expectedRevision":desired["revision"]}});
     let pending = backend_command(&host, principal, &apply).await.unwrap();
     assert_eq!(pending["submissionUnknown"], true, "{pending}");
-    std::fs::remove_dir(&path).unwrap();
+    crate::records::fixture::remove(&path);
     for (request, original) in [(&save, &result), (&apply, &pending)] {
         assert_eq!(
             &backend_command(&host, principal, request).await.unwrap(),

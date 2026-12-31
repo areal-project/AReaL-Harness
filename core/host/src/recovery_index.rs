@@ -1,10 +1,7 @@
 //! 只缓存定位信息。候选记录在做决定前必须重读，冷却只作用于后台调度。
 use super::*;
 use std::path::Path;
-use std::{
-    os::unix::fs::MetadataExt,
-    time::{Duration, Instant, SystemTime},
-};
+use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Resource {
@@ -78,11 +75,10 @@ fn resources(op: &Operation) -> BTreeSet<Resource> {
 }
 
 #[derive(PartialEq, Eq, Debug)]
-struct Stamp(u64, u64, i64, i64);
+struct Stamp(i64, i64);
 fn stamp(dir: &Path) -> Result<Stamp> {
-    storage::check_private_dir(dir)?;
-    let m = std::fs::symlink_metadata(dir)?;
-    Ok(Stamp(m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
+    let (count, last) = crate::records::revision(dir)?;
+    Ok(Stamp(count, last))
 }
 struct Locator {
     settled: bool,
@@ -108,8 +104,9 @@ impl Index {
         let dir = home.join("host/operations");
         let before = stamp(&dir)?;
         let mut index = Index::default();
-        for path in storage::json_records(&dir, false)? {
-            let op: Operation = storage::read(&path).context("readError: unreadable operation")?;
+        for path in crate::records::list(&dir)? {
+            let op: Operation =
+                crate::records::read(&path).context("readError: unreadable operation")?;
             lifecycle_v2::validate(&op)?;
             let id = op.receipt["requestId"]
                 .as_str()
@@ -118,7 +115,9 @@ impl Index {
                 wire::operation_path(home, id) == path,
                 "readError: foreign operation"
             );
-            let modified = std::fs::symlink_metadata(&path)?.modified()?;
+            let modified = crate::records::time(
+                crate::records::modified(&path)?.context("missing operation")?,
+            );
             index.put(path, &op, modified)?;
         }
         ensure!(stamp(&dir)? == before, "readError: operations changed");
@@ -263,7 +262,7 @@ impl Host {
             .values()
             .filter(|v| !v.settled)
         {
-            let op: Operation = storage::read(&entry.path)?;
+            let op: Operation = crate::records::read(&entry.path)?;
             if valid_stop_pointer(&op.receipt)
                 && op.receipt["hostId"] != self.identity.host_id
                 && !settled_refusal(&op.receipt)
@@ -323,12 +322,9 @@ impl Host {
         } else {
             op
         };
-        let meta = storage::write_returning_metadata(&path, op)?;
+        let time = crate::records::time(crate::records::put(&path, op)?);
         // 落盘已完成，派生索引异常只能使其失效，不能把本次写入报告为未发生。
-        if continuous
-            && op.receipt["requestId"] == id
-            && let Some(time) = meta.and_then(|m| m.modified().ok())
-            && index.put(path.clone(), op, time).is_ok()
+        if continuous && op.receipt["requestId"] == id && index.put(path.clone(), op, time).is_ok()
         {
             index.revision = stamp(dir).ok();
         }
@@ -336,7 +332,7 @@ impl Host {
     }
     pub(super) fn read_operation(&self, id: &str) -> Result<Option<Operation>> {
         let path = wire::operation_path(&self.home, id);
-        let op: Option<Operation> = storage::read_optional(&path)
+        let op: Option<Operation> = crate::records::optional(&path)
             .map_err(|_| error("readError", "unreadable operation"))?;
         if let Some(record) = &op {
             lifecycle_v2::validate(record)?;
@@ -413,7 +409,7 @@ impl Host {
         let mut out = Vec::new();
         for id in &ids {
             let loc = &index.entries[id];
-            let Ok(record) = storage::read::<Operation>(&loc.path) else {
+            let Ok(record) = crate::records::read::<Operation>(&loc.path) else {
                 drop(index);
                 let _ = self.rebuild_recovery();
                 return Err(error("readError", "cannot read pending operation"));
@@ -447,7 +443,7 @@ impl Host {
             match key {
                 Resource::Global => {
                     for id in &index.pending[key] {
-                        let record: Operation = storage::read(&index.entries[id].path)?;
+                        let record: Operation = crate::records::read(&index.entries[id].path)?;
                         ensure!(
                             record.receipt["requestId"] == *id && self.retired_global(&record),
                             error("stopInProgress", "global operation owner is unknown")
@@ -504,7 +500,8 @@ impl Host {
                 continue;
             }
             let step = entry.next.map_or(0, |(_, n)| n);
-            let op: Operation = storage::read(&entry.path).context("readError: cold operation")?;
+            let op: Operation =
+                crate::records::read(&entry.path).context("readError: cold operation")?;
             ensure!(
                 op.receipt["requestId"] == *id && resources(&op) == entry.keys,
                 "readError: stale cold operation"
@@ -591,10 +588,11 @@ mod tests {
             };
             storage::write(&path, &pointer).unwrap();
             match case {
-                "unreadable" => {
-                    storage::write_bytes(&wire::operation_path(&host.home, &id), b"{broken")
-                        .unwrap()
-                }
+                "unreadable" => crate::records::fixture::seed(
+                    &wire::operation_path(&host.home, &id),
+                    b"{broken",
+                    0,
+                ),
                 "update" => {
                     storage::write_bytes(&host.home.join("host/update.json"), b"{broken").unwrap()
                 }
@@ -645,7 +643,7 @@ mod tests {
                 assert!(!index.consistent(&host.home));
             }
             host.refresh_recovery().unwrap();
-            std::fs::remove_file(path).unwrap();
+            crate::records::fixture::remove(&path);
             for _ in 0..2 {
                 assert!(
                     host.rebuild_recovery()
@@ -803,11 +801,11 @@ mod tests {
             )
             .unwrap();
         }
-        let full = storage::json_records(&host.home.join("host/operations"), false)
+        let full = crate::records::list(&host.home.join("host/operations"))
             .unwrap()
             .into_iter()
             .filter_map(|path| {
-                let r: Operation = storage::read(&path).unwrap();
+                let r: Operation = crate::records::read(&path).unwrap();
                 (!r.settled()
                     && (r.receipt["projectId"] == "project"
                         || r.receipt["projectId"].is_null()
@@ -840,7 +838,7 @@ mod tests {
                 full
             );
         }
-        storage::write(
+        crate::records::write(
             &wire::operation_path(&host.home, "0"),
             &json!({"invalid":true}),
         )

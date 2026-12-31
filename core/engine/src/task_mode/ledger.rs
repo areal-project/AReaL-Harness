@@ -1,5 +1,6 @@
 use super::*;
 mod binding_pins;
+pub(super) mod db;
 mod gc;
 pub(super) use binding_pins::PinnedBinding;
 use sha2::{Digest, Sha256};
@@ -224,37 +225,16 @@ impl Snapshot {
         digest: &str,
         limit: usize,
     ) -> Result<T> {
-        let path = self.leaf_path(digest)?;
-        use std::{io::Read, os::unix::fs::OpenOptionsExt};
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(
-                (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32,
-            )
-            .open(path)
-            .map_err(storage)?;
-        let metadata = file.metadata().map_err(storage)?;
-        if !metadata.is_file() || metadata.len() > limit as u64 {
-            return Err(storage("task ledger leaf exceeds read limit"));
+        if !valid_digest(digest) {
+            return Err(storage("invalid task ledger reference"));
         }
-        let mut bytes = Vec::new();
-        file.take(limit as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(storage)?;
-        if bytes.len() > limit {
-            return Err(storage("task ledger leaf exceeds read limit"));
-        }
+        let bytes = db::get(&self.root, digest, limit)
+            .map_err(storage)?
+            .ok_or_else(|| storage("missing task ledger leaf"))?;
         if format!("{:x}", Sha256::digest(&bytes)) != digest {
             return Err(storage("task ledger checksum mismatch"));
         }
         serde_json::from_slice(&bytes).map_err(storage)
-    }
-
-    fn leaf_path(&self, digest: &str) -> Result<std::path::PathBuf> {
-        if !valid_digest(digest) {
-            return Err(storage("invalid task ledger reference"));
-        }
-        Ok(self.root.join("desktop/task-ledger").join(digest))
     }
 
     #[cfg(test)]
@@ -292,17 +272,15 @@ impl Snapshot {
         }
         #[cfg(test)]
         self.check_fault(TaskCommitFault::BeforeLeaf)?;
-        let digest =
-            crate::store::write_immutable_staged(&self.root.join("desktop/task-ledger"), bytes)
-                .map_err(storage)?;
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        db::put(&self.root, &digest, bytes).map_err(storage)?;
         #[cfg(test)]
         self.check_fault(TaskCommitFault::AfterLeaf)?;
         Ok(digest)
     }
 
     pub(super) fn open(root: &Path, store: &crate::store::Store) -> anyhow::Result<Self> {
-        let path = root.join("desktop/task-mode.json");
-        if !path.exists() {
+        let Some(bytes) = db::get(root, "head", MAX_BYTES)? else {
             return Ok(Self {
                 version: 6,
                 root: root.into(),
@@ -313,19 +291,15 @@ impl Snapshot {
                 },
                 ..Default::default()
             });
-        }
-        let metadata = std::fs::symlink_metadata(&path)?;
-        anyhow::ensure!(
-            metadata.is_file() && metadata.len() <= MAX_BYTES as u64,
-            "task store exceeds capacity"
-        );
-        let bytes = std::fs::read(&path)?;
+        };
         let header: Value = serde_json::from_slice(&bytes)?;
+        // Standalone engine imports have no Host cold snapshot. Archive the input once.
+        if matches!(header["version"].as_u64(), Some(1..=5)) && root.join("host/host.db").is_file()
+        {
+            crate::store::write_immutable(&root.join("host/backups/task-legacy"), &bytes)?;
+        }
         if matches!(header["version"].as_u64(), Some(4..=6)) {
             let upgrading = header["version"] != 6;
-            if upgrading {
-                crate::store::write_immutable(&root.join("desktop/task-legacy"), &bytes)?;
-            }
             let mut state = Self::read_current_catalog(root, &bytes, usize::MAX)?
                 .ok_or_else(|| anyhow::anyhow!("Task hot-state exceeds read budget"))?;
             if let Some(digest) = &state.catalog.preparations {
@@ -350,7 +324,7 @@ impl Snapshot {
             state.root = root.into();
             state.catalog.version = 6;
             state.catalog.index_version = 3;
-            crate::store::write_immutable(&root.join("desktop/task-legacy"), &bytes)?;
+
             state.restore_runs();
             state.version = 6;
             state.compact(&state.archiveable_ids(store, None), None)?;
@@ -384,13 +358,6 @@ impl Snapshot {
             catalog,
             ..Default::default()
         };
-        if !state.catalog.tasks.is_empty() {
-            let directory = std::fs::symlink_metadata(root.join("desktop/task-ledger"))?;
-            anyhow::ensure!(
-                directory.is_dir() && !directory.file_type().is_symlink(),
-                "invalid Task ledger directory"
-            );
-        }
         // 先按元数据边界累计预算，超限时立刻返回，避免 v5 只读目录先承担整库正文 I/O 与反序列化。
         let mut total = 0usize;
         for head in state.catalog.tasks.values() {
@@ -408,12 +375,10 @@ impl Snapshot {
                 Err(error) => {
                     // 单个任务正文损坏或缺失只隔离该任务并保留原目录项，不阻止项目启动和健康会话读取。
                     // 只记录已验证的常规文件字节数用于写预算，避免损坏的 head.hot_bytes 拖垮所有健康任务写入。
-                    let verified_bytes = state
-                        .leaf_path(&head.body)
+                    let verified_bytes = db::size(&state.root, &head.body)
                         .ok()
-                        .and_then(|path| std::fs::symlink_metadata(path).ok())
-                        .filter(|meta| meta.is_file() && meta.len() <= FILE_BYTES as u64)
-                        .map_or(0, |meta| meta.len() as usize);
+                        .filter(|len| *len <= FILE_BYTES)
+                        .unwrap_or_default();
                     tracing::warn!(
                         target: "areal::persistence",
                         task_key = %task_key,
@@ -471,13 +436,6 @@ impl Snapshot {
         {
             return Err(storage("unsupported or oversized Task catalog"));
         }
-        if !catalog.tasks.is_empty() {
-            let directory =
-                std::fs::symlink_metadata(root.join("desktop/task-ledger")).map_err(storage)?;
-            if !directory.is_dir() || directory.file_type().is_symlink() {
-                return Err(storage("invalid Task ledger directory"));
-            }
-        }
         Ok(Self {
             root: root.into(),
             catalog,
@@ -486,11 +444,9 @@ impl Snapshot {
     }
 
     fn load_body(&self, task_key: &str, head: &TaskHead) -> anyhow::Result<Task> {
-        let metadata = std::fs::symlink_metadata(self.leaf_path(&head.body)?)?;
         anyhow::ensure!(
-            metadata.is_file()
-                && metadata.len() <= FILE_BYTES as u64
-                && metadata.len() == head.hot_bytes as u64
+            head.hot_bytes <= FILE_BYTES
+                && db::size(&self.root, &head.body)? == head.hot_bytes
                 && head.settlement_limit >= head.hot_bytes
                 && head.settlement_limit <= FILE_BYTES,
             "invalid Task hot-state bounds"
@@ -525,9 +481,7 @@ impl Snapshot {
         {
             return Err(storage("Task summary exceeds capacity"));
         }
-        let metadata =
-            std::fs::symlink_metadata(self.leaf_path(&reference.digest)?).map_err(storage)?;
-        if !metadata.is_file() || metadata.len() != reference.bytes as u64 {
+        if db::size(&self.root, &reference.digest).map_err(storage)? != reference.bytes {
             return Err(storage("Task summary size mismatch"));
         }
         let pack: PublishedSchedules = self.read_leaf_limited(&reference.digest, SUMMARY_BYTES)?;
@@ -585,12 +539,7 @@ impl Snapshot {
     }
 
     fn validate_and_sync(&mut self) -> Result<()> {
-        let directory = self.root.join("desktop/task-ledger");
-        let sync = |digest: &str| -> Result<()> {
-            std::fs::File::open(directory.join(digest))
-                .and_then(|f| f.sync_all())
-                .map_err(storage)
-        };
+        let sync = |digest: &str| db::size(&self.root, digest).map(|_| ()).map_err(storage);
         let task_ids: Vec<String> = self.tasks.keys().cloned().collect();
         for task_id in task_ids {
             let task_key = key(&task_id);
@@ -611,12 +560,10 @@ impl Snapshot {
                         }
                     }
                 }
-                let verified_bytes = self
-                    .leaf_path(&head.body)
+                let verified_bytes = db::size(&self.root, &head.body)
                     .ok()
-                    .and_then(|path| std::fs::symlink_metadata(path).ok())
-                    .filter(|meta| meta.is_file() && meta.len() <= FILE_BYTES as u64)
-                    .map_or(0, |meta| meta.len() as usize);
+                    .filter(|len| *len <= FILE_BYTES)
+                    .unwrap_or_default();
                 self.corrupted_verified_bytes
                     .insert(task_key.clone(), verified_bytes);
                 self.schedule_rows.remove(&task_id);
@@ -661,14 +608,6 @@ impl Snapshot {
         }
         if let Some(digest) = &self.catalog.preparations {
             sync(digest)?;
-        }
-        std::fs::File::open(self.root.join("desktop/task-mode.json"))
-            .and_then(|f| f.sync_all())
-            .map_err(storage)?;
-        for path in [directory, self.root.join("desktop"), self.root.clone()] {
-            std::fs::File::open(path)
-                .and_then(|f| f.sync_all())
-                .map_err(storage)?;
         }
         Ok(())
     }
@@ -1323,7 +1262,6 @@ impl Snapshot {
         previous: Option<&Snapshot>,
         changed: Option<&str>,
     ) -> Result<()> {
-        std::fs::create_dir_all(self.root.join("desktop/task-ledger")).map_err(storage)?;
         for task in self
             .tasks
             .values_mut()
@@ -1503,29 +1441,11 @@ impl Snapshot {
         if bytes.len() > ROOT_BYTES {
             return Err(storage("task catalog exceeds proven bound"));
         }
-        for directory in [
-            self.root.join("desktop/task-ledger"),
-            self.root.join("desktop"),
-            self.root.clone(),
-        ] {
-            std::fs::File::open(directory)
-                .and_then(|f| f.sync_all())
-                .map_err(storage)?;
-        }
         #[cfg(test)]
         self.check_fault(TaskCommitFault::BeforeRoot)?;
-        crate::store::write_metadata_after_replace(
-            &self.root.join("desktop"),
-            "task-mode",
-            &bytes,
-            || {
-                #[cfg(test)]
-                self.check_fault(TaskCommitFault::AfterRootReplace)
-                    .map_err(|e| anyhow::anyhow!(e))?;
-                Ok(())
-            },
-        )
-        .map_err(storage)?;
+        db::put(&self.root, "head", &bytes).map_err(storage)?;
+        #[cfg(test)]
+        self.check_fault(TaskCommitFault::AfterRootReplace)?;
         #[cfg(test)]
         self.check_fault(TaskCommitFault::AfterRootSync)?;
         Ok(())
@@ -1559,7 +1479,9 @@ fn encoded_task_at_capacity_only_allows_settlement_beyond_the_limit() {
     let head = &at_limit.catalog.tasks[&key("fixture")];
     assert_eq!(head.hot_bytes, bytes.len());
     assert_eq!(
-        std::fs::read(at_limit.leaf_path(&head.body).unwrap()).unwrap(),
+        db::get(&at_limit.root, &head.body, FILE_BYTES)
+            .unwrap()
+            .unwrap(),
         bytes
     );
     let mut over = at_limit.clone();

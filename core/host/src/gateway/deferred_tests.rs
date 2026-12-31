@@ -134,8 +134,17 @@ fn record_path(f: &Fixture) -> std::path::PathBuf {
         .join(format!("{}.json", storage::digest(b"project")))
 }
 fn persisted(f: &Fixture) -> Value {
-    let record: Value = storage::read(&record_path(f)).unwrap();
+    let record: Value = crate::records::read(&record_path(f)).unwrap();
     record["deferredSendV1"][0].clone()
+}
+async fn wait_for_deferred_workers(f: &Fixture) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !f.host.gateway.deferred_workers.borrow().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
 }
 async fn durable_phase(f: &Fixture, expected: &str) -> Value {
     let mut changes = f.host.changes.subscribe();
@@ -208,9 +217,9 @@ async fn deferred_cold_revalidation_and_precancel_never_dispatch() {
                     }
                     "expiry" => {
                         let path = record_path(&f);
-                        let mut record: Value = storage::read(&path).unwrap();
+                        let mut record: Value = crate::records::read(&path).unwrap();
                         record["deferredSendV1"][0]["expiresAtMs"] = json!(1);
-                        storage::write(&path, &record).unwrap();
+                        crate::records::write(&path, &record).unwrap();
                     }
                     _ => unreachable!(),
                 }
@@ -340,7 +349,11 @@ async fn recover_dropped_submit(delta: bool) {
     let dir = crash.path().join("host/journals/records");
     storage::private_dir(&dir).unwrap();
     let path = record_path(&f);
-    std::fs::copy(&path, dir.join(path.file_name().unwrap())).unwrap();
+    crate::records::fixture::seed(
+        &dir.join(path.file_name().unwrap()),
+        &crate::records::fixture::read(&path),
+        0,
+    );
     let restarted = crate::journal::Journal::new(crash.path()).unwrap();
     let head = restarted.deferred_heads(None).pop().unwrap();
     let recovered = restarted
@@ -359,6 +372,9 @@ async fn recover_dropped_submit(delta: bool) {
     let unknown = durable_phase(&f, "unknown").await;
     assert_eq!(unknown["fence"], fence);
     assert!(unknown["input"].is_null());
+    // UNKNOWN is durable before the queue head finishes its automatic lookup.
+    // Keep Core offline until that worker exits so only command.read probes it.
+    wait_for_deferred_workers(&f).await;
     f.reconnect().await;
     for valid in [false, true] {
         let reading = Fixture::dispatch(enabled(&f, "a"), read(&f, &req));
@@ -520,7 +536,7 @@ async fn first_checkout_send() {
         .reply(json!({"data":[],"nextCursor":null,"hasMore":false}));
     let submit = f.call("areal/turn/submit").await;
     let journal = record_path(&f).with_file_name(format!("{}.json", storage::digest(b"checkout")));
-    let record: Value = storage::read(&journal).unwrap();
+    let record: Value = crate::records::read(&journal).unwrap();
     let fence = &record["deferredSendV1"][0]["fence"];
     assert_eq!(fence["requestId"], submit.request["params"]["requestId"]);
     assert_eq!(fence["generation"], "checkout-generation");
@@ -652,7 +668,11 @@ async fn deferred_preset_submit_only_peer_cannot_store_elevated_permissions() {
             for preset in ["autoReview", "fullAccess"] {
                 let error = session.request(&preset_send(&f, preset)).await.unwrap_err();
                 assert_eq!(error.to_string(), "FORBIDDEN");
-                assert!(!record_path(&f).exists());
+                assert!(
+                    crate::records::modified(&record_path(&f))
+                        .unwrap()
+                        .is_none()
+                );
                 assert!(f.calls.is_empty());
             }
         })
@@ -752,7 +772,7 @@ async fn config_rejections() {
     let mut session = enabled(&f, "a");
     let missing = send(&f, "missing");
     let records = f.host.home.join("host/journals/records");
-    let before = storage::json_records(&records, false).unwrap();
+    let before = crate::records::list(&records).unwrap();
     assert_eq!(
         session.request(&read(&f, &missing)).await.unwrap()["admissionState"],
         "notFound"
@@ -765,7 +785,7 @@ async fn config_rejections() {
             .to_string(),
         "NOT_FOUND"
     );
-    assert_eq!(storage::json_records(&records, false).unwrap(), before);
+    assert_eq!(crate::records::list(&records).unwrap(), before);
     let unsupported = configured_send(&f, "original");
     session.request(&unsupported).await.unwrap();
     f.call("areal/server/status").await.reply(ready());
@@ -800,7 +820,7 @@ async fn config_rejections() {
     let result = phase(&f, &req, "rejected").await;
     assert_eq!(result["error"]["code"], "TARGET_CHANGED");
     assert!(!result.to_string().contains("private diagnostic"));
-    let record: Value = storage::read(&record_path(&f)).unwrap();
+    let record: Value = crate::records::read(&record_path(&f)).unwrap();
     let rows = record["deferredSendV1"].as_array().unwrap();
     assert_eq!(rows.len(), 4);
     assert!(rows.iter().all(|row| row["input"].is_null()));
@@ -1031,13 +1051,7 @@ async fn refused_stop() {
     call.reply(ready());
     let row = durable_phase(&f, "stored").await;
     assert_eq!(row["input"]["params"]["text"], "parked");
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !f.host.gateway.deferred_workers.borrow().is_empty() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_for_deferred_workers(&f).await;
     assert!(f.calls.try_recv().is_err());
     stop["state"] = json!("blocked");
     stop["hostBlocked"] = json!(true);

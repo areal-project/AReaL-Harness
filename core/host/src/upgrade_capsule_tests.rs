@@ -68,8 +68,8 @@ async fn upgrade_capsule_survives_two_cold_opens() -> Result<()> {
     for _ in 0..2 {
         let lock = storage::open_private(&home.join("host.lock"), true)?;
         fs2::FileExt::try_lock_exclusive(&lock)?;
-        assert!(!workbench_cutover::activate(&home, &lock, false)?);
-        let routes = workbench_cutover::startup(&home)?;
+        assert!(!crate::host_db::activate(&home, &lock)?);
+        let routes = workbench_cutover::routes(&home)?;
         assert_eq!(routes.len(), 1);
         let registration = &routes["project"].1;
         assert_eq!(registration.workspace, Path::new("/workspace"));

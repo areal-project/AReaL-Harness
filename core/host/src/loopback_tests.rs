@@ -591,8 +591,8 @@ async fn persisted_history_reads_stopped_project_without_activation_or_unknown_r
         storage::write(&data.join(format!("{thread}.json")), &record).unwrap();
         let request = uuid::Uuid::new_v4().to_string();
         let operation = super::super::Operation {digest:"fixed-original".into(),receipt:json!({"version":1,"requestId":request,"method":"project.ensure","projectId":"persisted","state":"admissionUnknown"}),evidence:Value::Null};
-        storage::write(&wire::operation_path(&fixture.host.home, &request), &operation).unwrap();
-        let original_operation = std::fs::read(wire::operation_path(&fixture.host.home, &request)).unwrap();
+        crate::records::write(&wire::operation_path(&fixture.host.home, &request), &operation).unwrap();
+        let original_operation = crate::records::fixture::read(&wire::operation_path(&fixture.host.home, &request));
         let unnegotiated_ticket = client.web_ticket(ELECTRON_ORIGIN).await.unwrap();
         let mut unnegotiated = authenticate(&unnegotiated_ticket).await;
         write(&mut unnegotiated,json!({"version":1,"id":"denied","method":"session.openPersisted","context":{"projectId":"persisted"},"params":{"threadId":thread,"view":"conversation"}})).await;
@@ -640,7 +640,7 @@ async fn persisted_history_reads_stopped_project_without_activation_or_unknown_r
         write(&mut socket,json!({"version":1,"id":"page","method":"session.history","context":context,"params":{"threadId":thread,"subscriptionId":subscription,"view":"own","maxBytes":4096}})).await;
         assert!(read(&mut socket).await["result"]["page"].is_object());
         assert_eq!(storage::read::<Value>(&data.join(format!("{thread}.json"))).unwrap(),record);
-        assert_eq!(std::fs::read(wire::operation_path(&fixture.host.home,&request)).unwrap(),original_operation);
+        assert_eq!(crate::records::fixture::read(&wire::operation_path(&fixture.host.home,&request)),original_operation);
         assert_eq!(storage::read::<Value>(&directory.join("service.json")).unwrap(),descriptor);
         assert!(!directory.join("cleanup.json").exists()); assert!(!directory.join("launch.json").exists());
         write(&mut socket,json!({"version":1,"id":"close","method":"subscription.close","context":context,"params":{"subscriptionId":subscription}})).await;
@@ -5232,7 +5232,7 @@ async fn offline_create_recovers_original_before_project_and_refuses_unverified_
         host.journal.native_replace("project", revision, snapshot).await.unwrap();
         let pending = uuid::Uuid::new_v4().to_string();
         let path = wire::operation_path(&host.home, &pending);
-        storage::write(&path, &json!({"digest":"fixture","receipt":{"method":"project.ensure","projectId":"project","requestId":pending,"state":"admissionUnknown"},"evidence":null})).unwrap();
+        crate::records::write(&path, &json!({"digest":"fixture","receipt":{"method":"project.ensure","projectId":"project","requestId":pending,"state":"admissionUnknown"},"evidence":null})).unwrap();
         let original = local_request(host,&mut local,None,false,request.clone()).await;
         assert_eq!(original["result"]["threadId"],"original","{original}");
         assert_eq!(original["result"]["commandId"],id);
@@ -5241,7 +5241,7 @@ async fn offline_create_recovers_original_before_project_and_refuses_unverified_
         assert_eq!(conflict["error"]["code"],"COMMAND_CONFLICT","{conflict}");
         request["params"]=json!({});
         for corrupt in [false,true] {
-            if corrupt { storage::write(&path,&json!({"invalid":true})).unwrap(); }
+            if corrupt { crate::records::fixture::seed(&path,br#"{"invalid":true}"#,0); }
             request["commandId"]=json!(uuid::Uuid::new_v4().to_string());
             let reply=local_request(host,&mut local,None,false,request.clone()).await;
             assert!(reply["error"].is_object(),"{reply}");

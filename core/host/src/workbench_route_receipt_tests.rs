@@ -588,7 +588,7 @@ async fn native_connect_keeps_schedule_pause_and_reconciles_unknown_activation()
         super::super::session_commands::ensure_project(&host, "project").await.unwrap();
         assert!(host.schedules.suppressed("project"));
         let original=uuid::Uuid::new_v4().to_string();
-        storage::write(&crate::wire::operation_path(&host.home,&original),&json!({
+        crate::records::write(&crate::wire::operation_path(&host.home,&original),&json!({
             "digest":"original", "receipt":{"requestId":original,"method":"project.ensure","projectId":"project","state":"acceptedPending"},"evidence":{}
         })).unwrap();
         let gate=host.gate("project").unwrap();
@@ -600,7 +600,7 @@ async fn native_connect_keeps_schedule_pause_and_reconciles_unknown_activation()
             assert_eq!(pending["state"],"pending");
         }
         assert!(host.schedules.suppressed("project"));
-        assert_eq!(storage::json_records(&host.home.join("host/operations"),false).unwrap().len(),1);
+        assert_eq!(crate::records::list(&host.home.join("host/operations")).unwrap().len(),1);
         close();server.await.unwrap();
     }).await;
 }
@@ -623,7 +623,7 @@ async fn activation_routes_project_only_negotiated_blocked_causes_from_original_
         resume["params"]["request"]["resumeScheduling"] = json!(true);
         for code in ["credentialHostRestartRequired", "storageLocked", "storageAuthorizationRequired", "migrationBlocked", "workspaceMissing", "privateFailure"] {
             let receipt = json!({"requestId":original,"method":"project.ensure","projectId":"project","state":"blocked","error":{"code":code,"message":"/private/details"}});
-            storage::write(&crate::wire::operation_path(&host.home, &original), &json!({"digest":"original","receipt":receipt,"evidence":{}})).unwrap();
+            crate::records::write(&crate::wire::operation_path(&host.home, &original), &json!({"digest":"original","receipt":receipt,"evidence":{}})).unwrap();
             for negotiated in [false, true] {
                 local.set_activation_errors(negotiated);
                 let mut expected = json!({"projectId":"project","state":"blocked","activationId":original,"reason":"activationIncomplete"});
@@ -633,7 +633,7 @@ async fn activation_routes_project_only_negotiated_blocked_causes_from_original_
                 }
             }
         }
-        assert_eq!(storage::json_records(&host.home.join("host/operations"), false).unwrap().len(), 1);
+        assert_eq!(crate::records::list(&host.home.join("host/operations")).unwrap().len(), 1);
         close(); server.await.unwrap();
     }).await;
 }

@@ -94,16 +94,7 @@ pub fn read_published_task_catalog(
 }
 
 pub(super) fn published_root(root: &Path) -> Result<Option<Vec<u8>>> {
-    let desktop = root.join("desktop");
-    match std::fs::symlink_metadata(&desktop) {
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-        Ok(_) => return Err(Error::Storage("invalid Task catalog directory".into())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(None);
-        }
-        Err(error) => return Err(Error::Storage(error.to_string())),
-    }
-    read_bounded_file(&desktop.join("task-mode.json"), MAX_BYTES)
+    ledger::db::get(root, "head", MAX_BYTES).map_err(|e| Error::Storage(e.to_string()))
 }
 
 pub(super) fn read_bounded_file(path: &Path, limit: usize) -> Result<Option<Vec<u8>>> {

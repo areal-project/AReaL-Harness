@@ -8,8 +8,8 @@ pub(super) use tombstone::{tombstone, validate};
 
 pub(super) fn bootstrap(home: &Path, slots: &BTreeMap<String, Slot>) -> Result<()> {
     let mut direct = std::collections::BTreeSet::new();
-    for path in storage::json_records(&home.join("host/projects"), false)? {
-        let Ok(record) = storage::read::<ProjectRegistration>(&path) else {
+    for path in crate::records::list(&home.join("host/projects"))? {
+        let Ok(record) = crate::records::read::<ProjectRegistration>(&path) else {
             // 旧版目录的损坏项只能提供诊断，不可发布不完整的清单。
             if !inventory::tracked(home)? {
                 return Ok(());
@@ -652,26 +652,109 @@ mod recovery_tests {
     }
     #[test]
     fn schedule_corruption_recovers_after_cutover() -> Result<()> {
+        recover_registered_project(false)
+    }
+
+    #[test]
+    fn cutover_page_corruption_recovers_after_cutover() -> Result<()> {
+        recover_registered_project(true)
+    }
+
+    fn recover_registered_project(cutover_page: bool) -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let home = &storage::prepare_host_home(tmp.path())?;
         let lock = storage::open_private(&home.join("host.lock"), true)?;
         lock.try_lock_exclusive()?;
-        crate::workbench_cutover::activate(home, &lock, false)?;
-        inventory::initialize(home, &[])?;
-        fs::write(home.join("host/schedules.db"), b"corrupt")?;
-        check_home(home, &lock)?;
-        crate::workbench_cutover::activate(home, &lock, true)?;
-        let store = schedules::Schedules::load(home)?;
+        crate::host_db::activate(home, &lock)?;
+        let reg = ProjectRegistration {
+            project_id: "project".into(),
+            workspace: home.join("workspace"),
+            data_dir: home.join("data"),
+            source: crate::ProjectSource::Cli,
+            default_binding: false,
+        };
+        let dir = home.join("host");
+        crate::records::write(
+            &dir.join("projects")
+                .join(format!("{}.json", storage::digest(b"project"))),
+            &reg,
+        )?;
+        inventory::initialize(home, &[(json!(reg), true)])?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let op = Operation {
+            digest: storage::digest(id.as_bytes()),
+            receipt: json!({"requestId":id,"method":"host.stop","state":"completed","strategy":"ifIdle","projects":[]}),
+            evidence: Value::Null,
+        };
+        inventory::change(
+            home,
+            |inv| {
+                inv.set_stop(&op.receipt);
+                Ok(())
+            },
+            || crate::records::write(&crate::wire::operation_path(home, &id), &op),
+        )?;
+        assert_eq!(crate::service_run::last_stop(home)?, Some(op.receipt));
+        let prepare = |lock: &File| -> Result<()> {
+            check_home(home, lock)?;
+            let publication = crate::publication::Publication::new(home, lock)?;
+            let delay = crate::service_run::ServiceRun::prepare(
+                home,
+                false,
+                &publication,
+                false,
+                Some(lock),
+            )?;
+            assert!(delay.is_some());
+            assert_eq!(inventory::load(home)?.completed_stop(), Some(id.as_str()));
+            Ok(())
+        };
+        let path = dir.join("host.db");
+        let mut corrupt = fs::read(&path)?;
+        let offset = if cutover_page {
+            let db = crate::host_db::open(&dir)?;
+            let page: u32 = db.query_row(
+                "SELECT rootpage FROM sqlite_schema WHERE name='cutover_state'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert!(page > 1);
+            ((page - 1) * db.query_row("PRAGMA page_size", [], |r| r.get::<_, u32>(0))?) as usize
+        } else {
+            0
+        };
+        corrupt[offset] = 0xff;
+        let held = inventory::load(home)?.hold_project("project")?;
+        fs::write(&path, &corrupt)?;
+        assert!(crate::host_db::activate(home, &lock).is_err());
+        assert_eq!(fs::read(&path)?, corrupt);
+        drop(held);
+        assert!(crate::host_db::activate(home, &lock)?);
+        prepare(&lock)?;
+        let schedules = schedules::Schedules::after_cutover(home)?;
+        let store = schedules.store()?.borrow();
+        assert!(!store.demand()?.1);
         assert_eq!(
-            store.store()?.borrow().db.query_row(
-                "SELECT count(*) FROM scheduled_tasks",
+            store.db.query_row(
+                "SELECT count(*) FROM meta WHERE key='schedulesRecovery'",
                 [],
                 |r| r.get::<_, i64>(0)
             )?,
-            0
+            1
         );
-        let backup = fs::read_dir(home.join("recovery"))?.next().unwrap()?.path();
-        assert_eq!(fs::read(backup.join("schedules.db"))?, b"corrupt");
+        let backup = fs::read_dir(home.join("host/backups"))?
+            .next()
+            .unwrap()?
+            .path();
+        assert_eq!(fs::read(backup.join("host.db"))?, corrupt);
+        assert!(reg.data_dir.is_dir());
+        drop(store);
+        drop(schedules);
+        drop(lock);
+        let lock = storage::open_private(&home.join("host.lock"), false)?;
+        lock.try_lock_exclusive()?;
+        assert!(!crate::host_db::activate(home, &lock)?);
+        prepare(&lock)?;
         Ok(())
     }
 }

@@ -2,8 +2,37 @@
 use crate::storage;
 use anyhow::{Context, Result, ensure};
 use fs2::FileExt;
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+fn host_db(home: &Path) -> Result<Option<Connection>> {
+    let path = home.join("host/host.db");
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let db = Connection::open_with_flags(
+        home.canonicalize()?.join("host/host.db"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    db.busy_timeout(std::time::Duration::from_secs(3))?;
+    db.execute_batch("PRAGMA trusted_schema=OFF")?;
+    Ok(Some(db))
+}
+
+fn registrations(home: &Path) -> Result<Vec<Value>> {
+    let Some(db) = host_db(home)? else {
+        // A tracked V2 home may be inspected before the first database import.
+        return storage::json_records(&home.join("host/projects"), false)?
+            .iter()
+            .map(|path| storage::read(path))
+            .collect();
+    };
+    let mut stmt = db.prepare("SELECT payload FROM projects")?;
+    stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))?
+        .map(|bytes| Ok(serde_json::from_slice(&bytes?)?))
+        .collect()
+}
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -299,14 +328,13 @@ impl Inventory {
                 .unwrap_or_default(),
         );
         ensure!(actual == *self, "managed stop changed");
-        let paths = storage::json_records(&home.join("host/projects"), false)?;
+        let paths = registrations(home)?;
         ensure!(
             paths.len() == self.projects.values().filter(|p| p.direct).count(),
             "registration inventory changed"
         );
         let mut seen = std::collections::BTreeSet::new();
-        for path in paths {
-            let r: Value = storage::read(&path)?;
+        for r in paths {
             let id = r["projectId"].as_str().context("invalid registration")?;
             ensure!(seen.insert(id.to_owned()) && self.projects.get(id).is_some_and(|p| p.direct));
             self.verify_registration(&r)?;
@@ -424,10 +452,19 @@ fn stop_committed(home: &Path, p: &Pending) -> Result<bool> {
     let committed = if let Some(id) = p.new.inventory.completed_stop()
         && p.old.inventory.completed_stop() != Some(id)
     {
-        let operation = home
-            .join("host/operations")
-            .join(format!("{}.json", storage::digest(id.as_bytes())));
-        storage::read_optional::<Value>(&operation)?.is_some_and(|op| {
+        let Some(db) = host_db(home)? else {
+            return Ok(false);
+        };
+        let name = format!("{}.json", storage::digest(id.as_bytes()));
+        db.query_row(
+            "SELECT payload FROM host_journal WHERE kind='operations' AND name=?1",
+            [name],
+            |row| row.get::<_, Vec<u8>>(0),
+        )
+        .optional()?
+        .map(|bytes| serde_json::from_slice::<Value>(&bytes))
+        .transpose()?
+        .is_some_and(|op| {
             op["receipt"]["requestId"] == id
                 && op["receipt"]["state"] == "completed"
                 && (op["receipt"]["method"] == "host.stop" || op["receipt"]["projects"].is_array())
@@ -608,6 +645,79 @@ pub fn change<T>(
     let old = load(home)?;
     let mut new = old.clone();
     update(&mut new)?;
+    publish_change(home, old, new, write)
+}
+
+/// The manifest stores registration digests only. Fence the direct registrations lost
+/// with host.db and publish their removal through the same pending plan as a normal change.
+pub fn replace_corrupt_host_db(
+    home: &Path,
+    owner: &File,
+    write: impl FnOnce(Option<&str>) -> Result<()>,
+) -> Result<()> {
+    storage::check_lock_identity(owner, &home.join("host.lock"))?;
+    owner.try_lock_exclusive()?;
+    if !tracked(home)? {
+        return write(None);
+    }
+    let manifest: Manifest = match storage::read(&home.join(MANIFEST)) {
+        Ok(manifest) => manifest,
+        Err(error)
+            if error
+                .downcast_ref::<serde_json::Error>()
+                .is_some_and(|e| e.is_syntax() || e.is_eof()) =>
+        {
+            // The normal inventory rebuild runs immediately after database publication.
+            // It cannot read registrations until the damaged database has been replaced.
+            ensure!(pending_plan(home)?.is_none(), "pending inventory change");
+            let stop =
+                storage::read_optional::<Value>(&home.join("host/stop.json"))?.unwrap_or_default();
+            let id = if stop["state"] == "completed" {
+                let id = stop["requestId"].as_str().context("missing stop request")?;
+                ensure!(
+                    stop["projects"].is_array() && uuid::Uuid::parse_str(id).is_ok(),
+                    "invalid stop pointer"
+                );
+                Some(id)
+            } else {
+                None
+            };
+            return write(id);
+        }
+        Err(error) => return Err(error),
+    };
+    manifest.verify(home)?;
+    ensure!(storage::read::<String>(&home.join(HEAD))? == manifest.checksum);
+    let old = manifest.inventory;
+    let stop = old.completed_stop.clone();
+    let write = || write(stop.as_deref());
+    let mut held = Vec::new();
+    for (id, project) in &old.projects {
+        if project.direct {
+            held.extend(old.hold_project(id)?);
+        }
+    }
+    let mut new = old.clone();
+    new.projects.retain(|_, p| !p.direct);
+    if let Some((pending, _)) = verified_pending(home)? {
+        ensure!(pending.old.inventory == old, "inventory changed");
+        new.publication_generation = pending.new.inventory.publication_generation;
+        ensure!(
+            pending.new.inventory == new,
+            "pending inventory change mismatch"
+        );
+        write()?;
+        return recover(home);
+    }
+    publish_change(home, old, new, write)
+}
+
+fn publish_change<T>(
+    home: &Path,
+    old: Inventory,
+    mut new: Inventory,
+    write: impl FnOnce() -> Result<T>,
+) -> Result<T> {
     if old == new {
         return write();
     }
@@ -657,13 +767,10 @@ mod tests {
         recover(&home)?;
         assert_eq!(load(&home)?, old);
         storage::write(&home.join(PENDING), &pending)?;
-        storage::private_dir(&home.join("host/operations"))?;
-        storage::write(
-            &home
-                .join("host/operations")
-                .join(format!("{}.json", storage::digest(b"prior"))),
-            &json!({"receipt":{"state":"completed","requestId":"prior","method":"host.stop"}}),
-        )?;
+        assert!(!home.join("host/host.db").exists());
+        let db = Connection::open(home.join("host/host.db"))?;
+        db.execute_batch("CREATE TABLE projects(payload BLOB); CREATE TABLE host_journal(kind TEXT,name TEXT,payload BLOB)")?;
+        db.execute("INSERT INTO host_journal VALUES('operations',?1,?2)",rusqlite::params![format!("{}.json",storage::digest(b"prior")),serde_json::to_vec(&json!({"receipt":{"state":"completed","requestId":"prior","method":"host.stop"}}))?])?;
         recover(&home)?;
         assert_eq!(load(&home)?, new);
         assert!(new.latched());

@@ -7,12 +7,7 @@ use std::{
     time::Instant,
 };
 
-const DB: &[&str] = &[
-    "schedules.db",
-    "schedules.db-wal",
-    "schedules.db-shm",
-    "schedules.db-journal",
-];
+const DB: &[&str] = &["host.db", "host.db-wal", "host.db-shm", "host.db-journal"];
 fn files(scope: &str) -> Result<&'static [&'static str]> {
     match scope {
         "db" => Ok(DB),
@@ -105,7 +100,7 @@ pub fn offline_status(home: &Path, request: Option<uuid::Uuid>) -> Result<Value>
     }
     if let Some(request) = request {
         let id = request.to_string();
-        let op: Option<Operation> = storage::read_optional(&wire::operation_path(home, &id))?;
+        let op: Option<Operation> = crate::records::optional(&wire::operation_path(home, &id))?;
         if let Some(op) = op {
             ensure!(op.receipt["requestId"] == id);
             validate(&op)?;
@@ -136,22 +131,10 @@ pub fn repair(home: &Path, scope: &str, expect: &str, confirm: bool) -> Result<V
         confirm && expect.len() == 64 && expect.bytes().all(|b| b.is_ascii_hexdigit()),
         "repair requires --confirm and --expect SHA256"
     );
-    repair_locked(home, scope, expect, &exclusive(home)?, false)
+    repair_locked(home, scope, expect, &exclusive(home)?)
 }
 
-pub(crate) fn recover_schedules(home: &Path, lock: &File) -> Result<()> {
-    let digest = snapshot(&home.join("host"), "db", None, None)?.context("missing schedules")?;
-    repair_locked(home, "db", &digest, lock, true)?;
-    Ok(())
-}
-
-fn repair_locked(
-    home: &Path,
-    scope: &str,
-    expect: &str,
-    owner: &File,
-    automatic: bool,
-) -> Result<Value> {
+fn repair_locked(home: &Path, scope: &str, expect: &str, owner: &File) -> Result<Value> {
     storage::check_lock_identity(owner, &home.join("host.lock"))?;
     owner.try_lock_exclusive()?;
     let inventory = inventory::load(home)?;
@@ -161,7 +144,6 @@ fn repair_locked(
         home,
         scope,
         expect,
-        automatic,
         inventory.publication_generation,
         projects,
         || {
@@ -171,46 +153,21 @@ fn repair_locked(
     )
 }
 
-pub(crate) fn before_cutover(
-    home: &Path,
-    projects: Vec<&str>,
-    verify: impl Fn() -> Result<()>,
-) -> Result<()> {
-    let digest = snapshot(&home.join("host"), "db", None, None)?.context("missing schedules")?;
-    repair_files(home, "db", &digest, true, 0, projects, verify)?;
-    Ok(())
-}
-
 fn repair_files(
     home: &Path,
     scope: &str,
     expect: &str,
-    automatic: bool,
     generation: u64,
     ids: Vec<&str>,
     verify: impl Fn() -> Result<()>,
 ) -> Result<Value> {
     verify()?;
     let dir = home.join("host");
-    let _init = if scope == "db" {
-        let path = dir.join("schedules.init.lock");
-        let lock = storage::open_private(&path, true)?;
-        lock.try_lock_exclusive()
-            .context("schedule initializer busy")?;
-        storage::check_lock_identity(&lock, &path)?;
-        Some(lock)
-    } else {
-        None
-    };
     ensure!(
         snapshot(&dir, scope, None, None)?.as_deref() == Some(expect),
         "repair digest mismatch"
     );
-    let backup = if automatic {
-        super::recovery::begin(home, "schedules")?
-    } else {
-        dir.join(format!("repair-{}", uuid::Uuid::new_v4()))
-    };
+    let backup = dir.join(format!("repair-{}", uuid::Uuid::new_v4()));
     storage::private_dir(&backup)?;
     ensure!(
         snapshot(&dir, scope, Some(&backup), None)?.as_deref() == Some(expect),
@@ -221,59 +178,45 @@ fn repair_files(
         &json!({"scope":scope,"sha256":expect,"publicationGeneration":generation}),
     )?;
     File::open(&dir)?.sync_all()?;
-    let stage = tempfile::tempdir_in(&dir)?;
-    if scope == "db" {
-        // 明确确认重置后禁止自动唤醒旧任务，原数据库只能由用户核查后恢复。
-        let mut new = crate::schedule_store::ScheduleStore::open(
-            stage.path(),
-            uuid::Uuid::new_v4().to_string(),
-        )?;
-        let projects = ids
-            .into_iter()
-            .map(|id| (id, json!({"suppressed":true})))
-            .collect::<BTreeMap<_, _>>();
-        new.db.execute(
-            "INSERT OR REPLACE INTO meta VALUES('controls',?)",
-            [json!({"projects":projects,"importedSources":[]}).to_string()],
-        )?;
-        for id in projects.keys() {
-            new.db.execute(
-                "INSERT INTO project_schedule_controls VALUES(?,1,0,NULL,0)",
-                [id],
-            )?;
-        }
-        crate::workbench_cutover::record_repaired_schedule(home, &mut new.db)?;
-        // 手工重置同样丢失了运行水位，但不应显示自动恢复通知。
-        if !automatic {
-            new.db
-                .execute("INSERT INTO meta VALUES('schedulesReset','1')", [])?;
-        } else {
-            let metadata = json!({"backupPath":backup,"recoveredAt":chrono::Utc::now().timestamp_millis().max(0) as u64});
-            new.db.execute(
-                "INSERT INTO meta VALUES('schedulesRecovery',?)",
-                [metadata.to_string()],
-            )?;
-        }
-        new.db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
-        drop(new);
-        File::open(stage.path().join(DB[0]))?.sync_all()?;
-    }
     ensure!(
         snapshot(&dir, scope, None, None)?.as_deref() == Some(expect),
         "scope changed before repair"
     );
     verify()?;
     if scope == "db" {
-        let pending = dir.join("schedule-repair.pending");
-        storage::write(&pending, &json!({"backup":backup,"sha256":expect}))?;
-        for name in &DB[1..] {
-            if backup.join(name).try_exists()? {
-                std::fs::remove_file(dir.join(name))?;
+        let mut db = crate::host_db::open(&dir)?;
+        db.execute_batch("PRAGMA foreign_keys=OFF")?;
+        let tx = db.transaction()?;
+        // Reset only the scheduling schema, preserving all other Host domains.
+        let schema = include_str!("../schedule_store/schema.sql");
+        for line in schema.lines().rev() {
+            for kind in ["TABLE", "VIEW"] {
+                if let Some(name) = line
+                    .strip_prefix(&format!("CREATE {kind} "))
+                    .and_then(|s| s.split_whitespace().next())
+                {
+                    tx.execute_batch(&format!("DROP {kind} IF EXISTS {name}"))?;
+                }
             }
         }
-        std::fs::rename(stage.path().join(DB[0]), dir.join(DB[0]))?;
-        File::open(&dir)?.sync_all()?;
-        std::fs::remove_file(pending)?;
+        tx.execute_batch(schema)?;
+        tx.execute("DELETE FROM degraded WHERE domain='schedules'", [])?;
+        let projects = ids
+            .into_iter()
+            .map(|id| (id, json!({"suppressed":true})))
+            .collect::<BTreeMap<_, _>>();
+        tx.execute(
+            "INSERT INTO meta VALUES('controls',?)",
+            [json!({"projects":projects,"importedSources":[]}).to_string()],
+        )?;
+        for id in projects.keys() {
+            tx.execute(
+                "INSERT INTO project_schedule_controls VALUES(?,1,0,NULL,0)",
+                [id],
+            )?;
+        }
+        tx.execute("INSERT INTO meta VALUES('schedulesReset','1')", [])?;
+        tx.commit()?;
     } else {
         std::fs::remove_file(dir.join(files(scope)?[0]))?;
     }

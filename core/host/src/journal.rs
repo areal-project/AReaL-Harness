@@ -7,7 +7,7 @@ use std::{
     cell::RefCell,
     collections::BTreeMap,
     fs::{File, OpenOptions},
-    io::{BufReader, Read},
+    io::Read,
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
@@ -229,34 +229,11 @@ fn write_record_with_stamp<T: Serialize>(path: &Path, value: &T) -> Result<Optio
         wait.recv_timeout(std::time::Duration::from_secs(5))
             .expect("LocalSet stalled during journal write");
     }
-    let metadata = storage::write_returning_metadata(path, value)?;
-    Ok(metadata
-        .as_ref()
-        .and_then(|meta| record_stamp_metadata(meta).ok()))
+    Ok(Some(crate::records::put(path, value)?))
 }
-
-type RecordStamp = [u64; 9];
-fn record_stamp_metadata(metadata: &std::fs::Metadata) -> Result<RecordStamp> {
-    ensure!(
-        metadata.is_file()
-            && metadata.uid() == unsafe { libc::geteuid() }
-            && metadata.permissions().mode() & 0o077 == 0,
-        "journal file must be private and owned by current UID"
-    );
-    Ok([
-        metadata.dev(),
-        metadata.ino(),
-        metadata.len(),
-        metadata.mtime() as u64,
-        metadata.mtime_nsec() as u64,
-        metadata.ctime() as u64,
-        metadata.ctime_nsec() as u64,
-        metadata.mode() as u64,
-        metadata.uid() as u64,
-    ])
-}
+type RecordStamp = i64;
 fn record_stamp(path: &Path) -> Result<RecordStamp> {
-    record_stamp_metadata(&std::fs::symlink_metadata(path)?)
+    crate::records::modified(path)?.context("missing journal record")
 }
 
 pub(crate) mod deferred;
@@ -325,8 +302,8 @@ impl Store {
         };
         let Some(operation) = journal.prepared(id)? else {
             let directory = journal.root.join("records");
-            for path in storage::json_records(&directory, false)? {
-                let record: Record = read_large(&path)?;
+            for path in crate::records::list(&directory)? {
+                let record: Record = crate::records::read(&path)?;
                 if let Some(committed) =
                     record.last_operation.filter(|value| value.request_id == id)
                 {
@@ -335,7 +312,7 @@ impl Store {
             }
             return Ok(None);
         };
-        let record: Record = read_large(&journal.record_path(&operation.project_id)?)?;
+        let record: Record = crate::records::read(&journal.record_path(&operation.project_id)?)?;
         ensure!(
             record.project_id == operation.project_id,
             "journal project identity mismatch"
@@ -347,12 +324,7 @@ impl Store {
     }
     pub(crate) fn new(home: &Path) -> Result<Self> {
         let root = home.join("host/journals");
-        for path in [
-            &root,
-            &root.join("records"),
-            &root.join("operations"),
-            &root.join("transfers"),
-        ] {
+        for path in [&root, &root.join("transfers")] {
             storage::private_dir(path)?;
             File::open(path.parent().context("journal directory parent")?)?.sync_all()?;
         }
@@ -365,7 +337,7 @@ impl Store {
             pending_cache: RefCell::new(BTreeMap::new()),
             corrupt_paths: Default::default(),
         };
-        for path in storage::json_records(&journal.root.join("records"), true)? {
+        for path in crate::records::list(&journal.root.join("records"))? {
             match read_large::<Record>(&path)
                 .and_then(|record| journal.recover_deferred(&path, record))
             {
@@ -392,8 +364,8 @@ impl Store {
                 }
             }
         }
-        for path in storage::json_records(&journal.root.join("operations"), true)? {
-            match storage::read::<Prepared>(&path) {
+        for path in crate::records::list(&journal.root.join("operations"))? {
+            match crate::records::read::<Prepared>(&path) {
                 Ok(operation) => {
                     if operation.receipt["state"] == "prepared" {
                         if journal.expire(operation).is_err() {
@@ -409,8 +381,8 @@ impl Store {
                                 false,
                             );
                         }
-                    } else if storage::past_retention(&path)? {
-                        let _ = std::fs::remove_file(&path);
+                    } else {
+                        crate::records::purge(&path)?;
                     }
                 }
                 Err(_) => {
@@ -434,7 +406,7 @@ impl Store {
     fn assert_not_corrupt(&self, path: &Path) -> Result<()> {
         let reason = self.corrupt_paths.lock().unwrap().get(path).cloned();
         if let Some(reason) = reason {
-            if std::fs::symlink_metadata(path).is_err() {
+            if crate::records::modified(path)?.is_none() {
                 self.corrupt_paths.lock().unwrap().remove(path);
                 return Ok(());
             }
@@ -451,7 +423,7 @@ impl Store {
         let digest = storage::digest(&serde_json::to_vec(&snapshot)?);
         let path = self.record_path(project_id)?;
         self.assert_not_corrupt(&path)?;
-        if path.exists() {
+        if crate::records::modified(&path)?.is_some() {
             let record = self.load(project_id)?;
             ensure!(
                 record.initial_digest == digest,
@@ -476,15 +448,12 @@ impl Store {
     fn ensure_empty(&self, project_id: &str) -> Result<()> {
         let path = self.record_path(project_id)?;
         self.assert_not_corrupt(&path)?;
-        match std::fs::symlink_metadata(&path) {
-            Ok(_) => self.with_record(project_id, |_| ()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                self.initialize(project_id, json!({"version":1,"pending":[],"outcomes":{}}))
-            }
-            Err(error) => Err(error.into()),
+        if crate::records::modified(&path)?.is_some() {
+            self.with_record(project_id, |_| ())
+        } else {
+            self.initialize(project_id, json!({"version":1,"pending":[],"outcomes":{}}))
         }
     }
-
     pub(crate) fn native_revision(&self, project: &str) -> Result<u64> {
         self.ensure_empty(project)?;
         self.with_record(project, |record| record.revision)
@@ -511,14 +480,10 @@ impl Store {
     }
     pub(crate) fn pending_read(&self, project_id: &str) -> Result<Vec<Value>> {
         let path = self.record_path(project_id)?;
-        let metadata = match std::fs::symlink_metadata(&path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                self.pending_cache.borrow_mut().remove(project_id);
-                return Ok(Vec::new());
-            }
-            other => other?,
+        let Some(stamp) = crate::records::modified(&path)? else {
+            self.pending_cache.borrow_mut().remove(project_id);
+            return Ok(Vec::new());
         };
-        let stamp = record_stamp_metadata(&metadata)?;
         if let Some((cached_stamp, pending)) = self.pending_cache.borrow().get(project_id)
             && *cached_stamp == stamp
         {
@@ -910,12 +875,10 @@ impl Store {
         if self.assert_not_corrupt(&path).is_err() {
             return Ok(DomainJournalLookup::IncompleteEvidence);
         }
-        match std::fs::symlink_metadata(&path) {
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                Ok(DomainJournalLookup::NotFound)
-            }
+        match crate::records::modified(&path) {
+            Ok(None) => Ok(DomainJournalLookup::NotFound),
             Err(_) => Ok(DomainJournalLookup::IncompleteEvidence),
-            Ok(_) => match self.with_record(scope_record_key, |record| {
+            Ok(Some(_)) => match self.with_record(scope_record_key, |record| {
                 record
                     .snapshot
                     .outcomes
@@ -979,8 +942,8 @@ impl Store {
     }
 
     pub(crate) fn disconnect(&self, connection_id: &str) -> Result<()> {
-        for path in storage::json_records(&self.root.join("operations"), false)? {
-            let operation: Prepared = storage::read(&path)?;
+        for path in crate::records::list(&self.root.join("operations"))? {
+            let operation: Prepared = crate::records::read(&path)?;
             if operation.epoch == self.epoch
                 && operation.connection_id == connection_id
                 && operation.receipt["state"] == "prepared"
@@ -1018,7 +981,7 @@ impl Store {
             .join(format!("{}.json", storage::digest(id.as_bytes())))
     }
     fn prepared(&self, id: &str) -> Result<Option<Prepared>> {
-        storage::read_optional(&self.operation_path(id))
+        crate::records::optional(&self.operation_path(id))
     }
     /// 冷落盘：写入前失效两份缓存且写后不回填；用于初始化导入与带 `last_operation` 的两阶段提交，
     /// 确保外部导入仍走首次时间戳归一化，且 `journal.commit` 后续独立回执文件写失败时下次读取必执行 `recover()`。
@@ -1048,7 +1011,7 @@ impl Store {
         let (opened_stamp, mut record): (RecordStamp, Record) = match read_large_with_stamp(path) {
             Ok(loaded) => loaded,
             Err(cause) => {
-                if path.exists() {
+                if crate::records::modified(path)?.is_some() {
                     self.corrupt_paths
                         .lock()
                         .unwrap()
@@ -1126,12 +1089,8 @@ impl Store {
         if let Some(operation) = &record.last_operation {
             let current = self.prepared(&operation.request_id)?;
             if current.as_ref().map(|v| &v.receipt) != Some(&operation.receipt) {
-                File::open(self.record_path(&record.project_id)?)?.sync_all()?;
-                File::open(self.root.join("records"))?.sync_all()?;
-                storage::write(&self.operation_path(&operation.request_id), operation)?;
+                crate::records::write(&self.operation_path(&operation.request_id), operation)?;
             }
-            File::open(self.operation_path(&operation.request_id))?.sync_all()?;
-            File::open(self.root.join("operations"))?.sync_all()?;
         }
         Ok(())
     }
@@ -1219,7 +1178,7 @@ impl Store {
             write_path: path,
             receipt: receipt.clone(),
         };
-        storage::write(&self.operation_path(&operation.request_id), &operation)?;
+        crate::records::write(&self.operation_path(&operation.request_id), &operation)?;
         Ok(receipt)
     }
     fn commit(&self, request: Commit, connection_id: &str) -> Result<Value> {
@@ -1252,7 +1211,7 @@ impl Store {
         }
         if record.revision != operation.expected_revision {
             operation.receipt = json!({"requestId":operation.request_id,"projectId":operation.project_id,"method":"journal.commit","state":"blocked","error":{"code":"revisionConflict","revision":record.revision}});
-            storage::write(&self.operation_path(&operation.request_id), &operation)?;
+            crate::records::write(&self.operation_path(&operation.request_id), &operation)?;
             remove_transfer(&operation.write_path)?;
             return Ok(operation.receipt);
         }
@@ -1285,13 +1244,13 @@ impl Store {
         };
         reclaim(&mut next, now_secs());
         self.store_record_cold(&self.record_path(&operation.project_id)?, &next)?;
-        storage::write(&self.operation_path(&operation.request_id), &operation)?;
+        crate::records::write(&self.operation_path(&operation.request_id), &operation)?;
         remove_transfer(&operation.write_path)?;
         Ok(operation.receipt)
     }
     fn expire(&self, mut operation: Prepared) -> Result<()> {
         operation.receipt = json!({"requestId":operation.request_id,"projectId":operation.project_id,"method":"journal.commit","state":"blocked","error":{"code":"slotExpired"}});
-        storage::write(&self.operation_path(&operation.request_id), &operation)?;
+        crate::records::write(&self.operation_path(&operation.request_id), &operation)?;
         remove_transfer(&operation.write_path)
     }
 }
@@ -1493,24 +1452,26 @@ fn preserve_pending_identity(before: &Snapshot, after: &Snapshot) -> Result<()> 
     }
     Ok(())
 }
-fn open_read_with_stamp(path: &Path) -> Result<(File, RecordStamp)> {
+fn open_read(path: &Path) -> Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(path)?;
-    let stamp = record_stamp_metadata(&file.metadata()?)?;
-    Ok((file, stamp))
-}
-fn open_read(path: &Path) -> Result<File> {
-    Ok(open_read_with_stamp(path)?.0)
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file()
+            && meta.uid() == unsafe { libc::geteuid() }
+            && meta.permissions().mode() & 0o077 == 0,
+        "unsafe journal transfer"
+    );
+    Ok(file)
 }
 #[cfg(test)]
 thread_local! { static RECORD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 fn read_large_with_stamp<T: DeserializeOwned>(path: &Path) -> Result<(RecordStamp, T)> {
     #[cfg(test)]
     RECORD_READS.with(|count| count.set(count.get() + 1));
-    let (file, stamp) = open_read_with_stamp(path)?;
-    Ok((stamp, serde_json::from_reader(BufReader::new(file))?))
+    Ok((record_stamp(path)?, crate::records::read(path)?))
 }
 fn read_large<T: DeserializeOwned>(path: &Path) -> Result<T> {
     Ok(read_large_with_stamp(path)?.1)
@@ -1707,7 +1668,7 @@ mod tests {
         let mut legacy: Value = read_large(&path).unwrap();
         legacy["snapshot"]["outcomes"] = serde_json::to_value(outcomes(CAPACITY)).unwrap();
         legacy.as_object_mut().unwrap().remove("settledAt");
-        storage::write(&path, &legacy).unwrap();
+        crate::records::write(&path, &legacy).unwrap();
 
         let (revision, snapshot) = journal.native_snapshot("project").unwrap();
         assert_eq!(
@@ -1794,17 +1755,20 @@ mod tests {
             let prepared = prepare(&journal, "client", 0, next.clone());
             assert_eq!(prepared["state"], "prepared");
             let operation_path = journal.operation_path(prepared["requestId"].as_str().unwrap());
-            let operation_bytes = std::fs::read(&operation_path).unwrap();
+            let operation_bytes = crate::records::fixture::read(&operation_path);
             journal.ensure_empty("project").unwrap();
-            assert_eq!(std::fs::read(&operation_path).unwrap(), operation_bytes);
+            assert_eq!(
+                crate::records::fixture::read(&operation_path),
+                operation_bytes
+            );
             assert_eq!(
                 commit(&journal, "client", &prepared).unwrap()["revision"],
                 1
             );
             let path = journal.record_path("project").unwrap();
-            let committed = std::fs::read(&path).unwrap();
+            let committed = crate::records::fixture::read(&path);
             journal.ensure_empty("project").unwrap();
-            assert_eq!(std::fs::read(&path).unwrap(), committed);
+            assert_eq!(crate::records::fixture::read(&path), committed);
             assert_eq!(read(&journal, "observer").1, next);
         }
     }
@@ -1835,50 +1799,47 @@ mod tests {
             .unwrap()
         }));
         for bytes in records {
-            std::fs::write(&path, &bytes).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            crate::records::fixture::seed(&path, &bytes, 0);
+
             assert!(journal.ensure_empty("project").is_err());
-            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert_eq!(crate::records::fixture::read(&path), bytes);
         }
-        std::fs::remove_file(&path).unwrap();
-        let missing = root.path().join("missing-target");
-        std::os::unix::fs::symlink(&missing, &path).unwrap();
-        assert!(journal.ensure_empty("project").is_err());
-        assert_eq!(std::fs::read_link(&path).unwrap(), missing);
-        assert!(!missing.exists());
-        std::fs::remove_file(&path).unwrap();
+        crate::records::fixture::remove(&path);
         journal.ensure_empty("project").unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let db = root.path().join("host/host.db");
+        let alias = root.path().join("alias");
+        std::os::unix::fs::symlink(root.path().join("original"), &alias).unwrap();
+        std::fs::rename(&db, root.path().join("original")).unwrap();
+        std::fs::rename(&alias, &db).unwrap();
         assert!(journal.ensure_empty("project").is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert!(root.path().join("original").exists());
     }
 
     #[test]
     fn restart_ignores_interrupted_atomic_writes_but_rejects_corrupt_records() {
         let root = tempfile::tempdir().unwrap();
         let journal = Store::new(root.path()).unwrap();
-        let mut leftovers = Vec::new();
-        for directory in ["records", "operations"] {
-            let path = journal.root.join(directory).join(".tmpAbC123");
-            std::fs::write(&path, b"{\"projectId\":").unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-            leftovers.push(path);
+        let path = journal.operation_path("partial");
+        {
+            let db = crate::host_db::open(&root.path().join("host")).unwrap();
+            db.execute_batch("BEGIN IMMEDIATE; INSERT INTO host_journal(kind,name,payload,modified) VALUES('journals/operations','partial.json',x'00',1)").unwrap();
         }
-        drop(journal);
-        let journal = Store::new(root.path()).unwrap();
-        assert!(leftovers.iter().all(|path| !path.exists()));
+        assert!(
+            crate::records::list(path.parent().unwrap())
+                .unwrap()
+                .is_empty()
+        );
         journal.disconnect("connection").unwrap();
         let corrupt = journal
             .root
             .join("operations")
             .join(format!("{}.json", "a".repeat(64)));
-        std::fs::write(&corrupt, b"{\"projectId\":").unwrap();
-        std::fs::set_permissions(&corrupt, std::fs::Permissions::from_mode(0o600)).unwrap();
+        crate::records::fixture::seed(&corrupt, b"{\"projectId\":", 0);
+
         drop(journal);
         // 隔离单个损坏的 journal operation 文件，保留原文件不删除，且不阻断 Host 启动与其他健康项目。
         let reopened = Store::new(root.path()).unwrap();
-        assert_eq!(std::fs::read(&corrupt).unwrap(), b"{\"projectId\":");
+        assert_eq!(crate::records::fixture::read(&corrupt), b"{\"projectId\":");
         reopened.ensure_empty("healthy-after-corrupt-op").unwrap();
     }
 
@@ -1894,22 +1855,15 @@ mod tests {
                 "receipt":{"requestId":id,"method":"journal.commit","state":"completed"}
             });
             let path = journal.operation_path(id);
-            storage::write(&path, &operation).unwrap();
-            let at = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
-            File::options()
-                .write(true)
-                .open(&path)
-                .unwrap()
-                .set_modified(at)
-                .unwrap();
+            crate::records::fixture::seed(&path, &serde_json::to_vec(&operation).unwrap(), age);
             path
         };
         let old = write("old", RECLAIM_MIN_AGE_SECS + 60);
         let recent = write("recent", RECLAIM_MIN_AGE_SECS - 60);
         drop(journal);
         Store::new(root.path()).unwrap();
-        assert!(!old.exists());
-        assert!(recent.exists());
+        assert!(crate::records::modified(&old).unwrap().is_none());
+        assert!(crate::records::modified(&recent).unwrap().is_some());
     }
 
     #[test]
@@ -1919,9 +1873,9 @@ mod tests {
         let original = snapshot(&"x".repeat(2 * 1024 * 1024));
         journal.initialize("project", original.clone()).unwrap();
         let path = journal.record_path("project").unwrap();
-        let imported = std::fs::read(&path).unwrap();
+        let imported = crate::records::fixture::read(&path);
         journal.ensure_empty("project").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), imported);
+        assert_eq!(crate::records::fixture::read(&path), imported);
         let (descriptor, initial) = read(&journal, "first");
         assert!(descriptor["byteLength"].as_u64().unwrap() > crate::wire::MAX_FRAME as u64);
         assert_eq!(initial, original);
@@ -1932,9 +1886,9 @@ mod tests {
         let done = commit(&journal, "first", &first).unwrap();
         assert_eq!(done["state"], "completed");
         assert_eq!(done["revision"], 1);
-        let committed = std::fs::read(&path).unwrap();
+        let committed = crate::records::fixture::read(&path);
         journal.ensure_empty("project").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), committed);
+        assert_eq!(crate::records::fixture::read(&path), committed);
         assert_eq!(
             commit(&journal, "second", &second).unwrap()["error"]["code"],
             "revisionConflict"
@@ -1970,13 +1924,15 @@ mod tests {
         let unused = prepare(&journal, "other", 0, snapshot("original"));
         let receipt = commit(&journal, "client", &prepared).unwrap();
         let request = prepared["requestId"].as_str().unwrap();
-        std::fs::remove_file(journal.operation_path(request)).unwrap();
+        crate::records::fixture::remove(&journal.operation_path(request));
         assert_eq!(
             crate::operation_offline(root.path(), request).unwrap(),
             Some(receipt.clone())
         );
         assert!(
-            !journal.operation_path(request).exists(),
+            crate::records::modified(&journal.operation_path(request))
+                .unwrap()
+                .is_none(),
             "offline lookup must not repair receipt files"
         );
         assert_eq!(
@@ -2155,8 +2111,8 @@ fn byte_budget_reclaim_shrinks_oversized_journal_while_preserving_protected_rece
         deferred_send_v1: vec![],
         settled_at,
     };
-    storage::write(&path, &seeded).unwrap();
-    let before_len = std::fs::metadata(&path).unwrap().len();
+    crate::records::write(&path, &seeded).unwrap();
+    let before_len = crate::records::fixture::read(&path).len() as u64;
     assert!(before_len > RECLAIM_BYTES_THRESHOLD as u64);
 
     // 首次正常 Workbench 写入会触发按字节回收并写穿回填缓存，后续读/结算均不再重读磁盘。
@@ -2167,7 +2123,7 @@ fn byte_budget_reclaim_shrinks_oversized_journal_while_preserving_protected_rece
             .unwrap()
             .is_none()
     );
-    let after_admit_len = std::fs::metadata(&path).unwrap().len();
+    let after_admit_len = crate::records::fixture::read(&path).len() as u64;
     assert!(
         after_admit_len < RECLAIM_BYTES_THRESHOLD as u64,
         "oversized expired journal should shrink on durable mutation, got {after_admit_len}"
@@ -2298,7 +2254,7 @@ fn pending_read_caches_read_only_and_write_failures_or_commit_last_op_stay_recov
         deferred_send_v1: vec![],
         settled_at: BTreeMap::new(),
     };
-    storage::write(&path, &seeded).unwrap();
+    crate::records::write(&path, &seeded).unwrap();
     let reads_before = RECORD_READS.with(std::cell::Cell::get);
     assert_eq!(
         journal.pending_read(project).unwrap(),
@@ -2313,8 +2269,8 @@ fn pending_read_caches_read_only_and_write_failures_or_commit_last_op_stay_recov
     );
 
     // 磁盘被外部损坏时，pending_read 必须报错而不是返回缓存或空。
-    std::fs::write(&path, b"{corrupt").unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    crate::records::fixture::seed(&path, b"{corrupt", 0);
+
     assert!(journal.pending_read(project).is_err());
 
     // 写前注入 FAIL_RECORD_WRITES：不污染缓存、不改磁盘，恢复后读取仍准确。
@@ -2364,9 +2320,9 @@ fn pending_read_caches_read_only_and_write_failures_or_commit_last_op_stay_recov
     assert_eq!(committed["state"], "completed");
     // 模拟主记录落盘后独立回执仍停留在 prepared，验证重试 commit 不会误报 revisionConflict。
     let op_path = journal.operation_path(&req_id);
-    let mut op: Prepared = storage::read(&op_path).unwrap();
+    let mut op: Prepared = crate::records::read(&op_path).unwrap();
     op.receipt = prepared.clone();
-    storage::write(&op_path, &op).unwrap();
+    crate::records::write(&op_path, &op).unwrap();
     let retried = journal
         .dispatch(
             "journal.commit",
@@ -2384,12 +2340,14 @@ fn corrupt_project_journal_freezes_only_corrupt_project_without_deleting_file() 
     let records_dir = root.path().join("host/journals/records");
     storage::private_dir(&records_dir).unwrap();
     let bad_path = records_dir.join(format!("{}.json", storage::digest(b"proj-corrupt")));
-    std::fs::write(&bad_path, b"{corrupt-journal-bytes").unwrap();
-    std::fs::set_permissions(&bad_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    crate::records::fixture::seed(&bad_path, b"{corrupt-journal-bytes", 0);
 
     // Store::new 必须成功隔离损坏项目，绝不崩溃整个 Host，也绝不删除或搬走原文件。
     let journal = Store::new(root.path()).unwrap();
-    assert_eq!(std::fs::read(&bad_path).unwrap(), b"{corrupt-journal-bytes");
+    assert_eq!(
+        crate::records::fixture::read(&bad_path),
+        b"{corrupt-journal-bytes"
+    );
 
     let corrupt_err = journal.native_snapshot("proj-corrupt").unwrap_err();
     assert_eq!(
@@ -2409,7 +2367,10 @@ fn corrupt_project_journal_freezes_only_corrupt_project_without_deleting_file() 
         init_err.downcast_ref::<crate::wire::Error>().unwrap().code,
         "journalCorrupt"
     );
-    assert_eq!(std::fs::read(&bad_path).unwrap(), b"{corrupt-journal-bytes");
+    assert_eq!(
+        crate::records::fixture::read(&bad_path),
+        b"{corrupt-journal-bytes"
+    );
 
     // 同一 Host 内其他健康项目仍可正常初始化与写入。
     journal

@@ -3,6 +3,14 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::{fs, io::ErrorKind, os::unix::fs::MetadataExt, path::PathBuf};
 
+/// Bind in-process published reads to the same Host home passed to the project service.
+pub fn bind_task_host(root: &Path, home: &Path) {
+    ledger::db::bind(root, home)
+}
+pub fn has_task_catalog(root: &Path) -> anyhow::Result<bool> {
+    Ok(catalog::published_root(root)?.is_some())
+}
+
 pub enum ScheduleExport {
     Empty,
     RequiresCore,
@@ -113,16 +121,6 @@ pub fn export_legacy_schedules_readonly(
         .ok_or_else(|| invalid("invalid task catalog"))?;
     ensure!(heads.len() <= MAX_TASKS, "too many tasks");
     let heads = std::mem::take(heads);
-    if !heads.is_empty()
-        || catalog["receipts"]
-            .as_object()
-            .is_some_and(|r| !r.is_empty())
-    {
-        ensure!(
-            fs::symlink_metadata(root.join("desktop/task-ledger"))?.is_dir(),
-            "unsafe ledger"
-        );
-    }
     let mut state = Snapshot::published_catalog(root, &serde_json::to_vec(&catalog)?)?;
     let receipts = state.export_receipts()?;
     let mut schedules = vec![];
@@ -266,19 +264,26 @@ mod tests {
             state.compact(&eligible, Some("history"))?;
         }
         state.persist(None, None)?;
-        let file = root.join("desktop/task-mode.json");
-        let mut catalog: Value = serde_json::from_slice(&fs::read(&file)?)?;
+
+        let mut catalog: Value = serde_json::from_slice(&catalog::published_root(&root)?.unwrap())?;
         catalog["index_version"] = json!(3);
         let broken = catalog["tasks"][ledger::task_key("broken")]["body"]
             .as_str()
             .unwrap();
-        fs::write(root.join("desktop/task-ledger").join(broken), b"corrupt")?;
+        ledger::db::connection(&root, true)?.unwrap().execute(
+            "UPDATE task_ledger SET payload=x'00' WHERE digest=?",
+            [broken],
+        )?;
         for version in [6, 5] {
             catalog["version"] = json!(version);
             if version == 5 {
                 catalog.as_object_mut().unwrap().remove("schedules");
             }
-            fs::write(&file, serde_json::to_vec(&catalog)?)?;
+            ledger::db::put(&root, "head", &serde_json::to_vec(&catalog)?)?;
+            // Keep the Host WAL open while observing the read-only export. Opening the
+            // first SQLite reader can itself create -shm and an empty -wal.
+            let writer = ledger::db::connection(&root, true)?.unwrap();
+            writer.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
             let before = disk(&root);
             let ScheduleExport::Snapshot {
                 workspace_available,
@@ -309,7 +314,15 @@ mod tests {
             assert!(history.task.schedule_v2.is_some());
         }
         for version in 1..=4 {
-            fs::write(&file, serde_json::to_vec(&json!({"version":version}))?)?;
+            ledger::db::put(
+                &root,
+                "head",
+                &serde_json::to_vec(&json!({"version":version}))?,
+            )?;
+            // Keep the Host WAL open while observing the read-only export. Opening the
+            // first SQLite reader can itself create -shm and an empty -wal.
+            let writer = ledger::db::connection(&root, true)?.unwrap();
+            writer.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
             let before = disk(&root);
             assert!(matches!(
                 export(&root, &workspace)?,
@@ -319,5 +332,54 @@ mod tests {
             assert_eq!(before, disk(&root));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod ledger_fixture {
+    use super::ledger::db;
+    use anyhow::Result;
+    use rusqlite::params;
+    use std::{collections::BTreeMap, os::unix::ffi::OsStrExt, path::Path};
+    pub(crate) fn read(root: &Path, key: &str) -> Result<Vec<u8>> {
+        db::get(root, key, i64::MAX as usize)?.ok_or_else(|| anyhow::anyhow!("missing fixture row"))
+    }
+    pub(crate) fn write(root: &Path, key: &str, bytes: impl AsRef<[u8]>) -> Result<()> {
+        db::connection(root, true)?.unwrap().execute(
+            "INSERT OR REPLACE INTO task_ledger(project,digest,payload) VALUES(?,?,?)",
+            params![
+                db::project(root).as_os_str().as_bytes(),
+                key,
+                bytes.as_ref()
+            ],
+        )?;
+        Ok(())
+    }
+    pub(crate) fn delete(root: &Path, key: &str) -> Result<()> {
+        assert_eq!(
+            db::connection(root, true)?.unwrap().execute(
+                "DELETE FROM task_ledger WHERE project=? AND digest=?",
+                params![db::project(root).as_os_str().as_bytes(), key]
+            )?,
+            1
+        );
+        Ok(())
+    }
+    pub(crate) fn age(root: &Path, key: &str) -> Result<()> {
+        db::connection(root, true)?.unwrap().execute(
+            "UPDATE task_ledger SET created=100 WHERE project=? AND digest=?",
+            params![db::project(root).as_os_str().as_bytes(), key],
+        )?;
+        Ok(())
+    }
+    pub(crate) fn rows(root: &Path) -> Result<BTreeMap<String, (i64, Vec<u8>)>> {
+        let conn = db::connection(root, false)?.unwrap();
+        let mut stmt =
+            conn.prepare("SELECT digest,created,payload FROM task_ledger WHERE project=?")?;
+        Ok(stmt
+            .query_map([db::project(root).as_os_str().as_bytes()], |r| {
+                Ok((r.get(0)?, (r.get(1)?, r.get(2)?)))
+            })?
+            .collect::<rusqlite::Result<_>>()?)
     }
 }

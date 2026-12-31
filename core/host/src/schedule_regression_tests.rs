@@ -2,6 +2,15 @@ use super::super::tests::fixture;
 use super::tests::{add, create};
 use super::*;
 
+fn seed(host: &Host, data: &Path, bytes: &[u8]) -> Result<()> {
+    areal_engine::bind_task_host(data, &host.home);
+    crate::host_db::open(&host.home.join("host"))?.execute(
+        "INSERT OR REPLACE INTO task_ledger(project,digest,payload) VALUES(?,'head',?)",
+        rusqlite::params![data.as_os_str().as_encoded_bytes(), bytes],
+    )?;
+    Ok(())
+}
+
 fn engine(data: &Path) -> Result<Arc<Engine>> {
     let model =
         areal_engine::model::ChatModel::new("http://127.0.0.1:9".into(), "unused".into(), None)?;
@@ -46,9 +55,9 @@ async fn cold_checkout_peer_requires_exclusive_proof_of_empty_catalog() -> Resul
     assert!(first().await.is_err());
     drop(writer);
     storage::private_dir(&data.join("desktop"))?;
-    storage::write(&data.join("desktop/task-mode.json"), &json!({"version":3}))?;
+    seed(&host, data, br#"{"version":3}"#)?;
     assert!(first().await?.is_none());
-    std::fs::write(data.join("desktop/task-mode.json"), b"invalid")?;
+    seed(&host, data, b"invalid")?;
     assert!(first().await.is_err());
     Ok(())
 }
@@ -387,9 +396,12 @@ async fn cutover_seeds_watermark_and_quarantines_duplicate_slot_only() -> Result
     storage::write(&r.data_dir.join("service-workspace"), &r.workspace)?;
     let run = |id: &str| json!({"id":id,"threadId":null,"goalId":null,"status":"completed","reason":null,"scheduledAt":1000,"completedAt":1001,"usage":areal_protocol::goals::GoalUsage::default(),"waitRequested":false});
     let task = |id: &str, runs: Vec<Value>| json!({"id":id,"revision":1,"channelSequence":0,"owner":"owner","mode":"scheduled","interactionMode":"interactive","objective":"\n  Daily review","threadId":null,"schedule":{"at":1000,"intervalSeconds":60},"nextRunAt":1000,"paused":false,"cancelled":id=="removed","tokenBudget":100000,"maxTurns":null,"maxActiveSeconds":null,"runs":runs,"messages":[]});
-    storage::write(
-        &r.data_dir.join("desktop/task-mode.json"),
-        &json!({"version":3,"tasks":{"good":task("good",vec![run("a")]),"bad":task("bad",vec![run("b"),run("c")]),"removed":task("removed",vec![])},"receipts":[]}),
+    seed(
+        &host,
+        &r.data_dir,
+        &serde_json::to_vec(
+            &json!({"version":3,"tasks":{"good":task("good",vec![run("a")]),"bad":task("bad",vec![run("b"),run("c")]),"removed":task("removed",vec![])},"receipts":[]}),
+        )?,
     )?;
     let e = engine(&r.data_dir)?;
     e.shutdown().await;
@@ -425,10 +437,10 @@ async fn cutover_seeds_watermark_and_quarantines_duplicate_slot_only() -> Result
     // 手工重置后，旧台账中已执行过的任务不能再次进入调度库。
     let lock = storage::open_private(&home.join("host.lock"), true)?;
     fs2::FileExt::try_lock_exclusive(&lock)?;
-    crate::workbench_cutover::activate(&home, &lock, false)?;
+    crate::host_db::activate(&home, &lock)?;
     drop(lock);
     areal_local_service::inventory::initialize(&home, &[(json!(r), false)])?;
-    std::fs::write(home.join("host/schedules.db"), b"broken")?;
+    crate::host_db::open(&home.join("host"))?.execute_batch("DROP TRIGGER immutable_run_intent")?;
     let status = crate::offline_status(&home, None)?;
     crate::repair(
         &home,
@@ -444,7 +456,7 @@ async fn cutover_seeds_watermark_and_quarantines_duplicate_slot_only() -> Result
 }
 
 #[tokio::test]
-async fn relocated_schedule_preserves_completed_import_and_frozen_attempts() -> Result<()> {
+async fn host_db_reopen_preserves_completed_import_and_frozen_attempts() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let host = fixture(tmp.path());
     let profile = tmp.path().canonicalize()?.join("profile");
@@ -467,11 +479,14 @@ async fn relocated_schedule_preserves_completed_import_and_frozen_attempts() -> 
         storage::digest(b"project")
     ));
     storage::private_dir(path.parent().unwrap())?;
-    storage::write(&path, &r)?;
+    crate::records::write(&path, &r)?;
     let task = |id: &str| json!({"id":id,"revision":1,"channelSequence":0,"owner":"owner","mode":"scheduled","interactionMode":"interactive","objective":"Daily review","threadId":null,"schedule":{"at":now()/1000+3600,"intervalSeconds":60},"nextRunAt":now()/1000+3600,"paused":false,"cancelled":false,"tokenBudget":100000,"maxTurns":null,"maxActiveSeconds":null,"runs":[],"messages":[]});
-    storage::write(
-        &r.data_dir.join("desktop/task-mode.json"),
-        &json!({"version":3,"tasks":{"paused":task("paused"),"deleted":task("deleted")},"receipts":[]}),
+    seed(
+        &host,
+        &r.data_dir,
+        &serde_json::to_vec(
+            &json!({"version":3,"tasks":{"paused":task("paused"),"deleted":task("deleted")},"receipts":[]}),
+        )?,
     )?;
     let e = engine(&r.data_dir)?;
     let thread = e.create(r.workspace.to_string_lossy().into_owned()).await?;
@@ -544,15 +559,16 @@ async fn relocated_schedule_preserves_completed_import_and_frozen_attempts() -> 
         root.to_str(),
         false,
     )?;
-    let new: ProjectRegistration = storage::read(&path)?;
+    let new: ProjectRegistration = crate::records::read(&path)?;
     let service = Host::service_id(&new);
-    assert_ne!(service, old);
-    std::fs::remove_dir_all(profile)?;
+    assert_eq!(service, old);
+    assert_eq!(new.data_dir, r.data_dir);
+    assert!(!new.data_dir.join("desktop/task-ledger").exists());
     let core = engine(&new.data_dir)?;
     assert_ne!(core.dispatch_receipt(&key).await?, DispatchState::NotFound);
     core.cancel_dispatch(key.clone(), cancel.clone()).await?;
     let mut wrong = key.clone();
-    wrong.registration = cutover::binding(&new)?;
+    wrong.registration = "other-registration".into();
     assert!(core.dispatch_receipt(&wrong).await.is_err());
     core.shutdown().await;
     drop(core);

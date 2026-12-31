@@ -275,7 +275,7 @@ async fn unverified_stop_cannot_replay_apply_stop_or_switch_generations() -> Res
     let path = home.join("host/update.json");
     let index = std::fs::read(&path)?;
     let apply = wire::operation_path(home, "apply");
-    let original = std::fs::read(&apply)?;
+    let original = crate::records::fixture::read(&apply);
     let stop = wire::operation_path(home, "stop");
     for stale in [false, true] {
         if stale {
@@ -286,7 +286,7 @@ async fn unverified_stop_cannot_replay_apply_stop_or_switch_generations() -> Res
                 evidence:Value::Null,
             })?;
         }
-        let saved = std::fs::read(&stop).ok();
+        let saved = crate::records::optional::<Value>(&stop)?;
         assert_eq!(
             host.reserved_update_stop()?,
             UpdateStopReservation::BlockedUnknown
@@ -332,9 +332,9 @@ async fn unverified_stop_cannot_replay_apply_stop_or_switch_generations() -> Res
         host.exec_update(false)?;
         assert!(handoff::inherit(home, false)?.is_none());
         assert!(!home.join("host/stop.json").exists());
-        assert_eq!(std::fs::read(&apply)?, original);
+        assert_eq!(crate::records::fixture::read(&apply), original);
         assert_eq!(std::fs::read(&path)?, index);
-        assert_eq!(std::fs::read(&stop).ok(), saved);
+        assert_eq!(crate::records::optional::<Value>(&stop)?, saved);
     }
     Ok(())
 }
@@ -377,7 +377,7 @@ async fn only_retired_update_without_live_leases_releases_new_stop_and_staged_ad
         host.reserved_update_stop()?,
         UpdateStopReservation::ExistingStop(_)
     ));
-    let old = std::fs::read(wire::operation_path(home, "apply"))?;
+    let old = crate::records::fixture::read(&wire::operation_path(home, "apply"));
     host.identity.generation = uuid::Uuid::new_v4().to_string();
     let relay = storage::open_private(&home.join("host/local-relay/writer.lock"), false)?;
     relay.try_lock_exclusive()?;
@@ -389,14 +389,14 @@ async fn only_retired_update_without_live_leases_releases_new_stop_and_staged_ad
     drop(relay);
     drop(lease);
     let stop_path = wire::operation_path(home, "stop");
-    let original = std::fs::read(&stop_path)?;
+    let original = crate::records::fixture::read(&stop_path);
     let operations = home.join("host/operations");
-    let before = storage::json_records(&operations, false)?;
+    let before = crate::records::list(&operations)?;
     for field in ["generation", "requestId", "hostId"] {
         let mut stop: Operation = serde_json::from_slice(&original)?;
         stop.receipt[field] = json!(uuid::Uuid::new_v4());
-        host.write_operation("stop", &stop)?;
-        let damaged = std::fs::read(&stop_path)?;
+        crate::records::fixture::seed(&stop_path, &serde_json::to_vec(&stop)?, 0);
+        let damaged = crate::records::fixture::read(&stop_path);
         assert_eq!(
             host.update_status()?["operation"]["state"],
             "admissionUnknown",
@@ -428,12 +428,15 @@ async fn only_retired_update_without_live_leases_releases_new_stop_and_staged_ad
             host.project_status("project").await.registration.project_id,
             "project"
         );
-        assert_eq!(storage::json_records(&operations, false)?, before);
-        assert_eq!(std::fs::read(&stop_path)?, damaged);
-        assert_eq!(std::fs::read(wire::operation_path(home, "apply"))?, old);
+        assert_eq!(crate::records::list(&operations)?, before);
+        assert_eq!(crate::records::fixture::read(&stop_path), damaged);
+        assert_eq!(
+            crate::records::fixture::read(&wire::operation_path(home, "apply")),
+            old
+        );
         assert!(!home.join("host/stop.json").exists());
     }
-    storage::write_bytes(&stop_path, &original)?;
+    crate::records::fixture::seed(&stop_path, &original, 0);
     let lease = storage::open_private(&home.join("host.lock"), false)?;
     lease.try_lock_exclusive()?;
     assert!(matches!(
@@ -443,7 +446,10 @@ async fn only_retired_update_without_live_leases_releases_new_stop_and_staged_ad
     assert!(historical_locked(home, &lease)?);
     drop(lease);
     crate::staged_runtime::eligible(home)?;
-    assert_eq!(std::fs::read(wire::operation_path(home, "apply"))?, old);
+    assert_eq!(
+        crate::records::fixture::read(&wire::operation_path(home, "apply")),
+        old
+    );
     Ok(())
 }
 
@@ -547,7 +553,7 @@ async fn if_idle_apply_crosses_server_shutdown_and_execs_target() -> Result<()> 
     let status = tokio::time::timeout(Duration::from_secs(30), child.wait()).await??;
     assert!(status.success(), "{status}");
     assert_eq!(storage::read::<u32>(&home.join("after-exec"))?, pid);
-    let op: Operation = storage::read(&wire::operation_path(&home, &apply))?;
+    let op: Operation = crate::records::read(&wire::operation_path(&home, &apply))?;
     assert_eq!(
         op.evidence["upgradeTransition"]["original_request_id"],
         apply
@@ -751,8 +757,7 @@ async fn apply_checks_verified_reader_before_admitting_any_stop() -> Result<()> 
             registration.data_dir = root.join("custom");
             storage::private_dir(&registration.data_dir)?;
             fs::write(registration.data_dir.join("owner.lock"), [])?;
-            storage::private_dir(&host.home.join("host/projects"))?;
-            storage::write(&host.home.join("host/projects/offline.json"), &registration)?;
+            crate::records::write(&host.record_path("offline"), &registration)?;
             registration.data_dir
         } else if case == "registered" {
             host.home.join("data")
@@ -781,7 +786,7 @@ async fn apply_checks_verified_reader_before_admitting_any_stop() -> Result<()> 
                 paths.each_ref().map(|p| fs::read(p).unwrap()),
                 listing(&inactive),
                 listing(&data),
-                listing(&host.home.join("host/operations")),
+                crate::records::list(&host.home.join("host/operations")).unwrap(),
             )
         };
         let before = snapshot();

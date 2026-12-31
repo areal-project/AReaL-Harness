@@ -168,7 +168,7 @@ pub(crate) fn fixture() -> (tempfile::TempDir, WorkbenchOwner, Source) {
 fn registration_retries_by_request_and_rejects_an_unclaimed_catalog() {
     let (_temp, registry, source) = fixture();
     let request_id = Uuid::new_v4().to_string();
-    let register = || {
+    let register = |registry: &WorkbenchOwner| {
         registry.register_source(RegisterSource {
             request_id: request_id.clone(),
             _expected_generation: "fixture".into(),
@@ -178,7 +178,7 @@ fn registration_retries_by_request_and_rejects_an_unclaimed_catalog() {
     let catalog = source.core_home.join("projects.json");
     std::fs::write(&catalog, b"[]").unwrap();
     assert!(
-        register()
+        register(&registry)
             .unwrap_err()
             .to_string()
             .contains("migrationPending")
@@ -186,18 +186,25 @@ fn registration_retries_by_request_and_rejects_an_unclaimed_catalog() {
     assert_eq!(std::fs::read(&catalog).unwrap(), b"[]");
     assert!(registry.operation(&request_id).unwrap().is_none());
     std::fs::remove_file(catalog).unwrap();
-    let reply = register().unwrap();
-    assert_eq!(register().unwrap(), reply);
+    let reply = register(&registry).unwrap();
+    assert_eq!(register(&registry).unwrap(), reply);
     let restarted = WorkbenchOwner::new(&registry.home).unwrap();
     assert_eq!(
         restarted.source(source.clone(), &[]).unwrap()["sourceId"],
         reply["sourceId"]
     );
-    assert_eq!(
+    assert_eq!(register(&restarted).unwrap(), reply);
+    // Registered sources are retained as evidence, not as live import commands.
+    let saved = WorkbenchOwner::reader(&registry.home)
+        .read(&request_id)
+        .unwrap();
+    assert_eq!(saved.request_id, request_id);
+    assert_eq!(saved.source, source);
+    assert_eq!(saved.source_id, reply["sourceId"]);
+    assert!(
         WorkbenchOwner::operation_offline(&registry.home, &request_id)
             .unwrap()
-            .unwrap()["result"],
-        reply
+            .is_none()
     );
 }
 
@@ -563,4 +570,32 @@ fn registration_requires_matching_store_and_unambiguous_profile() {
         conflict.downcast_ref::<wire::Error>().unwrap().code,
         "sourceConflict"
     );
+}
+
+#[test]
+fn native_navigation_tracks_project_ownership_without_a_cutover_marker() -> Result<()> {
+    let (_temp, registry, _) = fixture();
+    let owner = Uuid::new_v4().to_string();
+    storage::write(&registry.home.join("host/identity.json"), &owner)?;
+    let current = [ProjectRegistration {
+        project_id: "original-cli-project".into(),
+        workspace: registry.home.join("workspace"),
+        data_dir: registry.home.join("data"),
+        source: ProjectSource::Cli,
+        default_binding: true,
+    }];
+    let views = registry.navigation_sources(&current)?;
+    assert_eq!(views[0].source_id, owner);
+    assert_eq!(views[0].bindings[0].alias, current[0].project_id);
+    assert!(!views[0].bindings[0].owned);
+    let native = registry.home.join("workbench/native");
+    storage::private_dir(&native)?;
+    storage::write(
+        &native.join("projects.json"),
+        &json!([{"id":current[0].project_id, "root":current[0].workspace}]),
+    )?;
+    assert!(registry.navigation_sources(&current)?[0].bindings[0].owned);
+    let restarted = WorkbenchOwner::new(&registry.home)?;
+    assert!(restarted.navigation_sources(&current)?[0].bindings[0].owned);
+    Ok(())
 }

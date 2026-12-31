@@ -243,8 +243,8 @@ fn background_demand(host: &Host) -> Result<Option<&'static str>> {
             return Ok(Some("remoteEnabled"));
         }
     }
-    for path in storage::json_records(&host.home.join("host/projects"), false)? {
-        let registration: ProjectRegistration = storage::read(&path)?;
+    for path in crate::records::list(&host.home.join("host/projects"))? {
+        let registration: ProjectRegistration = crate::records::read(&path)?;
         ensure!(
             host.slots
                 .borrow()

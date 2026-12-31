@@ -191,8 +191,7 @@ impl Host {
                 locks.push((path, f));
             }
             verify_import_source(&dir, r)?;
-            if data.join("desktop/task-mode.json").try_exists()? {
-                // 过渡：到 0.2.0 删，已切换的源不再访问旧账本。
+            if areal_engine::has_task_catalog(data)? {
                 areal_engine::export_legacy_schedules_readonly(data, &r.workspace)?
             } else {
                 ScheduleExport::Empty

@@ -716,6 +716,7 @@ async fn run_local_mode_inner(
             (lock, None)
         }
     };
+    let recovered = crate::host_db::activate(&home, &lock)?;
     lifecycle_v2::check_home(&home, &lock).context("inventoryUnverifiable")?;
     let lock = Arc::new(lock);
     let directory = home.join("host");
@@ -730,14 +731,15 @@ async fn run_local_mode_inner(
     {
         std::future::pending::<()>().await;
     }
-    healed_this_boot.schedules = crate::workbench_cutover::activate(&home, &lock, false)?;
+    healed_this_boot.schedules = recovered;
+    let degraded = crate::host_db::check_domains(&directory)?;
     let quarantined = crate::workbench_cutover::quarantined(&home)?;
     let controlled = transition.is_some();
     if !controlled {
         crate::staged_runtime::activate(&home, managed, &lock)?;
     }
     // 托管重启不能代替用户确认停机。损坏的指针可能仍对应未确认的已完成操作。
-    storage::private_dir(&directory.join("operations"))?;
+
     let Some(delay) = crate::service_run::ServiceRun::prepare(
         &home,
         managed,
@@ -750,9 +752,7 @@ async fn run_local_mode_inner(
     };
     tokio::time::sleep(delay).await;
     discovery_guard.check()?;
-    for sub in ["projects", "launch"] {
-        storage::private_dir(&directory.join(sub))?;
-    }
+    storage::private_dir(&directory.join("launch"))?;
     let host_id = storage::read_optional::<String>(&directory.join("identity.json"))?
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     discovery_guard.write("identity.json", &host_id)?;
@@ -783,8 +783,8 @@ async fn run_local_mode_inner(
     };
     discovery_guard.write("auth.json", &token)?;
     let mut slots = BTreeMap::new();
-    for path in storage::json_records(&directory.join("projects"), true)? {
-        let registration: ProjectRegistration = match storage::read(&path) {
+    for path in crate::records::list(&directory.join("projects"))? {
+        let registration: ProjectRegistration = match crate::records::read(&path) {
             Ok(registration) => registration,
             Err(_) => {
                 // 单项目注册文件损坏时仅隔离该项目，允许其余健康项目正常上线；stderr 只落固定码与脱敏摘要。
@@ -836,12 +836,12 @@ async fn run_local_mode_inner(
         && let Some(id) = snapshot["requestId"].as_str()
     {
         let path = wire::operation_path(&home, id);
-        if let Ok(mut record) = storage::read::<Operation>(&path)
+        if let Ok(mut record) = crate::records::read::<Operation>(&path)
             && record.receipt["method"] == "host.stop"
             && !record.receipt["projects"].is_array()
         {
             record.receipt = crate::restore_host_stop(record.receipt, Some(snapshot));
-            storage::write(&path, &record)?;
+            crate::records::write(&path, &record)?;
         }
     }
     lifecycle_v2::bootstrap(&home, &slots).context("inventoryUnverifiable")?;
@@ -966,13 +966,17 @@ async fn run_local_mode_inner(
             }
         }
     }
+    host.stop_admission.degraded.borrow_mut().extend(degraded);
     let registrations = host.registrations();
+    for r in &registrations {
+        areal_engine::bind_task_host(&r.data_dir, &host.home);
+    }
     healed_this_boot.schedules |= host.schedules.store().is_err();
     host.import_schedules(&registrations)?;
     host.isolate_deleted()?;
     plugins::import(&host, &registrations);
     // 先恢复待生效的调度意图和中断的启动；24h 过期回执裁剪推迟到 settle_update_start() 之后并受跨目录引用集保护。
-    let startup_operations = match storage::json_records(&directory.join("operations"), true) {
+    let startup_operations = match crate::records::list(&directory.join("operations")) {
         Ok(paths) => paths,
         Err(_) => {
             crate::fault_events::record_and_log(
@@ -986,7 +990,7 @@ async fn run_local_mode_inner(
         }
     };
     for path in startup_operations {
-        let record: Operation = match storage::read(&path) {
+        let record: Operation = match crate::records::read(&path) {
             Ok(record) => record,
             Err(_) => {
                 let name = path
@@ -1348,7 +1352,7 @@ pub(super) fn prune_expired_operations(
     }
 
     if host_ops_refs_complete {
-        match storage::json_records(&host_dir.join("operations"), true) {
+        match crate::records::list(&host_dir.join("operations")) {
             Err(_) => {
                 crate::fault_events::record_and_log(
                     "operationsDirUnreadable",
@@ -1360,7 +1364,7 @@ pub(super) fn prune_expired_operations(
             }
             Ok(records) => {
                 for path in records {
-                    let record: Operation = match storage::read(&path) {
+                    let record: Operation = match crate::records::read(&path) {
                         Ok(record) => record,
                         Err(_) => continue,
                     };
@@ -1374,8 +1378,8 @@ pub(super) fn prune_expired_operations(
                     {
                         continue;
                     }
-                    if record.settled() && storage::past_retention(&path)? {
-                        let _ = std::fs::remove_file(&path);
+                    if record.settled() {
+                        crate::records::purge(&path)?;
                     }
                 }
             }
@@ -2968,7 +2972,7 @@ impl Host {
             areal_local_service::inventory::change(
                 &self.home,
                 |inv| inv.add(&self.home, &json!(r), true, true),
-                || storage::write(&self.record_path(&r.project_id), &r),
+                || crate::records::write(&self.record_path(&r.project_id), &r),
             )?;
             if let Some(slot) = slots.get_mut(&r.project_id) {
                 slot.registration = r.clone();
@@ -2977,6 +2981,7 @@ impl Host {
             }
         }
         drop(slots);
+        areal_engine::bind_task_host(&r.data_dir, &self.home);
         self.import_schedules(std::slice::from_ref(&r))?;
         Ok(json!({"registration":r,"created":created}))
     }
@@ -5341,7 +5346,7 @@ impl Host {
                 true
             };
             if binding_confirmed
-                && storage::read_optional::<ProjectRegistration>(
+                && crate::records::optional::<ProjectRegistration>(
                     &self.record_path(&expected.project_id),
                 )?
                 .as_ref()
@@ -5533,7 +5538,7 @@ pub(crate) fn clean_stop_exit(
     generation: &str,
     id: &str,
 ) -> bool {
-    storage::read::<Operation>(&wire::operation_path(home, id)).is_ok_and(|op| {
+    crate::records::read::<Operation>(&wire::operation_path(home, id)).is_ok_and(|op| {
         let stop = &op.receipt;
         valid_stop_pointer(stop)
             && completed_stop(stop)

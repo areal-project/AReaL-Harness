@@ -147,10 +147,13 @@ async fn deferred_cancel_and_dispatch_race() -> Result<()> {
         .join("host/journals/records")
         .join(format!("{}.json", storage::digest(b"project")));
     assert_eq!(
-        std::fs::metadata(&path)?.permissions().mode() & 0o777,
+        std::fs::metadata(root.path().join("host/host.db"))?
+            .permissions()
+            .mode()
+            & 0o777,
         0o600
     );
-    assert!(!std::fs::read_to_string(path)?.contains("private"));
+    assert!(!String::from_utf8(crate::records::fixture::read(&path))?.contains("private"));
     Ok(())
 }
 #[tokio::test]
@@ -307,11 +310,11 @@ async fn r2_quarantined_recovery_does_not_hold_host_demand() -> Result<()> {
             .join("host/journals/records")
             .join(format!("{}.json", storage::digest(b"project")));
         if corrupt {
-            let mut record: Record = storage::read(&path)?;
+            let mut record: Record = crate::records::read(&path)?;
             record.deferred_send_v1[0].semantic_digest = storage::digest(b"corrupt");
-            storage::write(&path, &record)?;
+            crate::records::write(&path, &record)?;
         }
-        let original = std::fs::read(&path)?;
+        let original = crate::records::fixture::read(&path);
         FAIL_RECORD_WRITES.set(!corrupt);
         let reopened = Journal::new(root.path());
         FAIL_RECORD_WRITES.set(false);
@@ -320,7 +323,7 @@ async fn r2_quarantined_recovery_does_not_hold_host_demand() -> Result<()> {
         assert!(!reopened.deferred_demand(None));
         assert!(!reopened.deferred_demand(Some("project")));
         assert!(reopened.deferred(&k, Read).await.is_err());
-        assert_eq!(std::fs::read(&path)?, original);
+        assert_eq!(crate::records::fixture::read(&path), original);
     }
     Ok(())
 }
@@ -443,7 +446,7 @@ async fn r2_missing_lookup_never_creates_a_record() -> Result<()> {
             "NOT_FOUND"
         );
         assert_eq!(
-            std::fs::read_dir(root.path().join("host/journals/records"))?.count(),
+            crate::records::list(&root.path().join("host/journals/records"))?.len(),
             0
         );
     }
@@ -487,7 +490,7 @@ async fn deferred_lookup_and_fifo_survive_release_and_restart() -> Result<()> {
             .is_none()
     );
     assert_eq!(
-        std::fs::read_dir(root.path().join("host/journals/records"))?.count(),
+        crate::records::list(&root.path().join("host/journals/records"))?.len(),
         0
     );
     let a = journal.deferred(&first, submit("one")).await?;

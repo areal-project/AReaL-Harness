@@ -1,5 +1,5 @@
 use super::*;
-use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags};
+use std::os::unix::ffi::OsStrExt;
 use std::time::{Duration, SystemTime};
 
 const GRACE: Duration = Duration::from_secs(600);
@@ -90,39 +90,36 @@ impl Snapshot {
                 && serde_json::to_vec(&published.catalog)? == serde_json::to_vec(&self.catalog)?,
             "Task catalog changed before collection"
         );
-        let dir = fs::open(
-            self.root.join("desktop/task-ledger"),
-            OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?;
         let live = published.reachable()?;
-        let cutoff = SystemTime::now() - grace;
+        let cutoff = (SystemTime::now() - grace)
+            .duration_since(SystemTime::UNIX_EPOCH)?
+            .as_secs();
+        let mut db = db::connection(&self.root, true)?.unwrap();
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let root = db::project(&self.root);
+        let project = root.as_os_str().as_bytes();
         let mut reclaimed = Reclaimed::default();
-        for entry in Dir::read_from(&dir)? {
-            let entry = entry?;
-            let Ok(name) = entry.file_name().to_str() else {
-                continue;
-            };
-            if !valid_digest(name) || live.contains(name) {
-                continue;
+        {
+            let mut stmt = tx.prepare(
+                "SELECT digest,length(payload) FROM task_ledger WHERE project=? AND created<?",
+            )?;
+            let rows = stmt
+                .query_map(rusqlite::params![project, cutoff as i64], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (name, size) in rows {
+                if valid_digest(&name) && !live.contains(&name) {
+                    tx.execute(
+                        "DELETE FROM task_ledger WHERE project=? AND digest=?",
+                        rusqlite::params![project, name],
+                    )?;
+                    reclaimed.files += 1;
+                    reclaimed.bytes += size as u64;
+                }
             }
-            let stat = fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
-            if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile || stat.st_nlink != 1
-            {
-                continue;
-            }
-            let modified = SystemTime::UNIX_EPOCH
-                + Duration::new(stat.st_mtime.max(0) as u64, stat.st_mtime_nsec as u32);
-            if modified >= cutoff {
-                continue;
-            }
-            fs::unlinkat(&dir, name, AtFlags::empty())?;
-            reclaimed.files += 1;
-            reclaimed.bytes += stat.st_size as u64;
         }
-        if reclaimed.files != 0 {
-            fs::fsync(&dir)?;
-        }
+        tx.commit()?;
         Ok(reclaimed)
     }
 }

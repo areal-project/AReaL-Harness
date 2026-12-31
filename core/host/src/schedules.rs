@@ -67,7 +67,7 @@ pub(super) struct Schedules {
 impl Schedules {
     pub(super) fn verify_offline_idle(host: &Path, version: &str) -> Result<()> {
         // 0.1.36 起调度状态由数据库持有。已初始化的库缺失时不能回退到旧快照。
-        let state: State = match host.join("schedules.db").symlink_metadata() {
+        let state: State = match host.join("host.db").symlink_metadata() {
             Ok(_) => serde_json::from_str(&ScheduleStore::offline_controls(host)?)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 ensure!(
@@ -76,9 +76,9 @@ impl Schedules {
                 );
                 for name in [
                     "schedules.init.lock",
-                    "schedules.db-wal",
-                    "schedules.db-shm",
-                    "schedules.db-journal",
+                    "host.db-wal",
+                    "host.db-shm",
+                    "host.db-journal",
                 ] {
                     ensure!(
                         matches!(host.join(name).symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
@@ -105,14 +105,13 @@ impl Schedules {
     }
     pub(super) fn after_cutover(home: &Path) -> Result<Self> {
         let result = Self::load_store(home, false);
-        // 写连接打开期间若丢失了迁移身份，禁止发布本代 Host。
-        crate::workbench_cutover::startup(home)?;
+
         Ok(result.unwrap_or_else(|_| {
             crate::fault_events::record_and_log(
                 "scheduleHostUnavailable",
                 "host.startup",
                 "scheduleStore",
-                "schedules.db",
+                "host.db",
                 false,
             );
             Self::new(None, State::default())
@@ -132,7 +131,7 @@ impl Schedules {
         let state = match &saved {
             Some(v) => serde_json::from_str(v)?,
             None if create => storage::read_optional(&path)?.unwrap_or_default(),
-            None => anyhow::bail!("missing schedule controls"),
+            None => State::default(),
         };
         let value = Self::new(Some(store), state);
         if saved.is_none() {
@@ -476,7 +475,7 @@ pub(super) mod tests {
         storage::write(&path, &State::default())?;
         check("0.1.35")?;
         assert!(check("0.1.36").is_err());
-        assert!(!dir.join("schedules.db").exists());
+        assert!(!dir.join("host.db").exists());
         storage::open_private(&dir.join("schedules.init.lock"), true)?;
         assert!(check("0.1.35").is_err());
         Ok(())
@@ -636,11 +635,20 @@ pub(super) mod tests {
         let seed = root.path().join("seed");
         storage::private_dir(&seed).unwrap();
         super::super::task_catalog::tests::publish_at(&seed, imminent).await;
-        std::fs::rename(seed.join("desktop"), reg.data_dir.join("desktop")).unwrap();
+        let db = crate::host_db::open(&root.path().join("host")).unwrap();
+        db.execute(
+            "UPDATE task_ledger SET project=? WHERE project=?",
+            rusqlite::params![
+                reg.data_dir.as_os_str().as_encoded_bytes(),
+                seed.as_os_str().as_encoded_bytes()
+            ],
+        )
+        .unwrap();
+        areal_engine::bind_task_host(&reg.data_dir, root.path());
         assert!(storage::available(&reg.data_dir.join("service.lock")).unwrap());
         assert!(storage::store_available(&reg.data_dir).unwrap());
         storage::validate_service_directory(&service, &service.identity.service_id).unwrap();
-        assert!(reg.data_dir.join("desktop/task-mode.json").is_file());
+        assert!(areal_engine::has_task_catalog(&reg.data_dir).unwrap());
         let launch = host
             .home
             .join("host/launch")
@@ -662,10 +670,11 @@ pub(super) mod tests {
             "blocked",
             "{result:?}"
         );
-        let rows = storage::json_records(&host.home.join("host/operations"), false).unwrap();
+        let rows = crate::records::list(&host.home.join("host/operations")).unwrap();
         assert!(
             rows.iter().any(
-                |path| storage::read::<Operation>(path).unwrap().evidence["origin"] == "schedule"
+                |path| crate::records::read::<Operation>(path).unwrap().evidence["origin"]
+                    == "schedule"
             ),
             "{result:?}"
         );
@@ -676,8 +685,8 @@ pub(super) mod tests {
         let directory = tempfile::tempdir().unwrap();
         let host = fixture(directory.path());
         let request = host.schedules.request("project").unwrap();
-        storage::write(&wire::operation_path(&host.home,&request),&Operation {digest:"fixture".into(),receipt:json!({"requestId":request,"projectId":"project","method":"project.ensure","state":"admissionUnknown"}),evidence:Value::Null}).unwrap();
-        let before = std::fs::read(wire::operation_path(&host.home, &request)).unwrap();
+        crate::records::write(&wire::operation_path(&host.home,&request),&Operation {digest:"fixture".into(),receipt:json!({"requestId":request,"projectId":"project","method":"project.ensure","state":"admissionUnknown"}),evidence:Value::Null}).unwrap();
+        let before = crate::records::fixture::read(&wire::operation_path(&host.home, &request));
         let error = activate(&host, "project").await.unwrap_err();
         assert_eq!(
             error.downcast_ref::<wire::Error>().unwrap().code,
@@ -691,13 +700,13 @@ pub(super) mod tests {
             request
         );
         assert_eq!(
-            std::fs::read(wire::operation_path(&host.home, &request)).unwrap(),
+            crate::records::fixture::read(&wire::operation_path(&host.home, &request)),
             before
         );
         assert_eq!(
-            std::fs::read_dir(host.home.join("host/operations"))
+            crate::records::list(&host.home.join("host/operations"))
                 .unwrap()
-                .count(),
+                .len(),
             1
         );
     }
