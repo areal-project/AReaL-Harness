@@ -199,7 +199,7 @@ impl Session {
         let bytes = crate::server::conversation_media::read_sized(
             &service,
             &reference.thread_id,
-            &media.uri,
+            media.uri,
             Some(media.size),
             &guard,
         )

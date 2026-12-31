@@ -3179,8 +3179,19 @@ impl Host {
     }
     async fn ensure(&self, input: Ensure) -> Result<Value> {
         let id = input.project_id.clone();
+        let explicit = input.launch_inputs.is_some();
         let result = self.ensure_cause(input, false).await?;
+        // A CLI launch may share a GUI registration without owning its schedule
+        // configuration. Only wait for preparation if the scheduler can attach.
+        let unprepared_gui = explicit
+            && self.slots.borrow().get(&id).is_some_and(|slot| {
+                matches!(slot.registration.source, crate::ProjectSource::Gui { .. })
+            })
+            && schedule_connection::inputs(self, &id)?
+                .schedule_preparation
+                .is_none();
         if let Some(generation) = result["service"]["generation"].as_str()
+            && !unprepared_gui
             && !self.schedules.suppressed(&id)
             && !self.schedules.import_blocked(&id)
         {
@@ -4321,7 +4332,7 @@ impl Host {
             record.receipt["state"] = json!(ReceiptState::Blocked);
             record.receipt["error"] = json!({
                 "code":"activationInterrupted",
-                "message":"launcher failed before service publication; child cleanup is confirmed"
+                "message":"Engine failed before project publication; cleanup is confirmed"
             });
             self.save(&input.request_id, &record.digest, &record.receipt)?;
         }

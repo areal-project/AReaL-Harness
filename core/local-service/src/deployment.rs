@@ -361,15 +361,25 @@ impl Args {
         }
         // Declare the deployment contract for thread permission selection while
         // dormant. Client checks isolation in the real handshake before any RPC.
+        let sandbox = match self.sandbox_profile.as_str() {
+            "full-access" => "fullAccess",
+            "outer-container-perf" => "outerContainerPerfV1",
+            _ if cfg!(target_os = "linux") => "runtimeBubblewrapPathV1",
+            _ => "runtimeSeatbeltPathV1",
+        };
         let capabilities = json!({
             "restrictedScopeIsolation":true,
+            "filesystem":{
+                "writeSerialization":if self.allow_concurrent_writes { "filePaths" } else { "conflictingPaths" },
+                "symlinks":"reject","search":"scopedNativeV1","artifactDelivery":true
+            },
             "methods":["fs.execute","scope.check","process.startQueued","process.write","process.resize","process.closeStdin"],
             "scopeSource":true,"runtimeImageViewsV1":true,"processReadPathPrecheck":true,
             "processLimits":{"wallTimeMs":self.command_timeout_ms.max(self.desktop_process_timeout_ms.unwrap_or(0)),"outputBytes":self.command_output_bytes,"maxProcesses":self.runtime_max_processes},
             "fullAccess":full,"rootNetwork":if self.allow_network{"inherit"}else{"deny"},
             "builtinTools":{"searchFiles":{"path":helper,"version":1}},
             "processInput":{"stdin":true,"tty":true,"resize":true,"closeStdin":true,"maxBytes":65536},
-            "sandbox":self.sandbox_profile,"readOnlyPaths":self.read_only_path
+            "sandbox":sandbox,"readOnlyPaths":self.read_only_path
         });
         server.client = Some(areal_runtime_client::Client::deferred(
             command,

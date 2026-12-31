@@ -435,12 +435,25 @@ subprocess.Popen(argv, pass_fds=fds, start_new_session=True)"#,
                                     client.close_attached().await?;
                                     return Err(unavailable("Runtime identity mismatch"));
                                 }
-                                if expected.capabilities["restrictedScopeIsolation"] == true
-                                    && client.info.capabilities["restrictedScopeIsolation"] != true
+                                let required = &expected.capabilities;
+                                let actual = &client.info.capabilities;
+                                if [
+                                    "restrictedScopeIsolation",
+                                    "sandbox",
+                                    "fullAccess",
+                                    "rootNetwork",
+                                ]
+                                .iter()
+                                .any(|key| required[*key] != actual[*key])
+                                    || required["filesystem"].as_object().is_some_and(|fields| {
+                                        fields.iter().any(|(name, value)| {
+                                            actual["filesystem"][name] != *value
+                                        })
+                                    })
                                 {
                                     client.close_attached().await?;
                                     return Err(unavailable(
-                                        "Runtime cannot isolate restricted scopes",
+                                        "Runtime deployment capabilities do not match",
                                     ));
                                 }
                                 let _ = active.set(client.clone());
