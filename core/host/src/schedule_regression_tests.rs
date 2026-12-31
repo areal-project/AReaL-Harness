@@ -98,8 +98,8 @@ fn rejected_create_receipt_and_clock_isolation() -> Result<()> {
         );
         let initial = s.demand()?.0;
         let v = json!({"threadId":"thread","goalId":"goal"});
-        attach_session(&mut s, &attempt, &v)?;
-        attach_session(&mut s, &attempt, &v)?;
+        s.attach_session(&attempt, &v)?;
+        s.attach_session(&attempt, &v)?;
         assert_eq!(s.demand()?.0, initial + 1);
         s.db.execute(
             "UPDATE scheduled_tasks SET schedule_json='{}',next_run_at_s=1 WHERE task_id=?",

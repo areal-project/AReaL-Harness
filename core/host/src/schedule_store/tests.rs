@@ -431,3 +431,91 @@ fn v1_and_agent_rights_are_checked_against_the_stored_task() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn observe_settles_one_report_and_requires_explicit_reopen() -> Result<()> {
+    for kind in ["no_change", "progress", "completed"] {
+        let (_dir, mut s) = setup()?;
+        s.db.execute("UPDATE scheduled_tasks SET postback_thread_id='source',delivery_mode='new_thread',bound_thread_id=NULL",[])?;
+        let run = s.claim("t", 10000, 10)?.unwrap();
+        let a = s.dispatch(&run, 10001)?.unwrap();
+        let edit = Change::Edit {
+            title: "title",
+            objective: "other",
+            model: None,
+            schedule: None,
+        };
+        assert_eq!(
+            s.write(&scope(), "t", "change", 1, edit, 10002)?["error"],
+            "activeRunExists"
+        );
+        let reply = json!({"threadId":"check","goalId":"goal","report":{"outcome":kind,"summary":"changed","next_state":{"offset":2}}});
+        s.attach_session(&a, &reply)?;
+        s.attach_session(&a,&json!({"threadId":"check","report":{"outcome":"progress","summary":"ignored","next_state":null}}))?;
+        let done = Observation::Completed(&GoalUsage::default());
+        s.observe(&a, done, 10003)?;
+        assert!(
+            s.observe(&a, Observation::Completed(&GoalUsage::default()), 10004)
+                .is_err()
+        );
+        assert_eq!(
+            number(
+                &s,
+                "SELECT json_extract(tracking_state_json,'$.offset') FROM scheduled_tasks"
+            ),
+            2
+        );
+        assert_eq!(
+            number(&s, "SELECT progress_seq FROM scheduled_tasks"),
+            i64::from(kind != "no_change")
+        );
+        assert_eq!(
+            number(&s, "SELECT count(*) FROM schedule_postbacks"),
+            i64::from(kind != "no_change")
+        );
+        if kind == "no_change" {
+            assert_eq!(
+                number(&s, "SELECT eligible_after_ms FROM cleanup_refs"),
+                10003
+            );
+            continue;
+        }
+        assert_eq!(
+            s.admit_postbacks("other", "source", "user", 10004)?["postbacks"],
+            json!([])
+        );
+        assert_eq!(
+            s.admit_postbacks("reg", "source", "user", 10004)?["postbacks"][0]["summary"],
+            "changed"
+        );
+        assert_eq!(
+            s.admit_postbacks("reg", "source", "later", 10005)?["postbacks"],
+            json!([])
+        );
+        if kind == "completed" {
+            assert_eq!(
+                number(
+                    &s,
+                    "SELECT paused AND next_run_at_s IS NULL FROM scheduled_tasks"
+                ),
+                1
+            );
+            for change in [Change::Pause(false), Change::RunNow] {
+                assert_eq!(
+                    s.write(&scope(), "t", &Uuid::new_v4().to_string(), 2, change, 10006)?["error"],
+                    "completed"
+                );
+            }
+            s.write_as(
+                (&scope(), Caller::Agent),
+                "t",
+                "reopen",
+                2,
+                Change::Reopen,
+                30000,
+            )?;
+            assert_eq!(number(&s, "SELECT next_run_at_s FROM scheduled_tasks"), 40);
+        }
+    }
+    Ok(())
+}
