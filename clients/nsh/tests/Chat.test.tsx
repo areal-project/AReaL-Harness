@@ -51,34 +51,17 @@ test("find navigates loaded UTF-16 hits across recycled rows", async () => {
   expect(app.count("id:chat.match")).toBe(0);
 });
 
-test("ledger failure prevents dispatch and delayed persistence cannot clear new text", async () => {
+test("no submission storage is needed and a late receipt cannot clear new text", async () => {
   const adapter = createDeterministicTestAdapter();
-  let failed = true,
-    writes = 0,
-    cleared = false;
-  const workflow = new ExistingThreadWorkflow(adapter, "p", "t", undefined, {
-    loadLedger: () => null,
-    loadDraft: () => null,
-    saveDraft: () => {},
-    async saveLedger() {
-      if (failed) throw Error("disk");
-      if (++writes === 2) workflow.noteDraftEdited();
-    },
-  });
+  let cleared = false;
+  const workflow = new ExistingThreadWorkflow(adapter, "p", "t");
   await workflow.open(() => {});
-  const send = () =>
-    workflow.submit(
-      crypto.randomUUID(),
-      "draft",
-      () => {
-        cleared = true;
-      },
-      () => {},
-    );
-  await send().catch(() => {});
-  expect(adapter.sendCount()).toBe(0);
-  failed = false;
+  const id = crypto.randomUUID();
+  const send = () => workflow.submit(id, "draft", () => { cleared = true; }, () => {});
+  const first = send();
+  workflow.noteDraftEdited();
   await send();
+  await first;
   expect(adapter.sendCount()).toBe(1);
   expect(cleared).toBe(false);
   workflow.dispose();

@@ -35,8 +35,7 @@ let drop = false;
 let draft: ThreadDraftPayload | null = null;
 let originalDraft = "";
 const store: ThreadPersistenceStore = {
-  loadLedger: () => null,
-  saveLedger: () => {},
+  submissions: new Map(),
   loadDraft: () => draft,
   saveDraft: (_, __, value) => {
     draft = value;
