@@ -1,5 +1,5 @@
 import { DecisionController, failure, type LoadState } from "./decisions";
-import { SessionBridge } from "../../shared/sessionStateRuntime";
+import { SessionProjection } from "../../../client-ts/src/session/projection.ts";
 import type {
   ChatHostAdapter,
   SessionActions,
@@ -68,10 +68,10 @@ type Snapshot = {
 
 /**
  * 已有 Thread 的发送与恢复 Workflow：
- * 所有代际校验、增量补丁合并、UNKNOWN 不重发和草稿修订号保护全部委托给纯 Rust `SessionBridge`。
+ * 所有代际校验、增量补丁合并、UNKNOWN 不重发和草稿修订号保护全部委托给共享 `SessionProjection`。
  */
 export class ExistingThreadWorkflow {
-  readonly bridge: SessionBridge;
+  readonly bridge: SessionProjection;
   private readonly adapter: ChatHostAdapter;
   private readonly projectId: string;
   private readonly threadId: string;
@@ -112,13 +112,13 @@ export class ExistingThreadWorkflow {
     adapter: ChatHostAdapter,
     projectId: string,
     threadId: string,
-    bridge?: SessionBridge,
+    bridge?: SessionProjection,
     store?: ThreadPersistenceStore,
   ) {
     this.adapter = adapter;
     this.projectId = projectId;
     this.threadId = threadId;
-    this.bridge = bridge ?? new SessionBridge();
+    this.bridge = bridge ?? new SessionProjection();
     this.store = store;
   }
 
@@ -286,7 +286,7 @@ export class ExistingThreadWorkflow {
     }[] = [];
     for (const { item, sourceTurnId } of page.data) {
       if (item.type !== "historyDeferred") continue;
-      // 翻页可能与已装载的轮次重叠，Rust 去重时不会替换已有正文。
+      // 翻页可能与已装载的轮次重叠，分页去重时不会替换已有正文。
       const existing = this.projection?.rows.get("t:" + sourceTurnId) as TimelineTurn | undefined;
       if (existing?.items.some((e) => e.id === item.id)) continue;
       let part = item.cursor,
@@ -721,7 +721,7 @@ export class ExistingThreadWorkflow {
     }
   }
 
-  /** 仅用于对比压测台：经真实 Rust `SessionBridge.installSession` 灌入合成历史并计量耗时。 */
+  /** 仅用于对比压测台：经共享 `SessionProjection.installSession` 灌入合成历史并计量耗时。 */
   installSyntheticBenchmark(
     turns: TimelineTurn[],
     onChange: (snapshot: ReadingSnapshot) => void,
@@ -758,7 +758,7 @@ export class ExistingThreadWorkflow {
     return { turnCount: turns.length, installMs };
   }
 
-  /** 仅用于对比压测台：经真实 Rust `SessionBridge.applyEvent` 推送一条流式增量或新轮次补丁。 */
+  /** 仅用于对比压测台：经共享 `SessionProjection.applyEvent` 推送一条流式增量或新轮次补丁。 */
   applySyntheticPatch(
     patch: Record<string, unknown>,
     onChange?: (snapshot: ReadingSnapshot) => void,

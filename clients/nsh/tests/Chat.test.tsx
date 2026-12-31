@@ -4,7 +4,8 @@ import commitVectors from "./client-commit-contract-vectors.json";
 import { commitBatch, type Projection } from "../features/chat/commits";
 
 import { expect, open, test } from "nsh/test";
-import { SessionBridge } from "areal-nsh-native";
+import { SessionProjection } from "../../client-ts/src/session/projection.ts";
+import { sendReceipt } from "../../client-ts/src/session/receipts.ts";
 import { createDeterministicTestAdapter, createOrdinaryHostWsAdapter } from "../transports/localHostTransport";
 import { ExistingThreadWorkflow } from "../features/chat/workflows";
 import { formatBrowserElementChipLabel } from "../features/chat/ChatFeature";
@@ -84,23 +85,15 @@ test("ledger failure prevents dispatch and delayed persistence cannot clear new 
 });
 
 test("queue acceptance remains distinct from turn admission", () => {
-  const bridge = new SessionBridge();
-  const result = JSON.parse(
-    bridge.sendReceipt(
-      "host",
-      "p",
-      "t",
-      "request",
-      JSON.stringify({
-        admissionState: "accepted",
-        submissionUnknown: false,
-        method: "session.send",
-        commandId: "request",
-        target: { threadId: "t" },
-        receipt: { queueItemId: "queue" },
-      }),
-    ),
-  );
+  const result = sendReceipt("p", "t", "request", {
+    admissionState: "accepted",
+    submissionUnknown: false,
+    method: "session.send",
+    commandId: "request",
+    target: { threadId: "t" },
+    receipt: { queueItemId: "queue" },
+  });
+  if (result.outcome !== "accepted") throw Error("Missing admission");
   expect(result.outcome).toBe("accepted");
   expect(result.queueItemId).toBe("queue");
 });
@@ -305,7 +298,7 @@ test("Host user content is visible and indexed even without a top-level text fie
 });
 
 test("shared commit vectors round-trip the native queue and TS batch consumer", () => {
-  const bridge = new SessionBridge();
+  const bridge = new SessionProjection();
   bridge.installSession(
     JSON.stringify(historyVectors.identity),
     '{"kind":"live"}',

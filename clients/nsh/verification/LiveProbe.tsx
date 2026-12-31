@@ -1,3 +1,4 @@
+import { ShellProjection } from "../../client-ts/src/session/navigation.ts";
 import { SessionBridge } from "areal-nsh-native";
 import { mount, signal, Text } from "nsh";
 import { Window } from "nsh/desktop";
@@ -6,7 +7,7 @@ import { ExistingThreadWorkflow } from "../features/chat/workflows";
 import { createOrdinaryHostWsAdapter } from "../transports/localHostTransport";
 
 async function verify() {
-  const bridge = new SessionBridge();
+  const bridge = new ShellProjection();
   const commandId = crypto.randomUUID();
   let sends = 0,
     checks = 0,
@@ -22,7 +23,7 @@ async function verify() {
     if (projected && dropped && shellUpdated) cut?.();
   };
   const adapter = createOrdinaryHostWsAdapter(
-    () => JSON.parse(bridge.readLocalHostTicket()),
+    () => JSON.parse(new SessionBridge().readLocalHostTicket()),
     async (url, options) => {
       const ws = await connect(url, options);
       if (++connections === 1)
@@ -111,7 +112,7 @@ async function verify() {
     adapter.onSessionEvent((event) => {
       leaked ||= Object.values(JSON.parse(event).identity).includes("foreign");
     });
-    const workflow = new ExistingThreadWorkflow(adapter, projectId, threadId, bridge);
+    const workflow = new ExistingThreadWorkflow(adapter, projectId, threadId);
     const snapshot = await workflow.open((next) => {
       if (
         append &&
