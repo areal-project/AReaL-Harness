@@ -310,7 +310,11 @@ mod tests {
             assert!(history.task.schedule_v2.is_some());
         }
         for version in 1..=4 {
-            fs::write(&file, serde_json::to_vec(&json!({"version":version}))?)?;
+            ledger::db::put(
+                &root,
+                "head",
+                &serde_json::to_vec(&json!({"version":version}))?,
+            )?;
             let before = disk(&root);
             assert!(matches!(
                 export(&root, &workspace)?,

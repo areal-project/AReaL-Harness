@@ -8,7 +8,7 @@ async fn pinned_lookup_avoids_a_second_cold_read_and_tracks_only_published_archi
         root: dir.path().into(),
         ..Default::default()
     };
-    std::fs::create_dir_all(dir.path().join("desktop/task-ledger"))?;
+
     let goal = "standalone-goal";
     let key = binding_key("goal", goal);
     let bucket_id = bucket(&key);
@@ -24,15 +24,18 @@ async fn pinned_lookup_avoids_a_second_cold_read_and_tracks_only_published_archi
             segment: "unused".into(),
         },
     )])?;
-    let leaf = snapshot.leaf_path(&head.digest)?;
+    let leaf = head.digest.clone();
     snapshot.catalog.bindings.insert(bucket_id, head);
     let ledger = Mutex::new(snapshot);
 
     let pins = pin_bindings(&ledger, goal, Some("run-check")).await?;
     let second = pin_bindings(&ledger, goal, None).await?;
     let state = ledger.lock().await;
-    let hidden = dir.path().join("held-leaf");
-    std::fs::rename(&leaf, &hidden)?;
+    let conn = db::connection(dir.path(), true)?.unwrap();
+    conn.execute(
+        "UPDATE task_ledger SET digest='held' WHERE digest=?",
+        [&leaf],
+    )?;
     drop(pins);
     assert!(state.cold_run(Some(goal), None)?.is_none());
     drop(second);
@@ -40,7 +43,10 @@ async fn pinned_lookup_avoids_a_second_cold_read_and_tracks_only_published_archi
         state.cold_run(Some(goal), None),
         Err(Error::Storage(_))
     ));
-    std::fs::rename(&hidden, &leaf)?;
+    conn.execute(
+        "UPDATE task_ledger SET digest=? WHERE digest='held'",
+        [&leaf],
+    )?;
     drop(state);
 
     let pins = pin_bindings(&ledger, goal, Some("run-check")).await?;
@@ -76,7 +82,9 @@ async fn pinned_lookup_avoids_a_second_cold_read_and_tracks_only_published_archi
         .history
         .as_ref()
         .unwrap();
-    std::fs::remove_file(state.leaf_path(history)?)?;
+    db::connection(&state.root, true)?
+        .unwrap()
+        .execute("DELETE FROM task_ledger WHERE digest=?", [history])?;
     drop(state);
     assert!(matches!(
         pin_bindings(&ledger, goal, None).await,

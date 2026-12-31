@@ -83,8 +83,8 @@ pub(crate) fn get(root: &Path, digest: &str, limit: usize) -> Result<Option<Vec<
     let Some(db) = connection(root, false)? else {
         return Ok(None);
     };
-    let data=db.query_row("SELECT length(payload), CASE WHEN length(payload)<=?3 THEN payload END FROM task_ledger WHERE project=?1 AND digest=?2",params![root.as_os_str().as_bytes(),digest,limit],|r|r.get::<_,Option<Vec<u8>>>(1)).optional()?;
-    data.map(|bytes| bytes.context("task ledger exceeds read limit"))
+    let data=db.query_row("SELECT length(payload), CASE WHEN length(payload)<=?3 THEN payload END FROM task_ledger WHERE project=?1 AND digest=?2",params![root.as_os_str().as_bytes(),digest,limit as i64],|r|r.get::<_,Option<Vec<u8>>>(1)).optional()?;
+    data.map(|bytes| bytes.context("task ledger leaf exceeds read limit"))
         .transpose()
 }
 pub(crate) fn size(root: &Path, digest: &str) -> Result<usize> {
@@ -92,8 +92,8 @@ pub(crate) fn size(root: &Path, digest: &str) -> Result<usize> {
     Ok(db.query_row(
         "SELECT length(payload) FROM task_ledger WHERE project=? AND digest=?",
         params![root.as_os_str().as_bytes(), digest],
-        |r| r.get(0),
-    )?)
+        |r| r.get::<_, i64>(0),
+    )? as usize)
 }
 pub(crate) fn put(root: &Path, digest: &str, bytes: &[u8]) -> Result<()> {
     let db = connection(root, true)?.unwrap();

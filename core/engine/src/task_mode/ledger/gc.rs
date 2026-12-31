@@ -103,8 +103,8 @@ impl Snapshot {
                 "SELECT digest,length(payload) FROM task_ledger WHERE project=? AND created<?",
             )?;
             let rows = stmt
-                .query_map(rusqlite::params![project, cutoff], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?))
+                .query_map(rusqlite::params![project, cutoff as i64], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             for (name, size) in rows {
@@ -114,7 +114,7 @@ impl Snapshot {
                         rusqlite::params![project, name],
                     )?;
                     reclaimed.files += 1;
-                    reclaimed.bytes += size;
+                    reclaimed.bytes += size as u64;
                 }
             }
         }
