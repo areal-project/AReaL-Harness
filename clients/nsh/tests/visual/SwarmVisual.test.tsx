@@ -95,6 +95,9 @@ for (const colorScheme of ["light", "dark"] as const) {
         await app.waitFor("id:composer.input");
         await app.type("id:composer.input", "/swarm Check both routes");
         await app.press("id:composer.send");
+        await app.waitFor("id:swarm.overview");
+        expect(app.count("id:swarm.entry")).toBe(0);
+        await app.press("id:swarm.collapse");
         await app.waitFor("id:swarm.entry");
         expect(app.count("id:swarm.entry") + app.count("id:swarm.strip")).toBe(1);
         expect(app.count("id:swarm.strip")).toBe(0);

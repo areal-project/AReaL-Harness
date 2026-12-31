@@ -1,6 +1,7 @@
 import { mount, Storage } from "nsh";
 import { Window } from "nsh/desktop";
 import { AppShell } from "../../app-shell/AppShell";
+import { notify } from "../../ui-kit/Workbench";
 import { makeComposerCatalog } from "./composerFixtures";
 import { createProductionAdapter } from "./ProductionMatrixApp";
 import type { OpenSessionResult } from "../../features/chat/types";
@@ -90,8 +91,50 @@ const graphMessages: SwarmMessage[] = [
     ...(index === 3 && { ask: { status: "open", askId: "question", targetMemberId: to,
         kind: "clarification", summary: "Ship the patch?" } }),
 }));
+const REAL_MODEL_JSON_PLAN = JSON.stringify({
+    goal: {
+        title: "Parallel small-repo review",
+        line: "Review src/ and tests/ independently, collect Board findings, and summarize them for the user.",
+    },
+    tasks: {
+        "src-review": "Read-only review of src/; post findings to Board",
+        "tests-review": "Read-only review of tests/; post findings to Board",
+    },
+    threads: [
+        { id: "src", title: "Implementation", tasks: ["src-review"] },
+        { id: "tests", title: "Tests", tasks: ["tests-review"] },
+    ],
+});
+
 function prepare(scene: string | null) {
     if (scene === "no-post") postAllowed = false;
+    if (scene === "polish") {
+        snapshot.title = "Swarm";
+        snapshot.brief = "";
+        snapshot.plan = REAL_MODEL_JSON_PLAN;
+        snapshot.boardSeq = 2;
+        snapshot.openAsks = [];
+        snapshot.members = [
+            snapshot.members[0],
+            {
+                ...reader,
+                memberId: "src-review",
+                role: "Review implementation under src/ only",
+                state: "waiting",
+                effectiveModel: { providerId: "app_88e7de55481e4c378ca7c1b4627491fb", modelId: "gpt-6.1-terra" },
+                desiredModel: undefined,
+            },
+            {
+                ...reader,
+                memberId: "tests-review",
+                role: "Review tests and coverage",
+                state: "waiting",
+                target: { ...reader.target, threadId: "thread-tests-review" },
+                effectiveModel: { providerId: "app_88e7de55481e4c378ca7c1b4627491fb", modelId: "gpt-6.1-terra" },
+                desiredModel: undefined,
+            },
+        ];
+    }
     if (scene === "ready") {
         snapshot.members[0].state = "waiting";
         snapshot.openAsks = [];
@@ -143,9 +186,89 @@ let staleOpens = 0;
 host.liveServiceGeneration = () => "svc-1";
 host.refreshShell = async () => {};
 host.openThread = async (...args) => {
-    if (args[1] === "thread-new-swarm" && await scenario === "stale" && staleOpens++ === 0)
+    const activeScene = await scenario;
+    if (args[1] === "thread-new-swarm" && activeScene === "stale" && staleOpens++ === 0)
         throw Object.assign(Error("Project serviceGeneration mismatch"), { code: "STALE_SERVICE_GENERATION" });
     const result = await open(...args);
+    if (activeScene === "non-swarm-wake" && args[1] === "thread-chrome") {
+        const thread = result.snapshot.thread as { turns: unknown[] };
+        thread.turns = [
+            {
+                id: "turn-non-swarm-1",
+                status: "completed",
+                items: [
+                    {
+                        id: "u-human-wake-text",
+                        type: "userMessage",
+                        text: "Read the Swarm board for updates.",
+                    },
+                    {
+                        id: "a-human-wake-reply",
+                        type: "agentMessage",
+                        text: "This is an ordinary non-Swarm thread.",
+                    },
+                ],
+            },
+        ];
+    }
+    if (activeScene === "polish" && args[1] === "thread-chrome") {
+        const thread = result.snapshot.thread as { turns: unknown[] };
+        thread.turns = [
+            {
+                id: "turn-swarm-1",
+                status: "completed",
+                items: [
+                    {
+                        id: "u-swarm-brief",
+                        type: "userMessage",
+                        text: "Review this small repo in parallel: use swarm_manage to spawn two read-only workers (one for src/, one for tests/), have them post findings to the Board, then summarize both findings for me.",
+                    },
+                    {
+                        id: "a-swarm-spawn",
+                        type: "agentMessage",
+                        text: "I launched two read-only workers (`src-review` and `tests-review`) and armed a completion wait on the Swarm board.",
+                    },
+                ],
+            },
+            {
+                id: "turn-swarm-wake",
+                status: "completed",
+                items: [
+                    {
+                        id: "u-swarm-wake",
+                        type: "userMessage",
+                        text: "Swarm all_done. Read board through sequence 2 and check the team state.",
+                    },
+                    {
+                        id: "a-swarm-summary",
+                        type: "agentMessage",
+                        text: [
+                            "### Summary of Parallel Findings",
+                            "",
+                            "- **`src/`**: `clamp` and `average` handle standard bounds cleanly, while the `.env` parser lacks quote handling and inline comment stripping.",
+                            "- **`tests/`**: `math.test.ts` covers basic assertions, leaving parser edge cases untested.",
+                        ].join("\n"),
+                    },
+                ],
+            },
+            {
+                id: "turn-swarm-human",
+                status: "completed",
+                items: [
+                    {
+                        id: "u-swarm-human-mention",
+                        type: "userMessage",
+                        text: "Swarm all_done",
+                    },
+                    {
+                        id: "a-swarm-human-reply",
+                        type: "agentMessage",
+                        text: "Yes, both workers finished cleanly and posted their findings to the Board.",
+                    },
+                ],
+            },
+        ];
+    }
     live = result.identity;
     if (live.threadId === "thread-review") releaseRead?.();
     return result;
@@ -162,6 +285,48 @@ host.command = async <T,>(method: string, params: Record<string, unknown> = {}) 
     target.threadId = threadId;
     return { commandId: params.commandId, method, threadId, admissionState: "accepted",
         target: { projectId: params.projectId, requestId: params.commandId }, submissionUnknown: false } as T;
+};
+const baseSendTurn = host.sendTurn;
+host.sendTurn = async (request) => {
+    if (request.text === "Trigger swarm updates") {
+        push({
+            event: "swarm.member.stateChanged",
+            subscriptionId: "test",
+            hostGeneration: "gen-prod-1",
+            swarmId: "audit",
+            eventSeq: ++eventSeq,
+            ...snapshot.members[0],
+            state: "waiting",
+        });
+        push({
+            event: "swarm.board.posted",
+            subscriptionId: "test",
+            hostGeneration: "gen-prod-1",
+            swarmId: "audit",
+            eventSeq: ++eventSeq,
+            boardSeq: 2,
+            message: {
+                senderKind: "member",
+                senderId: "reader",
+                boardSeq: 2,
+                topic: "api",
+                text: "All checks completed.",
+                createdAtMs: 2,
+            },
+        });
+        push({
+            event: "swarm.updated",
+            subscriptionId: "test",
+            hostGeneration: "gen-prod-1",
+            swarmId: "audit",
+            eventSeq: ++eventSeq,
+            status: "open",
+            metaRevision: 3,
+            plan: "All checks completed.",
+            openAsks: [],
+        });
+    }
+    return baseSendTurn(request);
 };
 host.composerSend = async (identity, commandId, params) => {
     if (!opened || identity.threadId !== target.threadId || params.text !== "Check both routes")
@@ -195,6 +360,9 @@ const transport: SwarmTransport = {
                 return snapshot as Result<M>;
             case "swarm.subscribe":
                 prepare(scene);
+                if (scene === "polish") {
+                    queueMicrotask(() => notify("Reply completed · Open task for details"));
+                }
                 return {
                     subscriptionId: "test",
                     hostGeneration: "gen-prod-1",
@@ -281,6 +449,23 @@ const transport: SwarmTransport = {
                     truncated: true,
                     diff: "diff --git a/note.txt b/note.txt\n--- a/note.txt\n+++ b/note.txt\n@@ -1 +1 @@\n-before\n+after\n",
                 } as Result<M>;
+            case "swarm.update": {
+                if ("plan" in params && typeof params.plan === "string") {
+                    snapshot.plan = params.plan;
+                }
+                snapshot.metaRevision += 1;
+                push({
+                    event: "swarm.updated",
+                    subscriptionId: "test",
+                    hostGeneration: "gen-prod-1",
+                    swarmId: "audit",
+                    eventSeq: ++eventSeq,
+                    status: snapshot.status,
+                    metaRevision: snapshot.metaRevision,
+                    plan: snapshot.plan,
+                });
+                return snapshot as Result<M>;
+            }
             case "swarm.unsubscribe":
                 return { closed: true } as Result<M>;
             default:

@@ -804,7 +804,27 @@ export function AppShell(props: AppShellProps) {
 
   const swarm = createDesktopSwarm(active, target => select(target), message => notify(message));
   const swarmVisible = () => inspectorOpen() && inspectorMode() === "swarm";
-  const expandSwarm = () => { inspectorMode.set("swarm"); inspectorOpen.set(true); };
+  const autoOpenedSwarms = new Set<string>();
+  const swarmLaunchKey = (snap?: { swarmId: string; swarmGeneration: number }) =>
+    snap ? `${snap.swarmId}:${snap.swarmGeneration}` : undefined;
+  const markSwarmHandled = (snap = swarm.current()) => {
+    const key = swarmLaunchKey(snap);
+    if (key) autoOpenedSwarms.add(key);
+  };
+  const expandSwarm = () => {
+    markSwarmHandled();
+    inspectorMode.set("swarm");
+    inspectorOpen.set(true);
+  };
+  const revealNewSwarm = (snap = swarm.current()) => {
+    if (!snap || snap.status !== "open") return false;
+    const key = swarmLaunchKey(snap);
+    if (!key || autoOpenedSwarms.has(key)) return false;
+    autoOpenedSwarms.add(key);
+    inspectorMode.set("swarm");
+    inspectorOpen.set(true);
+    return true;
+  };
   const knownThread = (target: Target) => !!locate(groups(), target) || !!swarm.member(target);
   cleanup(swarm.stop);
   const select = async (target: Target, beforeSelect?: () => boolean): Promise<void> => {
@@ -1879,7 +1899,18 @@ export function AppShell(props: AppShellProps) {
 
   const swarmAvailable = () => Boolean(swarm.api() && threadVisible());
 
+  // 首次在新创建或刚启动的 Swarm 上自动展开右侧 Swarm 面板一次；用户手动收起后绝不再强行弹回。
+  effect(() => {
+    if (surfaceOwner() !== "chat" || draftTarget() || !swarmAvailable()) return;
+    const snap = swarm.current();
+    if (!snap || snap.status !== "open" || swarm.resumed()) return;
+    untracked(() => {
+      revealNewSwarm(snap);
+    });
+  });
+
   const closeWorkbench = () => {
+    markSwarmHandled();
     inspectorOpen.set(false);
     inspectorExpanded.set(false);
   };
@@ -2220,6 +2251,25 @@ export function AppShell(props: AppShellProps) {
   });
 
   const swarmPatchVisible = () => swarmVisible() && swarm.wide();
+  const inspectorVisible = () =>
+    inspectorOpen() &&
+    surfaceOwner() === "chat" &&
+    !draftTarget() &&
+    (!swarmVisible() || swarmAvailable());
+  const inspectorMeasuredWidth = signal<number | undefined>(undefined);
+  effect(() => {
+    inspectorMode();
+    inspectorExpanded();
+    swarmPatchVisible();
+    inspectorVisible();
+    untracked(() => inspectorMeasuredWidth.set(undefined));
+  });
+  const noticeRightOffset = () => {
+    if (!inspectorVisible()) return tokens.spacing.lg;
+    const width =
+      inspectorMeasuredWidth() ?? Math.min(inspectorDefaultWidth(), inspectorMaxWidth());
+    return width + tokens.spacing.lg;
+  };
   const inspectorDefaultWidth = () =>
     computeRightWorkbenchDefaultWidth({
       mode: inspectorMode(),
@@ -3011,7 +3061,10 @@ export function AppShell(props: AppShellProps) {
                   if (!isCurrent()) return false;
                   if (disposed || draftTarget() !== currentDraft) return true;
                   if (navEpoch === currentDraft.navEpoch && surfaceOwner() === "chat") {
-                    if (revealSwarm) expandSwarm();
+                    if (revealSwarm) {
+                      const launched = swarm.state().snapshot;
+                      if (!revealNewSwarm(launched)) expandSwarm();
+                    }
                     if (locate(groups(), created)) {
                       // flush 期间仍可输入或入队。旧修订不能卸载编辑器，交给同一次创建重新移交。
                       await select(created, () => {
@@ -3103,6 +3156,9 @@ export function AppShell(props: AppShellProps) {
               swarm={swarm}
               swarmAvailable={swarmAvailable}
               expandSwarm={expandSwarm}
+              onSwarmLaunched={() => {
+                revealNewSwarm();
+              }}
               swarmVisible={swarmVisible}
               coldProject={host.deferred?.() ? {
                 logicalProjectId: activeGroup()?.project.logicalProjectId,
@@ -3486,7 +3542,12 @@ export function AppShell(props: AppShellProps) {
         }
         minSize={RIGHT_WORKBENCH_WIDTHS.min}
         maxSize={inspectorMaxWidth()}
-        visible={inspectorOpen() && surfaceOwner() === "chat" && !draftTarget() && (!swarmVisible() || swarmAvailable())}
+        visible={inspectorVisible()}
+        onResize={(event) => {
+          if (inspectorVisible()) {
+            inspectorMeasuredWidth.set(Math.max(RIGHT_WORKBENCH_WIDTHS.min, Math.round(event.size)));
+          }
+        }}
         style={
           props.demo
             ? {
@@ -3825,7 +3886,7 @@ export function AppShell(props: AppShellProps) {
   return (
     <View class="flex-1">
       {panelGroup}
-      <Notices topOffset={116} />
+      <Notices topOffset={116} rightOffset={noticeRightOffset} />
     </View>
   );
 }

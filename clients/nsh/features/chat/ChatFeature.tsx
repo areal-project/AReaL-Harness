@@ -150,6 +150,7 @@ export type ChatComposerHandle = {
 export type ChatFeatureProps = {
   swarm?: DesktopSwarm;
   expandSwarm?: () => void;
+  onSwarmLaunched?: () => void;
   swarmVisible?: () => boolean;
   swarmAvailable?: () => boolean;
   adapter: ChatHostAdapter;
@@ -2027,6 +2028,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         if (!text) {
           props.expandSwarm?.();
         } else {
+          props.onSwarmLaunched?.();
           const turn = runningTurn();
           await current.send(cfg.revision, {
             text: messageText, attachments: filesToSend, draftRevision: draftRev,
