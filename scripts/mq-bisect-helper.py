@@ -50,7 +50,6 @@ SOLO_CORE_PREFIX_RULES: tuple[tuple[str, str], ...] = (
     (".githooks/", "touches-githooks"),
     ("services/", "touches-shared-service"),
     ("upstream/", "touches-upstream"),
-    ("clients/client-core/", "touches-shared-native-client"),
     ("clients/client-transport/", "touches-shared-native-client"),
     ("clients/cli/", "touches-shared-native-client"),
     ("clients/tui/", "touches-shared-native-client"),

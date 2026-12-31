@@ -411,12 +411,12 @@ class PreReviewRoutingTests(unittest.TestCase):
         steps = pre_review.build_steps(
             ROOT,
             [
-                "clients/client-core/src/lib.rs",
+                "clients/client-transport/src/lib.rs",
                 "clients/nsh/ext/areal-nsh-native/src/lib.rs",
             ],
         )
         clippy = next(step for step in steps if step["id"] == "rust-clippy")
-        self.assertIn("areal-client-core", clippy["cmd"])
+        self.assertIn("areal-client-transport", clippy["cmd"])
         self.assertNotIn("areal-nsh-native", clippy["cmd"])
         self.assertIn("nsh-smoke", [step["id"] for step in steps])
 
