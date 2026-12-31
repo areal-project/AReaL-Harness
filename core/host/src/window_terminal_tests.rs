@@ -581,3 +581,125 @@ async fn check_native_windows(host: &Rc<Host>, core: &Core, id: &str, alias: &st
     .unwrap();
     registry.reconnect_grace_ms.set(None);
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "真实嵌入式 Engine，需 AREAL_RUNTIME_BIN 指向与 fs、reaper 同目录的 Runtime"]
+async fn embedded_window_terminal_start_write_output_and_settle() -> Result<()> {
+    Box::pin(tokio::task::LocalSet::new().run_until(exercise_embedded_terminal())).await
+}
+
+async fn exercise_embedded_terminal() -> Result<()> {
+    use base64::engine::general_purpose::STANDARD;
+    let mut f = Fixture::start().await;
+    let host = &f.host;
+    f.tasks
+        .spawn_local(crate::server::schedule_connection::run(host.clone()));
+    let exe = PathBuf::from(std::env::var("AREAL_RUNTIME_BIN")?);
+    let bin = exe.parent().unwrap();
+    for name in ["areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"] {
+        std::fs::copy(bin.join(name), host.bin.join(name))
+            .with_context(|| format!("missing {name}"))?;
+    }
+    // LaunchSpec 仍校验 CLI 指纹；不可执行的占位文件也能保证只通过 EnginePort 启动项目。
+    std::fs::write(host.bin.join("areal"), b"embedded")?;
+    let workspace = host.home.join("workspace");
+    for path in [
+        &workspace,
+        &host.home.join("host/projects"),
+        &host.home.join("workbench/native"),
+    ] {
+        storage::private_dir(path)?;
+    }
+    std::fs::write(
+        host.home.join("config.toml"),
+        r#"schema_version = 1
+[model]
+name = "fixture"
+[model.providers.default]
+protocol = "chat-completions"
+endpoint = "http://127.0.0.1:9"
+"#,
+    )?;
+    let source = host.registry.native_owner()?.unwrap();
+    host.gateway.workbench.restore_source(host)?;
+    let added = worktree_catalog::add_project(host, &source, json!({"root":workspace})).await?;
+    let project = added["projectId"].as_str().unwrap().to_owned();
+    crate::server::session_commands::ensure_project(host, &project)
+        .await
+        .context("activate embedded project")?;
+    let service = host.slots.borrow()[&project].service.clone().unwrap();
+    areal_local_service::engine(&service)?;
+    let inputs = crate::server::schedule_connection::inputs(host, &project)?;
+    assert!(inputs.options.allow_concurrent_writes);
+    let profile = crate::launch::remote_profile(&inputs)?.context("missing desktop profile")?;
+    let deployment: Value = storage::read(inputs.deployment_path.as_ref().unwrap())?;
+    assert!(
+        deployment["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == profile.id
+                && p["revision"] == profile.revision
+                && p["allowConnectionProcesses"] == true)
+    );
+    let created = areal_local_service::rpc(&service,"areal/thread/start",json!({
+            "requestId":uuid::Uuid::new_v4(),"cwd":workspace,"agentProfile":profile,"options":{"permissionPreset":"fullAccess"}
+    })).await?;
+    let thread = created["thread"]["id"].as_str().context("missing thread")?;
+    let (mut control, nonce) = v2_parent(host).await;
+    let target = json!({"ownerNonce":nonce,"clientInstanceId":uuid::Uuid::new_v4(),"windowEpoch":1,"projectId":project});
+    let mut socket = native_window(&mut control, host, target.clone()).await;
+    let command = |mut params: Value| {
+        let id = uuid::Uuid::new_v4();
+        params["requestId"] = json!(id);
+        params["guiOwned"] = json!(true);
+        params["projectId"] = json!(project);
+        params["threadId"] = json!(thread);
+        json!({"version":1,"method":"manage.command","id":id,"commandId":id,"params":params})
+    };
+    write(
+        &mut socket,
+        command(json!({"operation":"processStart","terminal":true,"tty":true})),
+    )
+    .await;
+    let start = read(&mut socket).await;
+    assert!(start["result"]["receipt"]["id"].is_string(), "{start}");
+    let id = &start["result"]["receipt"]["id"];
+    // 输入不包含期望输出，避免把 PTY 回显当成 shell 已执行。
+    write(&mut socket,command(json!({"operation":"processWrite","id":id,"dataBase64":STANDARD.encode("printf 'embedded-%s\\n' pty-ok\n")}))).await;
+    let written = read(&mut socket).await;
+    assert_eq!(written["result"]["receipt"]["accepted"], true, "{written}");
+    let mut params = json!({"operation":"processOutput","guiOwned":true,"threadId":thread,"projectId":project,"id":id,"maxBytes":32768,"waitMs":500});
+    let mut output = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            write(
+                &mut socket,
+                json!({"version":1,"id":"output","method":"manage.read","params":params}),
+            )
+            .await;
+            let page = read(&mut socket).await;
+            let result = &page["result"];
+            for chunk in result["chunks"].as_array().context("missing chunks")? {
+                output.extend(STANDARD.decode(chunk["dataBase64"].as_str().unwrap())?);
+            }
+            if String::from_utf8_lossy(&output).contains("embedded-pty-ok") {
+                break;
+            }
+            params["after"] = result["nextCursor"].clone();
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    let settled = v2_call(&mut control, host, "terminals.settle", target).await;
+    assert_eq!(settled["result"]["cleanupConfirmed"], true, "{settled}");
+    assert_eq!(settled["result"]["terminals"], 1);
+    areal_local_service::stop_with_generation(
+        &host.home,
+        &service.identity.service_id,
+        true,
+        &service.identity.generation,
+    )
+    .await?;
+    Ok(())
+}
