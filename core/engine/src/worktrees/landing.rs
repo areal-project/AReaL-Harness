@@ -82,6 +82,41 @@ async fn precheck(root: &Path, old: &str, head: &str, checked: bool) -> Result<&
     {
         return Ok("not_fast_forward");
     }
+    // read-tree's dry run skips ignored collisions on some Git versions.
+    // Refuse incoming additions over local files before merge writes ORIG_HEAD.
+    if checked {
+        let additions = git(
+            root,
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-renames",
+                "--name-only",
+                "--diff-filter=A",
+                "-z",
+                old,
+                head,
+                "--",
+            ],
+            false,
+        )
+        .await?;
+        for added in additions.split_terminator('\0') {
+            let mut path = root.to_path_buf();
+            for component in Path::new(added).components() {
+                ensure!(
+                    matches!(component, Component::Normal(_)),
+                    "invalid Git path"
+                );
+                path.push(component);
+                match path.symlink_metadata() {
+                    Ok(meta) if meta.is_dir() && path != root.join(added) => (),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                    _ => return Ok("would_overwrite"),
+                }
+            }
+        }
+    }
     if checked
         && git(
             root,
@@ -535,6 +570,54 @@ mod tests {
         assert_eq!(std::fs::read_to_string(root.join("tracked"))?, "ours");
         Ok(())
     }
+    #[tokio::test]
+    async fn push_exact_head_does_not_advance_local_target() -> Result<()> {
+        let (temp, root, tree, v) = fixture().await;
+        let remote = temp.path().join("origin.git");
+        let path = remote.to_str().unwrap();
+        git(&root, &["init", "--bare", path], false).await?;
+        git(&root, &["remote", "add", "origin", path], false).await?;
+        let old = oid(&root, "HEAD").await?;
+        let head = commit(&tree, "push").await?;
+        assert_eq!(
+            Engine::land_worktree(&root, &v, &head, "main", true, || Ok(())).await?,
+            "pushed_branch"
+        );
+        assert_eq!(oid(&remote, "refs/heads/main").await?, head);
+        assert_eq!(oid(&root, "HEAD").await?, old);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn dirty_and_ignored_collisions_preserve_contents_index_and_ref() -> Result<()> {
+        let (_temp, root, tree, v) = fixture().await;
+        let old = oid(&root, "HEAD").await?;
+        let index = git(&root, &["ls-files", "-s"], false).await?;
+        std::fs::write(tree.join("collision"), "incoming")?;
+        git(&tree, &["add", "-f", "collision"], false).await?;
+        let head = commit(&tree, "updated").await?;
+        std::fs::write(root.join("collision"), "local")?;
+        for ignored in [false, true] {
+            if ignored {
+                std::fs::write(root.join(".git/info/exclude"), "/collision\n")?;
+                assert!(clean(&root).await?);
+            }
+            let status = Engine::land_worktree(&root, &v, &head, "main", false, || Ok(())).await?;
+            assert_eq!(
+                status,
+                if ignored {
+                    "would_overwrite"
+                } else {
+                    "target_dirty"
+                }
+            );
+            assert_eq!(std::fs::read_to_string(root.join("collision"))?, "local");
+            assert_eq!(oid(&root, "HEAD").await?, old);
+            assert_eq!(git(&root, &["ls-files", "-s"], false).await?, index);
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     async fn snapshot_preserves_layers_and_refuses_oversize_or_changed_files() -> Result<()> {
         let (_temp, root, tree, v) = fixture().await;
