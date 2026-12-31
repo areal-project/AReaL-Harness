@@ -1,6 +1,6 @@
 use anyhow::Result;
 use areal_host::schedule_store::{Change, Observation, ScheduleStore, Scope};
-use areal_protocol::{goals::GoalUsage, tasks::ScheduleV2};
+use areal_protocol::{goals::GoalUsage, schedules::ScheduleV2};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
 use uuid::Uuid;

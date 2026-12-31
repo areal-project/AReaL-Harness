@@ -358,6 +358,7 @@ impl Engine {
                         | "task_state"
                         | "goal_read"
                         | "goal_update"
+                        | "scheduled_task_report_run"
                         | "tool_search"
                         | "edit_files"
                         | "tool_program"

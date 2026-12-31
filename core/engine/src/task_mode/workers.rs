@@ -103,7 +103,7 @@ impl Engine {
             if configuration.options.interaction_mode == InteractionMode::Interactive { configuration.options.interaction_mode = InteractionMode::Asynchronous; }
             let definitions = engine.authorized_tools(&parent,&configuration,true,&state.thread).await;
             configuration.tool_allowlist = Some(definitions.iter().filter_map(|d|d["function"]["name"].as_str())
-                .filter(|n|!matches!(*n,"task_spawn"|"task_wait"|"goal_update"|"agent_spawn"|"agent_spawn_configured"|"delegate_tasks"))
+                .filter(|n|!matches!(*n,"task_spawn"|"task_wait"|"scheduled_task_report_run"|"goal_update"|"agent_spawn"|"agent_spawn_configured"|"delegate_tasks"))
                 .map(str::to_owned).collect());
             configuration.instructions.push_str("\nYou are a TaskRun worker. Perform only the assigned work and return evidence. Your lifetime is owned by the TaskRun, independent of its coordinator's current Turn. Do not delegate, change the root goal, or suspend the coordinator. Task channel replies are available for inspection.");
             drop(state);
@@ -130,7 +130,7 @@ impl Engine {
             });
             task.revision += 1;
             let mut worker_state = worker.state.lock().await;
-            let slot = engine.reserve_thread_slot().await?;
+            let slot = engine.reserve_session_slot(dispatch::is_dispatch_goal(&goal_id)).await?;
             // Thread 和 Task 使用不同的持久记录。先给同一 Turn 留下“未启动”的确定回执，
             // TaskRun 绑定持久成功之后才可写 InProgress 并首次激活；中途重启不能生成无主执行。
             let mut not_started = candidate.clone();

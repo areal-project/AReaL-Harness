@@ -1445,7 +1445,7 @@ impl Engine {
             }
             (name != "mcp_tool_search" || self.extensions.policy.lazy_mcp_schemas)
                 && (name != "side_context_read" || thread.is_side())
-                && (!name.starts_with("scheduled_task_") || schedules_available)
+                && (if name=="scheduled_task_report_run"{crate::task_mode::dispatch::scheduled_root(thread).is_some()}else{!name.starts_with("scheduled_task_") || schedules_available})
                 && (!matches!(name, "task_spawn" | "task_wait" | "task_channel_read") || goal_enabled)
                 && (!matches!(name, "task_spawn" | "task_wait")
                     || cell.goal_role.load(Ordering::Acquire) == 1)
@@ -1466,7 +1466,7 @@ impl Engine {
                     || !matches!(name, "agent_spawn_configured" | "agent_wait_all"))
                 && (name != "agent_report" || cell.depth > 0 || cell.handoff_worker.load(Ordering::Acquire))
                 // 原文回取属于所有 Core 会话，不依赖桌面扩展状态。
-                && (desktop_enabled || matches!(name, "read_tool_result" | "read_history" | "read_conversation_context" | "tool_search") || !core_names.iter().any(|n| n == name))
+                && (desktop_enabled || name=="scheduled_task_report_run" || matches!(name, "read_tool_result" | "read_history" | "read_conversation_context" | "tool_search") || !core_names.iter().any(|n| n == name))
                 && config
                     .tool_allowlist
                     .as_ref()

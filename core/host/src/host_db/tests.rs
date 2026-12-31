@@ -61,6 +61,7 @@ fn staged_import_retries_and_does_not_replay_legacy_files() -> Result<()> {
         );
         assert!(!dir.join("host.db.tmp").exists());
         let db = open(&dir)?;
+        assert_schedule_v2(&db)?;
         assert_eq!(
             db.query_row("SELECT key FROM nsh_browser", [], |r| r.get::<_, String>(0))?,
             "view"
@@ -168,6 +169,39 @@ fn offline_reads_switch_to_published_rows_without_merging_namespaces() -> Result
         assert_eq!(crate::records::read::<String>(&file)?, kind);
         assert_eq!(crate::records::list(&folder)?, [file]);
         assert!(crate::records::optional::<String>(&folder.join("stale.json"))?.is_none());
+    }
+    Ok(())
+}
+
+fn assert_schedule_v2(db: &Connection) -> Result<()> {
+    assert_eq!(
+        db.query_row(
+            "SELECT value FROM meta WHERE key='schedules_feature_version'",
+            [],
+            |r| r.get::<_, String>(0)
+        )?,
+        "2"
+    );
+    db.prepare("SELECT tracking_generation, window_closes_at_s, injected_turn_id FROM scheduled_tasks, scheduled_task_runs, schedule_postbacks INDEXED BY idx_schedule_postbacks_thread")?;
+    Ok(())
+}
+
+#[test]
+fn upgrade_existing_host_before_returning_under_lock() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let lock = storage::open_private(&home.join("host.lock"), true)?;
+    lock.try_lock_exclusive()?;
+    let dir = home.join("host");
+    storage::private_dir(&dir)?;
+    let db = Connection::open(dir.join("host.db"))?;
+    db.execute_batch(include_str!("schema.sql"))?;
+    db.execute_batch(include_str!("../schedule_store/schema.sql"))?;
+    db.execute_batch("INSERT INTO cutover_state VALUES(1,0); INSERT INTO meta VALUES('schedules_feature_version','1')")?;
+    drop(db);
+    for _ in 0..2 {
+        assert!(!activate(&home, &lock)?);
+        assert_schedule_v2(&open(&dir)?)?;
     }
     Ok(())
 }

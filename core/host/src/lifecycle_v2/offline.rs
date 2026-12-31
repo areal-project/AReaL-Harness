@@ -200,6 +200,7 @@ fn repair_files(
             }
         }
         tx.execute_batch(schema)?;
+        crate::host_db::migrate_schedule_tables(&tx)?;
         tx.execute("DELETE FROM degraded WHERE domain='schedules'", [])?;
         let projects = ids
             .into_iter()

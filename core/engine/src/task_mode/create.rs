@@ -200,10 +200,10 @@ impl Engine {
         let schedule_v2 = request
             .schedule_v2
             .clone()
-            .map(|input| schedule::resolve(input, captured_now))
+            .map(|input| schedule::resolve_legacy(input, captured_now))
             .transpose()?;
         let next_run_at = if let Some(value) = &schedule_v2 {
-            Some(schedule::Plan::versioned(value)?.first(captured_now, false)?)
+            Some(schedule::Plan::legacy(value)?.first(captured_now, false)?)
         } else {
             request.schedule.as_ref().map(|s| s.at)
         };

@@ -368,6 +368,8 @@ struct Cell {
     depth: usize,
     research: bool,
     id: String,
+    // Immutable root identity from the same parent graph validated at restore.
+    session_id: String,
     // 创建顺序在会话存活期内不变，目录索引不读取或复制会话正文。
     created_at: i64,
     scratch_path: std::path::PathBuf,
@@ -437,6 +439,7 @@ impl Cell {
             depth,
             research: thread.source == "nativeResearchAgent",
             id: thread.id.clone(),
+            session_id: thread.session_id.clone(),
             created_at: thread.created_at,
             agent_requests: AtomicUsize::new(0),
             agent_tools: AtomicUsize::new(0),
