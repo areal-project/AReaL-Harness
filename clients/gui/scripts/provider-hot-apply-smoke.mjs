@@ -1,3 +1,4 @@
+import { projectSocket } from "../../../scripts/host-project-stream.mjs";
 import { callHost } from "./support/host-command-test-helper.mts";
 import { readFixtureHost, settleFixtureHostAfterQuit } from "./application-cleanup.mjs";
 import { readCoreThread } from "./support/core-observation.mjs";
@@ -217,20 +218,9 @@ async function coreRead() {
   assert.equal(descriptor.workspace, workspace);
   assert.equal(descriptor.dataDir, join(env.AREAL_CORE_HOME, projectId, "state"));
   assert.equal(descriptor.state, "ready");
-  const auth = JSON.parse(await readFile(descriptor.authFile, "utf8"));
-  const token = auth.principals.find((principal) =>
-    ["observe", "interact", "manage"].every((permission) =>
-      principal.permissions?.includes(permission),
-    ),
-  )?.token;
-  assert.equal(typeof token, "string");
+  assert.equal(descriptor.corePid, descriptor.hostPid);
   const client = new CoreClient({
-    createSocket: () =>
-      new WebSocket(descriptor.endpoint, {
-        headers: { Authorization: `Bearer ${token}` },
-        followRedirects: false,
-        maxPayload: 4 * 1024 * 1024,
-      }),
+    createSocket: await projectSocket(WebSocket, env.AREAL_HARNESS_SERVICE_HOME, null, descriptor),
   });
   try {
     await client.connect();
