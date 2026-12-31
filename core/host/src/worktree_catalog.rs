@@ -5,6 +5,8 @@ use std::{collections::BTreeSet, path::Path};
 
 #[path = "worktree_catalog/db.rs"]
 mod db;
+#[path = "worktree_catalog/lifecycle.rs"]
+pub(super) mod lifecycle;
 pub(super) use db::{operations, persist, record};
 
 /// 直接读取既有项目登记，不维护第二份逻辑项目/执行项目映射。
@@ -765,6 +767,13 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, mut params: Value) -> Re
                 )
                 .await?;
             }
+            if matches!(
+                value["deletion"]["status"].as_str(),
+                Some("running" | "unknown")
+            ) {
+                let _ = lifecycle::reconcile(host, &home, &mut value).await;
+                return Ok(value);
+            }
             let git_unknown = matches!(value["state"].as_str(), Some("creating" | "unknown"))
                 && value.get("bindingParams").is_none()
                 && value.get("setup").is_none();
@@ -1042,13 +1051,30 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
                     ),
                 "worktree process unconfirmed"
             );
+            let path = Path::new(required(&value["record"], "directory")?).to_owned();
+            let _tree = host.gateway.workbench.workspace_ops.claim_tree(&path)?;
+            if let Some(execution) = value["executionProjectId"].as_str() {
+                let execution = project(host, source, execution)?;
+                // Establish the management connection before closing admission.
+                request(
+                    host,
+                    &execution.project_id,
+                    "areal/server/status",
+                    json!({}),
+                )
+                .await?;
+            }
+            ensure!(
+                !host.swarm_protects(&creation)?,
+                "worktree belongs to an open Swarm"
+            );
             let mut info = db::evidence(&host.home, &home, &value)?;
             let engine_id = info["engineId"].as_str().unwrap_or(&creation).to_owned();
             value["deletion"] = json!({"requestId":id,"status":"running","blockers":[],"stopRequestId":stable_id(&format!("{id}:stop"))});
             persist_and_notify(host, &home, &mut value)?;
             let mut dispatched = false;
             let outcome = async {
-                let observed=request(host,&source_project.project_id,"areal/worktree/read",json!({"operation":"worktreeInspect","requestId":engine_id,"legacyOperation":value,"allowDirty":true})).await?;
+                let observed=request(host,&source_project.project_id,"areal/worktree/read",json!({"operation":"worktreeInspect","requestId":engine_id,"legacyOperation":value,"allowDirty":false})).await?;
                 ensure!(observed["record"]["directory"]==value["record"]["directory"] && observed["record"]["branch"]==value["record"]["branch"],"worktree identity changed");
                 info["deleteHead"]=observed["deleteHead"].clone();
                 value["record"]["gitDir"]=observed["record"]["gitDir"].clone();
@@ -1187,6 +1213,10 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
                     );
                 }
                 ensure!(!host.swarm_protects(&creation)?,"worktree belongs to an open Swarm");
+                lifecycle::stopped(host,&value)?;
+                info["removing"]=json!(id);
+                value["engineReceipt"]=info.clone();
+                persist_and_notify(host,&home,&mut value)?;
                 params["worktreeRequestId"]=json!(engine_id);
                 params["legacyOperation"] = value.clone();
                 dispatched = true;
@@ -1197,6 +1227,7 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
                     params,
                 )
                 .await?;
+                ensure!(observed["deleted"]==true && observed["deletion"]["requestId"]==id && observed["deletion"]["status"]=="succeeded","SUBMISSION_UNKNOWN");
                 dispatched = false;
                 for key in ["deleted", "deletedAt"] {
                     if let Some(field) = observed.get(key) {
@@ -1224,7 +1255,9 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
                 value["deletion"]["blockers"] = json!([error.to_string()]);
             }
             persist_and_notify(host, &home, &mut value)?;
-            host.changed();
+            if value["deleted"] == true {
+                let _ = lifecycle::finish_branch(&host.home, &home, &value).await;
+            }
             Ok(value)
         }
         "worktreeAction" => {
@@ -1676,6 +1709,19 @@ async fn register_target(
         required(&value["record"], "cwd").or_else(|_| required(&value["record"], "directory"))?,
     )
     .canonicalize()?;
+    let _tree = host
+        .gateway
+        .workbench
+        .workspace_ops
+        .claim_tree(Path::new(required(&value["record"], "directory")?))?;
+    ensure!(
+        value["deleted"] != true
+            && !matches!(
+                value["deletion"]["status"].as_str(),
+                Some("running" | "unknown")
+            ),
+        "worktree unavailable"
+    );
     let execution_alias = storage::digest(root.to_string_lossy().as_bytes())[..24].to_owned();
     let execution_id = if source == "host" {
         stable_id(&format!("host:{execution_alias}"))
@@ -2403,7 +2449,10 @@ pub(super) async fn auto_cleanup(host: &Rc<Host>, source: &str) -> Result<()> {
         let logical = required(&value, "projectId")?;
         if host.swarm_protects(required(&value, "requestId")?)?
             || library["projects"][logical]["pinned"] == true
-            || value.get("deletion").is_some()
+            || matches!(
+                value["deletion"]["status"].as_str(),
+                Some("running" | "unknown" | "succeeded")
+            )
             || !matches!(
                 value["state"].as_str(),
                 Some("ready" | "created" | "cancelled" | "failed")

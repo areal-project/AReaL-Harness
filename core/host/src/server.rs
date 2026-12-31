@@ -1097,6 +1097,7 @@ async fn run_local_mode_inner(
     }
     #[cfg(test)]
     let _ = PUBLISHED.try_with(|tx| tx.send(host.clone()));
+    worktree_catalog::lifecycle::recover(&host).await?;
     swarm::start(&host);
     #[cfg(test)]
     if std::env::var_os("AREAL_TEST_PAUSE_DEFERRED_RECOVERY").is_some() {
@@ -3394,6 +3395,7 @@ impl Host {
         id: &str,
         deadline: tokio::time::Instant,
     ) -> Result<ActivationOutcome> {
+        worktree_catalog::lifecycle::allow_activation(self, id)?;
         const MAX_ROUNDS: usize = 4;
         for _ in 0..MAX_ROUNDS {
             self.admission()?;
@@ -3582,6 +3584,7 @@ impl Host {
         self.admission()?;
         let guard = self.gate(&input.project_id)?.write_owned().await;
         self.admission()?;
+        worktree_catalog::lifecycle::allow_activation(self, &input.project_id)?;
         if let Some(generation) = service_generation {
             let instance = Self::service_id(&self.slots.borrow()[&input.project_id].registration);
             let service = areal_local_service::status(&self.home, &instance).await?;

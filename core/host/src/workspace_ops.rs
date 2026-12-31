@@ -62,7 +62,7 @@ pub(super) struct WorkspaceOps {
     file_save_commit: Arc<Mutex<()>>,
 }
 
-struct BusyRepoGuard<'a> {
+pub(super) struct BusyRepoGuard<'a> {
     repos: &'a RefCell<BTreeSet<PathBuf>>,
     path: PathBuf,
 }
@@ -228,6 +228,17 @@ fn validate_request(request: &Value) -> Result<&str> {
 }
 
 impl WorkspaceOps {
+    pub(super) fn claim_tree(&self, path: &Path) -> Result<BusyRepoGuard<'_>> {
+        ensure!(
+            self.busy_repos.borrow_mut().insert(path.to_owned()),
+            "worktree busy"
+        );
+        Ok(BusyRepoGuard {
+            repos: &self.busy_repos,
+            path: path.to_owned(),
+        })
+    }
+
     pub(super) async fn execute(
         &self,
         host: &Rc<Host>,
@@ -303,6 +314,7 @@ impl WorkspaceOps {
                 let text = required_str(request, "text")?.to_owned();
                 let rev = required_str(request, "revision")?.to_owned();
                 let ws = scope.workspace.clone();
+                let _busy = self.claim_tree(&ws)?;
                 let commit = self.file_save_commit.clone();
                 tokio::task::spawn_blocking(move || save_text(&ws, &rel, &text, &rev, &commit))
                     .await?
