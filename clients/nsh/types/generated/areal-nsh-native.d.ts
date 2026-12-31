@@ -126,54 +126,10 @@ export declare class MarkdownDocument {
   [Symbol.dispose](): void;
 }
 
-/** 暴露给 NSH TSX 的纯状态机桥接类，内部委托给 `areal_client_core::SessionClientCore`。 */
+/** 只暴露原生能力，会话状态由 client-ts 管理。 */
 export declare class SessionBridge {
-  /** 创建一个空的会话状态机实例。 */
+  /** 创建无状态原生桥。 */
   constructor();
-  /** 安装 `conversation.open` 权威快照并建立订阅代际基线。 */
-  installSession(identityJson: string, accessJson: string, snapshotJson: string): void;
-  /** 合入 Host 推送的 `session.updated` / `session.invalidated` 事件，返回声明式副作用 JSON。 */
-  applyEvent(eventJson: string): string;
-  /** 读取当前历史游标与本地代次。 */
-  get historyStateJson(): string;
-  /** 安装订阅行基线。 */
-  installCommitRows(generation: number, rows: string): void;
-  /** 翻页后按当前序号同步行键。 */
-  reconcileCommitRows(generation: number, rows: string): void;
-  /** 按代次和序号入队，返回需立即发布的批次。 */
-  enqueueCommit(delta: string): string;
-  /** 定时器只可冲刷本代。 */
-  flushCommits(generation: number): string;
-  /** 原子应用事件并生成投影增量。 */
-  applyStreamEvent(event: string): string;
-  /** 按原请求代次校验并接续历史条目正文。 */
-  applyHistoryFragment(request: string, page: string): void;
-  /** 校验并前置合入历史分页响应。 */
-  applyHistoryPage(pageJson: string): string;
-  /** 登记一次逻辑发送，重复 `request_id` 返回 `false`。 */
-  beginSubmission(requestId: string, projectId: string, threadId: string, draftRevision: number): boolean;
-  /** 传输断开：将所有在途提交收敛为 `UNKNOWN`，不发出任何自动重发副作用。 */
-  onTransportLost(reason: string): string;
-  /** 重连后为全部 `UNKNOWN` 提交生成只读回执核查副作用。 */
-  onConnected(): string;
-  /** 用 Host 权威回执结算原提交；若用户已继续编辑草稿则不触发误清草稿。 */
-  settleSubmissionReceipt(requestId: string, outcomeJson: string, currentDraftRevision: number): string;
-  /** 导出可持久化的提交账本 JSON（用于客户端重启恢复）。 */
-  exportLedgerJson(): string;
-  /** 模拟或执行重启恢复：还原账本并将残留 `InFlight` 收敛为 `UNKNOWN`。 */
-  restoreLedgerJson(ledgerJson: string): void;
-  /** 当前有界会话快照 JSON。 */
-  get snapshotJson(): string;
-  /** 当前会话新鲜度状态（`idle` / `fresh` / `stale`）。 */
-  get freshness(): string;
-  /** 当前处于 `UNKNOWN` 待核查状态的提交数量。 */
-  get pendingUnknownCount(): number;
-  /** 安装 `shell.subscribe` 权威快照（多项目与导航列表）。 */
-  installShellSnapshot(identityJson: string, viewJson: string): void;
-  /** 合入 `shell.updated` 增量，严格校验连接/代际/序号连续性。 */
-  applyShellDelta(identityJson: string, deltaJson: string): boolean;
-  /** 导出当前壳层项目列表 JSON，供侧栏渲染多项目/线程摘要。 */
-  get shellProjectsJson(): string;
   /** 只读启动器指定的私有短期票据，每次重连重新打开文件以支持原子轮换。 */
   readLocalHostTicket(): string;
   /** 在挂载前保留唯一浏览器视图及其数据存储策略。 */
@@ -206,30 +162,6 @@ export declare class SessionBridge {
   static pickFiles(): Promise<(string)[] | null>;
   /** 选择并读取附件，取消时不发起上传。 */
   static pickUploads(): Promise<string | null>;
-  /** 判断命令是否应继续核查。 */
-  settleCommand(raw: string): string;
-  /** 判断最终准入结果，待定仍为未知。 */
-  admitCommand(raw: string): string;
-  /** 按原命令身份校验发送回执。 */
-  sendReceipt(host: string, project: string, thread: string, id: string, raw: string): string;
-  /** 选择原所有者和授权内的回执来源。 */
-  selectReceipt(raw: string): string;
-  /** 判断该行是否豁免分页。 */
-  sidebarExempt(row: string): boolean;
-  /** 计算可见索引及隐藏数量。 */
-  sidebarPage(rows: string, limit?: number | null): string;
-  /** 计算可见顺序中的移动目标。 */
-  sidebarMove(rows: string, index: number, limit?: number | null): string;
-  /** 返回搜索匹配的原始行索引。 */
-  sidebarSearch(rows: string, archived: boolean, needle: string): string;
-  /** 替换线程当前已加载的全部搜索行。 */
-  replaceFindRows(thread: string, rows: string, complete: boolean): void;
-  /** 按 UTF-16 单位返回各行命中区间。 */
-  findInThread(needle: string): string;
-  /** 确认命中行和修订号仍有效。 */
-  isCurrentHit(rowKey: string, revision: number): boolean;
-  /** 清除失效订阅的实时字段，仅保留显示数据。 */
-  sanitizedDisplay(): string;
   /** 仅打开固定的通知面板，不向通用外链开放系统设置协议。 */
   static openNotificationSettings(): Promise<boolean>;
   /** 只读探测 macOS 屏幕录制与辅助功能权限状态（不触发系统弹窗）。 */

@@ -44,7 +44,7 @@ export class ShellProjection {
       id.gatewayGeneration !== old.gatewayGeneration ||
       id.subscriptionId !== old.subscriptionId
     )
-      throw Error("Stale shell stream");
+      throw Error("stale or foreign shell stream identity");
     if (this.stale || id.sequence <= old.sequence) return false;
     this.stale = true;
     if (id.sequence !== old.sequence + 1) throw Error("Shell sequence gap");
