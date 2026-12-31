@@ -2,6 +2,8 @@ use super::*;
 use chrono::{Datelike, Days, LocalResult, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
 
+mod timed;
+use timed::Timed;
 const MAX_AT: i64 = 253402300799;
 const SEARCH_LIMIT: usize = 146097;
 
@@ -202,6 +204,7 @@ enum Rule {
     Once(i64),
     Interval(i64, u64),
     Calendar(Calendar),
+    Timed(Timed),
 }
 impl Plan {
     pub(super) fn task(task: &Task) -> Result<Self> {
@@ -231,14 +234,22 @@ impl Plan {
         }
         let rule = match &schedule.rule {
             ScheduleRule::Once { at } => Rule::Once(timestamp(*at)?),
-            ScheduleRule::Cron { .. } => return Err(invalid("unsupported cron")),
+            ScheduleRule::Cron {
+                expr,
+                time_zone,
+                active_window,
+            } => Rule::Timed(Timed::cron(expr, time_zone, active_window.as_ref())?),
             ScheduleRule::Interval {
-                active_window: _,
+                active_window,
                 anchor_at,
                 interval_seconds,
             } => {
                 interval(*interval_seconds)?;
-                Rule::Interval(timestamp(*anchor_at)?, *interval_seconds)
+                let anchor = timestamp(*anchor_at)?;
+                match active_window {
+                    Some(w) => Rule::Timed(Timed::interval(anchor, *interval_seconds, w)?),
+                    None => Rule::Interval(anchor, *interval_seconds),
+                }
             }
             ScheduleRule::Calendar {
                 time_zone,
@@ -308,8 +319,16 @@ impl Plan {
         }
         Ok(plan)
     }
+    pub fn window_closes_at(&self, slot: i64) -> Result<Option<i64>> {
+        if let Rule::Timed(rule) = &self.rule {
+            rule.close(slot)
+        } else {
+            Ok(None)
+        }
+    }
     pub fn next(&self, from: i64, warnings: &mut Vec<String>) -> Result<Option<i64>> {
         match &self.rule {
+            Rule::Timed(t) => Ok(t.next(from)),
             Rule::Once(at) => Ok((*at >= from).then_some(*at)),
             Rule::Interval(anchor, seconds) => {
                 let n = (*seconds) as i64;
@@ -404,12 +423,16 @@ impl Plan {
             match self.rule {
                 Rule::Once(at) | Rule::Interval(at, _) => at,
                 Rule::Calendar(_) => now,
+                Rule::Timed(ref t) => t.anchor(now),
             }
         };
         self.next(from, &mut Vec::new())?
             .ok_or_else(|| invalid("schedule has no future occurrence"))
     }
     fn due(&self, first: i64, now: i64) -> Result<DueRange> {
+        if let Rule::Timed(t) = &self.rule {
+            return Ok(t.due(first, now));
+        }
         if let Rule::Interval(_, seconds) = self.rule {
             let count = ((now - first) / seconds as i64 + 1) as u64;
             let last = first
