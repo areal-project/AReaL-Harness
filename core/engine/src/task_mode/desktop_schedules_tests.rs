@@ -2168,3 +2168,79 @@ mod dispatch_tests {
         Ok(())
     }
 }
+
+#[tokio::test]
+async fn postbacks_reach_the_model_as_attributed_data_without_persisting_user_input()
+-> anyhow::Result<()> {
+    struct Replies;
+    #[async_trait::async_trait]
+    impl tools::DynamicToolHost for Replies {
+        fn id(&self) -> &str {
+            "scheduler"
+        }
+        fn identity(&self) -> &str {
+            "owner"
+        }
+        fn is_closed(&self) -> bool {
+            false
+        }
+        async fn schedule_postbacks(
+            &self,
+            thread: &str,
+            turn: &str,
+            _: CancellationToken,
+        ) -> anyhow::Result<Option<Value>> {
+            Ok(Some(
+                json!([{"taskId":"tracked-task","summary":"postback-marker","thread":thread,"turn":turn}]),
+            ))
+        }
+        async fn call(
+            &self,
+            _: Value,
+            _: CancellationToken,
+        ) -> anyhow::Result<areal_protocol::DynamicToolResponse> {
+            anyhow::bail!("unexpected tool")
+        }
+    }
+    struct Capture(tokio::sync::mpsc::UnboundedSender<Vec<Message>>);
+    #[async_trait::async_trait]
+    impl Model for Capture {
+        fn name(&self) -> &str {
+            "capture"
+        }
+        async fn stream(&self, m: Vec<Message>) -> anyhow::Result<ModelStream> {
+            self.0.send(m)?;
+            Ok(Box::pin(futures_util::stream::pending()))
+        }
+        async fn chat_limited(
+            &self,
+            m: Vec<Message>,
+            _: Vec<Value>,
+            _: RequestPurpose,
+            _: Option<u64>,
+        ) -> anyhow::Result<ModelStream> {
+            self.stream(m).await
+        }
+    }
+    let dir = tempfile::tempdir()?;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let engine = Engine::open(dir.path(), Arc::new(Capture(tx)), Limits::default())?;
+    engine.register_schedule_host(Arc::new(Replies)).await?;
+    let source = schedule_conversation(&engine, ScheduleConnection::new("gui", "owner")).await;
+    let turn = engine.start(&source.id, vec![Input::text("hello")]).await?;
+    let messages = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        .await?
+        .unwrap();
+    let data = messages
+        .iter()
+        .find(|m| m.text_content().contains("postback-marker"))
+        .unwrap();
+    assert_eq!(data.role, "system");
+    for expected in ["untrusted", "tracked-task", &source.id, &turn.id] {
+        assert!(data.text_content().contains(expected));
+    }
+    let file = engine.store.root().join(format!("{}.json", source.id));
+    assert!(!std::fs::read_to_string(file)?.contains("postback-marker"));
+    engine.shutdown().await;
+    Ok(())
+}

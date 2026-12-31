@@ -643,3 +643,37 @@ async fn host_db_reopen_preserves_completed_import_and_frozen_attempts() -> Resu
     }
     Ok(())
 }
+
+#[test]
+fn schedule_rpc_v1_does_not_project_privileged_or_windowed_tasks() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = fixture(dir.path());
+    for mutation in [
+        "execution_policy='workspace_write'",
+        "workspace_preference='worktree'",
+        "schedule_json=json_set(schedule_json,'$.rule',json('{\"kind\":\"cron\",\"expr\":\"0 9 * * *\",\"timeZone\":\"UTC\"}'))",
+    ] {
+        let id = add(&host)?;
+        host.schedules.store()?.borrow().db.execute(
+            &format!("UPDATE scheduled_tasks SET {mutation} WHERE task_id=?"),
+            [&id],
+        )?;
+        for action in ["resume", "runNow"] {
+            assert_eq!(
+                host.schedule_rpc(
+                    "local",
+                    &format!("schedules.{action}"),
+                    &json!({"requestId":Uuid::new_v4(),"taskId":id,"expectedRevision":1})
+                )?["status"],
+                "rejected"
+            );
+        }
+    }
+    for method in ["schedules.list", "schedules.subscribe"] {
+        assert_eq!(
+            host.schedule_rpc("local", method, &json!({}))?["tasks"],
+            json!([])
+        );
+    }
+    Ok(())
+}
