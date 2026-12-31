@@ -196,10 +196,11 @@ impl Session {
             .get(&id)
             .and_then(|slot| slot.service.clone())
             .context("CORE_UNAVAILABLE")?;
-        let (bytes, _) = crate::server::conversation_media::read_blob_bytes(
+        let bytes = crate::server::conversation_media::read_sized(
             &service,
             &reference.thread_id,
             &media.uri,
+            Some(media.size),
             &guard,
         )
         .await?;

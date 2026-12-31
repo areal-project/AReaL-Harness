@@ -341,11 +341,7 @@ pub(crate) async fn upload_owned(
         .upload_blob(thread_id.into(), owner, mime.into(), bytes)
         .await
         .map_err(|error| upload_error(Some(error.code)))?;
-    ensure!(
-        media.uri == expected && media.size_bytes == size && !media.mime_type.is_empty(),
-        "SUBMISSION_UNKNOWN"
-    );
-    Ok(json!({"uri":media.uri,"mimeType":media.mime_type,"sizeBytes":size}))
+    upload_receipt(json!(media), &expected, size)
 }
 fn upload_error(code: Option<i64>) -> anyhow::Error {
     fail(match code {
@@ -393,8 +389,12 @@ async fn upload_to(url: url::Url, token: String, mime: &str, bytes: Vec<u8>) -> 
     if status == 400 {
         return Err(upload_error(body["error"]["code"].as_i64()));
     }
+    upload_receipt(body, &expected, size)
+}
+
+fn upload_receipt(body: Value, expected: &str, size: u64) -> Result<Value> {
     ensure!(
-        body["uri"] == expected.as_str()
+        body["uri"] == expected
             && body["sizeBytes"] == size
             && body["mimeType"].as_str().is_some_and(|m| !m.is_empty()),
         "SUBMISSION_UNKNOWN"
@@ -414,11 +414,22 @@ pub(super) async fn fetch(
             && reference.size.is_none_or(|size| size <= MAX_BYTES),
         "RESOURCE_UNAVAILABLE"
     );
+    let bytes = read_sized(service, thread_id, &reference.uri, reference.size, guard).await?;
+    from_bytes(reference, bytes)
+}
+
+pub(super) async fn read_sized(
+    service: &Service,
+    thread_id: &str,
+    uri: &str,
+    expected_size: Option<usize>,
+    guard: impl Fn() -> Result<()>,
+) -> Result<Vec<u8>> {
     #[cfg(test)]
     if service.endpoint.starts_with("ws://") {
         let (url, token) = core_blob_url(
             service,
-            &format!("/areal/blobs/{}", digest(&reference.uri)?),
+            &format!("/areal/blobs/{}", digest(uri)?),
             thread_id,
         )?;
         let response = core_client()
@@ -433,9 +444,7 @@ pub(super) async fn fetch(
         if let Some(size) = response.content_length() {
             ensure!(
                 size <= MAX_BYTES as u64
-                    && reference
-                        .size
-                        .is_none_or(|expected| expected as u64 == size),
+                    && expected_size.is_none_or(|expected| expected as u64 == size),
                 "RESOURCE_UNAVAILABLE"
             );
         }
@@ -447,21 +456,25 @@ pub(super) async fn fetch(
                 break;
             };
             ensure!(
-                bytes.len() + chunk.len() <= reference.size.unwrap_or(MAX_BYTES),
+                bytes.len() + chunk.len() <= expected_size.unwrap_or(MAX_BYTES),
                 "RESOURCE_UNAVAILABLE"
             );
             bytes.extend_from_slice(&chunk);
         }
         ensure!(
-            reference.size.is_none_or(|size| size == bytes.len())
-                && format!("{:x}", Sha256::digest(&bytes)) == digest(&reference.uri)?,
+            expected_size.is_none_or(|size| size == bytes.len())
+                && format!("{:x}", Sha256::digest(&bytes)) == digest(uri)?,
             "RESOURCE_UNAVAILABLE"
         );
         guard()?;
-        return from_bytes(reference, bytes);
+        return Ok(bytes);
     }
-    let (bytes, _) = read_blob_bytes(service, thread_id, &reference.uri, guard).await?;
-    from_bytes(reference, bytes)
+    let (bytes, _) = read_blob_bytes(service, thread_id, uri, guard).await?;
+    ensure!(
+        expected_size.is_none_or(|size| size == bytes.len()),
+        "RESOURCE_UNAVAILABLE"
+    );
+    Ok(bytes)
 }
 
 pub(super) fn from_bytes(reference: MediaReference, bytes: Vec<u8>) -> Result<MediaCache> {
