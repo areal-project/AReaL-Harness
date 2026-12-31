@@ -1,3 +1,6 @@
+import { WorktreeBanner } from "../worktree/WorktreeBar";
+import type { Workbench } from "../worktree/model";
+import { setupGate } from "../../../client-ts/src/worktree/index.ts";
 import type { NormalizedScheduleTask } from "../../../client-ts/src/schedules/index.ts";
 import { localImage, rememberImage } from "./composer/thumbnails";
 import { RichComposer, type ComposerRef } from "./RichComposer";
@@ -149,6 +152,8 @@ export type ChatComposerHandle = {
 };
 
 export type ChatFeatureProps = {
+  worktreeModel?: () => Workbench | undefined;
+  continueWorktree?: () => void;
   swarm?: DesktopSwarm;
   expandSwarm?: () => void;
   onSwarmLaunched?: () => void;
@@ -1864,8 +1869,12 @@ export function ChatFeature(props: ChatFeatureProps) {
     threadScope === scopeKey(shellHost, props, props.threadId) && !props.demo &&
     !fileCount() && !goalMode() && !props.swarm?.direct(props) &&
     !/^\/(?:side|btw|compact)(?:\s|$)/.test(composerState().draft.trimStart());
+  const worktreeBlocked = () => {
+    const tree = props.worktreeModel?.()?.tree();
+    return !!tree && setupGate(tree) !== "ready";
+  };
   const available = () => {
-    if (deferredBusy() || snapshot().desktop?.archived) return false;
+    if (worktreeBlocked() || deferredBusy() || snapshot().desktop?.archived) return false;
     const state = cold();
     if (
       state &&
@@ -2927,6 +2936,8 @@ export function ChatFeature(props: ChatFeatureProps) {
         backgroundColor: surfacePalette(colorScheme()).bg,
       }}
     >
+      {props.worktreeModel && props.continueWorktree
+        ? <WorktreeBanner model={props.worktreeModel} onContinue={props.continueWorktree} /> : null}
       {() =>
         error() ? (
           <View
@@ -3426,7 +3437,7 @@ export function ChatFeature(props: ChatFeatureProps) {
             cardWidth.set(e.bounds.size.width);
             cardHeight.set(e.bounds.size.height);
           }}
-          style={composerCardStyle(colorScheme(), {
+          style={worktreeBlocked() ? { display: "none" } : composerCardStyle(colorScheme(), {
             composing: composerState().isComposing,
             focused: composerFocused(),
           })}
