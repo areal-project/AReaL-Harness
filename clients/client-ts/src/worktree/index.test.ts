@@ -34,6 +34,13 @@ test("precheck, ownership and uncommitted changes cannot be bypassed by action e
   equal(landingActions(tree, diff, true).discard, false);
 });
 
+test("the checkout branch is push-only and a refused push has a settled receipt", () => {
+  const own = { ...diff, precheck: "self_branch" };
+  deepEqual(landingActions(tree, own, false), { merge: false, push: true, discard: true, retry: false });
+  const result = { worktreeId: tree.worktreeId, status: "push_rejected" };
+  equal(receiptState("c", tree.worktreeId, { commandId: "c", admissionState: "accepted", submissionUnknown: false, result }), "accepted");
+});
+
 test("permanent loss requires an explicit confirmation for this tree and unsaved paths", () => {
   const prompt = { worktreeId: tree.worktreeId, paths: ["huge.bin"], confirmed: false };
   equal(discardDecision(tree, prompt), "blocked");

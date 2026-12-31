@@ -31,24 +31,35 @@ async fn clean(root: &Path) -> Result<bool> {
     .is_empty())
 }
 
-async fn check_target(root: &Path, branch: &str) -> Result<(String, bool)> {
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    Unchecked,
+    Source,
+    SelfBranch,
+}
+
+async fn check_target(root: &Path, tree: &Path, branch: &str) -> Result<(String, Target)> {
     ensure!(
         !branch.starts_with('-') && !branch.is_empty(),
         "invalid branch"
     );
     let reference = format!("refs/heads/{branch}");
     git(root, &["check-ref-format", &reference], false).await?;
-    let mut checked = false;
+    let mut target = Target::Unchecked;
     for wt in list(root).await? {
         if wt["branch"] == branch {
-            ensure!(
-                wt["root"] == root.to_string_lossy().as_ref(),
-                "target checked out elsewhere"
-            );
-            checked = true;
+            let checkout = Path::new(text(&wt, "root")?);
+            ensure!(target == Target::Unchecked, "multiple target checkouts");
+            target = if checkout == tree {
+                Target::SelfBranch
+            } else if checkout == root {
+                Target::Source
+            } else {
+                bail!("target checked out elsewhere")
+            };
         }
     }
-    Ok((reference, checked))
+    Ok((reference, target))
 }
 
 async fn precheck(root: &Path, old: &str, head: &str, checked: bool) -> Result<&'static str> {
@@ -215,9 +226,10 @@ impl Engine {
         let files = untracked(&tree, false).await?;
         let dirty = !clean(&tree).await?;
         let status = if let Some(branch) = target {
-            match check_target(&root, branch).await {
-                Ok((reference, checked)) => match oid(&root, &reference).await {
-                    Ok(old) => precheck(&root, &old, &head, checked).await?,
+            match check_target(&root, &tree, branch).await {
+                Ok((_, Target::SelfBranch)) => "self_branch",
+                Ok((reference, target)) => match oid(&root, &reference).await {
+                    Ok(old) => precheck(&root, &old, &head, target == Target::Source).await?,
                     Err(_) => "missing_target",
                 },
                 Err(_) => "checked_out_elsewhere",
@@ -262,16 +274,21 @@ impl Engine {
         authorize: impl Fn() -> Result<()>,
     ) -> Result<&'static str> {
         let (root, tree) = Self::inspect_worktree(source, v, true).await?;
-        let (reference, checked) = check_target(&root, branch).await?;
+        let (reference, target) = check_target(&root, &tree, branch).await?;
+        ensure!(
+            push || target != Target::SelfBranch,
+            "cannot merge into own branch"
+        );
+        let checked = target == Target::Source;
         ensure!(clean(&tree).await?, "commit worktree changes first");
         ensure!(
             oid(&tree, "HEAD").await? == expected,
             "worktree head changed"
         );
         if push {
-            authorize()?;
-            // Only the caller's original journal receipt can settle an interrupted push.
-            git(
+            // Never expose remote output (which can include credentials). Only a
+            // normal Git exit settles this receipt, including a refused push.
+            let mut command = git_command(
                 &root,
                 &[
                     "push",
@@ -280,11 +297,20 @@ impl Engine {
                     "origin",
                     &format!("{expected}:{reference}"),
                 ],
-                false,
-            )
-            .await
-            .context("push outcome unconfirmed")?;
-            return Ok("pushed_branch");
+                &git_defaults(),
+            );
+            command
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            authorize()?;
+            let status = tokio::time::timeout(Duration::from_secs(120), command.status())
+                .await
+                .context("push timed out")??;
+            return match status.code() {
+                Some(0) => Ok("pushed_branch"),
+                Some(_) => Ok("push_rejected"),
+                None => bail!("push outcome unconfirmed"),
+            };
         }
         let old = oid(&root, &reference).await?;
         let status = precheck(&root, &old, expected, checked).await?;
@@ -292,7 +318,7 @@ impl Engine {
             return Ok(status);
         }
         ensure!(
-            check_target(&root, branch).await?.1 == checked
+            check_target(&root, &tree, branch).await?.1 == target
                 && oid(&root, &reference).await? == old
                 && oid(&tree, "HEAD").await? == expected,
             "checkout changed"
@@ -553,6 +579,11 @@ mod tests {
         )
         .await?;
         assert!(
+            Engine::land_worktree(&root, &v, &head, "other", true, || Ok(()))
+                .await
+                .is_err()
+        );
+        assert!(
             Engine::land_worktree(&root, &v, &head, "other", false, || Ok(()))
                 .await
                 .is_err()
@@ -579,6 +610,35 @@ mod tests {
         assert_eq!(std::fs::read_to_string(root.join("tracked"))?, "ours");
         Ok(())
     }
+    #[tokio::test]
+    async fn own_branch_push_settles_rejection_and_allows_retry() -> Result<()> {
+        let (temp, root, tree, v) = fixture().await;
+        let head = commit(&tree, "push").await?;
+        let branch = text(&v["record"], "branch")?;
+        assert!(branch.starts_with("wt-"));
+        let diff = Engine::worktree_diff(&root, &v, Some(branch), true).await?;
+        assert_eq!(diff["precheck"], "self_branch");
+        assert!(
+            Engine::land_worktree(&root, &v, &head, branch, false, || Ok(()))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            Engine::land_worktree(&root, &v, &head, branch, true, || Ok(())).await?,
+            "push_rejected"
+        );
+        let remote = temp.path().join("origin.git");
+        let path = remote.to_str().unwrap();
+        git(&root, &["init", "--bare", path], false).await?;
+        git(&root, &["remote", "add", "origin", path], false).await?;
+        assert_eq!(
+            Engine::land_worktree(&root, &v, &head, branch, true, || Ok(())).await?,
+            "pushed_branch"
+        );
+        assert_eq!(oid(&remote, &format!("refs/heads/{branch}")).await?, head);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn push_exact_head_does_not_advance_local_target() -> Result<()> {
         let (temp, root, tree, v) = fixture().await;
