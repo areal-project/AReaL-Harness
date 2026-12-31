@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import runpy
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -67,7 +68,7 @@ def ci_cache_root(root):
 
 
 DEFAULT_SCCACHE_PROBE_TIMEOUT_S = 5.0
-_SCCACHE_PROBE_CACHE: dict[tuple[str, str, str], bool] = {}
+_SCCACHE_PROBE_CACHE: dict[tuple[str, str, str, str], bool] = {}
 
 
 def _disable_sccache(env) -> bool:
@@ -126,14 +127,76 @@ def _detect_local_sccache(root: Path, env) -> str | None:
     return None
 
 
-def _probe_sccache_wrapper(binary: str, rustc: str, cache_dir: Path, env) -> bool:
+def _ensure_private_uds_dir(base: Path, dir_name: str, uid: int) -> Path | None:
+    """创建或核验当前用户独占的 0700 非符号链接 sccache UDS 目录。"""
+    if not base.is_dir() or not os.access(base, os.W_OK | os.X_OK):
+        return None
+    target = base / dir_name
+    try:
+        os.mkdir(target, 0o700)
+    except FileExistsError:
+        pass
+    except OSError:
+        return None
+    try:
+        st = target.lstat()
+    except OSError:
+        return None
+    if not stat.S_ISDIR(st.st_mode):
+        return None
+    if hasattr(os, "getuid") and st.st_uid != uid:
+        return None
+    if stat.S_IMODE(st.st_mode) != 0o700:
+        return None
+    if not os.access(target, os.R_OK | os.W_OK | os.X_OK):
+        return None
+    return target
+
+
+def _default_sccache_uds(cache_dir: Path) -> str | None:
+    """按持久化缓存目录生成短且确定的 POSIX UDS 路径，隔离各缓存目录对应的 sccache daemon。"""
+    if sys.platform == "win32":
+        return None
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    digest = hashlib.sha256(str(cache_dir.resolve()).encode("utf-8")).hexdigest()[:12]
+    dir_name = f"areal-sccache-{uid}"
+    sock_name = f"s-{digest}.sock"
+    seen_bases: set[Path] = set()
+    for base in (Path("/tmp"), Path(tempfile.gettempdir())):
+        if base in seen_bases:
+            continue
+        seen_bases.add(base)
+        candidate = str(base / dir_name / sock_name)
+        if len(candidate.encode("utf-8")) > 96:
+            continue
+        uds_dir = _ensure_private_uds_dir(base, dir_name, uid)
+        if uds_dir is not None:
+            return str(uds_dir / sock_name)
+    return None
+
+
+def _probe_sccache_wrapper(
+    binary: str,
+    rustc: str,
+    cache_dir: Path,
+    env,
+    *,
+    uds_path: str | None = None,
+) -> bool:
     """用有界超时的真实 `<sccache> <rustc> -vV` 探测包装器健康度，按进程缓存结果。"""
-    key = (binary, rustc, str(cache_dir))
+    key = (binary, rustc, str(cache_dir), uds_path or "")
     cached = _SCCACHE_PROBE_CACHE.get(key)
     if cached is not None:
         return cached
     probe_env = dict(env)
     probe_env["SCCACHE_DIR"] = str(cache_dir)
+    probe_env.setdefault("SCCACHE_CACHE_SIZE", "20G")
+    if (
+        uds_path
+        and not (probe_env.get("SCCACHE_SERVER_UDS") or "").strip()
+        and not (probe_env.get("SCCACHE_SERVER_PORT") or "").strip()
+    ):
+        probe_env["SCCACHE_SERVER_UDS"] = uds_path
     timeout = _sccache_probe_timeout(env)
     try:
         proc = subprocess.run(
@@ -195,13 +258,28 @@ def configure_local_sccache(root=ROOT, env=None) -> dict[str, str]:
         cache_dir.mkdir(parents=True, exist_ok=True)
     except OSError:
         return {}
-    if not _probe_sccache_wrapper(binary, rustc, cache_dir, target):
+    has_explicit_server = bool(
+        (target.get("SCCACHE_SERVER_UDS") or "").strip()
+        or (target.get("SCCACHE_SERVER_PORT") or "").strip()
+    )
+    uds_path = None if has_explicit_server else _default_sccache_uds(cache_dir)
+    if not _probe_sccache_wrapper(binary, rustc, cache_dir, target, uds_path=uds_path):
         return {}
     applied = {"RUSTC_WRAPPER": binary}
     target["RUSTC_WRAPPER"] = binary
     if not existing_cache_dir:
         applied["SCCACHE_DIR"] = str(cache_dir)
         target["SCCACHE_DIR"] = str(cache_dir)
+    if uds_path:
+        applied["SCCACHE_SERVER_UDS"] = uds_path
+        target["SCCACHE_SERVER_UDS"] = uds_path
+    if not (target.get("SCCACHE_CACHE_SIZE") or "").strip():
+        applied["SCCACHE_CACHE_SIZE"] = "20G"
+        target["SCCACHE_CACHE_SIZE"] = "20G"
+    # sccache 无法缓存带 -C incremental=... 的 rustc 调用，启用 sccache 时收敛为 0。
+    if target.get("CARGO_INCREMENTAL") != "0":
+        applied["CARGO_INCREMENTAL"] = "0"
+        target["CARGO_INCREMENTAL"] = "0"
     return applied
 
 

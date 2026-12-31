@@ -1920,6 +1920,432 @@ while not release.exists():
             "standalone-dir",
         )
 
+    def test_cargo_shim_routes_through_local_cargo_enforces_slots_and_avoids_recursion(self):
+        mod = _load_local_cargo()
+        shim_dir = ROOT / "scripts/cargo-shim"
+        shim_cargo = shim_dir / "cargo"
+        self.assertTrue(shim_cargo.is_file() and os.access(shim_cargo, os.X_OK))
+
+        # resolve_real_cargo skips ROOT/scripts/cargo-shim, AREAL_CARGO_SHIM_DIR, and sibling worktree shims.
+        sibling_shim_dir = self.tmp / "other-wt/scripts/cargo-shim"
+        _write_executable(sibling_shim_dir / "cargo", "#!/bin/sh\nexit 99\n")
+        (self.tmp / "other-wt/scripts/local-cargo.py").write_text("# stub\n", encoding="utf-8")
+        custom_shim_dir = self.tmp / "custom-shim"
+        _write_executable(custom_shim_dir / "cargo", "#!/bin/sh\nexit 99\n")
+        resolved = mod.resolve_real_cargo(
+            {
+                "PATH": f"{shim_dir}:{sibling_shim_dir}:{custom_shim_dir}:{self.bin_dir}:/usr/bin:/bin",
+                "AREAL_CARGO_SHIM_DIR": str(custom_shim_dir),
+            }
+        )
+        self.assertEqual(resolved, str(self.bin_dir / "cargo"))
+
+        # Run 4 concurrent `cargo build` through the shim with 2 slots: capped at 2, zero recursion.
+        shim_path = f"{shim_dir}:{self.bin_dir}:{Path(sys.executable).parent}:/usr/bin:/bin"
+        procs = [
+            subprocess.Popen(
+                [str(shim_cargo), "build"],
+                env=self._base_env(
+                    PATH=shim_path,
+                    TEST_JOB_ID=f"shim-job-{i}",
+                    TEST_SLEEP_S="0.2",
+                    AREAL_BUILD_SLOTS="2",
+                ),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for i in range(4)
+        ]
+        for proc in procs:
+            _, stderr = proc.communicate(timeout=15)
+            self.assertEqual(proc.returncode, 0, stderr)
+
+        lines = self.events_log.read_text(encoding="utf-8").splitlines()
+        observed = [int(line.split("active=")[1]) for line in lines]
+        self.assertEqual(len([line for line in lines if line.startswith("enter ")]), 4)
+        self.assertLessEqual(max(observed), 2, lines)
+        self.assertEqual(max(observed), 2, f"expected both slots utilized via shim: {lines}")
+
+        # Explicit recursion guard (_AREAL_CARGO_SHIM_ACTIVE=1) falls directly through to real cargo.
+        direct_bin = self.tmp / "direct-cargo-bin"
+        _write_executable(
+            direct_bin / "cargo",
+            '#!/bin/sh\necho "DIRECT_OK:$*:${_AREAL_BUILD_LOCK_HELD:-unset}"\n',
+        )
+        guard_res = subprocess.run(
+            [str(shim_cargo), "build", "--release"],
+            env=self._base_env(
+                PATH=f"{shim_dir}:{direct_bin}:{Path(sys.executable).parent}:/usr/bin:/bin",
+                _AREAL_CARGO_SHIM_ACTIVE="1",
+            ),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(guard_res.returncode, 0, guard_res.stderr)
+        self.assertEqual(guard_res.stdout.strip(), "DIRECT_OK:build --release:unset")
+
+    def test_cargo_shim_nested_subcommand_does_not_self_deadlock(self):
+        shim_dir = ROOT / "scripts/cargo-shim"
+        nested_bin = self.tmp / "nested-cargo-bin"
+        _write_executable(
+            nested_bin / "cargo",
+            f"""#!{sys.executable}
+import os, subprocess, sys
+args = sys.argv[1:]
+if args[:1] == ["clippy"]:
+    # Simulate cargo-clippy spawning an inner `cargo check` found via PATH (hits cargo-shim!).
+    inner = subprocess.run(["cargo", "check"], capture_output=True, text=True, check=False)
+    print(f"OUTER_HELD={{os.environ.get('_AREAL_BUILD_LOCK_HELD')}} INNER_RC={{inner.returncode}} INNER_OUT={{inner.stdout.strip()}}")
+    if inner.stderr:
+        sys.stderr.write(inner.stderr)
+    raise SystemExit(inner.returncode)
+print(f"INNER_ARGS={{' '.join(args)}} HELD={{os.environ.get('_AREAL_BUILD_LOCK_HELD')}}")
+""",
+        )
+        env = self._base_env(
+            PATH=f"{shim_dir}:{nested_bin}:{Path(sys.executable).parent}:/usr/bin:/bin",
+            AREAL_BUILD_SLOTS="1",
+        )
+        res = subprocess.run(
+            [str(shim_dir / "cargo"), "clippy"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(
+            res.stdout.strip(),
+            "OUTER_HELD=1 INNER_RC=0 INNER_OUT=INNER_ARGS=check HELD=1",
+        )
+        self.assertIn("reusing parent build slot 0", res.stderr)
+
+    def test_cargo_shim_non_compiling_fmt_and_ci_bypass_saturated_slots(self):
+        shim_dir = ROOT / "scripts/cargo-shim"
+        release_file = self.tmp / "shim-release.flag"
+        ready_file = self.tmp / "shim-holder.ready"
+        holder_script = _write_executable(
+            self.tmp / "shim_holder.py",
+            f"""#!{sys.executable}
+import pathlib, time
+pathlib.Path({str(ready_file)!r}).write_text("ready", encoding="utf-8")
+release = pathlib.Path({str(release_file)!r})
+while not release.exists():
+    time.sleep(0.02)
+""",
+        )
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                str(holder_script),
+            ],
+            env=self._base_env(AREAL_BUILD_SLOTS="1"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(lambda: holder.kill() if holder.poll() is None else None)
+        self._wait_for_file(ready_file)
+
+        shim_path = f"{shim_dir}:{self.bin_dir}:{Path(sys.executable).parent}:/usr/bin:/bin"
+        # Non-compiling invocations through shim bypass saturated lock immediately.
+        for args in (["fmt", "--all", "--", "--check"], ["--version"], ["metadata", "--no-deps"]):
+            with self.subTest(non_compiling=args):
+                started = time.monotonic()
+                res = subprocess.run(
+                    [str(shim_dir / "cargo"), *args],
+                    env=self._base_env(
+                        PATH=shim_path,
+                        TEST_JOB_ID="shim-bypass",
+                        TEST_SLEEP_S="0.01",
+                        AREAL_BUILD_SLOTS="1",
+                    ),
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertLess(time.monotonic() - started, 2.0)
+                self.assertNotIn("waiting for build slot", res.stderr)
+
+        # CI=true and authorized test bypass also pass through shim without waiting.
+        for label, extra in (
+            ("github-actions", {"GITHUB_ACTIONS": "true"}),
+            (
+                "test-bypass",
+                {"AREAL_BUILD_LOCK": "0", "AREAL_BUILD_LOCK_TEST_BYPASS": "1"},
+            ),
+        ):
+            with self.subTest(mode=label):
+                started = time.monotonic()
+                res = subprocess.run(
+                    [str(shim_dir / "cargo"), "build"],
+                    env=self._base_env(
+                        PATH=shim_path,
+                        TEST_JOB_ID=f"shim-{label}",
+                        TEST_SLEEP_S="0.01",
+                        AREAL_BUILD_SLOTS="1",
+                        **extra,
+                    ),
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertLess(time.monotonic() - started, 2.0)
+
+        release_file.write_text("go", encoding="utf-8")
+        holder.wait(timeout=5)
+
+    def test_atomic_sidecar_metadata_never_exposes_partial_json_under_concurrent_reads(self):
+        import threading
+
+        mod = _load_local_cargo()
+        sidecar_path = self.tmp / "atomic.lock.0.meta.json"
+        mod._write_slot_sidecar_metadata(str(sidecar_path), {"seq": 0, "cmd": "cargo build"})
+
+        stop = threading.Event()
+        errors: list[str] = []
+        reads = 0
+
+        def _reader() -> None:
+            nonlocal reads
+            while not stop.is_set():
+                try:
+                    raw = sidecar_path.read_text(encoding="utf-8")
+                    data = json.loads(raw)
+                    if not isinstance(data, dict) or "seq" not in data:
+                        errors.append(f"unexpected payload: {data!r}")
+                    reads += 1
+                except Exception as exc:  # noqa: BLE001 - capture any decode/partial read error
+                    errors.append(f"{type(exc).__name__}: {exc}")
+
+        reader = threading.Thread(target=_reader, daemon=True)
+        reader.start()
+        try:
+            for seq in range(1, 201):
+                mod._write_slot_sidecar_metadata(
+                    str(sidecar_path),
+                    {
+                        "seq": seq,
+                        "pid": os.getpid(),
+                        "child_pgid": os.getpid() + seq,
+                        "cmd": f"cargo check -p pkg-{seq:04d}",
+                    },
+                )
+        finally:
+            stop.set()
+            reader.join(timeout=5)
+
+        self.assertEqual(errors, [], f"concurrent reader saw partial/invalid JSON: {errors[:5]}")
+        self.assertGreater(reads, 0)
+        final_data = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        self.assertEqual(final_data["seq"], 200)
+        self.assertEqual(os.stat(sidecar_path).st_mode & 0o777, 0o600)
+        leftovers = list(self.tmp.glob("atomic.lock.0.meta.json.*.tmp"))
+        self.assertEqual(leftovers, [], f"stale temp files leaked: {leftovers}")
+
+        # Sidecar writer also refuses symlink targets without modifying the target file.
+        victim = self.tmp / "sidecar-victim.txt"
+        victim.write_text("intact", encoding="utf-8")
+        victim.chmod(0o600)
+        sym_sidecar = self.tmp / "sym.lock.0.meta.json"
+        os.symlink(victim, sym_sidecar)
+        mod._write_slot_sidecar_metadata(str(sym_sidecar), {"pid": 999})
+        self.assertEqual(victim.read_text(encoding="utf-8"), "intact")
+        self.assertTrue(sym_sidecar.is_symlink())
+
+    def test_sidecar_release_preserves_open_reader_inode_without_truncation(self):
+        """P1-2: exiting a slot unlinks the sidecar without truncating its published inode."""
+        mod = _load_local_cargo()
+        env = self._base_env(AREAL_BUILD_SLOTS="1")
+        sidecar_path = Path(f"{self.lock_prefix}.0.meta.json")
+        slot_path = Path(f"{self.lock_prefix}.0")
+
+        reader_fh = None
+        try:
+            with mod.acquire_build_slot(env, cmd=["cargo", "check"]) as slot_index:
+                self.assertEqual(slot_index, 0)
+                self.assertTrue(sidecar_path.is_file())
+                # Open unbuffered descriptor BEFORE slot release; read ONLY after release.
+                reader_fh = open(sidecar_path, "rb", buffering=0)
+            self.assertFalse(sidecar_path.exists(), "sidecar path must be unlinked on release")
+            self.assertEqual(
+                slot_path.read_bytes(),
+                b"",
+                "persistent flock file must still be truncated on release",
+            )
+            raw = reader_fh.read()
+        finally:
+            if reader_fh is not None:
+                reader_fh.close()
+
+        self.assertTrue(raw, "open descriptor must not see 0 bytes after sidecar release")
+        parsed = json.loads(raw.decode("utf-8"))
+        self.assertEqual(parsed["pid"], os.getpid())
+        self.assertEqual(parsed["slot"], 0)
+        self.assertIn("cargo check", parsed["cmd"])
+
+        # Cleanup refuses symlinks, hardlinks, and non-private permissions.
+        victim = self.tmp / "clear-victim.json"
+        victim.write_text('{"keep":1}\n', encoding="utf-8")
+        victim.chmod(0o600)
+        sym_target = self.tmp / "clear-sym.meta.json"
+        os.symlink(victim, sym_target)
+        mod._clear_slot_sidecar_metadata(str(sym_target))
+        self.assertTrue(sym_target.is_symlink())
+        self.assertEqual(victim.read_text(encoding="utf-8"), '{"keep":1}\n')
+
+        hardlink_a = self.tmp / "clear-hard-a.meta.json"
+        hardlink_b = self.tmp / "clear-hard-b.meta.json"
+        hardlink_a.write_text('{"keep":2}\n', encoding="utf-8")
+        hardlink_a.chmod(0o600)
+        os.link(hardlink_a, hardlink_b)
+        mod._clear_slot_sidecar_metadata(str(hardlink_a))
+        self.assertTrue(hardlink_a.exists())
+
+        group_readable = self.tmp / "clear-group.meta.json"
+        group_readable.write_text('{"keep":3}\n', encoding="utf-8")
+        group_readable.chmod(0o644)
+        mod._clear_slot_sidecar_metadata(str(group_readable))
+        self.assertTrue(group_readable.exists())
+
+    def test_cargo_shim_relative_and_dot_path_entries_do_not_recurse_and_preserve_symlinks(self):
+        """P1-1: `.`, empty PATH segment, and `./bin` resolve to absolute paths without looping."""
+        mod = _load_local_cargo()
+        shim_dir = ROOT / "scripts/cargo-shim"
+
+        # 1) resolve_real_cargo returns absolute paths for `.`, `""`, and `./bin`, preserving proxy symlinks.
+        work = self.tmp / "dot-path-work"
+        sub_bin = work / "bin"
+        work.mkdir()
+        sub_bin.mkdir()
+        _write_executable(work / "cargo", '#!/bin/sh\necho "REAL_OK:$*"\n')
+        rustup_proxy = _write_executable(
+            self.tmp / "rustup-proxy-target", '#!/bin/sh\necho "PROXY_OK:$0:$*"\n'
+        )
+        (sub_bin / "cargo").symlink_to(rustup_proxy)
+
+        prev_cwd = os.getcwd()
+        os.chdir(work)
+        try:
+            real_cwd = os.getcwd()
+            resolved_dot = mod.resolve_real_cargo({"PATH": f"{shim_dir}:.:/usr/bin:/bin"})
+            self.assertEqual(resolved_dot, os.path.join(real_cwd, "cargo"))
+            self.assertTrue(os.path.isabs(resolved_dot))
+
+            resolved_empty = mod.resolve_real_cargo({"PATH": f"{shim_dir}::/usr/bin:/bin"})
+            self.assertEqual(resolved_empty, os.path.join(real_cwd, "cargo"))
+
+            resolved_rel_symlink = mod.resolve_real_cargo(
+                {"PATH": f"{shim_dir}:./bin:/usr/bin:/bin"}
+            )
+            self.assertEqual(resolved_rel_symlink, os.path.join(real_cwd, "bin", "cargo"))
+            self.assertNotEqual(resolved_rel_symlink, str(rustup_proxy))
+        finally:
+            os.chdir(prev_cwd)
+
+        # 2) End-to-end bounded test with counting python3 launcher (exits 89 on pass >= 3).
+        counter_bin = self.tmp / "counting-py-bin"
+        count_file = self.tmp / "local-cargo-passes.count"
+        _write_executable(
+            counter_bin / "python3",
+            f"""#!{sys.executable}
+import os, pathlib, sys
+args = sys.argv[1:]
+if any("local-cargo.py" in a for a in args):
+    p = pathlib.Path({str(count_file)!r})
+    n = int(p.read_text(encoding="utf-8").strip()) + 1 if p.exists() else 1
+    p.write_text(str(n), encoding="utf-8")
+    if n >= 3:
+        sys.stderr.write(f"RECURSION_ABORT pass={{n}}\\n")
+        raise SystemExit(89)
+os.execv({sys.executable!r}, [{sys.executable!r}, *args])
+""",
+        )
+
+        for label, rel_segment, expected_prefix in (
+            ("dot", ".", "REAL_OK:"),
+            ("empty-segment", "", "REAL_OK:"),
+            ("rel-bin-symlink", "./bin", f"PROXY_OK:{work.resolve() / 'bin/cargo'}:"),
+        ):
+            for cargo_args in (["--version"], ["build"]):
+                with self.subTest(entry=label, args=cargo_args):
+                    if count_file.exists():
+                        count_file.unlink()
+                    path_val = f"{shim_dir}:{rel_segment}:{counter_bin}:{Path(sys.executable).parent}:/usr/bin:/bin"
+                    res = subprocess.run(
+                        [str(shim_dir / "cargo"), *cargo_args],
+                        cwd=work,
+                        env=self._base_env(PATH=path_val, AREAL_BUILD_SLOTS="1"),
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        check=False,
+                    )
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertEqual(
+                        res.stdout.strip(),
+                        f"{expected_prefix}{' '.join(cargo_args)}",
+                    )
+                    self.assertEqual(
+                        int(count_file.read_text(encoding="utf-8").strip()),
+                        1,
+                        f"expected single local-cargo.py pass, stderr={res.stderr!r}",
+                    )
+
+        # 3) Symlink-parent traversal (`current/../bin` where `current -> toolchain/2026`):
+        #    must NOT lexically collapse `current/..` into `work/bin` (absent or symlinked to shim).
+        sym_work = self.tmp / "symlink-parent-work"
+        (sym_work / "toolchain/2026").mkdir(parents=True)
+        (sym_work / "toolchain/bin").mkdir(parents=True)
+        _write_executable(
+            sym_work / "toolchain/bin/cargo",
+            '#!/bin/sh\necho "SYMLINK_PARENT_OK:$*"\n',
+        )
+        (sym_work / "current").symlink_to(sym_work / "toolchain/2026")
+
+        for bin_state in ("absent-work-bin", "work-bin-symlinked-to-shim"):
+            if bin_state == "work-bin-symlinked-to-shim":
+                (sym_work / "bin").symlink_to(shim_dir)
+            for path_kind, entry in (
+                ("rel", "./current/../bin"),
+                ("abs", f"{sym_work}/current/../bin"),
+            ):
+                for cargo_args in (["--version"], ["build"]):
+                    with self.subTest(bin_state=bin_state, path_kind=path_kind, args=cargo_args):
+                        if count_file.exists():
+                            count_file.unlink()
+                        path_val = f"{shim_dir}:{entry}:{counter_bin}:{Path(sys.executable).parent}:/usr/bin:/bin"
+                        res = subprocess.run(
+                            [str(shim_dir / "cargo"), *cargo_args],
+                            cwd=sym_work,
+                            env=self._base_env(PATH=path_val, AREAL_BUILD_SLOTS="1"),
+                            capture_output=True,
+                            text=True,
+                            timeout=10,
+                            check=False,
+                        )
+                        self.assertEqual(res.returncode, 0, res.stderr)
+                        self.assertEqual(
+                            res.stdout.strip(),
+                            f"SYMLINK_PARENT_OK:{' '.join(cargo_args)}",
+                        )
+                        self.assertEqual(
+                            int(count_file.read_text(encoding="utf-8").strip()),
+                            1,
+                            f"expected single local-cargo.py pass, stderr={res.stderr!r}",
+                        )
+
 
 if __name__ == "__main__":
     unittest.main()
