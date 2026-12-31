@@ -1,5 +1,6 @@
 export {
   NATIVE_SETTINGS_PAGE_IDS,
+  SECONDARY_SETTINGS_PAGE_IDS,
   SETTINGS_NAV_GROUPS,
   settingsCopy,
   type SettingsCopy,

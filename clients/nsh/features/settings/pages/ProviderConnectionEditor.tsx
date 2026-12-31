@@ -878,7 +878,7 @@ export function ProviderConnectionEditor(props: {
               ) : null
             }
             <Button
-              variant={props.isDirty() || props.isNew ? "default" : "outline"}
+              variant="outline"
               size="sm"
               testID="settings.models.saveProvider"
               disabled={

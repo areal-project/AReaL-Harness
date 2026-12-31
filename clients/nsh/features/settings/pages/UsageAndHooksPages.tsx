@@ -84,7 +84,7 @@ export function UsagePage(props: { ctx: SharedSettingsPageContext }) {
             <Button
               testID="settings.usage.refresh"
               variant="outline"
-              size="xs"
+              size="sm"
               disabled={!transportAvailable() || opLocked()}
               onPress={() => void controller().refresh()}
             >
@@ -94,7 +94,7 @@ export function UsagePage(props: { ctx: SharedSettingsPageContext }) {
             <Button
               testID="settings.usage.sync"
               variant="outline"
-              size="xs"
+              size="sm"
               disabled={!transportAvailable() || opLocked() || summary()?.syncing || props.ctx.caps().readOnly}
               onPress={() => void handleSync()}
             >
@@ -130,10 +130,10 @@ export function UsagePage(props: { ctx: SharedSettingsPageContext }) {
           }
           return (
             <View>
-              {skills.map((skill) => (
+              {skills.map((skill, idx) => (
                 <SettingsRow
                   testID={`settings.usage.skill.${skill.name}`}
-                  divider
+                  divider={idx > 0}
                   title={skill.name}
                   control={<Badge variant="secondary">{`${skill.calls}`}</Badge>}
                 />
@@ -314,7 +314,7 @@ export function HooksPage(props: { ctx: SharedSettingsPageContext }) {
               <Button
                 testID="settings.hooks.discardConflict"
                 variant="outline"
-                size="xs"
+                size="sm"
                 onPress={() => controller().discard()}
               >
                 {props.ctx.copy().discard}
@@ -335,7 +335,7 @@ export function HooksPage(props: { ctx: SharedSettingsPageContext }) {
               <Button
                 testID="settings.hooks.discard"
                 variant="ghost"
-                size="xs"
+                size="sm"
                 onPress={() => controller().discard()}
               >
                 {props.ctx.copy().discard}
@@ -368,7 +368,7 @@ export function HooksPage(props: { ctx: SharedSettingsPageContext }) {
             <Button
               testID="settings.hooks.refresh"
               variant="ghost"
-              size="xs"
+              size="sm"
               disabled={!transportAvailable() || opLocked()}
               onPress={() => void controller().refresh()}
             >
@@ -377,7 +377,7 @@ export function HooksPage(props: { ctx: SharedSettingsPageContext }) {
             <Button
               testID="settings.hooks.add"
               variant="outline"
-              size="xs"
+              size="sm"
               disabled={!canWrite() || !hooksLoaded() || hooks().length >= 64}
               onPress={() => openEditor(-1)}
             >
@@ -386,7 +386,7 @@ export function HooksPage(props: { ctx: SharedSettingsPageContext }) {
             <Button
               testID="settings.hooks.save"
               variant="default"
-              size="xs"
+              size="sm"
               disabled={!canWrite() || conflict() || !dirty()}
               onPress={() => void handleSave()}
             >
@@ -411,7 +411,7 @@ export function HooksPage(props: { ctx: SharedSettingsPageContext }) {
                       <Button
                         testID={`settings.hooks.up.${idx}`}
                         variant="ghost"
-                        size="xs"
+                        size="sm"
                         disabled={!canWrite() || idx === 0}
                         onPress={() => moveHook(idx, idx - 1)}
                       >
@@ -420,7 +420,7 @@ export function HooksPage(props: { ctx: SharedSettingsPageContext }) {
                       <Button
                         testID={`settings.hooks.down.${idx}`}
                         variant="ghost"
-                        size="xs"
+                        size="sm"
                         disabled={!canWrite() || idx === hooks().length - 1}
                         onPress={() => moveHook(idx, idx + 1)}
                       >
@@ -429,7 +429,7 @@ export function HooksPage(props: { ctx: SharedSettingsPageContext }) {
                       <Button
                         testID={`settings.hooks.edit.${idx}`}
                         variant="outline"
-                        size="xs"
+                        size="sm"
                         disabled={!canWrite()}
                         onPress={() => openEditor(idx)}
                       >
@@ -438,7 +438,7 @@ export function HooksPage(props: { ctx: SharedSettingsPageContext }) {
                       <Button
                         testID={`settings.hooks.delete.${idx}`}
                         variant="destructive"
-                        size="xs"
+                        size="sm"
                         disabled={!canWrite()}
                         onPress={() => removeHook(idx)}
                       >
@@ -467,15 +467,15 @@ export function HooksPage(props: { ctx: SharedSettingsPageContext }) {
                 <Button
                   testID="settings.hooks.editor.cancel"
                   variant="ghost"
-                  size="xs"
+                  size="sm"
                   onPress={() => editingIndex.set(null)}
                 >
                   {props.ctx.copy().cancel}
                 </Button>
                 <Button
                   testID="settings.hooks.editor.apply"
-                  variant="default"
-                  size="xs"
+                  variant="outline"
+                  size="sm"
                   onPress={commitEditorToDraft}
                 >
                   {props.ctx.copy().confirm}
@@ -576,7 +576,7 @@ export function HooksPage(props: { ctx: SharedSettingsPageContext }) {
               <Button
                 testID="settings.hooks.relaunch.button"
                 variant="outline"
-                size="xs"
+                size="sm"
                 disabled={opLocked()}
                 onPress={() => void handleRelaunch()}
               >

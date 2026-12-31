@@ -151,7 +151,7 @@ export function MobilePage(props: {
               <Button
                 testID="settings.mobile.toggleGateway"
                 variant="outline"
-                size="xs"
+                size="sm"
                 disabled={!canWrite()}
                 onPress={() =>
                   void runAction(() =>
@@ -201,7 +201,7 @@ export function MobilePage(props: {
               <Button
                 testID="settings.mobile.pair.start"
                 variant="default"
-                size="xs"
+                size="sm"
                 disabled={!canWrite()}
                 onPress={() => void startPairing()}
               >
@@ -211,8 +211,8 @@ export function MobilePage(props: {
                 transientInvite() ? (
                   <Button
                     testID="settings.mobile.pair.cancel"
-                    variant="outline"
-                    size="xs"
+                    variant="ghost"
+                    size="sm"
                     disabled={!canWrite()}
                     onPress={() => void cancelPairing()}
                   >
@@ -277,8 +277,8 @@ export function MobilePage(props: {
                   control={
                     <Button
                       testID={`settings.mobile.approve.${req.id || idx}`}
-                      variant="default"
-                      size="xs"
+                      variant="outline"
+                      size="sm"
                       disabled={!canWrite() || !req.id || !projectId}
                       onPress={() => {
                         const id = req.id;
@@ -303,7 +303,7 @@ export function MobilePage(props: {
                     <Button
                       testID={`settings.mobile.revoke.${dev.id}`}
                       variant="destructive"
-                      size="xs"
+                      size="sm"
                       disabled={!canWrite() || (dev.viaWeb && !localAvailable())}
                       onPress={() =>
                         void runAction(() =>
@@ -341,7 +341,7 @@ export function MobilePage(props: {
                   <Button
                     testID="settings.mobile.acquireLease"
                     variant="outline"
-                    size="xs"
+                    size="sm"
                     disabled={!canWrite()}
                     onPress={() => void acquireLease()}
                   >

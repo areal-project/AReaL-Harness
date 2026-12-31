@@ -404,7 +404,7 @@ export function ProviderCard(props: {
                         {tr("Discard")}
                       </Button>
                       <Button
-                        variant="default"
+                        variant="outline"
                         size="sm"
                         testID="settings.models.saveProvider"
                         disabled={

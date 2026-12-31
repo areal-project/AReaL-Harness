@@ -117,7 +117,7 @@ export function ModelRow(props: {
           />
           <Button
             variant="ghost"
-            size="xs"
+            size="sm"
             iconOnly
             testID={`settings.models.modelEdit.${props.model.id}`}
             accessibilityLabel={tr("Edit model")}
@@ -447,7 +447,7 @@ export function ModelEditorDialog(props: {
                         <View class="flex-row items-center gap-1.5">
                           <Button
                             variant="outline"
-                            size="xs"
+                            size="sm"
                             testID="settings.models.modelEditor.moveUp"
                             disabled={!props.canMoveUp?.()}
                             onPress={() => {
@@ -460,7 +460,7 @@ export function ModelEditorDialog(props: {
                           </Button>
                           <Button
                             variant="outline"
-                            size="xs"
+                            size="sm"
                             testID="settings.models.modelEditor.moveDown"
                             disabled={!props.canMoveDown?.()}
                             onPress={() => {
@@ -474,7 +474,7 @@ export function ModelEditorDialog(props: {
                         </View>
                         <Button
                           variant="destructive"
-                          size="xs"
+                          size="sm"
                           testID="settings.models.modelEditor.remove"
                           onPress={() => {
                             loadedSig = "";

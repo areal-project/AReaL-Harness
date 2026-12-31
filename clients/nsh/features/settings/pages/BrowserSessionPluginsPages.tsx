@@ -352,7 +352,7 @@ export function BrowserPage(props: {
               <Button
                 testID="settings.browser.install"
                 variant="default"
-                size="xs"
+                size="sm"
                 disabled={actionDisabled("browser.runtime.install")}
                 onPress={() =>
                   void runRuntimeAction(() =>
@@ -367,7 +367,7 @@ export function BrowserPage(props: {
                   <Button
                     testID="settings.browser.cancel"
                     variant="outline"
-                    size="xs"
+                    size="sm"
                     disabled={actionDisabled("browser.runtime.cancel")}
                     onPress={() => void runRuntimeAction(() => controller().cancel())}
                   >
@@ -378,7 +378,7 @@ export function BrowserPage(props: {
               <Button
                 testID="settings.browser.prune"
                 variant="ghost"
-                size="xs"
+                size="sm"
                 disabled={actionDisabled("browser.runtime.prune")}
                 onPress={() => void runRuntimeAction(() => controller().prune())}
               >
@@ -421,7 +421,7 @@ export function BrowserPage(props: {
                 <Button
                   testID="settings.browser.importArchive"
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   disabled={
                     actionDisabled("browser.runtime.import") ||
                     !archiveDraft().trim() ||
@@ -483,7 +483,7 @@ export function BrowserPage(props: {
               <Button
                 testID="settings.browser.profile.refresh"
                 variant="outline"
-                size="xs"
+                size="sm"
                 disabled={!transportAvailable() || !hasBrowserProject() || profileBusy() || opLocked()}
                 onPress={() => void profileAction()}
               >
@@ -492,7 +492,7 @@ export function BrowserPage(props: {
               <Button
                 testID="settings.browser.clearCache"
                 variant="outline"
-                size="xs"
+                size="sm"
                 disabled={clearDisabled()}
                 onPress={() => void profileAction("clearCache")}
               >
@@ -501,7 +501,7 @@ export function BrowserPage(props: {
               <Button
                 testID="settings.browser.clearAll"
                 variant="destructive"
-                size="xs"
+                size="sm"
                 disabled={clearDisabled()}
                 onPress={() => {
                   clearAllOwner = controller();
@@ -816,7 +816,7 @@ export function SessionConfigPage(props: {
                 <Button
                   testID="settings.session.conflict.reload"
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   disabled={opLocked()}
                   onPress={() => void controller().reload()}
                 >
@@ -825,7 +825,7 @@ export function SessionConfigPage(props: {
                 <Button
                   testID="settings.session.conflict.force"
                   variant="destructive"
-                  size="xs"
+                  size="sm"
                   disabled={!canEdit()}
                   onPress={() => void runSessionWrite("forceResubmit")}
                 >
@@ -833,8 +833,8 @@ export function SessionConfigPage(props: {
                 </Button>
                 <Button
                   testID="settings.session.conflict.adopt"
-                  variant="secondary"
-                  size="xs"
+                  variant="outline"
+                  size="sm"
                   disabled={opLocked()}
                   onPress={() => {
                     roundsInput.set(null);
@@ -893,7 +893,7 @@ export function SessionConfigPage(props: {
             <Button
               testID="settings.session.restoreDefaults"
               variant="ghost"
-              size="xs"
+              size="sm"
               disabled={!canEdit() || swarmLocked()}
               onPress={() => void runSessionWrite("restoreDefaults")}
             >
@@ -902,7 +902,7 @@ export function SessionConfigPage(props: {
             <Button
               testID="settings.session.save"
               variant="default"
-              size="xs"
+              size="sm"
               disabled={!canEdit() || conflict()}
               onPress={() => void runSessionWrite("save")}
             >

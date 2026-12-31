@@ -83,8 +83,8 @@ export function CloudPage(props: { ctx: SharedSettingsPageContext }) {
           <View style={{ flexDirection: "row", gap: tokens.spacing.xs }}>
             <Button
               testID="settings.cloud.refresh"
-              variant="outline"
-              size="xs"
+              variant="ghost"
+              size="sm"
               disabled={!transportAvailable() || opLocked()}
               onPress={() => {
                 urlDraft.set(null);
@@ -96,7 +96,7 @@ export function CloudPage(props: { ctx: SharedSettingsPageContext }) {
             <Button
               testID="settings.cloud.save"
               variant="default"
-              size="xs"
+              size="sm"
               disabled={!canWrite() || !effectiveUrl().trim()}
               onPress={() => void handleSave()}
             >
@@ -349,7 +349,7 @@ export function TrajectoryPage(props: { ctx: SharedSettingsPageContext }) {
           <Button
             testID="settings.trajectory.retryAll"
             variant="outline"
-            size="xs"
+            size="sm"
             disabled={!canWrite() || (statusObj().queue?.pending ?? 0) + (statusObj().queue?.failed ?? 0) === 0}
             onPress={() => void runAction(() => controller().retry())}
           >
@@ -384,7 +384,7 @@ export function TrajectoryPage(props: { ctx: SharedSettingsPageContext }) {
                       <Button
                         testID={`settings.trajectory.retry.${row.id}`}
                         variant="ghost"
-                        size="xs"
+                        size="sm"
                         disabled={!canWrite()}
                         onPress={() => void runAction(() => controller().retry())}
                       >
@@ -407,7 +407,7 @@ export function TrajectoryPage(props: { ctx: SharedSettingsPageContext }) {
                 <Button
                   testID="settings.trajectory.prevPage"
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   disabled={page() <= 1}
                   onPress={() => controller().selectPage(page() - 1)}
                 >
@@ -422,7 +422,7 @@ export function TrajectoryPage(props: { ctx: SharedSettingsPageContext }) {
                 <Button
                   testID="settings.trajectory.nextPage"
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   disabled={page() >= pages()}
                   onPress={() => controller().selectPage(page() + 1)}
                 >
