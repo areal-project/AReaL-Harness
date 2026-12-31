@@ -4,12 +4,15 @@ import { Icon } from "nsh-icon";
 import {
     Ellipsis,
     FileDiff,
+    Hash,
     MessageSquare,
     Play,
     Plus,
+    Search,
     SlidersHorizontal,
     Square,
     UserMinus,
+    X,
 } from "nsh-icon-lucide";
 import {
     Button as LongbridgeButton,
@@ -18,6 +21,10 @@ import {
     DropdownMenuItem,
     DropdownMenuSeparator,
     Input,
+    InputGroup,
+    InputGroupAddon,
+    InputGroupButton,
+    Textarea,
 } from "nsh-longbridge";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { iconClassFor } from "../../ui-kit/design";
@@ -334,12 +341,80 @@ function PlanContent(props: { raw?: string }) {
     };
 }
 
+function PlanEditor(props: {
+    swarm: DesktopSwarm;
+    value: () => string;
+    saving: () => boolean;
+    onChange: (value: string) => void;
+    onCancel: () => void;
+    onSave: () => void;
+}) {
+    const looksStructured = () => /^\s*[\[{]/.test(props.value());
+    return (
+        <View testID="swarm.plan.editorCard" class="gap-1.5">
+            <Textarea
+                testID="swarm.plan.editor"
+                size="sm"
+                autoFocus
+                value={props.value()}
+                disabled={props.saving()}
+                accessibilityLabel={tr("Plan")}
+                placeholder={tr("Outline goals, tasks, or structured JSON plan…")}
+                class={
+                    looksStructured()
+                        ? "min-h-[120px] max-h-[260px] rounded-md bg-background text-xs font-mono"
+                        : "min-h-[120px] max-h-[260px] rounded-md bg-background text-xs"
+                }
+                onChange={(e) => props.onChange(e.value)}
+            />
+            <View class="flex-row justify-end items-center gap-2 pt-1.5">
+                <LongbridgeButton
+                    testID="swarm.plan.cancel"
+                    size="xs"
+                    variant="ghost"
+                    disabled={props.saving()}
+                    onPress={props.onCancel}
+                >
+                    {tr("Cancel")}
+                </LongbridgeButton>
+                <LongbridgeButton
+                    testID="swarm.plan.save"
+                    size="xs"
+                    variant="default"
+                    loading={props.saving()}
+                    disabled={!props.swarm.canWrite() || props.saving()}
+                    onPress={props.onSave}
+                >
+                    {tr("Save")}
+                </LongbridgeButton>
+            </View>
+        </View>
+    );
+}
+
 function Overview(props: { swarm: DesktopSwarm }) {
     const s = props.swarm;
     const snap = () => s.current()!;
     const editing = signal(false),
-        plan = signal("");
+        plan = signal(""),
+        saving = signal(false);
     let revision = 0;
+    const savePlan = () => {
+        if (!s.canWrite() || saving()) return;
+        saving.set(true);
+        void s.run(async () => {
+            try {
+                await s.api()!.call("swarm.update", {
+                    swarmId: snap().swarmId,
+                    expectedMetaRevision: revision,
+                    plan: plan(),
+                });
+                editing.set(false);
+            } finally {
+                saving.set(false);
+            }
+        });
+    };
     return (
         <View testID="swarm.overview" class="gap-2 pt-2">
             {() =>
@@ -372,30 +447,14 @@ function Overview(props: { swarm: DesktopSwarm }) {
                 </View>
                 {() =>
                     editing() ? (
-                        <View class="gap-1.5">
-                            <Input
-                                value={plan()}
-                                accessibilityLabel={tr("Plan")}
-                                onChange={(e) => plan.set(e.value)}
-                            />
-                            <View class="flex-row items-center gap-1">
-                                <Action
-                                    label={tr("Save")}
-                                    disabled={!s.canWrite()}
-                                    onPress={() =>
-                                        void s.run(async () => {
-                                            await s.api()!.call("swarm.update", {
-                                                swarmId: snap().swarmId,
-                                                expectedMetaRevision: revision,
-                                                plan: plan(),
-                                            });
-                                            editing.set(false);
-                                        })
-                                    }
-                                />
-                                <Action label={tr("Cancel")} onPress={() => editing.set(false)} />
-                            </View>
-                        </View>
+                        <PlanEditor
+                            swarm={s}
+                            value={plan}
+                            saving={saving}
+                            onChange={(value) => plan.set(value)}
+                            onCancel={() => editing.set(false)}
+                            onSave={savePlan}
+                        />
                     ) : (
                         <PlanContent raw={snap().plan} />
                     )
@@ -441,14 +500,49 @@ function BoardPost(props: { swarm: DesktopSwarm }) {
         });
     };
     return (
-        <View class="gap-1.5 py-2 border-b border-border">
-            <Input testID="swarm.post.text" value={text()} placeholder={tr("Post to board…")}
-                accessibilityLabel={tr("Post to board…")} onChange={e => text.set(e.value)} />
-            <View class="flex-row items-center gap-1.5">
-                <Input class="flex-1" value={topic()} placeholder={tr("Post topic")}
-                    accessibilityLabel={tr("Post topic")} onChange={e => topic.set(e.value)} />
-                <Text class="text-[11px] text-muted-foreground">@member</Text>
-                <Action testID="swarm.post" label={tr("Post")} onPress={post} disabled={!s.canWrite() || !text().trim()} />
+        <View class="pb-2 border-b border-border">
+            <View
+                testID="swarm.post.composer"
+                class="rounded-md border border-input bg-surface overflow-hidden"
+            >
+                <View class="px-2.5 pt-2 pb-1.5">
+                    <Textarea
+                        testID="swarm.post.text"
+                        variant="unstyled"
+                        size="sm"
+                        value={text()}
+                        placeholder={tr("Post to board…")}
+                        accessibilityLabel={tr("Post to board…")}
+                        class="min-h-[56px] max-h-[140px] text-xs text-foreground"
+                        onChange={(e) => text.set(e.value)}
+                    />
+                </View>
+                <View class="border-t border-border px-2 py-1.5 flex-row items-center gap-1.5">
+                    <View class="flex-1 min-w-0 flex-row items-center gap-1">
+                        <Icon icon={Hash} size={12} class={iconClassFor(colorScheme(), "muted")} />
+                        <Input
+                            size="xs"
+                            variant="unstyled"
+                            class="flex-1 min-w-0 text-xs text-foreground"
+                            value={topic()}
+                            placeholder={tr("Post topic")}
+                            accessibilityLabel={tr("Post topic")}
+                            onChange={(e) => topic.set(e.value)}
+                        />
+                    </View>
+                    <Text class="text-[11px] text-muted-foreground px-1.5 py-0.5 rounded bg-muted shrink-0">
+                        @member
+                    </Text>
+                    <LongbridgeButton
+                        testID="swarm.post"
+                        size="xs"
+                        variant="default"
+                        onPress={post}
+                        disabled={!s.canWrite() || !text().trim()}
+                    >
+                        {tr("Post")}
+                    </LongbridgeButton>
+                </View>
             </View>
         </View>
     );
@@ -465,16 +559,49 @@ function Board(props: { swarm: DesktopSwarm }) {
         <View testID="swarm.board" class="gap-2 pt-2">
             {() => canPost() ? <BoardPost swarm={s} /> : null}
             <Asks swarm={s} />
-            <View class="flex-row items-center gap-1.5">
+            <InputGroup testID="swarm.board.filter" size="xs" class="rounded-md bg-surface">
+                <InputGroupAddon align="inlineStart">
+                    <Icon icon={Search} size={12} class={iconClassFor(colorScheme(), "muted")} />
+                </InputGroupAddon>
                 <Input
-                    class="flex-1"
+                    role="search"
                     placeholder={tr("All topics")}
                     accessibilityLabel={tr("Topic")}
                     value={topic()}
                     onChange={(e) => topic.set(e.value)}
+                    onSubmit={() => load()}
+                    onKeyPress={(e) => {
+                        if (e.key === "Escape" && topic()) {
+                            topic.set("");
+                            load();
+                        }
+                    }}
                 />
-                <Action label={tr("Filter")} onPress={() => load()} />
-            </View>
+                <InputGroupAddon align="inlineEnd">
+                    {() =>
+                        topic() ? (
+                            <InputGroupButton
+                                iconOnly
+                                testID="swarm.board.filter.clear"
+                                accessibilityLabel={tr("Clear topic filter")}
+                                onPress={() => {
+                                    topic.set("");
+                                    load();
+                                }}
+                            >
+                                <Icon icon={X} size={11} class={iconClassFor(colorScheme(), "muted")} />
+                            </InputGroupButton>
+                        ) : null
+                    }
+                    <InputGroupButton
+                        testID="swarm.board.filter.apply"
+                        variant="secondary"
+                        onPress={() => load()}
+                    >
+                        {tr("Filter")}
+                    </InputGroupButton>
+                </InputGroupAddon>
+            </InputGroup>
             {() =>
                 board()?.messages.map((m) => (
                     <View class="gap-1 py-2.5 border-b border-border">
@@ -722,29 +849,46 @@ function Member(props: { swarm: DesktopSwarm; member: () => SwarmMember; quick?:
                 editing() && hasControl() && m().target.bound ? (
                     <View
                         testID={"swarm.modelEditor." + id}
-                        class="gap-1.5 mx-2.5 mb-1 p-2.5 rounded-(--radius-sm) border border-border bg-surface"
+                        class="gap-2 mx-2.5 mb-1 p-2.5 rounded-md border border-border bg-surface"
                     >
                         <Input
+                            size="sm"
+                            class="rounded-md text-xs"
                             value={provider()}
                             placeholder={tr("Provider ID")}
                             accessibilityLabel={tr("Provider ID")}
                             onChange={(e) => provider.set(e.value)}
+                            onSubmit={() => {
+                                if (s.canWrite() && model().trim() && provider().trim()) {
+                                    control("setModel");
+                                }
+                            }}
                         />
                         <Input
+                            size="sm"
+                            class="rounded-md text-xs"
                             value={model()}
                             placeholder={tr("Model ID")}
                             accessibilityLabel={tr("Model ID")}
                             onChange={(e) => model.set(e.value)}
+                            onSubmit={() => {
+                                if (s.canWrite() && model().trim() && provider().trim()) {
+                                    control("setModel");
+                                }
+                            }}
                         />
-                        <View class="flex-row items-center gap-1.5 pt-0.5">
-                            <SurfaceButton
-                                variant="secondary"
-                                compact
-                                label={tr("Save")}
+                        <View class="flex-row justify-end items-center gap-1.5 pt-0.5">
+                            <LongbridgeButton size="xs" variant="ghost" onPress={() => editing.set(false)}>
+                                {tr("Cancel")}
+                            </LongbridgeButton>
+                            <LongbridgeButton
+                                size="xs"
+                                variant="default"
                                 disabled={!s.canWrite() || !model().trim() || !provider().trim()}
                                 onPress={() => control("setModel")}
-                            />
-                            <Action label={tr("Cancel")} onPress={() => editing.set(false)} />
+                            >
+                                {tr("Save")}
+                            </LongbridgeButton>
                         </View>
                     </View>
                 ) : null
@@ -766,32 +910,45 @@ function Members(props: { swarm: DesktopSwarm }) {
         <View testID="swarm.members" class="gap-1.5 pt-2">
             {s.api()?.allows("swarm.member.spawn") ? (
                 <View class="flex-row items-center pb-1">
-                    <SurfaceButton
+                    <LongbridgeButton
                         testID="swarm.addMember"
-                        variant="secondary"
-                        icon={adding() ? undefined : Plus}
-                        label={adding() ? tr("Cancel") : tr("Add member")}
+                        size="xs"
+                        variant="outline"
+                        selected={adding()}
                         disabled={!s.canWrite()}
                         onPress={() => adding.set(!adding())}
-                    />
+                    >
+                        <Icon icon={Plus} size={12} class={iconClassFor(colorScheme(), "default")} />
+                        {tr("Add member")}
+                    </LongbridgeButton>
                 </View>
             ) : null}
             {() =>
                 adding() ? (
-                    <View class="gap-2 p-2.5 mb-1 rounded-(--radius-sm) border border-border bg-surface">
+                    <View
+                        testID="swarm.addMember.form"
+                        class="gap-2 p-2.5 mb-1 rounded-md border border-border bg-surface"
+                    >
                         <Input
+                            size="sm"
+                            class="rounded-md text-xs"
                             value={name()}
                             placeholder={tr("Name")}
                             accessibilityLabel={tr("Name")}
                             onChange={(e) => name.set(e.value)}
                         />
                         <Input
+                            size="sm"
+                            class="rounded-md text-xs"
                             value={role()}
                             placeholder={tr("Role")}
                             accessibilityLabel={tr("Role")}
                             onChange={(e) => role.set(e.value)}
                         />
-                        <Input
+                        <Textarea
+                            testID="swarm.member.brief"
+                            size="sm"
+                            class="min-h-[72px] max-h-[160px] rounded-md text-xs"
                             value={brief()}
                             placeholder={tr("Brief")}
                             accessibilityLabel={tr("Brief")}
@@ -800,11 +957,14 @@ function Members(props: { swarm: DesktopSwarm }) {
                         <Checkbox checked={readOnly()} onChange={(e) => readOnly.set(e.checked)}>
                             {tr("Read only")}
                         </Checkbox>
-                        <View class="flex-row items-center gap-1.5">
-                            <SurfaceButton
-                                variant="secondary"
-                                compact
-                                label={tr("Start member")}
+                        <View class="flex-row justify-end items-center gap-1.5 pt-0.5">
+                            <LongbridgeButton size="xs" variant="ghost" onPress={() => adding.set(false)}>
+                                {tr("Cancel")}
+                            </LongbridgeButton>
+                            <LongbridgeButton
+                                testID="swarm.member.start"
+                                size="xs"
+                                variant="default"
                                 disabled={!s.canWrite() || !name().trim() || !role().trim() || !brief().trim()}
                                 onPress={() =>
                                     void s.run(async () => {
@@ -823,7 +983,9 @@ function Members(props: { swarm: DesktopSwarm }) {
                                         brief.set("");
                                     })
                                 }
-                            />
+                            >
+                                {tr("Start member")}
+                            </LongbridgeButton>
                         </View>
                     </View>
                 ) : null
@@ -958,17 +1120,27 @@ export function Sidecar(props: { swarm: DesktopSwarm; collapse: () => void }) {
                                 />
                             ) : null
                         }
-                        <Input
-                            accessibilityLabel={tr("Swarm ID")}
-                            placeholder={tr("Swarm ID")}
-                            value={id()}
-                            onChange={(e) => id.set(e.value)}
-                        />
-                        <Action
-                            label={tr("View Swarm")}
-                            disabled={s.busy() || !id().trim()}
-                            onPress={() => void s.run(() => s.attach(id().trim()))}
-                        />
+                        <View class="flex-row items-center gap-1.5">
+                            <Input
+                                size="sm"
+                                class="rounded-md text-xs flex-1 min-w-0"
+                                accessibilityLabel={tr("Swarm ID")}
+                                placeholder={tr("Swarm ID")}
+                                value={id()}
+                                onChange={(e) => id.set(e.value)}
+                                onSubmit={() => {
+                                    if (!s.busy() && id().trim()) void s.run(() => s.attach(id().trim()));
+                                }}
+                            />
+                            <LongbridgeButton
+                                size="sm"
+                                variant="secondary"
+                                disabled={s.busy() || !id().trim()}
+                                onPress={() => void s.run(() => s.attach(id().trim()))}
+                            >
+                                {tr("View Swarm")}
+                            </LongbridgeButton>
+                        </View>
                     </View>
                 ) : s.wide() ? (
                     <Changes swarm={s} />

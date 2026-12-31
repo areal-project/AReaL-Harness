@@ -305,10 +305,22 @@ test("Overview renders structured JSON plan without raw braces, preserves Edit p
     expect(intersects(toastWithFiles, filesWorkbench)).toBe(false);
     expect(toastWithFiles.x + toastWithFiles.width).toBeLessThanOrEqual(filesWorkbench.x);
 
-    // Return to Swarm tab and verify Edit plan edits underlying raw text cleanly without corrupting it.
+    // Return to Swarm tab and verify Edit plan renders a multiline Textarea and roundtrips raw JSON cleanly.
     await app.press("id:workbench.tab.swarm");
     await app.waitFor("id:swarm.plan.structured");
     await app.press("text:Edit plan");
+    await app.waitFor("id:swarm.plan.editor");
+    expect(app.layout("id:swarm.plan.editor")!.height).toBeGreaterThanOrEqual(100);
+    expect(app.value("label:Plan")).toBe(REAL_MODEL_PLAN_JSON);
+    await app.press("text:Cancel");
+    await app.waitFor("id:swarm.plan.structured");
+    await app.press("text:Edit plan");
+    await app.waitFor("id:swarm.plan.editor");
+    await app.press("text:Save");
+    await app.waitFor("id:swarm.plan.structured");
+    expect(app.count("id:swarm.plan.editor")).toBe(0);
+    await app.press("text:Edit plan");
+    await app.waitFor("id:swarm.plan.editor");
     expect(app.value("label:Plan")).toBe(REAL_MODEL_PLAN_JSON);
     await app.press("text:Cancel");
     await app.waitFor("id:swarm.plan.structured");
