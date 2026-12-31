@@ -6,6 +6,7 @@ mod delegations;
 mod desktop;
 mod dynamic_tools;
 mod plugin_runtime;
+pub mod port;
 mod processes;
 mod rpc_error;
 use rpc_error::{map_error, rejected};
@@ -420,7 +421,7 @@ async fn connection(
     configuration: Option<Arc<dyn configuration::ModelConfigurationControl>>,
     stop: CancellationToken,
 ) {
-    let (sink, mut stream) = socket.split();
+    let (sink, stream) = socket.split();
     let (tx, rx) = connection_transport::outbound_channel(256);
     let stop = ConnectionStop::with_parent(stop);
     let writer = tokio::spawn(connection_transport::write_connection(
@@ -428,13 +429,33 @@ async fn connection(
         rx,
         stop.clone(),
     ));
+    let requests = stream.filter_map(|message| {
+        std::future::ready(match message {
+            Ok(Message::Text(text)) => Some(Ok(serde_json::from_str(&text).ok())),
+            Ok(Message::Close(frame)) => Some(Err(Disconnect::PeerClose(frame.map(|f| f.code)))),
+            Ok(_) => None,
+            Err(e) => Some(Err(Disconnect::Read(WireError::from_axum(e)))),
+        })
+    });
+    let tools =
+        dynamic_tools::ToolHost::authenticated(tx.clone(), stop.clone(), principal.id.clone());
+    drive(requests, engine, principal, configuration, stop, tx, tools).await;
+    let _ = writer.await;
+}
+
+async fn drive(
+    stream: impl futures_util::Stream<Item = Result<Option<Value>, Disconnect>>,
+    engine: Arc<Engine>,
+    principal: Arc<auth::Principal>,
+    configuration: Option<Arc<dyn configuration::ModelConfigurationControl>>,
+    stop: ConnectionStop,
+    tx: connection_transport::OutboundSender,
+    tool_host: Arc<dynamic_tools::ToolHost>,
+) {
+    tokio::pin!(stream);
     let mut conn = Connection {
         configuration,
-        tool_host: dynamic_tools::ToolHost::authenticated(
-            tx.clone(),
-            stop.clone(),
-            principal.id.clone(),
-        ),
+        tool_host,
         principal,
         initialized: false,
         experimental_api: false,
@@ -451,25 +472,17 @@ async fn connection(
     };
     loop {
         let message = tokio::select! { biased; _ = stop.token.cancelled() => break, message = stream.next() => message };
-        let text = match message {
-            Some(Ok(Message::Text(text))) => text,
-            Some(Ok(Message::Close(frame))) => {
-                stop.end(Disconnect::PeerClose(frame.map(|f| f.code)));
-                break;
-            }
-            Some(Ok(_)) => continue,
-            Some(Err(e)) => {
-                stop.end(Disconnect::Read(WireError::from_axum(e)));
+        let request = match message {
+            Some(Ok(Some(request))) => request,
+            Some(Err(reason)) => {
+                stop.end(reason);
                 break;
             }
             None => {
                 stop.end(Disconnect::StreamEnded);
                 break;
             }
-        };
-        let request: Value = match serde_json::from_str(&text) {
-            Ok(request) => request,
-            Err(_) => {
+            Some(Ok(None)) => {
                 conn.send(response(
                     Value::Null,
                     Err(RpcError {
@@ -823,7 +836,6 @@ async fn connection(
     {
         tracing::warn!(%error, "connection process cleanup remains unconfirmed");
     }
-    let _ = writer.await;
 }
 
 // Side 策略仍在调用 Core 前验证；已允许的方法无需读取目标状态锁。
@@ -1126,7 +1138,7 @@ impl Connection {
                 });
             }
             engine
-                .register_schedule_tools(request, self.tool_host.clone())
+                .register_schedule_tools(request, self.tool_host.provider())
                 .await
                 .map_err(map_error)?;
             return Ok(json!({"ready":true}));
@@ -1155,7 +1167,7 @@ impl Connection {
             }
             engine
                 .register_schedule_host_session(
-                    self.tool_host.clone(),
+                    self.tool_host.provider(),
                     ready.prepare_create,
                     cutoff,
                 )
@@ -1304,7 +1316,7 @@ impl Connection {
             "areal/thread/tools/set" => {
                 let request = parse(params)?;
                 let result = engine
-                    .set_thread_tools(request, self.tool_host.clone())
+                    .set_thread_tools(request, self.tool_host.provider())
                     .await
                     .map_err(control_mutation_error)
                     .map_err(map_error)?;
@@ -1341,7 +1353,7 @@ impl Connection {
                     return engine
                         .bind_swarm_host(
                             &id,
-                            self.tool_host.clone(),
+                            self.tool_host.provider(),
                             self.tool_host.sequence,
                             tools,
                         )
@@ -1353,7 +1365,7 @@ impl Connection {
                     .attach_browser_tools(
                         self.principal.id.clone(),
                         request,
-                        self.tool_host.clone(),
+                        self.tool_host.provider(),
                     )
                     .await
                     .map_err(|error| map_error(atomic_mutation_error(error)))
@@ -1379,7 +1391,7 @@ impl Connection {
                 let request_id = p.request_id.clone();
                 let first_input = p.first_input.is_some();
                 let thread = engine
-                    .create_configured(self.principal.id.clone(), p, self.tool_host.clone())
+                    .create_configured(self.principal.id.clone(), p, self.tool_host.provider())
                     .await
                     .map_err(map_error)?;
                 self.subscribe(engine, &thread.id).await?;
@@ -1532,7 +1544,7 @@ impl Connection {
                 validate_model(engine, p.model.as_deref())?;
                 let cwd = p.cwd.unwrap_or_else(|| engine.default_cwd());
                 let thread = engine
-                    .create_with_tools(cwd, p.dynamic_tools, self.tool_host.clone())
+                    .create_with_tools(cwd, p.dynamic_tools, self.tool_host.provider())
                     .await
                     .map_err(map_error)?;
                 self.subscribe(engine, &thread.id).await?;
@@ -1564,7 +1576,7 @@ impl Connection {
                 }
                 if self.principal.allows(auth::Permission::Tools) {
                     engine
-                        .bind_tool_host(&p.thread_id, self.tool_host.clone())
+                        .bind_tool_host(&p.thread_id, self.tool_host.provider())
                         .await
                         .map_err(map_error)?;
                 }

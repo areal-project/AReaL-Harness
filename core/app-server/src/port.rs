@@ -1,0 +1,142 @@
+//! Host-owned sessions share the authenticated dispatcher and observation barriers
+//! with standalone endpoints. No socket, bearer token or JSON round trip is involved.
+use super::*;
+use areal_engine::tools::DynamicToolHost;
+use tokio::sync::mpsc;
+
+pub struct Session {
+    pub requests: mpsc::Sender<Value>,
+    output: connection_transport::OutboundReceiver,
+    stop: CancellationToken,
+}
+impl Session {
+    pub async fn recv(&mut self) -> Option<Value> {
+        loop {
+            let frame = tokio::select! {
+                biased;
+                _ = self.stop.cancelled() => return None,
+                frame = self.output.recv() => frame?,
+            };
+            match frame {
+                Outbound::Event { subscription, .. } if subscription.is_cancelled() => continue,
+                Outbound::Message(value)
+                | Outbound::Observation { value, .. }
+                | Outbound::Event { value, .. } => return Some(value),
+            }
+        }
+    }
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+
+#[async_trait::async_trait]
+pub trait EnginePort: Send + Sync {
+    fn session(&self, tools: Option<Arc<dyn DynamicToolHost>>) -> Session;
+    async fn drain(
+        &self,
+        strategy: String,
+        timeout_ms: u64,
+        idle: Option<u64>,
+    ) -> anyhow::Result<Value>;
+    async fn side_start(&self, params: Value) -> Result<Value, RpcError>;
+    async fn side_create(&self, params: Value) -> Result<Value, RpcError>;
+    async fn close_thread(&self, params: Value) -> Result<Value, RpcError>;
+    async fn snapshot_thread_evidence(&self, params: Value) -> Result<Value, RpcError>;
+    async fn query_receipt(&self, params: Value) -> Result<Value, RpcError>;
+    async fn submit_turn_with_config(&self, params: Value) -> Result<Value, RpcError>;
+}
+
+pub struct InProcess {
+    engine: Arc<Engine>,
+    configuration: Option<Arc<dyn configuration::ModelConfigurationControl>>,
+    stop: CancellationToken,
+    tasks: TaskTracker,
+}
+impl InProcess {
+    pub fn new(
+        engine: Arc<Engine>,
+        configuration: Option<Arc<dyn configuration::ModelConfigurationControl>>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            engine,
+            configuration,
+            stop: CancellationToken::new(),
+            tasks: TaskTracker::new(),
+        })
+    }
+    pub async fn shutdown(&self) {
+        self.stop.cancel();
+        self.tasks.close();
+        self.tasks.wait().await;
+    }
+    async fn desktop(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        if self.stop.is_cancelled() {
+            return Err(RpcError::invalid("project closed"));
+        }
+        check_side_policy(&self.engine, method, &params).await?;
+        desktop::dispatch(&self.engine, "desktop-owner", method, params).await
+    }
+}
+#[async_trait::async_trait]
+impl EnginePort for InProcess {
+    fn session(&self, tools: Option<Arc<dyn DynamicToolHost>>) -> Session {
+        let mut principal = auth::Principal::embedded();
+        Arc::make_mut(&mut principal).id = "desktop-owner".into();
+        let (tx, output) = connection_transport::outbound_channel(256);
+        let stop = ConnectionStop::with_parent(self.stop.clone());
+        let mut tool_host =
+            dynamic_tools::ToolHost::authenticated(tx.clone(), stop.clone(), principal.id.clone());
+        Arc::get_mut(&mut tool_host).unwrap().local = tools;
+        let (requests, rx) = mpsc::channel(128);
+        let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|v| (Ok(Some(v)), rx))
+        });
+        let token = stop.token.clone();
+        self.tasks.spawn(drive(
+            stream,
+            self.engine.clone(),
+            principal,
+            self.configuration.clone(),
+            stop,
+            tx,
+            tool_host,
+        ));
+        Session {
+            requests,
+            output,
+            stop: token,
+        }
+    }
+    async fn drain(
+        &self,
+        strategy: String,
+        timeout_ms: u64,
+        idle: Option<u64>,
+    ) -> anyhow::Result<Value> {
+        Ok(self
+            .engine
+            .drain_with_idle(strategy, timeout_ms, idle)
+            .await?)
+    }
+    async fn side_start(&self, params: Value) -> Result<Value, RpcError> {
+        self.desktop("areal/side/start", params).await
+    }
+    async fn side_create(&self, params: Value) -> Result<Value, RpcError> {
+        self.desktop("areal/side/create", params).await
+    }
+    async fn close_thread(&self, params: Value) -> Result<Value, RpcError> {
+        self.desktop("areal/side/close", params).await
+    }
+    async fn snapshot_thread_evidence(&self, params: Value) -> Result<Value, RpcError> {
+        self.desktop("areal/side/context/read", params).await
+    }
+    async fn query_receipt(&self, params: Value) -> Result<Value, RpcError> {
+        self.desktop("areal/request/read", params).await
+    }
+    async fn submit_turn_with_config(&self, params: Value) -> Result<Value, RpcError> {
+        self.desktop("areal/turn/submit", params).await
+    }
+}
