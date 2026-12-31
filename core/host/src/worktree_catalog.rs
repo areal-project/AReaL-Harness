@@ -1116,6 +1116,9 @@ async fn run_command(
                 value["record"]["gitDir"]=observed["record"]["gitDir"].clone();
                 value["engineReceipt"]=info.clone();
                 persist_and_notify(host,&home,&mut value)?;
+                // Refuse unsnapshottable work before cleanup scripts can erase
+                // files or IfIdle suppresses the execution project's connection.
+                let mut saved = None;
                 if let Some(execution_alias) = value["executionProjectId"].as_str().map(str::to_owned) {
                     let execution = project(host, source, &execution_alias)?;
                     let status = request(
@@ -1175,10 +1178,15 @@ async fn run_command(
                         ensure!(*next != after && page < 999, "incomplete task catalog");
                         after = next.clone();
                     }
+                    if let Some(call) = domain {
+                        saved = Some(call.checkpoint(host, &mut value, &info, &source_project.workspace).await?);
+                    }
                     let cleanup = platform_script(&value["environment"]["cleanup"])?;
                     if !cleanup.is_empty() && domain.is_some(){
                         (domain.context("missing owner")?.authorize)()?;
                         domain::cleanup(host,&home,&mut value,&cleanup,&id).await?;
+                        // Retain the pre-cleanup snapshot as well as any new files.
+                        saved = Some(domain.context("missing owner")?.checkpoint(host, &mut value, &info, &source_project.workspace).await?);
                     } else if !cleanup.is_empty() {
                         let attempt = environment_attempt(
                             host,
@@ -1254,7 +1262,11 @@ async fn run_command(
                 ensure!(!host.swarm_protects(&creation)?,"worktree belongs to an open Swarm");
                 lifecycle::stopped(host,&value)?;
                 if let Some(call)=domain{
-                    return call.discard(host,&home,&mut value,&mut info,&source_project.workspace,&mut dispatched).await;
+                    let snapshot = match saved {
+                        Some(snapshot) => snapshot,
+                        None => call.checkpoint(host, &mut value, &info, &source_project.workspace).await?,
+                    };
+                    return call.discard(host,&mut value,&mut info,&source_project.workspace,snapshot,&mut dispatched).await;
                 }
                 info["removing"]=json!(id);
                 value["engineReceipt"]=info.clone();

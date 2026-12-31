@@ -2381,6 +2381,7 @@ fn deferred_real_cold_worktree_first_send() -> Result<()> {
 }
 
 enum ColdSend {
+    DomainWorktree,
     Plain,
     Config,
     Worktree,
@@ -2401,6 +2402,7 @@ async fn real_cold_send(case: ColdSend) -> Result<()> {
         Duration::from_secs(60),
         Box::pin(async {
             match case {
+                ColdSend::DomainWorktree => Box::pin(exercise_domain_worktree(&host)).await,
                 ColdSend::Worktree => Box::pin(exercise_cold_worktree(&host)).await,
                 _ => Box::pin(exercise_cold_send(&host, matches!(case, ColdSend::Config))).await,
             }
@@ -2626,5 +2628,225 @@ async fn exercise_cold_worktree(host: &Rc<Host>) -> Result<()> {
         .as_array()
         .context("missing turns")?;
     ensure!(turns.len() == 1 && turns[0]["id"] == accepted["turnId"]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "uses the built areal and Runtime bundle through AREAL_CORE_BIN"]
+fn worktree_domain_runtime_setup_and_snapshot_release() -> Result<()> {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(
+                    tokio::task::LocalSet::new()
+                        .run_until(real_cold_send(ColdSend::DomainWorktree)),
+                )
+        })?
+        .join()
+        .unwrap()
+}
+
+async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
+    use crate::domains::{DomainExecutionContext, schema::DomainSurface, worktree::prepare};
+    use crate::server::worktree_catalog::domain;
+    let root = host.slots.borrow()["project"]
+        .registration
+        .workspace
+        .clone();
+    let git = |args: &[&str]| -> Result<()> {
+        ensure!(
+            std::process::Command::new("git")
+                .current_dir(&root)
+                .args([
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=fixture@example.org",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=/dev/null"
+                ])
+                .args(args)
+                .status()?
+                .success(),
+            "git fixture"
+        );
+        Ok(())
+    };
+    git(&["init", "-q", "-b", "main"])?;
+    git(&["commit", "-qm", "initial", "--allow-empty"])?;
+    storage::private_dir(&host.home.join("host/projects"))?;
+    host.gateway.workbench.test_source("host");
+    session_commands::ensure_project(host, "project").await?;
+    let home = host.home.join("workbench/native");
+    storage::private_dir(&home)?;
+    for path in ["host", "projects", "vault", "worktrees/other"] {
+        let dir = host.home.join(path);
+        storage::private_dir(&dir)?;
+        std::fs::write(dir.join("marker"), "private")?;
+    }
+    let script = r#"for d in ../../../host ../../../projects ../../../vault ../../other; do
+        if cat "$d/marker" 2>/dev/null || (echo changed > "$d/marker") 2>/dev/null; then exit 33; fi
+    done
+    if ! test -f retry; then echo 'token=private'; echo 'first failure'; touch retry; exit 12; fi
+    echo done > "$TMPDIR/probe" && cat "$TMPDIR/probe" > ready"#;
+    storage::write(
+        &home.join("library.json"),
+        &json!({"projects":{"project":{"worktreeEnvironments":[{"id":"test","name":"Local","setup":{"default":script},"cleanup":{"default":""},"actions":[]}]}}}),
+    )?;
+    let ctx = DomainExecutionContext {
+        host,
+        store: host.gateway.domains.store(&host.home)?,
+        watches: &host.gateway.domains.watches,
+        host_id: &host.identity.host_id,
+        host_generation: &host.identity.generation,
+        principal_id: "native-test",
+        surface: DomainSurface::NativeDesktopLoopback,
+        canonical_project_id: Some("project"),
+        caller_project_id: Some("project"),
+        service_generation: None,
+        mutation: None,
+    };
+    let mutate = async |name: &str, p: Value| -> Result<Value> {
+        let command = id();
+        let call = DomainExecutionContext {
+            mutation: Some((&command, &|| Ok(()))),
+            ..ctx
+        };
+        let (canonical, _) = prepare(name, &p).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        domain::mutate(&call, name, &canonical)
+            .await
+            .map_err(|e| anyhow::anyhow!("{name}: {e:?}"))
+    };
+    let list = || {
+        domain::baseline(&ctx)
+            .map(|(_, v)| v["worktrees"][0].clone())
+            .map_err(|e| anyhow::anyhow!("{e:?}"))
+    };
+    let send = id();
+    let out = mutate(
+        "allocate",
+        json!({"baseBranch":"main","firstMessage":"held","sendId":send,"environmentId":"test"}),
+    )
+    .await?;
+    ensure!(out["status"] == "queued", "{out}");
+    let key = out["worktreeId"].as_str().context("key")?;
+    let db = crate::host_db::open(&host.home.join("host"))?;
+    let checkout: String = db.query_row(
+        "SELECT worktree_path FROM worktrees WHERE logical_project_id='project' AND worktree_id=?",
+        [key],
+        |r| r.get(0),
+    )?;
+    let checkout = PathBuf::from(checkout);
+    ensure!(domain::setup_demand(host, Some("project"))?);
+    let wait = async |state: &str| -> Result<Value> {
+        for _ in 0..400 {
+            let row = list()?;
+            if row["setupState"] == state && (state != "succeeded" || row["queued"] == false) {
+                return Ok(row);
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        anyhow::bail!("unexpected setup state {}", list()?)
+    };
+    let failed = wait("failed").await?;
+    ensure!(
+        failed["queued"] == true
+            && failed["setupOutputTail"]
+                .as_str()
+                .is_some_and(|s| s.contains("first failure") && !s.contains("private")),
+        "{failed}"
+    );
+    let remote = DomainExecutionContext {
+        surface: DomainSurface::RemoteRelay,
+        ..ctx
+    };
+    ensure!(domain::baseline(&remote).unwrap().1["worktrees"][0]["setupOutputTail"].is_null());
+    let inspect = async || {
+        let exec = out["executionProjectId"].as_str().unwrap();
+        let service = host.slots.borrow()[exec].service.clone().unwrap();
+        areal_local_service::rpc(
+            &service,
+            "thread/read",
+            json!({"threadId":out["threadId"],"includeTurns":true}),
+        )
+        .await
+    };
+    ensure!(inspect().await?["thread"]["turns"] == json!([]));
+    mutate("retrySetup", json!({"worktreeId":key})).await?;
+    wait("succeeded").await?;
+    ensure!(std::fs::read_to_string(checkout.join("ready"))? == "done\n");
+    ensure!(
+        inspect().await?["thread"]["turns"]
+            .as_array()
+            .is_some_and(|t| t.len() == 1)
+    );
+    ensure!(!domain::setup_demand(host, None)?);
+    for path in ["host", "projects", "vault", "worktrees/other"] {
+        ensure!(std::fs::read_to_string(host.home.join(path).join("marker"))? == "private");
+    }
+    let plain = mutate(
+        "allocate",
+        json!({"baseBranch":"main","firstMessage":"immediate","sendId":id()}),
+    )
+    .await?;
+    ensure!(plain["status"] == "ready", "{plain}");
+    let service = host.slots.borrow()[plain["executionProjectId"].as_str().unwrap()]
+        .service
+        .clone()
+        .unwrap();
+    let read = areal_local_service::rpc(
+        &service,
+        "thread/read",
+        json!({"threadId":plain["threadId"],"includeTurns":true}),
+    )
+    .await?;
+    ensure!(
+        read["thread"]["turns"]
+            .as_array()
+            .is_some_and(|t| t.len() == 1)
+    );
+    let other=mutate("allocate",json!({"baseBranch":"main","firstMessage":"do not send","sendId":id(),"environmentId":"test"})).await?;
+    let failed = wait("failed").await?;
+    ensure!(failed["worktreeId"] == other["worktreeId"]);
+    let second = failed["worktreeId"].as_str().unwrap();
+    let dir = PathBuf::from(db.query_row(
+        "SELECT worktree_path FROM worktrees WHERE logical_project_id='project' AND worktree_id=?",
+        [second],
+        |r| r.get::<_, String>(0),
+    )?);
+    let oversized = dir.join("oversize");
+    std::fs::write(&oversized, vec![b'x'; 2 * 1024 * 1024 + 1])?;
+    let release = json!({"worktreeId":second,"confirmPermanentLoss":false});
+    let refused = mutate("release", release.clone()).await?;
+    ensure!(
+        refused["status"] == "confirmation_required"
+            && refused["unsnapshottable"] == json!(["oversize"]),
+        "{refused}"
+    );
+    ensure!(oversized.is_file());
+    git(&[
+        "show-ref",
+        "--verify",
+        "--quiet",
+        &format!("refs/heads/{}", failed["branchName"].as_str().unwrap()),
+    ])?;
+    std::fs::write(&oversized, "lossless")?;
+    let removed = mutate("release", release).await?;
+    ensure!(removed["status"] == "removed" && !dir.exists(), "{removed}");
+    let snapshot = async |context: &DomainExecutionContext<'_>| {
+        domain::query(context, "snapshots", &json!({"worktreeId":second}))
+            .await
+            .unwrap()["snapshots"][0]
+            .clone()
+    };
+    ensure!(snapshot(&ctx).await["patchBytes"].is_string());
+    ensure!(snapshot(&remote).await["patchBytes"].is_null());
+    let bytes:Vec<u8>=db.query_row("SELECT patch_bytes FROM worktree_snapshots WHERE logical_project_id='project' AND worktree_id=? AND lossless=1",[second],|r|r.get(0))?;
+    ensure!(bytes.len() <= 2 * 1024 * 1024 && String::from_utf8_lossy(&bytes).contains("lossless"));
     Ok(())
 }

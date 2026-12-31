@@ -185,15 +185,13 @@ impl Call<'_> {
         Ok(v)
     }
 
-    pub(super) async fn discard(
+    pub(super) async fn checkpoint(
         &self,
         host: &Host,
-        home: &Path,
         v: &mut Value,
-        info: &mut Value,
+        info: &Value,
         source: &Path,
-        dispatched: &mut bool,
-    ) -> Result<()> {
+    ) -> Result<(String, Vec<u8>)> {
         let id = required(self.params, "worktreeId")?;
         let permanent = self.params["confirmPermanentLoss"] == true;
         let (head, bytes, blocked) = Engine::worktree_snapshot(source, v).await?;
@@ -209,9 +207,24 @@ impl Call<'_> {
                 WHERE logical_project_id=? AND worktree_id=? AND lifecycle_state='deleting'",
                 params![uuid::Uuid::new_v4().to_string(),v["threadId"].as_str(),head,bytes,chrono::Utc::now().timestamp_millis(),self.project,id])?==1,"snapshot not saved");
         }
+        Ok((head, bytes))
+    }
+
+    pub(super) async fn discard(
+        &self,
+        host: &Host,
+        v: &mut Value,
+        info: &mut Value,
+        source: &Path,
+        saved: (String, Vec<u8>),
+        dispatched: &mut bool,
+    ) -> Result<()> {
+        let (head, bytes) = saved;
+        let home = library_store::source_home(host, "host")?;
+        let permanent = self.params["confirmPermanentLoss"] == true;
         info["removing"] = json!(self.id);
         v["engineReceipt"] = info.clone();
-        persist_and_notify(host, home, v)?;
+        persist_and_notify(host, &home, v)?;
         *dispatched = true;
         let creation = required(v, "requestId")?.to_owned();
         Engine::discard_worktree(source, v, &head, &bytes, permanent, || {
@@ -320,7 +333,13 @@ impl Call<'_> {
             .await;
             let (code, output) = match outcome {
                 Ok((code, raw)) => (code, redacted_tail(&raw)),
-                Err(_) => (None, "Setup unavailable".to_owned()),
+                Err(error) => {
+                    let reason = error
+                        .downcast_ref::<areal_runtime_protocol::Error>()
+                        .map(|e| format!("{:?}", e.code))
+                        .unwrap_or_else(|| "Unavailable".into());
+                    (None, format!("Setup unavailable ({reason})"))
+                }
             };
             if settle_setup(&host, &home, &mut v, code, output).is_err() {
                 return;
@@ -596,10 +615,11 @@ async fn run_script(
                 argv: vec![
                     "/bin/sh".into(),
                     "-c".into(),
-                    r#"script=$(cat) || exit 1; eval "$script""#.into(),
+                    r#"export AREAL_WORKTREE_PATH="$PWD"; script=$(cat) || exit 1; eval "$script""#
+                        .into(),
                 ],
                 cwd: "workspace://repo".into(),
-                env: BTreeMap::from([("AREAL_WORKTREE_PATH".into(), path.display().to_string())]),
+                env: BTreeMap::new(),
                 tty: false,
                 pipe_stdin: true,
                 detach: false,
