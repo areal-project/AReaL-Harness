@@ -303,7 +303,7 @@ impl Store {
         let Some(operation) = journal.prepared(id)? else {
             let directory = journal.root.join("records");
             for path in crate::records::list(&directory)? {
-                let record: Record = read_large(&path)?;
+                let record: Record = crate::records::read(&path)?;
                 if let Some(committed) =
                     record.last_operation.filter(|value| value.request_id == id)
                 {
@@ -312,7 +312,7 @@ impl Store {
             }
             return Ok(None);
         };
-        let record: Record = read_large(&journal.record_path(&operation.project_id)?)?;
+        let record: Record = crate::records::read(&journal.record_path(&operation.project_id)?)?;
         ensure!(
             record.project_id == operation.project_id,
             "journal project identity mismatch"

@@ -124,3 +124,38 @@ fn domain_failures_do_not_replace_the_database() -> Result<()> {
     assert!(!dir.join("backups").exists());
     Ok(())
 }
+
+#[test]
+fn offline_reads_switch_to_published_rows_without_merging_namespaces() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().canonicalize()?;
+    let lock = storage::open_private(&home.join("host.lock"), true)?;
+    lock.try_lock_exclusive()?;
+    let dir = home.join("host");
+    let kinds = ["operations", "journals/operations", "journals/records"];
+    for kind in kinds {
+        let folder = dir.join(kind);
+        storage::private_dir(&folder)?;
+        let file = folder.join("same.json");
+        storage::write(&file, &kind)?;
+        assert_eq!(crate::records::read::<String>(&file)?, kind);
+        assert_eq!(crate::records::list(&folder)?, [file]);
+    }
+    assert!(!dir.join("host.db").exists());
+    assert!(!activate(&home, &lock)?);
+    let backup = fs::read_dir(dir.join("backups"))?.next().unwrap()?.path();
+    for kind in kinds {
+        let folder = dir.join(kind);
+        let file = folder.join("same.json");
+        assert_eq!(
+            fs::read(backup.join(kind).join("same.json"))?,
+            fs::read(&file)?
+        );
+        storage::write(&file, &"retired")?;
+        storage::write(&folder.join("stale.json"), &"unpublished")?;
+        assert_eq!(crate::records::read::<String>(&file)?, kind);
+        assert_eq!(crate::records::list(&folder)?, [file]);
+        assert!(crate::records::optional::<String>(&folder.join("stale.json"))?.is_none());
+    }
+    Ok(())
+}

@@ -59,9 +59,14 @@ pub(crate) fn list(dir: &Path) -> Result<Vec<PathBuf>> {
         .collect()
 }
 pub(crate) fn optional<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
-    let (host, _) = location(path.parent().unwrap())?;
+    let (host, kind) = location(path.parent().unwrap())?;
     if !host.join("host.db").try_exists()? {
-        return storage::read_optional(path);
+        // Journal snapshots can exceed the 256 KiB service descriptor limit.
+        return if kind == "journals/records" {
+            storage::read_json(path)
+        } else {
+            storage::read_optional(path)
+        };
     }
     let (db, kind, name) = key(path)?;
     let sql = if kind == "projects" {
