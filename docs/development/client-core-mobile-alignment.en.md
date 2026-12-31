@@ -1,37 +1,24 @@
 [中文](client-core-mobile-alignment.md) | **English**
 
-# Moving the mobile NSH client onto client-core
+# Shared session state in the NSH mobile client
 
-> iOS now uses NSH. This mapping covers the shared Rust client core. The former React/Capacitor mobile UI is deprecated.
+The mobile coordinator handles pairing, transport and local storage. After decoding a frame, pass the payload and the identity of the requesting subscription to the TypeScript modules in [client-ts](../../clients/client-ts/src/session/). The [NSH app shell](../../clients/nsh/app-shell/AppShell.tsx) and [side chat controller](../../clients/nsh/features/side/sideController.ts) show how the UI consumes this state.
 
-The mobile coordinator owns framing and transport. The shared Rust crate translates decoded `areal.remote.v2` responses into state transitions and recovery effects. The mobile call sites listed here were inspected at `d1b92b3ea148`, including working-tree changes to `wire.rs`. See the [Host protocol schema](../../schemas/areal-host-protocol-v1.json).
+## Applying reads and events
 
-## A. State the mobile client can reuse today
-
-| Mobile entry or input | Existing client-core API | Wire contract and behavior |
+| Input | Shared implementation | Caller responsibility |
 | --- | --- | --- |
-| `client.rs` · `HarnessCoordinator::request`, `HarnessNotice::Event` carrying shell data | `ShellState::install_snapshot` / `apply_delta`, `ShellSubscriptionIdentity`, `ShellView`, `ShellDelta` | Feed `ShellSubscriptionResult.snapshot` and `ShellUpdated.delta` with connection ID, gateway generation, subscription ID and sequence. Rows merge by `projectId` or `sourceId`. Duplicate sequences do nothing. `ShellError::SequenceGap` calls for a fresh subscription. |
-| `client.rs` · `session.open` with `view: "conversation"`, followed by `session.updated` / `session.invalidated` | `SessionClientCore::install_session` / `apply_event`, `SubscriptionIdentity`, `SessionAccess`, `SessionEvent` | `ConversationOpenResult`, `ConversationUpdated` and `ConversationInvalidated` carry the project, service generation and thread in addition to the stream identity. The reducer ignores foreign updates and emits `ClientEffect::ResubscribeSession` on a sequence gap. |
-| `client.rs` · patch payload within `HarnessNotice::Event` | `apply_conversation_patch_in_place`, `ChangedItem`, `ClientEffect::ItemsChanged` | The `ConversationItemPatch` branches replace an item (`value`) or append a suffix (`textAppend`). `apply_event` invokes the reducer and returns the changed item coordinates. |
-| `client.rs` · `session.history` result and the originating request | `HistoryPageResponse`, `SessionClientCore::apply_history_page`, `prepend_history_turns` | After conversion from `ConversationHistoryResult.page`, the reducer checks subscription, thread, persisted `snapshotId` and cursor cycles before prepending turns. |
-| `client.rs` · a pending write, link loss, reconnect and definitive receipt | `begin_submission`, `on_transport_lost`, `restore_with_ledger`, `on_connected`, `settle_submission_receipt` | Once keyed by the original logical command, `SubmissionLedger` restores unresolved writes as UNKNOWN. `CheckCommandReceipt` requests a read. `ClearDraftIfRevisionMatches` applies only to the submitted draft revision. |
+| Shell snapshot or delta | [ShellProjection](../../clients/client-ts/src/session/navigation.ts) | Install the snapshot before applying deltas. Refresh the snapshot when the subscription changes. |
+| Conversation snapshot or update | [SessionProjection](../../clients/client-ts/src/session/projection.ts) and [conversation patches](../../clients/client-ts/src/session/conversation.ts) | Bind the view to its stream identity. Discard stale events and refresh an invalidated view. |
+| Older turns | [History](../../clients/client-ts/src/session/history.ts) | Keep the original request and cursor with the response. Preserve the scroll anchor when prepending turns. |
 
-Implementation sources: [session](../../clients/client-core/src/lib.rs), [shell](../../clients/client-core/src/shell.rs), [patch](../../clients/client-core/src/patch.rs), [recovery](../../clients/client-core/src/recovery.rs).
+## Recovering a send
 
-## B. Pure conversions implemented in client-core
+Record the request ID, project, thread and draft revision when the send starts. If the link drops before confirmation, [Submissions](../../clients/client-ts/src/session/receipts.ts) marks the send as unknown. On reconnect, process each `checkCommandReceipt` action against the original target. Leave the entry unknown while evidence is missing. Clear the draft only when an accepted receipt matches its revision.
 
-The platform passes decoded frames to [remote](../../clients/client-core/src/remote.rs) and persists the original command identity with [recovery](../../clients/client-core/src/recovery.rs).
+The [NSH tests](../../clients/nsh/tests/sideSessionVectors.mjs) and [GUI tests](../../clients/gui/renderer/src/client-state-contract-vectors.test.ts) exercise the same [state examples](../../schemas/client-state-contract-vectors.json). Run `node --test clients/nsh/tests/sideSessionVectors.mjs` to check the projections without starting a Host.
 
-| Mobile input | Shared API and behavior |
-| --- | --- |
-| `RemoteHello` / `RemoteReady` | `remote::supported_client_negotiated_capabilities()` advertises the patch decoder's `conversationTextAppendV1` feature. `remote::decode_ready` verifies the API and expected Host. The generated `RemoteReady` carries a `u64` grant revision and separate `capabilities`, `methods` and `negotiatedCapabilities`. |
-| `shell.subscribe`, `session.open` and subsequent events | `remote::decode_read_result` takes the requested `remote::ReadView`. `remote::ReadResult::install` establishes the baseline. `remote::decode_notification` returns `remote::Notification` for `SessionClientCore::apply_event`, `ShellState::apply_delta` or `ShellState::invalidate`. A whole mobile snapshot becomes `thread` plus `history`. Whole updates emit `ClientEffect::SnapshotReplaced`. For an invalidation without a thread ID, supply the active identity. Resubscribe when shell invalidation returns `Ok(true)` or an update reports a gap or invalid delta. |
-| `session.history` | Capture `remote::PendingHistoryRead` with the original stream identity, cursor and optional snapshot ID. `remote::decode_history_page` binds conversation `page.data` or mobile `turns` to that request. Pass the response to `SessionClientCore::apply_history_page`. |
-| Persisted mobile locator and `command.read` | `recovery::ScopedLocator::restore_after_restart` restores an in-flight write as UNKNOWN. `command_read_params` supplies `params.commandId` for the original Host and project. `recovery::receipt_outcome` checks the authenticated Host, request project, command, method and thread. `ScopedLocator::settle_receipt` protects edited drafts and drafts with a missing revision. Pending, uncertain and missing receipts retain UNKNOWN. Target observations cannot establish admission. |
-| Enqueue or flush failure | `SubmissionState::local_not_sent` settles a confirmed pre-dispatch failure. `SubmissionState::mark_dispatch_uncertain` preserves the original locator for a read after reconnect. |
-| `RemoteError` | `remote::classify_error` returns `remote::ErrorAction` alongside the structured error. The platform handles revocation, version or identity blocks, grant refresh, uncertain writes, retryable transport failures and terminal failures. |
-
-## C. Adapters that stay in the mobile repository
+## Adapters that stay in the mobile repository
 
 | Mobile source and symbols | Responsibility at the boundary |
 | --- | --- |

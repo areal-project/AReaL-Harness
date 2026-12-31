@@ -1,37 +1,24 @@
 **中文** | [English](client-core-mobile-alignment.en.md)
 
-# 移动 NSH 客户端接入 client-core
+# NSH 移动端的共享会话状态
 
-> iOS 现使用 NSH。下表记录共享 Rust 客户端核心的接入关系，原 React/Capacitor 移动界面已弃用。
+移动端协调器负责配对、传输和本地存储。解帧后，将载荷和发起请求时的订阅身份交给 [client-ts](../../clients/client-ts/src/session/) 中的 TypeScript 模块。[NSH 应用壳](../../clients/nsh/app-shell/AppShell.tsx)和[侧聊控制器](../../clients/nsh/features/side/sideController.ts)展示了界面如何使用这些状态。
 
-移动协调器负责解帧与传输，共享 Rust crate 将 `areal.remote.v2` 响应转换为状态和恢复动作。下表的移动端调用位置取自 `d1b92b3ea148`，含 `wire.rs` 工作区改动。线协议见 [Host 协议 schema](../../schemas/areal-host-protocol-v1.json)。
+## 处理读取结果与事件
 
-## A. 移动端可直接复用的状态处理
-
-| 移动端入口或输入 | 已有 client-core API | 线协议和行为 |
+| 输入 | 共享实现 | 调用方职责 |
 | --- | --- | --- |
-| `client.rs` · `HarnessCoordinator::request`、携带壳层数据的 `HarnessNotice::Event` | `ShellState::install_snapshot` / `apply_delta`、`ShellSubscriptionIdentity`、`ShellView`、`ShellDelta` | 将 `ShellSubscriptionResult.snapshot` 和 `ShellUpdated.delta` 连同连接 ID、网关代际、订阅 ID 与序号交给状态机。按 `projectId` 或 `sourceId` 合并行，忽略重复序号。`ShellError::SequenceGap` 表示需要重新订阅。 |
-| `client.rs` · `view: "conversation"` 的 `session.open` 及随后的 `session.updated` / `session.invalidated` | `SessionClientCore::install_session` / `apply_event`、`SubscriptionIdentity`、`SessionAccess`、`SessionEvent` | `ConversationOpenResult`、`ConversationUpdated` 和 `ConversationInvalidated` 还携带项目、服务代际和线程。状态机会丢弃其他订阅的更新，跳号时返回 `ClientEffect::ResubscribeSession`。 |
-| `client.rs` · `HarnessNotice::Event` 内的补丁 | `apply_conversation_patch_in_place`、`ChangedItem`、`ClientEffect::ItemsChanged` | `ConversationItemPatch` 的 `value` 替换整项，`textAppend` 追加后缀。`apply_event` 调用补丁合并并返回发生变化的 Item 坐标。 |
-| `client.rs` · `session.history` 响应及对应请求 | `HistoryPageResponse`、`SessionClientCore::apply_history_page`、`prepend_history_turns` | 从 `ConversationHistoryResult.page` 转换后，状态机校验订阅、线程、持久快照的 `snapshotId` 和游标循环，再向前合并历史 Turn。 |
-| `client.rs` · 未决写入、断连、重连和确定性回执 | `begin_submission`、`on_transport_lost`、`restore_with_ledger`、`on_connected`、`settle_submission_receipt` | 以原逻辑命令为键，`SubmissionLedger` 将重启时未决的写入恢复为 UNKNOWN。`CheckCommandReceipt` 发起只读核查，`ClearDraftIfRevisionMatches` 只清理与提交时修订号一致的草稿。 |
+| 壳层快照或增量 | [ShellProjection](../../clients/client-ts/src/session/navigation.ts) | 先安装快照，再应用增量。订阅变化时重新获取快照。 |
+| 会话快照或更新 | [SessionProjection](../../clients/client-ts/src/session/projection.ts) 和[会话补丁](../../clients/client-ts/src/session/conversation.ts) | 将视图绑定到对应的流身份。丢弃过期事件，视图失效时重新读取。 |
+| 历史回合 | [History](../../clients/client-ts/src/session/history.ts) | 将响应与原请求及游标一起处理。向前补入回合时保留滚动锚点。 |
 
-实现见[会话](../../clients/client-core/src/lib.rs)、[壳层](../../clients/client-core/src/shell.rs)、[补丁](../../clients/client-core/src/patch.rs)与[回执恢复](../../clients/client-core/src/recovery.rs)。
+## 恢复发送结果
 
-## B. client-core 已实现的纯转换
+开始发送时记录请求 ID、项目、线程和草稿版本。确认前断线时，[Submissions](../../clients/client-ts/src/session/receipts.ts) 将发送结果标为未知。重连后，按每条 `checkCommandReceipt` 指令向原目标查询回执。证据不足时保留未知状态。只有回执确认受理且草稿版本仍匹配时才清空草稿。
 
-平台将解帧后的数据传给 [remote](../../clients/client-core/src/remote.rs)，通过 [recovery](../../clients/client-core/src/recovery.rs) 持久化原命令身份。
+[NSH 测试](../../clients/nsh/tests/sideSessionVectors.mjs)和 [GUI 测试](../../clients/gui/renderer/src/client-state-contract-vectors.test.ts)使用同一组[状态样例](../../schemas/client-state-contract-vectors.json)。运行 `node --test clients/nsh/tests/sideSessionVectors.mjs` 即可验证这些投影，无需启动 Host。
 
-| 移动端输入 | 共享 API 与行为 |
-| --- | --- |
-| `RemoteHello` / `RemoteReady` | 接入补丁解码器后，`remote::supported_client_negotiated_capabilities()` 可声明 `conversationTextAppendV1`。`remote::decode_ready` 校验版本及预期 Host，返回协议生成的 `RemoteReady`，保留 `u64` 授权修订号，分别提供 `capabilities`、`methods` 与 `negotiatedCapabilities`。 |
-| `shell.subscribe`、`session.open` 及后续事件 | `remote::decode_read_result` 接收原请求的 `remote::ReadView`，`remote::ReadResult::install` 建立基线。`remote::decode_notification` 返回 `remote::Notification`，交给 `SessionClientCore::apply_event`、`ShellState::apply_delta` 或 `ShellState::invalidate`。移动整快照映射成 `thread` 和 `history`，整快照更新发出 `ClientEffect::SnapshotReplaced`。失效通知省略线程时传入当前身份。壳层失效返回 `Ok(true)`、增量跳号或格式错误时重新订阅。 |
-| `session.history` | 用 `remote::PendingHistoryRead` 保存原请求的流身份、游标及可选快照 ID。`remote::decode_history_page` 将会话的 `page.data` 或移动端 `turns` 绑定到原请求，结果交给 `SessionClientCore::apply_history_page`。 |
-| 移动端持久定位记录与 `command.read` | `recovery::ScopedLocator::restore_after_restart` 将在途写入恢复为 UNKNOWN。`command_read_params` 为原 Host、原项目的读取提供 `params.commandId`。`recovery::receipt_outcome` 核对已认证 Host、请求项目、原命令、方法和线程。`ScopedLocator::settle_receipt` 保留已编辑或修订号未知的草稿。未决、缺失或证据不足的回执保留 UNKNOWN。目标的观测状态不能证明命令获准。 |
-| 入队或刷新失败 | `SubmissionState::local_not_sent` 结算确定未开始投递的写入。`SubmissionState::mark_dispatch_uncertain` 保留原定位记录，重连后只读核查。 |
-| `RemoteError` | `remote::classify_error` 返回 `remote::ErrorAction` 与结构化错误，由平台执行撤权清理、版本或身份阻断、授权刷新、未决写入核查、传输重试及终态处理。 |
-
-## C. 留在移动仓库的平台适配器
+## 留在移动仓库的平台适配器
 
 | 移动端文件与符号 | 所有者职责 |
 | --- | --- |
