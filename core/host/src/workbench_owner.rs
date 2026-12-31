@@ -714,6 +714,7 @@ impl WorkbenchOwner {
                 })
                 .collect();
             let sources = vec![NavigationSource {
+                host_home: Some(self.home.clone()),
                 source_id,
                 core_home,
                 bindings,
@@ -789,6 +790,7 @@ impl WorkbenchOwner {
                 });
             }
             sources.push(NavigationSource {
+                host_home: Some(self.home.clone()),
                 source_id: record.source_id,
                 core_home: record.source.core_home,
                 conflicting_aliases: conflicts,

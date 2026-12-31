@@ -17,6 +17,7 @@ const MAX_ENTRIES: usize = 65_536;
 
 #[derive(Clone)]
 pub(crate) struct NavigationSource {
+    pub host_home: Option<PathBuf>,
     pub source_id: String,
     pub core_home: PathBuf,
     pub conflicting_aliases: BTreeSet<String>,
@@ -494,6 +495,14 @@ fn apply_navigation_source(
     };
     let library = library.unwrap_or_default();
     let mut deleted_projects = BTreeSet::new();
+    let mut archived = BTreeSet::new();
+    let mut displays = BTreeMap::new();
+    let db = source
+        .host_home
+        .as_ref()
+        .filter(|_| index.iter().any(|m| m.worktree_request_id.is_some()))
+        .map(|root| crate::host_db::open(&root.join("host")))
+        .transpose()?;
     for binding in &bindings {
         if !binding.owned {
             continue;
@@ -501,9 +510,15 @@ fn apply_navigation_source(
         if let (Some(metadata), Some(project)) = (
             index.iter().find(|item| item.id == binding.alias),
             projects.get(&binding.project_id),
-        ) && read_worktree_display(source, binding, metadata, &project.workspace)?.1
-        {
-            deleted_projects.insert(binding.project_id.clone());
+        ) {
+            let (display, deleted, retained) =
+                read_worktree_display(source, binding, metadata, &project.workspace, db.as_ref())?;
+            if retained {
+                archived.insert(binding.project_id.clone());
+            } else if deleted {
+                deleted_projects.insert(binding.project_id.clone());
+            }
+            displays.insert(binding.project_id.clone(), display);
         }
     }
     bindings.retain(|binding| !deleted_projects.contains(&binding.project_id));
@@ -535,10 +550,7 @@ fn apply_navigation_source(
         });
         project.logical_project_id = binding.logical_project_id.clone();
         project.projectless = binding.projectless;
-        if let Some(metadata) = index.iter().find(|item| item.id == binding.alias) {
-            project.worktree =
-                read_worktree_display(source, binding, metadata, &project.workspace)?.0;
-        }
+        project.worktree = displays.remove(&binding.project_id).flatten();
         let cached = library
             .projects
             .get(&binding.alias)
@@ -571,6 +583,16 @@ fn apply_navigation_source(
                 .collect();
             Summaries::Unknown { items }
         };
+        if archived.contains(&binding.project_id) {
+            let items = match &mut project.summaries {
+                Summaries::Cached { items }
+                | Summaries::Unknown { items }
+                | Summaries::Fresh { items } => items,
+            };
+            for item in items {
+                item.desktop.archived = true;
+            }
+        }
     }
     Ok(SourceNavigation {
         provider_revision: None,
@@ -691,9 +713,10 @@ fn read_worktree_display(
     binding: &NavigationBinding,
     metadata: &ProjectMetadata,
     workspace: &Path,
-) -> Result<(Option<WorktreeDisplay>, bool)> {
+    db: Option<&rusqlite::Connection>,
+) -> Result<(Option<WorktreeDisplay>, bool, bool)> {
     let Some(request_id) = &metadata.worktree_request_id else {
-        return Ok((None, false));
+        return Ok((None, false, false));
     };
     ensure!(
         request_id.len() == 36 && uuid::Uuid::parse_str(request_id).is_ok(),
@@ -703,36 +726,52 @@ fn read_worktree_display(
         .logical_project_id
         .as_ref()
         .context("sourceConflict: worktree has no logical project")?;
-    let directory = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_NONBLOCK)
-        .open(source.core_home.join("worktree-requests"));
-    let directory = match directory {
-        Ok(directory) => directory,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((None, false)),
-        Err(error) => return Err(error).context("worktree display is unavailable"),
+    use rusqlite::OptionalExtension;
+    let stored = if let Some(db) = db {
+        let scope = source.core_home.canonicalize()?;
+        db.query_row("SELECT r.result_json,w.lifecycle_state='removed' FROM worktree_requests r JOIN worktrees w USING(worktree_id)
+            WHERE r.source_scope_key=? AND r.logical_project_id=? AND r.external_request_id=?",
+            rusqlite::params![scope.to_str().context("invalid source path")?,logical_alias,request_id],
+            |r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?))).optional()?
+    } else {
+        None
     };
-    ensure!(
-        directory.metadata()?.uid() == unsafe { libc::geteuid() },
-        "invalid worktree display directory"
-    );
-    let name = CString::new(format!("{request_id}.json"))?;
-    // 固定目录句柄阻止目录替换或软链把读取导向其它来源。
-    let fd = unsafe {
-        libc::openat(
-            directory.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
-        )
-    };
-    if fd == -1 {
-        let error = std::io::Error::last_os_error();
-        if error.kind() == std::io::ErrorKind::NotFound {
-            return Ok((None, false));
+    let (operation, retained): (WorktreeOperation, bool) = if let Some((row, removed)) = stored {
+        (serde_json::from_str(&row)?, removed)
+    } else {
+        let directory = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_NONBLOCK)
+            .open(source.core_home.join("worktree-requests"));
+        let directory = match directory {
+            Ok(directory) => directory,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((None, false, false));
+            }
+            Err(error) => return Err(error).context("worktree display is unavailable"),
+        };
+        ensure!(
+            directory.metadata()?.uid() == unsafe { libc::geteuid() },
+            "invalid worktree display directory"
+        );
+        let name = CString::new(format!("{request_id}.json"))?;
+        // 固定目录句柄阻止目录替换或软链把读取导向其它来源。
+        let fd = unsafe {
+            libc::openat(
+                directory.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            )
+        };
+        if fd == -1 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::NotFound {
+                return Ok((None, false, false));
+            }
+            return Err(error).context("worktree display is unavailable");
         }
-        return Err(error).context("worktree display is unavailable");
-    }
-    let operation: WorktreeOperation = read_file(unsafe { File::from_raw_fd(fd) })?;
+        (read_file(unsafe { File::from_raw_fd(fd) })?, false)
+    };
     ensure!(
         operation.request_id == *request_id
             && operation.project_id == *logical_alias
@@ -743,7 +782,7 @@ fn read_worktree_display(
         "sourceConflict: worktree display identity changed"
     );
     let Some(record) = operation.record else {
-        return Ok((None, false));
+        return Ok((None, false, false));
     };
     ensure!(
         operation.execution_project_id.as_ref() == Some(&binding.alias)
@@ -821,6 +860,7 @@ fn read_worktree_display(
             automatic: operation.automatic,
         }),
         confirmed_deleted,
+        retained,
     ))
 }
 
@@ -972,6 +1012,7 @@ mod tests {
     }
     fn source(home: &Path) -> NavigationSource {
         NavigationSource {
+            host_home: None,
             source_id: "approved-source".into(),
             core_home: home.into(),
             conflicting_aliases: Default::default(),
@@ -1453,6 +1494,7 @@ mod tests {
         std::fs::write(broken_root.path().join("library.json"), b"{corrupt").unwrap();
 
         let healthy_source = NavigationSource {
+            host_home: None,
             source_id: "source-healthy".into(),
             core_home: healthy_root.path().to_path_buf(),
             conflicting_aliases: Default::default(),
@@ -1465,6 +1507,7 @@ mod tests {
             }],
         };
         let broken_source = NavigationSource {
+            host_home: None,
             source_id: "source-broken".into(),
             core_home: broken_root.path().to_path_buf(),
             conflicting_aliases: Default::default(),

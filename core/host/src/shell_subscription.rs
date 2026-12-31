@@ -148,6 +148,16 @@ impl ReadModels {
                     );
                     json!("error")
                 });
+            let revision = if source
+                .bindings
+                .iter()
+                .any(|b| b.logical_project_id.is_some())
+            {
+                crate::host_db::open(&host.home.join("host"))?.query_row("SELECT coalesce(sum(revision),0) FROM worktree_requests WHERE source_scope_key=?",
+                    [source.core_home.canonicalize().unwrap_or_else(|_|source.core_home.clone()).to_string_lossy().as_ref()],|r|r.get::<_,i64>(0))?
+            } else {
+                0
+            };
             let providers = host
                 .gateway
                 .workbench
@@ -157,7 +167,7 @@ impl ReadModels {
                 "providers":providers,
                 "library":library,
                 "projects":projects,
-                "worktrees":worktrees
+                "worktrees":[worktrees,revision]
             }));
             provider_revisions.insert(&source.source_id, providers);
         }
@@ -262,7 +272,7 @@ impl ReadModels {
         Ok(view)
     }
 
-    async fn hydrate(&self, host: &Host) -> Result<()> {
+    async fn hydrate(&self, host: &Rc<Host>) -> Result<()> {
         let before = serde_json::to_value(host.status_snapshot().projects)?;
         let status = host.status().await;
         if before != serde_json::to_value(&status.projects)? {
@@ -349,7 +359,7 @@ impl ReadModels {
             {
                 continue;
             }
-            if let Some(alias) = project.alias
+            if let Some(alias) = &project.alias
                 && host.gateway.workbench.backend_has_source(&alias.source_id)
                 && super::library_service::record_summaries(
                     host,
@@ -360,6 +370,18 @@ impl ReadModels {
                 .is_err()
             {
                 continue;
+            }
+            if project.logical_project_id.is_some()
+                && !online.summaries.is_empty()
+                && online
+                    .summaries
+                    .iter()
+                    .all(|s| s["desktop"]["archived"] == true)
+                && let Some(alias) = &project.alias
+            {
+                host.gateway
+                    .workbench
+                    .schedule_worktree_cleanup(host, &alias.source_id);
             }
             self.online.borrow_mut().insert(id, online);
             *self.cached.borrow_mut() = None;
@@ -1047,6 +1069,7 @@ mod tests {
         let sources: Vec<_> = [("selected", source), ("other", other)]
             .into_iter()
             .map(|(id, home)| shell::NavigationSource {
+                host_home: None,
                 source_id: id.into(),
                 core_home: home,
                 conflicting_aliases: Default::default(),
