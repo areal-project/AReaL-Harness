@@ -47,7 +47,11 @@ fn prepare(base: &Path) {
     std::fs::write(base.join("areal"), []).unwrap();
 }
 
-async fn seed_twins(base: &Path, creation: &str) -> ([ProjectRegistration; 4], Vec<PathBuf>) {
+async fn seed_twins(
+    base: &Path,
+    creation: &str,
+    source_id: &str,
+) -> ([ProjectRegistration; 4], Vec<PathBuf>) {
     let home = base.join("home");
     let core = base.join("profile/areal-core");
     let profile = base.join("profile");
@@ -119,6 +123,54 @@ async fn seed_twins(base: &Path, creation: &str) -> ([ProjectRegistration; 4], V
     .unwrap();
     preserved.push(ready);
 
+    // This fixture represents a workbench already published by the old release. The
+    // Host DB migration takes the published identities as inputs and never moves stores.
+    let native = home.join("workbench/native");
+    storage::private_dir(&native.join("worktree-requests")).unwrap();
+    let [gui, _, healthy, tree] = &registrations;
+    storage::write(&native.join("projects.json"), &json!([
+        {"id":gui.project_id,"root":workspace},
+        {"id":healthy.project_id,"root":healthy.workspace},
+        {"id":tree.project_id,"root":checkout,"logicalProjectId":gui.project_id,"worktreeRequestId":creation}
+    ])).unwrap();
+    storage::write(
+        &native.join("library.json"),
+        &json!({"projects":{
+            &gui.project_id:{"title":"original"}, &healthy.project_id:{"title":"healthy"}
+        }}),
+    )
+    .unwrap();
+    storage::write(&native.join("worktree-requests").join(format!("{creation}.json")),
+        &json!({"requestId":creation,"projectId":gui.project_id,"executionProjectId":tree.project_id,
+        "state":"ready","threadId":"thread","record":{"directory":checkout,"branch":"child","base":"main","target":checkout}})).unwrap();
+    let mut routes = Vec::new();
+    for (old, history) in registrations.iter().zip(&preserved) {
+        let mut new = old.clone();
+        if matches!(old.source, ProjectSource::Gui { .. }) {
+            let digest = storage::digest(old.project_id.as_bytes());
+            new.data_dir = home.join("projects").join(&digest).join("state");
+            storage::private_dir(&new.data_dir).unwrap();
+            std::fs::copy(history, new.data_dir.join(history.file_name().unwrap())).unwrap();
+            storage::write(&home.join(format!("host/projects/{digest}.json")), &new).unwrap();
+        }
+        routes.push(json!({"old":old, "new":new,
+            "old_binding":crate::workbench_cutover::binding(old).unwrap(),
+            "new_binding":crate::workbench_cutover::binding(&new).unwrap()}));
+    }
+    let job = uuid::Uuid::new_v4();
+    let owner = uuid::Uuid::new_v4();
+    storage::write(
+        &home.join("host/cutover-v2.json"),
+        &json!({"version":2,"phase":"committed",
+        "host_owner_id":owner,"job":job,"projects":routes.len(),"deletionEligible":true,
+        "source":{"id":source_id,"profile":profile}}),
+    )
+    .unwrap();
+    storage::write(
+        &home.join("host/workbench-identities-v2.json"),
+        &json!({"version":2,"host_owner_id":owner,"job":job,"routes":routes}),
+    )
+    .unwrap();
     (registrations, preserved)
 }
 
@@ -144,7 +196,7 @@ async fn check_restart() {
         .unwrap()
         .to_owned();
     let creation = uuid::Uuid::new_v4().to_string();
-    let (registrations, preserved) = seed_twins(&base, &creation).await;
+    let (registrations, preserved) = seed_twins(&base, &creation, &old_owner).await;
     let alias = registrations[1].project_id.clone();
     let good = "b".repeat(24);
     let library = core.join("library.json");
@@ -375,9 +427,10 @@ async fn check_plugin_routes() {
     let source = json!({"profile":profile,"coreHome":core,"legacyServiceHome":base.join("old")});
     let mut registry = crate::workbench_owner::WorkbenchOwner::new(&home).unwrap();
     registry.vault = crate::vault::Vault::isolated_files(&home);
-    registry.register_fixture(&serde_json::from_value(source).unwrap());
+    let source_id = registry.register_fixture(&serde_json::from_value(source).unwrap());
     drop(registry);
-    let (projects, preserved) = seed_twins(&base, &uuid::Uuid::new_v4().to_string()).await;
+    let (projects, preserved) =
+        seed_twins(&base, &uuid::Uuid::new_v4().to_string(), &source_id).await;
     let [gui, cli, healthy, child] = &projects;
     let launch = home.join("workbench/backend-launch.json");
     let states: Vec<_> = ["gui", "cli", "healthy", "child"]
