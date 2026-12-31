@@ -1219,9 +1219,9 @@ async fn refresh_drains_and_waits_for_original_maintenance_stop_before_activatio
             assert_eq!(stop.receipt["strategy"], "cancel");
             assert_eq!(stop.receipt["serviceGeneration"], previous);
             assert!(host.receipt(&request_id).unwrap().is_none());
-            let before = std::fs::read(wire::operation_path(&host.home, &stop_id)).unwrap();
+            let before = crate::records::fixture::read(&wire::operation_path(&host.home, &stop_id));
             assert_eq!(host.reconcile(&stop_id).await.unwrap().unwrap()["state"], "blocked");
-            assert_eq!(std::fs::read(wire::operation_path(&host.home, &stop_id)).unwrap(), before);
+            assert_eq!(crate::records::fixture::read(&wire::operation_path(&host.home, &stop_id)), before);
             assert!(host.receipt(&request_id).unwrap().is_none());
             assert!(!directory_inputs.join("schedule-refresh.json").exists());
         })

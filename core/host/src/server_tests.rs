@@ -1227,9 +1227,9 @@ async fn authenticated_registry_receipts_survive_restart_without_activation() {
         let id=uuid::Uuid::new_v4().to_string();let registration=ProjectRegistration {project_id:"test-project".into(),workspace:workspace.canonicalize().unwrap(),data_dir:storage::canonical_pending(&root.path().join("data")).unwrap(),source:ProjectSource::Cli,default_binding:true};
         assert_eq!(client.register(&id,registration.clone()).await.unwrap(),registration);
         let journal_record = home.join("host/journals/records").join(format!("{}.json", storage::digest(registration.project_id.as_bytes())));
-        assert!(!journal_record.exists());
+        assert!(crate::records::modified(&journal_record).unwrap().is_none());
         assert!(crate::operation_offline(&home, &uuid::Uuid::new_v4().to_string()).unwrap().is_none());
-        assert!(!journal_record.exists());
+        assert!(crate::records::modified(&journal_record).unwrap().is_none());
         let mut journal_connection = BufReader::new(UnixStream::connect(&identity.socket_path).await.unwrap());
         let auth: String = storage::read(&identity.auth_file).unwrap();
         wire::write(journal_connection.get_mut(), &json!({"version":1,"id":"hello-journal","method":"hello","params":{"protocolVersions":[1],"capabilities":["submissionJournal"],"authToken":auth}})).await.unwrap();
@@ -1243,7 +1243,7 @@ async fn authenticated_registry_receipts_survive_restart_without_activation() {
         ] {
             wire::write(journal_connection.get_mut(), &json!({"version":1,"id":"invalid-journal","method":method,"params":params})).await.unwrap();
             assert!(wire::read(&mut journal_connection).await.unwrap().unwrap().get("error").is_some());
-            assert!(!journal_record.exists(), "invalid journal request must not initialize storage");
+            assert!(crate::records::modified(&journal_record).unwrap().is_none(), "invalid journal request must not initialize storage");
         }
         wire::write(journal_connection.get_mut(), &json!({"version":1,"id":"read-journal","method":"journal.read","params":{"projectId":registration.project_id}})).await.unwrap();
         let read = wire::read(&mut journal_connection).await.unwrap().unwrap();
@@ -1254,7 +1254,8 @@ async fn authenticated_registry_receipts_survive_restart_without_activation() {
         let snapshot_bytes = serde_json::to_vec(&snapshot).unwrap();
         wire::write(journal_connection.get_mut(), &json!({"version":1,"id":"prepare-journal","method":"journal.prepare","params":{"requestId":prepare_request,"expectedGeneration":identity.generation,"projectId":registration.project_id,"expectedRevision":0,"sha256":storage::digest(&snapshot_bytes),"byteLength":snapshot_bytes.len()}})).await.unwrap();
         assert!(wire::read(&mut journal_connection).await.unwrap().unwrap()["result"]["slotId"].is_string());
-        assert!(journal_record.exists());
+        assert!(crate::records::modified(&journal_record).unwrap().is_some());
+        assert!(!journal_record.exists());
         drop(journal_connection);
         assert_eq!(client.register(&id,registration.clone()).await.unwrap(),registration);
         let mut changed=registration.clone();changed.data_dir=root.path().join("different");assert!(format!("{:#}",client.register(&id,changed).await.unwrap_err()).contains("requestConflict"));

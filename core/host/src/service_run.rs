@@ -475,8 +475,8 @@ mod tests {
             "state":"completed","version":1,"projects":[],"strategy":"ifIdle"});
         storage::write(&dir.join("stop.json"), &stop)?;
         let op = crate::wire::operation_path(&home, &id);
-        storage::write(&op, &serde_json::json!({"digest":"test","receipt":stop}))?;
-        let before = std::fs::read(&op)?;
+        crate::records::write(&op, &serde_json::json!({"digest":"test","receipt":stop}))?;
+        let before = crate::records::fixture::read(&op);
         assert!(ServiceRun::prepare(&home, true, &publication, false, Some(&lease)).is_err());
         assert!(ServiceRun::prepare(&home, false, &publication, true, Some(&lease)).is_err());
         assert!(ServiceRun::acknowledge_start(&home).is_err());
@@ -516,7 +516,7 @@ mod tests {
         );
         assert!(ServiceRun::verify_controlled_exit(&home, &stop).is_err());
         assert_eq!(storage::read::<Value>(&dir.join("stop.json"))?, stop);
-        assert_eq!(std::fs::read(&op)?, before);
+        assert_eq!(crate::records::fixture::read(&op), before);
         let backups: Vec<_> = std::fs::read_dir(&dir)?
             .filter_map(Result::ok)
             .filter(|e| {
