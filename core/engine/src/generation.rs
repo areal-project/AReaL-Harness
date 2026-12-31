@@ -677,9 +677,6 @@ impl Engine {
                 let history_tokens = context::estimate_tokens(&messages);
                 // 已发送提示仍与其输出一起保留；未接受的新提示不能先挡住已结算尾轮的压缩边界。
                 let mut live_context = Vec::new();
-                if let Some(data) = &schedule_context {
-                    live_context.push(Message::text("system", data.clone()));
-                }
                 for (_, warning) in &budget_warnings {
                     if latest_runtime_status(&messages, |s| s == warning).is_none() {
                         live_context.push(Message::text("system", warning));
@@ -773,6 +770,11 @@ impl Engine {
                 }
                 // 比较同类最近状态，而非任意旧值；A→B→A 必须保留三次变化。
                 live_context.retain(|message| !repeats_runtime_snapshot(&messages, message));
+                // Tracking belongs to Host/dispatch storage. Include it in request
+                // budgeting and every solve, outside the persisted context journal.
+                if let Some(data) = &schedule_context {
+                    messages.push(Message::text("areal_context", data.clone()));
+                }
                 messages.extend(live_context.iter().cloned());
                 let request_estimate = context::request_tokens(&messages, &tool_definitions)?;
                 // 与最终预检共用完整请求：包括新提示、固定前缀、工具及协议封套，不重复计算历史。

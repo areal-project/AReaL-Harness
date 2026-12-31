@@ -11,27 +11,30 @@ impl Engine {
         run: &str,
         root: &str,
     ) -> bool {
+        self.checked_reclaim(registration, run, root).await.is_ok()
+    }
+
+    pub(in crate::task_mode) async fn checked_reclaim(
+        &self,
+        registration: &str,
+        run: &str,
+        root: &str,
+    ) -> anyhow::Result<()> {
         let _dispatch = self.task_modes.dispatch_gate.lock().await;
         let _gate = self.desktop.lifecycle.gate.lock().await;
         let mut threads = self.threads.write().await;
-        let goal = DispatchKey {
-            run_id: run.into(),
-            owner: String::new(),
-            registration: String::new(),
-            digest: String::new(),
-        }
-        .goal_id();
-        let Ok(Some(record)) = self.dispatch_record(&goal) else {
-            return false;
-        };
+        let goal = DispatchKey::run_goal_id(run);
+        let record = self
+            .dispatch_record(&goal)?
+            .ok_or_else(|| anyhow::anyhow!("missing dispatch ownership"))?;
         if record.thread_id.as_deref() != Some(root)
             || record.key.registration != registration
             || record.key.run_id != run
             || !self.accepting_work()
         {
-            return false;
+            anyhow::bail!("unverified dispatch ownership");
         }
-        self.remove_check_closure(&mut threads, root, &goal).is_ok()
+        self.remove_check_closure(&mut threads, root, &goal)
     }
 
     fn remove_check_closure(
@@ -71,12 +74,23 @@ impl Engine {
             );
             let saved =
                 self.store
-                    .read_thread_snapshot_sync(id, self.limits.max_history_bytes, false)?;
+                    .read_thread_snapshot_sync(id, self.fork_snapshot_limit(), false)?;
             ensure!(
                 saved.id == *id
                     && saved.session_id == root
                     && saved.parent_thread_id == state.thread.parent_thread_id
                     && matches!(saved.status, ThreadStatus::Idle)
+                    && !saved
+                        .turns
+                        .iter()
+                        .any(|turn| turn.status == TurnStatus::InProgress)
+                    && !saved
+                        .goals
+                        .goal
+                        .as_ref()
+                        .is_some_and(|goal| goal.status == GoalStatus::Active
+                            || goal.active_turn_id.is_some()
+                            || goal.settling)
             );
             if id == root {
                 ensure!(

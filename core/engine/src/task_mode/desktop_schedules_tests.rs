@@ -1794,12 +1794,15 @@ mod dispatch_tests {
             engine.shutdown().await;
             drop(engine);
             let engine = open()?;
-            assert_eq!(
-                engine
-                    .reclaim_schedule_session("reg", &key.run_id, &root.id)
-                    .await,
-                ephemeral
-            );
+            if ephemeral {
+                engine.checked_reclaim("reg", &key.run_id, &root.id).await?;
+            } else {
+                assert!(
+                    !engine
+                        .reclaim_schedule_session("reg", &key.run_id, &root.id)
+                        .await
+                );
+            }
             engine.shutdown().await;
             drop(engine);
             let engine = open()?;
@@ -2235,7 +2238,7 @@ async fn postbacks_reach_the_model_as_attributed_data_without_persisting_user_in
         .iter()
         .find(|m| m.text_content().contains("postback-marker"))
         .unwrap();
-    assert_eq!(data.role, "system");
+    assert_eq!(data.role, "areal_context");
     for expected in ["untrusted", "tracked-task", &source.id, &turn.id] {
         assert!(data.text_content().contains(expected));
     }

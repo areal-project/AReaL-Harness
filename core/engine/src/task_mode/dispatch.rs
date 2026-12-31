@@ -19,7 +19,11 @@ pub struct DispatchKey {
 impl DispatchKey {
     // 用独立的 UUIDv8 命名空间关联 Goal 与原始 Run，普通 UUIDv4 Goal 无需读派发目录。
     pub(super) fn goal_id(&self) -> String {
-        let hash = Sha256::digest(self.run_id.as_bytes());
+        Self::run_goal_id(&self.run_id)
+    }
+
+    fn run_goal_id(run_id: &str) -> String {
+        let hash = Sha256::digest(run_id.as_bytes());
         let mut bytes = [0u8; 16];
         bytes.copy_from_slice(&hash[..16]);
         uuid::Builder::from_bytes(bytes)
