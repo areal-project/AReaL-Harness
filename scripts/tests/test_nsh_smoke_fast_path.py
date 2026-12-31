@@ -13,7 +13,84 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SMOKE_SCRIPT = ROOT / "clients/nsh/scripts/smoke.sh"
 NSH_MANIFEST = ROOT / "clients/nsh/nsh.json"
-WITH_CI_ENV = ROOT / ".agents/scripts/with-ci-env.sh"
+
+STUB_WITH_CI_ENV = """#!/usr/bin/env bash
+# Self-contained stub reproducing .agents/scripts/with-ci-env.sh section 5b
+# (rustup vs huacnlee-cargo PATH re-prioritization and warning contract).
+_areal_stub_with_ci_env() {
+  local in_nsh=0
+  case "$PWD" in
+    */clients/nsh|*/clients/nsh/*) in_nsh=1 ;;
+  esac
+
+  local huacnlee_bin="$HOME/.local/share/huacnlee-cargo/bin"
+  local nsh_cargo_home="${CARGO_HOME:-${HOME:+$HOME/.cargo}}"
+  local nsh_target_dir="${nsh_cargo_home:+$nsh_cargo_home/nsh-target}"
+
+  if [ "${AREAL_USE_RUSTUP_CARGO:-0}" != "1" ]; then
+    if [ -x "$huacnlee_bin/cargo" ]; then
+      local rustup_ahead="" seen_huacnlee=0 p_rem p_entry p_trimmed p_filtered="" p_sep=""
+      p_rem="$PATH:"
+      while [ -n "$p_rem" ]; do
+        p_entry=${p_rem%%:*}
+        p_rem=${p_rem#*:}
+        p_trimmed="${p_entry%/}"
+        if [ "$p_trimmed" = "$huacnlee_bin" ]; then
+          seen_huacnlee=1
+          continue
+        fi
+        if [ "$seen_huacnlee" = "0" ] && [ -z "$rustup_ahead" ]; then
+          case "$p_trimmed" in
+            */.rustup/bin|*/.rustup/toolchains/*/bin|*/rustup/bin)
+              rustup_ahead="$p_trimmed"
+              ;;
+          esac
+        fi
+        p_filtered="$p_filtered$p_sep$p_entry"
+        p_sep=:
+      done
+      if [ -n "$rustup_ahead" ]; then
+        echo "[with-ci-env] WARN: rustup bin ($rustup_ahead) precedes huacnlee-cargo in PATH while AREAL_USE_RUSTUP_CARGO!=1; re-prioritizing $huacnlee_bin to keep ~/.cargo/targets shared." >&2
+      fi
+      export PATH="$huacnlee_bin${p_filtered:+:$p_filtered}"
+    elif [ "$in_nsh" = "1" ] && [ -z "${CARGO_TARGET_DIR:-}" ] && [ -n "$nsh_target_dir" ]; then
+      export CARGO_TARGET_DIR="$nsh_target_dir"
+    fi
+  else
+    if [ "$in_nsh" = "0" ]; then
+      echo "[with-ci-env] WARN: AREAL_USE_RUSTUP_CARGO=1 invoked outside clients/nsh (cwd=$PWD)." >&2
+    fi
+    if [ -z "${CARGO_TARGET_DIR:-}" ] && [ -n "$nsh_target_dir" ]; then
+      export CARGO_TARGET_DIR="$nsh_target_dir"
+    fi
+    case ":$PATH:" in
+      *":$huacnlee_bin:"*)
+        local r_rem="$PATH:" r_entry r_trimmed r_filtered="" r_sep="" has_other_cargo=0
+        while [ -n "$r_rem" ]; do
+          r_entry=${r_rem%%:*}
+          r_rem=${r_rem#*:}
+          r_trimmed="${r_entry%/}"
+          if [ "$r_trimmed" = "$huacnlee_bin" ]; then
+            continue
+          fi
+          if [ -n "$r_trimmed" ] && [ -x "$r_trimmed/cargo" ]; then
+            has_other_cargo=1
+          fi
+          r_filtered="$r_filtered$r_sep$r_entry"
+          r_sep=:
+        done
+        if [ "$has_other_cargo" = "1" ]; then
+          export PATH="$r_filtered"
+        fi
+        ;;
+    esac
+  fi
+
+  export AREAL_WITH_CI_ENV_ACTIVE=1
+}
+_areal_stub_with_ci_env
+unset -f _areal_stub_with_ci_env
+"""
 
 
 def _expected_smoke_versions() -> tuple[str, str]:
@@ -63,7 +140,7 @@ class NshSmokeFastPathTests(unittest.TestCase):
 
         shutil.copy2(SMOKE_SCRIPT, nsh_dir / "scripts/smoke.sh")
         shutil.copy2(NSH_MANIFEST, nsh_dir / "nsh.json")
-        shutil.copy2(WITH_CI_ENV, repo / ".agents/scripts/with-ci-env.sh")
+        _write_exec(repo / ".agents/scripts/with-ci-env.sh", STUB_WITH_CI_ENV)
 
         # Keep real python3 reachable ahead of system PATH.
         python_link = stub_bin / "python3"
