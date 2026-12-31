@@ -2,17 +2,17 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import {
-  mkdtempSync,
+  existsSync,
   mkdirSync,
+  mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
-  lstatSync,
-  symlinkSync,
-  linkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 
 const DEFAULT_MAX_MUTANTS = 12;
 const DEFAULT_TIMEOUT_MS = 5000;
@@ -260,23 +260,69 @@ function scanMutants(file, source, lines) {
   return candidates;
 }
 
-function trackedFiles(extraFiles) {
-  const all = git(["ls-files", "-co", "--exclude-standard"]).split("\n").filter(Boolean);
-  return [
-    ...new Set([...all, ...extraFiles.map((file) => relative(root, resolve(root, file)))]),
-  ].filter((file) => !file.startsWith(".git/"));
+const SKIP_COPY_ENTRIES = new Set([".git", ".venv", ".ruff_cache", "target"]);
+
+function copyIsolated(source, target) {
+  // Prefer copy-on-write clones, then fall back to ordinary copies. Both are
+  // isolated inodes. Hard links are intentionally avoided because a test that
+  // writes an unrelated file could otherwise dirty the live checkout.
+  for (const args of [
+    ["-ac", source, target],
+    ["-a", "--reflink=auto", source, target],
+    ["-a", source, target],
+  ]) {
+    try {
+      execFileSync("cp", args, { stdio: "ignore" });
+      return;
+    } catch {
+      rmSync(target, { recursive: true, force: true });
+    }
+  }
+  throw new Error(`failed to copy ${source} into isolated mutation sandbox`);
+}
+
+function selfContainedPackageRoot(file) {
+  let current = dirname(resolve(root, file));
+  while (current !== root && current.startsWith(`${root}/`)) {
+    const manifestPath = join(current, "package.json");
+    if (existsSync(manifestPath)) {
+      try {
+        const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+        const hasDeps = [
+          "dependencies",
+          "devDependencies",
+          "peerDependencies",
+          "optionalDependencies",
+        ].some((field) => manifest[field] && Object.keys(manifest[field]).length > 0);
+        return hasDeps ? null : relative(root, current);
+      } catch {
+        return null;
+      }
+    }
+    current = dirname(current);
+  }
+  return null;
 }
 
 function copyRepository(destination, extraFiles) {
-  // Prefer APFS clone snapshots, then fall back to ordinary copies. Both are
-  // isolated inodes. Hard links are intentionally avoided because a test that
-  // writes an unrelated file could otherwise dirty the live checkout.
-  try {
-    execFileSync("cp", ["-ac", `${root}/.`, destination], { stdio: "ignore" });
-  } catch {
-    execFileSync("cp", ["-a", `${root}/.`, destination], { stdio: "ignore" });
+  const packageRoots = extraFiles.map((file) => selfContainedPackageRoot(file));
+  if (packageRoots.length > 0 && packageRoots.every(Boolean)) {
+    for (const pkgRel of new Set(packageRoots)) {
+      const target = join(destination, pkgRel);
+      mkdirSync(dirname(target), { recursive: true });
+      copyIsolated(join(root, pkgRel), target);
+    }
+    for (const entry of readdirSync(root)) {
+      if (SKIP_COPY_ENTRIES.has(entry)) continue;
+      const source = join(root, entry);
+      if (statSync(source).isFile()) copyIsolated(source, join(destination, entry));
+    }
+    return;
   }
-  rmSync(join(destination, ".git"), { recursive: true, force: true });
+  for (const entry of readdirSync(root)) {
+    if (SKIP_COPY_ENTRIES.has(entry)) continue;
+    copyIsolated(join(root, entry), join(destination, entry));
+  }
 }
 
 function runCommand(cwd, command, timeoutMs) {
