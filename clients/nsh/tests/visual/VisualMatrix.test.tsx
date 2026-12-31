@@ -68,6 +68,7 @@ const DEBUG_BLACKLIST = [
   "Unknown: ",
   "Turns: ",
   "AReaL NSH",
+  "AReaL Demo",
   "Thread: ",
   "Enter to send",
   "支持 macOS 中文拼音输入法",

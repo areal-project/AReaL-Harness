@@ -282,7 +282,7 @@ export function createMockWorkbenchHost(options?: {
         hostRestartRequired: options?.olderHost === true,
         managementRestartRequired: options?.partialHost === true,
         restartGuidance: options?.olderHost || options?.partialHost
-          ? "Desktop app owns this Host. Restart it from that app when idle. NSH will reconnect automatically."
+          ? "Desktop app owns this Host. Restart it from that app when idle. AReaL will reconnect automatically."
           : undefined,
         ...(options?.scopedSettingsCapabilities
           ? { scopedSettingsCapabilities: options.scopedSettingsCapabilities }

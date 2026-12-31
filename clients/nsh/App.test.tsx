@@ -8,7 +8,7 @@ import { createDeterministicTestAdapter } from "./transports/localHostTransport"
 
 test("renders AppShell split layout and chat view backed by Rust SessionBridge", async () => {
   const app = await open("./verification/Demo.tsx");
-  expect(app.texts()).toContain("AReaL NSH");
+  expect(app.texts()).toContain("AReaL Demo");
   expect(app.texts()).toContain("Thread: thread-stage0");
   expect(app.texts()).toContain("State: fresh");
   expect(app.texts()).toContain("IME: idle");
