@@ -715,16 +715,20 @@ impl ConversationReader {
             .context("PERSISTED_HISTORY_UNAVAILABLE")?
             .registration
             .clone();
+        let removed = super::worktree_catalog::lifecycle::registration_state(host, &registration)?
+            .as_deref()
+            == Some("removed");
         let imported_without_service = host
             .slots
             .borrow()
             .get(project)
             .is_some_and(|slot| slot.service.is_none())
-            && host
-                .registry
-                .published()?
-                .iter()
-                .any(|published| published == &registration);
+            && (removed
+                || host
+                    .registry
+                    .published()?
+                    .iter()
+                    .any(|published| published == &registration));
         let capacity = host
             .read_models
             .persisted_capacity()
@@ -794,7 +798,11 @@ impl ConversationReader {
                         "PERSISTED_HISTORY_UNAVAILABLE"
                     );
                 } else {
-                    ensure!(binding.is_none(), "PERSISTED_HISTORY_UNAVAILABLE");
+                    ensure!(
+                        binding.is_none()
+                            || (removed && binding.as_ref() == Some(&copied.workspace)),
+                        "PERSISTED_HISTORY_UNAVAILABLE"
+                    );
                 }
                 let snapshot = areal_engine::PersistedConversation::read(
                     &copied.data_dir,
@@ -1849,6 +1857,50 @@ mod tests {
                 .is_err(),
             "import publication must match the entire registration"
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn removed_worktree_keeps_v17_history_read_only_and_blocks_activation() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let host = std::rc::Rc::new(super::super::schedules::tests::fixture(tmp.path()));
+        let registration = host.slots.borrow()["project"].registration.clone();
+        let data = &registration.data_dir;
+        storage::private_dir(data)?;
+        storage::write(&data.join("service-workspace"), &registration.workspace)?;
+        let thread = uuid::Uuid::new_v4().to_string();
+        let path = data.join(format!("{thread}.json"));
+        storage::write(
+            &path,
+            &json!({"version":17,"thread":{"id":thread,"sessionId":thread,"parentThreadId":null,"preview":"fixture","modelProvider":"fixture","createdAt":1,"updatedAt":2,"status":{"type":"idle"},"cwd":registration.workspace,"cliVersion":"fixture","source":"cli","ephemeral":false,"turns":[{"id":"original-turn","status":"completed","items":[{"id":"original-item","type":"agentMessage","text":"archived history"}]}]}}),
+        )?;
+        let original = std::fs::read(&path)?;
+        let mut v = json!({"requestId":uuid::Uuid::new_v4().to_string(),"projectId":"parent","executionProjectId":"project","state":"ready","deleted":true,"record":{"directory":registration.workspace,"branch":"wt-123456789abc","base":"base","target":tmp.path()}});
+        super::super::worktree_catalog::persist(
+            &host.home,
+            &host.home.join("workbench/native"),
+            &mut v,
+        )?;
+        std::fs::remove_dir(&registration.workspace)?;
+        let (reader, opened) =
+            ConversationReader::open_persisted(&host, "project", None, &thread).await?;
+        assert!(reader.current(&host));
+        assert_eq!(opened["access"]["readOnly"], true);
+        assert_eq!(
+            opened["snapshot"]["thread"]["turns"][0]["items"][0]["text"],
+            "archived history"
+        );
+        assert!(
+            host.activate_project_normal(
+                "project",
+                tokio::time::Instant::now() + std::time::Duration::from_secs(1)
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(host.slots.borrow()["project"].registration, registration);
+        assert_eq!(std::fs::read(path)?, original);
+        assert!(!registration.workspace.exists());
+        Ok(())
     }
 
     #[tokio::test(flavor = "current_thread")]
