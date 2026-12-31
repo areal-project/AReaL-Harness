@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "scripts": {
     "build:desktop": "vp run desktop-build",
-    "build": "vp run build-suite",
+    "build": "vp run --no-cache build-suite",
     "typecheck": "vp run types-suite",
     "health": "node scripts/gui-health.mjs --check",
     "verify:tests": "node scripts/test-manifest.mjs",
