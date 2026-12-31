@@ -1,7 +1,11 @@
 use super::*;
+use crate::domains::schedules::{SchedulePort, topic};
+use crate::domains::{DomainExecutionContext, DomainHandlerError};
+use crate::schedule_store::domain::{self, ScheduleBackend};
 use crate::schedule_store::{Caller, Change, Scope, is_v1_manageable};
 use areal_protocol::host::*;
 use rusqlite::Connection;
+use sha2::{Digest, Sha256};
 
 fn field<'a>(v: &'a Value, name: &str) -> Result<&'a str> {
     v[name]
@@ -66,16 +70,35 @@ impl Host {
         task: Option<&str>,
         caller: Caller,
     ) -> Result<Vec<Value>> {
+        self.scoped_rows(db, task, Some(caller), None, None)
+    }
+    fn scoped_rows(
+        &self,
+        db: &Connection,
+        task: Option<&str>,
+        caller: Option<Caller<'_>>,
+        project: Option<&str>,
+        binding: Option<&str>,
+    ) -> Result<Vec<Value>> {
         let mut stmt=db.prepare("SELECT t.task_id,json_object(
- 'taskId',t.task_id,'projectId',logical_project_id,'scopeKind',scope_kind,'revision',revision,'title',title,'objective',objective,'schedule',json(schedule_json),'paused',json(iif(paused,'true','false')),'healthState',health_state,'healthReason',health_reason,'sourceThreadId',source_thread_id,'threadId',bound_thread_id,'nextRunAt',next_run_at_s,'importBlocked',json(iif(import_blocked,'true','false')),'tokenBudget',token_budget,'maxTurns',max_turns,'maxActiveSeconds',max_active_seconds,'remainingBudget',remaining_budget,'tokensUsed',tokens_used,'reservedTokens',reserved_tokens,'deleteRequested',json(iif(delete_requested_at_ms IS NULL,'false','true'))),execution_policy,workspace_preference,completion_state,progress_seq
- FROM scheduled_tasks t JOIN task_usage_totals USING(task_id) JOIN task_budgets USING(task_id) LEFT JOIN project_schedule_controls c ON c.project_id=t.logical_project_id WHERE t.owner_principal='desktop-owner' AND t.source_id='local' AND t.deleted_at_ms IS NULL AND (?1 IS NULL OR t.task_id=?1) ORDER BY t.updated_at_ms DESC,t.task_id")?;
+ 'taskId',t.task_id,'projectId',logical_project_id,'scopeKind',scope_kind,'revision',revision,'title',title,'objective',objective,'schedule',json(schedule_json),'paused',json(iif(paused,'true','false')),'healthState',health_state,'healthReason',health_reason,'sourceThreadId',source_thread_id,'threadId',bound_thread_id,'nextRunAt',next_run_at_s,'importBlocked',json(iif(import_blocked,'true','false')),'tokenBudget',token_budget,'maxTurns',max_turns,'maxActiveSeconds',max_active_seconds,'remainingBudget',remaining_budget,'tokensUsed',tokens_used,'reservedTokens',reserved_tokens,'deleteRequested',json(iif(delete_requested_at_ms IS NULL,'false','true'))),execution_policy,workspace_preference,completion_state,progress_seq,
+ read_progress_seq, completion_summary, last_progress_at_ms, t.updated_at_ms, workspace_base_ref,
+ CASE WHEN ?4 THEN (SELECT count(*) FROM scheduled_task_runs r WHERE r.task_id=t.task_id) END,
+ CASE WHEN ?4 AND progress_seq>0 THEN coalesce((SELECT summary_text FROM schedule_postbacks p
+      WHERE p.registration_id=t.execution_registration_id AND p.target_thread_id=t.postback_thread_id
+      AND p.task_id=t.task_id AND p.progress_seq=t.progress_seq ORDER BY p.created_at_ms DESC LIMIT 1),
+      (SELECT r.candidate_summary FROM scheduled_task_runs r WHERE r.task_id=t.task_id
+       AND r.settled_outcome_kind IN ('progress','completed')
+       ORDER BY r.completed_at_ms DESC,r.rowid DESC LIMIT 1)) END
+ FROM scheduled_tasks t JOIN task_usage_totals USING(task_id) JOIN task_budgets USING(task_id) LEFT JOIN project_schedule_controls c ON c.project_id=t.logical_project_id WHERE t.owner_principal='desktop-owner' AND t.source_id='local' AND t.deleted_at_ms IS NULL AND (?1 IS NULL OR t.task_id=?1)
+ AND (?2 IS NULL OR t.logical_project_id IS nullif(?2,'')) AND (?3 IS NULL OR t.execution_registration_id=?3) ORDER BY t.updated_at_ms DESC,t.task_id")?;
         let mut runs=db.prepare("SELECT json_object('runId',run_id,'status',status,'scheduledAt',scheduled_for_s,'trigger',trigger_kind,'threadId',json_extract(session_ref_json,'$.threadId'),'completedAt',completed_at_ms/1000,'cancelRequested',json(iif(cancel_requested,'true','false'))) FROM scheduled_task_runs WHERE task_id=? ORDER BY created_at_ms DESC,rowid DESC LIMIT ?")?;
-        let mut rows = stmt.query([task])?;
+        let mut rows = stmt.query(params![task, project, binding, caller.is_none()])?;
         let mut out = vec![];
         while let Some(r) = rows.next()? {
             let id: String = r.get(0)?;
             let mut value: Value = serde_json::from_str(&r.get::<_, String>(1)?)?;
-            if caller == Caller::V1 {
+            if caller == Some(Caller::V1) {
                 let policy = r.get::<_, String>(2)?;
                 let workspace = r.get::<_, String>(3)?;
                 match serde_json::from_value(value["schedule"].clone()) {
@@ -92,6 +115,19 @@ impl Host {
             } else {
                 value["completionState"] = json!(r.get::<_, String>(4)?);
                 value["progressSeq"] = json!(r.get::<_, i64>(5)?);
+            }
+            if caller.is_none() {
+                value["executionPolicy"] = json!(r.get::<_, String>(2)?);
+                value["workspacePreference"] = json!(r.get::<_, String>(3)?);
+                value["readProgressSeq"] = json!(r.get::<_, i64>(6)?);
+                value["completionSummary"] = json!(r.get::<_, Option<String>>(7)?);
+                value["lastProgressAtMs"] =
+                    json!(r.get::<_, Option<i64>>(8)?.map(|n| n.to_string()));
+                value["updatedAtMs"] = json!(r.get::<_, i64>(9)?.to_string());
+                value["workspaceBaseRef"] = json!(r.get::<_, Option<String>>(10)?);
+                value["claimedRunCount"] = json!(r.get::<_, i64>(11)?);
+                value["createdRevision"] = json!(1);
+                value["latestFinding"] = json!(r.get::<_, Option<String>>(12)?);
             }
             let records = runs
                 .query_map(params![id, if task.is_some() { 200 } else { 1 }], |r| {
@@ -488,5 +524,118 @@ impl Host {
             task["id"] = result["taskId"].clone();
         }
         Ok(json!({"task":task,"result":result}))
+    }
+}
+
+impl ScheduleBackend for Host {
+    fn schedule_store(&self) -> Result<&RefCell<ScheduleStore>> {
+        self.admission()?;
+        self.refresh_schedule_registrations()?;
+        self.schedules.store()
+    }
+    fn registered(&self, project: &str) -> bool {
+        self.slots.borrow().contains_key(project)
+    }
+    fn binding(
+        &self,
+        db: &Connection,
+        project: &str,
+        id: &str,
+        thread: Option<&str>,
+    ) -> Result<String> {
+        self.schedule_binding(db, project, id, thread)
+    }
+    fn rows(
+        &self,
+        db: &Connection,
+        id: Option<&str>,
+        project: Option<&str>,
+        binding: Option<&str>,
+    ) -> Result<Vec<Value>> {
+        self.scoped_rows(db, id, None, project, binding)
+    }
+    fn notify_schedule_change(&self) {
+        self.schedules.wake.notify_one();
+        self.changed();
+    }
+}
+
+impl SchedulePort for Host {
+    fn tasks(
+        &self,
+        project: Option<&str>,
+        name: &str,
+        id: Option<&str>,
+    ) -> Result<Vec<Value>, DomainHandlerError> {
+        domain::tasks(self, project, name, id)
+    }
+    fn postbacks(&self, project: &str, thread: &str) -> Result<Value, DomainHandlerError> {
+        domain::postbacks(self, project, thread)
+    }
+    fn apply(
+        &self,
+        ctx: &DomainExecutionContext<'_>,
+        name: &str,
+        params: &Value,
+    ) -> Result<Value, DomainHandlerError> {
+        domain::apply(self, ctx, name, params)
+    }
+    fn watch_revision(&self, project: Option<&str>) -> Result<u32> {
+        let store = self.schedules.store()?.borrow();
+        let db = &store.db;
+        let binding = project
+            .map(|p| self.schedule_binding(db, p, "", None))
+            .transpose()?;
+        // Host changes also include chat and service activity. Avoid rereading
+        // the task catalog on unrelated notifications.
+        let seq: i64 = db.query_row(
+            "SELECT CAST(value AS INTEGER) FROM meta WHERE key='global_seq'",
+            [],
+            |r| r.get(0),
+        )?;
+        if let Some((revision, _, observed, registration)) = self
+            .schedules
+            .domain_streams
+            .borrow()
+            .get(&project.map(str::to_owned))
+            && *observed == seq
+            && registration == &binding
+        {
+            return Ok(*revision);
+        }
+        let rows = self.rows(db, None, project, binding.as_deref())?;
+        let hash: [u8; 32] = Sha256::digest(serde_json::to_vec(&rows)?).into();
+        let mut streams = self.schedules.domain_streams.borrow_mut();
+        let entry = streams
+            .entry(project.map(str::to_owned))
+            .or_insert((0, hash, seq, None));
+        entry.2 = seq;
+        entry.3 = binding;
+        if entry.1 != hash {
+            entry.0 += 1;
+            entry.1 = hash;
+            self.gateway.domains.watches.publish(
+                &topic(project),
+                entry.0,
+                &json!({"revision":entry.0}),
+            );
+        }
+        Ok(entry.0)
+    }
+}
+impl Host {
+    // The store's global_seq can skip and includes other projects. Only send
+    // contiguous, scope-local invalidations when the visible projection changes.
+    pub(super) fn refresh_schedule_watches(&self) {
+        let hub = &self.gateway.domains.watches;
+        let mut streams = self.schedules.domain_streams.borrow_mut();
+        streams.retain(|project, _| hub.has_topic(&topic(project.as_deref())));
+        let scopes: Vec<_> = streams.keys().cloned().collect();
+        drop(streams);
+        for project in scopes {
+            if self.watch_revision(project.as_deref()).is_err() {
+                hub.invalidate_sequence_gap(&topic(project.as_deref()), 0);
+            }
+        }
     }
 }

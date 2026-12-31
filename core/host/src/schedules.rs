@@ -47,7 +47,9 @@ struct State {
     projects: BTreeMap<String, Project>,
     imported_sources: BTreeSet<String>,
 }
+type DomainStreams = BTreeMap<Option<String>, (u32, [u8; 32], i64, Option<String>)>;
 pub(super) struct Schedules {
+    domain_streams: RefCell<DomainStreams>,
     pub recovered_at: Cell<i64>,
     store: Option<RefCell<ScheduleStore>>,
     pub(super) streams: RefCell<BTreeMap<String, Vec<Stream>>>,
@@ -145,6 +147,7 @@ impl Schedules {
             state: RefCell::new(state),
             store: store.map(RefCell::new),
             streams: Default::default(),
+            domain_streams: Default::default(),
             engines: Default::default(),
             wake: Notify::new(),
             audit: Notify::new(),

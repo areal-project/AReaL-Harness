@@ -46,7 +46,7 @@ export type NormalizedScheduleRun = Omit<ScheduleRunRecord, "status"> & {
   workers?: unknown;
 };
 
-export type NormalizedScheduleTask = {
+export type NormalizedScheduleTask = import("./tracking.ts").ScheduleTracking & {
   id: string;
   taskId: string;
   scopeKind: string;

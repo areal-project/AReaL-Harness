@@ -1,3 +1,4 @@
+import { hasUnreadProgress, type ScheduleTracking } from "../../../client-ts/src/schedules/index.ts";
 export const OVERVIEW_PANEL_WIDTH = 308;
 export const OVERVIEW_MIN_CHAT_WIDTH = 524;
 export const OVERVIEW_DEFAULT_VISIBLE_LIMIT = 4;
@@ -76,7 +77,7 @@ export function dismissOverviewOverlayState(
   };
 }
 
-export type OverviewScheduleInput = {
+export type OverviewScheduleInput = ScheduleTracking & {
   id: string;
   title: string;
   projectId?: string | null;
@@ -92,6 +93,8 @@ export type OverviewScheduleInput = {
 };
 
 export type OverviewScheduleItem = {
+  completed?: boolean;
+  unread?: boolean;
   id: string;
   title: string;
   cadenceLabel: string;
@@ -130,10 +133,13 @@ export function filterContextualSchedules(options: {
     const threadBound = Boolean(
       threadId && (task.sourceThreadId === threadId || boundThreadId === threadId),
     );
-    const attention = task.healthState !== "healthy";
+    const unread = hasUnreadProgress(task);
+    const completed = task.completionState === "completed";
+    const attention = unread || task.healthState !== "healthy";
     const inCurrentProject = Boolean(projectId && task.projectId === projectId);
-    const projectRelevant = inCurrentProject && (!task.paused || attention);
+    const projectRelevant = inCurrentProject && (!task.paused || attention || completed);
 
+    if (projectId && task.projectId && !inCurrentProject) continue;
     if (!threadBound && !projectRelevant) continue;
 
     const running =
@@ -150,6 +156,8 @@ export function filterContextualSchedules(options: {
       index: i,
       item: {
         id: task.id,
+        ...(completed ? {completed} : {}),
+        ...(unread ? {unread} : {}),
         title: task.title.trim() || task.id,
         cadenceLabel: task.cadenceLabel ?? "",
         threadBound,

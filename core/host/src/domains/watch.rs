@@ -681,6 +681,13 @@ impl DomainWatchHub {
         }
     }
 
+    pub(crate) fn has_topic(&self, topic: &str) -> bool {
+        self.0
+            .borrow()
+            .values()
+            .any(|r| r.topic_key == topic && r.queue.strong_count() > 0)
+    }
+
     pub fn active_route_count(&self) -> usize {
         self.prune_dead();
         self.0.borrow().len()

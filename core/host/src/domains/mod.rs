@@ -6,6 +6,7 @@ pub mod bookmarks;
 pub mod codegen;
 pub mod nsh_browser;
 pub mod ping;
+pub(crate) mod schedules;
 pub mod schema;
 pub mod watch;
 pub mod worktree;
@@ -30,6 +31,7 @@ pub const REGISTERED_DOMAINS: &[DomainSpec] = &[
     ping::SPEC,
     nsh_browser::SPEC,
     bookmarks::SPEC,
+    schedules::SPEC,
     worktree::SPEC,
 ];
 
@@ -393,6 +395,9 @@ pub enum DomainHandlerError {
 
 type OwnerCheck<'a> = (&'a str, &'a dyn Fn() -> Result<()>);
 pub struct DomainExecutionContext<'a> {
+    pub(crate) schedules: &'a dyn schedules::SchedulePort,
+    pub(crate) command_id: Option<&'a str>,
+    pub(crate) canonical_scope: &'a str,
     pub(crate) host: &'a std::rc::Rc<crate::server::Host>,
     pub(crate) mutation: Option<OwnerCheck<'a>>,
     pub store: &'a DomainStore,
@@ -578,6 +583,7 @@ pub(crate) fn dispatch_prepare_mutation(
     raw_params: &Value,
 ) -> Result<(Value, Option<String>), DomainHandlerError> {
     match spec.domain {
+        "schedules" => schedules::prepare(spec.name, raw_params),
         "worktree" => worktree::prepare(spec.name, raw_params),
         "bookmarks" => bookmarks::prepare_mutation_target(spec.name, raw_params),
         "_ping" => ping::prepare_mutation_target(spec.name, raw_params),
@@ -594,6 +600,7 @@ pub(crate) async fn dispatch_query(
     raw_params: &Value,
 ) -> Result<Value, DomainHandlerError> {
     match spec.domain {
+        "schedules" => schedules::query(ctx, spec.name, raw_params),
         "worktree" => {
             crate::server::worktree_catalog::domain::query(ctx, spec.name, raw_params).await
         }
@@ -613,6 +620,7 @@ pub(crate) async fn dispatch_mutation(
     canonical_params: &Value,
 ) -> Result<Value, DomainHandlerError> {
     match spec.domain {
+        "schedules" => schedules::mutate(ctx, spec.name, canonical_params),
         "worktree" => {
             Box::pin(crate::server::worktree_catalog::domain::mutate(
                 ctx,
@@ -631,6 +639,7 @@ pub(crate) async fn dispatch_mutation(
 }
 
 pub(crate) enum PreparedWatch {
+    Schedules,
     Bookmarks,
     Worktree,
     Ping { project_id: String, key: String },
@@ -642,6 +651,7 @@ pub(crate) fn prepare_watch(
     raw_params: &Value,
 ) -> Result<(String, PreparedWatch), DomainHandlerError> {
     match (spec.domain, spec.name) {
+        ("schedules", _) => schedules::watch(project_id, raw_params),
         ("worktree", "watch") => {
             worktree::parse::<worktree::WorktreeEmpty>(raw_params)?;
             Ok((
@@ -665,6 +675,7 @@ pub(crate) async fn dispatch_watch_baseline(
     ctx: &DomainExecutionContext<'_>,
 ) -> Result<(u32, Value), DomainHandlerError> {
     match watch {
+        PreparedWatch::Schedules => schedules::baseline(ctx),
         PreparedWatch::Worktree => crate::server::worktree_catalog::domain::baseline(ctx),
         PreparedWatch::Bookmarks => bookmarks::snapshot(ctx),
         PreparedWatch::Ping { project_id, key } => {

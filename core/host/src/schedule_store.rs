@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use uuid::Uuid;
 
+pub(crate) mod domain;
 mod runs;
 pub use runs::{Attempt, Observation};
 #[cfg(test)]
@@ -54,6 +55,7 @@ pub enum Change<'a> {
         expected_run: &'a str,
     },
     Delete,
+    MarkRead(i64),
 }
 
 impl Change<'_> {
@@ -67,12 +69,22 @@ impl Change<'_> {
             Self::RunNow => "runNow",
             Self::Stop { .. } => "stop",
             Self::Delete => "delete",
+            Self::MarkRead(_) => "markRead",
         }
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Caller {
+pub(crate) struct DomainWrite<'a> {
+    pub principal: &'a str,
+    pub ledger_method: &'a str,
+    pub workspace: Option<(&'a str, Option<&'a str>)>,
+    pub safe_undo: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Caller<'a> {
+    Domain(DomainWrite<'a>),
     V1,
     Agent,
 }
@@ -86,9 +98,12 @@ pub(crate) fn is_v1_manageable(schedule: &ScheduleV2, policy: &str, workspace: &
 fn guard(
     tx: &Transaction<'_>,
     task: &str,
-    caller: Caller,
+    caller: Caller<'_>,
     change: &Change<'_>,
 ) -> Result<Option<&'static str>> {
+    if matches!(change, Change::MarkRead(_)) {
+        return Ok((!matches!(caller, Caller::Domain(_))).then_some("forbidden"));
+    }
     if matches!(change, Change::Pause(true) | Change::Stop { .. }) {
         return Ok(None);
     }
@@ -112,6 +127,26 @@ fn guard(
     let (plan,policy,workspace,completed,objective):(String,String,String,bool,String)=tx.query_row("SELECT schedule_json,execution_policy,workspace_preference,completion_state='completed',objective FROM scheduled_tasks WHERE task_id=?",[task],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
     let authorized = match caller {
         Caller::V1 => is_v1_manageable(&serde_json::from_str(&plan)?, &policy, &workspace),
+        Caller::Domain(write) => {
+            if write.safe_undo && tx.query_row(
+                "SELECT revision<>1 OR EXISTS(SELECT 1 FROM scheduled_task_runs WHERE task_id=?1) FROM scheduled_tasks WHERE task_id=?1",
+                [task], |r| r.get::<_, bool>(0)
+            )? {
+                return Ok(Some("unsafeUndo"));
+            }
+            if let Some((preference, base)) = write.workspace
+                && (preference != workspace
+                    || tx.query_row(
+                        "SELECT workspace_base_ref IS NOT ?2 FROM scheduled_tasks WHERE task_id=?1",
+                        params![task, base],
+                        |r| r.get::<_, bool>(0),
+                    )?)
+                && runs::active(tx, task)?.is_some()
+            {
+                return Ok(Some("activeRunExists"));
+            }
+            true
+        }
         Caller::Agent => policy == "read_only" && workspace == "local",
     };
     if !authorized {
@@ -211,7 +246,7 @@ impl ScheduleStore {
     }
     pub(crate) fn write_as(
         &mut self,
-        (scope, caller): (&Scope<'_>, Caller),
+        (scope, caller): (&Scope<'_>, Caller<'_>),
         task: &str,
         request: &str,
         expected: i64,
@@ -232,13 +267,28 @@ impl ScheduleStore {
             ),
             "unauthorized"
         );
-        let method = change.method();
+        // The authenticated command principal can differ from the resource owner
+        // (a project-authorized Relay may acknowledge progress).
+        let (principal, method) = match caller {
+            Caller::Domain(write) => (write.principal, write.ledger_method),
+            _ => (scope.principal, change.method()),
+        };
         let digest = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&(scope, task, expected, &change))?)
+            Sha256::digest(match caller {
+                Caller::Domain(write) => serde_json::to_vec(&(
+                    scope,
+                    task,
+                    expected,
+                    &change,
+                    write.workspace,
+                    write.safe_undo
+                ))?,
+                _ => serde_json::to_vec(&(scope, task, expected, &change))?,
+            })
         );
         if let Some((old,result))=tx.query_row("SELECT params_digest,result_json FROM schedule_write_receipts WHERE principal=? AND method=? AND request_id=?",
-            [scope.principal,method,request],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? {
+            [principal,method,request],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? {
             ensure!(old==digest,"COMMAND_CONFLICT");
             return Ok(serde_json::from_str(&result)?)
         }
@@ -247,6 +297,9 @@ impl ScheduleStore {
         // same active-run blocker for a subsequent overlapping start.
         let result = if let Some(error) = guard(&tx, task, caller, &change)? {
             json!({"error":error})
+        } else if let Change::MarkRead(up_to) = change {
+            let read:i64=tx.query_row("UPDATE scheduled_tasks SET read_progress_seq=max(read_progress_seq,min(?2,progress_seq)) WHERE task_id=?1 AND deleted_at_ms IS NULL RETURNING read_progress_seq",params![task,up_to],|r|r.get(0))?;
+            json!({"readProgressSeq":read})
         } else if revision.map_or(0, |r| r.0) != expected
             || revision.is_some_and(|r| r.2)
             || (revision.is_some() && matches!(change, Change::Create { .. }))
@@ -331,6 +384,7 @@ impl ScheduleStore {
                         result = json!({"error":"runConflict"});
                     }
                 }
+                Change::MarkRead(_) => unreachable!(),
                 Change::Delete => {
                     if let Some((id, _)) = runs::active(&tx, task)? {
                         runs::cancel(&tx, task, &id, request, now_ms)?;
@@ -342,6 +396,12 @@ impl ScheduleStore {
                     runs::finish_delete(&tx, task, now_ms)?;
                 }
             }
+            if let Caller::Domain(write) = caller
+                && let Some((preference, base)) = write.workspace
+                && result.get("error").is_none()
+            {
+                tx.execute("UPDATE scheduled_tasks SET workspace_preference=?,workspace_base_ref=? WHERE task_id=?",params![preference,base,task])?;
+            }
             if revision.is_some() && result.get("error").is_none() {
                 tx.execute("UPDATE scheduled_tasks SET revision=revision+1,updated_at_ms=? WHERE task_id=?",params![now_ms,task])?;
             }
@@ -350,7 +410,7 @@ impl ScheduleStore {
         tx.execute(
             "INSERT INTO schedule_write_receipts VALUES(?,?,?,?,?,?,?,?)",
             params![
-                scope.principal,
+                principal,
                 method,
                 request,
                 digest,

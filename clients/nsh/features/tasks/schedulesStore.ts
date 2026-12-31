@@ -1,3 +1,4 @@
+import { getSchedule, listSchedules, scheduleDomain, watchScheduleDomain } from "./scheduleDomain";
 import { Storage, signal } from "nsh";
 import type {
   ScheduleRecord,
@@ -39,6 +40,7 @@ export type ScheduleMutationOutcome =
   | { status: "unknown"; requestId: string; error: string };
 
 export function hasHostSchedules(host: ShellHostAdapter): boolean {
+  if (scheduleDomain(host)) return true;
   const caps = host.authority?.()?.capabilities;
   return Boolean(
     host.schedules &&
@@ -50,6 +52,8 @@ export function hasHostSchedules(host: ShellHostAdapter): boolean {
 
 export function canWriteHostSchedules(host: ShellHostAdapter, readOnly?: boolean): boolean {
   if (readOnly) return false;
+  const state = scheduleDomain(host)?.getConnectionState();
+  if (state) return state.nativeParent && !state.readOnly;
   const caps = host.authority?.()?.capabilities;
   if (!host.schedules || !caps?.canManage || caps.scopedSettingsCapabilities) return false;
   if (caps.writeMethods && !caps.writeMethods.includes("schedules.create")) return false;
@@ -149,6 +153,7 @@ export type SchedulesStoreOptions = {
   getProjects: () => readonly ScheduleProjectRef[];
   getNativeProject: (id: string) => NativeTaskProjectRef | undefined;
   initialSelectedTaskId?: string | null;
+  currentProjectId?: string;
   staticSnapshot?: {
     tasks: readonly ScheduleRecord[];
     warnings?: readonly ScheduleWarningRecord[];
@@ -157,6 +162,9 @@ export type SchedulesStoreOptions = {
 };
 
 export function createSchedulesStore(options: SchedulesStoreOptions) {
+  const domain = options.staticSnapshot ? undefined : scheduleDomain(options.host);
+  const projectScope = () => domain?.getConnectionState().nativeParent ? undefined
+    : options.currentProjectId ?? options.getProjects()[0]?.id;
   const tasks = signal<NormalizedScheduleTask[]>([]);
   const detail = signal<NormalizedScheduleTask | undefined>(undefined);
   const selectedTaskId = signal<string>(options.initialSelectedTaskId ?? "");
@@ -219,7 +227,7 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
       return;
     }
     const api = options.host.schedules;
-    if (!api) {
+    if ((!api && !domain) || (domain && !listMatch)) {
       detail.set(listMatch);
       detailLoading.set(false);
       return;
@@ -227,9 +235,11 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
     const req = ++detailSeq;
     detailLoading.set(true);
     try {
-      const result = await api.call("schedules.read", { taskId });
+      const next = domain && listMatch
+        ? await getSchedule(domain, listMatch, options.getProjects())
+        : scheduleRow((await requireScheduleApi(options.host).call("schedules.read", { taskId })).task, options.getProjects());
       if (disposed || req !== detailSeq || selectedTaskId() !== taskId) return;
-      detail.set(scheduleRow(result.task, options.getProjects()));
+      detail.set(next);
     } catch (cause) {
       if (disposed || req !== detailSeq) return;
       failure.set(errorMessageOf(cause));
@@ -251,15 +261,24 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
       return;
     }
     const api = options.host.schedules;
-    if (!api) {
+    if (!api && !domain) {
       loading.set(false);
       return;
     }
     const req = ++snapshotSeq;
     try {
-      const list = initialSnapshot ?? (await api.call("schedules.list", {}));
-      if (disposed || req !== snapshotSeq) return;
-      applySnapshot(list);
+      if (domain) {
+        const rows = await listSchedules(domain, options.getProjects(), projectScope());
+        if (disposed || req !== snapshotSeq) return;
+        tasks.set(rows);
+        loading.set(false);
+        loaded.set(true);
+        failure.set("");
+      } else {
+        const list = initialSnapshot ?? (await requireScheduleApi(options.host).call("schedules.list", {}));
+        if (disposed || req !== snapshotSeq) return;
+        applySnapshot(list);
+      }
       const currentSelected = selectedTaskId();
       if (currentSelected && tasks().some((t) => t.id === currentSelected)) {
         await loadSelectedDetail(currentSelected);
@@ -334,6 +353,13 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
 
     if (options.staticSnapshot) {
       void refreshListAndDetail();
+      return;
+    }
+    if (domain) {
+      unsubscribeEvents = watchScheduleDomain(domain, () => void refreshListAndDetail(), (cause) => {
+        loading.set(false);
+        failure.set(errorMessageOf(cause));
+      }, projectScope());
       return;
     }
     const api = options.host.schedules;
@@ -432,6 +458,20 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
     }
   };
 
+  const domainMutation = async (operation: () => Promise<{taskId: string}>, base?: NormalizedScheduleTask, deleting = false) => {
+    if (busyTaskId()) throw new Error("Another schedule mutation is in progress");
+    busyTaskId.set(base?.id ?? "__create__");
+    try {
+      const receipt = await operation();
+      if (disposed) return;
+      if (deleting) selectTask("");
+      else if (!base) selectedTaskId.set(receipt.taskId);
+      await refreshListAndDetail();
+    } finally {
+      if (!disposed) busyTaskId.set("");
+    }
+  };
+
   const checkCreate = async () => {
     const result = await checkPendingTaskCreateReceipt(options.host);
     if (disposed) return;
@@ -444,6 +484,8 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
   };
 
   const readLatestTask = async (taskId: string): Promise<NormalizedScheduleTask> => {
+    const current = tasks().find(row => row.id === taskId);
+    if (domain && current) return getSchedule(domain, current, options.getProjects());
     const api = requireScheduleApi(options.host);
     const result = await api.call("schedules.read", { taskId });
     const next = scheduleRow(result.task, options.getProjects());
@@ -501,6 +543,7 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
     dismissRecovery,
     refresh: () => refreshListAndDetail(),
     mutate,
+    domainMutation,
     readLatestTask,
     resumeProjectScheduling,
     readInternalRunHistory,

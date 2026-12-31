@@ -1,4 +1,5 @@
 import {
+  canSafeUndo, mergeScheduleTimeline, projectAutomations, scheduleAction, trackingIntent, trackingOptions,
   budgetUsageState,
   classifyScheduledTaskState,
   describeMomentParts,
@@ -511,4 +512,50 @@ test("editing time retains the biweekly Tuesday cadence and local anchor", () =>
   const edited = { ...initial, time: "09:30" };
   eq(scheduleChanged(initial, edited), true);
   deq(scheduleIntent(edited, task)?.rule, { ...rule, localTime: "09:30" });
+});
+
+test("only an untouched unclaimed creation can be undone", () => {
+  const task = { revision: 1, createdRevision: 1, claimedRunCount: 0, paused: true };
+  eq(canSafeUndo(task), true);
+  eq(canSafeUndo({ ...task, claimedRunCount: 1 }), false);
+  eq(canSafeUndo({ ...task, revision: 2 }), false);
+  eq(canSafeUndo({ revision: 1 }), false);
+  eq(scheduleAction(task), "resume");
+  eq(scheduleAction({ ...task, paused: false }), "pause");
+  eq(scheduleAction({ ...task, completionState: "completed" }), "reopen");
+});
+
+test("postbacks merge by time, deduplicate on reconnect and move only the affected anchor", () => {
+  const p = { taskId: "a", postbackId: "p", progressSeq: 1, outcomeKind: "progress",
+    summaryText: "First", taskTitleSnapshot: "Track", createdAtMs: "20" };
+  const rows = mergeScheduleTimeline([
+    { item: "create", taskId: "a", atMs: 10 },
+    { item: "other", taskId: "b", atMs: 25 },
+    { item: "edit", taskId: "a", atMs: 30 },
+  ], [{ ...p, postbackId: "c", outcomeKind: "completed", createdAtMs: "40" }, p, p]);
+  deq(rows.map((r) => [r.item ?? r.finding?.postbackId, r.anchor]),
+    [["create", false], ["p", false], ["other", true], ["edit", false], ["c", true]]);
+});
+
+test("inbox prioritizes findings, keeps failures after read, and counts unread tasks once", () => {
+  const a = { projectId: "a", completionState: "active", progressSeq: 3, readProgressSeq: 1, lastProgressAtMs: 10 };
+  const done = { ...a, completionState: "completed", lastProgressAtMs: 20 };
+  const failed = { projectId: "b", latestRun: { status: "failed", completedAt: 1 } };
+  const read = { ...a, readProgressSeq: 3 };
+  const tasks = [read, a, done, failed];
+  deq(projectAutomations(tasks).inbox, [failed, done, a]);
+  deq(projectAutomations(tasks, "a"), { inbox: [done, a], active: [read, a], completed: [done], unread: 2 });
+});
+
+test("tracking form preserves overnight windows and rejects malformed fields", () => {
+  const options = { ...trackingOptions(), cron: true, expr: "0 8 * * 1-5", windowEnabled: true,
+    start: "21:00", end: "02:00", days: "5,1,1", zone: "UTC", windowZone: "Asia/Shanghai" };
+  const form = scheduleForm();
+  deq(trackingIntent(form, options)?.rule.activeWindow, {
+    timeZone: "Asia/Shanghai", startLocalTime: "21:00", endLocalTime: "02:00", weekdays: [1,5],
+  });
+  eq(trackingIntent(form, {...options, expr: "0 0 8 * * *"}), null);
+  eq(trackingIntent(form, {...options, days: "8"}), null);
+  eq(trackingIntent(form, {...options, start: "24:00"}), null);
+  eq(trackingIntent(form, {...options, cron: false})?.rule.kind, "interval");
 });

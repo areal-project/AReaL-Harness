@@ -2710,6 +2710,9 @@ async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
     )?;
     let ctx = DomainExecutionContext {
         host,
+        schedules: host.as_ref(),
+        command_id: None,
+        canonical_scope: "project:project",
         store: host.gateway.domains.store(&host.home)?,
         watches: &host.gateway.domains.watches,
         host_id: &host.identity.host_id,
@@ -2724,6 +2727,7 @@ async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
     let mutate = async |name: &str, p: Value| -> Result<Value> {
         let command = id();
         let call = DomainExecutionContext {
+            command_id: Some(&command),
             mutation: Some((&command, &|| Ok(()))),
             ..ctx
         };
