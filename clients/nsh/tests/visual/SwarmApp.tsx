@@ -92,6 +92,10 @@ const graphMessages: SwarmMessage[] = [
 }));
 function prepare(scene: string | null) {
     if (scene === "no-post") postAllowed = false;
+    if (scene === "ready") {
+        snapshot.members[0].state = "waiting";
+        snapshot.openAsks = [];
+    }
     if (scene === "graph") {
         snapshot.boardSeq = graphMessages.length;
         reader.state = "blocked";

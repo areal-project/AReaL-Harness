@@ -86,7 +86,7 @@ import { ComposerQuoteReferences, SelectionQuoteBar } from "./SelectionQuoteBar"
 import { Transcript, type TranscriptAdvancedCallbacks } from "./Transcript";
 import { TurnNavigationRail } from "./TurnNavigationRail";
 import type { DesktopSwarm } from "../swarm/desktop";
-import { EntryPill, Strip } from "../swarm/Sidecar";
+import { EntryPill } from "../swarm/Sidecar";
 import {
   COMPOSER_CLUSTER_GAPS,
   composerCardStyle,
@@ -2998,7 +2998,7 @@ export function ChatFeature(props: ChatFeatureProps) {
             horizontalPadding={horizontalPadding}
             advanced={shellHost ? transcriptAdvanced : undefined}
           />
-          {() => props.swarm && props.expandSwarm && !props.swarmVisible?.() && props.swarm.current()?.status === "open"
+          {() => props.swarm && props.expandSwarm && !props.swarmVisible?.() && props.swarm.current()
             ? <EntryPill swarm={props.swarm} expand={props.expandSwarm} /> : null}
         </View>
 
@@ -3357,8 +3357,6 @@ export function ChatFeature(props: ChatFeatureProps) {
           pending={(value) => configuring.set(value)}
         />
 
-        {() => props.swarm && props.expandSwarm && !props.swarmVisible?.() && props.swarm.current()
-          ? <Strip swarm={props.swarm} expand={props.expandSwarm}/> : null}
         {/* 圆角 20pt 融合输入卡（#424 队列栏直接内嵌顶部 + Stage 2 0.5pt 细线与阴影） */}
         <View
           testID="composer.card"
