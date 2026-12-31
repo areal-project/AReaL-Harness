@@ -571,3 +571,31 @@ fn registration_requires_matching_store_and_unambiguous_profile() {
         "sourceConflict"
     );
 }
+
+#[test]
+fn native_navigation_tracks_project_ownership_without_a_cutover_marker() -> Result<()> {
+    let (_temp, registry, _) = fixture();
+    let owner = Uuid::new_v4().to_string();
+    storage::write(&registry.home.join("host/identity.json"), &owner)?;
+    let current = [ProjectRegistration {
+        project_id: "original-cli-project".into(),
+        workspace: registry.home.join("workspace"),
+        data_dir: registry.home.join("data"),
+        source: ProjectSource::Cli,
+        default_binding: true,
+    }];
+    let views = registry.navigation_sources(&current)?;
+    assert_eq!(views[0].source_id, owner);
+    assert_eq!(views[0].bindings[0].alias, current[0].project_id);
+    assert!(!views[0].bindings[0].owned);
+    let native = registry.home.join("workbench/native");
+    storage::private_dir(&native)?;
+    storage::write(
+        &native.join("projects.json"),
+        &json!([{"id":current[0].project_id, "root":current[0].workspace}]),
+    )?;
+    assert!(registry.navigation_sources(&current)?[0].bindings[0].owned);
+    let restarted = WorkbenchOwner::new(&registry.home)?;
+    assert!(restarted.navigation_sources(&current)?[0].bindings[0].owned);
+    Ok(())
+}

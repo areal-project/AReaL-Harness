@@ -8,7 +8,7 @@ import { createConnection } from "node:net";
 import { on, once } from "node:events";
 import { createInterface } from "node:readline";
 import { seedHostPublication } from "./support/host-publication.mjs";
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   mkdtempSync,
   readFileSync,
@@ -122,7 +122,7 @@ const shutdown = async () => {
 };
 try {
   assert.match(cli("list").stderr, /HOST_OFFLINE/);
-  assert.ok(!existsSync(home + "/host/schedules.db"));
+  assert.ok(!existsSync(home + "/host/host.db"));
   let identity, lines, ownerNonce;
   const source = {
     profile: env.AREAL_GUI_USER_DATA,
@@ -136,13 +136,9 @@ try {
   await seedHostPublication(home, source, [
     { projectId: gui.hostProjectId, aliasId: gui.id, workspace },
   ]);
-  mkdirSync(source.coreHome + "/" + gui.id + "/state", { recursive: true, mode: 0o700 });
-  writeFileSync(
-    source.coreHome + "/projects.json",
-    JSON.stringify([{ id: gui.id, root: workspace }]),
-    { mode: 0o600 },
-  );
-
+  // Before first boot, the published alias and V2 registration refer to the same data.
+  const dataDir = source.coreHome + "/" + gui.id + "/state";
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   let frames = 0,
     seq = 0;
   const call = async (method, params) => {
@@ -212,10 +208,9 @@ try {
     (row) => row.projectId === gui.hostProjectId,
   );
   assert.equal(registered.workspace, workspace);
-  assert.equal(
-    registered.dataDir,
-    home + "/projects/" + createHash("sha256").update(gui.hostProjectId).digest("hex") + "/state",
-  );
+  assert.equal(registered.dataDir, dataDir);
+  assert.ok(existsSync(home + "/host/host.db"));
+  assert.ok(!existsSync(home + "/host/schedules.db"));
   assert.notEqual(gui.id, gui.hostProjectId);
   const ticket = await call("web.ticket", {
     origin: "areal-ui://app",
@@ -528,7 +523,7 @@ try {
   const persisted = read(home + "/services/" + original.serviceId + "/service.json");
   assert.equal(persisted.state, "stopped");
   assert.equal(persisted.generation, service.generation);
-  const db = new DatabaseSync(home + "/host/schedules.db");
+  const db = new DatabaseSync(home + "/host/host.db");
   try {
     assert.equal(
       db

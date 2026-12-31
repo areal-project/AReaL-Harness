@@ -8,7 +8,6 @@ const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 export async function seedHostPublication(home, source, projects, files = []) {
   const id = randomUUID();
   const archive = join(home, "host", "imports", id);
-  await mkdir(join(archive, "backups"), { recursive: true, mode: 0o700 });
   const store = (path, value) =>
     writeFile(path, JSON.stringify(value), { mode: 0o600, flag: "wx" });
   const alias = (legacyProjectId) => ({ profile: source.profile, legacyProjectId });
@@ -24,6 +23,22 @@ export async function seedHostPublication(home, source, projects, files = []) {
       ...links,
     };
   });
+  if (!files.length) {
+    // Seed the V2 registrations and the matching native navigation entries.
+    const directory = join(home, "host", "projects");
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    for (const { projectId, registration } of bindings) {
+      await store(join(directory, sha(projectId) + ".json"), registration);
+    }
+    const native = join(home, "workbench", "native");
+    await mkdir(native, { recursive: true, mode: 0o700 });
+    await store(
+      join(native, "projects.json"),
+      bindings.map(({ projectId, workspace }) => ({ id: projectId, root: workspace })),
+    );
+    return;
+  }
+  await mkdir(join(archive, "backups"), { recursive: true, mode: 0o700 });
   const originals = [
     { role: "providers", relativeName: "providers.json", original: { kind: "absent" } },
     {

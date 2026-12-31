@@ -340,9 +340,10 @@ impl WorkbenchOwner {
     }
     fn source_files(&self) -> Result<crate::file_inputs::FileInputs> {
         let mut files = crate::file_inputs::FileInputs::default();
+        files.watch(self.home.join("host/cutover-v2.json"))?;
+        files.watch(self.home.join("host/identity.json"))?;
+        files.watch(self.home.join("workbench/native/projects.json"))?;
         if self.committed_owner()?.is_some() {
-            files.watch(self.home.join("host/cutover-v2.json"))?;
-            files.watch(self.home.join("workbench/native/projects.json"))?;
             return Ok(files);
         }
         let imports = self.home.join("host/imports");
@@ -687,7 +688,13 @@ impl WorkbenchOwner {
         current: &[ProjectRegistration],
     ) -> Result<Vec<crate::shell::NavigationSource>> {
         use crate::shell::{NavigationBinding, NavigationSource};
-        if let Some(source_id) = self.committed_owner()? {
+        self.source_revision();
+        if let Some((registrations, sources)) = &self.views.borrow().navigation
+            && registrations == current
+        {
+            return Ok(sources.clone());
+        }
+        if let Some(source_id) = self.native_owner()? {
             let core_home = self.home.join("workbench/native");
             let rows: Vec<Value> =
                 storage::read_optional(&core_home.join("projects.json"))?.unwrap_or_default();
@@ -706,18 +713,14 @@ impl WorkbenchOwner {
                     }
                 })
                 .collect();
-            return Ok(vec![NavigationSource {
+            let sources = vec![NavigationSource {
                 source_id,
                 core_home,
                 bindings,
                 conflicting_aliases: BTreeSet::new(),
-            }]);
-        }
-        self.source_revision();
-        if let Some((registrations, sources)) = &self.views.borrow().navigation
-            && registrations == current
-        {
-            return Ok(sources.clone());
+            }];
+            self.views.borrow_mut().navigation = Some((current.to_vec(), sources.clone()));
+            return Ok(sources);
         }
         let mut sources = Vec::new();
         let mut profiles = BTreeSet::new();
