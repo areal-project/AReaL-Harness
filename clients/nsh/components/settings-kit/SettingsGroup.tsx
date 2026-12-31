@@ -1,6 +1,11 @@
-import { Text, View, colorScheme } from "nsh";
+import { Text, View, colorScheme, type ViewStyle } from "nsh";
 import type { JSX } from "nsh/jsx-runtime";
 import { Card, CardContent } from "nsh-longbridge";
+import {
+  SETTINGS_CARD_RADIUS,
+  SETTINGS_SECTION_TITLE_BOTTOM_GAP,
+  l2CardStyle,
+} from "../../ui-kit/design";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 
 export interface SettingsGroupProps {
@@ -11,6 +16,16 @@ export interface SettingsGroupProps {
   children: JSX.Element;
 }
 
+function settingsGroupCardStyle(scheme: "light" | "dark"): ViewStyle {
+  return {
+    ...l2CardStyle(scheme, { radius: SETTINGS_CARD_RADIUS }),
+    overflow: "hidden",
+    paddingTop: 0,
+    paddingBottom: 0,
+    gap: 0,
+  };
+}
+
 export function SettingsGroup(props: SettingsGroupProps) {
   const palette = () => surfacePalette(colorScheme());
 
@@ -18,26 +33,17 @@ export function SettingsGroup(props: SettingsGroupProps) {
     <View
       testID={props.testID}
       style={{
-        gap: tokens.spacing.sm,
+        gap: SETTINGS_SECTION_TITLE_BOTTOM_GAP,
       }}
     >
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "flex-end",
-          justifyContent: "space-between",
-          gap: tokens.spacing.md,
-          paddingLeft: tokens.spacing.xs,
-          paddingRight: tokens.spacing.xs,
-        }}
-      >
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+      <View class="flex-row items-end justify-between gap-3 px-1">
+        <View class="flex-1 min-w-0 gap-0.5">
           <Text
             role="header"
             style={{
-              fontSize: tokens.typography.body - 0.5,
-              fontWeight: "600",
-              color: palette().text,
+              fontSize: tokens.typography.meta,
+              fontWeight: "500",
+              color: palette().muted,
             }}
           >
             {props.title}
@@ -47,7 +53,7 @@ export function SettingsGroup(props: SettingsGroupProps) {
               <Text
                 style={{
                   fontSize: tokens.typography.meta,
-                  color: palette().muted,
+                  color: palette().faint,
                   lineHeight: 17,
                 }}
               >
@@ -56,29 +62,14 @@ export function SettingsGroup(props: SettingsGroupProps) {
             ) : null
           }
         </View>
-        {() => (props.action ? <View style={{ flexShrink: 0 }}>{props.action}</View> : null)}
+        {() => (props.action ? <View class="shrink-0">{props.action}</View> : null)}
       </View>
 
       <Card
-        style={{
-          backgroundColor: palette().bg,
-          borderWidth: 0,
-          borderRadius: tokens.radius.md,
-          borderCurve: "continuous",
-          boxShadow: [],
-          paddingTop: 0,
-          paddingBottom: 0,
-          gap: 0,
-        }}
+        testID={props.testID ? `${props.testID}.card` : undefined}
+        style={settingsGroupCardStyle(colorScheme())}
       >
-        <CardContent
-          style={{
-            paddingLeft: 0,
-            paddingRight: 0,
-            paddingTop: 0,
-            paddingBottom: 0,
-          }}
-        >
+        <CardContent class="px-[14px] py-0">
           {props.children}
         </CardContent>
       </Card>

@@ -257,12 +257,14 @@ export function ModelsPage(props: {
     if (res.kind === "ready") {
       const st = res.value;
       const curSel = activeSelection();
-      if (!curSel && st.data.length > 0) {
-        const preferred = st.data.find((p) => p.enabled !== false) ?? st.data[0];
-        if (preferred) {
-          if (preferred.id === "chatgpt-siwc") {
-            activeSelection.set({ kind: "chatgpt" });
-          } else {
+      if (!curSel && st.data.length > 0 && props.initialView) {
+        if (props.initialView === "chatgpt") {
+          activeSelection.set({ kind: "chatgpt" });
+        } else {
+          const preferred =
+            st.data.find((p) => p.enabled !== false && p.id !== "chatgpt-siwc") ??
+            st.data.find((p) => p.id !== "chatgpt-siwc");
+          if (preferred) {
             openProviderEditor(preferred, st.revision, false);
             if (props.initialView === "modelEditor" && preferred.models[0]) {
               modelEditorTarget.set({
@@ -878,7 +880,7 @@ export function ModelsPage(props: {
                   <Button
                     testID="settings.models.checkPending"
                     variant="outline"
-                    size="xs"
+                    size="sm"
                     disabled={pending.sending}
                     onPress={() => void handleCheckControllerPending()}
                   >
@@ -915,7 +917,7 @@ export function ModelsPage(props: {
                   <View class="flex-row flex-wrap gap-1.5">
                     <Button
                       variant="outline"
-                      size="xs"
+                      size="sm"
                       testID="settings.models.authorizeStorage"
                       disabled={!canFullCrud() || isControllerLocked() || saving()}
                       onPress={() =>
@@ -929,7 +931,7 @@ export function ModelsPage(props: {
                     </Button>
                     <Button
                       variant="outline"
-                      size="xs"
+                      size="sm"
                       testID="settings.models.retryCredentialCheck"
                       disabled={listReader.state.kind === "loading"}
                       onPress={() => void load(true)}
@@ -938,7 +940,7 @@ export function ModelsPage(props: {
                     </Button>
                     <Button
                       variant="destructive"
-                      size="xs"
+                      size="sm"
                       testID="settings.models.resetStorage"
                       disabled={!canFullCrud() || isControllerLocked() || saving() || !st?.revision}
                       onPress={() => {
@@ -969,8 +971,8 @@ export function ModelsPage(props: {
         );
       }}
 
-      {/* Single-Column Full-Width (740pt) Workspace: 2 Calm Sections */}
-      <View testID="settings.models.workbench" class="gap-5">
+      {/* Single-Column Cuvii 640pt Workspace: 2 Calm Alma Inset-Grouped Sections */}
+      <View testID="settings.models.workbench" class="gap-[22px]">
         {/* Section 1: Subscriptions */}
         <ChatGPTSubscriptionSection
           title={subscriptionName}
@@ -1132,7 +1134,7 @@ export function ModelsPage(props: {
               <View>
                 {/* Inline New Provider Setup Card (auto-expanded connection editor) */}
                 {sel?.kind === "new" && editor ? (
-                  <View testID="settings.models.detailPane" class="gap-3 p-3">
+                  <View testID="settings.models.detailPane" class="gap-3 py-3">
                     {renderConnectionEditor(editor, true, false)}
                     <View class="gap-1.5">
                       <View class="flex-row items-center justify-between gap-2 pt-1">
@@ -1144,7 +1146,7 @@ export function ModelsPage(props: {
                         </Text>
                         <Button
                           variant="outline"
-                          size="xs"
+                          size="sm"
                           testID="settings.models.addModel"
                           disabled={providerFieldsDisabled(editor)}
                           onPress={() => {

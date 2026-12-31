@@ -7,6 +7,8 @@ import {
   AppWindow,
   Beaker,
   Camera,
+  ChevronDown,
+  ChevronRight,
   Cpu,
   Database,
   Gauge,
@@ -26,12 +28,15 @@ import { Window, windowState } from "nsh/desktop";
 import { Button } from "nsh-longbridge";
 import {
   SettingsNotice,
+  SettingsSearchInput,
   type SettingsLocale,
 } from "../../components/settings-kit";
+import { AnimatedNavIcon, type NavIconMotion } from "../../ui-kit/AnimatedNavIcon";
 import {
   EDGE_FADE,
   SETTINGS_CONTENT_MAX_WIDTH,
   SETTINGS_NAV_WIDTH,
+  SETTINGS_SECTION_TOP_GAP,
   SIDEBAR_BACKDROP,
   TITLE_BAR_HEIGHT,
   WINDOW_BACKDROP,
@@ -95,6 +100,87 @@ export const NATIVE_SETTINGS_WINDOW_MIN_SIZE = { width: 780, height: 560 } as co
 const NAV_RAIL_WIDTH = SETTINGS_NAV_WIDTH;
 const READING_MAX_WIDTH = SETTINGS_CONTENT_MAX_WIDTH;
 const SUBTITLE_PAGES = new Set<SettingsPageId>(["browser", "worktree", "hooks", "mobile"]);
+const SECONDARY_SETTINGS_PAGE_IDS = new Set<SettingsPageId>([
+  "cloud",
+  "trajectory",
+  "mobile",
+  "diagnostics",
+]);
+
+function navIconMotionFor(navId: string): NavIconMotion {
+  switch (navId) {
+    case "general":
+      return "spin";
+    case "appearance":
+    case "plugins":
+    case "hooks":
+    case "snapshots":
+      return "tilt";
+    case "usage":
+    case "models":
+    case "diagnostics":
+      return "pop";
+    default:
+      return "nudge";
+  }
+}
+
+function SidebarNavItemButton(props: {
+  navId: string;
+  iconGlyph: string;
+  label: string;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const hovered = signal(false);
+  const scheme = () => colorScheme();
+  const navPalette = () => materialPalette(scheme(), windowState()?.focused ?? true);
+
+  return (
+    <Button
+      testID={`settings.nav.${props.navId}`}
+      variant="ghost"
+      size="sm"
+      selected={props.selected}
+      accessibilityLabel={props.label}
+      accessibilityState={{ selected: props.selected }}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      onPress={props.onSelect}
+      style={{
+        justifyContent: "flex-start",
+        height: 31,
+        width: "100%",
+        borderRadius: tokens.radius.sm,
+        borderCurve: "continuous",
+        backgroundColor: props.selected ? navSelectedFill(scheme()) : "transparent",
+      }}
+    >
+      <View class="flex-1 flex-row items-center gap-2 min-w-0">
+        <AnimatedNavIcon
+          testID={`settings.nav.icon.${props.navId}`}
+          icon={props.iconGlyph}
+          size={15}
+          motion={navIconMotionFor(props.navId)}
+          hovered={hovered()}
+          class={iconClassFor(scheme(), props.selected || hovered() ? "default" : "muted")}
+        />
+        <Text
+          style={{
+            flex: 1,
+            fontSize: tokens.typography.body - 1,
+            fontWeight: props.selected ? "500" : "400",
+            color: props.selected ? navPalette().text : navPalette().mutedInk,
+            numberOfLines: 1,
+            textOverflow: "ellipsis",
+          }}
+        >
+          {props.label}
+        </Text>
+      </View>
+    </Button>
+  );
+}
 
 /** 14 个设置页侧栏语义图标（严格对齐 Electron ANCHORS 基准，两两互不重复）。 */
 export const SETTINGS_PAGE_ICONS: Readonly<
@@ -170,6 +256,8 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
     }, { when: "always" });
   }
   const activePage = signal<ActiveSettingsPageId>(props.initialPage ?? "general");
+  const navSearch = signal("");
+  const moreExpanded = signal(false);
   const locale = uiLocale;
   if (props.locale) locale.set(props.locale);
   const localAppearance = signal<ScopedAppearancePreference>(props.appearance);
@@ -369,125 +457,183 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
             flexShrink: 0,
           }}
         />
-        <View
-          style={{
-            flex: 1,
-            minHeight: 0,
-            paddingTop: 4,
-            paddingBottom: tokens.spacing.md,
-            paddingLeft: tokens.spacing.sm,
-            paddingRight: tokens.spacing.sm,
-            gap: tokens.spacing.sm,
-          }}
-        >
-          <Text testID="settings.shell.nav.title" role="header" style={{ fontSize: tokens.typography.title, fontWeight: "600", color: navPalette().text, paddingLeft: tokens.spacing.sm, paddingBottom: tokens.spacing.xs }}>
+        <View class="flex-1 min-h-0 pt-1 pb-3 px-2 gap-2">
+          <Text
+            testID="settings.shell.nav.title"
+            role="header"
+            style={{
+              fontSize: tokens.typography.meta,
+              fontWeight: "600",
+              color: navPalette().muted,
+              paddingLeft: tokens.spacing.sm,
+            }}
+          >
             {locale() === "zh-CN" ? "设置" : "Settings"}
           </Text>
+          <SettingsSearchInput
+            testID="settings.nav.search"
+            size="sm"
+            accessibilityLabel={copy().searchPlaceholder}
+            placeholder={copy().searchPlaceholder}
+            value={navSearch()}
+            onChange={(e) => navSearch.set(e.value)}
+          />
           <Scroll style={{ flex: 1 }} fadingEdgeLength={EDGE_FADE}>
-            <View style={{ gap: tokens.spacing.md }}>
+            <View class="gap-3">
               {() => {
+                const query = navSearch().trim().toLowerCase();
+                const enCopy = settingsCopy("en");
+                const zhCopy = settingsCopy("zh-CN");
+                const matchesPage = (pageId: SettingsPageId) => {
+                  if (!query) return true;
+                  return [
+                    pageId,
+                    enCopy.nav[pageId],
+                    zhCopy.nav[pageId],
+                    enCopy.subtitles[pageId],
+                    zhCopy.subtitles[pageId],
+                  ].some((text) => text.toLowerCase().includes(query));
+                };
+                const matchesPlugin = (section: ResolvedSettingsSectionSlot) => {
+                  if (!query) return true;
+                  return [
+                    section.slotKey,
+                    section.label(),
+                    section.subtitle() ?? "",
+                  ].some((text) => text.toLowerCase().includes(query));
+                };
+
                 const pluginList = props.pluginSections ?? [];
                 const navGroups = pluginList.some((s) => s.group === "system")
                   ? [...SETTINGS_NAV_GROUPS, { id: "system" as const, pages: [] as const }]
                   : SETTINGS_NAV_GROUPS;
-                const renderNavButton = (
-                  navId: string,
-                  iconGlyph: string,
-                  label: string,
-                  selected: boolean,
-                  onSelect: () => void,
-                ) => (
-                  <Button
-                    testID={`settings.nav.${navId}`}
-                    variant="ghost"
-                    size="sm"
-                    selected={selected}
-                    accessibilityLabel={label}
-                    accessibilityState={{ selected }}
-                    onPress={onSelect}
-                    style={{
-                      justifyContent: "flex-start",
-                      height: 32,
-                      width: "100%",
-                      borderRadius: tokens.radius.sm,
-                      borderCurve: "continuous",
-                      backgroundColor: selected
-                        ? navSelectedFill(colorScheme())
-                        : "transparent",
-                    }}
-                  >
-                    <View
-                      style={{
-                        flex: 1,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: tokens.spacing.sm,
-                        minWidth: 0,
-                      }}
-                    >
-                      <Icon
-                        icon={iconGlyph}
-                        size={15}
-                        class={iconClassFor(colorScheme(), selected ? "default" : "muted")}
-                      />
-                      <Text
-                        style={{
-                          flex: 1,
-                          fontSize: tokens.typography.body - 1,
-                          fontWeight: selected ? "500" : "400",
-                          color: selected ? navPalette().text : navPalette().mutedInk,
-                          numberOfLines: 1,
-                          textOverflow: "ellipsis",
-                        }}
-                      >
-                        {label}
-                      </Text>
-                    </View>
-                  </Button>
-                );
-                return navGroups.map((group) => {
-                  const groupPlugins = pluginList.filter((s) => s.group === group.id);
+
+                const secondaryPages = navGroups
+                  .flatMap((g) => g.pages)
+                  .filter((p) => SECONDARY_SETTINGS_PAGE_IDS.has(p));
+                const matchingSecondary = secondaryPages.filter(matchesPage);
+                const activeIsSecondary =
+                  !activePage().startsWith("plugin:") &&
+                  SECONDARY_SETTINGS_PAGE_IDS.has(activePage() as SettingsPageId) &&
+                  secondaryPages.includes(activePage() as SettingsPageId);
+                const showMore =
+                  moreExpanded() ||
+                  activeIsSecondary ||
+                  (query.length > 0 && matchingSecondary.length > 0);
+
+                const primarySections = navGroups
+                  .map((group) => {
+                    const visiblePages = group.pages.filter(
+                      (p) => !SECONDARY_SETTINGS_PAGE_IDS.has(p) && matchesPage(p),
+                    );
+                    const visiblePlugins = pluginList.filter(
+                      (s) => s.group === group.id && matchesPlugin(s),
+                    );
+                    if (visiblePages.length === 0 && visiblePlugins.length === 0) return null;
+                    return (
+                      <View testID={`settings.nav.group.${group.id}`} class="gap-0.5">
+                        <Text
+                          style={{
+                            fontSize: tokens.typography.micro,
+                            fontWeight: "500",
+                            color: navPalette().muted,
+                            paddingLeft: tokens.spacing.sm,
+                            paddingBottom: 2,
+                          }}
+                        >
+                          {copy().navGroups[group.id]}
+                        </Text>
+                        {visiblePages.map((pageId) => {
+                          const selected =
+                            activePage() === pageId ||
+                            (activePage() === "diagnostics" && pageId === "general");
+                          const iconEntry = SETTINGS_PAGE_ICONS[pageId];
+                          return (
+                            <SidebarNavItemButton
+                              navId={pageId}
+                              iconGlyph={iconEntry.icon}
+                              label={copy().nav[pageId]}
+                              selected={selected}
+                              onSelect={() => selectPage(pageId)}
+                            />
+                          );
+                        })}
+                        {visiblePlugins.map((section) => {
+                          const selected = activePage() === section.slotKey;
+                          const iconGlyph =
+                            (section.iconName && PLUGIN_SETTINGS_ICONS[section.iconName]) || Plug;
+                          return (
+                            <SidebarNavItemButton
+                              navId={section.slotKey}
+                              iconGlyph={iconGlyph}
+                              label={section.label()}
+                              selected={selected}
+                              onSelect={() => selectAnyPage(section.slotKey)}
+                            />
+                          );
+                        })}
+                      </View>
+                    );
+                  })
+                  .filter(Boolean);
+
+                const hasAnyMatch = primarySections.length > 0 || matchingSecondary.length > 0;
+                if (!hasAnyMatch) {
                   return (
-                    <View testID={`settings.nav.group.${group.id}`} style={{ gap: 2 }}>
-                      <Text
-                        style={{
-                          fontSize: tokens.typography.micro,
-                          fontWeight: "400",
-                          color: navPalette().muted,
-                          paddingLeft: tokens.spacing.sm,
-                          paddingBottom: 2,
-                        }}
-                      >
-                        {copy().navGroups[group.id]}
-                      </Text>
-                      {group.pages.map((pageId) => {
-                        const selected =
-                          activePage() === pageId ||
-                          (activePage() === "diagnostics" && pageId === "general");
-                        const iconEntry = SETTINGS_PAGE_ICONS[pageId];
-                        return renderNavButton(
-                          pageId,
-                          iconEntry.icon,
-                          copy().nav[pageId],
-                          selected,
-                          () => selectPage(pageId),
-                        );
-                      })}
-                      {groupPlugins.map((section) => {
-                        const selected = activePage() === section.slotKey;
-                        const iconGlyph =
-                          (section.iconName && PLUGIN_SETTINGS_ICONS[section.iconName]) || Plug;
-                        return renderNavButton(
-                          section.slotKey,
-                          iconGlyph,
-                          section.label(),
-                          selected,
-                          () => selectAnyPage(section.slotKey),
-                        );
-                      })}
-                    </View>
+                    <Text
+                      testID="settings.nav.empty"
+                      class="text-xs text-muted-foreground px-2 py-2"
+                    >
+                      {locale() === "zh-CN" ? "无匹配设置项" : "No matching settings"}
+                    </Text>
                   );
-                });
+                }
+
+                return (
+                  <View class="gap-3">
+                    {primarySections}
+                    {matchingSecondary.length > 0 ? (
+                      <View testID="settings.nav.moreGroup" class="gap-0.5">
+                        <Button
+                          testID="settings.nav.more"
+                          variant="ghost"
+                          size="sm"
+                          expandable
+                          expanded={showMore}
+                          accessibilityLabel={locale() === "zh-CN" ? "更多" : "More"}
+                          onPress={() => moreExpanded.set(!moreExpanded())}
+                          class="w-full justify-start px-2"
+                        >
+                          <View class="flex-row items-center gap-1.5">
+                            <Icon
+                              icon={showMore ? ChevronDown : ChevronRight}
+                              size={13}
+                              class={iconClassFor(colorScheme(), "muted")}
+                            />
+                            <Text class="text-xs font-medium text-muted-foreground">
+                              {locale() === "zh-CN" ? "更多" : "More"}
+                            </Text>
+                          </View>
+                        </Button>
+                        {showMore
+                          ? matchingSecondary.map((pageId) => {
+                              const selected = activePage() === pageId;
+                              const iconEntry = SETTINGS_PAGE_ICONS[pageId];
+                              return (
+                                <SidebarNavItemButton
+                                  navId={pageId}
+                                  iconGlyph={iconEntry.icon}
+                                  label={copy().nav[pageId]}
+                                  selected={selected}
+                                  onSelect={() => selectPage(pageId)}
+                                />
+                              );
+                            })
+                          : null}
+                      </View>
+                    ) : null}
+                  </View>
+                );
               }}
             </View>
           </Scroll>
@@ -506,36 +652,48 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
           }}
         />
         <Scroll testID="settings.shell.body.scroll" style={{ flex: 1 }} fadingEdgeLength={{ ...EDGE_FADE, end: tokens.spacing.xl }}>
-          <View
-            style={{
-              paddingTop: tokens.spacing.md,
-              paddingBottom: tokens.spacing.xl + tokens.spacing.lg,
-              paddingLeft: tokens.spacing.xl,
-              paddingRight: tokens.spacing.xl,
-              alignItems: "center",
-            }}
-          >
+          <View class="pt-3 pb-10 px-6 items-center">
             <View
               style={{
                 width: "100%",
                 maxWidth: READING_MAX_WIDTH,
-                gap: tokens.spacing.xl,
+                gap: tokens.spacing.md,
               }}
             >
-              <View testID="settings.shell.header" style={{ gap: tokens.spacing.xs }}>
-                <Text
-                  role="header"
-                  style={{
-                    fontSize: tokens.typography.title + 2,
-                    fontWeight: "600",
-                    color: palette().text,
-                  }}
-                >
-                  {() => {
-                    const plugin = activePluginSection();
-                    return plugin ? plugin.label() : copy().nav[activePage() as SettingsPageId];
-                  }}
-                </Text>
+              <View testID="settings.shell.header" class="gap-1">
+                <View class="flex-row items-center gap-1.5">
+                  <Text
+                    style={{
+                      fontSize: 13.5,
+                      fontWeight: "400",
+                      color: palette().muted,
+                    }}
+                  >
+                    {locale() === "zh-CN" ? "设置" : "Settings"}
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 13.5,
+                      color: palette().faint,
+                    }}
+                  >
+                    {"/"}
+                  </Text>
+                  <Text
+                    testID="settings.shell.breadcrumb.page"
+                    role="header"
+                    style={{
+                      fontSize: 13.5,
+                      fontWeight: "600",
+                      color: palette().text,
+                    }}
+                  >
+                    {() => {
+                      const plugin = activePluginSection();
+                      return plugin ? plugin.label() : copy().nav[activePage() as SettingsPageId];
+                    }}
+                  </Text>
+                </View>
                 {() => {
                   const plugin = activePluginSection();
                   const subtitle = plugin
@@ -546,9 +704,9 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
                   return subtitle ? (
                     <Text
                       style={{
-                        fontSize: tokens.typography.meta + 1,
+                        fontSize: tokens.typography.meta,
                         color: palette().muted,
-                        lineHeight: 19,
+                        lineHeight: 18,
                       }}
                     >
                       {subtitle}
@@ -557,7 +715,7 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
                 }}
               </View>
 
-              <View style={{ gap: tokens.spacing.lg }}>
+              <View style={{ gap: SETTINGS_SECTION_TOP_GAP }}>
                 {() =>
                   caps().olderHost ? (
                     <SettingsNotice testID="settings.olderHost" tone="info" message={olderHostMessage(locale(), props.onRestartHostWhenIdle ? undefined :

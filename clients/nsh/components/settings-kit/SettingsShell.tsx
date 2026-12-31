@@ -9,6 +9,7 @@ import {
   EDGE_FADE,
   SETTINGS_CONTENT_MAX_WIDTH,
   SETTINGS_NAV_WIDTH,
+  SETTINGS_SECTION_TOP_GAP,
   SIDEBAR_BACKDROP,
   navSelectedFill,
   sidebarSurfaceTint,
@@ -190,7 +191,7 @@ export function SettingsShell(props: SettingsShellProps) {
                 </View>
               );
             }}
-            <View style={{ gap: tokens.spacing.lg }}>{props.children}</View>
+            <View style={{ gap: SETTINGS_SECTION_TOP_GAP }}>{props.children}</View>
             </View>
           </View>
         </Scroll>

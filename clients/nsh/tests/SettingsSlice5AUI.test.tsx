@@ -18,11 +18,27 @@ test("Slice 5A UI: 14-page grouped navigation renders all pages and honest nativ
   expect(app.count("id:settings.nav.group.labs")).toBe(0);
   expect(app.count("id:settings.nav.labs")).toBe(0);
   expect(app.count("id:settings.nav.group.system")).toBe(0);
-  expect(app.count("id:settings.nav.search")).toBe(0);
+  expect(app.count("id:settings.nav.search")).toBe(1);
+  expect(app.count("id:settings.nav.more")).toBe(1);
 
+  const secondary = new Set(["cloud", "trajectory", "mobile", "diagnostics"]);
   for (const id of SETTINGS_NAV_GROUPS.flatMap((g) => g.pages)) {
-    expect(app.count(`id:settings.nav.${id}`)).toBe(1);
+    expect(app.count(`id:settings.nav.${id}`)).toBe(secondary.has(id) ? 0 : 1);
   }
+
+  // Sidebar search filters pages and auto-expands hidden secondary pages behind "> More".
+  await app.type("id:settings.nav.search", "Cloud");
+  await app.waitFor("id:settings.nav.cloud");
+  expect(app.count("id:settings.nav.appearance")).toBe(0);
+  await app.clear("id:settings.nav.search");
+  await app.waitFor("id:settings.nav.appearance");
+  expect(app.count("id:settings.nav.cloud")).toBe(0);
+
+  // Expanding "> More" reveals secondary pages cleanly.
+  await app.press("id:settings.nav.more");
+  await app.waitFor("id:settings.nav.cloud");
+  await app.waitFor("id:settings.nav.trajectory");
+  await app.waitFor("id:settings.nav.mobile");
 
   // General deep controls: degraded network notice + uninjected native controls honestly show unavailable.
   await app.waitFor("id:settings.general.networkDegraded");

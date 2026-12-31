@@ -84,6 +84,51 @@ export function templateIcon(tpl: { id?: string; icon?: string | null }) {
   }
 }
 
+export function isCustomCompatibleProvider(provider: {
+  id?: string;
+  connection?: { definitionId?: string | null } | null;
+}): boolean {
+  const defId = provider.connection?.definitionId;
+  return defId === "custom-compatible" || provider.id === "custom-compatible";
+}
+
+/**
+ * 已保存供应商行徽章图标：严格与模板选择器 `templateIcon` 分离，
+ * 自定义兼容端点永不渲染 `+`（Plus）图标。
+ */
+export function providerBadgeIcon(provider: {
+  id?: string;
+  icon?: string | null;
+  connection?: { definitionId?: string | null } | null;
+}): string {
+  const defId = provider.connection?.definitionId ?? provider.id;
+  if (defId === "chatgpt-siwc") return Boxes;
+  if (defId === "openai" || provider.icon === "model-provider-openai.png") return Bot;
+  if (
+    defId === "alibaba" ||
+    defId === "alibaba-intl" ||
+    provider.icon === "model-provider-alibaba-cloud.png"
+  ) {
+    return Cloud;
+  }
+  if (defId === "xai" || provider.icon === "model-provider-xai.png") return Zap;
+  return Server;
+}
+
+/** 为自定义兼容供应商生成 2 字符紧凑字母徽章（如 Arena -> AR、Arena-2 -> A2、Theta -> TH）。 */
+export function providerMonogram(provider: { id?: string; name?: string | null }): string {
+  const raw = (provider.name || provider.id || "AI").trim();
+  const tokensList = raw
+    .split(/[\s\-_/]+/)
+    .map((part) => part.replace(/[^a-zA-Z0-9]/g, ""))
+    .filter(Boolean);
+  if (tokensList.length >= 2) {
+    return (tokensList[0][0] + tokensList[1][0]).toUpperCase();
+  }
+  const single = tokensList[0] ?? raw.slice(0, 2);
+  return single.slice(0, 2).toUpperCase() || "AI";
+}
+
 export function ProviderTemplatePickerDialog(props: {
   open: () => boolean;
   copy: SharedSettingsPageContext["copy"];
@@ -306,7 +351,7 @@ export function DiscoveredModelsDialog(props: {
                   <Button
                     testID="settings.models.toggleDiscovered"
                     variant="outline"
-                    size="xs"
+                    size="sm"
                     disabled={props.disabled() || !candidates().length}
                     onPress={() => {
                       if (props.disabled()) return;
@@ -461,7 +506,7 @@ export function ProviderConnectionEditor(props: {
             <Button
               testID="settings.models.cancelSetup"
               variant="ghost"
-              size="xs"
+              size="sm"
               disabled={props.saving}
               onPress={props.onCancelNew}
             >
@@ -567,7 +612,7 @@ export function ProviderConnectionEditor(props: {
         <View class="gap-2">
           <Button
             variant="ghost"
-            size="xs"
+            size="sm"
             testID="settings.models.advancedToggle"
             onPress={props.onToggleAdvanced}
             class="self-start px-1"
@@ -693,13 +738,13 @@ export function ProviderConnectionEditor(props: {
                       control={
                         <Button
                           variant="destructive"
-                          size="xs"
+                          size="sm"
                           testID="settings.models.deleteProvider"
                           disabled={!props.writable || props.locked || props.saving}
                           onPress={props.onDeleteProvider}
                         >
-                          <Icon icon={Trash2} size={12} class={iconClassFor(scheme(), "inverted")} />
-                          {tr("Delete")}
+                          <Icon icon={Trash2} size={13} class={iconClassFor(scheme(), "inverted")} />
+                          {l("Remove provider", "移除供应商")}
                         </Button>
                       }
                     />
@@ -721,7 +766,7 @@ export function ProviderConnectionEditor(props: {
             action={
               <Button
                 variant="outline"
-                size="xs"
+                size="sm"
                 testID="settings.models.clearDefault"
                 disabled={!props.canClearDefault}
                 onPress={props.onClearDefault}
@@ -760,7 +805,7 @@ export function ProviderConnectionEditor(props: {
           <View class="flex-row flex-wrap items-center gap-1.5">
             <Button
               variant="outline"
-              size="xs"
+              size="sm"
               testID="settings.models.probe"
               disabled={
                 props.probing ||
@@ -774,7 +819,7 @@ export function ProviderConnectionEditor(props: {
                 props.isDirty() || props.isNew ? props.onSaveAndTest() : props.onProbe()
               }
             >
-              <Icon icon={Wifi} size={12} class={iconClassFor(scheme(), "default")} />
+              <Icon icon={Wifi} size={13} class={iconClassFor(scheme(), "default")} />
               {() =>
                 props.probing
                   ? tr("Testing…")
@@ -785,12 +830,12 @@ export function ProviderConnectionEditor(props: {
             </Button>
             <Button
               variant="outline"
-              size="xs"
+              size="sm"
               testID="settings.models.discover"
               disabled={props.discovering || props.fieldsDisabled}
               onPress={props.onDiscover}
             >
-              <Icon icon={RefreshCw} size={12} class={iconClassFor(scheme(), "default")} />
+              <Icon icon={RefreshCw} size={13} class={iconClassFor(scheme(), "default")} />
               {props.discovering ? l("Fetching…", "获取中…") : l("Fetch models", "发现模型")}
             </Button>
           </View>
@@ -814,7 +859,7 @@ export function ProviderConnectionEditor(props: {
               props.isDirty() ? (
                 <Button
                   variant="ghost"
-                  size="xs"
+                  size="sm"
                   testID="settings.models.discard"
                   disabled={props.saving}
                   onPress={props.onDiscard}
@@ -824,7 +869,7 @@ export function ProviderConnectionEditor(props: {
               ) : props.onDoneEditing ? (
                 <Button
                   variant="ghost"
-                  size="xs"
+                  size="sm"
                   testID="settings.models.hideConfigure"
                   onPress={props.onDoneEditing}
                 >
@@ -834,7 +879,7 @@ export function ProviderConnectionEditor(props: {
             }
             <Button
               variant={props.isDirty() || props.isNew ? "default" : "outline"}
-              size="xs"
+              size="sm"
               testID="settings.models.saveProvider"
               disabled={
                 !props.writable ||

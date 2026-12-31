@@ -1,6 +1,7 @@
 import { Text, View, colorScheme } from "nsh";
 import type { JSX } from "nsh/jsx-runtime";
 import { Separator } from "nsh-longbridge";
+import { SETTINGS_ROW_MIN_HEIGHT } from "../../ui-kit/design";
 import { hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 
 export interface SettingsRowProps {
@@ -30,21 +31,16 @@ export function SettingsRow(props: SettingsRowProps) {
       }
       <View
         style={{
+          minHeight: SETTINGS_ROW_MIN_HEIGHT,
+          justifyContent: "center",
           paddingTop: tokens.spacing.md,
           paddingBottom: tokens.spacing.md,
           gap: tokens.spacing.sm,
           opacity: props.disabled ? 0.6 : 1,
         }}
       >
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: tokens.spacing.lg,
-          }}
-        >
-          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+        <View class="flex-row items-center justify-between gap-4">
+          <View class="flex-1 min-w-0 gap-[3px]">
             <Text
               style={{
                 fontSize: tokens.typography.body,
@@ -79,7 +75,7 @@ export function SettingsRow(props: SettingsRowProps) {
         </View>
         {() =>
           props.detail !== undefined && props.detail !== null ? (
-            <View style={{ width: "100%", gap: tokens.spacing.xs }}>{props.detail}</View>
+            <View class="w-full gap-1">{props.detail}</View>
           ) : null
         }
       </View>

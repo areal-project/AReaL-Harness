@@ -6,9 +6,15 @@ import { elevationLadder, hairlineTokens, surfacePalette, surfaceShadows, tokens
 
 export { SIDEBAR_BACKDROP, WINDOW_BACKDROP };
 
-/** 统一 Settings 3-Container Shell 几何尺寸（pt）：左导航 224pt + 右阅读区 740pt。 */
+/** 统一 Settings 3-Container Shell 几何尺寸（pt）：左导航 224pt + Cuvii 舒适阅读栏 640pt。 */
 export const SETTINGS_NAV_WIDTH = 224;
-export const SETTINGS_CONTENT_MAX_WIDTH = 740;
+export const SETTINGS_CONTENT_MAX_WIDTH = 640;
+
+/** Alma + Cuvii Settings 排版节奏与内嵌分组卡片几何常量（pt）。 */
+export const SETTINGS_SECTION_TOP_GAP = 22;
+export const SETTINGS_SECTION_TITLE_BOTTOM_GAP = 6;
+export const SETTINGS_CARD_RADIUS = 12;
+export const SETTINGS_ROW_MIN_HEIGHT = 48;
 
 /** 统一无边框窗口顶栏高度（pt），与 macOS 交通灯 controlsOffset { x: 14, y: 15 } 居中对齐。 */
 export const TITLE_BAR_HEIGHT = 46;

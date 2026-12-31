@@ -828,7 +828,12 @@ test("headless UI: Native Settings preserves default model on project.models err
   await app.waitFor("id:native.settings.shell");
   await app.waitFor("id:settings.models.projectDiagnostic");
 
-  // All 15 nav entries present (Slice 5A full Electron parity).
+  // Primary nav entries visible immediately; secondary pages tucked cleanly behind "> More".
+  const secondaryPages = new Set(["cloud", "trajectory", "mobile", "diagnostics"]);
+  for (const pageId of SETTINGS_NAV_GROUPS.flatMap((g) => g.pages)) {
+    expect(app.count(`id:settings.nav.${pageId}`)).toBe(secondaryPages.has(pageId) ? 0 : 1);
+  }
+  await app.press("id:settings.nav.more");
   for (const pageId of SETTINGS_NAV_GROUPS.flatMap((g) => g.pages)) {
     expect(app.count(`id:settings.nav.${pageId}`)).toBe(1);
   }
@@ -942,6 +947,7 @@ test("headless UI (P1-3): dropped schedules.create queries schedules.receipt onc
 test("An older Host explains all settings pages without permission notices", async () => {
   const app = await open("./OldHostSettingsProbe.tsx", { platform: "macos", width: 1120, height: 900 });
   await app.waitFor("id:native.settings.shell");
+  await app.press("id:settings.nav.more");
   for (const id of NATIVE_SETTINGS_PAGE_IDS) {
     if (id === "diagnostics") { await app.press("id:settings.nav.general"); await app.press("id:settings.general.openDiagnostics"); }
     else await app.press(`id:settings.nav.${id}`);
@@ -974,6 +980,7 @@ test("Sidebar never renders surface.bots and Settings does not expose Bots or an
   await app.waitUntil(() => app.windowIds().includes("native-settings"));
   expect(app.count("id:settings.nav.group.labs")).toBe(0);
   expect(app.count("id:settings.nav.labs")).toBe(0);
+  await app.press("id:settings.nav.more");
   await app.press("id:settings.nav.mobile");
   await app.waitFor("id:settings.page.mobile");
   expect(app.count("id:settings.mobile.botsStatus")).toBe(0);
