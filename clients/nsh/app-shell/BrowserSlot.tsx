@@ -12,6 +12,7 @@ export function BrowserSlot(props: {
   focusGuard: WindowFocusGuard;
   transport?: DomainTransport;
   onMount?(): void;
+  onStateChange?: (summary: { tabCount: number }) => void;
   reveal(): void;
   preparePick?: Parameters<typeof BrowserWorkbench>[0]["preparePick"];
   observer?(ctx: SlotContext, handle: ManagedSlotContext): void;
@@ -62,6 +63,7 @@ export function BrowserSlot(props: {
       port={nativeBrowserPort}
       onFocus={() => props.focusGuard.setFirstResponder("other")}
       onMount={props.onMount}
+      onStateChange={props.onStateChange}
     />
   );
 }

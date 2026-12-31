@@ -67,6 +67,7 @@ type Props = {
   port: BrowserPort;
   onFocus(): void;
   onMount?(): void;
+  onStateChange?: (summary: { tabCount: number }) => void;
   transport?: DomainTransport;
   currentProject(): string | null;
   serviceGeneration(id: string): string | null;
@@ -115,11 +116,13 @@ export function BrowserWorkbench(props: Props) {
   const visible = () => props.visible() && !!project();
   const refresh = () => {
     const pid = project();
+    const projectTabs = pool.tabs.filter((t) => t.projectId === pid);
     selected.set(pool.current(pid));
-    list.set(pool.tabs.filter((t) => t.projectId === pid));
+    list.set(projectTabs);
     live.set(pool.tabs.flatMap((tab) => (tab.view ? [{ tab, view: tab.view }] : [])));
     menu.set("");
     prompt.set(selected()?.state.dialog?.initial ?? "");
+    props.onStateChange?.({ tabCount: projectTabs.length });
     touch();
   };
   const provider = props.transport && browserProvider({

@@ -36,6 +36,7 @@ import { Button as BaseButton, Input, ResizablePanel, ResizablePanelGroup, Title
 import { Icon } from "nsh-icon";
 import {
   Cloud,
+  FileText,
   Folder,
   MoreHorizontal,
   PanelLeft,
@@ -159,8 +160,21 @@ import {
   type SkillDraftBinding,
 } from "../features/settings";
 import type { SettingsPageId } from "../features/settings/copy";
-import { ScheduledTasksWorkspace, hasHostSchedules } from "../features/tasks";
-import { scheduleRow } from "../../client-ts/src/schedules/index.ts";
+import { ScheduledTasksWorkspace, formatScheduleLabel, hasHostSchedules } from "../features/tasks";
+import { scheduleRow, type NormalizedScheduleTask } from "../../client-ts/src/schedules/index.ts";
+import {
+  OverviewPanel,
+  canDockOverviewGutter,
+  dismissOverviewOverlayState,
+  filterContextualSchedules,
+  projectContextualBackgroundTasks,
+  resolveOverviewPresentation,
+  resolveOverviewWorktreeChip,
+  shouldShowOverviewAttentionDot,
+  summarizeOverviewDiff,
+  toggleOverviewState,
+} from "../features/overview";
+import { layerStack, useLayerEntry } from "../ui-kit/layerStack";
 import { keymap } from "nsh";
 import {
   createScopedSlotContext,
@@ -555,6 +569,17 @@ export function AppShell(props: AppShellProps) {
   const browserOpen = () => inspectorMode() === "browser";
   const sideOpen = () => inspectorMode() === "side";
   const terminalOpen = signal(false);
+  const terminalMounted = signal(false);
+  const terminalSummary = signal<{ tabCount: number; runningCount: number }>({
+    tabCount: 0,
+    runningCount: 0,
+  });
+  const browserSummary = signal<{ tabCount: number }>({ tabCount: 0 });
+  const overviewOpenByThread = new Map<string, boolean>();
+  const overviewOpen = signal(false);
+  const overviewOverlayOpen = signal(false);
+  const overviewSchedules = signal<NormalizedScheduleTask[]>([]);
+  const selectedTaskIdForSurface = signal<string | null>(null);
   const missing = signal<readonly string[]>([]);
   const diagnostic = signal<Partial<SessionCapabilities> | undefined>(undefined);
   const restartingHost = signal(false);
@@ -905,6 +930,7 @@ export function AppShell(props: AppShellProps) {
       if (formatted) notify(formatted);
     });
   }
+  let lastTerminalScopeKey = "";
   effect(() => {
     const current = active();
     const nextKey = current ? keyOf(current) : "";
@@ -914,6 +940,25 @@ export function AppShell(props: AppShellProps) {
       untracked(() => {
         filesTarget.set(null);
         reviewTarget.set(null);
+        overviewOverlayOpen.set(false);
+        overviewOpen.set(nextKey ? (overviewOpenByThread.get(nextKey) ?? false) : false);
+      });
+    }
+  });
+  effect(() => {
+    const current = active();
+    const owner = host.authority?.();
+    const nextScopeKey =
+      current && owner
+        ? JSON.stringify([owner.hostId, owner.principal, current.projectId, current.threadId])
+        : "";
+    if (nextScopeKey !== lastTerminalScopeKey) {
+      lastTerminalScopeKey = nextScopeKey;
+      untracked(() => {
+        if (!nextScopeKey || !terminalOpen()) {
+          terminalMounted.set(false);
+          terminalSummary.set({ tabCount: 0, runningCount: 0 });
+        }
       });
     }
   });
@@ -923,11 +968,16 @@ export function AppShell(props: AppShellProps) {
     batch(() => {
       filesTarget.set(null);
       reviewTarget.set(null);
+      overviewOverlayOpen.set(false);
       if (shouldAutoCollapseRightWorkbench(rightPanePinned())) {
         inspectorOpen.set(false);
         inspectorExpanded.set(false);
       }
-      if (active()?.projectId !== draft.project.projectId) terminalOpen.set(false);
+      if (active()?.projectId !== draft.project.projectId) {
+        terminalOpen.set(false);
+        terminalMounted.set(false);
+        terminalSummary.set({ tabCount: 0, runningCount: 0 });
+      }
       draftTarget.set(draft);
     });
   }
@@ -1490,7 +1540,7 @@ export function AppShell(props: AppShellProps) {
     surfaceOwner.set("trajectory");
   }
 
-  async function openNativeTasksView() {
+  async function openNativeTasksView(selectedTaskId?: string) {
     ++navEpoch;
     cancelPendingCoreJump();
     returning = undefined;
@@ -1499,6 +1549,8 @@ export function AppShell(props: AppShellProps) {
       manageUnavailable.set("tasks");
       return;
     }
+    overviewOverlayOpen.set(false);
+    selectedTaskIdForSurface.set(selectedTaskId ?? null);
     if (surfaceOwner() === "tasks") {
       manageUnavailable.set(null);
       Window.get("main")?.focus();
@@ -1821,6 +1873,11 @@ export function AppShell(props: AppShellProps) {
       missing.set([]);
       diagnostic.set({ diagnostic: tr("Host disconnected or stopped.") });
       terminalOpen.set(false);
+      terminalMounted.set(false);
+      terminalSummary.set({ tabCount: 0, runningCount: 0 });
+      browserSummary.set({ tabCount: 0 });
+      overviewOverlayOpen.set(false);
+      overviewSchedules.set([]);
       browserProviderEffective.set(null);
       if (untracked(browserOpen)) {
         inspectorOpen.set(false);
@@ -1848,6 +1905,7 @@ export function AppShell(props: AppShellProps) {
     cancelPendingCoreJump();
     disposeAllPluginSlots();
     unbindCommandShortcuts.forEach((unbind) => unbind());
+    unbindOverviewShortcuts.forEach((unbind) => unbind());
     resolvedPluginSlots.disposeI18n();
     leaveWorkspaceSlot(false);
     closeNativeSettings(false);
@@ -2312,6 +2370,276 @@ export function AppShell(props: AppShellProps) {
           sidebarVisible: sidebarVisible(),
         });
 
+  const availableChatAndOverviewWidth = () => {
+    const total = windowState()?.contentBounds.size.width ?? 1120;
+    const leftWidth = sidebarVisible() ? renderedSidebarWidth() : 0;
+    return Math.max(0, total - leftWidth);
+  };
+  const overviewLayoutContext = () => ({
+    inspectorVisible: inspectorVisible(),
+    availableChatAndOverviewWidth: availableChatAndOverviewWidth(),
+  });
+  const overviewCanDockGutter = () => canDockOverviewGutter(overviewLayoutContext());
+  const overviewPresentation = () =>
+    !props.demo && threadVisible()
+      ? resolveOverviewPresentation({
+          ...overviewLayoutContext(),
+          overviewOpen: overviewOpen(),
+          overviewOverlayOpen: overviewOverlayOpen(),
+        })
+      : "closed";
+
+  const setResidentOverviewOpen = (open: boolean) => {
+    overviewOpen.set(open);
+    const current = untracked(active);
+    if (current) {
+      overviewOpenByThread.set(keyOf(current), open);
+    }
+  };
+  const toggleOverview = () => {
+    if (!threadVisible() || focusGuard.isComposing()) return;
+    const next = toggleOverviewState(
+      { overviewOpen: overviewOpen(), overviewOverlayOpen: overviewOverlayOpen() },
+      overviewLayoutContext(),
+    );
+    batch(() => {
+      setResidentOverviewOpen(next.overviewOpen);
+      overviewOverlayOpen.set(next.overviewOverlayOpen);
+    });
+  };
+  const dismissOverviewOverlay = (restoreFocus = false) => {
+    const next = dismissOverviewOverlayState({
+      overviewOpen: overviewOpen(),
+      overviewOverlayOpen: overviewOverlayOpen(),
+    });
+    if (next.overviewOverlayOpen !== overviewOverlayOpen()) {
+      overviewOverlayOpen.set(next.overviewOverlayOpen);
+    }
+    if (restoreFocus && !focusGuard.isComposing()) {
+      const currentResponder = focusGuard.getFirstResponder();
+      if (currentResponder !== "find" && currentResponder !== "palette") {
+        requestComposerFocus(focusGuard.captureToken());
+      }
+    }
+  };
+  const closeOverviewFromPanel = () => {
+    if (overviewPresentation() === "overlay") {
+      dismissOverviewOverlay(true);
+      return;
+    }
+    setResidentOverviewOpen(false);
+  };
+  const openOverviewTool = (mode: RightWorkbenchMode) => {
+    overviewOverlayOpen.set(false);
+    selectWorkbenchMode(mode);
+  };
+
+  const openTerminal = () => {
+    if (
+      !threadVisible() ||
+      host.authority?.()?.capabilities.canTerminal === false ||
+      missing().includes("Terminal")
+    ) {
+      return;
+    }
+    overviewOverlayOpen.set(false);
+    if (!focusGuard.isComposing()) {
+      const current = focusGuard.getFirstResponder();
+      if (current !== "palette" && current !== "find") {
+        focusGuard.setFirstResponder("other");
+      }
+    }
+    batch(() => {
+      terminalMounted.set(true);
+      terminalOpen.set(true);
+    });
+  };
+  const hideTerminal = () => {
+    if (!terminalOpen()) return;
+    terminalOpen.set(false);
+    const currentResponder = focusGuard.getFirstResponder();
+    if (!focusGuard.isComposing() && currentResponder !== "find" && currentResponder !== "palette") {
+      requestComposerFocus(focusGuard.captureToken());
+    }
+  };
+  const closeTerminalCompletely = () => {
+    batch(() => {
+      terminalOpen.set(false);
+      terminalMounted.set(false);
+      terminalSummary.set({ tabCount: 0, runningCount: 0 });
+    });
+    const currentResponder = focusGuard.getFirstResponder();
+    if (!focusGuard.isComposing() && currentResponder !== "find" && currentResponder !== "palette") {
+      requestComposerFocus(focusGuard.captureToken());
+    }
+  };
+  const toggleTerminal = () => {
+    if (terminalOpen()) hideTerminal();
+    else openTerminal();
+  };
+
+  // Opening Right Workbench or widening back into gutter-capable width clears only transient overlay
+  // without mutating resident `overviewOpen`, so closing Right Workbench restores docked Overview.
+  effect(() => {
+    if (inspectorVisible() || overviewCanDockGutter()) {
+      untracked(() => {
+        if (overviewOverlayOpen()) overviewOverlayOpen.set(false);
+      });
+    }
+  });
+
+  const overviewLayer = useLayerEntry({
+    id: "overview-overlay",
+    kind: "sheet",
+    open: () => overviewPresentation() === "overlay",
+    dismissible: () => !focusGuard.isComposing(),
+    onDismiss: (reason) => {
+      dismissOverviewOverlay(reason === "escape-key");
+    },
+  });
+
+  const unbindOverviewShortcuts: Array<() => void> = [];
+  if (!props.demo) {
+    try {
+      unbindOverviewShortcuts.push(
+        keymap.bind(
+          "mod+alt+o",
+          () => {
+            if (disposed || !threadVisible() || focusGuard.isComposing()) return;
+            if (!focusGuard.canDispatchAction("search", focusGuard.getWindowGeneration()).allowed) {
+              return;
+            }
+            toggleOverview();
+          },
+          { when: "always" },
+        ),
+      );
+    } catch {
+      // Headless environment without root keymap.
+    }
+  }
+  effect(() => {
+    if (props.demo || overviewPresentation() !== "overlay") return;
+    let stopEscape: (() => void) | undefined;
+    try {
+      stopEscape = keymap.bind(
+        "escape",
+        () => {
+          if (disposed || focusGuard.isComposing()) return;
+          if (layerStack.top()?.id === overviewLayer.id) {
+            layerStack.dismissTop("escape-key");
+          } else {
+            dismissOverviewOverlay(true);
+          }
+        },
+        { when: "always" },
+      );
+    } catch {
+      // Headless environment without root keymap.
+    }
+    cleanup(() => stopEscape?.());
+  });
+
+  // Lazily load scheduled tasks when Overview opens and refresh passively on push events (no polling timers).
+  effect(() => {
+    if (
+      props.demo ||
+      overviewPresentation() === "closed" ||
+      connectionPhase() !== "connected" ||
+      !hasHostSchedules(host)
+    ) {
+      return;
+    }
+    const api = host.schedules;
+    if (!api) return;
+    let activeLoad = true;
+    const refreshSchedules = async () => {
+      try {
+        const result = await api.call("schedules.list", {});
+        if (!activeLoad || disposed || !Array.isArray(result.tasks)) return;
+        const projRefs = untracked(groups).map((g) => ({
+          id: g.project.projectId,
+          name: g.name,
+          projectless: Boolean((g.project as { projectless?: boolean }).projectless),
+          scheduling: {
+            suppressed: Boolean(g.project.scheduleActivationSuppressed),
+          },
+        }));
+        overviewSchedules.set(result.tasks.map((row) => scheduleRow(row, projRefs)));
+      } catch {
+        // Keep existing cached list on transient read error.
+      }
+    };
+    void refreshSchedules();
+    const off = api.listen(() => {
+      if (activeLoad && !disposed) void refreshSchedules();
+    });
+    cleanup(() => {
+      activeLoad = false;
+      off();
+    });
+  });
+
+  const overviewWorktree = () =>
+    resolveOverviewWorktreeChip(
+      workspaceProject(),
+      swarm.member()?.target.worktreeRef,
+    );
+  const overviewDiffSummary = () => summarizeOverviewDiff(turns());
+  const overviewScheduledSection = () => {
+    const target = active();
+    const locale = settingsLocale();
+    return filterContextualSchedules({
+      scheduledTasks: overviewSchedules().map((task) => ({
+        id: task.id,
+        title: task.title,
+        projectId: task.projectId,
+        sourceThreadId: task.sourceThreadId,
+        boundThreadId: task.threadId,
+        paused: task.paused,
+        healthState: task.healthState,
+        cancelled: task.cancelled,
+        deleteRequested: task.deleteRequested,
+        cadenceLabel: formatScheduleLabel(task, locale),
+        activeRunStatus: task.activeRun?.status ?? null,
+      })),
+      currentProjectId: target?.projectId ?? null,
+      currentThreadId: target?.threadId ?? null,
+    });
+  };
+  const overviewBackgroundSection = (expanded: boolean) => {
+    const snap = swarm.current();
+    const term = terminalSummary();
+    return projectContextualBackgroundTasks({
+      swarmState: snap
+        ? {
+            status: snap.status,
+            members: snap.members.map((m) => ({
+              memberId: m.memberId,
+              role: m.role,
+              state: m.state,
+            })),
+            openAsks: snap.openAsks.map((a) => ({
+              askId: a.source === "board_ask" ? a.askId : a.interactionId,
+              summary: a.summary,
+              targetMemberId: a.source === "board_ask" ? a.targetMemberId : a.memberId,
+            })),
+          }
+        : null,
+      turnActive: Boolean(metrics().streaming || activeRowInfo()?.row.running),
+      terminalRunningCount: term.runningCount,
+      expanded,
+    });
+  };
+  const showOverviewAttentionDot = () =>
+    shouldShowOverviewAttentionDot({
+      overviewOpen: overviewOpen(),
+      overviewPresentation: overviewPresentation(),
+      swarmOpenAsks: swarm.current()?.openAsks.length ?? 0,
+      swarmRunning: swarmRunning(),
+      contextualSchedulesAttention: overviewScheduledSection().attentionCount,
+    });
+
   const activeRowInfo = () => {
     const target = active();
     if (!target) return null;
@@ -2768,6 +3096,11 @@ export function AppShell(props: AppShellProps) {
             return (
               <ScheduledTasksWorkspace
                 host={host}
+                initial={
+                  selectedTaskIdForSurface()
+                    ? { selectedTaskId: selectedTaskIdForSurface() }
+                    : undefined
+                }
                 onRestartHostWhenIdle={host.authority?.()?.capabilities.canRestartHostWhenIdle && host.restartHostWhenIdle
                   ? () => void restartHostWhenIdle() : undefined}
                 projects={groups().map((g) => ({
@@ -2931,22 +3264,42 @@ export function AppShell(props: AppShellProps) {
                         host.authority?.()?.capabilities.canTerminal === false ||
                         missing().includes("Terminal")
                       }
-                      onPress={() => {
-                        const next = !terminalOpen();
-                        if (next && !focusGuard.isComposing()) {
-                          const current = focusGuard.getFirstResponder();
-                          if (current !== "palette" && current !== "find") {
-                            focusGuard.setFirstResponder("other");
-                          }
-                        }
-                        terminalOpen.set(next);
-                      }}
+                      onPress={toggleTerminal}
                     >
                       <Icon
                         icon={Terminal}
                         size={16}
                         class={iconClassFor(colorScheme(), terminalOpen() ? "default" : "muted")}
                       />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
+                      class="relative w-7 h-7"
+                      testID="overview.toggle"
+                      accessibilityLabel={tr("Overview")}
+                      tooltip={<Tooltip>{`${tr("Overview")} (⌘⌥O)`}</Tooltip>}
+                      selected={overviewPresentation() !== "closed"}
+                      disabled={!threadVisible()}
+                      onPress={toggleOverview}
+                    >
+                      <Icon
+                        icon={FileText}
+                        size={15}
+                        class={iconClassFor(
+                          colorScheme(),
+                          overviewPresentation() !== "closed" ? "default" : "muted",
+                        )}
+                      />
+                      {() =>
+                        showOverviewAttentionDot() ? (
+                          <View
+                            testID="overview.toggle.attention"
+                            class="absolute top-1 right-1 size-1.5 rounded-full bg-warning"
+                          />
+                        ) : null
+                      }
                     </Button>
                     <Button
                       variant="ghost"
@@ -3017,7 +3370,8 @@ export function AppShell(props: AppShellProps) {
             </View>
           </TitleBar>
         ) : null}
-        <View style={{ flex: 1, position: "relative" }}>
+        <View class={props.demo ? "flex-1 relative" : "flex-1 relative flex-row min-h-0"}>
+        <View class="flex-1 min-w-0 min-h-0 relative">
         {() => threadVisible() && swarm.current() ? <Breadcrumb swarm={swarm} /> : null}
         {/* 固定双槽位（生产态由持久化 Chat 槽在前、启动草稿槽在后；demo 态直出不增包装层以守住布局预算）：
             配合 batch() 原子提交，确保逆序 AX 遍历与首帧交接在任意时序交错下均不会丢失输入框。 */}
@@ -3389,20 +3743,67 @@ export function AppShell(props: AppShellProps) {
         {() => props.slots?.surfaces?.(slotProps()) ?? null}
         {props.demo ? <Notices /> : null}
         </View>
+        {() => {
+          const mode = overviewPresentation();
+          if (props.demo || mode === "closed") return null;
+          return (
+            <OverviewPanel
+              presentation={() => (overviewPresentation() === "overlay" ? "overlay" : "gutter")}
+              worktree={overviewWorktree}
+              diffSummary={overviewDiffSummary}
+              terminalTabCount={() => terminalSummary().tabCount}
+              terminalRunningCount={() => terminalSummary().runningCount}
+              terminalDisabled={() =>
+                !threadVisible() ||
+                host.authority?.()?.capabilities.canTerminal === false ||
+                missing().includes("Terminal")
+              }
+              browserTabCount={() => browserSummary().tabCount}
+              browserDisabled={() => !active()?.projectId}
+              sideDisabled={() => !active()}
+              pluginsDisabled={() => !connection || !host.authority?.()}
+              scheduledSection={overviewScheduledSection}
+              backgroundSection={overviewBackgroundSection}
+              onOpenChanges={() => openOverviewTool("changes")}
+              onOpenFiles={() => openOverviewTool("files")}
+              onOpenTerminal={openTerminal}
+              onOpenBrowser={() => openOverviewTool("browser")}
+              onOpenSide={() => openOverviewTool("side")}
+              onOpenPlugins={() => {
+                overviewOverlayOpen.set(false);
+                void openNativeSettingsWindow("plugins");
+              }}
+              onOpenSwarm={() => {
+                overviewOverlayOpen.set(false);
+                expandSwarm();
+              }}
+              onInspectSchedule={(taskId) => {
+                void openNativeTasksView(taskId);
+              }}
+              onOpenAllSchedules={() => {
+                void openNativeTasksView();
+              }}
+              onClose={closeOverviewFromPanel}
+              onDismissOverlay={() => dismissOverviewOverlay(false)}
+            />
+          );
+        }}
+        </View>
             </View>
           );
         }}
         <View
+          testID="terminal.dock"
           style={{
             height: terminalOpen() && threadVisible() ? 224 : 0,
             overflow: "hidden",
           }}
         >
           {() => {
-            // 终端归属在主窗槽切换之外：仅在切线程、显式关闭或断连时卸载并终止 PTY，查看 Tasks/Bots/Trajectory 仅折叠外层容器不杀进程。
+            // 终端归属在主窗槽切换与折叠之外：隐藏仅收起外层高度以保活 PTY，关闭最后标签、切线程（隐藏态）或断连时卸载并终止 PTY。
             const target = active();
             const owner = host.authority?.();
-            return terminalOpen() && target && owner ? (
+            return terminalMounted() && target && owner ? (
               <TerminalPane
                 visible={() => terminalOpen() && threadVisible() && active() === target}
                 focusGuard={focusGuard}
@@ -3410,12 +3811,17 @@ export function AppShell(props: AppShellProps) {
                 principal={owner.principal}
                 projectId={target.projectId}
                 threadId={target.threadId}
+                onStateChange={(summary) =>
+                  queueMicrotask(() => {
+                    if (!disposed) terminalSummary.set(summary);
+                  })
+                }
                 connectChannel={props.terminalChannelFactory ?? (() => windowChannel(host,
                   groups().find(g => g.project.projectId === target.projectId)?.project.alias, error => {
                     if (active() === target && terminalOpen()) notify(String(error));
                   }))}
                 initialPreview={props.terminalPreview}
-                close={() => terminalOpen.set(false)}
+                close={closeTerminalCompletely}
               />
             ) : null;
           }}
@@ -3676,6 +4082,7 @@ export function AppShell(props: AppShellProps) {
                   transport={host.domainTransport}
                   observer={props.slotObserver?.onSlotContextCreated}
                   onMount={props.browserObserver?.onPaneReady}
+                  onStateChange={(summary) => browserSummary.set(summary)}
                 />
                 <View
                   testID="workbench.slot.side"

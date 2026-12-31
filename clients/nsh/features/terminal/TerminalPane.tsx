@@ -21,6 +21,7 @@ type TerminalProps = {
   focusGuard: WindowFocusGuard;
   visible?: () => boolean;
   close(): void;
+  onStateChange?: (summary: { tabCount: number; runningCount: number }) => void;
   /** 由所属主窗口提供连接，预览不派发请求。 */
   connectChannel?: () => TerminalChannelLike;
   /** 可选初始预览输出与诊断（仅视觉矩阵用于确定性状态复现）。 */
@@ -70,6 +71,25 @@ function ScopedTerminalPane(props: TerminalProps) {
   const tabs = signal([first]);
   const active = signal(first);
   const closingSlots = new Map<number, ClosingSlot>();
+  let wasVisible = Boolean(props.visible?.() ?? true);
+  effect(() => {
+    const currentTabs = tabs();
+    let runningCount = 0;
+    for (const tab of currentTabs) {
+      if (tab.state() === "Running") runningCount += 1;
+    }
+    props.onStateChange?.({ tabCount: currentTabs.length, runningCount });
+  });
+  cleanup(() => {
+    props.onStateChange?.({ tabCount: 0, runningCount: 0 });
+  });
+  effect(() => {
+    const nowVisible = Boolean(props.visible?.() ?? true);
+    if (nowVisible && !wasVisible) {
+      focusTerminalTab(active());
+    }
+    wasVisible = nowVisible;
+  });
   // 各标签独占请求和租约，只串行启动握手。切换标签不会取消前一个在途请求。
   let starts = Promise.resolve();
   function enqueue(work: () => Promise<void>) {
