@@ -2791,10 +2791,62 @@ async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
     ensure!(domain::allow_send(host, execution, thread).is_err());
     ensure!(domain::allow_send(host, "project", thread).is_ok());
     ensure!(inspect().await?["thread"]["turns"] == json!([]));
+    // Recreate the durable state left by an old Host during setup. The
+    // actual Runtime has already exited, so no process races this fixture.
+    let interrupted = async |tree: &str| -> Result<()> {
+        db.execute(
+            "UPDATE worktree_requests SET result_json=json_set(result_json,
+            '$.state','settingUp','$.setup.status','running','$.setup.generation','previous',
+            '$.setup.exitCode',NULL) WHERE worktree_id=?",
+            [tree],
+        )?;
+        db.execute(
+            "UPDATE worktrees SET setup_state='running',setup_exit_code=NULL WHERE worktree_id=?",
+            [tree],
+        )?;
+        worktree_catalog::lifecycle::recover(host).await?;
+        let failed = list()?;
+        ensure!(
+            failed["worktreeId"] == tree
+                && failed["setupState"] == "failed"
+                && failed["queued"] == true
+                && failed["setupOutputTail"] == "Host restarted before setup completed"
+        );
+        Ok(())
+    };
+    interrupted(key).await?;
+    let held: String = db.query_row(
+        "SELECT held_first_send_json FROM worktrees WHERE worktree_id=?",
+        [key],
+        |r| r.get(0),
+    )?;
     mutate("retrySetup", json!({"worktreeId":key})).await?;
     wait("succeeded").await?;
-    domain::allow_send(host, execution, thread)?;
     ensure!(std::fs::read_to_string(checkout.join("ready"))? == "done\n");
+    // Simulate loss of the Host acknowledgement after Core accepted the
+    // original send. Reconciliation must return that exact turn.
+    let original = inspect().await?["thread"]["turns"][0]["id"].clone();
+    ensure!(original.is_string());
+    db.execute(
+        "UPDATE worktrees SET held_first_send_json=? WHERE worktree_id=?",
+        rusqlite::params![held, key],
+    )?;
+    worktree_catalog::lifecycle::recover(host).await?;
+    wait("succeeded").await?;
+    ensure!(inspect().await?["thread"]["turns"][0]["id"] == original);
+    // A mismatched receipt must fail closed and leave retry available.
+    db.execute("UPDATE worktrees SET held_first_send_json=json_set(?, '$.threadId', 'wrong') WHERE worktree_id=?", rusqlite::params![held,key])?;
+    worktree_catalog::lifecycle::recover(host).await?;
+    ensure!(wait("failed").await?["queued"] == true);
+    db.execute(
+        "UPDATE worktrees SET held_first_send_json=? WHERE worktree_id=?",
+        rusqlite::params![held, key],
+    )?;
+    std::fs::write(checkout.join("ready"), "preserved")?;
+    mutate("retrySetup", json!({"worktreeId":key})).await?;
+    wait("succeeded").await?;
+    ensure!(std::fs::read_to_string(checkout.join("ready"))? == "preserved");
+    domain::allow_send(host, execution, thread)?;
     ensure!(
         inspect().await?["thread"]["turns"]
             .as_array()
@@ -2825,10 +2877,19 @@ async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
             .as_array()
             .is_some_and(|t| t.len() == 1)
     );
+    // The fixture provider retries until interrupted. Auto-cleanup must
+    // observe an idle Core before it may remove this archived checkout.
+    areal_local_service::rpc(
+        &service,
+        "turn/interrupt",
+        json!({"threadId":plain["threadId"],"turnId":read["thread"]["turns"][0]["id"]}),
+    )
+    .await?;
     let other=mutate("allocate",json!({"baseBranch":"main","firstMessage":"do not send","sendId":id(),"environmentId":"test"})).await?;
     let failed = wait("failed").await?;
     ensure!(failed["worktreeId"] == other["worktreeId"]);
     let second = failed["worktreeId"].as_str().unwrap();
+    interrupted(second).await?;
     let dir = PathBuf::from(db.query_row(
         "SELECT worktree_path FROM worktrees WHERE logical_project_id='project' AND worktree_id=?",
         [second],
@@ -2871,6 +2932,8 @@ async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
         &format!("refs/heads/{}", failed["branchName"].as_str().unwrap()),
     ])?;
     std::fs::write(&oversized, "lossless")?;
+    ensure!(std::fs::read_to_string(dir.join(".env"))? == "original");
+    std::fs::write(dir.join(".env"), "replaced")?;
     let removed = mutate("release", release).await?;
     ensure!(removed["status"] == "removed" && !dir.exists(), "{removed}");
     ensure!(archived().await?);
@@ -2884,7 +2947,9 @@ async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
     ensure!(snapshot(&remote).await["patchBytes"].is_null());
     let bytes:Vec<u8>=db.query_row("SELECT patch_bytes FROM worktree_snapshots WHERE logical_project_id='project' AND worktree_id=? AND lossless=1",[second],|r|r.get(0))?;
     ensure!(bytes.len() <= 2 * 1024 * 1024 && String::from_utf8_lossy(&bytes).contains("lossless"));
-    for changed in [false, true] {
+    let changed = String::from_utf8(bytes)?;
+    ensure!(changed.contains(".env") && changed.contains("replaced"));
+    {
         let allocated = mutate(
             "allocate",
             json!({"baseBranch":"main","firstMessage":"held","sendId":id(),"environmentId":"test"}),
@@ -2901,9 +2966,6 @@ async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
         std::fs::create_dir(dir.join("target"))?;
         std::fs::write(dir.join("target/big.bin"), vec![0; 2 * 1024 * 1024 + 1])?;
         std::fs::write(dir.join("src/lib.rs"), "// modified")?;
-        if changed {
-            std::fs::write(dir.join(".env"), "replaced")?;
-        }
         let removed = mutate(
             "release",
             json!({"worktreeId":key,"confirmPermanentLoss":false}),
@@ -2918,7 +2980,7 @@ async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
         let text = String::from_utf8(bytes)?;
         ensure!(text.contains("src/lib.rs") && text.contains("// modified"));
         ensure!(!text.contains("big.bin") && !text.contains("original"));
-        ensure!(text.contains(".env") == changed && text.contains("replaced") == changed);
+        ensure!(!text.contains(".env"));
     }
     // Only the clean, archived checkout is eligible for the native cleanup pass.
     let plain_child = plain["executionProjectId"].as_str().unwrap();
@@ -2932,6 +2994,9 @@ async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
         [plain_child],
         |r| r.get(0),
     )?;
-    ensure!(state == "removed", "archived checkout was not cleaned up");
+    if state != "removed" {
+        let reason: Option<String> = db.query_row("SELECT json_extract(delete_receipt_json,'$.blockers') FROM worktrees WHERE execution_project_id=?", [plain_child], |r|r.get(0))?;
+        anyhow::bail!("archived checkout was not cleaned up: {reason:?}");
+    }
     Ok(())
 }

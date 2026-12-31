@@ -366,7 +366,7 @@ impl Call<'_> {
                 return;
             }
             if code == Some(0) {
-                let _ = release_first_send(&host, &home, &mut v).await;
+                release_or_fail(&host, &home, &mut v).await;
             }
         });
         Ok(())
@@ -489,6 +489,64 @@ fn settle_setup(
     event(v, if ok { "ready" } else { "failed" });
     persist_and_notify(host, home, v)
 }
+pub(super) fn recover_setup(host: &Rc<Host>) -> Result<()> {
+    let db = open(host)?;
+    let mut query = db.prepare(
+        "SELECT r.result_json FROM worktrees w JOIN worktree_requests r USING(worktree_id)
+         WHERE w.lifecycle_state='active' AND w.source_scope_key LIKE 'domain:%'
+         AND ((w.setup_state='running' AND json_extract(r.result_json,'$.setup.generation') IS NOT ?)
+              OR (w.setup_state='succeeded' AND w.held_first_send_json IS NOT NULL))",
+    )?;
+    let rows = query
+        .query_map([&host.identity.generation], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let home = host.home.join("workbench/native");
+    for row in rows {
+        let Ok(mut v) = serde_json::from_str::<Value>(&row) else {
+            continue;
+        };
+        if v["setup"]["status"] == "running" {
+            settle_setup(
+                host,
+                &home,
+                &mut v,
+                None,
+                "Host restarted before setup completed".into(),
+            )?;
+        } else if v["setup"]["status"] == "succeeded" {
+            // Connections start after lifecycle recovery. Never block Host startup
+            // waiting for Core or rerun the successful setup script.
+            let host = host.clone();
+            let home = home.clone();
+            tokio::task::spawn_local(async move {
+                release_or_fail(&host, &home, &mut v).await;
+            });
+        }
+    }
+    Ok(())
+}
+
+async fn release_or_fail(host: &Rc<Host>, home: &Path, v: &mut Value) {
+    if release_first_send(host, home, v).await.is_err() {
+        // Retain the original input even if the final receipt write failed.
+        // The revision check prevents overwriting another setup or deletion.
+        v.as_object_mut().unwrap().remove("heldFirstSend");
+        v["setup"]["status"] = json!("failed");
+        v["setupOutputTail"] =
+            json!("First message could not be confirmed. Retry to check the original send.");
+        event(v, "failed");
+        if persist_and_notify(host, home, v).is_err() {
+            crate::fault_events::record(
+                "worktreeFirstSendRecoveryFailed",
+                "host.worktree",
+                "setup",
+                "receipt",
+                true,
+            );
+        }
+    }
+}
+
 async fn release_first_send(host: &Rc<Host>, home: &Path, v: &mut Value) -> Result<()> {
     let raw:String=open(host)?.query_row("SELECT held_first_send_json FROM worktrees WHERE source_scope_key=? AND logical_project_id=? AND external_request_id=? AND setup_state='succeeded' AND setup_exit_code=0 AND setup_request_id=? AND setup_process_id=? AND lifecycle_state='active'",
         params![required(v,"domainScope")?,required(v,"projectId")?,required(v,"requestId")?,required(&v["setup"],"requestId")?,required(&v["setup"],"processId")?],|r|r.get(0))?;
@@ -497,6 +555,10 @@ async fn release_first_send(host: &Rc<Host>, home: &Path, v: &mut Value) -> Resu
     let execution = required(v, "executionProjectId")?.to_owned();
     // Mark the original send ID before dispatch. A lost reply must never
     // turn into a second send on retrySetup or on Host startup.
+    ensure!(
+        v["firstSendRequestId"].is_null() || v["firstSendRequestId"] == held["requestId"],
+        "first send changed"
+    );
     v["firstSendRequestId"] = held["requestId"].clone();
     persist_and_notify(host, home, v)?;
     let turn = request(host, &execution, "areal/turn/start", held).await?;
@@ -573,10 +635,23 @@ pub(crate) async fn mutate(
                     v["setup"]["status"] == "failed" && v["domainScope"] == call.scope,
                     "setup not retryable"
                 );
-                let script = platform_script(&v["environment"]["setup"])?;
-                dispatched.set(true);
-                call.setup(host, &home, &mut v, script)?;
-                result(key, &v, "queued")
+                if v["setup"]["exitCode"] == 0 {
+                    authorize()?;
+                    dispatched.set(true);
+                    settle_setup(host, &home, &mut v, Some(0), String::new())?;
+                    release_or_fail(host, &home, &mut v).await;
+                    let status = if v["setup"]["status"] == "failed" {
+                        "blocked"
+                    } else {
+                        "ready"
+                    };
+                    result(key, &v, status)
+                } else {
+                    let script = platform_script(&v["environment"]["setup"])?;
+                    dispatched.set(true);
+                    call.setup(host, &home, &mut v, script)?;
+                    result(key, &v, "queued")
+                }
             }
             "land" => call.land(host, &v, &dispatched).await?,
             "release" => {
