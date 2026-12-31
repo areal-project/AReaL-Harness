@@ -167,3 +167,56 @@ export function scheduleIntent(
     localTime: form.time,
   });
 }
+
+export type TrackingWindow = {
+  timeZone: string;
+  startLocalTime: string;
+  endLocalTime: string;
+  weekdays?: number[];
+};
+export type TrackingOptions = {
+  cron: boolean;
+  expr: string;
+  zone: string;
+  windowEnabled: boolean;
+  windowZone: string;
+  start: string;
+  end: string;
+  days: string;
+  worktree: boolean;
+  base: string;
+};
+export type TrackingPlan = Omit<WorkbenchManageInputScheduleDefinition, "rule"> & {
+  rule: (WorkbenchManageInputScheduleDefinition["rule"] | { kind: "cron"; expr: string; timeZone: string }) &
+    { activeWindow?: TrackingWindow };
+};
+
+export function trackingOptions(task?: { scheduleV2?: TrackingPlan; workspacePreference?: string; workspaceBaseRef?: string | null }): TrackingOptions {
+  const rule = task?.scheduleV2?.rule;
+  const window = rule?.activeWindow;
+  const zone = rule?.kind === "cron" ? rule.timeZone : resolveLocalTimeZone();
+  return {
+    cron: rule?.kind === "cron", expr: rule?.kind === "cron" ? rule.expr : "0 9 * * 1-5", zone,
+    windowEnabled: !!window, windowZone: window?.timeZone ?? zone,
+    start: window?.startLocalTime ?? "09:00", end: window?.endLocalTime ?? "18:00",
+    days: window?.weekdays?.join(",") ?? "", worktree: task?.workspacePreference === "worktree",
+    base: task?.workspaceBaseRef ?? "",
+  };
+}
+
+export function trackingIntent(form: ScheduleForm, options: TrackingOptions, task?: ScheduleFormSource): TrackingPlan | null {
+  const { cron, expr, zone, windowEnabled, windowZone, start, end, days } = options;
+  const plan: TrackingPlan | null = cron ? {
+    version: 1, overlap: "skip", misfire: task?.scheduleV2?.misfire ?? { kind: "coalesce" },
+    rule: { kind: "cron", expr: expr.trim(), timeZone: zone.trim() },
+  } : scheduleIntent(form, task);
+  if (!plan || (cron && (expr.trim().split(/\s+/).length !== 5 || !zone.trim()))) return null;
+  if (windowEnabled && (plan.rule.kind === "cron" || plan.rule.kind === "interval")) {
+    const validTime = /^([01]\d|2[0-3]):[0-5]\d$/;
+    const weekdays = days.trim() ? [...new Set(days.split(",").map(Number))].sort((a, b) => a - b) : undefined;
+    if (!windowZone.trim() || !validTime.test(start) || !validTime.test(end) ||
+        weekdays?.some(day => !Number.isInteger(day) || day < 1 || day > 7)) return null;
+    plan.rule.activeWindow = { timeZone: windowZone.trim(), startLocalTime: start, endLocalTime: end, weekdays };
+  }
+  return plan;
+}

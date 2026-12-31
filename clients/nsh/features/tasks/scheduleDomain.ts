@@ -141,3 +141,13 @@ export function controlSchedule(transport: DomainTransport, task: NormalizedSche
 export function markScheduleRead(transport: DomainTransport, projectId: string, taskId: string, upToProgressSeq: number) {
   return writeSchedule(transport, { kind: "project", projectId }, "markRead", { taskId, upToProgressSeq });
 }
+
+export function saveSchedule(transport: DomainTransport,
+  values: import("./ScheduledTaskModal").ScheduledTaskSubmitValues, base?: NormalizedScheduleTask) {
+  const scope = scheduleScope(base?.projectId ?? values.projectId);
+  const { title, objective, schedule, workspacePreference, workspaceBaseRef } = values;
+  return writeSchedule(transport, scope, base ? "update" : "create", {
+    title, objective, schedule: schedule ?? null, workspacePreference, workspaceBaseRef,
+    ...(base ? { taskId: base.id, expectedRevision: base.revision } : {}),
+  });
+}
