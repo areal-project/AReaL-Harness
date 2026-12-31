@@ -18,7 +18,7 @@ export function scheduleScope(projectId?: string | null): DomainScope {
 
 function normalize(row: ScheduleTask, projects: readonly ScheduleProjectRef[]) {
   // Both versions share the task/run envelope. Keep tracking fields and the
-  // extended rule intact when projecting legacy presentation fields.
+  // extended rule intact when projecting shared presentation fields.
   const task = scheduleRow(row as unknown as Parameters<typeof scheduleRow>[0], projects);
   return { ...task, createdRevision: row.createdRevision, claimedRunCount: row.claimedRunCount,
     progressSeq: row.progressSeq, readProgressSeq: row.readProgressSeq, lastProgressAtMs: row.lastProgressAtMs,
@@ -104,7 +104,8 @@ export async function writeSchedule(
     try {
       reply = await transport.mutate<typeof params, ScheduleReceipt>({ domain, method, scope, commandId, params });
     } catch (cause) {
-      if ((cause as {notDispatched?:boolean})?.notDispatched) throw cause;
+      const failure = cause as {notDispatched?:boolean; submissionUnknown?:boolean};
+      if (failure?.notDispatched || failure?.submissionUnknown === false) throw cause;
       unresolved.set(key, binding);
     }
   }

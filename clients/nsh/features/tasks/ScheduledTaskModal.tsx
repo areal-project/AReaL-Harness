@@ -1,4 +1,4 @@
-import { Text, View, colorScheme, signal } from "nsh";
+import { Text, View, colorScheme, signal, computed } from "nsh";
 import { Icon } from "nsh-icon";
 import { ChevronDown, ChevronUp } from "nsh-icon-lucide";
 import {
@@ -75,6 +75,11 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
   const form = signal<ScheduleForm>({ ...initialForm() });
   const initialOptions = signal(trackingOptions(props.task));
   const options = signal(initialOptions());
+  // Structural switches must not subscribe to every text keystroke. Remounting
+  // a native Input while typing drops focus after the first character.
+  const cron = computed(() => options().cron);
+  const windowEnabled = computed(() => options().windowEnabled);
+  const worktree = computed(() => options().worktree);
   const patch = (fields: Partial<TrackingOptions>) => options.set({ ...options(), ...fields });
   const advancedChanged = () => JSON.stringify(options()) !== JSON.stringify(initialOptions());
   const timingChanged = () => {
@@ -169,8 +174,8 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
           ...(targetProject ? { projectId: scheduleProjectId(targetProject) } : {}),
           title: scheduleTitle(trimmedTitle || currentTask?.title, objective),
           objective,
-          workspacePreference: options().worktree ? "worktree" : "local",
-          workspaceBaseRef: options().worktree ? options().base.trim() || null : null,
+          workspacePreference: worktree() ? "worktree" : "local",
+          workspaceBaseRef: worktree() ? options().base.trim() || null : null,
           ...(nextSchedule ? { schedule: nextSchedule } : {}),
         },
         currentTask,
@@ -278,7 +283,7 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
                 testID="tasks.modal.repeat"
                 size="sm"
                 accessibilityLabel={c0.repeat}
-                value={options().cron ? "cron" : form().repeat}
+                value={cron() ? "cron" : form().repeat}
                 items={repeatItems}
                 disabled={saving()}
                 onChange={(ev) => {
@@ -297,7 +302,7 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
               const needsTime = currentForm.repeat === "daily" || currentForm.repeat === "weekly";
               return (
                 <>
-                  {options().cron ? (
+                  {cron() ? (
                     <View class="flex-row items-center gap-2 px-3 py-2">
                       <Input testID="tasks.modal.cron" class="flex-1" accessibilityLabel="Cron" value={options().expr}
                         placeholder="0 9 * * 1-5" onChange={ev => patch({expr: ev.value})} />
@@ -420,13 +425,13 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
             ) : null
           }
 
-          {() => props.tracking && (options().cron || form().repeat === "interval") ? (
+          {() => props.tracking && (cron() || form().repeat === "interval") ? (
             <View class="flex-col gap-2">
-              <Button size="xs" variant="outline" selected={options().windowEnabled} testID="tasks.modal.window"
-                onPress={() => patch({windowEnabled: !options().windowEnabled})}>
+              <Button size="xs" variant="outline" selected={windowEnabled()} testID="tasks.modal.window"
+                onPress={() => patch({windowEnabled: !windowEnabled()})}>
                 {zh ? "限制运行时段" : "Limit to an active window"}
               </Button>
-              {options().windowEnabled ? (
+              {windowEnabled() ? (
                 <View class="flex-col gap-2">
                   <View class="flex-row gap-2">
                     <Input class="flex-1" testID="tasks.modal.windowZone" accessibilityLabel={zh ? "时段时区" : "Window time zone"}
@@ -487,10 +492,10 @@ export function ScheduledTaskModal(props: ScheduledTaskModalProps) {
                 {props.tracking ? (
                   <View class="flex-col gap-2">
                     <Select testID="tasks.modal.workspace" size="sm" accessibilityLabel={zh ? "工作目录" : "Workspace"}
-                      value={options().worktree ? "worktree" : "local"}
+                      value={worktree() ? "worktree" : "local"}
                       items={[{value:"local",title:zh ? "本地目录" : "Local directory"},{value:"worktree",title:zh ? "新建工作树" : "New Worktree"}]}
                       onChange={ev => patch({worktree:ev.value === "worktree"})} />
-                    {options().worktree ? <Input testID="tasks.modal.base" accessibilityLabel={zh ? "基准分支" : "Base branch"}
+                    {worktree() ? <Input testID="tasks.modal.base" accessibilityLabel={zh ? "基准分支" : "Base branch"}
                       placeholder={zh ? "基准分支（可选）" : "Base branch (optional)"} value={options().base}
                       onChange={ev => patch({base:ev.value})}/> : null}
                   </View>

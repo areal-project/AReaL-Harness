@@ -260,7 +260,7 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
       await store.domainMutation(() => saveSchedule(transport, values, base), base);
       return;
     }
-    const legacy = values.schedule as WorkbenchManageInputScheduleDefinition | undefined;
+    const v1Schedule = values.schedule as WorkbenchManageInputScheduleDefinition | undefined;
     const outcome = await store.mutate(
       base ? "edit" : "create",
       (api, requestId) => {
@@ -271,7 +271,7 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
             expectedRevision: base.revision,
             title: values.title,
             objective: values.objective,
-            ...(legacy ? { schedule: legacy } : {}),
+            ...(v1Schedule ? { schedule: v1Schedule } : {}),
           });
         }
         return api.call("schedules.create", {
@@ -283,7 +283,7 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
             : {}),
           title: values.title,
           objective: values.objective,
-          schedule: legacy!,
+          schedule: v1Schedule!,
         });
       },
       base,
