@@ -95,14 +95,34 @@ finally:
     def test_should_use_build_lock_respects_env_overrides_and_ci(self):
         mod = _load_local_cargo()
         self.assertTrue(mod.should_use_build_lock({}))
-        self.assertFalse(mod.should_use_build_lock({"AREAL_BUILD_LOCK": "0"}))
-        self.assertFalse(mod.should_use_build_lock({"AREAL_BUILD_LOCK": "false"}))
+        # 未授权 AREAL_BUILD_LOCK=0 / 伪造重入标记不可绕过全局编译锁。
+        self.assertTrue(mod.should_use_build_lock({"AREAL_BUILD_LOCK": "0"}))
+        self.assertTrue(mod.should_use_build_lock({"AREAL_BUILD_LOCK": "false"}))
+        self.assertTrue(mod.should_use_build_lock({"_AREAL_BUILD_LOCK_HELD": "1"}))
+        self.assertTrue(
+            mod.should_use_build_lock(
+                {
+                    "AREAL_BUILD_LOCK_PREFIX": self.lock_prefix,
+                    "AREAL_BUILD_LOCK_HELD_PGID": str(os.getpgrp()),
+                }
+            )
+        )
+        # 显式单测 harness 标志配合 AREAL_BUILD_LOCK=0 才允许跳过锁。
+        self.assertFalse(
+            mod.should_use_build_lock(
+                {"AREAL_BUILD_LOCK": "0", "AREAL_BUILD_LOCK_TEST_BYPASS": "1"}
+            )
+        )
+        self.assertFalse(
+            mod.should_use_build_lock(
+                {"AREAL_BUILD_LOCK": "false", "AREAL_BUILD_LOCK_TEST_BYPASS": "true"}
+            )
+        )
         self.assertFalse(mod.should_use_build_lock({"CI": "true"}))
         self.assertFalse(mod.should_use_build_lock({"GITHUB_ACTIONS": "true"}))
         # 本地 smoke.sh 为关闭彩色输出设置的 CI=1 不应误绕过本机 2 槽限流。
         self.assertTrue(mod.should_use_build_lock({"CI": "1"}))
         self.assertTrue(mod.should_use_build_lock({"CI": "true", "AREAL_BUILD_LOCK": "1"}))
-        self.assertFalse(mod.should_use_build_lock({"_AREAL_BUILD_LOCK_HELD": "1"}))
         self.assertEqual(mod.parse_build_slots({}), 2)
         self.assertEqual(mod.parse_build_slots({"AREAL_BUILD_SLOTS": "3"}), 3)
         self.assertEqual(mod.parse_build_slots({"AREAL_BUILD_SLOTS": "0"}), 2)
@@ -178,7 +198,10 @@ finally:
         self._wait_for_active(2)
 
         for label, extra in (
-            ("disabled", {"AREAL_BUILD_LOCK": "0"}),
+            (
+                "test-harness-disabled",
+                {"AREAL_BUILD_LOCK": "0", "AREAL_BUILD_LOCK_TEST_BYPASS": "1"},
+            ),
             ("ci-true", {"CI": "true"}),
         ):
             with self.subTest(mode=label):
@@ -276,6 +299,33 @@ pathlib.Path({str(daemon_pid_file)!r}).write_text(str(p.pid), encoding="utf-8")
             check=False,
         )
         self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("reusing parent build slot 0", res.stderr)
+        self.assertIn("verified re-entrant lock token", res.stderr)
+
+        # 多层子进程（shell -> local-cargo）同样通过父锁令牌重入而不死锁。
+        deep_cmd = [
+            sys.executable,
+            str(LOCAL_CARGO),
+            "--lock-exec",
+            "--",
+            "/bin/sh",
+            "-c",
+            f'"{sys.executable}" "{LOCAL_CARGO}" build',
+        ]
+        res_deep = subprocess.run(
+            deep_cmd,
+            env=self._base_env(
+                TEST_JOB_ID="nested-deep",
+                TEST_SLEEP_S="0.02",
+                AREAL_BUILD_SLOTS="1",
+            ),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(res_deep.returncode, 0, res_deep.stderr)
+        self.assertIn("reusing parent build slot 0", res_deep.stderr)
 
     def _pid_alive(self, pid: int) -> bool:
         try:
@@ -402,17 +452,21 @@ while not release.exists():
         self._wait_for_file(ready_file)
 
         slot_path = Path(f"{self.lock_prefix}.0")
+        sidecar_path = Path(f"{self.lock_prefix}.0.meta.json")
         meta = json.loads(slot_path.read_text(encoding="utf-8"))
-        self.assertEqual(meta["pid"], holder.pid)
-        self.assertIsInstance(meta["pgid"], int)
-        self.assertEqual(meta["ppid"], os.getpid())
-        self.assertEqual(meta["worktree"], "wt-telemetry-demo")
-        self.assertIsInstance(meta["started_at"], (int, float))
-        self.assertRegex(meta["started_at_iso"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
-        self.assertEqual(meta["cmd"], "lock-exec holder.py")
-        self.assertNotIn("metadata-holder-check", meta["cmd"])
-        self.assertNotIn("--token", meta["cmd"])
-        self.assertNotIn("super-secret-value", meta["cmd"])
+        sidecar_meta = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        for record in (meta, sidecar_meta):
+            self.assertEqual(record["pid"], holder.pid)
+            self.assertIsInstance(record["pgid"], int)
+            self.assertEqual(record["ppid"], os.getpid())
+            self.assertEqual(record["cwd"], str(worktree_dir.resolve()))
+            self.assertEqual(record["worktree"], "wt-telemetry-demo")
+            self.assertIsInstance(record["started_at"], (int, float))
+            self.assertRegex(record["started_at_iso"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+            self.assertEqual(record["cmd"], "lock-exec holder.py")
+            self.assertNotIn("metadata-holder-check", record["cmd"])
+            self.assertNotIn("--token", record["cmd"])
+            self.assertNotIn("super-secret-value", record["cmd"])
 
         waiter_stderr_file = self.tmp / "metadata-waiter.stderr"
         with waiter_stderr_file.open("w", encoding="utf-8") as waiter_err_fh:
@@ -452,13 +506,15 @@ while not release.exists():
         self.assertNotIn("metadata-holder-check", waiter_err)
         self.assertNotIn("super-secret-value", waiter_err)
 
-        # 槽位释放后应清空元数据，避免残留过期持有者信息。
+        # 槽位释放后应清空元数据并清理 sidecar 文件，避免残留过期持有者信息。
         self.assertEqual(slot_path.read_text(encoding="utf-8"), "")
+        self.assertFalse(sidecar_path.exists())
 
     def test_signal_tears_down_entire_child_process_group_and_releases_lock(self):
         for label, sig, ignore_sigterm in (
             ("sigterm-clean", signal.SIGTERM, False),
             ("sigterm-escalate-kill", signal.SIGTERM, True),
+            ("sigint-clean", signal.SIGINT, False),
             ("sighup-clean", signal.SIGHUP, False),
         ):
             with self.subTest(case=label):
@@ -667,7 +723,11 @@ with open({str(wrapper_stderr_file)!r}, "w", encoding="utf-8") as err_fh:
         for label, extra_env, exit_code in (
             ("locked-zero", {}, 0),
             ("locked-nonzero", {}, 42),
-            ("unlocked-nonzero", {"AREAL_BUILD_LOCK": "0"}, 7),
+            (
+                "unlocked-nonzero",
+                {"AREAL_BUILD_LOCK": "0", "AREAL_BUILD_LOCK_TEST_BYPASS": "1"},
+                7,
+            ),
         ):
             with self.subTest(case=label):
                 res = subprocess.run(
@@ -1402,6 +1462,209 @@ time.sleep(30)
             check=False,
         )
         self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_unauthorized_build_lock_zero_and_spoofed_reentrant_token_cannot_stampede(self):
+        release_file = self.tmp / "stampede.release"
+        ready_file = self.tmp / "stampede.ready"
+        holder_script = _write_executable(
+            self.tmp / "stampede_holder.py",
+            f"""#!{sys.executable}
+import pathlib, time
+pathlib.Path({str(ready_file)!r}).write_text("ready", encoding="utf-8")
+release = pathlib.Path({str(release_file)!r})
+while not release.exists():
+    time.sleep(0.02)
+""",
+        )
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                str(holder_script),
+            ],
+            env=self._base_env(AREAL_BUILD_SLOTS="1"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        self.addCleanup(lambda: holder.kill() if holder.poll() is None else None)
+        self._wait_for_file(ready_file)
+        holder_meta = json.loads(
+            Path(f"{self.lock_prefix}.0.meta.json").read_text(encoding="utf-8")
+        )
+
+        # 1) 未授权 AREAL_BUILD_LOCK=0 不得绕过锁，必须排队并输出诊断。
+        unauth_stderr = self.tmp / "unauth.stderr"
+        with unauth_stderr.open("w", encoding="utf-8") as err_fh:
+            unauth = subprocess.Popen(
+                [sys.executable, str(LOCAL_CARGO), "build"],
+                env=self._base_env(
+                    TEST_JOB_ID="unauth-zero",
+                    TEST_SLEEP_S="0.02",
+                    AREAL_BUILD_SLOTS="1",
+                    AREAL_BUILD_LOCK="0",
+                ),
+                stdout=subprocess.PIPE,
+                stderr=err_fh,
+                text=True,
+                start_new_session=True,
+            )
+        self.addCleanup(lambda: unauth.kill() if unauth.poll() is None else None)
+        self._wait_for_file_contains(unauth_stderr, "ignoring unauthorized AREAL_BUILD_LOCK=0")
+        self.assertIsNone(unauth.poll(), "unauthorized AREAL_BUILD_LOCK=0 must still wait for slot")
+
+        # 2) 非祖先/异 PGID 进程伪造活跃持有者的 PGID/PID 令牌不得劫持槽位。
+        spoof_stderr = self.tmp / "spoof.stderr"
+        with spoof_stderr.open("w", encoding="utf-8") as err_fh:
+            spoof = subprocess.Popen(
+                [sys.executable, str(LOCAL_CARGO), "build"],
+                env=self._base_env(
+                    TEST_JOB_ID="spoof-token",
+                    TEST_SLEEP_S="0.02",
+                    AREAL_BUILD_SLOTS="1",
+                    _AREAL_BUILD_LOCK_HELD="1",
+                    AREAL_BUILD_LOCK_HELD_PGID=str(holder_meta["pgid"]),
+                    AREAL_BUILD_LOCK_HELD_PID=str(holder_meta["pid"]),
+                    AREAL_BUILD_LOCK_HELD_SLOT="0",
+                ),
+                stdout=subprocess.PIPE,
+                stderr=err_fh,
+                text=True,
+                start_new_session=True,
+            )
+        self.addCleanup(lambda: spoof.kill() if spoof.poll() is None else None)
+        self._wait_for_file_contains(spoof_stderr, "ignoring unverified re-entrant lock token")
+        self.assertIsNone(spoof.poll(), "spoofed re-entrant token must still wait for slot")
+
+        release_file.write_text("go", encoding="utf-8")
+        _, holder_err = holder.communicate(timeout=5)
+        self.assertEqual(holder.returncode, 0, holder_err)
+        unauth.communicate(timeout=5)
+        spoof.communicate(timeout=5)
+        self.assertEqual(unauth.returncode, 0, unauth_stderr.read_text(encoding="utf-8"))
+        self.assertEqual(spoof.returncode, 0, spoof_stderr.read_text(encoding="utf-8"))
+
+    def test_status_cli_reports_active_holders_and_stale_metadata_after_sigkill(self):
+        worktree_dir = self.tmp / "wt-status-demo"
+        worktree_dir.mkdir()
+        ready_file = self.tmp / "status.ready"
+        holder_script = _write_executable(
+            self.tmp / "status_holder.py",
+            f"""#!{sys.executable}
+import pathlib, time
+pathlib.Path({str(ready_file)!r}).write_text("ready", encoding="utf-8")
+time.sleep(30)
+""",
+        )
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                str(holder_script),
+            ],
+            cwd=worktree_dir,
+            env=self._base_env(AREAL_BUILD_SLOTS="2"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(lambda: holder.kill() if holder.poll() is None else None)
+        self._wait_for_file(ready_file)
+
+        # 活跃持有期间 --status --json 应报告 slot 0 held、slot 1 free。
+        active_res = subprocess.run(
+            [sys.executable, str(LOCAL_CARGO), "--status", "--json"],
+            env=self._base_env(AREAL_BUILD_SLOTS="2"),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(active_res.returncode, 0, active_res.stderr)
+        active_data = json.loads(active_res.stdout)
+        self.assertEqual(active_data["active_count"], 1)
+        self.assertEqual(active_data["stale_count"], 0)
+        slot0 = active_data["slot_states"][0]
+        self.assertEqual(slot0["state"], "held")
+        self.assertTrue(slot0["locked"])
+        self.assertFalse(slot0["stale"])
+        self.assertTrue(slot0["holder_alive"])
+        self.assertEqual(slot0["metadata"]["pid"], holder.pid)
+        self.assertEqual(slot0["metadata"]["cwd"], str(worktree_dir.resolve()))
+        self.assertEqual(slot0["metadata"]["cmd"], "lock-exec status_holder.py")
+        self.assertEqual(active_data["slot_states"][1]["state"], "free")
+
+        # SIGKILL 杀死持有者后内核释放 flock 但留下陈旧 sidecar/slot 元数据，--status 必须诊断为 stale_metadata。
+        os.kill(holder.pid, signal.SIGKILL)
+        holder.wait(timeout=5)
+
+        stale_json_res = subprocess.run(
+            [sys.executable, str(LOCAL_CARGO), "--status", "--json"],
+            env=self._base_env(AREAL_BUILD_SLOTS="2"),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(stale_json_res.returncode, 0, stale_json_res.stderr)
+        stale_data = json.loads(stale_json_res.stdout)
+        self.assertEqual(stale_data["active_count"], 0)
+        self.assertEqual(stale_data["stale_count"], 1)
+        stale_slot0 = stale_data["slot_states"][0]
+        self.assertEqual(stale_slot0["state"], "stale_metadata")
+        self.assertFalse(stale_slot0["locked"])
+        self.assertTrue(stale_slot0["stale"])
+        self.assertFalse(stale_slot0["holder_alive"])
+
+        stale_text_res = subprocess.run(
+            [sys.executable, str(LOCAL_CARGO), "--status"],
+            env=self._base_env(AREAL_BUILD_SLOTS="2"),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(stale_text_res.returncode, 0, stale_text_res.stderr)
+        self.assertIn("STALE_METADATA", stale_text_res.stdout)
+        self.assertIn("STALE: lock not held", stale_text_res.stdout)
+
+        # 新构建复用该槽位并正常退出后，陈旧元数据被自动清理，状态回到 free。
+        clean_run = subprocess.run(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "--lock-exec",
+                "--",
+                sys.executable,
+                "-c",
+                "print('ok')",
+            ],
+            env=self._base_env(AREAL_BUILD_SLOTS="2"),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(clean_run.returncode, 0, clean_run.stderr)
+        free_res = subprocess.run(
+            [sys.executable, str(LOCAL_CARGO), "--status", "--json"],
+            env=self._base_env(AREAL_BUILD_SLOTS="2"),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(free_res.returncode, 0, free_res.stderr)
+        free_data = json.loads(free_res.stdout)
+        self.assertEqual(free_data["active_count"], 0)
+        self.assertEqual(free_data["stale_count"], 0)
+        self.assertEqual(free_data["slot_states"][0]["state"], "free")
 
 
 if __name__ == "__main__":

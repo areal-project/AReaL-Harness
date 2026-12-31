@@ -911,7 +911,9 @@ test("production build and packaging entrypoints have registered closure checks"
     for (const dep of buildTasks[name].dependsOn ?? []) visit(dep);
   }
   for (const [name, task] of Object.entries(cold)) {
-    assert.equal(scripts[name], "vp run " + task, name);
+    const allowed =
+      name === "build" ? ["vp run " + task, "vp run --no-cache " + task] : ["vp run " + task];
+    assert.ok(allowed.includes(scripts[name]), name);
     visit(task);
   }
   for (const id of Object.keys(buildTasks).filter((id) => id.endsWith("-build")))
