@@ -3,15 +3,14 @@
 
 use crate::domains::bookmarks::{Bookmark, BookmarkSnapshot, BookmarkUpsertParams};
 use anyhow::{Context, Result, bail, ensure};
-use areal_local_service::storage;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 pub struct DomainStore {
@@ -20,53 +19,7 @@ pub struct DomainStore {
 
 impl DomainStore {
     pub fn open(home: &Path) -> Result<Self> {
-        let host_dir = home.join("host");
-        storage::private_dir(&host_dir)?;
-        let db_path = host_dir.join("domains.db");
-        if db_path.exists() {
-            let meta = fs::symlink_metadata(&db_path)?;
-            ensure!(
-                meta.is_file(),
-                "domains.db must be a regular private file, not a symlink or directory"
-            );
-        }
-        let conn = Connection::open(&db_path).context("open host/domains.db")?;
-        let _ = fs::set_permissions(&db_path, fs::Permissions::from_mode(0o600));
-        conn.busy_timeout(Duration::from_secs(5))?;
-        conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
-             PRAGMA foreign_keys = ON;
-             CREATE TABLE IF NOT EXISTS domain_ping_kv (
-                 project_id TEXT NOT NULL,
-                 item_key TEXT NOT NULL,
-                 item_value TEXT NOT NULL,
-                 revision INTEGER NOT NULL CHECK (revision >= 1),
-                 updated_at_ms INTEGER NOT NULL,
-                 PRIMARY KEY (project_id, item_key)
-             ) STRICT;
-             CREATE TABLE IF NOT EXISTS domain_bookmark_revisions (
-                 project_id TEXT PRIMARY KEY,
-                 revision INTEGER NOT NULL CHECK (revision BETWEEN 1 AND 4294967295)
-             ) STRICT;
-             CREATE TABLE IF NOT EXISTS domain_bookmarks (
-                 project_id TEXT NOT NULL,
-                 bookmark_id TEXT NOT NULL,
-                 file_path TEXT NOT NULL,
-                 line_number INTEGER,
-                 label TEXT NOT NULL,
-                 note TEXT NOT NULL,
-                 updated_at_ms INTEGER NOT NULL,
-                 revision INTEGER NOT NULL,
-                 PRIMARY KEY (project_id, bookmark_id)
-             ) STRICT;",
-        )?;
-        for suffix in ["-wal", "-shm"] {
-            let sidecar = host_dir.join(format!("domains.db{suffix}"));
-            if sidecar.is_file() {
-                let _ = fs::set_permissions(&sidecar, fs::Permissions::from_mode(0o600));
-            }
-        }
+        let conn = crate::host_db::domain(&home.join("host"), "domains")?;
         Ok(Self {
             conn: RefCell::new(conn),
         })

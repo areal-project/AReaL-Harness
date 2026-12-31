@@ -28,6 +28,7 @@ pub mod domains;
 mod fault_events;
 mod gateway;
 mod history_snapshot;
+mod host_db;
 mod journal;
 pub use history_snapshot::{HistorySnapshot, read_history_snapshot};
 mod file_inputs;
