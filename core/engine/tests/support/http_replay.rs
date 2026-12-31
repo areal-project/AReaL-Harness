@@ -32,16 +32,20 @@ struct Response {
 
 pub struct HttpReplay {
     pub endpoint: String,
-    requests: mpsc::UnboundedReceiver<(usize, Value)>,
+    requests: mpsc::UnboundedReceiver<(usize, Value, String)>,
     releases: Vec<Option<oneshot::Sender<()>>>,
     server: Option<JoinHandle<()>>,
 }
 
 impl HttpReplay {
     pub async fn start(input: &str) -> Self {
+        Self::start_for(input, "chat-completions").await
+    }
+
+    pub async fn start_for(input: &str, protocol: &str) -> Self {
         let transcript: Transcript = serde_json::from_str(input).unwrap();
         assert_eq!(transcript.version, 1);
-        assert_eq!(transcript.protocol, "chat-completions");
+        assert_eq!(transcript.protocol, protocol);
         assert_eq!(transcript.source, "synthetic");
         assert!(!transcript.responses.is_empty());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -61,7 +65,7 @@ impl HttpReplay {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut bytes = Vec::new();
                 let mut buffer = [0; 4096];
-                let request = loop {
+                let wire = loop {
                     let count = socket.read(&mut buffer).await.unwrap();
                     assert_ne!(count, 0, "request {index} ended before its body");
                     bytes.extend_from_slice(&buffer[..count]);
@@ -80,13 +84,12 @@ impl HttpReplay {
                             })
                             .expect("replay requires Content-Length requests");
                         if bytes.len() >= end + 4 + length {
-                            break serde_json::from_slice::<Value>(
-                                &bytes[end + 4..end + 4 + length],
-                            )
-                            .unwrap();
+                            break String::from_utf8(bytes[end + 4..end + 4 + length].to_vec())
+                                .unwrap();
                         }
                     }
                 };
+                let request: Value = serde_json::from_str(&wire).unwrap();
                 for (pointer, expected) in &response.expect {
                     assert_eq!(
                         request.pointer(pointer),
@@ -94,7 +97,7 @@ impl HttpReplay {
                         "request {index}: {pointer}"
                     );
                 }
-                observed.send((index, request)).unwrap();
+                observed.send((index, request, wire)).unwrap();
                 if response.hold {
                     gate.await.expect("replay gate abandoned");
                 }
@@ -121,12 +124,17 @@ impl HttpReplay {
     }
 
     pub async fn request(&mut self, expected_index: usize) -> Value {
-        let (index, value) = tokio::time::timeout(Duration::from_secs(10), self.requests.recv())
-            .await
-            .expect("request milestone timed out")
-            .expect("replay server stopped");
+        self.request_with_wire(expected_index).await.0
+    }
+
+    pub async fn request_with_wire(&mut self, expected_index: usize) -> (Value, String) {
+        let (index, value, wire) =
+            tokio::time::timeout(Duration::from_secs(10), self.requests.recv())
+                .await
+                .expect("request milestone timed out")
+                .expect("replay server stopped");
         assert_eq!(index, expected_index);
-        value
+        (value, wire)
     }
 
     pub fn release(&mut self, index: usize) {

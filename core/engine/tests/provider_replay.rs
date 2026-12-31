@@ -471,3 +471,210 @@ async fn persisted_runtime_write_survives_disconnect_and_reopen_without_replay()
     runtime.shutdown().await.unwrap();
     replay.finish().await;
 }
+
+#[tokio::test]
+async fn engine_port_invariance_replay() -> anyhow::Result<()> {
+    use areal_engine::{
+        model::ModelProtocol::{ChatCompletions, Responses},
+        tools::DynamicToolHost,
+    };
+    use areal_protocol::DynamicToolResponse;
+    use serde_json::{Value, json};
+    use sha2::{Digest, Sha256};
+    use std::{collections::HashMap, fs};
+    use tracing_subscriber::prelude::*;
+
+    fn sha(bytes: impl AsRef<[u8]>) -> String {
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
+    // Preserve identity and references across the cold segment and live thread.
+    fn normalize(value: &mut Value, ids: &mut HashMap<String, usize>) {
+        match value {
+            Value::Object(fields) => {
+                for (key, v) in fields {
+                    let timestamp = matches!(
+                        key.as_str(),
+                        "createdAt" | "updatedAt" | "startedAt" | "completedAt"
+                    ) || key.ends_with("AtMs");
+                    let elapsed = matches!(
+                        key.as_str(),
+                        "durationMs" | "durationMicros" | "firstContentMs" | "totalDurationMs"
+                    );
+                    if v.is_u64() && (timestamp || elapsed) {
+                        *v = json!(0);
+                    } else {
+                        normalize(v, ids);
+                    }
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(|v| normalize(v, ids)),
+            Value::String(s) if uuid::Uuid::try_parse(s).is_ok() => {
+                let next = ids.len();
+                *s = format!("uuid-{}", ids.entry(s.clone()).or_insert(next));
+            }
+            _ => {}
+        }
+    }
+
+    struct Notes;
+    #[async_trait::async_trait]
+    impl DynamicToolHost for Notes {
+        fn id(&self) -> &str {
+            "notes"
+        }
+        fn is_closed(&self) -> bool {
+            false
+        }
+        async fn call(
+            &self,
+            request: Value,
+            _: tokio_util::sync::CancellationToken,
+        ) -> anyhow::Result<DynamicToolResponse> {
+            assert_eq!(request["arguments"], json!({}));
+            Ok(serde_json::from_value(json!({
+                "success":true, "contentItems":[{"type":"inputText","text":"note-42"}]
+            }))?)
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct Events(Arc<std::sync::Mutex<Vec<String>>>);
+    impl tracing::field::Visit for Events {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            if field.name() == "event.name" {
+                self.0.lock().unwrap().push(value.into());
+            }
+        }
+        fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+    }
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Events {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            if event.metadata().target() == "areal::trajectory" {
+                event.record(&mut self.clone());
+            }
+        }
+    }
+
+    let hashes: Value =
+        serde_json::from_str(include_str!("fixtures/provider-replay/loop-sha256.json"))?;
+    let chat = include_str!("fixtures/provider-replay/loop-chat-completions.json");
+    let responses = include_str!("fixtures/provider-replay/loop-responses.json");
+    for (protocol, name, key, fixture) in [
+        (ChatCompletions, "chat-completions", "messages", chat),
+        (Responses, "responses", "input", responses),
+    ] {
+        let events = Events::default();
+        let _background = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let _capture =
+            tracing::subscriber::set_default(tracing_subscriber::registry().with(events.clone()));
+        let mut replay = HttpReplay::start_for(fixture, name).await;
+        let data = tempfile::tempdir()?;
+        let root = data.path().join("threads");
+        let open = || -> anyhow::Result<_> {
+            let url = replay.endpoint.clone();
+            let model = HttpModel::with_protocol(url, "fixture".into(), None, protocol)?
+                .with_options(ModelOptions {
+                    session_id: Some("replay-session".into()),
+                    max_retries: 0,
+                    context_window_tokens: Some(40_000),
+                    max_output_tokens: Some(8192),
+                    summary_preserve_prefix: Some(false),
+                    chat_prompt_cache: protocol == ChatCompletions,
+                    responses_prompt_cache: protocol == Responses,
+                    ..Default::default()
+                })?
+                .with_audit_directory(data.path().into());
+            let mut config = limits();
+            config.context_auto_compaction = false;
+            Engine::open(&root, Arc::new(model), config)
+        };
+        let mut engine = open()?;
+        let request = serde_json::from_value(json!({
+            "requestId":"replay", "cwd":"/fixture", "options":{"automaticSessionName":false},
+            "dynamicTools":[{"name":"read_note","description":"Read note","inputSchema":{"type":"object","properties":{}}}]
+        }))?;
+        let id = engine
+            .create_configured("notes".into(), request, Arc::new(Notes))
+            .await?
+            .id;
+        let mut turns = vec![];
+        let setup = "Read the note. ".repeat(1600);
+        for prompt in [setup.as_str(), "Confirm.", "Continue."] {
+            if turns.len() == 2 {
+                engine.context_compact(id.clone()).await?;
+                engine.shutdown().await;
+                drop(engine);
+                engine = open()?;
+                engine.bind_tool_host(&id, Arc::new(Notes)).await?;
+            }
+            turns.push(engine.start(&id, vec![Input::text(prompt)]).await?.id);
+            let done = wait(&engine, &id).await;
+            let turn = done.turns.last().unwrap();
+            assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+        }
+        engine.shutdown().await;
+        let golden = &hashes[name];
+        let mut record: Value =
+            serde_json::from_slice(&fs::read(root.join(format!("{id}.json")))?)?;
+        assert_eq!(record["version"], 17);
+        let thread = &mut record["thread"];
+        assert_eq!(thread["id"], id);
+        assert_eq!(thread["cliVersion"].take(), env!("CARGO_PKG_VERSION"));
+        let archive = thread["historyArchive"].take();
+        let raw = fs::read(root.join("history").join(archive["head"].as_str().unwrap()))?;
+        let mut segment: Value = serde_json::from_slice(&raw)?;
+        let boundary = segment["turns"][0]["items"][0]["id"].as_str().unwrap();
+        assert_eq!(
+            archive,
+            json!({"head":sha(&raw),"bytes":raw.len(),"throughItemId":boundary,"items":1,"completedTurns":0})
+        );
+        assert_eq!(thread["contextCheckpoint"]["throughItemId"], boundary);
+
+        let journal = fs::read_to_string(data.path().join("requests.jsonl"))?;
+        assert_eq!(journal.lines().count(), 5);
+        let mut prev = vec![];
+        for (i, line) in journal.lines().enumerate() {
+            let (body, wire) = replay.request_with_wire(i).await;
+            let row: Value = serde_json::from_str(line)?;
+            assert_eq!(row["protocol"], name);
+            assert_eq!(row["threadId"], id);
+            assert_eq!(row["turnId"], turns[[0, 0, 1, 1, 2][i]]);
+            assert_eq!(row["purpose"], if i == 3 { "Summary" } else { "Solve" });
+            assert_eq!(row["outcome"], "completed");
+            assert_eq!(row["usage"]["cachedInputTokens"], [0, 24, 36, 0, 12][i]);
+            assert_eq!(row["bodySha256"], sha(&wire));
+            assert_eq!(
+                sha(wire.replace(boundary, "<boundary>")),
+                golden["wire"][i],
+                "{name} request {i}"
+            );
+            if i < 3 {
+                let items = body[key].as_array().unwrap();
+                assert_eq!(&items[..prev.len()], prev.as_slice());
+                prev = items.clone();
+            }
+        }
+        replay.finish().await;
+        let mut ids = HashMap::new();
+        normalize(&mut segment, &mut ids);
+        normalize(&mut record, &mut ids);
+        assert_eq!(sha(segment.to_string()), golden["segment"], "{name}");
+        assert_eq!(sha(record.to_string()), golden["record"], "{name}");
+        let prompt = "areal.user_prompt";
+        let model = "gen_ai.client.inference.operation.details";
+        let done = "areal.turn.completed";
+        let call = "areal.tool.call";
+        let result = "areal.tool.result";
+        let first = [prompt, model, call, result, model, done];
+        let next = [prompt, model, done];
+        let compact = [model, "areal.context.compacted"];
+        let expected = [first.as_slice(), &next, &compact, &next].concat();
+        assert_eq!(*events.0.lock().unwrap(), expected);
+    }
+    Ok(())
+}
