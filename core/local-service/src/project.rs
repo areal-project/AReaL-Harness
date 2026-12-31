@@ -5,19 +5,23 @@ use anyhow::{Context, Result, ensure};
 use areal_protocol::service::{
     Identity, Service, State, StopOperation, StopOperationState, VERSION,
 };
+use areal_protocol::service::{Owner, RuntimeDrain};
 use areal_server::port::EnginePort;
 use fs2::FileExt;
+use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::Path,
     sync::{Arc, LazyLock, Mutex, Weak},
 };
+use tokio::sync::mpsc;
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 struct Instance {
     service: Service,
-    port: Weak<dyn EnginePort>,
+    port: Mutex<Option<Weak<dyn EnginePort>>>,
+    rotate: mpsc::Sender<Rotation>,
     stop: CancellationToken,
     done: watch::Receiver<Option<bool>>,
 }
@@ -33,7 +37,7 @@ fn instance(service: &Service) -> Option<Arc<Instance>> {
 pub fn engine(service: &Service) -> Result<Arc<dyn EnginePort>> {
     instance(service)
         .filter(|p| !p.stop.is_cancelled())
-        .and_then(|p| p.port.upgrade())
+        .and_then(|p| p.port.lock().unwrap().as_ref()?.upgrade())
         .context("project Engine is no longer available")
 }
 
@@ -80,60 +84,11 @@ pub(crate) async fn open(
         data_dir: data,
         config_fingerprint: spec.fingerprint.clone(),
     };
-    let mut args = crate::deployment::project(spec, &lease)?;
     let stop = CancellationToken::new();
     let guard = stop.clone().drop_guard();
-    let (ready, receive) = oneshot::channel();
-    let context = spec.context.as_ref();
-    let environment = context
-        .map(|c| c.environment.clone())
-        .unwrap_or_else(|| std::env::vars_os().collect());
-    let ephemeral = spec.ephemeral;
-    args.embedded = Some(areal_server::Embedded {
-        identity: identity.clone(),
-        ephemeral,
-        cwd: spec.launch_cwd.clone(),
-        homedir: context.map_or_else(std::env::home_dir, |c| c.homedir.clone()),
-        environment,
-        stop: stop.clone(),
-        ready,
-    });
     let lifetime = lifetime.map(OwnerLifetime::duplicate).transpose()?;
     let (done, completion) = watch::channel(None);
-    let (published, publication) = oneshot::channel::<Arc<dyn EnginePort>>();
-    let mut task = tokio::spawn({
-        let stop = stop.clone();
-        let generation = generation.clone();
-        async move {
-            let _lease = lease;
-            let run = areal_server::run(args);
-            tokio::pin!(run);
-            let owner = async {
-                if let Some(lifetime) = lifetime {
-                    let _ = lifetime.closed().await;
-                } else {
-                    std::future::pending::<()>().await;
-                }
-            };
-            let lifetime = async {
-                let Ok(_port) = publication.await else {
-                    return;
-                };
-                tokio::select! {_=owner=>{},_=stop.cancelled()=>{}}
-            };
-            let result = tokio::select! {
-                result=&mut run=>result,
-                _=lifetime=>{stop.cancel();run.await}
-            };
-            PROJECTS.lock().unwrap().remove(&generation);
-            done.send_replace(Some(result.is_ok()));
-            result
-        }
-    });
-    let port = tokio::select! {
-        result=&mut task=>{result??;anyhow::bail!("Engine stopped during launch")},
-        result=receive=>match result{Ok(port)=>port,Err(_)=>{task.await??;anyhow::bail!("Engine failed to open")}}
-    };
+    let (rotate, rotations) = mpsc::channel(1);
     let service = Service {
         identity,
         owner: spec.owner.clone(),
@@ -145,22 +100,274 @@ pub(crate) async fn open(
         core_pid: std::process::id(),
         state: State::Ready,
     };
+    let project = Arc::new(Instance {
+        service: service.clone(),
+        port: Mutex::new(None),
+        rotate,
+        stop,
+        done: completion,
+    });
+    let (ready, opened) = oneshot::channel();
+    let mut task = tokio::spawn({
+        let project = project.clone();
+        let spec = spec.clone();
+        let generation = generation.clone();
+        async move {
+            let owner = async {
+                if let Some(lifetime) = lifetime {
+                    let _ = lifetime.closed().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            };
+            let run = project.run(spec, lease, ready, rotations);
+            tokio::pin!(run);
+            let result = tokio::select! {
+                result=&mut run=>result,
+                _=owner=>{project.stop.cancel();run.await}
+            };
+            PROJECTS.lock().unwrap().remove(&generation);
+            done.send_replace(Some(result.is_ok()));
+            result
+        }
+    });
+    tokio::select! {
+        result=&mut task=>{result??;anyhow::bail!("Engine stopped during launch")},
+        result=opened=>if result.is_err(){task.await??;anyhow::bail!("Engine failed to open")}
+    }
     storage::write(&directory.join("components.json"), &spec.components)?;
     storage::write(&directory.join("service.json"), &service)?;
-    PROJECTS.lock().unwrap().insert(
-        generation,
-        Arc::new(Instance {
-            service: service.clone(),
-            port: Arc::downgrade(&port),
-            stop,
-            done: completion,
-        }),
-    );
-    published
-        .send(port)
-        .map_err(|_| anyhow::anyhow!("Engine closed before publication"))?;
+    PROJECTS.lock().unwrap().insert(generation, project);
     guard.disarm();
     Ok(service)
+}
+
+impl Instance {
+    // Keep the lease and generation while replacing a fully drained Engine.
+    // A failed shutdown leaves the journal incomplete and never opens a successor.
+    async fn run(
+        &self,
+        spec: LaunchSpec,
+        lease: std::fs::File,
+        ready: oneshot::Sender<()>,
+        mut rotations: mpsc::Receiver<Rotation>,
+    ) -> Result<()> {
+        let mut ready = Some(ready);
+        let mut previous: Option<Rotation> = None;
+        loop {
+            let mut args = crate::deployment::project(&spec, &lease)?;
+            let stop = self.stop.child_token();
+            let (publish, receive) = oneshot::channel();
+            let context = spec.context.as_ref();
+            args.embedded = Some(areal_server::Embedded {
+                identity: self.service.identity.clone(),
+                ephemeral: spec.ephemeral,
+                cwd: spec.launch_cwd.clone(),
+                homedir: context.map_or_else(std::env::home_dir, |c| c.homedir.clone()),
+                environment: context
+                    .map(|c| c.environment.clone())
+                    .unwrap_or_else(|| std::env::vars_os().collect()),
+                stop: stop.clone(),
+                ready: publish,
+            });
+            let run = areal_server::run(args);
+            tokio::pin!(run);
+            let port = tokio::select! {
+                result=&mut run=>return result,
+                result=receive=>match result{Ok(port)=>port,Err(_)=>return run.await}
+            };
+            *self.port.lock().unwrap() = Some(Arc::downgrade(&port));
+            if let Some(sender) = ready.take() {
+                let _ = sender.send(());
+            }
+            if let Some(mut record) = previous.take() {
+                let status = port.status().await;
+                let runtime = &status["runtime"];
+                ensure!(
+                    runtime["admissionOpen"] == true
+                        && runtime["runtimeEpoch"].as_str().is_some_and(
+                            |s| !s.is_empty() && s != record.command.expected_runtime_epoch
+                        ),
+                    "replacement runtime is not ready"
+                );
+                record.receipt["newRuntimeEpoch"] = runtime["runtimeEpoch"].clone();
+                record.receipt["cleanupConfirmed"] = json!(true);
+                record.save("completed")?;
+            }
+            loop {
+                let mut record = tokio::select! {
+                    result=&mut run=>return result,
+                    _=self.stop.cancelled()=>return run.await,
+                    item=rotations.recv()=>item.context("rotation control closed")?,
+                };
+                match record.admit(&spec, &self.service, &port).await {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(error) => {
+                        if port.status().await["draining"] != true {
+                            continue;
+                        }
+                        stop.cancel();
+                        run.await?;
+                        return Err(error);
+                    }
+                }
+                previous = Some(record);
+                *self.port.lock().unwrap() = None;
+                drop(port);
+                stop.cancel();
+                run.await?;
+                break;
+            }
+            if self.stop.is_cancelled() {
+                return Ok(());
+            }
+        }
+    }
+}
+
+struct Rotation {
+    path: std::path::PathBuf,
+    command: RuntimeDrain,
+    receipt: Value,
+}
+
+impl Rotation {
+    fn save(&mut self, state: &str) -> Result<()> {
+        self.receipt["state"] = json!(state);
+        storage::write(
+            &self.path,
+            &json!({"digest":self.command.digest,"receipt":self.receipt}),
+        )
+    }
+
+    fn blocked(&mut self, status: &Value) -> Result<bool> {
+        let count = |v: &Value| v.as_array().map_or(0, Vec::len);
+        self.receipt["blockedCounts"] = json!({
+            "activeTurns":count(&status["activeTurns"]).max(status["capacity"]["activeTurns"].as_u64().unwrap_or(0) as usize),
+            "activeProcesses":status["runtime"]["activeProcesses"].as_u64().unwrap_or(0),
+            "unresolvedTools":count(&status["unresolvedTools"]),
+            "resources":count(&status["resources"]),
+            "idleReasons":count(&status["lifecycle"]["ifIdle"]["reasons"])
+        });
+        self.save("blocked")?;
+        Ok(false)
+    }
+
+    async fn admit(
+        &mut self,
+        spec: &LaunchSpec,
+        service: &Service,
+        port: &Arc<dyn EnginePort>,
+    ) -> Result<bool> {
+        let status = port.status().await;
+        let directory = self.path.parent().context("missing rotation registry")?;
+        let fresh = match &spec.context {
+            Some(context) => LaunchSpec::in_context(&spec.args, spec.bin_dir.clone(), context),
+            None => LaunchSpec::in_bin(&spec.args, spec.bin_dir.clone()),
+        };
+        if status["runtime"]["runtimeEpoch"] != self.command.expected_runtime_epoch
+            || status["runtime"]["admissionOpen"] != true
+            || !status["runtime"]["recovery"].is_null()
+            || status["runtime"]["activeProcesses"] != 0
+            || status["lifecycle"]["ifIdle"]["allowed"] != true
+            || status["lifecycle"]["settled"]["allowed"] != true
+            || !status["unresolvedTools"]
+                .as_array()
+                .is_some_and(Vec::is_empty)
+            || status["configuration"]["error"].is_string()
+            || !matches!(
+                storage::has_admitted_stop_receipt(directory, &service.identity),
+                Ok(false)
+            )
+            || !fresh.is_ok_and(|fresh| {
+                fresh.service_id == spec.service_id
+                    && fresh.fingerprint == spec.fingerprint
+                    && status["configuration"]["modelRevision"].as_str()
+                        == fresh.components.get("model").map(String::as_str)
+            })
+        {
+            return self.blocked(&status);
+        }
+        self.save("admissionUnknown")?;
+        let drained = port.drain("runtimeRotation".into(), 0, None).await?;
+        if drained["draining"] == false && drained["lifecycle"]["admission"] == "open" {
+            return self.blocked(&drained);
+        }
+        self.save("settlementIncomplete")?;
+        ensure!(
+            drained["draining"] == true
+                && drained["lifecycle"]["admission"] == "draining"
+                && drained["lifecycle"]["ifIdle"]["allowed"] == true
+                && drained["lifecycle"]["settled"]["allowed"] == true
+                && drained["restartSafe"] == true
+                && drained["runtime"]["runtimeEpoch"] == self.command.expected_runtime_epoch,
+            "incomplete rotation evidence"
+        );
+        Ok(true)
+    }
+}
+
+pub(crate) async fn rotate(
+    service: &Service,
+    command: RuntimeDrain,
+    deadline: tokio::time::Instant,
+    persist: impl FnOnce() -> Result<()>,
+) -> Result<Option<String>> {
+    let project = instance(service).context("project generation changed")?;
+    ensure!(
+        uuid::Uuid::parse_str(&command.request_id).is_ok()
+            && !command.project_id.is_empty()
+            && (1..=60000).contains(&command.timeout_ms),
+        "invalid maintenance request"
+    );
+    let Some(Owner::Host {
+        host_id,
+        generation,
+    }) = &service.owner
+    else {
+        anyhow::bail!("Host ownership required")
+    };
+    ensure!(host_id == &command.host_id, "Host identity mismatch");
+    if generation != &command.host_generation
+        || service.identity.generation != command.expected_service_generation
+    {
+        return Ok(Some("generationMismatch".into()));
+    }
+    let directory = service
+        .log_file
+        .parent()
+        .context("missing service registry")?;
+    let path = storage::rotation_path(directory, &command.request_id);
+    if let Some(old) = storage::read_optional::<Value>(&path)? {
+        return Ok(Some(
+            if old["digest"] == command.digest && old["receipt"]["hostId"] == *host_id {
+                "alreadyRecorded"
+            } else {
+                "requestConflict"
+            }
+            .into(),
+        ));
+    }
+    let port = engine(service)?;
+    let status = tokio::time::timeout_at(deadline, port.status()).await?;
+    if command.expected_runtime_epoch.is_empty()
+        || status["runtime"]["runtimeEpoch"] != command.expected_runtime_epoch
+    {
+        return Ok(Some("generationMismatch".into()));
+    }
+    let permit = project.rotate.try_reserve().context("rotation busy")?;
+    let receipt = json!({"version":VERSION,"method":"project.runtimeDrain","requestId":command.request_id,"projectId":command.project_id,
+        "hostId":host_id,"generation":generation,"serviceId":service.identity.service_id,
+        "serviceGeneration":service.identity.generation,"previousRuntimeEpoch":command.expected_runtime_epoch,
+        "strategy":"ifIdle","cleanupConfirmed":false});
+    persist()?;
+    permit.send(Rotation {
+        path,
+        command,
+        receipt,
+    });
+    Ok(None)
 }
 
 pub(crate) async fn stop(

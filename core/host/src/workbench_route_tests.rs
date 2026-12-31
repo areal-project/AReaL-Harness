@@ -3768,10 +3768,16 @@ async fn check_cli_ensure(root: &Path, case: CliLaunch) {
         launch_inputs: Some(cli.clone()),
         credentials: Default::default(),
     };
+    // The old fixture failed at exec. Embedded activation now succeeds and
+    // needs the same readiness worker as a real Host.
+    let worker = tokio::task::spawn_local(crate::server::schedule_connection::run(host.clone()));
     let result = tokio::time::timeout(Duration::from_secs(5), host.ensure(request))
         .await
         .expect("explicit launch must not wait for an unrelated GUI attachment")
-        .unwrap_err();
+        .unwrap();
+    assert_eq!(result["service"]["corePid"], std::process::id());
+    assert_eq!(result["service"]["hostPid"], std::process::id());
+    worker.abort();
     let saved = super::super::schedule_connection::inputs(&host, id)
         .unwrap_or_else(|_| panic!("launch did not reach handoff: {result:#}"));
     assert_eq!(saved.options.model, cli.options.model, "{result:#}");

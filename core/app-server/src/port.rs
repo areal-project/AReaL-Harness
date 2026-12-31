@@ -35,6 +35,7 @@ impl Drop for Session {
 #[async_trait::async_trait]
 pub trait EnginePort: Send + Sync {
     fn session(&self, tools: Option<Arc<dyn DynamicToolHost>>) -> Session;
+    async fn status(&self) -> Value;
     async fn drain(
         &self,
         strategy: String,
@@ -117,6 +118,9 @@ impl EnginePort for InProcess {
             output,
             stop: token,
         }
+    }
+    async fn status(&self) -> Value {
+        self.engine.server_status().await
     }
     async fn drain(
         &self,

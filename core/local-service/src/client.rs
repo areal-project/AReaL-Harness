@@ -587,6 +587,16 @@ pub async fn runtime_drain(
     deadline: tokio::time::Instant,
     persist: impl FnOnce() -> Result<()>,
 ) -> Result<Option<String>> {
+    let directory = storage::registry(root, id)?;
+    if let Some(service) = storage::read_optional::<Service>(&directory.join("service.json"))?
+        && service.endpoint.starts_with("in-process://")
+    {
+        ensure!(
+            service.identity.service_id == id,
+            "service identity mismatch"
+        );
+        return crate::project::rotate(&service, command, deadline, persist).await;
+    }
     use tokio::io::AsyncReadExt;
     let (mut stream, response) = tokio::time::timeout_at(deadline, async {
         let mut stream = control_socket(root, id).await?;
