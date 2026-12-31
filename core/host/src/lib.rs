@@ -30,6 +30,7 @@ mod gateway;
 mod history_snapshot;
 mod host_db;
 mod journal;
+mod records;
 pub use history_snapshot::{HistorySnapshot, read_history_snapshot};
 mod file_inputs;
 mod launch;
@@ -275,8 +276,7 @@ pub fn operation_offline(
     request_id: &str,
 ) -> anyhow::Result<Option<Value>> {
     wire::request_id(request_id)?;
-    let record: Option<Value> =
-        areal_local_service::storage::read_optional(&wire::operation_path(home, request_id))?;
+    let record: Option<Value> = records::optional(&wire::operation_path(home, request_id))?;
     if let Some(record) = record {
         if record["receipt"]["method"] == "project.runtimeDrain" {
             return server::runtime_drain::offline(home, request_id, record).map(Some);
