@@ -4,14 +4,10 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 
-// Project streams use WebSocket framing over an already authenticated UDS.
-export async function projectSocket(WebSocket, home, projectId, descriptor) {
+async function projectControl(home, descriptor, capability, use) {
   const { identity, tokenDigest } = JSON.parse(
     await readFile(join(home, "host", "auth-binding.json"), "utf8"),
   );
-  const { protocolVersion, serviceId, generation, workspace, dataDir, configFingerprint } =
-    descriptor;
-  assert.ok(projectId, "missing original Host project");
   assert.equal(identity.generation, descriptor.owner.generation);
   assert.equal(identity.hostId, descriptor.owner.hostId);
   const authToken = JSON.parse(await readFile(identity.authFile, "utf8"));
@@ -37,11 +33,40 @@ export async function projectSocket(WebSocket, home, projectId, descriptor) {
     }
     const hello = await exchange("hello", "hello", {
       protocolVersions: [1],
-      capabilities: ["projectStreamV1"],
+      capabilities: [capability],
       authToken,
     });
     assert.equal(hello.generation, identity.generation);
-    assert.ok(hello.capabilities.includes("projectStreamV1"));
+    assert.ok(hello.capabilities.includes(capability));
+    return await use(socket, exchange);
+  } catch (error) {
+    socket.destroy();
+    throw error;
+  }
+}
+
+export async function rotateIdleRuntime(home, descriptor, params) {
+  return projectControl(home, descriptor, "lifecycleV2", async (socket, exchange) => {
+    try {
+      const result = await exchange("rotate", "project.runtimeDrain", params);
+      assert.equal(result.state, "completed");
+      assert.equal(result.cleanupConfirmed, true);
+      assert.equal(result.previousRuntimeEpoch, params.expectedRuntimeEpoch);
+      assert.notEqual(result.newRuntimeEpoch, result.previousRuntimeEpoch);
+      assert.deepEqual(await exchange("replay", "project.runtimeDrain", params), result);
+      return result.newRuntimeEpoch;
+    } finally {
+      socket.destroy();
+    }
+  });
+}
+
+// Project streams use WebSocket framing over an already authenticated UDS.
+export async function projectSocket(WebSocket, home, projectId, descriptor) {
+  const { protocolVersion, serviceId, generation, workspace, dataDir, configFingerprint } =
+    descriptor;
+  assert.ok(projectId, "missing original Host project");
+  return projectControl(home, descriptor, "projectStreamV1", async (socket, exchange) => {
     await exchange("stream", "project.stream", {
       projectId,
       identity: { protocolVersion, serviceId, generation, workspace, dataDir, configFingerprint },
@@ -60,8 +85,5 @@ export async function projectSocket(WebSocket, home, projectId, descriptor) {
       });
       return ws;
     };
-  } catch (error) {
-    socket.destroy();
-    throw error;
-  }
+  });
 }
