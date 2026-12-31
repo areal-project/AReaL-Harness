@@ -1616,34 +1616,26 @@ async fn project_stream(
 async fn relay_project_stream(
     host: &Host,
     service: Result<Service>,
-    mut reader: BufReader<tokio::net::unix::OwnedReadHalf>,
+    reader: BufReader<tokio::net::unix::OwnedReadHalf>,
     mut writer: tokio::net::unix::OwnedWriteHalf,
     id: String,
 ) -> Result<()> {
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    let connect = async {
-        let service = service?;
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{
+        WebSocketStream,
+        tungstenite::{
+            Message,
+            protocol::{Role, WebSocketConfig},
+        },
+    };
+    let session = service.and_then(|service| {
         ensure!(
             service.owner.as_ref() == Some(&host.owner()),
             "project service changed"
         );
-        let mut upstream = service.endpoint.as_str().into_client_request()?;
-        ensure!(
-            upstream.uri().scheme_str() == Some("ws")
-                && matches!(upstream.uri().host(), Some("127.0.0.1" | "[::1]")),
-            "expected local service"
-        );
-        let auth: Value = storage::read(&service.auth_file)?;
-        let token = auth["principals"][0]["token"]
-            .as_str()
-            .filter(|v| !v.is_empty())
-            .context("missing service token")?;
-        upstream
-            .headers_mut()
-            .insert("authorization", format!("Bearer {token}").parse()?);
-        anyhow::Ok(tokio_tungstenite::connect_async(upstream).await?.0)
-    };
-    let Ok(Ok(mut core)) = tokio::time::timeout(Duration::from_secs(10), connect).await else {
+        Ok(areal_local_service::engine(&service)?.session(None))
+    });
+    let Ok(mut core) = session else {
         return wire::write(&mut writer, &json!({"version":VERSION, "id":id,
             "error":{"code":"projectUnavailable","message":"Project service unavailable or generation changed; original result is UNKNOWN"}})).await;
     };
@@ -1652,13 +1644,31 @@ async fn relay_project_stream(
         &json!({"version":VERSION, "id":id, "result":{}}),
     )
     .await?;
-    // Core waits for initialize. After both handshakes, relay the original
-    // masked client frames and unmasked Core frames, including ping and close.
-    let (mut down, mut up) = tokio::io::split(core.get_mut());
-    tokio::select! {
-        result = tokio::io::copy(&mut reader, &mut up) => result?,
-        result = tokio::io::copy(&mut down, &mut writer) => result?,
-    };
+    // The authenticated UDS upgrade already negotiated the framing. Keep the
+    // buffered reader, including any first frame pipelined after the upgrade.
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(areal_protocol::MAX_FRAME_BYTES))
+        .max_frame_size(Some(areal_protocol::MAX_FRAME_BYTES));
+    let mut client = WebSocketStream::from_raw_socket(
+        tokio::io::join(reader, writer),
+        Role::Server,
+        Some(config),
+    )
+    .await;
+    loop {
+        tokio::select! {
+            frame=client.next()=>match frame.transpose()?{
+                Some(Message::Text(text))=>core.requests.try_send(serde_json::from_str(&text)?).map_err(|_|anyhow::anyhow!("project command channel unavailable"))?,
+                Some(Message::Close(_))|None=>break,
+                Some(Message::Ping(_))=>client.flush().await?,
+                _=>{}
+            },
+            frame=core.recv()=>match frame{
+                Some(value)=>client.send(Message::Text(serde_json::to_string(&value)?.into())).await?,
+                None=>break,
+            }
+        }
+    }
     Ok(())
 }
 

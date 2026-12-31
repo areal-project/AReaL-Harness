@@ -1,6 +1,8 @@
 use super::*;
 #[path = "connection_catalog.rs"]
 mod connection_catalog;
+#[path = "host_tools.rs"]
+mod host_tools;
 #[path = "model_application.rs"]
 mod model_application;
 #[path = "workbench_core.rs"]
@@ -1195,6 +1197,32 @@ impl CoreSession {
             !self.closed.get() && self.pending.borrow().len() < MAX_PENDING,
             PreDispatchError::wrap(unavailable(), true)
         );
+        if self.remote_source.is_none()
+            && matches!(
+                method,
+                "areal/side/start"
+                    | "areal/side/create"
+                    | "areal/side/close"
+                    | "areal/side/context/read"
+                    | "areal/request/read"
+                    | "areal/turn/submit"
+            )
+        {
+            let port = areal_local_service::engine(&self.service)
+                .map_err(|e| PreDispatchError::wrap(e, true))?;
+            let result = match method {
+                "areal/side/start" => port.side_start(params).await,
+                "areal/side/create" => port.side_create(params).await,
+                "areal/side/close" => port.close_thread(params).await,
+                "areal/side/context/read" => port.snapshot_thread_evidence(params).await,
+                "areal/request/read" => port.query_receipt(params).await,
+                _ => port.submit_turn_with_config(params).await,
+            };
+            return Ok(CoreReply {
+                value: result.map_err(|e| RpcFailure(json!(e)))?,
+                sequence: self.event_sequence.get(),
+            });
+        }
         let sequence = self.sequence.get() + 1;
         self.sequence.set(sequence);
         let id = format!("host-{sequence}");
@@ -1299,6 +1327,40 @@ impl Drop for DriverGuard {
     }
 }
 
+fn deliver_reply(host: &Rc<Host>, connection: &Rc<CoreSession>, value: Value) {
+    if let Some(id) = value["id"].as_str()
+        && let Some(reply) = connection.pending.borrow_mut().remove(id)
+    {
+        let result = if let Some(error) = value.get("error") {
+            Err(RpcFailure(error.clone()).into())
+        } else {
+            value
+                .get("result")
+                .cloned()
+                .map(|value| CoreReply {
+                    value,
+                    sequence: connection.event_sequence.get(),
+                })
+                .ok_or_else(unavailable)
+        };
+        let result = result.and_then(|result| {
+            if !connection.swarm.get()
+                && let Some(thread) = reply.snapshot_thread.as_deref()
+            {
+                connection.accept_snapshot(
+                    host,
+                    thread,
+                    &result.value,
+                    reply.snapshot_lease.as_deref(),
+                    reply.workbench_owned,
+                )?;
+            }
+            Ok(result)
+        });
+        let _ = reply.reply.send(result);
+    }
+}
+
 async fn connect(host: Rc<Host>, id: &str, service: Service) -> Result<Rc<CoreSession>> {
     connect_owned(host, id, service, false).await
 }
@@ -1309,23 +1371,10 @@ async fn connect_owned(
     service: Service,
     terminal: bool,
 ) -> Result<Rc<CoreSession>> {
-    let auth: Value = storage::read(&service.auth_file)?;
-    let principal = auth["principals"]
-        .as_array()
-        .and_then(|principals| {
-            principals
-                .iter()
-                .find(|principal| principal["id"] == "desktop-owner")
-        })
-        .context("schedule host requires the desktop-owner principal")?;
-    let token = principal["token"]
-        .as_str()
-        .filter(|token| !token.is_empty())
-        .context("schedule host principal has no token")?;
     // 连接已归 Host 管理，启动跟踪只关联本地服务代际，不记录端点或凭据。
     let generation = uuid::Uuid::parse_str(&service.identity.generation).ok();
     let started = std::time::Instant::now();
-    let result = connect_authorized(host, id, service, terminal, token.to_owned(), None).await;
+    let result = connect_authorized(host, id, service, terminal, String::new(), None).await;
     eprintln!(
         "[startup] {}",
         json!({
@@ -1365,120 +1414,128 @@ async fn connect_authorized(
     token: String,
     remote_source: Option<String>,
 ) -> Result<Rc<CoreSession>> {
-    let connector = tls_connector_for_endpoint(&service.endpoint)?;
-    // 远端 Cloud 沙箱冷启动可能需要数十秒完成 WebSocket 握手，网关在冷启动交界期可能返回 409/502/503/504；
-    // 在总唤醒预算内退避重试，本机回环仍保持单次 10 秒上限。
-    let is_remote = remote_source.is_some();
-    let deadline = tokio::time::Instant::now()
-        + if is_remote {
-            Duration::from_secs(120)
-        } else {
-            Duration::from_secs(10)
-        };
-    let mut backoff = Duration::from_secs(2);
-    let mut http_retries = 0usize;
-    let socket = loop {
-        let mut request = service.endpoint.as_str().into_client_request()?;
-        request
-            .headers_mut()
-            .insert("authorization", format!("Bearer {token}").parse()?);
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            if is_remote {
-                return Err(crate::wire::staged_error(
-                    "CLOUD_HANDSHAKE_TIMEOUT",
-                    "cloud_connect",
-                    "连接云端沙箱超时，请稍后重试。",
-                    Some("WebSocket handshake timed out".into()),
-                    true,
-                ));
-            }
-            anyhow::bail!("WebSocket connect timed out");
-        }
-        let ws_config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
-            .max_message_size(Some(areal_protocol::MAX_RESPONSE_BYTES))
-            .max_frame_size(Some(areal_protocol::MAX_RESPONSE_BYTES));
-        let attempt = tokio::time::timeout(
-            remaining,
-            // 握手状态不能嵌入每层打开会话的 future；本机 Host 也在小栈上运行。
-            Box::pin(tokio_tungstenite::connect_async_tls_with_config(
-                request,
-                Some(ws_config),
-                false,
-                connector.clone(),
-            )),
-        )
-        .await
-        .map_err(|_| {
-            if is_remote {
-                crate::wire::staged_error(
-                    "CLOUD_HANDSHAKE_TIMEOUT",
-                    "cloud_connect",
-                    "连接云端沙箱超时，请稍后重试。",
-                    Some("WebSocket handshake timed out".into()),
-                    true,
-                )
+    let socket = if remote_source.is_some() {
+        let connector = tls_connector_for_endpoint(&service.endpoint)?;
+        // 远端 Cloud 沙箱冷启动可能需要数十秒完成 WebSocket 握手，网关在冷启动交界期可能返回 409/502/503/504；
+        // 在总唤醒预算内退避重试，本机回环仍保持单次 10 秒上限。
+        let is_remote = remote_source.is_some();
+        let deadline = tokio::time::Instant::now()
+            + if is_remote {
+                Duration::from_secs(120)
             } else {
-                anyhow::anyhow!("WebSocket connect timed out")
-            }
-        })?;
-        match attempt {
-            Ok((socket, _)) => break socket,
-            Err(tokio_tungstenite::tungstenite::Error::Http(resp)) if is_remote => {
-                let status = resp.status().as_u16();
-                let non_retryable_409 = status == 409
-                    && resp
-                        .body()
-                        .as_deref()
-                        .and_then(|bytes| std::str::from_utf8(bytes).ok())
-                        .is_some_and(|body| {
-                            body.to_ascii_lowercase()
-                                .contains("reconciliation required")
-                        });
-                let retryable = !non_retryable_409 && matches!(status, 409 | 502 | 503 | 504);
-                if retryable && http_retries < 2 && tokio::time::Instant::now() + backoff < deadline
-                {
-                    http_retries += 1;
-                    tokio::time::sleep(backoff).await;
-                    backoff = (backoff * 2).min(Duration::from_secs(5));
-                    continue;
-                }
-                let (code, message, can_retry) = match status {
-                    401 | 403 => (
-                        "CLOUD_AUTH_REJECTED",
-                        "云端凭据验证未通过，请检查 Cloud 设置中的地址与令牌。",
-                        false,
-                    ),
-                    404 | 410 => (
-                        "CLOUD_SANDBOX_EXPIRED",
-                        "云端沙箱已过期或不存在，请新建云端会话。",
-                        false,
-                    ),
-                    _ => (
-                        "CLOUD_GATEWAY_UNAVAILABLE",
-                        "云端网关暂时不可用，请稍后重试。",
+                Duration::from_secs(10)
+            };
+        let mut backoff = Duration::from_secs(2);
+        let mut http_retries = 0usize;
+        let socket = loop {
+            let mut request = service.endpoint.as_str().into_client_request()?;
+            request
+                .headers_mut()
+                .insert("authorization", format!("Bearer {token}").parse()?);
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                if is_remote {
+                    return Err(crate::wire::staged_error(
+                        "CLOUD_HANDSHAKE_TIMEOUT",
+                        "cloud_connect",
+                        "连接云端沙箱超时，请稍后重试。",
+                        Some("WebSocket handshake timed out".into()),
                         true,
-                    ),
-                };
-                return Err(crate::wire::staged_error(
-                    code,
-                    "cloud_connect",
-                    message,
-                    Some(format!("remote gateway HTTP {status}")),
-                    can_retry,
-                ));
+                    ));
+                }
+                anyhow::bail!("WebSocket connect timed out");
             }
-            Err(_err) if is_remote => {
-                return Err(crate::wire::staged_error(
-                    "CLOUD_GATEWAY_UNAVAILABLE",
-                    "cloud_connect",
-                    "无法连接到云端服务，请检查网络与 Cloud 设置后重试。",
-                    Some("remote gateway TLS or network connection failed".into()),
-                    true,
-                ));
+            let ws_config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+                .max_message_size(Some(areal_protocol::MAX_RESPONSE_BYTES))
+                .max_frame_size(Some(areal_protocol::MAX_RESPONSE_BYTES));
+            let attempt = tokio::time::timeout(
+                remaining,
+                // 握手状态不能嵌入每层打开会话的 future；本机 Host 也在小栈上运行。
+                Box::pin(tokio_tungstenite::connect_async_tls_with_config(
+                    request,
+                    Some(ws_config),
+                    false,
+                    connector.clone(),
+                )),
+            )
+            .await
+            .map_err(|_| {
+                if is_remote {
+                    crate::wire::staged_error(
+                        "CLOUD_HANDSHAKE_TIMEOUT",
+                        "cloud_connect",
+                        "连接云端沙箱超时，请稍后重试。",
+                        Some("WebSocket handshake timed out".into()),
+                        true,
+                    )
+                } else {
+                    anyhow::anyhow!("WebSocket connect timed out")
+                }
+            })?;
+            match attempt {
+                Ok((socket, _)) => break socket,
+                Err(tokio_tungstenite::tungstenite::Error::Http(resp)) if is_remote => {
+                    let status = resp.status().as_u16();
+                    let non_retryable_409 = status == 409
+                        && resp
+                            .body()
+                            .as_deref()
+                            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                            .is_some_and(|body| {
+                                body.to_ascii_lowercase()
+                                    .contains("reconciliation required")
+                            });
+                    let retryable = !non_retryable_409 && matches!(status, 409 | 502 | 503 | 504);
+                    if retryable
+                        && http_retries < 2
+                        && tokio::time::Instant::now() + backoff < deadline
+                    {
+                        http_retries += 1;
+                        tokio::time::sleep(backoff).await;
+                        backoff = (backoff * 2).min(Duration::from_secs(5));
+                        continue;
+                    }
+                    let (code, message, can_retry) = match status {
+                        401 | 403 => (
+                            "CLOUD_AUTH_REJECTED",
+                            "云端凭据验证未通过，请检查 Cloud 设置中的地址与令牌。",
+                            false,
+                        ),
+                        404 | 410 => (
+                            "CLOUD_SANDBOX_EXPIRED",
+                            "云端沙箱已过期或不存在，请新建云端会话。",
+                            false,
+                        ),
+                        _ => (
+                            "CLOUD_GATEWAY_UNAVAILABLE",
+                            "云端网关暂时不可用，请稍后重试。",
+                            true,
+                        ),
+                    };
+                    return Err(crate::wire::staged_error(
+                        code,
+                        "cloud_connect",
+                        message,
+                        Some(format!("remote gateway HTTP {status}")),
+                        can_retry,
+                    ));
+                }
+                Err(_err) if is_remote => {
+                    return Err(crate::wire::staged_error(
+                        "CLOUD_GATEWAY_UNAVAILABLE",
+                        "cloud_connect",
+                        "无法连接到云端服务，请检查网络与 Cloud 设置后重试。",
+                        Some("remote gateway TLS or network connection failed".into()),
+                        true,
+                    ));
+                }
+                Err(err) => return Err(err.into()),
             }
-            Err(err) => return Err(err.into()),
-        }
+        };
+        Some(socket)
+    } else {
+        areal_local_service::engine(&service)?;
+        None
     };
     let (outgoing, mut messages) = mpsc::channel::<Value>(MAX_PENDING);
     let session = Rc::new(CoreSession {
@@ -1523,6 +1580,14 @@ async fn connect_authorized(
     let connection = session.clone();
     let driver = tokio::task::spawn_local(async move {
         let _guard = DriverGuard(connection.clone(), Rc::downgrade(&host));
+        let Some(socket) = socket else {
+            let reason = host_tools::drive(host.clone(), connection.clone(), messages).await;
+            connection.invalidate_reason(reason);
+            if connection.swarm.get() {
+                super::swarm::disconnected(&host, &connection);
+            }
+            return;
+        };
         let (mut writer, mut reader) = socket.split();
         let mut callbacks = JoinSet::new();
         // 远端 Cloud 网关在模型长思考期间若无帧往来会主动回收空闲连接，每 30 秒发一次 Ping 保活。
@@ -1573,17 +1638,7 @@ async fn connect_authorized(
                                     };
                                     if connection.outgoing.try_send(response).is_err() { connection.close_reason("callback_outgoing_capacity"); }
                                 });
-                            } else if let Some(id) = value["id"].as_str()
-                                && let Some(reply) = connection.pending.borrow_mut().remove(id) {
-                                    let result = if let Some(error) = value.get("error") { Err(RpcFailure(error.clone()).into()) } else { value.get("result").cloned().map(|value| CoreReply { value, sequence: connection.event_sequence.get() }).ok_or_else(unavailable) };
-                                    let result = result.and_then(|result| {
-                                        if !connection.swarm.get() && let Some(thread) = reply.snapshot_thread.as_deref() {
-                                            connection.accept_snapshot(&host, thread, &result.value, reply.snapshot_lease.as_deref(), reply.workbench_owned)?;
-                                        }
-                                        Ok(result)
-                                    });
-                                    let _ = reply.reply.send(result);
-                                }
+                            } else {deliver_reply(&host,&connection,value);}
                         }
                         Message::Ping(bytes) => if writer.send(Message::Pong(bytes)).await.is_err() { break "socket_pong_error"; },
                         Message::Close(_) => break "core_close_frame",

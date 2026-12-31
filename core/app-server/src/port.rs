@@ -125,7 +125,8 @@ impl EnginePort for InProcess {
         self.desktop("areal/side/start", params).await
     }
     async fn side_create(&self, params: Value) -> Result<Value, RpcError> {
-        self.desktop("areal/side/create", params).await
+        check_side_policy(&self.engine, "areal/side/create", &params).await?;
+        desktop::create_side(&self.engine, "desktop-owner", params, true).await
     }
     async fn close_thread(&self, params: Value) -> Result<Value, RpcError> {
         self.desktop("areal/side/close", params).await
