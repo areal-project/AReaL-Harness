@@ -4665,7 +4665,11 @@ impl Host {
                 // A new stop may target a verified successor. Keep the old
                 // generation's UNKNOWN receipt and never replay its request.
                 let allow_stopped = matches!(intent, PendingIntent::Activate) || drain;
-                if (allow_stopped || record.receipt["method"] == "project.stop")
+                if (allow_stopped
+                    || record
+                        .receipt
+                        .get("method")
+                        .is_none_or(|m| m == "project.stop"))
                     && record.receipt["version"] == VERSION
                     && serde_json::from_value::<StopStrategy>(record.receipt["strategy"].clone())
                         .is_ok()
