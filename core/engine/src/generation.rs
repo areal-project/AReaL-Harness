@@ -348,6 +348,7 @@ impl Engine {
         cell: &Arc<Cell>,
         cancel: &CancellationToken,
         steer: &mut mpsc::Receiver<bool>,
+        schedule_context: Option<String>,
     ) -> anyhow::Result<()> {
         self.initialize_workspace_view(cell, cancel).await?;
         let legacy_checkpoint = {
@@ -676,6 +677,9 @@ impl Engine {
                 let history_tokens = context::estimate_tokens(&messages);
                 // 已发送提示仍与其输出一起保留；未接受的新提示不能先挡住已结算尾轮的压缩边界。
                 let mut live_context = Vec::new();
+                if let Some(data) = &schedule_context {
+                    live_context.push(Message::text("system", data.clone()));
+                }
                 for (_, warning) in &budget_warnings {
                     if latest_runtime_status(&messages, |s| s == warning).is_none() {
                         live_context.push(Message::text("system", warning));
