@@ -218,6 +218,24 @@ def main(argv: list[str] | None = None) -> int:
         if rc != 0:
             return rc
         print("[nsh-typecheck] tsc --noEmit passed")
+        ui_copy_script = nsh_dir / "scripts/check-ui-copy.mjs"
+        ui_copy_test = nsh_dir / "scripts/check-ui-copy.test.mjs"
+        if args.project is None and ui_copy_script.is_file():
+            node_bin = shutil.which("node")
+            if node_bin is None:
+                print("[nsh-typecheck] ERROR: node not found for check-ui-copy", file=sys.stderr)
+                return 1
+            if ui_copy_test.is_file():
+                test_rc = subprocess.run(
+                    [node_bin, "--test", str(ui_copy_test)], cwd=root, check=False
+                ).returncode
+                if test_rc != 0:
+                    return test_rc
+            copy_rc = subprocess.run(
+                [node_bin, str(ui_copy_script), "--root", str(nsh_dir)], cwd=root, check=False
+            ).returncode
+            if copy_rc != 0:
+                return copy_rc
     return 0
 
 

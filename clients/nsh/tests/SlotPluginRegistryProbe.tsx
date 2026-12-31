@@ -269,6 +269,10 @@ const registryManifest = {
   schemaVersion: 1,
   features: {
     ...registry.features,
+    bookmarks: {
+      ...registry.features.bookmarks,
+      enabled: true,
+    },
     notes: {
       id: "notes",
       enabled: true,
@@ -521,6 +525,7 @@ mount(() => (
         <DesktopShell
           adapter={adapter}
           demo={false}
+          enableDevDemoPlugins
           featureRegistryManifest={registryManifest}
           featureModules={featureModules}
           slotObserver={{

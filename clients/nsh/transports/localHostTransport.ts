@@ -907,7 +907,7 @@ export function createOrdinaryHostWsAdapter(
       const hostOwner = ticket.ownerKind;
       const { canSend, canCreate, hostRestartRequired: incompatible } = chatWriteCapabilities(ticket, submit, permitted);
       const guidance = hostOwner === "external_desktop_owner"
-        ? "Desktop app owns this Host. Restart it from that app when idle. NSH will reconnect automatically."
+        ? "Desktop app owns this Host. Restart it from that app when idle. AReaL will reconnect automatically."
         : hostOwner === "managed_service"
           ? "Use the system service manager to upgrade and restart this Host when idle."
           : undefined;

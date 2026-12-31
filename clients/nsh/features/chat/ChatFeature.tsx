@@ -243,6 +243,27 @@ export type ComposerChromeSnapshot = {
   usage?: UsageViewState;
 };
 
+/**
+ * Formats a human-friendly Composer attachment chip label for a picked browser element.
+ * Keeps raw pixel coordinates and untrusted-data security framing strictly inside the model payload.
+ */
+export function formatBrowserElementChipLabel(
+  citation: NonNullable<Attachment["browserCitation"]>,
+): string {
+  let host = "";
+  if (citation.source) {
+    try {
+      const parsed = new URL(citation.source);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        host = parsed.host.replace(/^www\./, "");
+      }
+    } catch {
+      host = "";
+    }
+  }
+  return host ? tr("{0} · Element", host) : tr("Page element");
+}
+
 // commitBatch 对纯后缀只替换最后一轮和最后一个条目。其余状态或任意身份变化仍须通知所有订阅者。
 function sameExcept<T extends object>(a: T, b: T, except: keyof T) {
   const keys = Object.keys(a) as (keyof T)[];
@@ -273,7 +294,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     props.store,
   );
   const composer = new ComposerController(
-    props.initialDraft ?? (props.demo ? tr("Hello from NSH Stage 1") : ""),
+    props.initialDraft ?? (props.demo ? tr("Hello from AReaL Demo") : ""),
   );
   const reading = signal<ReadingSnapshot>(workflow.readSnapshot());
   const snapshot = computed(() => reading(), { equals: props.demo ? undefined : onlyReplyText });
@@ -2501,7 +2522,7 @@ export function ChatFeature(props: ChatFeatureProps) {
       const sizeBytes = png.length / 4 * 3 - (png.endsWith("==") ? 2 : png.endsWith("=") ? 1 : 0);
       const uploaded = await actions.upload({ type:"image", name:"element.png", mimeType:"image/png", chunks, sizeBytes });
       if (!live()) return false;
-      const next = [...attachments(), { ...uploaded, name:tr("⌖ Untrusted element · {0}", browserCitation.rect), browserCitation }];
+      const next = [...attachments(), { ...uploaded, name: formatBrowserElementChipLabel(browserCitation), browserCitation }];
       if (!props.store?.mutateDraft) { saveFiles(next); return true; }
       await commitDraftMutation({kind:"set_attachments",attachments:next,current},composer.snapshot().draft);
       return !disposed && current();
@@ -2511,7 +2532,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         return false;
       if (fileCount() >= MAX_ATTACHMENTS) throw Error(tr("Select up to 16 files"));
       saveFiles([...attachments(), {
-        type: "image", name: tr("⌖ Untrusted element · {0}", browserCitation.rect),
+        type: "image", name: formatBrowserElementChipLabel(browserCitation),
         mimeType: "image/png", url, browserCitation,
       }]);
       return true;

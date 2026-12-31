@@ -1020,6 +1020,6 @@ test("A partial Host keeps independent controls on a mixed page available", () =
   expect(caps.readOnly).toBe(false);
   expect(caps.missingMethod("feedback.command")).toBe(false);
   expect(caps.missingMethod("trajectory.command")).toBe(true);
-  expect(olderHostMessage("zh-CN", "Desktop app owns this Host. Restart it from that app when idle. NSH will reconnect automatically."))
+  expect(olderHostMessage("zh-CN", "Desktop app owns this Host. Restart it from that app when idle. AReaL will reconnect automatically."))
     .toContain("通过原桌面应用重启服务");
 });

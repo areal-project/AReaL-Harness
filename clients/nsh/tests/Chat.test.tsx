@@ -7,6 +7,8 @@ import { expect, open, test } from "nsh/test";
 import { SessionBridge } from "areal-nsh-native";
 import { createDeterministicTestAdapter, createOrdinaryHostWsAdapter } from "../transports/localHostTransport";
 import { ExistingThreadWorkflow } from "../features/chat/workflows";
+import { formatBrowserElementChipLabel } from "../features/chat/ChatFeature";
+import { uiLocale } from "../shared/i18n";
 import { Rows } from "../features/chat/rows";
 import { sessionActions } from "../features/chat/actions";
 import type { ReadingSnapshot } from "../features/chat/types";
@@ -976,13 +978,53 @@ test("capability drift rejects before admission and refreshes the same live chat
   }
 });
 
-test("demo user message echoes the submitted browser citation", async () => {
+test("demo user message echoes the submitted browser citation while Composer chip uses clean copy", async () => {
   const app = await open("./ChatDemoCitationProbe.tsx", { platform: "macos" });
   await app.waitFor("id:chat.turn/turn-0/item-0");
   await app.type("id:composer.input", "Inspect this");
   await app.press("id:cite");
+  // Composer chip must show clean human copy without Untrusted element jargon or raw coordinates.
+  await app.waitUntil(() => app.texts().some((text) => text.includes("Page element")));
+  expect(app.texts().some((text) => text.includes("Untrusted element"))).toBe(false);
+  expect(app.texts().some((text) => text.includes("0,0 1×1"))).toBe(false);
   await app.press("id:composer.send");
   const user = "id:chat.turn/demo-sent-1/demo-sent-1-u";
   await app.waitFor(user);
+  // Internal model prompt payload still preserves untrusted browser element framing.
   expect(app.texts(user).join("")).toContain("Untrusted browser element");
+});
+
+test("formatBrowserElementChipLabel renders clean human copy without Untrusted element or pixel coordinates", () => {
+  const prevLocale = uiLocale();
+  try {
+    uiLocale.set("en");
+    expect(
+      formatBrowserElementChipLabel({
+        source: "https://www.google.com/search?q=secret",
+        rect: "94,78 272×134",
+        snippet: "<input>",
+      }),
+    ).toBe("google.com · Element");
+    expect(
+      formatBrowserElementChipLabel({
+        source: "http://localhost:5173/dashboard",
+        rect: "0,78 460×156",
+      }),
+    ).toBe("localhost:5173 · Element");
+    expect(formatBrowserElementChipLabel({ rect: "0,0 10×10" })).toBe("Page element");
+    expect(
+      formatBrowserElementChipLabel({ source: "javascript:alert(1)", rect: "1,2 3×4" }),
+    ).toBe("Page element");
+
+    uiLocale.set("zh-CN");
+    expect(
+      formatBrowserElementChipLabel({
+        source: "https://www.google.com/",
+        rect: "94,78 272×134",
+      }),
+    ).toBe("google.com · 页面元素");
+    expect(formatBrowserElementChipLabel({ rect: "0,0 10×10" })).toBe("页面元素");
+  } finally {
+    uiLocale.set(prevLocale);
+  }
 });
