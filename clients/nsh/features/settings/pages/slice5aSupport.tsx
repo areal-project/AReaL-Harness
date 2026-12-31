@@ -303,7 +303,7 @@ export function ControllerOperationBar(props: {
                   <Button
                     testID={`${props.testIDPrefix}.checkReceipt`}
                     variant="outline"
-                    size="xs"
+                    size="sm"
                     disabled={checking()}
                     onPress={() => void handleCheck()}
                   >
@@ -313,7 +313,7 @@ export function ControllerOperationBar(props: {
                 <Button
                   testID={`${props.testIDPrefix}.abandon`}
                   variant="destructive"
-                  size="xs"
+                  size="sm"
                   disabled={checking()}
                   onPress={handleAbandon}
                 >

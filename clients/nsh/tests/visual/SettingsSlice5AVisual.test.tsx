@@ -55,7 +55,9 @@ for (const theme of ["light", "dark"] as const) {
 
       await app.waitFor("id:native.settings.shell");
       await app.waitFor(group.waitId);
-      expect(app.count("id:settings.nav.diagnostics")).toBe(0);
+      const isSecondaryGroup =
+        group.name === "settings-trajectory" || group.name === "settings-mobile-diag";
+      expect(app.count("id:settings.nav.diagnostics")).toBe(isSecondaryGroup ? 1 : 0);
       expect(app.count("id:settings.shell.nav.title")).toBe(1);
       await app.screenshot(`${OUT}/${group.name}-${theme}.png`);
     });

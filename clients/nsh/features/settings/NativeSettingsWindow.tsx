@@ -52,6 +52,7 @@ import type { ScopedAppearancePreference } from "./settingsController";
 import type { SettingsContext, SettingsStorage, SettingsTransport } from "./controls";
 import {
   NATIVE_SETTINGS_PAGE_IDS,
+  SECONDARY_SETTINGS_PAGE_IDS,
   SETTINGS_NAV_GROUPS,
   settingsCopy,
   olderHostMessage,
@@ -100,12 +101,7 @@ export const NATIVE_SETTINGS_WINDOW_MIN_SIZE = { width: 780, height: 560 } as co
 const NAV_RAIL_WIDTH = SETTINGS_NAV_WIDTH;
 const READING_MAX_WIDTH = SETTINGS_CONTENT_MAX_WIDTH;
 const SUBTITLE_PAGES = new Set<SettingsPageId>(["browser", "worktree", "hooks", "mobile"]);
-const SECONDARY_SETTINGS_PAGE_IDS = new Set<SettingsPageId>([
-  "cloud",
-  "trajectory",
-  "mobile",
-  "diagnostics",
-]);
+const SECONDARY_SETTINGS_PAGE_SET = new Set<SettingsPageId>(SECONDARY_SETTINGS_PAGE_IDS);
 
 function navIconMotionFor(navId: string): NavIconMotion {
   switch (navId) {
@@ -508,13 +504,13 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
                   ? [...SETTINGS_NAV_GROUPS, { id: "system" as const, pages: [] as const }]
                   : SETTINGS_NAV_GROUPS;
 
-                const secondaryPages = navGroups
-                  .flatMap((g) => g.pages)
-                  .filter((p) => SECONDARY_SETTINGS_PAGE_IDS.has(p));
+                const secondaryPages = NATIVE_SETTINGS_PAGE_IDS.filter((p) =>
+                  SECONDARY_SETTINGS_PAGE_SET.has(p),
+                );
                 const matchingSecondary = secondaryPages.filter(matchesPage);
                 const activeIsSecondary =
                   !activePage().startsWith("plugin:") &&
-                  SECONDARY_SETTINGS_PAGE_IDS.has(activePage() as SettingsPageId) &&
+                  SECONDARY_SETTINGS_PAGE_SET.has(activePage() as SettingsPageId) &&
                   secondaryPages.includes(activePage() as SettingsPageId);
                 const showMore =
                   moreExpanded() ||
@@ -524,7 +520,7 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
                 const primarySections = navGroups
                   .map((group) => {
                     const visiblePages = group.pages.filter(
-                      (p) => !SECONDARY_SETTINGS_PAGE_IDS.has(p) && matchesPage(p),
+                      (p) => !SECONDARY_SETTINGS_PAGE_SET.has(p) && matchesPage(p),
                     );
                     const visiblePlugins = pluginList.filter(
                       (s) => s.group === group.id && matchesPlugin(s),
@@ -544,9 +540,7 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
                           {copy().navGroups[group.id]}
                         </Text>
                         {visiblePages.map((pageId) => {
-                          const selected =
-                            activePage() === pageId ||
-                            (activePage() === "diagnostics" && pageId === "general");
+                          const selected = activePage() === pageId;
                           const iconEntry = SETTINGS_PAGE_ICONS[pageId];
                           return (
                             <SidebarNavItemButton
@@ -721,7 +715,7 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
                     <SettingsNotice testID="settings.olderHost" tone="info" message={olderHostMessage(locale(), props.onRestartHostWhenIdle ? undefined :
                         props.host.authority?.()?.capabilities.restartGuidance)}
                       action={props.onRestartHostWhenIdle ? (
-                        <Button size="xs" variant="outline" onPress={props.onRestartHostWhenIdle}>
+                        <Button size="sm" variant="outline" onPress={props.onRestartHostWhenIdle}>
                           {tr("Restart Host if idle")}
                         </Button>
                       ) : undefined}
