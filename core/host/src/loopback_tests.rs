@@ -2351,16 +2351,21 @@ async fn check_workspace_media() {
     .unwrap();
     let creation = uuid::Uuid::new_v4().to_string();
     storage::private_dir(&home.join("worktree-requests")).unwrap();
-    let state = |state: &str| {
-        storage::write(&home.join("worktree-requests").join(format!("{creation}.json")),&json!({"requestId":creation,"projectId":alias,"executionProjectId":child,"threadId":"t","state":state})).unwrap()
-    };
+    storage::write(
+        &home.join("worktree-requests").join(format!("{creation}.json")),
+        &json!({"requestId":creation,"projectId":alias,"executionProjectId":child,"threadId":"t","state":"binding"}),
+    )
+    .unwrap();
     std::fs::write(tree.join("sample.pdf"), b"%PDF-1.4 checkout").unwrap();
     let selected = || {
         http.post(&url).header("origin",ELECTRON_ORIGIN).bearer_auth(ticket()).json(&json!({"projectId":alias,"threadId":"t","operation":"readPdf","path":"sample.pdf"}))
     };
-    state("binding");
     assert_eq!(selected().send().await.unwrap().status(), 403);
-    state("ready");
+    let mut operation =
+        super::super::worktree_catalog::record(&fixture.host.home, &home, &creation, &alias)
+            .unwrap();
+    operation["state"] = json!("ready");
+    super::super::worktree_catalog::persist(&fixture.host.home, &home, &mut operation).unwrap();
     assert_eq!(
         selected().send().await.unwrap().text().await.unwrap(),
         "%PDF-1.4 checkout"

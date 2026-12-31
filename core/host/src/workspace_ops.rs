@@ -15,7 +15,7 @@ use std::{
     path::{Component, Path, PathBuf},
     process::Stdio,
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 use tokio::{
@@ -58,19 +58,13 @@ const SCOPE_FIELDS: &[&str] = &[
 
 #[derive(Default)]
 pub(super) struct WorkspaceOps {
-    busy_repos: RefCell<BTreeSet<PathBuf>>,
+    busy_repos: RefCell<BTreeMap<PathBuf, Weak<TreeClaim>>>,
     file_save_commit: Arc<Mutex<()>>,
 }
 
-pub(super) struct BusyRepoGuard<'a> {
-    repos: &'a RefCell<BTreeSet<PathBuf>>,
-    path: PathBuf,
-}
-
-impl Drop for BusyRepoGuard<'_> {
-    fn drop(&mut self) {
-        self.repos.borrow_mut().remove(&self.path);
-    }
+pub(super) enum TreeClaim {
+    Exclusive,
+    Save,
 }
 
 struct TempFileGuard(Option<PathBuf>);
@@ -228,15 +222,30 @@ fn validate_request(request: &Value) -> Result<&str> {
 }
 
 impl WorkspaceOps {
-    pub(super) fn claim_tree(&self, path: &Path) -> Result<BusyRepoGuard<'_>> {
+    pub(super) fn claim_tree(&self, path: &Path) -> Result<Arc<TreeClaim>> {
+        self.claim(path, TreeClaim::Exclusive)
+    }
+
+    fn claim(&self, path: &Path, mode: TreeClaim) -> Result<Arc<TreeClaim>> {
+        let key = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        let mut repos = self.busy_repos.borrow_mut();
+        repos.retain(|_, claim| claim.strong_count() != 0);
+        // 同一工作区内并发保存沿用 save_text 的版本复核，最后一个保存完成后才允许删除或 Git 写入。
+        if matches!(mode, TreeClaim::Save)
+            && let Some(active) = repos.get(&key).and_then(Weak::upgrade)
+            && matches!(*active, TreeClaim::Save)
+        {
+            return Ok(active);
+        }
         ensure!(
-            self.busy_repos.borrow_mut().insert(path.to_owned()),
+            !repos
+                .keys()
+                .any(|busy| busy.starts_with(&key) || key.starts_with(busy)),
             "worktree busy"
         );
-        Ok(BusyRepoGuard {
-            repos: &self.busy_repos,
-            path: path.to_owned(),
-        })
+        let claim = Arc::new(mode);
+        repos.insert(key, Arc::downgrade(&claim));
+        Ok(claim)
     }
 
     pub(super) async fn execute(
@@ -314,10 +323,13 @@ impl WorkspaceOps {
                 let text = required_str(request, "text")?.to_owned();
                 let rev = required_str(request, "revision")?.to_owned();
                 let ws = scope.workspace.clone();
-                let _busy = self.claim_tree(&ws)?;
+                let busy = self.claim(&ws, TreeClaim::Save)?;
                 let commit = self.file_save_commit.clone();
-                tokio::task::spawn_blocking(move || save_text(&ws, &rel, &text, &rev, &commit))
-                    .await?
+                tokio::task::spawn_blocking(move || {
+                    let _busy = busy;
+                    save_text(&ws, &rel, &text, &rev, &commit)
+                })
+                .await?
             }
             "status" => file_status(&scope.workspace).await,
             "info" => workspace_info(&scope.workspace, &host.home, &scope.home).await,
@@ -383,13 +395,7 @@ impl WorkspaceOps {
             .await?
             .map_err(|e| cmd_err(format!("Git 仓库不可用：{e}")))?;
 
-        if !self.busy_repos.borrow_mut().insert(top.clone()) {
-            return Err(cmd_err("当前仓库正在执行 Git 操作，请稍后刷新"));
-        }
-        let _busy = BusyRepoGuard {
-            repos: &self.busy_repos,
-            path: top.clone(),
-        };
+        let _busy = self.claim_tree(&top)?;
 
         let state = git_state(&top, root, home).await?;
         let expected_token = required_str(request, "token")?;
@@ -3493,6 +3499,49 @@ mod tests {
             .await
             .unwrap();
         (server, close)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn subdirectory_save_and_worktree_root_exclude_each_other() {
+        Box::pin(tokio::task::LocalSet::new().run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let top = root.path().canonicalize().unwrap();
+            git_sync(&top, &["init", "-q"]);
+            let (host, source, alias, workspace) = test_host(&top);
+            let ops = &host.gateway.workbench.workspace_ops;
+            let (server, close_core) = start_mock_core(&host, &workspace, json!([])).await;
+            let file = workspace.join("file.txt");
+            std::fs::write(&file, "original").unwrap();
+            let save = json!({"projectId":alias,"threadId":"thread-1","operation":"save",
+                    "path":"file.txt","text":"changed","revision":sha256_hex(b"original")});
+            let save_file = || ops.execute(&host, &source, &save);
+            let root_guard = ops.claim_tree(&top).unwrap();
+            let error = save_file().await.unwrap_err();
+            assert_eq!(error.to_string(), "worktree busy");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+            drop(root_guard);
+            assert_eq!(save_file().await.unwrap()["saved"], true);
+
+            let link = top.join("alias");
+            std::os::unix::fs::symlink(&workspace, &link).unwrap();
+            let first = ops.claim(&link, TreeClaim::Save).unwrap();
+            let last = ops.claim(&workspace, TreeClaim::Save).unwrap();
+            drop(first);
+            assert!(ops.claim_tree(&workspace).is_err());
+            assert!(ops.claim_tree(&top).is_err());
+            let stage = json!({"operation":"gitStage","token":"stale"});
+            let error = ops
+                .git_change(&workspace, &host.home, &top, &stage)
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), "worktree busy");
+            assert!(ops.claim_tree(&top.join("project-other")).is_ok());
+            drop(last);
+            assert!(ops.claim_tree(&top).is_ok());
+            close_core();
+            server.abort();
+        }))
+        .await;
     }
 
     #[tokio::test(flavor = "current_thread")]

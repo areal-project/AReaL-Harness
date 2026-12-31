@@ -389,6 +389,8 @@
         "core/host/src/scoped_surface*.rs",
         "core/host/src/workspace_*.rs",
         "core/host/src/worktree_catalog.rs",
+        "core/host/src/worktree_catalog/db.rs",
+        "core/host/src/worktree_catalog/lifecycle.rs",
         "core/host/src/schedule*.rs",
         "core/host/src/schedule_store/*.rs",
         "core/host/src/task_catalog.rs",

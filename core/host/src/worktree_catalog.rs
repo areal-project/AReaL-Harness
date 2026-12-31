@@ -1031,6 +1031,7 @@ async fn run_command(host: &Rc<Host>, source: &str, mut params: Value) -> Result
         }
 
         "worktreeDelete" => {
+            const UNCONFIRMED_DELETION: &str = "SUBMISSION_UNKNOWN";
             let creation = required(&params, "worktreeRequestId")?.to_owned();
             let mut value = existing(&creation)?;
             if value["deleted"] == true {
@@ -1235,7 +1236,12 @@ async fn run_command(host: &Rc<Host>, source: &str, mut params: Value) -> Result
                     params,
                 )
                 .await?;
-                ensure!(observed["deleted"]==true && observed["deletion"]["requestId"]==id && observed["deletion"]["status"]=="succeeded","SUBMISSION_UNKNOWN");
+                ensure!(
+                    observed["deleted"] == true
+                        && observed["deletion"]["requestId"] == id
+                        && observed["deletion"]["status"] == "succeeded",
+                    UNCONFIRMED_DELETION
+                );
                 dispatched = false;
                 for key in ["deleted", "deletedAt"] {
                     if let Some(field) = observed.get(key) {
@@ -1258,7 +1264,7 @@ async fn run_command(host: &Rc<Host>, source: &str, mut params: Value) -> Result
                     || value["deletion"]["stopReceipt"]
                         .get("phase")
                         .is_some_and(|state| state != "completed")
-                    || error.to_string().contains("SUBMISSION_UNKNOWN");
+                    || error.to_string().contains(UNCONFIRMED_DELETION);
                 value["deletion"]["status"] = json!(if uncertain { "unknown" } else { "blocked" });
                 value["deletion"]["blockers"] = json!([error.to_string()]);
             }

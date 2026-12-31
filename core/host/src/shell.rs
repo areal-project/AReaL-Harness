@@ -93,6 +93,8 @@ pub(crate) struct ShellProject {
     pub logical_project_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeDisplay>,
+    #[serde(skip)]
+    pub(crate) worktree_removed: bool,
     pub projectless: bool,
     pub workspace: PathBuf,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -383,6 +385,7 @@ fn snapshot_with_isolation(
                     alias: None,
                     logical_project_id: None,
                     worktree: None,
+                    worktree_removed: false,
                     projectless: false,
                     workspace: status.registration.workspace.clone(),
                     workspace_available: None,
@@ -551,11 +554,12 @@ fn apply_navigation_source(
         project.logical_project_id = binding.logical_project_id.clone();
         project.projectless = binding.projectless;
         project.worktree = displays.remove(&binding.project_id).flatten();
+        project.worktree_removed = archived.contains(&binding.project_id);
         let cached = library
             .projects
             .get(&binding.alias)
             .and_then(|metadata| metadata.navigation_summaries.clone());
-        project.summaries = if let Some(mut items) = cached {
+        let summaries = if let Some(mut items) = cached {
             validate_summaries(&items)?;
             // 磁盘缓存只保留导航元数据，不把历史瞬时运行态当成离线项目正在执行。
             for item in &mut items {
@@ -583,16 +587,7 @@ fn apply_navigation_source(
                 .collect();
             Summaries::Unknown { items }
         };
-        if archived.contains(&binding.project_id) {
-            let items = match &mut project.summaries {
-                Summaries::Cached { items }
-                | Summaries::Unknown { items }
-                | Summaries::Fresh { items } => items,
-            };
-            for item in items {
-                item.desktop.archived = true;
-            }
-        }
+        project.set_summaries(summaries);
     }
     Ok(SourceNavigation {
         provider_revision: None,
@@ -627,6 +622,23 @@ fn apply_navigation_source(
     })
 }
 
+impl ShellProject {
+    fn set_summaries(&mut self, mut summaries: Summaries) {
+        if self.worktree_removed {
+            let items = match &mut summaries {
+                Summaries::Cached { items }
+                | Summaries::Unknown { items }
+                | Summaries::Fresh { items } => items,
+            };
+            for item in items {
+                item.desktop.archived = true;
+                item.activity = None;
+            }
+        }
+        self.summaries = summaries;
+    }
+}
+
 pub(crate) fn apply_observation(
     project: &mut ShellProject,
     generation: &str,
@@ -638,7 +650,7 @@ pub(crate) fn apply_observation(
         "shell observation generation changed"
     );
     let items = decode_summaries(summaries)?;
-    project.summaries = Summaries::Fresh { items };
+    project.set_summaries(Summaries::Fresh { items });
     project.attention = attention_count
         .map(|count| Attention::Fresh { count })
         .unwrap_or(Attention::Unknown);
@@ -649,9 +661,9 @@ pub(crate) fn apply_cached_observation(
     project: &mut ShellProject,
     summaries: Vec<Value>,
 ) -> Result<()> {
-    project.summaries = Summaries::Cached {
+    project.set_summaries(Summaries::Cached {
         items: decode_summaries(summaries)?,
-    };
+    });
     project.attention = Attention::Unknown;
     Ok(())
 }
