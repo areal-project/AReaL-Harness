@@ -183,6 +183,13 @@ def _create_worktree_fixture(
     shutil.copy2(ROOT / "scripts/local-cargo.py", worktree_root / "scripts/local-cargo.py")
     shutil.copy2(ROOT / "scripts/desktop-schemas.py", worktree_root / "scripts/desktop-schemas.py")
 
+    # Minimal schemas dir for ext/areal-nsh-native include_str! vector tracking
+    schemas_dir = worktree_root / "schemas"
+    schemas_dir.mkdir(parents=True, exist_ok=True)
+    (schemas_dir / "client-state-contract-vectors.json").write_text(
+        '{"version": 1}\n', encoding="utf-8"
+    )
+
     return {
         "worktree": worktree_root,
         "nsh_root": nsh_root,
@@ -402,6 +409,59 @@ if sub in ("build", "rustc"):
     if after_sig:
         pathlib.Path(after_sig).write_text("written\\n", encoding="utf-8")
     wait_for_file(os.environ.get("TEST_CARGO_AFTER_WRITE_WAIT", ""))
+elif sub == "check":
+    if os.environ.get("TEST_CARGO_CHECK_FAIL") == "1":
+        print("simulated rustc check failure", file=sys.stderr)
+        raise SystemExit(101)
+    raise SystemExit(0)
+elif sub == "test":
+    manifest = pathlib.Path(opt("--manifest-path"))
+    target_dir = pathlib.Path(os.environ["CARGO_TARGET_DIR"])
+    out_dir = target_dir / "debug" / "deps"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    exe = out_dir / "areal_nsh_native-testbin"
+    run_log = os.environ.get("TEST_EXT_RUN_LOG", "")
+    fail_flag = os.environ.get("TEST_EXT_BIN_FAIL", "0")
+    ext_src = manifest.parent / "src/lib.rs"
+    src_hash = hashlib.sha256(ext_src.read_bytes()).hexdigest()[:12]
+    body = (
+        f"#!{{sys.executable}}\\n"
+        "import os, pathlib, sys\\n"
+        f"src_hash = {{src_hash!r}}\\n"
+        "log_path = os.environ.get('TEST_EXT_RUN_LOG', '')\\n"
+        "if log_path:\\n"
+        "    with open(log_path, 'a', encoding='utf-8') as fh:\\n"
+        "        fh.write(f'ran src={{src_hash}} cwd={{os.getcwd()}}' + chr(10))\\n"
+        "if os.environ.get('TEST_EXT_BIN_FAIL') == '1':\\n"
+        "    raise SystemExit(42)\\n"
+        "print(f'ok src={{src_hash}}')\\n"
+    )
+    exe.write_text(body, encoding="utf-8")
+    exe.chmod(0o755)
+    if "--no-run" in args:
+        msg = {{
+            "reason": "compiler-artifact",
+            "package_id": f"path+file://{{manifest.parent}}#areal-nsh-native@0.1.0",
+            "manifest_path": str(manifest),
+            "target": {{
+                "kind": ["lib"],
+                "crate_types": ["lib"],
+                "name": "areal-nsh-native",
+                "src_path": str(ext_src),
+                "edition": "2024",
+            }},
+            "profile": {{"opt_level": "0", "debuginfo": 2, "test": True}},
+            "features": [],
+            "filenames": [str(exe)],
+            "executable": str(exe),
+            "fresh": False,
+        }}
+        print(json.dumps(msg))
+        print(json.dumps({{"reason": "build-finished", "success": True}}))
+        sys.stdout.flush()
+    else:
+        import subprocess as _sp
+        raise SystemExit(_sp.run([str(exe)]).returncode)
 """,
         )
 
@@ -736,23 +796,33 @@ if sub in ("build", "rustc"):
             self.assertTrue(sig_written.exists(), "Key B cargo never reached post-write pause")
 
             # 3) While Key B is paused before publication, run Key A (a cache HIT) targeting the
-            #    exact same destination path. Key A MUST NOT overwrite Key B's binary before B
-            #    captures & publishes it.
+            #    exact same destination path. Key A MUST complete immediately WITHOUT blocking on
+            #    Key B's cold build, AND Key B MUST detect the concurrent overwrite and perform a
+            #    fail-closed warm relink so Key B's cache entry is NEVER poisoned by Key A!
+            hit_started = time.monotonic()
             fut_a = pool.submit(
                 self._run_nsh_cargo,
                 self.wt_a,
                 package=pkg,
                 env_extra={"RUSTFLAGS": "-Cdebug-assertions=yes", "TEST_BUILD_NONCE": "keyA-hit"},
             )
-            time.sleep(0.2)
+            res_a2 = fut_a.result(timeout=5)
+            hit_elapsed = time.monotonic() - hit_started
+            self.assertLess(
+                hit_elapsed,
+                3.0,
+                f"Key A cache hit blocked on Key B cold build ({hit_elapsed:.2f}s)",
+            )
+            # Only release Key B AFTER Key A has already finished!
             go_resume.write_text("go\n", encoding="utf-8")
-
             res_b1 = fut_b.result(timeout=20)
-            res_a2 = fut_a.result(timeout=20)
 
         self.assertEqual(res_b1.returncode, 0, res_b1.stderr)
         self.assertEqual(res_a2.returncode, 0, res_a2.stderr)
-        self.assertEqual(len(self._cargo_calls()), 2, "Key A second run must still be a cache hit")
+        # Key A's second run was a pure cache hit (0 cargo calls); Key B ran 1 initial build +
+        # 1 fail-closed warm relink after detecting Key A wrote to the shared destination path.
+        calls_after = self._cargo_calls()
+        self.assertEqual(len(calls_after), 3, f"expected 1(A)+1(B)+1(B relink), got {calls_after}")
 
         # 4) Subsequent Key B hit MUST materialize Key B's own binary (NOT Key A's)!
         res_b2 = self._run_nsh_cargo(
@@ -761,7 +831,7 @@ if sub in ("build", "rustc"):
             env_extra={"RUSTFLAGS": "-Cdebug-assertions=no", "TEST_BUILD_NONCE": "keyB-hit"},
         )
         self.assertEqual(res_b2.returncode, 0, res_b2.stderr)
-        self.assertEqual(len(self._cargo_calls()), 2, "Key B second run must be a cache hit")
+        self.assertEqual(len(self._cargo_calls()), 3, "Key B second run must be a cache hit")
         b_out = self._run_built_exe(exe_path)
         self.assertIn("nonce=keyB", b_out, f"Key B cache entry was poisoned by Key A: {b_out}")
         self.assertIn("rf=-Cdebug-assertions=no", b_out)
@@ -811,22 +881,21 @@ if sub in ("build", "rustc"):
                 time.sleep(0.02)
             self.assertTrue(sig_written.exists(), "Key B cargo never reached post-write pause")
 
-            # 3) Concurrent Key A hit from cache A MUST serialize on the target-dir lock.
+            # 3) Concurrent Key A hit from cache A MUST complete immediately without HOL blocking
+            #    on Key B's compile, AND Key B MUST detect the cross-root write via target-dir state.
             fut_a = pool.submit(
                 self._run_nsh_cargo,
                 self.wt_a,
                 package=pkg,
                 env_extra={"RUSTFLAGS": "-Cdebug-assertions=yes", "TEST_BUILD_NONCE": "keyA-hit"},
             )
-            time.sleep(0.2)
+            res_a2 = fut_a.result(timeout=5)
             go_resume.write_text("go\n", encoding="utf-8")
-
             res_b1 = fut_b.result(timeout=20)
-            res_a2 = fut_a.result(timeout=20)
 
         self.assertEqual(res_b1.returncode, 0, res_b1.stderr)
         self.assertEqual(res_a2.returncode, 0, res_a2.stderr)
-        self.assertEqual(len(self._cargo_calls()), 2)
+        self.assertEqual(len(self._cargo_calls()), 3)
 
         # 4) Subsequent Key B hit from cache B MUST materialize Key B (zero cross-key poisoning).
         res_b2 = self._run_nsh_cargo(
@@ -839,7 +908,7 @@ if sub in ("build", "rustc"):
             },
         )
         self.assertEqual(res_b2.returncode, 0, res_b2.stderr)
-        self.assertEqual(len(self._cargo_calls()), 2)
+        self.assertEqual(len(self._cargo_calls()), 3)
         b_out = self._run_built_exe(exe_path)
         self.assertIn("nonce=keyB", b_out, f"Key B cache entry was poisoned across roots: {b_out}")
         self.assertIn("rf=-Cdebug-assertions=no", b_out)
@@ -2000,6 +2069,516 @@ raise SystemExit(0)
                 holder.stdout.close()
             if holder.stderr:
                 holder.stderr.close()
+
+    def test_git_archive_temp_dir_and_env_invariance_hit_worktree_cache(self):
+        """Item 245(1a): identical-Rust git-archive non-git temp dir, different CARGO_BUILD_JOBS,
+        temp AREAL_*_HOME, different umask modes, and external crate tests/ with CARGO_MANIFEST_DIR
+        must produce the EXACT same digest and hit cache with 0 cargo calls."""
+        pkg = "nsh-app-areal-nsh-native-e9ecc04b-describe"
+        primary_root = self.tmp / "git-primary-arch"
+        archive_root = self.tmp / "pr702-review.6fvAfl"
+        primary_root.mkdir()
+        git_env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "test@example.com",
+        }
+        subprocess.run(
+            ["git", "init", "-b", "main"],
+            cwd=primary_root,
+            env=git_env,
+            check=True,
+            capture_output=True,
+        )
+        (primary_root / ".gitkeep").write_text("init\n", encoding="utf-8")
+        subprocess.run(["git", "add", ".gitkeep"], cwd=primary_root, env=git_env, check=True)
+        subprocess.run(
+            ["git", "commit", "-m", "init"],
+            cwd=primary_root,
+            env=git_env,
+            check=True,
+            capture_output=True,
+        )
+        linked_root = self.tmp / "git-linked-arch"
+        subprocess.run(
+            ["git", "worktree", "add", "-b", "wt-arch", str(linked_root)],
+            cwd=primary_root,
+            env=git_env,
+            check=True,
+            capture_output=True,
+        )
+        wt_git = _create_worktree_fixture(
+            linked_root, platform_source=self.platform_source, fake_bin=self.bin_dir
+        )
+        wt_archive = _create_worktree_fixture(
+            archive_root, platform_source=self.platform_source, fake_bin=self.bin_dir
+        )
+        # Confirm archive_root has NO .git directory/file (true git-archive temp dir).
+        self.assertFalse((archive_root / ".git").exists())
+
+        # Simulate umask 0002 vs 0022 difference (0664 vs 0644) on Rust source file.
+        os.chmod(wt_archive["ext"] / "src/lib.rs", 0o664)
+        os.chmod(wt_git["ext"] / "src/lib.rs", 0o644)
+
+        # Simulate nsh-longbridge in two distinct NSH_HOME trees, including tests/*.rs containing
+        # CARGO_MANIFEST_DIR and nested embed/Cargo.toml + embed/build.rs (not compiled as [lib]).
+        nsh_home_a = self.tmp / "arch-nsh-home-bins/0.11.1"
+        nsh_home_b = self.tmp / "arch-nsh-home-dot-nsh"
+        for nh in (nsh_home_a, nsh_home_b):
+            lb = nh / "nshms/github.com/longbridge/nsh-longbridge/dd2ea6f53091"
+            (lb / "src").mkdir(parents=True)
+            (lb / "tests").mkdir(parents=True)
+            (lb / "embed/src").mkdir(parents=True)
+            (lb / "Cargo.toml").write_text(
+                '[package]\nname = "nsh-longbridge"\nversion = "0.1.0"\n', encoding="utf-8"
+            )
+            (lb / "src/lib.rs").write_text("pub fn lb() {}\n", encoding="utf-8")
+            (lb / "tests/tooltip.rs").write_text(
+                'fn t() { let _ = env!("CARGO_MANIFEST_DIR"); let _ = include_str!("../Cargo.toml"); }\n',
+                encoding="utf-8",
+            )
+            (lb / "embed/Cargo.toml").write_text(
+                '[package]\nname = "embed"\nversion = "0.1.0"\nbuild = "build.rs"\n',
+                encoding="utf-8",
+            )
+            (lb / "embed/build.rs").write_text("fn main() {}\n", encoding="utf-8")
+            (lb / "embed/src/lib.rs").write_text("pub fn e() {}\n", encoding="utf-8")
+
+        for wt, nh in ((wt_git, nsh_home_a), (wt_archive, nsh_home_b)):
+            lb_manifest = wt["ws"] / "app-crates/nsh-longbridge/Cargo.toml"
+            lb_manifest.parent.mkdir(parents=True, exist_ok=True)
+            lb_dir = nh / "nshms/github.com/longbridge/nsh-longbridge/dd2ea6f53091"
+            lb_manifest.write_text(
+                textwrap.dedent(
+                    f"""\
+                    # Generated by nsh from {lb_dir / "Cargo.toml"}: do not edit.
+                    [package]
+                    name = "nsh-longbridge"
+                    version = "0.1.0"
+                    [lib]
+                    name = "nsh_longbridge"
+                    path = "{lb_dir / "src/lib.rs"}"
+                    """
+                ),
+                encoding="utf-8",
+            )
+            ws_toml = wt["ws"] / "Cargo.toml"
+            ws_toml.write_text(
+                ws_toml.read_text(encoding="utf-8")
+                + f'nsh-longbridge = {{ path = "{lb_manifest.parent}" }}\n',
+                encoding="utf-8",
+            )
+            desc_toml = wt["ws"] / "describe/Cargo.toml"
+            desc_toml.write_text(
+                desc_toml.read_text(encoding="utf-8")
+                + f'app_nsh_longbridge = {{ package = "nsh-longbridge", path = "{lb_manifest.parent}" }}\n',
+                encoding="utf-8",
+            )
+
+        linker_primary = _write_executable(
+            primary_root / ".agents/scripts/local-linker-wrapper.sh",
+            '#!/bin/sh\nexec /usr/bin/cc "$@"\n',
+        )
+        linker_linked = _write_executable(
+            linked_root / ".agents/scripts/local-linker-wrapper.sh",
+            '#!/bin/sh\nexec /usr/bin/cc "$@"\n',
+        )
+
+        # 1) Warm cache from linked git worktree
+        res_git = self._run_nsh_cargo(
+            wt_git,
+            package=pkg,
+            env_extra={
+                "NSH_HOME": str(nsh_home_a),
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_linked),
+                "CARGO_PROFILE_DEV_STRIP": "none",
+                "CARGO_BUILD_JOBS": "8",
+                "AREAL_CORE_HOME": str(self.tmp / "home-a"),
+                "AREAL_HARNESS_HOME": str(self.tmp / "harness-a"),
+            },
+        )
+        self.assertEqual(res_git.returncode, 0, res_git.stderr)
+        self.assertEqual(len(self._cargo_calls()), 1)
+        self.assertEqual(self._cargo_calls()[-1]["linker"], str(linker_primary.resolve()))
+
+        # 2) Run from non-git git-archive temp dir with different CARGO_BUILD_JOBS, different
+        #    AREAL_*_HOME, different NSH_HOME, and either primary OR linked linker path -> MUST HIT!
+        for linker_path in (linker_primary, linker_linked):
+            res_arch = self._run_nsh_cargo(
+                wt_archive,
+                package=pkg,
+                env_extra={
+                    "NSH_HOME": str(nsh_home_b),
+                    "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_path),
+                    "CARGO_PROFILE_DEV_STRIP": "none",
+                    "CARGO_BUILD_JOBS": "2",
+                    "AREAL_CORE_HOME": str(self.tmp / "home-b"),
+                    "AREAL_GUI_USER_DATA": str(self.tmp / "gui-b"),
+                    "AREAL_HARNESS_SERVICE_HOME": str(self.tmp / "svc-b"),
+                    "AREAL_HARNESS_HOME": str(self.tmp / "harness-b"),
+                    "TMPDIR": str(self.tmp / "alt-tmp"),
+                },
+            )
+            self.assertEqual(res_arch.returncode, 0, res_arch.stderr)
+            self.assertEqual(
+                len(self._cargo_calls()),
+                1,
+                f"git-archive temp dir with linker={linker_path} must hit worktree cache (0 cargo)",
+            )
+
+    def test_cache_hit_not_blocked_by_concurrent_different_digest_cold_compile(self):
+        """Item 245(1b): a multi-minute cache-miss Cargo build for Digest B MUST NOT hold dest.lock
+        across compilation and block a <10ms cache-hit restore for Digest A."""
+        pkg = "nsh-app-areal-nsh-native-e9ecc04b-describe"
+        exe_path = self.shared_target / "debug" / pkg
+
+        # 1) Warm Digest A into cache
+        res_a1 = self._run_nsh_cargo(
+            self.wt_a,
+            package=pkg,
+            env_extra={"RUSTFLAGS": "-Cdebug-assertions=yes", "TEST_BUILD_NONCE": "digestA"},
+        )
+        self.assertEqual(res_a1.returncode, 0, res_a1.stderr)
+        self.assertEqual(len(self._cargo_calls()), 1)
+
+        # 2) Start Digest B cold miss and pause BEFORE Cargo even starts compiling (simulating
+        #    a 5m11s cold compile in flight!).
+        sig_compiling = self.tmp / "b-compiling.sig"
+        go_finish_compile = self.tmp / "b-finish-compile.go"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            try:
+                fut_b = pool.submit(
+                    self._run_nsh_cargo,
+                    self.wt_b,
+                    package=pkg,
+                    env_extra={
+                        "RUSTFLAGS": "-Cdebug-assertions=no",
+                        "TEST_BUILD_NONCE": "digestB",
+                        "TEST_CARGO_BEFORE_READ_SIGNAL": str(sig_compiling),
+                        "TEST_CARGO_BEFORE_READ_WAIT": str(go_finish_compile),
+                    },
+                )
+                deadline = time.monotonic() + 10.0
+                while not sig_compiling.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(sig_compiling.exists(), "Digest B never reached Cargo compile")
+
+                # 3) While Digest B is paused mid-compile, run TWO concurrent Digest A cache hits!
+                #    Both MUST finish immediately without waiting for go_finish_compile!
+                hit_started = time.monotonic()
+                hit_futs = [
+                    pool.submit(
+                        self._run_nsh_cargo,
+                        self.wt_a,
+                        package=pkg,
+                        env_extra={
+                            "RUSTFLAGS": "-Cdebug-assertions=yes",
+                            "TEST_BUILD_NONCE": "digestA-hit",
+                        },
+                    )
+                    for _ in range(2)
+                ]
+                hit_results = [f.result(timeout=5) for f in hit_futs]
+                hit_elapsed = time.monotonic() - hit_started
+
+                self.assertFalse(
+                    fut_b.done(),
+                    "Digest B should still be compiling while Digest A cache hits finished",
+                )
+                for hres in hit_results:
+                    self.assertEqual(hres.returncode, 0, hres.stderr)
+                self.assertLess(
+                    hit_elapsed,
+                    3.0,
+                    f"cache hits suffered HOL blocking behind cold compile ({hit_elapsed:.2f}s)",
+                )
+                self.assertIn("nonce=digestA", self._run_built_exe(exe_path))
+
+                # 4) Release Digest B compile; it must finish cleanly and publish Digest B!
+                go_finish_compile.write_text("go\n", encoding="utf-8")
+                res_b = fut_b.result(timeout=20)
+                self.assertEqual(res_b.returncode, 0, res_b.stderr)
+            finally:
+                go_finish_compile.write_text("go\n", encoding="utf-8")
+
+        # 5) Verify Digest B cached cleanly without corruption or Digest A poisoning!
+        calls_before_b_hit = len(self._cargo_calls())
+        res_b2 = self._run_nsh_cargo(
+            self.wt_b,
+            package=pkg,
+            env_extra={"RUSTFLAGS": "-Cdebug-assertions=no", "TEST_BUILD_NONCE": "digestB-hit"},
+        )
+        self.assertEqual(res_b2.returncode, 0, res_b2.stderr)
+        self.assertEqual(len(self._cargo_calls()), calls_before_b_hit)
+        b_out = self._run_built_exe(exe_path)
+        self.assertIn("nonce=digestB", b_out)
+        self.assertIn("rf=-Cdebug-assertions=no", b_out)
+
+    def test_sccache_forces_incremental_zero_and_canonicalizes_linker_from_non_git_dir(self):
+        """Item 245(2): sccache miss env must override inherited CARGO_INCREMENTAL=1 to 0 and
+        canonicalize linked-worktree linker paths even when invoked from a non-git temp dir."""
+        fake_sccache = _write_executable(
+            self.bin_dir / "sccache",
+            f"""#!{sys.executable}
+import sys
+if sys.argv[1:2] == ["--version"]:
+    print("sccache 0.23.0")
+    raise SystemExit(0)
+if len(sys.argv) >= 3 and sys.argv[2] == "--version":
+    print("rustc 1.100.0")
+    raise SystemExit(0)
+raise SystemExit(0)
+""",
+        )
+        primary_root = self.tmp / "scc-primary"
+        linked_root = self.tmp / "scc-linked"
+        archive_root = self.tmp / "scc-archive-temp"
+        primary_root.mkdir()
+        git_env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "test@example.com",
+        }
+        subprocess.run(
+            ["git", "init", "-b", "main"],
+            cwd=primary_root,
+            env=git_env,
+            check=True,
+            capture_output=True,
+        )
+        (primary_root / ".gitkeep").write_text("init\n", encoding="utf-8")
+        subprocess.run(["git", "add", ".gitkeep"], cwd=primary_root, env=git_env, check=True)
+        subprocess.run(
+            ["git", "commit", "-m", "init"],
+            cwd=primary_root,
+            env=git_env,
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            ["git", "worktree", "add", "-b", "wt-scc", str(linked_root)],
+            cwd=primary_root,
+            env=git_env,
+            check=True,
+            capture_output=True,
+        )
+        wt_archive = _create_worktree_fixture(
+            archive_root, platform_source=self.platform_source, fake_bin=self.bin_dir
+        )
+        linker_primary = _write_executable(
+            primary_root / ".agents/scripts/local-linker-wrapper.sh",
+            '#!/bin/sh\nexec /usr/bin/cc "$@"\n',
+        )
+        linker_linked = _write_executable(
+            linked_root / ".agents/scripts/local-linker-wrapper.sh",
+            '#!/bin/sh\nexec /usr/bin/cc "$@"\n',
+        )
+        sccache_dir = self.tmp / "sccache-shared"
+
+        res = self._run_nsh_cargo(
+            wt_archive,
+            package="nsh-app-areal-nsh-native-e9ecc04b-describe",
+            env_extra={
+                "AREAL_NSH_SCCACHE": "",
+                "AREAL_DISABLE_SCCACHE": "1",
+                "AREAL_WITH_CI_ENV_ACTIVE": "1",
+                "CARGO_INCREMENTAL": "1",
+                "SCCACHE_DIR": str(sccache_dir),
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER": str(linker_linked),
+            },
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        call = self._cargo_calls()[-1]
+        self.assertEqual(call["rustc_wrapper"], str(fake_sccache))
+        self.assertEqual(
+            call["cargo_incremental"],
+            "0",
+            "CARGO_INCREMENTAL=1 must be forced to 0 when sccache is enabled",
+        )
+        self.assertEqual(
+            call["linker"],
+            str(linker_primary.resolve()),
+            "non-git archive dir must still canonicalize linked-worktree linker to primary",
+        )
+        self.assertIsNotNone(call["sccache_server_uds"])
+
+    def test_ext_areal_nsh_native_check_and_test_caching_with_zero_coverage_loss(self):
+        """Item 245(3): ext/areal-nsh-native cargo check --all-targets and cargo test must hit
+        content-addressed caches across worktrees, ALWAYS execute cached test binaries on hit,
+        enable sccache on miss, and invalidate fail-closed on Rust/schema/doctest changes."""
+        fake_sccache = _write_executable(
+            self.bin_dir / "sccache",
+            f"""#!{sys.executable}
+import sys
+if sys.argv[1:2] == ["--version"]:
+    print("sccache 0.23.0")
+    raise SystemExit(0)
+if len(sys.argv) >= 3 and sys.argv[2] == "--version":
+    print("rustc 1.100.0")
+    raise SystemExit(0)
+raise SystemExit(0)
+""",
+        )
+        sccache_dir = self.tmp / "ext-sccache"
+        ext_run_log = self.tmp / "ext-test-runs.log"
+
+        def run_ext(wt: dict[str, Path], subargs: list[str], extra: dict[str, str] | None = None):
+            manifest = wt["ext"] / "Cargo.toml"
+            cmd = [
+                sys.executable,
+                str(wt["nsh_cargo"]),
+                *subargs,
+                "--manifest-path",
+                str(manifest),
+            ]
+            env = self._env(
+                AREAL_NSH_SCCACHE="",
+                AREAL_WITH_CI_ENV_ACTIVE="1",
+                SCCACHE_DIR=str(sccache_dir),
+                TEST_EXT_RUN_LOG=str(ext_run_log),
+            )
+            if extra:
+                env.update(extra)
+            return subprocess.run(
+                cmd, cwd=wt["nsh_root"], env=env, capture_output=True, text=True, timeout=20
+            )
+
+        # 1) Failing `cargo check` must NEVER be cached!
+        res_fail = run_ext(self.wt_a, ["check", "--all-targets"], {"TEST_CARGO_CHECK_FAIL": "1"})
+        self.assertEqual(res_fail.returncode, 101)
+        self.assertEqual(len(self._cargo_calls()), 1)
+        self.assertEqual(self._cargo_calls()[-1]["rustc_wrapper"], str(fake_sccache))
+        self.assertEqual(self._cargo_calls()[-1]["cargo_incremental"], "0")
+
+        # 2) Passing `cargo check --all-targets` in wt_a populates cache; wt_b HITS with 0 cargo!
+        res_chk_a = run_ext(self.wt_a, ["check", "--all-targets"])
+        self.assertEqual(res_chk_a.returncode, 0, res_chk_a.stderr)
+        self.assertEqual(len(self._cargo_calls()), 2)
+
+        res_chk_b = run_ext(self.wt_b, ["check", "--all-targets"])
+        self.assertEqual(res_chk_b.returncode, 0, res_chk_b.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()), 2, "wt_b cargo check --all-targets must hit cache (0 cargo)"
+        )
+
+        # 3) Editing schemas/client-state-contract-vectors.json MUST invalidate ext check cache!
+        (self.wt_b["worktree"] / "schemas/client-state-contract-vectors.json").write_text(
+            '{"version": 2}\n', encoding="utf-8"
+        )
+        res_chk_b2 = run_ext(self.wt_b, ["check", "--all-targets"])
+        self.assertEqual(res_chk_b2.returncode, 0, res_chk_b2.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()), 3, "schema vector change must invalidate ext check cache"
+        )
+        # Restore schema for test caching checks below.
+        (self.wt_b["worktree"] / "schemas/client-state-contract-vectors.json").write_text(
+            '{"version": 1}\n', encoding="utf-8"
+        )
+
+        # 4) `cargo test --locked` in wt_a compiles once via --no-run & executes test binary!
+        res_tst_a = run_ext(self.wt_a, ["test", "--locked"])
+        self.assertEqual(res_tst_a.returncode, 0, res_tst_a.stderr)
+        self.assertEqual(len(self._cargo_calls()), 4)
+        self.assertEqual(self._cargo_calls()[-1]["sub"], "test")
+        self.assertIn("--no-run", self._cargo_calls()[-1]["args"])
+        self.assertEqual(self._cargo_calls()[-1]["rustc_wrapper"], str(fake_sccache))
+        self.assertEqual(len(ext_run_log.read_text(encoding="utf-8").splitlines()), 1)
+
+        # 5) `cargo test --locked` in wt_b HITS cache (0 cargo calls!) AND STILL EXECUTES binary!
+        res_tst_b = run_ext(self.wt_b, ["test", "--locked"])
+        self.assertEqual(res_tst_b.returncode, 0, res_tst_b.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()), 4, "wt_b cargo test must hit compiled binary cache (0 cargo)"
+        )
+        self.assertEqual(
+            len(ext_run_log.read_text(encoding="utf-8").splitlines()),
+            2,
+            "cached test binary MUST still execute on cache hit (zero coverage loss)",
+        )
+
+        # 6) Runtime failure in cached test binary MUST still fail loudly (exit 42)!
+        res_tst_fail = run_ext(self.wt_b, ["test", "--locked"], {"TEST_EXT_BIN_FAIL": "1"})
+        self.assertEqual(res_tst_fail.returncode, 42)
+        self.assertEqual(len(self._cargo_calls()), 4)
+
+        # 7) Adding a doctest fence in ext/areal-nsh-native/src/lib.rs fails closed to real cargo!
+        lib_rs = self.wt_b["ext"] / "src/lib.rs"
+        lib_rs.write_text(
+            "/// ```\n/// assert_eq!(1, 1);\n/// ```\npub fn native_hello() {}\n",
+            encoding="utf-8",
+        )
+        res_doctest = run_ext(self.wt_b, ["test", "--locked"])
+        self.assertEqual(res_doctest.returncode, 0, res_doctest.stderr)
+        self.assertEqual(
+            len(self._cargo_calls()), 5, "doctest fence must fail closed to real cargo test"
+        )
+        self.assertNotIn("--no-run", self._cargo_calls()[-1]["args"])
+
+    def test_nsh_sh_bootstraps_ci_env_in_non_git_archive_from_caller_worktree(self):
+        """Item 245(1a+2): nsh.sh invoked in a non-git archive dir from a caller git worktree
+        must discover canonical with-ci-env.sh instead of silently dropping linker/strip/jobs."""
+        primary_root = self.tmp / "boot-primary"
+        archive_root = self.tmp / "boot-archive"
+        primary_root.mkdir()
+        git_env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "test@example.com",
+        }
+        subprocess.run(
+            ["git", "init", "-b", "main"],
+            cwd=primary_root,
+            env=git_env,
+            check=True,
+            capture_output=True,
+        )
+        (primary_root / ".gitkeep").write_text("init\n", encoding="utf-8")
+        subprocess.run(["git", "add", ".gitkeep"], cwd=primary_root, env=git_env, check=True)
+        subprocess.run(
+            ["git", "commit", "-m", "init"],
+            cwd=primary_root,
+            env=git_env,
+            check=True,
+            capture_output=True,
+        )
+        ci_env_script = _write_executable(
+            primary_root / ".agents/scripts/with-ci-env.sh",
+            "export AREAL_BOOTSTRAPPED_FROM_PRIMARY=yes\nexport AREAL_WITH_CI_ENV_ACTIVE=1\n",
+        )
+        self.assertTrue(ci_env_script.is_file())
+        wt_archive = _create_worktree_fixture(
+            archive_root, platform_source=self.platform_source, fake_bin=self.bin_dir
+        )
+        self.assertFalse((archive_root / ".git").exists())
+
+        # Override fake nsh to also print AREAL_BOOTSTRAPPED_FROM_PRIMARY
+        linux_bin = self._uname_stub_dir("Linux")
+        _write_executable(
+            linux_bin / "nsh",
+            f"""#!{sys.executable}
+import os
+print("BOOT=" + os.environ.get("AREAL_BOOTSTRAPPED_FROM_PRIMARY", "no"))
+""",
+        )
+        env = self._env()
+        env["PATH"] = f"{linux_bin}:{env['PATH']}"
+        # Invoke archive's nsh.sh with cwd = primary_root (a git worktree!)
+        res = subprocess.run(
+            ["bash", str(wt_archive["nsh_sh"]), "check", "."],
+            cwd=primary_root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("BOOT=yes", res.stdout)
 
 
 if __name__ == "__main__":
