@@ -184,6 +184,7 @@ for (const scenario of ["empty", "unavailable"]) {
     await app.waitFor("id:settings.models.workbench");
     await app.waitFor("id:settings.models.provider.anthropic");
     expect(app.texts()).toContain("Needs key");
+    await app.press("id:settings.models.provider.anthropic");
     await app.waitFor("id:settings.models.editor.apiKey");
   });
 }

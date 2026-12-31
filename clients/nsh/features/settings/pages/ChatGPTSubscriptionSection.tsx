@@ -57,6 +57,8 @@ export function ChatGPTSubscriptionSection(props: {
   const actionError = signal<string | { message: string; requestId: string }>("");
   const actionNotice = signal("");
   const confirmAuthUrl = signal<string | null>(null);
+  const confirmLogoutOpen = signal(false);
+  const migrateOpen = signal(false);
   let stagedAuthUrl: string | null = null;
   const migrationIdDraft = signal("");
   const proxyUrlDraft = signal("");
@@ -210,14 +212,16 @@ export function ChatGPTSubscriptionSection(props: {
               testID="settings.models.chatgptEntry"
               accessibilityLabel={`${props.title()}, ${st.label}`}
               onPress={props.onToggleExpand}
-              class="w-full h-[52px] justify-between px-2"
+              class="w-full h-[52px] justify-between px-0"
             >
               <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
-                <Image
-                  testID="settings.models.openaiMark"
-                  src={openaiMark}
-                  style={{ width: 16, height: 16, borderRadius: tokens.radius.sm }}
-                />
+                <View class="w-7 h-7 rounded-md border border-border bg-muted items-center justify-center shrink-0">
+                  <Image
+                    testID="settings.models.openaiMark"
+                    src={openaiMark}
+                    style={{ width: 16, height: 16, borderRadius: tokens.radius.sm }}
+                  />
+                </View>
                 <View class="flex-1 min-w-0 items-start gap-0.5">
                   <Text
                     style={{
@@ -258,7 +262,7 @@ export function ChatGPTSubscriptionSection(props: {
 
             {/* Expanded inline subscription panel */}
             {expanded ? (
-              <View testID="settings.models.chatgptPanel" class="gap-2.5 px-3 pb-3 pt-1">
+              <View testID="settings.models.chatgptPanel" class="gap-2.5 pb-3 pt-1">
                 {failure ? (
                   <SettingsNotice
                     testID="settings.models.chatgpt.error"
@@ -266,7 +270,7 @@ export function ChatGPTSubscriptionSection(props: {
                     message={typeof failure === "string" ? failure : failure.message}
                     action={
                       <Button
-                        size="xs"
+                        size="sm"
                         variant="ghost"
                         testID="settings.models.chatgpt.dismiss"
                         onPress={() => actionError.set("")}
@@ -299,7 +303,7 @@ export function ChatGPTSubscriptionSection(props: {
                     action={
                       <Button
                         variant="outline"
-                        size="xs"
+                        size="sm"
                         testID="settings.models.chatgpt.checkPending"
                         disabled={mainPending.sending}
                         onPress={() => void checkPending(false)}
@@ -319,7 +323,7 @@ export function ChatGPTSubscriptionSection(props: {
                     action={
                       <Button
                         variant="outline"
-                        size="xs"
+                        size="sm"
                         testID="settings.models.chatgpt.checkCancel"
                         disabled={cancelPending.sending}
                         onPress={() => void checkPending(true)}
@@ -350,7 +354,7 @@ export function ChatGPTSubscriptionSection(props: {
                     tone="error"
                     message={errMsg(state.error)}
                     action={
-                      <Button variant="outline" size="xs" onPress={() => void refresh()}>
+                      <Button variant="outline" size="sm" onPress={() => void refresh()}>
                         {tr("Retry")}
                       </Button>
                     }
@@ -370,13 +374,14 @@ export function ChatGPTSubscriptionSection(props: {
                       control={
                         <Button
                           variant="ghost"
-                          size="xs"
+                          size="sm"
+                          iconOnly
                           testID="settings.models.chatgpt.refresh"
+                          accessibilityLabel={tr("Refresh")}
                           disabled={false}
                           onPress={() => void refresh()}
                         >
-                          <Icon icon={RefreshCw} size={12} class={iconClassFor(scheme, "muted")} />
-                          {tr("Refresh")}
+                          <Icon icon={RefreshCw} size={14} class={iconClassFor(scheme, "muted")} />
                         </Button>
                       }
                     />
@@ -386,44 +391,69 @@ export function ChatGPTSubscriptionSection(props: {
                       <SettingsRow
                         divider
                         testID="settings.models.chatgpt.handoffRow"
-                        title={tr("Migrate legacy subscription ownership")}
-                        description={tr(
-                          "Complete handoff to Native V1 before signing in or refreshing models.",
+                        title={l("Migrate legacy subscription", "迁移旧版订阅")}
+                        description={l(
+                          "Complete account migration before signing in or refreshing models.",
+                          "请先完成账号迁移，再登录或刷新订阅模型。",
                         )}
+                        control={
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            expandable
+                            expanded={migrateOpen()}
+                            testID="settings.models.chatgpt.migrateToggle"
+                            onPress={() => migrateOpen.set(!migrateOpen())}
+                          >
+                            {l("Migrate", "迁移")}
+                            <Icon
+                              icon={migrateOpen() ? ChevronDown : ChevronRight}
+                              size={13}
+                              class={iconClassFor(scheme, "muted")}
+                            />
+                          </Button>
+                        }
                         detail={
-                          <View class="gap-2">
-                            <Input
-                              testID="settings.models.chatgpt.migrationId"
-                              size="sm"
-                              placeholder={tr("Confirmed migration ID")}
-                              value={migrationIdDraft()}
-                              onChange={(e) => migrationIdDraft.set(e.value)}
-                            />
-                            <Input
-                              testID="settings.models.chatgpt.proxyUrl"
-                              size="sm"
-                              placeholder={tr("Optional HTTPS proxy URL")}
-                              value={proxyUrlDraft()}
-                              onChange={(e) => proxyUrlDraft.set(e.value)}
-                            />
-                            <Button
-                              variant="default"
-                              size="sm"
-                              testID="settings.models.chatgpt.handoff"
-                              disabled={!writable || locked || !migrationIdDraft().trim()}
-                              onPress={() => {
-                                const proxy = proxyUrlDraft().trim();
-                                const network: SubscriptionNetwork = proxy
-                                  ? { proxies: { https: proxy } }
-                                  : {};
-                                void runAction(tr("Ownership migrated."), () =>
-                                  ctrl.handoff(snap, migrationIdDraft().trim(), network),
-                                );
-                              }}
+                          migrateOpen() ? (
+                            <View
+                              testID="settings.models.chatgpt.migrateSheet"
+                              class="gap-2 pt-1"
                             >
-                              {tr("Complete handoff")}
-                            </Button>
-                          </View>
+                              <Input
+                                testID="settings.models.chatgpt.migrationId"
+                                size="sm"
+                                placeholder={tr("Confirmed migration ID")}
+                                value={migrationIdDraft()}
+                                onChange={(e) => migrationIdDraft.set(e.value)}
+                              />
+                              <Input
+                                testID="settings.models.chatgpt.proxyUrl"
+                                size="sm"
+                                placeholder={tr("Optional HTTPS proxy URL")}
+                                value={proxyUrlDraft()}
+                                onChange={(e) => proxyUrlDraft.set(e.value)}
+                              />
+                              <View class="flex-row justify-end">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  testID="settings.models.chatgpt.handoff"
+                                  disabled={!writable || locked || !migrationIdDraft().trim()}
+                                  onPress={() => {
+                                    const proxy = proxyUrlDraft().trim();
+                                    const network: SubscriptionNetwork = proxy
+                                      ? { proxies: { https: proxy } }
+                                      : {};
+                                    void runAction(tr("Ownership migrated."), () =>
+                                      ctrl.handoff(snap, migrationIdDraft().trim(), network),
+                                    );
+                                  }}
+                                >
+                                  {l("Complete migration", "完成迁移")}
+                                </Button>
+                              </View>
+                            </View>
+                          ) : undefined
                         }
                       />
                     ) : (
@@ -441,10 +471,10 @@ export function ChatGPTSubscriptionSection(props: {
                               )
                         }
                         detail={
-                          <View class="flex-row flex-wrap gap-1.5">
+                          <View class="flex-row flex-wrap justify-end gap-2">
                             {!snap.authenticated && !snap.login?.loginId ? (
                               <Button
-                                variant="default"
+                                variant="outline"
                                 size="sm"
                                 testID="settings.models.chatgpt.beginLogin"
                                 disabled={!writable || locked}
@@ -460,7 +490,7 @@ export function ChatGPTSubscriptionSection(props: {
 
                             {snap.login?.authUrl ? (
                               <Button
-                                variant="default"
+                                variant="outline"
                                 size="sm"
                                 testID="settings.models.chatgpt.openAuthUrl"
                                 onPress={() => {
@@ -510,11 +540,7 @@ export function ChatGPTSubscriptionSection(props: {
                                 size="sm"
                                 testID="settings.models.chatgpt.logout"
                                 disabled={!writable || locked}
-                                onPress={() =>
-                                  void runAction(tr("Signed out of ChatGPT subscription."), () =>
-                                    ctrl.action(snap, { kind: "logout" }),
-                                  )
-                                }
+                                onPress={() => confirmLogoutOpen.set(true)}
                               >
                                 {tr("Sign out")}
                               </Button>
@@ -590,6 +616,47 @@ export function ChatGPTSubscriptionSection(props: {
                     }}
                   >
                     {tr("Open in Browser")}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+
+            <AlertDialog
+              open={confirmLogoutOpen()}
+              onOpenChange={(ev) => {
+                if (!ev.open) confirmLogoutOpen.set(false);
+              }}
+            >
+              <AlertDialogContent testID="settings.models.chatgpt.logoutConfirm">
+                <AlertDialogHeader>
+                  <AlertDialogTitle>
+                    {l("Sign out of ChatGPT?", "退出 ChatGPT 订阅？")}
+                  </AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {l(
+                      "Your local ChatGPT subscription session will be disconnected until you sign in again.",
+                      "退出后将断开当前本地 ChatGPT 订阅会话，需重新登录才能使用订阅模型。",
+                    )}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel
+                    testID="settings.models.chatgpt.logoutCancel"
+                    onPress={() => confirmLogoutOpen.set(false)}
+                  >
+                    {tr("Cancel")}
+                  </AlertDialogCancel>
+                  <AlertDialogAction
+                    testID="settings.models.chatgpt.logoutConfirmOk"
+                    onPress={() => {
+                      confirmLogoutOpen.set(false);
+                      if (!snap) return;
+                      void runAction(tr("Signed out of ChatGPT subscription."), () =>
+                        ctrl.action(snap, { kind: "logout" }),
+                      );
+                    }}
+                  >
+                    {tr("Sign out")}
                   </AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>

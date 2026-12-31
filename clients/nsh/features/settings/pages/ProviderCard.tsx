@@ -14,7 +14,13 @@ import { hairlineTokens, surfacePalette, tokens } from "../../../ui-kit/desktopT
 import type { EditableModel } from "../settingsController";
 import type { SharedSettingsPageContext } from "./GeneralAndAppearancePages";
 import { ModelRow } from "./ModelRow";
-import { extractHost, protocolLabel, templateIcon } from "./ProviderConnectionEditor";
+import {
+  extractHost,
+  isCustomCompatibleProvider,
+  protocolLabel,
+  providerBadgeIcon,
+  providerMonogram,
+} from "./ProviderConnectionEditor";
 
 export type ProviderSemanticStatus = "ready" | "needs_key" | "error" | "off" | "checking";
 
@@ -195,20 +201,35 @@ export function ProviderCard(props: {
         testID={`settings.models.provider.${props.provider.id}`}
         accessibilityLabel={`${props.provider.name || props.provider.id}, ${props.statusInfo.label}`}
         onPress={props.onToggleExpand}
-        class="w-full h-[52px] justify-between px-2"
+        class="w-full h-[52px] justify-between px-0"
       >
         <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
-          <Icon
-            icon={templateIcon({
-              id: props.provider.connection?.definitionId ?? props.provider.id,
-              icon:
-                props.provider.id === "openai"
-                  ? "model-provider-openai.png"
-                  : undefined,
-            })}
-            size={16}
-            class={iconClassFor(scheme(), props.statusInfo.kind === "off" ? "muted" : "default")}
-          />
+          <View
+            testID={`settings.models.providerBadge.${props.provider.id}`}
+            class={
+              props.statusInfo.kind === "off"
+                ? "w-7 h-7 rounded-md border border-border bg-muted items-center justify-center shrink-0 opacity-55"
+                : "w-7 h-7 rounded-md border border-border bg-muted items-center justify-center shrink-0"
+            }
+          >
+            {isCustomCompatibleProvider(props.provider) ? (
+              <Text
+                testID={`settings.models.providerMonogram.${props.provider.id}`}
+                class="text-[11px] font-semibold text-foreground"
+              >
+                {providerMonogram(props.provider)}
+              </Text>
+            ) : (
+              <Icon
+                icon={providerBadgeIcon(props.provider)}
+                size={15}
+                class={iconClassFor(
+                  scheme(),
+                  props.statusInfo.kind === "off" ? "muted" : "default",
+                )}
+              />
+            )}
+          </View>
           <View class="flex-1 min-w-0 items-start gap-0.5">
             <Text
               style={{
@@ -253,7 +274,7 @@ export function ProviderCard(props: {
         props.expanded ? (
           <View
             testID="settings.models.detailPane"
-            class="gap-3 pb-4 pt-2 px-3"
+            class="gap-3 pb-4 pt-2"
           >
             {props.statusInfo.errorDetail ? (
               <SettingsNotice
@@ -271,7 +292,7 @@ export function ProviderCard(props: {
               <View class="gap-2">
                 <View
                   testID="settings.models.connectionSummary"
-                  class="flex-row flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-md bg-muted"
+                  class="flex-row flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-muted"
                 >
                   <Text
                     style={{
@@ -287,34 +308,34 @@ export function ProviderCard(props: {
                       .filter(Boolean)
                       .join(" · ")}
                   </Text>
-                  <View class="flex-row items-center gap-1 shrink-0">
+                  <View class="flex-row items-center gap-1.5 shrink-0">
                     <Button
-                      variant="ghost"
-                      size="xs"
+                      variant="outline"
+                      size="sm"
                       testID="settings.models.configure"
                       onPress={props.onOpenConfigure}
                     >
-                      <Icon icon={Settings2} size={12} class={iconClassFor(scheme(), "muted")} />
+                      <Icon icon={Settings2} size={13} class={iconClassFor(scheme(), "muted")} />
                       {l("Configure", "配置")}
                     </Button>
                     <Button
-                      variant="ghost"
-                      size="xs"
+                      variant="outline"
+                      size="sm"
                       testID="settings.models.discover"
                       disabled={props.discovering || props.fieldsDisabled}
                       onPress={props.onDiscover}
                     >
-                      <Icon icon={RefreshCw} size={12} class={iconClassFor(scheme(), "muted")} />
+                      <Icon icon={RefreshCw} size={13} class={iconClassFor(scheme(), "muted")} />
                       {props.discovering ? l("Fetching…", "获取中…") : l("Fetch models", "发现模型")}
                     </Button>
                     <Button
-                      variant="ghost"
-                      size="xs"
+                      variant="outline"
+                      size="sm"
                       testID="settings.models.probe"
                       disabled={props.probing || props.fieldsDisabled || props.isDirty()}
                       onPress={props.onProbe}
                     >
-                      <Icon icon={Wifi} size={12} class={iconClassFor(scheme(), "muted")} />
+                      <Icon icon={Wifi} size={13} class={iconClassFor(scheme(), "muted")} />
                       {props.probing ? tr("Testing…") : l("Test", "测试")}
                     </Button>
                   </View>
@@ -331,7 +352,7 @@ export function ProviderCard(props: {
                     action={
                       <Button
                         variant="outline"
-                        size="xs"
+                        size="sm"
                         testID="settings.models.clearDefault"
                         disabled={!props.canClearDefault}
                         onPress={props.onClearDefault}
@@ -375,7 +396,7 @@ export function ProviderCard(props: {
                       </Text>
                       <Button
                         variant="ghost"
-                        size="xs"
+                        size="sm"
                         testID="settings.models.discard"
                         disabled={props.saving}
                         onPress={props.onDiscard}
@@ -384,7 +405,7 @@ export function ProviderCard(props: {
                       </Button>
                       <Button
                         variant="default"
-                        size="xs"
+                        size="sm"
                         testID="settings.models.saveProvider"
                         disabled={
                           !props.writable || props.locked || props.saving || props.hasConflict
@@ -410,7 +431,7 @@ export function ProviderCard(props: {
                 </Text>
                 <Button
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   testID="settings.models.addModel"
                   disabled={props.fieldsDisabled}
                   onPress={props.onAddModel}

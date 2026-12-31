@@ -11,13 +11,20 @@
 3. **零字面量颜色 / 全语义 Design Tokens**：`components/settings-kit/`、`features/settings/` 与 `features/tasks/` 的 `.ts/.tsx` 源码中严禁出现任何十六进制色值或 `rgb(...)`/`rgba(...)`/`hsl(...)` 颜色字面量；所有色彩与排版严格消费 `surfacePalette(colorScheme())`、`tokens`、`ui-kit/design` 与 `nsh-longbridge` 语义令牌，确保 Light / Dark 双向零漂移。
 4. **L3 组合原语极简契约 + 独立多态 Gallery**：每个导出 `settings-kit` 组件的 `Props` 接口字段数严格 `<= 8`；模式全部使用字符串联合类型（禁止布尔爆炸）；语言按激活 locale 全量一致（禁止中英混拼）；禁止双层冗余标题栏；配套独立 Light / Dark 多态 Gallery 纳入视觉离屏门禁。
 
+### 统一 4 变体按钮语法（`nsh-longbridge` `Button`，统一 `size="sm"`）
+
+- **Primary**（`variant="default" size="sm"`）：单页最多 1 个主提交 CTA（如 `+ Add provider`、弹窗 `Save`）。
+- **Secondary / Row Action**（`variant="outline" size="sm"`）：右对齐带描边的行级或表单操作（如 `Configure`、`Fetch models`、`Test`、`Complete migration`），禁止全宽灰条。
+- **Quiet / Utility**（`variant="ghost" size="sm"`）：图标按钮（如 `Refresh`）、渐进披露触发（`Migrate >`、`Advanced >`）与弹窗取消。
+- **Destructive**（`variant="destructive" size="sm"`）：破坏性动作必须配二次确认弹窗（如 `Remove provider`、`Sign out`、`Reset storage…`）。
+
 ---
 
 ## L3 组合原语 API 契约
 
 ## SettingsShell
 
-左固定宽导航栏（`224pt`，支持 macOS 50% 毛玻璃与失焦实色回退）+ 右居中滚动阅读区（最大宽 `740pt`），无嵌套冗余标题栏。
+左固定宽导航栏（`224pt`，支持 macOS 50% 毛玻璃与失焦实色回退）+ 右居中滚动阅读区（Cuvii 舒适阅读栏宽 `640pt`），无嵌套冗余标题栏。
 
 | Prop | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -35,7 +42,7 @@
 
 ## SettingsGroup
 
-安静的设置分区标题、可选副标题与分组卡片表面。
+Alma 内嵌分组卡片与 Cuvii 非对称节间距（`22pt` 节间顶部留白 / `6pt` 标题至卡片间距，`12px` 静音中字重标题，`12pt` 连续超椭圆圆角、`0.5pt` 细线描边、`L2` 卡片底色、`14pt` 水平内边距）。
 
 | Prop | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -77,7 +84,7 @@
 
 ## SettingsRow
 
-左侧标题与次级说明、右侧控件槽、可选下方展开详情槽与一致的细分隔线。
+左侧标题与次级说明、右侧控件槽、可选下方展开详情槽与一致的 `0.5pt` 细分隔线，最小行高 `48pt`（上下内边距 `12pt`）。
 
 | Prop | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |

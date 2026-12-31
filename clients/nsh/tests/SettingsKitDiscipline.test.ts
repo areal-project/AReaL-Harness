@@ -1151,12 +1151,51 @@ export async function runSettingsKitDisciplineChecks(): Promise<{
     );
   }
 
+  // 5. Alma + Cuvii 回归防线：640px 阅读栏宽、SettingsGroup L2 卡片描边、已保存供应商禁复用 templateIcon、禁暴露 Native V1。
+  const designGuardViolations: string[] = [];
+  const designSource = await readFile("ui-kit/design.ts", "utf8");
+  const maxWidthMatch = /export\s+const\s+SETTINGS_CONTENT_MAX_WIDTH\s*=\s*(\d+)\s*;/.exec(
+    designSource,
+  );
+  if (!maxWidthMatch || Number(maxWidthMatch[1]) !== 640) {
+    designGuardViolations.push(
+      `ui-kit/design.ts: SETTINGS_CONTENT_MAX_WIDTH must be locked to 640 (found ${maxWidthMatch?.[1] ?? "missing"})`,
+    );
+  }
+  const settingsGroupSource = await readFile("components/settings-kit/SettingsGroup.tsx", "utf8");
+  if (!settingsGroupSource.includes("l2CardStyle")) {
+    designGuardViolations.push(
+      "components/settings-kit/SettingsGroup.tsx: must restore Alma inset-grouped card chrome via l2CardStyle",
+    );
+  }
+  if (/borderWidth\s*:\s*0\b/.test(settingsGroupSource) || /boxShadow\s*:\s*\[\s*\]/.test(settingsGroupSource)) {
+    designGuardViolations.push(
+      "components/settings-kit/SettingsGroup.tsx: must not strip elevated card borderWidth or boxShadow",
+    );
+  }
+  const providerCardSource = await readFile("features/settings/pages/ProviderCard.tsx", "utf8");
+  if (/\btemplateIcon\b/.test(providerCardSource)) {
+    designGuardViolations.push(
+      "features/settings/pages/ProviderCard.tsx: saved provider rows must use providerBadgeIcon/providerMonogram, never templateIcon (Plus)",
+    );
+  }
+  const chatgptSectionSource = await readFile(
+    "features/settings/pages/ChatGPTSubscriptionSection.tsx",
+    "utf8",
+  );
+  if (chatgptSectionSource.includes("Native V1")) {
+    designGuardViolations.push(
+      'features/settings/pages/ChatGPTSubscriptionSection.tsx: user-facing copy must not contain internal jargon "Native V1"',
+    );
+  }
+
   const allViolations = [
     ...colorViolations,
     ...viewViolations,
     ...importViolations,
     ...nestedCardViolations,
     ...kitResult.violations,
+    ...designGuardViolations,
   ];
   if (allViolations.length > 0) {
     throw new Error(
