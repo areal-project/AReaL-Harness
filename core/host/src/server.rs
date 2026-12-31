@@ -1655,13 +1655,20 @@ async fn relay_project_stream(
         Some(config),
     )
     .await;
+    let requests = core.requests.clone();
     loop {
         tokio::select! {
-            frame=client.next()=>match frame.transpose()?{
-                Some(Message::Text(text))=>core.requests.try_send(serde_json::from_str(&text)?).map_err(|_|anyhow::anyhow!("project command channel unavailable"))?,
+            incoming=async {
+                let permit = requests.reserve().await.context("project command channel unavailable")?;
+                Ok::<_,anyhow::Error>((permit, client.next().await.transpose()?))
+            }=>{
+                let (permit, frame) = incoming?;
+                match frame {
+                Some(Message::Text(text))=>permit.send(serde_json::from_str(&text)?),
                 Some(Message::Close(_))|None=>break,
                 Some(Message::Ping(_))=>client.flush().await?,
                 _=>{}
+                }
             },
             frame=core.recv()=>match frame{
                 Some(value)=>client.send(Message::Text(serde_json::to_string(&value)?.into())).await?,

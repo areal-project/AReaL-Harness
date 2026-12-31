@@ -108,7 +108,7 @@ pub(crate) async fn open(
         done: completion,
     });
     let (ready, opened) = oneshot::channel();
-    let mut task = tokio::spawn({
+    let task = tokio::spawn({
         let project = project.clone();
         let spec = spec.clone();
         let generation = generation.clone();
@@ -131,13 +131,11 @@ pub(crate) async fn open(
             result
         }
     });
-    tokio::select! {
-        result=&mut task=>{result??;anyhow::bail!("Engine stopped during launch")},
-        result=opened=>if result.is_err(){task.await??;anyhow::bail!("Engine failed to open")}
+    if opened.await.is_err() {
+        project.stop.cancel();
+        task.await??;
+        anyhow::bail!("Engine stopped during launch");
     }
-    storage::write(&directory.join("components.json"), &spec.components)?;
-    storage::write(&directory.join("service.json"), &service)?;
-    PROJECTS.lock().unwrap().insert(generation, project);
     guard.disarm();
     Ok(service)
 }
@@ -146,7 +144,7 @@ impl Instance {
     // Keep the lease and generation while replacing a fully drained Engine.
     // A failed shutdown leaves the journal incomplete and never opens a successor.
     async fn run(
-        &self,
+        self: &Arc<Self>,
         spec: LaunchSpec,
         lease: std::fs::File,
         ready: oneshot::Sender<()>,
@@ -178,7 +176,28 @@ impl Instance {
             };
             *self.port.lock().unwrap() = Some(Arc::downgrade(&port));
             if let Some(sender) = ready.take() {
-                let _ = sender.send(());
+                // Publish in the owning task so EOF cannot retire this generation
+                // between the ready signal and registry insertion.
+                let publish = || -> Result<()> {
+                    ensure!(!self.stop.is_cancelled(), "Engine stopped during launch");
+                    let directory = self.service.log_file.parent().context("missing registry")?;
+                    storage::write(&directory.join("components.json"), &spec.components)?;
+                    storage::write(&directory.join("service.json"), &self.service)?;
+                    PROJECTS
+                        .lock()
+                        .unwrap()
+                        .insert(self.service.identity.generation.clone(), self.clone());
+                    Ok(())
+                };
+                if let Err(error) = publish() {
+                    self.stop.cancel();
+                    let _ = run.await;
+                    return Err(error);
+                }
+                if sender.send(()).is_err() {
+                    self.stop.cancel();
+                    return run.await;
+                }
             }
             if let Some(mut record) = previous.take() {
                 let status = port.status().await;
