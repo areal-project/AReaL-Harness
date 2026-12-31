@@ -378,10 +378,7 @@ impl Engine {
             match read_file(&tree, &path) {
                 Ok(Some((mode, data)))
                     if !data.contains(&0)
-                        && append(&mut bytes, json!({"path":path,"mode":mode}), &data) =>
-                {
-                    ()
-                }
+                        && append(&mut bytes, json!({"path":path,"mode":mode}), &data) => {}
                 Ok(None) if tracked.split_terminator('\0').any(|x| x == path) => (),
                 _ => {
                     blocked.insert(path);

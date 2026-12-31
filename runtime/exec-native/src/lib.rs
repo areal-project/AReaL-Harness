@@ -5,9 +5,7 @@ mod linux_reaper;
 mod macos_children;
 mod pty;
 mod sandbox;
-mod worktree;
 pub use sandbox::Profile as SandboxProfile;
-pub use worktree::run_worktree_script;
 
 use areal_runtime_protocol::{Error, ErrorCode, OutputStream, Result};
 use areal_runtime_supervisor::backend::{Backend, Event, Execution, ScopeAccess};

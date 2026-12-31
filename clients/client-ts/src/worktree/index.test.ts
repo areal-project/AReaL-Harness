@@ -1,6 +1,14 @@
-import { test } from "node:test";
-import { equal, deepEqual } from "node:assert/strict";
 import { currentCheckout, discardDecision, landingActions, landingTarget, receiptState, setupGate } from "./index.ts";
+
+function test(name: string, run: () => void) {
+  try { run(); } catch (cause) { throw Error(name, { cause }); }
+}
+function equal(actual: unknown, expected: unknown) {
+  if (!Object.is(actual, expected)) throw Error("unexpected value " + String(actual));
+}
+function deepEqual(actual: unknown, expected: unknown) {
+  equal(JSON.stringify(actual), JSON.stringify(expected));
+}
 
 const tree = { branchName: "wt-0123456789ab", baseRef: "refs/heads/main", setupState: "none",
   executionProjectId: "execution", threadId: "thread", worktreeId: "tree", lifecycleState: "active",
