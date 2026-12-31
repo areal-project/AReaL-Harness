@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "features": {
     "bookmarks": {
+      "enabled": false,
       "domains": ["bookmarks"],
       "slots": {
         "rightPaneTabs": [

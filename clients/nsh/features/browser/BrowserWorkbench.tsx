@@ -35,23 +35,23 @@ const { t } = createFeatureI18n("browser", {
     "Clear this site": "清除此站点数据",
     "Clear all sites": "清除全部站点数据",
     "Import Cookies for This Site": "导入此站点登录状态",
-    "Imported {count} cookies for this site into the shared NSH profile.": "已为此站点导入 {count} 项登录状态到共享配置。",
+    "Imported {count} cookies for this site into the shared browser profile.": "已为此站点导入 {count} 项登录状态到共享配置。",
     "No matching cookies found for this site.": "未找到此站点的可导入登录状态。",
     "Keychain access was denied. No cookies were imported.": "钥匙串授权已拒绝，未导入任何登录状态。",
     "Browser cookie database is busy. Try again shortly.": "外部浏览器数据库正忙，请稍后重试。",
     "Cookie import was cancelled because the page changed.": "页面已变化，已取消导入登录状态。",
-    "Cookie import was cancelled because the page changed after writing {count} cookies into the shared NSH profile.":
+    "Cookie import was cancelled because the page changed after writing {count} cookies into the shared browser profile.":
       "页面已变化，已取消导入登录状态，但已向共享配置写入 {count} 项登录状态。",
-    "Cookie import timed out after writing {count} cookies into the shared NSH profile.":
+    "Cookie import timed out after writing {count} cookies into the shared browser profile.":
       "导入登录状态超时，已向共享配置写入 {count} 项登录状态。",
-    "Cookie import was cancelled after writing {count} cookies into the shared NSH profile.":
+    "Cookie import was cancelled after writing {count} cookies into the shared browser profile.":
       "导入登录状态已取消，已向共享配置写入 {count} 项登录状态。",
-    "Cookie import failed ({reason}) after writing {count} cookies into the shared NSH profile.":
+    "Cookie import failed ({reason}) after writing {count} cookies into the shared browser profile.":
       "导入登录状态失败（{reason}），已向共享配置写入 {count} 项登录状态。",
     "Cookie import is not available for this site.": "当前站点不支持导入登录状态。",
-    "Regular tabs share sign-in cookies across all NSH projects.": "普通标签页的登录状态会在所有项目间共享。",
+    "Browser tabs share sign-in sessions across projects in this app.": "普通标签页的登录状态会在所有项目间共享。",
     "This incognito tab keeps its cookies separate.": "此隐私标签页的登录状态与其他标签页隔离。",
-    "Clearing site data can sign you out across all NSH projects.": "清除站点数据可能会让你在所有项目中退出登录。",
+    "Clearing site data can sign you out across projects in this app.": "清除站点数据可能会让你在所有项目中退出登录。",
     "This page stopped responding.": "页面已停止响应。",
     OK: "确定",
     "Pick element": "选取元素",
@@ -256,10 +256,10 @@ export function BrowserWorkbench(props: Props) {
         if (written > 0) {
           const template =
             reply.error === "TIMEOUT"
-              ? t("Cookie import timed out after writing {count} cookies into the shared NSH profile.")
+              ? t("Cookie import timed out after writing {count} cookies into the shared browser profile.")
               : reply.error === "CANCELLED"
-                ? t("Cookie import was cancelled after writing {count} cookies into the shared NSH profile.")
-                : t("Cookie import failed ({reason}) after writing {count} cookies into the shared NSH profile.");
+                ? t("Cookie import was cancelled after writing {count} cookies into the shared browser profile.")
+                : t("Cookie import failed ({reason}) after writing {count} cookies into the shared browser profile.");
           message.set(template.replace("{reason}", reply.error).replace("{count}", String(written)));
         } else {
           message.set(reply.error);
@@ -269,7 +269,7 @@ export function BrowserWorkbench(props: Props) {
       if (reply.status === "ok") {
         importNotice.set(
           written > 0
-            ? t("Imported {count} cookies for this site into the shared NSH profile.").replace(
+            ? t("Imported {count} cookies for this site into the shared browser profile.").replace(
                 "{count}",
                 String(written),
               )
@@ -282,7 +282,7 @@ export function BrowserWorkbench(props: Props) {
       } else if (reply.status === "cancelled") {
         importNotice.set(
           written > 0
-            ? t("Cookie import was cancelled because the page changed after writing {count} cookies into the shared NSH profile.").replace(
+            ? t("Cookie import was cancelled because the page changed after writing {count} cookies into the shared browser profile.").replace(
                 "{count}",
                 String(written),
               )
@@ -431,13 +431,13 @@ export function BrowserWorkbench(props: Props) {
   const error = () => message() || state().error;
   const terminated = () => error() === "ERR_NSH_WEBVIEW_TERMINATED";
   const profileNotice = () => {
-    if (menu() === "clear") return t("Clearing site data can sign you out across all NSH projects.");
-    if (menu() === "add") return t("Regular tabs share sign-in cookies across all NSH projects.");
+    if (menu() === "clear") return t("Clearing site data can sign you out across projects in this app.");
+    if (menu() === "add") return t("Browser tabs share sign-in sessions across projects in this app.");
     if (importNotice()) return importNotice();
     if (!selected() || error() || state().loading || (state().url && state().url !== "about:blank")) return "";
     return selected()?.ephemeral
       ? t("This incognito tab keeps its cookies separate.")
-      : t("Regular tabs share sign-in cookies across all NSH projects.");
+      : "";
   };
   const label = (tab: Tab) =>
     state(tab).title ||

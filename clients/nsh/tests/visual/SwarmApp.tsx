@@ -92,6 +92,10 @@ const graphMessages: SwarmMessage[] = [
 }));
 function prepare(scene: string | null) {
     if (scene === "no-post") postAllowed = false;
+    if (scene === "ready") {
+        snapshot.members[0].state = "waiting";
+        snapshot.openAsks = [];
+    }
     if (scene === "graph") {
         snapshot.boardSeq = graphMessages.length;
         reader.state = "blocked";
@@ -135,7 +139,12 @@ let eventSeq = 0;
 let push: (event: Push) => void;
 let live: OpenSessionResult["identity"] | undefined;
 const open = host.openThread;
+let staleOpens = 0;
+host.liveServiceGeneration = () => "svc-1";
+host.refreshShell = async () => {};
 host.openThread = async (...args) => {
+    if (args[1] === "thread-new-swarm" && await scenario === "stale" && staleOpens++ === 0)
+        throw Object.assign(Error("Project serviceGeneration mismatch"), { code: "STALE_SERVICE_GENERATION" });
     const result = await open(...args);
     live = result.identity;
     if (live.threadId === "thread-review") releaseRead?.();

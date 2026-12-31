@@ -1,5 +1,5 @@
 import type { NormalizedScheduleTask } from "../../../client-ts/src/schedules/index.ts";
-import { rememberImage } from "./composer/thumbnails";
+import { localImage, rememberImage } from "./composer/thumbnails";
 import { RichComposer, type ComposerRef } from "./RichComposer";
 import { composerFileDrop, prepareFiles, type ComposerFiles } from "./composer/fileInput";
 import { coldConfiguration, type ColdProject } from "./composer/coldConfiguration";
@@ -86,7 +86,7 @@ import { ComposerQuoteReferences, SelectionQuoteBar } from "./SelectionQuoteBar"
 import { Transcript, type TranscriptAdvancedCallbacks } from "./Transcript";
 import { TurnNavigationRail } from "./TurnNavigationRail";
 import type { DesktopSwarm } from "../swarm/desktop";
-import { EntryPill, Strip } from "../swarm/Sidecar";
+import { EntryPill } from "../swarm/Sidecar";
 import {
   COMPOSER_CLUSTER_GAPS,
   composerCardStyle,
@@ -243,6 +243,27 @@ export type ComposerChromeSnapshot = {
   usage?: UsageViewState;
 };
 
+/**
+ * Formats a human-friendly Composer attachment chip label for a picked browser element.
+ * Keeps raw pixel coordinates and untrusted-data security framing strictly inside the model payload.
+ */
+export function formatBrowserElementChipLabel(
+  citation: NonNullable<Attachment["browserCitation"]>,
+): string {
+  let host = "";
+  if (citation.source) {
+    try {
+      const parsed = new URL(citation.source);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        host = parsed.host.replace(/^www\./, "");
+      }
+    } catch {
+      host = "";
+    }
+  }
+  return host ? tr("{0} · Element", host) : tr("Page element");
+}
+
 // commitBatch 对纯后缀只替换最后一轮和最后一个条目。其余状态或任意身份变化仍须通知所有订阅者。
 function sameExcept<T extends object>(a: T, b: T, except: keyof T) {
   const keys = Object.keys(a) as (keyof T)[];
@@ -273,7 +294,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     props.store,
   );
   const composer = new ComposerController(
-    props.initialDraft ?? (props.demo ? tr("Hello from NSH Stage 1") : ""),
+    props.initialDraft ?? (props.demo ? tr("Hello from AReaL Demo") : ""),
   );
   const reading = signal<ReadingSnapshot>(workflow.readSnapshot());
   const snapshot = computed(() => reading(), { equals: props.demo ? undefined : onlyReplyText });
@@ -330,10 +351,28 @@ export function ChatFeature(props: ChatFeatureProps) {
       : undefined);
   const first = shellHost?.authority?.() && sentPreview(shellHost, props.projectId, props.threadId);
   const preview = signal(first?.preview);
+  // Keep only geometry for this mounted thread. Bytes remain owned by the draft or preview cache.
+  const imageSizes = new Map<string, { width: number; height: number }>();
+  for (const image of first?.preview.images ?? [])
+    if (image.uri && image.size) imageSizes.set(image.uri, image.size);
   const threadScope = shellHost?.authority?.() && scopeKey(shellHost, props, props.threadId);
   const outgoing = threadScope ? threadOutbox(threadScope) : undefined;
   const turns = outgoing ?? new ThreadOutbox();
   const localRows = signal(turns.rows);
+  const frame = computed(() => {
+    localRows();
+    return turns.frame(reading());
+  });
+  // Only the transcript sees the local bubble. Turn controls always use the live snapshot.
+  const transcript = computed(() => {
+    const live = reading();
+    const row = frame().optimistic;
+    if (!row) return live;
+    const id = "local-" + row.id;
+    const content = [{ type: "text", text: row.text }, ...row.files];
+    const user = { id, type: "userMessage", text: row.text, content };
+    return { ...live, turns: [...live.turns, { id, status: "starting", items: [user] }] };
+  });
   const stoppingTurn = () => {
     localRows();
     return turns.turnStoppingSnapshot() || !!outbox?.stopping;
@@ -1952,7 +1991,11 @@ export function ChatFeature(props: ChatFeatureProps) {
 
     // 引用随附件增删。仅在派发时展开，三条发送路径共用相同的非指令标记。
     const citations: string[] = [];
-    const filesToSend = attachments().map(({ browserCitation, ...file }) => {
+    const filesToSend = attachments().map(original => {
+      const size = localImage(original)?.size;
+      if (size) imageSizes.set(original.url, size);
+      if (!original.browserCitation) return original;
+      const { browserCitation, ...file } = original;
       if (browserCitation) {
         const block = browserCitationPrefix +
           JSON.stringify({ image: file.url, source: browserCitation.source, rect: browserCitation.rect, snippet:browserCitation.snippet, rules:browserCitation.rules });
@@ -2501,7 +2544,7 @@ export function ChatFeature(props: ChatFeatureProps) {
       const sizeBytes = png.length / 4 * 3 - (png.endsWith("==") ? 2 : png.endsWith("=") ? 1 : 0);
       const uploaded = await actions.upload({ type:"image", name:"element.png", mimeType:"image/png", chunks, sizeBytes });
       if (!live()) return false;
-      const next = [...attachments(), { ...uploaded, name:tr("⌖ Untrusted element · {0}", browserCitation.rect), browserCitation }];
+      const next = [...attachments(), { ...uploaded, name: formatBrowserElementChipLabel(browserCitation), browserCitation }];
       if (!props.store?.mutateDraft) { saveFiles(next); return true; }
       await commitDraftMutation({kind:"set_attachments",attachments:next,current},composer.snapshot().draft);
       return !disposed && current();
@@ -2511,7 +2554,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         return false;
       if (fileCount() >= MAX_ATTACHMENTS) throw Error(tr("Select up to 16 files"));
       saveFiles([...attachments(), {
-        type: "image", name: tr("⌖ Untrusted element · {0}", browserCitation.rect),
+        type: "image", name: formatBrowserElementChipLabel(browserCitation),
         mimeType: "image/png", url, browserCitation,
       }]);
       return true;
@@ -2991,14 +3034,20 @@ export function ChatFeature(props: ChatFeatureProps) {
             chat={props}
             scheduledTasks={scheduledTasks}
             workflow={workflow}
-            snapshot={reading}
+            snapshot={transcript}
+            imageSizes={imageSizes}
+            optimisticId={() => frame().optimistic && "local-" + frame().optimistic!.id}
+            pendingImage={uri => {
+              const file = frame().optimistic?.files.find(file => file.url === uri);
+              return file && localImage(file);
+            }}
             publish={syncSnapshot}
             fail={(message) => error.set(message)}
             composerPopup={() => openOverlay() !== "none" || Boolean(activeTrigger())}
             horizontalPadding={horizontalPadding}
             advanced={shellHost ? transcriptAdvanced : undefined}
           />
-          {() => props.swarm && props.expandSwarm && !props.swarmVisible?.() && props.swarm.current()?.status === "open"
+          {() => props.swarm && props.expandSwarm && !props.swarmVisible?.() && props.swarm.current()
             ? <EntryPill swarm={props.swarm} expand={props.expandSwarm} /> : null}
         </View>
 
@@ -3357,8 +3406,6 @@ export function ChatFeature(props: ChatFeatureProps) {
           pending={(value) => configuring.set(value)}
         />
 
-        {() => props.swarm && props.expandSwarm && !props.swarmVisible?.() && props.swarm.current()
-          ? <Strip swarm={props.swarm} expand={props.expandSwarm}/> : null}
         {/* 圆角 20pt 融合输入卡（#424 队列栏直接内嵌顶部 + Stage 2 0.5pt 细线与阴影） */}
         <View
           testID="composer.card"
@@ -3383,11 +3430,11 @@ export function ChatFeature(props: ChatFeatureProps) {
           {/* #424 融合非阻塞 FIFO 排队管理栏 */}
           <ComposerQueueBar
             fused
-            localRows={localRows}
+            localRows={() => frame().queuedMessages}
             onRetry={id => {
               const revision = effectiveConfig()?.revision;
               if (revision === undefined) return error.set(tr("Session unavailable"));
-              outgoing?.retry(id, revision);
+              outgoing?.retry(id, revision, Boolean(runningTurn()?.id));
             }}
             onRemove={id => outgoing?.remove(id)}
             queue={() => snapshot().desktop?.queue}

@@ -7,6 +7,7 @@ import { tr } from "../../shared/i18n";
 import { surfacePalette } from "../../ui-kit/desktopTokens";
 import { SurfaceButton } from "../../ui-kit/SurfacePrimitives";
 import type { DesktopSwarm } from "./desktop";
+import { memberStateLabel } from "./Sidecar";
 
 function drawEdges(ctx: CanvasRenderingContext2D, graph: ReturnType<typeof buildSwarmGraph>) {
     const colors = surfacePalette(colorScheme());
@@ -36,7 +37,7 @@ function Node(props: { node: GraphNode; selected: () => boolean; select: () => v
     const label = n.role === "you" ? tr("You") : n.role === "coordinator" ? tr("Coordinator") : n.id;
     const model = (m?.effectiveModel ?? m?.desiredModel)?.modelId;
     const alert = n.asks.length > 0 || m?.state === "blocked" || m?.blockedReason === "needs_user";
-    const description = [label, m?.role !== n.id && m?.role, m && tr(m.state), model, ...n.asks].filter(Boolean).join(" · ");
+    const description = [label, m?.role !== n.id && m?.role, m && memberStateLabel(m), model, ...n.asks].filter(Boolean).join(" · ");
     return (
         <View style={{ position: "absolute", top: n.y - n.height / 2, left: n.x - n.width / 2, width: n.width, height: n.height }}>
             <Button testID={"swarm.node." + n.id} accessibilityLabel={description} tooltip={<Tooltip>{description}</Tooltip>}
@@ -49,7 +50,7 @@ function Node(props: { node: GraphNode; selected: () => boolean; select: () => v
                         : "w-1.5 h-1.5 rounded-full bg-muted-foreground shrink-0"} /> : null}
                     <Text class="shrink min-w-0 text-xs font-semibold text-foreground truncate">{label}</Text>
                 </View>
-                {m ? <Text class="text-[11px] text-muted-foreground truncate">{model || tr(m.state)}</Text> : null}
+                {m ? <Text class="text-[11px] text-muted-foreground truncate">{model || memberStateLabel(m)}</Text> : null}
             </Button>
         </View>
     );

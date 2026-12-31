@@ -1,3 +1,5 @@
+import type { ImageSize, LocalImage } from "../../../client-ts/src/composer-session/index.ts";
+import { InlineImage } from "./UserBubble";
 import type { PreviewCache } from "./previewCache";
 import { statusText, tr } from "../../shared/i18n";
 import { Image, Scroll, Text, View, WebView, colorScheme, effect, signal } from "nsh";
@@ -39,6 +41,8 @@ import type { Preview } from "./types";
 import type { ExistingThreadWorkflow } from "./workflows";
 
 export type AttachmentPreviewListProps = {
+  imageSizes?: ReadonlyMap<string, ImageSize>;
+  pendingImage?: (uri: string) => LocalImage | undefined;
   rowKey: string;
   items: readonly AttachmentView[];
   workflow: ExistingThreadWorkflow;
@@ -149,7 +153,7 @@ export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
     queueMicrotask(() => {
       if (!live || epoch !== cache.epoch) return;
       for (const { att, key } of entries) {
-        if (isExpanded(key, att) && canPreview(att) && !cache.peek(key)) loadPreview(key, att);
+        if (!props.pendingImage && isExpanded(key, att) && canPreview(att) && !cache.peek(key)) loadPreview(key, att);
       }
     });
     return () => {
@@ -163,7 +167,7 @@ export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
       {props.items.map((att, idx) => {
         const key = keyFor(att, idx);
         const isImage = isImageAttachment(att);
-        const title = att.name || (isImage ? tr("Image attachment") : tr("File attachment"));
+        const title = att.name || (isImage ? tr("Preview") : tr("File attachment"));
         const sizeLabel = formatBytes(att.sizeBytes);
         const wsPath = workspacePathOf(att);
 
@@ -176,6 +180,35 @@ export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
               const state = props.previewCache.get(key);
               const imgError = imageDecodeErrors()[key];
               const actError = actionErrors()[key];
+              if (props.variant === "user" && isImage) {
+                const uri = att.uri ?? att.url ?? "";
+                const local = props.pendingImage?.(uri);
+                const size = local?.size ?? props.imageSizes?.get(uri);
+                let src = local?.src;
+                let problem = imgError || (state?.kind === "error" ? statusText(state.message) : "");
+                if (!src && state?.kind === "ready") {
+                  try {
+                    src = previewToDataUrl(state.value);
+                  } catch {
+                    problem = tr("Could not render image preview");
+                  }
+                }
+                if (problem || (!src && !canPreview(att))) return (
+                  <View testID={`attachment.preview.error.${props.rowKey}.${idx}`} class="gap-1">
+                    <Text class="text-xs text-muted-foreground">{problem || tr("No preview")}</Text>
+                    {canPreview(att) ? <Button size="xs" variant="ghost"
+                      onPress={() => { props.previewCache.remove(key); loadPreview(key, att); }}>{tr("Retry")}</Button> : null}
+                  </View>
+                );
+                return (
+                  <View class="gap-1">
+                    <InlineImage image={{ size, src }} testID={`attachment.image.open.${props.rowKey}.${idx}`}
+                      failed={msg => imageDecodeErrors.set({ ...imageDecodeErrors(), [key]: msg })}
+                      open={src => openLightbox({ src, title, workspacePath: wsPath })} />
+                    {att.citation ? <Text class="text-xs text-muted-foreground">{att.citation}</Text> : null}
+                  </View>
+                );
+              }
 
               return (
                 <View

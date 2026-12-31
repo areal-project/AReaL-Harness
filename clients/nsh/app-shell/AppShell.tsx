@@ -1788,7 +1788,7 @@ export function AppShell(props: AppShellProps) {
     }
     if (host.authority?.()?.capabilities.hostOwner !== "external_desktop_owner") return;
     if (["stopping", "acceptedPending", "completed", "changed"].includes(state))
-      diagnostic.set({ diagnostic: tr("The desktop app is restarting Host. NSH will reconnect automatically.") });
+      diagnostic.set({ diagnostic: tr("The desktop app is restarting Host. AReaL will reconnect automatically.") });
     else if (["partial", "unsettled", "settlementIncomplete", "admissionUnknown"].includes(state))
       diagnostic.set({ diagnostic: tr("The desktop app is checking the original Host stop. Keep that app open.") });
     else diagnostic.set(host.authority?.()?.capabilities);
@@ -2572,7 +2572,7 @@ export function AppShell(props: AppShellProps) {
               color: surfacePalette(colorScheme()).text,
             }}
           >
-            AReaL NSH
+            AReaL Demo
           </Text>
         )}
         {props.demo && <StatusPill label={tr("Sidebar: {0}px", sidebarWidth())} />}
@@ -3745,7 +3745,7 @@ export function AppShell(props: AppShellProps) {
                   color: surfacePalette(colorScheme()).muted,
                 }}
               >
-                {tr("NSH LIVE TELEMETRY")}</Text>
+                {tr("LIVE TELEMETRY")}</Text>
               {() => {
                 const stats = perfStats();
                 const bench = metrics();
@@ -3761,7 +3761,7 @@ export function AppShell(props: AppShellProps) {
                       hint={tr("Dropped frames: {0}", dropLabel)}
                     />
                     <MetricRow
-                      label={tr("NSH Physical Memory")}
+                      label={tr("App Physical Memory")}
                       value={formatMemoryMiB(stats?.memory)}
                       hint={tr("Electron renderer working set: 401–508 MiB")}
                     />

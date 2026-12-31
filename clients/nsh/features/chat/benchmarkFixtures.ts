@@ -38,7 +38,7 @@ export function buildSyntheticTurns(count = 1500): TimelineTurn[] {
         ? [
             `#### Turn ${index + 1} · 性能对账样本`,
             "",
-            "| 指标 | Electron 实测 | NSH 目标 |",
+            "| 指标 | Electron 实测 | 原生目标 |",
             "| --- | --- | --- |",
             "| 1,500 轮冷开 | P50 67.3 ms | < 40 ms |",
             "| 64 KiB 流式推送 | 214.7 KB WS | 同协议增量 |",

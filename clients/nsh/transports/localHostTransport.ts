@@ -907,7 +907,7 @@ export function createOrdinaryHostWsAdapter(
       const hostOwner = ticket.ownerKind;
       const { canSend, canCreate, hostRestartRequired: incompatible } = chatWriteCapabilities(ticket, submit, permitted);
       const guidance = hostOwner === "external_desktop_owner"
-        ? "Desktop app owns this Host. Restart it from that app when idle. NSH will reconnect automatically."
+        ? "Desktop app owns this Host. Restart it from that app when idle. AReaL will reconnect automatically."
         : hostOwner === "managed_service"
           ? "Use the system service manager to upgrade and restart this Host when idle."
           : undefined;
@@ -1286,6 +1286,9 @@ export function createOrdinaryHostWsAdapter(
     return result;
   }
   let refreshingShell: Promise<void> | undefined;
+  function staleServiceGeneration() {
+    return Object.assign(Error("RESYNC_REQUIRED"), { code: "STALE_SERVICE_GENERATION" });
+  }
   function resolveServiceGeneration(projectId: string, explicit?: string): string | undefined {
     const latest =
       latestSideGenerationByProject.get(projectId) ??
@@ -2266,7 +2269,7 @@ export function createOrdinaryHostWsAdapter(
       if (expectedServiceGeneration !== undefined) {
         const currentLiveGen = authoritativeShellGenerations.get(projectId);
         if (!currentLiveGen || currentLiveGen !== expectedServiceGeneration) {
-          throw Error("Project serviceGeneration mismatch");
+          throw staleServiceGeneration();
         }
       }
       const previous = selected;
@@ -2286,7 +2289,7 @@ export function createOrdinaryHostWsAdapter(
         if (expectedServiceGeneration !== undefined) {
           const currentLiveGen = authoritativeShellGenerations.get(projectId);
           if (!currentLiveGen || currentLiveGen !== expectedServiceGeneration) {
-            throw Error("Project serviceGeneration mismatch");
+            throw staleServiceGeneration();
           }
         }
       }
@@ -2322,7 +2325,7 @@ export function createOrdinaryHostWsAdapter(
           latestAuthGen !== expectedServiceGeneration
         ) {
           closeOpenedSubscription(identity.subscriptionId, identity.serviceGeneration);
-          throw Error("Project serviceGeneration mismatch");
+          throw staleServiceGeneration();
         }
       }
       if (

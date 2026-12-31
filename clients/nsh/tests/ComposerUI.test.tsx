@@ -310,8 +310,9 @@ test("[R3 P1-1a] delayed receiver retains draft until persisted and retries orig
   await app.waitUntil(() => logged("original-bytes"));
   expect(logged("saved")).toBe(true);
   await app.waitFor("id:composer.attachment.1");
-  expect(logged("first.png")).toBe(true);
-  expect(logged("mockup.png")).toBe(true);
+  expect(app.accessibility("id:composer.attachment.remove.0")?.name).toBe("Remove first.png");
+  expect(app.accessibility("id:composer.attachment.remove.1")?.name).toBe("Remove mockup.png");
+  expect(app.texts("id:composer.chipStrip").join("")).toBe("");
   expect(app.value("id:composer.input")).toBe("keep me");
   await app.press("id:phase");
   expect(logged("phase-editing")).toBe(true);

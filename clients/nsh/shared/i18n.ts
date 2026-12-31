@@ -18,6 +18,10 @@ const zhCN = {
   "Could not open Swarm. {0}": "无法打开 Swarm。{0}",
   "Add a task to send attachments or references.": "请填写任务后再发送附件或引用。",
   "{0} active": "{0} 位活跃",
+  "{0} running": "{0} 位运行中",
+  "Working": "运行中",
+  "Closing": "关闭中",
+  "All caught up": "暂无待处理项",
   "Post to board…": "发布到看板…",
   "Post topic": "发布主题",
   "Post": "发布",
@@ -493,7 +497,7 @@ const zhCN = {
   "No conversations available": "暂无会话",
   "Action needed in AReaL": "AReaL 需要你处理",
   "Conversation failed": "会话失败",
-  "The desktop app is restarting Host. NSH will reconnect automatically.": "连接中断，正在自动重连。",
+  "The desktop app is restarting Host. AReaL will reconnect automatically.": "连接中断，正在自动重连。",
   "The desktop app is checking the original Host stop. Keep that app open.": "正在恢复连接，请保持桌面应用开启。",
   "Host disconnected or stopped.": "连接已断开。",
   "Local AReaL background service disconnected.": "本地 AReaL 后台服务已断开。",
@@ -566,7 +570,8 @@ const zhCN = {
   "More": "更多",
   "Resize panel": "调整面板大小",
   "The browser is in use. Retry after the other session releases it.": "浏览器正在使用中。请在其他会话释放后重试。",
-  "⌖ Untrusted element · {0}": "⌖ 不可信网页元素 · {0}",
+  "{0} · Element": "{0} · 页面元素",
+  "Page element": "页面元素",
   "View Trajectory": "查看运行轨迹",
   "Find in thread": "在会话中查找",
   "Older GUI data": "旧版界面数据",
@@ -581,12 +586,12 @@ const zhCN = {
   "Inspector": "检查器",
   "Mode: offline demo": "模式：离线演示",
   "Mode: ordinary-host-ws": "模式：普通连接",
-  "NSH LIVE TELEMETRY": "NSH 实时性能",
+  "LIVE TELEMETRY": "实时性能",
   "{0} fps{1}": "{0} 帧/秒{1}",
   "waiting for frames…": "等待画面…",
   "Frame Rate": "帧率",
   "Dropped frames: {0}": "丢帧比例：{0}",
-  "NSH Physical Memory": "NSH 物理内存",
+  "App Physical Memory": "应用物理内存",
   "Electron renderer working set: 401–508 MiB": "Electron 渲染进程工作集：401–508 MiB",
   "Loaded Turns (Native List)": "已加载轮次（原生列表）",
   "Last install: {0} ms (Electron P50: 67.3 ms)": "上次加载：{0} 毫秒（Electron 中位数：67.3 毫秒）",
@@ -718,7 +723,7 @@ const zhCN = {
   "(Empty file)": "（空文件）",
   "Binary preview ({0} · {1})": "二进制预览（{0} · {1}）",
   "PDF · {0}": "PDF · {0}",
-  "Hello from NSH Stage 1": "来自 NSH 第一阶段的问候",
+  "Hello from AReaL Demo": "来自 AReaL 演示的问候",
   "Forked into a new conversation thread.": "已创建会话分支。",
   "Could not save draft": "无法保存草稿",
   "Cannot upload files until the conversation reconnects.": "会话重新连接后才能上传文件。",
@@ -981,7 +986,6 @@ const zhCN = {
   "Previous creation status is unconfirmed. Use Check status before retrying.": "上次创建状态未确认，请先检查状态。",
   "Model catalog is still loading. Wait for catalog ready or retry.": "模型列表仍在加载，请稍候或重试。",
   "Configure model, reasoning effort, permissions, mode, or a new git worktree before sending the first message.": "发送首条消息前可设置模型、推理强度、权限、模式或新建 Git 工作树。",
-  "Creation notice": "创建提示",
   "Creation status unconfirmed": "创建状态未确认",
   "Your draft is preserved and will not be re-submitted automatically. Check the original request status first.": "草稿已保留，不会自动重新提交。请先检查原请求状态。",
   "First message sent": "首条消息已发送",
@@ -1692,7 +1696,7 @@ const zhCN = {
   "Read-only account.": "当前账号只读。",
   "Account lacks management access.": "当前账号没有管理权限。",
   "No registered workbench launch record.": "没有已注册的工作台启动记录。",
-  "Desktop app owns this Host. Restart it from that app when idle. NSH will reconnect automatically.": "请在空闲时通过原桌面应用重启服务，随后会自动重连。",
+  "Desktop app owns this Host. Restart it from that app when idle. AReaL will reconnect automatically.": "请在空闲时通过原桌面应用重启服务，随后会自动重连。",
   "Use the system service manager to upgrade and restart this Host when idle.": "请在空闲时通过系统服务管理器升级并重启服务。",
   "Commands, skills & threads": "命令、技能和会话",
   "Files, plugins & threads": "文件、插件和会话",
@@ -2080,6 +2084,10 @@ export function interruptionLabel(reason: string, locale: SettingsLocale = uiLoc
   return localizedStatus(key, locale);
 }
 
+export function isGenerationDiagnostic(value: string) {
+  return /serviceGeneration|generation mismatch|creation notice/i.test(value);
+}
+
 export function localizedStatus(value: string, locale: SettingsLocale): string {
   const localize = (key: keyof typeof zhCN) => locale === "zh-CN" ? zhCN[key] : key;
   if (Object.hasOwn(zhOriginNotices, value)) return localize(zhOriginNotices[value]);
@@ -2087,6 +2095,7 @@ export function localizedStatus(value: string, locale: SettingsLocale): string {
   if (value === "stopInProgress") return localize("Host is stopping. Try again when it reconnects.");
   if (value === "Catalog changed" || value === "Stale project serviceGeneration; resync required")
     return localize("The project model list changed. Refresh to reload it.");
+  if (isGenerationDiagnostic(value)) return localize("Refresh the session and try again.");
   if (value === "Permission unavailable") return localize("Choose an available permission preset before sending.");
   if (value === "Invalid model") return localize("Select an available model before sending.");
   if (value.includes("Host write failed"))

@@ -66,7 +66,7 @@ test("Per-thread persistence store survives component unmount during delayed loa
   expect(saved.attachments.length).toBe(1);
 });
 
-test("Browser discloses shared sign-ins and keeps shared data controls out of incognito", async () => {
+test("Browser discloses shared sign-ins only on contextual actions and keeps shared data controls out of incognito", async () => {
   const app = await open("./visual/ProdChatApp.tsx", {
     platform: "macos",
     width: 1120,
@@ -76,14 +76,16 @@ test("Browser discloses shared sign-ins and keeps shared data controls out of in
   await app.waitFor("id:chat.turn/turn-1/a1");
   await app.press("id:workbench.toggle");
   await app.press("id:workbench.tab.browser");
-  const shared = "Regular tabs share sign-in cookies across all NSH projects.";
-  await app.waitFor(shared);
+  await app.waitFor("id:browser.toolbar");
+  const shared = "Browser tabs share sign-in sessions across projects in this app.";
+  // Blank regular tab must not stamp a permanent cookie notice strip below the URL bar.
+  expect(app.count("id:browser.profileNotice")).toBe(0);
   await app.type("id:browser.url", ":5173");
   await app.submit("id:browser.url");
   await app.waitFor("AReaL Local Fixture");
   expect(app.count("id:browser.profileNotice")).toBe(0);
   await app.press("id:browser.clear");
-  await app.waitFor("Clearing site data can sign you out across all NSH projects.");
+  await app.waitFor("Clearing site data can sign you out across projects in this app.");
   await app.press("id:browser.add");
   await app.waitFor(shared);
   await app.press("id:browser.private");
@@ -92,7 +94,7 @@ test("Browser discloses shared sign-ins and keeps shared data controls out of in
   expect(app.texts().includes(shared)).toBe(false);
   await app.press("id:browser.add");
   await app.press("id:browser.new");
-  await app.waitFor(shared);
+  expect(app.count("id:browser.profileNotice")).toBe(0);
   expect(app.enabled("id:browser.clear")).toBe(true);
 });
 
@@ -116,7 +118,7 @@ test("Browser toolbar imports site cookies with shared-profile disclosure and di
   await app.waitFor("AReaL Local Fixture");
   expect(app.enabled("id:browser.importCookies")).toBe(true);
   await app.press("id:browser.importCookies");
-  await app.waitFor("Imported 2 cookies for this site into the shared NSH profile.");
+  await app.waitFor("Imported 2 cookies for this site into the shared browser profile.");
 
   // Keychain denial reports zero writes clearly.
   await app.clear("id:browser.url");
@@ -140,14 +142,14 @@ test("Browser toolbar imports site cookies with shared-profile disclosure and di
   await app.submit("id:browser.url");
   await app.waitFor("AReaL Partial Timeout Fixture");
   await app.press("id:browser.importCookies");
-  await app.waitFor("Cookie import timed out after writing 1 cookies into the shared NSH profile.");
+  await app.waitFor("Cookie import timed out after writing 1 cookies into the shared browser profile.");
 
   await app.clear("id:browser.url");
   await app.type("id:browser.url", ":5173/partial-cancelled");
   await app.submit("id:browser.url");
   await app.waitFor("AReaL Partial Cancelled Fixture");
   await app.press("id:browser.importCookies");
-  await app.waitFor("Cookie import was cancelled after writing 1 cookies into the shared NSH profile.");
+  await app.waitFor("Cookie import was cancelled after writing 1 cookies into the shared browser profile.");
 
   // Incognito tab keeps import disabled even after loading an http URL.
   await app.press("id:browser.add");

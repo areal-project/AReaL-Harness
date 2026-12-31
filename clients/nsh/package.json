@@ -3,7 +3,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
-    "lint": "node --test oxlint-plugin-nsh/rules.test.mjs && node verification/style.mjs"
+    "lint": "node --test oxlint-plugin-nsh/rules.test.mjs scripts/check-ui-copy.test.mjs && node verification/style.mjs && node scripts/check-ui-copy.mjs"
   },
   "devDependencies": {
     "ajv": "8.20.0",
