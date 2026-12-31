@@ -1,4 +1,5 @@
 //! TUI、CLI 与可信 Desktop Main 共用的本地服务入口。
+pub mod deployment;
 pub const SERVICE_LEASE_ENV: &str = "AREAL_SERVICE_LEASE_FD";
 mod catalog;
 mod client;
