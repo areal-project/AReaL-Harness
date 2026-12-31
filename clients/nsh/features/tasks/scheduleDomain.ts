@@ -22,7 +22,7 @@ function normalize(row: ScheduleTask, projects: readonly ScheduleProjectRef[]) {
   const task = scheduleRow(row as unknown as Parameters<typeof scheduleRow>[0], projects);
   return { ...task, createdRevision: row.createdRevision, claimedRunCount: row.claimedRunCount,
     progressSeq: row.progressSeq, readProgressSeq: row.readProgressSeq, lastProgressAtMs: row.lastProgressAtMs,
-    updatedAtMs: row.updatedAtMs, completionState: row.completionState, completionSummary: row.completionSummary,
+    latestFinding: row.latestFinding, updatedAtMs: row.updatedAtMs, completionState: row.completionState, completionSummary: row.completionSummary,
     workspacePreference: row.workspacePreference, workspaceBaseRef: row.workspaceBaseRef };
 }
 

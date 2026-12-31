@@ -322,6 +322,16 @@ export function ScheduleInspectorPane(props: ScheduleInspectorPaneProps) {
                   <Text class="text-[13px] text-muted-foreground">{copy.reading}</Text>
                 ) : (
                   <>
+                    {task.latestFinding || task.completionSummary ? (
+                      <View class="flex-col gap-1 rounded-lg border border-border bg-surface px-3.5 py-2.5">
+                        <Text class="text-xs font-medium text-muted-foreground">
+                          {task.completionState === "completed" ? copy.finishedGroup : props.locale === "zh-CN" ? "最新进展" : "Latest progress"}
+                        </Text>
+                        <Text testID="tasks.inspector.finding" class="text-sm text-foreground">
+                          {task.latestFinding || task.completionSummary}
+                        </Text>
+                      </View>
+                    ) : null}
                     {/* Calm project-suppressed notice */}
                     {projectSuppressed && taskProject ? (
                       <View

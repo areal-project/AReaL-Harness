@@ -453,7 +453,7 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
                       {c.colNextRun}
                     </Text>
                     <Text class="flex-[0.85] text-[12px] font-medium text-muted-foreground">
-                      {c.colSchedule}
+                      {inbox() ? (zh ? "最新进展" : "Latest progress") : c.colSchedule}
                     </Text>
                   </View>
                   <View class="flex-col w-full">
@@ -480,7 +480,7 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
                                 {facts.nextRunDisplay}
                               </Text>
                               <Text class="flex-[0.85] min-w-0 text-[13px] text-muted-foreground truncate">
-                                {facts.cadence}
+                                {inbox() ? row.latestFinding || row.completionSummary || row.healthReason || facts.cadence : facts.cadence}
                               </Text>
                             </View>
                           </Button>
@@ -517,7 +517,7 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
                             {facts.title}
                           </Text>
                           <Text class="text-[12px] text-muted-foreground truncate tabular-nums">
-                            {`${facts.nextRunDisplay} · ${facts.cadence}`}
+                            {inbox() ? row.latestFinding || row.completionSummary || row.healthReason || facts.nextRunDisplay : `${facts.nextRunDisplay} · ${facts.cadence}`}
                           </Text>
                         </View>
                       </Button>

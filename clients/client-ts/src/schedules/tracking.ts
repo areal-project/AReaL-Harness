@@ -3,6 +3,7 @@ export type ScheduleTracking = {
   claimedRunCount?: number;
   completionState?: string;
   completionSummary?: string | null;
+  latestFinding?: string | null;
   progressSeq?: number;
   readProgressSeq?: number;
   lastProgressAtMs?: string | number | null;
