@@ -448,3 +448,58 @@ async fn worktree_spawn_pins_verified_coordinator_and_rejects_open_owner_delete(
     );
     Ok(())
 }
+
+#[test]
+fn worktree_protection_distinguishes_coordinator_member_and_lifecycle() -> Result<()> {
+    let (_temp, host, id) = fixture()?;
+    let db = &host.swarm_bus()?.store.0;
+    let home = host.home.join("workbench/native");
+    let parent = uid();
+    let child = uid();
+    for (request, execution) in [(&parent, "project"), (&child, "worker")] {
+        let mut record = json!({"requestId":request,"projectId":"root","executionProjectId":execution,"state":"failed","setup":{"status":"failed"},"record":{"directory":home.join(execution),"target":home,"base":"head","branch":"wt-test"}});
+        super::super::worktree_catalog::persist(&host.home, &home, &mut record)?;
+    }
+    let tree: String = db.query_row(
+        "SELECT worktree_id FROM worktrees WHERE execution_project_id='worker'",
+        [],
+        |r| r.get(0),
+    )?;
+    db.execute(
+        "UPDATE swarm_members SET state='waiting' WHERE swarm_id=?",
+        [&id],
+    )?;
+    db.execute("INSERT INTO swarm_members(swarm_id,member_id,role,logical_project_id,execution_project_id,store_binding,workspace_mode,context_mode,read_only,state,created_at_ms,updated_at_ms,worktree_request_id) VALUES(?,'worker','test','root','worker','key','worktree','fresh',0,'starting',1,1,?)",params![id,child])?;
+    for state in ["starting", "working", "blocked", "waiting", "retired"] {
+        db.execute(
+            "UPDATE swarm_members SET state=? WHERE member_id='worker'",
+            [state],
+        )?;
+        assert!(host.swarm_protects(&parent)? && host.swarm_protects_delete(&child, true)?);
+        assert_eq!(host.swarm_protects(&child)?, state != "retired");
+        assert_eq!(
+            host.swarm_protects_land(&parent)?,
+            matches!(state, "starting" | "working")
+        );
+        assert_eq!(
+            host.swarm_protects_land(&child)?,
+            !matches!(state, "waiting" | "retired")
+        );
+        assert_eq!(host.swarm_can_retry_setup(&tree)?, state != "retired");
+    }
+    db.execute(
+        "UPDATE swarm_members SET state='waiting',active_turn_id='turn'",
+        [],
+    )?;
+    assert!(host.swarm_protects_land(&parent)? && host.swarm_protects_land(&child)?);
+    db.execute("UPDATE swarm_members SET active_turn_id=NULL", [])?;
+    db.execute("UPDATE swarms SET status='closing'", [])?;
+    assert!(host.swarm_protects_land(&parent)? && host.swarm_protects_land(&child)?);
+    db.execute("UPDATE swarms SET status='closed'", [])?;
+    for request in [parent, child] {
+        assert!(
+            !host.swarm_protects_land(&request)? && !host.swarm_protects_delete(&request, true)?
+        );
+    }
+    Ok(())
+}

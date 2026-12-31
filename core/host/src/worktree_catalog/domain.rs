@@ -382,7 +382,7 @@ impl Call<'_> {
         let creation = required(v, "requestId")?;
         let check = || {
             (self.authorize)()?;
-            ensure!(!host.swarm_protects(creation)?, "worktree protected");
+            ensure!(!host.swarm_protects_land(creation)?, "worktree protected");
             Ok(())
         };
         check()?;
@@ -624,17 +624,23 @@ pub(crate) async fn mutate(
         let key = required(params, "worktreeId")?;
         let mut v = tree(host, project, key)?;
         let creation = required(&v, "requestId")?.to_owned();
-        ensure!(!host.swarm_protects(&creation)?, "worktree protected");
+        match name {
+            "retrySetup" => ensure!(
+                v["setup"]["status"] == "failed"
+                    && (v["domainScope"] == call.scope
+                        || (v.get("domainScope").is_none() && host.swarm_can_retry_setup(key)?)),
+                "setup not retryable"
+            ),
+            "land" => ensure!(!host.swarm_protects_land(&creation)?, "worktree protected"),
+            "release" => ensure!(!host.swarm_protects(&creation)?, "worktree protected"),
+            _ => anyhow::bail!("unknown worktree command"),
+        }
         let now = chrono::Utc::now().timestamp_millis();
         open(host)?.execute("INSERT INTO worktree_requests(source_scope_key,logical_project_id,external_request_id,params_digest,status,result_json,created_at_ms,updated_at_ms) VALUES(?,?,?,?,'pending',?,?,?)",
             params![call.scope,project,id,storage::digest(&serde_json::to_vec(params)?),json!({"operation":name,"worktreeId":key}).to_string(),now,now])?;
         recorded.set(true);
         let out = match name {
             "retrySetup" => {
-                ensure!(
-                    v["setup"]["status"] == "failed" && v["domainScope"] == call.scope,
-                    "setup not retryable"
-                );
                 if v["setup"]["exitCode"] == 0 {
                     authorize()?;
                     dispatched.set(true);

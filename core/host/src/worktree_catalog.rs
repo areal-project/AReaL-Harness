@@ -1070,7 +1070,7 @@ async fn run_command(
                 return Ok(value);
             }
             ensure!(
-                !host.swarm_protects(&creation)?,
+                !host.swarm_protects_delete(&creation, params["automatic"] == true)?,
                 "worktree belongs to an open Swarm"
             );
             ensure!(
@@ -1102,7 +1102,7 @@ async fn run_command(
                 .await?;
             }
             ensure!(
-                !host.swarm_protects(&creation)?,
+                !host.swarm_protects_delete(&creation, params["automatic"] == true)?,
                 "worktree belongs to an open Swarm"
             );
             let mut info = db::evidence(&host.home, &home, &value)?;
@@ -1260,7 +1260,7 @@ async fn run_command(
                         "worktree Core stop remains unconfirmed"
                     );
                 }
-                ensure!(!host.swarm_protects(&creation)?,"worktree belongs to an open Swarm");
+                ensure!(!host.swarm_protects_delete(&creation, params["automatic"] == true)?,"worktree belongs to an open Swarm");
                 lifecycle::stopped(host,&value)?;
                 if let Some(call)=domain{
                     let snapshot = match saved {
@@ -2509,7 +2509,7 @@ pub(super) async fn auto_cleanup(host: &Rc<Host>, source: &str) -> Result<()> {
             break;
         }
         let logical = required(&value, "projectId")?;
-        if host.swarm_protects(required(&value, "requestId")?)?
+        if host.swarm_protects_delete(required(&value, "requestId")?, true)?
             || library["projects"][logical]["pinned"] == true
             || matches!(
                 value["deletion"]["status"].as_str(),

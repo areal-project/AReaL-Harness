@@ -234,11 +234,51 @@ impl Host {
         }
         Ok(())
     }
+    /// Protect worktrees from deletion/reconciliation while an active member
+    /// still owns them. The coordinator checkout has no request id, so match
+    /// it through the execution project registered in `worktrees`.
     pub(super) fn swarm_protects(&self, request: &str) -> Result<bool> {
+        self.swarm_protects_delete(request, false)
+    }
+    pub(super) fn swarm_protects_delete(&self, request: &str, automatic: bool) -> Result<bool> {
         // Existing owners remain authoritative even when Swarm negotiation
         // is disabled on a later Host generation.
         let db = crate::host_db::domain(&self.home.join("host"), "swarm")?;
-        Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM swarm_members JOIN swarms USING(swarm_id) WHERE worktree_request_id=? AND status!='closed')",[request],|r|r.get(0))?)
+        Ok(db.query_row(
+            "SELECT EXISTS(
+            SELECT 1 FROM swarm_members m JOIN swarms s USING(swarm_id)
+            WHERE m.worktree_request_id=? AND s.status!='closed' AND (? OR m.state!='retired')
+            UNION ALL
+            SELECT 1 FROM swarm_members m JOIN swarms s USING(swarm_id)
+            JOIN worktrees w ON w.execution_project_id=m.execution_project_id
+            WHERE m.member_id='coordinator' AND w.external_request_id=? AND s.status!='closed'
+        )",
+            params![request, automatic, request],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub(super) fn swarm_protects_land(&self, request: &str) -> Result<bool> {
+        let db = crate::host_db::domain(&self.home.join("host"), "swarm")?;
+        Ok(db.query_row("SELECT EXISTS(
+            SELECT 1 FROM swarm_members m JOIN swarms s USING(swarm_id)
+            WHERE m.worktree_request_id=? AND (s.status='closing' OR (s.status='open' AND (m.state NOT IN ('waiting','retired') OR m.active_turn_id IS NOT NULL)))
+            UNION ALL
+            SELECT 1 FROM swarm_members c JOIN swarms s USING(swarm_id)
+            JOIN worktrees w ON w.execution_project_id=c.execution_project_id
+            WHERE c.member_id='coordinator' AND w.external_request_id=? AND s.status!='closed'
+              AND (s.status='closing' OR c.active_turn_id IS NOT NULL OR EXISTS(
+                SELECT 1 FROM swarm_members m WHERE m.swarm_id=c.swarm_id AND m.state IN ('starting','working')))
+        )",[request,request],|r|r.get(0))?)
+    }
+
+    pub(super) fn swarm_can_retry_setup(&self, key: &str) -> Result<bool> {
+        let db = crate::host_db::domain(&self.home.join("host"), "swarm")?;
+        Ok(db.query_row("SELECT EXISTS(
+            SELECT 1 FROM swarm_members m JOIN swarms s USING(swarm_id)
+            JOIN worktrees w ON w.external_request_id=m.worktree_request_id AND w.execution_project_id=m.execution_project_id
+            WHERE w.worktree_id=? AND w.setup_state='failed' AND s.status='open'
+              AND m.state!='retired' AND m.active_turn_id IS NULL)", [key],|r|r.get(0))?)
     }
 }
 pub(super) fn start(host: &Rc<Host>) {
