@@ -343,7 +343,7 @@ fn verify_exit(home: &Path, stopped: Option<Value>) -> Result<()> {
         .as_str()
         .context("missing Host generation")?;
     let run: Value = storage::read(&host.join("service-run.json"))?;
-    let operation: Value = storage::read(&crate::wire::operation_path(home, request))?;
+    let operation: Value = crate::records::read(&crate::wire::operation_path(home, request))?;
     ensure!(
         operation["receipt"] == stop,
         "original stop receipt changed"
@@ -431,8 +431,8 @@ impl Locks {
             offline::check_socket(&dir)?;
             data.insert(service.identity.data_dir);
         }
-        for path in storage::json_records(&home.join("host/projects"), false)? {
-            let project: ProjectRegistration = storage::read(&path)?;
+        for path in crate::records::list(&home.join("host/projects"))? {
+            let project: ProjectRegistration = crate::records::read(&path)?;
             ensure!(
                 project.data_dir.is_absolute()
                     && storage::canonical_pending(&project.data_dir)? == project.data_dir,

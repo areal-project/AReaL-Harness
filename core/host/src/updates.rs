@@ -94,8 +94,11 @@ pub async fn recover_pointer(home: &Path, kind: &str, confirm: Option<&str>) -> 
         wire::request_id(&pointer.prepare_request_id)?;
         ensure!(
             pointer.apply_request_id.is_none()
-                && matches!(std::fs::symlink_metadata(wire::operation_path(home,&pointer.prepare_request_id)),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+                && crate::records::optional::<Operation>(&wire::operation_path(
+                    home,
+                    &pointer.prepare_request_id
+                ))?
+                .is_none()
                 && storage::read_optional::<Value>(&dir.join("stop.json"))?.is_none(),
             "only an orphan prepare pointer without apply or stop can be archived; inspect the original request with host operation"
         );
@@ -114,9 +117,9 @@ pub async fn recover_pointer(home: &Path, kind: &str, confirm: Option<&str>) -> 
 fn verify_lifecycle_ledger(home: &Path, prepare_only: bool) -> Result<()> {
     // 即使用户确认也不能掩盖已派发的未结算操作。
     let operations = home.join("host/operations");
-    storage::check_private_dir(&operations)?;
-    for entry in storage::json_records(&operations, false)? {
-        let op: Operation = storage::read(&entry)?;
+
+    for entry in crate::records::list(&operations)? {
+        let op: Operation = crate::records::read(&entry)?;
         if prepare_only {
             ensure!(
                 op.receipt.is_object()
@@ -185,7 +188,7 @@ pub(crate) fn verify_ordinary_start(home: &Path) -> Result<()> {
         ensure!(
             super::valid_stop_pointer(&stop)
                 && (super::completed_stop(&stop) || super::settled_refusal(&stop))
-                && storage::read::<Operation>(&wire::operation_path(
+                && crate::records::read::<Operation>(&wire::operation_path(
                     home,
                     stop["requestId"].as_str().unwrap()
                 ))?
@@ -207,7 +210,7 @@ fn inactive_pointer(home: &Path, pending: &Pending) -> bool {
         Some(id) => (id, "apply"),
         None => (&pending.prepare_request_id, "prepare"),
     };
-    let Ok(record) = storage::read::<Operation>(&wire::operation_path(home, id)) else {
+    let Ok(record) = crate::records::read::<Operation>(&wire::operation_path(home, id)) else {
         return false;
     };
     if id.is_empty() || !is_valid_update_receipt(&record, id, action) {
@@ -224,7 +227,7 @@ fn inactive_pointer(home: &Path, pending: &Pending) -> bool {
         && state == Some("blocked")
         && record.evidence["stopDispatch"] == "started"
         && let Some(stop_id) = record.receipt["stopRequestId"].as_str()
-        && let Ok(stop) = storage::read::<Operation>(&wire::operation_path(home, stop_id))
+        && let Ok(stop) = crate::records::read::<Operation>(&wire::operation_path(home, stop_id))
     {
         return is_valid_stop_receipt(&stop, stop_id)
             && super::valid_stop_pointer(&stop.receipt)
@@ -246,7 +249,7 @@ fn historical_record(home: &Path, generation: Option<&str>) -> Result<bool> {
         .apply_request_id
         .as_ref()
         .map_or((&p.prepare_request_id, "prepare"), |id| (id, "apply"));
-    let Ok(op) = storage::read::<Operation>(&wire::operation_path(home, id)) else {
+    let Ok(op) = crate::records::read::<Operation>(&wire::operation_path(home, id)) else {
         return Ok(false);
     };
     let r = &op.receipt;
@@ -268,7 +271,8 @@ fn historical_record(home: &Path, generation: Option<&str>) -> Result<bool> {
         let Some(stop_id) = r["stopRequestId"].as_str() else {
             return Ok(false);
         };
-        let Ok(stop) = storage::read::<Operation>(&wire::operation_path(home, stop_id)) else {
+        let Ok(stop) = crate::records::read::<Operation>(&wire::operation_path(home, stop_id))
+        else {
             return Ok(false);
         };
         if !matching_stop(&op, &stop, stop_id) {
@@ -326,7 +330,7 @@ pub(crate) fn restart_pending(home: &Path) -> Result<bool> {
         .apply_request_id
         .as_ref()
         .unwrap_or(&pending.prepare_request_id);
-    let record: Operation = match storage::read(&wire::operation_path(home, id)) {
+    let record: Operation = match crate::records::read(&wire::operation_path(home, id)) {
         Ok(record) if is_valid_update_receipt(&record, id, expected_action) => record,
         _ => {
             // 更新回执缺失、不可解析或结构损坏时保留 UNKNOWN，不静默清除待重启标志也不崩溃离线查询。
@@ -453,17 +457,17 @@ pub(super) fn protected_update_operation_ids(home: &Path) -> ProtectedUpdateRefs
     };
     ids.insert(pending.prepare_request_id.clone());
     let mut complete =
-        storage::read::<Operation>(&wire::operation_path(home, &pending.prepare_request_id))
+        crate::records::read::<Operation>(&wire::operation_path(home, &pending.prepare_request_id))
             .is_ok_and(|op| is_valid_update_receipt(&op, &pending.prepare_request_id, "prepare"));
     if let Some(apply_id) = &pending.apply_request_id {
         ids.insert(apply_id.clone());
-        match storage::read::<Operation>(&wire::operation_path(home, apply_id)) {
+        match crate::records::read::<Operation>(&wire::operation_path(home, apply_id)) {
             Ok(record) if is_valid_update_receipt(&record, apply_id, "apply") => {
                 if let Some(stop_id) = record.receipt["stopRequestId"].as_str() {
                     ids.insert(stop_id.to_owned());
                     if record.evidence["stopDispatch"] == "started" {
                         complete &=
-                            storage::read::<Operation>(&wire::operation_path(home, stop_id))
+                            crate::records::read::<Operation>(&wire::operation_path(home, stop_id))
                                 .is_ok_and(|stop| matching_stop(&record, &stop, stop_id));
                     }
                 } else if record.evidence["stopDispatch"] == "started" {
@@ -941,8 +945,8 @@ impl Host {
             .map(|r| r.data_dir)
             .collect();
         let mut roots = registered.clone();
-        for path in storage::json_records(&self.home.join("host/projects"), false)? {
-            roots.insert(storage::read::<crate::ProjectRegistration>(&path)?.data_dir);
+        for path in crate::records::list(&self.home.join("host/projects"))? {
+            roots.insert(crate::records::read::<crate::ProjectRegistration>(&path)?.data_dir);
         }
         for path in storage::json_records(&self.home.join("workspaces"), false)? {
             roots.insert(storage::read::<PathBuf>(&path)?);

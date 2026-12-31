@@ -210,15 +210,13 @@ pub(crate) fn verify_offline_dispatches(
     stop: &Value,
 ) -> Result<Vec<Value>> {
     let host = home.join("host");
-    for name in ["operations", "projects", "imports"] {
-        storage::check_private_dir(&host.join(name))?;
-    }
+    storage::check_private_dir(&host.join("imports"))?;
     schedules::Schedules::verify_offline_idle(&host, &id.executable_version)?;
     let mut dispatches = Vec::new();
     let mut matched = false;
     let mut refused = false;
-    for path in storage::json_records(&host.join("operations"), false)? {
-        let op: Operation = storage::read(&path)?;
+    for path in crate::records::list(&host.join("operations"))? {
+        let op: Operation = crate::records::read(&path)?;
         let r = &op.receipt;
         let request = r["requestId"]
             .as_str()
@@ -241,7 +239,7 @@ pub(crate) fn verify_offline_dispatches(
         let project = r["projectId"]
             .as_str()
             .context("unresolved Host operation")?;
-        let reg: ProjectRegistration = storage::read(
+        let reg: ProjectRegistration = crate::records::read(
             &host
                 .join("projects")
                 .join(format!("{}.json", storage::digest(project.as_bytes()))),
@@ -321,9 +319,9 @@ impl Host {
         storage::check_lock_identity(&lease, &self.home.join("host.lock"))?;
         // 启动曾隔离的损坏登记也可能指向同一数据目录，不能因其未进入 slots 就忽略。
         let projects = self.home.join("host/projects");
-        storage::check_private_dir(&projects)?;
-        for path in storage::json_records(&projects, false)? {
-            let stored: ProjectRegistration = storage::read(&path)?;
+
+        for path in crate::records::list(&projects)? {
+            let stored: ProjectRegistration = crate::records::read(&path)?;
             ensure!(
                 self.record_path(&stored.project_id) == path
                     && self
