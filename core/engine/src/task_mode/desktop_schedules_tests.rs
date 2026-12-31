@@ -1772,6 +1772,69 @@ mod dispatch_tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn cleanup_checks_persistent_child_closure_before_removing_root() -> anyhow::Result<()> {
+        for ephemeral in [true, false] {
+            let dir = tempfile::tempdir()?;
+            let open = || Engine::open(dir.path(), Arc::new(Pending), Limits::default());
+            let engine = open()?;
+            let root = engine.create("/workspace".into()).await?;
+            let (key, _) = request(None, 500);
+            seed_admission(&engine, &key, Some(&root.id));
+            let mut child = root.clone();
+            child.id = id();
+            child.parent_thread_id = Some(root.id.clone());
+            child.ephemeral = true;
+            engine.persist(&child).await?;
+            let mut leaf = child.clone();
+            leaf.id = id();
+            leaf.parent_thread_id = Some(child.id.clone());
+            leaf.ephemeral = ephemeral;
+            engine.persist(&leaf).await?;
+            engine.shutdown().await;
+            drop(engine);
+            let engine = open()?;
+            assert_eq!(
+                engine
+                    .reclaim_schedule_session("reg", &key.run_id, &root.id)
+                    .await,
+                ephemeral
+            );
+            engine.shutdown().await;
+            drop(engine);
+            let engine = open()?;
+            for thread in [&root, &child, &leaf] {
+                assert_eq!(engine.read(&thread.id, false).await.is_ok(), !ephemeral);
+            }
+            engine.shutdown().await;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn admission_rechecks_window_after_host_claim() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let engine = Engine::open(dir.path(), Arc::new(Pending), Limits::default())?;
+        let (mut key, frozen) = request(None, 500);
+        let mut data: Value = serde_json::from_str(&frozen)?;
+        data["windowClosesAtS"] = json!(1);
+        let frozen = data.to_string();
+        key.digest = format!("{:x}", Sha256::digest(frozen.as_bytes()));
+        assert_eq!(
+            engine
+                .dispatch_schedule(key.clone(), id(), frozen, "/workspace".into())
+                .await?,
+            DispatchState::WindowClosed
+        );
+        assert_eq!(
+            engine.dispatch_receipt(&key).await?,
+            DispatchState::WindowClosed
+        );
+        assert!(engine.task_list().await.is_empty());
+        engine.shutdown().await;
+        Ok(())
+    }
+
     fn seed_admission(engine: &Engine, key: &DispatchKey, thread: Option<&str>) {
         engine
             .store
