@@ -173,19 +173,22 @@ pub(super) async fn copy(source: &Path, target: &Path) -> Result<(Vec<Value>, Ve
     Ok((copied, skipped))
 }
 
+pub(super) fn changed(root: &Path, item: &Value) -> Result<bool> {
+    let path = text(item, "path")?;
+    match bytes(root, path) {
+        Ok(data) => Ok(item["size"] != data.len() || item["sha256"] != digest(&data)),
+        Err(e) if e.downcast_ref::<rustix::io::Errno>() == Some(&rustix::io::Errno::NOENT) => {
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 pub(super) async fn clean(root: &Path, value: &Value) -> Result<()> {
     let mut verified = BTreeSet::new();
     for item in value["copiedFiles"].as_array().into_iter().flatten() {
         let path = text(item, "path")?;
-        ensure!(permitted(path), "unsafe copied path");
-        match bytes(root, path) {
-            Ok(data) => ensure!(
-                item["sha256"] == digest(&data) && item["size"] == data.len(),
-                "copied file modified"
-            ),
-            Err(e) if e.downcast_ref::<rustix::io::Errno>() == Some(&rustix::io::Errno::NOENT) => {}
-            Err(e) => return Err(e),
-        }
+        ensure!(!changed(root, item)?, "copied file modified");
         verified.insert(path);
     }
     for path in value["record"]["copied"].as_array().into_iter().flatten() {

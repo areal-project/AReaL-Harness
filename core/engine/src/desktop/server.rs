@@ -154,6 +154,16 @@ impl Engine {
                 .all(|service| service.pending_starts() == 0))
         .then_some(guard)
     }
+    /// Validate the idle observation against the same gate that admits a Turn.
+    /// No project resources are closed or drained by a Git operation.
+    pub async fn worktree_idle_guard(&self) -> Option<MutexGuard<'_, ()>> {
+        let sampled = self.desktop.lifecycle.gate.sample().await;
+        let status = self.server_status().await;
+        if status["lifecycle"]["ifIdle"]["allowed"] != true || !self.accepting_work() {
+            return None;
+        }
+        self.validate_idle_admission(sampled, &status)
+    }
     pub async fn server_status(&self) -> Value {
         self.server_status_bounded(None)
             .await

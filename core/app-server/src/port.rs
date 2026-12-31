@@ -36,6 +36,7 @@ impl Drop for Session {
 pub trait EnginePort: Send + Sync {
     fn session(&self, tools: Option<Arc<dyn DynamicToolHost>>) -> Session;
     async fn status(&self) -> Value;
+    async fn worktree_idle_guard(&self) -> Option<tokio::sync::MutexGuard<'_, ()>>;
     async fn reclaim_schedule_session(
         &self,
         registration: &str,
@@ -133,6 +134,9 @@ impl EnginePort for InProcess {
             output,
             stop: token,
         }
+    }
+    async fn worktree_idle_guard(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        self.engine.worktree_idle_guard().await
     }
     async fn reclaim_schedule_session(
         &self,

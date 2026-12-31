@@ -71,6 +71,41 @@ async fn phase(f: &Fixture, req: &Value, expected: &str) -> Value {
     }
 }
 #[tokio::test(flavor = "current_thread")]
+async fn deferred_worktree_setup_fences_admission_and_dispatch() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let mut session = enabled(&f, "a");
+            let req = send(&f, "before setup");
+            session.request(&req).await.unwrap();
+            observe(&mut f, Fixture::idle_thread(2)).await;
+            // A held first message can appear after the admission check.
+            f.host.gateway.before_deferred_rpc.set(Some(|host| {
+                let mut v = json!({"requestId":uuid::Uuid::new_v4().to_string(),
+                    "domainScope":"domain:test:parent","projectId":"parent","executionProjectId":"project",
+                    "threadId":"thread","state":"settingUp","setup":{"status":"running"},
+                    "heldFirstSend":{"requestId":uuid::Uuid::new_v4().to_string()},
+                    "record":{"target":host.home,"directory":host.home.join("checkout"),"branch":"wt-test","base":"main"}});
+                crate::server::worktree_catalog::persist(&host.home, &host.home.join("workbench/native"), &mut v).unwrap();
+            }));
+            f.workspace_admission().await;
+            durable_phase(&f, "rejected").await;
+            let db = crate::host_db::open(&f.host.home.join("host")).unwrap();
+            let next = send(&f, "after setup");
+            for state in ["running", "failed", "succeeded"] {
+                db.execute("UPDATE worktrees SET setup_state=? WHERE execution_project_id='project'", [state]).unwrap();
+                assert_eq!(session.request(&next).await.unwrap_err().to_string(), "RESOURCE_UNAVAILABLE");
+            }
+            assert!(f.calls.try_recv().is_err());
+            db.execute("UPDATE worktrees SET setup_exit_code=0,held_first_send_json=NULL WHERE execution_project_id='project'", []).unwrap();
+            session.request(&next).await.unwrap();
+            submit(&mut f).await.reply(json!({"turn":{"id":"next"}}));
+            assert_eq!(phase(&f, &next, "accepted").await["turnId"], "next");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn deferred_cold_fifo_and_principal_isolation() {
     tokio::task::LocalSet::new()
         .run_until(async {

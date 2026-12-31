@@ -1,3 +1,4 @@
+import { allocate } from "../../worktree/model";
 import { recordUnknownReviewSubmission, reconcileReviewSubmission, reviewContextParts,
   type ReviewBatch } from "../../diff/reviewComments";
 import {
@@ -48,6 +49,7 @@ type Pending = {
   connectionId?: string;
   outboxId?: string;
   worktree?: boolean;
+  domainAllocate?: boolean;
   commandId: string;
   method: "session.control" | "session.send" | "session.create" | "desktop.command";
   threadId?: string;
@@ -226,6 +228,11 @@ export class Submissions {
     if (!commandId) return;
     if (scopeKey(this.host, this.project, p.threadId) !== this.key)
       throw Error("Authority changed");
+    if (p.domainAllocate && this.host.domainTransport) {
+      const receipt = await allocate(this.host.domainTransport, p.projectId, commandId);
+      if (scopeKey(this.host, this.project, p.threadId) === this.key) return settle(this.key, p, receipt);
+      return;
+    }
     if (p.method === "desktop.command" && p.threadId) {
       const { projectId, sourceId } = workspaceParams(this.project);
       const result = await this.host.workbenchRead!<Parameters<typeof recoveredOutcome>[0]>("desktop.command", {

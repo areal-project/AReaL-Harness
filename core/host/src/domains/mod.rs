@@ -9,6 +9,7 @@ pub mod ping;
 pub(crate) mod schedules;
 pub mod schema;
 pub mod watch;
+pub mod worktree;
 
 use crate::domain_store::DomainStore;
 use anyhow::Result;
@@ -31,6 +32,7 @@ pub const REGISTERED_DOMAINS: &[DomainSpec] = &[
     nsh_browser::SPEC,
     bookmarks::SPEC,
     schedules::SPEC,
+    worktree::SPEC,
 ];
 
 pub fn is_domain_wire_method(method: &str) -> bool {
@@ -391,10 +393,13 @@ pub enum DomainHandlerError {
     Indeterminate(anyhow::Error),
 }
 
+type OwnerCheck<'a> = (&'a str, &'a dyn Fn() -> Result<()>);
 pub struct DomainExecutionContext<'a> {
     pub(crate) schedules: &'a dyn schedules::SchedulePort,
     pub(crate) command_id: Option<&'a str>,
     pub(crate) canonical_scope: &'a str,
+    pub(crate) host: &'a std::rc::Rc<crate::server::Host>,
+    pub(crate) mutation: Option<OwnerCheck<'a>>,
     pub store: &'a DomainStore,
     pub watches: &'a DomainWatchHub,
     pub host_id: &'a str,
@@ -579,6 +584,7 @@ pub(crate) fn dispatch_prepare_mutation(
 ) -> Result<(Value, Option<String>), DomainHandlerError> {
     match spec.domain {
         "schedules" => schedules::prepare(spec.name, raw_params),
+        "worktree" => worktree::prepare(spec.name, raw_params),
         "bookmarks" => bookmarks::prepare_mutation_target(spec.name, raw_params),
         "_ping" => ping::prepare_mutation_target(spec.name, raw_params),
         _ => Err(DomainHandlerError::Rejected {
@@ -595,6 +601,9 @@ pub(crate) async fn dispatch_query(
 ) -> Result<Value, DomainHandlerError> {
     match spec.domain {
         "schedules" => schedules::query(ctx, spec.name, raw_params),
+        "worktree" => {
+            crate::server::worktree_catalog::domain::query(ctx, spec.name, raw_params).await
+        }
         "bookmarks" => bookmarks::list(ctx, raw_params),
         "nsh_browser" => nsh_browser::handle(ctx, spec.name, raw_params).await,
         "_ping" => ping::handle_query(ctx, spec.name, raw_params).await,
@@ -612,6 +621,14 @@ pub(crate) async fn dispatch_mutation(
 ) -> Result<Value, DomainHandlerError> {
     match spec.domain {
         "schedules" => schedules::mutate(ctx, spec.name, canonical_params),
+        "worktree" => {
+            Box::pin(crate::server::worktree_catalog::domain::mutate(
+                ctx,
+                spec.name,
+                canonical_params,
+            ))
+            .await
+        }
         "bookmarks" => bookmarks::mutate(ctx, spec.name, canonical_params),
         "_ping" => ping::handle_mutation(ctx, spec.name, canonical_params).await,
         _ => Err(DomainHandlerError::Rejected {
@@ -624,6 +641,7 @@ pub(crate) async fn dispatch_mutation(
 pub(crate) enum PreparedWatch {
     Schedules,
     Bookmarks,
+    Worktree,
     Ping { project_id: String, key: String },
 }
 
@@ -634,6 +652,15 @@ pub(crate) fn prepare_watch(
 ) -> Result<(String, PreparedWatch), DomainHandlerError> {
     match (spec.domain, spec.name) {
         ("schedules", _) => schedules::watch(project_id, raw_params),
+        ("worktree", "watch") => {
+            worktree::parse::<worktree::WorktreeEmpty>(raw_params)?;
+            Ok((
+                crate::server::worktree_catalog::domain::topic(
+                    project_id.ok_or_else(worktree::invalid)?,
+                ),
+                PreparedWatch::Worktree,
+            ))
+        }
         ("bookmarks", "watch") => bookmarks::prepare_watch(project_id, raw_params),
         ("_ping", "watch") => ping::prepare_watch(project_id, raw_params),
         _ => Err(DomainHandlerError::Rejected {
@@ -649,6 +676,7 @@ pub(crate) async fn dispatch_watch_baseline(
 ) -> Result<(u32, Value), DomainHandlerError> {
     match watch {
         PreparedWatch::Schedules => schedules::baseline(ctx),
+        PreparedWatch::Worktree => crate::server::worktree_catalog::domain::baseline(ctx),
         PreparedWatch::Bookmarks => bookmarks::snapshot(ctx),
         PreparedWatch::Ping { project_id, key } => {
             ping::handle_watch_baseline(ctx, &project_id, key).await

@@ -13,12 +13,12 @@ import math
 import os
 from pathlib import Path
 import re
-import shutil
 import signal
 import stat
 import subprocess
 import sys
 import time
+import uuid
 
 try:
     import fcntl
@@ -37,6 +37,8 @@ LOCK_HELD_PGID_ENV = "AREAL_BUILD_LOCK_HELD_PGID"
 LOCK_HELD_PID_ENV = "AREAL_BUILD_LOCK_HELD_PID"
 LOCK_HELD_SLOT_ENV = "AREAL_BUILD_LOCK_HELD_SLOT"
 LOCK_TEST_BYPASS_ENV = "AREAL_BUILD_LOCK_TEST_BYPASS"
+CARGO_SHIM_ACTIVE_ENV = "_AREAL_CARGO_SHIM_ACTIVE"
+CARGO_SHIM_DIR_ENV = "AREAL_CARGO_SHIM_DIR"
 SLOT_METADATA_SUFFIX = ".meta.json"
 TRIVIAL_CARGO_ARGS = frozenset({"--version", "-V", "--help", "-h"})
 NON_COMPILING_CARGO_SUBCOMMANDS = frozenset(
@@ -487,12 +489,8 @@ def build_slot_metadata(
     return metadata
 
 
-def _is_safe_lock_fd(fd: int) -> bool:
-    """校验已打开的锁/元数据 FD：必须为当前用户私有、单链接的普通文件。"""
-    try:
-        st = os.fstat(fd)
-    except OSError:
-        return False
+def _is_safe_private_stat(st: os.stat_result) -> bool:
+    """校验文件元数据：必须为当前用户私有、单链接的普通文件。"""
     if not stat.S_ISREG(st.st_mode):
         return False
     if hasattr(os, "geteuid") and st.st_uid != os.geteuid():
@@ -504,6 +502,15 @@ def _is_safe_lock_fd(fd: int) -> bool:
     return True
 
 
+def _is_safe_lock_fd(fd: int) -> bool:
+    """校验已打开的锁/元数据 FD：必须为当前用户私有、单链接的普通文件。"""
+    try:
+        st = os.fstat(fd)
+    except OSError:
+        return False
+    return _is_safe_private_stat(st)
+
+
 def _write_slot_metadata(fd: int, metadata: Mapping[str, object]) -> None:
     if not _is_safe_lock_fd(fd):
         return
@@ -511,15 +518,23 @@ def _write_slot_metadata(fd: int, metadata: Mapping[str, object]) -> None:
         payload = (json.dumps(metadata, ensure_ascii=True, separators=(",", ":")) + "\n").encode(
             "ascii", errors="backslashreplace"
         )
-        os.lseek(fd, 0, os.SEEK_SET)
-        os.ftruncate(fd, 0)
         view = memoryview(payload)
         written = 0
-        while written < len(view):
-            n = os.write(fd, view[written:])
-            if n <= 0:
-                break
-            written += n
+        if hasattr(os, "pwrite"):
+            while written < len(view):
+                n = os.pwrite(fd, view[written:], written)
+                if n <= 0:
+                    break
+                written += n
+        else:
+            os.lseek(fd, 0, os.SEEK_SET)
+            while written < len(view):
+                n = os.write(fd, view[written:])
+                if n <= 0:
+                    break
+                written += n
+        if written == len(view):
+            os.ftruncate(fd, written)
     except (OSError, TypeError, ValueError):
         pass
 
@@ -534,40 +549,78 @@ def _clear_slot_metadata(fd: int) -> None:
         pass
 
 
-def _write_slot_sidecar_metadata(path: str, metadata: Mapping[str, object]) -> None:
-    fd: int | None = None
+def _is_safe_sidecar_target(path: str) -> bool:
+    """校验待原子替换的 sidecar 目标：不存在，或为当前用户私有、单链接的普通文件。"""
     try:
-        fd = _open_lock_fd(path)
-        _write_slot_metadata(fd, metadata)
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return _is_safe_private_stat(st)
+
+
+def _write_slot_sidecar_metadata(path: str, metadata: Mapping[str, object]) -> None:
+    if not _is_safe_sidecar_target(path):
+        return
+    try:
+        payload = (json.dumps(metadata, ensure_ascii=True, separators=(",", ":")) + "\n").encode(
+            "ascii", errors="backslashreplace"
+        )
+    except (TypeError, ValueError):
+        return
+
+    tmp_path = f"{path}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+    flags = (
+        os.O_CREAT
+        | os.O_EXCL
+        | os.O_WRONLY
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    fd: int | None = None
+    replaced = False
+    try:
+        fd = os.open(tmp_path, flags, 0o600)
+        os.set_inheritable(fd, False)
+        if not _is_safe_lock_fd(fd):
+            return
+        view = memoryview(payload)
+        written = 0
+        while written < len(view):
+            n = os.write(fd, view[written:])
+            if n <= 0:
+                return
+            written += n
+        _close_quietly(fd)
+        fd = None
+        if not _is_safe_sidecar_target(path):
+            return
+        os.replace(tmp_path, path)
+        replaced = True
     except OSError:
         pass
     finally:
         _close_quietly(fd)
+        if not replaced:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 def _clear_slot_sidecar_metadata(path: str) -> None:
-    flags = (
-        os.O_RDWR
-        | getattr(os, "O_CLOEXEC", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-    )
-    fd: int | None = None
-    safe_to_unlink = False
+    """安全解除已发布 sidecar 的目录项链接；绝不先截断其 inode，避免并发读端在已打开 fd 上读到 0 字节。"""
     try:
-        fd = os.open(path, flags)
-        if _is_safe_lock_fd(fd):
-            _clear_slot_metadata(fd)
-            safe_to_unlink = True
+        st = os.lstat(path)
     except OSError:
         return
-    finally:
-        _close_quietly(fd)
-    if safe_to_unlink:
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
+    if not _is_safe_private_stat(st):
+        return
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
 
 
 def _read_metadata_file(path: str) -> dict[str, object] | None:
@@ -597,12 +650,11 @@ def _read_metadata_file(path: str) -> dict[str, object] | None:
 
 
 def read_slot_metadata(path: str) -> dict[str, object] | None:
-    data = _read_metadata_file(path)
-    if data is not None:
-        return data
     if not path.endswith(SLOT_METADATA_SUFFIX):
-        return _read_metadata_file(f"{path}{SLOT_METADATA_SUFFIX}")
-    return None
+        sidecar = _read_metadata_file(f"{path}{SLOT_METADATA_SUFFIX}")
+        if sidecar is not None:
+            return sidecar
+    return _read_metadata_file(path)
 
 
 def _pid_alive(pid: int) -> bool:
@@ -1386,6 +1438,62 @@ def _run_with_forwarded_signals(
                 _terminate_process_group(proc, grace_s=grace_s)
 
 
+def _is_cargo_shim_dir(directory: Path, excluded_dirs: set[Path]) -> bool:
+    try:
+        resolved = directory.resolve()
+    except OSError:
+        return False
+    if resolved in excluded_dirs:
+        return True
+    if resolved.name == "cargo-shim" and (resolved.parent / "local-cargo.py").is_file():
+        return True
+    return False
+
+
+def resolve_real_cargo(env: Mapping[str, str] | None = None) -> str | None:
+    """解析 PATH 上首个非 cargo-shim 的真实 cargo 可执行文件，防止经 shim 调用时自递归。"""
+    source = os.environ if env is None else env
+    excluded_dirs: set[Path] = set()
+    for raw_dir in (ROOT / "scripts" / "cargo-shim", source.get(CARGO_SHIM_DIR_ENV)):
+        if not raw_dir:
+            continue
+        try:
+            excluded_dirs.add(Path(raw_dir).resolve())
+        except OSError:
+            continue
+
+    path_env = source.get("PATH")
+    if not path_env:
+        return None
+    exe_names = ("cargo.exe", "cargo") if os.name == "nt" else ("cargo",)
+    for raw_entry in path_env.split(os.pathsep):
+        if not raw_entry:
+            if os.name == "nt":
+                continue
+            raw_entry = "."
+        entry_dir = Path(raw_entry)
+        if _is_cargo_shim_dir(entry_dir, excluded_dirs):
+            continue
+        for exe_name in exe_names:
+            candidate = entry_dir / exe_name
+            if not candidate.is_file() or not os.access(candidate, os.X_OK):
+                continue
+            try:
+                resolved_parent = candidate.resolve().parent
+            except OSError:
+                continue
+            if _is_cargo_shim_dir(resolved_parent, excluded_dirs):
+                continue
+            # 返回绝对路径且不解引用 rustup 代理符号链接或词法折叠 symlink/..，避免 Path(".") / "cargo" 退化为裸 "cargo" 触发 PATH 重搜自递归。
+            candidate_path = os.fspath(candidate)
+            return (
+                candidate_path
+                if os.path.isabs(candidate_path)
+                else os.path.join(os.getcwd(), candidate_path)
+            )
+    return None
+
+
 def _run_locked_command(
     cmd: list[str],
     *,
@@ -1411,6 +1519,7 @@ def _run_locked_command(
                     LOCK_HELD_PGID_ENV: str(holder_pgid),
                     LOCK_HELD_PID_ENV: str(os.getpid()),
                 }
+                child_env.pop(CARGO_SHIM_ACTIVE_ENV, None)
                 if slot_index is not None:
                     child_env[LOCK_HELD_SLOT_ENV] = str(slot_index)
                 returncode, teardown_message = _run_with_forwarded_signals(
@@ -1454,20 +1563,23 @@ def main(argv: list[str] | None = None) -> int:
         if not decision.use_lock:
             if decision.reason == "reentrant":
                 os.environ[LOCK_HELD_ENV] = "1"
+            os.environ.pop(CARGO_SHIM_ACTIVE_ENV, None)
             os.execvp(rest[0], rest)
         return _run_locked_command(rest, lock_exec=True, emit_policy_diagnostic=False)
 
-    _load_desktop_schemas().configure_local_sccache(ROOT)
-    cargo = shutil.which("cargo")
+    cargo = resolve_real_cargo(os.environ)
     if not cargo:
         _write_stderr("local-cargo: cargo not found on PATH")
         return 127
     if is_non_compiling_cargo_invocation(args):
+        os.environ.pop(CARGO_SHIM_ACTIVE_ENV, None)
         os.execvp(cargo, [cargo, *args])
+    _load_desktop_schemas().configure_local_sccache(ROOT)
     decision = evaluate_build_lock_policy(os.environ)
     if decision.diagnostic:
         _write_stderr(decision.diagnostic)
     if not decision.use_lock:
+        os.environ.pop(CARGO_SHIM_ACTIVE_ENV, None)
         os.execvp(cargo, [cargo, *args])
     return _run_locked_command([cargo, *args], lock_exec=False, emit_policy_diagnostic=False)
 

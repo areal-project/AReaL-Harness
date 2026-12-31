@@ -1,3 +1,5 @@
+import { workbench, type Workbench } from "../features/worktree/model";
+import { LandingBar } from "../features/worktree/WorktreeBar";
 import { NativeTrajectoryWorkspace } from "../features/trajectory/NativeTrajectoryWorkspace";
 import { createStandaloneUpdater } from "./updater";
 import { createNativeSettings } from "./nativeSettings";
@@ -902,7 +904,7 @@ export function AppShell(props: AppShellProps) {
   const projectless = createProjectlessDraft();
   const draftTarget = signal<{
     initialSubmission?: { catalog: Catalog; completion: Promise<boolean>; remainder: string };
-    project: ComposerProject;
+    project: ComposerProject & { continuedFrom?: string };
     name: string;
     sourceRoot: string;
     navEpoch: number;
@@ -1053,7 +1055,7 @@ export function AppShell(props: AppShellProps) {
   };
   // 按钮已有明确的主窗目标。全局菜单和快捷键仍由 shellActions 检查当前 key window。
   const newConversation = () => openProjectDraft();
-  const openProjectDraft = (targetProjectId?: string) => {
+  const openProjectDraft = (targetProjectId?: string, continuedFrom?: string) => {
     if (disposed || focusGuard.isComposing() || startupComposing()) return;
     // 无论当前处于 Chat 还是管理槽，均推进统一导航序号并取消在途点击回跳；新建入口进入 DraftComposerView 草稿态。
     const createNav = ++navEpoch;
@@ -1098,7 +1100,7 @@ export function AppShell(props: AppShellProps) {
           return notify(() => tr("New conversation unavailable"));
         }
         enterDraft({
-          project: { projectId, serviceGeneration: generation, alias: latest.project.alias },
+          project: { projectId, serviceGeneration: generation, alias: latest.project.alias, continuedFrom },
           name: latest.name,
           sourceRoot: root ?? latest.project.workspace ?? "",
           navEpoch: createNav,
@@ -2043,6 +2045,18 @@ export function AppShell(props: AppShellProps) {
       a?.serviceGeneration === b?.serviceGeneration &&
       a?.alias?.sourceId === b?.alias?.sourceId && a?.alias?.projectId === b?.alias?.projectId,
   });
+  const worktreeModel = signal<Workbench | undefined>(undefined);
+  effect(() => {
+    const target = active();
+    const ws = workspaceProject();
+    const transport = host.domainTransport;
+    if (!target || !ws || !transport || !host.authority?.()?.nativeDesktop ||
+        connectionPhase() !== "connected" || !transport.getConnectionState().domainsV1Negotiated) return;
+    const logical = ws.logicalProjectId ?? ws.projectId;
+    const model = untracked(() => workbench(transport, logical, target.projectId, target.threadId));
+    worktreeModel.set(model);
+    cleanup(() => { model.dispose(); worktreeModel.set(undefined); });
+  });
   const hasActiveProject = computed(() => Boolean(workspaceProject()));
   const retainedOwner = signal("");
   const mountedFiles = signal(false);
@@ -2726,7 +2740,7 @@ export function AppShell(props: AppShellProps) {
   const overviewWorktree = () =>
     resolveOverviewWorktreeChip(
       workspaceProject(),
-      swarm.member()?.target.worktreeRef,
+      worktreeModel()?.tree()?.branchName ?? swarm.member()?.target.worktreeRef,
     );
   const overviewDiffSummary = (): OverviewDiffSummary => {
     const scopeKey = currentOverviewReviewScopeKey();
@@ -3557,6 +3571,7 @@ export function AppShell(props: AppShellProps) {
                 currentGeneration={() => draftProject() ? getLiveServiceGeneration(currentDraft.project.projectId) : null}
                 projectName={currentDraft.name}
                 sourceRoot={currentDraft.sourceRoot}
+                initialWorktreeOpen={!!currentDraft.project.continuedFrom}
                 initialText={currentDraft.initialText}
                 initialSubmission={currentDraft.initialSubmission}
                 initialSkillBinding={currentDraft.initialSkillBinding}
@@ -3657,6 +3672,8 @@ export function AppShell(props: AppShellProps) {
               : undefined;
           return (
             <Chat
+              worktreeModel={worktreeModel}
+              continueWorktree={() => openProjectDraft(workspaceProject()?.logicalProjectId ?? target.projectId, target.threadId)}
               adapter={chatAdapter(target)}
               onOpenScheduledTask={id => void openNativeTasksView(id)}
               loadScheduledTasks={schedules && !scheduleDomain(host) ? async () => {
@@ -4195,6 +4212,11 @@ export function AppShell(props: AppShellProps) {
                   class="flex-1 min-h-0"
                   classList={{ hidden: inspectorMode() !== "changes" }}
                 >
+                  {() => {
+                    const model = worktreeModel();
+                    return model && mountedChanges() && inspectorMode() === "changes" && model.tree()
+                      ? <LandingBar model={model} /> : null;
+                  }}
                   {() => {
                     const scope = retainedOwner();
                     if (!scope || !mountedChanges()) return null;

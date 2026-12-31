@@ -226,6 +226,9 @@ pub(super) struct DesktopTicket {
     connection: String,
     kind: DesktopTicketKind,
 }
+tokio::task_local! {
+    pub(super) static MUTATION_OWNER: Option<DesktopTicket>;
+}
 impl DesktopTicket {
     pub(super) fn current(&self, host: &Host) -> bool {
         self.generation == host.identity.generation
@@ -1458,9 +1461,10 @@ async fn connection(
             let watches_for_domain = domain_watches.clone();
             // 读取分支也会等待共享锁；已进入的业务必须独立被轮询，断连仍取消本连接任务。
             let cancel = cancel.clone();
-            *slot = Some(AbortOnDropHandle::new(tokio::task::spawn_local(
-                async move {
-                    let response = revocable(&cancel, async {
+            *slot =
+                Some(AbortOnDropHandle::new(tokio::task::spawn_local(
+                    async move {
+                        let response = revocable(&cancel, async {
                         if raw["method"]
                             .as_str()
                             .is_some_and(crate::domains::is_domain_wire_method)
@@ -1482,14 +1486,14 @@ async fn connection(
                                 && desktop_ticket.as_ref().is_some_and(|t| {
                                     t.local_desktop(&host) && t.bound(&host, &conn_for_domain)
                                 });
-                            let executed = local
+                            let executed = MUTATION_OWNER.scope(desktop_ticket,local
                                 .domain_request(
                                     resolved,
                                     loopback_surface,
                                     false,
                                     native_live,
                                     &watches_for_domain,
-                                )
+                                ))
                                 .await;
                             return match executed.payload {
                                 Ok(res) => {
@@ -1505,9 +1509,9 @@ async fn connection(
                     })
                     .await
                     .unwrap_or_default();
-                    (local, response)
-                },
-            )));
+                        (local, response)
+                    },
+                )));
         }
         let pending_commands =
             commands.len() + usize::from(command.is_some()) + usize::from(activation.is_some());

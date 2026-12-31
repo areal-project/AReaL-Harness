@@ -3120,6 +3120,8 @@ impl Session {
                             schedules: self.host.as_ref(),
                             command_id: resolved.command_id.as_deref(),
                             canonical_scope: &fence.canonical_scope_key(),
+                            host: &self.host,
+                            mutation: None,
                             store,
                             watches: &self.host.gateway.domains.watches,
                             host_id: &self.host.identity.host_id,
@@ -3224,6 +3226,8 @@ impl Session {
                             schedules: self.host.as_ref(),
                             command_id: resolved.command_id.as_deref(),
                             canonical_scope: &fence.canonical_scope_key(),
+                            host: &self.host,
+                            mutation: None,
                             store,
                             watches: &self.host.gateway.domains.watches,
                             host_id: &self.host.identity.host_id,
@@ -3483,10 +3487,29 @@ impl Session {
                                 );
                             }
                         };
+                        let check_owner = || {
+                            let live = crate::server::loopback::MUTATION_OWNER
+                                .try_with(|ticket| {
+                                    ticket.as_ref().is_some_and(|t| {
+                                        t.local_desktop(&self.host)
+                                            && t.bound(&self.host, &self.connection)
+                                    })
+                                })
+                                .unwrap_or(false);
+                            self.recheck_domain_fence(
+                                &fence,
+                                surface,
+                                live,
+                                spec.surfaces,
+                                spec.required_grant,
+                            )
+                        };
                         let ctx = DomainExecutionContext {
                             schedules: self.host.as_ref(),
                             command_id: Some(&command_id),
                             canonical_scope: &fence.canonical_scope_key(),
+                            host: &self.host,
+                            mutation: Some((&command_id, &check_owner)),
                             store,
                             watches: &self.host.gateway.domains.watches,
                             host_id: &self.host.identity.host_id,

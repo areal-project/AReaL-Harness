@@ -3064,6 +3064,127 @@ raise SystemExit(0)
             ],
         )
 
+    def test_nsh_cargo_does_not_self_deadlock_when_cargo_shim_is_first_on_path(self):
+        """When with-ci-env.sh prepends scripts/cargo-shim, nsh-cargo cold miss reuses its slot cleanly."""
+        shim_dir = self.wt_a["worktree"] / "scripts/cargo-shim"
+        shim_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "scripts/cargo-shim/cargo", shim_dir / "cargo")
+        (shim_dir / "cargo").chmod(0o755)
+
+        env = self._env(AREAL_BUILD_SLOTS="1")
+        env["PATH"] = f"{shim_dir}:{env['PATH']}"
+        env["AREAL_CARGO_SHIM_DIR"] = str(shim_dir)
+
+        res = subprocess.run(
+            [
+                sys.executable,
+                str(self.wt_a["nsh_cargo"]),
+                "build",
+                "--manifest-path",
+                str(self.wt_a["manifest"]),
+                "-p",
+                "nsh-app-areal-nsh-native-e9ecc04b-describe",
+                "--message-format=json-render-diagnostics",
+            ],
+            cwd=self.wt_a["nsh_root"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("reusing parent build slot 0", res.stderr)
+
+    def test_nsh_sccache_opt_out_stays_disabled_with_cargo_shim_and_healthy_sccache(self):
+        """P1-3: AREAL_NSH_SCCACHE=0 stays disabled through cargo-shim while custom wrappers survive."""
+        shim_dir = self.wt_a["worktree"] / "scripts/cargo-shim"
+        shim_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "scripts/cargo-shim/cargo", shim_dir / "cargo")
+        (shim_dir / "cargo").chmod(0o755)
+
+        fake_sccache = _write_executable(
+            self.bin_dir / "sccache",
+            f"""#!{sys.executable}
+import sys
+if sys.argv[1:2] == ["--version"]:
+    print("sccache 0.10.0")
+    raise SystemExit(0)
+if len(sys.argv) >= 3 and sys.argv[2] in ("--version", "-vV"):
+    print("rustc 1.100.0 (healthy-stub)")
+    raise SystemExit(0)
+raise SystemExit(0)
+""",
+        )
+
+        # Control check: prove the stub sccache passes local-cargo.py / desktop-schemas.py probe
+        # when no opt-out is active, preventing a false-green stub.
+        control_env = self._env(AREAL_BUILD_SLOTS="1", AREAL_NSH_SCCACHE="")
+        control_env["PATH"] = f"{shim_dir}:{control_env['PATH']}"
+        control_env["AREAL_CARGO_SHIM_DIR"] = str(shim_dir)
+        control_env["AREAL_CI_CACHE_DIR"] = str(self.tmp / "shim-ci-cache")
+        control_res = subprocess.run(
+            [str(shim_dir / "cargo"), "check"],
+            cwd=self.wt_a["nsh_root"],
+            env=control_env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        self.assertEqual(control_res.returncode, 0, control_res.stderr)
+        self.assertEqual(self._cargo_calls()[-1]["rustc_wrapper"], str(fake_sccache))
+
+        def run_cold_miss(
+            package: str, **extra: str
+        ) -> tuple[subprocess.CompletedProcess[str], dict]:
+            env = self._env(AREAL_BUILD_SLOTS="1", AREAL_NSH_SCCACHE="0", **extra)
+            env["PATH"] = f"{shim_dir}:{env['PATH']}"
+            env["AREAL_CARGO_SHIM_DIR"] = str(shim_dir)
+            env["AREAL_CI_CACHE_DIR"] = str(self.tmp / "shim-ci-cache")
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(self.wt_a["nsh_cargo"]),
+                    "build",
+                    "--manifest-path",
+                    str(self.wt_a["manifest"]),
+                    "-p",
+                    package,
+                    "--message-format=json-render-diagnostics",
+                ],
+                cwd=self.wt_a["nsh_root"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            return res, self._cargo_calls()[-1]
+
+        # 1) Cold miss with AREAL_NSH_SCCACHE=0 and no inherited RUSTC_WRAPPER: stays unset via shim.
+        res1, call1 = run_cold_miss("nsh-app-areal-nsh-native-e9ecc04b-describe")
+        self.assertIn("reusing parent build slot 0", res1.stderr)
+        self.assertIsNone(call1["rustc_wrapper"])
+
+        # 2) Cold miss with AREAL_NSH_SCCACHE=0 and inherited sccache RUSTC_WRAPPER: cleared via NSH boundary.
+        res2, call2 = run_cold_miss(
+            "nsh-app-areal-nsh-native-e9ecc04b-test",
+            RUSTC_WRAPPER=str(fake_sccache),
+            AREAL_WITH_CI_ENV_ACTIVE="1",
+        )
+        self.assertIn("reusing parent build slot 0", res2.stderr)
+        self.assertIsNone(call2["rustc_wrapper"])
+
+        # 3) Cold miss with AREAL_NSH_SCCACHE=0 and custom non-sccache RUSTC_WRAPPER: custom wrapper preserved.
+        res3, call3 = run_cold_miss(
+            "nsh-app-areal-nsh-native-e9ecc04b-macos-host",
+            RUSTC_WRAPPER="/custom/rustc-wrapper",
+        )
+        self.assertIn("reusing parent build slot 0", res3.stderr)
+        self.assertEqual(call3["rustc_wrapper"], "/custom/rustc-wrapper")
+
 
 if __name__ == "__main__":
     unittest.main()

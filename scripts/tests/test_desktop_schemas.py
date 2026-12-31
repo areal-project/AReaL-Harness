@@ -377,6 +377,62 @@ class SchemaArtifactTests(unittest.TestCase):
         self.assertEqual(unwrapped.returncode, 0, unwrapped.stderr)
         self.assertEqual(unwrapped.stdout.splitlines(), ["WRAP=__UNSET__"])
 
+    def test_configure_local_sccache_sets_per_dir_0700_uds_cache_size_and_non_incremental(self):
+        import stat
+
+        schemas._SCCACHE_PROBE_CACHE.clear()
+        fake_bin = self.cache / "uds-bin"
+        _write_executable(fake_bin / "rustc", "#!/bin/sh\necho 'rustc 1.100.0'\n")
+        _write_executable(fake_bin / "sccache", '#!/bin/sh\nexec "$@"\n')
+        dir_a = self.cache / "sccache-a"
+        dir_b = self.cache / "sccache-b"
+
+        env_a = {
+            "PATH": str(fake_bin),
+            "SCCACHE_DIR": str(dir_a),
+            "CARGO_INCREMENTAL": "1",
+        }
+        applied_a = schemas.configure_local_sccache(ROOT, env_a)
+        self.assertEqual(applied_a["SCCACHE_CACHE_SIZE"], "20G")
+        self.assertEqual(applied_a["CARGO_INCREMENTAL"], "0")
+        self.assertEqual(env_a["CARGO_INCREMENTAL"], "0")
+        if os.name == "posix":
+            uds_a = env_a["SCCACHE_SERVER_UDS"]
+            self.assertLessEqual(len(uds_a.encode("utf-8")), 96)
+            uds_parent = Path(uds_a).parent
+            st = uds_parent.lstat()
+            self.assertTrue(stat.S_ISDIR(st.st_mode))
+            self.assertEqual(stat.S_IMODE(st.st_mode), 0o700)
+            if hasattr(os, "getuid"):
+                self.assertEqual(st.st_uid, os.getuid())
+
+            # Distinct SCCACHE_DIR gets a distinct SCCACHE_SERVER_UDS so temp dirs cannot poison durable daemons.
+            env_b = {"PATH": str(fake_bin), "SCCACHE_DIR": str(dir_b)}
+            schemas.configure_local_sccache(ROOT, env_b)
+            self.assertNotEqual(env_b["SCCACHE_SERVER_UDS"], uds_a)
+
+        # Explicit SCCACHE_SERVER_PORT is respected and never overwritten with UDS.
+        env_port = {
+            "PATH": str(fake_bin),
+            "SCCACHE_DIR": str(dir_a),
+            "SCCACHE_SERVER_PORT": "4299",
+        }
+        schemas.configure_local_sccache(ROOT, env_port)
+        self.assertEqual(env_port["SCCACHE_SERVER_PORT"], "4299")
+        self.assertNotIn("SCCACHE_SERVER_UDS", env_port)
+
+        # AREAL_DISABLE_SCCACHE=1 leaves env untouched.
+        env_disabled = {
+            "PATH": str(fake_bin),
+            "SCCACHE_DIR": str(dir_a),
+            "AREAL_DISABLE_SCCACHE": "1",
+            "CARGO_INCREMENTAL": "1",
+        }
+        self.assertEqual(schemas.configure_local_sccache(ROOT, env_disabled), {})
+        self.assertNotIn("RUSTC_WRAPPER", env_disabled)
+        self.assertNotIn("SCCACHE_SERVER_UDS", env_disabled)
+        self.assertEqual(env_disabled["CARGO_INCREMENTAL"], "1")
+
     def test_existing_read_only_cache_falls_back_to_local_directory(self):
         root = self.cache / "repo"
         root.mkdir()

@@ -798,13 +798,15 @@ fn read_worktree_display(
         .logical_project_id
         .as_ref()
         .context("sourceConflict: worktree has no logical project")?;
-    use rusqlite::OptionalExtension;
-    let stored = if let Some(db) = db {
-        let scope = source.core_home.canonicalize()?;
-        db.query_row("SELECT r.result_json,w.lifecycle_state='removed' FROM worktree_requests r JOIN worktrees w USING(worktree_id)
-            WHERE r.source_scope_key=? AND r.logical_project_id=? AND r.external_request_id=?",
-            rusqlite::params![scope.to_str().context("invalid source path")?,logical_alias,request_id],
-            |r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?))).optional()?
+    let stored = if let (Some(db), Some(root)) = (db, &source.host_home) {
+        crate::server::worktree_catalog::display_row(
+            db,
+            root,
+            &source.core_home,
+            logical_alias,
+            request_id,
+            &binding.alias,
+        )?
     } else {
         None
     };

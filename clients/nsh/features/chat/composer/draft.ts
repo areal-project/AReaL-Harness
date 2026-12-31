@@ -1,3 +1,4 @@
+import { allocate, worktreeOptions } from "../../worktree/model";
 import type { DesktopSwarm } from "../../swarm/desktop";
 import { tr } from "../../../shared/i18n";
 import { localImage, rememberImage } from "./thumbnails";
@@ -39,6 +40,8 @@ type Options = Extract<WorkbenchWorktreeValue, { branches?: string[]; defaultRoo
 
 export class WorktreeStarter {
   options?: Options;
+  defaultBranch = "HEAD";
+  get usesDomain() { return !!this.host.domainTransport?.getConnectionState().domainsV1Negotiated; }
   selection?: RemoteCreationWorktree;
   record?: WorkbenchWorktreeOperation;
   requestId?: string;
@@ -48,7 +51,7 @@ export class WorktreeStarter {
   cancelCommandId?: string;
   constructor(
     private host: ShellHostAdapter,
-    readonly project: Project,
+    readonly project: Project & { continuedFrom?: string },
     private sourceRoot: string,
   ) {}
   dispose() {
@@ -58,6 +61,20 @@ export class WorktreeStarter {
   async load() {
     if (this.disposed) return;
     const epoch = ++this.epoch;
+    if (this.host.domainTransport && this.usesDomain) {
+      const options = await worktreeOptions(this.host.domainTransport, this.project.projectId);
+      if (this.disposed || epoch !== this.epoch) return;
+      this.defaultBranch = options.defaultBranch;
+      this.options = {
+        defaultRoot: "", branches: [...options.branches], worktrees: [], environmentRevision: 0,
+        settings: { branchPrefix: "", worktreeRoot: "", fetchBeforeCreate: false, autoCleanup: false, keepCount: 10 },
+        environments: options.environments.map(({ id, name }) => ({
+          id, name, setup: { default: "" }, cleanup: { default: "" }, actions: [],
+        })),
+      };
+      if (this.project.continuedFrom && !this.selection) this.choose(this.defaultBranch);
+      return this.options;
+    }
     const result = await this.host.workbenchRead!<Options>("worktree.read", {
       ...workspaceParams(this.project),
       operation: "worktreeOptions",
@@ -347,7 +364,7 @@ export class DraftComposer {
 
   constructor(
     private host: ShellHostAdapter,
-    readonly project: Project,
+    readonly project: Project & { continuedFrom?: string },
     sourceRoot: string,
   ) {
     this.stateKey = scopeKey(host, project);
@@ -733,7 +750,14 @@ export class DraftComposer {
       }
       if (this.submissions.pending) {
         const r = await this.submissions.check(id => this.dismissCreation(id, true));
-        if (r) return this.accept(r, true);
+        if (r) {
+          const created = this.accept(r, true);
+          if (r.receipt && "result" in r.receipt && (r.receipt.result as { worktreeId?: string })?.worktreeId) {
+            this.settleFirstSend(this.revision);
+            this.persistShared();
+          }
+          return created;
+        }
       }
       if (
         !this.submissions.pending &&
@@ -874,8 +898,13 @@ export class DraftComposer {
       // 附件依赖已建线程的上传授权，目标也有独立的控制回执。
       const firstMessage = brief === undefined && !params.worktree && !draft.goal && !draft.files?.length && !draft.attachments?.length && submitText.trim()
         ? { text: submitText } : undefined;
+      const domainTree = this.tree.usesDomain && params.worktree?.mode === "worktree" &&
+        brief === undefined && !draft.goal && !draft.files?.length && !draft.attachments?.length && submitText.trim()
+        ? params.worktree : undefined;
+      if (this.project.continuedFrom && !domainTree) throw Error("Worktree required");
       const result = await this.submissions.dispatch(
         {
+          domainAllocate: !!domainTree,
           method: "session.create", connectionId: this.host.connectionIdentity?.()?.connectionId,
           draftRevision: revision, worktree: !!params.worktree, firstMessage: !!firstMessage,
         },
@@ -885,6 +914,17 @@ export class DraftComposer {
           this.shared.contentEdit = undefined;
           this.shared.pendingFirstMessage = firstMessage ? this.shared.preview : undefined;
           if (firstMessage) this.shared.followUps = new CreationOutbox({ scope: this.stateKey, creationCommandId: commandId });
+          if (domainTree && this.host.domainTransport) {
+            this.persistShared();
+            return allocate(this.host.domainTransport, this.project.projectId, commandId, {
+              baseBranch: domainTree.ref === "HEAD" || !domainTree.ref ? this.tree.defaultBranch : domainTree.ref,
+              environmentId: domainTree.environmentId ?? null, firstMessage: submitText,
+              sendId: crypto.randomUUID(), continuedFrom: this.project.continuedFrom ?? null,
+              model: params.model ?? null, reasoningEffort: params.parameters?.reasoningEffort ?? null,
+              serviceTier: params.parameters?.serviceTier ?? null, permissionPreset: params.options?.permissionPreset ?? null,
+              readOnly: params.options?.readOnly ?? null, appendInstructions: params.options?.appendInstructions ?? null,
+            });
+          }
           if (params.worktree) {
             trackedWorktreeId = commandId;
             this.tree.track(commandId);
@@ -901,6 +941,10 @@ export class DraftComposer {
         },
       );
       const { threadId, projectId } = this.accept(result);
+      if (domainTree) {
+        this.settleFirstSend(revision);
+        return result;
+      }
       if (firstMessage) return result;
       if (!current()) return;
       const generation = projectId === this.project.projectId

@@ -218,7 +218,8 @@ fn remote_enabled(config: &Value) -> Result<bool> {
 }
 
 fn background_demand(host: &Host) -> Result<Option<&'static str>> {
-    if host.swarm_demand(None)?
+    if super::worktree_catalog::domain::setup_demand(host, None)?
+        || host.swarm_demand(None)?
         || host.journal.deferred_demand(None)
         || host.stop_admission.managed
         || crate::ServiceInstallation::status(&host.home)?["installed"] == true
@@ -333,7 +334,9 @@ pub(super) async fn run(host: Rc<Host>) {
                 Some(&service),
             )
             .await;
-            let idle = !host.journal.deferred_demand(Some(&id))
+            let idle = !super::worktree_catalog::domain::setup_demand(&host, Some(&id))
+                .unwrap_or(true)
+                && !host.journal.deferred_demand(Some(&id))
                 && observed.as_ref().is_ok_and(crate::activity::idle_allowed);
             let due = {
                 let mut slots = host.slots.borrow_mut();
