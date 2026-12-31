@@ -1,5 +1,5 @@
 import { displayThreadTitle, tr } from "../../shared/i18n";
-import { SessionBridge } from "../../shared/sessionStateRuntime";
+import { sidebarMove, sidebarPage, sidebarSearch } from "../../../client-ts/src/session/navigation.ts";
 import { computeProjectLabels, isTemporaryProjectLeaf } from "./projectLabels";
 export type Target = { projectId: string; threadId: string };
 export const keyOf = (target: Target) => JSON.stringify([target.projectId, target.threadId]);
@@ -126,7 +126,7 @@ export function projectIndex(projects: ShellProjectRow[], navigation: Navigation
 export type Group = ReturnType<typeof projectIndex>[number];
 export type Row = Group["rows"][number];
 
-const bridge = new SessionBridge();
+
 export function search(rows: Row[], archived: boolean, query: string): Row[] {
   const ranks = new Map(
     rows
@@ -141,12 +141,10 @@ export function search(rows: Row[], archived: boolean, query: string): Row[] {
       activityRank,
       createdAt,
       normalizedSearch,
-      idTieRank: ranks.get(id),
+      idTieRank: ranks.get(id)!,
     }),
   );
-  const indices: number[] = JSON.parse(
-    bridge.sidebarSearch(JSON.stringify(input), archived, query.trim().toLowerCase()),
-  );
+  const indices = sidebarSearch(input, archived, query.trim().toLowerCase());
   return indices.map((i) => rows[i]);
 }
 export function ordered(rows: Row[], archived: boolean, sort: Sort) {
@@ -161,26 +159,15 @@ export function ordered(rows: Row[], archived: boolean, sort: Sort) {
           : 0),
   );
 }
-function wire(rows: Row[]) {
-  return JSON.stringify(
-    rows.map(({ owner, summary, attention, running, failed }) => ({
-      owner,
-      summary: { id: summary.id },
-      attention,
-      running,
-      failed,
-    })),
-  );
-}
 export function page(rows: Row[], limit: number) {
-  const indices: number[] = JSON.parse(bridge.sidebarPage(wire(rows), limit)).indices;
+  const { indices } = sidebarPage(rows, limit);
   return indices.map((i) => rows[i]);
 }
 export function move(rows: Row[], row: Row, limit: number, direction: "up" | "down") {
   const i = rows.indexOf(row);
   const adjacent = rows[i + (direction === "up" ? -1 : 1)];
   if (!adjacent || adjacent.pinned !== row.pinned) return null;
-  const result = JSON.parse(bridge.sidebarMove(wire(rows), i, limit));
+  const result = sidebarMove(rows, i, limit);
   return {
     before: (direction === "up" ? result.moveUpBefore : result.moveDownBefore) as string | null,
     expand: (direction === "up" ? result.moveUpExpandTo : result.moveDownExpandTo) as

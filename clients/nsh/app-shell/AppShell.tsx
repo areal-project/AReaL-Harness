@@ -12,6 +12,7 @@ import { isPlainRecord } from "../shared/hostRpcError";
 import type { BrowserProviderEffective } from "../../client-ts/generated/host-protocol";
 import { Application, FileDialog, Window, titleBar, windowState } from "nsh/desktop";
 import { SessionBridge } from "areal-nsh-native";
+import { ShellProjection } from "../../client-ts/src/session/navigation.ts";
 import {
   Notifications,
   Scroll,
@@ -541,7 +542,7 @@ export function createThreadPersistenceStore(
  * 实时原生 FPS/内存观测与持久化账本。
  */
 export function AppShell(props: AppShellProps) {
-  const shellBridge = new SessionBridge();
+  const shellBridge = new ShellProjection();
   const appUpdates = createStandaloneUpdater().settings();
   cleanup(appUpdates.dispose);
   let threadStore: ReturnType<typeof createThreadPersistenceStore> = props.store!;
