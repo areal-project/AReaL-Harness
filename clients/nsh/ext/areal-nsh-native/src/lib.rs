@@ -8,10 +8,8 @@ use nsh_base::text_view::{Document, MarkdownOptions, MarkdownStream, Parser};
 use nsh_core::prelude::*;
 use projection::Projection;
 use serde_json::{Value, json};
-mod assets;
 mod auth;
-mod browser;
-mod mode_a;
+mod browser_slot;
 mod stream;
 mod updater;
 mod uploads;
@@ -70,7 +68,6 @@ impl MarkdownDocument {
 fn native(registry: &mut Registry) {
     registry.class::<SessionBridge>();
     registry.class::<MarkdownDocument>();
-    registry.class::<mode_a::ModeAWindow>();
 }
 
 /// 暴露给 NSH TSX 的纯状态机桥接类，内部委托给 `areal_client_core::SessionClientCore`。
@@ -306,9 +303,17 @@ impl SessionBridge {
         Ok(raw)
     }
 
-    /// 后台核验本代 JPEG/PNG，返回含 CSS viewport 的帧头，像素由调用方按订阅生命周期持有。
-    pub async fn browser_frame(bytes: Vec<u8>, subscription: String, last: f64) -> Option<String> {
-        browser::frame(bytes, subscription, last).await
+    /// 在挂载前保留唯一浏览器视图及其数据存储策略。
+    pub fn browser_pre_register_slot(config: String) -> Result<bool, String> {
+        browser_slot::register(config).map(|()| true)
+    }
+    /// 释放匹配的视图代际并取消未完成请求。
+    pub fn browser_release_slot(token: String, generation: f64) {
+        browser_slot::release(token, generation)
+    }
+    /// 在 AppKit 主队列按请求标识、视图代际及期限执行浏览器操作。
+    pub async fn browser_slot_command(request: String) -> Result<String, String> {
+        browser_slot::command(request).await
     }
 
     /// 仅允许本机设置控制请求，不回传包含请求参数的错误信息。
@@ -327,8 +332,8 @@ impl SessionBridge {
         auth::connect().await
     }
 
-    /// 仅在原生主连接协商完成后绑定限域资源。
-    pub fn confirm_surface_parent(handle: String, connection: String) -> bool {
+    /// 仅在原生主连接协商完成后绑定 Host 控制连接。
+    pub fn confirm_native_parent(handle: String, connection: String) -> bool {
         auth::confirm(&handle, connection)
     }
 

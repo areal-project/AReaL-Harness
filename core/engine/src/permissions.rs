@@ -529,6 +529,52 @@ fn browser_permit_key(plan: &Value) -> Option<String> {
     )
 }
 
+fn native_origin(raw: &str) -> Option<String> {
+    if raw == "about:blank" {
+        return Some(raw.to_owned());
+    }
+    let url = url::Url::parse(raw).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then(|| url.origin().ascii_serialization())
+}
+
+pub(crate) fn valid_native_plan(plan: &Value, arguments: &Value) -> bool {
+    let current = plan["currentOrigin"].as_str();
+    let target = if arguments["operation"] == "navigate" {
+        arguments["parameters"]["url"]
+            .as_str()
+            .and_then(native_origin)
+    } else {
+        current.map(str::to_owned)
+    };
+    current.is_some()
+        && current.and_then(native_origin).as_deref() == current
+        && plan["origin"] == plan["currentOrigin"]
+        && plan["canonicalOp"] == arguments["operation"]
+        && target.is_some()
+        && plan["resolvedTargetOrigin"].as_str() == target.as_deref()
+        && plan["parameters"] == arguments["parameters"]
+        && browser_permit_key(plan).is_some()
+}
+
+pub(crate) fn native_auto_approve(plan: &Value) -> bool {
+    match plan["canonicalOp"].as_str() {
+        Some("describe" | "observe" | "capture" | "wait") => true,
+        Some("navigate" | "act") => plan["resolvedTargetOrigin"]
+            .as_str()
+            .and_then(|s| url::Url::parse(s).ok())
+            .is_some_and(|url| match url.host() {
+                Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+                Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+                Some(url::Host::Domain("localhost")) => true,
+                _ => false,
+            }),
+        _ => false,
+    }
+}
+
 fn browser_safe_plan(plan: &Value) -> bool {
     match plan["operation"].as_str() {
         Some("observe" | "capture" | "diagnostics" | "wait" | "describe") => true,

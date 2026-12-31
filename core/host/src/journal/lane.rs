@@ -214,6 +214,52 @@ impl Journal {
         })
         .await
     }
+    pub(crate) async fn admit_domain_entry(
+        &self,
+        scope_record_key: &str,
+        request_id: &str,
+        pending_entry: Value,
+    ) -> Result<Option<Value>> {
+        let scope_record_key = scope_record_key.to_owned();
+        let request_id = request_id.to_owned();
+        self.run(move |store| {
+            store.admit_domain_entry(&scope_record_key, &request_id, pending_entry)
+        })
+        .await
+    }
+    pub(crate) async fn settle_domain_entry(
+        &self,
+        scope_record_key: &str,
+        request_id: &str,
+        method: &str,
+        payload_sha256: &str,
+        settled_entry: Value,
+    ) -> Result<Value> {
+        let scope_record_key = scope_record_key.to_owned();
+        let request_id = request_id.to_owned();
+        let method = method.to_owned();
+        let payload_sha256 = payload_sha256.to_owned();
+        self.run(move |store| {
+            store.settle_domain_entry(
+                &scope_record_key,
+                &request_id,
+                &method,
+                &payload_sha256,
+                settled_entry,
+            )
+        })
+        .await
+    }
+    pub(crate) async fn read_domain_entry(
+        &self,
+        scope_record_key: &str,
+        request_id: &str,
+    ) -> Result<super::DomainJournalLookup> {
+        let scope_record_key = scope_record_key.to_owned();
+        let request_id = request_id.to_owned();
+        self.run(move |store| store.read_domain_entry(&scope_record_key, &request_id))
+            .await
+    }
     pub(crate) async fn native_preflight(
         &self,
         project: &str,

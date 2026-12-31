@@ -139,8 +139,8 @@ export function DiagnosticsPage(props: {
         <View style={{ alignItems: "flex-start" }}>
           <Button
             testID="settings.diagnostics.backToGeneral"
-            variant="outline"
-            size="xs"
+            variant="ghost"
+            size="sm"
             onPress={() => props.ctx.onNavigate?.("general")}
           >
             <Icon icon={ArrowLeft} size={13} class={iconClassFor(colorScheme(), "muted")} />
@@ -165,8 +165,8 @@ export function DiagnosticsPage(props: {
         action={
           <Button
             testID="settings.diagnostics.refresh"
-            variant="outline"
-            size="xs"
+            variant="ghost"
+            size="sm"
             disabled={!transportAvailable() || opLocked()}
             onPress={() => {
               void controller().refresh();
@@ -215,7 +215,7 @@ export function DiagnosticsPage(props: {
             <Button
               testID="settings.diagnostics.collect.button"
               variant="outline"
-              size="xs"
+              size="sm"
               disabled={!transportAvailable() || props.ctx.caps().readOnly || opLocked() || props.ctx.caps().missingMethod("diagnostics.collect")}
               onPress={() => void runAction(() => controller().collect())}
             >
@@ -239,7 +239,7 @@ export function DiagnosticsPage(props: {
               <Button
                 testID="settings.diagnostics.drain"
                 variant="outline"
-                size="xs"
+                size="sm"
                 disabled={!canWrite() || !hasProject() || idle()}
                 onPress={() => confirmDrainOpen.set(true)}
               >
@@ -248,7 +248,7 @@ export function DiagnosticsPage(props: {
               <Button
                 testID="settings.diagnostics.gc"
                 variant="outline"
-                size="xs"
+                size="sm"
                 disabled={!canWrite() || !hasProject() || idle() || !drainReadyForGc()}
                 onPress={() => confirmGcOpen.set(true)}
               >
@@ -269,7 +269,7 @@ export function DiagnosticsPage(props: {
             <Button
               testID="settings.diagnostics.doctor"
               variant="outline"
-              size="xs"
+              size="sm"
               disabled={!transportAvailable() || opLocked() || !hasProject()}
               onPress={() => void runAction(() => controller().doctor())}
             >
@@ -552,7 +552,7 @@ export function SnapShotsPage(props: {
                 <Button
                   testID="settings.snapshots.shortcut.saveCustom"
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   disabled={!canWrite()}
                   onPress={() =>
                     void saveSettings({
@@ -583,7 +583,7 @@ export function SnapShotsPage(props: {
               <Button
                 testID="settings.snapshots.registerShortcut.button"
                 variant="outline"
-                size="xs"
+                size="sm"
                 disabled={opLocked() || !canWrite()}
                 onPress={() =>
                   void runNative(() => controller().registerShortcut(draft().snapShotShortcut))
@@ -624,7 +624,7 @@ export function SnapShotsPage(props: {
                 <Button
                   testID="settings.snapshots.screenAccess.button"
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   onPress={() => void runNative(() => controller().screenAccess())}
                 >
                   {props.ctx.copy().snapshots.checkPermission}
@@ -661,7 +661,7 @@ export function SnapShotsPage(props: {
                 <Button
                   testID="settings.snapshots.accessibility.button"
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   onPress={() => void runNative(() => controller().accessibility())}
                 >
                   {props.ctx.copy().snapshots.checkPermission}
@@ -714,7 +714,7 @@ export function SnapShotsPage(props: {
                 <Button
                   testID="settings.snapshots.previewSound.button"
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   onPress={() =>
                     void runNative(() => controller().previewSound(draft().snapShotSound))
                   }

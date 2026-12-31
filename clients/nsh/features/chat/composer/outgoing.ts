@@ -1,12 +1,13 @@
 import {
-  acceptedDraft, activeDraftStop, captureSteer, creationMissing, draftTarget, enqueueDraft, nextDraft, retryFailedDraft, settleDraft,
+  acceptedDraft, activeDraftStop, captureSteer, creationMissing, draftTarget, enqueueDraft, outboxFrame, submitDraft, failedCreationDrafts, nextDraft, retryFailedDraft, settleDraft,
   type AcceptedDraft, type OutgoingDraft,
 } from "../../../../client-ts/src/composer-session/index.ts";
 import type { RemoteCommandResult } from "../../../../client-ts/generated/host-protocol";
 import type { Attachment, ReadingSnapshot, ReceiptCheckResult } from "../types";
+import { tr } from "../../../shared/i18n";
 import type { Message } from "./controller";
 
-type Row = OutgoingDraft<Attachment, Pick<Message, "conversationQuotes" | "draftRevision"> & { revision: number }>;
+type Row = OutgoingDraft<Attachment, Pick<Message, "conversationQuotes"> & { revision: number; draftRevision?: number }>;
 type Admission = { turnId?: string; queueItemId?: string; messageId?: string };
 
 // 同一主体、项目和线程共享在途行。挂载只替换派发入口，原回执仍由原请求结算。
@@ -20,6 +21,25 @@ export function threadOutbox(key: string) {
 }
 
 export class ThreadOutbox {
+  // Only the newly confirmed thread can accept local text before its first live binding.
+  private creation?: string;
+  opening?: { creationCommandId: string; revision: number };
+
+  adoptCreation(creationCommandId: string, revision: number | undefined, rows: readonly Row[]) {
+    if (this.creation === creationCommandId) return;
+    this.creation = creationCommandId;
+    if (revision !== undefined) this.opening = { creationCommandId, revision };
+    this.publish([...this.rows, ...rows]);
+  }
+  enqueueOpening(text: string) {
+    const opening = this.opening;
+    if (!opening || !text.trim() || this.turnStoppingSnapshot()) return false;
+    this.publish(enqueueDraft<Row>(this.rows, {
+      id: crypto.randomUUID(), text, files: [], status: "waiting", steer: false,
+      creationCommandId: opening.creationCommandId, context: { revision: opening.revision },
+    }));
+    return true;
+  }
   private stop?: { turnId: string; commandId?: string; connectionId?: string; unknown?: boolean };
   private terminal = new Set<string>();
   private direct?: { requestId: string; stopOnAcceptance?: boolean };
@@ -61,7 +81,10 @@ export class ThreadOutbox {
     if (turnId) {
       if (this.terminal.has(turnId)) return;
       this.stop = { turnId };
-      this.publish(this.rows);
+      const cancelled = this.opening && failedCreationDrafts(this.rows, this.opening.creationCommandId,
+        tr("Stopped"), { waitingOnly: true });
+      this.opening = undefined;
+      this.publish(cancelled ?? this.rows);
       return;
     }
     if (this.direct) {
@@ -119,6 +142,12 @@ export class ThreadOutbox {
   }
   rows: readonly Row[] = [];
   private prior?: AcceptedDraft;
+  private echo?: { row: Row; turnId: string };
+  frame(snapshot: ReadingSnapshot) {
+    const published = this.echo && snapshot.turns.find(turn => turn.id === this.echo?.turnId &&
+      (turn.items.some(item => item.type === "userMessage") || ["completed", "failed", "interrupted"].includes(turn.status)));
+    return outboxFrame(this.rows, this.echo, published?.id);
+  }
   private steeredTurn?: string;
   private listeners = new Set<() => void>();
 
@@ -137,6 +166,7 @@ export class ThreadOutbox {
   }
   project(snapshot: ReadingSnapshot) {
     const prior = this.prior, stop = this.stop;
+    if (this.echo && !this.frame(snapshot).optimistic) this.echo = undefined;
     if (snapshot.freshness === "fresh") {
       const terminal = (id: string) => snapshot.turns.some(t => t.id === id &&
         ["completed", "failed", "interrupted"].includes(t.status));
@@ -161,11 +191,11 @@ export class ThreadOutbox {
   }
   enqueue(message: Message, revision: number, steer: boolean, running?: string) {
     const { text, attachments, draftRevision, conversationQuotes } = message;
-    this.publish(enqueueDraft<Row>(this.rows, {
+    this.publish(submitDraft<Row>(this.rows, {
       id: crypto.randomUUID(), text, files: [...(attachments ?? [])], status: "waiting",
       context: { revision, draftRevision, conversationQuotes },
       ...captureSteer(this.rows, steer, running ?? this.prior?.turnId),
-    }));
+    }, Boolean(running || this.prior || this.direct)));
   }
   take(running?: string) {
     if (this.turnStoppingSnapshot()) return;
@@ -176,14 +206,15 @@ export class ThreadOutbox {
     this.publish(settleDraft(this.rows, row.id, "active"));
     return { row, target };
   }
-  retry(id: string, revision: number) {
-    const next = retryFailedDraft(this.rows, id);
+  retry(id: string, revision: number, isTurnActive: boolean) {
+    const next = retryFailedDraft(this.rows, id, Boolean(isTurnActive || this.prior || this.direct));
     if (next) this.publish(next.map(row => row.id === id
       ? { ...row, context: { ...row.context, revision } }
       : row));
   }
   remove(id: string) {
-    this.publish(this.rows.filter(row => row.id !== id || row.status !== "failed"));
+    this.publish(this.rows.filter(row => row.id !== id ||
+      (row.status !== "failed" && !(row.creationCommandId && row.status === "waiting"))));
   }
   pending(id: string, requestId: string) {
     this.publish(settleDraft(this.rows, id, "active", { requestId }));
@@ -195,6 +226,7 @@ export class ThreadOutbox {
     const job = this.rows.find(row => row.id === id);
     if (!job) return;
     const accepted = acceptedDraft(job, this.steeredTurn, result);
+    if (accepted && job.optimistic) this.echo = { row: job, turnId: accepted.turnId };
     if (accepted && !this.terminal.has(accepted.turnId)) {
       this.prior = accepted;
       if (job.stopOnAcceptance) this.stop = { turnId: accepted.turnId };

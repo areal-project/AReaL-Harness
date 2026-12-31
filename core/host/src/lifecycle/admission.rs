@@ -145,6 +145,33 @@ impl Live {
         Ok(())
     }
 
+    /// Admission check for `C2` Branch 2 (first-transition launcher handover of an un-staged
+    /// older app-bundled running Host): enforces external-owner (`appRunId == null`), unmanaged
+    /// service (`!managed`), `stopOperations` support, and clean attachable stop/update state.
+    pub async fn attachable_for_first_transition(&self) -> Result<()> {
+        ensure!(
+            !self.managed,
+            wire::error("invalidUpdateTarget", "installed service owns Host")
+        );
+        ensure!(
+            self.hello["appRunId"].is_null(),
+            wire::error(
+                "invalidUpdateTarget",
+                "external owner holds this Host; quit owner before upgrading"
+            )
+        );
+        ensure!(
+            self.supports("stopOperations"),
+            wire::error("CAPABILITY_UNAVAILABLE", "Host lacks stop capability")
+        );
+        let view = self.lifecycle_admission().await?;
+        ensure!(
+            view["attachable"] == true,
+            wire::error("LIFECYCLE_INCOMPLETE", "Host is stopping or updating")
+        );
+        Ok(())
+    }
+
     pub fn staged(&self) -> Result<bool> {
         if self.hello["stagedRuntime"] != true {
             ensure!(

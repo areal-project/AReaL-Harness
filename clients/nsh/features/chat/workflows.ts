@@ -1,5 +1,5 @@
 import { DecisionController, failure, type LoadState } from "./decisions";
-import { SessionBridge } from "areal-nsh-native";
+import { SessionBridge } from "../../shared/sessionStateRuntime";
 import type {
   ChatHostAdapter,
   SessionActions,
@@ -57,6 +57,7 @@ type Snapshot = {
     id?: string;
     turns?: TimelineTurn[];
     desktop?: Desktop;
+    contextCheckpoint?: { compactions?: number } | null;
     goals?: ThreadGoalState;
     conversation?: { kind?: string; historySeed?: { snapshotId?: string } };
     parentThreadId?: string;
@@ -393,6 +394,7 @@ export class ExistingThreadWorkflow {
       generation: this.generation,
       historyComplete: this.complete,
       desktop: data?.thread?.desktop,
+      contextCheckpoint: data?.thread?.contextCheckpoint,
       goals: data?.thread?.goals ?? this.lastGoals,
       conversation: data?.thread?.conversation ?? this.lastConversation,
       parentThreadId: data?.thread?.parentThreadId ?? this.lastParentThreadId,

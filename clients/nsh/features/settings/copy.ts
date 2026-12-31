@@ -31,6 +31,13 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   },
 ] as const;
 
+export const SECONDARY_SETTINGS_PAGE_IDS: readonly SettingsPageId[] = [
+  "cloud",
+  "trajectory",
+  "mobile",
+  "diagnostics",
+] as const;
+
 export const NATIVE_SETTINGS_PAGE_IDS: readonly SettingsPageId[] = [
   "general",
   "appearance",

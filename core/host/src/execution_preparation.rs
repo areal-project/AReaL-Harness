@@ -455,7 +455,9 @@ pub(super) async fn prepare(
             .await?;
     }
     let router = &host.browsers().router;
-    let pending = if input["browserEnabled"] == true {
+    let pending = if input["browserEnabled"] == true
+        || (input.get("browserEnabled").is_none() && router.offers_nsh(connection))
+    {
         let provider = router.choose(&project, &scope.1, None, connection)?;
         Some(router.pending(&project, &scope.1, id, provider)?)
     } else {

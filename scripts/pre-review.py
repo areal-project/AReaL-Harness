@@ -72,6 +72,10 @@ def push_covered_steps(root: Path, base: str | None) -> set[str]:
         covered.add("rust-fmt")
     if commands.get("docs") == ["python3", "scripts/check-docs.py"]:
         covered.add("docs-check")
+    if commands.get("push-references") == ["python3", "scripts/check-references.py"]:
+        covered.add("check-references")
+    if commands.get("push-public-hygiene") == ["python3", "scripts/check-public-hygiene.py"]:
+        covered.add("public-hygiene")
     if commands.get("push-guardrails") == [
         "make",
         "check-refs",
@@ -110,7 +114,9 @@ DOC_FILES = frozenset(
 
 CARGO_PKG_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"', re.MULTILINE)
 NSH_EXTERNAL_VISUAL_PREFIXES = ("design/tokens/", "packages/ui-tokens/")
-NSH_EXTERNAL_VISUAL_EXACT = frozenset({"clients/gui/scripts/sync-nsh-tokens.mjs"})
+NSH_EXTERNAL_VISUAL_EXACT = frozenset(
+    {"clients/gui/scripts/sync-nsh-tokens.mjs", "scripts/sync-nsh-tokens.mjs"}
+)
 NSH_NON_VISUAL_TEST_PREFIXES = ("clients/client-ts/", "clients/nsh/tests/unit/")
 # 仅封闭白名单内已审计零可见文案的纯协议/状态文件与纯单测可跳过重型视觉矩阵；未知模块与含文案文件一律全量跑。
 NSH_NON_VISUAL_EXACT = frozenset(
@@ -389,6 +395,27 @@ def build_steps(
     assembly = {"scripts/assemble-nsh-release.mjs", "scripts/tests/test_assemble_nsh_release.mjs"}
     if assembly.intersection(changed):
         steps.append({"id": "nsh-release-test", "cmd": ["make", "nsh-release-test"]})
+
+    sync_tokens = {"scripts/sync-nsh-tokens.mjs", "scripts/tests/test_sync_nsh_tokens.mjs"}
+    if sync_tokens.intersection(changed):
+        steps.append(
+            {
+                "id": "sync-nsh-tokens-test",
+                "cmd": ["node", "--test", "scripts/tests/test_sync_nsh_tokens.mjs"],
+            }
+        )
+
+    domain_contract = {
+        "scripts/verify-domain-contract.mjs",
+        "scripts/tests/test_verify_domain_contract.mjs",
+    }
+    if domain_contract.intersection(changed):
+        steps.append(
+            {
+                "id": "verify-domain-contract-test",
+                "cmd": ["node", "--test", "scripts/tests/test_verify_domain_contract.mjs"],
+            }
+        )
 
     rust_files = [p for p in changed if p.endswith(".rs") or p.endswith("Cargo.toml")]
     gui_files = [

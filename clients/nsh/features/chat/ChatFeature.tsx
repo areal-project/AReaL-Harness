@@ -1,4 +1,5 @@
-import { rememberImage } from "./composer/thumbnails";
+import type { NormalizedScheduleTask } from "../../../client-ts/src/schedules/index.ts";
+import { localImage, rememberImage } from "./composer/thumbnails";
 import { RichComposer, type ComposerRef } from "./RichComposer";
 import { composerFileDrop, prepareFiles, type ComposerFiles } from "./composer/fileInput";
 import { coldConfiguration, type ColdProject } from "./composer/coldConfiguration";
@@ -7,7 +8,7 @@ import type { ReviewBatch } from "../diff/reviewComments";
 import { composerSuggestions } from "./composer/suggestions";
 import { browserCitationPrefix } from "./projection";
 import { statusText, tr } from "../../shared/i18n";
-import { SessionBridge } from "areal-nsh-native";
+import { SessionBridge } from "../../shared/sessionStateRuntime";
 import { SessionControls } from "./SessionControls";
 import {
   ComposerEffortPopoverPanel,
@@ -38,6 +39,7 @@ import {
   displayedPermission,
   permissionMenu,
   triggerAt,
+  swarmBrief,
   type Candidate,
   type Catalog,
   type Effort,
@@ -84,7 +86,7 @@ import { ComposerQuoteReferences, SelectionQuoteBar } from "./SelectionQuoteBar"
 import { Transcript, type TranscriptAdvancedCallbacks } from "./Transcript";
 import { TurnNavigationRail } from "./TurnNavigationRail";
 import type { DesktopSwarm } from "../swarm/desktop";
-import { Strip } from "../swarm/Sidecar";
+import { EntryPill } from "../swarm/Sidecar";
 import {
   COMPOSER_CLUSTER_GAPS,
   composerCardStyle,
@@ -93,7 +95,7 @@ import {
 import { useLayerEntry } from "../../ui-kit/layerStack";
 import type { ClipboardWriter } from "./copy";
 import type { Anchor } from "./rows";
-import type { Attachment, Permission, ShellHostAdapter, Upload } from "./types";
+import type { Attachment, Model, Permission, ShellHostAdapter, Upload } from "./types";
 import type { FirstResponderKind, FocusRequest, WindowFocusGuard } from "../../shared/focusGuard";
 import { Icon } from "nsh-icon";
 import { ArrowUp, Play, Send, Square, X } from "nsh-icon-lucide";
@@ -133,6 +135,7 @@ import type {
 import { ExistingThreadWorkflow } from "./workflows";
 
 export type ChatComposerHandle = {
+  attachBrowserPick?: (png: string, citation: NonNullable<Attachment["browserCitation"]>, current: () => boolean) => Promise<boolean>;
   attachBrowserElement: (url: string, citation: NonNullable<Attachment["browserCitation"]>) => boolean;
   setDraft: (text: string) => void;
   pasteText: (text: string) => void;
@@ -148,6 +151,7 @@ export type ChatFeatureProps = {
   swarm?: DesktopSwarm;
   expandSwarm?: () => void;
   swarmVisible?: () => boolean;
+  swarmAvailable?: () => boolean;
   adapter: ChatHostAdapter;
   /** 可选完整宿主适配器，供 Stage A Composer 控制器（模型目录/用量/队列/斜杠/旁聊）使用。 */
   host?: ShellHostAdapter;
@@ -177,6 +181,10 @@ export type ChatFeatureProps = {
   hostMediaLoader?: typeof import("./hostMedia").fetchHostWorkspaceMedia;
   /** 可选外部打开/访达定位注入（生产默认走 `nsh/desktop` 的 `openPath` / `revealPath`）。 */
   externalFileOps?: import("../files/fileRouting").ExternalFileOps;
+  /** 可选项目定时任务列表，用于在会话流中渲染定时运行触发分隔提示。 */
+  loadScheduledTasks?: () => Promise<NormalizedScheduleTask[]>;
+  /** 点击会话内定时任务卡片时跳往定时任务详情。 */
+  onOpenScheduledTask?: (taskId: string) => void;
   initialComposerOverlay?: "none" | "model" | "effort" | "permission" | "context" | "mode";
   busyEnter?: "queue" | "steer";
   projectId: string;
@@ -196,7 +204,6 @@ export type ChatFeatureProps = {
   onAnchorChange?: (anchor: Anchor) => void;
   restoreAnchor?: (Anchor & { threadId: string }) | null;
   initialDraft?: string;
-  onBrowserActivationReady?: (activate: () => Promise<boolean>) => void;
   onComposerObserver?: (handle: ChatComposerHandle | null) => void;
   /** 当本次会话打开完成或失败时回报实际权威三元组，供外层结算点击回跳回执。 */
   onSessionOpened?: (result: {
@@ -221,7 +228,41 @@ export type ChatFeatureProps = {
   }) => void;
   store?: ThreadPersistenceStore;
   onBenchmarkMetrics?: (metrics: BenchmarkMetrics) => void;
+  /** 切会话打开期间保留上次已知或已缓存会话的底部控件外观，消除 "Permissions" / "Select model" 与上下文环闪烁。 */
+  initialComposerChrome?: ComposerChromeSnapshot;
+  /** 当当前会话的配置、目录或上下文用量就绪后回报给外层壳层缓存，供后续切回或切会话防闪烁使用。 */
+  onComposerChromeChange?: (chrome: ComposerChromeSnapshot) => void;
 };
+
+export type ComposerChromeSnapshot = {
+  permission?: ReturnType<typeof displayedPermission>;
+  model?: Model;
+  effort?: Effort | "default";
+  tier?: "default" | "fast";
+  catalog?: Catalog | null;
+  usage?: UsageViewState;
+};
+
+/**
+ * Formats a human-friendly Composer attachment chip label for a picked browser element.
+ * Keeps raw pixel coordinates and untrusted-data security framing strictly inside the model payload.
+ */
+export function formatBrowserElementChipLabel(
+  citation: NonNullable<Attachment["browserCitation"]>,
+): string {
+  let host = "";
+  if (citation.source) {
+    try {
+      const parsed = new URL(citation.source);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        host = parsed.host.replace(/^www\./, "");
+      }
+    } catch {
+      host = "";
+    }
+  }
+  return host ? tr("{0} · Element", host) : tr("Page element");
+}
 
 // commitBatch 对纯后缀只替换最后一轮和最后一个条目。其余状态或任意身份变化仍须通知所有订阅者。
 function sameExcept<T extends object>(a: T, b: T, except: keyof T) {
@@ -253,7 +294,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     props.store,
   );
   const composer = new ComposerController(
-    props.initialDraft ?? (props.demo ? tr("Hello from NSH Stage 1") : ""),
+    props.initialDraft ?? (props.demo ? tr("Hello from AReaL Demo") : ""),
   );
   const reading = signal<ReadingSnapshot>(workflow.readSnapshot());
   const snapshot = computed(() => reading(), { equals: props.demo ? undefined : onlyReplyText });
@@ -310,9 +351,28 @@ export function ChatFeature(props: ChatFeatureProps) {
       : undefined);
   const first = shellHost?.authority?.() && sentPreview(shellHost, props.projectId, props.threadId);
   const preview = signal(first?.preview);
-  const outgoing = shellHost?.authority?.() && threadOutbox(scopeKey(shellHost, props, props.threadId));
+  // Keep only geometry for this mounted thread. Bytes remain owned by the draft or preview cache.
+  const imageSizes = new Map<string, { width: number; height: number }>();
+  for (const image of first?.preview.images ?? [])
+    if (image.uri && image.size) imageSizes.set(image.uri, image.size);
+  const threadScope = shellHost?.authority?.() && scopeKey(shellHost, props, props.threadId);
+  const outgoing = threadScope ? threadOutbox(threadScope) : undefined;
   const turns = outgoing ?? new ThreadOutbox();
   const localRows = signal(turns.rows);
+  const frame = computed(() => {
+    localRows();
+    return turns.frame(reading());
+  });
+  // Only the transcript sees the local bubble. Turn controls always use the live snapshot.
+  const transcript = computed(() => {
+    const live = reading();
+    const row = frame().optimistic;
+    if (!row) return live;
+    const id = "local-" + row.id;
+    const content = [{ type: "text", text: row.text }, ...row.files];
+    const user = { id, type: "userMessage", text: row.text, content };
+    return { ...live, turns: [...live.turns, { id, status: "starting", items: [user] }] };
+  });
   const stoppingTurn = () => {
     localRows();
     return turns.turnStoppingSnapshot() || !!outbox?.stopping;
@@ -374,10 +434,17 @@ export function ChatFeature(props: ChatFeatureProps) {
     restoreFocus: () => input?.focus(),
   });
   const cardWidth = signal(0);
+  const cardHeight = signal(0);
   const cardAnchor = signal<ViewRef | undefined>(undefined);
   const bindCard = (node: ViewRef | undefined) => {
     queueMicrotask(() => {
       if (!disposed && cardAnchor() !== node) cardAnchor.set(node);
+    });
+  };
+  const contextAnchor = signal<ViewRef | undefined>(undefined);
+  const bindContextAnchor = (node: ViewRef | undefined) => {
+    queueMicrotask(() => {
+      if (!disposed && contextAnchor() !== node) contextAnchor.set(node);
     });
   };
   const infoNotice = signal("");
@@ -413,6 +480,10 @@ export function ChatFeature(props: ChatFeatureProps) {
     const s = catalogState();
     return s.kind === "ready" ? s.catalog : null;
   };
+  const isOpening = (): boolean => !effectiveConfig() || !composerReady() || !stageAComposer;
+  const previewChrome = (): ComposerChromeSnapshot | undefined =>
+    isOpening() && !error() ? props.initialComposerChrome : undefined;
+  const displayCatalog = (): Catalog | null => currentCatalog() ?? previewChrome()?.catalog ?? null;
 
   const providerName = (id: string) =>
     currentCatalog()?.models.find(m => m.providerId === id && m.providerName?.trim())?.providerName;
@@ -561,9 +632,18 @@ export function ChatFeature(props: ChatFeatureProps) {
 
   let usageRequest = 0;
   let usageBasis = "";
+  let retainedUsage:
+    | {
+        identity: string;
+        state: Extract<UsageViewState, { kind: "ready" }> & {
+          value: Extract<Extract<UsageViewState, { kind: "ready" }>["value"], { kind: "ready" }>;
+        };
+      }
+    | undefined;
   const invalidateUsage = () => {
     usageRequest++;
     usageBasis = "";
+    retainedUsage = undefined;
     stageAComposer?.usage.invalidate();
     usageState.set({ kind: "idle" });
   };
@@ -574,26 +654,92 @@ export function ChatFeature(props: ChatFeatureProps) {
     if (disposed || !ctrl || !shellHost?.workbenchRead || !shellHost.composerLive?.(ctrl.owner)) return;
     if (snap.freshness !== "fresh" || snap.threadId !== boundOwner?.threadId ||
         cfg?.revision === undefined) {
-      if (usageBasis) invalidateUsage();
+      if (usageBasis || retainedUsage) invalidateUsage();
       return;
     }
-    // 只在已结束的轮次或配置变化时重读，流式文本增量不触发请求。
     const last = snap.turns.findLast(turn => turn.status !== "inProgress");
-    const windowTokens = cfg.contextWindow?.windowTokens ?? cfg.parameters?.contextWindowTokens ?? undefined;
+    const selectedCatalogModel = currentCatalog()?.models.find((m) =>
+      cfg.model
+        ? m.providerId === cfg.model.providerId && m.modelId === cfg.model.modelId
+        : m.isDefault === true,
+    );
+    const windowTokens =
+      cfg.contextWindow?.windowTokens ??
+      cfg.parameters?.contextWindowTokens ??
+      selectedCatalogModel?.effectiveContextWindowTokens ??
+      selectedCatalogModel?.contextWindowTokens ??
+      undefined;
+    const retentionIdentity = JSON.stringify([
+      snap.threadId,
+      cfg.revision,
+      cfg.model?.providerId ?? null,
+      cfg.model?.modelId ?? null,
+    ]);
+    if (retainedUsage && retainedUsage.identity !== retentionIdentity) {
+      retainedUsage = undefined;
+    }
     const basis = JSON.stringify([
-      cfg.revision, cfg.model?.providerId, cfg.model?.modelId, last?.id, last?.status, windowTokens,
+      cfg.revision, cfg.model?.providerId, cfg.model?.modelId, last?.id, last?.status,
+      last?.items?.length, snap.contextCheckpoint?.compactions, windowTokens,
       last?.usage?.inputTokens, last?.usage?.outputTokens,
     ]);
     if (!force && basis === usageBasis) return;
-    usageBasis = basis;
     const request = ++usageRequest;
-    usageState.set({ kind: "loading" });
+    const canRetain = retainedUsage?.identity === retentionIdentity;
+    if (!canRetain) {
+      usageState.set({ kind: "loading" });
+    }
     const next = await ctrl.readUsage(cfg.revision, last, windowTokens);
     if (!disposed && stageAComposer === ctrl && request === usageRequest &&
         workflow.sessionIdentity() === boundOwner) {
-      usageState.set(next);
+      if (next.kind === "ready" && next.value.kind === "ready") {
+        usageBasis = basis;
+        retainedUsage = {
+          identity: retentionIdentity,
+          state: next as NonNullable<typeof retainedUsage>["state"],
+        };
+        usageState.set(next);
+      } else if (
+        next.kind === "ready" &&
+        next.value.kind === "unavailable" &&
+        next.value.reason === "awaitingRequest" &&
+        retainedUsage?.identity === retentionIdentity
+      ) {
+        usageBasis = "";
+        usageState.set(retainedUsage.state);
+      } else {
+        usageBasis = "";
+        if (
+          next.kind === "ready" &&
+          next.value.kind === "unavailable" &&
+          (next.value.reason === "modelUnavailable" ||
+            next.value.reason === "instructionBasisChanged")
+        ) {
+          retainedUsage = undefined;
+        }
+        usageState.set(next);
+      }
     }
   };
+  let usagePollTimer: ReturnType<typeof setInterval> | undefined;
+  const stopUsagePoll = () => {
+    if (usagePollTimer !== undefined) {
+      clearInterval(usagePollTimer);
+      usagePollTimer = undefined;
+    }
+  };
+  effect(() => {
+    const active = Boolean(runningTurn() && composerReady());
+    if (!active) {
+      stopUsagePoll();
+      return;
+    }
+    if (usagePollTimer !== undefined) return;
+    usagePollTimer = setInterval(() => {
+      if (!disposed) void refreshUsage(true);
+    }, 1500);
+  });
+  cleanup(stopUsagePoll);
 
   const buildAdvancedTranscript = (): AdvancedTranscript => {
     const snap = snapshot();
@@ -674,6 +820,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     lastMergedHistoryId = "";
     if (boundOwner && openOverlay() !== activatingPanel) openOverlay.set("none");
     boundOwner = owner;
+    turns.opening = undefined;
     stageAComposer = new Composer(shellHost, owner, props.projectAlias, props.store);
     unsubscribeSubmissions = stageAComposer.submissions.subscribe(onSubmission);
     // 严禁浅拷贝 owner.identity；传入 host.authority()、alias 与原始 identity 引用。
@@ -740,7 +887,28 @@ export function ChatFeature(props: ChatFeatureProps) {
     props.onBenchmarkMetrics?.(next);
   };
 
+  const scheduledTasks = signal<NormalizedScheduleTask[]>([]);
+  let scheduleGeneration: number | undefined;
+  let checkedTurnCount = 0;
+  let requestedSchedules = false;
   const syncSnapshot = (next: ReadingSnapshot) => {
+    if (props.loadScheduledTasks && next.threadId === props.threadId && next.freshness === "fresh") {
+      if (next.generation !== scheduleGeneration) {
+        scheduleGeneration = next.generation;
+        checkedTurnCount = 0;
+        requestedSchedules = false;
+        scheduledTasks.set([]);
+      }
+      if (!requestedSchedules && next.turns.length !== checkedTurnCount) {
+        checkedTurnCount = next.turns.length;
+        if (next.turns.some(turn => turn.goal?.origin === "initial")) {
+          requestedSchedules = true;
+          void props.loadScheduledTasks().then(tasks => {
+            if (!disposed && scheduleGeneration === next.generation) scheduledTasks.set(tasks);
+          }).catch(error => console.warn("Schedule association unavailable", error));
+        }
+      }
+    }
     if (snapshot().turns.at(-1)?.status === "inProgress" && next.turns.at(-1)?.status === "completed") void advancedChat?.readTrajectory();
     if (first && preview() && next.turns.some(turn => turn.items.some(item =>
       item.type === "userMessage" && previewMatches(first.preview, promptText(item))))) {
@@ -900,14 +1068,18 @@ export function ChatFeature(props: ChatFeatureProps) {
   const unsubscribeIdentity = workflow.onIdentityChange(() => {
     if (!disposed) publishOpened();
   });
-  props.onBrowserActivationReady?.(async () => {
-    if (disposed) return false;
-    await restored;
-    if (disposed) return false;
-    const live = await workflow.ensureLive(syncSnapshot);
-    if (!live || disposed) return false;
-    publishOpened();
-    return true;
+  effect(() => {
+    if (disposed || !composerReady() || !stageAComposer) return;
+    const cfg = effectiveConfig();
+    if (!cfg) return;
+    props.onComposerChromeChange?.({
+      permission: displayedPermission(cfg),
+      model: pickerModel(),
+      effort: ((cfg.parameters?.reasoningEffort) ?? "default") as Effort | "default",
+      tier: cfg.parameters?.serviceTier === "fast" ? "fast" : "default",
+      catalog: currentCatalog(),
+      usage: usageState(),
+    });
   });
   // 冷历史激活后订阅和 Composer 会同时换代，不能在 await 前捕获旧 Composer。
   const liveComposer = async () => {
@@ -1208,7 +1380,15 @@ export function ChatFeature(props: ChatFeatureProps) {
     const trig = activeTrigger();
     if (trig) dismissedTrigger.set(`${trig.symbol}:${trig.start}:${trig.query}`);
   };
+  const swarmAvailable = () => {
+    const cfg = effectiveConfig();
+    const kind = snapshot().conversation?.kind;
+    return Boolean(props.swarmAvailable?.() && props.swarm?.available(props) && props.capabilities.canSend && !cold()?.readOnly &&
+      !cfg?.readOnly && !cfg?.profile?.readOnly && !cfg?.options?.readOnly &&
+      kind !== "side" && kind !== "subagent" && !goalMode());
+  };
   const suggestions = composerSuggestions({
+    swarmAvailable,
     trigger: activeTrigger,
     menuOpen: () => openOverlay() === "mode",
     target: () => {
@@ -1602,7 +1782,7 @@ export function ChatFeature(props: ChatFeatureProps) {
       input?.setSelection(cursorPos());
     });
     if (item.kind === "command") {
-      if (item.id === "side" || item.id === "btw") {
+      if (item.id === "side" || item.id === "btw" || item.id === "swarm") {
         const replaced = replaceTriggerRange(composer.snapshot().draft, trig, `/${item.id} `);
         handleDraftChange(replaced.text, replaced.cursor, true);
         return;
@@ -1679,6 +1859,10 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
 
   const pipelineActive = () => Boolean(submissionPending()?.outboxId && submissionPending()?.sending);
+  const openingCreation = () => !composerReady() && !!outgoing?.opening && !outbox?.delta && !!shellHost?.authority?.() &&
+    threadScope === scopeKey(shellHost, props, props.threadId) && !props.demo &&
+    !fileCount() && !goalMode() && !props.swarm?.direct(props) &&
+    !/^\/(?:side|btw|compact)(?:\s|$)/.test(composerState().draft.trimStart());
   const available = () => {
     if (deferredBusy() || snapshot().desktop?.archived) return false;
     const state = cold();
@@ -1688,6 +1872,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         (!pipelineActive() && shellHost?.authority?.() && Submissions.busy(scopeKey(shellHost, props, props.threadId))))
     )
       return false;
+    if (!composerReady() && outgoing?.opening) return openingCreation();
     return snapshot().canSend || state?.local === true;
   };
   const sendBlocked = () =>
@@ -1705,12 +1890,14 @@ export function ChatFeature(props: ChatFeatureProps) {
     compactPending();
 
   const drain = async () => {
-    if (!outgoing || disposed || !stageAComposer || sendBlocked() || submissionPending()) return;
+    if (!outgoing || disposed || !stageAComposer || sendBlocked() || submissionPending() ||
+        !shellHost?.authority?.() || scopeKey(shellHost, stageAComposer.owner, stageAComposer.owner.threadId) !== threadScope) return;
     outgoing.project(snapshot());
     const job = outgoing.take(runningTurn()?.id);
     if (!job) return;
     const { row, target } = job;
-    const { revision, draftRevision, conversationQuotes } = row.context;
+    // 线程草稿修订从 1 开始。创建阶段已清稿的行用 0，避免账本回退到当前输入框修订。
+    const { revision, draftRevision = 0, conversationQuotes } = row.context;
     let current = stageAComposer;
     let ledgerId: string | undefined;
     try {
@@ -1779,6 +1966,12 @@ export function ChatFeature(props: ChatFeatureProps) {
     if (sendBlocked()) return;
     const state = composer.snapshot();
     if (state.isComposing) return;
+    if (openingCreation()) {
+      const revision = workflow.currentDraftRevision();
+      const text = composeFinalMessageText(state.draft, pastedBlocks(), chips());
+      if (outgoing?.enqueueOpening(text)) clearSubmittedDraft(revision);
+      return;
+    }
     if (canContinue()) return continueExecution();
     if (pendingUploads().length) {
       void retryUploads();
@@ -1788,13 +1981,70 @@ export function ChatFeature(props: ChatFeatureProps) {
       error.set(tr("Re-attach missing files before sending."));
       return;
     }
-    const text = composeFinalMessageText(state.draft, pastedBlocks(), chips());
-    if (!(cold() ? text.trim() : text) && attachments().length === 0) return;
+    const brief = swarmBrief(state.draft);
+    const text = composeFinalMessageText(brief ?? state.draft, pastedBlocks(), chips());
+    if (brief === undefined && !(cold() ? text.trim() : text) && attachments().length === 0) return;
 
     const draftRev = workflow.currentDraftRevision();
     gate.set("");
     outbox?.dismissRejection();
 
+    // 引用随附件增删。仅在派发时展开，三条发送路径共用相同的非指令标记。
+    const citations: string[] = [];
+    const filesToSend = attachments().map(original => {
+      const size = localImage(original)?.size;
+      if (size) imageSizes.set(original.url, size);
+      if (!original.browserCitation) return original;
+      const { browserCitation, ...file } = original;
+      if (browserCitation) {
+        const block = browserCitationPrefix +
+          JSON.stringify({ image: file.url, source: browserCitation.source, rect: browserCitation.rect, snippet:browserCitation.snippet, rules:browserCitation.rules });
+        if (!text.includes(block)) citations.push(block);
+      }
+      return file;
+    });
+    const messageText = citations.length ? [text, ...citations].filter(Boolean).join("\n\n") : text;
+
+    if (brief !== undefined) {
+      const swarm = props.swarm;
+      const cfg = effectiveConfig();
+      if (!swarm || !swarmAvailable() || !cfg || outbox?.delta || localRows().some(row => row.status === "active" || row.status === "waiting")) {
+        error.set(tr("Swarm is unavailable for this conversation."));
+        return;
+      }
+      const references = advancedChat?.captureReferences();
+      if (!text && (fileCount() || references?.conversationQuotes.length)) {
+        error.set(tr("Add a task to send attachments or references."));
+        return;
+      }
+      sending.set(true);
+      error.set("");
+      void (async () => {
+        const { current } = await liveConfiguration(cfg.revision);
+        await swarm.ensureCoordinator(props);
+        if (disposed || current !== stageAComposer || !swarmAvailable() || effectiveConfig()?.revision !== cfg.revision)
+          throw Error(tr("Session unavailable"));
+        if (!text) {
+          props.expandSwarm?.();
+        } else {
+          const turn = runningTurn();
+          await current.send(cfg.revision, {
+            text: messageText, attachments: filesToSend, draftRevision: draftRev,
+            conversationQuotes: references?.conversationQuotes,
+          }, turn ? { turnId: turn.id, mode: "queue" } : undefined);
+          if (!disposed && references) advancedChat?.consumeReferences(references.ids);
+        }
+        if (!disposed) clearSubmittedDraft(draftRev);
+      })().catch(cause => {
+        if (!disposed) error.set(cause instanceof Error ? cause.message : String(cause));
+      }).finally(() => {
+        if (!disposed) {
+          sending.set(false);
+          syncSubmissionPending();
+        }
+      });
+      return;
+    }
     const direct = props.swarm?.direct(props);
     if (localRows().some(row => row.status === "active" || row.status === "waiting") &&
         (direct || goalMode() || /^\/(?:side|btw|compact)(?:\s|$)/.test(text))) return;
@@ -1903,18 +2153,6 @@ export function ChatFeature(props: ChatFeatureProps) {
         });
       return;
     }
-
-    // 引用随附件增删。仅在派发时展开，三条发送路径共用相同的非指令标记。
-    const citations: string[] = [];
-    const filesToSend = attachments().map(({ browserCitation, ...file }) => {
-      if (browserCitation) {
-        const block = browserCitationPrefix +
-          JSON.stringify({ image: file.url, source: browserCitation.source, rect: browserCitation.rect });
-        if (!text.includes(block)) citations.push(block);
-      }
-      return file;
-    });
-    const messageText = citations.length ? [text, ...citations].filter(Boolean).join("\n\n") : text;
 
     // 运行中 Busy-Enter（Queue vs Steer）或携带划词引用时走 Stage A `Composer.send`。
     const capturedQuotes = advancedChat?.captureReferences();
@@ -2240,9 +2478,12 @@ export function ChatFeature(props: ChatFeatureProps) {
       });
       return;
     }
-    if (!workflow.actions()) return;
+    const opening = turns.opening;
+    if (!workflow.actions() && !opening) return;
+    if (opening && (!shellHost?.authority?.() || scopeKey(shellHost, props, props.threadId) !== threadScope)) return;
     actionHysteresis.commitImmediate(true);
     turns.requestStop(runningTurn()?.id ?? turns.acceptedTurn);
+    if (opening) dispatchAcceptedStop();
   };
   const canContinue = () => {
     const snap = snapshot(), config = effectiveConfig(), last = snap.turns.at(-1);
@@ -2294,12 +2535,26 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
 
   props.onComposerObserver?.({
+    async attachBrowserPick(png, browserCitation, current) {
+      const actions = workflow.actions();
+      const live = () => !disposed && current() && !sendBlocked() && !composer.snapshot().isComposing && fileCount() < MAX_ATTACHMENTS;
+      if (!actions || !live() || !png.startsWith("iVBOR") || png.length > 4*1024*1024) return false;
+      const chunks: string[] = [];
+      for (let i=0; i<png.length; i+=131072) chunks.push(png.slice(i,i+131072));
+      const sizeBytes = png.length / 4 * 3 - (png.endsWith("==") ? 2 : png.endsWith("=") ? 1 : 0);
+      const uploaded = await actions.upload({ type:"image", name:"element.png", mimeType:"image/png", chunks, sizeBytes });
+      if (!live()) return false;
+      const next = [...attachments(), { ...uploaded, name: formatBrowserElementChipLabel(browserCitation), browserCitation }];
+      if (!props.store?.mutateDraft) { saveFiles(next); return true; }
+      await commitDraftMutation({kind:"set_attachments",attachments:next,current},composer.snapshot().draft);
+      return !disposed && current();
+    },
     attachBrowserElement: (url, browserCitation) => {
       if (sendBlocked() || composer.snapshot().isComposing || !/^areal:\/\/blob\/[0-9a-f]{64}$/.test(url))
         return false;
       if (fileCount() >= MAX_ATTACHMENTS) throw Error(tr("Select up to 16 files"));
       saveFiles([...attachments(), {
-        type: "image", name: tr("⌖ Untrusted element · {0}", browserCitation.rect),
+        type: "image", name: formatBrowserElementChipLabel(browserCitation),
         mimeType: "image/png", url, browserCitation,
       }]);
       return true;
@@ -2432,6 +2687,7 @@ export function ChatFeature(props: ChatFeatureProps) {
 
         <Transcript
           chat={props}
+          scheduledTasks={scheduledTasks}
           workflow={workflow}
           snapshot={snapshot}
           publish={syncSnapshot}
@@ -2776,14 +3032,23 @@ export function ChatFeature(props: ChatFeatureProps) {
           ) : null}
           <Transcript
             chat={props}
+            scheduledTasks={scheduledTasks}
             workflow={workflow}
-            snapshot={reading}
+            snapshot={transcript}
+            imageSizes={imageSizes}
+            optimisticId={() => frame().optimistic && "local-" + frame().optimistic!.id}
+            pendingImage={uri => {
+              const file = frame().optimistic?.files.find(file => file.url === uri);
+              return file && localImage(file);
+            }}
             publish={syncSnapshot}
             fail={(message) => error.set(message)}
             composerPopup={() => openOverlay() !== "none" || Boolean(activeTrigger())}
             horizontalPadding={horizontalPadding}
             advanced={shellHost ? transcriptAdvanced : undefined}
           />
+          {() => props.swarm && props.expandSwarm && !props.swarmVisible?.() && props.swarm.current()
+            ? <EntryPill swarm={props.swarm} expand={props.expandSwarm} /> : null}
         </View>
 
         {() => {
@@ -3066,8 +3331,47 @@ export function ChatFeature(props: ChatFeatureProps) {
 
         <ContextMeterPopoverPanel
           open={() => openOverlay() === "context"}
-          anchor={cardAnchor}
+          anchor={contextAnchor}
+          // 环与发送键等高。扣掉按钮高度，浮层与卡片顶部的间距恰好等于底部内边距。
+          offset={Math.max(8, cardHeight() - COMPOSER_CLUSTER_GAPS.actionButtonSize)}
           usage={usageState}
+          canCompact={() =>
+            Boolean(
+              composerReady() &&
+                stageAComposer &&
+                snapshot().freshness === "fresh" &&
+                snapshot().writable !== false &&
+                !snapshot().desktop?.archived &&
+                snapshot().turns.length > 0 &&
+                !runningTurn() &&
+                !compactPending() &&
+                !submissionPending() &&
+                !sidePending() &&
+                !configuring(),
+            )
+          }
+          onCompact={() => {
+            openOverlay.set("none");
+            if (fileCount() > 0) {
+              error.set(tr("Context compaction does not accept attachments. Remove attachments first."));
+              return;
+            }
+            if (compactPending()) {
+              error.set(tr("Previous context compaction is awaiting confirmation."));
+              return;
+            }
+            if (!stageAComposer) return;
+            void liveComposer().then((current) => current.compact())
+              .then(() => {
+                if (!disposed) infoNotice.set(tr("Context compaction requested."));
+              })
+              .catch((e) => {
+                if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+              })
+              .finally(() => {
+                if (!disposed) syncSubmissionPending();
+              });
+          }}
           onRefresh={() => void retryPanel("context")}
           onClose={() => openOverlay.set("none")}
         />
@@ -3102,8 +3406,6 @@ export function ChatFeature(props: ChatFeatureProps) {
           pending={(value) => configuring.set(value)}
         />
 
-        {() => props.swarm && props.expandSwarm && !props.swarmVisible?.() && props.swarm.current()
-          ? <Strip swarm={props.swarm} expand={props.expandSwarm}/> : null}
         {/* 圆角 20pt 融合输入卡（#424 队列栏直接内嵌顶部 + Stage 2 0.5pt 细线与阴影） */}
         <View
           testID="composer.card"
@@ -3113,7 +3415,10 @@ export function ChatFeature(props: ChatFeatureProps) {
           role="group"
           accessibilityLabel={tr("Message")}
           ref={bindCard}
-          onLayout={e => cardWidth.set(e.bounds.size.width)}
+          onLayout={e => {
+            cardWidth.set(e.bounds.size.width);
+            cardHeight.set(e.bounds.size.height);
+          }}
           style={composerCardStyle(colorScheme(), {
             composing: composerState().isComposing,
             focused: composerFocused(),
@@ -3125,11 +3430,11 @@ export function ChatFeature(props: ChatFeatureProps) {
           {/* #424 融合非阻塞 FIFO 排队管理栏 */}
           <ComposerQueueBar
             fused
-            localRows={localRows}
+            localRows={() => frame().queuedMessages}
             onRetry={id => {
               const revision = effectiveConfig()?.revision;
               if (revision === undefined) return error.set(tr("Session unavailable"));
-              outgoing?.retry(id, revision);
+              outgoing?.retry(id, revision, Boolean(runningTurn()?.id));
             }}
             onRemove={id => outgoing?.remove(id)}
             queue={() => snapshot().desktop?.queue}
@@ -3211,7 +3516,8 @@ export function ChatFeature(props: ChatFeatureProps) {
             value={() => composerState().draft}
             change={(text, cursor) => handleDraftChange(text, cursor, true)}
             onSelection={selectionChanged}
-            suggestions={{ open: () => Boolean(activeTrigger()), press: suggestions.press, cursor: cursorPos }}
+            suggestions={{ open: () => Boolean(activeTrigger()), press: suggestions.press, cursor: cursorPos,
+              submitOnEnter: () => composerState().draft.trim() === "/swarm" }}
             composing={composing}
             placeholder={goalMode() ? tr("Describe the autonomous goal (text only)…")
               : tr("Describe the task, @ to reference files, / for commands")}
@@ -3254,7 +3560,7 @@ export function ChatFeature(props: ChatFeatureProps) {
               {() => {
                 const cfg = effectiveConfig();
                 if (!props.capabilities.canSend) return null;
-                const opening = !cfg || !composerReady() || !stageAComposer;
+                const opening = isOpening();
                 const planActive = Boolean(cfg && isPlan(cfg));
                 const restrictions = currentModeRestrictions();
 
@@ -3281,10 +3587,12 @@ export function ChatFeature(props: ChatFeatureProps) {
                     />
 
                     <ComposerPermissionTrigger
-                      value={() => opening && !local() ? undefined : pickerPermission()}
+                      value={() =>
+                        isOpening() && !local() ? previewChrome()?.permission : pickerPermission()
+                      }
                       menu={() => local() ? cold()!.menu :
                         permissionMenu(
-                          currentCatalog()?.features,
+                          displayCatalog()?.features,
                           effectiveConfig(),
                           Boolean(cfg?.readOnly && !planActive),
                         )
@@ -3328,7 +3636,7 @@ export function ChatFeature(props: ChatFeatureProps) {
               {() => {
                 const cfg = effectiveConfig();
                 if (!props.capabilities.canSend) return null;
-                const opening = !cfg || !composerReady() || !stageAComposer;
+                const opening = isOpening();
                 return (
                   <View
                     testID="composer.modelEffortPair"
@@ -3339,8 +3647,10 @@ export function ChatFeature(props: ChatFeatureProps) {
                     }}
                   >
                     <ComposerModelTrigger
-                      catalog={currentCatalog}
-                      selectedModel={pickerModel}
+                      catalog={displayCatalog}
+                      selectedModel={() =>
+                        pickerModel() ?? (isOpening() && !local() ? previewChrome()?.model : undefined)
+                      }
                       open={() => openOverlay() === "model"}
                       disabled={() => Boolean((opening && !local()) || cfg?.profile?.readOnly || deferredBusy() || submissionPending())}
                       pending={configuring}
@@ -3353,11 +3663,20 @@ export function ChatFeature(props: ChatFeatureProps) {
 
                     <ComposerEffortTrigger
                       cold={local}
-                      catalog={currentCatalog}
-                      selectedModel={pickerModel}
-                      selectedEffort={pickerEffort}
+                      catalog={displayCatalog}
+                      selectedModel={() =>
+                        pickerModel() ?? (isOpening() && !local() ? previewChrome()?.model : undefined)
+                      }
+                      selectedEffort={() =>
+                        (isOpening() && !local() && !effectiveConfig()
+                          ? previewChrome()?.effort
+                          : undefined) ?? pickerEffort()
+                      }
                       selectedTier={() =>
-                        effectiveConfig()?.parameters?.serviceTier === "fast" ? "fast" : "default"
+                        (isOpening() && !local() && !effectiveConfig()
+                          ? previewChrome()?.tier
+                          : undefined) ??
+                        (effectiveConfig()?.parameters?.serviceTier === "fast" ? "fast" : "default")
                       }
                       open={() => openOverlay() === "effort"}
                       disabled={() => Boolean((opening && !local()) || cfg?.profile?.readOnly || deferredBusy() || submissionPending())}
@@ -3380,11 +3699,23 @@ export function ChatFeature(props: ChatFeatureProps) {
                 }}
               >
                 {() => {
-                  if (!composerReady() || !stageAComposer) return null;
+                  if (!composerReady() || !stageAComposer) {
+                    const cached = previewChrome();
+                    if (!props.capabilities.canSend || !cached) return null;
+                    return (
+                      <ContextMeterTrigger
+                        usage={() => cached.usage ?? { kind: "idle" }}
+                        open={() => false}
+                        disabled={() => true}
+                        onToggle={() => {}}
+                      />
+                    );
+                  }
                   return (
                     <ContextMeterTrigger
                       usage={usageState}
                       open={() => openOverlay() === "context"}
+                      anchorRef={bindContextAnchor}
                       onToggle={() => {
                         const next = openOverlay() === "context" ? "none" : "context";
                         openOverlay.set(next);
@@ -3408,13 +3739,13 @@ export function ChatFeature(props: ChatFeatureProps) {
                   );
                   const sendVisuallyMuted = sendDisabled || (!hasDraft && !resume);
                   return (
-                    <View class="w-[62px] flex-row items-center justify-end gap-1.5">
-                      {/* 预留两个 28pt 操作位和 6pt 间距。迟滞只影响视觉强调，停止始终立即可用。 */}
+                    <View class="flex-row items-center justify-end gap-1.5">
+                      {/* 停止按钮仅在运行态挂载，空闲态不预留空位以免圆环与发送键之间出现 40pt 断层。 */}
                       {canStop() ? (
                         <BaseButton
                           testID="composer.interrupt"
                           accessibilityLabel={tr("Stop response")}
-                          disabled={(!workflow.actions() && !outbox?.canStop) || stoppingTurn()}
+                          disabled={(!workflow.actions() && !outbox?.canStop && !turns.opening) || stoppingTurn()}
                           onPress={handleInterrupt}
                           style={{
                             width: COMPOSER_CLUSTER_GAPS.actionButtonSize,
@@ -3425,7 +3756,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                             borderWidth: 1,
                             borderColor: actionHysteresis.visualRunning() ? palette.borderStrong : palette.border,
                             backgroundColor: palette.surfaceElevated,
-                            opacity: (!workflow.actions() && !outbox?.canStop) || stoppingTurn() ? 0.45 : 1,
+                            opacity: (!workflow.actions() && !outbox?.canStop && !turns.opening) || stoppingTurn() ? 0.45 : 1,
                           }}
                         >
                           <Icon icon={Square} size={12} class={iconClassFor(scheme, "default")} />

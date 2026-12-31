@@ -127,10 +127,6 @@ const forbiddenGuiPackages = [
   "@areal/workbench",
 ];
 const forbiddenGuiPath = /(?:^|\/)(?:clients\/gui|(?:\.\.\/)+gui)(?:\/|$)/;
-// 仅豁免既有的纯类型生成协议路径；禁止运行期导入、GUI 组件/应用路径或任何 @areal/* GUI 包。
-const allowedGeneratedTypeOnly =
-  /^(?:\.\.\/)+gui\/packages\/(?:workbench\/client\/desktop-contract\/generated\/[^/]+|runtime-client\/core)(?:\.[cm]?[jt]s)?$/;
-
 function extractStaticString(node) {
   if (!node) return null;
   switch (node.type) {
@@ -157,19 +153,17 @@ function extractStaticString(node) {
   }
 }
 
-function isForbiddenGuiImport(specifier, typeOnly) {
+function isForbiddenGuiImport(specifier) {
   if (forbiddenGuiPackages.some((pkg) => specifier === pkg || specifier.startsWith(pkg + "/")))
     return true;
   const normalized = specifier.replaceAll("\\", "/");
-  if (!forbiddenGuiPath.test(normalized)) return false;
-  if (typeOnly && allowedGeneratedTypeOnly.test(normalized)) return false;
-  return true;
+  return forbiddenGuiPath.test(normalized);
 }
 
 const noGuiImports = {
   create(context) {
-    function checkSpecifier(node, specifier, typeOnly) {
-      if (typeof specifier !== "string" || !isForbiddenGuiImport(specifier, typeOnly)) return;
+    function checkSpecifier(node, specifier) {
+      if (typeof specifier !== "string" || !isForbiddenGuiImport(specifier)) return;
       context.report({
         node,
         message:
@@ -181,24 +175,17 @@ const noGuiImports = {
 
     return {
       ImportDeclaration(node) {
-        const typeOnly =
-          node.importKind === "type" ||
-          (node.specifiers.length > 0 && node.specifiers.every((s) => s.importKind === "type"));
-        checkSpecifier(node.source, node.source?.value, typeOnly);
+        checkSpecifier(node.source, node.source?.value);
       },
       ExportNamedDeclaration(node) {
-        if (!node.source) return;
-        const typeOnly =
-          node.exportKind === "type" ||
-          (node.specifiers.length > 0 && node.specifiers.every((s) => s.exportKind === "type"));
-        checkSpecifier(node.source, node.source.value, typeOnly);
+        if (node.source) checkSpecifier(node.source, node.source.value);
       },
       ExportAllDeclaration(node) {
         if (!node.source) return;
-        checkSpecifier(node.source, node.source.value, node.exportKind === "type");
+        checkSpecifier(node.source, node.source.value);
       },
       ImportExpression(node) {
-        checkSpecifier(node.source, extractStaticString(node.source), false);
+        checkSpecifier(node.source, extractStaticString(node.source));
       },
       CallExpression(node) {
         const { callee } = node;
@@ -218,7 +205,75 @@ const noGuiImports = {
               callee.callee.property.name === "createRequire"));
         if (!isRequireCall && !isChainedCreateRequire) return;
         const firstArg = node.arguments?.[0];
-        checkSpecifier(firstArg ?? node, extractStaticString(firstArg), false);
+        checkSpecifier(firstArg ?? node, extractStaticString(firstArg));
+      },
+    };
+  },
+};
+
+const forbiddenFeaturePatterns = [
+  /(?:^|\/)transports(?:\/|$)/,
+  /(?:^|\/)app-shell(?:\/|$)/,
+  /(?:^|\/)ext(?:\/|$)/,
+  /(?:^|\/)core\/host(?:\/|$)/,
+];
+const forbiddenFeaturePackages = ["areal-nsh-native", "electron"];
+
+function isFeatureSourceFile(filename) {
+  if (typeof filename !== "string") return false;
+  const normalized = filename.replaceAll("\\", "/");
+  return /(?:^|\/)features\//.test(normalized);
+}
+
+function isForbiddenFeatureImport(specifier) {
+  if (typeof specifier !== "string") return false;
+  const normalized = specifier.replaceAll("\\", "/");
+  if (normalized.startsWith("node:")) return true;
+  if (
+    forbiddenFeaturePackages.some(
+      (pkg) => normalized === pkg || normalized.startsWith(pkg + "/"),
+    )
+  ) {
+    return true;
+  }
+  return forbiddenFeaturePatterns.some((pattern) => pattern.test(normalized));
+}
+
+const noFeatureBoundaryImports = {
+  create(context) {
+    const filename = context.filename ?? context.getFilename?.() ?? "";
+    if (!isFeatureSourceFile(filename)) return {};
+
+    function checkSpecifier(node, specifier) {
+      if (typeof specifier !== "string" || !isForbiddenFeatureImport(specifier)) return;
+      context.report({
+        node,
+        message:
+          "Feature modules under clients/nsh/features/** must not import " +
+          specifier +
+          " directly. Use clients/nsh/shared/** (DomainTransport, SlotContext) instead.",
+      });
+    }
+
+    return {
+      ImportDeclaration(node) {
+        checkSpecifier(node.source, node.source?.value);
+      },
+      ExportNamedDeclaration(node) {
+        if (node.source) checkSpecifier(node.source, node.source.value);
+      },
+      ExportAllDeclaration(node) {
+        if (node.source) checkSpecifier(node.source, node.source.value);
+      },
+      ImportExpression(node) {
+        checkSpecifier(node.source, extractStaticString(node.source));
+      },
+      CallExpression(node) {
+        const { callee } = node;
+        if (callee.type === "Identifier" && callee.name === "require") {
+          const firstArg = node.arguments?.[0];
+          checkSpecifier(firstArg ?? node, extractStaticString(firstArg));
+        }
       },
     };
   },
@@ -228,6 +283,7 @@ export default {
   meta: { name: "areal-nsh" },
   rules: {
     "no-gui-imports": noGuiImports,
+    "no-feature-boundary-imports": noFeatureBoundaryImports,
     "no-style-override-state-class": cascade,
     "no-raw-color-literal": strings((context, node, text) => {
       const literal = text.match(rawColor)?.[0];

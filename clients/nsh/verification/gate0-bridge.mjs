@@ -52,8 +52,8 @@ export async function clients(root, env, validate) {
     static localSettings(...args) {
       return invoke(0, "localSettings", ...args);
     }
-    static confirmSurfaceParent(...args) {
-      return invoke(0, "confirmSurfaceParent", ...args);
+    static confirmNativeParent(...args) {
+      return invoke(0, "confirmNativeParent", ...args);
     }
     static releaseNativeParent(...args) {
       return invoke(0, "releaseNativeParent", ...args);

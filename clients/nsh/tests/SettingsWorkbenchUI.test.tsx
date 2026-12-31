@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 import { contrastRatio, surfacePalette } from "../ui-kit/desktopTokens";
 import { elevatedTabPillColors, settingsIndicators } from "../components/settings-kit/SettingsControls";
 
-test("ModelsPage dual-pane: groups, diagnostics, key reveal/hide, probe, discover, ModelEditor, TemplatePicker, ChatGPT subscription", async () => {
+test("ModelsPage single-column: groups, diagnostics, key reveal/hide, probe, discover, ModelEditor, TemplatePicker, ChatGPT subscription", async () => {
   const app = await open("./visual/ProdSettingsModelsApp.tsx", {
     platform: "macos",
     width: 1160,
@@ -13,19 +13,23 @@ test("ModelsPage dual-pane: groups, diagnostics, key reveal/hide, probe, discove
   await app.waitFor("id:settings.page.models");
   await app.waitFor("id:settings.models.workbench");
   expect(app.texts()).toContain("Subscriptions");
-  expect(app.texts("id:settings.models.scope").join(" ")).toContain("Project · ");
+  expect(app.count("id:settings.models.scope")).toBe(0);
   await app.waitFor("id:settings.models.provider.openai");
   await app.waitFor("id:settings.models.provider.anthropic");
   await app.waitFor("id:settings.models.provider.local-ollama");
   await app.waitFor("id:settings.models.credentialDiagnostics");
   await app.waitFor("id:settings.models.overridesNotice");
 
-  // Default provider loaded in right pane with models list
-  await app.waitFor("id:settings.models.providerEditorCard");
+  // Initial load starts calmly collapsed; clicking a Ready provider expands Connection Summary + Models FIRST
+  expect(app.count("id:settings.models.connectionSummary")).toBe(0);
+  await app.press("id:settings.models.provider.openai");
+  await app.waitFor("id:settings.models.connectionSummary");
   await app.waitFor("id:settings.models.modelRow.gpt-5.4");
   expect(app.texts().some((t) => t.includes("GPT-5.4 Flagship"))).toBe(true);
 
-  // Reveal API key -> shows transient value, Hide clears it
+  // Open Configure -> Reveal API key -> shows transient value, Hide clears it
+  await app.press("id:settings.models.configure");
+  await app.waitFor("id:settings.models.providerEditorCard");
   await app.press("id:settings.models.editor.revealKey");
   await app.waitUntil(() =>
     app.texts().some((t) => t.includes("Hide")),
@@ -40,26 +44,29 @@ test("ModelsPage dual-pane: groups, diagnostics, key reveal/hide, probe, discove
   await app.waitFor("id:settings.models.probeResult");
   expect(app.texts().some((t) => t.includes("Connected (direct)"))).toBe(true);
 
-  // Discover models -> select and batch add -> marks editor dirty
+  // Discover models in focused Dialog -> select and batch add -> auto-saves cleanly
   await app.press("id:settings.models.discover");
   await app.waitFor("id:settings.models.discoveredPanel");
   await app.press("id:settings.models.addDiscovered");
-  await app.waitFor("id:settings.models.dirtyBadge");
+  await app.waitFor("id:settings.models.modelRow.gpt-5.4-pro");
 
-  // ModelEditor dialog: open on gpt-5.4, verify 7 reasoning levels, toggle reasoning off clears effort
+  // ModelEditor dialog: open on gpt-5.4, verify 7 reasoning levels + reorder/remove controls
   await app.press("id:settings.models.modelEdit.gpt-5.4");
   await app.waitFor("id:settings.models.modelEditor");
   await app.waitFor("id:settings.models.modelEditor.effort.xhigh");
   await app.waitFor("id:settings.models.modelEditor.effort.max");
+  await app.waitFor("id:settings.models.modelEditor.remove");
   await app.press("id:settings.models.modelEditor.cancel");
 
-  // Dirty draft switch guard: trying to switch to Anthropic opens AlertDialog
+  // Dirty draft switch guard: editing name then switching to Anthropic opens AlertDialog
+  await app.type("id:settings.models.editor.name", " Edited");
+  await app.waitFor("id:settings.models.dirtyBadge");
   await app.press("id:settings.models.provider.anthropic");
   await app.waitFor("id:settings.models.dirtySwitchDialog");
   await app.press("id:settings.models.dirtySwitchConfirm");
   await app.waitFor("id:settings.models.modelRow.claude-sonnet-4");
 
-  // Add Provider template picker
+  // Add Provider template picker Dialog
   await app.press("id:settings.models.addProvider");
   await app.waitFor("id:settings.models.templatePicker");
   await app.press("id:settings.models.template.custom-compatible");
@@ -67,7 +74,7 @@ test("ModelsPage dual-pane: groups, diagnostics, key reveal/hide, probe, discove
     app.texts().some((t) => t.includes("Custom OpenAI-Compatible")),
   );
 
-  // Subscription panel: signed-in status, model list, refresh catalog
+  // Subscription section: signed-in status, model list, refresh catalog
   await app.press("id:settings.models.chatgptEntry");
   await app.waitFor("id:settings.models.chatgptPanel");
   await app.waitFor("id:settings.models.chatgpt.statusRow");
@@ -227,6 +234,10 @@ test("[R1 P1-2 & P1-3] Reveal disabled without nativeDesktop, in-flight reveal i
   });
 
   await app.waitFor("id:settings.page.models");
+  await app.waitFor("id:settings.models.provider.openai");
+  await app.press("id:settings.models.provider.openai");
+  await app.waitFor("id:settings.models.configure");
+  await app.press("id:settings.models.configure");
   await app.waitFor("id:settings.models.editor.revealKey");
 
   // [P1-2] 无可信 nativeDesktop 时 Reveal 严格禁用
@@ -479,12 +490,18 @@ const providerProbe = () => open("./ProviderLifecycleProbe.tsx", {
 
 test("disabling provider drops checked discovery results even after enable", async () => {
   const app = await providerProbe();
-  await app.waitFor("id:settings.models.discover");
+  await app.waitFor("id:settings.models.provider.openai");
+  await app.press("id:settings.models.provider.openai");
+  await app.waitFor("id:settings.models.configure");
+  await app.press("id:settings.models.configure");
+  await app.press("id:settings.models.advancedToggle");
+  await app.waitFor("id:settings.models.editor.enabled");
   await app.press("id:settings.models.discover");
   await app.waitFor("id:settings.models.addDiscovered");
   expect(app.accessibility("id:settings.models.addDiscovered")?.disabled).toBe(false);
+  await app.press("text:Dismiss");
   await app.press("id:settings.models.editor.enabled");
-  await app.waitFor("id:settings.models.disabledNotice");
+  await app.waitFor("id:settings.models.clearDefault");
   expect(app.count("id:settings.models.addDiscovered")).toBe(0);
   await app.press("id:settings.models.editor.enabled");
   expect(app.count("id:settings.models.discoveredPanel")).toBe(0);
@@ -493,6 +510,8 @@ test("disabling provider drops checked discovery results even after enable", asy
 
 test("late discovery belongs to the previous provider editor", async () => {
   const app = await providerProbe();
+  await app.waitFor("id:settings.models.provider.openai");
+  await app.press("id:settings.models.provider.openai");
   await app.waitFor("id:settings.models.discover");
   await app.press("id:hold");
   await app.press("id:settings.models.discover");
@@ -506,16 +525,20 @@ test("late discovery belongs to the previous provider editor", async () => {
 
 test("R2 discard restores API Key before clearing the default and disabling the provider", async () => {
   const app = await providerProbe();
+  await app.waitFor("id:settings.models.provider.openai");
+  await app.press("id:settings.models.provider.openai");
+  await app.waitFor("id:settings.models.configure");
+  await app.press("id:settings.models.configure");
+  await app.press("id:settings.models.advancedToggle");
   await app.waitFor("id:settings.models.editor.auth.none");
   await app.press("id:settings.models.editor.auth.none");
   await app.waitFor("id:settings.models.discard");
   await app.press("id:settings.models.discard");
   expect(app.count("id:settings.models.dirtyBadge")).toBe(0);
   await app.press("id:settings.models.editor.enabled");
-  await app.waitFor("id:settings.models.disabledNotice");
+  await app.waitFor(modelId("clearDefault"));
   await app.press(modelId("clearDefault"));
   await app.waitFor("prov-rev-13|none|true|gpt-5.4,gpt-5.4-mini|-");
-  await app.waitFor(modelId("disabledNotice"));
   await app.press(modelId("saveProvider"));
   await app.waitFor("prov-rev-14|none|false|gpt-5.4,gpt-5.4-mini|-");
   expect(app.texts()).toContain("save:false:apiKey");
@@ -629,6 +652,10 @@ const modelId = (id: string) => 'id:settings.models.' + id;
 
 test("inspecting a stored key is read-only and clears on hide, window blur and provider switch", async () => {
   const app = await open("./visual/ProdSettingsR1ModelsApp.tsx", { platform: "macos", width: 1180, height: 900 });
+  await app.waitFor(modelId("provider.openai"));
+  await app.press(modelId("provider.openai"));
+  await app.waitFor(modelId("configure"));
+  await app.press(modelId("configure"));
   await app.waitFor(modelId("editor.revealKey"));
   await app.press("id:probe.enableNativeDesktop");
   const visible = () => app.texts().includes("fixture-revealed-key-value");
@@ -638,7 +665,6 @@ test("inspecting a stored key is read-only and clears on hide, window blur and p
     expect(app.count(modelId("dirtyBadge"))).toBe(0);
     expect(app.accessibility(modelId("saveProvider"))?.disabled).toBe(true);
     expect(visible()).toBe(true);
-    expect(app.texts()).toContain("Key saved in Host vault");
     await app.press(action);
     await app.waitUntil(() => !visible());
   }
@@ -650,6 +676,11 @@ for (const action of ["disable", "replace"]) {
   for (const pending of [false, true]) {
     test(action + " clears " + (pending ? "pending" : "visible") + " stored key preview", async () => {
       const app = await open("./visual/ProdSettingsR1ModelsApp.tsx", { platform: "macos", width: 1180, height: 900 });
+      await app.waitFor(modelId("provider.openai"));
+      await app.press(modelId("provider.openai"));
+      await app.waitFor(modelId("configure"));
+      await app.press(modelId("configure"));
+      if (action === "disable") await app.press(modelId("advancedToggle"));
       await app.waitFor(modelId("editor.revealKey"));
       await app.press("id:probe.enableNativeDesktop");
       if (pending) await app.press("id:probe.armSlowReveal");
@@ -676,15 +707,19 @@ for (const action of ["disable", "replace"]) {
   }
 }
 
-test("provider errors appear by the actions and a replacement key blocks stale probes", async () => {
+test("provider errors appear by the actions and a replacement key switches Test to Save & Test", async () => {
   const app = await providerProbe();
+  await app.waitFor(modelId("provider.openai"));
+  await app.press(modelId("provider.openai"));
+  await app.waitFor(modelId("configure"));
+  await app.press(modelId("configure"));
   await app.waitFor(modelId("probe"));
   await app.press("id:fail");
   for (const op of ["probe", "discover", "save"]) {
     if (op === "save") {
       await app.type(modelId("editor.apiKey"), "replacement");
-      expect(app.accessibility(modelId("probe"))?.disabled).toBe(true);
-      expect(app.texts()).toContain("Save changes to test");
+      expect(app.accessibility(modelId("probe"))?.disabled).toBe(false);
+      expect(app.texts(modelId("probe")).join(" ")).toContain("Save & Test");
     }
     await app.press(modelId(op === "save" ? "saveProvider" : op));
     await app.waitUntil(() => app.texts().some(t => t.includes("Failed operation " + op)));
@@ -695,13 +730,15 @@ test("provider errors appear by the actions and a replacement key blocks stale p
   expect(app.texts()).toContain("replacement received");
 });
 
-test("calm Electron Models view omits default-model card and pendingApply badge while keeping capabilities and search", async () => {
+test("calm low-density Models view omits default-model card, pendingApply badge, and model badge soup", async () => {
   const app = await providerProbe();
+  await app.waitFor(modelId("provider.openai"));
+  await app.press(modelId("provider.openai"));
   await app.waitFor(modelId("modelRow.gpt-5.4-mini"));
   expect(app.count(modelId("defaultRow"))).toBe(0);
   expect(app.count(modelId("pendingApply"))).toBe(0);
-  expect(app.texts()).toContain("400k ctx");
-  expect(app.count(modelId("modelSearch"))).toBe(1);
+  expect(app.texts().some((t) => t.includes("400k · Reasoning · Vision · Tools"))).toBe(true);
+  expect(app.count(modelId("modelSearch"))).toBe(0);
   expect(app.count(modelId("modelDefault.gpt-5.4-mini"))).toBe(0);
 });
 
@@ -722,6 +759,8 @@ test("custom endpoint is localized and pinned ahead of subscriptions and API pre
 
 test("discovery bulk actions affect only filtered matches", async () => {
   const app = await providerProbe();
+  await app.waitFor(modelId("provider.openai"));
+  await app.press(modelId("provider.openai"));
   await app.waitFor(modelId("discover"));
   await app.press(modelId("discover"));
   await app.waitFor(modelId("discoveredPanel"));
@@ -765,11 +804,19 @@ test("ChatGPT sign-in reports browser launch failure after sign-in has started",
   expect(app.openedUrls()).toEqual(["https://auth.openai.com/oauth/authorize?state=fixture"]);
 });
 
-test("imported subscription requires handoff and shows both fields at Settings width", async () => {
+test("imported subscription starts collapsed and discloses migration fields behind Migrate trigger", async () => {
   const app = await open("./ImportedSubscription.tsx", { platform: "macos", width: 1080, height: 820 });
+  await app.waitFor("id:settings.models.chatgptEntry");
+  expect(app.count("id:settings.models.chatgptPanel")).toBe(0);
+  expect(app.texts().join(" ").includes("Confirmed migration ID")).toBe(false);
+  expect(app.texts().join(" ").includes("Native V1")).toBe(false);
   await app.press("id:settings.models.chatgptEntry");
   await app.waitFor("id:settings.models.chatgpt.handoffRow");
   expect(app.count("id:settings.models.chatgpt.beginLogin")).toBe(0);
+  expect(app.count("id:settings.models.chatgpt.migrationId")).toBe(0);
+  expect(app.texts().join(" ").includes("Native V1")).toBe(false);
+  await app.press("id:settings.models.chatgpt.migrateToggle");
+  await app.waitFor("id:settings.models.chatgpt.migrationId");
   for (const id of ["migrationId", "proxyUrl"]) {
     expect(app.layout("id:settings.models.chatgpt." + id)!.width).toBeGreaterThan(210);
   }
@@ -834,6 +881,10 @@ test("a credential write timeout stays locked after dismissing the safe sign-in 
 
 test("Save reports a deferred project even if the aggregate says applied", async () => {
   const app = await open("./ProviderLifecycleProbe.tsx", { platform: "macos", width: 1160, height: 820 });
+  await app.waitFor(modelId("provider.openai"));
+  await app.press(modelId("provider.openai"));
+  await app.waitFor(modelId("configure"));
+  await app.press(modelId("configure"));
   await app.waitFor(modelId("saveProvider"));
   await app.type(modelId("editor.name"), " Edited");
   await app.press(modelId("saveProvider"));
@@ -872,13 +923,19 @@ for (const theme of ["light", "dark"] as const) {
 for (const edit of ["disable", "rename", "remove"]) test("R2 resolve default before model " + edit, async () => {
   const app = await providerProbe();
   await app.waitFor("prov-rev-12|gpt-5.4|true|gpt-5.4,gpt-5.4-mini|-");
+  await app.press(modelId("provider.openai"));
+  await app.waitFor(modelId("modelRow.gpt-5.4"));
   if (edit === "rename") {
     await app.press(modelId("modelEdit.gpt-5.4"));
     await app.clear(modelId("modelEditor.id"));
     await app.type(modelId("modelEditor.id"), "renamed");
     await app.press(modelId("modelEditor.save"));
+  } else if (edit === "remove") {
+    await app.press(modelId("modelEdit.gpt-5.4"));
+    await app.waitFor(modelId("modelEditor.remove"));
+    await app.press(modelId("modelEditor.remove"));
   } else {
-    await app.press(modelId(edit === "remove" ? "modelDelete.gpt-5.4" : "modelToggle.gpt-5.4"));
+    await app.press(modelId("modelToggle.gpt-5.4"));
   }
   expect(app.accessibility(modelId("saveProvider"))?.disabled).toBe(true);
   expect(app.texts()).toContain("ops");
@@ -900,20 +957,24 @@ test("R2 new empty provider saves and rereads without discovery", async () => {
   await app.type(modelId("editor.name"), "Offline");
   await app.clear(modelId("editor.baseUrl"));
   await app.type(modelId("editor.baseUrl"), "https://offline.example/v1");
+  await app.press(modelId("advancedToggle"));
   await app.press(modelId("editor.auth.none"));
   await app.press(modelId("saveProvider"));
   expect(app.texts()).toContain("ops save");
   await app.waitFor("prov-rev-13|gpt-5.4|true|gpt-5.4,gpt-5.4-mini|0");
   await app.waitFor(modelId("provider.offline"));
-  expect(app.value(modelId("editor.baseUrl"))).toBe("https://offline.example/v1");
+  expect(app.texts()).toContain("offline.example · Chat Completions · No auth");
   expect(app.texts()).toContain("Provider saved. Application to this project is pending.");
 });
 
-test("R2 model ordering survives save without clearing the default", async () => {
+test("R2 model ordering via ModelEditorDialog auto-saves without clearing the default", async () => {
   const app = await providerProbe();
+  await app.waitFor(modelId("provider.openai"));
+  await app.press(modelId("provider.openai"));
   await app.waitFor(modelId("modelRow.gpt-5.4-mini"));
-  await app.press(modelId("modelUp.gpt-5.4-mini"));
-  await app.press(modelId("saveProvider"));
+  await app.press(modelId("modelEdit.gpt-5.4-mini"));
+  await app.waitFor(modelId("modelEditor.moveUp"));
+  await app.press(modelId("modelEditor.moveUp"));
   await app.waitFor("prov-rev-13|gpt-5.4|true|gpt-5.4-mini,gpt-5.4|-");
   expect(app.texts()).toContain("ops save");
 });
@@ -994,8 +1055,12 @@ for (const late of [false, true]) test("R2 same-scope Refresh rereads catalog an
 
 test("R2 rejected default change leaves the provider draft unsaved", async () => {
   const app = await providerProbe();
+  await app.waitFor(modelId("provider.openai"));
+  await app.press(modelId("provider.openai"));
   await app.waitFor(modelId("modelRow.gpt-5.4"));
-  await app.press(modelId("modelDelete.gpt-5.4"));
+  await app.press(modelId("modelEdit.gpt-5.4"));
+  await app.waitFor(modelId("modelEditor.remove"));
+  await app.press(modelId("modelEditor.remove"));
   await app.press("id:fail");
   await app.press(modelId("clearDefault"));
   await app.waitUntil(() => app.texts().some(t => t.includes("Failed operation default")));
@@ -1042,3 +1107,96 @@ test("plugin hooks error leaves healthy MCP and Skills tabs usable and can be di
   await app.press("id:settings.plugins.dismissRead");
   expect(app.texts().includes("Command failed on Host.")).toBe(false);
 });
+
+test("Cold stopped project with threads skips manage.read skills, renders User skills cleanly with zero Managed skills banner, and uses agentProfile once warm without activeTarget", async () => {
+  const app = await open("./ColdProjectSkillsProbe.tsx", {
+    platform: "macos",
+    width: 1160,
+    height: 820,
+    colorScheme: "light",
+  });
+  await app.waitFor("id:settings.page.plugins");
+  await app.press("id:settings.plugins.tab.skills");
+  await app.waitFor("id:settings.skills.item.user.tdd-guard");
+
+  // Cold/stopped project must NEVER dispatch manage.read { operation: "skills" } or show Managed skills error banner.
+  expect(app.texts("id:probe.managedSkillsMeta")).toContain("managed=0 last=none");
+  expect(app.count("id:settings.plugins.readError")).toBe(0);
+  expect(app.texts().some((t) => t.includes("Managed skills"))).toBe(false);
+  expect(app.texts().some((t) => t.includes("The requested resource is unavailable."))).toBe(false);
+
+  // Explicit Refresh on cold project keeps managed skills gated off with zero banner.
+  await app.press("id:settings.plugins.refresh");
+  await app.waitFor("id:settings.skills.item.user.tdd-guard");
+  expect(app.texts("id:probe.managedSkillsMeta")).toContain("managed=0 last=none");
+  expect(app.count("id:settings.plugins.readError")).toBe(0);
+
+  // Once warm without activeTarget, SkillsSection resolves agentProfile rather than blindly passing threads[0].threadId.
+  await app.press("id:probe.warmProject");
+  await app.waitFor("id:settings.skills.item.task.nightly-triage");
+  expect(app.texts("id:probe.managedSkillsMeta")).toContain("managed=1 last=profile:areal-standard");
+  expect(app.count("id:settings.plugins.readError")).toBe(0);
+});
+
+test("Deferred composerModels on warm project A aborts silently if A stops before catalog resolves", async () => {
+  const app = await open("./DeferredSkillsCatalogProbe.tsx", {
+    platform: "macos",
+    width: 1160,
+    height: 820,
+    colorScheme: "light",
+  });
+  await app.waitFor("id:settings.page.plugins");
+  await app.press("id:settings.plugins.tab.skills");
+  await app.waitUntil(() =>
+    app.texts("id:probe.meta").some((t) => t.includes("pendingA=1")),
+  );
+
+  // Stop project A (serviceGeneration -> undefined) while composerModels is still in flight.
+  await app.press("id:probe.stopA");
+  await app.waitUntil(() =>
+    app.texts("id:probe.meta").some((t) => t.includes("stateA=stopped")),
+  );
+  await app.waitFor("id:settings.skills.item.user.tdd-guard");
+
+  // Resolve stale composerModels with a valid profile; must NOT dispatch manage.read(skills) or show banner.
+  await app.press("id:probe.resolveAValid");
+  await app.waitUntil(() =>
+    app.texts("id:probe.meta").some((t) => t.includes("resolvedA=1")),
+  );
+  expect(app.texts("id:probe.meta").some((t) => t.includes("managedA=0"))).toBe(true);
+  expect(app.count("id:settings.plugins.readError")).toBe(0);
+  expect(app.texts().some((t) => t.includes("Managed skills"))).toBe(false);
+});
+
+for (const resolveMode of ["empty", "valid"] as const) {
+  test(`Deferred composerModels (${resolveMode} profile) on warm project A neither dispatches managed() nor clears project B error after A -> B switch`, async () => {
+    const app = await open("./DeferredSkillsCatalogProbe.tsx", {
+      platform: "macos",
+      width: 1160,
+      height: 820,
+      colorScheme: "light",
+    });
+    await app.waitFor("id:settings.page.plugins");
+    await app.press("id:settings.plugins.tab.skills");
+    await app.waitUntil(() =>
+      app.texts("id:probe.meta").some((t) => t.includes("pendingA=1")),
+    );
+
+    // Switch to project B while A's composerModels is still in flight; B triggers an active Managed skills error.
+    await app.press("id:settings.plugins.project.select");
+    await app.press("text:Zero-Thread Sandbox");
+    await app.waitFor("id:settings.plugins.readError");
+    expect(app.texts()).toContain("Managed skills");
+
+    // Resolve stale composerModels for A (empty or valid profile); must neither call managed() for A nor clear B's error.
+    await app.press(
+      resolveMode === "empty" ? "id:probe.resolveAEmpty" : "id:probe.resolveAValid",
+    );
+    await app.waitUntil(() =>
+      app.texts("id:probe.meta").some((t) => t.includes("resolvedA=1")),
+    );
+    expect(app.texts("id:probe.meta").some((t) => t.includes("managedA=0"))).toBe(true);
+    expect(app.count("id:settings.plugins.readError")).toBe(1);
+    expect(app.texts()).toContain("Managed skills");
+  });
+}

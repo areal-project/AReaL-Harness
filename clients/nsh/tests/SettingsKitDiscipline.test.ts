@@ -8,6 +8,33 @@ const SCAN_DIRS = [
   "features/tasks",
 ] as const;
 
+const UNIFIED_SETTINGS_BUTTON_FILES = new Set([
+  "features/settings/NativeSettingsWindow.tsx",
+  "features/settings/pages/GeneralAndAppearancePages.tsx",
+  "features/settings/pages/UsageAndHooksPages.tsx",
+  "features/settings/pages/UsageChart.tsx",
+  "features/settings/pages/CloudAndTrajectoryPages.tsx",
+  "features/settings/pages/ModelsAndWorktreePages.tsx",
+  "features/settings/pages/ModelsWorkbench.tsx",
+  "features/settings/pages/ProviderCard.tsx",
+  "features/settings/pages/ProviderConnectionEditor.tsx",
+  "features/settings/pages/ModelRow.tsx",
+  "features/settings/pages/ChatGPTSubscriptionSection.tsx",
+  "features/settings/pages/BrowserSessionPluginsPages.tsx",
+  "features/settings/pages/DiagnosticsAndSnapshotsPages.tsx",
+  "features/settings/pages/MobileAndLabsPages.tsx",
+  "features/settings/pages/slice5aSupport.tsx",
+]);
+
+const ALLOWED_SETTINGS_BUTTON_VARIANTS = new Set([
+  "default",
+  "outline",
+  "ghost",
+  "destructive",
+]);
+
+const ALLOWED_SETTINGS_BUTTON_SIZES = new Set(["sm", "md"]);
+
 const HEX_COLOR_RE = /#[0-9a-fA-F]{3,8}\b/g;
 const FUNC_COLOR_RE = /\b(?:rgba?|hsla?)\s*\(/g;
 
@@ -194,60 +221,20 @@ async function pathExists(target: string): Promise<boolean> {
   }
 }
 
-async function resolvePrimaryWorktreeRoot(): Promise<string | null> {
-  try {
-    const gitMeta = (await readFile("../../.git", "utf8")).trim();
-    const match = /^gitdir:\s*(.+)$/m.exec(gitMeta);
-    if (!match) return null;
-    const gitDir = match[1].trim();
-    const idx = gitDir.indexOf("/.git/worktrees/");
-    if (idx > 0) return gitDir.slice(0, idx);
-  } catch {
-    // 当前目录即主检出（.git 为目录而非文件）时忽略。
-  }
-  return null;
-}
-
 async function loadTypeScriptApi(): Promise<TsApi> {
   if (cachedTs) return cachedTs;
   const moduleSpecifier = ["node", "module"].join(":");
   const nodeMod = (await import(moduleSpecifier)) as {
     createRequire: (filename: string) => (id: string) => unknown;
   };
-  const candidates: string[] = [
-    "../gui/renderer/package.json",
-    "../gui/package.json",
-    "../../package.json",
-  ];
-  const primary = await resolvePrimaryWorktreeRoot();
-  if (primary) {
-    candidates.push(
-      `${primary}/clients/gui/renderer/package.json`,
-      `${primary}/clients/gui/package.json`,
-      `${primary}/package.json`,
-    );
-  }
   const pathSpecifier = ["node", "path"].join(":");
   const nodePath = (await import(pathSpecifier)) as {
     resolve: (...parts: string[]) => string;
   };
-  for (const candidate of candidates) {
-    const abs = nodePath.resolve(candidate);
-    if (!(await pathExists(abs))) continue;
-    try {
-      const req = nodeMod.createRequire(abs);
-      const loaded = req("typescript") as TsApi;
-      if (
-        loaded &&
-        typeof loaded.createSourceFile === "function" &&
-        typeof loaded.createProgram === "function"
-      ) {
-        cachedTs = loaded;
-        return loaded;
-      }
-    } catch {
-      // 尝试下一个候选根路径。
-    }
+  const loaded = nodeMod.createRequire(nodePath.resolve("package.json"))("typescript") as TsApi;
+  if (typeof loaded.createSourceFile === "function" && typeof loaded.createProgram === "function") {
+    cachedTs = loaded;
+    return loaded;
   }
   throw new Error(
     "Unable to load TypeScript compiler API for AST/TypeChecker discipline checks.",
@@ -1084,6 +1071,140 @@ declare module "nsh-longbridge" { export function Button(props: Record<string, u
   if (!missingDtsRejected) {
     throw new Error("Negative self-test failed: missing nsh-longbridge.d.ts was not rejected");
   }
+
+  // 7. 统一设置页按钮纪律自检：拦截 SurfaceButton、size="xs" 与非 4-variant（如 secondary），放行 outline/sm。
+  {
+    const { program, checker, pathOf } = runVirtual({
+      "BadButtons.tsx": `
+        import { Button } from "nsh-longbridge";
+        declare function SurfaceButton(props: Record<string, unknown>): unknown;
+        export const Bad = () => (
+          <>
+            <SurfaceButton>Legacy</SurfaceButton>
+            <Button variant="outline" size="xs">Too Small</Button>
+            <Button variant="secondary" size="sm">Non-4-Variant</Button>
+            <Button variant="outline" size="sm">Allowed</Button>
+          </>
+        );
+      `,
+      "GoodButtons.tsx": `
+        import { Button } from "nsh-longbridge";
+        export const Good = () => (
+          <>
+            <Button variant="default" size="sm">Primary</Button>
+            <Button variant="outline" size="sm">Secondary</Button>
+            <Button variant="ghost" size="sm">Quiet</Button>
+            <Button variant="destructive" size="sm">Danger</Button>
+          </>
+        );
+      `,
+    });
+    const badViolations = checkUnifiedSettingsButtonsWithChecker(
+      ts,
+      checker,
+      program.getSourceFile(pathOf("BadButtons.tsx"))!,
+      "BadButtons.tsx",
+    );
+    assertRejectsWith("raw SurfaceButton", badViolations, /raw <SurfaceButton>/);
+    assertRejectsWith("size=xs Button", badViolations, /<Button size="xs">/);
+    assertRejectsWith("variant=secondary Button", badViolations, /<Button variant="secondary">/);
+    assertAllows(
+      "clean 4-variant sm Buttons",
+      checkUnifiedSettingsButtonsWithChecker(
+        ts,
+        checker,
+        program.getSourceFile(pathOf("GoodButtons.tsx"))!,
+        "GoodButtons.tsx",
+      ),
+    );
+  }
+}
+
+function jsxStringAttributeValue(ts: TsApi, attr: TsNode): string | null {
+  const init = (attr as TsNode & { initializer?: TsNode }).initializer;
+  if (!init) return null;
+  if (init.kind === ts.SyntaxKind.StringLiteral && typeof init.text === "string") {
+    return init.text;
+  }
+  if (init.kind === ts.SyntaxKind.JsxExpression && init.expression) {
+    if (
+      (init.expression.kind === ts.SyntaxKind.StringLiteral ||
+        init.expression.kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral) &&
+      typeof init.expression.text === "string"
+    ) {
+      return init.expression.text;
+    }
+  }
+  return null;
+}
+
+/**
+ * AST + TypeChecker 检查 5：统一设置页 4-variant `sm` Button 纪律。
+ * - 禁止残留裸 `<SurfaceButton>`；
+ * - `<Button>` 禁止使用 `size="xs"`（允许 `size="sm"` 及整行折叠头的 `size="md"`）；
+ * - `<Button>` 仅允许 4-variant 语法（`default` / `outline` / `ghost` / `destructive`）；
+ * - Models 页内联 `settings.models.saveProvider` 固定 `variant="outline"`（保持页面唯一主 CTA）。
+ */
+export function checkUnifiedSettingsButtonsWithChecker(
+  ts: TsApi,
+  checker: TsTypeChecker,
+  sf: TsSourceFile,
+  label: string,
+): string[] {
+  const violations: string[] = [];
+  const sk = ts.SyntaxKind;
+  walkAst(ts, sf, (node) => {
+    if (node.kind !== sk.JsxOpeningElement && node.kind !== sk.JsxSelfClosingElement) return;
+    if (!node.tagName) return;
+    const origin = resolveTagImportOrigin(ts, checker, sf, node.tagName);
+    const tagDisplay = nodeText(sf, node.tagName);
+    if (origin.originalName === "SurfaceButton" || tagDisplay === "SurfaceButton") {
+      violations.push(
+        `${label}: raw <SurfaceButton> is forbidden in unified Settings pages; use 4-variant nsh-longbridge <Button size="sm">`,
+      );
+      return;
+    }
+    const isLongbridgeButton =
+      origin.originalName === "Button" &&
+      (origin.moduleSpecifier === "nsh-longbridge" ||
+        origin.moduleSpecifier === null ||
+        origin.moduleSpecifier.endsWith("nsh-longbridge.d.ts"));
+    if (!isLongbridgeButton) return;
+
+    const attrs = node.attributes?.properties ?? [];
+    let variantValue: string | null = null;
+    let sizeValue: string | null = null;
+    let testIdValue: string | null = null;
+    let hasDynamicVariant = false;
+    for (const attr of attrs) {
+      if (attr.kind !== sk.JsxAttribute) continue;
+      const name = nodeText(sf, attr.name);
+      if (name === "variant") {
+        variantValue = jsxStringAttributeValue(ts, attr);
+        if (variantValue === null) hasDynamicVariant = true;
+      } else if (name === "size") {
+        sizeValue = jsxStringAttributeValue(ts, attr);
+      } else if (name === "testID") {
+        testIdValue = jsxStringAttributeValue(ts, attr);
+      }
+    }
+    if (sizeValue && !ALLOWED_SETTINGS_BUTTON_SIZES.has(sizeValue)) {
+      violations.push(
+        `${label}: <Button size="${sizeValue}"> is forbidden in unified Settings pages (use size="sm")`,
+      );
+    }
+    if (variantValue && !ALLOWED_SETTINGS_BUTTON_VARIANTS.has(variantValue)) {
+      violations.push(
+        `${label}: <Button variant="${variantValue}"> violates 4-variant Settings grammar (allowed: default, outline, ghost, destructive)`,
+      );
+    }
+    if (testIdValue === "settings.models.saveProvider" && (variantValue !== "outline" || hasDynamicVariant)) {
+      violations.push(
+        `${label}: settings.models.saveProvider must use variant="outline" so Models keeps strictly 1 primary CTA`,
+      );
+    }
+  });
+  return violations;
 }
 
 /**
@@ -1160,6 +1281,7 @@ export async function runSettingsKitDisciplineChecks(): Promise<{
   const viewViolations: string[] = [];
   const importViolations: string[] = [];
   const nestedCardViolations: string[] = [];
+  const buttonGrammarViolations: string[] = [];
   const kitFiles: Array<{ absPath: string; label: string }> = [];
   let barrelAbsPath: string | undefined;
 
@@ -1175,6 +1297,11 @@ export async function runSettingsKitDisciplineChecks(): Promise<{
       ...checkAtomicControlImportsWithChecker(ts, checker, sf, entry.rel, longbridgeExports),
     );
     nestedCardViolations.push(...checkNoNestedCardsInSourceFile(ts, sf, entry.rel));
+    if (UNIFIED_SETTINGS_BUTTON_FILES.has(entry.rel)) {
+      buttonGrammarViolations.push(
+        ...checkUnifiedSettingsButtonsWithChecker(ts, checker, sf, entry.rel),
+      );
+    }
     if (entry.dir === "components/settings-kit") {
       if (entry.rel === "components/settings-kit/index.ts") {
         barrelAbsPath = entry.abs;
@@ -1191,12 +1318,52 @@ export async function runSettingsKitDisciplineChecks(): Promise<{
     );
   }
 
+  // 5. Alma + Cuvii 回归防线：640px 阅读栏宽、SettingsGroup L2 卡片描边、已保存供应商禁复用 templateIcon、禁暴露 Native V1。
+  const designGuardViolations: string[] = [];
+  const designSource = await readFile("ui-kit/design.ts", "utf8");
+  const maxWidthMatch = /export\s+const\s+SETTINGS_CONTENT_MAX_WIDTH\s*=\s*(\d+)\s*;/.exec(
+    designSource,
+  );
+  if (!maxWidthMatch || Number(maxWidthMatch[1]) !== 640) {
+    designGuardViolations.push(
+      `ui-kit/design.ts: SETTINGS_CONTENT_MAX_WIDTH must be locked to 640 (found ${maxWidthMatch?.[1] ?? "missing"})`,
+    );
+  }
+  const settingsGroupSource = await readFile("components/settings-kit/SettingsGroup.tsx", "utf8");
+  if (!settingsGroupSource.includes("l2CardStyle")) {
+    designGuardViolations.push(
+      "components/settings-kit/SettingsGroup.tsx: must restore Alma inset-grouped card chrome via l2CardStyle",
+    );
+  }
+  if (/borderWidth\s*:\s*0\b/.test(settingsGroupSource) || /boxShadow\s*:\s*\[\s*\]/.test(settingsGroupSource)) {
+    designGuardViolations.push(
+      "components/settings-kit/SettingsGroup.tsx: must not strip elevated card borderWidth or boxShadow",
+    );
+  }
+  const providerCardSource = await readFile("features/settings/pages/ProviderCard.tsx", "utf8");
+  if (/\btemplateIcon\b/.test(providerCardSource)) {
+    designGuardViolations.push(
+      "features/settings/pages/ProviderCard.tsx: saved provider rows must use providerBadgeIcon/providerMonogram, never templateIcon (Plus)",
+    );
+  }
+  const chatgptSectionSource = await readFile(
+    "features/settings/pages/ChatGPTSubscriptionSection.tsx",
+    "utf8",
+  );
+  if (chatgptSectionSource.includes("Native V1")) {
+    designGuardViolations.push(
+      'features/settings/pages/ChatGPTSubscriptionSection.tsx: user-facing copy must not contain internal jargon "Native V1"',
+    );
+  }
+
   const allViolations = [
     ...colorViolations,
     ...viewViolations,
     ...importViolations,
     ...nestedCardViolations,
+    ...buttonGrammarViolations,
     ...kitResult.violations,
+    ...designGuardViolations,
   ];
   if (allViolations.length > 0) {
     throw new Error(

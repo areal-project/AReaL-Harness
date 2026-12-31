@@ -398,7 +398,7 @@ export function WorktreePage(props: {
                 <Button
                   testID="settings.worktree.discard"
                   variant="ghost"
-                  size="xs"
+                  size="sm"
                   onPress={() => controller().discard()}
                 >
                   {props.ctx.copy().discard}
@@ -408,7 +408,7 @@ export function WorktreePage(props: {
             <Button
               testID="settings.worktree.save"
               variant="default"
-              size="xs"
+              size="sm"
               disabled={!canWrite() || loading() || !defaults().branchPrefix.trim()}
               onPress={() => void handleSave()}
             >
@@ -525,7 +525,7 @@ export function WorktreePage(props: {
                         <Button
                           testID={`settings.worktree.delete.${wt.requestId}`}
                           variant="destructive"
-                          size="xs"
+                          size="sm"
                           disabled={!canWrite()}
                           onPress={() => {
                             deleteWorktreeTarget.set({
@@ -571,7 +571,7 @@ export function WorktreePage(props: {
                         <Button
                           testID={`settings.worktree.env.add.${proj.id}`}
                           variant="outline"
-                          size="xs"
+                          size="sm"
                           disabled={!canWrite() || !transportAvailable()}
                           onPress={() => openEnvEditor(proj)}
                         >
@@ -590,7 +590,7 @@ export function WorktreePage(props: {
                             <Button
                               testID={`settings.worktree.env.edit.${proj.id}.${env.id}`}
                               variant="outline"
-                              size="xs"
+                              size="sm"
                               disabled={!canWrite() || !transportAvailable()}
                               onPress={() => openEnvEditor(proj, env)}
                             >
@@ -598,8 +598,8 @@ export function WorktreePage(props: {
                             </Button>
                             <Button
                               testID={`settings.worktree.env.delete.${proj.id}.${env.id}`}
-                              variant="ghost"
-                              size="xs"
+                              variant="destructive"
+                              size="sm"
                               disabled={!canWrite() || !transportAvailable()}
                               onPress={() => {
                                 deleteEnvTarget.set({
@@ -635,15 +635,15 @@ export function WorktreePage(props: {
                 <Button
                   testID="settings.worktree.envEditor.cancel"
                   variant="ghost"
-                  size="xs"
+                  size="sm"
                   onPress={() => editingEnvProject.set(null)}
                 >
                   {props.ctx.copy().cancel}
                 </Button>
                 <Button
                   testID="settings.worktree.envEditor.save"
-                  variant="default"
-                  size="xs"
+                  variant="outline"
+                  size="sm"
                   disabled={!canWrite() || !envIdDraft().trim() || !envNameDraft().trim()}
                   onPress={() => void saveEnvEditor()}
                 >
@@ -738,7 +738,7 @@ export function WorktreePage(props: {
                 <Button
                   testID="settings.worktree.envEditor.addAction"
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   onPress={() =>
                     envActionsDraft.set([
                       ...envActionsDraft(),
@@ -785,7 +785,7 @@ export function WorktreePage(props: {
                       />
                       <Button
                         variant="ghost"
-                        size="xs"
+                        size="sm"
                         onPress={() =>
                           envActionsDraft.set(envActionsDraft().filter((_, i) => i !== aIdx))
                         }
@@ -809,7 +809,7 @@ export function WorktreePage(props: {
             <Button
               testID="settings.worktree.addProject.submit"
               variant="outline"
-              size="xs"
+              size="sm"
               disabled={!canWrite() || !transportAvailable() || !addProjectPath().trim()}
               onPress={() => void handleAddProject()}
             >

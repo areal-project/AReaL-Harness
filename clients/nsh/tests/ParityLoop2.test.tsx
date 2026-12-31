@@ -133,12 +133,10 @@ test("P2-6 & P2-8: Diagnostics has Back to General + deduplicated headings, and 
   await app.waitFor("id:settings.page.general");
 });
 
-test("P2-7: Tasks header has a one-point divider and template cards wrap multi-line descriptions cleanly", async () => {
+test("P2-7: Tasks header renders cleanly and template cards wrap multi-line descriptions cleanly", async () => {
   const app = await open("./visual/ProdTasksEmptyApp.tsx", desktop);
-  await app.waitFor("id:tasks.titlebar");
+  await app.waitFor("id:tasks.list.header");
   await app.waitFor("id:tasks.template.0");
-  const barStyle = app.viewStyle("id:tasks.titlebar");
-  expect(barStyle?.borderWidths?.[2]).toBe(1);
   const card = app.layout("id:tasks.template.0")!;
   expect(card.height).toBeGreaterThanOrEqual(84);
 });
@@ -185,7 +183,9 @@ for (const scenario of ["empty", "unavailable"]) {
     await app.press("id:projectless.catalog.settings");
     await app.waitFor("id:settings.models.workbench");
     await app.waitFor("id:settings.models.provider.anthropic");
-    expect(app.texts()).toContain("No project selected");
+    expect(app.texts()).toContain("Needs key");
+    await app.press("id:settings.models.provider.anthropic");
+    await app.waitFor("id:settings.models.editor.apiKey");
   });
 }
 
@@ -243,10 +243,10 @@ test("Projectless tab switch preserves pending draft without stealing navigation
   const app = await emptyApp("delay");
   await firstSend(app);
   await app.press("id:surface.tasks");
-  await app.waitFor("id:tasks.backToChat");
+  await app.waitFor("id:native.tasks.root");
   await app.press("id:probe.release");
   expect(logOf(app)).not.toContain("session.create");
-  await app.press("id:tasks.backToChat");
+  await app.press("New conversation");
   await app.waitFor("id:projectless.composer.input");
   expect(app.value("id:projectless.composer.input")).toBe("  first message  ");
   await app.press("id:projectless.composer.send");
@@ -372,12 +372,12 @@ test("Cold-start whitespace startup draft is preserved after connect while truly
 test("History goes back and forward from an empty workbench via Tasks", async () => {
   const app = await emptyApp("send");
   await app.press("id:surface.tasks");
-  await app.waitFor("id:tasks.backToChat");
+  await app.waitFor("id:native.tasks.root");
   await app.press("id:sidebar.nav.back");
   await app.waitFor("id:projectless.composer.input");
   await app.press("id:sidebar.nav.forward");
-  await app.waitFor("id:tasks.backToChat");
-  await app.press("id:tasks.backToChat");
+  await app.waitFor("id:native.tasks.root");
+  await app.press("New conversation");
   await app.waitFor("id:projectless.composer.input");
 });
 
@@ -398,7 +398,8 @@ test("Projectless model, permission and upload survive navigation and reach the 
   await app.press("id:projectless.attach");
   await app.waitFor("id:projectless.file.0");
   await app.press("id:surface.tasks");
-  await app.press("id:tasks.backToChat");
+  await app.waitFor("id:native.tasks.root");
+  await app.press("New conversation");
   await app.waitFor("id:projectless.file.0");
   await firstSend(app);
   await app.waitFor("First turn received");

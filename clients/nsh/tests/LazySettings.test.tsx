@@ -1,5 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
+const SECONDARY_PAGES = new Set(["cloud", "trajectory", "mobile"]);
+
 async function settings(page: string, setup?: string) {
   const app = await open("./LazySettingsProbe.tsx", { platform: "macos", width: 1120, height: 920 });
   if (setup) await app.press("id:probe." + setup);
@@ -7,6 +9,9 @@ async function settings(page: string, setup?: string) {
     await app.press("id:settings.nav.general");
     await app.press("id:settings.general.openDiagnostics");
   } else {
+    if (SECONDARY_PAGES.has(page)) {
+      await app.press("id:settings.nav.more");
+    }
     await app.press("id:settings.nav." + page);
   }
   await app.waitFor("id:settings.page." + page);
@@ -31,6 +36,10 @@ for (const target of targets) {
       const app = await open("./visual/ProdSettingsR1ModelsApp.tsx", { platform: "macos", width: 1180, height: 900 });
       const key = "id:settings.models.editor.apiKey";
       await app.waitFor("id:settings.models.provider." + target.providerId);
+      await app.press("id:settings.models.provider." + target.providerId);
+      await app.waitFor("id:settings.models.configure");
+      await app.press("id:settings.models.configure");
+      await app.waitFor("id:settings.models.editor.revealKey");
       await app.press("id:probe.enableNativeDesktop");
       await app.press("id:settings.models.editor.revealKey");
       await app.waitFor("id:settings.models.keyPreview");

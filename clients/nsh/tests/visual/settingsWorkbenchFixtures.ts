@@ -9,6 +9,7 @@ export interface SettingsWorkbenchFixtureOptions {
   pendingApply?: boolean;
   readOnly?: boolean;
   zeroThreadProject?: boolean;
+  stoppedProject?: boolean;
   userOnly?: boolean;
   subscriptionOwner?: "nativeV1" | "legacy";
   freshSubscription?: boolean;
@@ -41,9 +42,19 @@ export function createSettingsWorkbenchFixture(
   options: SettingsWorkbenchFixtureOptions = {},
 ) {
   const readOnly = options.readOnly === true;
-  const projects: NativeSettingsProjectItem[] = options.userOnly ? [] : options.zeroThreadProject
-    ? [WORKBENCH_PROJECTS[1]]
-    : WORKBENCH_PROJECTS;
+  const projects: NativeSettingsProjectItem[] = options.userOnly
+    ? []
+    : options.stoppedProject
+      ? [
+          {
+            ...WORKBENCH_PROJECTS[0],
+            state: "stopped",
+            serviceGeneration: undefined,
+          },
+        ]
+      : options.zeroThreadProject
+        ? [WORKBENCH_PROJECTS[1]]
+        : WORKBENCH_PROJECTS;
 
   const calls: Array<{
     channel: "read" | "write" | "local" | "desktop";
@@ -723,8 +734,7 @@ export function createSettingsWorkbenchFixture(
         canCheckReceipt: true,
         canManage: !readOnly,
         canManageSurface: !readOnly,
-        canSurfaceBootstrap: !readOnly,
-        canSettingsReadOnlyBootstrap: readOnly,
+        canReadOnlySettings: readOnly,
         canChooseProjectlessDirectory: !readOnly,
         canTerminal: true,
         hostRestartRequired: false,
@@ -1269,6 +1279,16 @@ export function createSettingsWorkbenchFixture(
         submissionUnknown: false,
         receipt: ({} as unknown) as T,
       };
+    },
+    async composerModels(projectId: string, serviceGeneration: string) {
+      return {
+        projectId,
+        serviceGeneration,
+        gatewayGeneration: "gw-s3-1",
+        grantRevision: 1,
+        models: [],
+        profiles: [{ id: "areal-standard", revision: "rev-1" }],
+      } as never;
     },
     async command<T>(): Promise<T> {
       return {} as T;

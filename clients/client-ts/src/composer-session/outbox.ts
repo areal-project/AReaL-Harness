@@ -3,6 +3,8 @@ export type OutgoingDraft<Attachment = unknown, Context = unknown> = {
   text: string;
   files: Attachment[];
   steer: boolean;
+  /** Set at submission or retry. Starting the RPC must not turn an idle send into a follow-up. */
+  optimistic?: boolean;
   /** 捕获 steer 意图时锁定的目标轮次；等待期间轮次切换时不得误引导后续新轮次。 */
   expectedTurnId?: string;
   /** 同一次连续输入中紧跟本地待起轮草稿的 steer 意图，仅允许绑定该首条草稿产出的轮次，绝不作为通配 steer。 */
@@ -48,6 +50,22 @@ export function enqueueDraft<T extends OutgoingDraft>(items: readonly T[], draft
   return [...items, { ...draft, status: "waiting" }];
 }
 
+export function submitDraft<T extends OutgoingDraft>(items: readonly T[], draft: T, isTurnActive: boolean) {
+  const starting = items.some(row => row.status === "waiting" || row.status === "active");
+  return enqueueDraft<T>(items, { ...draft, optimistic: !isTurnActive && !starting });
+}
+
+export function outboxFrame<T extends OutgoingDraft>(
+  items: readonly T[], echo?: { row: T; turnId: string }, publishedTurnId?: string,
+) {
+  const inline = (row: T) => row.optimistic && (row.status === "waiting" || row.status === "active");
+  const optimistic = items.find(inline);
+  return {
+    optimistic: optimistic ?? (echo && echo.turnId !== publishedTurnId ? echo.row : undefined),
+    queuedMessages: items.filter(row => row !== optimistic),
+  };
+}
+
 export function settleDraft<T extends OutgoingDraft>(items: readonly T[], id: string,
   status: OutgoingDraft["status"], fields?: Pick<OutgoingDraft, "requestId" | "queueItemId" | "reason">) {
   if (!items.some(item => item.id === id)) return items;
@@ -59,20 +77,16 @@ export function nextDraft<T extends OutgoingDraft>(items: readonly T[]) {
   return items.find((item) => item.status === "waiting");
 }
 
-export function retryFailedDraft<T extends OutgoingDraft>(items: readonly T[], id: string) {
+export function retryFailedDraft<T extends OutgoingDraft>(items: readonly T[], id: string, isTurnActive = false) {
   const item = items.find((row) => row.id === id && row.status === "failed");
-  if (item)
-    return [
-      ...items.filter((row) => row.id !== id),
-      {
-        ...item,
-        status: "waiting" as const,
-        requestId: undefined,
-        stopOnAcceptance: undefined,
-        queueItemId: undefined,
-        reason: undefined,
-      },
-    ];
+  if (!item) return;
+  return submitDraft<T>(items.filter(row => row.id !== id), {
+    ...item,
+    requestId: undefined,
+    stopOnAcceptance: undefined,
+    queueItemId: undefined,
+    reason: undefined,
+  }, isTurnActive);
 }
 
 // 建会失败/取消时，仅结算归属该次 creationCommandId 的依赖行，防止残留 waiting 串入下一次新建会话。
@@ -149,4 +163,70 @@ export function activeDraftStop<T extends OutgoingDraft>(items: readonly T[], co
 
 export function pendingDraftStop(row: Pick<OutgoingDraft, "requestId" | "steer" | "stopOnAcceptance">, commandId: string) {
   return row.requestId === commandId && !row.steer && !row.stopOnAcceptance;
+}
+
+type CreationKey = { scope: string; creationCommandId: string };
+type CreationRow = OutgoingDraft<never, { draftRevision: number }>;
+
+// A first message has no thread owner yet. Only its own receipt may release this FIFO.
+export class CreationOutbox {
+  private readonly key: CreationKey;
+  private state: "creating" | "unknown" | "failed" | "transferred" = "creating";
+  private items: CreationRow[] = [];
+
+  constructor(key: CreationKey) {
+    this.key = { ...key };
+  }
+
+  get rows(): readonly CreationRow[] {
+    return this.items;
+  }
+
+  private matches(key: CreationKey) {
+    return key.scope === this.key.scope && key.creationCommandId === this.key.creationCommandId;
+  }
+
+  canEnqueue(key: CreationKey) {
+    return this.matches(key) && this.state === "creating";
+  }
+
+  discard(key: CreationKey, id: string) {
+    if (!this.canEnqueue(key) || !this.items.some(row => row.id === id)) return false;
+    this.items = this.items.filter(row => row.id !== id);
+    return true;
+  }
+
+  enqueue(key: CreationKey, input: { id: string; text: string; draftRevision: number }) {
+    const { id, text, draftRevision } = input;
+    if (!this.canEnqueue(key) || !text.trim() || !id || id === key.creationCommandId ||
+        this.items.some(row => row.id === id || row.context.draftRevision === draftRevision)) return false;
+    this.items = enqueueDraft<CreationRow>(this.items, {
+      id, text, creationCommandId: key.creationCommandId, context: { draftRevision },
+      files: [], steer: false, status: "waiting",
+    });
+    return true;
+  }
+
+  freeze(key: CreationKey) {
+    if (!this.canEnqueue(key)) return;
+    this.state = "unknown";
+    this.items = this.items.map(row => ({ ...row, status: "unknown" }));
+  }
+
+  fail(key: CreationKey, reason: string) {
+    if (!this.matches(key) || this.state === "failed" || this.state === "transferred") return;
+    this.state = "failed";
+    const pending: CreationRow[] = this.items.map(row => ({ ...row, status: "waiting" }));
+    this.items = failedCreationDrafts(pending, key.creationCommandId, reason) ?? this.items;
+  }
+
+  handoff(key: CreationKey, revision: number, fromReceiptLookup = false) {
+    if (!this.matches(key) || !Number.isSafeInteger(revision) || revision < 0 ||
+        !(this.state === "creating" || (this.state === "unknown" && fromReceiptLookup))) return;
+    this.state = "transferred";
+    const rows = this.items;
+    this.items = [];
+    // Creation revisions only deduplicate edits in the original editor. The thread owns a separate counter.
+    return rows.map(row => ({ ...row, status: "waiting" as const, context: { revision } }));
+  }
 }

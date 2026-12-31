@@ -508,139 +508,37 @@ class CiContracts(unittest.TestCase):
         self.assertEqual(config["test-groups"][host["test-group"]]["max-threads"], 4)
 
     def test_push_rust_routes_without_compiling(self):
+        # 本地 --phase push 永久只跑零编译静态守卫（0 cargo / 0 pnpm / 0 nsh smoke），不拉起任何 Rust 编译。
         checks = load("check-changed")
-
-        def commands(paths, nextest="cargo-nextest"):
-            plan = {"items": [], "source": {"baseRevision": "HEAD"}, "paths": paths}
-            with patch.object(checks.shutil, "which", return_value=nextest):
-                checks.add_push_tests(ROOT, plan)
-            if plan["items"]:
-                self.assertEqual(plan["planHash"], scope.canonical_plan_hash(plan))
-            self.assertEqual(checks.select_checks(plan, "commit", {}), [])
-            selected = checks.select_checks(plan, "push", {})
-            self.assertEqual(selected[0]["id"], "core-cache-contracts")
-            self.assertEqual(
-                selected[0]["command"],
-                ["python3", "-m", "unittest", "scripts.tests.test_core_cache"],
-            )
-            return [i["command"] for i in selected[1:]]
-
-        runtime = [
-            "cargo",
-            "build",
-            "--locked",
-            "-p",
-            "areal-runtime",
-            "--bin",
-            "areal-runtime",
-            "-p",
-            "areal-runtime-fs",
-            "--bin",
-            "areal-runtime-fs",
-        ]
-        if sys.platform == "linux":
-            runtime += ["-p", "areal-runtime-exec-native", "--bin", "areal-runtime-reaper"]
-        self.assertEqual(commands(["core/engine/README.md", ".github/workflows/ci.yml"]), [])
-        with patch.object(checks, "rust_input_changed", return_value=True):
-            for directory, expected in (
-                ("core/engine", ["cli", "engine", "host", "tui"]),
-                ("core/host", ["cli", "host", "tui"]),
-                ("core/local-service", ["cli", "host", "local-service", "tui"]),
-                ("clients/tui", ["cli", "tui"]),
-                ("clients/cli", ["cli"]),
-            ):
-                paths = ["docs/features.md", f"{directory}/src/lib.rs"]
-                for runner in ("cargo-nextest", None):
-                    self.assertEqual(
-                        commands(paths, runner),
-                        [
-                            [
-                                "cargo",
-                                "check",
-                                "--locked",
-                                "--tests",
-                                *[arg for name in expected for arg in ("-p", "areal-" + name)],
-                            ]
-                        ],
-                    )
-            for directory, module, expected in (
-                ("core/engine", "session_name", ["cli", "engine", "host", "tui"]),
-                ("core/host", "analytics", ["cli", "host", "tui"]),
-                ("core/local-service", "spec", ["cli", "host", "local-service", "tui"]),
-                ("clients/tui", "theme", ["cli", "tui"]),
-                ("clients/cli", "models", ["cli"]),
-            ):
-                path = f"{directory}/src/{module}.rs"
-                for runner in ("cargo-nextest", None):
-                    with self.subTest(path=path, runner=runner):
-                        actual = commands([path], runner)
-                        self.assertEqual(actual[0], runtime)
-                        wanted = []
-                        for name in expected:
-                            package = "areal-" + name
-                            target = ["--bin", "areal"] if name == "cli" else ["--lib"]
-                            if package == checks.PUSH_CRATES[directory]:
-                                pattern = module + "::"
-                            else:
-                                pattern = {
-                                    "cli": "rpc::",
-                                    "host": "server::provider_probe::",
-                                    "tui": "client::",
-                                }[name]
-                            if runner:
-                                wanted.append(
-                                    [
-                                        "cargo",
-                                        "nextest",
-                                        "run",
-                                        "--locked",
-                                        "-p",
-                                        package,
-                                        *target,
-                                        "-E",
-                                        f"test(~{pattern})",
-                                        "--test-threads=2",
-                                        "--no-tests=fail",
-                                    ]
-                                )
-                            else:
-                                wanted.append(
-                                    [
-                                        "cargo",
-                                        "test",
-                                        "--locked",
-                                        "-p",
-                                        package,
-                                        *target,
-                                        "--",
-                                        "--test-threads=2",
-                                        pattern,
-                                    ]
-                                )
-                        self.assertEqual(actual[1:], wanted)
-            self.assertEqual(
-                commands(["clients/cli/Cargo.toml"], None),
-                [
-                    runtime,
-                    ["cargo", "test", "--locked", "-p", "areal-cli", "--", "--test-threads=2"],
-                ],
-            )
-            plan = {
-                "items": [],
-                "source": {"baseRevision": "HEAD"},
-                "paths": ["clients/cli/Cargo.toml"],
-            }
-            checks.add_push_tests(ROOT, plan)
-            cache, build, cli = checks.select_checks(plan, "push", {})
-            self.assertEqual(cache["id"], "core-cache-contracts")
-            self.assertEqual(cli["dependsOn"], [build["id"]])
-            self.assertEqual(cli["id"], "push-test:areal-cli")
-        path = "core/engine/src/lib.rs"
-        original = (ROOT / path).read_bytes()
-        with patch.object(
-            checks.ci_scope, "git", return_value=b"// note\n/* nested /* */ */\n" + original
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        for paths in (
+            ["core/host/src/lib.rs"],
+            ["schemas/architecture-manifest.json"],
+            ["clients/nsh/app-shell/AppShell.tsx"],
+            ["clients/gui/renderer/src/Composer.tsx"],
+            ["Makefile", "scripts/ci-scope.py"],
+            ["clients/cli/Cargo.toml"],
         ):
-            self.assertEqual(commands([path]), [])
+            with self.subTest(paths=paths):
+                plan = scope.build_plan(
+                    paths,
+                    {"baseRevision": "HEAD", "headRevision": "HEAD", "sourceRevision": "HEAD"},
+                    manifest,
+                    root=ROOT,
+                )
+                checks.prepare_push(ROOT, plan)
+                self.assertEqual(plan["planHash"], scope.canonical_plan_hash(plan))
+                selected = checks.select_checks(plan, "push", {})
+                ids = {item["id"] for item in selected}
+                self.assertIn("push-public-hygiene", ids)
+                self.assertTrue(ids <= checks.PUSH_STATIC_CHECK_IDS)
+                self.assertFalse(
+                    any(
+                        item["command"][0] in {"cargo", "pnpm"}
+                        or "clients/nsh/scripts/smoke.sh" in item["command"]
+                        for item in selected
+                    )
+                )
         self.assertNotEqual(checks.rust_code('r"x//a"'), checks.rust_code('r"x//b"'))
 
     def test_daily_workflow_and_cache_contracts(self):
@@ -2198,6 +2096,7 @@ class CiContracts(unittest.TestCase):
             "rust-tests",
             "linux-integration",
             "linux-integration-extended",
+            "domain-relay-contracts",
             "native-macos",
             "container",
             "container-full",

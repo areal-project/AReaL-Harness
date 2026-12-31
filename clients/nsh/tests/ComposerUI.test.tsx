@@ -54,7 +54,7 @@ test("composer uiHelpers enforce mode restrictions, trigger replacement and loss
   expect(canInlineEditQueueItem({ input: [{ type: "text", text: "ok" }], hasAttachments: true })).toBe(false);
   expect(canInlineEditQueueItem({ input: [{ type: "text", text: "ok" }, { type: "image" }] })).toBe(false);
   expect(queueItemHasAttachments({ input: [{ type: "text", text: "ok" }, { type: "image" }] })).toBe(true);
-  expect(queueItemPreviewText({ input: [{ type: "localImage" }] })).toBe("Image attachment");
+  expect(queueItemPreviewText({ input: [{ type: "localImage" }] })).toBe("Image");
   expect(canInlineEditQueueItem({ input: [{ type: "text", text: "a".repeat(512) }, { type: "text", text: "b".repeat(512) }] })).toBe(true);
   expect(canInlineEditQueueItem({ input: [{ type: "text", text: "a".repeat(512) }, { type: "text", text: "b".repeat(513) }] })).toBe(false);
   expect(canInlineEditQueueItem({ input: [{ type: "text", text: "ok" }], truncated: true })).toBe(false);
@@ -175,10 +175,25 @@ test("Composer busy queue, dual Stop+Send, @ trigger, pasted-text expand, and cr
   await app.waitFor("id:composer.send");
   expect(app.count("id:composer.busyMode")).toBe(0);
 
-  // 队列操作：带附件项 q-2 禁止行内编辑；文本项 q-1 可重排/编辑；可暂停队列
+  // Shift-Left Anti Box-in-Box Invariant (Option 4A): fused queue tray has no 4-sided box border and zero per-row borders.
+  const queueBarBorders = app.viewStyle("id:composer.queueBar")?.borderWidths ?? [0, 0, 0, 0];
+  expect(queueBarBorders.filter((w) => w > 0).length).toBeLessThanOrEqual(1);
+  expect(queueBarBorders[0] ?? 0).toBe(0);
+  expect(queueBarBorders[1] ?? 0).toBe(0);
+  expect(queueBarBorders[3] ?? 0).toBe(0);
+  for (const qid of ["q-1", "q-2"]) {
+    const rowBorders = app.viewStyle(`id:composer.queue.item.${qid}`)?.borderWidths ?? [];
+    expect(rowBorders.every((w) => w === 0)).toBe(true);
+  }
+  expect(app.count("id:composer.queue.divider.q-1")).toBe(0);
+  expect(app.count("id:composer.queue.divider.q-2")).toBe(1);
+
+  // 队列操作：不展示 "Queued (N)" 标题栏与 Pause 按钮；带附件项 q-2 禁止行内编辑；文本项 q-1 可重排/编辑
+  expect(app.count("id:composer.queue.pauseToggle")).toBe(0);
+  expect(app.count("id:composer.queue.pausedBadge")).toBe(0);
+  expect(app.texts().some((t) => t.startsWith("Queued ("))).toBe(false);
   expect(app.accessibility("id:composer.queue.edit.q-2")?.disabled).toBe(true);
   expect(app.accessibility("id:composer.queue.edit.q-1")?.disabled).toBe(false);
-  await app.press("id:composer.queue.pauseToggle");
   await app.press("id:composer.queue.down.q-1");
   await app.press("id:composer.queue.edit.q-1");
   await app.waitFor("id:composer.queue.editInput.q-1");
@@ -199,10 +214,9 @@ test("Composer busy queue, dual Stop+Send, @ trigger, pasted-text expand, and cr
   await app.press("id:composer.pastedExpand.0");
   await app.waitUntil(() => (app.value("id:composer.input") ?? "").includes("second-6 distinct sibling block"));
 
-  // 验证队列操作均通过真实 session.control 派发（含重排、编辑与暂停）
+  // 验证队列操作均通过真实 session.control 派发（含重排与编辑）
   await app.press("id:probe.dumpCalls");
-  await app.waitUntil(() => app.texts().some((t) => t.includes("session.control:queuePause")));
-  expect(app.texts().some((t) => t.includes("session.control:queueReorder"))).toBe(true);
+  await app.waitUntil(() => app.texts().some((t) => t.includes("session.control:queueReorder")));
   expect(app.texts().some((t) => t.includes("session.control:queueUpdate"))).toBe(true);
 
   // `@` 触发候选面板（含 truncated 与 plugin error），选中后在顶部芯片条保留引用
@@ -309,8 +323,9 @@ test("[R3 P1-1a] delayed receiver retains draft until persisted and retries orig
   await app.waitUntil(() => logged("original-bytes"));
   expect(logged("saved")).toBe(true);
   await app.waitFor("id:composer.attachment.1");
-  expect(logged("first.png")).toBe(true);
-  expect(logged("mockup.png")).toBe(true);
+  expect(app.accessibility("id:composer.attachment.remove.0")?.name).toBe("Remove first.png");
+  expect(app.accessibility("id:composer.attachment.remove.1")?.name).toBe("Remove mockup.png");
+  expect(app.texts("id:composer.chipStrip").join("")).toBe("");
   expect(app.value("id:composer.input")).toBe("keep me");
   await app.press("id:phase");
   expect(logged("phase-editing")).toBe(true);
@@ -565,8 +580,14 @@ test("composer panels follow their anchors and completion keyboard commands stay
     const card = tree.find(node => node.testID === "composer.card")!.frame;
     const input = tree.find(node => node.testID === "composer.input")!;
     expect(input.clipped).toBe(false);
-    expect(bounds.y + bounds.height <= input.frame.y).toBe(true);
-    expect(bounds.height > 0 && bounds.y + bounds.height <= card.y).toBe(true);
+    if (panel === "contextPopover") {
+      const ring = app.layout("id:composer.contextMeter")!;
+      expect(bounds.height > 0 && bounds.y + bounds.height <= ring.y).toBe(true);
+      expect(Math.abs(bounds.x + bounds.width - (ring.x + ring.width))).toBeLessThanOrEqual(12);
+    } else {
+      expect(bounds.y + bounds.height <= input.frame.y).toBe(true);
+      expect(bounds.height > 0 && bounds.y + bounds.height <= card.y).toBe(true);
+    }
     expect(app.count("id:chat.jumpToBottom")).toBe(0);
   };
   for (const name of ["mode", "model", "permission", "effort", "context"]) {
@@ -707,4 +728,36 @@ test("paused queue offers Send now without a running turn", async () => {
   expect(app.count("id:composer.queue.steer.q")).toBe(1);
   await app.press("id:composer.queue.steer.q");
   expect(app.texts().includes("sendNow:q")).toBe(true);
+});
+
+test("idle context ring aligns tightly with Send button and anchors popover above ring", async () => {
+  const app = await open("./ComposerUIProbe.tsx", { platform: "macos", width: 1120, height: 860 });
+  await app.waitFor("id:composer.contextMeter");
+  await app.press("id:probe.usage.ready");
+  await app.press("id:composer.contextMeter");
+  await app.waitFor("id:composer.contextPopover");
+  await app.press("id:composer.contextPopover.refresh");
+  await app.waitFor("id:composer.context.ready");
+
+  expect(app.count("id:composer.interrupt")).toBe(0);
+  const ring = app.layout("id:composer.contextMeter")!;
+  const ringCanvas = app.layout("id:composer.contextRing")!;
+  const send = app.layout("id:composer.send")!;
+  const popover = app.layout("id:composer.contextPopover")!;
+
+  const gap = send.x - (ring.x + ring.width);
+  expect(gap).toBeGreaterThanOrEqual(5);
+  expect(gap).toBeLessThanOrEqual(7);
+
+  const ringCenterY = ring.y + ring.height / 2;
+  const ringCanvasCenterY = ringCanvas.y + ringCanvas.height / 2;
+  const sendCenterY = send.y + send.height / 2;
+  expect(Math.abs(ringCenterY - sendCenterY)).toBeLessThanOrEqual(1);
+  expect(Math.abs(ringCanvasCenterY - sendCenterY)).toBeLessThanOrEqual(1);
+
+  expect(popover.y + popover.height).toBeLessThanOrEqual(ring.y);
+  expect(popover.y + popover.height).toBeLessThanOrEqual(app.layout("id:composer.card")!.y);
+  expect(Math.abs(popover.x + popover.width - (ring.x + ring.width))).toBeLessThanOrEqual(12);
+  expect(app.texts().some((t) => t.includes("42%"))).toBe(true);
+  expect(app.count("id:composer.contextPopover.compact")).toBe(1);
 });

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "features": {
+    "bookmarks": {
+      "enabled": false,
+      "domains": ["bookmarks"],
+      "slots": {
+        "rightPaneTabs": [
+          { "id": "bookmarks", "titleKey": "Bookmarks", "icon": "Bookmark" }
+        ],
+        "commandActions": [
+          { "id": "toggle-bookmarks", "titleKey": "Toggle Bookmarks", "shortcut": "mod+shift+b", "requiresProject": true }
+        ]
+      }
+    }
+  }
+}

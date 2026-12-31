@@ -237,3 +237,21 @@ test("lost Stop unlocks Stop and Send only after a new connection confirms notFo
   await app.press("id:composer.interrupt");
   await app.waitFor("text:stop:turn-c-running");
 });
+
+test("transient Context changed error recovers automatically on next snapshot without manual retry", async () => {
+  const app = await probe();
+  await app.waitFor("id:composer.effortMenu");
+  expect(app.accessibility(meter)?.name).toContain("42%");
+  // Trigger a revision change whose usage read fails once with "Context changed"
+  await app.press("id:failOnce");
+  await app.press("id:composer.effortMenu");
+  await app.press("id:composer.fastSwitch");
+  await app.waitUntil(() => app.accessibility("id:composer.fastSwitch")?.selected === true);
+  await app.waitUntil(() => app.texts().includes("reads:2"));
+  // Wait for error state (no 42%)
+  await app.waitUntil(() => !app.accessibility(meter)?.name.includes("42%"));
+  // Next snapshot arrives (turn finishes) — must auto-retry without clicking Retry or opening meter
+  await app.press("id:finish");
+  await app.waitUntil(() => app.texts().includes("reads:3"));
+  await app.waitUntil(() => app.accessibility(meter)?.name.includes("42%") === true);
+});

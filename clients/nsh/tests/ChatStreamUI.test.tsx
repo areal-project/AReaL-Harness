@@ -144,8 +144,7 @@ test("rich chat stream renders tool groups, command details, deferred load, file
   // 4. 用户消息复制反馈与附件预览
   await app.press("id:copy.chat.turn/turn-history-1/u-0");
   await app.waitFor("Copied");
-  await app.press("id:attachment.preview.toggle.chat.turn/turn-history-1/u-0.0");
-  await app.waitUntil(() => app.texts().some((t) => t.includes("image/png")));
+  await app.waitFor("id:attachment.image.open.chat.turn/turn-history-1/u-0.0");
 
   // 5. 点击 JumpToBottomButton 滚动到底部并隐藏按钮
   await app.press("id:chat.jumpToBottom");
@@ -331,15 +330,17 @@ test("R1 fixes: cross-remount UNKNOWN lock + refresh error, merged deferred comm
   await app.waitFor("id:command.details.grp-t3");
   await app.waitUntil(() => app.texts().some((t) => t.includes("grp3-auto-body-output")));
 
-  // [P1-3] 运行中进程逐步推进：running -> 合并无结果在途 read_process（仍 Running，不回落 Done）-> 最终退出（Done + exit 0）
+  // [P1-3] 运行中进程逐步推进：running -> 合并无结果在途 read_process（仍 Running）-> 最终退出（静默成功，展开可见 exit 0）
   await app.press("id:probe.nextProcPhase");
   await app.waitFor("id:tool.card.cmd-still-running");
   expect(app.count("id:tool.card.cmd-live-read")).toBe(0);
   expect(app.texts().some((t) => t === "Running")).toBe(true);
   await app.press("id:probe.nextProcPhase");
   await app.waitFor("id:tool.card.cmd-still-running");
-  await app.waitUntil(() => app.texts().some((t) => t.includes("exit 0")));
-  expect(app.texts().some((t) => t === "Running")).toBe(false);
+  await app.waitUntil(() => !app.texts().some((t) => t === "Running"));
+  await app.press("id:tool.toggle.cmd-still-running");
+  await app.waitFor("id:command.details.cmd-still-running");
+  expect(app.texts().some((t) => t.includes("exit 0"))).toBe(true);
 
   // [P1-4] 切换到原型链题 ID 问答卡（constructor / toString / __proto__），正常作答与提交不崩溃
   await app.press("id:decision.queue.next");

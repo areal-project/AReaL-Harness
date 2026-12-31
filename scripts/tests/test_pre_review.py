@@ -147,9 +147,10 @@ class PreReviewRoutingTests(unittest.TestCase):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
         plan = checks.ci_scope.build_plan(changed, {"baseRevision": "HEAD"}, manifest)
         checks.prepare_push(ROOT, plan)
-        duplicates = {
+        # 本地 --phase push 仅执行零编译静态守卫；docs-check 在干净分支已覆盖，其余重型检查保留给 pre-review。
+        covered_by_push = {"docs-check"}
+        retained = {
             "rust-fmt",
-            "docs-check",
             "rust-size",
             "check-references",
             "check-transitional",
@@ -170,7 +171,10 @@ class PreReviewRoutingTests(unittest.TestCase):
                         item["command"] = ["true"]
                 self.assertEqual(pre_review.main(["--plan", "--base", "origin/main"]), 0)
                 ids = {item["id"] for item in json.loads(output.getvalue())["steps"]}
-                self.assertEqual(ids & duplicates, duplicates if status or altered else set())
+                self.assertEqual(
+                    ids & covered_by_push, covered_by_push if status or altered else set()
+                )
+                self.assertEqual(ids & retained, retained)
                 self.assertIn("check-fault-isolation-gates", ids)
                 self.assertIn("check-changed-contracts" if status else "check-changed-push", ids)
 
@@ -241,124 +245,15 @@ class PreReviewRoutingTests(unittest.TestCase):
             self.assertNotIn("scripts/check-changed.py", output.getvalue())
 
     def test_push_plan_schedules_rust_lint_inspects_real_check_changed_plan(self):
-        fake_plan = {
-            "paths": ["core/host/src/updates.rs"],
-            "source": {"headRevision": "head", "baseRevision": "base"},
-            "items": [
-                {
-                    "id": "rust-lint",
-                    "command": ["make", "lint"],
-                    "phase": "commit",
-                    "group": "verify",
-                    "dependsOn": [],
-                    "requires": [],
-                    "platforms": ["darwin", "linux"],
-                }
-            ],
-        }
+        # 本地 --phase push 已永久瘦身为零编译静态守卫，不再调度 rust-lint，pre-review 始终保留 rust-clippy。
         check_changed = pre_review._load_check_changed(ROOT)
-        with (
-            patch.object(check_changed.ci_scope, "repository_plan", return_value=fake_plan),
-            patch.object(check_changed, "prepare_push"),
-        ):
-            self.assertEqual(pre_review.push_covered_steps(ROOT, "origin/main"), {"rust-clippy"})
-
-        for invalid in (
-            {**fake_plan, "paths": ["Makefile"]},
-            {**fake_plan, "items": [{**fake_plan["items"][0], "platforms": []}]},
-        ):
-            with (
-                patch.object(check_changed.ci_scope, "repository_plan", return_value=invalid),
-                patch.object(check_changed, "prepare_push"),
-            ):
-                self.assertEqual(pre_review.push_covered_steps(ROOT, "origin/main"), set())
-
-        no_lint_plan = {**fake_plan, "items": []}
-        with (
-            patch.object(check_changed.ci_scope, "repository_plan", return_value=no_lint_plan),
-            patch.object(check_changed, "prepare_push"),
-        ):
-            self.assertFalse(pre_review.push_covered_steps(ROOT, "origin/main"))
-
-        other_cmd_plan = {
-            **fake_plan,
-            "items": [{**fake_plan["items"][0], "command": ["make", "other"]}],
-        }
-        with (
-            patch.object(check_changed.ci_scope, "repository_plan", return_value=other_cmd_plan),
-            patch.object(check_changed, "prepare_push"),
-        ):
-            self.assertFalse(pre_review.push_covered_steps(ROOT, "origin/main"))
-
-        scoped_covered_plan = {
-            **fake_plan,
-            "items": [
-                {
-                    **fake_plan["items"][0],
-                    "command": [
-                        "python3",
-                        "scripts/local-cargo.py",
-                        "clippy",
-                        "--locked",
-                        "-p",
-                        "areal-cli",
-                        "-p",
-                        "areal-host",
-                        "--all-targets",
-                        "--",
-                        "-D",
-                        "warnings",
-                    ],
-                }
+        for paths in (
+            ["clients/cli/src/models.rs"],
+            [
+                "core/app-server/src/task_mode/calendar-literals.json",
+                "core/app-server/src/task_mode/calendar_tests.rs",
             ],
-        }
-        with (
-            patch.object(
-                check_changed.ci_scope, "repository_plan", return_value=scoped_covered_plan
-            ),
-            patch.object(check_changed, "prepare_push"),
-        ):
-            self.assertEqual(pre_review.push_covered_steps(ROOT, "origin/main"), {"rust-clippy"})
-
-        scoped_missing_crate_plan = {
-            **fake_plan,
-            "items": [
-                {
-                    **fake_plan["items"][0],
-                    "command": [
-                        "python3",
-                        "scripts/local-cargo.py",
-                        "clippy",
-                        "--locked",
-                        "-p",
-                        "areal-cli",
-                        "--all-targets",
-                        "--",
-                        "-D",
-                        "warnings",
-                    ],
-                }
-            ],
-        }
-        with (
-            patch.object(
-                check_changed.ci_scope, "repository_plan", return_value=scoped_missing_crate_plan
-            ),
-            patch.object(check_changed, "prepare_push"),
-        ):
-            self.assertEqual(pre_review.push_covered_steps(ROOT, "origin/main"), set())
-
-        # 真实 prepare_push 链路：叶子 .rs 走 local-cargo 定向 clippy，非 .rs 夹具回退 make lint，两者均覆盖 rust-clippy。
-        for paths, expect_make_lint in (
-            (["clients/cli/src/models.rs"], False),
-            (
-                [
-                    "core/app-server/src/task_mode/calendar-literals.json",
-                    "core/app-server/src/task_mode/calendar_tests.rs",
-                ],
-                True,
-            ),
-            (["core/mcp/tests/mrtr.py", "core/mcp/tests/mrtr.rs"], True),
+            ["core/mcp/tests/mrtr.py", "core/mcp/tests/mrtr.rs"],
         ):
             with self.subTest(paths=paths):
                 real_plan = check_changed.ci_scope.build_plan(
@@ -370,14 +265,9 @@ class PreReviewRoutingTests(unittest.TestCase):
                 with patch.object(
                     check_changed.ci_scope, "repository_plan", return_value=real_plan
                 ):
-                    self.assertIn("rust-clippy", pre_review.push_covered_steps(ROOT, "origin/main"))
-                lint_cmd = next(
-                    item["command"] for item in real_plan["items"] if item["id"] == "rust-lint"
-                )
-                if expect_make_lint:
-                    self.assertEqual(lint_cmd, ["make", "lint"])
-                else:
-                    self.assertEqual(lint_cmd[:3], ["python3", "scripts/local-cargo.py", "clippy"])
+                    self.assertNotIn(
+                        "rust-clippy", pre_review.push_covered_steps(ROOT, "origin/main")
+                    )
 
     def test_desktop_freeze_routes_health_baseline_and_checker_changes(self):
         for path in (
@@ -635,7 +525,8 @@ class PreReviewRoutingTests(unittest.TestCase):
         skip = [["bash", "clients/nsh/scripts/smoke.sh", "--skip-visual"]]
         full_p = (
             "design/tokens/focus.css packages/ui-tokens/scripts/nsh-export.mts "
-            "clients/gui/scripts/sync-nsh-tokens.mjs clients/nsh/shared/hostRpcError.ts "
+            "clients/gui/scripts/sync-nsh-tokens.mjs scripts/sync-nsh-tokens.mjs "
+            "clients/nsh/shared/hostRpcError.ts "
             "clients/nsh/transports/unknown.ts clients/client-ts/src/unknown.ts "
             "clients/client-ts/src/task-center-filter/filter.ts "
             "clients/client-ts/src/task-center-filter/predicates.ts "
@@ -666,6 +557,25 @@ class PreReviewRoutingTests(unittest.TestCase):
             self.assertEqual(pre_review.main(["--plan", *bad]), 2)
         with patch.object(pre_review, "detect_default_base", return_value=None):
             self.assertEqual(pre_review.main(["--plan"]), 2)
+
+    def test_relocated_sync_nsh_tokens_and_domain_contract_trigger_unit_steps(self):
+        for path in ("scripts/sync-nsh-tokens.mjs", "scripts/tests/test_sync_nsh_tokens.mjs"):
+            steps = pre_review.build_steps(ROOT, [path], scoped_files=True, base="HEAD")
+            self.assertIn(
+                ["node", "--test", "scripts/tests/test_sync_nsh_tokens.mjs"],
+                [s["cmd"] for s in steps],
+                path,
+            )
+        for path in (
+            "scripts/verify-domain-contract.mjs",
+            "scripts/tests/test_verify_domain_contract.mjs",
+        ):
+            steps = pre_review.build_steps(ROOT, [path], scoped_files=True, base="HEAD")
+            self.assertIn(
+                ["node", "--test", "scripts/tests/test_verify_domain_contract.mjs"],
+                [s["cmd"] for s in steps],
+                path,
+            )
 
 
 if __name__ == "__main__":

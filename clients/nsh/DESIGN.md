@@ -8,7 +8,7 @@
 
 ## 1. 语义令牌映射（共享真源 → NSH 原生原语）
 
-`ui-kit/tokens.ts` 与 `theme.json` 由 `clients/gui/scripts/sync-nsh-tokens.mjs` 从 `@areal/ui-tokens` 生成并由 CI 校验一致性；[desktopTokens.ts](ui-kit/desktopTokens.ts) 在共享令牌之上提供原生色阶、细线和阴影。NSH 专属的 macOS 材质、滚动边缘渐隐、断点与 Markdown 排版常量集中在 [design.ts](ui-kit/design.ts)。
+`ui-kit/tokens.ts` 与 `theme.json` 由 `scripts/sync-nsh-tokens.mjs` 从 `@areal/ui-tokens` 生成并由 CI 校验一致性；[desktopTokens.ts](ui-kit/desktopTokens.ts) 在共享令牌之上提供原生色阶、细线和阴影。NSH 专属的 macOS 材质、滚动边缘渐隐、断点与 Markdown 排版常量集中在 [design.ts](ui-kit/design.ts)。
 
 [nsh.json](nsh.json) 的 `theme` 指向生成的 shadcn `cssVars`。主窗口和设置子窗口共用同一套语义类。侧栏普通行与选中行分别使用 `hover:bg-nav-hover`、`hover:bg-nav-selected-hover`，Swarm 摘要用 `bg-surface hover:bg-muted` 和键盘焦点边框。悬停由原生状态切换，移出恢复底色，不改变几何或添加动画。
 
@@ -116,3 +116,9 @@
 
 - 流式输出和排队时保留固定预览区，完成后原位显示等比缩略图。图表、代码与复制回执均沿用小号按钮的悬停、按下和键盘焦点反馈。语法错误就地展示可复制源码。
 - 点击预览或用键盘激活展开按钮进入全窗浮层。拖移和缩放直接跟随输入，重置恢复居中适配，Esc 或关闭立即退出。主题切换沿用同一来源重新绘制，不增加过渡动画。
+
+### 调用轨迹
+
+- 在主窗检查当前会话时，工具栏和三行时间线固定，账本与详情独立滚动。窄栏优先保留内容和操作，详情占满窄栏，关闭后回到原记录。
+- 工具栏、筛选菜单和详情标签沿用原生控件的悬停、按压、选中与键盘反馈。刷新使用按钮的加载状态，读取失败后停止轮询。
+- 框选、缩放、平移和分栏拖动直接跟随指针，选中轨迹立即定位账本。折叠记录、思考和 JSON 节点时原位切换，避免滚动位置因动画漂移。计时每秒更新，不对时间线反复播放过渡。

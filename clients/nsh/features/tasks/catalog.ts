@@ -163,32 +163,8 @@ export class TaskCatalog {
     this.owners.set(key, { ...page, ...result, loading: false });
   }
   async resume(project: NativeTaskProjectRef, readOnly = false) {
-    const caps = this.host.authority?.()?.capabilities;
-    if (
-      readOnly ||
-      !caps?.canManage ||
-      caps.scopedSettingsCapabilities ||
-      isOlderManagementHost(caps) ||
-      (caps.writeMethods && !caps.writeMethods.includes("desktop.command"))
-    )
-      throw Error("Scheduling control unavailable");
     const current = this.owners.get(this.key(project));
-    const response = await taskReader(this.host)<{
-      state: "ready" | "pending" | "blocked";
-      projectId: string;
-      serviceGeneration?: string;
-      activationId?: string;
-      reason?: string;
-    }>("desktop.command", {
-      command: "connect",
-      sourceId: project.alias?.sourceId,
-      request: { projectId: project.alias?.projectId ?? project.projectId, resumeScheduling: true },
-    });
-    if (
-      response.projectId !== project.projectId ||
-      !["ready", "blocked", "pending"].includes(response.state)
-    )
-      throw Error("Invalid activation response");
+    const response = await connectProjectScheduling(this.host, project, readOnly);
     if (current && this.owners.get(this.key(project)) === current && response.state === "ready") {
       await this.host.refreshShell?.();
       if (this.owners.get(this.key(project)) === current)
@@ -196,4 +172,38 @@ export class TaskCatalog {
     }
     return response;
   }
+}
+
+// connect has its own activation receipt and forbids a requestId in the nested request.
+export async function connectProjectScheduling(
+  host: ShellHostAdapter,
+  project: NativeTaskProjectRef,
+  readOnly = false,
+) {
+  const caps = host.authority?.()?.capabilities;
+  if (
+    readOnly ||
+    !caps?.canManage ||
+    caps.scopedSettingsCapabilities ||
+    isOlderManagementHost(caps) ||
+    (caps.writeMethods && !caps.writeMethods.includes("desktop.command"))
+  )
+    throw Error("Scheduling control unavailable");
+  const response = await taskReader(host)<{
+    state: "ready" | "pending" | "blocked";
+    projectId: string;
+    serviceGeneration?: string;
+    activationId?: string;
+    reason?: string;
+  }>("desktop.command", {
+    command: "connect",
+    sourceId: project.alias?.sourceId,
+    request: { projectId: project.alias?.projectId ?? project.projectId, resumeScheduling: true },
+  });
+  if (
+    response.projectId !== project.projectId ||
+    !["ready", "blocked", "pending"].includes(response.state)
+  )
+    throw Error("Invalid activation response");
+  return response;
 }

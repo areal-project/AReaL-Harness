@@ -3,7 +3,6 @@ import { host, mount } from "nsh";
 import { Window } from "nsh/desktop";
 import { AppShell, createThreadPersistenceStore } from "../../app-shell/AppShell";
 import type { WorkbenchHost } from "../../app-shell/contracts";
-import { Viewport, type Request } from "../../features/browser/viewport";
 import type { ShellFrame } from "../../features/chat/types";
 import type { TerminalPane } from "../../features/terminal/TerminalPane";
 import { WINDOW_BACKDROP } from "../../ui-kit/design";
@@ -110,7 +109,6 @@ export function createProductionAdapter(scenario: ProdScenario): WorkbenchHost {
       canCheckReceipt: true,
       canManage: !isDiagnostic,
       canManageSurface: !isDiagnostic,
-      canSurfaceBootstrap: !isDiagnostic,
       canSideRead: !isDiagnostic,
       canSideSubmit: !isDiagnostic,
       canWatchSide: !isDiagnostic,
@@ -426,138 +424,6 @@ export function createProductionAdapter(scenario: ProdScenario): WorkbenchHost {
       return {} as T;
     },
     onSessionEvent: () => () => {},
-    browser: (() => {
-      // 视觉矩阵离线夹具：提供确定性 Host Chromium Viewport（零原生 <WebView>），验证地址归一化与预览态。
-      const map = new Map<string, Viewport>();
-      // 最小有效 1x1 白色 PNG（供离屏视觉矩阵展示已加载页面画面）。
-      const pixelPng = Uint8Array.from(
-        atob(
-          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-        ),
-        (c) => c.charCodeAt(0),
-      );
-      return (projectId: string, threadId: string) => {
-        const key = `${projectId}:${threadId}`;
-        let vp = map.get(key);
-        if (!vp) {
-          const target = { projectId, threadId, serviceGeneration: "svc-1" };
-          const page = {
-            target,
-            sessionId: "sess-visual",
-            providerGeneration: "prov-visual",
-            pageId: "page-visual",
-          };
-          let currentUrl = "about:blank";
-          let revision = 0;
-          let seq = 0;
-          const fence = { page, pageGeneration: 1, documentGeneration: 1, controlEpoch: 1 };
-          const rpc: Request = async <T,>(
-            method: string,
-            params: Record<string, unknown>,
-            commandId?: string,
-          ) => {
-            if (method === "browser.runtime.status") {
-              return {
-                phase: "ready",
-                version: "136.0.0",
-                digest: "visual0123456789",
-                expandedBytes: 0,
-                bytes: 0,
-                received: 0,
-                restartRequired: false,
-                canManage: false,
-                schedulePreflight: false,
-                installedVersions: [],
-              } as T;
-            }
-            if (method === "browser.session.open") {
-              currentUrl = typeof params.initialUrl === "string" ? params.initialUrl : "about:blank";
-              revision += 1;
-              return {
-                commandId,
-                state: { fence, revision, owner: "human", phase: "ready", cleanupConfirmed: false },
-                submissionUnknown: false,
-                admissionState: "accepted",
-              } as T;
-            }
-            if (method === "browser.session.subscribe") {
-              const subId = "sub-visual";
-              const st = {
-                fence,
-                revision: Math.max(1, revision),
-                owner: "human" as const,
-                phase: "ready" as const,
-                cleanupConfirmed: false,
-              };
-              setTimeout(() => {
-                vp?.event({
-                  event: "browser.updated",
-                  subscriptionId: subId,
-                  sequence: 1,
-                  state: st,
-                  cause: "navigation",
-                  navigation: {
-                    url: currentUrl,
-                    title: "AReaL Local Fixture",
-                    canGoBack: false,
-                    canGoForward: false,
-                    inspecting: false,
-                  },
-                });
-                vp?.frame(pixelPng);
-              }, 0);
-              return {
-                subscriptionId: subId,
-                sequence: 0,
-                state: st,
-                pages: [page],
-                stream: {
-                  streamId: "stream-visual",
-                  codec: params.codec ?? "hybrid",
-                  maxBytes: params.codec === "hybrid" ? 8388608 : 524288,
-                  maxFps: params.maxFps ?? 60,
-                },
-              } as T;
-            }
-            if (method === "browser.page.command" && params.op === "navigate") {
-              currentUrl = typeof params.url === "string" ? params.url : currentUrl;
-              revision += 1;
-            }
-            return {
-              commandId,
-              method,
-              op: params.op,
-              state: { fence, revision: Math.max(1, revision), owner: "human", phase: "ready", cleanupConfirmed: false },
-              submissionUnknown: false,
-              admissionState: "accepted",
-            } as T;
-          };
-          vp = new Viewport(
-            target,
-            rpc,
-            async () =>
-              JSON.stringify({
-                v: 1,
-                codec: "png",
-                streamId: "stream-visual",
-                subscriptionId: "sub-visual",
-                seq: ++seq,
-                ptsMs: Date.now(),
-                width: 1,
-                height: 1,
-                payloadBytes: pixelPng.length,
-                viewport: { width: 800, height: 600, scale: 2 },
-                fence,
-              }),
-            undefined,
-            true,
-            true,
-          );
-          map.set(key, vp);
-        }
-        return vp;
-      };
-    })(),
     close: () => {},
   };
 }

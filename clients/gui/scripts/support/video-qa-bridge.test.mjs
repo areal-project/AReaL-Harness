@@ -472,6 +472,15 @@ test("Codex isolation, extraction and successful inspection gate each attachment
   }
 });
 
+test("GUI video analysis references match the shared QA templates", () => {
+  for (const file of ["video-analysis.prompt.md", "video-analysis.schema.json"]) {
+    assert.deepEqual(
+      readFileSync(new URL("../../design-system/templates/" + file, import.meta.url)),
+      readFileSync(new URL("../../../../scripts/support/" + file, import.meta.url)),
+    );
+  }
+});
+
 test("CLI offline exits zero, strict fails and unsupported reasoning exits 2", (t) => {
   const { root } = fixture(t);
   for (const [i, args] of [[], ["--strict-backend"], ["--effort", "ultra"]].entries()) {

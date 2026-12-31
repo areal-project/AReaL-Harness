@@ -5,7 +5,10 @@ import {
   Activity,
   Anchor,
   AppWindow,
+  Beaker,
   Camera,
+  ChevronDown,
+  ChevronRight,
   Cpu,
   Database,
   Gauge,
@@ -17,18 +20,23 @@ import {
   Sun,
   Terminal,
 } from "nsh-icon-lucide";
-import { keymap, Scroll, Text, View, cleanup, colorScheme, computed, signal } from "nsh";
+import { keymap, Scroll, Text, View, cleanup, colorScheme, computed, effect, signal, untracked } from "nsh";
+import type { ManagedSlotContext } from "../../shared/slotContext";
+import type { ResolvedSettingsSectionSlot } from "../../shared/slotRegistry";
 import { TitleBar } from "nsh/base";
 import { Window, windowState } from "nsh/desktop";
 import { Button } from "nsh-longbridge";
 import {
   SettingsNotice,
+  SettingsSearchInput,
   type SettingsLocale,
 } from "../../components/settings-kit";
+import { AnimatedNavIcon, type NavIconMotion } from "../../ui-kit/AnimatedNavIcon";
 import {
   EDGE_FADE,
   SETTINGS_CONTENT_MAX_WIDTH,
   SETTINGS_NAV_WIDTH,
+  SETTINGS_SECTION_TOP_GAP,
   SIDEBAR_BACKDROP,
   TITLE_BAR_HEIGHT,
   WINDOW_BACKDROP,
@@ -40,10 +48,11 @@ import { layerStack } from "../../ui-kit/layerStack";
 import { materialPalette } from "../../ui-kit/material";
 import { hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import type { ShellHostAdapter } from "../chat/types";
-import type { ScopedAppearancePreference } from "../surfaces/ManageWindow";
+import type { ScopedAppearancePreference } from "./settingsController";
 import type { SettingsContext, SettingsStorage, SettingsTransport } from "./controls";
 import {
   NATIVE_SETTINGS_PAGE_IDS,
+  SECONDARY_SETTINGS_PAGE_IDS,
   SETTINGS_NAV_GROUPS,
   settingsCopy,
   olderHostMessage,
@@ -92,6 +101,82 @@ export const NATIVE_SETTINGS_WINDOW_MIN_SIZE = { width: 780, height: 560 } as co
 const NAV_RAIL_WIDTH = SETTINGS_NAV_WIDTH;
 const READING_MAX_WIDTH = SETTINGS_CONTENT_MAX_WIDTH;
 const SUBTITLE_PAGES = new Set<SettingsPageId>(["browser", "worktree", "hooks", "mobile"]);
+const SECONDARY_SETTINGS_PAGE_SET = new Set<SettingsPageId>(SECONDARY_SETTINGS_PAGE_IDS);
+
+function navIconMotionFor(navId: string): NavIconMotion {
+  switch (navId) {
+    case "general":
+      return "spin";
+    case "appearance":
+    case "plugins":
+    case "hooks":
+    case "snapshots":
+      return "tilt";
+    case "usage":
+    case "models":
+    case "diagnostics":
+      return "pop";
+    default:
+      return "nudge";
+  }
+}
+
+function SidebarNavItemButton(props: {
+  navId: string;
+  iconGlyph: string;
+  label: string;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const hovered = signal(false);
+  const scheme = () => colorScheme();
+  const navPalette = () => materialPalette(scheme(), windowState()?.focused ?? true);
+
+  return (
+    <Button
+      testID={`settings.nav.${props.navId}`}
+      variant="ghost"
+      size="sm"
+      selected={props.selected}
+      accessibilityLabel={props.label}
+      accessibilityState={{ selected: props.selected }}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      onPress={props.onSelect}
+      style={{
+        justifyContent: "flex-start",
+        height: 31,
+        width: "100%",
+        borderRadius: tokens.radius.sm,
+        borderCurve: "continuous",
+        backgroundColor: props.selected ? navSelectedFill(scheme()) : "transparent",
+      }}
+    >
+      <View class="flex-1 flex-row items-center gap-2 min-w-0">
+        <AnimatedNavIcon
+          testID={`settings.nav.icon.${props.navId}`}
+          icon={props.iconGlyph}
+          size={15}
+          motion={navIconMotionFor(props.navId)}
+          hovered={hovered()}
+          class={iconClassFor(scheme(), props.selected || hovered() ? "default" : "muted")}
+        />
+        <Text
+          style={{
+            flex: 1,
+            fontSize: tokens.typography.body - 1,
+            fontWeight: props.selected ? "500" : "400",
+            color: props.selected ? navPalette().text : navPalette().mutedInk,
+            numberOfLines: 1,
+            textOverflow: "ellipsis",
+          }}
+        >
+          {props.label}
+        </Text>
+      </View>
+    </Button>
+  );
+}
 
 /** 14 个设置页侧栏语义图标（严格对齐 Electron ANCHORS 基准，两两互不重复）。 */
 export const SETTINGS_PAGE_ICONS: Readonly<
@@ -113,18 +198,40 @@ export const SETTINGS_PAGE_ICONS: Readonly<
   diagnostics: { name: "Activity", icon: Activity },
 };
 
+export type ActiveSettingsPageId = SettingsPageId | `plugin:${string}`;
+
+const PLUGIN_SETTINGS_ICONS: Readonly<Record<string, string>> = {
+  Activity,
+  Anchor,
+  AppWindow,
+  Beaker,
+  Camera,
+  Cpu,
+  Database,
+  Gauge,
+  GitFork,
+  Plug,
+  Server,
+  Settings,
+  Smartphone,
+  Sun,
+  Terminal,
+};
+
 export type NativeSettingsViewProps = {
   host: ShellHostAdapter & Partial<SettingsTransport>;
   snapshot: NativeSettingsSnapshot;
   appearance: ScopedAppearancePreference;
   locale?: SettingsLocale;
-  initialPage?: SettingsPageId;
+  initialPage?: ActiveSettingsPageId;
   readOnly?: boolean;
   storage?: SettingsStorage;
   native?: SettingsContext["native"];
   appUpdates?: AppUpdates;
   networkPolicy?: Record<string, unknown>;
   power?: Record<string, unknown>;
+  pluginSections?: readonly ResolvedSettingsSectionSlot[];
+  createSettingsSlotContext?: (section: ResolvedSettingsSectionSlot) => ManagedSlotContext;
   onAppearanceChange: (pref: ScopedAppearancePreference) => void;
   onLocaleChange?: (locale: SettingsLocale) => void;
   onPickFolder?: () => Promise<string | null>;
@@ -144,7 +251,9 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
       else close();
     }, { when: "always" });
   }
-  const activePage = signal<SettingsPageId>(props.initialPage ?? "general");
+  const activePage = signal<ActiveSettingsPageId>(props.initialPage ?? "general");
+  const navSearch = signal("");
+  const moreExpanded = signal(false);
   const locale = uiLocale;
   if (props.locale) locale.set(props.locale);
   const localAppearance = signal<ScopedAppearancePreference>(props.appearance);
@@ -155,18 +264,65 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
   );
 
   let disposed = false;
+  let activePluginSlotHandle: ManagedSlotContext | null = null;
+  let activePluginScopeKey = "";
+  const disposePluginSlotHandle = () => {
+    const prev = activePluginSlotHandle;
+    activePluginSlotHandle = null;
+    activePluginScopeKey = "";
+    prev?.dispose();
+  };
   cleanup(() => {
     disposed = true;
+    disposePluginSlotHandle();
+  });
+
+  const activePluginSection = () => {
+    const current = activePage();
+    if (!current.startsWith("plugin:")) return undefined;
+    return (props.pluginSections ?? []).find((s) => s.slotKey === current);
+  };
+
+  const activeTargetGeneration = () => {
+    const pid = props.snapshot.activeTarget?.projectId;
+    const projected = pid
+      ? (props.snapshot.projects.find((p) => p.projectId === pid)?.serviceGeneration ?? null)
+      : null;
+    if (!pid) return null;
+    if (props.host.liveServiceGeneration) {
+      return props.host.liveServiceGeneration(pid);
+    }
+    return projected;
+  };
+
+  const activePluginMountKey = computed(() => {
+    const section = activePluginSection();
+    if (!section) return "";
+    const pid = props.snapshot.activeTarget?.projectId ?? null;
+    const svcGen = activeTargetGeneration();
+    return JSON.stringify([section.slotKey, pid, svcGen]);
+  });
+
+  effect(() => {
+    const nextKey = activePluginMountKey();
+    if (!nextKey || activePluginScopeKey !== nextKey) {
+      disposePluginSlotHandle();
+    }
   });
 
   const hasAuthority = computed(() => Boolean(props.host.authority?.()));
-  const caps = () =>
-    resolveNativeSettingsCapabilities({
+  const caps = () => {
+    const page = activePage();
+    const builtinPage: SettingsPageId = page.startsWith("plugin:")
+      ? "plugins"
+      : (page as SettingsPageId);
+    return resolveNativeSettingsCapabilities({
       capabilities: props.host.authority?.()?.capabilities,
-      page: activePage(),
+      page: builtinPage,
       readOnly: props.readOnly,
       hasSetProjectlessDirectory: Boolean(props.host.setProjectlessDirectory),
     });
+  };
 
   const copy = () => settingsCopy(locale());
   const palette = () => surfacePalette(colorScheme());
@@ -223,6 +379,17 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
       reconcileBanner.set(null);
       activePage.set(id);
     }
+  };
+
+  const selectAnyPage = (id: ActiveSettingsPageId) => {
+    if (id.startsWith("plugin:")) {
+      if ((props.pluginSections ?? []).some((s) => s.slotKey === id)) {
+        reconcileBanner.set(null);
+        activePage.set(id);
+      }
+      return;
+    }
+    selectPage(id as SettingsPageId);
   };
 
   const sharedCtx: SharedSettingsPageContext = {
@@ -286,92 +453,182 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
             flexShrink: 0,
           }}
         />
-        <View
-          style={{
-            flex: 1,
-            minHeight: 0,
-            paddingTop: 4,
-            paddingBottom: tokens.spacing.md,
-            paddingLeft: tokens.spacing.sm,
-            paddingRight: tokens.spacing.sm,
-            gap: tokens.spacing.sm,
-          }}
-        >
-          <Text testID="settings.shell.nav.title" role="header" style={{ fontSize: tokens.typography.title, fontWeight: "600", color: navPalette().text, paddingLeft: tokens.spacing.sm, paddingBottom: tokens.spacing.xs }}>
+        <View class="flex-1 min-h-0 pt-1 pb-3 px-2 gap-2">
+          <Text
+            testID="settings.shell.nav.title"
+            role="header"
+            style={{
+              fontSize: tokens.typography.meta,
+              fontWeight: "600",
+              color: navPalette().muted,
+              paddingLeft: tokens.spacing.sm,
+            }}
+          >
             {locale() === "zh-CN" ? "设置" : "Settings"}
           </Text>
+          <SettingsSearchInput
+            testID="settings.nav.search"
+            size="sm"
+            accessibilityLabel={copy().searchPlaceholder}
+            placeholder={copy().searchPlaceholder}
+            value={navSearch()}
+            onChange={(e) => navSearch.set(e.value)}
+          />
           <Scroll style={{ flex: 1 }} fadingEdgeLength={EDGE_FADE}>
-            <View style={{ gap: tokens.spacing.md }}>
-              {() =>
-                SETTINGS_NAV_GROUPS.map((group) => (
-                  <View testID={`settings.nav.group.${group.id}`} style={{ gap: 2 }}>
-                    <Text
-                      style={{
-                        fontSize: tokens.typography.micro,
-                        fontWeight: "400",
-                        color: navPalette().muted,
-                        paddingLeft: tokens.spacing.sm,
-                        paddingBottom: 2,
-                      }}
-                    >
-                      {copy().navGroups[group.id]}
-                    </Text>
-                    {group.pages.map((pageId) => {
-                      const selected = activePage() === pageId || (activePage() === "diagnostics" && pageId === "general");
-                      const iconEntry = SETTINGS_PAGE_ICONS[pageId];
-                      return (
-                        <Button
-                          testID={`settings.nav.${pageId}`}
-                          variant="ghost"
-                          size="sm"
-                          selected={selected}
-                          accessibilityLabel={copy().nav[pageId]}
-                          accessibilityState={{ selected }}
-                          onPress={() => selectPage(pageId)}
+            <View class="gap-3">
+              {() => {
+                const query = navSearch().trim().toLowerCase();
+                const enCopy = settingsCopy("en");
+                const zhCopy = settingsCopy("zh-CN");
+                const matchesPage = (pageId: SettingsPageId) => {
+                  if (!query) return true;
+                  return [
+                    pageId,
+                    enCopy.nav[pageId],
+                    zhCopy.nav[pageId],
+                    enCopy.subtitles[pageId],
+                    zhCopy.subtitles[pageId],
+                  ].some((text) => text.toLowerCase().includes(query));
+                };
+                const matchesPlugin = (section: ResolvedSettingsSectionSlot) => {
+                  if (!query) return true;
+                  return [
+                    section.slotKey,
+                    section.label(),
+                    section.subtitle() ?? "",
+                  ].some((text) => text.toLowerCase().includes(query));
+                };
+
+                const pluginList = props.pluginSections ?? [];
+                const navGroups = pluginList.some((s) => s.group === "system")
+                  ? [...SETTINGS_NAV_GROUPS, { id: "system" as const, pages: [] as const }]
+                  : SETTINGS_NAV_GROUPS;
+
+                const secondaryPages = NATIVE_SETTINGS_PAGE_IDS.filter((p) =>
+                  SECONDARY_SETTINGS_PAGE_SET.has(p),
+                );
+                const matchingSecondary = secondaryPages.filter(matchesPage);
+                const activeIsSecondary =
+                  !activePage().startsWith("plugin:") &&
+                  SECONDARY_SETTINGS_PAGE_SET.has(activePage() as SettingsPageId) &&
+                  secondaryPages.includes(activePage() as SettingsPageId);
+                const showMore =
+                  moreExpanded() ||
+                  activeIsSecondary ||
+                  (query.length > 0 && matchingSecondary.length > 0);
+
+                const primarySections = navGroups
+                  .map((group) => {
+                    const visiblePages = group.pages.filter(
+                      (p) => !SECONDARY_SETTINGS_PAGE_SET.has(p) && matchesPage(p),
+                    );
+                    const visiblePlugins = pluginList.filter(
+                      (s) => s.group === group.id && matchesPlugin(s),
+                    );
+                    if (visiblePages.length === 0 && visiblePlugins.length === 0) return null;
+                    return (
+                      <View testID={`settings.nav.group.${group.id}`} class="gap-0.5">
+                        <Text
                           style={{
-                            justifyContent: "flex-start",
-                            height: 32,
-                            width: "100%",
-                            borderRadius: tokens.radius.sm,
-                            borderCurve: "continuous",
-                            backgroundColor: selected
-                              ? navSelectedFill(colorScheme())
-                              : "transparent",
+                            fontSize: tokens.typography.micro,
+                            fontWeight: "500",
+                            color: navPalette().muted,
+                            paddingLeft: tokens.spacing.sm,
+                            paddingBottom: 2,
                           }}
                         >
-                          <View
-                            style={{
-                              flex: 1,
-                              flexDirection: "row",
-                              alignItems: "center",
-                              gap: tokens.spacing.sm,
-                              minWidth: 0,
-                            }}
-                          >
-                            <Icon
-                              icon={iconEntry.icon}
-                              size={15}
-                              class={iconClassFor(colorScheme(), selected ? "default" : "muted")}
+                          {copy().navGroups[group.id]}
+                        </Text>
+                        {visiblePages.map((pageId) => {
+                          const selected = activePage() === pageId;
+                          const iconEntry = SETTINGS_PAGE_ICONS[pageId];
+                          return (
+                            <SidebarNavItemButton
+                              navId={pageId}
+                              iconGlyph={iconEntry.icon}
+                              label={copy().nav[pageId]}
+                              selected={selected}
+                              onSelect={() => selectPage(pageId)}
                             />
-                            <Text
-                              style={{
-                                flex: 1,
-                                fontSize: tokens.typography.body - 1,
-                                fontWeight: selected ? "500" : "400",
-                                color: selected ? navPalette().text : navPalette().mutedInk,
-                                numberOfLines: 1,
-                                textOverflow: "ellipsis",
-                              }}
-                            >
-                              {copy().nav[pageId]}
+                          );
+                        })}
+                        {visiblePlugins.map((section) => {
+                          const selected = activePage() === section.slotKey;
+                          const iconGlyph =
+                            (section.iconName && PLUGIN_SETTINGS_ICONS[section.iconName]) || Plug;
+                          return (
+                            <SidebarNavItemButton
+                              navId={section.slotKey}
+                              iconGlyph={iconGlyph}
+                              label={section.label()}
+                              selected={selected}
+                              onSelect={() => selectAnyPage(section.slotKey)}
+                            />
+                          );
+                        })}
+                      </View>
+                    );
+                  })
+                  .filter(Boolean);
+
+                const hasAnyMatch = primarySections.length > 0 || matchingSecondary.length > 0;
+                if (!hasAnyMatch) {
+                  return (
+                    <Text
+                      testID="settings.nav.empty"
+                      class="text-xs text-muted-foreground px-2 py-2"
+                    >
+                      {locale() === "zh-CN" ? "无匹配设置项" : "No matching settings"}
+                    </Text>
+                  );
+                }
+
+                return (
+                  <View class="gap-3">
+                    {primarySections}
+                    {matchingSecondary.length > 0 ? (
+                      <View testID="settings.nav.moreGroup" class="gap-0.5">
+                        <Button
+                          testID="settings.nav.more"
+                          variant="ghost"
+                          size="sm"
+                          expandable
+                          expanded={showMore}
+                          accessibilityLabel={locale() === "zh-CN" ? "更多" : "More"}
+                          onPress={() => moreExpanded.set(!moreExpanded())}
+                          class="w-full justify-start px-2"
+                        >
+                          <View class="flex-row items-center gap-1.5">
+                            <Icon
+                              icon={showMore ? ChevronDown : ChevronRight}
+                              size={13}
+                              class={iconClassFor(colorScheme(), "muted")}
+                            />
+                            <Text class="text-xs font-medium text-muted-foreground">
+                              {locale() === "zh-CN" ? "更多" : "More"}
                             </Text>
                           </View>
                         </Button>
-                      );
-                    })}
+                        {showMore
+                          ? matchingSecondary.map((pageId) => {
+                              const selected = activePage() === pageId;
+                              const iconEntry = SETTINGS_PAGE_ICONS[pageId];
+                              return (
+                                <SidebarNavItemButton
+                                  navId={pageId}
+                                  iconGlyph={iconEntry.icon}
+                                  label={copy().nav[pageId]}
+                                  selected={selected}
+                                  onSelect={() => selectPage(pageId)}
+                                />
+                              );
+                            })
+                          : null}
+                      </View>
+                    ) : null}
                   </View>
-                ))
-              }
+                );
+              }}
             </View>
           </Scroll>
         </View>
@@ -389,53 +646,76 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
           }}
         />
         <Scroll testID="settings.shell.body.scroll" style={{ flex: 1 }} fadingEdgeLength={{ ...EDGE_FADE, end: tokens.spacing.xl }}>
-          <View
-            style={{
-              paddingTop: tokens.spacing.md,
-              paddingBottom: tokens.spacing.xl + tokens.spacing.lg,
-              paddingLeft: tokens.spacing.xl,
-              paddingRight: tokens.spacing.xl,
-              alignItems: "center",
-            }}
-          >
+          <View class="pt-3 pb-10 px-6 items-center">
             <View
               style={{
                 width: "100%",
                 maxWidth: READING_MAX_WIDTH,
-                gap: tokens.spacing.xl,
+                gap: tokens.spacing.md,
               }}
             >
-              <View testID="settings.shell.header" style={{ gap: tokens.spacing.xs }}>
-                <Text
-                  role="header"
-                  style={{
-                    fontSize: tokens.typography.title + 2,
-                    fontWeight: "600",
-                    color: palette().text,
-                  }}
-                >
-                  {copy().nav[activePage()]}
-                </Text>
-                {() => SUBTITLE_PAGES.has(activePage()) ? (
-                <Text
-                  style={{
-                    fontSize: tokens.typography.meta + 1,
-                    color: palette().muted,
-                    lineHeight: 19,
-                  }}
-                >
-                  {copy().subtitles[activePage()]}
-                </Text>
-                ) : null}
+              <View testID="settings.shell.header" class="gap-1">
+                <View class="flex-row items-center gap-1.5">
+                  <Text
+                    style={{
+                      fontSize: 13.5,
+                      fontWeight: "400",
+                      color: palette().muted,
+                    }}
+                  >
+                    {locale() === "zh-CN" ? "设置" : "Settings"}
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 13.5,
+                      color: palette().faint,
+                    }}
+                  >
+                    {"/"}
+                  </Text>
+                  <Text
+                    testID="settings.shell.breadcrumb.page"
+                    role="header"
+                    style={{
+                      fontSize: 13.5,
+                      fontWeight: "600",
+                      color: palette().text,
+                    }}
+                  >
+                    {() => {
+                      const plugin = activePluginSection();
+                      return plugin ? plugin.label() : copy().nav[activePage() as SettingsPageId];
+                    }}
+                  </Text>
+                </View>
+                {() => {
+                  const plugin = activePluginSection();
+                  const subtitle = plugin
+                    ? plugin.subtitle()
+                    : SUBTITLE_PAGES.has(activePage() as SettingsPageId)
+                      ? copy().subtitles[activePage() as SettingsPageId]
+                      : undefined;
+                  return subtitle ? (
+                    <Text
+                      style={{
+                        fontSize: tokens.typography.meta,
+                        color: palette().muted,
+                        lineHeight: 18,
+                      }}
+                    >
+                      {subtitle}
+                    </Text>
+                  ) : null;
+                }}
               </View>
 
-              <View style={{ gap: tokens.spacing.lg }}>
+              <View style={{ gap: SETTINGS_SECTION_TOP_GAP }}>
                 {() =>
                   caps().olderHost ? (
                     <SettingsNotice testID="settings.olderHost" tone="info" message={olderHostMessage(locale(), props.onRestartHostWhenIdle ? undefined :
                         props.host.authority?.()?.capabilities.restartGuidance)}
                       action={props.onRestartHostWhenIdle ? (
-                        <Button size="xs" variant="outline" onPress={props.onRestartHostWhenIdle}>
+                        <Button size="sm" variant="outline" onPress={props.onRestartHostWhenIdle}>
                           {tr("Restart Host if idle")}
                         </Button>
                       ) : undefined}
@@ -450,6 +730,27 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
                   ) : null
                 }
                 {() => {
+                  const nextKey = activePluginMountKey();
+                  if (nextKey) {
+                    return untracked(() => {
+                      const plugin = activePluginSection();
+                      if (!plugin) return null;
+                      if (
+                        activePluginScopeKey !== nextKey ||
+                        !activePluginSlotHandle ||
+                        activePluginSlotHandle.isDisposed()
+                      ) {
+                        disposePluginSlotHandle();
+                        activePluginScopeKey = nextKey;
+                        activePluginSlotHandle = props.createSettingsSlotContext
+                          ? props.createSettingsSlotContext(plugin)
+                          : null;
+                      }
+                      return activePluginSlotHandle
+                        ? plugin.render(activePluginSlotHandle.context)
+                        : null;
+                    });
+                  }
                   const page = activePage();
                   if (page === "general") {
                     return (
@@ -618,6 +919,8 @@ export function NativeSettingsWindow(props: NativeSettingsWindowProps) {
         appUpdates={props.appUpdates}
         networkPolicy={props.networkPolicy}
         power={props.power}
+        pluginSections={props.pluginSections}
+        createSettingsSlotContext={props.createSettingsSlotContext}
         onAppearanceChange={props.onAppearanceChange}
         onLocaleChange={props.onLocaleChange}
         onPickFolder={props.onPickFolder}

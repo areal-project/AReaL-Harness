@@ -40,6 +40,7 @@ let release: (() => void) | undefined;
 let hold = false;
 let releaseInspect: (() => void) | undefined;
 let mismatch = false;
+let failContextOnce = false;
 fixture.host.workbenchRead = async <T,>(method: WorkbenchReadMethod, params?: Record<string, unknown>) => {
   const response = await read<T>(method, params);
   const operation = (params?.request as { operation?: string })?.operation;
@@ -51,6 +52,10 @@ fixture.host.workbenchRead = async <T,>(method: WorkbenchReadMethod, params?: Re
     if (hold) {
       hold = false;
       await new Promise<void>(resolve => { release = resolve; });
+    }
+    if (failContextOnce) {
+      failContextOnce = false;
+      throw Error("Context changed");
     }
     if (mismatch) return { threadId: "wrong-thread" } as T;
   }
@@ -81,6 +86,7 @@ mount(() => {
           <Button testID="hold" onPress={() => { hold = true; }}>Hold</Button>
           <Button testID="release" onPress={() => release?.()}>Release</Button>
           <Button testID="wrong" onPress={() => { uiLocale.set("zh-CN"); mismatch = true; }}>Wrong</Button>
+          <Button testID="failOnce" onPress={() => { failContextOnce = true; }}>FailOnce</Button>
           <Button testID="unlimited" onPress={() => fixture.setUsageMode("unlimited")}>Unlimited</Button>
           <Button testID="finish" onPress={() => fixture.patch({
             turns: [{ id: "turn-c-running", head: { id: "turn-c-running", status: "completed" }, items: [] }],

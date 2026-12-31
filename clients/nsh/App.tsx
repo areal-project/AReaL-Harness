@@ -3,7 +3,7 @@ import { Application, Window } from "nsh/desktop";
 import { SessionBridge } from "areal-nsh-native";
 import { WINDOW_BACKDROP } from "./ui-kit/design";
 import { MermaidProvider } from "./features/chat/MermaidProvider";
-import { AppShell } from "./app-shell/AppShell";
+import { DesktopShell } from "./app-shell/DesktopShell";
 import { createHostNoticeGate } from "./app-shell/notifications";
 import { RepairModeView } from "./app-shell/RepairModeView";
 import { createAppQuitCoordinator } from "./app-shell/quitCoordinator";
@@ -27,14 +27,18 @@ function App() {
     }
     let handleHostNotice: ((notice: string | HostNotice) => void) | undefined;
     const fallbackNoticeGate = createHostNoticeGate();
+    const expectedHostId = process.env.AREAL_EXPECTED_HOST_ID || undefined;
+    const useTicketFile = Boolean(process.env.AREAL_NSH_TICKET_FILE);
     const adapter = createOrdinaryHostWsAdapter(
       async () => {
-        if (process.env.AREAL_NSH_TICKET_FILE)
+        if (useTicketFile)
           return JSON.parse(new SessionBridge().readLocalHostTicket());
         return JSON.parse(await SessionBridge.connectHost());
       },
       undefined,
       {
+        expectedHostId,
+        requireNativeParent: Boolean(expectedHostId && !useTicketFile),
         onNotice(notice) {
           if (handleHostNotice) {
             handleHostNotice(notice);
@@ -59,13 +63,10 @@ function App() {
         },
       },
     );
-    const managePresentation =
-      process.env.AREAL_NSH_MANAGE_PRESENTATION === "child_window" ? "child_window" : "main_slot";
     return (
-      <AppShell
+      <DesktopShell
         adapter={adapter}
         demo={false}
-        managePresentation={managePresentation}
         registerNoticeHandler={(handler) => {
           handleHostNotice = handler;
         }}

@@ -1,20 +1,35 @@
-import { Scroll, Text, View, colorScheme, signal } from "nsh";
+import { Scroll, Text, View, colorScheme, computed, signal } from "nsh";
 import { Tab, Tabs, DiffView, Button } from "nsh/base";
-import { Input, Checkbox } from "nsh-longbridge";
+import { Icon } from "nsh-icon";
+import {
+    Ellipsis,
+    FileDiff,
+    MessageSquare,
+    Play,
+    Plus,
+    SlidersHorizontal,
+    Square,
+    UserMinus,
+} from "nsh-icon-lucide";
+import {
+    Button as LongbridgeButton,
+    Checkbox,
+    DropdownMenu,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    Input,
+} from "nsh-longbridge";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
+import { iconClassFor } from "../../ui-kit/design";
 import { SurfaceButton } from "../../ui-kit/SurfacePrimitives";
 import { tr } from "../../shared/i18n";
 import { destination } from "../../../client-ts/src/swarm/index.ts";
-import type { SwarmMember, SwarmModel } from "../../../client-ts/generated/host-protocol.ts";
+import type { SwarmMember, SwarmModel, SwarmSnapshot } from "../../../client-ts/generated/host-protocol.ts";
+import { Graph } from "./Graph";
 import type { DesktopSwarm } from "./desktop";
 
 const palette = () => surfacePalette(colorScheme());
 const meta = () => ({ fontSize: tokens.typography.meta, color: palette().muted });
-const title = () => ({
-    fontSize: tokens.typography.body,
-    fontWeight: "600" as const,
-    color: palette().text,
-});
 const INTERNAL_PROVIDER_ID_RE =
     /^(?:app_[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24,})$/i;
 
@@ -44,7 +59,7 @@ export function formatMemberModelSummary(effective?: SwarmModel, desired?: Swarm
     return "";
 }
 
-const tabs = ["Overview", "Board", "Members"] as const;
+const tabs = ["Overview", "Board", "Members", "Graph"] as const;
 
 function Action(props: Parameters<typeof SurfaceButton>[0]) {
     return <SurfaceButton variant="ghost" compact {...props} />;
@@ -56,30 +71,87 @@ function Attention(props: { count: number }) {
             testID={props.count ? "swarm.needsUser" : "swarm.quiet"}
             style={{ ...meta(), color: props.count ? palette().warningText : palette().muted }}
         >
-            {props.count ? tr("Needs you · {0}", props.count) : tr("No open asks")}
+            {props.count ? tr("Needs you · {0}", props.count) : tr("All caught up")}
         </Text>
     );
 }
 
-export function Strip(props: { swarm: DesktopSwarm; expand: () => void }) {
-    const s = props.swarm;
+function memberNeedsAttention(m: SwarmMember): boolean {
+    return (
+        m.state === "blocked" ||
+        m.blockedReason === "needs_user" ||
+        m.blockedReason === "permission_pending"
+    );
+}
+
+export function memberStateLabel(m: SwarmMember): string {
+    if (m.state === "working") return tr("Working");
+    if (m.state === "starting") return tr("Starting");
+    if (m.state === "retired") return tr("Done");
+    if (memberNeedsAttention(m)) {
+        if (
+            !m.blockedReason ||
+            m.blockedReason === "needs_user" ||
+            m.blockedReason === "permission_pending"
+        ) {
+            return tr("Needs input");
+        }
+        return tr("Paused");
+    }
+    return tr("Ready");
+}
+
+function swarmAttentionCount(snap: SwarmSnapshot): number {
+    return (
+        snap.openAsks.length ||
+        snap.members.filter((m) => memberNeedsAttention(m)).length
+    );
+}
+
+function swarmActiveCount(snap: SwarmSnapshot): number {
+    return snap.members.filter((m) => m.state === "working" || m.state === "starting").length;
+}
+
+function swarmStatusDotClass(snap: SwarmSnapshot): string {
+    if (snap.status === "open" && swarmAttentionCount(snap) > 0) {
+        return "w-1.5 h-1.5 rounded-full bg-warning shrink-0";
+    }
+    if (snap.status === "open" && swarmActiveCount(snap) > 0) {
+        return "w-1.5 h-1.5 rounded-full bg-foreground shrink-0";
+    }
+    return "w-1.5 h-1.5 rounded-full bg-muted-foreground shrink-0";
+}
+
+function swarmStatusSummary(snap: SwarmSnapshot): string {
+    if (snap.status === "closing") return tr("Closing");
+    if (snap.status === "closed") return tr("Done");
+    if (swarmAttentionCount(snap) > 0) return tr("Needs input");
+    const active = swarmActiveCount(snap);
+    if (active > 0) return tr("{0} running", active);
+    return tr("Ready");
+}
+
+export function EntryPill(props: { swarm: DesktopSwarm; expand: () => void }) {
     return () => {
-        const snap = s.current();
+        const snap = props.swarm.current();
         if (!snap) return null;
+        const attention = snap.status === "open" ? swarmAttentionCount(snap) : 0;
+        const status = `Swarm · ${swarmStatusSummary(snap)}`;
         return (
             <Button
-                testID="swarm.strip"
-                accessibilityLabel={tr("Expand Swarm")}
+                testID="swarm.entry"
                 onPress={props.expand}
-                class="flex-row items-center h-[34px] px-3 gap-2 rounded-(--radius-sm) bg-surface hover:bg-muted focus-visible:border-foreground focus-visible:border"
+                accessibilityLabel={attention > 0 ? `${status} · ${attention}` : status}
+                class="absolute right-5 top-3 flex-row items-center gap-1.5 px-3 h-7 rounded-full bg-surface border border-border hover:bg-muted focus-visible:border-foreground"
             >
-                <Text style={title()}>Swarm</Text>
-                <Text style={{ ...meta(), flex: 1 }}>
-                    {tr("{0} members", snap.members.filter((m) => m.state !== "retired").length)} ·{" "}
-                    {tr(snap.status)}
-                </Text>
-                <Attention count={snap.openAsks.length} />
-                <Text style={meta()}>›</Text>
+                <View class={swarmStatusDotClass(snap)} />
+                <Text class="text-xs font-medium text-foreground">{status}</Text>
+                {attention > 0 ? (
+                    <Text testID="swarm.entry.attention" class="text-[11px] font-medium text-warning">
+                        {String(attention)}
+                    </Text>
+                ) : null}
+                <Text class="text-xs text-muted-foreground">›</Text>
             </Button>
         );
     };
@@ -237,14 +309,51 @@ function Overview(props: { swarm: DesktopSwarm }) {
     );
 }
 
+function BoardPost(props: { swarm: DesktopSwarm }) {
+    const s = props.swarm;
+    const text = signal(""), topic = signal(s.state().board?.topic ?? "");
+    const post = () => {
+        const body = text().trim(), channel = topic().trim();
+        if (!body || !s.canWrite() || !s.api()?.allows("swarm.board.post")) return;
+        const names = new Set(s.current()?.members.filter(m => m.state !== "retired").map(m => m.memberId));
+        const mentions = [...new Set(Array.from(body.matchAll(/(?:^|[\s(,，])@([\p{L}\p{N}_-]+)/gu), match => match[1])
+            .filter(name => names.has(name)))];
+        const owner = s.session();
+        void s.run(async () => {
+            await s.api()!.call("swarm.board.post", {
+                swarmId: owner.swarmId, text: body,
+                ...(channel && { topic: channel }), ...(mentions.length && { mentions }),
+            });
+            if (owner !== s.session()) return;
+            if (text().trim() === body) text.set("");
+            if (s.state().board?.topic && s.state().board?.topic !== (channel || "main"))
+                await owner.board(channel || "main");
+        });
+    };
+    return (
+        <View class="gap-1.5 py-2 border-b border-border">
+            <Input testID="swarm.post.text" value={text()} placeholder={tr("Post to board…")}
+                accessibilityLabel={tr("Post to board…")} onChange={e => text.set(e.value)} />
+            <View class="flex-row items-center gap-1.5">
+                <Input class="flex-1" value={topic()} placeholder={tr("Post topic")}
+                    accessibilityLabel={tr("Post topic")} onChange={e => topic.set(e.value)} />
+                <Text class="text-[11px] text-muted-foreground">@member</Text>
+                <Action testID="swarm.post" label={tr("Post")} onPress={post} disabled={!s.canWrite() || !text().trim()} />
+            </View>
+        </View>
+    );
+}
+
 function Board(props: { swarm: DesktopSwarm }) {
     const s = props.swarm;
     const board = () => s.state().board;
     const topic = signal(board()?.topic ?? "");
+    const canPost = computed(() => s.current()?.status === "open" && s.api()?.allows("swarm.board.post"));
     const load = (more = false) =>
         void s.board(more ? board()?.topic : topic().trim() || undefined, more);
     return (
         <View testID="swarm.board" class="gap-2 pt-2">
+            {() => canPost() ? <BoardPost swarm={s} /> : null}
             <Asks swarm={s} />
             <View class="flex-row items-center gap-1.5">
                 <Input
@@ -286,13 +395,20 @@ function Board(props: { swarm: DesktopSwarm }) {
     );
 }
 
-function memberDotClass(state: SwarmMember["state"]): string {
-    if (state === "working") return "w-1.5 h-1.5 rounded-full bg-success shrink-0";
-    if (state === "blocked") return "w-1.5 h-1.5 rounded-full bg-warning shrink-0";
+function memberDotClass(m: SwarmMember): string {
+    if (memberNeedsAttention(m)) return "w-1.5 h-1.5 rounded-full bg-warning shrink-0";
+    if (m.state === "working" || m.state === "starting") {
+        return "w-1.5 h-1.5 rounded-full bg-foreground shrink-0";
+    }
     return "w-1.5 h-1.5 rounded-full bg-muted-foreground shrink-0";
 }
 
-function Member(props: { swarm: DesktopSwarm; member: () => SwarmMember }) {
+function memberStateTextClass(m: SwarmMember): string {
+    if (memberNeedsAttention(m)) return "text-[11px] font-medium text-warning shrink-0";
+    return "text-[11px] text-muted-foreground shrink-0";
+}
+
+function Member(props: { swarm: DesktopSwarm; member: () => SwarmMember; quick?: boolean }) {
     const s = props.swarm,
         m = props.member,
         id = m().memberId;
@@ -330,81 +446,174 @@ function Member(props: { swarm: DesktopSwarm; member: () => SwarmMember }) {
         return r && r.toLowerCase() !== id.toLowerCase() ? r : "";
     };
     const modelSummary = () => formatMemberModelSummary(m().effectiveModel, m().desiredModel);
+    const sublabel = () => {
+        const parts: string[] = [];
+        const summary = modelSummary();
+        if (summary) parts.push(summary);
+        if (m().target.readOnly) parts.push(tr("Read only"));
+        return parts.join(" · ");
+    };
     const hasControl = () =>
         Boolean(s.api()?.allows("swarm.member.control") && (m().target.bound || canRetire()));
+    const canDiff = () =>
+        Boolean(s.api()?.allows("swarm.member.diff") && destination(m()) && !s.busy());
+    const openChanges = () =>
+        void s.run(async () => {
+            await s.session().diff(id);
+            s.wide.set(true);
+        });
 
     return (
-        <View testID={"swarm.member." + id} class="gap-1.5 py-2.5 border-b border-border">
-            <View class="flex-row items-center gap-1.5">
-                <View class={memberDotClass(m().state)} />
-                <Text class="text-[13px] font-semibold text-foreground">{id}</Text>
-                {() => (roleLabel() ? <Text class="text-xs text-muted-foreground">· {roleLabel()}</Text> : null)}
-                <View class="flex-1" />
-                <Text class="text-[11px] text-muted-foreground">
-                    {tr(m().state)}
-                    {m().target.readOnly ? " · " + tr("Read only") : ""}
-                </Text>
-            </View>
-            {() => {
-                const summary = modelSummary();
-                const blocked = m().blockedReason;
-                if (!summary && !blocked) return null;
-                return (
-                    <View class="flex-row flex-wrap items-center gap-1.5">
-                        {summary ? <Text class="text-xs text-muted-foreground">{summary}</Text> : null}
-                        {blocked ? <Text class="text-xs text-warning">{blocked}</Text> : null}
-                    </View>
-                );
-            }}
-            <View class="flex-row flex-wrap items-center gap-1">
-                <Action
+        <View testID={"swarm.member." + id} class="gap-1">
+            <View
+                testID={"swarm.member.row." + id}
+                class="flex-row items-center min-h-[48px] rounded-(--radius-sm) px-2.5 py-1.5 gap-2 hover:bg-nav-hover"
+            >
+                <Button
                     testID={"swarm.open." + id}
-                    label={tr("Open chat")}
+                    accessibilityLabel={[id, roleLabel(), memberStateLabel(m())].filter(Boolean).join(" · ")}
                     disabled={!destination(m())}
                     onPress={() => void s.drill(m())}
-                />
-                <Action
-                    testID={"swarm.changes." + id}
-                    label={tr("Changes")}
-                    disabled={!s.api()?.allows("swarm.member.diff") || !destination(m()) || s.busy()}
-                    onPress={() =>
-                        void s.run(async () => {
-                            await s.session().diff(id);
-                            s.wide.set(true);
-                        })
+                    class="flex-1 min-w-0 flex-row items-center gap-2.5 py-0.5 rounded-(--radius-nav) focus-visible:border-foreground focus-visible:border"
+                >
+                    <View class={memberDotClass(m())} />
+                    <View class="flex-1 min-w-0 gap-0.5">
+                        <View class="flex-row items-center gap-1.5 min-w-0">
+                            <Text class="text-[13px] font-semibold text-foreground truncate">{id}</Text>
+                            {() =>
+                                roleLabel() ? (
+                                    <Text class="text-xs text-muted-foreground truncate">
+                                        · {roleLabel()}
+                                    </Text>
+                                ) : null
+                            }
+                        </View>
+                        {() => {
+                            const sub = sublabel();
+                            return sub ? (
+                                <Text class="text-xs text-muted-foreground truncate">{sub}</Text>
+                            ) : null;
+                        }}
+                    </View>
+                    <Text class={memberStateTextClass(m())}>{memberStateLabel(m())}</Text>
+                </Button>
+                <DropdownMenu
+                    placement="bottom"
+                    align="end"
+                    size="sm"
+                    contentClass="min-w-[164px]"
+                    trigger={
+                        <LongbridgeButton
+                            variant="ghost"
+                            size="xs"
+                            iconOnly
+                            testID={"swarm.menu." + id}
+                            accessibilityLabel={tr("More options") + " · " + id}
+                        >
+                            <Icon
+                                icon={Ellipsis}
+                                size={14}
+                                class={iconClassFor(colorScheme(), "muted")}
+                            />
+                        </LongbridgeButton>
                     }
-                />
-                {() =>
-                    hasControl() ? (
-                        <>
-                            {m().target.bound ? (
-                                <>
-                                    <Action
-                                        label={m().state === "working" ? tr("Interrupt") : tr("Wake")}
-                                        disabled={!s.canWrite()}
-                                        onPress={() => control(m().state === "working" ? "interrupt" : "wake")}
-                                    />
-                                    <Action
-                                        label={tr("Set model")}
-                                        disabled={!s.canWrite()}
-                                        onPress={toggleModel}
-                                    />
-                                </>
-                            ) : null}
-                            {canRetire() ? (
-                                <Action
-                                    label={tr("Retire")}
-                                    disabled={!s.canWrite()}
-                                    onPress={() => control("retire")}
+                >
+                    <DropdownMenuItem
+                        testID={"swarm.menu.open." + id}
+                        disabled={!destination(m())}
+                        onSelect={() => void s.drill(m())}
+                    >
+                        <Icon
+                            icon={MessageSquare}
+                            size={14}
+                            class={iconClassFor(colorScheme(), "default")}
+                        />
+                        {tr("Open chat")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                        testID={"swarm.changes." + id}
+                        disabled={!canDiff()}
+                        onSelect={openChanges}
+                    >
+                        <Icon
+                            icon={FileDiff}
+                            size={14}
+                            class={iconClassFor(colorScheme(), "default")}
+                        />
+                        {tr("Changes")}
+                    </DropdownMenuItem>
+                    {() =>
+                        hasControl() && m().target.bound ? (
+                            <DropdownMenuItem
+                                testID={"swarm.control." + id}
+                                disabled={!s.canWrite()}
+                                onSelect={() => control(m().state === "working" ? "interrupt" : "wake")}
+                            >
+                                <Icon
+                                    icon={m().state === "working" ? Square : Play}
+                                    size={13}
+                                    class={iconClassFor(colorScheme(), "default")}
                                 />
-                            ) : null}
-                        </>
-                    ) : null
-                }
+                                {m().state === "working" ? tr("Interrupt") : tr("Wake")}
+                            </DropdownMenuItem>
+                        ) : null
+                    }
+                    {() =>
+                        hasControl() && m().target.bound && !props.quick ? (
+                            <DropdownMenuItem
+                                testID={"swarm.setModel." + id}
+                                disabled={!s.canWrite()}
+                                onSelect={toggleModel}
+                            >
+                                <Icon
+                                    icon={SlidersHorizontal}
+                                    size={14}
+                                    class={iconClassFor(colorScheme(), "default")}
+                                />
+                                {tr("Set model")}
+                            </DropdownMenuItem>
+                        ) : null
+                    }
+                    {() =>
+                        hasControl() && !props.quick && canRetire() ? (
+                            <DropdownMenuSeparator />
+                        ) : null
+                    }
+                    {() =>
+                        hasControl() && !props.quick && canRetire() ? (
+                            <DropdownMenuItem
+                                variant="destructive"
+                                testID={"swarm.retire." + id}
+                                disabled={!s.canWrite()}
+                                onSelect={() => control("retire")}
+                            >
+                                <Icon icon={UserMinus} size={14} class="text-destructive" />
+                                {tr("Retire")}
+                            </DropdownMenuItem>
+                        ) : null
+                    }
+                </DropdownMenu>
             </View>
             {() =>
+                props.quick
+                    ? s.current()?.openAsks
+                          .filter(
+                              (ask) =>
+                                  (ask.source === "board_ask"
+                                      ? ask.targetMemberId
+                                      : ask.memberId) === id,
+                          )
+                          .map((ask) => (
+                              <Text class="text-xs text-warning px-2.5">{ask.summary}</Text>
+                          ))
+                    : null
+            }
+            {() =>
                 editing() && hasControl() && m().target.bound ? (
-                    <View class="gap-1.5 pt-1">
+                    <View
+                        testID={"swarm.modelEditor." + id}
+                        class="gap-1.5 mx-2.5 mb-1 p-2.5 rounded-(--radius-sm) border border-border bg-surface"
+                    >
                         <Input
                             value={provider()}
                             placeholder={tr("Provider ID")}
@@ -417,11 +626,16 @@ function Member(props: { swarm: DesktopSwarm; member: () => SwarmMember }) {
                             accessibilityLabel={tr("Model ID")}
                             onChange={(e) => model.set(e.value)}
                         />
-                        <Action
-                            label={tr("Save")}
-                            disabled={!s.canWrite() || !model().trim() || !provider().trim()}
-                            onPress={() => control("setModel")}
-                        />
+                        <View class="flex-row items-center gap-1.5 pt-0.5">
+                            <SurfaceButton
+                                variant="secondary"
+                                compact
+                                label={tr("Save")}
+                                disabled={!s.canWrite() || !model().trim() || !provider().trim()}
+                                onPress={() => control("setModel")}
+                            />
+                            <Action label={tr("Cancel")} onPress={() => editing.set(false)} />
+                        </View>
                     </View>
                 ) : null
             }
@@ -441,8 +655,11 @@ function Members(props: { swarm: DesktopSwarm }) {
     return (
         <View testID="swarm.members" class="gap-1.5 pt-2">
             {s.api()?.allows("swarm.member.spawn") ? (
-                <View class="flex-row items-center">
-                    <Action
+                <View class="flex-row items-center pb-1">
+                    <SurfaceButton
+                        testID="swarm.addMember"
+                        variant="secondary"
+                        icon={adding() ? undefined : Plus}
                         label={adding() ? tr("Cancel") : tr("Add member")}
                         disabled={!s.canWrite()}
                         onPress={() => adding.set(!adding())}
@@ -451,7 +668,7 @@ function Members(props: { swarm: DesktopSwarm }) {
             ) : null}
             {() =>
                 adding() ? (
-                    <View class="gap-1.5 pb-2 border-b border-border">
+                    <View class="gap-2 p-2.5 mb-1 rounded-(--radius-sm) border border-border bg-surface">
                         <Input
                             value={name()}
                             placeholder={tr("Name")}
@@ -473,27 +690,31 @@ function Members(props: { swarm: DesktopSwarm }) {
                         <Checkbox checked={readOnly()} onChange={(e) => readOnly.set(e.checked)}>
                             {tr("Read only")}
                         </Checkbox>
-                        <Action
-                            label={tr("Start member")}
-                            disabled={!s.canWrite() || !name().trim() || !role().trim() || !brief().trim()}
-                            onPress={() =>
-                                void s.run(async () => {
-                                    await s.api()!.call("swarm.member.spawn", {
-                                        swarmId: s.session().swarmId,
-                                        name: name().trim(),
-                                        role: role().trim(),
-                                        brief: brief().trim(),
-                                        readOnly: readOnly(),
-                                        workspaceMode: "inherit",
-                                        contextMode: "fresh",
-                                    });
-                                    adding.set(false);
-                                    name.set("");
-                                    role.set("");
-                                    brief.set("");
-                                })
-                            }
-                        />
+                        <View class="flex-row items-center gap-1.5">
+                            <SurfaceButton
+                                variant="secondary"
+                                compact
+                                label={tr("Start member")}
+                                disabled={!s.canWrite() || !name().trim() || !role().trim() || !brief().trim()}
+                                onPress={() =>
+                                    void s.run(async () => {
+                                        await s.api()!.call("swarm.member.spawn", {
+                                            swarmId: s.session().swarmId,
+                                            name: name().trim(),
+                                            role: role().trim(),
+                                            brief: brief().trim(),
+                                            readOnly: readOnly(),
+                                            workspaceMode: "inherit",
+                                            contextMode: "fresh",
+                                        });
+                                        adding.set(false);
+                                        name.set("");
+                                        role.set("");
+                                        brief.set("");
+                                    })
+                                }
+                            />
+                        </View>
                     </View>
                 ) : null
             }
@@ -502,10 +723,12 @@ function Members(props: { swarm: DesktopSwarm }) {
             </Each>
             {() =>
                 retired().length ? (
-                    <Action
-                        label={tr("Retired ({0})", retired().length)}
-                        onPress={() => showRetired.set(!showRetired())}
-                    />
+                    <View class="pt-1">
+                        <Action
+                            label={tr("Retired ({0})", retired().length)}
+                            onPress={() => showRetired.set(!showRetired())}
+                        />
+                    </View>
                 ) : null
             }
             <Each of={showRetired() ? retired() : []} key={(m) => m.memberId}>
@@ -560,17 +783,6 @@ export function Sidecar(props: { swarm: DesktopSwarm; collapse: () => void }) {
     const boardCount = () => s.current()?.boardSeq ?? 0;
     const activeMemberCount = () =>
         s.current()?.members.filter((m) => m.state !== "retired").length ?? 0;
-    const swarmLive = () => {
-        const snap = s.current();
-        if (!snap || snap.status !== "open") return false;
-        return snap.members.some((m) => m.state === "working");
-    };
-    const swarmStatusLabel = () => {
-        const snap = s.current();
-        if (!snap) return "";
-        if (snap.status === "open") return swarmLive() ? tr("Live") : tr("Waiting");
-        return tr(snap.status);
-    };
     const tabCount = (tab: (typeof tabs)[number]): number | undefined => {
         if (tab === "Board") return boardCount();
         if (tab === "Members") return activeMemberCount();
@@ -588,21 +800,22 @@ export function Sidecar(props: { swarm: DesktopSwarm; collapse: () => void }) {
                         </View>
                     );
                 }
+                const attention = snap.status === "open" && swarmAttentionCount(snap) > 0;
                 return (
                     <View class="flex-row items-center gap-2">
                         <Text class="flex-1 min-w-0 text-[13px] font-semibold text-foreground truncate">
                             {snap.title || "Swarm"}
                         </Text>
                         <View class="flex-row items-center gap-1.5 shrink-0">
-                            <View
+                            <View class={swarmStatusDotClass(snap)} />
+                            <Text
                                 class={
-                                    swarmLive()
-                                        ? "w-1.5 h-1.5 rounded-full bg-success"
-                                        : "w-1.5 h-1.5 rounded-full bg-muted-foreground"
+                                    attention
+                                        ? "text-[11px] font-medium text-warning"
+                                        : "text-[11px] font-medium text-muted-foreground"
                                 }
-                            />
-                            <Text class="text-[11px] font-medium text-muted-foreground">
-                                {swarmStatusLabel()}
+                            >
+                                {swarmStatusSummary(snap)}
                             </Text>
                         </View>
                         <Action testID="swarm.collapse" label={tr("Collapse")} onPress={props.collapse} />
@@ -670,10 +883,11 @@ export function Sidecar(props: { swarm: DesktopSwarm; collapse: () => void }) {
                                         accessibilityLabel={
                                             count() !== undefined ? `${tr(tab)} ${count()}` : tr(tab)
                                         }
-                                        class="flex-row items-center justify-center gap-1.5 h-8 px-2.5 hover:bg-muted focus-visible:border-foreground focus-visible:border"
+                                        class="flex-row items-center justify-center gap-1 h-8 px-1.5 hover:bg-muted focus-visible:border-foreground focus-visible:border"
                                         onPress={() => {
                                             s.tab.set(tab);
-                                            if (tab === "Board" && !s.state().board) void s.board();
+                                            if ((tab === "Board" || tab === "Graph") && !s.state().loadingBoard &&
+                                                (!s.state().board || (tab === "Graph" && s.state().board?.topic))) void s.board();
                                         }}
                                     >
                                         <Text
@@ -704,6 +918,8 @@ export function Sidecar(props: { swarm: DesktopSwarm; collapse: () => void }) {
                                     <Overview swarm={s} />
                                 ) : s.tab() === "Board" ? (
                                     <Board swarm={s} />
+                                ) : s.tab() === "Graph" ? (
+                                    <Graph swarm={s} card={member => <Member swarm={s} member={member} quick />} />
                                 ) : (
                                     <Members swarm={s} />
                                 )

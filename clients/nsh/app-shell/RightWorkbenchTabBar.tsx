@@ -1,13 +1,15 @@
-import { Text, View, colorScheme, signal } from "nsh";
+import { Text, View, colorScheme, context, signal } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {
+  Bookmark,
   Folder,
   GitCompareArrows,
   Globe,
   Maximize2,
   MessageSquare,
   Minimize2,
+  Plug,
   Users,
   X,
 } from "nsh-icon-lucide";
@@ -15,7 +17,21 @@ import { Button, Tooltip } from "nsh-longbridge";
 import { tr } from "../shared/i18n";
 import { iconClassFor } from "../ui-kit/design";
 
-export type RightWorkbenchMode = "files" | "changes" | "browser" | "side" | "swarm";
+export type BuiltinRightWorkbenchMode = "files" | "changes" | "browser" | "side" | "swarm";
+export type RightWorkbenchMode = BuiltinRightWorkbenchMode | `plugin:${string}`;
+
+// The tab can stay mounted while another tab is selected. Commands need the live selection.
+export const ObserveWorkbenchMode = context<((mode: () => RightWorkbenchMode) => void) | null>(null);
+
+const PLUGIN_TAB_ICONS: Readonly<Record<string, string>> = {
+  Bookmark,
+  Folder,
+  GitCompareArrows,
+  Globe,
+  MessageSquare,
+  Plug,
+  Users,
+};
 
 export const RIGHT_WORKBENCH_WIDTHS = {
   // 三栏并排时为主对话保留 524pt（紧栏 12pt 内边距下输入卡恒 >= 500pt，确保权限与模型控件零重叠），由右侧工作台弹性让位而不挤掉左侧栏。
@@ -47,7 +63,10 @@ export function computeRightWorkbenchDefaultWidth(options: {
       Math.min(RIGHT_WORKBENCH_WIDTHS.expanded, options.windowWidth - RIGHT_WORKBENCH_WIDTHS.minChat),
     );
   }
-  return RIGHT_WORKBENCH_WIDTHS[options.mode];
+  if (options.mode.startsWith("plugin:")) {
+    return RIGHT_WORKBENCH_WIDTHS.side;
+  }
+  return RIGHT_WORKBENCH_WIDTHS[options.mode as BuiltinRightWorkbenchMode];
 }
 
 export function computeRightWorkbenchMaxWidth(options: {
@@ -66,6 +85,13 @@ export function computeRightWorkbenchMaxWidth(options: {
   );
 }
 
+export type RightWorkbenchPluginTabItem = {
+  readonly slotKey: `plugin:${string}`;
+  readonly iconName?: string;
+  readonly label: () => string;
+  readonly disabled: () => boolean;
+};
+
 export type RightWorkbenchTabBarProps = {
   activeMode: () => RightWorkbenchMode;
   threadVisible: () => boolean;
@@ -76,13 +102,14 @@ export type RightWorkbenchTabBarProps = {
   expanded: () => boolean;
   swarmPatchVisible: () => boolean;
   panelWidth?: () => number;
+  pluginTabs?: readonly RightWorkbenchPluginTabItem[];
   onSelectMode: (mode: RightWorkbenchMode) => void;
   onToggleExpand: () => void;
   onClose: () => void;
 };
 
 type TabSpec = {
-  id: Exclude<RightWorkbenchMode, "swarm">;
+  id: Exclude<BuiltinRightWorkbenchMode, "swarm">;
   icon: string;
   label: () => string;
   disabled: (props: RightWorkbenchTabBarProps) => boolean;
@@ -121,13 +148,14 @@ const CORE_TABS: readonly TabSpec[] = [
  * 窄宽时自动退化为“当前页签带文字 + 其余紧凑图标”或全紧凑图标胶囊，确保所有页签零截断可达。
  */
 export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
+  ObserveWorkbenchMode()?.(() => props.activeMode());
   const measuredWidth = signal(0);
   const availableWidth = () => {
     const measured = measuredWidth();
     return measured > 0 ? measured : (props.panelWidth?.() ?? RIGHT_WORKBENCH_WIDTHS.browser);
   };
   const layoutDensity = (): "full" | "compact-full" | "active-only" | "icons-only" => {
-    const width = availableWidth();
+    const width = availableWidth() - (props.pluginTabs?.length ?? 0) * 80;
     const hasSwarm = props.swarmAvailable();
     const hasBadge = hasSwarm && props.swarmOpenAskCount() > 0;
     if (hasSwarm) {
@@ -241,6 +269,16 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
                   props.swarmOpenAskCount,
                 )
               : null
+          }
+          {() =>
+            (props.pluginTabs ?? []).map((tab) =>
+              renderTab(
+                tab.slotKey,
+                (tab.iconName && PLUGIN_TAB_ICONS[tab.iconName]) || Plug,
+                tab.label,
+                tab.disabled,
+              ),
+            )
           }
         </Tabs>
       </View>

@@ -1,7 +1,6 @@
 """在独立仓库验证共享选检、完整失败收集和输入漂移。"""
 
 from contextlib import redirect_stdout
-import hashlib
 import importlib.util
 import io
 import json
@@ -183,25 +182,36 @@ class ChangedChecks(unittest.TestCase):
             "scripts/package.py",
         ):
             plan = self.plan([path])
-            checks.add_push_tests(ROOT, plan)
-            for phase in ("contracts", "push"):
-                with self.subTest(path=path, phase=phase):
-                    names = {i["id"] for i in checks.select_checks(plan, phase, {})}
-                    self.assertTrue(
-                        {
-                            "core-cache-contracts",
-                            "gui-types",
-                            "gui-design-contracts",
-                            "gui-health",
-                            "portable:desktop",
-                            "portable:ui",
-                        }
-                        <= names
-                    )
-                    self.assertEqual(
-                        "gui-manifest-fast" in names, path.startswith("clients/gui/scripts/")
-                    )
-        self.assertNotIn("core-cache-contracts", self.push(["docs/guide.md"]))
+            checks.add_cache_contract(plan)
+            with self.subTest(path=path, phase="contracts"):
+                names = {i["id"] for i in checks.select_checks(plan, "contracts", {})}
+                self.assertTrue(
+                    {
+                        "core-cache-contracts",
+                        "gui-types",
+                        "gui-design-contracts",
+                        "gui-health",
+                        "portable:desktop",
+                        "portable:ui",
+                    }
+                    <= names
+                )
+                self.assertEqual(
+                    "gui-manifest-fast" in names, path.startswith("clients/gui/scripts/")
+                )
+            with self.subTest(path=path, phase="push"):
+                push_names = set(self.push([path]))
+                self.assertIn("push-public-hygiene", push_names)
+                self.assertFalse(
+                    {"portable:desktop", "portable:ui", "gui-check", "rust-lint", "schema"}
+                    & push_names
+                )
+        docs_plan = self.plan(["docs/guide.md"])
+        checks.add_cache_contract(docs_plan)
+        self.assertNotIn(
+            "core-cache-contracts",
+            {i["id"] for i in checks.select_checks(docs_plan, "contracts", {})},
+        )
 
     def test_shadow_existing_read_only_cache_and_late_write_failure(self):
         self.enterContext(patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}))
@@ -550,7 +560,7 @@ class ChangedChecks(unittest.TestCase):
             self.assertEqual(path.name, "report.json")
             report = json.loads(path.read_text())
             self.assertEqual(report["status"], "passed")
-            self.assertEqual(report["selectedRequired"], ["push-guardrails"])
+            self.assertEqual(report["selectedRequired"], ["push-public-hygiene"])
             output.unlink()
             for flag in ("CI", "GITHUB_ACTIONS"):
                 with patch.dict(os.environ, {flag: "true"}):
@@ -1018,6 +1028,7 @@ class ChangedChecks(unittest.TestCase):
         self.assertNotIn(self.base, gate["command"])
 
     def test_push_checks_real_manifest_only_for_inventory_or_classification_changes(self):
+        # gui-manifest-fast 仍在 contracts/commit 阶段保留；本地 --phase push 只执行零编译静态守卫。
         for path in (
             "clients/gui/package.json",
             "clients/gui/scripts/support/manifest-requirements.mts",
@@ -1026,22 +1037,26 @@ class ChangedChecks(unittest.TestCase):
             "scripts/tests/test_architecture_journeys.py",
         ):
             with self.subTest(path=path):
-                selected = checks.select_checks(self.plan([path]), "push", {})
-                commands = {item["id"]: item["command"] for item in selected}
-                self.assertEqual(commands["gui-manifest-fast"], ["make", "gui-manifest-fast"])
-                self.assertIn("manifest", commands)
+                plan = self.plan([path])
+                commit_commands = {
+                    item["id"]: item["command"] for item in checks.select_checks(plan, "commit", {})
+                }
+                self.assertEqual(
+                    commit_commands["gui-manifest-fast"], ["make", "gui-manifest-fast"]
+                )
+                self.assertIn("manifest", commit_commands)
+                push_ids = set(self.push([path]))
+                self.assertTrue({"push-public-hygiene", "push-references"} <= push_ids)
+                self.assertFalse({"gui-manifest-fast", "manifest", "portable:desktop"} & push_ids)
 
     def test_push_propagates_manifest_failure(self):
-        with (self.root / "Makefile").open("a") as stream:
-            stream.write("gui-manifest-fast:\n\t@exit 7\n")
-        module = self.root / "scripts/tests/test_core_cache.py"
-        module.parent.mkdir(parents=True)
-        module.write_text(
-            "import unittest\nclass Cache(unittest.TestCase):\n    def test_fixture(self): pass\n"
-        )
+        hygiene = self.root / "scripts/check-public-hygiene.py"
+        hygiene.parent.mkdir(parents=True, exist_ok=True)
+        hygiene.write_text("import sys\nsys.exit(7)\n")
+        refs = self.root / "scripts/check-references.py"
+        refs.write_text("print('ok')\n")
         plan = self.plan(["clients/gui/scripts/test-manifest.json"])
-        item = next(i for i in plan["items"] if i["id"] == "gui-manifest-fast")
-        plan["items"] = [dict(item, requires=[])]
+        plan["items"] = []
         with (
             patch.object(checks, "ROOT", self.root),
             patch.object(checks.ci_scope, "repository_plan", return_value=plan),
@@ -1051,63 +1066,31 @@ class ChangedChecks(unittest.TestCase):
         report = json.loads(
             next((self.root / "target/ci/changed").glob("*/report.json")).read_text()
         )
-        self.assertEqual(report["progress"]["failed"], ["gui-manifest-fast"])
-        self.assertIn("core-cache-contracts", report["progress"]["passed"])
+        self.assertEqual(report["progress"]["failed"], ["push-public-hygiene"])
+        self.assertIn("push-references", report["progress"]["passed"])
 
     def test_push_selects_bundle_budget_for_gui_renderer_diffs_only(self):
-        gui_cases = (
+        # portable:bundle 保持在 commit/full 阶段；本地 --phase push 永不拉起 GUI 构建或 bundle 预算。
+        for paths in (
             ["clients/gui/renderer/src/Sidebar.tsx"],
             ["clients/gui/packages/ui-web/src/components/button/button.tsx"],
             ["clients/gui/bundle-budget.json"],
-            ["clients/gui/scripts/bundle-budget.mjs"],
-            ["clients/gui/scripts/bundle-analysis.mjs"],
-            ["clients/gui/pnpm-lock.yaml"],
-            ["schemas/provider-config/index.ts"],
-            ["design/tokens/tokens.json"],
-            ["clients/gui/renderer/src/Composer.tsx", "core/host/src/lib.rs"],
-            [
-                "clients/gui/packages/browser-data/acceptance/PLAN.md",
-                "clients/gui/renderer/src/Sidebar.tsx",
-            ],
-        )
-        for paths in gui_cases:
-            with self.subTest(gui_paths=paths):
-                selected = self.push(paths)
-                self.assertEqual(
-                    selected["portable:bundle"]["command"],
-                    ["node", "clients/gui/scripts/bundle-budget.mjs", "--check"],
-                )
-                self.assertTrue(
-                    {"portable:desktop", "portable:ui", "portable:renderer", "portable:bundle"}
-                    <= selected.keys()
-                )
-                ids = list(selected)
-                self.assertLess(ids.index("portable:renderer"), ids.index("portable:bundle"))
-
-        non_gui_cases = (
             ["core/engine/src/lib.rs"],
-            ["core/host/src/server.rs"],
-            ["clients/cli/src/main.rs"],
             ["docs/features.md"],
             ["scripts/check-changed.py"],
-            ["services/remote-relay/src/server.mjs"],
-            ["core/engine/tests/http_model.rs"],
-            ["core/host/tests/fixture.rs"],
-            ["clients/cli/tests/host_lifecycle.rs"],
-            ["clients/gui/packages/browser-data/acceptance/PLAN.md"],
-            ["packages/browser-automation/README.md"],
             ["clients/nsh/features/side/sideController.ts"],
-            ["clients/nsh/ext/areal-nsh-native/src/auth.rs"],
-        )
-        for paths in non_gui_cases:
-            with self.subTest(non_gui_paths=paths):
+        ):
+            with self.subTest(paths=paths):
                 selected = self.push(paths)
-                self.assertFalse({"portable:bundle", "portable:renderer"} & selected.keys())
+                self.assertIn("push-public-hygiene", selected)
+                self.assertFalse(
+                    {"portable:desktop", "portable:ui", "portable:renderer", "portable:bundle"}
+                    & selected.keys()
+                )
 
-        renamed = self.plan(["scripts/other.py"])
-        renamed["safetyPaths"] = ["scripts/other.py", "clients/gui/renderer/src/Removed.tsx"]
-        renamed_ids = {i["id"] for i in checks.select_checks(renamed, "push", {})}
-        self.assertIn("portable:bundle", renamed_ids)
+        # is_push_bundle_path 与 GUI_CHECKS 输入分类契约保持完整。
+        self.assertTrue(checks.is_push_bundle_path("clients/gui/renderer/src/Sidebar.tsx"))
+        self.assertFalse(checks.is_push_bundle_path("core/host/src/lib.rs"))
         self.assertTrue({"portable:bundle", "portable:renderer"} <= checks.GUI_CHECKS)
         for name in ("portable:bundle", "portable:renderer"):
             self.assertTrue(checks.check_input(name, "clients/gui/renderer/src/App.tsx", None))
@@ -1115,51 +1098,31 @@ class ChangedChecks(unittest.TestCase):
 
     def test_push_catches_over_budget_renderer_and_gates_receipt_reuse(self):
         self.enterContext(patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}))
-        (self.root / ".gitignore").write_text("target/\n__pycache__/\nclients/gui/renderer/dist/\n")
+        (self.root / ".gitignore").write_text("target/\n__pycache__/\n")
         for name in checks.PUSH_SCRIPTS:
             if name != "Makefile":
                 path = self.root / name
                 path.parent.mkdir(exist_ok=True, parents=True)
                 path.write_text("fixture\n")
-        (self.gui / "scripts/bundle-budget.mjs").write_text(
-            (ROOT / "clients/gui/scripts/bundle-budget.mjs").read_text()
+        hygiene = self.root / "scripts/check-public-hygiene.py"
+        hygiene.parent.mkdir(parents=True, exist_ok=True)
+        hygiene.write_text(
+            "from pathlib import Path\nimport sys\n"
+            "bad = any('SECRET_LEAK' in Path(p).read_text() for p in sys.argv[1:] if Path(p).is_file())\n"
+            "sys.exit(1 if bad else 0)\n"
         )
+        arch = self.root / "scripts/check-architecture.py"
+        arch.write_text("print('ok')\n")
         self.git("add", ".")
         self.git("commit", "-qm", "push fixture base")
         base = self.git("rev-parse", "HEAD").strip()
 
         src = self.gui / "renderer/src/Sidebar.tsx"
         src.parent.mkdir(parents=True, exist_ok=True)
-        src.write_text("export const Sidebar = () => null;\n")
-        budget_file = self.gui / "bundle-budget.json"
-
-        def write_budget(cap):
-            payload = {
-                "schemaVersion": 1,
-                "totalJsBytes": cap,
-                "entries": {"index.html": cap},
-                "lazyChunks": {},
-                "forbiddenInitialModules": [],
-            }
-            budget_file.write_text(json.dumps(payload) + "\n")
-
-        write_budget(10)
-        self.git("add", "clients/gui/renderer/src/Sidebar.tsx", "clients/gui/bundle-budget.json")
-        self.git("commit", "-qm", "over-budget renderer change")
+        src.write_text("export const Sidebar = () => 'SECRET_LEAK';\n")
+        self.git("add", "clients/gui/renderer/src/Sidebar.tsx")
+        self.git("commit", "-qm", "hygiene violation")
         head = self.git("rev-parse", "HEAD").strip()
-        dist = self.gui / "renderer/dist"
-        (dist / "assets").mkdir(parents=True, exist_ok=True)
-        js = b'console.log("over-budget-payload");\n'
-        (dist / "assets/index.js").write_bytes(js)
-        (dist / "index.html").write_text('<script type="module" src="/assets/index.js"></script>\n')
-        sha = hashlib.sha256(js).hexdigest()
-        analysis = {
-            "schemaVersion": 1,
-            "chunks": {
-                "assets/index.js": {"name": "index", "sha256": sha, "imports": [], "modules": []}
-            },
-        }
-        (dist / "bundle-analysis.json").write_text(json.dumps(analysis) + "\n")
 
         def run_push(rev):
             source = {
@@ -1171,12 +1134,6 @@ class ChangedChecks(unittest.TestCase):
             plan = checks.ci_scope.build_plan(
                 ["clients/gui/renderer/src/Sidebar.tsx"], source, self.manifest, root=self.root
             )
-            by_id = {item["id"]: item for item in plan["items"]}
-            noop = [sys.executable, "-c", "pass"]
-            plan["items"] = [
-                dict(by_id["portable:renderer"], command=noop, dependsOn=[], requires=[]),
-                dict(by_id["portable:bundle"], requires=[]),
-            ]
             with (
                 patch.object(checks, "ROOT", self.root),
                 patch.object(checks.ci_scope, "repository_plan", return_value=plan),
@@ -1188,42 +1145,42 @@ class ChangedChecks(unittest.TestCase):
 
         code, report = run_push(head)
         self.assertEqual(code, 1)
-        self.assertEqual(report["progress"]["failed"], ["portable:bundle"])
-        self.assertIn("portable:renderer", report["progress"]["passed"])
+        self.assertEqual(report["progress"]["failed"], ["push-public-hygiene"])
         tree = self.git("rev-parse", "HEAD^{tree}").strip()
         self.assertFalse((self.root / ".git/areal-verified-push" / (tree + ".json")).exists())
 
-        write_budget(1000)
-        self.git("add", "clients/gui/bundle-budget.json")
-        self.git("commit", "-qm", "within-budget renderer change")
+        src.write_text("export const Sidebar = () => null;\n")
+        self.git("add", "clients/gui/renderer/src/Sidebar.tsx")
+        self.git("commit", "-qm", "clean renderer change")
         head = self.git("rev-parse", "HEAD").strip()
         code, passed_report = run_push(head)
         self.assertEqual(code, 0)
-        self.assertIn("portable:bundle", passed_report["progress"]["passed"])
+        self.assertIn("push-public-hygiene", passed_report["progress"]["passed"])
 
         src_ref = {"baseRevision": base, "sourceRevision": head, "headRevision": head}
         full_plan = checks.ci_scope.build_plan(
-            ["clients/gui/bundle-budget.json", "clients/gui/renderer/src/Sidebar.tsx"],
+            ["clients/gui/renderer/src/Sidebar.tsx"],
             src_ref,
             self.manifest,
             root=self.root,
         )
         checks.prepare_push(self.root, full_plan)
         required = {item["id"] for item in checks.select_checks(full_plan, "push", {})}
-        self.assertIn("portable:bundle", required)
+        self.assertIn("push-public-hygiene", required)
+        self.assertIn("architecture-boundary", required)
         identity = checks.push_identity(self.root, full_plan)
         receipt = checks.receipt_path(self.root, identity["tree_sha"])
         checks.save_push_receipt(receipt, identity, base, required)
         self.assertEqual(
             checks.verified_push(self.root, head, base), (receipt.resolve(), base, len(required))
         )
-        checks.save_push_receipt(receipt, identity, base, required - {"portable:bundle"})
+        checks.save_push_receipt(receipt, identity, base, required - {"push-public-hygiene"})
         self.assertIsNone(checks.verified_push(self.root, head, base))
 
     def push(self, paths):
         plan = self.plan(paths)
         with patch.object(checks, "rust_input_changed", return_value=True):
-            checks.add_push_tests(ROOT, plan)
+            checks.prepare_push(ROOT, plan)
         self.assertEqual(plan["planHash"], checks.ci_scope.canonical_plan_hash(plan))
         selected = checks.select_checks(plan, "push", {})
         names = {item["id"] for item in selected}
@@ -1232,91 +1189,58 @@ class ChangedChecks(unittest.TestCase):
         return {item["id"]: item for item in selected}
 
     def test_push_crate_local_integration_tests(self):
-        for path, package in (
-            ("core/engine/tests/http_model.rs", "areal-engine"),
-            ("core/engine/tests/fixtures/provider-replay/text-before-error.json", "areal-engine"),
-            ("core/host/tests/fixture.rs", "areal-host"),
-            ("clients/cli/tests/host_lifecycle.rs", "areal-cli"),
-            ("clients/tui/tests/helpers/state.rs", "areal-tui"),
-            ("core/config/tests/config.rs", "areal-config"),
+        # 本地 --phase push 仅运行零编译静态守卫，不拉起 cargo test / clippy / schema / GUI。
+        for path in (
+            "core/engine/tests/http_model.rs",
+            "core/engine/tests/fixtures/provider-replay/text-before-error.json",
+            "core/host/tests/fixture.rs",
+            "clients/cli/tests/host_lifecycle.rs",
+            "clients/tui/tests/helpers/state.rs",
+            "core/config/tests/config.rs",
         ):
             with self.subTest(path=path):
                 selected = self.push([path])
-                self.assertEqual(
-                    {n for n in selected if n.startswith("push-test:")}, {f"push-test:{package}"}
-                )
-                self.assertTrue(
-                    {"rust-lint", "format", "architecture-boundary", "workflow"} <= selected.keys()
-                )
+                self.assertIn("push-public-hygiene", selected)
+                self.assertIn("architecture-boundary", selected)
                 if path.endswith(".rs"):
                     self.assertIn("gate-delta", selected)
-                self.assertFalse(set(selected) & (checks.GUI_CHECKS | {"schema", "host-protocol"}))
-                self.assertFalse(any("build:desktop" in i["command"] for i in selected.values()))
-                self.assertEqual("push-build:cli-runtime" in selected, package == "areal-cli")
+                self.assertFalse(any(n.startswith("push-test:") for n in selected))
+                self.assertFalse(
+                    set(selected)
+                    & (
+                        checks.GUI_CHECKS
+                        | {"rust-lint", "schema", "host-protocol", "push-build:cli-runtime"}
+                    )
+                )
 
     def test_push_only_unambiguous_integration_targets(self):
-        for path, package, target in (
-            ("core/engine/tests/capacity.rs", "areal-engine", "capacity"),
-            ("clients/cli/tests/integration.rs", "areal-cli", "integration"),
-            ("clients/cli/tests/config.rs", "areal-cli", None),
-            ("core/engine/tests/http_model.rs", "areal-engine", None),
-            (
-                "core/engine/tests/fixtures/provider-replay/text-before-error.json",
-                "areal-engine",
-                None,
-            ),
-            ("clients/cli/tests/deleted.rs", "areal-cli", None),
-            ("clients/tui/tests/helpers/state.rs", "areal-tui", None),
-        ):
-            for runner in ("cargo-nextest", None):
-                with (
-                    self.subTest(path=path, runner=runner),
-                    patch.object(checks.shutil, "which", return_value=runner),
-                ):
-                    item = self.push([path])[f"push-test:{package}"]
-                    self.assertEqual(item["reasons"], [path])
-                    args = ["--test", target] if target else []
-                    expected = (
-                        [
-                            "cargo",
-                            "nextest",
-                            "run",
-                            "--locked",
-                            "-p",
-                            package,
-                            *args,
-                            "--test-threads=2",
-                            "--no-tests=fail",
-                        ]
-                        if runner
-                        else [
-                            "cargo",
-                            "test",
-                            "--locked",
-                            "-p",
-                            package,
-                            *args,
-                            "--",
-                            "--test-threads=2",
-                        ]
-                    )
-                    self.assertEqual(item["command"], expected)
+        # push_integration_target 辅助函数本身仍保持精确解析；--phase push 不调度任何 cargo 编译/测试。
+        self.assertEqual(
+            checks.push_integration_target(ROOT, "core/engine/tests/capacity.rs"), "capacity"
+        )
+        self.assertEqual(
+            checks.push_integration_target(ROOT, "clients/cli/tests/integration.rs"), "integration"
+        )
+        self.assertIsNone(checks.push_integration_target(ROOT, "clients/cli/tests/deleted.rs"))
+        for path in ("core/engine/tests/capacity.rs", "clients/cli/tests/integration.rs"):
+            selected = self.push([path])
+            self.assertFalse(any(n.startswith("push-test:") for n in selected))
+            self.assertFalse(any("cargo" in i["command"] for i in selected.values()))
 
     def test_push_uncertain_inputs_keep_entire_crates(self):
         for paths in (
             ["clients/cli/src/main.rs"],
-            ["clients/cli/src/unknown.rs"],
             ["core/host/src/service_run.rs"],
             ["core/engine/src/store/recovery.rs"],
             ["clients/cli/tests/config.rs", "clients/cli/tests/host_lifecycle.rs"],
         ):
             with self.subTest(paths=paths):
                 selected = self.push(paths)
-                self.assertIn("push-test:areal-cli", selected)
-                for name, item in selected.items():
-                    if name.startswith("push-test:"):
-                        self.assertFalse({"--lib", "--bin", "--test", "-E"} & set(item["command"]))
-                        self.assertIn(item["command"][1], {"test", "nextest"})
+                self.assertTrue(
+                    {"push-public-hygiene", "architecture-boundary", "gate-delta"}
+                    <= selected.keys()
+                )
+                self.assertFalse(any("cargo" in i["command"] for i in selected.values()))
 
     def test_push_empty_filter_retries_full_and_never_masks_failure(self):
         for nextest in (True, False):
@@ -1349,97 +1273,31 @@ class ChangedChecks(unittest.TestCase):
     def test_push_mixed_module_compiles_without_running_full_crate(self):
         for other in ("clients/cli/tests/config.rs", "clients/gui/renderer/src/ComposerQueue.tsx"):
             selected = self.push(["clients/cli/src/models.rs", other])
-            self.assertEqual(
-                selected["rust-lint"]["command"],
-                [
-                    "python3",
-                    "scripts/local-cargo.py",
-                    "clippy",
-                    "--locked",
-                    "-p",
-                    "areal-cli",
-                    "--all-targets",
-                    "--",
-                    "-D",
-                    "warnings",
-                ],
+            self.assertTrue(
+                {"push-public-hygiene", "architecture-boundary", "gate-delta"} <= selected.keys()
             )
-            self.assertNotIn("push-check:rust-tests", selected)
-            self.assertNotIn("push-test:areal-cli", selected)
-            if other.endswith(".tsx"):
-                self.assertIn("push-smoke:test:queue", selected)
+            self.assertFalse(
+                {
+                    "rust-lint",
+                    "push-check:rust-tests",
+                    "push-test:areal-cli",
+                    "push-smoke:test:queue",
+                }
+                & selected.keys()
+            )
 
     def test_push_rust_lint_scopes_to_affected_crates_and_falls_back_on_workspace_config(self):
-        # 1. 单 crate 纯 .rs 集成测试仅检查所属 crate，且走 scripts/local-cargo.py 保持构建槽位锁。
-        engine_test = self.push(["core/engine/tests/http_model.rs"])
+        # scoped_rust_lint_packages 辅助函数保持精确包闭包语义；--phase push 不执行 rust-lint。
         self.assertEqual(
-            engine_test["rust-lint"]["command"],
-            [
-                "python3",
-                "scripts/local-cargo.py",
-                "clippy",
-                "--locked",
-                "-p",
-                "areal-engine",
-                "--all-targets",
-                "--",
-                "-D",
-                "warnings",
-            ],
+            checks.scoped_rust_lint_packages(ROOT, self.plan(["core/engine/tests/http_model.rs"])),
+            ["areal-engine"],
         )
-
-        # 2. 有下游依赖的 crate 改动仅检查受影响闭包，排除无关 crate。
-        host_change = self.push(["core/host/src/updates.rs", "docs/api/host.md"])
-        host_cmd = host_change["rust-lint"]["command"]
-        self.assertEqual(host_cmd[:4], ["python3", "scripts/local-cargo.py", "clippy", "--locked"])
-        self.assertEqual(host_cmd[-4:], ["--all-targets", "--", "-D", "warnings"])
-        targeted = {
-            host_cmd[index + 1] for index, token in enumerate(host_cmd[:-1]) if token == "-p"
-        }
-        self.assertTrue({"areal-host", "areal-cli"} <= targeted)
-        self.assertFalse({"areal-runtime-fs", "areal-mcp", "areal-plugins"} & targeted)
-
-        # 3. crate 内非 .rs 文件（如被跨 crate include_str! 嵌入的脚本或 JSON 夹具）保守回退全仓 make lint。
-        for cross_crate_fixture_paths in (
-            ["core/mcp/tests/mrtr.py", "core/mcp/tests/mrtr.rs"],
-            ["core/mcp/tests/mrtr.py", "core/mcp/tests/modern.py", "core/mcp/tests/mrtr.rs"],
-            ["core/mcp/tests/substrate.py"],
-            [
-                "core/app-server/src/task_mode/calendar-literals.json",
-                "core/app-server/src/task_mode/calendar_tests.rs",
-            ],
-            [
-                "core/app-server/src/task_mode/calendar-literals.json",
-                "core/app-server/src/task_mode/renamed.json",
-                "core/app-server/src/task_mode/calendar_tests.rs",
-            ],
-            ["core/engine/Cargo.toml", "core/engine/src/lib.rs"],
-        ):
-            with self.subTest(paths=cross_crate_fixture_paths):
-                selected = self.push(cross_crate_fixture_paths)
-                self.assertEqual(selected["rust-lint"]["command"], ["make", "lint"])
-
-        # 4. 涉及 workspace 全局 Rust/Python/规则文件时，保守回退全仓 make lint。
-        for global_path in (
-            "Cargo.toml",
-            "Cargo.lock",
-            "rust-toolchain.toml",
-            ".cargo/config.toml",
-            "clippy.toml",
-            "Makefile",
-            "scripts/check-changed.py",
-            "schemas/areal-core-v1.json",
-        ):
-            with self.subTest(global_path=global_path):
-                selected = self.push(["clients/cli/src/models.rs", global_path])
-                self.assertEqual(selected["rust-lint"]["command"], ["make", "lint"])
-
-        # 5. selectionFallback 时必须保持全仓 make lint。
-        fallback_plan = self.plan(["clients/cli/src/models.rs"])
-        fallback_plan["selectionFallback"] = "comparison unavailable"
-        checks.prepare_push(ROOT, fallback_plan)
-        fallback_lint = next(i for i in fallback_plan["items"] if i["id"] == "rust-lint")
-        self.assertEqual(fallback_lint["command"], ["make", "lint"])
+        host_packages = checks.scoped_rust_lint_packages(
+            ROOT, self.plan(["core/host/src/updates.rs", "docs/api/host.md"])
+        )
+        self.assertTrue({"areal-host", "areal-cli"} <= set(host_packages))
+        self.assertIsNone(checks.scoped_rust_lint_packages(ROOT, self.plan(["Makefile"])))
+        self.assertNotIn("rust-lint", self.push(["core/host/src/updates.rs"]))
 
     def test_scoped_push_rust_lint_respects_local_cargo_build_lock(self):
         try:
@@ -1447,8 +1305,9 @@ class ChangedChecks(unittest.TestCase):
         except ImportError:
             self.skipTest("fcntl unavailable on this platform")
 
-        selected = self.push(["clients/cli/src/models.rs"])
-        command = selected["rust-lint"]["command"]
+        plan = self.plan(["clients/cli/src/models.rs"])
+        checks.scope_push_rust_lint(ROOT, plan)
+        command = next(i["command"] for i in plan["items"] if i["id"] == "rust-lint")
         self.assertEqual(command[:3], ["python3", "scripts/local-cargo.py", "clippy"])
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -1512,7 +1371,8 @@ class ChangedChecks(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 selected = self.push([path])
-                self.assertEqual(selected["rust-lint"]["command"], ["make", "lint"])
+                self.assertIn("push-public-hygiene", selected)
+                self.assertNotIn("rust-lint", selected)
                 self.assertNotIn("push-check:rust-tests", selected)
 
     def test_push_keeps_test_check_without_workspace_clippy(self):
@@ -1523,11 +1383,12 @@ class ChangedChecks(unittest.TestCase):
                     plan["items"] = [i for i in plan["items"] if i["id"] != "rust-lint"]
                 else:
                     next(i for i in plan["items"] if i["id"] == "rust-lint")["command"] = command
-                checks.add_push_tests(ROOT, plan)
+                checks.prepare_push(ROOT, plan)
                 push = {i["id"]: i for i in checks.select_checks(plan, "push", {})}
-                check = push["push-check:rust-tests"]["command"]
-                self.assertEqual(check[:4], ["cargo", "check", "--locked", "--tests"])
-                self.assertEqual(check[5::2], sorted(checks.PUSH_CRATES.values()))
+                self.assertNotIn("push-check:rust-tests", push)
+                self.assertTrue(
+                    {"push-public-hygiene", "push-references", "workflow"} <= push.keys()
+                )
 
     def test_push_mixed_infra_checks_test_targets_and_preserves_ci(self):
         paths = [
@@ -1547,83 +1408,71 @@ class ChangedChecks(unittest.TestCase):
                 cmd[:5] == ["cargo", "nextest", "run", "--profile", "ci"] for cmd in shards.values()
             )
         )
-        with patch.object(checks, "rust_input_changed", return_value=True):
-            checks.add_push_tests(ROOT, plan)
+        checks.prepare_push(ROOT, plan)
         self.assertEqual(plan["items"][: len(full)], full)
         self.assertEqual(plan["planHash"], checks.ci_scope.canonical_plan_hash(plan))
         push = {i["id"]: i for i in checks.select_checks(plan, "push", {})}
         self.assertTrue(
             {
-                "rust-lint",
+                "push-public-hygiene",
+                "push-references",
+                "push-python-static",
+                "workflow",
+                "architecture-boundary",
                 "gate-delta",
-                "schema",
-                "gui-types",
-                "gui-design-contracts",
-                "push-smoke:test:queue",
             }
             <= push.keys()
         )
         self.assertFalse(set(shards) & push.keys())
+        self.assertFalse(
+            {
+                "rust-lint",
+                "schema",
+                "gui-types",
+                "gui-design-contracts",
+                "push-smoke:test:queue",
+                "push-build:cli-runtime",
+            }
+            & push.keys()
+        )
         self.assertFalse(any(name.startswith("push-test:") for name in push))
-        self.assertNotIn("push-build:cli-runtime", push)
-        self.assertEqual(push["rust-lint"]["command"], ["make", "lint"])
-        self.assertNotIn("push-check:rust-tests", push)
-        self.assertNotIn("push-check:rust-tests", self.push(["core/host/src/analytics.rs"]))
 
     def test_push_production_or_mixed_changes_keep_downstream_checks(self):
+        # 远端 full 计划保留全部下游检查，本地 --phase push 仅跑零编译静态守卫。
         test = "core/engine/tests/http_model.rs"
         for paths in (
             ["core/engine/src/lib.rs"],
             [test, "core/engine/src/lib.rs"],
-            [test, "core/engine/Cargo.toml"],
             [test, "schemas/areal-core-v1.json"],
-            [test, "core/test-support/tests/common.rs"],
-            [test, "core/engine/tests/nested/Cargo.toml"],
         ):
             with self.subTest(paths=paths):
-                selected = self.push(paths)
+                plan = self.plan(paths)
+                full_ids = {i["id"] for i in checks.select_checks(plan, "full", {})}
                 self.assertTrue(
                     {"schema", "portable:desktop", "gui-check", "gui-design-contracts", "rust-lint"}
-                    <= selected.keys()
+                    <= full_ids
                 )
-                packages = {"areal-" + name for name in ("engine", "cli", "host", "tui")}
-                if len(paths) == 1:
-                    self.assertEqual(
-                        {n for n in selected if n.startswith("push-test:")},
-                        {f"push-test:{name}" for name in packages},
+                selected = self.push(paths)
+                self.assertTrue({"push-public-hygiene", "architecture-boundary"} <= selected.keys())
+                self.assertFalse(
+                    {"schema", "portable:desktop", "gui-check", "rust-lint"} & selected.keys()
+                )
+                self.assertFalse(any(n.startswith("push-test:") for n in selected))
+                if "schemas/areal-core-v1.json" in paths:
+                    self.assertTrue(
+                        {"push-host-protocol-gen", "push-management-contracts-gen"}
+                        <= selected.keys()
                     )
-                else:
-                    self.assertNotIn("push-check:rust-tests", selected)
-                    self.assertFalse(any(n.startswith("push-test:") for n in selected))
 
     def test_gui_push_verifies_local_core_and_mixed_inputs_always_build(self):
+        # can_reuse_smoke_core 契约仍有效，但 --phase push 永不拉起 push-build:core 或 Electron 冒烟。
         gui = "clients/gui/renderer/src/ConversationComposer.tsx"
+        self.assertTrue(checks.can_reuse_smoke_core(self.plan([gui])))
+        for path in ("core/host/src/server.rs", "Cargo.toml", "clients/gui/native/src/lib.rs"):
+            self.assertFalse(checks.can_reuse_smoke_core(self.plan([gui, path])))
         selected = self.push([gui])
-        self.assertEqual(
-            selected["push-build:core"]["command"],
-            ["python3", "scripts/verification.py", "ensure-smoke-core"],
-        )
-        for script in ("test:queue", "test:model-selection-core"):
-            self.assertIn("push-build:core", selected["push-smoke:" + script]["dependsOn"])
-        for path in (
-            "core/host/src/server.rs",
-            "core/fixture.bin",
-            "runtime/other.sh",
-            "schemas/extra.yaml",
-            "Cargo.toml",
-            "Cargo.lock",
-            "clients/gui/native/src/lib.rs",
-            "clients/gui/packages/workbench/assets/file.json",
-        ):
-            with self.subTest(path=path):
-                mixed = self.push([gui, path])
-                self.assertEqual(mixed["push-build:core"]["command"], ["make", "build"])
-                self.assertIn("push-smoke:test:queue", mixed)
-        plan = self.plan([gui])
-        plan["safetyPaths"] = [gui, "core/removed.rs"]
-        checks.add_push_smokes(plan)
-        build = next(item for item in plan["items"] if item["id"] == "push-build:core")
-        self.assertEqual(build["command"], ["make", "build"])
+        self.assertNotIn("push-build:core", selected)
+        self.assertFalse(any(k.startswith("push-smoke:") for k in selected))
 
     def test_zero_rust_cross_client_ts_diff_reuses_smoke_core_and_rust_still_builds(self):
         gui = "clients/gui/renderer/src/ConversationComposer.tsx"
@@ -1633,57 +1482,31 @@ class ChangedChecks(unittest.TestCase):
             "clients/nsh/transports/localHostTransport.ts",
             "docs/features.md",
         ]
-        self.assertEqual(
-            self.push(ts_diff)["push-build:core"]["command"],
-            ["python3", "scripts/verification.py", "ensure-smoke-core"],
-        )
-        blocked = (
-            "clients/nsh/ext/areal-nsh-native/src/lib.rs clients/cli/src/main.rs "
-            "unmapped/new-driver.ts scripts/local-cargo.py scripts/desktop-schemas.py "
-            "scripts/generate-host-protocol.py scripts/core-cache.py scripts/package.py "
-            "Makefile schemas/areal-host-protocol-v1.json "
-            "clients/gui/packages/workbench/client/desktop-contract.ts "
-            "clients/gui/packages/client/generated/host-protocol.d.ts"
-        ).split()
-        for path in blocked:
-            with self.subTest(path=path):
-                self.assertEqual(
-                    self.push([gui, path])["push-build:core"]["command"], ["make", "build"]
-                )
-        plan = self.plan([gui])
-        plan["safetyPaths"] = [gui, "scripts/local-cargo.py"]
-        checks.add_push_smokes(plan)
-        cmd = next(i["command"] for i in plan["items"] if i["id"] == "push-build:core")
-        self.assertEqual(cmd, ["make", "build"])
+        self.assertTrue(checks.can_reuse_smoke_core(self.plan(ts_diff)))
+        selected = self.push(ts_diff)
+        self.assertTrue({"push-public-hygiene", "architecture-boundary", "docs"} <= selected.keys())
+        self.assertNotIn("push-build:core", selected)
+        self.assertFalse(any(k.startswith("push-smoke:") for k in selected))
 
     def test_push_focused_web_smokes_use_local_dependencies(self):
-        for path, script in (
-            ("renderer/src/ComposerQueue.tsx", "test:queue"),
-            ("renderer/src/composer/outbox.ts", "test:queue"),
-            ("renderer/src/useComposerQueueEdit.ts", "test:queue"),
-            ("packages/harness-ui/src/conversation/composer-surface/queue.css", "test:queue"),
-            ("renderer/src/ComposerModelMenu.tsx", "test:model-selection-core"),
-            ("renderer/src/lib/draftModelSelection.ts", "test:model-selection-core"),
-            ("packages/workbench/client/model-selection.ts", "test:model-selection-core"),
-            ("renderer/src/settings/ModelSettings.tsx", None),
-            ("renderer/src/ComposerSkills.tsx", None),
-            ("renderer/src/Sidebar.tsx", None),
+        for path in (
+            "renderer/src/ComposerQueue.tsx",
+            "renderer/src/ComposerModelMenu.tsx",
+            "renderer/src/Sidebar.tsx",
         ):
             with self.subTest(path=path):
                 selected = self.push(["clients/gui/" + path])
-                smokes = [i for i in selected.values() if i["group"] in {"gui-web-core", "smoke"}]
-                self.assertEqual([i["command"][-1] for i in smokes], [script] if script else [])
-                self.assertIn("gui-design-contracts", selected)
-                if script:
-                    self.assertTrue({"portable:renderer", "push-build:core"} <= selected.keys())
-                    self.assertIn("browser", smokes[0]["requires"])
-                    self.assertTrue(all(sys.platform in i["platforms"] for i in selected.values()))
-                else:
-                    self.assertNotIn("push-build:core", selected)
+                self.assertIn("push-public-hygiene", selected)
+                self.assertIn("architecture-boundary", selected)
+                self.assertFalse(
+                    any(i["group"] in {"gui-web-core", "smoke"} for i in selected.values())
+                )
+                self.assertNotIn("push-build:core", selected)
+                self.assertNotIn("portable:renderer", selected)
 
     def test_check_changed_scrubs_inherited_home_for_children_only(self):
         poison = str(self.root / "poison")
-        item = self.item("push-test:areal-host")
+        item = self.item("push-public-hygiene")
         item["command"] = [
             sys.executable,
             "-c",
@@ -1702,25 +1525,26 @@ class ChangedChecks(unittest.TestCase):
 
     def test_push_selection_runs_static_checks_and_defers_slow_failed_smoke(self):
         plan = self.plan(["clients/gui/renderer/src/Composer.tsx", "core/host/src/lib.rs"])
+        checks.prepare_push(ROOT, plan)
         selected = checks.select_checks(plan, "push", {"smoke:test:composer": ["failed"]})
         names = {item["id"] for item in selected}
-        self.assertTrue(
+        self.assertTrue({"push-public-hygiene", "architecture-boundary", "gate-delta"} <= names)
+        self.assertFalse(
             {
-                "format",
-                "workflow",
+                "rust-lint",
+                "rust-types",
                 "schema",
                 "gui-health",
                 "gui-check",
                 "gui-design-contracts",
-                "rust-lint",
+                "gui-public",
+                "gui-manifest-fast",
+                "plan-contracts",
+                "portable:desktop",
+                "smoke:test:composer",
             }
-            <= names
+            & names
         )
-        self.assertNotIn("rust-types", names)
-        self.assertNotIn("gui-public", names)
-        self.assertNotIn("gui-manifest-fast", names)
-        self.assertNotIn("plan-contracts", names)
-        self.assertNotIn("smoke:test:composer", names)
         with (
             patch.object(checks, "ROOT", self.root),
             patch.object(checks.ci_scope, "repository_plan", return_value=plan),
@@ -1731,11 +1555,11 @@ class ChangedChecks(unittest.TestCase):
         ):
             self.assertEqual(checks.main(["--base", self.base, "--phase", "push", "--plan"]), 0)
         printed = json.loads(output.getvalue())
-        self.assertIn("rust-lint", printed["selected"])
+        self.assertIn("push-public-hygiene", printed["selected"])
+        self.assertIn("rust-lint", printed["pendingFull"])
         self.assertIn("rust-tests:engine-1", printed["pendingFull"])
         self.assertIn("rust-tests:engine-4", printed["pendingFull"])
-        self.assertNotIn("rust-types", printed["selected"])
-        self.assertNotIn("rust-types", printed["pendingFull"])
+        self.assertNotIn("rust-lint", printed["selected"])
         self.assertEqual(printed["failureChecks"], {"smoke:test:composer": ["failed"]})
         for item in selected:
             self.assertTrue(set(item["dependsOn"]) <= names)
@@ -1948,19 +1772,24 @@ class ChangedChecks(unittest.TestCase):
     def test_client_ts_only_diff_selects_fast_unit_gui_and_architecture_checks(self):
         path = "clients/client-ts/src/index.ts"
         plan = self.plan([path])
-        checks.add_push_tests(ROOT, plan)
-        for phase in ("commit", "contracts", "push"):
+        for phase in ("commit", "contracts"):
             selected = {item["id"]: item for item in checks.select_checks(plan, phase, {})}
             self.assertEqual(
                 selected["client-ts-unit"]["command"],
                 ["node", "--test", "clients/client-ts/src/**/*.test.ts"],
             )
         pushed = self.push([path])
-        self.assertTrue(
-            {"client-ts-unit", "architecture-boundary", "gui-types", "gui-check"} <= pushed.keys()
-        )
+        self.assertTrue({"push-public-hygiene", "architecture-boundary"} <= pushed.keys())
         self.assertFalse(
-            {"rust-lint", "schema", "portable:bundle", "portable:renderer"} & pushed.keys()
+            {
+                "rust-lint",
+                "schema",
+                "portable:bundle",
+                "portable:renderer",
+                "portable:desktop",
+                "gui-check",
+            }
+            & pushed.keys()
         )
         self.assertFalse(any(name.startswith("push-test:") for name in pushed))
         self.assertIn("clients/client-ts/", checks.GUI_ROOTS)
@@ -2074,7 +1903,7 @@ class ChangedChecks(unittest.TestCase):
         self.assertEqual(calls, ["docs", "push-smoke:nsh"])
 
     def test_pure_script_scope_and_clippy_dedup_avoid_redundant_builds(self):
-        # 1. 纯治理/校验脚本改动不拉起 rust-lint、schema、GUI、push-build:core 或 push-smoke:nsh。
+        # 1. 纯治理/校验脚本改动仅运行零编译静态检查，不拉起 rust-lint、schema、GUI、push-build:core 或 push-smoke:nsh。
         for path in (
             "scripts/check-architecture.py",
             "scripts/check-docs.py",
@@ -2083,42 +1912,38 @@ class ChangedChecks(unittest.TestCase):
             "scripts/tests/test_disk_gc.py",
         ):
             with self.subTest(pure_script=path):
-                plan = self.plan([path])
-                checks.prepare_push(ROOT, plan)
-                push_ids = {i["id"] for i in checks.select_checks(plan, "push", {})}
+                push_ids = set(self.push([path]))
                 self.assertTrue(
-                    {
-                        "format",
-                        "workflow",
-                        "architecture-boundary",
-                        "docs",
-                        "scripts",
-                        "push-guardrails",
-                    }
-                    <= push_ids
+                    {"push-public-hygiene", "push-references", "push-python-static"} <= push_ids
                 )
                 self.assertFalse(
-                    {"rust-lint", "schema", "gui-check", "push-build:core", "push-smoke:nsh"}
+                    {
+                        "rust-lint",
+                        "schema",
+                        "gui-check",
+                        "push-build:core",
+                        "push-smoke:nsh",
+                        "scripts",
+                    }
                     & push_ids
                 )
 
-        # 2. 纯脚本与 GUI 作曲器混合改动仍可复用已验证 Core，不必触发 make build。
+        # 2. 纯脚本与 GUI 作曲器混合改动仍可复用已验证 Core，且 --phase push 不触发 make build。
         gui = "clients/gui/renderer/src/ConversationComposer.tsx"
-        mixed = self.push([gui, "scripts/check-architecture.py"])
-        self.assertEqual(
-            mixed["push-build:core"]["command"],
-            ["python3", "scripts/verification.py", "ensure-smoke-core"],
+        self.assertTrue(
+            checks.can_reuse_smoke_core(self.plan([gui, "scripts/check-architecture.py"]))
         )
+        mixed = self.push([gui, "scripts/check-architecture.py"])
+        self.assertNotIn("push-build:core", mixed)
 
-        # 3. Makefile 不触发 push-smoke:nsh 或 push-build:core；同范围 clippy --all-targets/--tests 跳过重复 cargo check。
-        mk_plan = self.plan(["Makefile"])
-        checks.prepare_push(ROOT, mk_plan)
-        mk_push = {i["id"] for i in checks.select_checks(mk_plan, "push", {})}
-        self.assertNotIn("push-smoke:nsh", mk_push)
-        self.assertNotIn("push-build:core", mk_push)
-        self.assertNotIn("push-check:rust-tests", mk_push)
-
-        for clippy_cmd, expect_skipped in (
+        # 3. Makefile 不触发 push-smoke:nsh、push-build:core 或 cargo check；clippy_covers_test_targets 保持准确。
+        mk_push = set(self.push(["Makefile"]))
+        self.assertTrue({"push-public-hygiene", "push-references", "workflow"} <= mk_push)
+        self.assertFalse(
+            {"push-smoke:nsh", "push-build:core", "push-check:rust-tests", "rust-lint"} & mk_push
+        )
+        all_pkgs = set(checks.PUSH_CRATES.values())
+        for clippy_cmd, expect_covered in (
             (
                 [
                     "cargo",
@@ -2138,7 +1963,7 @@ class ChangedChecks(unittest.TestCase):
                     "clippy",
                     "--locked",
                     "--tests",
-                    *[arg for pkg in sorted(checks.PUSH_CRATES.values()) for arg in ("-p", pkg)],
+                    *[a for p in sorted(all_pkgs) for a in ("-p", p)],
                 ],
                 True,
             ),
@@ -2149,7 +1974,7 @@ class ChangedChecks(unittest.TestCase):
                     "clippy",
                     "--locked",
                     "--tests",
-                    *[arg for pkg in sorted(checks.PUSH_CRATES.values()) for arg in ("-p", pkg)],
+                    *[a for p in sorted(all_pkgs) for a in ("-p", p)],
                 ],
                 True,
             ),
@@ -2159,9 +1984,7 @@ class ChangedChecks(unittest.TestCase):
             with self.subTest(clippy_cmd=clippy_cmd):
                 plan = self.plan(["Makefile"])
                 next(i for i in plan["items"] if i["id"] == "rust-lint")["command"] = clippy_cmd
-                checks.add_push_tests(ROOT, plan)
-                ids = {i["id"] for i in checks.select_checks(plan, "push", {})}
-                self.assertEqual("push-check:rust-tests" not in ids, expect_skipped)
+                self.assertEqual(checks.clippy_covers_test_targets(plan, all_pkgs), expect_covered)
 
     def test_shadow_receipt_invalidates_on_tracked_symlink_target_mutation(self):
         (self.root / "note.txt").write_text("# Clean\n")
@@ -2315,6 +2138,242 @@ class ChangedChecks(unittest.TestCase):
                     self.assertEqual(observed_modes, ["shadow"])
                     self.assertNotIn("Verified push receipt hit", optout_log.getvalue())
                     self.assertEqual(receipt.read_bytes(), original)
+
+    def test_architecture_manifest_and_tests_stay_scoped_without_full_native_escalation(self):
+        # 本地 --phase push 覆盖五类代表性改动（Rust / 架构清单 / NSH / GUI / Makefile+CI脚本）与协议 Schema：
+        # 全部仅选零编译静态守卫（0 cargo、0 pnpm build、0 nsh smoke/build），远端 full 计划保持完整不变。
+        heavy_bins = {"cargo", "pnpm"}
+        cases = [
+            (
+                "rust-core",
+                ["core/host/src/lib.rs"],
+                {"push-public-hygiene", "architecture-boundary", "gate-delta"},
+            ),
+            (
+                "architecture-manifest",
+                ["schemas/architecture-manifest.json"],
+                {"push-public-hygiene", "architecture-boundary", "oracle-escalation"},
+            ),
+            (
+                "nsh-app-shell",
+                ["clients/nsh/app-shell/AppShell.tsx"],
+                {
+                    "push-public-hygiene",
+                    "architecture-boundary",
+                    "nsh-version",
+                    "push-nsh-typecheck",
+                    "push-nsh-lint",
+                },
+            ),
+            (
+                "gui-renderer",
+                ["clients/gui/renderer/src/Composer.tsx"],
+                {"push-public-hygiene", "architecture-boundary"},
+            ),
+            (
+                "makefile-and-ci-scope",
+                ["Makefile", "scripts/ci-scope.py"],
+                {
+                    "push-public-hygiene",
+                    "push-references",
+                    "push-python-static",
+                    "push-script-unit",
+                    "workflow",
+                    "journey-registry",
+                },
+            ),
+            (
+                "host-protocol-schema",
+                ["schemas/areal-host-protocol-v1.json"],
+                {"push-public-hygiene", "push-host-protocol-gen", "desktop-ipc-freeze"},
+            ),
+            (
+                "core-schema",
+                ["schemas/areal-core-v1.json"],
+                {
+                    "push-public-hygiene",
+                    "push-host-protocol-gen",
+                    "push-management-contracts-gen",
+                    "desktop-ipc-freeze",
+                },
+            ),
+        ]
+        for label, paths, expected_ids in cases:
+            with self.subTest(case=label):
+                selected = self.push(paths)
+                self.assertTrue(expected_ids <= set(selected), f"{label}: {sorted(selected)}")
+                self.assertTrue(set(selected) <= checks.PUSH_STATIC_CHECK_IDS)
+                for item in selected.values():
+                    cmd = item["command"]
+                    self.assertNotIn(cmd[0], heavy_bins, f"{label}: unexpected heavy command {cmd}")
+                    self.assertNotIn("clients/nsh/scripts/smoke.sh", cmd)
+                    self.assertNotEqual(cmd, ["make", "lint"])
+                    self.assertNotEqual(cmd, ["make", "desktop-schema-check"])
+                    self.assertNotEqual(cmd, ["make", "build"])
+
+        # 远端 full 计划对协议 Schema 仍保留完整协议/Host/GUI/Rust 覆盖。
+        proto_plan = self.plan(["schemas/areal-host-protocol-v1.json"])
+        proto_full = {item["id"] for item in checks.select_checks(proto_plan, "full", {})}
+        self.assertGreater(len(proto_full), 80)
+        self.assertTrue(
+            {
+                "host-protocol",
+                "desktop-ipc-freeze",
+                "nsh-typecheck",
+                "schema",
+                "portable:desktop",
+                "gui-check",
+                "rust-lint",
+            }
+            <= proto_full
+        )
+
+    def test_push_option_a_selects_targeted_script_tests_nsh_checks_and_zero_cargo(self):
+        # 1. scripts/*.py 与 scripts/tests/test_*.py 仅触发对应快速 unittest（重型套件收敛为快速子集），不扩散到无关套件或 cargo。
+        local_cargo = self.push(["scripts/local-cargo.py"])
+        self.assertIn("push-python-static", local_cargo)
+        self.assertIn("push-script-unit", local_cargo)
+        self.assertEqual(
+            local_cargo["push-script-unit"]["command"],
+            ["python3", "-m", "unittest", "scripts.tests.test_local_cargo"],
+        )
+        self.assertFalse(any("cargo" in item["command"] for item in local_cargo.values()))
+
+        check_changed = self.push(["scripts/check-changed.py"])
+        self.assertIn("push-python-static", check_changed)
+        self.assertIn("push-script-unit", check_changed)
+        self.assertEqual(
+            check_changed["push-script-unit"]["command"],
+            [
+                "python3",
+                "-m",
+                "unittest",
+                *checks.PUSH_HEAVY_SCRIPT_TEST_TARGETS["scripts.tests.test_check_changed"],
+            ],
+        )
+        self.assertNotIn(
+            "scripts.tests.test_ci_contracts", check_changed["push-script-unit"]["command"]
+        )
+        self.assertFalse(any("cargo" in item["command"] for item in check_changed.values()))
+
+        git_hooks = self.push(["scripts/git-hooks.py"])
+        self.assertIn("push-script-unit", git_hooks)
+        self.assertEqual(
+            git_hooks["push-script-unit"]["command"],
+            [
+                "python3",
+                "-m",
+                "unittest",
+                *checks.PUSH_HEAVY_SCRIPT_TEST_TARGETS["scripts.tests.test_git_hooks"],
+            ],
+        )
+
+        # 重型或调用 cargo metadata / generate-lockfile 的套件在 push 阶段收敛为纯 Python 零 Cargo 子集或交由远端 CI。
+        ci_rust_tools = self.push(["scripts/ci-rust-tools.py"])
+        self.assertIn("push-script-unit", ci_rust_tools)
+        self.assertEqual(
+            ci_rust_tools["push-script-unit"]["command"],
+            [
+                "python3",
+                "-m",
+                "unittest",
+                *checks.PUSH_HEAVY_SCRIPT_TEST_TARGETS["scripts.tests.test_ci_rust_tools"],
+            ],
+        )
+        self.assertNotIn(
+            "scripts.tests.test_ci_rust_tools.NextestPartitionVerificationTests",
+            ci_rust_tools["push-script-unit"]["command"],
+        )
+
+        desktop_schemas = self.push(["scripts/desktop-schemas.py"])
+        self.assertIn("push-script-unit", desktop_schemas)
+        self.assertEqual(
+            desktop_schemas["push-script-unit"]["command"],
+            [
+                "python3",
+                "-m",
+                "unittest",
+                *checks.PUSH_HEAVY_SCRIPT_TEST_TARGETS["scripts.tests.test_desktop_schemas"],
+            ],
+        )
+
+        for skipped_path in (
+            "scripts/tests/test_make.py",
+            "scripts/check-architecture.py",
+            "scripts/tests/test_architecture_journeys.py",
+        ):
+            with self.subTest(skipped_path=skipped_path):
+                skipped = self.push([skipped_path])
+                self.assertIn("push-python-static", skipped)
+                self.assertNotIn("push-script-unit", skipped)
+
+        # 2. clients/nsh/**/*.ts(x) 触发零编译 push-nsh-typecheck (tsc --noEmit) 与 push-nsh-lint，不触发 nsh smoke / cargo。
+        for nsh_path in (
+            "clients/nsh/app-shell/AppShell.tsx",
+            "clients/nsh/shared/domainTransport.ts",
+        ):
+            with self.subTest(nsh_path=nsh_path):
+                nsh = self.push([nsh_path])
+                self.assertIn("push-nsh-typecheck", nsh)
+                self.assertEqual(
+                    nsh["push-nsh-typecheck"]["command"],
+                    ["python3", "scripts/sync-nsh-types.py", "--typecheck"],
+                )
+                self.assertIn("push-nsh-lint", nsh)
+                self.assertEqual(
+                    nsh["push-nsh-lint"]["command"],
+                    ["npm", "--prefix", "clients/nsh", "run", "lint"],
+                )
+                self.assertNotIn("nsh-typecheck", nsh)
+                self.assertNotIn("push-smoke:nsh", nsh)
+                self.assertFalse(any("cargo" in item["command"] for item in nsh.values()))
+
+        # 非 .ts/.tsx 的 NSH 文本/文档改动不触发 push-nsh-typecheck 或 push-nsh-lint。
+        nsh_doc = self.push(["clients/nsh/README.md"])
+        self.assertNotIn("push-nsh-typecheck", nsh_doc)
+        self.assertNotIn("push-nsh-lint", nsh_doc)
+
+        # 3. core/host/tests/fixture.rs 仍保持零 cargo 且零 desktop-ipc-freeze。
+        host_fixture = self.push(["core/host/tests/fixture.rs"])
+        self.assertNotIn("desktop-ipc-freeze", host_fixture)
+        self.assertNotIn("push-nsh-typecheck", host_fixture)
+        self.assertNotIn("push-nsh-lint", host_fixture)
+        self.assertNotIn("push-script-unit", host_fixture)
+        self.assertFalse(any("cargo" in item["command"] for item in host_fixture.values()))
+        self.assertFalse(any(name.startswith("push-test:") for name in host_fixture))
+
+    def test_push_script_unit_executes_with_zero_cargo_invocations(self):
+        # 真实 PATH 哨兵回归测试：在 PATH 最前放置始终以 exit 91 失败的 cargo 替身，
+        # 运行 push-script-unit 计划命令并证明 exit 0 且零 cargo 调用。
+        with tempfile.TemporaryDirectory() as sentinel_dir:
+            sentinel_cargo = Path(sentinel_dir) / "cargo"
+            sentinel_cargo.write_text('#!/bin/sh\necho "SENTINEL_CARGO_INVOKED: $*" >&2\nexit 91\n')
+            sentinel_cargo.chmod(0o755)
+            sentinel_env = dict(os.environ)
+            sentinel_env["PATH"] = f"{sentinel_dir}:{sentinel_env.get('PATH', '')}"
+
+            for changed in (
+                ["scripts/ci-rust-tools.py"],
+                ["scripts/tests/test_ci_rust_tools.py"],
+                ["scripts/desktop-schemas.py"],
+                ["scripts/check-changed.py"],
+            ):
+                with self.subTest(changed=changed):
+                    selected = self.push(changed)
+                    self.assertIn("push-script-unit", selected)
+                    command = list(selected["push-script-unit"]["command"])
+                    if command[0] == "python3":
+                        command[0] = sys.executable
+                    result = subprocess.run(
+                        command,
+                        cwd=ROOT,
+                        env=sentinel_env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    combined = result.stdout + result.stderr
+                    self.assertNotIn("SENTINEL_CARGO_INVOKED", combined)
+                    self.assertEqual(result.returncode, 0, combined)
 
 
 if __name__ == "__main__":

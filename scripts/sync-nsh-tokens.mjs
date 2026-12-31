@@ -20,6 +20,8 @@ function buildCssVars(surfacePalette, tokens) {
     const p = surfacePalette(mode);
     return {
       background: p.bg,
+      dialog: mode === "dark" ? p.surfaceElevated : p.bg,
+      "dialog-overlay": mode === "dark" ? "#00000080" : "#00000066",
       foreground: p.text,
       surface: p.surface,
       "surface-elevated": p.surfaceElevated,
@@ -52,6 +54,7 @@ function buildCssVars(surfacePalette, tokens) {
   const { radius } = tokens;
   return {
     theme: {
+      "dialog-animate": "0",
       radius: radius.sm + "px",
       "radius-sm": radius.sm + "px",
       "radius-md": radius.md + "px",
@@ -75,7 +78,7 @@ export async function syncNshTokens({
   if (!exportNshTokens) {
     if (!existsSync(paths.uiTokensExport)) {
       throw new Error(
-        `Missing ${fileURLToPath(paths.uiTokensExport)}; run "pnpm --dir clients/gui --filter @areal/ui-tokens build" first`,
+        `Missing ${fileURLToPath(paths.uiTokensExport)}; run "npm --prefix packages/ui-tokens run build" first`,
       );
     }
     ({ exportNshTokens } = await import(paths.uiTokensExport.href));

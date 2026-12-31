@@ -12,6 +12,7 @@ import {
   Sparkles,
   Terminal,
   TriangleAlert,
+  Users,
   X,
 } from "nsh-icon-lucide";
 import {
@@ -45,6 +46,7 @@ import type { Attachment, Preview, Upload } from "./types";
 function candidateIcon(kind: Candidate["kind"], dir?: boolean, id?: string) {
   switch (kind) {
     case "command":
+      if (id === "swarm") return Users;
       return id === "side" || id === "btw" ? MessageSquare : id === "upload" ? Paperclip
         : id === "files" ? FolderOpen : id === "plan" ? Lightbulb
         : id === "goal" ? Target : id === "compact" ? Archive : Terminal;
@@ -253,7 +255,7 @@ export function ComposerCandidateMenu(props: {
                                     color: palette.text,
                                   }}
                                 >
-                                  {item.kind === "command" ? `/${item.label}` : item.label.replace(/\s+/g, " ")}
+                                  {item.kind === "command" && item.id === "swarm" ? tr("/swarm <task>") : item.kind === "command" ? `/${item.label}` : item.label.replace(/\s+/g, " ")}
                                 </Text>
                                 {detail ? (
                                   <Text
@@ -342,16 +344,24 @@ export function ComposerChipStrip(props: {
       }).catch(() => requested.delete(file));
     }
   });
-  function thumbnail(file: Attachment | Upload, id: string) {
+  function thumbnail(file: Attachment | Upload, kind: "attachment" | "upload", idx: number) {
     loaded();
     const src = imageSource(file);
-    if (!src) return <Icon icon={file.type === "image" ? ImageIcon : File} size={12} class={iconClassFor(colorScheme(), "muted")} />;
+    const prefix = "composer." + kind;
     return (
-      <ThumbnailButton testID={id} accessibilityLabel={tr("Preview") + " " + file.name}
-        class="size-10 rounded-md overflow-hidden hover:opacity-80 focus-visible:border-ring focus-visible:border"
-        onPress={() => lightbox.set({ src, label: file.name })}>
-        <Image src={src} class="size-full object-cover" />
-      </ThumbnailButton>
+      <View testID={prefix + "." + idx} class="size-14 rounded-lg overflow-hidden bg-muted">
+        <ThumbnailButton testID={prefix + ".preview." + idx} accessibilityLabel={tr("Preview")}
+          class="size-full items-center justify-center hover:opacity-80"
+          onPress={() => { if (src) lightbox.set({ src, label: file.name }); }}>
+          {src ? <Image src={src} fadeDuration={0} class="size-full object-cover" /> :
+            <Icon icon={ImageIcon} size={16} class="text-muted-foreground" />}
+        </ThumbnailButton>
+        <ThumbnailButton testID={prefix + ".remove." + idx} accessibilityLabel={tr("Remove {0}", file.name)}
+          class="absolute top-0.5 right-0.5 size-4 rounded-full items-center justify-center bg-foreground/80 hover:bg-foreground"
+          onPress={() => kind === "upload" ? props.actions.onRemoveUpload?.(idx) : props.actions.onRemoveAttachment(idx)}>
+          <Icon icon={X} size={11} class="text-background" />
+        </ThumbnailButton>
+      </View>
     );
   }
 
@@ -475,6 +485,7 @@ export function ComposerChipStrip(props: {
               ))}
 
               {files.map((file, idx) => {
+                if (file.type === "image") return thumbnail(file, "attachment", idx);
                 const isBroken = missingAttachments([file]).length > 0;
                 return (
                   <View
@@ -493,7 +504,7 @@ export function ComposerChipStrip(props: {
                       backgroundColor: palette.surface,
                     }}
                   >
-                    {thumbnail(file, "composer.attachment.preview." + idx)}
+                    <Icon icon={File} size={12} class={iconClassFor(scheme, "muted")} />
                     <Text style={{ fontSize: tokens.typography.micro, color: palette.text }}>
                       {file.name}
                     </Text>
@@ -511,6 +522,7 @@ export function ComposerChipStrip(props: {
               })}
 
               {uploads.map((up, idx) => {
+                if (up.type === "image") return thumbnail(up, "upload", idx);
                 return (
                   <View
                     testID={`composer.upload.${idx}`}
@@ -528,7 +540,7 @@ export function ComposerChipStrip(props: {
                       backgroundColor: palette.surface,
                     }}
                   >
-                    {thumbnail(up, "composer.upload.preview." + idx)}
+                    <Icon icon={File} size={12} class={iconClassFor(scheme, "muted")} />
                     <Text style={{ fontSize: tokens.typography.micro, color: palette.text }}>
                       {up.name}
                     </Text>

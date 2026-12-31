@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { validateDesktopCommandReceipt } from "../../client-ts/generated/host-protocol.ts";
 import protocol from "../../../schemas/areal-host-protocol-v1.json" with { type: "json" };
 
-const Ajv = createRequire(new URL("../../gui/package.json", import.meta.url))("ajv/dist/2020.js");
+const Ajv = createRequire(import.meta.url)("ajv/dist/2020.js");
 const ajv = new Ajv({ strict: false, logger: false });
 ajv.addFormat("uuid", /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i);
 
@@ -13,7 +13,7 @@ const hooks = registerHooks({
   resolve(name, context, next) {
     if (name === "areal-nsh-native" || name === "websocket" || name === "nsh") {
       const source =
-        "export class SessionBridge { static confirmSurfaceParent() { return true; } static releaseNativeParent() {} static async localSettings() { throw Error(this.failure); } sendReceipt() { return '{}'; } } export const Storage = {}, connect = undefined, signal = value => () => value";
+        "export class SessionBridge { static confirmNativeParent() { return true; } static releaseNativeParent() {} static async localSettings() { throw Error(this.failure); } sendReceipt() { return '{}'; } } export const Storage = {}, connect = undefined, signal = value => Object.assign(() => value, { set: next => { value = next; } })";
       return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(source) };
     }
     return next(name.startsWith(".") && !name.endsWith(".ts") ? name + ".ts" : name, context);
@@ -30,6 +30,8 @@ const { Session } = await import("../features/terminal/session");
 const { localizedStatus } = await import("../shared/i18n");
 const { SessionBridge } = await import("areal-nsh-native");
 const { DraftComposer } = await import("../features/chat/composer/draft");
+const { createSchedulesStore } = await import("../features/tasks/schedulesStore");
+const { resolveNativeTaskRunJump } = await import("../features/tasks/tasksController");
 hooks.deregister();
 
 const context = {
@@ -353,7 +355,7 @@ test("sidebar mutations keep projectId in params without session context", async
   checkFrame(frames[1], "library.command");
 });
 
-test("local desktop distinguishes native settings, terminal grants and web surface readiness", async (t) => {
+test("local desktop distinguishes native settings, terminal grants and native task readiness", async (t) => {
   for (const bundled of [false, true]) {
     const { host } = await transport(t, {
       principal: "local-desktop",
@@ -361,7 +363,7 @@ test("local desktop distinguishes native settings, terminal grants and web surfa
         ...(bundled ? ["nativeDesktopV2"] : [])],
     }, undefined, { ...hello, writeMethods: [...hello.writeMethods, "manage.read", "desktop.command", "tasks.read"] });
     const caps = host.authority().capabilities;
-    assert.equal(caps.canManageSurface, false);
+    assert.equal(caps.canManageSurface, true);
     assert.equal(caps.canReadNativeTasks, true);
     assert.equal(caps.canManage, true);
     assert.equal(caps.canTerminal, bundled);
@@ -408,7 +410,6 @@ test("desktop surface grants respect shutdown", async (t) => {
       principal: "local-desktop", localCapabilities: ["nativeDesktopV2"], shutdownBlocked,
     }, { lifecycle: { async observeHostStop() { return "unsettled"; } } }, {
       ...hello,
-      methods: [...hello.methods, "web.mintSurfaceBootstrap", "web.redeemSurfaceBootstrap", "web.revokeSurfaceBootstrap"],
       writeMethods: [...hello.writeMethods, "desktop.command"],
     });
     assert.equal(host.authority().capabilities.canManageSurface, !shutdownBlocked);
@@ -1068,13 +1069,12 @@ const desktopTicket = {
 };
 const desktopHello = {
   ...hello, writeMethods: [...hello.writeMethods, "desktop.command"],
-  methods: [...hello.methods, "web.mintSurfaceBootstrap", "web.redeemSurfaceBootstrap", "web.revokeSurfaceBootstrap"],
 };
 
 for (const [reason, ticket, handshake] of [
   ["different digest from the same release", { executableVersion: "0.1.42", executableDigest: "host", packagedDigest: "bundle", restartRequired: true }, desktopHello],
   ["no Browser", { localCapabilities: ["nativeDesktopV2"] }, desktopHello],
-  ["no management windows", {}, hello],
+  ["no management commands", {}, { ...desktopHello, writeMethods: desktopHello.writeMethods.filter(m => m !== "manage.command") }],
   ["no desktop command", {}, { ...desktopHello, writeMethods: hello.writeMethods }],
 ]) {
   test("usable chat stays quiet with " + reason, async t => {
@@ -1249,4 +1249,165 @@ test("the first accepted turn can be stopped before session.open, with a schema-
   assert.equal(frames[0].commandId, commandId);
   assert.deepEqual(frames[0].context, context);
   assert.deepEqual(frames[0].params, { threadId: "new", expectedTurnId: "original" });
+});
+
+test("resume scheduling sends a source-aware connect command and adopts only a ready project", async t => {
+  const project = { projectId: "canonical", name: "App", alias: { sourceId: "source", projectId: "legacy" } };
+  const writes = [];
+  let suppressed = true;
+  let observed = true;
+  let response;
+  const { host } = await transport(t, {}, undefined, {
+    ...hello, writeMethods: [...hello.writeMethods, "desktop.command", "schedules.list"],
+  }, undefined, undefined, frame => {
+    if (frame.method === "desktop.command") {
+      writes.push(frame.params);
+      if (response.state === "ready" && response.projectId === project.projectId) suppressed = false;
+      return response;
+    }
+    if (frame.method === "shell.subscribe") return {
+      ...connection, subscriptionId: "shell", snapshot: {
+        projects: [{ projectId: project.projectId, scheduleActivationSuppressed: suppressed }],
+      },
+    };
+    if (frame.method === "schedules.list") return { tasks: [], warnings: [] };
+  });
+  await host.subscribeShell(frame => { observed = frame.snapshot.projects[0].scheduleActivationSuppressed; });
+  const store = createSchedulesStore({
+    host, getProjects: () => [{ id: project.projectId }], getNativeProject: id => id === project.projectId ? project : undefined,
+  });
+  t.after(() => store.dispose());
+  for (response of [
+    { projectId: "canonical", state: "pending", reason: "activationIncomplete" },
+    { projectId: "canonical", state: "blocked", reason: "unavailable" },
+    { projectId: "other", state: "ready" },
+    { projectId: "canonical", state: "ready", serviceGeneration: "svc" },
+  ]) {
+    await store.resumeProjectScheduling(project.projectId);
+    assert.deepEqual(writes.at(-1), {
+      command: "connect", sourceId: "source", request: { projectId: "legacy", resumeScheduling: true },
+    });
+    assert.equal(Boolean(store.failure()), suppressed);
+    assert.equal(observed, suppressed);
+  }
+  assert.equal(writes.length, 4);
+  assert.equal(observed, false);
+});
+
+test("Host schedule run with a thread bypasses the Core taskRun resolver", async t => {
+  const taskId = "88f50183-6096-4267-9376-9bed2897930f";
+  const calls = [];
+  const { host } = await transport(t, {}, undefined, {
+    ...hello, writeMethods: [...hello.writeMethods, "manage.read", "schedules.read"],
+  }, undefined, undefined, frame => {
+    if (frame.method === "schedules.read") return {
+      task: { taskId, projectId: "canonical", runs: [{ runId: "run-1", threadId: "run-thread" }] },
+    };
+    if (frame.method === "manage.read") {
+      calls.push(frame.params);
+      return {};
+    }
+  });
+  const { task } = await host.schedules.call("schedules.read", { taskId });
+  const opened = [];
+  const input = {
+    host, sourceProjectId: task.projectId, taskId, scheduleRun: task.runs[0],
+    allocateNavEpoch: () => 5, getCurrentNavEpoch: () => 5, isDisposed: () => false,
+    getLiveServiceGeneration: id => id === "canonical" ? "svc" : null,
+    openResolvedThread: async target => { opened.push(target); return true; },
+  };
+  assert.equal((await resolveNativeTaskRunJump(input)).outcome, "navigated");
+  assert.deepEqual(opened, [{
+    projectId: "canonical", threadId: "run-thread", serviceGeneration: "svc", expectedNavEpoch: 5,
+  }]);
+  assert.equal((await resolveNativeTaskRunJump({ ...input, getLiveServiceGeneration: () => null })).outcome, "rejected_stale");
+  assert.equal((await resolveNativeTaskRunJump({ ...input, getCurrentNavEpoch: () => 6 })).outcome, "rejected_stale");
+  assert.equal(opened.length, 1);
+  assert.deepEqual(calls, []);
+  await resolveNativeTaskRunJump({ ...input, scheduleRun: { runId: "legacy-run", threadId: null } });
+  assert.deepEqual(calls, [{ operation: "taskRun", projectId: "canonical", taskId, runId: "legacy-run" }]);
+});
+
+test("trajectory uses the workbench alias for manage queries and the canonical project for media", async t => {
+  const uri = "areal://blob/" + "a".repeat(64);
+  const alias = { sourceId: "gui", projectId: "saved-project" };
+  const target = { projectId: "project", threadId: "thread" };
+  const execution = { ...target, executionId: "child", workerThreadId: "worker" };
+  const requests = [];
+  const { host } = await transport(t, {}, undefined, {
+    ...hello, writeMethods: [...hello.writeMethods, "manage.read", "desktop.command", "attachment.read"],
+  }, undefined, undefined, frame => {
+    if (frame.method === "shell.subscribe") return { ...connection, subscriptionId: "shell", snapshot: { projects: [{ ...context, alias }] } };
+    if (frame.method === "hello") return;
+    requests.push(frame);
+    if (frame.method === "attachment.read") {
+      const offset = frame.params.offset;
+      return { ...context, ...target, uri, offset, totalBytes: 262145, mimeType: "text/plain",
+        nextOffset: offset ? null : 262144, base64: Buffer.alloc(offset ? 1 : 262144, offset ? 66 : 65).toString("base64") };
+    }
+    return frame.method === "manage.read" ? { data: [] } : { bytes: [1, 2] };
+  });
+  const trace = { ...execution, operation: "executionTrace", cursor: "older" };
+  const list = { projectId: "project", operation: "executions", parentThreadId: "thread", offset: 100, limit: 100 };
+  const result = { ...execution, operation: "executionTraceResult", uri };
+  await host.readExecutionTrace(trace);
+  await host.readExecutions(list);
+  assert.deepEqual(await host.readExecutionTraceResult(result), { bytes: [1, 2] });
+  const media = await host.readMedia({ ...target, operation: "read", uri });
+  assert.equal(media.bytes.length, 262145);
+  assert.equal(media.bytes.at(-1), 66);
+  assert.deepEqual(requests.map(f => f.method), ["manage.read", "manage.read", "desktop.command", "attachment.read", "attachment.read"]);
+  const manage = params => ({ ...params, projectId: alias.projectId });
+  assert.deepEqual(requests.map(f => f.params), [manage(trace), manage(list), { command: "manage", request: manage(result) },
+    { threadId: "thread", uri, offset: 0 }, { threadId: "thread", uri, offset: 262144 }]);
+  for (const { version, ...request } of requests) {
+    assert.equal(version, 1);
+    assert.equal(request.commandId, undefined);
+    const validate = ajv.compile({ $defs: protocol.$defs, $ref: protocol["x-current"].remote.methods[request.method].request });
+    assert.ok(validate(request), ajv.errorsText(validate.errors));
+  }
+  assert.deepEqual(requests.at(-1).context, context);
+});
+
+test("trajectory fences alias reads by canonical generation and rejects ambiguous shell aliases", async t => {
+  const project = { ...context, alias: { sourceId: "gui", projectId: "saved-project" } };
+  const requests = [];
+  const pending = Promise.withResolvers();
+  const { host, push } = await transport(t, {}, undefined, {
+    ...hello, writeMethods: [...hello.writeMethods, "manage.read", "desktop.command"],
+  }, undefined, undefined, frame => {
+    if (frame.method === "shell.subscribe") return { ...connection, subscriptionId: "shell", snapshot: { projects: [project] } };
+    if (frame.method === "hello") return;
+    requests.push(frame);
+    return pending.promise;
+  });
+  const update = async projects => {
+    push({ version: 1, method: "shell.updated", params: { ...connection, subscriptionId: "shell", event: "shell.updated", delta: { projects } } });
+    await new Promise(setImmediate);
+  };
+  const target = { projectId: context.projectId, threadId: "thread" };
+  const late = host.readExecutionTrace(target);
+  await new Promise(setImmediate);
+  assert.equal(requests.length, 1);
+  await update({ upsert: [{ ...project, serviceGeneration: "new-service" }] });
+  pending.resolve({ data: [] });
+  await assert.rejects(late, /RESYNC_REQUIRED/);
+  await update({ upsert: [{ projectId: "other", alias: project.alias }] });
+  await assert.rejects(host.readExecutionTrace(target), /RESYNC_REQUIRED/);
+  await assert.rejects(host.readExecutionTraceResult({ ...target, executionId: "child" }), /RESYNC_REQUIRED/);
+  assert.equal(requests.length, 1);
+  await update({ remove: ["other"] });
+  await host.readExecutionTrace(target);
+  assert.equal(requests[1].params.projectId, project.alias.projectId);
+});
+
+test("trajectory does not convert failed reads into empty history", async t => {
+  const { host } = await transport(t, {}, undefined, { ...hello, writeMethods: [...hello.writeMethods, "manage.read", "desktop.command"] },
+    frame => ["manage.read", "desktop.command"].includes(frame.method) && { code: "RESYNC_REQUIRED" },
+    undefined, frame => frame.method === "shell.subscribe"
+      ? { ...connection, subscriptionId: "shell", snapshot: { projects: [context] } } : undefined);
+  for (const method of ["readExecutionTrace", "readExecutions", "readExecutionTraceResult"]) {
+    await assert.rejects(host[method]({ projectId: "project" }), e => e.code === "RESYNC_REQUIRED");
+  }
+  await assert.rejects(host.readMedia({ projectId: "project" }), /unavailable/);
 });

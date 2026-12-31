@@ -14,6 +14,7 @@ for (const theme of ["light", "dark"] as const) {
     await app.waitFor("id:settings.models.workbench");
     await app.waitFor("id:settings.models.provider.openai");
     await app.waitFor("id:settings.models.credentialDiagnostics");
+    await app.press("id:settings.models.provider.openai");
     await app.waitFor("id:settings.models.modelRow.gpt-5.4");
 
     // 触发一次探活，使“Connected (direct)”实时探活状态可见

@@ -29,6 +29,11 @@ const CHANNEL: &str = "AREAL_STAGED_RUNTIME_CHANNEL";
 const SELECTOR: &str = "runtime-selector.json";
 static ACTIVE: OnceLock<Runtime> = OnceLock::new();
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static ALLOW_TEST_ADHOC_CODESIGN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Candidate {
@@ -326,6 +331,24 @@ fn runtime_channel() -> String {
         .unwrap_or_else(|| default_channel(env!("CARGO_PKG_VERSION")).into())
 }
 
+fn cache_channel_for_version(home: &Path, target_version: &str) -> Result<(PathBuf, String)> {
+    let channel = std::env::var(CHANNEL)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| default_channel(target_version).into());
+    let path = if let Some(value) = std::env::var_os(CACHE) {
+        PathBuf::from(value)
+    } else {
+        home.join("runtime").join(&channel)
+    };
+    channel_version(&channel, target_version)?;
+    require_platform(std::env::consts::OS)?;
+    ensure!(path.is_absolute(), "runtime cache must be absolute");
+    storage::private_dir(&path)?;
+    ensure!(path.canonicalize()? == path, "runtime cache alias");
+    Ok((path, channel))
+}
+
 fn cache_channel(home: &Path) -> Result<Option<(PathBuf, String)>> {
     let channel = runtime_channel();
     let path = if let Some(value) = std::env::var_os(CACHE) {
@@ -462,9 +485,16 @@ pub(crate) fn activate(home: &Path, managed: bool, lock: &File) -> Result<()> {
         eligible_with_lease(home, Some(lock))?;
     }
     let runtime = choose_eligible(&cache, home, &channel, None, false)?;
+    #[cfg(test)]
+    let expected_version = std::env::var("AREAL_TEST_PINNED_OLD_VERSION")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").into());
+    #[cfg(not(test))]
+    let expected_version = env!("CARGO_PKG_VERSION");
     ensure!(
         runtime.root.join(EXE) == std::env::current_exe()?.canonicalize()?
-            && runtime.candidate.version == env!("CARGO_PKG_VERSION"),
+            && runtime.candidate.version == expected_version,
         "staged runtime changed"
     );
     ensure!(ACTIVE.set(runtime).is_ok(), "runtime already active");

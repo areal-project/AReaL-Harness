@@ -11,7 +11,7 @@ mod enrollment;
 #[path = "push.rs"]
 mod push;
 #[path = "session.rs"]
-mod session;
+pub(in crate::server) mod session;
 pub(crate) use session::models::projectless_models;
 pub(crate) use session::{
     CATALOG_METHODS, DEFERRED_METHODS, DEFERRED_SEND_ENABLED, UploadAdmissions, error_code,
@@ -79,10 +79,33 @@ impl LocalSession {
     pub(crate) async fn request(&mut self, request: &Value) -> Result<Value> {
         self.0.local_request(request).await
     }
+    pub(crate) async fn domain_request(
+        &mut self,
+        resolved: crate::domains::ResolvedDomainEnvelope,
+        surface: crate::domains::schema::DomainSurface,
+        read_only: bool,
+        native_owner_live: bool,
+        feed: &crate::domains::watch::DomainWatchFeed,
+    ) -> crate::domains::ExecutedDomainReply {
+        self.0
+            .execute_domain_envelope(resolved, surface, read_only, native_owner_live, feed)
+            .await
+    }
+    pub(crate) fn recheck_domain_watch(
+        &self,
+        surface: crate::domains::schema::DomainSurface,
+        native_owner_live: bool,
+        scope: &crate::domains::watch::WatchScopeBinding,
+        required_grant: crate::domains::schema::DomainGrant,
+    ) -> Option<&'static str> {
+        self.0
+            .recheck_domain_watch_binding(surface, native_owner_live, scope, required_grant)
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Gateway {
+    pub(crate) domains: crate::domains::DomainRuntime,
     pub(super) swarm: std::cell::OnceCell<super::swarm::Bus>,
     pub(super) deferred_host: std::cell::OnceCell<std::rc::Weak<Host>>,
     deferred_workers: RefCell<BTreeMap<(String, String), bool>>,
@@ -96,7 +119,7 @@ pub(super) struct Gateway {
     adapters: RefCell<BTreeMap<String, Rc<dyn session::adapter::AgentAdapter>>>,
     pub(super) local_relay: crate::local_relay::LocalRelay,
     pub(super) workbench: super::workbench_route::Supervisor,
-    generation: RefCell<String>,
+    pub(in crate::server) generation: RefCell<String>,
     status: RefCell<Value>,
     pub pending: std::cell::Cell<usize>,
     pub peers: RefCell<BTreeMap<String, usize>>,
@@ -522,15 +545,15 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 #[derive(Clone, Copy)]
-pub(super) enum TransportKind {
+pub(in crate::server) enum TransportKind {
     Relay,
     Direct,
 }
-pub(super) struct Admission {
-    generation: String,
-    kind: TransportKind,
-    transport: String,
-    close: Rc<dyn Fn()>,
+pub(in crate::server) struct Admission {
+    pub(in crate::server) generation: String,
+    pub(in crate::server) kind: TransportKind,
+    pub(in crate::server) transport: String,
+    pub(in crate::server) close: Rc<dyn Fn()>,
 }
 struct ActiveSession {
     peer: String,
@@ -539,7 +562,7 @@ struct ActiveSession {
     transport: String,
     close: Rc<dyn Fn()>,
 }
-pub(super) fn transport_key(config: &Value, kind: TransportKind) -> String {
+pub(in crate::server) fn transport_key(config: &Value, kind: TransportKind) -> String {
     let fields: &[&str] = match kind {
         TransportKind::Relay => &[
             "identity",
@@ -890,7 +913,8 @@ async fn run_relay(host: Rc<Host>) {
                         let handle = current.handle.clone();
                         let close = Rc::new(move || handle.abort(relay_generation, &id));
                         let admission = Admission { generation, kind:TransportKind::Relay, transport:current.transport.clone(), close };
-                        current.tasks.spawn_local(async move{let _=session::Session::run(host,stream,identity,admission).await;});
+                        let headroom = stream.headroom();
+                        current.tasks.spawn_local(async move{let _=session::Session::run_with_headroom(host,stream,identity,admission,Some(headroom)).await;});
                     },
                     RelayEvent::Disconnected { reason, retry, .. } => {
                         host.gateway.push_supported.set(false);

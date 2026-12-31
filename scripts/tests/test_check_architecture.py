@@ -173,6 +173,24 @@ class ArchitectureTests(unittest.TestCase):
                 2,
             ),
             (
+                "clients/nsh/features/notes/native_leak.tsx",
+                'import { SessionBridge } from "areal-nsh-native";',
+                "nsh-feature-isolation",
+                1,
+            ),
+            (
+                "clients/nsh/features/notes/ext_leak.ts",
+                'import { NativeBridge } from "../../ext/areal-nsh-native/bridge";',
+                "nsh-feature-isolation",
+                1,
+            ),
+            (
+                "clients/nsh/features/notes/transport_leak.ts",
+                'import { createOrdinaryHostWsAdapter } from "../../transports/localHostTransport";',
+                "nsh-feature-isolation",
+                1,
+            ),
+            (
                 "runtime/example/src/f.rs",
                 "use crate::model_strategy;",
                 "runtime-product-boundary",
@@ -392,6 +410,41 @@ const url = "https://example.invalid"; export * from "./allowed";
         ]
         self.assertCountEqual([(r["path"], r["rule"], r["dependency"]) for r in rows], expected)
 
+    def test_nsh_packaging_cannot_reimport_gui_tools(self):
+        paths = [
+            "scripts/package-nsh-local.mjs",
+            "scripts/nsh-fast-pack.mjs",
+            "scripts/nsh-pack-resources.mjs",
+            "scripts/nsh-local-cache.mjs",
+            "scripts/browser-runtime.mts",
+            "scripts/macos-signing-paths.mjs",
+        ]
+        for path in paths:
+            self.write(path, 'import "../clients/gui/scripts/macos-signing-paths.mjs";')
+        rows = architecture.check_sources(self.root, self.manifest["rules"])
+        self.assertCountEqual(
+            [(r["path"], r["rule"]) for r in rows],
+            [(path, "nsh-packaging-no-gui-imports") for path in paths],
+        )
+
+    def test_nsh_former_gui_exceptions_are_rejected(self):
+        for path, source in {
+            "tests/localHostTransport.test.mjs": 'createRequire(new URL("../../gui/package.json", import.meta.url))("ajv")',
+            "verification/gate0.cjs": 'require("../../gui/scripts/host-protocol-schema-registry.cjs")',
+            "verification/l1-real-host.mjs": 'import "../../gui/scripts/ux-checks.mjs"',
+            "verification/style.mjs": 'createRequire(new URL("../../gui/package.json", import.meta.url))',
+            "verification/verify.sh": "pnpm --dir ../gui audit:video",
+            "features/chat/leak.ts": 'import type { SessionUsage } from "../../../gui/packages/runtime-client/core"',
+            "tests/leak.ts": 'import type { TaskChannelResponse } from "../../gui/packages/workbench/client/desktop-contract/generated/management-tasks-protocol"',
+        }.items():
+            with self.subTest(path=path):
+                full = "clients/nsh/" + path
+                self.write(full, source)
+                rows = architecture.check_sources(self.root, self.manifest["rules"])
+                self.assertTrue(
+                    any(r["path"] == full and r["rule"].startswith("nsh-no-") for r in rows)
+                )
+
     def test_nsh_relative_gui_runtime_imports_are_ratcheted(self):
         self.write(
             "clients/nsh/transports/localHostTransport.ts",
@@ -410,7 +463,7 @@ const url = "https://example.invalid"; export * from "./allowed";
         )
         self.write(
             "clients/nsh/tests/localHostTransport.test.mjs",
-            'const Ajv = createRequire(new URL("../../gui/package.json", import.meta.url))("ajv/dist/2020.js");\n',
+            'const Ajv = createRequire(import.meta.url)("ajv/dist/2020.js");\n',
         )
         self.write(
             "clients/nsh/tests/SettingsKitDiscipline.test.ts",
@@ -487,6 +540,11 @@ const url = "https://example.invalid"; export * from "./allowed";
                 ("clients/nsh/transports/dyn_join.mjs", "nsh-no-new-gui-runtime-imports"),
                 ("clients/nsh/transports/dyn_unknown.mjs", "nsh-no-new-gui-runtime-imports"),
                 ("clients/nsh/transports/dyn_chain.mjs", "nsh-no-new-gui-runtime-imports"),
+                # Both unresolved createRequire(abs) and import(target) are forbidden.
+                (
+                    "clients/nsh/tests/SettingsKitDiscipline.test.ts",
+                    "nsh-no-new-gui-runtime-imports",
+                ),
                 (
                     "clients/nsh/tests/SettingsKitDiscipline.test.ts",
                     "nsh-no-new-gui-runtime-imports",
@@ -500,7 +558,7 @@ const url = "https://example.invalid"; export * from "./allowed";
         )
 
     def test_nsh_gui_packages_non_contract_types_and_config_or_script_refs_are_blocked(self):
-        # 合法的 NSH 配置、Rust 资源名、注释、纯类型生成协议与唯一审计脚本豁免均应放行。
+        # 合法的 NSH 配置、Rust 资源名、注释、共享协议与独立审计脚本均应放行。
         self.write(
             "clients/nsh/nsh.json",
             '{"name":"NSH","icon":{"macos":"assets/icon-1024.png"}}\n',
@@ -523,7 +581,7 @@ const url = "https://example.invalid"; export * from "./allowed";
         )
         self.write(
             "clients/nsh/verification/verify.sh",
-            "#!/usr/bin/env bash\npnpm --dir ../gui audit:video -- --dry-run\n",
+            "#!/usr/bin/env bash\nnode ../../scripts/video-qa-runner.mts --dry-run\n",
         )
         self.write(
             "clients/nsh/app-shell/Clean.tsx",

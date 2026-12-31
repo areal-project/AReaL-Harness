@@ -1,10 +1,13 @@
+import { InlineImage, userBubbleStyle } from "./UserBubble";
 import { creationNotice, type FirstMessagePreview } from "../../../client-ts/src/composer-session/index.ts";
+import { ComposerQueueBar } from "./ComposerQueueBar";
 import { RichComposer, type ComposerRef } from "./RichComposer";
 import { composerFileDrop, prepareFiles, type ComposerFiles } from "./composer/fileInput";
 import { useLayerEntry } from "../../ui-kit/layerStack";
+import type { DesktopSwarm } from "../swarm/desktop";
 import { composerSuggestions } from "./composer/suggestions";
 import { statusText, tr } from "../../shared/i18n";
-import { SessionBridge } from "areal-nsh-native";
+import { SessionBridge } from "../../shared/sessionStateRuntime";
 import { Text, View, cleanup, colorScheme, computed, effect, signal, untracked, type ViewRef } from "nsh";
 import { windowState } from "nsh/desktop";
 import { Button as BaseButton } from "nsh/base";
@@ -49,6 +52,7 @@ import {
   modelGroups,
   permissionMenu,
   triggerAt,
+  swarmBrief,
   type Candidate,
   type Catalog,
   type Effort,
@@ -79,8 +83,10 @@ export type PreservedDraftHandoff = string | DraftHandoffPayload;
 
 export type DraftComposerViewProps = {
   host: ShellHostAdapter;
+  swarm?: DesktopSwarm;
   project: Project;
   currentGeneration?: () => string | null;
+  projectCatalogRevision?: () => string | undefined;
   healthyConnection?: () => string | undefined;
   projectName: string;
   sourceRoot: string;
@@ -89,6 +95,7 @@ export type DraftComposerViewProps = {
     target: { projectId: string; threadId: string },
     preservedDraft: PreservedDraftHandoff | undefined,
     isCurrent: () => boolean,
+    revealSwarm?: boolean,
   ) => boolean | void | Promise<boolean | void>;
   onCancel?: () => void;
   modelsCatalogRevision?: () => number;
@@ -106,9 +113,9 @@ export function FirstMessageBubble(props: { preview: FirstMessagePreview }) {
   return (
     <View class="w-full gap-3 pt-5">
       <View class="flex-row justify-end">
-        <View testID="draft.preview" style={{ maxWidth: "85%", borderRadius: tokens.radius.md,
-          backgroundColor: surfacePalette(colorScheme()).userBubble, padding: tokens.spacing.md }}>
-          {props.preview.text ? <Text style={{ color: surfacePalette(colorScheme()).text, numberOfLines: 6 }}>{props.preview.text}</Text> : null}
+        <View testID="draft.preview" style={userBubbleStyle(surfacePalette(colorScheme()).userBubble)}>
+          {props.preview.text ? <Text style={{ color: surfacePalette(colorScheme()).text, fontSize: tokens.typography.body, lineHeight: 21, numberOfLines: 6 }}>{props.preview.text}</Text> : null}
+          {props.preview.images.map(image => <InlineImage image={image} />)}
           {props.preview.attachments.length ? (
             <Text style={{ color: surfacePalette(colorScheme()).muted, fontSize: tokens.typography.meta, numberOfLines: 2 }}>{props.preview.attachments.join(" · ")}</Text>
           ) : null}
@@ -256,10 +263,10 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             ...(base?.files ? { files: base.files } : {}),
             ...(base?.attachments ? { attachments: base.attachments } : {}),
           }
-        : textWithChips || undefined
+        : textWithChips || (base ? { text: "" } : undefined)
       : undefined;
     try {
-      const ok = await ctrl.handoff((isCurrent) => props.onCreated(target, preserved, isCurrent));
+      const ok = await ctrl.handoff((isCurrent) => props.onCreated(target, preserved, isCurrent, ctrl.revealSwarm));
       if (!disposed && ok) {
         pastedBlocks.set([]);
         chips.set([]);
@@ -279,8 +286,10 @@ export function DraftComposerView(props: DraftComposerViewProps) {
 
   const unsubscribeCtrl = ctrl.subscribe(() => {
     if (disposed) return;
-    if (ctrl.preview && ctrl.revision === ctrl.preview.draftRevision) cursorPos.set(0);
-    else if (!ctrl.preview && cursorPos() === 0 && ctrl.draft.text) cursorPos.set(ctrl.draft.text.length);
+    if (ctrl.preview && ctrl.revision === ctrl.preview.draftRevision) {
+      cursorPos.set(0);
+      chips.set([]);
+    } else if (!ctrl.preview && cursorPos() === 0 && ctrl.draft.text) cursorPos.set(ctrl.draft.text.length);
     pastedBlocks.set(ctrl.editor.pastedBlocks ?? []);
     ensureWorktreeProgressPolling();
     bump();
@@ -326,6 +335,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     try {
       const cat = await loadCatalog(props.host, ctrl.project);
       if (disposed || request !== catalogRequest) return;
+      if (cat.projectId !== ctrl.project.projectId || cat.serviceGeneration !== ctrl.project.serviceGeneration ||
+          (props.currentGeneration && props.currentGeneration() !== cat.serviceGeneration)) throw Error("Catalog changed");
       catalogState.set({ kind: "ready", catalog: cat });
       const choice = resolveDraftModel(cat, ctrl.draft);
       if (!ctrl.draft.model && choice.sendable) {
@@ -351,17 +362,6 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     }
   };
 
-  let lastModelsCatalogRev = props.modelsCatalogRevision?.() ?? 0;
-  effect(() => {
-    const rev = props.modelsCatalogRevision?.() ?? 0;
-    if (rev !== lastModelsCatalogRev) {
-      lastModelsCatalogRev = rev;
-      untracked(() => {
-        void refreshCatalog();
-      });
-    }
-  });
-
   const loadWorktreeOptions = async () => {
     if (disposed || worktreeLoading()) return;
     worktreeLoading.set(true);
@@ -383,12 +383,20 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     if (openOverlay() === "worktree" && !ctrl.tree.options) void loadWorktreeOptions();
   };
 
-  // 不重挂载输入框。未决创建结算后再次检查，以免错过锁定期间的换代。
+  // 冷启动可先发布服务代际，再在同代际发布可用目录。只随本项目更新，保留编辑器和未决创建的归属。
+  let lastRevision = untracked(() => props.modelsCatalogRevision?.());
+  let lastProjectRevision = untracked(() => props.projectCatalogRevision?.());
   effect(() => {
     const generation = props.currentGeneration?.();
-    if (!generation) return;
-    tick();
-    if (ctrl.rebindGeneration(generation)) untracked(() => void refreshCatalog());
+    const revision = props.modelsCatalogRevision?.();
+    const projectRevision = props.projectCatalogRevision?.();
+    tick(); // 未决创建结算后再次检查锁定期间的换代。
+    const rebound = generation && ctrl.rebindGeneration(generation);
+    if (props.currentGeneration && generation !== ctrl.project.serviceGeneration) return;
+    if (!rebound && revision === lastRevision && projectRevision === lastProjectRevision) return;
+    lastRevision = revision;
+    lastProjectRevision = projectRevision;
+    untracked(() => void refreshCatalog());
   });
   // 工作台在用户按下发送时已启动首发。重挂载只订阅共享控制器，不重放操作。
   if (props.initialSubmission) {
@@ -439,6 +447,10 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     return first?.id && first?.revision ? { id: first.id, revision: first.revision } : undefined;
   };
   const suggestions = composerSuggestions({
+    swarmAvailable: () => {
+      void tick();
+      return !!props.swarm?.available() && !ctrl.draft.plan && !ctrl.draft.goal;
+    },
     trigger: activeTrigger,
     menuOpen: () => openOverlay() === "mode",
     target: () => ({
@@ -477,8 +489,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
       inputRef?.setSelection(cursorPos());
     });
     if (item.kind === "command") {
-      if (item.id === "files") {
-        const replaced = replaceTriggerRange(ctrl.draft.text, trig, "@");
+      if (item.id === "files" || item.id === "swarm") {
+        const replaced = replaceTriggerRange(ctrl.draft.text, trig, item.id === "swarm" ? "/swarm " : "@");
         ctrl.change({ text: replaced.text });
         cursorPos.set(replaced.cursor);
         bump();
@@ -537,7 +549,18 @@ export function DraftComposerView(props: DraftComposerViewProps) {
   };
 
   const handleSubmit = async () => {
-    if (disposed || picking() || isComposing() || checking() || ctrl.phase === "creating" || ctrl.phase === "sending") return;
+    if (disposed || picking() || isComposing() || checking()) return;
+    if (ctrl.canQueue && (ctrl.editor.text.trim() || pastedBlocks().length)) {
+      const revision = ctrl.revision;
+      const text = composeFinalMessageText(ctrl.editor.text, pastedBlocks(), chips());
+      if (ctrl.enqueueFollowUp(text, revision)) {
+        cursorPos.set(0);
+        chips.set([]);
+        error.set("");
+      }
+      return;
+    }
+    if (ctrl.phase === "creating" || ctrl.phase === "sending") return;
     if (
       ctrl.phase === "unknown" ||
       ctrl.submissions.pending ||
@@ -564,7 +587,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     }
     // 绝不把 pastedBlocks 写回 ctrl.draft.text，保持块与正文独立，失败重试不二次拼入。
     if (chips().length > 0) {
-      const textWithRefs = composeFinalMessageText(ctrl.draft.text, [], chips());
+      const brief = swarmBrief(ctrl.draft.text);
+      const textWithRefs = (brief === undefined ? "" : "/swarm ") + composeFinalMessageText(brief ?? ctrl.draft.text, [], chips());
       if (textWithRefs !== ctrl.draft.text) {
         ctrl.change({ text: textWithRefs });
       }
@@ -573,7 +597,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     error.set("");
     bump();
     try {
-      const res = await ctrl.submit(cat);
+      const res = await ctrl.submit(cat, { swarm: props.swarm });
       if (disposed) return;
       bump();
       if (ctrl.phase === "created" && ctrl.created && !res) {
@@ -734,7 +758,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             hasPendingWorktreeCancel: ctrl.hasPendingWorktreeCancel,
           }, err);
           const dismissible = phase === "unknown" && pending?.method === "session.create" &&
-            !ctrl.stopOnAcceptance && !pending.worktree && !pending.sending && !ctrl.created && !ctrl.hasPendingWorktreeCancel;
+            !ctrl.followUps.length && !ctrl.stopOnAcceptance && !pending.worktree && !pending.sending && !ctrl.created && !ctrl.hasPendingWorktreeCancel;
           const blocked = phase === "editing" || phase === "failed" ? sendBlock() : "";
           const scheme = colorScheme();
           return (
@@ -746,7 +770,6 @@ export function DraftComposerView(props: DraftComposerViewProps) {
               ) : null}
               {notice === "error" ? (
                 <Alert variant="destructive" testID="draft.error">
-                  <AlertTitle>{tr("Creation notice")}</AlertTitle>
                   <AlertDescription>{statusText(err)}</AlertDescription>
                   <AlertAction>
                     <Button variant="ghost" size="xs" onPress={() => error.set("")}>
@@ -1202,6 +1225,25 @@ export function DraftComposerView(props: DraftComposerViewProps) {
           {() => fileDrop.highlighted() ? (
             <View testID="composer.dropHighlight" class="pointer-events-none absolute inset-0 rounded-[20px] border-2 border-primary" />
           ) : null}
+          <ComposerQueueBar
+            fused queue={() => undefined} runningTurnId={() => undefined} onEdit={() => {}}
+            localRows={() => { tick(); return ctrl.followUps.filter(row => row.status !== "failed"); }}
+            onRemove={id => ctrl.discardFollowUp(id)}
+          />
+          {() => {
+            tick();
+            const locked = Boolean(ctrl.submissions.pending || ctrl.created);
+            return [...ctrl.rejected, ...ctrl.followUps.filter(row => row.status === "failed")].map(row => (
+              <View testID="composer.local.failed" class="flex-row items-center gap-2 px-2 py-1 rounded-sm bg-muted">
+                <Badge variant="warning">{row.reason}</Badge>
+                <Text class="flex-1 truncate text-xs text-foreground">{row.text}</Text>
+                <Button variant="ghost" size="xs" testID="draft.restoreFollowUp" disabled={locked}
+                  onPress={() => ctrl.review(row.id, true)}>{tr("Edit")}</Button>
+                <Button variant="ghost" size="xs" disabled={locked}
+                  onPress={() => ctrl.review(row.id, false)}>{tr("Remove")}</Button>
+              </View>
+            ));
+          }}
           <ComposerChipStrip
             chips={() => { tick(); return ctrl.preview ? [] : chips(); }}
             pastedBlocks={pastedBlocks}
@@ -1262,7 +1304,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             change={updateDraftText}
             composing={active => isComposing.set(active)}
             onSelection={selectionChanged}
-            suggestions={{ open: () => Boolean(activeTrigger()), press: suggestions.press, cursor: cursorPos }}
+            suggestions={{ open: () => Boolean(activeTrigger()), press: suggestions.press, cursor: cursorPos,
+              submitOnEnter: () => ctrl.editor.text.trim() === "/swarm" }}
             onEscape={() => {
               if (openOverlay() !== "none") openOverlay.set("none");
               else if (props.host.authority?.()?.capabilities.canInterrupt) ctrl.requestStop();
@@ -1408,53 +1451,49 @@ export function DraftComposerView(props: DraftComposerViewProps) {
               void tick();
               const scheme = colorScheme();
               const palette = surfacePalette(scheme);
-              const hasContent = Boolean(
-                ctrl.draft.text.trim() ||
-                  pastedBlocks().length > 0 ||
-                  (ctrl.draft.files?.length ?? 0) > 0 ||
-                  (ctrl.draft.attachments?.length ?? 0) > 0,
-              );
+              const editor = ctrl.editor;
+              const hasText = Boolean(editor.text.trim() || pastedBlocks().length);
+              const hasFiles = Boolean(editor.files?.length || editor.attachments?.length);
               const stop = ctrl.stoppableRequest && props.host.authority?.()?.capabilities.canInterrupt;
-              const reason = ctrl.created || stop ? "" : sendBlock();
-              const disabled = stop ? Boolean(ctrl.stopOnAcceptance) :
-                isComposing() ||
-                picking() ||
-                checking() ||
-                (!ctrl.canHandoff && Boolean(ctrl.created)) ||
-                ctrl.phase === "creating" ||
-                ctrl.phase === "sending" ||
-                ctrl.phase === "unknown" ||
-                Boolean(ctrl.submissions.pending) ||
-                ctrl.hasPendingFirstSend ||
-                ctrl.hasPendingWorktreeCancel ||
-                (ctrl.phase !== "created" && ctrl.phase !== "sent" && (!hasContent || !!reason));
+              const queue = ctrl.canQueue && (ctrl.phase === "creating" || hasText);
+              const reason = ctrl.created || stop || queue ? "" : sendBlock();
+              const disabled = isComposing() || picking() || checking() || (queue
+                ? !hasText || hasFiles || editor.goal === true
+                : (!ctrl.canHandoff && Boolean(ctrl.created)) || ctrl.phase === "creating" ||
+                  ctrl.phase === "sending" || ctrl.phase === "unknown" || Boolean(ctrl.submissions.pending) ||
+                  ctrl.hasPendingFirstSend || ctrl.hasPendingWorktreeCancel ||
+                  (!ctrl.created && ((!hasText && !hasFiles) || !!reason)));
               return (
-                <BaseButton
-                  testID={stop ? "draft.composer.stop" : "draft.composer.send"}
-                  accessibilityHint={reason || undefined}
-                  accessibilityLabel={
-                    stop ? tr("Stop response") : ctrl.phase === "created" || ctrl.phase === "sent"
-                      ? tr("Open created thread")
-                      : tr("Send")
-                  }
-                  disabled={disabled}
-                  onPress={() => {
-                    if (stop) return ctrl.requestStop();
-                    inputRef?.blur();
-                    void handleSubmit();
-                  }}
-                  style={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: 999,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    backgroundColor: palette.accent,
-                    opacity: disabled ? 0.38 : 1,
-                  }}
-                >
-                  <Icon icon={stop ? Square : ArrowUp} size={16} class={iconClassFor(scheme, "inverted")} />
-                </BaseButton>
+                <View class="flex-row items-center gap-1.5">
+                  {stop ? (
+                    <Button variant="outline" size="sm" iconOnly class="w-7 h-7 rounded-full"
+                      testID="draft.composer.stop" accessibilityLabel={tr("Stop response")}
+                      disabled={Boolean(ctrl.stopOnAcceptance)} onPress={() => ctrl.requestStop()}>
+                      <Icon icon={Square} size={12} class={iconClassFor(scheme, "default")} />
+                    </Button>
+                  ) : null}
+                  {!stop || (queue && hasText) ? <BaseButton
+                    testID="draft.composer.send"
+                    accessibilityHint={reason || undefined}
+                    accessibilityLabel={queue ? tr("Queue message") : ctrl.created ? tr("Open created thread") : tr("Send")}
+                    disabled={disabled}
+                    onPress={() => {
+                      if (!queue) inputRef?.blur();
+                      void handleSubmit();
+                    }}
+                    style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: 999,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: palette.accent,
+                      opacity: disabled ? 0.38 : 1,
+                    }}
+                  >
+                    <Icon icon={ArrowUp} size={16} class={iconClassFor(scheme, "inverted")} />
+                  </BaseButton> : null}
+                </View>
               );
             }}
           </View>

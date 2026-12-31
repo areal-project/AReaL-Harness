@@ -25,7 +25,7 @@ import {
 import { hairlineTokens, surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
 import { Preferences } from "../../chat/composer/controller";
 import type { ShellHostAdapter } from "../../chat/types";
-import type { ScopedAppearancePreference } from "../../surfaces/ManageWindow";
+import type { ScopedAppearancePreference } from "../settingsController";
 import {
   createAppearanceController,
   createGeneralController,
@@ -93,7 +93,7 @@ export function PendingUnknownBannerList(props: {
               <Button
                 testID={`settings.reconcile.${entry.controlKey}`}
                 variant="outline"
-                size="xs"
+                size="sm"
                 disabled={entry.checking}
                 onPress={() => props.onReconcile(entry.controlKey)}
               >
@@ -143,7 +143,7 @@ function AppUpdateRow(props: { updates: AppUpdates; beta: boolean; locked: boole
     <SettingsRow testID="settings.general.appUpdate" divider title={tr("App updates")}
       description={description()}
       control={
-        <Button size="xs" variant="outline"
+        <Button size="sm" variant="outline"
           testID={phase() === "available" ? "settings.general.appUpdate.install" : "settings.general.appUpdate.check"}
           disabled={props.locked || updates.busy() || !updates.enabled(props.beta)}
           onPress={() => {
@@ -504,7 +504,7 @@ export function GeneralPage(props: {
               description={snapshot().errors.retryNetworkPolicy ? statusText(snapshot().errors.retryNetworkPolicy)
                 : snapshot().values.retryNetworkPolicy ? tr("Configuration and CA checks passed.")
                 : networkDegraded() ? String(networkPolicy()?.detail ?? props.ctx.copy().general.networkDegradedTitle) : undefined}
-              control={<Button testID="settings.general.retryNetwork" variant="outline" size="xs"
+              control={<Button testID="settings.general.retryNetwork" variant="outline" size="sm"
                 disabled={opLocked() || snapshot().loading.includes("retryNetworkPolicy") || !transportAvailable()}
                 onPress={() => void triggerNative(() => controller().retryNetworkPolicy())}>
                 {tr("Check proxy settings")}
@@ -523,7 +523,7 @@ export function GeneralPage(props: {
                     testID="settings.general.retryNetwork"
                     accessibilityHint={hasNative("retryNetworkPolicy") ? undefined : props.ctx.copy().nativeUnavailable}
                     variant="outline"
-                    size="xs"
+                    size="sm"
                     disabled={!hasNative("retryNetworkPolicy") || opLocked()}
                     onPress={() => void triggerNative(() => controller().retryNetworkPolicy())}
                   >
@@ -580,7 +580,7 @@ export function GeneralPage(props: {
                 <Button
                   testID="settings.general.proxyUrl.save"
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   disabled={generalDisabled() || !proxyUrlDraft().trim()}
                   onPress={() => void saveGeneralKey("httpProxy", proxyUrlDraft().trim())}
                 >
@@ -610,7 +610,7 @@ export function GeneralPage(props: {
             <Button
               testID="settings.general.proxyNoProxy.save"
               variant="outline"
-              size="xs"
+              size="sm"
               disabled={generalDisabled()}
               onPress={() => void saveGeneralKey("httpProxyNoProxy", proxyNoProxyDraft().trim())}
             >
@@ -638,7 +638,7 @@ export function GeneralPage(props: {
             <Button
               testID="settings.general.proxyCaCert.save"
               variant="outline"
-              size="xs"
+              size="sm"
               disabled={generalDisabled()}
               onPress={() => void saveGeneralKey("httpProxyCaCertPath", proxyCaDraft().trim())}
             >
@@ -832,7 +832,7 @@ export function GeneralPage(props: {
                 <Button
                   testID={`settings.general.shortcut.${key}.record`}
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   onPress={() => recordingTarget.set(recordingTarget() === key ? null : key)}
                 >
                   {props.ctx.copy().general.recordShortcut}
@@ -840,7 +840,7 @@ export function GeneralPage(props: {
                 <Button
                   testID={`settings.general.shortcut.${key}.reset`}
                   variant="ghost"
-                  size="xs"
+                  size="sm"
                   onPress={() => {
                     errorText.set("");
                     controller().resetShortcut(key);
@@ -886,7 +886,7 @@ export function GeneralPage(props: {
                   <Button
                     testID={`settings.general.shortcut.${key}.apply`}
                     variant="default"
-                    size="xs"
+                    size="sm"
                     onPress={applyRecordedShortcut}
                   >
                     {props.ctx.copy().general.applyShortcut}
@@ -1024,7 +1024,7 @@ export function GeneralPage(props: {
               <Button
                 testID="settings.general.notificationStatus.check"
                 variant="outline"
-                size="xs"
+                size="sm"
                 disabled={opLocked() || snapshot().loading.includes("notificationStatus")}
                 onPress={() => void triggerNative(() => controller().notificationStatus(true))}
               >
@@ -1118,7 +1118,7 @@ export function GeneralPage(props: {
                 <Button
                   testID="settings.general.openDiagnostics"
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   onPress={() => props.ctx.onNavigate?.("diagnostics")}
                 >
                   {props.ctx.copy().general.openDiagnostics}
@@ -1607,7 +1607,7 @@ export function AppearancePage(props: {
           <Button
             testID="settings.appearance.palette.apply"
             variant="outline"
-            size="xs"
+            size="sm"
             onPress={applyPaletteColors}
           >
             {props.copy().save}
@@ -1692,7 +1692,7 @@ export function AppearancePage(props: {
             <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.xs }}>
               <Button
                 variant="outline"
-                size="xs"
+                size="sm"
                 onPress={() =>
                   updateVariant({
                     palette: {
@@ -1719,7 +1719,7 @@ export function AppearancePage(props: {
               />
               <Button
                 variant="outline"
-                size="xs"
+                size="sm"
                 onPress={() =>
                   updateVariant({
                     palette: {
@@ -1826,7 +1826,7 @@ export function AppearancePage(props: {
               <Button
                 testID="settings.appearance.export"
                 variant="outline"
-                size="xs"
+                size="sm"
                 onPress={() => {
                   exportedText.set(controller().exportTheme(editingVariant()));
                   noticeText.set(props.copy().saved);
@@ -1837,7 +1837,7 @@ export function AppearancePage(props: {
               <Button
                 testID="settings.appearance.resetTheme"
                 variant="ghost"
-                size="xs"
+                size="sm"
                 onPress={() => {
                   controller().resetTheme(editingVariant());
                   syncPaletteDrafts(editingVariant());
@@ -1867,8 +1867,8 @@ export function AppearancePage(props: {
           control={
             <Button
               testID="settings.appearance.import.apply"
-              variant="default"
-              size="xs"
+              variant="outline"
+              size="sm"
               disabled={!importDraft().trim()}
               onPress={() => {
                 errorText.set("");

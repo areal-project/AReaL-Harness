@@ -551,3 +551,5 @@ async fn focus_loss_detaches_chat_but_never_reactivates_the_old_tool() {
     );
     assert!(case.page.lease.borrow().is_none());
 }
+
+mod nsh;

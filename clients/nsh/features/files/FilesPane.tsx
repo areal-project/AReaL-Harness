@@ -22,7 +22,7 @@ import {
   type TreeItem,
   type TreeRef,
 } from "nsh/base";
-import { MarkdownDocument } from "areal-nsh-native";
+import { MarkdownDocument } from "../../shared/markdownRuntime";
 import { Icon } from "nsh-icon";
 import {
   Check,
@@ -48,7 +48,7 @@ import { copyToClipboard } from "../chat/copy";
 import { fetchHostWorkspaceMedia } from "../chat/hostMedia";
 import { offlineWebView } from "../chat/MermaidProvider";
 import { StreamImageModal, type LightboxImage } from "../chat/StreamImageModal";
-import { openExternalUrl } from "../surfaces/launch";
+import { openExternalUrl } from "../../shared/urls";
 import type { Scope } from "../diff/workspace";
 import {
   buildChangedTreeItems,

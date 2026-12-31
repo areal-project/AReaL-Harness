@@ -18,11 +18,51 @@ test("Slice 5A UI: 14-page grouped navigation renders all pages and honest nativ
   expect(app.count("id:settings.nav.group.labs")).toBe(0);
   expect(app.count("id:settings.nav.labs")).toBe(0);
   expect(app.count("id:settings.nav.group.system")).toBe(0);
-  expect(app.count("id:settings.nav.search")).toBe(0);
+  expect(app.count("id:settings.nav.search")).toBe(1);
+  expect(app.count("id:settings.nav.more")).toBe(1);
 
+  const secondary = new Set(["cloud", "trajectory", "mobile", "diagnostics"]);
   for (const id of SETTINGS_NAV_GROUPS.flatMap((g) => g.pages)) {
-    expect(app.count(`id:settings.nav.${id}`)).toBe(1);
+    expect(app.count(`id:settings.nav.${id}`)).toBe(secondary.has(id) ? 0 : 1);
   }
+  expect(app.count("id:settings.nav.diagnostics")).toBe(0);
+
+  // Sidebar search filters pages and auto-expands hidden secondary pages behind "> More".
+  await app.type("id:settings.nav.search", "Cloud");
+  await app.waitFor("id:settings.nav.cloud");
+  expect(app.count("id:settings.nav.appearance")).toBe(0);
+  await app.clear("id:settings.nav.search");
+  await app.waitFor("id:settings.nav.appearance");
+  expect(app.count("id:settings.nav.cloud")).toBe(0);
+
+  // Searching "Advanced diagnostics" finds Diagnostics under "> More" instead of empty state.
+  await app.type("id:settings.nav.search", "Advanced diagnostics");
+  await app.waitFor("id:settings.nav.diagnostics");
+  expect(app.count("id:settings.nav.empty")).toBe(0);
+  expect(app.accessibility("id:settings.nav.more")?.expanded).toBe(true);
+  await app.clear("id:settings.nav.search");
+  await app.waitFor("id:settings.nav.appearance");
+  expect(app.count("id:settings.nav.diagnostics")).toBe(0);
+
+  // Direct navigation from General auto-expands "> More" and selects Diagnostics without double-selecting General.
+  expect(app.accessibility("id:settings.nav.more")?.expanded).toBe(false);
+  await app.press("id:settings.general.openDiagnostics");
+  await app.waitFor("id:settings.page.diagnostics");
+  await app.waitFor("id:settings.nav.diagnostics");
+  expect(app.accessibility("id:settings.nav.more")?.expanded).toBe(true);
+  expect(app.accessibility("id:settings.nav.diagnostics")?.selected).toBe(true);
+  expect(app.accessibility("id:settings.nav.general")?.selected).toBe(false);
+  await app.press("id:settings.diagnostics.backToGeneral");
+  await app.waitFor("id:settings.page.general");
+  expect(app.accessibility("id:settings.nav.general")?.selected).toBe(true);
+  expect(app.accessibility("id:settings.nav.more")?.expanded).toBe(false);
+
+  // Expanding "> More" reveals all secondary pages cleanly, including Diagnostics.
+  await app.press("id:settings.nav.more");
+  await app.waitFor("id:settings.nav.cloud");
+  await app.waitFor("id:settings.nav.trajectory");
+  await app.waitFor("id:settings.nav.mobile");
+  await app.waitFor("id:settings.nav.diagnostics");
 
   // General deep controls: degraded network notice + uninjected native controls honestly show unavailable.
   await app.waitFor("id:settings.general.networkDegraded");
@@ -67,12 +107,12 @@ test("Slice 5A UI: 14-page grouped navigation renders all pages and honest nativ
   await app.waitFor("id:settings.snapshots.accessibility.unavailable");
   await app.waitFor("id:settings.snapshots.previewSound.unavailable");
 
-  // Browser: runtime install progress, profile & prefetch controls.
+  // Browser: runtime install progress, profile and explicit installs only.
   await app.press("id:settings.nav.browser");
   await app.waitFor("id:settings.page.browser");
   await app.waitFor("id:settings.browser.runtimeProgress");
   await app.waitFor("id:settings.browser.profile");
-  await app.waitFor("id:settings.browser.prefetch");
+  expect(app.count("id:settings.browser.prefetch")).toBe(0);
 
   // Cloud: masked token placeholder and URL-change-requires-new-token validation.
   await app.press("id:settings.nav.cloud");
@@ -100,7 +140,8 @@ test("Slice 5A UI: 14-page grouped navigation renders all pages and honest nativ
   await app.press("id:settings.general.openDiagnostics");
   await app.waitFor("id:settings.page.diagnostics");
   await app.waitFor("id:settings.diagnostics.service");
-  expect(app.accessibility("id:settings.nav.general")?.selected).toBe(true);
+  expect(app.accessibility("id:settings.nav.diagnostics")?.selected).toBe(true);
+  expect(app.accessibility("id:settings.nav.general")?.selected).toBe(false);
   expect(app.accessibility("id:settings.diagnostics.gc")?.disabled).toBe(true);
   await app.press("id:settings.diagnostics.drain");
   await app.waitFor("id:settings.diagnostics.drainDialog");

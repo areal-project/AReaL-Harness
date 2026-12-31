@@ -7,7 +7,10 @@ test("a paused empty queue stays absent before and after queued work", async () 
   await app.waitFor("id:toggle");
   expect(app.count("id:composer.queueBar")).toBe(0);
   await app.press("id:toggle");
-  await app.waitFor("id:composer.queue.pausedBadge");
+  await app.waitFor("id:composer.queue.item.sample");
+  expect(app.count("id:composer.queue.pauseToggle")).toBe(0);
+  expect(app.count("id:composer.queue.pausedBadge")).toBe(0);
+  expect(app.texts().some((t) => t.startsWith("Queued ("))).toBe(false);
   await app.press("id:toggle");
   await app.waitUntil(() => app.count("id:composer.queueBar") === 0);
 });
@@ -56,6 +59,8 @@ test("writable plugins do not show a read-only banner", async () => {
 
 test("display name identical to model id appears once", async () => {
   const app = await open("./visual/ProdSettingsModelsApp.tsx", desktop);
+  await app.waitFor("id:settings.models.provider.openai");
+  await app.press("id:settings.models.provider.openai");
   await app.waitFor("id:settings.models.modelRow.gpt-5.4-mini");
   expect(app.texts().includes("gpt-5.4-mini")).toBe(true);
   expect(app.texts().includes("gpt-5.4-mini (gpt-5.4-mini)")).toBe(false);
@@ -70,6 +75,8 @@ test("the General language selector updates both windows in both directions", as
   await app.press("text:简体中文");
   await app.waitFor("text:新会话");
   await app.waitFor("text:模型设置");
+  await app.press("id:settings.nav.more");
+  await app.waitFor("id:settings.nav.cloud");
   for (const page of ["常规", "外观", "使用情况", "插件", "Snapshots", "浏览器", "工作树", "钩子",
     "模型设置", "会话配置", "云端", "数据飞轮", "手机连接"]) {
     expect(app.texts()).toContain(page);
@@ -110,10 +117,15 @@ test("Chinese model editor and all four plugin tabs use the shell locale", async
   await app.press("id:settings.general.locale.select");
   await app.press("text:简体中文");
   await app.press("id:settings.nav.models");
+  await app.waitFor("id:settings.models.provider.openai");
+  await app.press("id:settings.models.provider.openai");
   await app.waitFor("id:settings.models.modelRow.gpt-5.4");
-  for (const label of ["供应商名称", "测试连接", "发现模型", "添加模型"]) {
+  for (const label of ["配置", "发现模型", "测试", "添加模型"]) {
     expect(app.texts()).toContain(label);
   }
+  await app.press("id:settings.models.configure");
+  await app.waitFor("id:settings.models.editor.name");
+  expect(app.texts()).toContain("供应商名称");
   await app.press("id:settings.nav.plugins");
   await app.waitFor("id:settings.plugins.uploadZip");
   for (const label of ["插件", "MCP 服务", "技能", "市场", "上传 ZIP"]) {

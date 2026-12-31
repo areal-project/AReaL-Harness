@@ -1,6 +1,6 @@
 import { permissionLabelText } from "../../chat/composer/uiHelpers";
 import { displayThreadTitle, statusText, tr } from "../../../shared/i18n";
-import { Text, View, cleanup, colorScheme, effect, signal } from "nsh";
+import { Text, View, cleanup, colorScheme, signal } from "nsh";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -82,26 +82,17 @@ export function BrowserPage(props: {
     resolve: resolveBrowserTarget,
     create: createBrowserController,
     onStart: async (ctrl, canRemote) => {
-      await ctrl.preferences.restore();
       if (!canRemote) return;
       const target = resolveBrowserTarget().context.target;
       const stopWatch = ctrl.watch();
       // 仅在浏览器运行时已就绪时自动探测配置文件状态，避免未安装运行时在首屏误报 SERVICE_UNAVAILABLE。
       await ctrl.refresh();
       const rt = ctrl.snapshot().values.runtime as BrowserRuntimePayload | undefined;
-      if (props.ctx.nativeDesktop?.() && !props.ctx.caps().readOnly && rt?.phase==="missing") await ctrl.prefetch();
       if (rt?.phase === "ready" && target.serviceGeneration && !profileBusy()) {
         void ctrl.profile();
       }
       return stopWatch;
     },
-  });
-
-  const prefSnap = signal(controller().preferences.snapshot());
-  effect(() => {
-    const prefs = controller().preferences;
-    prefSnap.set(prefs.snapshot());
-    cleanup(prefs.subscribe(() => prefSnap.set(prefs.snapshot())));
   });
 
   const zh = () => props.ctx.locale() === "zh-CN";
@@ -271,12 +262,6 @@ export function BrowserPage(props: {
     !props.ctx.caps().canWriteLibrary || busy() || props.ctx.isLocked(`library:${key}`);
 
   const setting = (key: string) => props.librarySettings()[key];
-  const prefetchEnabled = () =>
-    Boolean(
-      (prefSnap().values.preferences as { browserPrefetch?: boolean } | undefined)
-        ?.browserPrefetch ?? true,
-    );
-
   return (
     <View testID="settings.page.browser" style={{ gap: tokens.spacing.lg }}>
       <ControllerOperationBar
@@ -314,7 +299,9 @@ export function BrowserPage(props: {
           testID="settings.browser.runtimePhase"
           title={props.ctx.copy().browser.runtimePhase}
           description={
-            runtime()?.reason
+            runtime()?.phase === "missing"
+              ? undefined
+              : runtime()?.reason
               ? label(runtime()?.reason)
               : runtime()?.recoveryAction
                 ? props.ctx.copy().browser.recoveryAction(String(runtime()!.recoveryAction))
@@ -365,7 +352,7 @@ export function BrowserPage(props: {
               <Button
                 testID="settings.browser.install"
                 variant="default"
-                size="xs"
+                size="sm"
                 disabled={actionDisabled("browser.runtime.install")}
                 onPress={() =>
                   void runRuntimeAction(() =>
@@ -380,7 +367,7 @@ export function BrowserPage(props: {
                   <Button
                     testID="settings.browser.cancel"
                     variant="outline"
-                    size="xs"
+                    size="sm"
                     disabled={actionDisabled("browser.runtime.cancel")}
                     onPress={() => void runRuntimeAction(() => controller().cancel())}
                   >
@@ -391,7 +378,7 @@ export function BrowserPage(props: {
               <Button
                 testID="settings.browser.prune"
                 variant="ghost"
-                size="xs"
+                size="sm"
                 disabled={actionDisabled("browser.runtime.prune")}
                 onPress={() => void runRuntimeAction(() => controller().prune())}
               >
@@ -434,7 +421,7 @@ export function BrowserPage(props: {
                 <Button
                   testID="settings.browser.importArchive"
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   disabled={
                     actionDisabled("browser.runtime.import") ||
                     !archiveDraft().trim() ||
@@ -496,7 +483,7 @@ export function BrowserPage(props: {
               <Button
                 testID="settings.browser.profile.refresh"
                 variant="outline"
-                size="xs"
+                size="sm"
                 disabled={!transportAvailable() || !hasBrowserProject() || profileBusy() || opLocked()}
                 onPress={() => void profileAction()}
               >
@@ -505,7 +492,7 @@ export function BrowserPage(props: {
               <Button
                 testID="settings.browser.clearCache"
                 variant="outline"
-                size="xs"
+                size="sm"
                 disabled={clearDisabled()}
                 onPress={() => void profileAction("clearCache")}
               >
@@ -514,7 +501,7 @@ export function BrowserPage(props: {
               <Button
                 testID="settings.browser.clearAll"
                 variant="destructive"
-                size="xs"
+                size="sm"
                 disabled={clearDisabled()}
                 onPress={() => {
                   clearAllOwner = controller();
@@ -524,21 +511,6 @@ export function BrowserPage(props: {
                 {props.ctx.copy().browser.clearAll}
               </Button>
             </View>
-          }
-        />
-        <SettingsRow
-          testID="settings.browser.prefetch"
-          divider
-          title={props.ctx.copy().browser.prefetchTitle}
-          description={props.ctx.copy().browser.prefetchDesc}
-          control={
-            <SettingsSwitch
-              testID="settings.browser.prefetch.switch"
-              size="sm"
-              checked={prefetchEnabled()}
-              accessibilityLabel={props.ctx.copy().browser.prefetchTitle}
-              onChange={(e) => controller().preferences.update({ browserPrefetch: e.checked })}
-            />
           }
         />
       </SettingsGroup>
@@ -844,7 +816,7 @@ export function SessionConfigPage(props: {
                 <Button
                   testID="settings.session.conflict.reload"
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   disabled={opLocked()}
                   onPress={() => void controller().reload()}
                 >
@@ -853,7 +825,7 @@ export function SessionConfigPage(props: {
                 <Button
                   testID="settings.session.conflict.force"
                   variant="destructive"
-                  size="xs"
+                  size="sm"
                   disabled={!canEdit()}
                   onPress={() => void runSessionWrite("forceResubmit")}
                 >
@@ -861,8 +833,8 @@ export function SessionConfigPage(props: {
                 </Button>
                 <Button
                   testID="settings.session.conflict.adopt"
-                  variant="secondary"
-                  size="xs"
+                  variant="outline"
+                  size="sm"
                   disabled={opLocked()}
                   onPress={() => {
                     roundsInput.set(null);
@@ -921,7 +893,7 @@ export function SessionConfigPage(props: {
             <Button
               testID="settings.session.restoreDefaults"
               variant="ghost"
-              size="xs"
+              size="sm"
               disabled={!canEdit() || swarmLocked()}
               onPress={() => void runSessionWrite("restoreDefaults")}
             >
@@ -930,7 +902,7 @@ export function SessionConfigPage(props: {
             <Button
               testID="settings.session.save"
               variant="default"
-              size="xs"
+              size="sm"
               disabled={!canEdit() || conflict()}
               onPress={() => void runSessionWrite("save")}
             >

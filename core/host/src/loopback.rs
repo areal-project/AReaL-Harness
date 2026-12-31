@@ -306,6 +306,8 @@ pub(super) struct Loopback {
     #[cfg(test)]
     pause_after_enqueue: RefCell<Option<oneshot::Sender<oneshot::Sender<()>>>>,
     #[cfg(test)]
+    pub(crate) pause_domain_mutation: RefCell<Option<oneshot::Sender<oneshot::Sender<()>>>>,
+    #[cfg(test)]
     pause_side_watch: RefCell<Option<oneshot::Sender<oneshot::Sender<()>>>>,
     tickets: RefCell<BTreeMap<String, Ticket>>,
     browser: RefCell<Option<crate::browser_auth::BrowserAuth>>,
@@ -1043,13 +1045,13 @@ async fn connection(
     // 同一 WebSocket 连接上的 Query / Control / Mutation 会话共享 token_key，确保 reviewToken / cursor 可跨通道校验。
     let token_key = super::gateway_owner::LocalSession::random_token_key()?;
     host.connect_client(connection_id.clone(), None);
-    let surface_v2 = negotiated
+    let nsh_desktop = negotiated
         && hello.capabilities.iter().any(|c| c == "gui-write-v1")
         && device_id.is_none()
         && !cookie
         && origin == NSH_ORIGIN
-        && hello.capabilities.iter().any(|c| c == "surfaceV2")
         && matches!(&desktop,Some(DesktopTicketKind::Native{parent,..}) if host.clients.borrow().contains_key(parent));
+    let surface_v2 = nsh_desktop && hello.capabilities.iter().any(|c| c == "surfaceV2");
     if let Some(DesktopTicketKind::Native { parent, .. }) = &desktop {
         host.loopback.native.borrow_mut().insert(
             connection_id.clone(),
@@ -1200,6 +1202,22 @@ async fn connection(
     let swarm_v1 = host
         .gateway
         .negotiate_swarm(negotiated && hello.capabilities.iter().any(|v| v == "swarmV1"));
+    let domains_v1 = negotiated
+        && hello
+            .capabilities
+            .iter()
+            .any(|v| v == crate::domains::CAPABILITY_DOMAINS_V1);
+    let domain_watches = crate::domains::watch::DomainWatchFeed::new();
+    let loopback_surface = if device_id.is_none()
+        && !cookie
+        && desktop
+            .as_ref()
+            .is_some_and(|t| t.local_desktop(&host) && t.bound(&host, &connection_id))
+    {
+        crate::domains::schema::DomainSurface::NativeDesktopLoopback
+    } else {
+        crate::domains::schema::DomainSurface::WebLoopback
+    };
     let result = protocol::LoopbackHelloResult {
         scoped_settings_capabilities: None,
         version: VERSION.into(),
@@ -1320,6 +1338,12 @@ async fn connection(
             .unwrap()
             .push(json!("browserInteractiveV1"));
     }
+    if domains_v1 {
+        result["negotiatedCapabilities"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(crate::domains::CAPABILITY_DOMAINS_V1));
+    }
     if browser_enabled {
         result["negotiatedCapabilities"]
             .as_array_mut()
@@ -1385,6 +1409,7 @@ async fn connection(
     let mut bot_events = host.bots.subscribe_events();
     let mut commands = VecDeque::<Value>::new();
     let mut queries = JoinSet::new();
+    let mut domain_watch_opens = JoinSet::<(Value, Option<String>)>::new();
     let mut recovery = JoinSet::new();
     type Mutation = AbortOnDropHandle<(super::gateway_owner::LocalSession, Value)>;
     let mut command: Option<Mutation> = None;
@@ -1430,14 +1455,56 @@ async fn connection(
             };
             let host = host.clone();
             let device = device_id.clone();
+            let desktop_ticket = desktop.clone();
+            let conn_for_domain = connection_id.clone();
+            let watches_for_domain = domain_watches.clone();
             // 读取分支也会等待共享锁；已进入的业务必须独立被轮询，断连仍取消本连接任务。
             let cancel = cancel.clone();
             *slot = Some(AbortOnDropHandle::new(tokio::task::spawn_local(
                 async move {
-                    let response = revocable(
-                        &cancel,
-                        local_request(&host, &mut local, device.as_deref(), activation_errors, raw),
-                    )
+                    let response = revocable(&cancel, async {
+                        if raw["method"]
+                            .as_str()
+                            .is_some_and(crate::domains::is_domain_wire_method)
+                        {
+                            #[cfg(test)]
+                            let pause = { host.loopback.pause_domain_mutation.borrow_mut().take() };
+                            #[cfg(test)]
+                            if let Some(pause) = pause {
+                                let (release, wait) = oneshot::channel();
+                                let _ = pause.send(release);
+                                let _ = wait.await;
+                            }
+                            let resolved =
+                                crate::domains::resolve_pre_queue(&raw, domains_v1, true)
+                                    .expect("pre-validated domain mutation")
+                                    .expect("domain method");
+                            let native_live = device.is_none()
+                                && !cookie
+                                && desktop_ticket.as_ref().is_some_and(|t| {
+                                    t.local_desktop(&host) && t.bound(&host, &conn_for_domain)
+                                });
+                            let executed = local
+                                .domain_request(
+                                    resolved,
+                                    loopback_surface,
+                                    false,
+                                    native_live,
+                                    &watches_for_domain,
+                                )
+                                .await;
+                            return match executed.payload {
+                                Ok(res) => {
+                                    json!({ "version": VERSION, "id": executed.id, "result": res })
+                                }
+                                Err(err) => {
+                                    json!({ "version": VERSION, "id": executed.id, "error": err })
+                                }
+                            };
+                        }
+                        local_request(&host, &mut local, device.as_deref(), activation_errors, raw)
+                            .await
+                    })
                     .await
                     .unwrap_or_default();
                     (local, response)
@@ -1451,6 +1518,44 @@ async fn connection(
                 ensure!(alive(), "authentication failed");
                 event["version"]=json!(VERSION);
                 send(&mut socket,&event).await?;
+            }
+            item = domain_watches.next_deliverable(|_| true), if domains_v1 => {
+                ensure!(alive(), "authentication failed");
+                if item.invalidated {
+                    let method = item.event["event"].as_str().unwrap_or("domain.invalidated");
+                    send(&mut socket, &json!({"version":VERSION,"method":method,"params":item.event})).await?;
+                } else {
+                    let check_session = new_session()?;
+                    let native_live = device_id.is_none()
+                        && !cookie
+                        && desktop
+                            .as_ref()
+                            .is_some_and(|t| t.local_desktop(&host) && t.bound(&host, &connection_id));
+                    if let Some(reason) = check_session.recheck_domain_watch(
+                        loopback_surface,
+                        native_live,
+                        &item.scope,
+                        item.required_grant,
+                    ) {
+                        let invalidated = domain_watches.invalidate_where(
+                            &host.gateway.domains.watches,
+                            |scope, _| (scope == &item.scope).then_some(reason),
+                        );
+                        for ev in invalidated {
+                            send(&mut socket, &json!({"version":VERSION,"method":"domain.invalidated","params":ev})).await?;
+                        }
+                    } else {
+                        send(&mut socket, &json!({"version":VERSION,"method":"domain.event","params":item.event})).await?;
+                    }
+                }
+            }
+            Some(done) = domain_watch_opens.join_next(), if !domain_watch_opens.is_empty() => {
+                let (response, maybe_sub) = done.context("Host domain watch task failed")?;
+                ensure!(alive(), "authentication failed");
+                send(&mut socket, &response).await?;
+                if let Some(sub_id) = maybe_sub {
+                    domain_watches.activate_after_baseline(&sub_id);
+                }
             }
             completed = async { activation.as_mut().unwrap().await }, if activation.is_some() => {
                 let (_, response) = completed.context("Host activation task failed")?;
@@ -1621,6 +1726,253 @@ async fn connection(
                     Message::Text(bytes) => {
                         ensure!(alive(), "authentication failed");
                         let raw: Value = serde_json::from_str(&bytes)?;
+                        if raw["method"].as_str().is_some_and(crate::domains::is_domain_wire_method) {
+                            let resolved = match crate::domains::resolve_pre_queue(&raw, domains_v1, true) {
+                                Ok(Some(resolved)) => resolved,
+                                Ok(None) => unreachable!(),
+                                Err(err) => {
+                                    let Some(reply) = crate::domains::format_pre_queue_error(err, true) else {
+                                        anyhow::bail!("invalid request");
+                                    };
+                                    send(&mut socket, &reply).await?;
+                                    continue;
+                                }
+                            };
+                            match resolved.lane {
+                                crate::domains::schema::DomainLane::Control => {
+                                    if recovery.len() >= MAX_PENDING_RECOVERY {
+                                        let err = crate::domains::format_domain_error(
+                                            "CAPACITY_EXCEEDED",
+                                            "Host recovery queue full",
+                                            Some("recoveryQueueFull"),
+                                            None,
+                                            Some(false),
+                                        );
+                                        send(&mut socket, &json!({"version":VERSION,"id":resolved.id,"error":err})).await?;
+                                        continue;
+                                    }
+                                    let host = host.clone();
+                                    let device = device_id.clone();
+                                    let connection = connection_id.clone();
+                                    let desktop_ticket = desktop.clone();
+                                    let watches = domain_watches.clone();
+                                    let cancel = cancel.clone();
+                                    let req_id = resolved.id.clone();
+                                    recovery.spawn_local(async move {
+                                        let local = match &device {
+                                            Some(dev) => super::gateway_owner::LocalSession::browser_with_key(
+                                                host.clone(),
+                                                connection.clone(),
+                                                dev.clone(),
+                                                token_key,
+                                            ),
+                                            None => super::gateway_owner::LocalSession::new_with_key(
+                                                host.clone(),
+                                                connection.clone(),
+                                                token_key,
+                                            ),
+                                        };
+                                        match local {
+                                            Ok(mut local) => revocable(&cancel, async move {
+                                                let native_live = device.is_none()
+                                                    && !cookie
+                                                    && desktop_ticket.as_ref().is_some_and(|t| {
+                                                        t.local_desktop(&host) && t.bound(&host, &connection)
+                                                    });
+                                                let executed = local
+                                                    .domain_request(
+                                                        resolved,
+                                                        loopback_surface,
+                                                        !writable,
+                                                        native_live,
+                                                        &watches,
+                                                    )
+                                                    .await;
+                                                match executed.payload {
+                                                    Ok(res) => json!({"version":VERSION,"id":executed.id,"result":res}),
+                                                    Err(err) => json!({"version":VERSION,"id":executed.id,"error":err}),
+                                                }
+                                            })
+                                            .await
+                                            .unwrap_or_default(),
+                                            Err(_) => json!({
+                                                "version": VERSION,
+                                                "id": req_id,
+                                                "error": crate::domains::format_domain_error(
+                                                    "FORBIDDEN",
+                                                    "forbidden",
+                                                    None,
+                                                    None,
+                                                    Some(false),
+                                                )
+                                            }),
+                                        }
+                                    });
+                                }
+                                crate::domains::schema::DomainLane::Query => {
+                                    if queries.len() + domain_watch_opens.len() >= MAX_PENDING_QUERIES {
+                                        let err = crate::domains::format_domain_error(
+                                            "CAPACITY_EXCEEDED",
+                                            "Host query queue full",
+                                            Some("queryQueueFull"),
+                                            None,
+                                            Some(false),
+                                        );
+                                        send(&mut socket, &json!({"version":VERSION,"id":resolved.id,"error":err})).await?;
+                                        continue;
+                                    }
+                                    let is_watch = matches!(
+                                        resolved.target,
+                                        crate::domains::DomainCallTarget::Method(spec)
+                                            if spec.kind == crate::domains::schema::DomainMethodKind::Watch
+                                    );
+                                    let host = host.clone();
+                                    let device = device_id.clone();
+                                    let connection = connection_id.clone();
+                                    let desktop_ticket = desktop.clone();
+                                    let watches = domain_watches.clone();
+                                    let cancel = cancel.clone();
+                                    let req_id = resolved.id.clone();
+                                    if is_watch {
+                                        domain_watch_opens.spawn_local(async move {
+                                            let local = match &device {
+                                                Some(dev) => super::gateway_owner::LocalSession::browser_with_key(
+                                                    host.clone(),
+                                                    connection.clone(),
+                                                    dev.clone(),
+                                                    token_key,
+                                                ),
+                                                None => super::gateway_owner::LocalSession::new_with_key(
+                                                    host.clone(),
+                                                    connection.clone(),
+                                                    token_key,
+                                                ),
+                                            };
+                                            match local {
+                                                Ok(mut local) => revocable(&cancel, async move {
+                                                    let native_live = device.is_none()
+                                                        && !cookie
+                                                        && desktop_ticket.as_ref().is_some_and(|t| {
+                                                            t.local_desktop(&host) && t.bound(&host, &connection)
+                                                        });
+                                                    let executed = local
+                                                        .domain_request(
+                                                            resolved,
+                                                            loopback_surface,
+                                                            !writable,
+                                                            native_live,
+                                                            &watches,
+                                                        )
+                                                        .await;
+                                                    let reply = match executed.payload {
+                                                        Ok(res) => json!({"version":VERSION,"id":executed.id,"result":res}),
+                                                        Err(err) => json!({"version":VERSION,"id":executed.id,"error":err}),
+                                                    };
+                                                    (reply, executed.activate_watch_after_send)
+                                                })
+                                                .await
+                                                .unwrap_or_default(),
+                                                Err(_) => (
+                                                    json!({
+                                                        "version": VERSION,
+                                                        "id": req_id,
+                                                        "error": crate::domains::format_domain_error(
+                                                            "FORBIDDEN",
+                                                            "forbidden",
+                                                            None,
+                                                            None,
+                                                            Some(false),
+                                                        )
+                                                    }),
+                                                    None,
+                                                ),
+                                            }
+                                        });
+                                    } else {
+                                        queries.spawn_local(async move {
+                                            let local = match &device {
+                                                Some(dev) => super::gateway_owner::LocalSession::browser_with_key(
+                                                    host.clone(),
+                                                    connection.clone(),
+                                                    dev.clone(),
+                                                    token_key,
+                                                ),
+                                                None => super::gateway_owner::LocalSession::new_with_key(
+                                                    host.clone(),
+                                                    connection.clone(),
+                                                    token_key,
+                                                ),
+                                            };
+                                            match local {
+                                                Ok(mut local) => revocable(&cancel, async move {
+                                                    let native_live = device.is_none()
+                                                        && !cookie
+                                                        && desktop_ticket.as_ref().is_some_and(|t| {
+                                                            t.local_desktop(&host) && t.bound(&host, &connection)
+                                                        });
+                                                    // Only the WS that consumed this native desktop ticket can
+                                                    // provide pages. Never accept a parent identifier on the wire.
+                                                    let channel = match desktop_ticket.as_ref().map(|ticket| &ticket.kind) {
+                                                        Some(DesktopTicketKind::Native { parent, desktop: true })
+                                                            if native_live && nsh_desktop && writable
+                                                                && host.gateway.workbench.desktop.parent(parent)
+                                                                && matches!(&resolved.target, crate::domains::DomainCallTarget::Method(spec) if spec.domain=="nsh_browser")
+                                                            => Some(host.browsers().router.channel(&connection,parent)),
+                                                        _ => None,
+                                                    };
+                                                    let executed = crate::domains::nsh_browser::CHANNEL.scope(channel,
+                                                        local.domain_request(resolved,loopback_surface,!writable,native_live,&watches)
+                                                    ).await;
+                                                    match executed.payload {
+                                                        Ok(res) => json!({"version":VERSION,"id":executed.id,"result":res}),
+                                                        Err(err) => json!({"version":VERSION,"id":executed.id,"error":err}),
+                                                    }
+                                                })
+                                                .await
+                                                .unwrap_or_default(),
+                                                Err(_) => json!({
+                                                    "version": VERSION,
+                                                    "id": req_id,
+                                                    "error": crate::domains::format_domain_error(
+                                                        "FORBIDDEN",
+                                                        "forbidden",
+                                                        None,
+                                                        None,
+                                                        Some(false),
+                                                    )
+                                                }),
+                                            }
+                                        });
+                                    }
+                                }
+                                crate::domains::schema::DomainLane::Mutation => {
+                                    if !writable {
+                                        let err = crate::domains::format_domain_error(
+                                            "FORBIDDEN",
+                                            "forbidden",
+                                            Some("readOnly"),
+                                            resolved.command_id.as_deref(),
+                                            Some(false),
+                                        );
+                                        send(&mut socket, &json!({"version":VERSION,"id":resolved.id,"error":err})).await?;
+                                        continue;
+                                    }
+                                    if pending_commands >= MAX_PENDING_COMMANDS {
+                                        let err = crate::domains::format_domain_error(
+                                            "CAPACITY_EXCEEDED",
+                                            "Host command queue full",
+                                            Some("commandQueueFull"),
+                                            resolved.command_id.as_deref(),
+                                            Some(false),
+                                        );
+                                        send(&mut socket, &json!({"version":VERSION,"id":resolved.id,"error":err})).await?;
+                                        continue;
+                                    }
+                                    commands.push_back(raw);
+                                }
+                            }
+                            continue;
+                        }
                         if let Some(method) = raw["method"].as_str().filter(|m| swarm::registered(m)) {
                             // 无法关联的请求直接断开，避免回写协议不允许的 id。
                             let id = raw["id"].as_str().filter(|id| (1..=64).contains(&id.len())).context("invalid request")?;
@@ -2065,9 +2417,32 @@ async fn connection(
                     let event=keys(&host,&connection_id,watched.remove(index).invalidated(&anyhow::anyhow!("RESYNC_REQUIRED")));
                     notify(&mut socket,event).await?;
                 }
+                if domains_v1 {
+                    let check_session = new_session()?;
+                    let native_live = device_id.is_none()
+                        && !cookie
+                        && desktop
+                            .as_ref()
+                            .is_some_and(|t| t.local_desktop(&host) && t.bound(&host, &connection_id));
+                    let invalidated = domain_watches.invalidate_where(
+                        &host.gateway.domains.watches,
+                        |scope, grant| {
+                            check_session.recheck_domain_watch(
+                                loopback_surface,
+                                native_live,
+                                scope,
+                                grant,
+                            )
+                        },
+                    );
+                    for ev in invalidated {
+                        send(&mut socket, &json!({"version":VERSION,"method":"domain.invalidated","params":ev})).await?;
+                    }
+                }
             }
         }
     }
+    domain_watches.clear_all(&host.gateway.domains.watches);
     Ok(())
 }
 
@@ -2278,6 +2653,9 @@ fn verified_loopback_project(host: &Host, supplied: &str) -> bool {
 
 fn known_loopback_method(method: &str) -> bool {
     swarm::registered(method)
+        || method == crate::domains::METHOD_DOMAIN_RECEIPT
+        || method == crate::domains::METHOD_DOMAIN_UNSUBSCRIBE
+        || crate::domains::lookup_method_spec(method).is_some()
         || METHODS.contains(&method)
         || WRITE_METHODS.contains(&method)
         || CATALOG_METHODS.contains(&method)

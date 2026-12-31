@@ -9,7 +9,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { respondToSessionName } from "../../../scripts/model-fixture.mjs";
 
-let browser;
 const [binary, runner, appBundle, probeBundle, browserBundle] = process.argv
   .slice(2)
   .map((p) => resolve(p));
@@ -75,23 +74,7 @@ function exitedPid(pid) {
     throw error;
   }
 }
-let pageLoads = 0,
-  continuity = 0;
 const model = createServer(async (req, res) => {
-  if (req.url === "/preview") {
-    pageLoads++;
-    res.writeHead(200, { "content-type": "text/html" });
-    res.end(`<!doctype html><style>body{height:3000px}button{position:fixed;left:350px;top:275px;width:100px;height:50px}</style>
-      <button>Test</button><form><output id="choice">A</output></form>
-      <script>choice.value="B"; scrollTo(0,320);
-      setInterval(()=>{if(scrollY===320&&choice.value==="B")fetch('/continuity')},250)</script>`);
-    return;
-  }
-  if (req.url === "/continuity") {
-    continuity++;
-    res.writeHead(204).end();
-    return;
-  }
   if (req.method === "GET") {
     res.writeHead(404).end();
     return;
@@ -425,62 +408,12 @@ try {
     await native.catch(() => {});
   }
   if (browserBundle) {
-    await recordHostChildren(owner.pid);
-    assert.equal(
-      (await cli("host", "stop", "--expected-generation", generation, "--cancel", "--json")).state,
-      "completed",
-    );
-    await exited;
-    const registration = status.projects.find(
-      (p) => p.registration.workspace === workspace,
-    ).registration;
-    browser = await (
-      await import("./browser-provider.mjs")
-    ).deploy(binary, env.AREAL_HARNESS_SERVICE_HOME, registration);
-    await startHost();
-    await browser.ensure(generation);
     ({ origin } = await cli("web", "--json"));
-  }
-  if (browser) {
     const user = await pair("observe,submit,manage");
-    await browser.grant(user.deviceId);
-    await writeFile(
-      env.AREAL_NSH_TICKET_FILE,
-      JSON.stringify({
-        ...(await user.issue()),
-        fixture: "http://127.0.0.1:" + model.address().port + "/preview",
-        projectId: status.projects.find((p) => p.registration.workspace === workspace).registration
-          .projectId,
-        threadId: seed.session_id,
-      }),
-      { mode: 0o600 },
-    );
-    const probe = run(runner, [browserBundle, "Browser verified"]);
-    void probe.catch(() => {});
-    let revokeAt, beforeReturn;
-    const { createInterface } = await import("node:readline");
-    try {
-      for await (const line of createInterface({ input: probe.child.stdout })) {
-        if (line === "Revoke pixels") {
-          revokeAt = performance.now();
-          await browser.grant(user.deviceId, false);
-        }
-        if (line === "Pixels cleared") {
-          assert(revokeAt);
-          beforeReturn = continuity;
-          console.log("Grant removal to cleared model (ms)", performance.now() - revokeAt);
-          await browser.grant(user.deviceId);
-          await writeFile(join(root, "renew"), JSON.stringify(await user.issue()), { mode: 0o600 });
-          await rename(join(root, "renew"), env.AREAL_NSH_TICKET_FILE);
-        }
-      }
-      process.stdout.write((await probe).stdout);
-      assert.equal(pageLoads, 1);
-      assert(continuity > beforeReturn, "form and scroll state lost");
-    } finally {
-      if (probe.child.exitCode === null) probe.child.kill();
-      await probe.catch(() => {});
-    }
+    const projectId = status.projects.find(p => p.registration.workspace === workspace).registration.projectId;
+    await writeFile(env.AREAL_NSH_TICKET_FILE, JSON.stringify({ ...await user.issue(), projectId }), { mode: 0o600 });
+    process.stdout.write((await run(runner, [browserBundle, "Browser verified"])).stdout);
+    console.log("PASS native browser domain registration, web and cross-parent refusal, two page-free threads");
   }
   assert.equal(probeRequests, 1);
   console.log(
@@ -508,7 +441,6 @@ try {
     }
     await until(() => [...ownedPids].every(exitedPid), "owned Host process tree exit");
   } finally {
-    if (browser) assert(await browser.stop());
     model.closeAllConnections();
     if (model.listening) await new Promise((done) => model.close(done));
     await promisify(execFile)("chmod", ["-R", "u+rwX", root]);

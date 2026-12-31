@@ -1,18 +1,67 @@
 #!/usr/bin/env python3
 """只处理本项目 CLI 工作区生成的本机辅助程序。"""
-import hashlib
 import json
 import os
 from pathlib import Path
+import sys
+
+root = Path(__file__).resolve().parents[1]
+args = sys.argv[1:]
+
+
+def option(key, default=None):
+    return args[args.index(key) + 1] if key in args else default
+
+
+manifest = Path(option("--manifest-path", ".")).resolve()
+ext_manifest = (root / "ext/areal-nsh-native/Cargo.toml").resolve()
+if manifest == ext_manifest and args[:1] in (["check"], ["test"]):
+    import subprocess as sp
+
+    os.environ.pop("CARGO", None)
+    from nsh_test_cache import (
+        acquire_local_cargo_slot,
+        acquire_target_build_lock,
+        enforce_shared_target_dir,
+        prepare_miss_build_env,
+        run_cached_ext_check,
+        run_cached_ext_test,
+    )
+
+    enforce_shared_target_dir(os.environ)
+    if args[:1] == ["check"]:
+        cached_rc = run_cached_ext_check(
+            nsh_root=root,
+            args=args,
+            manifest=manifest,
+            env=os.environ,
+        )
+    else:
+        cached_rc = run_cached_ext_test(
+            nsh_root=root,
+            args=args,
+            manifest=manifest,
+            identity=os.getenv("NSH_HELPER_IDENTITY"),
+            env=os.environ,
+        )
+    if cached_rc is not None:
+        sys.exit(cached_rc)
+    with acquire_target_build_lock(root, os.environ):
+        with acquire_local_cargo_slot(root, os.environ):
+            build_env = prepare_miss_build_env(os.environ, root)
+            sys.exit(sp.run(["cargo", *args], env=build_env).returncode)
+
+if manifest not in [root / ".nsh" / ws / "Cargo.toml" for ws in ("rust", "rust-describe")]:
+    os.environ.pop("CARGO", None)
+    os.execvp("cargo", ["cargo", *args])
+
+import hashlib
 import re
 import subprocess as sp
-import sys
 import time
 
 from nsh_patch import retarget_generated
 
-root = Path(__file__).resolve().parents[1]
-args = sys.argv[1:]
 source = json.dumps(os.environ["NSH_MACOS_SOURCE"], ensure_ascii=False)
 cargo = [
     "cargo",
@@ -22,21 +71,42 @@ cargo = [
 os.environ.pop("CARGO", None)
 identity = os.getenv("NSH_HELPER_IDENTITY")
 record = os.getenv("NSH_BUILD_RECORD")
-
-
-def option(key, default=None):
-    return args[args.index(key) + 1] if key in args else default
-
-
 package = option("-p", "")
 if package.endswith("-test"):
     record = os.getenv("NSH_TEST_RECORD")
-manifest = Path(option("--manifest-path", ".")).resolve()
-if manifest not in [root / ".nsh" / ws / "Cargo.toml" for ws in ("rust", "rust-describe")]:
-    os.execvp("cargo", ["cargo", *args])
-retarget_generated(manifest.parent, Path(os.environ["NSH_MACOS_SOURCE"]))
+platform_source = Path(os.environ["NSH_MACOS_SOURCE"])
+retarget_generated(manifest.parent, platform_source)
+
+if args[:1] == ["build"]:
+    from nsh_test_cache import (
+        acquire_local_cargo_slot,
+        acquire_target_build_lock,
+        enforce_shared_target_dir,
+        prepare_miss_build_env,
+        run_cached_build,
+    )
+
+    enforce_shared_target_dir(os.environ)
+    if not record:
+        cached_rc = run_cached_build(
+            nsh_root=root,
+            cargo_cmd_prefix=cargo,
+            args=args,
+            manifest=manifest,
+            platform_source=platform_source,
+            identity=identity,
+            env=os.environ,
+        )
+        if cached_rc is not None:
+            sys.exit(cached_rc)
+
 if not ((identity or record) and args[:1] == ["build"]
         and re.fullmatch(r"nsh-app-[\w-]+-(describe|test|macos-host)", package)):
+    if args[:1] == ["build"]:
+        with acquire_target_build_lock(root, os.environ):
+            with acquire_local_cargo_slot(root, os.environ):
+                build_env = prepare_miss_build_env(os.environ, root)
+                sys.exit(sp.run(cargo + args, env=build_env).returncode)
     os.execvp("cargo", cargo + args)
 
 
@@ -61,7 +131,10 @@ if record and package.endswith("-describe"):
             "-C", f"metadata={time.time_ns()}"]
 else:
     args.append("--message-format=json-render-diagnostics")
-result = sp.run(cargo + args, stdout=sp.PIPE)
+with acquire_target_build_lock(root, os.environ):
+    with acquire_local_cargo_slot(root, os.environ):
+        build_env = prepare_miss_build_env(os.environ, root)
+        result = sp.run(cargo + args, env=build_env, stdout=sp.PIPE)
 if result.returncode:
     sys.exit(result.returncode)
 messages = [json.loads(line) for line in result.stdout.splitlines() if line.startswith(b"{")]

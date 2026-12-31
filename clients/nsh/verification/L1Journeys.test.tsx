@@ -272,7 +272,8 @@ export function journeys(cfg: Config) {
             await shown("composer.queueBar");
             await press("composer.interrupt");
             await text("Interrupted");
-            await shown("composer.queue.pausedBadge");
+            await shown("composer.queueBar");
+            check(count("composer.queue.pauseToggle") === 0, "queue pause toggle should stay removed");
             await gone("composer.interrupt");
 
             await send("composer", "[fast-retry] J1 retry");
@@ -398,6 +399,7 @@ export function journeys(cfg: Config) {
             await press(toggle);
             await app.waitUntil(() => checked(toggle) === "true");
             stage = "J4.feedback";
+            if (app.count("id:settings.nav.trajectory") === 0) await press("settings.nav.more");
             await press("settings.nav.trajectory");
             await shown(feedback);
             try {
@@ -485,6 +487,7 @@ export function journeys(cfg: Config) {
             await press("settings.nav.plugins");
             await press("settings.plugins.open." + cfg.plugin);
             await app.waitUntil(() => checked(toggle) === "true");
+            if (app.count("id:settings.nav.trajectory") === 0) await press("settings.nav.more");
             await press("settings.nav.trajectory");
             await shown(feedback);
             await text("Disabled");
@@ -520,6 +523,7 @@ export function journeys(cfg: Config) {
     });
     test("J4 trajectory row labels", async () => {
         const app = await open("../../../tests/LazySettingsProbe.tsx", desktop);
+        await app.press("id:settings.nav.more");
         await app.press("id:settings.nav.trajectory");
         await app.waitFor("id:settings.trajectory.row.aabbccdd22334455");
         const labels = app.texts();

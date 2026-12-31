@@ -227,7 +227,9 @@ function citationProse(text: string, media: AttachmentView[]) {
     const data = object(last.slice(browserCitationPrefix.length));
     if (!data || typeof data.image !== "string" || typeof data.rect !== "string" ||
         !/^\d+,\d+ [1-9]\d*[×x][1-9]\d*$/.test(data.rect) ||
-        Object.keys(data).some(k => !["image", "source", "rect"].includes(k))) break;
+        Object.keys(data).some(k => !["image", "source", "rect", "snippet", "rules"].includes(k))) break;
+    if (data.snippet !== undefined && (typeof data.snippet !== "string" || !/^<[a-z][a-z0-9-]*>$/.test(data.snippet))) break;
+    if (data.rules !== undefined && (!Array.isArray(data.rules) || data.rules.length > 24)) break;
     const image = media.find(m => m.type === "image" && m.preview?.uri === data.image && !m.citation);
     if (!image) break;
     let host = "";
@@ -484,6 +486,10 @@ export type ExecutionGroup = {
   explored: number;
   commandsRun: number;
 };
+export function isScheduleMutationTool(tool: string) {
+  return tool === "scheduled_task_create" || tool === "scheduled_task_update" || tool === "scheduled_task_control";
+}
+
 export function groupTurnExecutionItems(source: readonly TimelineItem[]): ExecutionGroup[] {
   const groups: ExecutionGroup[] = [];
   let boundary = "start",
@@ -504,6 +510,7 @@ export function groupTurnExecutionItems(source: readonly TimelineItem[]): Execut
     const join =
       tool &&
       !item.historyActivityBreak &&
+      !isScheduleMutationTool(tool.toolName) &&
       tool.category !== "subagent" &&
       tool.category !== "plan";
     if (!join || !current) {

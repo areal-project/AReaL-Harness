@@ -1,6 +1,6 @@
 import { statusText, tr } from "../../../shared/i18n";
 import { Text, View, cleanup, colorScheme, signal } from "nsh";
-import { openExternalUrl, validateHttpUrl } from "../../surfaces/launch";
+import { openExternalUrl, validateHttpUrl } from "../../../shared/urls";
 import { Icon } from "nsh-icon";
 import {
   ArrowLeft,
@@ -1572,7 +1572,7 @@ export function PluginsMcpPage(props: {
     if (active?.projectId === activeProj.projectId && activeProj.threads.some((t) => t.threadId === active.threadId)) {
       return active.threadId;
     }
-    return activeProj.threads[0]?.threadId;
+    return undefined;
   };
 
   return (
@@ -1905,6 +1905,12 @@ export function PluginsMcpPage(props: {
             canWrite={canManage}
             initialSkillId={props.initialSkillId}
             onOpenPlugin={openPlugin}
+            onResetManaged={() => {
+              if (skillReaders.managed.state.kind !== "idle") {
+                skillReaders.managed.invalidate();
+                if (!disposed) bump();
+              }
+            }}
             registerRefresh={reload => {
               refreshSkills = reload;
               return () => {

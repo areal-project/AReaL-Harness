@@ -2,7 +2,7 @@
 // build --output NEW.app --sign-identity ID [--swarm-v1] [--ls-env KEY=VAL] [--bundle-browser]
 // [--cache-dir DIR] [--no-cache]。默认仅封装 Host 共享运行时的已签名描述文件。
 // make nsh-package-local OUT=新目录，或用 assemble --nsh-app RAW.app --core-dir CORE
-// --gui-dir DIST (--browser-dir BROWSER|--skip-browser) --out-dir DIR --revision SHA
+// (--browser-dir BROWSER|--skip-browser) --out-dir DIR --revision SHA
 // [--sign-identity ID]。verify --app APP [--revision SHA] 仅核对本地内容与声明的一致性。
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -11,7 +11,7 @@ import fs from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fastPack } from "./nsh-fast-pack.mjs";
-import { signCoreTools, signNativeBrowser } from "../clients/gui/scripts/macos-signing-paths.mjs";
+import { signCoreTools, signNativeBrowser } from "./macos-signing-paths.mjs";
 
 const run = (cmd, argv, options) => execFileSync(cmd, argv, { stdio: "pipe", ...options });
 const root = resolve(import.meta.dirname, "..");
@@ -73,7 +73,7 @@ function copy(src, dest, browser = false) {
       const stat = fs.lstatSync(path);
       if (stat.isSymbolicLink()) linkTarget(path, browser && src);
       else assert(stat.isFile() || stat.isDirectory(), "unsafe input: " + path);
-      return basename(dest) !== "areal-gui" || basename(path) !== "bundle-analysis.json";
+      return true;
     },
   });
 }
@@ -127,7 +127,11 @@ export function verify(app, revision) {
   plist(app);
   required(join(app, main), true);
   const res = join(app, resources);
-  const inputs = "nsh/app.json nsh/bundle.nshc areal-gui/index.html areal-core/manifest.json";
+  assert(
+    !fs.lstatSync(join(res, "areal-gui"), { throwIfNoEntry: false }),
+    "unexpected GUI resources",
+  );
+  const inputs = "nsh/app.json nsh/bundle.nshc areal-core/manifest.json";
   for (const file of inputs.split(" ")) required(join(res, file));
   required(join(res, "areal-core/bin/areal"), true);
   const info = read(join(app, record));
@@ -201,7 +205,6 @@ function assembleInputs(args, app) {
   plist(app, true);
   const res = join(app, resources);
   copy(args["core-dir"], join(res, "areal-core"));
-  copy(args["gui-dir"], join(res, "areal-gui"));
   const browser = args["browser-dir"];
   assert(!!browser !== !!args["skip-browser"], "expected --browser-dir or --skip-browser");
   if (browser) {
@@ -263,7 +266,7 @@ export async function assemble(args) {
 async function cli() {
   const options = {};
   const keys =
-    "app nsh-app core-dir gui-dir browser-dir out-dir revision sign-identity expected-exec output cache-dir";
+    "app nsh-app core-dir browser-dir out-dir revision sign-identity expected-exec output cache-dir";
   for (const key of keys.split(" ")) options[key] = { type: "string" };
   options["ls-env"] = { type: "string", multiple: true };
   for (const key of ["build", "verify", "skip-browser", "no-cache", "swarm-v1", "bundle-browser"])

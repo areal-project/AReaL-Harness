@@ -1,5 +1,8 @@
+import { userBubbleStyle } from "./UserBubble";
+import type { ImageSize, LocalImage } from "../../../client-ts/src/composer-session/index.ts";
+import type { NormalizedScheduleTask } from "../../../client-ts/src/schedules/index.ts";
 import { expandInherited } from "../../../client-ts/src/history-projection/inherited.ts";
-import { statusText, tr } from "../../shared/i18n";
+import { statusText, tr, uiLocale } from "../../shared/i18n";
 import {
   Image,
   List,
@@ -17,7 +20,7 @@ import {
   type ViewRef,
 } from "nsh";
 import { windowState } from "nsh/desktop";
-import { MarkdownDocument } from "areal-nsh-native";
+import { MarkdownDocument } from "../../shared/markdownRuntime";
 import {
   Button as BaseButton,
   Input,
@@ -59,7 +62,7 @@ import {
   openWorkspaceFileExternal,
   resolveStreamLink,
 } from "../files/fileRouting";
-import { openExternalUrl } from "../surfaces/launch";
+import { openExternalUrl } from "../../shared/urls";
 import type { AdvancedSnapshot } from "./advancedController";
 import type { Selection, TranscriptAnchor } from "./advancedProjection";
 import type { FeedbackTarget, Rating } from "./advancedRpc";
@@ -101,6 +104,12 @@ import { TurnActivityLine } from "./TurnActivityLine";
 import { TurnExecutionGroup } from "./TurnExecutionGroup";
 import { TurnFileSummaryCard } from "./TurnFileSummaryCard";
 import { PreviewCache } from "./previewCache";
+import {
+  ScheduledTaskCard,
+  ScheduledTriggerNotice,
+  parseSavedScheduleToolItem,
+  resolveScheduledTurnTaskName,
+} from "./ScheduledTriggerNotice";
 import type { ReadingSnapshot, TimelineItem, TurnFileSummary } from "./types";
 import type { ExistingThreadWorkflow } from "./workflows";
 
@@ -129,6 +138,10 @@ export type TranscriptAdvancedCallbacks = {
 
 export function Transcript(props: {
   chat: ChatFeatureProps;
+  imageSizes?: ReadonlyMap<string, ImageSize>;
+  optimisticId?: () => string | undefined;
+  pendingImage?: (uri: string) => LocalImage | undefined;
+  scheduledTasks?: () => readonly NormalizedScheduleTask[];
   workflow: ExistingThreadWorkflow;
   snapshot: () => ReadingSnapshot;
   publish: (s: ReadingSnapshot) => void;
@@ -1474,6 +1487,26 @@ export function Transcript(props: {
                 }
 
                 if (view.kind === "dynamicToolCall") {
+                  const savedSchedule = parseSavedScheduleToolItem(r.source);
+                  if (savedSchedule) {
+                    return (
+                      <ScheduledTaskCard
+                        task={{
+                          id: savedSchedule.task.id,
+                          title: savedSchedule.task.title ?? "",
+                          objective: savedSchedule.task.objective,
+                          objectivePreview: savedSchedule.task.objectivePreview,
+                          paused: Boolean(savedSchedule.task.paused),
+                          cancelled: Boolean(savedSchedule.task.cancelled),
+                          deletedAt: savedSchedule.task.deletedAt,
+                          nextRunAt: savedSchedule.task.nextRunAt ?? null,
+                          scheduleV2: savedSchedule.task.scheduleV2,
+                        }}
+                        locale={uiLocale()}
+                        onOpen={chat.onOpenScheduledTask}
+                      />
+                    );
+                  }
                   return (
                     <ToolEventCard
                       turnId={r.turnId}
@@ -1518,16 +1551,7 @@ export function Transcript(props: {
                         <View style={{ alignItems: "flex-end", width: "100%", gap: 4 }}>
                           <View
                             testID={`deferred.loaded.${r.key}`}
-                            style={{
-                              maxWidth: "76%",
-                              borderRadius: 18,
-                              paddingLeft: 14,
-                              paddingRight: 14,
-                              paddingTop: 10,
-                              paddingBottom: 10,
-                              backgroundColor: palette.userBubble,
-                              gap: 8,
-                            }}
+                            style={userBubbleStyle(palette.userBubble)}
                           >
                             {hasText ? promptText(loadedView.copyText) : null}
                             {loadedView.attachments.length > 0 ? (
@@ -1538,6 +1562,7 @@ export function Transcript(props: {
                                 previewCache={previewCache}
                                 expandedPreviews={expandedPreviews}
                                 variant="user"
+                                imageSizes={props.imageSizes}
                                 projectId={mediaProjectId()}
                                 threadId={chat.threadId}
                                 workspaceRoot={chat.workspaceRoot}
@@ -1752,20 +1777,24 @@ export function Transcript(props: {
                   }
 
                   const canTriggerEdit = Boolean(adv && advSnap?.editableItemId === r.itemId);
+                  const firstUserItemId = r.turn?.items?.find(
+                    (entry) => entry.type === "userMessage",
+                  )?.id;
+                  const scheduledTriggerName =
+                    firstUserItemId === r.itemId
+                      ? resolveScheduledTurnTaskName(r.turn, props.scheduledTasks?.(), chat.threadId)
+                      : undefined;
                   return (
                     <View style={{ alignItems: "flex-end", width: "100%", gap: 4 }}>
+                      {scheduledTriggerName ? (
+                        <ScheduledTriggerNotice
+                          name={scheduledTriggerName}
+                          locale={uiLocale()}
+                        />
+                      ) : null}
                       <View
-                        testID={attachmentMatch ? "chat.match" : `chat.user.bubble.${r.itemId}`}
-                        style={{
-                          maxWidth: "76%",
-                          borderRadius: 18,
-                          paddingLeft: 14,
-                          paddingRight: 14,
-                          paddingTop: 10,
-                          paddingBottom: 10,
-                          backgroundColor: attachmentMatch ? palette.accent : palette.userBubble,
-                          gap: 8,
-                        }}
+                        testID={attachmentMatch ? "chat.match" : r.turnId === props.optimisticId?.() ? "chat.user.bubble.optimistic" : `chat.user.bubble.${r.itemId}`}
+                        style={userBubbleStyle(attachmentMatch ? palette.accent : palette.userBubble)}
                       >
                         {hasText ? promptText(view.copyText, textMatches, attachmentMatch ? null : currentIndex) : null}
 
@@ -1777,6 +1806,8 @@ export function Transcript(props: {
                             previewCache={previewCache}
                             expandedPreviews={expandedPreviews}
                             variant="user"
+                            imageSizes={props.imageSizes}
+                            pendingImage={r.turnId === props.optimisticId?.() ? props.pendingImage : undefined}
                             projectId={mediaProjectId()}
                             threadId={chat.threadId}
                             workspaceRoot={chat.workspaceRoot}

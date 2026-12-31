@@ -130,7 +130,7 @@ media = dict(mediaId="impl01", role="implementation", kind="video", path=sys.arg
 (out/"media-manifest.json").write_text(json.dumps(dict(runId=out.name, media=[media]), indent=2)+"\n")
 PY
     echo "$out/media-manifest.json"
-    pnpm --dir ../gui audit:video -- --media-manifest "$out/media-manifest.json" \
+    node ../../scripts/video-qa-runner.mts --media-manifest "$out/media-manifest.json" \
       --question-id R-FLOW-015 --task 'Check chat continuity during sidebar resize' --out "$out/qa" --dry-run
     ;;
   *) echo "expected all, verify-graph, l1, mutations, cold-start, release, rust, rust-tests, host, browser, target, attach or media" >&2; exit 2 ;;

@@ -1,6 +1,5 @@
 import { expect, open, test } from "nsh/test";
 import { olderHostMessage } from "../features/settings/copy";
-import { resolveSurfaceRuntimeMode } from "../app-shell/AppShell";
 import {
   NATIVE_SETTINGS_PAGE_IDS,
   SETTINGS_NAV_GROUPS,
@@ -511,12 +510,6 @@ test("P1-3: desktop.command taskCreate validates real Core summary(task), reject
   expect(rejectedRes.status).toBe("rejected");
 });
 
-test("routing seam locks Settings/Tasks to native and keeps Trajectory on on-demand Mode A WebView", () => {
-  expect(resolveSurfaceRuntimeMode("settings")).toBe("native");
-  expect(resolveSurfaceRuntimeMode("tasks")).toBe("native");
-  expect(resolveSurfaceRuntimeMode("trajectory")).toBe("mode_a_webview");
-});
-
 test("native Settings exposes all 14 active pages without Labs and maintains clean EN / zh-CN locale parity", () => {
   expect(NATIVE_SETTINGS_PAGE_IDS).toEqual([
     "general",
@@ -835,7 +828,12 @@ test("headless UI: Native Settings preserves default model on project.models err
   await app.waitFor("id:native.settings.shell");
   await app.waitFor("id:settings.models.projectDiagnostic");
 
-  // All 15 nav entries present (Slice 5A full Electron parity).
+  // Primary nav entries visible immediately; secondary pages tucked cleanly behind "> More".
+  const secondaryPages = new Set(["cloud", "trajectory", "mobile", "diagnostics"]);
+  for (const pageId of SETTINGS_NAV_GROUPS.flatMap((g) => g.pages)) {
+    expect(app.count(`id:settings.nav.${pageId}`)).toBe(secondaryPages.has(pageId) ? 0 : 1);
+  }
+  await app.press("id:settings.nav.more");
   for (const pageId of SETTINGS_NAV_GROUPS.flatMap((g) => g.pages)) {
     expect(app.count(`id:settings.nav.${pageId}`)).toBe(1);
   }
@@ -893,23 +891,13 @@ test("headless UI: AppShell toggles Chat <-> native Tasks without unmounting or 
   await app.press("id:terminal.toggle");
   await app.waitFor("id:terminal.pane");
 
-  // Toggle Chat -> native Tasks -> Back to Chat on same thread: TerminalPane stays mounted & alive!
+  // Toggle Chat -> native Tasks -> open split inspector -> jump to coreThread run: TerminalPane stays mounted & alive!
   await app.press("id:surface.tasks");
   await app.waitFor("id:native.tasks.root");
   await app.waitFor("id:tasks.row.task-nightly-bench");
-  await app.press("id:tasks.backToChat");
-  await app.waitFor("id:workspace.titlebar");
-  await app.waitFor("id:terminal.pane");
-  expect(app.count("id:terminal.pane")).toBe(1);
-
-  // Re-enter native Tasks -> open detail sheet -> click inspectorOnly run -> click coreThread run!
-  await app.press("id:surface.tasks");
-  await app.waitFor("id:native.tasks.root");
-  await app.press("id:tasks.row.task-nightly-bench.details");
-  await app.waitFor("id:tasks.detail.sheet");
-  await app.waitFor("id:tasks.run.open.run-100");
-  await app.press("id:tasks.run.open.run-100");
-  await app.waitFor("id:tasks.detail.inspectorOnly");
+  await app.press("id:tasks.row.task-nightly-bench");
+  await app.waitFor("id:tasks.inspector.root");
+  await app.waitFor("id:tasks.run.open.run-101");
 
   // Click coreThread run jumps smoothly back to Chat on thread-task-101!
   await app.press("id:tasks.run.open.run-101");
@@ -919,7 +907,7 @@ test("headless UI: AppShell toggles Chat <-> native Tasks without unmounting or 
   expect(app.count("id:terminal.pane")).toBe(1);
 });
 
-test("headless UI (P1-2): Host with manage surface but missing task write ops in scopedSettingsCapabilities disables all Tasks write controls", async () => {
+test("headless UI (P1-2): Host with manage surface but missing task write ops in scopedSettingsCapabilities hides all Tasks write controls", async () => {
   const app = await open("./ScopedTasksReadOnlyProbe.tsx", {
     platform: "macos",
     width: 1120,
@@ -928,17 +916,14 @@ test("headless UI (P1-2): Host with manage surface but missing task write ops in
   });
   await app.waitFor("id:native.tasks.root");
   await app.waitFor("id:tasks.readonly.notice");
-  await app.waitFor("id:tasks.detail.sheet");
+  await app.waitFor("id:tasks.inspector.root");
 
-  expect(app.accessibility("id:tasks.new")?.disabled).toBe(true);
-  expect(app.accessibility("id:tasks.row.task-nightly-bench.toggle")?.disabled).toBe(true);
-  expect(app.accessibility("id:tasks.row.task-nightly-bench.runNow")?.disabled).toBe(true);
-  expect(app.accessibility("id:tasks.detail.edit")?.disabled).toBe(true);
-  expect(app.accessibility("id:tasks.detail.delete")?.disabled).toBe(true);
-  expect(app.accessibility("id:tasks.detail.runNow")?.disabled).toBe(true);
+  expect(app.count("id:tasks.new")).toBe(0);
+  expect(app.count("id:tasks.inspector.edit")).toBe(0);
+  expect(app.count("id:tasks.inspector.more")).toBe(0);
 });
 
-test("headless UI (P1-3): dropped taskCreate lock survives Tasks -> Chat -> Tasks round-trip, Hide notice preserves lock, and matching receipt settles cleanly", async () => {
+test("headless UI (P1-3): dropped schedules.create queries schedules.receipt once and never replays create", async () => {
   const app = await open("./TasksPendingLockProbe.tsx", {
     platform: "macos",
     width: 1440,
@@ -947,54 +932,22 @@ test("headless UI (P1-3): dropped taskCreate lock survives Tasks -> Chat -> Task
   });
   await app.waitFor("id:workspace.titlebar");
 
-  // 1. Enter Tasks, create a task whose response drops (UNKNOWN).
   await app.press("id:surface.tasks");
   await app.waitFor("id:native.tasks.root");
   await app.press("id:tasks.new");
-  await app.waitFor("id:tasks.editor.dialog");
-  await app.type("id:tasks.editor.objective", "Nightly cross-nav lock test");
-  await app.press("id:tasks.editor.submit");
-  await app.waitFor("id:tasks.editor.pendingCreate");
-  expect(app.accessibility("id:tasks.editor.submit")?.disabled).toBe(true);
-
-  // 2. Close dialog, navigate Tasks -> Chat (unmount) -> Tasks (remount): lock MUST survive!
-  await app.press("id:tasks.editor.cancel");
-  await app.press("id:tasks.backToChat");
-  await app.waitFor("id:workspace.titlebar");
-  await app.press("id:surface.tasks");
-  await app.waitFor("id:native.tasks.root");
-  await app.waitFor("id:tasks.pendingCreate.notice");
-  expect(app.accessibility("id:tasks.new")?.disabled).toBe(true);
+  await app.waitFor("id:tasks.modal.dialog");
+  await app.type("id:tasks.modal.objective", "Nightly cross-nav lock test");
+  await app.press("id:tasks.modal.submit");
+  await app.waitFor("id:tasks.modal.dialog", { state: "gone" });
   expect(app.accessibility("id:tasks.lock.probe.stats")?.name).toBe(
-    "creates=1 checks=0 sameId=false",
-  );
-
-  // 3. First receipt check returns stillUnknown -> click Hide notice -> notice hides ONLY, lock stays active!
-  await app.press("id:tasks.pendingCreate.check");
-  await app.waitFor("id:tasks.pendingCreate.dismiss");
-  await app.press("id:tasks.pendingCreate.dismiss");
-  await app.waitFor("id:tasks.pendingCreate.reopen");
-  expect(app.count("id:tasks.pendingCreate.notice")).toBe(0);
-  expect(app.accessibility("id:tasks.new")?.disabled).toBe(true);
-  expect(app.accessibility("id:tasks.lock.probe.stats")?.name).toBe(
-    "creates=1 checks=1 sameId=false",
-  );
-
-  // 4. Reopen notice and check receipt again -> authoritative accepted settles and unlocks New task,
-  //    confirming total create writes stayed 1 and both receipt checks queried the EXACT original requestId!
-  await app.press("id:tasks.pendingCreate.reopen");
-  await app.waitFor("id:tasks.pendingCreate.notice");
-  await app.press("id:tasks.pendingCreate.check");
-  await app.waitFor("id:tasks.pendingCreate.notice", { state: "gone" });
-  expect(app.accessibility("id:tasks.new")?.disabled).toBe(false);
-  expect(app.accessibility("id:tasks.lock.probe.stats")?.name).toBe(
-    "creates=1 checks=2 sameId=true",
+    "creates=1 checks=1 hasReceipt=true",
   );
 });
 
 test("An older Host explains all settings pages without permission notices", async () => {
   const app = await open("./OldHostSettingsProbe.tsx", { platform: "macos", width: 1120, height: 900 });
   await app.waitFor("id:native.settings.shell");
+  await app.press("id:settings.nav.more");
   for (const id of NATIVE_SETTINGS_PAGE_IDS) {
     if (id === "diagnostics") { await app.press("id:settings.nav.general"); await app.press("id:settings.general.openDiagnostics"); }
     else await app.press(`id:settings.nav.${id}`);
@@ -1005,17 +958,11 @@ test("An older Host explains all settings pages without permission notices", asy
   }
 });
 
-test("Thirteen project failures collapse and retain per-project retries", async () => {
+test("An older Host without schedules RPC reports backend update required cleanly", async () => {
   const app = await open("./OldHostTasksProbe.tsx", { platform: "macos", width: 1120, height: 900 });
-  await app.waitFor("id:tasks.row.task-nightly-bench");
-  expect(app.count("id:tasks.olderHost")).toBe(1);
-  expect(app.texts().some(t => t.includes("Desktop app owns this Host."))).toBe(true);
-  expect(app.count("id:tasks.readonly.notice")).toBe(0);
-  expect(app.count("id:tasks.syncSummary")).toBe(1);
-  expect(app.count("id:tasks.retry.12")).toBe(0);
-  await app.press("id:tasks.toggleFailures");
-  await app.waitFor("id:tasks.retry.12");
-  expect(app.texts().some(text => text.includes("Host write failed"))).toBe(false);
+  await app.waitFor("id:native.tasks.root");
+  await app.waitFor("id:tasks.unsupported");
+  expect(app.count("id:tasks.new")).toBe(0);
 });
 
 test("Sidebar never renders surface.bots and Settings does not expose Bots or an empty Labs tab", async () => {
@@ -1033,6 +980,7 @@ test("Sidebar never renders surface.bots and Settings does not expose Bots or an
   await app.waitUntil(() => app.windowIds().includes("native-settings"));
   expect(app.count("id:settings.nav.group.labs")).toBe(0);
   expect(app.count("id:settings.nav.labs")).toBe(0);
+  await app.press("id:settings.nav.more");
   await app.press("id:settings.nav.mobile");
   await app.waitFor("id:settings.page.mobile");
   expect(app.count("id:settings.mobile.botsStatus")).toBe(0);
@@ -1079,6 +1027,6 @@ test("A partial Host keeps independent controls on a mixed page available", () =
   expect(caps.readOnly).toBe(false);
   expect(caps.missingMethod("feedback.command")).toBe(false);
   expect(caps.missingMethod("trajectory.command")).toBe(true);
-  expect(olderHostMessage("zh-CN", "Desktop app owns this Host. Restart it from that app when idle. NSH will reconnect automatically."))
+  expect(olderHostMessage("zh-CN", "Desktop app owns this Host. Restart it from that app when idle. AReaL will reconnect automatically."))
     .toContain("通过原桌面应用重启服务");
 });

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # 仅在本项目 CLI 生成的 Cargo 工作区替换 AppKit 后端。
 set -euo pipefail
+_AREAL_NSH_CALLER_PWD="$PWD"
 cd "$(dirname "$0")/.."
-# 本地重构建/测试共用仓库 2 槽 flock 信号量，避免多 worktree 并行编译拖垮本机；CI=true 或 AREAL_BUILD_LOCK=0 自动跳过。
+# 仅对明确无缓存的原生重构建入口加仓库 2 槽 flock；build / test 的 Cargo 锁下沉到 nsh-cargo 缓存未命中路径，
+# 避免纯 TSX / 缓存命中测试跨 worktree 串行排队；CI=true 或 AREAL_BUILD_LOCK=0 自动跳过。
 if [[ "${_AREAL_BUILD_LOCK_HELD:-0}" != "1" ]] && [[ -f "../../scripts/local-cargo.py" ]]; then
   case "${1:-}" in
-    build|test|build-macos-backend)
+    build-macos-backend)
       exec python3 "../../scripts/local-cargo.py" --lock-exec -- bash "$PWD/scripts/nsh.sh" "$@"
       ;;
   esac
@@ -209,6 +211,77 @@ stage_home()
 PY
   exit 0
 fi
+# 直接调用 scripts/nsh.sh 时自动装配仓库 with-ci-env.sh，避免与外层包装调用出现 Cargo/缓存指纹分裂。
+bootstrap_ci_env() {
+  [[ "${AREAL_WITH_CI_ENV_ACTIVE:-0}" != "1" ]] || return 0
+  [[ "${AREAL_NSH_SKIP_CI_ENV_BOOTSTRAP:-0}" != "1" ]] || return 0
+  [[ -n "${HOME:-}" ]] || return 0
+
+  local ci_env="" primary="" candidate_dir=""
+  if [[ -r "../../.agents/scripts/with-ci-env.sh" ]]; then
+    ci_env="../../.agents/scripts/with-ci-env.sh"
+  elif [[ -e "../../.git" ]]; then
+    primary="$(git -C ../.. worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p' || true)"
+    if [[ -n "$primary" && -r "$primary/.agents/scripts/with-ci-env.sh" ]]; then
+      ci_env="$primary/.agents/scripts/with-ci-env.sh"
+    fi
+  elif [[ -n "${AREAL_WITH_CI_ENV_SCRIPT:-}" && -r "${AREAL_WITH_CI_ENV_SCRIPT}" ]]; then
+    ci_env="${AREAL_WITH_CI_ENV_SCRIPT}"
+  elif [[ -n "${AREAL_PRIMARY_WORKTREE:-}" && -r "${AREAL_PRIMARY_WORKTREE}/.agents/scripts/with-ci-env.sh" ]]; then
+    ci_env="${AREAL_PRIMARY_WORKTREE}/.agents/scripts/with-ci-env.sh"
+  else
+    # Non-git checkouts (e.g. git-archive review temp dirs) still inherit linker/runner or caller
+    # worktree context; discover canonical with-ci-env.sh from those before falling back.
+    for candidate_dir in \
+      "${CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER:+$(dirname "$CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER")}" \
+      "${CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER:+$(dirname "$CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER")}"; do
+      if [[ -n "$candidate_dir" && -r "$candidate_dir/with-ci-env.sh" ]]; then
+        ci_env="$candidate_dir/with-ci-env.sh"
+        break
+      fi
+    done
+    if [[ -z "$ci_env" && -n "${_AREAL_NSH_CALLER_PWD:-}" && -d "${_AREAL_NSH_CALLER_PWD}" ]]; then
+      primary="$(git -C "$_AREAL_NSH_CALLER_PWD" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p' || true)"
+      if [[ -n "$primary" && -r "$primary/.agents/scripts/with-ci-env.sh" ]]; then
+        ci_env="$primary/.agents/scripts/with-ci-env.sh"
+      fi
+    fi
+  fi
+  if [[ -z "$ci_env" ]]; then
+    # Standalone non-git fallback: align NSH_HOME and macOS CARGO_BUILD_JOBS so isolated temp-dir
+    # builds do not split cache keys on NSH_HOME or oversubscribe CPU cores.
+    if [[ -z "${NSH_HOME:-}" ]]; then
+      local nsh_bin="" nsh_parent=""
+      nsh_bin="$(command -v nsh 2>/dev/null || true)"
+      if [[ "$nsh_bin" == */areal-nsh-bins/*/bin/nsh ]]; then
+        nsh_parent="$(dirname "$(dirname "$nsh_bin")")"
+        export NSH_HOME="$nsh_parent"
+      fi
+    fi
+    if [[ "$(uname -s)" == Darwin && -z "${CARGO_BUILD_JOBS:-}" ]]; then
+      export CARGO_BUILD_JOBS=8
+    fi
+    return 0
+  fi
+
+  # 若命中 with-ci-env.sh 的 NSH/rustup 回退分支（显式 AREAL_USE_RUSTUP_CARGO=1 或本机无 huacnlee-cargo），
+  # 在 source 前先按 CARGO_HOME（回退 $HOME/.cargo）延迟导出 CARGO_TARGET_DIR（不创建目录）：
+  # 即使回退到旧版 $primary/.agents/scripts/with-ci-env.sh，也不会触发其对 $HOME/.cargo/nsh-target 的急切 mkdir -p，
+  # 同时与新版 with-ci-env.sh 外层包装调用保持完全一致的 CARGO_TARGET_DIR。
+  if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
+    local huacnlee_bin="$HOME/.local/share/huacnlee-cargo/bin"
+    if [[ "${AREAL_USE_RUSTUP_CARGO:-0}" == "1" || ! -x "$huacnlee_bin/cargo" ]]; then
+      local cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+      export CARGO_TARGET_DIR="$cargo_home/nsh-target"
+    fi
+  fi
+
+  # 按调用方原始 AREAL_USE_RUSTUP_CARGO 与 CARGO_TARGET_DIR 直接 source with-ci-env.sh，
+  # 保证直接调用与外层包装调用在 Darwin/Linux 下产出完全一致的 PATH/Cargo/目标目录。
+  # shellcheck disable=SC1090
+  source "$ci_env"
+}
+bootstrap_ci_env
 if [[ "$(uname)" == Darwin ]]; then
   unpack_crate() {
     python3 scripts/nsh_patch.py "$@"
@@ -266,10 +339,37 @@ if [[ "$(uname)" == Darwin ]]; then
       done
     fi
 
+    local cargo_home="${CARGO_HOME:-${HOME:+$HOME/.cargo}}"
+    local shared_target=""
+    if [[ -n "$cargo_home" ]]; then
+      shared_target="$cargo_home/nsh-target"
+    fi
     if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
-      local cargo_home="${CARGO_HOME:-${HOME:+$HOME/.cargo}}"
-      if [[ -n "$cargo_home" ]]; then
-        export CARGO_TARGET_DIR="$cargo_home/nsh-target"
+      if [[ -n "$shared_target" ]]; then
+        export CARGO_TARGET_DIR="$shared_target"
+      fi
+    elif [[ "${AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR:-0}" != "1" ]] \
+      && [[ -z "${NSH_BUILD_RECORD:-}" ]] \
+      && [[ -z "${NSH_TEST_RECORD:-}" ]] \
+      && [[ -z "${AREAL_NSH_PACK_NATIVE:-}" ]]; then
+      local norm_target="${CARGO_TARGET_DIR%/}"
+      local norm_shared="${shared_target%/}"
+      local is_private_tmp=0
+      if [[ -z "$norm_shared" || "$norm_target" != "$norm_shared" ]]; then
+        local check_target="${norm_target#/private}"
+        case "$check_target" in
+          /tmp|/tmp/*|/var/tmp|/var/tmp/*|/var/folders|/var/folders/*)
+            is_private_tmp=1
+            ;;
+        esac
+      fi
+      if [[ "$is_private_tmp" -eq 1 ]]; then
+        if [[ -z "$shared_target" ]]; then
+          echo "[nsh.sh] ERROR: refusing private temp CARGO_TARGET_DIR ($CARGO_TARGET_DIR); set AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR=1 for isolated unit tests." >&2
+          exit 1
+        fi
+        echo "[nsh.sh] WARN: overriding private temp CARGO_TARGET_DIR ($CARGO_TARGET_DIR) with shared $shared_target to preserve cross-worktree cache (set AREAL_NSH_ALLOW_PRIVATE_TARGET_DIR=1 for isolated unit tests)." >&2
+        export CARGO_TARGET_DIR="$shared_target"
       fi
     fi
   }
@@ -279,6 +379,16 @@ if [[ "$(uname)" == Darwin ]]; then
   if [[ "${1:-}" == package && -n "${AREAL_NSH_PACK_NATIVE:-}" ]]; then
     export CARGO="$PWD/../../scripts/nsh-pack-cargo.py"
   fi
+fi
+if [[ "${1:-}" == test-native ]]; then
+  shift
+  if [[ -n "${CARGO:-}" && -x "${CARGO}" ]]; then
+    exec "$CARGO" test --locked --manifest-path ext/areal-nsh-native/Cargo.toml "$@"
+  fi
+  if [[ "${_AREAL_BUILD_LOCK_HELD:-0}" != "1" ]] && [[ -f "../../scripts/local-cargo.py" ]]; then
+    exec python3 "../../scripts/local-cargo.py" --lock-exec -- cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml "$@"
+  fi
+  exec cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml "$@"
 fi
 if [[ "${1:-}" == build-macos-backend ]]; then
   # 无头测试不会编译 AppKit，单独验证补丁与生成工作区的兼容性。
@@ -298,7 +408,13 @@ print(cores, platform)'
 fi
 # 工作区全量测试按引擎分流。屏幕几何和截图断言必须使用无前台窗口的 macOS 后端。
 if [[ "$#" == 2 && "$1" == test && "$2" == . ]]; then
-  cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml
+  if [[ -n "${CARGO:-}" && -x "${CARGO}" ]]; then
+    "$CARGO" test --locked --manifest-path ext/areal-nsh-native/Cargo.toml
+  elif [[ "${_AREAL_BUILD_LOCK_HELD:-0}" != "1" ]] && [[ -f "../../scripts/local-cargo.py" ]]; then
+    python3 "../../scripts/local-cargo.py" --lock-exec -- cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml
+  else
+    cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml
+  fi
   shopt -s nullglob
   nsh test *.test.ts *.test.tsx tests/*.test.ts tests/*.test.tsx
   mkdir -p .nsh/visual/item204-{s1,s2,s3,s4,s5a,s5b}-capture

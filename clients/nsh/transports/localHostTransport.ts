@@ -1,3 +1,5 @@
+import { previewReader } from "../features/chat/detailReads";
+import { decodeBase64Chunks } from "../features/chat/chatFormat";
 import { canDefer, deferredCommands, notSent, parseReceipt } from "./deferred";
 import { LOWERCASE_UUID_PATTERN, requireLowerUuid, requireNonEmptyId } from "../shared/commandIdentity";
 import { validateSideDesktopCommand } from "../features/side/command";
@@ -5,17 +7,18 @@ import { terminalWindow } from "./windowTerminal";
 import { nativeGateway, desktopEvents, type HostNotice, type ShellSettings } from "./nativeDesktop";
 import { hostRpcError, isPlainRecord, localSettingsError, preDispatchError, settledReceiptError, sentPhase, transportError } from "../shared/hostRpcError";
 export { hostRpcError, isNotDispatchedError, preDispatchError, type PreDispatchRejectionError } from "../shared/hostRpcError";
+import {
+  LoopbackWsTransport,
+  type DomainTransport,
+  type DomainWireContext,
+  type LoopbackDomainActiveSession,
+} from "../shared/domainTransport";
 import { hostStopMonitor } from "./hostStopMonitor";
 import { isOlderManagementHost } from "../shared/managementHost";
 import { settingsRoute, type SettingsTransport, type LocalSettingsCall } from "../features/settings/controls/wire";
 import { swarmAccess, switchGeneration, type Push, type SwarmTransport } from "../../client-ts/src/swarm/index.ts";
 import { continuedTurnId } from "../../client-ts/src/composer-session/receipt.ts";
 import { readModelCatalog } from "../../client-ts/src/model-catalog/index.ts";
-import {
-  Viewport,
-  type PendingBrowserCommand,
-  type Request,
-} from "../features/browser/viewport";
 import type {
   RemoteMethodMap,
   RemoteProjectActivateResult,
@@ -24,9 +27,6 @@ import type {
   RemoteCommandResult,
   RemoteTaskQuestionReadResult,
   RemoteSessionSendParams,
-  BrowserPage,
-  BrowserState,
-  BrowserTarget,
   SessionCapabilities,
 } from "../../client-ts/generated/host-protocol";
 import { validateDesktopCommandReceipt, validateSideCreateReceipt } from "../../client-ts/generated/host-protocol.ts";
@@ -45,12 +45,6 @@ import type {
   SideCommandParams,
   SidePolicyKind,
   SideRecoverResult,
-  SurfaceMintParams,
-  SurfaceMintResult,
-  SurfaceRedeemParams,
-  SurfaceRedeemResult,
-  SurfaceRevokeParams,
-  SurfaceRevokeResult,
   WorkbenchCommandMethod,
   WorkbenchReadMethod,
   WorkbenchWriteMethod,
@@ -159,13 +153,6 @@ function normalizeReconcileTurnStartOutcome(
   };
 }
 
-const surfaceMethods = [
-  "web.mintSurfaceBootstrap",
-  "web.redeemSurfaceBootstrap",
-  "web.revokeSurfaceBootstrap",
-];
-
-// surface-v1 只用于限域票的子连接。普通连接以 manage 授权后可见的方法为准。
 export function unavailableFeatures(
   local: readonly string[] | null | undefined,
   methods: readonly string[],
@@ -178,7 +165,7 @@ export function unavailableFeatures(
     if (!capabilities.includes("nativeDesktopV2")) missing.push("Terminal");
     if (!capabilities.includes("browserNativeV1")) missing.push("Browser");
   }
-  if (manage && !surfaceMethods.every((method) => methods.includes(method)))
+  if (manage && !methods.includes("manage.command"))
     missing.push("Management windows");
   return missing;
 }
@@ -278,10 +265,12 @@ export function createOrdinaryHostWsAdapter(
     shellRecoveryDelayMs?: number;
     stopClock?: Pick<typeof globalThis, "setTimeout" | "clearTimeout">;
     lifecycle?: Pick<typeof SessionBridge, "observeHostStop" | "restartHostWhenIdle">;
+    expectedHostId?: string;
+    requireNativeParent?: boolean;
   },
 ): ShellHostAdapter & SettingsTransport & {
+  domainTransport: LoopbackWsTransport;
   readFrozenReceipt(projectId: string, commandId: string): Promise<unknown>;
-  browser(project: string, thread: string): Viewport | undefined;
 } {
   const lifecycle = options?.lifecycle ?? SessionBridge;
   const stopClock = options?.stopClock ?? globalThis;
@@ -291,30 +280,6 @@ export function createOrdinaryHostWsAdapter(
   // refresh_gui may itself take 30 seconds before creation admission.
   const rpcTimeoutMs = (method: string) => options?.rpcTimeoutMs ?? (method === "session.create" ? 45_000 : 30_000);
   const shellRecoveryDelayMs = options?.shellRecoveryDelayMs ?? 150;
-  let browser: Viewport | undefined;
-  // 断连只记当前页的订阅地址。旧像素、控制权、导航和标签列表不得跨连接复用。
-  let disconnectedPage: { key: string; page: BrowserPage } | undefined;
-  const pendingBrowserCommands = new Map<string, PendingBrowserCommand>();
-  let browserKey = "";
-  function remember() {
-    if (browser?.view.pendingCommand) {
-      pendingBrowserCommands.set(browserKey, { ...browser.view.pendingCommand, state: "unknown" });
-      if (pendingBrowserCommands.size > 32) {
-        pendingBrowserCommands.delete(pendingBrowserCommands.keys().next().value!);
-      }
-    } else if (browser) {
-      pendingBrowserCommands.delete(browserKey);
-    }
-  }
-  function detach() {
-    remember();
-    const old = browser;
-    browser = undefined;
-    if (old) {
-      void old.hide().catch(() => {});
-      old.disconnect();
-    }
-  }
   const listeners = new Set<(event: string) => void>();
   const disconnectListeners = new Set<() => void>();
   // 旁聊独立槽：按 subscriptionId 路由 session.watch 事件，绝不触碰主对话 selected/live/reader。
@@ -326,6 +291,8 @@ export function createOrdinaryHostWsAdapter(
   // 权威项目代际表：仅由 shell.snapshot 与 shell.updated (projects.upsert/remove) 驱动，断连立即清空，绝不接受其他只读 RPC 回写。
   const logicalProjects = new Map<string, string>();
   const authoritativeShellGenerations = new Map<string, string>();
+  // Workbench reads use the source alias. Stopped projects still own their aliases.
+  const manageProjectIds = new Map<string, string>();
   // 旁聊 V2 能力追踪代际表：同步 shell 权威代际并接受 project.models 回报，仅用于 sideCommand V2 门禁与旧代缓存作废。
   const latestSideGenerationByProject = new Map<string, string>();
   const sideCapKey = (projectId: string, serviceGeneration: string) =>
@@ -374,6 +341,8 @@ export function createOrdinaryHostWsAdapter(
         const pid = typeof item.projectId === "string" ? item.projectId : "";
         if (!pid) continue;
         seen?.add(pid);
+        const alias = isPlainRecord(item.alias) ? item.alias.projectId : undefined;
+        manageProjectIds.set(pid, typeof alias === "string" ? alias : pid);
         if (deferred && typeof item.logicalProjectId === "string" && item.logicalProjectId)
           logicalProjects.set(pid, item.logicalProjectId);
         else logicalProjects.delete(pid);
@@ -386,6 +355,7 @@ export function createOrdinaryHostWsAdapter(
       // 全量快照替换时必须清理已从权威快照消失的项目旧代际。
       const seen = new Set<string>();
       logicalProjects.clear();
+      manageProjectIds.clear();
       applyList(frame.snapshot.projects, seen);
       for (const existing of [
         ...new Set([
@@ -406,6 +376,7 @@ export function createOrdinaryHostWsAdapter(
           for (const removed of deltaProjects.remove) {
             if (typeof removed === "string") {
               logicalProjects.delete(removed);
+              manageProjectIds.delete(removed);
               clearProjectGeneration(removed);
             }
           }
@@ -458,6 +429,9 @@ export function createOrdinaryHostWsAdapter(
   const selectSession = switchGeneration();
   let swarm: SwarmTransport | undefined;
   let shell: ShellFrame | undefined;
+  const domainTransport = new LoopbackWsTransport({
+    ensureConnected: async () => (await ready()).domainSession,
+  });
   function receipt(
     value: unknown,
     id: string,
@@ -489,6 +463,12 @@ export function createOrdinaryHostWsAdapter(
   }
   async function attach(ticket: LocalTicket, release: () => void) {
     if (closed) throw transportError("HOST_CONNECTION_CLOSED", "Host connection closed", "beforeSend");
+    if (options?.expectedHostId && ticket.hostId !== options.expectedHostId) {
+      throw Error(`Expected isolated Host ${options.expectedHostId}, got ${ticket.hostId || "<empty>"}`);
+    }
+    if (options?.requireNativeParent && !ticket.nativeParent) {
+      throw Error("Native parent connection required");
+    }
     const key = JSON.stringify([ticket.hostId, ticket.principal]);
     if (
       !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(ticket.origin) ||
@@ -506,6 +486,7 @@ export function createOrdinaryHostWsAdapter(
       throw transportError("HOST_CONNECTION_CLOSED", "Host connection closed", "beforeSend");
     }
     socket = ws;
+    const domainEpoch = domainTransport.allocateConnectionEpoch();
     const swarmListeners = new Set<(push: Push) => void>();
     let established = false;
     let sequence = 0;
@@ -674,10 +655,7 @@ export function createOrdinaryHostWsAdapter(
           const raw = await ws.read();
           if (closed || socket !== ws) break;
           if (raw === null) break;
-          if (typeof raw !== "string") {
-            browser?.frame(raw);
-            continue;
-          }
+          if (typeof raw !== "string") continue;
           const frame = JSON.parse(raw);
           if (frame.method === "command.updated") {
             // 推送不含订阅身份，按本连接的命令与目标核对。坏帧只丢弃本次提示，查询仍可继续。
@@ -736,6 +714,8 @@ export function createOrdinaryHostWsAdapter(
             }
             if (frame.error) waiter?.reject(hostRpcError(waiter.method, frame.error));
             else waiter?.resolve(frame.result);
+          } else if (frame.method === "domain.event" || frame.method === "domain.invalidated") {
+            domainTransport.handlePushFrame(frame.method, frame.params, domainEpoch);
           } else if (frame.params?.event === frame.method) {
             const event = frame.params;
             if (frame.method === "swarm.updated" || frame.method === "swarm.board.posted" ||
@@ -745,10 +725,6 @@ export function createOrdinaryHostWsAdapter(
             }
             if (frame.method === "schedules.changed") {
               for (const listener of scheduleListeners) listener(event);
-              continue;
-            }
-            if (frame.method === "browser.updated" || frame.method === "browser.invalidated") {
-              browser?.event(event);
               continue;
             }
             if (
@@ -826,11 +802,6 @@ export function createOrdinaryHostWsAdapter(
           clearTimeout(eventsTimer);
           stopMonitor?.dispose();
           stopMonitor = undefined;
-          remember();
-          const page = browser?.view.state?.fence.page;
-          disconnectedPage = page && !closed ? { key: browserKey, page } : undefined;
-          browser?.disconnect();
-          browser = undefined;
           current = undefined;
           deferred = undefined;
           socket = undefined;
@@ -841,12 +812,14 @@ export function createOrdinaryHostWsAdapter(
           watchGenerations.clear();
           watchedPolicyByThread.clear();
           logicalProjects.clear();
+          manageProjectIds.clear();
           authoritativeShellGenerations.clear();
           latestSideGenerationByProject.clear();
           sideExecutableV2ByProject.clear();
           origin = null;
           selectSession();
           swarm = undefined;
+          domainTransport.notifyDisconnected();
           if (established) for (const notify of disconnectListeners) notify();
         }
         await ws.close().catch(() => {});
@@ -868,8 +841,9 @@ export function createOrdinaryHostWsAdapter(
         "browserFramesV1",
         "browserProfileV1", "browserTransferV1", "sessionWatchPersistedV1",
         "browserPageV1",
-        ...(ticket.nativeParent ? ["browserInteractiveV1", "surfaceV2"] : []),
+        ...(ticket.nativeParent ? ["browserInteractiveV1"] : []),
         "browserAnnotationV1",
+        "domainsV1",
       ];
       const hello = await rpc<{
         version: number;
@@ -928,12 +902,12 @@ export function createOrdinaryHostWsAdapter(
       const invalid = !!local && !local.includes("nativeDesktopV2") && ticket.principal !== "local-desktop";
       const manage = hello.scopes.includes("manage");
       const submit = hello.scopes.includes("submit");
-      const missing = unavailableFeatures(local, hello.methods, manage);
+      const missing = unavailableFeatures(local, hello.writeMethods ?? [], manage);
       const localDesktop = ticket.principal === "local-desktop";
       const hostOwner = ticket.ownerKind;
       const { canSend, canCreate, hostRestartRequired: incompatible } = chatWriteCapabilities(ticket, submit, permitted);
       const guidance = hostOwner === "external_desktop_owner"
-        ? "Desktop app owns this Host. Restart it from that app when idle. NSH will reconnect automatically."
+        ? "Desktop app owns this Host. Restart it from that app when idle. AReaL will reconnect automatically."
         : hostOwner === "managed_service"
           ? "Use the system service manager to upgrade and restart this Host when idle."
           : undefined;
@@ -949,19 +923,10 @@ export function createOrdinaryHostWsAdapter(
       deferred = canSend && canDefer(hello)
         ? deferredCommands(hello.connectionId, rpc, () => !closed && socket === ws)
         : undefined;
-      const canSurfaceBootstrap =
-        !blocked && (!invalid || localDesktop) && manage &&
-        hello.negotiatedCapabilities.includes("gui-write-v1") &&
-        surfaceMethods.every((method) => hello.methods.includes(method));
-      const canSurfaceV2 = !!ticket.nativeParent && canSurfaceBootstrap &&
-        hello.negotiatedCapabilities.includes("surfaceV2");
-      if (ticket.nativeParent && !SessionBridge.confirmSurfaceParent(ticket.nativeParent!, hello.connectionId))
-        throw Error("Native surface parent unavailable");
-      const canSettingsReadOnlyBootstrap =
-        !blocked &&
-        !invalid &&
-        !manage &&
-        surfaceMethods.every((method) => hello.methods.includes(method));
+      const canManageSurface = !blocked && !invalid && manage && permitted("manage.command");
+      if (ticket.nativeParent && !SessionBridge.confirmNativeParent(ticket.nativeParent!, hello.connectionId))
+        throw Error("Native parent unavailable");
+      const canReadOnlySettings = !blocked && !invalid && !manage;
       const canChooseProjectlessDirectory =
         !blocked && !invalid && manage && hello.methods.includes("projectless.command");
       const canWatchSide =
@@ -1009,7 +974,7 @@ export function createOrdinaryHostWsAdapter(
         capabilities: {
           canOpen: hello.methods.includes("session.open"),
           canCreate,
-          canManageSurface: canSurfaceBootstrap,
+          canManageSurface,
           canReadNativeTasks: localDesktop && !blocked && manage && nativeTasks,
           canTerminal,
           diagnostic,
@@ -1024,9 +989,7 @@ export function createOrdinaryHostWsAdapter(
           canStopTaskRun: !blocked && hello.scopes.includes("submit") && permitted("manage.command"),
           canApprove: hello.scopes.includes("approve") && permitted("interaction.respond"),
           canManage: hello.scopes.includes("manage") && permitted("manage.command"),
-          canSurfaceBootstrap,
-          canSurfaceV2,
-          canSettingsReadOnlyBootstrap,
+          canReadOnlySettings,
           canChooseProjectlessDirectory,
           unavailableFeatures: missing,
           canWatchSide,
@@ -1101,8 +1064,34 @@ export function createOrdinaryHostWsAdapter(
         };
       }
       shellListener?.(first);
+      const domainSession: LoopbackDomainActiveSession = {
+        connectionEpoch: domainEpoch,
+        hostId: hello.hostId,
+        hostGeneration: hello.generation,
+        connectionId: hello.connectionId,
+        domainsV1Negotiated: hello.negotiatedCapabilities.includes("domainsV1"),
+        nativeParent: Boolean(ticket.nativeParent),
+        readOnly: blocked || (!submit && !localDesktop),
+        rpc: <T>(
+          method: string,
+          params: Record<string, unknown>,
+          extra?: { context?: DomainWireContext; commandId?: string },
+        ) => {
+          if (closed || socket !== ws) {
+            throw preDispatchError("Host connection changed");
+          }
+          const wireExtra: Fields = {};
+          if (extra?.context) wireExtra.context = extra.context;
+          if (extra?.commandId) wireExtra.commandId = extra.commandId;
+          return rpc<T>(method, params, wireExtra);
+        },
+        resolveServiceGeneration: (projectId, explicit) =>
+          resolveServiceGeneration(projectId, explicit),
+      };
+      domainTransport.notifyConnected(domainSession);
       return {
         rpc,
+        domainSession,
         native, localCall,
         adoptShell,
         scheduleShellRecovery,
@@ -1296,31 +1285,10 @@ export function createOrdinaryHostWsAdapter(
     if (write && (result as Fields)?.commandId !== id) throw Error("UNKNOWN");
     return result;
   }
-  async function surfaceRpc<T>(
-    method:
-      | "web.mintSurfaceBootstrap"
-      | "web.redeemSurfaceBootstrap"
-      | "web.revokeSurfaceBootstrap",
-    params: Fields,
-    expectedConnectionId: string,
-  ): Promise<T> {
-    const active = current && (await current);
-    if (
-      !active ||
-      closed ||
-      socket !== active.ws ||
-      (!authority?.capabilities.canSurfaceBootstrap &&
-        !authority?.capabilities.canSettingsReadOnlyBootstrap) ||
-      active.connectionId !== expectedConnectionId
-    )
-      throw Error("Host surface bootstrap unavailable");
-    // Host 端强制要求限域引导控制请求不携带 context。
-    const result = await active.rpc<T>(method, params);
-    if (closed || socket !== active.ws || active.connectionId !== expectedConnectionId)
-      throw Error("Host connection changed");
-    return result;
-  }
   let refreshingShell: Promise<void> | undefined;
+  function staleServiceGeneration() {
+    return Object.assign(Error("RESYNC_REQUIRED"), { code: "STALE_SERVICE_GENERATION" });
+  }
   function resolveServiceGeneration(projectId: string, explicit?: string): string | undefined {
     const latest =
       latestSideGenerationByProject.get(projectId) ??
@@ -1425,8 +1393,67 @@ export function createOrdinaryHostWsAdapter(
       throw error;
     }
   }
+  function trajectoryManageId(projectId: string) {
+    const id = manageProjectIds.get(projectId);
+    if (!id) throw Error("RESYNC_REQUIRED");
+    for (const [other, alias] of manageProjectIds) {
+      if (other !== projectId && alias === id) throw Error("RESYNC_REQUIRED");
+    }
+    return id;
+  }
+  async function trajectoryRead<T>(method: "manage.read" | "desktop.command", projectId: string, params: Fields) {
+    const active = current && await current;
+    const generation = authoritativeShellGenerations.get(projectId);
+    if (!active || closed || socket !== active.ws || !active.permitted(method))
+      throw preDispatchError(method + " unavailable");
+    const manageProjectId = trajectoryManageId(projectId);
+    const request = { ...params, projectId: manageProjectId };
+    const result = await active.rpc<T>(method, method === "manage.read" ? request : { command: "manage", request });
+    if (closed || socket !== active.ws || generation !== authoritativeShellGenerations.get(projectId) ||
+        manageProjectId !== trajectoryManageId(projectId))
+      throw Error("RESYNC_REQUIRED");
+    return result;
+  }
   return {
+    domainTransport,
     schedules,
+    readExecutionTrace(params) {
+      return trajectoryRead("manage.read", params.projectId, { ...params, operation: "executionTrace" });
+    },
+    readExecutions(params) {
+      return trajectoryRead("manage.read", params.projectId, { ...params, operation: "executions" });
+    },
+    async readExecutionTraceResult({ projectId, threadId, workerThreadId, executionId, uri }) {
+      // WorkbenchManageReadParams excludes executionTraceResult. Like Electron, use the
+      // Host's desktop manage query lane, with no mutation id or caller-controlled operation.
+      const value = await trajectoryRead<{ bytes: number[] }>("desktop.command", projectId, {
+        operation: "executionTraceResult", threadId, workerThreadId, executionId, uri,
+      });
+      if (!Array.isArray(value?.bytes) || value.bytes.some(b => !Number.isInteger(b) || b < 0 || b > 255))
+        throw Error("Invalid trace result");
+      return value;
+    },
+    async readMedia({ projectId, threadId, uri }) {
+      // The GUI media/read action maps to the chunked attachment.read wire protocol.
+      const active = current && await current;
+      const serviceGeneration = authoritativeShellGenerations.get(projectId);
+      if (!active || !active.permitted("attachment.read") || !serviceGeneration)
+        throw preDispatchError("Attachment read unavailable");
+      const check = () => {
+        if (closed || socket !== active.ws || authoritativeShellGenerations.get(projectId) !== serviceGeneration)
+          throw Error("RESYNC_REQUIRED");
+      };
+      const read = previewReader({ projectId, threadId, serviceGeneration, connectionId: active.connectionId },
+        async <T>(method: string, params: Fields) => {
+          check();
+          const result = await active.rpc<T>(method, params, {
+            context: { projectId, serviceGeneration, gatewayGeneration: active.generation, grantRevision: 0 },
+          });
+          check();
+          return result;
+        });
+      return { bytes: decodeBase64Chunks((await read({ uri })).chunks) };
+    },
     async activateProject(projectId, isCurrent) {
       const active = current && (await current);
       const previous = selected;
@@ -1568,11 +1595,6 @@ export function createOrdinaryHostWsAdapter(
         return { status: "stillUnknown" };
       }
     },
-    browser(project, thread) {
-      return browser?.target.projectId === project && browser.target.threadId === thread
-        ? browser
-        : undefined;
-    },
     httpOrigin: () => origin,
     connectionIdentity: () =>
       !closed && socket && shell
@@ -1685,29 +1707,6 @@ export function createOrdinaryHostWsAdapter(
         return { kind: "inspectorOnly", reason: "noCoreThread" };
       }
       return { kind: "coreThread", projectId, serviceGeneration, threadId };
-    },
-    surfaceBootstrap: {
-      mint(params: SurfaceMintParams, expectedConnectionId: string) {
-        return surfaceRpc<SurfaceMintResult>(
-          "web.mintSurfaceBootstrap",
-          params,
-          expectedConnectionId,
-        );
-      },
-      redeem(params: SurfaceRedeemParams, expectedConnectionId: string) {
-        return surfaceRpc<SurfaceRedeemResult>(
-          "web.redeemSurfaceBootstrap",
-          params,
-          expectedConnectionId,
-        );
-      },
-      revoke(params: SurfaceRevokeParams, expectedConnectionId: string) {
-        return surfaceRpc<SurfaceRevokeResult>(
-          "web.revokeSurfaceBootstrap",
-          params,
-          expectedConnectionId,
-        );
-      },
     },
     async readNativeReceipt(commandId,method,connectionId) {
       const active = current && await current;
@@ -2270,10 +2269,9 @@ export function createOrdinaryHostWsAdapter(
       if (expectedServiceGeneration !== undefined) {
         const currentLiveGen = authoritativeShellGenerations.get(projectId);
         if (!currentLiveGen || currentLiveGen !== expectedServiceGeneration) {
-          throw Error("Project serviceGeneration mismatch");
+          throw staleServiceGeneration();
         }
       }
-      detach();
       const previous = selected;
       selected = live = undefined;
       if (previous) {
@@ -2291,7 +2289,7 @@ export function createOrdinaryHostWsAdapter(
         if (expectedServiceGeneration !== undefined) {
           const currentLiveGen = authoritativeShellGenerations.get(projectId);
           if (!currentLiveGen || currentLiveGen !== expectedServiceGeneration) {
-            throw Error("Project serviceGeneration mismatch");
+            throw staleServiceGeneration();
           }
         }
       }
@@ -2327,7 +2325,7 @@ export function createOrdinaryHostWsAdapter(
           latestAuthGen !== expectedServiceGeneration
         ) {
           closeOpenedSubscription(identity.subscriptionId, identity.serviceGeneration);
-          throw Error("Project serviceGeneration mismatch");
+          throw staleServiceGeneration();
         }
       }
       if (
@@ -2345,74 +2343,8 @@ export function createOrdinaryHostWsAdapter(
         closeOpenedSubscription(identity.subscriptionId, identity.serviceGeneration);
         throw Error("Foreign session snapshot");
       }
-      const resume = disconnectedPage;
-      disconnectedPage = undefined;
       selected = identity;
       live = access && access.kind !== "live" ? undefined : identity;
-      if (
-        live &&
-        methods.includes("browser.session.subscribe") &&
-        permitted("browser.session.open")
-      ) {
-        const context = { projectId, serviceGeneration: identity.serviceGeneration };
-        const request: Request = async <T>(method: string, params: Fields, commandId?: string) => {
-          const close = method === "subscription.close",
-            receipt = method === "command.read";
-          if (closed || socket !== ws || (!close && live !== identity))
-            throw Error("Browser disconnected");
-          const runtimeRead = method === "browser.runtime.status" && methods.includes(method);
-          if (
-            !close &&
-            !runtimeRead &&
-            method !== "browser.session.subscribe" &&
-            !permitted(method)
-          )
-            throw Error("Permission required");
-          const result = await rpc<T>(method, params, {
-            commandId,
-            context: close
-              ? context
-              : receipt
-                ? { projectId }
-                : { ...context, gatewayGeneration: generation, grantRevision: 0 },
-          });
-          if (!close && (closed || socket !== ws || live !== identity)) {
-            if (method === "browser.session.subscribe" && ws === socket && !closed)
-              await rpc(
-                "subscription.close",
-                { subscriptionId: (result as Fields).subscriptionId },
-                { context },
-              );
-            throw Error("Browser disconnected");
-          }
-          return result;
-        };
-        browserKey = JSON.stringify([
-          owner,
-          generation,
-          projectId,
-          identity.serviceGeneration,
-          threadId,
-        ]);
-        const browserInteractiveV1 = negotiatedCapabilities.includes("browserInteractiveV1");
-        const hostSupportsRecoveryAction =
-          browserInteractiveV1 ||
-          authority?.nativeDesktop === true ||
-          (isPlainRecord(shell?.snapshot) &&
-            isPlainRecord(shell.snapshot.browserProviderEffective));
-        const pendingCommand = pendingBrowserCommands.get(browserKey);
-        browser = new Viewport(
-          { ...context, threadId },
-          request,
-          undefined,
-          pendingCommand ? { pages: [], pendingCommand } : undefined,
-          methods.includes("browser.runtime.status"),
-          browserInteractiveV1,
-          { principal: owner, gatewayGeneration: generation, connectionId: identity.connectionId },
-          hostSupportsRecoveryAction,
-          resume?.key === browserKey ? resume.page : undefined,
-        );
-      }
       return {
         snapshot,
         writable: writable && (live !== undefined || permitted("project.activate") || !!deferred),
@@ -2752,7 +2684,6 @@ export function createOrdinaryHostWsAdapter(
       clearTimeout(eventsTimer);
       stopMonitor?.dispose();
       stopMonitor = undefined;
-      detach();
       if (socket && shell) {
         const release = (method: string, subscriptionId: string, context?: Fields) =>
           void socket
@@ -2786,12 +2717,14 @@ export function createOrdinaryHostWsAdapter(
       origin = null;
       selected = undefined;
       swarm = undefined;
+      domainTransport.notifyDisconnected();
       live = shell = authority = shellListener = undefined;
       staged.clear();
       watched.clear();
       watchedListeners.clear();
       watchGenerations.clear();
       watchedPolicyByThread.clear();
+      manageProjectIds.clear();
       authoritativeShellGenerations.clear();
       latestSideGenerationByProject.clear();
       sideExecutableV2ByProject.clear();

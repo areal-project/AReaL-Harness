@@ -104,7 +104,8 @@ test("terminal cleanup respects hidden and unmounted owners", async () => {
     await app.press("id:release");
     expect(app.texts()).toContain("checking");
     if (!close) {
-      await app.press("id:tasks.backToChat");
+      await app.waitFor("id:native.tasks.root");
+      await app.press("id:sidebar.nav.back");
       await app.waitFor("checking,start/proj-areal/thread-main");
     }
   }
@@ -138,12 +139,13 @@ test("zh-CN renders localized tool panes, approval and settings, with nested Esc
   expect(app.accessibility("id:side.close")?.label).toBe("关闭侧边聊天");
   await verify("review", "review.empty", "无更改");
   expect(app.accessibility("id:review.refresh")?.label).toBe("刷新更改");
-  await verify("browser", "browser.toolbar", "浏览器");
-  expect(app.accessibility("id:browser.hide")?.label).toBe("关闭浏览器");
+  await verify("browser", "browser.toolbar", "新建标签页");
+  expect(app.accessibility("id:browser.pick")?.label).toBe("选取元素");
+  expect(app.accessibility("id:browser.url")?.label).toBe("浏览器地址");
   await verify("approval", "composer.permission.autoReview", "由审批模型审核额外请求");
   await verify("settings", "settings.appearance.theme.system", "外观");
   expect(app.texts()).toContain("阅读示例。清晨的阳光穿过树叶。");
-  expect(app.count("id:settings.nav.search")).toBe(0);
+  expect(app.count("id:settings.nav.search")).toBe(1);
   await app.keyboard.press("escape");
   await app.waitFor("id:closed");
 });
@@ -171,4 +173,64 @@ test("AppShell keeps the optimistic first message during a shell update before c
   expect(app.value("id:draft.composer.input")).toBe("");
   await app.press("id:release");
   await app.waitFor("text:thread-new/Hello");
+});
+
+test("AppShell retains a confirmed creation and Starting queue across a lagging sidebar refresh", async () => {
+  const app = await open("./StandaloneShellProbe.tsx", { ...desktop, storage: { scene: "lagging", holdCreation: "yes" } });
+  await app.waitFor("Loaded thread thread-main");
+  await app.press("id:sidebar.projectNew/B");
+  await app.type("id:draft.composer.input", "Hello");
+  await app.waitUntil(() => app.enabled("id:draft.composer.send"));
+  await app.press("id:draft.composer.send");
+  await app.waitFor("id:draft.preview");
+  await app.type("id:draft.composer.input", "Next");
+  await app.press("id:draft.composer.send");
+  await app.waitFor("id:composer.local.waiting");
+  await app.press("id:release");
+  await app.waitFor("id:draft.composer.view", { state: "gone" });
+  await app.waitFor("Still running");
+  await app.waitFor("text:thread-new/Hello,B/thread-new/new-turn/true/Next");
+  await app.keyboard.press("x");
+  expect(app.value("id:composer.input")).toBe("x");
+  await app.press("id:remove");
+  expect(app.texts()).toContain("Still running");
+  await app.press("id:list");
+  expect(app.texts()).toContain("Still running");
+  await app.press("id:remove");
+  await app.waitFor("Loaded thread thread-main");
+});
+
+test("AppShell rebinds a mounted cold draft when its service generation advances", async () => {
+  const app = await open("./StandaloneShellProbe.tsx", { ...desktop, storage: { scene: "cold" } });
+  await app.press("id:sidebar.projectNew/B");
+  await app.type("id:draft.composer.input", "Keep this");
+  await app.waitFor("id:draft.sendBlock");
+  expect(app.enabled("id:draft.composer.send")).toBe(false);
+  await app.press("id:boot");
+  await app.waitFor("text:catalogs:0,1");
+  // The Host can publish live metadata after activation, without changing serviceGeneration again.
+  expect(app.enabled("id:draft.composer.send")).toBe(false);
+  await app.press("id:publish");
+  await app.waitFor("text:catalogs:0,1,1");
+  await app.waitUntil(() => app.enabled("id:draft.composer.send"));
+  expect(app.value("id:draft.composer.input")).toBe("Keep this");
+  expect(app.count("id:draft.sendBlock")).toBe(0);
+  expect(app.enabled("id:composer.effortMenu")).toBe(true);
+  await app.press("id:composer.modelMenu");
+  await app.waitFor("id:composer.modelOption.openai.gpt-5.4");
+});
+
+test("A late generation-zero catalog cannot overwrite a ready draft after cold boot", async () => {
+  const app = await open("./StandaloneShellProbe.tsx", { ...desktop, storage: { scene: "delayed-cold" } });
+  await app.press("id:sidebar.projectNew/B");
+  await app.type("id:draft.composer.input", "Keep this");
+  await app.waitFor("text:catalogs:0");
+  expect(app.enabled("id:draft.composer.send")).toBe(false);
+  await app.press("id:boot");
+  await app.waitFor("text:catalogs:0,1");
+  await app.waitUntil(() => app.enabled("id:draft.composer.send"));
+  await app.press("id:release");
+  expect(app.enabled("id:draft.composer.send")).toBe(true);
+  expect(app.value("id:draft.composer.input")).toBe("Keep this");
+  expect(app.count("id:draft.sendBlock")).toBe(0);
 });

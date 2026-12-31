@@ -1,3 +1,4 @@
+import type { TraceRead } from "../../../client-ts/src/trajectory/inspection.ts";
 import type {
   RemoteDeferredReceipt,
   RemoteCommandCancelParams,
@@ -13,6 +14,8 @@ import type {
   RemoteTaskQuestionReplyParams,
   RemoteSessionSendParams,
   RemoteSessionControlParams,
+  WorkbenchManagedExecutionTraceResult,
+  WorkbenchManagedExecutionsResult,
   WorkbenchExecutionCoreModelParameters,
 } from "../../../client-ts/generated/host-protocol";
 import type { Catalog, Project } from "./composer/catalog";
@@ -36,9 +39,7 @@ export type SessionCapabilities = {
   canAnswerTask?: boolean;
   canStopTaskRun?: boolean;
   canManage?: boolean;
-  canSurfaceBootstrap?: boolean;
-  canSurfaceV2?: boolean;
-  canSettingsReadOnlyBootstrap?: boolean;
+  canReadOnlySettings?: boolean;
   canChooseProjectlessDirectory?: boolean;
   unavailableFeatures?: readonly string[];
   canWatchSide?: boolean;
@@ -182,57 +183,6 @@ export type SideRecoverResult = {
   cleanupConfirmed?: boolean;
 };
 
-export type ModeASurfaceKind = "settings" | "tasks" | "trajectory";
-
-export type SurfaceMintParams = {
-  pageOrigin?: string;
-  windowInstanceId: string;
-  committedDocumentGeneration: number;
-  surface: ModeASurfaceKind;
-  readOnly?: boolean;
-  projectId?: string;
-  threadId?: string;
-};
-
-export type SurfaceMintResult = {
-  bootstrapGrant: string;
-  expiresAt: number;
-};
-
-export type SurfaceRedeemParams = {
-  windowInstanceId: string;
-  committedDocumentGeneration: number;
-  bootstrapGrant: string;
-};
-
-export type SurfaceRedeemResult = {
-  pageOrigin?: string;
-  surfaceProtocol?: "surface-v1" | "surface-v2";
-  version: 1;
-  hostId: string;
-  generation: string;
-  origin: string;
-  websocketUrl: string;
-  expiresAt: number;
-  preferredSourceId?: string;
-  scopedWsTicket: string;
-};
-
-export type SurfaceRevokeParams = {
-  windowInstanceId: string;
-  committedDocumentGeneration: number;
-};
-
-export type SurfaceRevokeResult = {
-  revoked: boolean;
-};
-
-export type SurfaceBootstrapClient = {
-  mint(params: SurfaceMintParams, expectedConnectionId: string): Promise<SurfaceMintResult>;
-  redeem(params: SurfaceRedeemParams, expectedConnectionId: string): Promise<SurfaceRedeemResult>;
-  revoke(params: SurfaceRevokeParams, expectedConnectionId: string): Promise<SurfaceRevokeResult>;
-};
-
 export type ContentPart = {
   contextParts?: unknown;
   type: string;
@@ -325,10 +275,11 @@ export type TraceActivity = {
   startedAtMs?: number;
   completedAtMs?: number | null;
   durationMs?: number | null;
+  usage?: { inputTokens: number; cachedInputTokens?: number; outputTokens: number } | null;
 };
 export type TimelineTurn = {
   continuedFromTurnId?: string;
-  goal?: { origin?: string };
+  goal?: { origin?: string; goalId?: string };
   configuration?: Configuration;
   modelRetry?: { retry: number; delayMs: number; message?: string; purpose?: string };
   trace?: { activities: TraceActivity[] };
@@ -350,6 +301,7 @@ export type ReadingSnapshot = {
   generation?: number;
   historyComplete?: boolean;
   desktop?: Desktop;
+  contextCheckpoint?: { compactions?: number } | null;
   /** 与 `core/protocol/src/lib.rs:934-942` 对齐：顶层 goals 与 conversation，不挂在 desktop 下。 */
   goals?: ThreadGoalState;
   conversation?: { kind?: string; historySeed?: { snapshotId?: string } };
@@ -517,7 +469,17 @@ export type ScheduleApi = {
   listen(listener: (event: ScheduleEvent) => void): () => void;
 };
 
-export type ShellHostAdapter = ChatHostAdapter & {
+type TraceRequest = Parameters<TraceRead>[0];
+type ResultTarget = { projectId: string; threadId: string; uri: string };
+export type TrajectoryReads = {
+  readExecutionTrace(params: Extract<TraceRequest, { operation: "executionTrace" }>): Promise<WorkbenchManagedExecutionTraceResult>;
+  readExecutions(params: Extract<TraceRequest, { operation: "executions" }>): Promise<WorkbenchManagedExecutionsResult>;
+  readExecutionTraceResult(params: ResultTarget & { operation: "executionTraceResult"; executionId: string; workerThreadId: string }): Promise<{ bytes: number[] }>;
+  readMedia(params: ResultTarget & { operation: "read" }): Promise<{ bytes: Uint8Array }>;
+};
+
+export type ShellHostAdapter = ChatHostAdapter & Partial<TrajectoryReads> & {
+  domainTransport?: import("../../shared/domainTransport").DomainTransport;
   swarm?: () => import("../../../client-ts/src/swarm/index.ts").SwarmTransport | undefined;
   swarmReadOnly?: (projectId:string,threadId:string)=>boolean;
   schedules?: ScheduleApi;
@@ -548,7 +510,6 @@ export type ShellHostAdapter = ChatHostAdapter & {
   httpOrigin?(): string | null;
   connectionIdentity?(): { connectionId: string; generation: string } | null;
   liveServiceGeneration?(projectId: string): string | null;
-  surfaceBootstrap?: SurfaceBootstrapClient;
   readTaskQuestion?(
     projectId: string,
     serviceGeneration: string,
@@ -657,7 +618,7 @@ export type ThreadDraftMutation =
   | { kind: "handoff"; draft: Omit<ThreadDraftPayload, "revision"> }
   | { kind: "finish_upload"; file: Upload; attachment?: Attachment }
   | { kind: "set_text"; text: string }
-  | { kind: "set_attachments"; attachments: Attachment[] }
+  | { kind: "set_attachments"; attachments: Attachment[]; current?: () => boolean }
   | { kind: "set_pasted_blocks"; pastedBlocks: PersistedPastedBlock[] }
   | { kind: "set_content"; text: string; pastedBlocks: PersistedPastedBlock[] }
   | { kind: "clear"; expectedRevision?: number };
@@ -688,7 +649,7 @@ export type Attachment = {
   name: string;
   url: string;
   mimeType: string;
-  browserCitation?: { rect: string; source?: string };
+  browserCitation?: { rect: string; source?: string; snippet?: string; rules?: Record<string,string>[] };
 };
 export type Upload = Omit<Attachment, "url"> & { sizeBytes: number; chunks: string[] };
 export type Model = { providerId: string; modelId: string };
