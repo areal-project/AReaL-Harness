@@ -557,3 +557,188 @@ async fn explicit_worktree_requires_git_before_insert() -> Result<()> {
     );
     Ok(())
 }
+
+pub(in crate::server) async fn exercise_swarm_worktree(host: &Rc<Host>) -> Result<()> {
+    use crate::domains::{DomainExecutionContext, schema::DomainSurface};
+    use crate::server::storage;
+    use crate::server::{session_commands, worktree_catalog::domain};
+    use anyhow::Context;
+    use std::path::Path;
+    let root = host.slots.borrow()["project"]
+        .registration
+        .workspace
+        .clone();
+    let git = |cwd: &Path, args: &[&str]| -> Result<String> {
+        let out = std::process::Command::new("git")
+            .current_dir(cwd)
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()?;
+        ensure!(out.status.success(), "fixture git failed {args:?}");
+        Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+    };
+    storage::private_dir(&host.home.join("host/projects"))?;
+    storage::write(
+        &host.home.join("host/identity.json"),
+        &host.identity.host_id,
+    )?;
+    host.gateway.workbench.test_source("host");
+    host.gateway.enable_swarm.set(true);
+    session_commands::ensure_project(host, "project").await?;
+    let b = host.swarm_bus()?;
+    let create = async |project: &str| -> Result<String> {
+        let c = b.connect(host, project).await?;
+        let thread = c
+            .call(host, "areal/thread/start", json!({"requestId":uid()}))
+            .await?;
+        b.store.create(
+            &json!({"logicalProjectId":project,"parentThreadId":thread["thread"]["id"]}),
+            &binding_key(host, project)?,
+            &host.identity.generation,
+            false,
+        )
+    };
+    let id = create("project").await?;
+    let spawn = async |id: &str, name: &str| -> Result<Value> {
+        run_tool(host,b,id,COORD,false,&json!({"tool":"swarm_manage","arguments":{"action":"spawn","name":name,"role":"writer","readOnly":false,"brief":"check work"}})).await.with_context(||format!("spawn {name}"))
+    };
+    let fallback = spawn(&id, "plain").await?;
+    ensure!(
+        fallback["workspace"]
+            == json!({"workspaceMode":"inherit","workspaceFallbackReason":"not_a_git_repo"})
+    );
+    b.stop_member(host, &id, "plain", true).await?;
+    git(&root, &["init", "-q", "-b", "main"])?;
+    git(&root, &["config", "user.name", "Fixture"])?;
+    git(&root, &["config", "user.email", "fixture@example.invalid"])?;
+    git(&root, &["commit", "--allow-empty", "-qm", "base"])?;
+    let home = host.home.join("workbench/native");
+    storage::private_dir(&home)?;
+    let script =
+        "if ! test -f retry; then touch retry; echo first; exit 12; fi; rm retry; echo prepared";
+    storage::write(
+        &home.join("library.json"),
+        &json!({"projects":{"project":{"worktreeEnvironments":[{"id":"env","name":"Local","setup":{"default":script},"cleanup":{"default":""},"actions":[]}]}}}),
+    )?;
+    let first = spawn(&id, "one").await?;
+    ensure!(
+        first["state"] == "starting" && first["workspace"]["setupState"] == "running",
+        "{first}"
+    );
+    ensure!(domain::setup_demand(host, None)?);
+    let exec = text(&first["target"], "executionProjectId")?;
+    let thread = text(&first["target"], "threadId")?;
+    let key = text(&first["workspace"], "worktreeId")?;
+    ensure!(domain::allow_send(host, exec, thread).is_err());
+    let wait = async |state: &str| -> Result<()> {
+        for _ in 0..400 {
+            if b.store.member(&id, "one")?["state"] == state {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        anyhow::bail!("waiting for {state}: {}", b.store.member(&id, "one")?)
+    };
+    wait("blocked").await?;
+    ensure!(b.store.member(&id, "one")?["blockedReason"] == "SETUP_FAILED");
+    let service = host.slots.borrow()[exec].service.clone().unwrap();
+    let read = async || {
+        areal_local_service::rpc(
+            &service,
+            "thread/read",
+            json!({"threadId":thread,"includeTurns":true}),
+        )
+        .await
+    };
+    ensure!(read().await?["thread"]["turns"] == json!([]));
+    let mutate = async |method: &str, p: Value| -> Result<Value> {
+        let command = uid();
+        let ctx = DomainExecutionContext {
+            host,
+            store: host.gateway.domains.store(&host.home)?,
+            watches: &host.gateway.domains.watches,
+            host_id: &host.identity.host_id,
+            host_generation: &host.identity.generation,
+            principal_id: "native-test",
+            surface: DomainSurface::NativeDesktopLoopback,
+            canonical_project_id: Some("project"),
+            caller_project_id: Some("project"),
+            service_generation: None,
+            mutation: Some((&command, &|| Ok(()))),
+        };
+        domain::mutate(&ctx, method, &p)
+            .await
+            .map_err(|e| anyhow::anyhow!("{method}: {e:?}"))
+    };
+    ensure!(mutate("retrySetup", json!({"worktreeId":key})).await?["status"] == "queued");
+    wait("working").await?;
+    for _ in 0..400 {
+        if !b.active.borrow().contains_key(&id) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    b.stop_member(host, &id, "one", false).await?;
+    ensure!(read().await?["thread"]["turns"].as_array().unwrap().len() == 1);
+    storage::write(&home.join("library.json"), &json!({}))?;
+    let second = spawn(&id, "two").await?;
+    ensure!(
+        second["workspace"]["setupState"] == "none"
+            && !second
+                .to_string()
+                .contains(&host.home.to_string_lossy().to_string())
+    );
+    ensure!(b.store.member(&id, "two")?.get("workspace").is_none());
+    let reference = text(&second["target"], "worktreeRef")?;
+    ensure!(host.swarm_protects(reference)? && host.swarm_protects_land(reference)?);
+    b.stop_member(host, &id, "two", false).await?;
+    for member in [&first, &second] {
+        let name = text(member, "memberId")?;
+        b.refresh(host, &id, name).await?;
+        ensure!(b.store.member(&id, name)?["state"] == "waiting");
+        let project = text(&member["target"], "executionProjectId")?;
+        let path = host.slots.borrow()[project].registration.workspace.clone();
+        std::fs::write(path.join(name), name)?;
+        git(&path, &["add", name])?;
+        git(&path, &["commit", "-qm", name])?;
+        let head = git(&path, &["rev-parse", "HEAD"])?;
+        let landed=mutate("land",json!({"worktreeId":member["workspace"]["worktreeId"],"targetBranch":"main","strategy":"merge_local","expectedOid":head})).await?;
+        ensure!(landed["status"] == "merged_local", "{landed}");
+    }
+    ensure!(root.join("one").exists() && root.join("two").exists());
+    let nested = create(exec).await?;
+    let child = spawn(&nested, "nested").await?;
+    ensure!(child["target"]["logicalProjectId"] == "project");
+    ensure!(
+        child["workspace"]["baseRef"]
+            == format!("refs/heads/{}", text(&first["workspace"], "branchName")?),
+        "{child}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn restart_during_swarm_worktree_setup_keeps_brief_blocked_for_retry() -> Result<()> {
+    use super::super::worktree_catalog;
+    let (_root, host, id) = fixture()?;
+    let b = host.swarm_bus()?;
+    let request = uid();
+    let home = host.home.join("workbench/native");
+    b.store.0.execute("INSERT INTO swarm_members(swarm_id,member_id,role,logical_project_id,execution_project_id,store_binding,thread_id,workspace_mode,context_mode,read_only,state,created_at_ms,updated_at_ms,worktree_request_id,brief_md) VALUES(?,'writer','test','project','worker','key','thread','worktree','fresh',0,'starting',1,1,?,'verify')",params![id,request])?;
+    let mut v = json!({"requestId":request,"projectId":"project","executionProjectId":"worker","threadId":"thread","state":"settingUp","setup":{"status":"running","generation":"previous"},"record":{"directory":home.join("worker"),"target":home,"base":"head","branch":"wt-test"}});
+    worktree_catalog::persist(&host.home, &home, &mut v)?;
+    worktree_catalog::lifecycle::recover(&host).await?;
+    b.recover(&host, Some("worker")).await?;
+    let m = b.store.member(&id, "writer")?;
+    assert_eq!(m["state"], "blocked");
+    assert_eq!(m["blockedReason"], "SETUP_FAILED");
+    let row = worktree_catalog::record(&host.home, &home, &request, "project")?;
+    assert_eq!(row["setup"]["status"], "failed");
+    assert!(worktree_catalog::domain::allow_send(&host, "worker", "thread").is_err());
+    Ok(())
+}

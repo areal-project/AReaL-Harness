@@ -591,4 +591,4 @@ async fn run_tool(
 
 #[cfg(test)]
 #[path = "swarm/tests.rs"]
-mod tests;
+pub(super) mod tests;
