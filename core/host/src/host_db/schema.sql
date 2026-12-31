@@ -7,6 +7,6 @@ CREATE TABLE host_journal(
   principal_id TEXT,command_id TEXT,payload_digest TEXT,
   PRIMARY KEY(kind,name), UNIQUE(principal_id,command_id)
 ) STRICT;
-CREATE TABLE task_ledger(project BLOB NOT NULL, digest TEXT NOT NULL, payload BLOB NOT NULL,
+CREATE TABLE task_ledger(project BLOB NOT NULL, digest TEXT NOT NULL, payload BLOB NOT NULL, created INTEGER DEFAULT(unixepoch()),
  PRIMARY KEY(project,digest)) WITHOUT ROWID;
 CREATE TABLE degraded(domain TEXT PRIMARY KEY, reason TEXT NOT NULL) STRICT;

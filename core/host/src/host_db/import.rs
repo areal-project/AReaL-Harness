@@ -162,7 +162,7 @@ pub(super) fn load(db: &Connection, src: &Path) -> Result<()> {
                     continue;
                 }
                 tx.execute(
-                    "INSERT INTO task_ledger VALUES(?,?,?)",
+                    "INSERT INTO task_ledger(project,digest,payload) VALUES(?,?,?)",
                     params![
                         root.as_os_str().as_bytes(),
                         entry.file_name().to_str(),

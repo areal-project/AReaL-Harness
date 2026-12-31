@@ -966,6 +966,9 @@ async fn run_local_mode_inner(
         }
     }
     let registrations = host.registrations();
+    for r in &registrations {
+        areal_engine::bind_task_host(&r.data_dir, &host.home);
+    }
     healed_this_boot.schedules |= host.schedules.store().is_err();
     host.import_schedules(&registrations)?;
     host.isolate_deleted()?;
@@ -2977,6 +2980,7 @@ impl Host {
         }
         drop(slots);
         self.import_schedules(std::slice::from_ref(&r))?;
+        areal_engine::bind_task_host(&r.data_dir, &self.home);
         Ok(json!({"registration":r,"created":created}))
     }
 

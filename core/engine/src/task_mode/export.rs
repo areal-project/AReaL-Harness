@@ -3,6 +3,14 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::{fs, io::ErrorKind, os::unix::fs::MetadataExt, path::PathBuf};
 
+/// Bind in-process published reads to the same Host home passed to the project service.
+pub fn bind_task_host(root: &Path, home: &Path) {
+    ledger::db::bind(root, home)
+}
+pub fn has_task_catalog(root: &Path) -> anyhow::Result<bool> {
+    Ok(catalog::published_root(root)?.is_some())
+}
+
 pub enum ScheduleExport {
     Empty,
     RequiresCore,
@@ -113,16 +121,6 @@ pub fn export_legacy_schedules_readonly(
         .ok_or_else(|| invalid("invalid task catalog"))?;
     ensure!(heads.len() <= MAX_TASKS, "too many tasks");
     let heads = std::mem::take(heads);
-    if !heads.is_empty()
-        || catalog["receipts"]
-            .as_object()
-            .is_some_and(|r| !r.is_empty())
-    {
-        ensure!(
-            fs::symlink_metadata(root.join("desktop/task-ledger"))?.is_dir(),
-            "unsafe ledger"
-        );
-    }
     let mut state = Snapshot::published_catalog(root, &serde_json::to_vec(&catalog)?)?;
     let receipts = state.export_receipts()?;
     let mut schedules = vec![];
@@ -266,19 +264,22 @@ mod tests {
             state.compact(&eligible, Some("history"))?;
         }
         state.persist(None, None)?;
-        let file = root.join("desktop/task-mode.json");
-        let mut catalog: Value = serde_json::from_slice(&fs::read(&file)?)?;
+
+        let mut catalog: Value = serde_json::from_slice(&catalog::published_root(&root)?.unwrap())?;
         catalog["index_version"] = json!(3);
         let broken = catalog["tasks"][ledger::task_key("broken")]["body"]
             .as_str()
             .unwrap();
-        fs::write(root.join("desktop/task-ledger").join(broken), b"corrupt")?;
+        ledger::db::connection(&root, true)?.unwrap().execute(
+            "UPDATE task_ledger SET payload=x'00' WHERE digest=?",
+            [broken],
+        )?;
         for version in [6, 5] {
             catalog["version"] = json!(version);
             if version == 5 {
                 catalog.as_object_mut().unwrap().remove("schedules");
             }
-            fs::write(&file, serde_json::to_vec(&catalog)?)?;
+            ledger::db::put(&root, "head", &serde_json::to_vec(&catalog)?)?;
             let before = disk(&root);
             let ScheduleExport::Snapshot {
                 workspace_available,
