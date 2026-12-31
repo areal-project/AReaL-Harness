@@ -140,3 +140,7 @@ impl EnginePort for InProcess {
         self.desktop("areal/turn/submit", params).await
     }
 }
+
+pub fn drain_rejected(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref::<Error>(), Some(Error::Rejected(_)))
+}
