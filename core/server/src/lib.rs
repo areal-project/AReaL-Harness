@@ -633,10 +633,19 @@ async fn serve(
         // 显式部署的 profile 白名单和插件隔离探针依赖完整工具集。独立 CLI 保留启动失败契约。
         let defer_mcp = args.service_info.is_some() && !extensions.mcp_servers.is_empty()
             && extensions.plugins.is_empty() && args.desktop_config.is_none();
+        let stdio = runtime.as_ref().map(|(client, workspace)| {
+            areal_engine::tools::plugins::RuntimeStdio::new(areal_engine::tools::RuntimeConfig {
+                client: client.clone(), workspace: workspace.clone(), writable: args.allow_write,
+                command_scratch: args.command_scratch.clone(), command_scope: None,
+            }, &config.data_dir)
+        });
         if !defer_mcp && !extensions.mcp_servers.is_empty() {
             let mcp_started = std::time::Instant::now();
-            match areal_mcp::Connections::connect(
-                &extensions.mcp_servers, &mcp_env, &base, stopping.clone(),
+            match areal_mcp::Connections::connect_with_options(
+                &extensions.mcp_servers, &areal_mcp::ConnectionOptions {
+                    stdio: stdio.clone().map(|s| s as Arc<dyn areal_mcp::StdioLauncher>),
+                    ..Default::default()
+                }, &mcp_env, &base, stopping.clone(),
             ).await {
                 Ok(connected) => mcp = Some(connected),
                 Err(_) if args.service_info.is_some() => {
@@ -653,6 +662,7 @@ async fn serve(
             quarantined_plugins = launch_deployment_plugins(
                 &mut extensions,
                 runtime.is_some(),
+                stdio.as_deref().map(|s| s as &dyn areal_mcp::StdioLauncher),
                 args.allow_write,
                 args.command_scratch.is_some(),
                 &limits,
@@ -702,6 +712,7 @@ async fn serve(
             plugins.iter().flat_map(|host| host.tools()).collect(),
         );
         let engine = opened?;
+        if let Some(stdio) = stdio { stdio.track_turns(&engine); }
         let engine_open_ms = engine_started.elapsed().as_secs_f64() * 1000.;
         let mut skills_ms = 0.;
         let mut models_ms = 0.;
@@ -986,6 +997,7 @@ async fn serve(
 async fn launch_deployment_plugins(
     extensions: &mut areal_engine::tools::ToolExtensions,
     has_runtime: bool,
+    stdio: Option<&dyn areal_mcp::StdioLauncher>,
     allow_write: bool,
     has_command_scratch: bool,
     limits: &Limits,
@@ -1028,7 +1040,11 @@ async fn launch_deployment_plugins(
             }
             anyhow::bail!("plugin write roots require a writable Runtime deployment");
         }
-        match areal_engine::tools::plugins::PluginHost::launch(id, plugin, base, env).await {
+        match areal_engine::tools::plugins::PluginHost::launch_with_stdio(
+            id, plugin, base, env, stdio,
+        )
+        .await
+        {
             Ok(host) => match probe.try_register(host.tools()) {
                 Ok(()) => plugins.push(host),
                 Err(_) if managed_service => {
@@ -1402,6 +1418,7 @@ mod experiment_tests {
             launch_deployment_plugins(
                 &mut extensions,
                 true,
+                None,
                 false,
                 false,
                 &Limits::default(),
@@ -1457,6 +1474,7 @@ mod experiment_tests {
         launch_deployment_plugins(
             &mut reg_extensions,
             true,
+            None,
             false,
             false,
             &Limits::default(),
@@ -1501,6 +1519,7 @@ mod experiment_tests {
         launch_deployment_plugins(
             &mut no_runtime_extensions,
             false,
+            None,
             false,
             false,
             &Limits::default(),

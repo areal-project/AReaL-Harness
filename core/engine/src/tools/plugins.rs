@@ -9,11 +9,7 @@ use std::{
     process::Stdio,
     sync::atomic::{AtomicBool, Ordering},
 };
-use tokio::{
-    io::AsyncWriteExt,
-    process::{Child, ChildStdin},
-    sync::Mutex,
-};
+use tokio::{io::AsyncWriteExt, process::Child, sync::Mutex};
 use tokio_util::codec::{FramedRead, LinesCodec};
 
 /// The shared extension boundary. Only trusted Core can admit participant
@@ -394,10 +390,15 @@ pub enum NativeHostMessage {
     },
 }
 
+enum PluginProcess {
+    Standalone(Child),
+    Runtime(Box<dyn areal_mcp::StdioProcess>),
+}
+
 struct Session {
-    child: Child,
-    input: ChildStdin,
-    output: FramedRead<tokio::process::ChildStdout, LinesCodec>,
+    child: PluginProcess,
+    input: Box<dyn tokio::io::AsyncWrite + Unpin + Send>,
+    output: FramedRead<Box<dyn tokio::io::AsyncRead + Unpin + Send>, LinesCodec>,
 }
 impl Session {
     async fn read<T: serde::de::DeserializeOwned>(&mut self) -> anyhow::Result<T> {
@@ -417,10 +418,14 @@ impl Session {
         Ok(())
     }
     async fn stop(&mut self) -> anyhow::Result<()> {
-        // This is process ownership, not an OS sandbox. The Host remains trusted.
-        self.child.start_kill()?;
-        tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await??;
-        Ok(())
+        match &mut self.child {
+            PluginProcess::Runtime(process) => process.close().await,
+            PluginProcess::Standalone(child) => {
+                child.start_kill()?;
+                tokio::time::timeout(Duration::from_secs(5), child.wait()).await??;
+                Ok(())
+            }
+        }
     }
 }
 
@@ -448,33 +453,61 @@ impl PluginHost {
         base: &Path,
         env: &BTreeMap<OsString, OsString>,
     ) -> anyhow::Result<Arc<Self>> {
+        Self::launch_with_stdio(id, config, base, env, None).await
+    }
+
+    pub async fn launch_with_stdio(
+        id: &str,
+        config: &PluginConfig,
+        base: &Path,
+        env: &BTreeMap<OsString, OsString>,
+        launcher: Option<&dyn areal_mcp::StdioLauncher>,
+    ) -> anyhow::Result<Arc<Self>> {
         config.validate()?;
-        let mut command = tokio::process::Command::new(&config.argv[0]);
-        command
-            .args(&config.argv[1..])
-            .current_dir(base)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .kill_on_drop(true);
-        for key in ["PATH", "LANG", "LC_ALL", "SYSTEMROOT"]
+        let vars = ["PATH", "LANG", "LC_ALL", "SYSTEMROOT"]
             .into_iter()
             .chain(areal_config::PROXY_ENV_VARS)
             .chain(areal_config::TLS_ENV_VARS)
-        {
-            if let Some(value) = env.get(std::ffi::OsStr::new(key)) {
-                command.env(key, value);
+            .filter_map(|key| {
+                Some((
+                    key.to_owned(),
+                    env.get(std::ffi::OsStr::new(key))?.to_str()?.to_owned(),
+                ))
+            })
+            .collect();
+        let codec = LinesCodec::new_with_max_length(FRAME_LIMIT);
+        let mut session = if let Some(launcher) = launcher {
+            let (io, child) = launcher
+                .start(&areal_mcp::StdioCommand {
+                    argv: config.argv.clone(),
+                    cwd: base.to_path_buf(),
+                    env: vars,
+                    plugin_dirs: vec![],
+                })
+                .await?;
+            let (output, input) = tokio::io::split(io);
+            Session {
+                input: Box::new(input),
+                output: FramedRead::new(Box::new(output), codec),
+                child: PluginProcess::Runtime(child),
             }
-        }
-        let mut child = command.spawn().context("cannot launch plugin Host")?;
-        let mut session = Session {
-            input: child.stdin.take().unwrap(),
-            output: FramedRead::new(
-                child.stdout.take().unwrap(),
-                LinesCodec::new_with_max_length(FRAME_LIMIT),
-            ),
-            child,
+        } else {
+            let mut child = tokio::process::Command::new(&config.argv[0])
+                .args(&config.argv[1..])
+                .current_dir(base)
+                .env_clear()
+                .envs(vars)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .kill_on_drop(true)
+                .spawn()
+                .context("cannot launch plugin Host")?;
+            Session {
+                input: Box::new(child.stdin.take().unwrap()),
+                output: FramedRead::new(Box::new(child.stdout.take().unwrap()), codec),
+                child: PluginProcess::Standalone(child),
+            }
         };
         let ready =
             tokio::time::timeout(Duration::from_secs(10), session.read::<NativeHostReady>()).await;
