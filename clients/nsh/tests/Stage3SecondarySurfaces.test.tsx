@@ -5,9 +5,9 @@ import {
 } from "../ui-kit/design";
 import { hairlineTokens } from "../ui-kit/desktopTokens";
 
-test("Stage 3B: SettingsShell enforces 224/740 geometry, Tasks sheet wires layerStack, and Side/Browser/Terminal expose Wave B chrome", async () => {
+test("Stage 3B: SettingsShell enforces 224/640 Cuvii geometry, Tasks sheet wires layerStack, and Side/Browser/Terminal expose Wave B chrome", async () => {
   expect(SETTINGS_NAV_WIDTH).toBe(224);
-  expect(SETTINGS_CONTENT_MAX_WIDTH).toBe(740);
+  expect(SETTINGS_CONTENT_MAX_WIDTH).toBe(640);
   expect(hairlineTokens("light").width).toBe(0.5);
   expect(hairlineTokens("dark").width).toBe(0.5);
 
@@ -17,10 +17,10 @@ test("Stage 3B: SettingsShell enforces 224/740 geometry, Tasks sheet wires layer
     height: 760,
   });
 
-  // 1. Settings 224/740 几何与无 Card-in-Card 壳层验证。
+  // 1. Settings 224/640 几何与无 Card-in-Card 壳层验证。
   await app.waitFor("id:settings.shell");
   await app.waitFor("id:settings.shell.nav");
-  expect(app.texts()).toContain("224/740");
+  expect(app.texts()).toContain("224/640");
   const navStyle = app.viewStyle("id:settings.shell.nav");
   expect(navStyle?.borderWidths?.[1]).toBeGreaterThan(0);
   expect(navStyle?.borderWidths?.[1]).toBeLessThanOrEqual(1);

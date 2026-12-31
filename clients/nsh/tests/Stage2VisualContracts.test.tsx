@@ -166,6 +166,8 @@ test("Fast belongs to the effort picker and preserves the selected effort across
 
 test("Models settings separates utility, primary, and isolated Danger Zone actions with consistent Disabled state", async () => {
   const app = await open("./visual/ProdSettingsModelsApp.tsx", desktop);
+  await app.waitFor("id:settings.models.provider.openai");
+  await app.press("id:settings.models.provider.openai");
   await app.waitFor("id:settings.models.connectionSummary");
   await app.press("id:settings.models.configure");
   await app.waitFor("id:settings.models.editorActions");

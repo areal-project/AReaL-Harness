@@ -163,6 +163,8 @@ test("P2-10: Settings -> Models API key Reveal enables when typing a key and tog
   });
 
   await app.waitFor("id:settings.page.models");
+  await app.waitFor("id:settings.models.provider.openai");
+  await app.press("id:settings.models.provider.openai");
   await app.waitFor("id:settings.models.configure");
   await app.press("id:settings.models.configure");
   await app.waitFor("id:settings.models.editor.revealKey");

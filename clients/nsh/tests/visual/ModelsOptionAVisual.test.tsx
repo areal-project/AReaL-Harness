@@ -4,10 +4,16 @@ for (const colorScheme of ["light", "dark"] as const) for (const width of [780, 
   test(`single-column Models page fits ${width} ${colorScheme} with zero overflow`, async () => {
     const app = await open("./ProdSettingsModelsApp.tsx", { width, height: 900, colorScheme });
     const id = (part: string) => "id:settings.models." + part;
-    await app.waitFor(id("modelRow.gpt-5.4"));
+    await app.waitFor(id("provider.openai"));
     expect(app.count(id("leftRail"))).toBe(0);
+    expect(app.count(id("connectionSummary"))).toBe(0);
     const workbench = app.layout(id("workbench"))!;
     expect(workbench.x + workbench.width <= width).toBe(true);
+    const path = `.nsh/visual/providers-${width}-${colorScheme}`;
+    await app.screenshot(path + "-collapsed.png");
+
+    await app.press(id("provider.openai"));
+    await app.waitFor(id("modelRow.gpt-5.4"));
     const inside = (part: string) => {
       const box = app.layout(id(part))!;
       expect(box.x >= workbench.x - 1 && box.x + box.width <= workbench.x + workbench.width + 2).toBe(true);
@@ -25,7 +31,6 @@ for (const colorScheme of ["light", "dark"] as const) for (const width of [780, 
     ]) {
       inside(part);
     }
-    const path = `.nsh/visual/providers-${width}-${colorScheme}`;
     await app.screenshot(path + "-ready.png");
 
     await app.press(id("configure"));

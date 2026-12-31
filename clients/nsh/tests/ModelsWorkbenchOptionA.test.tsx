@@ -1,8 +1,93 @@
 import { expect, open, test } from "nsh/test";
+import { Plus } from "nsh-icon-lucide";
+import {
+  providerBadgeIcon,
+  providerMonogram,
+  templateIcon,
+} from "../features/settings/pages/ProviderConnectionEditor";
+import { NAV_ICON_SPRING, animatedNavIconStyle } from "../ui-kit/AnimatedNavIcon";
+import {
+  SETTINGS_CARD_RADIUS,
+  SETTINGS_CONTENT_MAX_WIDTH,
+  SETTINGS_ROW_MIN_HEIGHT,
+  SETTINGS_SECTION_TITLE_BOTTOM_GAP,
+  SETTINGS_SECTION_TOP_GAP,
+} from "../ui-kit/design";
+import { elevationLadder } from "../ui-kit/desktopTokens";
 
 const id = (part: string) => "id:settings.models." + part;
 const settings = (entry = "./ProviderLifecycleProbe.tsx") =>
   open(entry, { platform: "macos", width: 1180, height: 900 });
+
+test("Item 383 guardrails: 640px Cuvii measure, native AnimatedNavIcon spring + reducedMotion, and custom provider badge never uses Plus", () => {
+  expect(SETTINGS_CONTENT_MAX_WIDTH).toBe(640);
+  expect(SETTINGS_SECTION_TOP_GAP).toBe(22);
+  expect(SETTINGS_SECTION_TITLE_BOTTOM_GAP).toBe(6);
+  expect(SETTINGS_CARD_RADIUS).toBe(12);
+  expect(SETTINGS_ROW_MIN_HEIGHT).toBe(48);
+
+  const rest = animatedNavIconStyle("spin", false, false);
+  expect(rest.transitionProperty).toBe("opacity, transform");
+  expect(rest.transitionTimingFunction).toBe(NAV_ICON_SPRING);
+  expect(rest.transform).toBe("none");
+
+  const activeSpin = animatedNavIconStyle("spin", true, false);
+  expect(activeSpin.transform).toBe("rotate(36deg)");
+
+  const reduced = animatedNavIconStyle("spin", true, true);
+  expect(reduced.transform).toBe("none");
+  expect(reduced.transitionProperty).toBeUndefined();
+
+  // Template picker keeps Plus for custom-compatible, while saved providers NEVER use Plus.
+  expect(templateIcon({ id: "custom-compatible" })).toBe(Plus);
+  for (const sample of [
+    { id: "arena", name: "Arena", connection: { definitionId: "custom-compatible" } },
+    { id: "arena-2", name: "Arena-2", connection: { definitionId: "custom-compatible" } },
+    { id: "theta", name: "Theta", connection: { definitionId: "custom-compatible" } },
+  ]) {
+    expect(providerBadgeIcon(sample)).not.toBe(Plus);
+  }
+  expect(providerMonogram({ id: "arena", name: "Arena" })).toBe("AR");
+  expect(providerMonogram({ id: "arena-2", name: "Arena-2" })).toBe("A2");
+  expect(providerMonogram({ id: "theta", name: "Theta" })).toBe("TH");
+});
+
+test("Item 383 runtime guardrails: SettingsGroup renders elevated L2 card chrome, custom providers render monograms, and Models starts collapsed", async () => {
+  for (const colorScheme of ["light", "dark"] as const) {
+    const app = await open("./ImportedSubscription.tsx", {
+      platform: "macos",
+      width: 1080,
+      height: 820,
+      colorScheme,
+    });
+    await app.waitFor(id("subscriptionsGroup.card"));
+    await app.waitFor(id("providersGroup.card"));
+    await app.waitFor(id("provider.local-ollama"));
+
+    // 1. SettingsGroup restores elevated L2 card chrome (borderWidth > 0 + L2 background)
+    const cardStyle = app.viewStyle(id("providersGroup.card"));
+    expect(cardStyle?.borderWidths?.[0]).toBeGreaterThan(0);
+    expect(cardStyle?.backgroundColor?.slice(0, 7).toLowerCase()).toBe(
+      elevationLadder(colorScheme).L2.toLowerCase(),
+    );
+
+    // 2. Saved custom-compatible providers render compact monograms, never Plus icon
+    await app.waitFor(id("providerMonogram.local-ollama"));
+    expect(app.texts(id("providerMonogram.local-ollama"))).toEqual(["LO"]);
+    expect(app.texts(id("providerMonogram.staging-azure"))).toEqual(["SG"]);
+
+    // 3. Initial mount starts collapsed: no Confirmed migration ID or Native V1 jargon
+    expect(app.count(id("chatgptPanel"))).toBe(0);
+    expect(app.count(id("chatgpt.migrationId"))).toBe(0);
+    expect(app.count(id("connectionSummary"))).toBe(0);
+    const allTexts = app.texts().join(" ");
+    expect(allTexts.includes("Confirmed migration ID")).toBe(false);
+    expect(allTexts.includes("Native V1")).toBe(false);
+
+    // 4. Calm Alma breadcrumb header renders "Settings" / "Models"
+    expect(app.texts("id:settings.shell.breadcrumb.page")).toEqual(["Models"]);
+  }
+});
 
 test("template picker dialog opens over page and cancel restores the selected provider", async () => {
   const app = await settings();
@@ -54,6 +139,10 @@ for (const fresh of [true, false]) {
     } else {
       await app.waitFor(id("chatgpt.handoffRow"));
       expect(app.count(id("chatgpt.beginLogin"))).toBe(0);
+      expect(app.count(id("chatgpt.migrationId"))).toBe(0);
+      expect(app.texts().join(" ").includes("Native V1")).toBe(false);
+      await app.press(id("chatgpt.migrateToggle"));
+      await app.waitFor(id("chatgpt.migrationId"));
     }
   });
 }
@@ -61,6 +150,9 @@ for (const fresh of [true, false]) {
 test("stored preview never becomes input or a dirty draft across detail transitions", async () => {
   const app = await settings("./visual/ProdSettingsR1ModelsApp.tsx");
   await app.press("id:probe.enableNativeDesktop");
+  await app.waitFor(id("provider.openai"));
+  await app.press(id("provider.openai"));
+  await app.waitFor(id("configure"));
   await app.press(id("configure"));
   const reveal = id("editor.revealKey");
   await app.waitFor(reveal);
@@ -85,8 +177,10 @@ test("Ready provider collapses plumbing with Models first, instant toggle auto-s
   expect(app.count(id("pendingApply"))).toBe(0);
   expect(app.count(id("scope"))).toBe(0);
   expect(app.count(id("leftRail"))).toBe(0);
+  expect(app.count(id("connectionSummary"))).toBe(0);
 
-  // Ready provider shows 1-line summary strip (no always-expanded connection form) + Models FIRST
+  // Expand Ready provider -> shows 1-line summary strip (no always-expanded connection form) + Models FIRST
+  await app.press(id("provider.openai"));
   await app.waitFor(id("connectionSummary"));
   expect(app.count(id("providerEditorCard"))).toBe(0);
   expect(app.texts(id("status.openai"))).toEqual(["Ready"]);
@@ -127,6 +221,8 @@ test("Ready provider collapses plumbing with Models first, instant toggle auto-s
 
 test("Save & Test runs save then probe in 1 click when connection editor is dirty", async () => {
   const app = await settings();
+  await app.waitFor(id("provider.openai"));
+  await app.press(id("provider.openai"));
   await app.waitFor(id("configure"));
   await app.press(id("configure"));
   await app.waitFor(id("editor.name"));
@@ -147,6 +243,8 @@ test("R2 ChatGPT subscriptions row uses the OpenAI image", async () => {
 
 test("delayed refresh after instant model toggle preserves replacement API key and unsaved connection edits", async () => {
   const app = await settings();
+  await app.waitFor(id("provider.openai"));
+  await app.press(id("provider.openai"));
   await app.waitFor(id("configure"));
   await app.press(id("configure"));
   await app.waitFor(id("editor.apiKey"));
@@ -183,6 +281,8 @@ test("delayed refresh after instant model toggle preserves replacement API key a
 
 test("Save & Test cancels probe when switching provider while save refresh is in-flight", async () => {
   const app = await settings();
+  await app.waitFor(id("provider.openai"));
+  await app.press(id("provider.openai"));
   await app.waitFor(id("configure"));
   await app.press(id("configure"));
   await app.waitFor(id("editor.name"));
