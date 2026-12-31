@@ -179,37 +179,25 @@ export class Submissions {
       if (r.state.kind === "inFlight") r.state = { kind: "unknown", reason };
   }
   onConnected() {
-    return JSON.stringify(
-      this.unknown().map(({ requestId, projectId, threadId }) => ({
-        kind: "recovery",
-        effect: { kind: "checkCommandReceipt", requestId, projectId, threadId },
-      })),
-    );
-  }
-  settleSubmissionReceipt(id: string, raw: string, current: number) {
-    const r = this.records.get(id);
-    if (!r || r.state.kind === "accepted" || r.state.kind === "rejected") return "[]";
-    const { outcome, ...detail } = JSON.parse(raw) as Receipt;
-    if (outcome === "stillUnknown") {
-      if (r.state.kind === "inFlight") r.state = { kind: "unknown", reason: "receipt_unknown" };
-      return "[]";
-    }
-    r.state = { kind: outcome, ...detail };
-    return outcome === "accepted" && current === r.draftRevision
-      ? JSON.stringify([
-          {
-            kind: "recovery",
-            effect: {
-              kind: "clearDraftIfRevisionMatches",
-              projectId: r.projectId,
-              threadId: r.threadId,
-              expectedDraftRevision: current,
-            },
-          },
-        ])
-      : "[]";
+    return this.unknown().map(({ requestId, projectId, threadId }) => ({
+      kind: "checkCommandReceipt" as const,
+      requestId,
+      projectId,
+      threadId,
+    }));
   }
 
+  settleSubmissionReceipt(id: string, receipt: Receipt, current: number) {
+    const r = this.records.get(id);
+    if (!r || r.state.kind === "accepted" || r.state.kind === "rejected") return;
+    if (receipt.outcome === "stillUnknown") {
+      if (r.state.kind === "inFlight") r.state = { kind: "unknown", reason: "receipt_unknown" };
+      return;
+    }
+    r.state = { kind: receipt.outcome };
+    if (receipt.outcome === "accepted" && current === r.draftRevision)
+      return { kind: "clearDraftIfRevisionMatches" as const, expectedDraftRevision: current };
+  }
 }
 
 export function taskDraftTimeZone(configuration: { options?: { appendInstructions?: string } }) {

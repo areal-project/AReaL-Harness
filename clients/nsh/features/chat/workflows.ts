@@ -32,25 +32,10 @@ type HistoryState = {
   snapshotId?: string;
 };
 
-type RecoveryEffect =
-  | {
-      kind: "checkCommandReceipt";
-      requestId: string;
-      projectId: string;
-      threadId: string;
-    }
-  | {
-      kind: "clearDraftIfRevisionMatches";
-      projectId: string;
-      threadId: string;
-      expectedDraftRevision: number;
-    };
-
 type ClientEffect =
   | { kind: "historyRefetchRequired"; nextCursor?: string }
   | { kind: "itemsChanged"; threadId: string; sequence: number }
-  | { kind: "resubscribeSession"; projectId: string; threadId: string; reason: string }
-  | { kind: "recovery"; effect: RecoveryEffect };
+  | { kind: "resubscribeSession"; projectId: string; threadId: string; reason: string };
 
 type Snapshot = {
   thread?: {
@@ -628,11 +613,7 @@ export class ExistingThreadWorkflow {
     onClearDraft: () => void,
     onChange: (snapshot: ReadingSnapshot) => void,
   ) {
-    const effects = this.bridge.settleSubmissionReceipt(
-      requestId,
-      JSON.stringify(receipt),
-      this.draftRevision,
-    );
+    const clear = this.bridge.settleSubmissionReceipt(requestId, receipt, this.draftRevision);
     if (this.disposed) return;
     // 已确认接受且对应轮次已进入时间线时不再保留临时回执，避免在输入框上方长期滞留。
     const acceptedVisible =
@@ -640,7 +621,7 @@ export class ExistingThreadWorkflow {
       Boolean(receipt.turnId && this.publishedTurns?.some((t) => t.id === receipt.turnId));
     this.receipt = acceptedVisible ? undefined : receipt;
     this.onMessageReceipt?.(requestId, receipt);
-    this.applyClearDraftEffects(effects, onClearDraft);
+    if (!this.disposed && clear?.expectedDraftRevision === this.draftRevision) onClearDraft();
     onChange(this.readSnapshot());
   }
 
@@ -651,26 +632,12 @@ export class ExistingThreadWorkflow {
   ): Promise<void> {
     if (this.bridge.freshness !== "fresh" && !this.disposed) await this.open(onChange);
     if (this.disposed) return;
-    const effects = JSON.parse(this.bridge.onConnected()) as ClientEffect[];
-    for (const item of effects) {
-      if (item.kind === "recovery" && item.effect.kind === "checkCommandReceipt") {
-        const { requestId, projectId, threadId } = item.effect;
-        const receipt = await this.adapter.checkCommandReceipt(requestId, projectId, threadId);
-        if (this.disposed) return;
-        this.settle(requestId, receipt, onClearDraft, onChange);
-      }
+    for (const { requestId, projectId, threadId } of this.bridge.onConnected()) {
+      const receipt = await this.adapter.checkCommandReceipt(requestId, projectId, threadId);
+      if (this.disposed) return;
+      this.settle(requestId, receipt, onClearDraft, onChange);
     }
     onChange(this.readSnapshot());
-  }
-
-  private applyClearDraftEffects(effectsJson: string, onClearDraft: () => void): void {
-    if (this.disposed) return;
-    const effects = JSON.parse(effectsJson) as ClientEffect[];
-    for (const item of effects) {
-      if (item.kind === "recovery" && item.effect.kind === "clearDraftIfRevisionMatches") {
-        if (item.effect.expectedDraftRevision === this.draftRevision) onClearDraft();
-      }
-    }
   }
 
   /** 仅用于对比压测台：经共享 `SessionProjection.installSession` 灌入合成历史并计量耗时。 */

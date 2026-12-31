@@ -88,9 +88,9 @@ const session = new SessionProjection();
 session.beginSubmission("original", "p", "child", 7);
 equal(session.onTransportLost("disconnect"), "[]");
 equal(session.pendingUnknownCount, 1);
-const [query] = JSON.parse(session.onConnected());
-equal(query.effect.kind, "checkCommandReceipt");
-equal(query.effect.requestId, "original");
+const [query] = session.onConnected();
+equal(query.kind, "checkCommandReceipt");
+equal(query.requestId, "original");
 const receipt = {
   method: "session.send",
   commandId: "original",
@@ -106,10 +106,10 @@ for (const value of [
 ]) {
   const answer = sendReceipt("p", "child", "original", value);
   equal(answer.outcome, "stillUnknown");
-  equal(session.settleSubmissionReceipt("original", JSON.stringify(answer), 7), "[]");
+  equal(session.settleSubmissionReceipt("original", answer, 7), undefined);
   equal(session.pendingUnknownCount, 1);
 }
 const accepted = sendReceipt("p", "child", "original", receipt);
-equal(session.settleSubmissionReceipt("original", JSON.stringify(accepted), 8), "[]");
+equal(session.settleSubmissionReceipt("original", accepted, 8), undefined);
 equal(session.pendingUnknownCount, 0);
-equal(session.onConnected(), "[]");
+equal(session.onConnected().length, 0);

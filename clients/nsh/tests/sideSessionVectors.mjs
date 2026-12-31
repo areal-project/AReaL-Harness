@@ -136,16 +136,8 @@ for (const [group, cases] of Object.entries(data)) {
           assert.deepEqual(JSON.parse(session.onTransportLost("offline")), []);
           assert.equal(session.pendingUnknownCount, 1);
           assert.equal(session.beginSubmission(requestId, "p", "thread", item.current), false);
-          assert.deepEqual(JSON.parse(session.onConnected()), [
-            {
-              kind: "recovery",
-              effect: {
-                kind: "checkCommandReceipt",
-                projectId: "p",
-                threadId: "thread",
-                requestId,
-              },
-            },
+          assert.deepEqual(session.onConnected(), [
+            { kind: "checkCommandReceipt", projectId: "p", threadId: "thread", requestId },
           ]);
           const receipt = sendReceipt("p", "thread", requestId, item.result);
           assert.equal(
@@ -153,8 +145,8 @@ for (const [group, cases] of Object.entries(data)) {
             item.state,
           );
           if (receipt.outcome === "rejected") assert.equal(receipt.noMutation, item.noMutation);
-          const effects = session.settleSubmissionReceipt(requestId, json(receipt), item.current);
-          assert.equal(effects.includes("clearDraftIfRevisionMatches"), item.clear);
+          const clear = session.settleSubmissionReceipt(requestId, receipt, item.current);
+          assert.equal(clear?.kind === "clearDraftIfRevisionMatches", item.clear);
           assert.equal(session.pendingUnknownCount, item.state === "unknown" ? 1 : 0);
           return;
         }
