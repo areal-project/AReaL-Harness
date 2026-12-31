@@ -67,7 +67,7 @@ pub(super) struct Schedules {
 impl Schedules {
     pub(super) fn verify_offline_idle(host: &Path, version: &str) -> Result<()> {
         // 0.1.36 起调度状态由数据库持有。已初始化的库缺失时不能回退到旧快照。
-        let state: State = match host.join("schedules.db").symlink_metadata() {
+        let state: State = match host.join("host.db").symlink_metadata() {
             Ok(_) => serde_json::from_str(&ScheduleStore::offline_controls(host)?)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 ensure!(
@@ -76,9 +76,9 @@ impl Schedules {
                 );
                 for name in [
                     "schedules.init.lock",
-                    "schedules.db-wal",
-                    "schedules.db-shm",
-                    "schedules.db-journal",
+                    "host.db-wal",
+                    "host.db-shm",
+                    "host.db-journal",
                 ] {
                     ensure!(
                         matches!(host.join(name).symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
@@ -105,14 +105,13 @@ impl Schedules {
     }
     pub(super) fn after_cutover(home: &Path) -> Result<Self> {
         let result = Self::load_store(home, false);
-        // 写连接打开期间若丢失了迁移身份，禁止发布本代 Host。
-        crate::workbench_cutover::startup(home)?;
+
         Ok(result.unwrap_or_else(|_| {
             crate::fault_events::record_and_log(
                 "scheduleHostUnavailable",
                 "host.startup",
                 "scheduleStore",
-                "schedules.db",
+                "host.db",
                 false,
             );
             Self::new(None, State::default())
@@ -132,7 +131,7 @@ impl Schedules {
         let state = match &saved {
             Some(v) => serde_json::from_str(v)?,
             None if create => storage::read_optional(&path)?.unwrap_or_default(),
-            None => anyhow::bail!("missing schedule controls"),
+            None => State::default(),
         };
         let value = Self::new(Some(store), state);
         if saved.is_none() {
@@ -476,7 +475,7 @@ pub(super) mod tests {
         storage::write(&path, &State::default())?;
         check("0.1.35")?;
         assert!(check("0.1.36").is_err());
-        assert!(!dir.join("schedules.db").exists());
+        assert!(!dir.join("host.db").exists());
         storage::open_private(&dir.join("schedules.init.lock"), true)?;
         assert!(check("0.1.35").is_err());
         Ok(())

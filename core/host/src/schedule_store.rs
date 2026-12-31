@@ -8,12 +8,7 @@ use rusqlite::{
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{
-    fs,
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
-    path::Path,
-    sync::Mutex,
-};
+use std::path::Path;
 use uuid::Uuid;
 
 mod runs;
@@ -80,109 +75,18 @@ pub(crate) fn commit(tx: Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug)]
-struct InvalidHeader;
-impl std::fmt::Display for InvalidHeader {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("invalid schedule database header")
-    }
-}
-impl std::error::Error for InvalidHeader {}
-
 impl ScheduleStore {
-    pub(crate) fn corrupt(error: &anyhow::Error) -> bool {
-        error.is::<InvalidHeader>()
-            || matches!(
-                error
-                    .downcast_ref::<rusqlite::Error>()
-                    .and_then(|e| e.sqlite_error_code()),
-                Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
-            )
-    }
-    pub(crate) fn check_headers(host_dir: &Path) -> Result<()> {
-        ensure!(
-            !host_dir.join("schedule-repair.pending").try_exists()?,
-            "unfinished schedule repair"
-        );
-        // SQLite 即使只执行 PRAGMA 也可能回收旧 WAL，先排除明显损坏的文件头。
-        for (name, wal) in [("schedules.db", false), ("schedules.db-wal", true)] {
-            let path = host_dir.join(name);
-            if path.try_exists()? && path.metadata()?.len() > 0 {
-                use std::io::Read;
-                let mut header = [0; 32];
-                let mut raw = fs::OpenOptions::new()
-                    .read(true)
-                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                    .open(path)?;
-                ensure!(raw.metadata()?.is_file(), "unsafe schedule database");
-                if let Err(error) = raw.read_exact(&mut header) {
-                    if error.kind() == std::io::ErrorKind::UnexpectedEof {
-                        return Err(InvalidHeader.into());
-                    }
-                    return Err(error.into());
-                }
-                ensure!(
-                    if wal {
-                        matches!(
-                            u32::from_be_bytes(header[..4].try_into()?),
-                            0x377f0682 | 0x377f0683
-                        )
-                    } else {
-                        header.starts_with(b"SQLite format 3\0")
-                    },
-                    InvalidHeader
-                );
-            }
-        }
-        Ok(())
-    }
-
-    // 在计划固定文件证据前检查页结构。只读打开，不创建数据库或执行迁移。
-    pub(crate) fn check_before_cutover(host_dir: &Path) -> Result<()> {
-        Self::check_files(host_dir)?;
-        Self::check_headers(host_dir)?;
-        let path = host_dir.join("schedules.db");
-        if path.try_exists()? {
-            let db = Connection::open_with_flags(
-                path,
-                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-            )?;
-            db.execute_batch("PRAGMA trusted_schema=OFF;")?;
-            let result: String = db.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
-            ensure!(result == "ok", InvalidHeader);
-        }
-        Ok(())
-    }
-
-    fn check_files(host_dir: &Path) -> Result<()> {
-        for suffix in ["", "-wal", "-shm", "-journal"] {
-            match host_dir
-                .join(format!("schedules.db{suffix}"))
-                .symlink_metadata()
-            {
-                Ok(meta) => ensure!(
-                    meta.is_file() && meta.nlink() == 1,
-                    "unsafe schedule database"
-                ),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Ok(())
-    }
-
     // 旧 Host 异常退出后只读检查，不能启动调度器或创建空库来代替旧状态。
     pub(crate) fn offline_controls(host_dir: &Path) -> Result<String> {
-        Self::check_files(host_dir)?;
         let db = Connection::open_with_flags(
-            host_dir.join("schedules.db"),
+            host_dir.join("host.db"),
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
         db.execute_batch("PRAGMA trusted_schema=OFF;")?;
         let app: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         ensure!(
-            app == 0x41524C53 && matches!(version, 1 | 2),
+            app == 0x41524C48 && matches!(version, 1 | 2),
             "unsupported schedule database"
         );
         Ok(db.query_row(
@@ -199,111 +103,15 @@ impl ScheduleStore {
         Self::open_mode(host_dir, generation, true)
     }
     pub(crate) fn open_mode(host_dir: &Path, generation: String, create: bool) -> Result<Self> {
-        static INIT: Mutex<()> = Mutex::new(());
-        Self::open_until(
-            host_dir,
-            generation,
-            &INIT,
-            create,
-            std::time::Instant::now() + std::time::Duration::from_millis(2400),
-        )
-    }
-
-    fn open_until(
-        host_dir: &Path,
-        generation: String,
-        mutex: &Mutex<()>,
-        create: bool,
-        deadline: std::time::Instant,
-    ) -> Result<Self> {
-        let remaining = || {
-            anyhow::Context::context(
-                deadline.checked_duration_since(std::time::Instant::now()),
-                "schedule startup budget exhausted",
-            )
-        };
-        let wait = || -> Result<()> {
-            std::thread::sleep(remaining()?.min(std::time::Duration::from_millis(10)));
-            Ok(())
-        };
-        // 跨进程由 Host 锁互斥。首次切换 WAL 发生在 BEGIN IMMEDIATE 前，
-        // 并发升级读锁时 SQLite 可直接返回 BUSY，因此同一 Host 内串行打开直至建表提交。
-        let _init = loop {
-            match mutex.try_lock() {
-                Ok(guard) => break guard,
-                Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
-                Err(std::sync::TryLockError::WouldBlock) => wait()?,
-            }
-        };
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(host_dir)?;
-        ensure!(host_dir.symlink_metadata()?.is_dir());
-        fs::set_permissions(host_dir, fs::Permissions::from_mode(0o700))?;
-        let path = host_dir.canonicalize()?.join("schedules.db");
-        Self::check_files(host_dir)?;
-        // 首次切 WAL 会升级 SQLite 锁，不能让两个新连接同时升级。独立文件避免干扰数据库自身的锁。
-        let init = areal_local_service::storage::open_private(
-            &host_dir.join("schedules.init.lock"),
-            true,
-        )?;
-        loop {
-            match fs2::FileExt::try_lock_exclusive(&init) {
-                Ok(()) => break,
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => wait()?,
-                Err(e) => return Err(e.into()),
-            }
-        }
-        areal_local_service::storage::check_lock_identity(
-            &init,
-            &host_dir.join("schedules.init.lock"),
-        )?;
-        remaining()?;
-        Self::check_headers(host_dir)?;
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(create)
-            .truncate(false)
-            .custom_flags(libc::O_NOFOLLOW)
-            .mode(0o600)
-            .open(&path)?;
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        drop(file);
-        let mut db = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
-        db.busy_timeout(remaining()?)?;
-        db.execute_batch(
-            "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;",
-        )?;
-        db.busy_timeout(remaining()?)?;
-        ensure!(db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0))? == "wal");
-        db.busy_timeout(remaining()?)?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let app: i64 = tx.query_row("PRAGMA application_id", [], |r| r.get(0))?;
-        let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if create && app == 0 && version == 0 {
+        if !create {
             ensure!(
-                tx.query_row("SELECT count(*) FROM sqlite_schema", [], |r| r
-                    .get::<_, i64>(0))?
-                    == 0,
-                "foreign database"
-            );
-            tx.execute_batch(include_str!("schedule_store/schema.sql"))?;
-            tx.execute_batch("PRAGMA application_id=0x41524C53; PRAGMA user_version=1;")?;
-        } else {
-            ensure!(
-                app == 0x41524C53 && matches!(version, 1 | 2),
-                "unsupported schedule database"
+                host_dir.join("host.db").try_exists()?,
+                "missing Host database"
             );
         }
-        tx.busy_timeout(remaining()?)?;
-        tx.commit()?;
-        remaining()?;
-        drop(init);
+        let db = crate::host_db::domain(host_dir, "schedules")?;
+        ensure!(db.query_row("SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name IN ('immutable_run_intent','irreversible_cancel','immutable_task_identity')",[],|r|r.get::<_,i64>(0))?==3,"schedules Degraded");
+        db.prepare("SELECT 1 FROM eligible_tasks LIMIT 0")?;
         Ok(Self { db, generation })
     }
 

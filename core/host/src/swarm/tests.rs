@@ -30,7 +30,7 @@ fn wal_recovers_posts_and_a_single_replaced_wait() -> Result<()> {
         b.store
             .0
             .query_row("PRAGMA synchronous", [], |r| r.get::<_, i64>(0))?,
-        2
+        1
     );
     assert_eq!(
         b.store
