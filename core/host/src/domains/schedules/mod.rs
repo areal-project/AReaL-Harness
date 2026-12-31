@@ -250,6 +250,10 @@ pub(super) fn query(
             task["projectId"] = json!(ctx.caller_project_id);
         }
         wire_arrays(&mut task["schedule"]);
+        // Materialize nullable fields exactly as declared in the generated contract.
+        if let Ok(plan) = serde_json::from_value::<SchedulePlan>(task["schedule"].clone()) {
+            task["schedule"] = json!(plan);
+        }
     }
     if id.is_none() {
         return Ok(json!({"tasks":tasks}));

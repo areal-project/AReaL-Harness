@@ -47,7 +47,7 @@ struct State {
     projects: BTreeMap<String, Project>,
     imported_sources: BTreeSet<String>,
 }
-type DomainStreams = BTreeMap<Option<String>, (u32, [u8; 32])>;
+type DomainStreams = BTreeMap<Option<String>, (u32, [u8; 32], i64, Option<String>)>;
 pub(super) struct Schedules {
     domain_streams: RefCell<DomainStreams>,
     pub recovered_at: Cell<i64>,

@@ -81,7 +81,10 @@ impl Host {
         let mut stmt=db.prepare("SELECT t.task_id,json_object(
  'taskId',t.task_id,'projectId',logical_project_id,'scopeKind',scope_kind,'revision',revision,'title',title,'objective',objective,'schedule',json(schedule_json),'paused',json(iif(paused,'true','false')),'healthState',health_state,'healthReason',health_reason,'sourceThreadId',source_thread_id,'threadId',bound_thread_id,'nextRunAt',next_run_at_s,'importBlocked',json(iif(import_blocked,'true','false')),'tokenBudget',token_budget,'maxTurns',max_turns,'maxActiveSeconds',max_active_seconds,'remainingBudget',remaining_budget,'tokensUsed',tokens_used,'reservedTokens',reserved_tokens,'deleteRequested',json(iif(delete_requested_at_ms IS NULL,'false','true'))),execution_policy,workspace_preference,completion_state,progress_seq,
  read_progress_seq, completion_summary, last_progress_at_ms, t.updated_at_ms, workspace_base_ref,
- CASE WHEN ?4 THEN (SELECT count(*) FROM scheduled_task_runs r WHERE r.task_id=t.task_id) END
+ CASE WHEN ?4 THEN (SELECT count(*) FROM scheduled_task_runs r WHERE r.task_id=t.task_id) END,
+ CASE WHEN ?4 AND progress_seq>0 THEN (SELECT summary_text FROM schedule_postbacks p
+      WHERE p.registration_id=t.execution_registration_id AND p.target_thread_id=t.postback_thread_id
+      AND p.task_id=t.task_id AND p.progress_seq=t.progress_seq ORDER BY p.created_at_ms DESC LIMIT 1) END
  FROM scheduled_tasks t JOIN task_usage_totals USING(task_id) JOIN task_budgets USING(task_id) LEFT JOIN project_schedule_controls c ON c.project_id=t.logical_project_id WHERE t.owner_principal='desktop-owner' AND t.source_id='local' AND t.deleted_at_ms IS NULL AND (?1 IS NULL OR t.task_id=?1)
  AND (?2 IS NULL OR t.logical_project_id IS nullif(?2,'')) AND (?3 IS NULL OR t.execution_registration_id=?3) ORDER BY t.updated_at_ms DESC,t.task_id")?;
         let mut runs=db.prepare("SELECT json_object('runId',run_id,'status',status,'scheduledAt',scheduled_for_s,'trigger',trigger_kind,'threadId',json_extract(session_ref_json,'$.threadId'),'completedAt',completed_at_ms/1000,'cancelRequested',json(iif(cancel_requested,'true','false'))) FROM scheduled_task_runs WHERE task_id=? ORDER BY created_at_ms DESC,rowid DESC LIMIT ?")?;
@@ -119,6 +122,7 @@ impl Host {
                 value["workspaceBaseRef"] = json!(r.get::<_, Option<String>>(10)?);
                 value["claimedRunCount"] = json!(r.get::<_, i64>(11)?);
                 value["createdRevision"] = json!(1);
+                value["latestFinding"] = json!(r.get::<_, Option<String>>(12)?);
             }
             let records = runs
                 .query_map(params![id, if task.is_some() { 200 } else { 1 }], |r| {
@@ -552,12 +556,31 @@ impl SchedulePort for Host {
         let binding = project
             .map(|p| self.schedule_binding(db, p, "", None))
             .transpose()?;
+        // Host changes also include chat and service activity. Avoid rereading
+        // the task catalog on unrelated notifications.
+        let seq: i64 = db.query_row(
+            "SELECT CAST(value AS INTEGER) FROM meta WHERE key='global_seq'",
+            [],
+            |r| r.get(0),
+        )?;
+        if let Some((revision, _, observed, registration)) = self
+            .schedules
+            .domain_streams
+            .borrow()
+            .get(&project.map(str::to_owned))
+            && *observed == seq
+            && registration == &binding
+        {
+            return Ok(*revision);
+        }
         let rows = self.rows(db, None, project, binding.as_deref())?;
         let hash: [u8; 32] = Sha256::digest(serde_json::to_vec(&rows)?).into();
         let mut streams = self.schedules.domain_streams.borrow_mut();
         let entry = streams
             .entry(project.map(str::to_owned))
-            .or_insert((0, hash));
+            .or_insert((0, hash, seq, None));
+        entry.2 = seq;
+        entry.3 = binding;
         if entry.1 != hash {
             entry.0 += 1;
             entry.1 = hash;

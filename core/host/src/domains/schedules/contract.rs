@@ -116,6 +116,7 @@ crate::domain_struct! { pub struct ScheduleTask {
     #[wire("workspacePreference")] pub workspace_preference: String,
     #[wire("workspaceBaseRef")] pub workspace_base_ref: Option<String>,
     #[wire("completionState")] pub completion_state: String,
+    #[wire("latestFinding")] pub latest_finding: Option<String>,
     #[wire("completionSummary")] pub completion_summary: Option<String>,
     #[wire("progressSeq")] pub progress_seq: u32,
     #[wire("readProgressSeq")] pub read_progress_seq: u32,
