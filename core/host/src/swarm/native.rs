@@ -169,8 +169,13 @@ impl Bus {
             .ok_or_else(|| err(UNAVAILABLE))?
             .registration
             .clone();
-        let (source_root, head) =
-            areal_engine::Engine::worktree_source(&registration.workspace).await?;
+        let checkout = areal_engine::Engine::worktree_source(&registration.workspace).await;
+        // An unborn branch, corrupt repository or unavailable Git must not silently share a checkout.
+        let non_git = checkout.is_err()
+            && super::super::workspace_ops::worktree_options(registration.workspace.clone(), None)
+                .await?["worktrees"]
+                .as_array()
+                .is_some_and(Vec::is_empty);
         self.store.require_open(id)?;
         self.check_target(host, id, COORD, execution)?;
         ensure!(
@@ -180,21 +185,63 @@ impl Bus {
                 .is_some_and(|slot| slot.registration == registration),
             err("TARGET_CHANGED")
         );
+        if non_git {
+            return Err(wire::error("CAPABILITY_UNAVAILABLE", GIT_REQUIRED));
+        }
+        let (source_root, head) = checkout?;
         Ok(json!({"mode":"worktree","sourceRoot":source_root,"ref":head}))
     }
-    pub async fn spawn(&self, host: &Rc<Host>, id: &str, p: &Value) -> Result<Value> {
+    pub async fn spawn(
+        &self,
+        host: &Rc<Host>,
+        id: &str,
+        p: &Value,
+        default_writer: bool,
+    ) -> Result<Value> {
         let _guard = self.enter(id)?;
         let name = text(p, "name")?;
+        let checkout = if p["workspaceMode"] == "worktree" {
+            match self.coordinator_checkout(host, id).await {
+                Ok(checkout) => Some(checkout),
+                Err(e)
+                    if default_writer
+                        && e.downcast_ref::<wire::Error>()
+                            .is_some_and(|e| e.message == GIT_REQUIRED) =>
+                {
+                    None
+                }
+                Err(e) => return Err(e),
+            }
+        } else {
+            None
+        };
         let state = self.snapshot(id, false)?;
         ensure!(
             state["members"].as_array().unwrap().len() < 16 && name != "user",
             err(INVALID)
         );
         let logical = text(&state, "logicalProjectId")?;
-        let worktree = p["workspaceMode"] == "worktree";
+        let root = if checkout.is_some() {
+            self.store
+                .0
+                .query_row(
+                    "SELECT logical_project_id FROM worktrees WHERE execution_project_id=?",
+                    [logical],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+        } else {
+            None
+        };
+        let logical = root.as_deref().unwrap_or(logical);
+        let mode = if checkout.is_some() {
+            "worktree"
+        } else {
+            "inherit"
+        };
         let request = uid();
         let ro = p["readOnly"] == true;
-        let changed=self.store.0.execute("INSERT INTO swarm_members(swarm_id,member_id,role,brief_md,logical_project_id,execution_project_id,store_binding,workspace_mode,context_mode,worktree_request_id,read_only,state,desired_model_json,created_at_ms,updated_at_ms) SELECT swarm_id,?,?,?,logical_project_id,logical_project_id,store_binding,?,?,?,?,'starting',?,?,? FROM swarms WHERE swarm_id=? ON CONFLICT(swarm_id,member_id) DO NOTHING",params![name,text(p,"role")?,text(p,"brief")?,text(p,"workspaceMode")?,text(p,"contextMode")?,worktree.then_some(&request),ro,p.get("model").map(Value::to_string),now(),now(),id])?;
+        let changed=self.store.0.execute("INSERT INTO swarm_members(swarm_id,member_id,role,brief_md,logical_project_id,execution_project_id,store_binding,workspace_mode,context_mode,worktree_request_id,read_only,state,desired_model_json,created_at_ms,updated_at_ms) SELECT swarm_id,?,?,?,?,logical_project_id,store_binding,?,?,?,?,'starting',?,?,? FROM swarms WHERE swarm_id=? ON CONFLICT(swarm_id,member_id) DO NOTHING",params![name,text(p,"role")?,text(p,"brief")?,logical,mode,text(p,"contextMode")?,checkout.as_ref().map(|_|&request),ro,p.get("model").map(Value::to_string),now(),now(),id])?;
         ensure!(changed == 1, err("MEMBER_EXISTS"));
         self.member_changed(id, name)?;
         let created = async {
@@ -202,8 +249,13 @@ impl Bus {
                 "requestId":request, "options":{"readOnly":ro,"automaticSessionName":false},
                 "model":p["model"]
             }));
-            let thread = if worktree {
-                let checkout=self.coordinator_checkout(host,id).await?;
+            let mut setting_up = false;
+            let thread = if let Some(mut checkout) = checkout {
+                let library = super::super::library_store::read_source(host,"host")?;
+                if let Some(env) = library["projects"][logical]["worktreeEnvironments"].as_array().and_then(|envs|envs.first())
+                    && !worktree_catalog::platform_script(&env["setup"])?.is_empty() {
+                    checkout["environmentId"] = json!(text(env,"id")?);
+                }
                 let target = worktree_catalog::prepare_thread_target(
                     host,"host",logical,json!({"requestId":request,"worktree":checkout})
                 ).await?;
@@ -215,6 +267,7 @@ impl Bus {
                 )?;
                 self.store.require_open(id)?;
                 let result = worktree_catalog::bind_thread_target(host,"host",logical,&request,args).await?;
+                setting_up = result["state"] == "settingUp";
                 text(&result,"threadId")?.to_owned()
             } else {
                 let c = self.connect(host,logical).await?;
@@ -240,15 +293,23 @@ impl Bus {
             )?;
             host.changed();
             self.store.require_open(id)?;
-            self.bind(host,id,name).await?;
-            let brief = format!("You are {name} ({}). {}",text(p,"role")?,text(p,"brief")?);
-            self.send(host,id,name,&brief,None).await?;
+            if setting_up {
+                self.member_changed(id,name)?;
+            } else {
+                self.start_member(host,id,name).await?;
+            }
             self.store.member(id,name)
         }.await;
         if created.is_err() {
             self.block(id, name, "START_FAILED")?;
         }
         created
+    }
+    async fn start_member(&self, host: &Rc<Host>, id: &str, name: &str) -> Result<()> {
+        let brief=self.store.0.query_row("SELECT role,brief_md FROM swarm_members WHERE swarm_id=? AND member_id=? AND active_turn_id IS NULL AND state='starting'",[id,name],|r|Ok(format!("You are {name} ({}). {}",r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?;
+        self.bind(host, id, name).await?;
+        self.send(host, id, name, &brief, None).await?;
+        Ok(())
     }
     pub async fn send(
         &self,
@@ -540,6 +601,46 @@ impl Bus {
             self.deliveries
                 .borrow_mut()
                 .remove(&(id.into(), name.into()));
+        }
+        Ok(())
+    }
+}
+
+impl Host {
+    pub(in crate::server) fn swarm_owns_checkout(
+        &self,
+        request: &str,
+        execution: &str,
+    ) -> Result<bool> {
+        let db = crate::host_db::domain(&self.home.join("host"), "swarm")?;
+        Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM swarm_members WHERE worktree_request_id=? AND execution_project_id=?)",[request,execution],|r| r.get(0))?)
+    }
+    fn pending_swarm_brief(&self, v: &Value) -> Result<Option<Key>> {
+        let b = self.swarm_bus()?;
+        Ok(b.store.0.query_row("SELECT m.swarm_id,m.member_id FROM swarm_members m JOIN swarms s USING(swarm_id)
+            WHERE m.worktree_request_id=? AND m.execution_project_id=? AND m.thread_id=? AND s.status='open'
+            AND m.active_turn_id IS NULL AND (m.state='starting' OR (m.state='blocked' AND m.blocked_reason='SETUP_FAILED'))",
+            params![text(v,"requestId")?,text(v,"executionProjectId")?,text(v,"threadId")?],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
+    }
+    pub(in crate::server) fn fail_swarm_setup(self: &Rc<Self>, v: &Value) -> Result<()> {
+        if let Some((id, name)) = self.pending_swarm_brief(v)? {
+            let bus = self.swarm_bus()?;
+            bus.block(&id, &name, "SETUP_FAILED")?;
+            bus.fire(self, &id, None)?;
+        }
+        Ok(())
+    }
+    pub(in crate::server) async fn release_swarm_brief(self: &Rc<Self>, v: &Value) -> Result<()> {
+        let Some((id, name)) = self.pending_swarm_brief(v)? else {
+            return Ok(());
+        };
+        let b = self.swarm_bus()?;
+        let _guard = b.enter(&id)?;
+        b.store.0.execute("UPDATE swarm_members SET state='starting',blocked_reason=NULL WHERE swarm_id=? AND member_id=?",[&id,&name])?;
+        if let Err(error) = b.start_member(self, &id, &name).await {
+            b.block(&id, &name, "START_UNCONFIRMED")?;
+            let _ = b.fire(self, &id, None);
+            return Err(error);
         }
         Ok(())
     }

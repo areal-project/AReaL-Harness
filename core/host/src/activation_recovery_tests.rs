@@ -2381,6 +2381,7 @@ fn deferred_real_cold_worktree_first_send() -> Result<()> {
 }
 
 enum ColdSend {
+    SwarmWorktree,
     DomainWorktree,
     Plain,
     Config,
@@ -2402,6 +2403,9 @@ async fn real_cold_send(case: ColdSend) -> Result<()> {
         Duration::from_secs(60),
         Box::pin(async {
             match case {
+                ColdSend::SwarmWorktree => {
+                    Box::pin(swarm::tests::exercise_swarm_worktree(&host)).await
+                }
                 ColdSend::DomainWorktree => Box::pin(exercise_domain_worktree(&host)).await,
                 ColdSend::Worktree => Box::pin(exercise_cold_worktree(&host)).await,
                 _ => Box::pin(exercise_cold_send(&host, matches!(case, ColdSend::Config))).await,
@@ -2629,6 +2633,23 @@ async fn exercise_cold_worktree(host: &Rc<Host>) -> Result<()> {
         .context("missing turns")?;
     ensure!(turns.len() == 1 && turns[0]["id"] == accepted["turnId"]);
     Ok(())
+}
+
+#[test]
+#[ignore = "uses the built areal and Runtime bundle through AREAL_CORE_BIN"]
+fn swarm_worktree_runtime_setup_and_parallel_landing() -> Result<()> {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(
+                    tokio::task::LocalSet::new().run_until(real_cold_send(ColdSend::SwarmWorktree)),
+                )
+        })?
+        .join()
+        .unwrap()
 }
 
 #[test]

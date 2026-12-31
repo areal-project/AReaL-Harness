@@ -755,10 +755,12 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, mut params: Value) -> Re
             if params["snapshotOnly"] == true {
                 return Ok(value);
             }
-            if matches!(
-                value["setup"]["status"].as_str(),
-                Some("running" | "unknown")
-            ) {
+            if value["setup"]["generation"].is_null()
+                && matches!(
+                    value["setup"]["status"].as_str(),
+                    Some("running" | "unknown")
+                )
+            {
                 let script = value["setup"]["script"]
                     .as_str()
                     .unwrap_or_default()
@@ -1070,7 +1072,7 @@ async fn run_command(
                 return Ok(value);
             }
             ensure!(
-                !host.swarm_protects(&creation)?,
+                !host.swarm_protects_delete(&creation, params["automatic"] == true)?,
                 "worktree belongs to an open Swarm"
             );
             ensure!(
@@ -1102,7 +1104,7 @@ async fn run_command(
                 .await?;
             }
             ensure!(
-                !host.swarm_protects(&creation)?,
+                !host.swarm_protects_delete(&creation, params["automatic"] == true)?,
                 "worktree belongs to an open Swarm"
             );
             let mut info = db::evidence(&host.home, &home, &value)?;
@@ -1260,7 +1262,7 @@ async fn run_command(
                         "worktree Core stop remains unconfirmed"
                     );
                 }
-                ensure!(!host.swarm_protects(&creation)?,"worktree belongs to an open Swarm");
+                ensure!(!host.swarm_protects_delete(&creation, params["automatic"] == true)?,"worktree belongs to an open Swarm");
                 lifecycle::stopped(host,&value)?;
                 if let Some(call)=domain{
                     let snapshot = match saved {
@@ -1507,7 +1509,7 @@ fn deletion_stop_receipt(
     Ok(value)
 }
 
-fn platform_script(value: &Value) -> Result<String> {
+pub(super) fn platform_script(value: &Value) -> Result<String> {
     if value.is_null() {
         return Ok(String::new());
     }
@@ -2230,7 +2232,9 @@ pub(super) async fn bind_thread_target_with_lease(
     let home = super::library_store::source_home(host, source)?;
     let mut value = record(&host.home, &home, id, logical)?;
     ensure!(isolation.allows(&value), "RESOURCE_UNAVAILABLE");
-    if value["state"] == "ready" {
+    if value["state"] == "ready"
+        || (value["state"] == "settingUp" && value["setup"]["generation"].is_string())
+    {
         return Ok(json!({"threadId":value["threadId"],"requestId":id}));
     }
     ensure!(
@@ -2393,14 +2397,19 @@ pub(super) async fn bind_thread_target_with_lease(
         pending.commit(&host.browsers().router, &thread, browser_lease);
     }
     value["threadId"] = json!(thread);
+    const UNCONFIRMED_SETUP: &str = "SUBMISSION_UNKNOWN";
     if script.is_empty() {
         event(&mut value, "ready");
         persist_and_notify(host, &home, &mut value)?;
+    } else if source == "host" && host.swarm_owns_checkout(id, &alias)? {
+        ensure!(!recovered, UNCONFIRMED_SETUP);
+        domain::start_setup("swarm", id, host, &home, &mut value, script)?;
+        return Ok(json!({"threadId":thread,"requestId":id,"state":"settingUp"}));
     } else {
         if recovered && value.get("setup").is_none() {
             event(&mut value, "unknown");
             persist_and_notify(host, &home, &mut value)?;
-            anyhow::bail!("SUBMISSION_UNKNOWN");
+            anyhow::bail!(UNCONFIRMED_SETUP);
         }
         event(&mut value, "settingUp");
         persist_and_notify(host, &home, &mut value)?;
@@ -2509,7 +2518,7 @@ pub(super) async fn auto_cleanup(host: &Rc<Host>, source: &str) -> Result<()> {
             break;
         }
         let logical = required(&value, "projectId")?;
-        if host.swarm_protects(required(&value, "requestId")?)?
+        if host.swarm_protects_delete(required(&value, "requestId")?, true)?
             || library["projects"][logical]["pinned"] == true
             || matches!(
                 value["deletion"]["status"].as_str(),

@@ -79,6 +79,7 @@ pub(super) use lifecycle::{disconnected, invalidate, rebind};
 use native::MemberRuntimeAdapter;
 use store::{Store, now, uid};
 const COORD: &str = "coordinator";
+const GIT_REQUIRED: &str = "Git repository required for worktree isolation";
 const INVALID: &str = "INVALID_PARAMS";
 const UNAVAILABLE: &str = "CORE_UNAVAILABLE";
 const RPC_LIMIT: usize = 768 * 1024;
@@ -173,11 +174,19 @@ impl Host {
             self.admission()?;
         }
         let bus = self.swarm_bus()?;
-        let result = Box::pin(bus.dispatch(self, feed, method, p, None))
+        let result = Box::pin(bus.dispatch(self, feed, method, p, None, false))
             .await
             .map_err(|e| {
-                e.downcast_ref::<wire::Error>()
-                    .map_or_else(|| err(UNAVAILABLE), |error| err(error.code))
+                e.downcast_ref::<wire::Error>().map_or_else(
+                    || err(UNAVAILABLE),
+                    |error| {
+                        if error.message == GIT_REQUIRED {
+                            wire::error(error.code, GIT_REQUIRED)
+                        } else {
+                            err(error.code)
+                        }
+                    },
+                )
             })?;
         payload::sanitize_and_bound_swarm_payload(result, false)
     }
@@ -234,11 +243,51 @@ impl Host {
         }
         Ok(())
     }
+    /// Protect worktrees from deletion/reconciliation while an active member
+    /// still owns them. The coordinator checkout has no request id, so match
+    /// it through the execution project registered in `worktrees`.
     pub(super) fn swarm_protects(&self, request: &str) -> Result<bool> {
+        self.swarm_protects_delete(request, false)
+    }
+    pub(super) fn swarm_protects_delete(&self, request: &str, automatic: bool) -> Result<bool> {
         // Existing owners remain authoritative even when Swarm negotiation
         // is disabled on a later Host generation.
         let db = crate::host_db::domain(&self.home.join("host"), "swarm")?;
-        Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM swarm_members JOIN swarms USING(swarm_id) WHERE worktree_request_id=? AND status!='closed')",[request],|r|r.get(0))?)
+        Ok(db.query_row(
+            "SELECT EXISTS(
+            SELECT 1 FROM swarm_members m JOIN swarms s USING(swarm_id)
+            WHERE m.worktree_request_id=? AND s.status!='closed' AND (? OR m.state!='retired')
+            UNION ALL
+            SELECT 1 FROM swarm_members m JOIN swarms s USING(swarm_id)
+            JOIN worktrees w ON w.execution_project_id=m.execution_project_id
+            WHERE m.member_id='coordinator' AND w.external_request_id=? AND s.status!='closed'
+        )",
+            params![request, automatic, request],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub(super) fn swarm_protects_land(&self, request: &str) -> Result<bool> {
+        let db = crate::host_db::domain(&self.home.join("host"), "swarm")?;
+        Ok(db.query_row("SELECT EXISTS(
+            SELECT 1 FROM swarm_members m JOIN swarms s USING(swarm_id)
+            WHERE m.worktree_request_id=? AND (s.status='closing' OR (s.status='open' AND (m.state NOT IN ('waiting','retired') OR m.active_turn_id IS NOT NULL)))
+            UNION ALL
+            SELECT 1 FROM swarm_members c JOIN swarms s USING(swarm_id)
+            JOIN worktrees w ON w.execution_project_id=c.execution_project_id
+            WHERE c.member_id='coordinator' AND w.external_request_id=? AND s.status!='closed'
+              AND (s.status='closing' OR c.active_turn_id IS NOT NULL OR EXISTS(
+                SELECT 1 FROM swarm_members m WHERE m.swarm_id=c.swarm_id AND m.state IN ('starting','working')))
+        )",[request,request],|r|r.get(0))?)
+    }
+
+    pub(super) fn swarm_can_retry_setup(&self, key: &str) -> Result<bool> {
+        let db = crate::host_db::domain(&self.home.join("host"), "swarm")?;
+        Ok(db.query_row("SELECT EXISTS(
+            SELECT 1 FROM swarm_members m JOIN swarms s USING(swarm_id)
+            JOIN worktrees w ON w.external_request_id=m.worktree_request_id AND w.execution_project_id=m.execution_project_id
+            WHERE w.worktree_id=? AND w.setup_state='failed' AND s.status='open'
+              AND m.state!='retired' AND m.active_turn_id IS NULL)", [key],|r|r.get(0))?)
     }
 }
 pub(super) fn start(host: &Rc<Host>) {
@@ -252,6 +301,7 @@ impl Bus {
         method: &str,
         p: &Value,
         caller: Option<&str>,
+        default_writer: bool,
     ) -> Result<Value> {
         if method == "swarm.unsubscribe" {
             return Ok(self
@@ -312,7 +362,7 @@ impl Bus {
                 self.fire(host, id, resolved.as_deref())?;
                 Ok(result)
             }
-            "swarm.member.spawn" => self.spawn(host, id, p).await,
+            "swarm.member.spawn" => self.spawn(host, id, p, default_writer).await,
             "swarm.member.send" => {
                 self.store.validate_ask(id, p, Some(name))?;
                 let mut msg = text(p, "text")?.to_owned();
@@ -456,7 +506,10 @@ pub(super) async fn callback(
             else {
                 return Err(e);
             };
-            (false, json!({"error":{"code":error.code}}))
+            (
+                false,
+                json!({"error":compact(json!({"code":error.code,"message":(error.message == GIT_REQUIRED).then_some(GIT_REQUIRED)}))}),
+            )
         }
     };
     Ok(
@@ -474,9 +527,11 @@ async fn run_tool(
 ) -> Result<Value> {
     let tool = text(p, "tool")?;
     let mut args = p["arguments"].clone();
+    let spawn = tool == "swarm_manage" && args["action"] == "spawn";
+    let default_writer = spawn && payload::spawn_defaults(&mut args);
     payload::validate(tool, &args)?;
     b.store.require_open(id)?;
-    let result = if tool == "swarm_wait" {
+    let mut result = if tool == "swarm_wait" {
         b.arm(id, name, &args)?
     } else {
         let rpc = match tool {
@@ -505,11 +560,35 @@ async fn run_tool(
             _ => return Err(err("FORBIDDEN")),
         };
         args["swarmId"] = json!(id);
-        Box::pin(b.dispatch(host, &Feed::default(), rpc, &args, Some(name))).await?
+        Box::pin(b.dispatch(
+            host,
+            &Feed::default(),
+            rpc,
+            &args,
+            Some(name),
+            default_writer,
+        ))
+        .await?
     };
+    if spawn {
+        let target = &result["target"];
+        if let Some(request) = target["worktreeRef"].as_str() {
+            result["workspace"] = b.store.0.query_row(
+                "SELECT worktree_id, branch_name, base_ref, execution_project_id, setup_state
+                 FROM worktrees WHERE external_request_id=? AND execution_project_id=?",
+                params![request,text(target,"executionProjectId")?], |r| Ok(json!({
+                    "workspaceMode":"worktree", "worktreeId":r.get::<_,String>(0)?,
+                    "branchName":r.get::<_,String>(1)?, "baseRef":r.get::<_,Option<String>>(2)?,
+                    "executionProjectId":r.get::<_,String>(3)?, "setupState":r.get::<_,String>(4)?
+                })))?;
+        } else if default_writer {
+            result["workspace"] =
+                json!({"workspaceMode":"inherit","workspaceFallbackReason":"not_a_git_repo"});
+        }
+    }
     payload::sanitize_and_bound_swarm_payload(result, false)
 }
 
 #[cfg(test)]
 #[path = "swarm/tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -318,7 +318,8 @@ impl Call<'_> {
         } else {
             v["heldFirstSend"] = json!({"requestId":p.send_id,"threadId":thread,"input":input,
                 "expectedConfigRevision":reply["thread"]["desktop"]["configuration"]["revision"].as_u64().or_else(||reply["configRevision"].as_u64()).context("missing configuration revision")?});
-            self.setup(host, home, &mut v, script)?;
+            (self.authorize)()?;
+            start_setup(&self.scope, self.id, host, home, &mut v, script)?;
         }
         let id:String=open(host)?.query_row("SELECT worktree_id FROM worktree_requests WHERE source_scope_key=? AND logical_project_id=? AND external_request_id=?",params![self.scope,self.project,self.id],|r|r.get(0))?;
         Ok(result(
@@ -332,46 +333,6 @@ impl Call<'_> {
         ))
     }
 
-    fn setup(&self, host: &Rc<Host>, home: &Path, v: &mut Value, script: String) -> Result<()> {
-        ensure!(
-            !script.is_empty() && !setup_unsettled(v),
-            "setup unavailable"
-        );
-        let path = PathBuf::from(required(&v["record"], "directory")?);
-        let process = uuid::Uuid::new_v4().to_string();
-        let setup = stable_id(&format!("{}:{}:setup", self.scope, self.id));
-        (self.authorize)()?;
-        v["setup"] = json!({"generation":host.identity.generation,"requestId":setup,"processId":process,"status":"running","kind":"setup","startedAt":timestamp()});
-        v["setupOutputTail"] = Value::Null;
-        event(v, "settingUp");
-        persist_and_notify(host, home, v)?;
-        let (host, home, mut v) = (host.clone(), home.to_owned(), v.clone());
-        tokio::task::spawn_local(async move {
-            let outcome = run_script(&host, &path, &script, |pid| {
-                v["setup"]["processId"] = json!(pid);
-                persist_and_notify(&host, &home, &mut v)
-            })
-            .await;
-            let (code, output) = match outcome {
-                Ok((code, raw)) => (code, redacted_tail(&raw)),
-                Err(error) => {
-                    let reason = error
-                        .downcast_ref::<areal_runtime_protocol::Error>()
-                        .map(|e| format!("{:?}", e.code))
-                        .unwrap_or_else(|| "Unavailable".into());
-                    (None, format!("Setup unavailable ({reason})"))
-                }
-            };
-            if settle_setup(&host, &home, &mut v, code, output).is_err() {
-                return;
-            }
-            if code == Some(0) {
-                release_or_fail(&host, &home, &mut v).await;
-            }
-        });
-        Ok(())
-    }
-
     async fn land(
         &self,
         host: &Rc<Host>,
@@ -382,7 +343,7 @@ impl Call<'_> {
         let creation = required(v, "requestId")?;
         let check = || {
             (self.authorize)()?;
-            ensure!(!host.swarm_protects(creation)?, "worktree protected");
+            ensure!(!host.swarm_protects_land(creation)?, "worktree protected");
             Ok(())
         };
         check()?;
@@ -413,7 +374,7 @@ impl Call<'_> {
         for port in &ports {
             admission.push(port.worktree_idle_guard().await.context("worktree busy")?);
         }
-        let status = Engine::land_worktree(
+        let (status, landed) = Engine::land_worktree(
             &source.workspace,
             v,
             &p.expected_oid,
@@ -430,7 +391,7 @@ impl Call<'_> {
         if matches!(status, "merged_local" | "pushed_branch") {
             let mut db = open(host)?;
             let tx = db.transaction()?;
-            ensure!(tx.execute("UPDATE worktrees SET landed_state=?,landed_source_head=?,landed_target_ref=?,landed_commit=?,updated_at_ms=? WHERE logical_project_id=? AND worktree_id=? AND lifecycle_state='active'",params![status,p.expected_oid,format!("refs/heads/{}",p.target_branch),p.expected_oid,chrono::Utc::now().timestamp_millis(),self.project,p.worktree_id])?==1,"landing receipt lost");
+            ensure!(tx.execute("UPDATE worktrees SET landed_state=?,landed_source_head=?,landed_target_ref=?,landed_commit=?,updated_at_ms=? WHERE logical_project_id=? AND worktree_id=? AND lifecycle_state='active'",params![status,p.expected_oid,format!("refs/heads/{}",p.target_branch),landed,chrono::Utc::now().timestamp_millis(),self.project,p.worktree_id])?==1,"landing receipt lost");
             tx.execute("UPDATE worktree_requests SET revision=revision+1, result_json=json_set(result_json,'$.recordRevision',revision+1) WHERE logical_project_id=? AND worktree_id=?",params![self.project,p.worktree_id])?;
             tx.commit()?;
             publish(host, self.project);
@@ -450,6 +411,63 @@ fn result(id: &str, v: &Value, status: &str) -> WorktreeResult {
         landed_source_head: None,
     }
 }
+pub(super) fn start_setup(
+    scope: &str,
+    id: &str,
+    host: &Rc<Host>,
+    home: &Path,
+    v: &mut Value,
+    script: String,
+) -> Result<()> {
+    ensure!(
+        !script.is_empty() && !setup_unsettled(v),
+        "setup unavailable"
+    );
+    let path = PathBuf::from(required(&v["record"], "directory")?);
+    let process = uuid::Uuid::new_v4().to_string();
+    let setup = stable_id(&format!("{scope}:{id}:setup"));
+
+    v["setup"] = json!({"generation":host.identity.generation,"requestId":setup,"processId":process,"status":"running","kind":"setup","startedAt":timestamp()});
+    v["setupOutputTail"] = Value::Null;
+    event(v, "settingUp");
+    persist_and_notify(host, home, v)?;
+    let (host, home, mut v) = (host.clone(), home.to_owned(), v.clone());
+    tokio::task::spawn_local(async move {
+        let outcome = run_script(&host, &path, &script, |pid| {
+            v["setup"]["processId"] = json!(pid);
+            persist_and_notify(&host, &home, &mut v)
+        })
+        .await;
+        let (code, output) = match outcome {
+            Ok((code, raw)) => (code, redacted_tail(&raw)),
+            Err(error) => {
+                let reason = error
+                    .downcast_ref::<areal_runtime_protocol::Error>()
+                    .map(|e| format!("{:?}", e.code))
+                    .unwrap_or_else(|| "Unavailable".into());
+                (None, format!("Setup unavailable ({reason})"))
+            }
+        };
+        if settle_setup(&host, &home, &mut v, code, output).is_err() {
+            return;
+        }
+        if v.get("domainScope").is_none() {
+            if code == Some(0) && host.release_swarm_brief(&v).await.is_err() {
+                crate::fault_events::record(
+                    "swarmBriefUnconfirmed",
+                    "host.worktree",
+                    "setup",
+                    "receipt",
+                    true,
+                );
+            }
+        } else if code == Some(0) {
+            release_or_fail(&host, &home, &mut v).await;
+        }
+    });
+    Ok(())
+}
+
 fn redacted_tail(raw: &[u8]) -> String {
     static SECRET: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?i)authorization|bearer |api[_-]?key|secret|password|token|ghp_|github_pat_|sk-|private key|://[^/]*@").unwrap()
@@ -475,7 +493,7 @@ fn redacted_tail(raw: &[u8]) -> String {
     tail
 }
 fn settle_setup(
-    host: &Host,
+    host: &Rc<Host>,
     home: &Path,
     v: &mut Value,
     code: Option<i32>,
@@ -487,18 +505,30 @@ fn settle_setup(
     v["setup"]["finishedAt"] = json!(timestamp());
     v["setupOutputTail"] = json!(output);
     event(v, if ok { "ready" } else { "failed" });
-    persist_and_notify(host, home, v)
+    persist_and_notify(host, home, v)?;
+    if !ok && v.get("domainScope").is_none() {
+        host.fail_swarm_setup(v)?;
+    }
+    Ok(())
 }
 pub(super) fn recover_setup(host: &Rc<Host>) -> Result<()> {
     let db = open(host)?;
     let mut query = db.prepare(
         "SELECT r.result_json FROM worktrees w JOIN worktree_requests r USING(worktree_id)
-         WHERE w.lifecycle_state='active' AND w.source_scope_key LIKE 'domain:%'
-         AND ((w.setup_state='running' AND json_extract(r.result_json,'$.setup.generation') IS NOT ?)
+         WHERE w.lifecycle_state='active' AND (w.source_scope_key LIKE 'domain:%' OR
+           (w.source_scope_key=?2 AND EXISTS(SELECT 1 FROM swarm_members m
+              WHERE m.worktree_request_id=w.external_request_id AND m.execution_project_id=w.execution_project_id)))
+         AND ((w.setup_state='running' AND json_extract(r.result_json,'$.setup.generation') IS NOT ?1)
               OR (w.setup_state='succeeded' AND w.held_first_send_json IS NOT NULL))",
     )?;
     let rows = query
-        .query_map([&host.identity.generation], |row| row.get::<_, String>(0))?
+        .query_map(
+            params![
+                host.identity.generation,
+                db::scope(&host.home.join("workbench/native"))?
+            ],
+            |row| row.get::<_, String>(0),
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let home = host.home.join("workbench/native");
     for row in rows {
@@ -624,17 +654,23 @@ pub(crate) async fn mutate(
         let key = required(params, "worktreeId")?;
         let mut v = tree(host, project, key)?;
         let creation = required(&v, "requestId")?.to_owned();
-        ensure!(!host.swarm_protects(&creation)?, "worktree protected");
+        match name {
+            "retrySetup" => ensure!(
+                v["setup"]["status"] == "failed"
+                    && (v["domainScope"] == call.scope
+                        || (v.get("domainScope").is_none() && host.swarm_can_retry_setup(key)?)),
+                "setup not retryable"
+            ),
+            "land" => ensure!(!host.swarm_protects_land(&creation)?, "worktree protected"),
+            "release" => ensure!(!host.swarm_protects(&creation)?, "worktree protected"),
+            _ => anyhow::bail!("unknown worktree command"),
+        }
         let now = chrono::Utc::now().timestamp_millis();
         open(host)?.execute("INSERT INTO worktree_requests(source_scope_key,logical_project_id,external_request_id,params_digest,status,result_json,created_at_ms,updated_at_ms) VALUES(?,?,?,?,'pending',?,?,?)",
             params![call.scope,project,id,storage::digest(&serde_json::to_vec(params)?),json!({"operation":name,"worktreeId":key}).to_string(),now,now])?;
         recorded.set(true);
         let out = match name {
             "retrySetup" => {
-                ensure!(
-                    v["setup"]["status"] == "failed" && v["domainScope"] == call.scope,
-                    "setup not retryable"
-                );
                 if v["setup"]["exitCode"] == 0 {
                     authorize()?;
                     dispatched.set(true);
@@ -649,7 +685,8 @@ pub(crate) async fn mutate(
                 } else {
                     let script = platform_script(&v["environment"]["setup"])?;
                     dispatched.set(true);
-                    call.setup(host, &home, &mut v, script)?;
+                    authorize()?;
+                    start_setup(&call.scope, call.id, host, &home, &mut v, script)?;
                     result(key, &v, "queued")
                 }
             }
@@ -701,7 +738,9 @@ pub(crate) fn allow_send(host: &Host, execution: &str, thread: &str) -> Result<(
     let held: bool = open(host)?.query_row(
         "SELECT EXISTS(SELECT 1 FROM worktrees w JOIN worktree_requests r USING(worktree_id, logical_project_id)
          WHERE w.execution_project_id=? AND json_extract(r.result_json,'$.threadId')=?
-         AND (w.held_first_send_json IS NOT NULL OR w.lifecycle_state IN ('removed','deleting')))",
+         AND (w.held_first_send_json IS NOT NULL OR w.lifecycle_state IN ('removed','deleting')
+           OR EXISTS(SELECT 1 FROM swarm_members m WHERE m.execution_project_id=w.execution_project_id
+             AND m.worktree_request_id=w.external_request_id AND (m.state='starting' OR m.blocked_reason='SETUP_FAILED'))))",
         params![execution, thread],
         |r| r.get(0),
     )?;
