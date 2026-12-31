@@ -172,7 +172,8 @@ import {
   hasHostSchedules,
   watchSchedules,
 } from "../features/tasks";
-import { scheduleRow, type NormalizedScheduleTask } from "../../client-ts/src/schedules/index.ts";
+import { listSchedules, scheduleDomain, watchScheduleDomain } from "../features/tasks/scheduleDomain";
+import { projectAutomations, scheduleRow, type NormalizedScheduleTask } from "../../client-ts/src/schedules/index.ts";
 import {
   OverviewPanel,
   canDockOverviewGutter,
@@ -2572,8 +2573,10 @@ export function AppShell(props: AppShellProps) {
       if (untracked(overviewSchedules).length > 0) overviewSchedules.set([]);
       return;
     }
+    const domain = scheduleDomain(host);
+    const projectId = domain && !domain.getConnectionState().nativeParent ? active()?.projectId : undefined;
     const api = host.schedules;
-    if (!api) {
+    if (!api && !domain) {
       overviewSchedulesGen++;
       if (untracked(overviewSchedules).length > 0) overviewSchedules.set([]);
       return;
@@ -2583,13 +2586,14 @@ export function AppShell(props: AppShellProps) {
     const refreshSchedules = async () => {
       const reqGen = ++overviewSchedulesGen;
       try {
-        const result = await api.call("schedules.list", {});
+        const tasks = domain ? await listSchedules(domain, [], projectId) :
+          (await api!.call("schedules.list", {})).tasks;
         if (
           !activeSubscription ||
           disposed ||
           reqGen !== overviewSchedulesGen ||
           untracked(hostConnectionScope) !== connScope ||
-          !Array.isArray(result.tasks)
+          !Array.isArray(tasks)
         ) {
           return;
         }
@@ -2601,14 +2605,15 @@ export function AppShell(props: AppShellProps) {
             suppressed: Boolean(g.project.scheduleActivationSuppressed),
           },
         }));
-        overviewSchedules.set(result.tasks.map((row) => scheduleRow(row, projRefs)));
+        overviewSchedules.set(tasks.map((row) => "scheduleV2" in row ? row : scheduleRow(row, projRefs)));
       } catch {
         // Keep existing cached list on transient read error within this connection scope.
       }
     };
     let stopWatch: (() => void) | undefined;
     try {
-      stopWatch = watchSchedules(
+      stopWatch = domain ? watchScheduleDomain(domain, () => void refreshSchedules(),
+        () => overviewSchedules.set([]), projectId) : watchSchedules(
         host,
         () => {
           if (activeSubscription && !disposed) void refreshSchedules();
@@ -2748,6 +2753,9 @@ export function AppShell(props: AppShellProps) {
         healthState: task.healthState,
         cancelled: task.cancelled,
         deleteRequested: task.deleteRequested,
+        completionState: task.completionState,
+        progressSeq: task.progressSeq,
+        readProgressSeq: task.readProgressSeq,
         cadenceLabel: formatScheduleLabel(task, locale),
         activeRunStatus: task.activeRun?.status ?? null,
       })),
@@ -3144,6 +3152,7 @@ export function AppShell(props: AppShellProps) {
             activeSurface={surfaceOwner()}
             managementUnavailable={managementUnavailable()}
             tasksUnavailable={tasksUnavailable()}
+            unreadSchedules={() => projectAutomations(overviewSchedules()).unread}
             change={(change) => {
               const group = groups().find(
                 (g) => g.project.projectId === change.row.target.projectId,
@@ -3243,6 +3252,7 @@ export function AppShell(props: AppShellProps) {
           if (nativeTasksActive()) {
             return (
               <ScheduledTasksWorkspace
+                currentProjectId={active()?.projectId}
                 host={host}
                 initial={
                   selectedTaskIdForSurface()
@@ -3646,7 +3656,8 @@ export function AppShell(props: AppShellProps) {
           return (
             <Chat
               adapter={chatAdapter(target)}
-              loadScheduledTasks={schedules ? async () => {
+              onOpenScheduledTask={id => void openNativeTasksView(id)}
+              loadScheduledTasks={schedules && !scheduleDomain(host) ? async () => {
                 const rows = scheduleId
                   ? [(await schedules.call("schedules.read", { taskId: scheduleId })).task]
                   : (await schedules.call("schedules.list", {})).tasks;

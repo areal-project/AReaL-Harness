@@ -33,6 +33,8 @@ import type {
 const { t } = createFeatureI18n("overview", {
   "zh-CN": {
     "Close overview": "关闭概览",
+    "Unread": "未读",
+    "Completed": "已完成",
     "Scheduled Tracking": "定时跟踪",
     "All Automations": "全部定时任务",
     "Background Tasks": "后台任务",
@@ -325,6 +327,8 @@ export function OverviewPanel(props: OverviewPanelProps) {
                         <Text class="flex-1 min-w-0 text-[12.5px] font-medium text-foreground truncate">
                           {item.title}
                         </Text>
+                        {item.unread ? <Text class="text-xs text-foreground">{t("Unread")}</Text> : null}
+                        {item.completed ? <Text class="text-xs text-muted-foreground">{t("Completed")}</Text> : null}
                       </View>
                       {item.cadenceLabel ? (
                         <Text class="pl-3.5 text-[11px] text-muted-foreground truncate tabular-nums">

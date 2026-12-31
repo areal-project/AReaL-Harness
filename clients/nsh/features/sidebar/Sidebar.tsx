@@ -80,6 +80,7 @@ export function Sidebar(props: {
   activeSurface?: "chat" | "tasks" | "trajectory";
   managementUnavailable?: boolean;
   tasksUnavailable?: boolean;
+  unreadSchedules?: () => number;
 }) {
   const archived = signal(false);
   const sort = signal<Sort | null>(null);
@@ -704,7 +705,7 @@ export function Sidebar(props: {
           <BaseButton
             testID="surface.tasks"
             selected={props.activeSurface === "tasks"}
-            accessibilityLabel={tr("Tasks")}
+            accessibilityLabel={uiLocale() === "zh-CN" ? "自动化" : "Automations"}
             onPress={() => props.onOpenSurface?.("tasks")}
             class="flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-[30px] hover:bg-nav-hover selected:bg-nav-selected selected:hover:bg-nav-selected-hover"
             classList={{
@@ -729,8 +730,13 @@ export function Sidebar(props: {
                 textOverflow: "ellipsis",
               }}
             >
-              {tr("Tasks")}
+              {uiLocale() === "zh-CN" ? "自动化" : "Automations"}
             </Text>
+            {() => props.unreadSchedules?.() ? (
+              <Text testID="surface.tasks.unread" class="text-xs font-medium text-foreground tabular-nums">
+                {String(props.unreadSchedules())}
+              </Text>
+            ) : null}
           </BaseButton>
         ) : null}
         {props.onOpenPlugins ? (
