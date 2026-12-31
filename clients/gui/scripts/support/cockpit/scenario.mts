@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { connect } from "../../../../../scripts/core-ws-client.mjs";
+import { connectProject } from "../../../../../scripts/core-ws-client.mjs";
 import assert from "node:assert/strict";
 import { setTimeout as pause } from "node:timers/promises";
 import {
@@ -157,7 +157,7 @@ export async function scenario(plan: Plan, live: Live) {
   result.stage = "prepare-thread";
   // macOS 的外层网络隔离不允许二次 Seatbelt 预检。用普通 Core API 准备已有会话。
   const service = await readProjectService(coreBin, env, project);
-  const client = await connect(service.endpoint, service.authFile);
+  const client = await connectProject(env.AREAL_HARNESS_SERVICE_HOME, { service });
   let threadId: string;
   try {
     const { thread } = await client.call("areal/thread/start", {
