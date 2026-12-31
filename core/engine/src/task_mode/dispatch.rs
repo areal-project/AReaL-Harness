@@ -145,7 +145,21 @@ impl Engine {
                 Err(e) => return Err(e),
             }
         }
-        let thread = self.create(workspace.into()).await?;
+        let slot = {
+            let _gate = self.desktop.lifecycle.gate.lock().await;
+            self.reserve_session_slot(true).await?
+        };
+        let (thread, _) = self
+            .create_inner_with_slots(
+                workspace.into(),
+                None,
+                None,
+                Vec::new(),
+                None,
+                None,
+                Some((slot, None)),
+            )
+            .await?;
         record.thread_id = Some(thread.id.clone());
         self.save_dispatch(record)?;
         Ok(thread)

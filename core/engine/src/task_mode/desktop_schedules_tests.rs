@@ -1690,6 +1690,88 @@ mod dispatch_tests {
         engine.shutdown().await;
     }
 
+    #[tokio::test]
+    async fn dispatch_headroom_and_root_only_report() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let engine = Engine::open(
+            dir.path(),
+            Arc::new(Pending),
+            Limits {
+                max_threads: 257,
+                ..Limits::default()
+            },
+        )?;
+        let (key, frozen) = request(None, 500);
+        assert_eq!(
+            engine
+                .dispatch_schedule(key, id(), frozen, "/workspace".into())
+                .await?,
+            DispatchState::Running
+        );
+        let task = engine.task_list().await.pop().unwrap();
+        let root = task.thread_id.unwrap();
+        let cell = engine.cell(&root).await?;
+        let t = engine.read(&root, true).await?;
+        let turn = t.turns.last().unwrap();
+        let config = turn.configuration.as_ref().unwrap();
+        let visible = |tools: Vec<Value>| {
+            tools
+                .iter()
+                .any(|d| d["function"]["name"] == "scheduled_task_report_run")
+        };
+        assert!(visible(
+            engine.authorized_tools(&cell, config, false, &t).await
+        ));
+        let mut child = t.clone();
+        child.parent_thread_id = Some(root.clone());
+        assert!(!visible(
+            engine.authorized_tools(&cell, config, true, &child).await
+        ));
+        let report = json!({"outcome":"progress","summary":"ok","next_state":{"cursor":1}});
+        let mut bad = report.clone();
+        bad["summary"] = json!("界".repeat(1366));
+        assert!(
+            engine
+                .report_scheduled_run(&cell, &turn.id, &bad)
+                .await
+                .is_err()
+        );
+        bad["summary"] = json!("ok");
+        bad["next_state"] = json!("x".repeat(16384));
+        assert!(
+            engine
+                .report_scheduled_run(&cell, &turn.id, &bad)
+                .await
+                .is_err()
+        );
+        engine
+            .report_scheduled_run(&cell, &turn.id, &report)
+            .await?;
+        assert!(
+            engine
+                .report_scheduled_run(&cell, &turn.id, &report)
+                .await
+                .is_err()
+        );
+        let (key, frozen) = request(None, 500);
+        assert_eq!(
+            engine
+                .dispatch_schedule(key, id(), frozen, "/workspace".into())
+                .await?,
+            DispatchState::Failed
+        );
+        assert!(engine.reserve_session_slot(true).await.is_err());
+        let normal = engine.create("/workspace".into()).await?;
+        let foreground = engine.cell(&normal.id).await?;
+        assert!(!visible(
+            engine
+                .authorized_tools(&foreground, config, true, &normal)
+                .await
+        ));
+        engine.shutdown().await;
+        Ok(())
+    }
+
     fn seed_admission(engine: &Engine, key: &DispatchKey, thread: Option<&str>) {
         engine
             .store
