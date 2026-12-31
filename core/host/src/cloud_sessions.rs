@@ -584,6 +584,7 @@ impl CloudSessions {
                     }),
                     logical_project_id: Some(logical.project_id),
                     worktree: None,
+                    worktree_removed: false,
                     projectless: false,
                     schedule_activation_suppressed: false,
                     workspace_available: None,

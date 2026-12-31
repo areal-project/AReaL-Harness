@@ -15,7 +15,7 @@ use std::{
     path::{Component, Path, PathBuf},
     process::Stdio,
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 use tokio::{
@@ -58,19 +58,13 @@ const SCOPE_FIELDS: &[&str] = &[
 
 #[derive(Default)]
 pub(super) struct WorkspaceOps {
-    busy_repos: RefCell<BTreeSet<PathBuf>>,
+    busy_repos: RefCell<BTreeMap<PathBuf, Weak<TreeClaim>>>,
     file_save_commit: Arc<Mutex<()>>,
 }
 
-struct BusyRepoGuard<'a> {
-    repos: &'a RefCell<BTreeSet<PathBuf>>,
-    path: PathBuf,
-}
-
-impl Drop for BusyRepoGuard<'_> {
-    fn drop(&mut self) {
-        self.repos.borrow_mut().remove(&self.path);
-    }
+pub(super) enum TreeClaim {
+    Exclusive,
+    Save,
 }
 
 struct TempFileGuard(Option<PathBuf>);
@@ -228,6 +222,32 @@ fn validate_request(request: &Value) -> Result<&str> {
 }
 
 impl WorkspaceOps {
+    pub(super) fn claim_tree(&self, path: &Path) -> Result<Arc<TreeClaim>> {
+        self.claim(path, TreeClaim::Exclusive)
+    }
+
+    fn claim(&self, path: &Path, mode: TreeClaim) -> Result<Arc<TreeClaim>> {
+        let key = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        let mut repos = self.busy_repos.borrow_mut();
+        repos.retain(|_, claim| claim.strong_count() != 0);
+        // 同一工作区内并发保存沿用 save_text 的版本复核，最后一个保存完成后才允许删除或 Git 写入。
+        if matches!(mode, TreeClaim::Save)
+            && let Some(active) = repos.get(&key).and_then(Weak::upgrade)
+            && matches!(*active, TreeClaim::Save)
+        {
+            return Ok(active);
+        }
+        ensure!(
+            !repos
+                .keys()
+                .any(|busy| busy.starts_with(&key) || key.starts_with(busy)),
+            "worktree busy"
+        );
+        let claim = Arc::new(mode);
+        repos.insert(key, Arc::downgrade(&claim));
+        Ok(claim)
+    }
+
     pub(super) async fn execute(
         &self,
         host: &Rc<Host>,
@@ -303,12 +323,16 @@ impl WorkspaceOps {
                 let text = required_str(request, "text")?.to_owned();
                 let rev = required_str(request, "revision")?.to_owned();
                 let ws = scope.workspace.clone();
+                let busy = self.claim(&ws, TreeClaim::Save)?;
                 let commit = self.file_save_commit.clone();
-                tokio::task::spawn_blocking(move || save_text(&ws, &rel, &text, &rev, &commit))
-                    .await?
+                tokio::task::spawn_blocking(move || {
+                    let _busy = busy;
+                    save_text(&ws, &rel, &text, &rev, &commit)
+                })
+                .await?
             }
             "status" => file_status(&scope.workspace).await,
-            "info" => workspace_info(&scope.workspace, &scope.home).await,
+            "info" => workspace_info(&scope.workspace, &host.home, &scope.home).await,
             "reviewCommits" => review_commits(&scope.workspace).await,
             "reviewBranches" => review_branches(&scope.workspace).await,
             "review" => {
@@ -317,8 +341,14 @@ impl WorkspaceOps {
                     .and_then(Value::as_str)
                     .unwrap_or("unstaged");
                 let reference = request.get("ref").and_then(Value::as_str);
-                let mut review =
-                    git_review(&scope.workspace, &scope.home, review_scope, reference).await?;
+                let mut review = git_review(
+                    &scope.workspace,
+                    &host.home,
+                    &scope.home,
+                    review_scope,
+                    reference,
+                )
+                .await?;
                 if request.get("summaryOnly").and_then(Value::as_bool) == Some(true) {
                     // token 和统计仍来自完整改动；后台摘要不通过 Host 帧传输 diff 或行级内容。
                     review["diff"] = json!("");
@@ -336,9 +366,9 @@ impl WorkspaceOps {
                 }
                 Ok(review)
             }
-            "gitState" => git_state(&scope.workspace, &scope.home).await,
+            "gitState" => git_state(&scope.workspace, &host.home, &scope.home).await,
             "gitStage" | "gitUnstage" | "gitCommit" | "gitPush" => {
-                self.git_change(&scope.workspace, &scope.home, request)
+                self.git_change(&scope.workspace, &host.home, &scope.home, request)
                     .await
             }
             "turnReview" => turn_review(host, &scope, request).await,
@@ -346,7 +376,13 @@ impl WorkspaceOps {
         }
     }
 
-    async fn git_change(&self, workspace: &Path, home: &Path, request: &Value) -> Result<Value> {
+    async fn git_change(
+        &self,
+        workspace: &Path,
+        root: &Path,
+        home: &Path,
+        request: &Value,
+    ) -> Result<Value> {
         let top_out = run_git(
             workspace,
             &["rev-parse", "--show-toplevel"],
@@ -359,15 +395,9 @@ impl WorkspaceOps {
             .await?
             .map_err(|e| cmd_err(format!("Git 仓库不可用：{e}")))?;
 
-        if !self.busy_repos.borrow_mut().insert(top.clone()) {
-            return Err(cmd_err("当前仓库正在执行 Git 操作，请稍后刷新"));
-        }
-        let _busy = BusyRepoGuard {
-            repos: &self.busy_repos,
-            path: top.clone(),
-        };
+        let _busy = self.claim_tree(&top)?;
 
-        let state = git_state(&top, home).await?;
+        let state = git_state(&top, root, home).await?;
         let expected_token = required_str(request, "token")?;
         if Some(expected_token) != state["token"].as_str() {
             return Err(cmd_err("Git 状态已变化，请刷新后重试"));
@@ -1384,7 +1414,7 @@ async fn rev_parse_head_optional(top: &Path) -> Result<String> {
     Err(cmd_err(out.stderr.trim().to_owned()))
 }
 
-fn worktree_metadata(top: &Path, home: &Path) -> Option<Value> {
+fn worktree_metadata(top: &Path, root: &Path, home: &Path) -> Option<Value> {
     let real_top = std::fs::canonicalize(top).ok()?;
     // 过渡：到 0.2.0 删；迁移前的 worktree 元数据由原目录读取。
     let metadata_path = home.join("worktrees").join(format!(
@@ -1396,7 +1426,7 @@ fn worktree_metadata(top: &Path, home: &Path) -> Option<Value> {
     {
         return Some(record);
     }
-    let ops = worktree_catalog::operations(home).ok()?;
+    let ops = worktree_catalog::operations(root, home).ok()?;
     for op in ops {
         if op["deleted"] == true {
             continue;
@@ -1489,7 +1519,7 @@ async fn file_status(workspace: &Path) -> Result<Value> {
     Ok(json!({ "available": true, "entries": entries }))
 }
 
-async fn workspace_info(workspace: &Path, home: &Path) -> Result<Value> {
+async fn workspace_info(workspace: &Path, root: &Path, home: &Path) -> Result<Value> {
     let directory = tokio::task::spawn_blocking({
         let ws = workspace.to_path_buf();
         move || std::fs::canonicalize(&ws)
@@ -1510,7 +1540,7 @@ async fn workspace_info(workspace: &Path, home: &Path) -> Result<Value> {
         return Err(cmd_err(top_res.stderr.trim().to_owned()));
     }
     let top = PathBuf::from(top_res.stdout.trim());
-    let record = worktree_metadata(&top, home);
+    let record = worktree_metadata(&top, root, home);
     let branch_raw = run_git(&top, &["branch", "--show-current"], GIT_TIMEOUT_READ).await?;
     let branch = branch_raw.trim();
     let branch = if branch.is_empty() {
@@ -1889,6 +1919,7 @@ fn is_transient_working_tree_diff_error(err: &anyhow::Error) -> bool {
 
 async fn git_review(
     workspace: &Path,
+    root: &Path,
     home: &Path,
     scope: &str,
     ref_opt: Option<&str>,
@@ -1917,7 +1948,7 @@ async fn git_review(
             "notice": "当前目录不是 Git 仓库；可切换到「本轮更改」查看 Agent 文件修改，或先初始化 Git 仓库。",
         }));
     };
-    let record = worktree_metadata(&top, home);
+    let record = worktree_metadata(&top, root, home);
     let head = rev_parse_head_optional(&top).await?;
     let status = run_git(&top, &["status", "--porcelain"], GIT_TIMEOUT_READ).await?;
     let branch_raw = run_git(&top, &["branch", "--show-current"], GIT_TIMEOUT_READ).await?;
@@ -2208,12 +2239,12 @@ async fn git_review(
     Ok(res)
 }
 
-async fn git_state(workspace: &Path, home: &Path) -> Result<Value> {
-    let staged = git_review(workspace, home, "staged", None).await?;
+async fn git_state(workspace: &Path, root: &Path, home: &Path) -> Result<Value> {
+    let staged = git_review(workspace, root, home, "staged", None).await?;
     if staged.get("git") == Some(&json!(false)) {
         return Err(cmd_err("当前目录不是 Git 仓库"));
     }
-    let unstaged = git_review(workspace, home, "unstaged", None).await?;
+    let unstaged = git_review(workspace, root, home, "unstaged", None).await?;
     if staged["head"] != unstaged["head"] || staged["branch"] != unstaged["branch"] {
         return Err(cmd_err("Git 状态已变化，请刷新后重试"));
     }
@@ -3471,6 +3502,49 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn subdirectory_save_and_worktree_root_exclude_each_other() {
+        Box::pin(tokio::task::LocalSet::new().run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let top = root.path().canonicalize().unwrap();
+            git_sync(&top, &["init", "-q"]);
+            let (host, source, alias, workspace) = test_host(&top);
+            let ops = &host.gateway.workbench.workspace_ops;
+            let (server, close_core) = start_mock_core(&host, &workspace, json!([])).await;
+            let file = workspace.join("file.txt");
+            std::fs::write(&file, "original").unwrap();
+            let save = json!({"projectId":alias,"threadId":"thread-1","operation":"save",
+                    "path":"file.txt","text":"changed","revision":sha256_hex(b"original")});
+            let save_file = || ops.execute(&host, &source, &save);
+            let root_guard = ops.claim_tree(&top).unwrap();
+            let error = save_file().await.unwrap_err();
+            assert_eq!(error.to_string(), "worktree busy");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+            drop(root_guard);
+            assert_eq!(save_file().await.unwrap()["saved"], true);
+
+            let link = top.join("alias");
+            std::os::unix::fs::symlink(&workspace, &link).unwrap();
+            let first = ops.claim(&link, TreeClaim::Save).unwrap();
+            let last = ops.claim(&workspace, TreeClaim::Save).unwrap();
+            drop(first);
+            assert!(ops.claim_tree(&workspace).is_err());
+            assert!(ops.claim_tree(&top).is_err());
+            let stage = json!({"operation":"gitStage","token":"stale"});
+            let error = ops
+                .git_change(&workspace, &host.home, &top, &stage)
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), "worktree busy");
+            assert!(ops.claim_tree(&top.join("project-other")).is_ok());
+            drop(last);
+            assert!(ops.claim_tree(&top).is_ok());
+            close_core();
+            server.abort();
+        }))
+        .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn workspace_file_ops_confine_symlinks_and_conditional_save() {
         tokio::task::LocalSet::new()
             .run_until(async {
@@ -4255,7 +4329,9 @@ mod tests {
         let non_git = temp.path().join("plain-dir");
         std::fs::create_dir_all(&non_git).unwrap();
         std::fs::write(non_git.join("notes.txt"), "hello\n").unwrap();
-        let r1 = git_review(&non_git, &home, "unstaged", None).await.unwrap();
+        let r1 = git_review(&non_git, &home, &home, "unstaged", None)
+            .await
+            .unwrap();
         assert_eq!(r1["git"], false);
         assert_eq!(r1["files"].as_array().unwrap().len(), 0);
         assert!(r1["notice"].as_str().is_some_and(|s| !s.is_empty()));
@@ -4271,18 +4347,20 @@ mod tests {
             .await
             .unwrap();
         std::fs::write(unborn.join("draft.txt"), "draft\n").unwrap();
-        let r5_branch = git_review(&unborn, &home, "branch", Some("main"))
+        let r5_branch = git_review(&unborn, &home, &home, "branch", Some("main"))
             .await
             .unwrap();
         assert_eq!(r5_branch["git"], true);
         assert_eq!(r5_branch["files"].as_array().unwrap().len(), 0);
         assert!(r5_branch["notice"].as_str().is_some_and(|s| !s.is_empty()));
-        let r5_commit = git_review(&unborn, &home, "commit", Some("HEAD"))
+        let r5_commit = git_review(&unborn, &home, &home, "commit", Some("HEAD"))
             .await
             .unwrap();
         assert_eq!(r5_commit["git"], true);
         assert_eq!(r5_commit["files"].as_array().unwrap().len(), 0);
-        let r5_unstaged = git_review(&unborn, &home, "unstaged", None).await.unwrap();
+        let r5_unstaged = git_review(&unborn, &home, &home, "unstaged", None)
+            .await
+            .unwrap();
         assert_eq!(r5_unstaged["files"].as_array().unwrap().len(), 1);
         assert_eq!(r5_unstaged["files"][0]["path"], "draft.txt");
 
@@ -4319,7 +4397,9 @@ mod tests {
         for i in 0..60 {
             std::fs::write(repo.join(format!("gen-{i:03}.txt")), format!("line {i}\n")).unwrap();
         }
-        let r2_r6 = git_review(&repo, &home, "unstaged", None).await.unwrap();
+        let r2_r6 = git_review(&repo, &home, &home, "unstaged", None)
+            .await
+            .unwrap();
         assert_eq!(r2_r6["git"], true);
         assert_eq!(r2_r6["files"].as_array().unwrap().len(), 60);
         assert!(
@@ -4335,7 +4415,9 @@ mod tests {
         let big_payload = large_chunk.repeat(36_000); // ~9.2 MiB
         std::fs::write(repo.join("zzz-large.txt"), &big_payload).unwrap();
         std::fs::write(repo.join("zzz-tail.txt"), "tail file\n").unwrap();
-        let r3 = git_review(&repo, &home, "unstaged", None).await.unwrap();
+        let r3 = git_review(&repo, &home, &home, "unstaged", None)
+            .await
+            .unwrap();
         assert_eq!(r3["truncated"], true);
         assert!(r3["notice"].as_str().is_some_and(|s| s.contains("8 MiB")));
         assert!(r3["diff"].as_str().unwrap().len() <= DIFF_LIMIT);

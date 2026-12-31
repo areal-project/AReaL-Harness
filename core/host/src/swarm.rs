@@ -235,10 +235,10 @@ impl Host {
         Ok(())
     }
     pub(super) fn swarm_protects(&self, request: &str) -> Result<bool> {
-        let Some(b) = self.enabled_swarm()? else {
-            return Ok(false);
-        };
-        Ok(b.store.0.query_row("SELECT EXISTS(SELECT 1 FROM swarm_members JOIN swarms USING(swarm_id) WHERE worktree_request_id=? AND status!='closed')",[request],|r|r.get(0))?)
+        // Existing owners remain authoritative even when Swarm negotiation
+        // is disabled on a later Host generation.
+        let db = crate::host_db::domain(&self.home.join("host"), "swarm")?;
+        Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM swarm_members JOIN swarms USING(swarm_id) WHERE worktree_request_id=? AND status!='closed')",[request],|r|r.get(0))?)
     }
 }
 pub(super) fn start(host: &Rc<Host>) {

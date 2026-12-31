@@ -181,10 +181,13 @@ pub(super) async fn resolve_project_scope(
                 }
             }
         }
-        let ops = worktree_catalog::operations(&home)?;
+        let ops = worktree_catalog::operations(&host.home, &home)?;
         if targets.is_empty()
             && let Some(req_id) = req_id
-            && let Some(op) = ops.iter().find(|op| op["requestId"] == req_id)
+            && let Some(op) = ops
+                .iter()
+                .find(|op| op["requestId"] == req_id && op["projectId"] == logical)
+                .or_else(|| ops.iter().find(|op| op["requestId"] == req_id))
         {
             if op["projectId"].as_str() != Some(logical.as_str()) {
                 return Err(crate::wire::error(

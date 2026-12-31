@@ -394,3 +394,57 @@ async fn deadline_failure_isolated_and_due_wake_waits_for_current_binding() -> R
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn worktree_spawn_pins_verified_coordinator_and_rejects_open_owner_delete() -> Result<()> {
+    let (_tmp, host, id) = fixture()?;
+    let bus = host.swarm_bus()?;
+    let workspace = host.slots.borrow()["project"]
+        .registration
+        .workspace
+        .clone();
+    let git = |args: &[&str]| -> Result<String> {
+        let output = std::process::Command::new("git")
+            .current_dir(&workspace)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()?;
+        ensure!(output.status.success(), "fixture git failed");
+        Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+    };
+    git(&["init", "-q"])?;
+    git(&["commit", "--allow-empty", "-qm", "coordinator"])?;
+    let expected = git(&["rev-parse", "HEAD"])?;
+    let checkout = bus.coordinator_checkout(&host, &id).await?;
+    git(&["commit", "--allow-empty", "-qm", "next"])?;
+    assert_eq!(
+        checkout,
+        json!({"mode":"worktree","sourceRoot":workspace.canonicalize()?,"ref":expected})
+    );
+    let creation = uid();
+    bus.store.0.execute(
+        "UPDATE swarm_members SET store_binding='stale',worktree_request_id=? WHERE swarm_id=?",
+        params![creation, id],
+    )?;
+    assert!(bus.coordinator_checkout(&host, &id).await.is_err());
+    let home = super::super::library_store::source_home(&host, "host")?;
+    let mut v = json!({"requestId":creation,"projectId":"project","state":"created","record":{"directory":workspace.join("tree"),"target":workspace,"base":expected,"branch":"wt-111111111111"}});
+    super::super::worktree_catalog::persist(&host.home, &home, &mut v)?;
+    host.gateway.enable_swarm.set(false);
+    for automatic in [true, false] {
+        let result=super::super::worktree_catalog::command(&host,"host",json!({"operation":"worktreeDelete","projectId":"project","requestId":uid(),"worktreeRequestId":creation,"automatic":automatic})).await;
+        assert!(result.unwrap_err().to_string().contains("open Swarm"));
+    }
+    assert_eq!(
+        super::super::worktree_catalog::record(&host.home, &home, &creation, "project")?,
+        v
+    );
+    Ok(())
+}

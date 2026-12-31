@@ -148,6 +148,16 @@ impl ReadModels {
                     );
                     json!("error")
                 });
+            let revision = if source
+                .bindings
+                .iter()
+                .any(|b| b.logical_project_id.is_some())
+            {
+                crate::host_db::open(&host.home.join("host"))?.query_row("SELECT coalesce(sum(revision),0) FROM worktree_requests WHERE source_scope_key=?",
+                    [source.core_home.canonicalize().unwrap_or_else(|_|source.core_home.clone()).to_string_lossy().as_ref()],|r|r.get::<_,i64>(0))?
+            } else {
+                0
+            };
             let providers = host
                 .gateway
                 .workbench
@@ -157,7 +167,7 @@ impl ReadModels {
                 "providers":providers,
                 "library":library,
                 "projects":projects,
-                "worktrees":worktrees
+                "worktrees":[worktrees,revision]
             }));
             provider_revisions.insert(&source.source_id, providers);
         }
@@ -262,7 +272,7 @@ impl ReadModels {
         Ok(view)
     }
 
-    async fn hydrate(&self, host: &Host) -> Result<()> {
+    async fn hydrate(&self, host: &Rc<Host>) -> Result<()> {
         let before = serde_json::to_value(host.status_snapshot().projects)?;
         let status = host.status().await;
         if before != serde_json::to_value(&status.projects)? {
@@ -349,7 +359,7 @@ impl ReadModels {
             {
                 continue;
             }
-            if let Some(alias) = project.alias
+            if let Some(alias) = &project.alias
                 && host.gateway.workbench.backend_has_source(&alias.source_id)
                 && super::library_service::record_summaries(
                     host,
@@ -360,6 +370,18 @@ impl ReadModels {
                 .is_err()
             {
                 continue;
+            }
+            if project.logical_project_id.is_some()
+                && !online.summaries.is_empty()
+                && online
+                    .summaries
+                    .iter()
+                    .all(|s| s["desktop"]["archived"] == true)
+                && let Some(alias) = &project.alias
+            {
+                host.gateway
+                    .workbench
+                    .schedule_worktree_cleanup(host, &alias.source_id);
             }
             self.online.borrow_mut().insert(id, online);
             *self.cached.borrow_mut() = None;
@@ -593,6 +615,7 @@ async fn surface_view(host: &Host, p: &ScopedSurfacePrincipal) -> Result<ShellVi
                 alias: None,
                 logical_project_id: None,
                 worktree: None,
+                worktree_removed: false,
                 projectless: false,
                 workspace: Default::default(),
                 workspace_available: None,
@@ -806,6 +829,78 @@ fn restrict(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn removed_worktree_stays_archived_after_online_observation() -> Result<()> {
+        use super::super::{Slot, worktree_catalog};
+        use areal_local_service::storage;
+
+        let root = tempfile::tempdir()?;
+        let host = super::super::schedules::tests::fixture(root.path());
+        let home = host.home.join("workbench/native");
+        storage::private_dir(&home)?;
+        storage::write(
+            &host.home.join("host/identity.json"),
+            &host.identity.host_id,
+        )?;
+        let source = host.slots.borrow()["project"].registration.clone();
+        let mut tree = source.clone();
+        tree.project_id = "tree".into();
+        tree.workspace = host.home.join("checkout");
+        tree.data_dir = host.home.join("tree-data");
+        storage::private_dir(&tree.workspace)?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let thread = uuid::Uuid::new_v4().to_string();
+        storage::write(
+            &home.join("projects.json"),
+            &json!([
+                {"id":"project","root":source.workspace},
+                {"id":"tree","root":tree.workspace,"logicalProjectId":"project","worktreeRequestId":id}
+            ]),
+        )?;
+        let mut operation = json!({"requestId":id,"projectId":"project","executionProjectId":"tree",
+            "threadId":thread,"state":"ready","record":{"directory":tree.workspace,
+            "target":source.workspace,"branch":"feature","base":"main"}});
+        worktree_catalog::persist(&host.home, &home, &mut operation)?;
+        host.slots
+            .borrow_mut()
+            .insert("tree".into(), Slot::imported(tree));
+        let models = &host.read_models;
+        models.online.borrow_mut().insert(
+            "tree".into(),
+            Online {
+                epoch: models.epoch.get(),
+                revision: ("core".into(), "generation".into(), 1),
+                summaries: vec![
+                    json!({"id":thread,"desktop":{"archived":false},"status":{"type":"active"}}),
+                ],
+                attention: None,
+            },
+        );
+        let summary = |view: ShellView| {
+            let project = view
+                .projects
+                .into_iter()
+                .find(|p| p.project_id == "tree")
+                .unwrap();
+            assert!(project.worktree.is_some());
+            let shell::Summaries::Cached { mut items } = project.summaries else {
+                panic!("expected the retained online observation");
+            };
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].id, thread);
+            items.remove(0)
+        };
+        let before = summary(models.shell(&host).await?);
+        assert!(!before.desktop.archived);
+        assert_eq!(before.activity.as_deref(), Some("working"));
+        operation["deleted"] = json!(true);
+        worktree_catalog::persist(&host.home, &home, &mut operation)?;
+        let after = summary(models.shell(&host).await?);
+        assert!(after.desktop.archived);
+        assert_eq!(after.activity, None);
+        Ok(())
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn new_subscription_reads_threads_created_on_another_core_connection() {
@@ -1047,6 +1142,7 @@ mod tests {
         let sources: Vec<_> = [("selected", source), ("other", other)]
             .into_iter()
             .map(|(id, home)| shell::NavigationSource {
+                host_home: None,
                 source_id: id.into(),
                 core_home: home,
                 conflicting_aliases: Default::default(),

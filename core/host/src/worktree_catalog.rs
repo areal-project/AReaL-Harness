@@ -3,6 +3,12 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};
 
+#[path = "worktree_catalog/db.rs"]
+mod db;
+#[path = "worktree_catalog/lifecycle.rs"]
+pub(super) mod lifecycle;
+pub(super) use db::{operations, persist, record};
+
 /// 直接读取既有项目登记，不维护第二份逻辑项目/执行项目映射。
 pub(super) fn saved_projects(home: &Path) -> Result<Vec<Value>> {
     Ok(load_projects(home)?.rows)
@@ -84,8 +90,14 @@ pub(super) fn owners(home: &Path, logical_id: &str) -> Result<Vec<Value>> {
 }
 
 /// 只读旧生命周期记录，UNKNOWN 不触发重放。
-pub(super) fn operations(home: &Path) -> Result<Vec<Value>> {
+fn file_operations(home: &Path, known: &BTreeSet<String>) -> Result<Vec<Value>> {
     let directory = home.join("worktree-requests");
+    if directory.try_exists()? {
+        ensure!(
+            directory.symlink_metadata()?.is_dir(),
+            "unsafe worktree catalog"
+        );
+    }
     let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -98,7 +110,7 @@ pub(super) fn operations(home: &Path) -> Result<Vec<Value>> {
         let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".json")) else {
             continue;
         };
-        if uuid::Uuid::parse_str(id).is_err() {
+        if known.contains(id) || uuid::Uuid::parse_str(id).is_err() {
             continue;
         }
         let bytes = storage::read_bytes(&entry.path())?.context("worktree record disappeared")?;
@@ -474,7 +486,7 @@ pub(super) async fn thread_project(
             matches.insert(alias.to_owned());
         }
     }
-    for record in operations(&home)? {
+    for record in operations(&host.home, &home)? {
         if record["projectId"] == logical
             && record["threadId"] == thread
             && let Some(alias) = record["executionProjectId"].as_str()
@@ -520,45 +532,12 @@ async fn request(host: &Rc<Host>, id: &str, method: &str, params: Value) -> Resu
         .remote_request(host, id, (&scope.0, &scope.1, &scope.2), method, params)
         .await
 }
-fn persist(home: &Path, value: &mut Value) -> Result<()> {
-    let id = uuid::Uuid::parse_str(required(value, "requestId")?)?.to_string();
-    let directory = home.join("worktree-requests");
-    storage::private_dir(&directory)?;
-    let path = directory.join(format!("{id}.json"));
-    let current = storage::read_bytes(&path)?
-        .map(|bytes| serde_json::from_slice::<Value>(&bytes))
-        .transpose()?;
-    let expected = value["recordRevision"].as_u64().unwrap_or(0);
-    let actual = current
-        .as_ref()
-        .and_then(|row| row["recordRevision"].as_u64())
-        .unwrap_or(0);
-    ensure!(
-        expected == actual,
-        "WORKTREE_RECORD_CONFLICT: original lifecycle changed; observe the original request"
-    );
-    value["recordRevision"] = json!(
-        expected
-            .checked_add(1)
-            .context("worktree record revision exhausted")?
-    );
-    storage::write_bytes(&path, &serde_json::to_vec(value)?)
-}
-
 fn persist_and_notify(host: &Host, home: &Path, value: &mut Value) -> Result<()> {
-    persist(home, value)?;
+    persist(&host.home, home, value)?;
     host.changed();
     Ok(())
 }
 
-fn record(home: &Path, id: &str, logical: &str) -> Result<Value> {
-    let id = uuid::Uuid::parse_str(id)?.to_string();
-    let path = home.join("worktree-requests").join(format!("{id}.json"));
-    let value: Value =
-        serde_json::from_slice(&storage::read_bytes(&path)?.context("RESOURCE_UNAVAILABLE")?)?;
-    ensure!(value["projectId"] == logical, "FORBIDDEN");
-    Ok(value)
-}
 fn event(value: &mut Value, state: &str) {
     value["state"] = json!(state);
     if !value["events"].is_array() {
@@ -648,7 +627,7 @@ async fn cancel_setup(
         })
         .await
         .context("SUBMISSION_UNKNOWN")??;
-        value = record(home, &creation, &logical)?;
+        value = record(&host.home, home, &creation, &logical)?;
         if value["state"] == "cancelled" {
             return Ok(value);
         }
@@ -678,7 +657,7 @@ async fn cancel_setup(
             && observed["process"]["cleanupConfirmed"] == true,
         "SUBMISSION_UNKNOWN"
     );
-    value = record(home, &creation, &logical)?;
+    value = record(&host.home, home, &creation, &logical)?;
     ensure!(
         value["intent"] == "cancel"
             && value["setup"]["processId"] == process
@@ -702,6 +681,34 @@ fn open_record(value: &mut Value, execution: &str) {
     value["sourceRoot"] = value["record"]["target"].clone();
 }
 
+// Engine journals live in the logical project's data directory. Give each
+// source its own Engine identity while retaining the external ID on V1.
+fn checkout_result(mut observed: Value, mut info: Value, id: &str, logical: &str) -> Result<Value> {
+    ensure!(
+        observed["requestId"] == info["engineId"] && observed["projectId"] == logical,
+        "INVALID_RESPONSE"
+    );
+    observed["requestId"] = json!(id);
+    if observed["record"].is_object() {
+        observed["record"]["requestId"] = json!(id);
+    }
+    for (i, event) in observed["events"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        event["id"] = json!(format!("{id}:{i}"));
+    }
+    for name in ["baseRef", "copiedFiles", "skippedFiles"] {
+        if let Some(item) = observed.as_object_mut().unwrap().remove(name) {
+            info[name] = item;
+        }
+    }
+    observed["engineReceipt"] = info;
+    Ok(observed)
+}
+
 pub(super) async fn read(host: &Rc<Host>, source: &str, mut params: Value) -> Result<Value> {
     if let Some(object) = params.as_object_mut() {
         object.remove("sourceId");
@@ -718,7 +725,7 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, mut params: Value) -> Re
                 let id=row["id"].as_str().unwrap(); let mut project=json!({"id":id,"root":row["root"],"name":library["projects"][id].get("name").cloned().unwrap_or_else(||json!(Path::new(row["root"].as_str().unwrap()).file_name().unwrap_or_default().to_string_lossy()))});
                 project.as_object_mut().unwrap().extend(environment_store(&library,id).as_object().unwrap().clone()); project
             }).collect();
-            let worktrees: Vec<_> = operations(&home)?
+            let worktrees: Vec<_> = operations(&host.home, &home)?
                 .into_iter()
                 .filter(|row| row.get("record").is_some() && isolation.allows(row))
                 .map(|mut row| {
@@ -736,15 +743,10 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, mut params: Value) -> Re
             let logical = required(&params, "projectId")?;
             isolation.check(logical)?;
             let id = required(&params, "requestId")?;
-            let canonical = uuid::Uuid::parse_str(id)?.to_string();
-            if !home
-                .join("worktree-requests")
-                .join(format!("{canonical}.json"))
-                .try_exists()?
-            {
+            let Some(mut value) = db::lookup(&host.home, &home, id, logical)? else {
+                ensure!(!db::request_exists(&host.home, &home, id)?, "FORBIDDEN");
                 return Ok(json!({"state":"missing"}));
-            }
-            let mut value = record(&home, id, logical)?;
+            };
             ensure!(isolation.allows(&value), "RESOURCE_UNAVAILABLE");
             if params["snapshotOnly"] == true {
                 return Ok(value);
@@ -766,49 +768,38 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, mut params: Value) -> Re
                 )
                 .await?;
             }
+            if matches!(
+                value["deletion"]["status"].as_str(),
+                Some("running" | "unknown")
+            ) {
+                let _ = lifecycle::reconcile(host, &home, &mut value).await;
+                return Ok(value);
+            }
             let git_unknown = matches!(value["state"].as_str(), Some("creating" | "unknown"))
                 && value.get("bindingParams").is_none()
                 && value.get("setup").is_none();
-            if git_unknown
-                || matches!(
-                    value["deletion"]["status"].as_str(),
-                    Some("running" | "unknown")
-                )
-            {
+            if git_unknown {
                 let source_project = project(host, source, logical)?;
+                let mut info = db::evidence(&host.home, &home, &value)?;
+                if info["engineId"].is_null() {
+                    info["engineId"] = json!(id);
+                }
                 if let Ok(observed) = request(
                     host,
                     &source_project.project_id,
                     "areal/worktree/read",
-                    json!({"operation":"worktreeRead","requestId":id}),
+                    json!({"operation":"worktreeRead","requestId":info["engineId"]}),
                 )
                 .await
-                    && ((git_unknown && observed["state"] == "created")
-                        || observed["deleted"] == true)
+                    && matches!(observed["state"].as_str(), Some("created" | "failed"))
                 {
-                    for key in [
-                        "state",
-                        "record",
-                        "message",
-                        "events",
-                        "deleted",
-                        "deletedAt",
-                    ] {
+                    let observed = checkout_result(observed, info, id, logical)?;
+                    for key in ["state", "record", "message", "events", "engineReceipt"] {
                         if let Some(field) = observed.get(key) {
                             value[key] = field.clone();
                         }
                     }
-                    if let Some(fields) = observed["deletion"].as_object() {
-                        if !value["deletion"].is_object() {
-                            value["deletion"] = json!({});
-                        }
-                        value["deletion"]
-                            .as_object_mut()
-                            .unwrap()
-                            .extend(fields.clone());
-                    }
                     persist_and_notify(host, &home, &mut value)?;
-                    host.changed();
                 }
             }
             Ok(value)
@@ -852,7 +843,7 @@ pub(super) fn validate_admission(host: &Host, source: &str, params: &Value) -> R
     let home = super::library_store::source_home(host, source)?;
     let creation =
         required(params, "worktreeRequestId").or_else(|_| required(params, "requestId"))?;
-    let value = record(&home, creation, required(params, "projectId")?)?;
+    let value = record(&host.home, &home, creation, required(params, "projectId")?)?;
     if value["state"] == "ready" {
         return Ok(());
     }
@@ -870,7 +861,13 @@ pub(super) fn validate_admission(host: &Host, source: &str, params: &Value) -> R
     Ok(())
 }
 
-pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) -> Result<Value> {
+pub(super) async fn command(host: &Rc<Host>, source: &str, params: Value) -> Result<Value> {
+    // Keep the multi-stage stop and checkout state out of every gateway
+    // request's stack frame, including ordinary thread creation.
+    Box::pin(run_command(host, source, params)).await
+}
+
+async fn run_command(host: &Rc<Host>, source: &str, mut params: Value) -> Result<Value> {
     host.admission()?;
     let home = super::library_store::source_home(host, source)?;
     let operation = required(&params, "operation")?.to_owned();
@@ -891,7 +888,7 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
     let source_project = isolation.resolve(host, source, &alias)?;
     let id = uuid::Uuid::parse_str(required(&params, "requestId")?)?.to_string();
     let existing = |creation: &str| -> Result<Value> {
-        let value = record(&home, creation, &alias)?;
+        let value = record(&host.home, &home, creation, &alias)?;
         ensure!(isolation.allows(&value), "RESOURCE_UNAVAILABLE");
         Ok(value)
     };
@@ -909,11 +906,7 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
             {
                 parameters["ref"] = value.clone();
             }
-            if home
-                .join("worktree-requests")
-                .join(format!("{id}.json"))
-                .try_exists()?
-            {
+            if db::lookup(&host.home, &home, &id, &alias)?.is_some() {
                 let original = existing(&id)?;
                 ensure!(original["parameters"] == parameters, "COMMAND_CONFLICT");
                 return Ok(original);
@@ -968,25 +961,30 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
                 )));
             }
             params.as_object_mut().unwrap().remove("sourceId");
-            let mut value = request(
+            let engine_id = uuid::Uuid::new_v4().to_string();
+            let info = json!({"engineId":engine_id,"managed":params["branch"].is_null()});
+            let mut value = json!({"requestId":id,"projectId":alias,"kind":"checkout","state":"creating","parameters":parameters,"events":[],"engineReceipt":info});
+            if let Some(environment) = selected_environment {
+                value["environment"] = environment;
+                value["environmentRevision"] = json!(environment_revision);
+            }
+            persist_and_notify(host, &home, &mut value)?;
+            params["requestId"] = json!(engine_id);
+            let observed = request(
                 host,
                 &source_project.project_id,
                 "areal/worktree/command",
                 params,
             )
             .await?;
-            ensure!(
-                value["requestId"] == id && value["projectId"] == alias,
-                "INVALID_RESPONSE"
-            );
-            value["parameters"] = parameters;
-            if let Some(environment) = selected_environment {
-                value["environment"] = environment;
-                value["environmentRevision"] = json!(environment_revision);
-            }
+            let mut observed = checkout_result(observed, info, &id, &alias)?;
+            observed.as_object_mut().unwrap().remove("parameters");
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(observed.as_object().unwrap().clone());
             initial_checkout(&mut value);
             persist_and_notify(host, &home, &mut value)?;
-            host.changed();
             Ok(value)
         }
         "worktreeCancel" => {
@@ -1033,6 +1031,7 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
         }
 
         "worktreeDelete" => {
+            const UNCONFIRMED_DELETION: &str = "SUBMISSION_UNKNOWN";
             let creation = required(&params, "worktreeRequestId")?.to_owned();
             let mut value = existing(&creation)?;
             if value["deleted"] == true {
@@ -1048,11 +1047,47 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
             {
                 return Ok(value);
             }
+            ensure!(
+                !host.swarm_protects(&creation)?,
+                "worktree belongs to an open Swarm"
+            );
+            ensure!(
+                !setup_unsettled(&value)
+                    && !matches!(
+                        value["cleanup"]["status"].as_str(),
+                        Some("running" | "unknown")
+                    ),
+                "worktree process unconfirmed"
+            );
+            let path = Path::new(required(&value["record"], "directory")?).to_owned();
+            let _tree = host.gateway.workbench.workspace_ops.claim_tree(&path)?;
+            if let Some(execution) = value["executionProjectId"].as_str() {
+                let execution = project(host, source, execution)?;
+                // Establish the management connection before closing admission.
+                request(
+                    host,
+                    &execution.project_id,
+                    "areal/server/status",
+                    json!({}),
+                )
+                .await?;
+            }
+            ensure!(
+                !host.swarm_protects(&creation)?,
+                "worktree belongs to an open Swarm"
+            );
+            let mut info = db::evidence(&host.home, &home, &value)?;
+            let engine_id = info["engineId"].as_str().unwrap_or(&creation).to_owned();
             value["deletion"] = json!({"requestId":id,"status":"running","blockers":[],"stopRequestId":stable_id(&format!("{id}:stop"))});
             persist_and_notify(host, &home, &mut value)?;
             let mut dispatched = false;
             let outcome = async {
-                request(host,&source_project.project_id,"areal/worktree/read",json!({"operation":"worktreeInspect","requestId":creation,"legacyOperation":value,"allowDirty":true})).await?;
+                let observed=request(host,&source_project.project_id,"areal/worktree/read",json!({"operation":"worktreeInspect","requestId":engine_id,"legacyOperation":value,"allowDirty":false})).await?;
+                ensure!(observed["record"]["directory"]==value["record"]["directory"] && observed["record"]["branch"]==value["record"]["branch"],"worktree identity changed");
+                info["deleteHead"]=observed["deleteHead"].clone();
+                value["record"]["gitDir"]=observed["record"]["gitDir"].clone();
+                value["engineReceipt"]=info.clone();
+                persist_and_notify(host,&home,&mut value)?;
                 if let Some(execution_alias) = value["executionProjectId"].as_str().map(str::to_owned) {
                     let execution = project(host, source, &execution_alias)?;
                     let status = request(
@@ -1185,6 +1220,13 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
                         "worktree Core stop remains unconfirmed"
                     );
                 }
+                ensure!(!host.swarm_protects(&creation)?,"worktree belongs to an open Swarm");
+                lifecycle::stopped(host,&value)?;
+                info["removing"]=json!(id);
+                value["engineReceipt"]=info.clone();
+                persist_and_notify(host,&home,&mut value)?;
+                params.as_object_mut().unwrap().remove("sourceId");
+                params["worktreeRequestId"]=json!(engine_id);
                 params["legacyOperation"] = value.clone();
                 dispatched = true;
                 let observed = request(
@@ -1194,6 +1236,12 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
                     params,
                 )
                 .await?;
+                ensure!(
+                    observed["deleted"] == true
+                        && observed["deletion"]["requestId"] == id
+                        && observed["deletion"]["status"] == "succeeded",
+                    UNCONFIRMED_DELETION
+                );
                 dispatched = false;
                 for key in ["deleted", "deletedAt"] {
                     if let Some(field) = observed.get(key) {
@@ -1206,6 +1254,7 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
                         .unwrap()
                         .extend(deletion.clone());
                 }
+                if value["deletion"]["result"].is_object(){value["deletion"]["result"]["creationId"]=json!(creation);}
                 Ok::<(), anyhow::Error>(())
             }
             .await;
@@ -1215,12 +1264,14 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
                     || value["deletion"]["stopReceipt"]
                         .get("phase")
                         .is_some_and(|state| state != "completed")
-                    || error.to_string().contains("SUBMISSION_UNKNOWN");
+                    || error.to_string().contains(UNCONFIRMED_DELETION);
                 value["deletion"]["status"] = json!(if uncertain { "unknown" } else { "blocked" });
                 value["deletion"]["blockers"] = json!([error.to_string()]);
             }
             persist_and_notify(host, &home, &mut value)?;
-            host.changed();
+            if value["deleted"] == true {
+                let _ = lifecycle::finish_branch(&host.home, &home, &value).await;
+            }
             Ok(value)
         }
         "worktreeAction" => {
@@ -1672,6 +1723,20 @@ async fn register_target(
         required(&value["record"], "cwd").or_else(|_| required(&value["record"], "directory"))?,
     )
     .canonicalize()?;
+    let _tree = host.gateway.workbench.workspace_ops.claim_tree(
+        value["record"]["directory"]
+            .as_str()
+            .map(Path::new)
+            .unwrap_or(&root),
+    )?;
+    ensure!(
+        value["deleted"] != true
+            && !matches!(
+                value["deletion"]["status"].as_str(),
+                Some("running" | "unknown")
+            ),
+        "worktree unavailable"
+    );
     let execution_alias = storage::digest(root.to_string_lossy().as_bytes())[..24].to_owned();
     let execution_id = if source == "host" {
         stable_id(&format!("host:{execution_alias}"))
@@ -1987,11 +2052,8 @@ pub(super) async fn prepare_thread_target(
     let home = super::library_store::source_home(host, source)?;
     let id = uuid::Uuid::parse_str(required(&input, "requestId")?)?.to_string();
     let signature = thread_signature(&input);
-    if !home
-        .join("worktree-requests")
-        .join(format!("{id}.json"))
-        .try_exists()?
-    {
+    let prior = db::lookup(&host.home, &home, &id, logical)?;
+    if prior.is_none() {
         let registration = project(host, source, logical)?;
         super::session_commands::ensure_project(host, &registration.project_id).await?;
         host.schedules
@@ -1999,8 +2061,8 @@ pub(super) async fn prepare_thread_target(
             .refresh_gui(host, &registration.project_id)
             .await?;
     }
-    let mut value = match record(&home, &id, logical) {
-        Ok(value) => {
+    let mut value = match prior {
+        Some(value) => {
             ensure!(isolation.allows(&value), "RESOURCE_UNAVAILABLE");
             ensure!(
                 value["kind"] == "thread" && value["parameters"] == signature,
@@ -2015,11 +2077,7 @@ pub(super) async fn prepare_thread_target(
             );
             value
         }
-        Err(error) => {
-            let file = home.join("worktree-requests").join(format!("{id}.json"));
-            if file.try_exists()? {
-                return Err(error);
-            }
+        None => {
             if input["worktree"]["mode"] == "worktree" {
                 if input.get("firstMessage").is_some()
                     && let Some(env_id) = input["worktree"]["environmentId"]
@@ -2058,7 +2116,7 @@ pub(super) async fn prepare_thread_target(
     if matches!(value["state"].as_str(), Some("binding" | "settingUp")) {
         let observed = read_thread_target(host, source, logical, input.clone()).await?;
         ensure!(observed["state"] == "ready", "SUBMISSION_UNKNOWN");
-        value = record(&home, &id, logical)?;
+        value = record(&host.home, &home, &id, logical)?;
     }
     if value["state"] == "ready" {
         let alias = required(&value, "executionProjectId")?;
@@ -2123,7 +2181,7 @@ pub(super) async fn bind_thread_target_with_lease(
     let isolation = Isolation::load(host, source)?;
     isolation.check(logical)?;
     let home = super::library_store::source_home(host, source)?;
-    let mut value = record(&home, id, logical)?;
+    let mut value = record(&host.home, &home, id, logical)?;
     ensure!(isolation.allows(&value), "RESOURCE_UNAVAILABLE");
     if value["state"] == "ready" {
         return Ok(json!({"threadId":value["threadId"],"requestId":id}));
@@ -2338,7 +2396,7 @@ pub(super) async fn read_thread_target(
     isolation.check(logical)?;
     let home = super::library_store::source_home(host, source)?;
     let id = uuid::Uuid::parse_str(required(&input, "requestId")?)?.to_string();
-    let mut value = match record(&home, &id, logical) {
+    let mut value = match record(&host.home, &home, &id, logical) {
         Ok(value) => value,
         Err(_) => return Ok(json!({"state":"unknown"})),
     };
@@ -2350,7 +2408,7 @@ pub(super) async fn read_thread_target(
         && let Some(params) = value.get("bindingParams").cloned()
     {
         let _ = bind_thread_target(host, source, logical, &id, params).await;
-        value = record(&home, &id, logical)?;
+        value = record(&host.home, &home, &id, logical)?;
     }
     Ok(
         if value["state"] == "ready"
@@ -2390,7 +2448,7 @@ pub(super) async fn auto_cleanup(host: &Rc<Host>, source: &str) -> Result<()> {
         return Ok(());
     }
     let isolation = Isolation::load(host, source)?;
-    let mut retained: Vec<_> = operations(&home)?
+    let mut retained: Vec<_> = operations(&host.home, &home)?
         .into_iter()
         .filter(|value| isolation.allows(value))
         .filter(|value| value.get("record").is_some() && value["deleted"] != true)
@@ -2406,7 +2464,10 @@ pub(super) async fn auto_cleanup(host: &Rc<Host>, source: &str) -> Result<()> {
         let logical = required(&value, "projectId")?;
         if host.swarm_protects(required(&value, "requestId")?)?
             || library["projects"][logical]["pinned"] == true
-            || value.get("deletion").is_some()
+            || matches!(
+                value["deletion"]["status"].as_str(),
+                Some("running" | "unknown" | "succeeded")
+            )
             || !matches!(
                 value["state"].as_str(),
                 Some("ready" | "created" | "cancelled" | "failed")
@@ -2484,7 +2545,8 @@ pub(super) async fn register_test_worktree(
     };
     let (digest, _) = host.accepted(&input.request_id, "project.ensure", &input, &project)?;
     host.finish_mutation(&input.request_id, &digest, Ok(json!({})))?;
-    let mut value = json!({"requestId":id,"record":{"directory":root}});
+    let mut value =
+        json!({"requestId":id,"projectId":logical,"state":"created","record":{"directory":root}});
     let err = register_target(host, source, logical, &home, &mut value, &id)
         .await
         .unwrap_err();
@@ -2626,13 +2688,16 @@ mod tests {
                 "generation"
             );
             let mut value = json!({"kind":"thread","requestId":request,"projectId":"logical","parameters":{},"state":"ready","deletion":{"requestId":request,"status":if state=="completed"{"succeeded"}else{"unknown"},"stopRequestId":request,"stopReceipt":receipt}});
-            persist(home.path(), &mut value).unwrap();
-            let path = home
-                .path()
-                .join("worktree-requests")
-                .join(format!("{request}.json"));
+            persist(home.path(), home.path(), &mut value).unwrap();
+            let path = home.path().join("decoder-input.json");
+            storage::write(
+                &path,
+                &record(home.path(), home.path(), request, "logical").unwrap(),
+            )
+            .unwrap();
             assert_eq!(
-                record(home.path(), request, "logical").unwrap()["deletion"]["stopReceipt"]["phase"],
+                record(home.path(), home.path(), request, "logical").unwrap()["deletion"]["stopReceipt"]
+                    ["phase"],
                 phase
             );
             // Rust 分片单独运行，用包的源码导出读取同一解码器。
@@ -2867,13 +2932,13 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let id = uuid::Uuid::new_v4().to_string();
         let mut current = json!({"kind":"checkout","requestId":id,"projectId":"p","parameters":{},"state":"created","events":[]});
-        persist(home.path(), &mut current).unwrap();
+        persist(home.path(), home.path(), &mut current).unwrap();
         let mut stale = current.clone();
         current["intent"] = json!("cancel");
-        persist(home.path(), &mut current).unwrap();
+        persist(home.path(), home.path(), &mut current).unwrap();
         stale["state"] = json!("ready");
-        assert!(persist(home.path(), &mut stale).is_err());
-        let observed = record(home.path(), &id, "p").unwrap();
+        assert!(persist(home.path(), home.path(), &mut stale).is_err());
+        let observed = record(home.path(), home.path(), &id, "p").unwrap();
         assert_eq!(observed["intent"], "cancel");
         assert_eq!(observed["state"], "created");
         assert_eq!(observed["recordRevision"], 2);
@@ -3006,15 +3071,14 @@ mod tests {
             "events": [],
             "createdAt": timestamp()
         });
-        persist(home, &mut record).unwrap();
-        let persisted_bytes =
-            std::fs::read(home.join("worktree-requests").join(format!("{id}.json"))).unwrap();
+        persist(home, home, &mut record).unwrap();
+        let persisted_bytes = serde_json::to_vec(&operations(home, home).unwrap()[0]).unwrap();
         assert!(
             persisted_bytes.len() < 4096,
             "persisted catalog record must stay compact (got {} bytes)",
             persisted_bytes.len()
         );
-        let rows = operations(home).unwrap();
+        let rows = operations(home, home).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["requestId"], id);
     }
