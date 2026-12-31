@@ -22,7 +22,7 @@ function assertNoInternalIdOrNoiseLeak(texts: string[], context: string) {
 }
 
 for (const colorScheme of ["light", "dark"] as const) {
-    test("Swarm inspector, wide patch and 34pt summary · " + colorScheme, async () => {
+    test("Swarm inspector, AGY members roster, wide patch and single collapsed pill · " + colorScheme, async () => {
         const app = await open("./SwarmApp.tsx", { width: 1440, height: 900, colorScheme });
         const path = ".nsh/visual/swarm-" + colorScheme;
         await app.waitFor("id:workbench.toggle");
@@ -54,22 +54,38 @@ for (const colorScheme of ["light", "dark"] as const) {
         const memberTexts = app.texts("id:swarm.sidecar");
         assertNoInternalIdOrNoiseLeak(memberTexts, `swarm-${colorScheme}-members`);
         expect(memberTexts.some((t) => t.includes("gpt-6.1-terra"))).toBe(true);
+        // 1A invariants: structured "+ Add member" button, calm clickable rows (>= 44pt), zero flat action links.
+        expect(Math.max(0, ...(app.viewStyle("id:swarm.addMember")?.borderWidths ?? [])) > 0).toBe(true);
+        expect(app.layout("id:swarm.member.row.coordinator")!.height >= 44).toBe(true);
+        expect(app.layout("id:swarm.member.row.reader")!.height >= 44).toBe(true);
+        const membersPanelTexts = app.texts("id:swarm.members");
+        for (const flatAction of ["Open chat", "Changes", "Wake", "Interrupt", "Set model", "Retire"]) {
+            expect(membersPanelTexts).not.toContain(flatAction);
+        }
         // Coordinator role === memberId must render "coordinator" exactly once (no stacked or "· coordinator" duplicate).
         const coordCardText = app.texts("id:swarm.member.coordinator").join(" ");
         expect((coordCardText.match(/coordinator/gi) ?? []).length).toBe(1);
-        // Reader retains distinct role and effective -> desired model override.
+        expect(coordCardText).toContain("Working");
+        // Reader retains distinct role, natural status, and effective -> desired model override.
         const readerCardText = app.texts("id:swarm.member.reader").join(" ");
         expect(readerCardText).toContain("Review");
+        expect(readerCardText).toContain("Ready");
         expect(readerCardText).toContain("local / small → local / large");
         await app.screenshot(path + "-members.png");
+        await app.press("id:swarm.menu.reader");
+        await app.waitFor("id:swarm.changes.reader");
         await app.press("id:swarm.changes.reader");
         await app.waitFor("id:swarm.patch");
         expect(app.layout("id:swarm.patch")!.width > pane.width).toBe(true);
         await app.screenshot(path + "-patch.png");
         await app.press("id:swarm.collapse");
-        await app.waitFor("id:swarm.strip");
-        expect(app.layout("id:swarm.strip")!.height).toBe(34);
-        await app.screenshot(path + "-strip.png");
+        await app.waitFor("id:swarm.entry");
+        // 2A invariants: strictly ONE collapsed right-edge pill, ZERO bottom composer strip, ZERO raw jargon.
+        expect(app.count("id:swarm.entry") + app.count("id:swarm.strip")).toBe(1);
+        expect(app.count("id:swarm.strip")).toBe(0);
+        expect(app.texts("id:swarm.entry").join(" ")).toContain("Swarm · Needs input");
+        expect(app.texts().some((t) => t.includes("Swarm · idle") || t.includes("No open asks"))).toBe(false);
+        await app.screenshot(path + "-collapsed.png");
     });
 }
 
@@ -80,6 +96,8 @@ for (const colorScheme of ["light", "dark"] as const) {
         await app.type("id:composer.input", "/swarm Check both routes");
         await app.press("id:composer.send");
         await app.waitFor("id:swarm.entry");
+        expect(app.count("id:swarm.entry") + app.count("id:swarm.strip")).toBe(1);
+        expect(app.count("id:swarm.strip")).toBe(0);
         const pill = app.layout("id:swarm.entry")!;
         expect(pill.y + pill.height < app.layout("id:composer.card")!.y).toBe(true);
         await app.screenshot(".nsh/visual/swarm-pill-" + colorScheme + ".png");
