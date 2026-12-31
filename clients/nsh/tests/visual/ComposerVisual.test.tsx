@@ -74,6 +74,14 @@ for (const theme of ["light", "dark"] as const) {
     await app.waitFor("id:composer.send");
     expect(app.count("id:composer.busyMode")).toBe(0);
 
+    // Anti Box-in-Box Invariant (Option 4A): fused queue tray & rows never draw full 4-sided borders.
+    const queueBorders = app.viewStyle("id:composer.queueBar")?.borderWidths ?? [0, 0, 0, 0];
+    expect(queueBorders.filter((w) => w > 0).length).toBeLessThanOrEqual(1);
+    for (const qid of ["q-1", "q-2"]) {
+      const rowBorders = app.viewStyle(`id:composer.queue.item.${qid}`)?.borderWidths ?? [];
+      expect(rowBorders.every((w) => w === 0)).toBe(true);
+    }
+
     // 长文本粘贴折叠芯片已就绪
     await app.waitFor("id:composer.pastedChip.0");
 

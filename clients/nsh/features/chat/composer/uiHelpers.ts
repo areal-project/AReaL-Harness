@@ -424,7 +424,7 @@ function readableQueueInputPart(part: { type: string; text?: string; name?: stri
   if (part.type === "text") return part.text ?? "";
   if (part.name && part.name.trim()) return part.name.trim();
   const normalized = part.type.toLowerCase();
-  if (normalized.includes("image")) return tr("Image attachment");
+  if (normalized.includes("image")) return tr("Image");
   if (normalized.includes("file") || normalized.includes("attachment")) return tr("File attachment");
   if (normalized.includes("mention") || normalized.includes("ref")) return tr("Reference");
   return tr("Attachment");

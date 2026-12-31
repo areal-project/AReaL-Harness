@@ -1071,3 +1071,33 @@ test("plugin hooks error leaves healthy MCP and Skills tabs usable and can be di
   await app.press("id:settings.plugins.dismissRead");
   expect(app.texts().includes("Command failed on Host.")).toBe(false);
 });
+
+test("Cold stopped project with threads skips manage.read skills, renders User skills cleanly with zero Managed skills banner, and uses agentProfile once warm without activeTarget", async () => {
+  const app = await open("./ColdProjectSkillsProbe.tsx", {
+    platform: "macos",
+    width: 1160,
+    height: 820,
+    colorScheme: "light",
+  });
+  await app.waitFor("id:settings.page.plugins");
+  await app.press("id:settings.plugins.tab.skills");
+  await app.waitFor("id:settings.skills.item.user.tdd-guard");
+
+  // Cold/stopped project must NEVER dispatch manage.read { operation: "skills" } or show Managed skills error banner.
+  expect(app.texts("id:probe.managedSkillsMeta")).toContain("managed=0 last=none");
+  expect(app.count("id:settings.plugins.readError")).toBe(0);
+  expect(app.texts().some((t) => t.includes("Managed skills"))).toBe(false);
+  expect(app.texts().some((t) => t.includes("The requested resource is unavailable."))).toBe(false);
+
+  // Explicit Refresh on cold project keeps managed skills gated off with zero banner.
+  await app.press("id:settings.plugins.refresh");
+  await app.waitFor("id:settings.skills.item.user.tdd-guard");
+  expect(app.texts("id:probe.managedSkillsMeta")).toContain("managed=0 last=none");
+  expect(app.count("id:settings.plugins.readError")).toBe(0);
+
+  // Once warm without activeTarget, SkillsSection resolves agentProfile rather than blindly passing threads[0].threadId.
+  await app.press("id:probe.warmProject");
+  await app.waitFor("id:settings.skills.item.task.nightly-triage");
+  expect(app.texts("id:probe.managedSkillsMeta")).toContain("managed=1 last=profile:areal-standard");
+  expect(app.count("id:settings.plugins.readError")).toBe(0);
+});

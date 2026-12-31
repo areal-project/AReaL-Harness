@@ -61,6 +61,21 @@ export const FORBIDDEN_UI_COPY_PATTERNS = Object.freeze([
     pattern: /\bIPC\b/,
     reason: "Internal transport 'IPC' must not appear in regular non-diagnostic UI copy.",
   },
+  {
+    id: "banned-image-attachment",
+    pattern: /\bImage attachment\b/,
+    reason: "Verbose label 'Image attachment' must not appear in user-facing UI copy; use filename or 'Image'.",
+  },
+  {
+    id: "banned-no-open-asks",
+    pattern: /\bNo open asks\b/,
+    reason: "Raw protocol jargon 'No open asks' must not appear in user-facing UI copy.",
+  },
+  {
+    id: "banned-creation-notice",
+    pattern: /\bCreation notice\b/,
+    reason: "Raw internal label 'Creation notice' must not appear in user-facing UI copy.",
+  },
 ]);
 
 const DEFAULT_SCAN_GLOBS = Object.freeze([

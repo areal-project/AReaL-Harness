@@ -74,18 +74,13 @@ export function ComposerQueueBar(props: {
     const reorderDisabled = locked || q.complete === false || pending.length < 2;
     const currentEditing = editingId();
 
+    const fused = Boolean(props.fused);
     const inner = (
       <View
-        style={{
-          paddingLeft: props.fused ? 12 : tokens.spacing.xs,
-          paddingRight: props.fused ? 10 : tokens.spacing.xs,
-          paddingTop: props.fused ? 8 : tokens.spacing.xs,
-          paddingBottom: props.fused ? 8 : tokens.spacing.xs,
-          gap: 5,
-        }}
+        class={fused ? "px-2.5 py-1.5 gap-0.5" : "p-1.5 gap-1"}
       >
           <LocalRows rows={local} onRetry={props.onRetry} onRemove={props.onRemove} />
-          <View style={{ gap: 4 }}>
+          <View class={fused ? "gap-0" : "gap-1"}>
             {pending.map((item, idx) => {
               const preview = queueItemPreviewText(item);
               const editable = canInlineEditQueueItem(item);
@@ -97,6 +92,205 @@ export function ComposerQueueBar(props: {
                 ids[targetIdx] = tmp;
                 props.onEdit({ kind: "reorder", ids });
               };
+
+              const rowBody = isEditing ? (
+                <View class="flex-row items-center gap-1.5">
+                  <View class="flex-1 min-w-0">
+                    <Input
+                      testID={`composer.queue.editInput.${item.id}`}
+                      size="sm"
+                      autoFocus
+                      accessibilityLabel={tr("Edit queued message")}
+                      value={editDraft()}
+                      onChange={(e) => editDraft.set(e.value)}
+                      onKeyPress={(e) => {
+                        if (e.key === "Escape") cancelEdit();
+                      }}
+                      onSubmit={() => {
+                        const nextText = editDraft();
+                        if (locked || !nextText.trim()) return;
+                        const frozenRev = editingRevision();
+                        void Promise.resolve(
+                          props.onEdit({
+                            kind: "edit",
+                            id: item.id,
+                            text: nextText,
+                            expectedRevision: frozenRev,
+                          }),
+                        ).then((ok) => {
+                          if (ok !== false) cancelEdit();
+                        });
+                      }}
+                    />
+                  </View>
+                  <Button
+                    variant="default"
+                    size="xs"
+                    testID={`composer.queue.editSave.${item.id}`}
+                    disabled={locked || !editDraft().trim()}
+                    onPress={() => {
+                      const nextText = editDraft();
+                      if (!nextText.trim()) return;
+                      const frozenRev = editingRevision();
+                      void Promise.resolve(
+                        props.onEdit({
+                          kind: "edit",
+                          id: item.id,
+                          text: nextText,
+                          expectedRevision: frozenRev,
+                        }),
+                      ).then((ok) => {
+                        // 仅确认保存成功后退出编辑态；版本冲突时保留用户编辑文本不覆盖。
+                        if (ok !== false) cancelEdit();
+                      });
+                    }}
+                  >
+                    <Icon icon={Check} size={12} class={iconClassFor(scheme, "inverted")} />
+                    {tr("Save")}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    iconOnly
+                    accessibilityLabel={tr("Cancel edit")}
+                    onPress={cancelEdit}
+                  >
+                    <Icon icon={X} size={12} class={iconClassFor(scheme, "muted")} />
+                  </Button>
+                </View>
+              ) : (
+                <View class="flex-row items-center justify-between gap-2 min-h-[26px]">
+                  <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                    {fused ? (
+                      <Text class="w-4 text-center text-[11px] text-muted-foreground shrink-0">
+                        {String(idx + 1)}
+                      </Text>
+                    ) : (
+                      <Badge variant="outline">
+                        {String(idx + 1)}
+                      </Badge>
+                    )}
+                    <Text class="flex-1 min-w-0 text-xs text-foreground truncate">
+                      {preview}
+                    </Text>
+                    {queueItemHasAttachments(item) ? (
+                      <Badge variant="secondary">
+                        {tr("Attachment")}
+                      </Badge>
+                    ) : null}
+                    {item.truncated ? (
+                      <Badge variant="warning">
+                        {tr("Truncated")}
+                      </Badge>
+                    ) : null}
+                  </View>
+
+                  <View
+                    testID={`composer.queue.actions.${item.id}`}
+                    class={
+                      fused
+                        ? "flex-row items-center gap-0.5 shrink-0 opacity-40 hover:opacity-100 group-hover:opacity-100 focus-within:opacity-100"
+                        : "flex-row items-center gap-0.5 shrink-0"
+                    }
+                  >
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      iconOnly
+                      testID={`composer.queue.up.${item.id}`}
+                      accessibilityLabel={tr("Move up")}
+                      disabled={reorderDisabled || idx === 0}
+                      onPress={() => swapWith(idx - 1)}
+                    >
+                      <Icon icon={ArrowUp} size={12} class={iconClassFor(scheme, "muted")} />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      iconOnly
+                      testID={`composer.queue.down.${item.id}`}
+                      accessibilityLabel={tr("Move down")}
+                      disabled={reorderDisabled || idx === pending.length - 1}
+                      onPress={() => swapWith(idx + 1)}
+                    >
+                      <Icon
+                        icon={ArrowDown}
+                        size={12}
+                        class={iconClassFor(scheme, "muted")}
+                      />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      iconOnly
+                      testID={`composer.queue.edit.${item.id}`}
+                      accessibilityLabel={
+                        editable ? tr("Edit queued message") : tr("Cannot edit attachments or truncated item")
+                      }
+                      tooltip={
+                        <Tooltip>
+                          {editable
+                            ? tr("Edit queued message")
+                            : tr("Items with attachments or truncated text cannot be edited inline")}
+                        </Tooltip>
+                      }
+                      disabled={locked || !editable}
+                      onPress={() => startEdit(item.id, queueItemEditText(item), q.revision)}
+                    >
+                      <Icon icon={Pencil} size={12} class={iconClassFor(scheme, "muted")} />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      testID={`composer.queue.steer.${item.id}`}
+                      disabled={locked}
+                      tooltip={<Tooltip>{turnId ? tr("Steer current turn with this message now") : tr("Send now")}</Tooltip>}
+                      onPress={() =>
+                        props.onEdit(turnId ? { kind: "steer", id: item.id, turnId } : { kind: "sendNow", id: item.id })
+                      }
+                    >
+                      <Icon
+                        icon={CornerDownLeft}
+                        size={12}
+                        class={iconClassFor(scheme, "default")}
+                      />
+                      {turnId ? tr("Steer") : tr("Send now")}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      iconOnly
+                      testID={`composer.queue.delete.${item.id}`}
+                      accessibilityLabel={tr("Delete queued message")}
+                      disabled={locked}
+                      onPress={() => props.onEdit({ kind: "delete", id: item.id })}
+                    >
+                      <Icon icon={Trash2} size={12} class={iconClassFor(scheme, "muted")} />
+                    </Button>
+                  </View>
+                </View>
+              );
+
+              if (fused) {
+                return (
+                  <View>
+                    {idx > 0 ? (
+                      <View class="px-1.5">
+                        <View
+                          testID={`composer.queue.divider.${item.id}`}
+                          style={{ height: line.width, backgroundColor: line.resting }}
+                        />
+                      </View>
+                    ) : null}
+                    <View
+                      testID={`composer.queue.item.${item.id}`}
+                      class="group rounded-md px-1.5 py-0.5 hover:bg-nav-hover"
+                    >
+                      {rowBody}
+                    </View>
+                  </View>
+                );
+              }
 
               return (
                 <View
@@ -110,196 +304,11 @@ export function ComposerQueueBar(props: {
                     borderCurve: "continuous",
                     borderWidth: line.width,
                     borderColor: line.resting,
-                    backgroundColor: props.fused ? ladder.L2 : palette.surfaceElevated,
+                    backgroundColor: palette.surfaceElevated,
                     gap: 6,
                   }}
                 >
-                  {isEditing ? (
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                      <View style={{ flex: 1 }}>
-                        <Input
-                          testID={`composer.queue.editInput.${item.id}`}
-                          size="sm"
-                          autoFocus
-                          accessibilityLabel={tr("Edit queued message")}
-                          value={editDraft()}
-                          onChange={(e) => editDraft.set(e.value)}
-                          onKeyPress={(e) => {
-                            if (e.key === "Escape") cancelEdit();
-                          }}
-                          onSubmit={() => {
-                            const nextText = editDraft();
-                            if (locked || !nextText.trim()) return;
-                            const frozenRev = editingRevision();
-                            void Promise.resolve(
-                              props.onEdit({
-                                kind: "edit",
-                                id: item.id,
-                                text: nextText,
-                                expectedRevision: frozenRev,
-                              }),
-                            ).then((ok) => {
-                              if (ok !== false) cancelEdit();
-                            });
-                          }}
-                        />
-                      </View>
-                      <Button
-                        variant="default"
-                        size="xs"
-                        testID={`composer.queue.editSave.${item.id}`}
-                        disabled={locked || !editDraft().trim()}
-                        onPress={() => {
-                          const nextText = editDraft();
-                          if (!nextText.trim()) return;
-                          const frozenRev = editingRevision();
-                          void Promise.resolve(
-                            props.onEdit({
-                              kind: "edit",
-                              id: item.id,
-                              text: nextText,
-                              expectedRevision: frozenRev,
-                            }),
-                          ).then((ok) => {
-                            // 仅确认保存成功后退出编辑态；版本冲突时保留用户编辑文本不覆盖。
-                            if (ok !== false) cancelEdit();
-                          });
-                        }}
-                      >
-                        <Icon icon={Check} size={12} class={iconClassFor(scheme, "inverted")} />
-                        {tr("Save")}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        iconOnly
-                        accessibilityLabel={tr("Cancel edit")}
-                        onPress={cancelEdit}
-                      >
-                        <Icon icon={X} size={12} class={iconClassFor(scheme, "muted")} />
-                      </Button>
-                    </View>
-                  ) : (
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 6,
-                      }}
-                    >
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: 6,
-                          flex: 1,
-                        }}
-                      >
-                        <Badge variant="outline">
-                          {String(idx + 1)}
-                        </Badge>
-                        <Text
-                          style={{
-                            flex: 1,
-                            fontSize: tokens.typography.meta,
-                            color: palette.text,
-                            numberOfLines: 2,
-                            textOverflow: "ellipsis",
-                          }}
-                        >
-                          {preview}
-                        </Text>
-                        {queueItemHasAttachments(item) ? (
-                          <Badge variant="secondary">
-                            {tr("Attachment")}
-                          </Badge>
-                        ) : null}
-                        {item.truncated ? (
-                          <Badge variant="warning">
-                            {tr("Truncated")}
-                          </Badge>
-                        ) : null}
-                      </View>
-
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          iconOnly
-                          testID={`composer.queue.up.${item.id}`}
-                          accessibilityLabel={tr("Move up")}
-                          disabled={reorderDisabled || idx === 0}
-                          onPress={() => swapWith(idx - 1)}
-                        >
-                          <Icon icon={ArrowUp} size={12} class={iconClassFor(scheme, "muted")} />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          iconOnly
-                          testID={`composer.queue.down.${item.id}`}
-                          accessibilityLabel={tr("Move down")}
-                          disabled={reorderDisabled || idx === pending.length - 1}
-                          onPress={() => swapWith(idx + 1)}
-                        >
-                          <Icon
-                            icon={ArrowDown}
-                            size={12}
-                            class={iconClassFor(scheme, "muted")}
-                          />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          iconOnly
-                          testID={`composer.queue.edit.${item.id}`}
-                          accessibilityLabel={
-                            editable ? tr("Edit queued message") : tr("Cannot edit attachments or truncated item")
-                          }
-                          tooltip={
-                            <Tooltip>
-                              {editable
-                                ? tr("Edit queued message")
-                                : tr("Items with attachments or truncated text cannot be edited inline")}
-                            </Tooltip>
-                          }
-                          disabled={locked || !editable}
-                          onPress={() => startEdit(item.id, queueItemEditText(item), q.revision)}
-                        >
-                          <Icon icon={Pencil} size={12} class={iconClassFor(scheme, "muted")} />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          testID={`composer.queue.steer.${item.id}`}
-                          disabled={locked}
-                          tooltip={<Tooltip>{turnId ? tr("Steer current turn with this message now") : tr("Send now")}</Tooltip>}
-                          onPress={() =>
-                            props.onEdit(turnId ? { kind: "steer", id: item.id, turnId } : { kind: "sendNow", id: item.id })
-                          }
-                        >
-                          <Icon
-                            icon={CornerDownLeft}
-                            size={12}
-                            class={iconClassFor(scheme, "default")}
-                          />
-                          {turnId ? tr("Steer") : tr("Send now")}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          iconOnly
-                          testID={`composer.queue.delete.${item.id}`}
-                          accessibilityLabel={tr("Delete queued message")}
-                          disabled={locked}
-                          onPress={() => props.onEdit({ kind: "delete", id: item.id })}
-                        >
-                          <Icon icon={Trash2} size={12} class={iconClassFor(scheme, "muted")} />
-                        </Button>
-                      </View>
-                    </View>
-                  )}
+                  {rowBody}
                 </View>
               );
             })}
@@ -307,12 +316,11 @@ export function ComposerQueueBar(props: {
       </View>
     );
 
-    if (props.fused) {
+    if (fused) {
       return (
         <View
           testID="composer.queueBar"
           style={{
-            backgroundColor: ladder.L1,
             borderBottomWidth: line.width,
             borderColor: line.resting,
           }}
