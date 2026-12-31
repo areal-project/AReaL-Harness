@@ -1,0 +1,197 @@
+//! Host owns publication. Readers only see the completed database after rename.
+use anyhow::{Context, Result, ensure};
+use areal_local_service::storage;
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use std::{
+    fs::{self, File},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+mod import;
+
+const READ: OpenFlags = OpenFlags::SQLITE_OPEN_READ_ONLY.union(OpenFlags::SQLITE_OPEN_NOFOLLOW);
+
+fn connect(path: &Path) -> Result<Connection> {
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    db.busy_timeout(Duration::from_secs(3))?;
+    db.execute_batch(
+        "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;",
+    )?;
+    Ok(db)
+}
+
+fn verify_files(path: &Path) -> Result<()> {
+    for file in family(path) {
+        match file.symlink_metadata() {
+            Ok(m) => ensure!(
+                m.is_file() && m.nlink() == 1 && m.uid() == unsafe { libc::geteuid() },
+                "unsafe Host database"
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+pub(crate) fn open(dir: &Path) -> Result<Connection> {
+    let path = dir.join("host.db");
+    verify_files(&path)?;
+    #[cfg(test)]
+    if !path.try_exists()? {
+        static INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = INIT.lock().unwrap();
+        if !path.try_exists()? {
+            storage::private_dir(dir)?;
+            stage(dir, None, false)?;
+        }
+    }
+    let db = connect(&path)?;
+    ensure!(completed(&db)?, "incomplete host.db");
+    Ok(db)
+}
+pub(crate) fn domain(dir: &Path, name: &str) -> Result<Connection> {
+    let db = open(dir)?;
+    let failed: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM degraded WHERE domain=?)",
+        [name],
+        |r| r.get(0),
+    )?;
+    ensure!(!failed, "{name} Degraded");
+    Ok(db)
+}
+fn completed(db: &Connection) -> Result<bool> {
+    let app: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+    ensure!(app == 0x41524C48 || app == 0, "foreign host.db");
+    if db
+        .query_row(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='cutover_state'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_none()
+    {
+        return Ok(false);
+    }
+    Ok(app == 0x41524C48
+        && db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM cutover_state WHERE completed=1)",
+            [],
+            |r| r.get(0),
+        )?)
+}
+fn family(path: &Path) -> [PathBuf; 4] {
+    ["", "-wal", "-shm", "-journal"].map(|suffix| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        name.into()
+    })
+}
+fn backup(dir: &Path, prefix: &str) -> Result<PathBuf> {
+    let path = dir.join("backups").join(format!(
+        "{prefix}-{}-{}",
+        chrono::Utc::now().timestamp_millis(),
+        uuid::Uuid::new_v4()
+    ));
+    storage::private_dir(&dir.join("backups"))?;
+    storage::private_dir(&path)?;
+    Ok(path)
+}
+
+pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
+    storage::check_lock_identity(lock, &home.join("host.lock"))?;
+    let dir = home.join("host");
+    storage::private_dir(&dir)?;
+    let path = dir.join("host.db");
+    verify_files(&path)?;
+    let mut recovered = false;
+    if path.try_exists()? {
+        let probe = Connection::open_with_flags(&path, READ).and_then(|db| {
+            db.busy_timeout(Duration::from_secs(3))?;
+            db.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
+            Ok(db)
+        });
+        match probe {
+            Ok(db) => {
+                if completed(&db)? {
+                    return Ok(false);
+                }
+            }
+            Err(e)
+                if matches!(
+                    e.sqlite_error_code(),
+                    Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+                ) =>
+            {
+                recovered = true
+            }
+            Err(e) => return Err(e.into()),
+        }
+        let dst = backup(&dir, if recovered { "corrupt" } else { "incomplete" })?;
+        for file in family(&path) {
+            if file.try_exists()? {
+                fs::rename(&file, dst.join(file.file_name().unwrap()))?;
+            }
+        }
+    }
+    // A corrupt predecessor must never reactivate jobs from an older cold snapshot.
+    let source = if recovered {
+        None
+    } else {
+        import::snapshot(&dir)?
+    };
+    stage(&dir, source.as_deref(), recovered)?;
+    Ok(recovered)
+}
+
+fn stage(dir: &Path, source: Option<&Path>, recovered: bool) -> Result<()> {
+    let path = dir.join("host.db.tmp");
+    for file in family(&path) {
+        if file.try_exists()? {
+            fs::remove_file(file)?;
+        }
+    }
+    drop(storage::open_private(&path, true)?);
+    {
+        let db = connect(&path)?;
+        db.execute_batch("PRAGMA journal_mode=WAL;")?;
+        db.execute_batch(include_str!("host_db/schema.sql"))?;
+        db.execute_batch(include_str!("schedule_store/schema.sql"))?;
+        db.execute_batch(include_str!("swarm/schema.sql"))?;
+        db.execute_batch(include_str!("host_db/domains.sql"))?;
+        if let Some(src) = source {
+            import::load(&db, src)?;
+        }
+        if recovered {
+            db.execute(
+                "INSERT INTO degraded VALUES('schedules','recovered from corrupt database')",
+                [],
+            )?;
+        }
+        db.execute("INSERT INTO cutover_state VALUES(1,?)", [recovered])?;
+        ensure!(
+            db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r
+                .get::<_, i64>(0))?
+                == 0,
+            "busy checkpoint"
+        );
+    }
+    ensure!(!path.with_extension("tmp-wal").try_exists()?);
+    ensure!(
+        completed(&Connection::open_with_flags(&path, READ)?)?,
+        "staged host.db incomplete"
+    );
+    for side in family(&path).iter().skip(1) {
+        if side.try_exists()? {
+            fs::remove_file(side)?;
+        }
+    }
+    File::open(&path)?.sync_all()?;
+    fs::rename(&path, dir.join("host.db"))?;
+    File::open(dir)?.sync_all()?;
+    Ok(())
+}
