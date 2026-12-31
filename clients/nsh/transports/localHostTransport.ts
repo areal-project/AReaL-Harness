@@ -1,3 +1,4 @@
+import { normalizeReconcileTurnStartOutcome } from "../../client-ts/src/side-chat-session/requests.ts";
 import { previewReader } from "../features/chat/detailReads";
 import { decodeBase64Chunks } from "../features/chat/chatFormat";
 import { canDefer, deferredCommands, notSent, parseReceipt } from "./deferred";
@@ -45,7 +46,6 @@ import type {
   SideCapabilities,
   SideCommandParams,
   SidePolicyKind,
-  SideRecoverResult,
   WorkbenchCommandMethod,
   WorkbenchReadMethod,
   WorkbenchWriteMethod,
@@ -105,53 +105,6 @@ export function interpretDesktopCommandWriteResponse<T = Record<string, unknown>
   }
   const verified = validateDesktopCommandReceipt<T>(raw, commandId, method, preparedParams);
   return { ...verified, method };
-}
-
-function normalizeReconcileTurnStartOutcome(
-  raw: unknown,
-  requestId: string,
-  expectedThreadId: string,
-): SideRecoverResult {
-  if (!isPlainRecord(raw) || !isPlainRecord(raw.outcomes)) {
-    return { confirmed: false };
-  }
-  const outcome = raw.outcomes[requestId];
-  if (!isPlainRecord(outcome)) {
-    return { confirmed: false };
-  }
-  const method = typeof outcome.method === "string" ? outcome.method : undefined;
-  if (method && method !== "areal/turn/start" && method !== "turn/start") {
-    return { confirmed: false };
-  }
-  const threadId = typeof outcome.threadId === "string" ? outcome.threadId : undefined;
-  if (threadId && threadId !== expectedThreadId) {
-    return { confirmed: false };
-  }
-  const status = typeof outcome.status === "string" ? outcome.status : undefined;
-  const accepted = typeof outcome.accepted === "boolean" ? outcome.accepted : undefined;
-  if (!status && accepted === undefined) {
-    return { confirmed: false };
-  }
-  const turnId = typeof outcome.turnId === "string" ? outcome.turnId : undefined;
-  const message = typeof outcome.message === "string" ? outcome.message : undefined;
-  if (status === "failed" || accepted === false) {
-    return {
-      confirmed: true,
-      requestId,
-      status: "failed",
-      accepted: false,
-      ...(threadId ? { threadId } : { threadId: expectedThreadId }),
-      ...(message ? { message } : {}),
-    };
-  }
-  return {
-    confirmed: true,
-    requestId,
-    status: status ?? "completed",
-    accepted: true,
-    threadId: threadId ?? expectedThreadId,
-    ...(turnId ? { turnId } : {}),
-  };
 }
 
 export function unavailableFeatures(

@@ -1,34 +1,6 @@
 import { isPlainRecord, preDispatchError } from "../../shared/hostRpcError";
 import { requireLowerUuid, requireNonEmptyId } from "../../shared/commandIdentity";
-import {
-  getWatchableChildId,
-  onCreateResolved,
-  type SideOwner,
-  type SideSlot,
-} from "../../../client-ts/src/side-chat-session/side-chat-session.ts";
-import type { SidePolicyKind, SideRecoverResult, SideStartResult } from "../chat/types";
-
-// 直接回执和恢复回执共用同一晋升条件。缺少关联身份或仍是占位符时保留原账本。
-export function resolveExecutableCreate(
-  owner: SideOwner,
-  slot: SideSlot | undefined,
-  receipt: SideStartResult | SideRecoverResult | undefined,
-) {
-  if (!slot || !receipt?.requestId || ("confirmed" in receipt && receipt.confirmed !== true)) return;
-  const failed = "confirmed" in receipt && (receipt.status === "failed" || receipt.accepted === false);
-  const [next] = onCreateResolved(
-    [slot],
-    owner,
-    receipt.requestId,
-    failed
-      ? { kind: "failed", error: receipt.message ?? "" }
-      : { kind: "success", childId: typeof receipt.threadId === "string" ? receipt.threadId : "" },
-  ).state;
-  if (next === slot) return;
-  if (next?.status === "failed") return { kind: "failed" } as const;
-  const childId = next && getWatchableChildId(next);
-  if (childId) return { kind: "watching", childId } as const;
-}
+import type { SidePolicyKind } from "../chat/types";
 
 export type SideAllowlistValidationOptions = {
   sideExecutableV2: boolean;
