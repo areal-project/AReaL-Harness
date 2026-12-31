@@ -208,6 +208,11 @@ try {
   const logicalProjectId = opened.project.registration.projectId;
   core = await connectProject(home, opened);
   await assertEmbedded(opened.service);
+  const proof = await core.call("areal/server/modelConfiguration/read", {
+    expectedGeneration: opened.service.generation,
+  });
+  assert.equal(proof.serviceId, opened.service.serviceId);
+  assert.equal(proof.generation, opened.service.generation);
   const before = await core.call("areal/server/status");
   assert.equal(before.runtime.state, "dormant");
   await core.close();

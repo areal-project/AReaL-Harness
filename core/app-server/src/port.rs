@@ -1,5 +1,5 @@
 //! Host-owned sessions share the authenticated dispatcher and observation barriers
-//! with standalone endpoints. No socket, bearer token or JSON round trip is involved.
+//! with standalone endpoints. No bearer token crosses the process boundary.
 use super::*;
 use areal_engine::tools::DynamicToolHost;
 use tokio::sync::mpsc;
@@ -59,6 +59,7 @@ pub trait EnginePort: Send + Sync {
 }
 
 pub struct InProcess {
+    owner: Arc<auth::Principal>,
     engine: Arc<Engine>,
     configuration: Option<Arc<dyn configuration::ModelConfigurationControl>>,
     stop: CancellationToken,
@@ -69,7 +70,16 @@ impl InProcess {
         engine: Arc<Engine>,
         configuration: Option<Arc<dyn configuration::ModelConfigurationControl>>,
     ) -> Arc<Self> {
+        // Host has already authenticated the connection and matched the project
+        // generation. Keep its owner credential private to this Engine instance.
+        // The dispatcher's anonymous embedded principal cannot manage schedules,
+        // apply model configuration or stage native selections.
+        let mut owner = auth::Principal::embedded();
+        let principal = Arc::make_mut(&mut owner);
+        principal.id = "desktop-owner".into();
+        principal.token = uuid::Uuid::new_v4().simple().to_string();
         Arc::new(Self {
+            owner,
             engine,
             configuration,
             stop: CancellationToken::new(),
@@ -92,8 +102,7 @@ impl InProcess {
 #[async_trait::async_trait]
 impl EnginePort for InProcess {
     fn session(&self, tools: Option<Arc<dyn DynamicToolHost>>) -> Session {
-        let mut principal = auth::Principal::embedded();
-        Arc::make_mut(&mut principal).id = "desktop-owner".into();
+        let principal = self.owner.clone();
         let (tx, output) = connection_transport::outbound_channel(256);
         let stop = ConnectionStop::with_parent(self.stop.clone());
         let mut tool_host =

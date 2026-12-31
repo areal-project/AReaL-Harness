@@ -80,6 +80,12 @@ test("real Core observation reads the created thread", { timeout: 120000 }, asyn
       );
       assert.equal(receipt.state, "stopped");
       assert.equal(receipt.generation, service.generation);
+      const host = await executeCore(
+        binary,
+        ["host", "settle", "--intent", "stop-host", "--strategy", "cancel", "--json"],
+        { env, timeout: 60000 },
+      );
+      assert.equal(JSON.parse(host.stdout).stopped, true);
       stopped = true;
     }
     if (stopped) await rm(root, { recursive: true, force: true });
