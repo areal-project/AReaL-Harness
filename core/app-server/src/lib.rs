@@ -1,5 +1,4 @@
 pub mod auth;
-mod codex_plugins;
 mod connection_transport;
 use connection_transport::{ConnectionStop, Disconnect, WireError};
 pub mod configuration;
@@ -556,7 +555,6 @@ async fn connection(
             && params["decision"] == "allowProject")
             || method.starts_with("areal/permissions/")
             || method.starts_with("areal/plugin/")
-            || codex_plugins::METHODS.contains(&method)
             || plugin_runtime::METHODS.contains(&method);
         if (method == "areal/thread/tools/set" && !conn.principal.allows(auth::Permission::Tools))
             || (project_permission
@@ -621,7 +619,6 @@ async fn connection(
                 || processes::METHODS.contains(&method)
                 || method == "areal/provider/probe"
                 || method.starts_with("areal/workflow/")
-                || codex_plugins::METHODS.contains(&method)
                 || plugin_runtime::METHODS.contains(&method)
                 || method.starts_with("areal/plugin/")
                 || method.starts_with("areal/mcp/")
@@ -742,8 +739,6 @@ async fn connection(
                             &engine, &identity, &method, params,
                         ))
                         .await
-                    } else if codex_plugins::METHODS.contains(&method.as_str()) {
-                        Box::pin(codex_plugins::dispatch(&engine, &identity, &method, params)).await
                     } else if delegations::METHODS.contains(&method.as_str()) {
                         Box::pin(delegations::dispatch(&engine, &method, params)).await
                     } else if processes::METHODS.contains(&method.as_str()) {
@@ -1238,9 +1233,6 @@ impl Connection {
         if plugin_runtime::METHODS.contains(&method) {
             return plugin_runtime::dispatch(engine, &self.principal.id, method, params).await;
         }
-        if codex_plugins::METHODS.contains(&method) {
-            return codex_plugins::dispatch(engine, &self.principal.id, method, params).await;
-        }
         if method == "areal/request/read" && params.get("taskId").is_some() {
             return engine
                 .task_run_now_receipt_for_threads(
@@ -1449,7 +1441,6 @@ impl Connection {
                     methods.extend_from_slice(configuration::METHODS);
                 }
                 methods.extend_from_slice(desktop::METHODS);
-                methods.extend_from_slice(codex_plugins::METHODS);
                 methods.extend_from_slice(plugin_runtime::METHODS);
                 methods.extend_from_slice(task_mode::METHODS);
                 methods.extend_from_slice(&additional_methods::METHODS[..2]);
@@ -1774,7 +1765,6 @@ fn method_semantics(method: &str) -> Option<areal_protocol::desktop::MethodSeman
         .or_else(|| configuration::method_semantics(method))
         .or_else(|| task_mode::method_semantics(method))
         .or_else(|| processes::method_semantics(method))
-        .or_else(|| codex_plugins::method_semantics(method))
         .or_else(|| plugin_runtime::method_semantics(method))
         .or_else(|| additional_methods::method_semantics(method))
 }

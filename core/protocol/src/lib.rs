@@ -15,7 +15,6 @@ use serde_json::{Value, json};
 
 pub mod desktop;
 
-pub const CODEX_PROTOCOL_VERSION: &str = "0.145.0";
 pub const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 /// Responses 的项与稀疏段共享结构预算；每个字符串槽按 64 位表示至少预留 24 字节。
