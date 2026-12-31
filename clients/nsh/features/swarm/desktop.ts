@@ -3,6 +3,7 @@ import {
   destination,
   failure,
   memberAt,
+  ownsSwarmSelection,
   swarmSession,
   switchGeneration,
   type BoardAsk,
@@ -11,7 +12,7 @@ import {
   type Target,
 } from "../../../client-ts/src/swarm/index.ts";
 import type { SwarmMember } from "../../../client-ts/generated/host-protocol.ts";
-import { tr } from "../../shared/i18n";
+import { isGenerationDiagnostic, statusText, tr } from "../../shared/i18n";
 
 export type DesktopSwarm = ReturnType<typeof createDesktopSwarm>;
 export function createDesktopSwarm(
@@ -34,7 +35,8 @@ export function createDesktopSwarm(
   const visibleId = computed(() => current()?.swarmId);
   const issue = (cause: unknown) => {
     const { code, message } = failure(cause);
-    return message === code ? code : code + " · " + message;
+    const detail = message === code ? code : code + " · " + message;
+    return isGenerationDiagnostic(detail) ? statusText(detail) : detail;
   };
   async function run(action: () => Promise<unknown>) {
     if (busy()) return;
@@ -77,7 +79,7 @@ export function createDesktopSwarm(
       parent = created ?? previous;
     if (!transport || (!parent && !id)) return;
     const valid = next();
-    const stale = () => !valid() || (!resuming && active() !== previous);
+    const stale = () => !valid() || (!resuming && !ownsSwarmSelection(previous, active(), created));
     const swarmId =
       id ??
       (
@@ -128,7 +130,7 @@ export function createDesktopSwarm(
     const m = target && member(target);
     return Boolean(api()?.allows("swarm.open") && (!m || (m.memberId === "coordinator" && !m.target.readOnly && !reply())));
   }
-  // Draft creation leaves the previous thread selected until its first send is settled.
+  // A draft may publish the confirmed thread before or after its first send settles.
   async function ensureCoordinator(target: Target, created = false) {
     const previous = active();
     const transport = api();
@@ -142,7 +144,7 @@ export function createDesktopSwarm(
         await attach(undefined, false, false, created ? target : undefined);
       else if (state().error) await session?.refresh();
       const m = member(target);
-      if (previous !== active() || transport !== api() || state().error || state().snapshot?.status !== "open" ||
+      if (!ownsSwarmSelection(previous, active(), created ? target : undefined) || transport !== api() || state().error || state().snapshot?.status !== "open" ||
           m?.memberId !== "coordinator" || !m.target.bound || m.target.readOnly)
         throw Error(state().error?.message ?? tr("Session unavailable"));
     } catch (cause) {

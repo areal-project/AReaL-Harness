@@ -3,6 +3,8 @@ export type OutgoingDraft<Attachment = unknown, Context = unknown> = {
   text: string;
   files: Attachment[];
   steer: boolean;
+  /** Set once at submission. Starting the RPC must not turn an idle send into a follow-up. */
+  optimistic?: boolean;
   /** 捕获 steer 意图时锁定的目标轮次；等待期间轮次切换时不得误引导后续新轮次。 */
   expectedTurnId?: string;
   /** 同一次连续输入中紧跟本地待起轮草稿的 steer 意图，仅允许绑定该首条草稿产出的轮次，绝不作为通配 steer。 */
@@ -46,6 +48,21 @@ export function acceptedDraft(job: OutgoingDraft, steeredTurn: string | undefine
 
 export function enqueueDraft<T extends OutgoingDraft>(items: readonly T[], draft: T): T[] {
   return [...items, { ...draft, status: "waiting" }];
+}
+
+export function submitDraft<T extends OutgoingDraft>(items: readonly T[], draft: T, isTurnActive: boolean) {
+  const starting = items.some(row => row.status === "waiting" || row.status === "active");
+  return enqueueDraft<T>(items, { ...draft, optimistic: !isTurnActive && !starting });
+}
+
+export function outboxFrame<T extends OutgoingDraft>(
+  items: readonly T[], echo?: { row: T; turnId: string }, publishedTurnId?: string,
+) {
+  const inline = (row: T) => row.optimistic && (row.status === "waiting" || row.status === "active");
+  return {
+    optimistic: items.find(inline) ?? (echo && echo.turnId !== publishedTurnId ? echo.row : undefined),
+    queuedMessages: items.filter(row => !inline(row)),
+  };
 }
 
 export function settleDraft<T extends OutgoingDraft>(items: readonly T[], id: string,

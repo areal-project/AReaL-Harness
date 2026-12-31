@@ -16,13 +16,88 @@ const hooks = registerHooks({
     if (["nsh", "websocket", "areal-nsh-native"].includes(name))
       return {
         shortCircuit: true,
-        url: "data:text/javascript,export class SessionBridge {} export const connect=undefined,signal=v=>()=>v",
+        url: "data:text/javascript,export class SessionBridge {} export const connect=undefined,Storage={},computed=f=>f,batch=f=>f(),signal=v=>Object.assign(()=>v,{set:n=>v=n})",
       };
     return next(name.startsWith(".") && !name.endsWith(".ts") ? name + ".ts" : name, context);
   },
 });
 const { createOrdinaryHostWsAdapter } = await import("../transports/localHostTransport.ts");
+const { DraftComposer } = await import("../features/chat/composer/draft.ts");
+const { createDesktopSwarm } = await import("../features/swarm/desktop.ts");
+const { loadCatalog } = await import("../features/chat/composer/catalog.ts");
+const { creationNotice } = await import("../../client-ts/src/composer-session/index.ts");
 hooks.deregister();
+
+async function draftSwarm(host, projectId, prior, core, staleBeforeCreate, until) {
+  // Match the editor's send gate. A cold persisted catalog has no live permission grant.
+  let catalog;
+  await until(async () => {
+    const serviceGeneration = host.liveServiceGeneration(projectId);
+    if (!serviceGeneration) {
+      await host.refreshShell();
+      return false;
+    }
+    catalog = await loadCatalog(host, { projectId, serviceGeneration });
+    return catalog.serviceGeneration === serviceGeneration && catalog.features?.permissionPresets === true;
+  }, "live Swarm draft permissions");
+  if (staleBeforeCreate) catalog = { ...catalog, serviceGeneration: "previous", features: undefined };
+  const project = { projectId, serviceGeneration: catalog.serviceGeneration };
+  const notices = [];
+  let active = { projectId, threadId: prior };
+  const select = async target => { active = target; };
+  const swarm = createDesktopSwarm(() => active, select, notice => notices.push(notice));
+  const api = host.swarm();
+  let opens = 0, refreshes = 0, creates = 0, sends = 0;
+  swarm.connect({ ...api, async call(method, params) {
+    const result = await api.call(method, params);
+    // Shell selection can already reflect the new thread before the Swarm baseline arrives.
+    if (method === "swarm.open") await select({ projectId, threadId: params.parentThreadId });
+    return result;
+  } });
+  const ctrl = new DraftComposer({
+    ...host,
+    command(...args) { creates++; return host.command(...args); },
+    composerSend(...args) { sends++; return host.composerSend(...args); },
+    refreshShell() { refreshes++; return host.refreshShell(); },
+    openThread(id, thread, generation) {
+      assert.equal(swarm.current()?.parentThreadId, thread, "bind Swarm before capturing the live session");
+      // Force the adapter's actual stale-generation fence on the first live open.
+      return host.openThread(id, thread, ++opens === 1 && !staleBeforeCreate ? "stale" : generation);
+    },
+  }, project, "");
+  const brief = "审查一下测试架构。";
+  ctrl.change({ text: "/swarm " + brief });
+  const observe = (error = "") => {
+    const banner = creationNotice({ phase: ctrl.phase, pending: ctrl.submissions.pending,
+      hasPendingFirstSend: ctrl.hasPendingFirstSend }, error);
+    if (banner) notices.push(banner);
+    if (ctrl.phase === "created") notices.push("Open created thread");
+  };
+  const unsubscribe = ctrl.subscribe(() => observe());
+  try {
+    await ctrl.submit(catalog, { swarm }).catch(e => { observe(e.message); throw e; });
+    assert.equal(ctrl.phase, "sent");
+    assert.equal(ctrl.editor.text, "");
+    assert.equal(ctrl.pendingHandoff(), undefined);
+    assert(await ctrl.handoff(async current => {
+      assert(current());
+      await select(ctrl.created);
+    }));
+    assert.equal(active.threadId, ctrl.created.threadId);
+    assert.notEqual(active.threadId, prior);
+    assert.equal(swarm.current()?.status, "open");
+    const { thread } = await core.call("areal/thread/observe", { threadId: active.threadId, mode: "bounded" });
+    assert.equal(thread.turns.length, 1);
+    assert.equal(thread.turns[0].items.find(i => i.type === "userMessage").content[0].text, brief);
+    assert.deepEqual({ opens, refreshes, creates, sends }, { opens: staleBeforeCreate ? 1 : 2, refreshes: 1, creates: 1, sends: 1 });
+    assert.deepEqual(notices, []);
+    console.log("Draft Swarm selected, initial prompt delivered once, no error banners");
+  } finally {
+    unsubscribe();
+    ctrl.dispose();
+    await swarm.session()?.stop();
+  }
+}
 
 export async function runSwarm({ workspace, env, service, logicalProjectId, until, ticket }) {
   const git = (...args) => promisify(execFile)("git", args, { cwd: workspace, env });
@@ -169,6 +244,8 @@ export async function runSwarm({ workspace, env, service, logicalProjectId, unti
     } finally {
       await history.stop();
     }
+    for (const staleBeforeCreate of [true, false])
+      await draftSwarm(host, logicalProjectId, parentThreadId, core, staleBeforeCreate, until);
     assert.equal(calls.size, 12);
     assert.equal(pushes.size, 3);
     assert.deepEqual(errors, []);

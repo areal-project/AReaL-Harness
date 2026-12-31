@@ -1,10 +1,12 @@
+import { ownsSwarmSelection } from "../swarm/index.ts";
 import { transportError } from "../host-errors/transport.ts";
 import {
   creationMissing, creationNotice, firstMessagePreview, previewEditor, previewMatches, nonGitFolder, selectWorktree,
   activeDraftStop, specificStopTarget, composerReceipt, continuedTurnId, isConfirmedDefiniteRejection,
   nextDraft, nextUnknownRequest, pendingDraftStop, recoveredComposerOutcome,
   retryFailedDraft, unprojectedStopTarget, recoverableSendId, type OutgoingDraft,
-  enqueueDraft, settleDraft, captureSteer, acceptedDraft, draftTarget,
+  enqueueDraft, settleDraft, captureSteer, acceptedDraft, draftTarget, submitDraft, outboxFrame,
+  computeImageDisplaySize, imageHeaderSize, openCreatedThread,
 } from "./index.ts";
 
 function test(name: string, run: () => void) {
@@ -227,4 +229,87 @@ test("a negative create lookup must be bare and on a new healthy connection", ()
   equal(creationMissing(miss, "other", "a", "b"), false);
   for (const extra of [{ threadId: "existing" }, { operationId: "op" }, { admissionState: "unknown" }])
     equal(creationMissing({ ...miss, ...extra }, "create", "a", "b"), false);
+});
+
+function same(actual: unknown, expected: unknown) {
+  equal(JSON.stringify(actual), JSON.stringify(expected));
+}
+
+const message: OutgoingDraft = {
+  id: "first", text: "same", files: [], steer: false, status: "waiting", context: {},
+};
+
+test("idle submit has a transcript bubble from frame zero through ack and no queue frame", () => {
+  const submitted = submitDraft([], message, false);
+  const active = settleDraft(submitted, "first", "active");
+  const pending = settleDraft(active, "first", "active", { requestId: "send-1" });
+  const echo = { row: pending[0], turnId: "new" };
+  const frames = [
+    outboxFrame(submitted), outboxFrame(active), outboxFrame(pending),
+    outboxFrame([], echo), outboxFrame([], echo, "old"), outboxFrame([], echo, "new"),
+  ];
+  for (const [index, frame] of frames.entries()) {
+    equal(frame.queuedMessages.length, 0);
+    equal(frame.optimistic?.text, index === frames.length - 1 ? undefined : "same");
+  }
+  for (const starting of [submitted, active, pending]) {
+    const next = outboxFrame(submitDraft(starting, { ...message, id: "follow" }, false));
+    equal(next.optimistic?.id, "first");
+    same(next.queuedMessages.map(row => row.id), ["follow"]);
+  }
+  const running = outboxFrame(submitDraft([], message, true));
+  equal(running.optimistic, undefined);
+  same(running.queuedMessages.map(row => row.id), ["first"]);
+});
+
+test("rejections and unknown submissions remain actionable without a second bubble", () => {
+  for (const status of ["failed", "unknown"] as const) {
+    const frame = outboxFrame(settleDraft(submitDraft([], message, false), message.id, status));
+    equal(frame.optimistic, undefined);
+    equal(frame.queuedMessages[0].status, status);
+  }
+});
+
+test("landscape, portrait and missing dimensions reserve stable bounded boxes", () => {
+  same(computeImageDisplaySize(1600, 900, 320, 224), { width: 320, height: 180 });
+  same(computeImageDisplaySize(600, 1200, 320, 224), { width: 112, height: 224 });
+  same(computeImageDisplaySize(0, 0, 320, 224), { width: 320, height: 224 });
+});
+
+test("draft ownership permits only the receipt target during Swarm binding", () => {
+  const prior = { projectId: "p", threadId: "old" };
+  const created = { projectId: "p", threadId: "new" };
+  equal(true, ownsSwarmSelection(prior, prior, created));
+  equal(true, ownsSwarmSelection(null, { ...created }, created));
+  equal(false, ownsSwarmSelection(prior, null, created));
+  equal(false, ownsSwarmSelection(prior, { ...created, projectId: "another" }, created));
+  equal(false, ownsSwarmSelection(prior, { ...created, threadId: "another" }, created));
+  equal(false, ownsSwarmSelection(prior, created));
+});
+
+// A stale read gets one refresh. Navigation cancels its retry.
+{
+  const stale = Object.assign(Error(), { code: "TARGET_CHANGED" });
+  let current = true;
+  const calls: string[] = [];
+  const options = {
+    generation: "previous",
+    current: () => current,
+    async open(generation: string) { calls.push(generation); throw stale; },
+    async refresh() { calls.push("refresh"); return "latest"; },
+  };
+  equal(await openCreatedThread(options).catch(e => e), stale);
+  same(calls.splice(0), ["previous", "refresh", "latest"]);
+  equal(await openCreatedThread({ ...options, async open() { throw Error("disconnected"); } }).catch(e => e.message), "disconnected");
+  equal(calls.length, 0);
+  await openCreatedThread({ ...options, async refresh() { current = false; return "latest"; } });
+  same(calls, ["previous"]);
+}
+
+test("attachment headers recover dimensions before the native decoder runs", () => {
+  same(imageHeaderSize("\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x04\0\0\0\x02\0"), { width: 1024, height: 512 });
+  same(imageHeaderSize("GIF89a\x80\0\x40\0"), { width: 128, height: 64 });
+  same(imageHeaderSize("\xff\xd8\xff\xe1\0\x02\xff\xc2\0\x0b\x08\x01\0\x02\0"), { width: 512, height: 256 });
+  same(imageHeaderSize("RIFF....WEBPVP8X........\xff\0\0\x7f\0\0"), { width: 256, height: 128 });
+  equal(imageHeaderSize("GIF87a"), undefined);
 });

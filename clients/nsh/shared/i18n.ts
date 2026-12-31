@@ -981,7 +981,6 @@ const zhCN = {
   "Previous creation status is unconfirmed. Use Check status before retrying.": "上次创建状态未确认，请先检查状态。",
   "Model catalog is still loading. Wait for catalog ready or retry.": "模型列表仍在加载，请稍候或重试。",
   "Configure model, reasoning effort, permissions, mode, or a new git worktree before sending the first message.": "发送首条消息前可设置模型、推理强度、权限、模式或新建 Git 工作树。",
-  "Creation notice": "创建提示",
   "Creation status unconfirmed": "创建状态未确认",
   "Your draft is preserved and will not be re-submitted automatically. Check the original request status first.": "草稿已保留，不会自动重新提交。请先检查原请求状态。",
   "First message sent": "首条消息已发送",
@@ -2080,6 +2079,10 @@ export function interruptionLabel(reason: string, locale: SettingsLocale = uiLoc
   return localizedStatus(key, locale);
 }
 
+export function isGenerationDiagnostic(value: string) {
+  return /serviceGeneration|generation mismatch|creation notice/i.test(value);
+}
+
 export function localizedStatus(value: string, locale: SettingsLocale): string {
   const localize = (key: keyof typeof zhCN) => locale === "zh-CN" ? zhCN[key] : key;
   if (Object.hasOwn(zhOriginNotices, value)) return localize(zhOriginNotices[value]);
@@ -2087,6 +2090,7 @@ export function localizedStatus(value: string, locale: SettingsLocale): string {
   if (value === "stopInProgress") return localize("Host is stopping. Try again when it reconnects.");
   if (value === "Catalog changed" || value === "Stale project serviceGeneration; resync required")
     return localize("The project model list changed. Refresh to reload it.");
+  if (isGenerationDiagnostic(value)) return localize("Refresh the session and try again.");
   if (value === "Permission unavailable") return localize("Choose an available permission preset before sending.");
   if (value === "Invalid model") return localize("Select an available model before sending.");
   if (value.includes("Host write failed"))

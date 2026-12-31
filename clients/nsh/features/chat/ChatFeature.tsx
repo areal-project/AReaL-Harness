@@ -1,5 +1,5 @@
 import type { NormalizedScheduleTask } from "../../../client-ts/src/schedules/index.ts";
-import { rememberImage } from "./composer/thumbnails";
+import { localImage, rememberImage } from "./composer/thumbnails";
 import { RichComposer, type ComposerRef } from "./RichComposer";
 import { composerFileDrop, prepareFiles, type ComposerFiles } from "./composer/fileInput";
 import { coldConfiguration, type ColdProject } from "./composer/coldConfiguration";
@@ -330,10 +330,28 @@ export function ChatFeature(props: ChatFeatureProps) {
       : undefined);
   const first = shellHost?.authority?.() && sentPreview(shellHost, props.projectId, props.threadId);
   const preview = signal(first?.preview);
+  // Keep only geometry for this mounted thread. Bytes remain owned by the draft or preview cache.
+  const imageSizes = new Map<string, { width: number; height: number }>();
+  for (const image of first?.preview.images ?? [])
+    if (image.uri && image.size) imageSizes.set(image.uri, image.size);
   const threadScope = shellHost?.authority?.() && scopeKey(shellHost, props, props.threadId);
   const outgoing = threadScope ? threadOutbox(threadScope) : undefined;
   const turns = outgoing ?? new ThreadOutbox();
   const localRows = signal(turns.rows);
+  const frame = computed(() => {
+    localRows();
+    return turns.frame(reading());
+  });
+  // Only the transcript sees the local bubble. Turn controls always use the live snapshot.
+  const transcript = computed(() => {
+    const live = reading();
+    const row = frame().optimistic;
+    if (!row) return live;
+    const id = "local-" + row.id;
+    const content = [{ type: "text", text: row.text }, ...row.files];
+    const user = { id, type: "userMessage", text: row.text, content };
+    return { ...live, turns: [...live.turns, { id, status: "starting", items: [user] }] };
+  });
   const stoppingTurn = () => {
     localRows();
     return turns.turnStoppingSnapshot() || !!outbox?.stopping;
@@ -1952,7 +1970,11 @@ export function ChatFeature(props: ChatFeatureProps) {
 
     // 引用随附件增删。仅在派发时展开，三条发送路径共用相同的非指令标记。
     const citations: string[] = [];
-    const filesToSend = attachments().map(({ browserCitation, ...file }) => {
+    const filesToSend = attachments().map(original => {
+      const size = localImage(original)?.size;
+      if (size) imageSizes.set(original.url, size);
+      if (!original.browserCitation) return original;
+      const { browserCitation, ...file } = original;
       if (browserCitation) {
         const block = browserCitationPrefix +
           JSON.stringify({ image: file.url, source: browserCitation.source, rect: browserCitation.rect, snippet:browserCitation.snippet, rules:browserCitation.rules });
@@ -2991,7 +3013,13 @@ export function ChatFeature(props: ChatFeatureProps) {
             chat={props}
             scheduledTasks={scheduledTasks}
             workflow={workflow}
-            snapshot={reading}
+            snapshot={transcript}
+            imageSizes={imageSizes}
+            optimisticId={() => frame().optimistic && "local-" + frame().optimistic!.id}
+            pendingImage={uri => {
+              const file = frame().optimistic?.files.find(file => file.url === uri);
+              return file && localImage(file);
+            }}
             publish={syncSnapshot}
             fail={(message) => error.set(message)}
             composerPopup={() => openOverlay() !== "none" || Boolean(activeTrigger())}
@@ -3383,7 +3411,7 @@ export function ChatFeature(props: ChatFeatureProps) {
           {/* #424 融合非阻塞 FIFO 排队管理栏 */}
           <ComposerQueueBar
             fused
-            localRows={localRows}
+            localRows={() => frame().queuedMessages}
             onRetry={id => {
               const revision = effectiveConfig()?.revision;
               if (revision === undefined) return error.set(tr("Session unavailable"));

@@ -322,3 +322,9 @@ export function swarmSession(
     },
   };
 }
+
+// During draft creation the shell can publish the receipt target before swarm.subscribe settles.
+export function ownsSwarmSelection(previous: Target | null, current: Target | null, created?: Target) {
+  return previous === current || Boolean(created && current &&
+    created.projectId === current.projectId && created.threadId === current.threadId);
+}

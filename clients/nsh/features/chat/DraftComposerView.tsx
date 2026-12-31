@@ -1,3 +1,4 @@
+import { InlineImage, userBubbleStyle } from "./UserBubble";
 import { creationNotice, type FirstMessagePreview } from "../../../client-ts/src/composer-session/index.ts";
 import { ComposerQueueBar } from "./ComposerQueueBar";
 import { RichComposer, type ComposerRef } from "./RichComposer";
@@ -112,9 +113,9 @@ export function FirstMessageBubble(props: { preview: FirstMessagePreview }) {
   return (
     <View class="w-full gap-3 pt-5">
       <View class="flex-row justify-end">
-        <View testID="draft.preview" style={{ maxWidth: "85%", borderRadius: tokens.radius.md,
-          backgroundColor: surfacePalette(colorScheme()).userBubble, padding: tokens.spacing.md }}>
-          {props.preview.text ? <Text style={{ color: surfacePalette(colorScheme()).text, numberOfLines: 6 }}>{props.preview.text}</Text> : null}
+        <View testID="draft.preview" style={userBubbleStyle(surfacePalette(colorScheme()).userBubble)}>
+          {props.preview.text ? <Text style={{ color: surfacePalette(colorScheme()).text, fontSize: tokens.typography.body, lineHeight: 21, numberOfLines: 6 }}>{props.preview.text}</Text> : null}
+          {props.preview.images.map(image => <InlineImage image={image} />)}
           {props.preview.attachments.length ? (
             <Text style={{ color: surfacePalette(colorScheme()).muted, fontSize: tokens.typography.meta, numberOfLines: 2 }}>{props.preview.attachments.join(" · ")}</Text>
           ) : null}
@@ -769,7 +770,6 @@ export function DraftComposerView(props: DraftComposerViewProps) {
               ) : null}
               {notice === "error" ? (
                 <Alert variant="destructive" testID="draft.error">
-                  <AlertTitle>{tr("Creation notice")}</AlertTitle>
                   <AlertDescription>{statusText(err)}</AlertDescription>
                   <AlertAction>
                     <Button variant="ghost" size="xs" onPress={() => error.set("")}>

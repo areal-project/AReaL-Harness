@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { localizedStatus } from "../shared/i18n";
 import { surfacePalette } from "../ui-kit/desktopTokens";
 
 test("Swarm is absent without negotiation", async () => {
@@ -320,3 +321,23 @@ for (const failed of [false, true]) {
         }
     });
 }
+
+test("stale first open keeps the newly created Swarm selected and clears the draft", async () => {
+    const { app, input, send } = await composer("stale", true);
+    await app.type(input, "/swarm Check both routes");
+    await app.waitUntil(() => app.accessibility(send)?.disabled === false);
+    await app.press(send);
+    await app.waitFor("id:swarm.entry");
+    expect(app.value("id:composer.input")).toBe("");
+    for (const id of ["draft.phase.created", "draft.error", "chat.error", "swarm.error"])
+        expect(app.count("id:" + id)).toBe(0);
+    await app.press("id:swarm.entry");
+    await app.waitFor("text:Coordinator received the brief");
+    expect(app.texts().some(t => /selection changed|serviceGeneration|Creation notice/i.test(t))).toBe(false);
+});
+
+test("generation diagnostics stay out of localized notices", () => {
+    for (const raw of ["Project serviceGeneration mismatch", "generation mismatch", "Creation notice"])
+        for (const locale of ["en", "zh-CN"] as const)
+            expect(localizedStatus("Error: " + raw, locale)).toBe(localizedStatus("RESYNC_REQUIRED", locale));
+});

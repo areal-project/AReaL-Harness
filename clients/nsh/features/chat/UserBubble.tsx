@@ -1,0 +1,33 @@
+import { Image, View, colorScheme } from "nsh";
+import { Button } from "nsh/base";
+import { computeImageDisplaySize, type LocalImage } from "../../../client-ts/src/composer-session/index.ts";
+import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
+import { tr } from "../../shared/i18n";
+
+// Reserve identical padding and spacing while ownership moves from draft to live transcript.
+export function userBubbleStyle(backgroundColor: string) {
+  return { maxWidth: "76%", borderRadius: 18, paddingLeft: 14, paddingRight: 14,
+    paddingTop: 10, paddingBottom: 10, backgroundColor, gap: 8 } as const;
+}
+
+export function InlineImage(props: {
+  image: Partial<LocalImage>;
+  testID?: string;
+  open?: (src: string) => void;
+  failed?: (message: string) => void;
+}) {
+  const { size, src } = props.image;
+  const box = computeImageDisplaySize(size?.width ?? 0, size?.height ?? 0, 320, 224);
+  return (
+    <View style={{ ...box, maxWidth: "100%", alignSelf: "flex-start", borderRadius: tokens.radius.md,
+      overflow: "hidden", backgroundColor: surfacePalette(colorScheme()).surface }}>
+      {src ? (
+        <Button testID={props.testID} accessibilityLabel={tr("Preview")} class="size-full"
+          onPress={() => props.open?.(src)}>
+          <Image src={src} class="size-full object-contain" fadeDuration={0}
+            onError={e => props.failed?.(e.message || tr("Image decode failed"))} />
+        </Button>
+      ) : null}
+    </View>
+  );
+}
