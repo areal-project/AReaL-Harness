@@ -312,6 +312,7 @@ async fn watch_bindings(host: &Host) {
         if host.admission().is_ok() && host.check_bound_threads().await.is_err() {
             eprintln!("schedule binding check failed");
         }
+        host.refresh_schedule_watches();
         tokio::select! {_=changes.changed()=>{},_=host.schedules.audit.notified()=>{}}
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
