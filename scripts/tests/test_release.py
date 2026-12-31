@@ -866,7 +866,7 @@ class ReleaseTests(unittest.TestCase):
                 package.main()
         self.assertFalse(bad_dest.exists())
 
-    def test_package_snapshot_first_validation_and_mid_copy_mutation_rejection(self):
+    def snapshot_fixture(self):
         repository = self.root.resolve() / "repository-snap"
         repository.mkdir(parents=True)
         shared_target = self.root.resolve() / "shared-snap-targets"
@@ -952,6 +952,55 @@ class ReleaseTests(unittest.TestCase):
                 package.main()
             return invoked_binaries
 
+        return source, reset_source_gen_a, run_package
+
+    def test_losing_package_claim_preserves_completed_peer_output(self):
+        source, reset_source_gen_a, run_package = self.snapshot_fixture()
+        reset_source_gen_a()
+        for name in ("areal", "areal-runtime", "areal-runtime-fs"):
+            (source / name).chmod(0o755)
+        destination = self.root.resolve() / "nested" / "package"
+        real_mkdir = Path.mkdir
+        winner = {}
+
+        def snapshot():
+            return {
+                p.relative_to(destination): (p.read_bytes(), p.stat().st_mode)
+                for p in destination.rglob("*")
+                if p.is_file()
+            }
+
+        def pause_before_claim(path, *args, **kwargs):
+            if path in (destination, destination / "bin") and not winner:
+                # While A is paused, B runs the same CLI arguments through to completion.
+                with patch.object(Path, "mkdir", real_mkdir):
+                    package.main()
+                winner.update(snapshot())
+            return real_mkdir(path, *args, **kwargs)
+
+        diagnostics = io.StringIO()
+        with (
+            patch.object(Path, "mkdir", pause_before_claim),
+            redirect_stderr(diagnostics),
+            self.assertRaises(SystemExit) as error,
+        ):
+            run_package(destination)
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("output must not exist", diagnostics.getvalue())
+        self.assertEqual(snapshot(), winner)
+        manifest = json.loads(winner[Path("manifest.json")][0])
+        for relative in (
+            "bin/areal",
+            "libexec/areal/areal-runtime",
+            "libexec/areal/areal-runtime-fs",
+        ):
+            data, mode = winner[Path(relative)]
+            self.assertTrue(mode & 0o111)
+            self.assertEqual(hashlib.sha256(data).hexdigest(), manifest["files"][relative])
+
+    def test_package_snapshot_first_validation_and_mid_copy_mutation_rejection(self):
+        source, reset_source_gen_a, run_package = self.snapshot_fixture()
+        rev_a = "a" * 40
         # 1) build-info and --version run strictly on private staged destination/bin/areal;
         # mutating all 3 binaries in shared target AFTER copy cannot contaminate packaged output.
         reset_source_gen_a()

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createPublicKey } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   canonicalBytes,
@@ -26,13 +27,23 @@ export function defaultCoreTargetDir(env = process.env, homeDir = homedir()) {
   return resolve(join(cargoHome, "targets"));
 }
 
-export function coreBuildEnv(env, homeDir = homedir()) {
-  const explicit = env.CARGO_TARGET_DIR?.trim();
-  const targetDir = explicit
-    ? resolve(root, env.CARGO_TARGET_DIR)
-    : defaultCoreTargetDir(env, homeDir);
+function sharedTargetDir(env) {
+  return resolve(root, env.CARGO_TARGET_DIR?.trim() || defaultCoreTargetDir(env));
+}
+
+export function coreBuildEnv(env, targetDir) {
+  // Both local-cargo.py and stageBrowser resolve "cargo" from PATH. The huacnlee
+  // fork ignores both directory overrides, so select the checkout's rustup toolchain.
+  const cargo = execFileSync("rustup", ["which", "cargo"], {
+    cwd: root,
+    env,
+    encoding: "utf8",
+  }).trim();
+  fs.accessSync(cargo, fs.constants.X_OK);
   return {
     ...env,
+    PATH: dirname(cargo) + delimiter + env.PATH,
+    CARGO_BUILD_BUILD_DIR: resolve(root, env.CARGO_BUILD_BUILD_DIR?.trim() || sharedTargetDir(env)),
     CARGO_TARGET_DIR: targetDir,
     CARGO_PROFILE_RELEASE_LOCAL_STRIP: env.CARGO_PROFILE_RELEASE_LOCAL_STRIP ?? "none",
     CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP:
@@ -93,16 +104,22 @@ export async function buildResources({
   run,
 }) {
   const identity = args["sign-identity"];
-  const coreEnv = coreBuildEnv(env);
-  const coreTargetDir = coreEnv.CARGO_TARGET_DIR;
+  const sharedTarget = sharedTargetDir(env);
   await materialize("areal-core", async (out) => {
-    let packageTargetDir = coreTargetDir;
-    if (env.AREAL_PREBUILT_CORE === "1" && !env.CARGO_TARGET_DIR?.trim()) {
+    const prebuilt = env.AREAL_PREBUILT_CORE === "1";
+    let packageTargetDir = sharedTarget;
+    if (!prebuilt) {
+      // Only intermediates are shared. Ordinary Cargo writers do not take our pack lock.
+      packageTargetDir = fs.mkdtempSync(join(fs.realpathSync(stage), "core-target-"));
+    } else if (!env.CARGO_TARGET_DIR?.trim()) {
       const localTarget = join(root, "target");
       if (fs.existsSync(join(localTarget, CORE_PROFILE, "areal"))) packageTargetDir = localTarget;
     }
-    await withTargetProfileLock(packageTargetDir, CORE_PROFILE, () => {
-      if (env.AREAL_PREBUILT_CORE !== "1") {
+    const coreEnv = prebuilt
+      ? { ...env, CARGO_TARGET_DIR: packageTargetDir }
+      : coreBuildEnv(env, packageTargetDir);
+    await withTargetProfileLock(prebuilt ? packageTargetDir : sharedTarget, CORE_PROFILE, () => {
+      if (!prebuilt) {
         run(
           coreEnv,
           "python3",
@@ -110,7 +127,7 @@ export async function buildResources({
           "--profile",
           CORE_PROFILE,
           "--target-dir",
-          coreTargetDir,
+          packageTargetDir,
         );
         run(
           coreEnv,
@@ -188,17 +205,17 @@ export async function buildResources({
     return;
   }
   function refreshPins() {
-    options.browser = bundledInputs(coreTargetDir, CORE_PROFILE);
+    options.browser = bundledInputs(sharedTarget, CORE_PROFILE);
     digests["areal-browser"] = keys()["areal-browser"];
   }
   refreshPins();
   await materialize("areal-browser", async (out) => {
     run(env, "npm", "--prefix", "packages/browser-automation", "run", "build");
     const browser = join(stage, "areal-browser");
-    await withTargetProfileLock(coreTargetDir, CORE_PROFILE, async () => {
-      // stageBrowser invokes Cargo; pass it exactly the same profile, target dir and flags as Core.
+    await withTargetProfileLock(sharedTarget, CORE_PROFILE, async () => {
+      // Keep the worker at the stable location that bundledInputs hashes across packs.
       run(
-        coreEnv,
+        coreBuildEnv(env, sharedTarget),
         "python3",
         "scripts/local-cargo.py",
         "--lock-exec",

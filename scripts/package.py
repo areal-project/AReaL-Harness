@@ -469,11 +469,18 @@ def main():
     def _staged_rel(name: str) -> Path:
         return Path("bin" if name == "areal" else "libexec/areal") / name
 
+    # Only the producer that claims the output may remove it on failure.
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        destination.mkdir(exist_ok=False)
+    except FileExistsError:
+        parser.error("output must not exist")
+
     # Snapshot-first: copy binaries and private shells into the private destination directory BEFORE
     # running build-info, browser pin, or receipt validations so concurrent writers to a shared
     # CARGO_TARGET_DIR cannot switch generations between validation and copy.
     try:
-        (destination / "bin").mkdir(parents=True)
+        (destination / "bin").mkdir()
         shutil.copy2(root / "LICENSE", destination / "LICENSE")
         files = {"LICENSE": _file_sha(destination / "LICENSE")}
         pre_hashes = {name: _file_sha(source / name) for name in copy_items}

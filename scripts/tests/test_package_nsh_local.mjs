@@ -559,7 +559,98 @@ await withLock(cacheDir, async () => {
   );
 });
 
-test("fast-pack uses release-local profile, AMFI STRIP=none defaults, and shared CARGO_TARGET_DIR", async (t) => {
+test("an ordinary Cargo writer during package pre-hashing cannot replace a Core helper", async (t) => {
+  const { cwd, put } = fixture(t);
+  const stage = join(cwd, "stage");
+  fs.mkdirSync(stage);
+  const shared = join(cwd, "cargo-home/targets");
+  const out = join(cwd, "out-core");
+  put("path-first/cargo", "#!/bin/sh\nexit 97\n");
+  const env = {
+    ...process.env,
+    PATH: join(cwd, "path-first") + ":" + process.env.PATH,
+    CARGO_HOME: join(cwd, "cargo-home"),
+    AREAL_BUILD_LOCK_PREFIX: join(cwd, "build-lock"),
+  };
+  delete env.CARGO_TARGET_DIR;
+  delete env.CARGO_BUILD_BUILD_DIR;
+  delete env.AREAL_PREBUILT_CORE;
+  delete env.AREAL_BROWSER_RUNTIME_DIR;
+  delete env.AREAL_BROWSER_RUNTIME_PIN;
+  for (const generation of ["A", "B"]) {
+    put(
+      generation + "/Cargo.toml",
+      '[package]\nname="areal-runtime-fs"\nversion="0.1.0-' +
+        generation +
+        '"\nedition="2021"\n[profile.release-local]\ninherits="release"\n',
+    );
+    put(generation + "/src/main.rs", 'fn main() { println!("generation ' + generation + '"); }');
+  }
+  const helper = "release-local/areal-runtime-fs";
+  let built;
+  await buildResources({
+    env,
+    args: { "skip-browser": true },
+    stage,
+    materialize: (_, build) => build(out),
+    options: {},
+    run(runEnv, cmd, script, ...args) {
+      if (script === "scripts/prepare-runtime-shell.py") return;
+      if (script === "scripts/local-cargo.py") {
+        execFileSync(
+          cmd,
+          [join(root, script), "build", "--offline", "--profile", "release-local"],
+          {
+            cwd: join(cwd, "A"),
+            env: runEnv,
+          },
+        );
+        built = sha(join(runEnv.CARGO_TARGET_DIR, helper));
+        return;
+      }
+      assert.equal(script, "scripts/package.py");
+      // Exercise the real snapshot loop with fixture siblings on the shell-free Linux branch.
+      const driver = `
+import json, os, subprocess, sys
+from pathlib import Path
+sys.path.insert(0, "scripts")
+import package
+package.platform.system = lambda: "Linux"
+package.platform.machine = lambda: "x86_64"
+root = Path.cwd()
+source = Path(sys.argv[sys.argv.index("--target-dir") + 1]).resolve() / "release-local"
+info = dict(package.bundle_info(root), workingTree="false", inputHash=package.source_input_hash(root),
+            sourceRevision=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
+cli = source / "areal"
+cli.write_text("#!/bin/sh\\necho '" + json.dumps(info) + "'\\n")
+cli.chmod(0o755)
+for name in ("areal-runtime", "areal-runtime-reaper"):
+    (source / name).write_bytes(b"A")
+read = Path.read_bytes
+def publish_after_cli(path):
+    data = read(path)
+    if path == cli:
+        Path.read_bytes = read
+        writer = dict(os.environ, CARGO_TARGET_DIR=os.environ["SHARED"])
+        writer.pop("CARGO_BUILD_BUILD_DIR", None)
+        subprocess.run([sys.executable, root / "scripts/local-cargo.py", "build", "--offline",
+                        "--profile", "release-local", "-p", "areal-runtime-fs"],
+                       cwd=os.environ["PRODUCER"], env=writer, check=True)
+    return data
+Path.read_bytes = publish_after_cli
+package.main()
+`;
+      execFileSync(cmd, ["-c", driver, ...args], {
+        cwd: root,
+        env: { ...runEnv, SHARED: shared, PRODUCER: join(cwd, "B") },
+      });
+    },
+  });
+  assert.notEqual(sha(join(shared, helper)), built);
+  assert.equal(sha(join(out, "libexec/areal/areal-runtime-fs")), built);
+});
+
+test("fast-pack shares intermediates and isolates release-local outputs with AMFI STRIP=none", async (t) => {
   assert.equal(FAST_PACK_CORE_PROFILE, "release-local");
   assert.equal(RESOURCES_CORE_PROFILE, "release-local");
 
@@ -586,18 +677,24 @@ test("fast-pack uses release-local profile, AMFI STRIP=none defaults, and shared
     resolve(join(cwd, "cargo-home/targets")),
   );
 
-  // Unset CARGO_TARGET_DIR defaults to ${CARGO_HOME:-$HOME/.cargo}/targets without mutating caller env
-  // and preserves sccache variables.
+  // Share intermediates without mutating the caller or dropping sccache settings.
+  const privateTarget = join(cwd, "private-target");
   const callerEnv = {
+    PATH: process.env.PATH,
     CARGO_HOME: join(cwd, "cargo-home"),
     RUSTC_WRAPPER: "/opt/homebrew/bin/sccache",
     SCCACHE_DIR: join(cwd, "sccache"),
     SCCACHE_CACHE_SIZE: "20G",
     AREAL_ENABLE_SCCACHE: "1",
   };
-  const resolvedDefault = coreBuildEnv(callerEnv, fakeHome);
+  const resolvedDefault = coreBuildEnv(callerEnv, privateTarget);
   assert.equal(callerEnv.CARGO_TARGET_DIR, undefined);
-  assert.equal(resolvedDefault.CARGO_TARGET_DIR, resolve(join(cwd, "cargo-home/targets")));
+  assert.equal(resolvedDefault.CARGO_TARGET_DIR, privateTarget);
+  assert.equal(resolvedDefault.CARGO_BUILD_BUILD_DIR, resolve(join(cwd, "cargo-home/targets")));
+  assert.equal(
+    execFileSync("which", ["cargo"], { env: resolvedDefault, encoding: "utf8" }).trim(),
+    execFileSync("rustup", ["which", "cargo"], { cwd: root, encoding: "utf8" }).trim(),
+  );
   assert.equal(resolvedDefault.RUSTC_WRAPPER, "/opt/homebrew/bin/sccache");
   assert.equal(resolvedDefault.SCCACHE_DIR, join(cwd, "sccache"));
   assert.equal(resolvedDefault.SCCACHE_CACHE_SIZE, "20G");
@@ -605,24 +702,24 @@ test("fast-pack uses release-local profile, AMFI STRIP=none defaults, and shared
   assert.equal(resolvedDefault.CARGO_PROFILE_RELEASE_LOCAL_STRIP, "none");
   assert.equal(resolvedDefault.CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP, "none");
 
-  // Explicit caller CARGO_TARGET_DIR override is respected.
+  // An explicit shared target never becomes the output directory for a Core build.
   const explicitTarget = join(cwd, "explicit-target");
   const resolvedExplicit = coreBuildEnv(
     { ...callerEnv, CARGO_TARGET_DIR: explicitTarget },
-    fakeHome,
+    privateTarget,
   );
-  assert.equal(resolvedExplicit.CARGO_TARGET_DIR, resolve(explicitTarget));
+  assert.equal(resolvedExplicit.CARGO_BUILD_BUILD_DIR, resolve(explicitTarget));
+  assert.equal(resolvedExplicit.CARGO_TARGET_DIR, privateTarget);
 
-  // Verify buildResources runs release-local (not make release) with shared target dir, target-dir alignment,
-  // and holds the per-(realpath(CARGO_TARGET_DIR), profile) flock across Core build + package.py snapshot copy.
+  // Hold the shared target lock while preparing, building and packaging one private generation.
   const calls = [];
   const stage = join(cwd, "stage");
   const res = join(cwd, "res");
   fs.mkdirSync(stage, { recursive: true });
   fs.mkdirSync(res, { recursive: true });
-  const expectedTarget = resolve(join(cwd, "cargo-home/targets"));
+  const sharedTarget = resolve(join(cwd, "cargo-home/targets"));
   const probeTargetLock = () => {
-    const lockPath = join(fs.realpathSync(expectedTarget), ".areal-pack-release-local.lock");
+    const lockPath = join(fs.realpathSync(sharedTarget), ".areal-pack-release-local.lock");
     const result = spawnSync(
       "python3",
       [
@@ -661,6 +758,12 @@ test("fast-pack uses release-local profile, AMFI STRIP=none defaults, and shared
     "target/profile lock must be released after buildResources",
   );
   assert.equal(calls.length, 3);
+  const expectedTarget = calls[1].runEnv.CARGO_TARGET_DIR;
+  assert.equal(dirname(expectedTarget), fs.realpathSync(stage));
+  for (const { runEnv } of calls) {
+    assert.equal(runEnv.CARGO_BUILD_BUILD_DIR, sharedTarget);
+    assert.equal(runEnv.CARGO_TARGET_DIR, expectedTarget);
+  }
   assert.equal(calls[0].cmd, "python3");
   assert.deepEqual(calls[0].argv, [
     "scripts/prepare-runtime-shell.py",
@@ -669,7 +772,6 @@ test("fast-pack uses release-local profile, AMFI STRIP=none defaults, and shared
     "--target-dir",
     expectedTarget,
   ]);
-  assert.equal(calls[0].runEnv.CARGO_TARGET_DIR, expectedTarget);
   assert.equal(calls[1].cmd, "python3");
   assert.deepEqual(calls[1].argv, [
     "scripts/local-cargo.py",
@@ -685,7 +787,6 @@ test("fast-pack uses release-local profile, AMFI STRIP=none defaults, and shared
     "areal-runtime-fs",
     "--timings",
   ]);
-  assert.equal(calls[1].runEnv.CARGO_TARGET_DIR, expectedTarget);
   assert.equal(calls[1].runEnv.RUSTC_WRAPPER, "/opt/homebrew/bin/sccache");
   assert.equal(calls[1].runEnv.CARGO_PROFILE_RELEASE_LOCAL_STRIP, "none");
   assert.equal(calls[1].runEnv.CARGO_PROFILE_RELEASE_LOCAL_BUILD_OVERRIDE_STRIP, "none");
@@ -700,6 +801,21 @@ test("fast-pack uses release-local profile, AMFI STRIP=none defaults, and shared
     "--output",
     join(res, "areal-core"),
   ]);
+
+  const prebuilt = [];
+  await buildResources({
+    env: { AREAL_PREBUILT_CORE: "1", CARGO_TARGET_DIR: explicitTarget },
+    args: { "skip-browser": true },
+    stage,
+    res,
+    materialize: (_, build) => build(join(res, "prebuilt")),
+    options: {},
+    run: (runEnv, cmd, ...argv) => prebuilt.push({ runEnv, cmd, argv }),
+  });
+  assert.equal(prebuilt.length, 1);
+  assert.equal(prebuilt[0].argv[0], "scripts/package.py");
+  assert.equal(prebuilt[0].runEnv.CARGO_TARGET_DIR, explicitTarget);
+  assert.equal(prebuilt[0].argv[prebuilt[0].argv.indexOf("--target-dir") + 1], explicitTarget);
 
   // Verify bundledInputs reads <targetDir>/release-local/areal-browser-worker when playwright-core is installed.
   if (fs.existsSync(join(root, "packages/browser-automation/node_modules/playwright-core"))) {
