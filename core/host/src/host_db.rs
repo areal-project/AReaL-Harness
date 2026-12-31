@@ -182,6 +182,12 @@ pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
 // Only called by the lock owner, after importing the fixed-width legacy tables.
 fn migrate_schedules_v2(db: &Connection) -> Result<()> {
     let tx = db.unchecked_transaction()?;
+    migrate_schedule_tables(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(crate) fn migrate_schedule_tables(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     let version: Option<String> = tx
         .query_row(
             "SELECT value FROM meta WHERE key='schedules_feature_version'",
@@ -196,7 +202,6 @@ fn migrate_schedules_v2(db: &Connection) -> Result<()> {
             [],
         )?;
     }
-    tx.commit()?;
     Ok(())
 }
 

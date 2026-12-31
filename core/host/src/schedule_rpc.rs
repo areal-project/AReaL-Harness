@@ -76,12 +76,18 @@ impl Host {
             let id: String = r.get(0)?;
             let mut value: Value = serde_json::from_str(&r.get::<_, String>(1)?)?;
             if caller == Caller::V1 {
-                if !is_v1_manageable(
-                    &serde_json::from_value(value["schedule"].clone())?,
-                    &r.get::<_, String>(2)?,
-                    &r.get::<_, String>(3)?,
-                ) {
-                    continue;
+                let policy = r.get::<_, String>(2)?;
+                let workspace = r.get::<_, String>(3)?;
+                match serde_json::from_value(value["schedule"].clone()) {
+                    Ok(plan) if is_v1_manageable(&plan, &policy, &workspace) => {}
+                    // A quarantined record remains diagnosable by ID without
+                    // hiding healthy schedules or granting mutation rights.
+                    Err(_)
+                        if task.is_some()
+                            && value["healthState"] == "unknown_quarantined"
+                            && policy == "read_only"
+                            && workspace == "local" => {}
+                    _ => continue,
                 }
             } else {
                 value["completionState"] = json!(r.get::<_, String>(4)?);
