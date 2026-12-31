@@ -248,8 +248,11 @@ export function runDeterministicSimulation(seed: number, options: SimulationOpti
   return { seed, state, trace: scheduler.trace, executedSteps: scheduler.trace.length, reconnects };
 }
 
-export function simulationSeedFromEnvironment(fallback = 1): number {
-  const value = process.env.AREAL_SIM_SEED;
+export function simulationSeedFromEnvironment(
+  env?: Readonly<Record<string, string | undefined>>,
+  fallback = 1,
+): number {
+  const value = env?.AREAL_SIM_SEED;
   if (value === undefined || value === "") return fallback >>> 0;
   if (!/^\d+$/.test(value)) throw new Error(`AREAL_SIM_SEED must be an unsigned integer, got ${value}`);
   return Number(value) >>> 0;

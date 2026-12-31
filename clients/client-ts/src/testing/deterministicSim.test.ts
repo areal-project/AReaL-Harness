@@ -33,18 +33,15 @@ test("seeded random and scheduler replay exactly", () => {
 });
 
 test("environment seed is explicit and validated", () => {
-  const previous = process.env.AREAL_SIM_SEED;
-  process.env.AREAL_SIM_SEED = "4294967297";
-  if (simulationSeedFromEnvironment() !== 1) throw Error("seed was not normalized to uint32");
-  process.env.AREAL_SIM_SEED = "bad";
+  if (simulationSeedFromEnvironment({ AREAL_SIM_SEED: "4294967297" }) !== 1)
+    throw Error("seed was not normalized to uint32");
+  if (simulationSeedFromEnvironment(undefined, 7) !== 7)
+    throw Error("fallback seed was not used when env is omitted");
   try {
-    simulationSeedFromEnvironment();
+    simulationSeedFromEnvironment({ AREAL_SIM_SEED: "bad" });
     throw Error("invalid seed was accepted");
   } catch (cause) {
     if (!(cause instanceof Error) || !cause.message.includes("AREAL_SIM_SEED")) throw cause;
-  } finally {
-    if (previous === undefined) delete process.env.AREAL_SIM_SEED;
-    else process.env.AREAL_SIM_SEED = previous;
   }
 });
 
