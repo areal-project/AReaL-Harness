@@ -193,13 +193,13 @@ export type TrackingPlan = Omit<WorkbenchManageInputScheduleDefinition, "rule"> 
 
 export function trackingOptions(task?: { scheduleV2?: TrackingPlan; workspacePreference?: string; workspaceBaseRef?: string | null }): TrackingOptions {
   const rule = task?.scheduleV2?.rule;
-  const window = rule?.activeWindow;
+  const active = rule?.activeWindow;
   const zone = rule?.kind === "cron" ? rule.timeZone : resolveLocalTimeZone();
   return {
     cron: rule?.kind === "cron", expr: rule?.kind === "cron" ? rule.expr : "0 9 * * 1-5", zone,
-    windowEnabled: !!window, windowZone: window?.timeZone ?? zone,
-    start: window?.startLocalTime ?? "09:00", end: window?.endLocalTime ?? "18:00",
-    days: window?.weekdays?.join(",") ?? "", worktree: task?.workspacePreference === "worktree",
+    windowEnabled: !!active, windowZone: active?.timeZone ?? zone,
+    start: active?.startLocalTime ?? "09:00", end: active?.endLocalTime ?? "18:00",
+    days: active?.weekdays?.join(",") ?? "", worktree: task?.workspacePreference === "worktree",
     base: task?.workspaceBaseRef ?? "",
   };
 }
