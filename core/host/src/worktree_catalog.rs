@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, path::Path};
 
 #[path = "worktree_catalog/db.rs"]
 mod db;
-#[path = "domains/worktree/service.rs"]
+#[path = "worktree_catalog/domain.rs"]
 pub(crate) mod domain;
 #[path = "worktree_catalog/lifecycle.rs"]
 pub(super) mod lifecycle;
