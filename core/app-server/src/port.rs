@@ -36,6 +36,7 @@ impl Drop for Session {
 pub trait EnginePort: Send + Sync {
     fn session(&self, tools: Option<Arc<dyn DynamicToolHost>>) -> Session;
     async fn status(&self) -> Value;
+    async fn reclaim_schedule_session(&self, registration: &str, run: &str, thread: &str) -> bool;
     async fn drain(
         &self,
         strategy: String,
@@ -127,6 +128,11 @@ impl EnginePort for InProcess {
             output,
             stop: token,
         }
+    }
+    async fn reclaim_schedule_session(&self, registration: &str, run: &str, thread: &str) -> bool {
+        self.engine
+            .reclaim_schedule_session(registration, run, thread)
+            .await
     }
     async fn status(&self) -> Value {
         self.engine.server_status().await
