@@ -1,0 +1,212 @@
+//! The request key belongs to a library source. The checkout and its slot
+//! belong to the Host, independently of aliases and V1 request IDs.
+use super::*;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+
+pub(super) fn scope(home: &Path) -> Result<String> {
+    let path = match home.canonicalize() {
+        Ok(path) => path,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => home.to_owned(),
+        Err(e) => return Err(e.into()),
+    };
+    Ok(path.to_str().context("invalid library path")?.to_owned())
+}
+
+fn open(root: &Path) -> Result<Connection> {
+    crate::host_db::open(&root.join("host"))
+}
+
+fn load(db: &Connection, scope: &str, id: &str, logical: &str) -> Result<Option<Value>> {
+    let row:Option<String>=db.query_row("SELECT result_json FROM worktree_requests WHERE source_scope_key=? AND logical_project_id=? AND external_request_id=?",params![scope,logical,id], |r|r.get(0)).optional()?;
+    row.map(|s| Ok(serde_json::from_str(&s)?)).transpose()
+}
+
+fn import(db: &mut Connection, home: &Path, scope: &str, rows: Vec<Value>) -> Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    for row in rows {
+        if load(
+            &tx,
+            scope,
+            required(&row, "requestId")?,
+            required(&row, "projectId")?,
+        )?
+        .is_none()
+        {
+            write(&tx, scope, &row, true, None)?;
+        }
+    }
+    tx.commit()
+        .with_context(|| format!("import worktrees from {}", home.display()))
+}
+
+pub(super) fn lookup(root: &Path, home: &Path, id: &str, logical: &str) -> Result<Option<Value>> {
+    let id = uuid::Uuid::parse_str(id)?.to_string();
+    let mut db = open(root)?;
+    let key = scope(home)?;
+    if let Some(row) = load(&db, &key, &id, logical)? {
+        return Ok(Some(row));
+    }
+    let dir = home.join("worktree-requests");
+    if !dir.try_exists()? {
+        return Ok(None);
+    }
+    ensure!(dir.symlink_metadata()?.is_dir(), "unsafe worktree catalog");
+    let Some(bytes) = storage::read_bytes(&dir.join(format!("{id}.json")))? else {
+        return Ok(None);
+    };
+    ensure!(bytes.len() <= 1024 * 1024, "LIMIT_EXCEEDED");
+    let row: Value = serde_json::from_slice(&bytes)?;
+    ensure!(
+        row["requestId"] == id && row["state"].is_string(),
+        "invalid worktree record"
+    );
+    import(&mut db, home, &key, vec![row])?;
+    load(&db, &key, &id, logical)
+}
+
+pub(crate) fn record(root: &Path, home: &Path, id: &str, logical: &str) -> Result<Value> {
+    lookup(root, home, id, logical)?.context("RESOURCE_UNAVAILABLE")
+}
+
+pub(crate) fn operations(root: &Path, home: &Path) -> Result<Vec<Value>> {
+    let mut db = open(root)?;
+    let key = scope(home)?;
+    import(&mut db, home, &key, legacy_operations(home)?)?;
+    let mut statement=db.prepare("SELECT result_json FROM worktree_requests WHERE source_scope_key=? ORDER BY external_request_id,logical_project_id")?;
+    statement
+        .query_map([key], |r| r.get::<_, String>(0))?
+        .map(|row| Ok(serde_json::from_str(&row?)?))
+        .collect()
+}
+
+pub(crate) fn persist(root: &Path, home: &Path, value: &mut Value) -> Result<()> {
+    let mut db = open(root)?;
+    let scope = scope(home)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let id = required(value, "requestId")?;
+    uuid::Uuid::parse_str(id)?;
+    let logical = required(value, "projectId")?;
+    let expected = value["recordRevision"].as_u64().unwrap_or(0);
+    let prior = load(&tx, &scope, id, logical)?;
+    let actual = prior
+        .as_ref()
+        .and_then(|v| v["recordRevision"].as_u64())
+        .unwrap_or(0);
+    ensure!(
+        actual == expected,
+        "WORKTREE_RECORD_CONFLICT: original lifecycle changed; observe the original request"
+    );
+    if let Some(prior) = prior {
+        ensure!(
+            prior["deleted"] != true || prior == *value,
+            "worktree removed"
+        );
+        if matches!(
+            prior["deletion"]["status"].as_str(),
+            Some("running" | "unknown")
+        ) {
+            ensure!(
+                value["deletion"]["requestId"] == prior["deletion"]["requestId"]
+                    && value["state"] == prior["state"],
+                "worktree deletion pending"
+            );
+        }
+    }
+    let mut next = value.clone();
+    next["recordRevision"] = json!(expected.checked_add(1).context("revision exhausted")?);
+    // Keep Engine-only evidence out of the desktop contract.
+    let receipt = next.as_object_mut().unwrap().remove("engineReceipt");
+    write(&tx, &scope, &next, false, receipt.as_ref())?;
+    tx.commit()?;
+    *value = next;
+    Ok(())
+}
+
+fn write(
+    db: &Connection,
+    key: &str,
+    v: &Value,
+    legacy: bool,
+    receipt: Option<&Value>,
+) -> Result<()> {
+    let request = required(v, "requestId")?;
+    let logical = required(v, "projectId")?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let status = match v["state"].as_str() {
+        Some("cancelled") => "cancelled",
+        Some("failed") => "failed",
+        Some("unknown") => "unknown",
+        Some("creating") => "pending",
+        _ => "created",
+    };
+    let revision = v["recordRevision"].as_u64().unwrap_or(0);
+    db.execute("INSERT INTO worktree_requests(source_scope_key,logical_project_id,external_request_id,params_digest,uses_source,status,revision,engine_receipt_json,result_json,created_at_ms,updated_at_ms)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_scope_key,logical_project_id,external_request_id) DO UPDATE SET
+        status=excluded.status,revision=excluded.revision,engine_receipt_json=coalesce(excluded.engine_receipt_json,engine_receipt_json),
+        result_json=excluded.result_json,updated_at_ms=excluded.updated_at_ms",
+        params![key,logical,request,storage::digest(&serde_json::to_vec(&v["parameters"])?),v["usesSource"]==true,status,revision,receipt.map(Value::to_string),v.to_string(),now,now])?;
+    let r = &v["record"];
+    let (Some(path), Some(target), Some(branch), Some(base)) = (
+        r["directory"].as_str(),
+        r["target"].as_str(),
+        r["branch"].as_str(),
+        r["base"].as_str(),
+    ) else {
+        return Ok(());
+    };
+    let state = if v["deleted"] == true {
+        "removed"
+    } else if matches!(
+        v["deletion"]["status"].as_str(),
+        Some("running" | "unknown")
+    ) {
+        "deleting"
+    } else if matches!(status, "pending" | "unknown") {
+        "provisioning"
+    } else {
+        "active"
+    };
+    let tree:Option<String>=db.query_row("SELECT worktree_id FROM worktree_requests WHERE source_scope_key=? AND logical_project_id=? AND external_request_id=?",params![key,logical,request],|r|r.get(0))?;
+    let tree = if let Some(tree) = tree {
+        tree
+    } else {
+        let tree = uuid::Uuid::new_v4().to_string();
+        let slot: Option<i64> = db.query_row(
+            "WITH RECURSIVE slots(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM slots WHERE i<64)
+            SELECT min(i) FROM slots WHERE NOT EXISTS(SELECT 1 FROM worktrees WHERE slot_index=i)",
+            [],
+            |r| r.get(0),
+        )?;
+        let info = receipt.unwrap_or(&Value::Null);
+        let managed = !legacy && info["managed"] == true;
+        db.execute("INSERT INTO worktrees(worktree_id,source_scope_key,logical_project_id,external_request_id,source_root,worktree_path,base_ref,base_commit,branch_name,branch_created_oid,branch_managed,slot_index,copied_files_json,skipped_files_json,created_at_ms,updated_at_ms)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![tree,key,logical,request,target,path,info["baseRef"].as_str().or(r["sourceRef"].as_str()),base,branch,base,managed,slot,
+                info.get("copiedFiles").map(Value::to_string).unwrap_or_else(||"[]".into()),info.get("skippedFiles").map(Value::to_string).unwrap_or_else(||"[]".into()),now,now])?;
+        db.execute("UPDATE worktree_requests SET worktree_id=? WHERE source_scope_key=? AND logical_project_id=? AND external_request_id=?",params![tree,key,logical,request])?;
+        tree
+    };
+    let setup = &v["setup"];
+    let setup_state = match setup["status"].as_str() {
+        Some("running" | "unknown") => "running",
+        Some("succeeded") => "succeeded",
+        Some("failed") => "failed",
+        Some("cancelled") => "cancelled",
+        _ => "none",
+    };
+    db.execute("UPDATE worktrees SET lifecycle_state=?,execution_project_id=coalesce(?,execution_project_id),slot_index=CASE WHEN ?='removed' THEN NULL ELSE slot_index END,
+       environment_id=?,setup_state=?,setup_request_id=?,setup_process_id=?,setup_exit_code=?,delete_receipt_json=?,updated_at_ms=? WHERE worktree_id=?",
+       params![state,v["executionProjectId"].as_str(),state,v["environment"]["id"].as_str(),setup_state,setup["requestId"].as_str(),setup["processId"].as_str(),setup["exitCode"].as_i64(),v.get("deletion").map(Value::to_string),now,tree])?;
+    Ok(())
+}
+
+pub(super) fn evidence(root: &Path, home: &Path, v: &Value) -> Result<Value> {
+    let db = open(root)?;
+    let info:Option<String>=db.query_row("SELECT engine_receipt_json FROM worktree_requests WHERE source_scope_key=? AND logical_project_id=? AND external_request_id=?",params![scope(home)?,required(v,"projectId")?,required(v,"requestId")?],|r|r.get(0))?;
+    Ok(info
+        .map(|v| serde_json::from_str(&v))
+        .transpose()?
+        .unwrap_or_else(|| json!({})))
+}

@@ -1396,7 +1396,7 @@ fn worktree_metadata(top: &Path, home: &Path) -> Option<Value> {
     {
         return Some(record);
     }
-    let ops = worktree_catalog::operations(home).ok()?;
+    let ops = worktree_catalog::legacy_operations(home).ok()?;
     for op in ops {
         if op["deleted"] == true {
             continue;
