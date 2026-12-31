@@ -142,7 +142,17 @@ pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
             Ok(true) => {
                 let db = connect(&path)?;
                 db.execute_batch(include_str!("host_db/worktrees.sql"))?;
-                migrate_schedules_v2(&db)?;
+                // A damaged schedule schema must reach the domain checks without
+                // aborting Host startup. Upgrade intact legacy tables under host.lock.
+                if db
+                    .prepare(
+                        "SELECT m.key,m.value,t.task_id,r.run_id FROM meta m,
+                         scheduled_tasks t,scheduled_task_runs r LIMIT 0",
+                    )
+                    .is_ok()
+                {
+                    migrate_schedules_v2(&db)?;
+                }
                 return Ok(false);
             }
             Ok(false) => (),
