@@ -11,6 +11,7 @@ const [sample] = SAMPLE_SCHEDULE_RECORDS;
 function rule(id: string, completed = false) {
   return { ...sample, title: id, taskId: id, claimedRunCount: completed ? 1 : 0, createdRevision: 1,
     revision: completed ? 2 : 1, paused: completed, completionState: completed ? "completed" : "active",
+    latestFinding: completed ? "Found the release" : null,
     progressSeq: completed ? 1 : 0, readProgressSeq: 0, runs: [], threadId: null,
     sourceThreadId: "thread-task-101", workspacePreference: "local", lastProgressAtMs: "2000" };
 }

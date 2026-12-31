@@ -117,6 +117,7 @@ export type ScheduleTask = {
   readonly workspacePreference: string;
   readonly workspaceBaseRef: string | null;
   readonly completionState: string;
+  readonly latestFinding: string | null;
   readonly completionSummary: string | null;
   readonly progressSeq: number;
   readonly readProgressSeq: number;

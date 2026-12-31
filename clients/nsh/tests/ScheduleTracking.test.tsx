@@ -49,6 +49,10 @@ test("inbox and rule segments separate unread completions from active tasks", as
   await app.press("id:tasks.inbox");
   await app.waitFor("id:tasks.row.done");
   expect(app.count("id:tasks.row.watch")).toBe(0);
+  expect(app.texts().some(t => t.includes("Found the release"))).toBe(true);
+  await app.press("id:tasks.row.done");
+  await app.waitFor("id:tasks.inspector.finding");
+  await app.waitFor("text:read done 1");
   await app.press("id:tasks.rules");
   await app.press("id:tasks.completed");
   await app.waitFor("id:tasks.row.done");
