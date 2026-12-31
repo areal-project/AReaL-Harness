@@ -1272,6 +1272,10 @@ async fn connection(
                 capabilities
                     .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value21);
             }
+            if domains_v1 {
+                capabilities
+                    .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value22);
+            }
             if side_watch {
                 capabilities
                     .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value19);
@@ -1337,12 +1341,6 @@ async fn connection(
             .as_array_mut()
             .unwrap()
             .push(json!("browserInteractiveV1"));
-    }
-    if domains_v1 {
-        result["negotiatedCapabilities"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!(crate::domains::CAPABILITY_DOMAINS_V1));
     }
     if browser_enabled {
         result["negotiatedCapabilities"]
