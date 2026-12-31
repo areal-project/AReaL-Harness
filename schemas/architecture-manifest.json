@@ -71,14 +71,6 @@
       "reason": "Generated Host wire types depend only on serde and serde_json and perform no I/O."
     },
     {
-      "id": "client-core-purity",
-      "owner": "clients/client-core",
-      "appliesTo": ["clients/client-core/**/*.rs"],
-      "allowedRustCrateDeps": ["areal-protocol", "serde", "serde_json", "thiserror"],
-      "forbiddenImportSubstrings": ["std::net", "std::fs", "std::process", "std::env"],
-      "reason": "Shared client state has no direct transport, filesystem, process or environment dependencies."
-    },
-    {
       "id": "nsh-ui-kit-isolation",
       "owner": "clients/nsh/ui-kit",
       "appliesTo": ["clients/nsh/ui-kit/**/*"],

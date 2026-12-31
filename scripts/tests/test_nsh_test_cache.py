@@ -73,13 +73,6 @@ def _create_worktree_fixture(
     (worktree_root / "core/host-protocol/generated/host_protocol.rs").write_text(
         "pub const VER: u32 = 1;\n", encoding="utf-8"
     )
-    (worktree_root / "clients/client-core/src").mkdir(parents=True, exist_ok=True)
-    (worktree_root / "clients/client-core/Cargo.toml").write_text(
-        '[package]\nname = "areal-client-core"\nversion = "0.1.0"\n', encoding="utf-8"
-    )
-    (worktree_root / "clients/client-core/src/lib.rs").write_text(
-        "pub fn core() {}\n", encoding="utf-8"
-    )
     (worktree_root / "clients/client-transport/src").mkdir(parents=True, exist_ok=True)
     (worktree_root / "clients/client-transport/Cargo.toml").write_text(
         '[package]\nname = "areal-client-transport"\nversion = "0.1.0"\n', encoding="utf-8"
@@ -143,7 +136,6 @@ def _create_worktree_fixture(
             name = "areal_nsh_native"
             path = "{ext / "src/lib.rs"}"
             [dependencies]
-            "areal-client-core" = {{ path = "{worktree_root / "clients/client-core"}" }}
             "areal-client-transport" = {{ path = "{worktree_root / "clients/client-transport"}" }}
             "areal-protocol" = {{ path = "{worktree_root / "core/protocol"}" }}
             """

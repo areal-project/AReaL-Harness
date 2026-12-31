@@ -40,7 +40,7 @@ GUI Renderer 只在 `desktop-services.ts` 读取 preload 对象，由 `initializ
 |---|---|
 | `clients/cli`, `clients/tui` | CLI 与终端；初始化连接、显示投影与提交请求 |
 | `clients/gui` | React/Electron 桌面客户端；窄 IPC、原生资源、公开服务发现与可重建投影 |
-| iOS | NSH 客户端，复用 [Rust 客户端核心](../development/client-core-mobile-alignment.md)。原 React/Capacitor 移动壳已弃用。 |
+| iOS | NSH 客户端，复用 [TypeScript 会话状态](../development/client-core-mobile-alignment.md)。原 React/Capacitor 移动壳已弃用。 |
 | `core/config` | 解析用户配置、来源、凭据引用和 Skill 目录，定义工具宿主的代理环境白名单；不依赖 Engine 或 Runtime |
 | `core/host-protocol` | 从 Host 契约生成的 Rust 类型，仅依赖 serde 和 serde_json |
 | `core/protocol` | 客户端协议投影和共享类型，通过 `areal_protocol::host` 导出 Host 类型。默认关闭 schema 派生，引擎只启用 `schedule-schema` 生成定时工具输入。运行 `desktop-schema` 和 `service-schema` 示例时须启用 `--features schema` |

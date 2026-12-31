@@ -204,27 +204,27 @@ class ArchitectureTests(unittest.TestCase):
                 1,
             ),
             (
-                "clients/client-core/src/h.rs",
+                "core/host-protocol/src/h.rs",
                 "fn open() { let _ = std::net::TcpStream::connect; }",
-                "client-core-purity",
+                "host-protocol-purity",
                 1,
             ),
             (
-                "clients/client-core/src/alias_use.rs",
+                "core/host-protocol/src/alias_use.rs",
                 'use std as s;\nfn read_file() { let _ = s::fs::read("x"); }',
-                "client-core-purity",
+                "host-protocol-purity",
                 2,
             ),
             (
-                "clients/client-core/src/alias_extern.rs",
+                "core/host-protocol/src/alias_extern.rs",
                 'extern crate std as os_std;\nfn run() { let _ = os_std::process::Command::new("sh"); }',
-                "client-core-purity",
+                "host-protocol-purity",
                 2,
             ),
             (
-                "clients/client-core/src/alias_self.rs",
+                "core/host-protocol/src/alias_self.rs",
                 'use std::{self as root_std};\nfn read_env() { let _ = root_std::env::var("X"); }',
-                "client-core-purity",
+                "host-protocol-purity",
                 2,
             ),
         ]
@@ -276,7 +276,6 @@ const url = "https://example.invalid"; export * from "./allowed";
             "core/host-protocol",
             "runtime/lower",
             "core/upper",
-            "clients/client-core",
             "vendor/reqwest",
             "runtime/exec-native",
             "clients/client-transport",
@@ -289,13 +288,12 @@ const url = "https://example.invalid"; export * from "./allowed";
             '[dependencies]\nhttp = { package = "reqwest", path = "../../vendor/reqwest" }',
             "[target.'cfg(unix)'.dependencies]\nup.workspace = true",
             '[dev-dependencies]\nnative = { package = "exec-native", path = "../../runtime/exec-native" }\ntransport = { package = "client-transport", path = "../../clients/client-transport" }',
-            '[dependencies]\nhttp = { package = "reqwest", path = "../../vendor/reqwest", optional = true }',
             "",
             "",
             "[dependencies]\nup.workspace = true",
         ]
         for path, dependencies in zip(members, deps, strict=True):
-            name = "areal-client-core" if path == "clients/client-core" else Path(path).name
+            name = Path(path).name
             self.write(
                 f"{path}/Cargo.toml",
                 f'[package]\nname = "{name}"\nversion = "0.0.0"\nedition = "2021"\n{dependencies}\n',
@@ -308,7 +306,6 @@ const url = "https://example.invalid"; export * from "./allowed";
                 ("host-protocol-purity", "core/host-protocol/Cargo.toml", "reqwest"),
                 ("runtime-product-boundary", "runtime/lower/Cargo.toml", "upper"),
                 ("core-runtime-authority-boundary", "core/upper/Cargo.toml", "exec-native"),
-                ("client-core-purity", "clients/client-core/Cargo.toml", "reqwest"),
                 ("core-runtime-authority-boundary", "core/upper/Cargo.toml", "client-transport"),
                 ("client-transport-boundary", "clients/client-transport/Cargo.toml", "upper"),
             ],

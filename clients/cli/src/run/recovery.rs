@@ -7,10 +7,9 @@ pub(super) async fn connect(local: &local::Local, include_native_events: bool) -
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     let mut backoff = Duration::from_millis(50);
     let rpc = loop {
-        let (endpoint, token) = local.current_endpoint_and_token().await?;
-        match Rpc::connect(&endpoint, &token).await {
+        match local.connect().await {
             Ok(rpc) => break rpc,
-            Err(error) if local.is_managed() && std::time::Instant::now() < deadline => {
+            Err(error) if local.can_reconnect() && std::time::Instant::now() < deadline => {
                 let _ = error;
                 tokio::time::sleep(backoff).await;
                 backoff = (backoff * 2).min(Duration::from_millis(250));

@@ -46,6 +46,7 @@ impl EventSource {
 }
 
 pub(crate) struct Client {
+    ephemeral: bool,
     pub(crate) tx: mpsc::Sender<Value>,
     rx: EventSource,
     next: u64,
@@ -102,7 +103,38 @@ impl Client {
         .await
         .map_err(|_| diagnostics.report(Failure::timeout("connect")))?
         .map_err(|e| diagnostics.report(Failure::websocket("connect", &e)))?;
-        let mut client = Self::from_socket(socket, diagnostics);
+        Self::from_socket(socket, diagnostics)
+            .initialize(opt_out_notifications)
+            .await
+    }
+
+    pub(crate) async fn connect_ephemeral(
+        host: &areal_host::Client,
+        input: areal_host::ResolveProject,
+        opt_out: &[&str],
+    ) -> Result<Self> {
+        let mut client = Self::from_socket(
+            host.ephemeral_stream(|_| Ok(input)).await?,
+            Diagnostics::from_env(),
+        );
+        client.ephemeral = true;
+        client.initialize(opt_out).await
+    }
+
+    pub(crate) async fn connect_project(
+        project: &crate::local::HostProject,
+        opt_out_notifications: &[&str],
+    ) -> Result<Self> {
+        let socket = project
+            .client
+            .project_stream(&project.project_id, &project.identity)
+            .await?;
+        Self::from_socket(socket, Diagnostics::from_env())
+            .initialize(opt_out_notifications)
+            .await
+    }
+
+    async fn initialize(mut self, opt_out_notifications: &[&str]) -> Result<Self> {
         let init_params = if opt_out_notifications.is_empty() {
             json!({"clientInfo":{"name":"areal_tui","version":env!("CARGO_PKG_VERSION")}})
         } else {
@@ -111,21 +143,21 @@ impl Client {
                 "capabilities":{"optOutNotificationMethods":opt_out_notifications}
             })
         };
-        let init = client.send("initialize", init_params)?;
-        let reply = tokio::time::timeout(Duration::from_secs(10), client.recv()).await??;
+        let init = self.send("initialize", init_params)?;
+        let reply = tokio::time::timeout(Duration::from_secs(10), self.recv()).await??;
         anyhow::ensure!(
             reply["id"] == init && reply.get("result").is_some(),
             "invalid Core initialize reply"
         );
-        if client
+        if self
             .tx
             .send(notification("initialized", json!({})))
             .await
             .is_err()
         {
-            return Err(client.disconnected().into());
+            return Err(self.disconnected().into());
         }
-        Ok(client)
+        Ok(self)
     }
 
     fn from_socket<S>(socket: WebSocketStream<S>, diagnostics: Diagnostics) -> Self
@@ -190,6 +222,7 @@ impl Client {
         Self {
             tx,
             rx: EventSource::Coalescing(rx),
+            ephemeral: false,
             next: 1,
             end,
             diagnostics,
@@ -223,6 +256,7 @@ impl Client {
         Self {
             tx,
             rx: EventSource::Plain(rx),
+            ephemeral: false,
             next: 1,
             end: Arc::default(),
             diagnostics: Diagnostics::default(),
@@ -253,8 +287,11 @@ impl Client {
     fn enqueue(
         &mut self,
         method: &str,
-        params: Value,
+        mut params: Value,
     ) -> Result<u64, mpsc::error::TrySendError<Value>> {
+        if self.ephemeral && matches!(method, "thread/start" | "areal/thread/start") {
+            params["ephemeral"] = json!(true);
+        }
         let id = self.next;
         self.tx
             .try_send(json!({"id":id,"method":method,"params":params}))?;

@@ -517,7 +517,7 @@ class ChangedChecks(unittest.TestCase):
                 "clients/gui/packages/workbench/client/index.ts",
                 "scripts/install.py",
                 "scripts/core-cache.py",
-                "clients/client-core/src/lib.rs",
+                "clients/client-transport/src/lib.rs",
                 "core/config/Cargo.toml",
             ):
                 with self.subTest(name=name, path=path):

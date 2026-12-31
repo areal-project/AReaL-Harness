@@ -525,12 +525,12 @@ async fn execute_session(
                 .await
         }
     } else {
-        rpc.call(
-            "areal/thread/start",
-            // 显式模型参与创建预检，不能先依赖可能尚未装配的默认供应商。
-            json!({"requestId":key(),"agentProfile":profile,"model":model_reference}),
-        )
-        .await
+        // 显式模型参与创建预检，不能先依赖可能尚未装配的默认供应商。
+        let mut params = json!({"requestId":key(),"agentProfile":profile,"model":model_reference});
+        if args.ephemeral {
+            params["ephemeral"] = json!(true);
+        }
+        rpc.call("areal/thread/start", params).await
     };
     let thread = match thread {
         Ok(value) => value,

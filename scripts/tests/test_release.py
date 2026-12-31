@@ -400,12 +400,12 @@ class ReleaseTests(unittest.TestCase):
         )
         (self.root / "Cargo.lock").write_text(
             '[[package]]\nname = "areal-cli"\nversion = "0.1.8"\n\n'
-            '[[package]]\nname = "areal-client-core"\nversion = "0.1.8"\n\n'
+            '[[package]]\nname = "areal-client-transport"\nversion = "0.1.8"\n\n'
             '[[package]]\nname = "areal-protocol"\nversion = "0.1.8"\n\n'
             '[[package]]\nname = "dep"\nversion = "0.1.8"\nsource = "registry+https://example"\n'
         )
         nsh_lock_content = (
-            '[[package]]\nname = "areal-client-core"\nversion = "0.1.7"\n\n'
+            '[[package]]\nname = "areal-client-transport"\nversion = "0.1.7"\n\n'
             '[[package]]\nname = "areal-nsh-native"\nversion = "0.1.0"\n\n'
             '[[package]]\nname = "areal-protocol"\nversion = "0.1.7"\n\n'
             '[[package]]\nname = "dep"\nversion = "0.1.8"\nsource = "registry+https://example"\n'
@@ -439,7 +439,7 @@ class ReleaseTests(unittest.TestCase):
             "clients/nsh/verification/Cargo.lock",
         ):
             nsh_lock = (self.root / rel).read_text()
-            self.assertIn('name = "areal-client-core"\nversion = "0.2.0-beta.1"', nsh_lock)
+            self.assertIn('name = "areal-client-transport"\nversion = "0.2.0-beta.1"', nsh_lock)
             self.assertIn('name = "areal-protocol"\nversion = "0.2.0-beta.1"', nsh_lock)
             self.assertIn('name = "areal-nsh-native"\nversion = "0.1.0"', nsh_lock)
             self.assertIn('name = "dep"\nversion = "0.1.8"', nsh_lock)
@@ -456,7 +456,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(
             mismatches,
             [
-                "clients/nsh/verification/Cargo.lock: areal-client-core is 0.1.8 (expected 0.2.0-beta.1)"
+                "clients/nsh/verification/Cargo.lock: areal-client-transport is 0.1.8 (expected 0.2.0-beta.1)"
             ],
         )
         versions.set_version(self.root, "0.2.0")

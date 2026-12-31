@@ -24,7 +24,6 @@ fn is_source_input_path(path: &str) -> bool {
         || (path.starts_with("upstream/schemas/") && path.ends_with(".json"))
         || path.starts_with("clients/cli/")
         || path.starts_with("clients/tui/")
-        || path.starts_with("clients/client-core/")
         || path.starts_with("clients/client-transport/")
         || path.starts_with("clients/gui/packages/workbench/assets/")
         || path.starts_with("core/host/assets/")

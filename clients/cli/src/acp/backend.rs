@@ -1289,9 +1289,10 @@ impl WorkspaceConnector for HostConnector {
             if !reattach_existing {
                 self.check_binding(&data_dir, &desired_binding).await?;
             }
-            let token = read_auth_token(&service.auth_file)?;
-
-            let rpc = Rpc::connect(&service.endpoint, &token).await?;
+            let rpc = Rpc::from_socket(
+                host.project_stream(&opened.project.registration.project_id, &service.identity)
+                    .await?,
+            );
             // 保留推理增量通知以便向 ACP 客户端输出 agent_thought_chunk。
             rpc.call(
                 "initialize",
@@ -1487,20 +1488,6 @@ fn is_safe_session_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-}
-
-fn read_auth_token(path: &Path) -> Result<String> {
-    use std::os::unix::fs::PermissionsExt;
-    ensure!(
-        std::fs::metadata(path)?.permissions().mode() & 0o077 == 0,
-        "auth file must have mode 600"
-    );
-    let raw = std::fs::read_to_string(path)?;
-    let value: Value = serde_json::from_str(&raw)?;
-    Ok(value["principals"][0]["token"]
-        .as_str()
-        .context("missing launcher identity")?
-        .to_owned())
 }
 
 type ParsedMcpServers = (Vec<(String, Value)>, BTreeMap<String, String>);

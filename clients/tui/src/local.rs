@@ -14,26 +14,30 @@ pub(crate) struct InstanceIdentity {
 pub(crate) struct HostProject {
     pub(crate) client: areal_host::Client,
     pub(crate) project_id: String,
+    pub(crate) identity: areal_protocol::service::Identity,
 }
 
 impl HostProject {
-    pub(crate) async fn observe_service_with_identity(
-        &self,
-    ) -> Result<(areal_protocol::service::Service, InstanceIdentity)> {
+    pub(crate) async fn observe_service(&self) -> Result<Self> {
         let client = areal_host::Client::connect_at(self.client.home().to_path_buf()).await?;
-        let host = client.identity().clone();
         let opened = client.reconnect(&self.project_id).await?;
-        let service = opened.service()?.clone();
-        let service_identity = (
-            service.identity.service_id.clone(),
-            service.identity.generation.clone(),
-        );
-        let identity = InstanceIdentity {
-            host: Some((host.host_id, host.generation)),
-            service: Some(service_identity),
+        Ok(Self {
+            client,
+            project_id: self.project_id.clone(),
+            identity: opened.service()?.identity.clone(),
+        })
+    }
+
+    pub(crate) fn instance(&self) -> InstanceIdentity {
+        let host = self.client.identity();
+        InstanceIdentity {
+            host: Some((host.host_id.clone(), host.generation.clone())),
+            service: Some((
+                self.identity.service_id.clone(),
+                self.identity.generation.clone(),
+            )),
             runtime_epoch: None,
-        };
-        Ok((service, identity))
+        }
     }
     pub(crate) async fn update_notice(&self) -> Result<Option<String>> {
         let client = areal_host::Client::connect_at(self.client.home().to_path_buf()).await?;
@@ -61,9 +65,6 @@ impl HostProject {
             return Ok(Some(notice));
         }
         Ok(version_notice)
-    }
-    pub(crate) async fn observe_service(&self) -> Result<areal_protocol::service::Service> {
-        Ok(self.observe_service_with_identity().await?.0)
     }
 }
 

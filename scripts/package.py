@@ -53,9 +53,7 @@ def is_source_input_path(path: str) -> bool:
         or path in _EXACT_SOURCE_INPUTS
         or (path.startswith("schemas/") and path.endswith(".json"))
         or (path.startswith("upstream/schemas/") and path.endswith(".json"))
-        or path.startswith(
-            ("clients/cli/", "clients/tui/", "clients/client-core/", "clients/client-transport/")
-        )
+        or path.startswith(("clients/cli/", "clients/tui/", "clients/client-transport/"))
         or path.startswith("clients/gui/packages/workbench/assets/")
         or path.startswith("core/host/assets/")
     ):

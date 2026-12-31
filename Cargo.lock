@@ -210,16 +210,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "areal-client-core"
-version = "0.1.45"
-dependencies = [
- "areal-protocol",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
-]
-
-[[package]]
 name = "areal-client-transport"
 version = "0.1.45"
 dependencies = [

@@ -148,6 +148,9 @@ struct Cli {
     #[arg(long)]
     no_session_name: bool,
 
+    /// Run on the shared Host and discard the session on disconnect.
+    #[arg(long, conflicts_with_all = ["resume", "endpoint"])]
+    ephemeral: bool,
     #[arg(short = 'r', long)]
     resume: Option<String>,
     #[arg(long)]
