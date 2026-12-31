@@ -71,7 +71,9 @@ fn invoke_areal(
 fn acp_initialize_framing_has_zero_non_json_bytes_on_stdout() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
-    let data_dir = root.path().join("disposable-data");
+    let alias = root.path().join("alias");
+    std::os::unix::fs::symlink(root.path(), &alias).unwrap();
+    let data_dir = alias.join("missing/disposable-data");
     let requests = [
         json!({
             "jsonrpc": "2.0",
@@ -129,6 +131,16 @@ fn acp_initialize_framing_has_zero_non_json_bytes_on_stdout() {
     assert_eq!(frames[0]["result"]["protocolVersion"], 1);
     assert_eq!(frames[0]["result"]["agentInfo"]["name"], "areal");
     assert_eq!(frames[0]["result"]["authMethods"][0]["type"], "terminal");
+    assert_eq!(
+        frames[0]["result"]["authMethods"][0]["env"]["AREAL_HARNESS_SERVICE_HOME"],
+        json!(
+            root.path()
+                .canonicalize()
+                .unwrap()
+                .join("missing/disposable-data/host-home")
+        )
+    );
+    assert!(!root.path().join("missing").exists());
     assert_eq!(
         frames[0]["result"]["agentInfo"]["version"],
         env!("CARGO_PKG_VERSION")
@@ -561,7 +573,7 @@ impl Client {
         assert!(frame.get("result").is_some(), "{method}: {frame}");
         (frame["result"].clone(), updates)
     }
-    fn exit(&mut self, signal: Option<i32>) {
+    fn exit(&mut self, signal: Option<i32>) -> String {
         let start = Instant::now();
         if let Some(signal) = signal {
             assert_eq!(unsafe { libc::kill(self.process.id() as _, signal) }, 0);
@@ -578,7 +590,7 @@ impl Client {
                     .read_to_string(&mut errors)
                     .unwrap();
                 assert!(status.success(), "{status} {errors}");
-                break;
+                return errors;
             }
             assert!(start.elapsed() < Duration::from_secs(5), "ACP did not exit");
             std::thread::sleep(Duration::from_millis(10));
@@ -633,6 +645,9 @@ models=[{{id="echo",display_name="Echo",capabilities={{tools=true,vision=false,r
         Client::start(self.root.path(), &self.root.path().join("home"), extra)
     }
     fn request(&self) -> std::net::TcpStream {
+        self.request_with_body().0
+    }
+    fn request_with_body(&self) -> (std::net::TcpStream, Value) {
         let mut poll = libc::pollfd {
             fd: std::os::fd::AsRawFd::as_raw_fd(&self.provider),
             events: libc::POLLIN,
@@ -659,8 +674,9 @@ models=[{{id="echo",display_name="Echo",capabilities={{tools=true,vision=false,r
                 size = Some(n.trim().parse::<usize>().unwrap());
             }
         }
-        reader.read_exact(&mut vec![0; size.unwrap()]).unwrap();
-        stream
+        let mut body = vec![0; size.unwrap()];
+        reader.read_exact(&mut body).unwrap();
+        (stream, serde_json::from_slice(&body).unwrap())
     }
     fn answer(stream: std::net::TcpStream, text: &str) {
         Self::chunk(stream, json!({"role":"assistant","content":text}), "stop");
@@ -793,6 +809,62 @@ fn acp_shared_peer_finishes_during_eof_then_load_replays_and_resume_is_silent() 
     let _held = fixture.request();
     c.exit(Some(libc::SIGINT));
     assert_eq!(fixture.generation(), generation);
+}
+
+#[test]
+fn acp_private_load_replays_and_continues_across_processes_with_symlinked_parent() {
+    let fixture = Fixture::new();
+    let root = fixture.root.path();
+    let alias = root.join("alias");
+    std::os::unix::fs::symlink(root, &alias).unwrap();
+    let dir = alias.join("private");
+    let args = ["--data-dir", dir.to_str().unwrap()];
+    let cwd = root.join("workspace");
+    let mut first = fixture.connect(&args);
+    let sid = first
+        .call(2, "session/new", json!({"cwd":cwd,"mcpServers":[]}))
+        .0["sessionId"]
+        .clone();
+    let prompt = |text: &str| json!({"sessionId":sid,"prompt":[{"type":"text","text":text}]});
+    let open = json!({"sessionId":sid,"cwd":cwd,"mcpServers":[]});
+    let release = |mut client: Client| {
+        assert_eq!(client.exit(None), "");
+        assert!(!dir.join("acp-host-unresolved.json").exists());
+        assert!(areal_local_service::storage::available(&dir.join("host-home/host.lock")).unwrap());
+    };
+    first.send(3, "session/prompt", prompt("remember violet"));
+    Fixture::answer(fixture.request(), "saved violet");
+    assert_eq!(first.receive(3).0["result"]["stopReason"], "end_turn");
+    release(first);
+
+    let mut loaded = fixture.connect(&args);
+    let (_, replay) = loaded.call(2, "session/load", open.clone());
+    assert_eq!(replay.len(), 2);
+    assert_eq!(replay[0]["sessionUpdate"], "user_message_chunk");
+    assert_eq!(replay[0]["content"]["text"], "remember violet");
+    assert_eq!(replay[1]["sessionUpdate"], "agent_message_chunk");
+    assert_eq!(replay[1]["content"]["text"], "saved violet");
+    loaded.send(3, "session/prompt", prompt("which color?"));
+    let (stream, body) = fixture.request_with_body();
+    let messages = body["messages"].as_array().unwrap();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m["role"] == "user" && m["content"].to_string().contains("remember violet"))
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|m| m["role"] == "assistant" && m["content"].to_string().contains("saved violet"))
+    );
+    Fixture::answer(stream, "violet");
+    assert_eq!(loaded.receive(3).0["result"]["stopReason"], "end_turn");
+    release(loaded);
+
+    let mut resumed = fixture.connect(&args);
+    let (_, updates) = resumed.call(2, "session/resume", open);
+    assert!(updates.is_empty(), "{updates:?}");
+    release(resumed);
 }
 
 #[test]
@@ -973,6 +1045,28 @@ fn acp_private_offline_recovery_requires_original_stop_receipt() {
     );
     assert!(areal_local_service::storage::available(&dir.join("host-home/host.lock")).unwrap());
     fs::write(&marker_path, marker.to_string()).unwrap();
+
+    // 原停止回执有效，但清单被换成指向相同内容的符号链接，仍须拒绝接管。
+    let manifest = dir.join("host-home/host/inventory-manifest.json");
+    let original = root.join("original-manifest.json");
+    fs::rename(&manifest, &original).unwrap();
+    std::os::unix::fs::symlink(&original, &manifest).unwrap();
+    let mut untrusted = fixture.connect(&args);
+    untrusted.send(2, "session/new", params.clone());
+    let rejected = untrusted.receive(2).0;
+    assert!(
+        rejected["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("inventoryUnverifiable")),
+        "{rejected}"
+    );
+    untrusted.exit(None);
+    assert_eq!(
+        fs::read_to_string(&marker_path).unwrap(),
+        marker.to_string()
+    );
+    fs::rename(original, manifest).unwrap();
+
     let mut recovered = Client::initialize(spawn_areal(
         root,
         &root.join("home"),

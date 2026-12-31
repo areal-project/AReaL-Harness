@@ -48,6 +48,10 @@ pub struct Options {
 }
 
 pub async fn run(mut options: Options) -> Result<()> {
+    // 握手、会话索引与私有 Host 共用启动时解析的根目录。握手不创建目录，内部路径仍由各自的所有者校验。
+    if let Some(dir) = &mut options.data_dir {
+        *dir = areal_local_service::storage::canonical_pending(dir)?;
+    }
     // 显式配置相对启动目录解析，与各会话的工作区无关。
     if let Some(path) = &mut options.config {
         *path = std::path::absolute(&*path)?;
