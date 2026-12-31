@@ -268,7 +268,8 @@ pub(crate) fn check_domains(dir: &Path) -> Result<Vec<String>> {
         ),
         (
             "swarm",
-            "SELECT EXISTS(SELECT 1 FROM swarms WHERE NOT json_valid(plan_json)) OR EXISTS(SELECT 1 FROM swarm_waits WHERE NOT json_valid(targets_json))
+            // Swarm writes the plan as bounded plain text, including the empty plan.
+            "SELECT EXISTS(SELECT 1 FROM swarms WHERE typeof(plan_json)!='text' OR length(CAST(plan_json AS BLOB))>32768) OR EXISTS(SELECT 1 FROM swarm_waits WHERE NOT json_valid(targets_json))
                 OR EXISTS(SELECT 1 FROM swarm_members WHERE NOT json_valid(capabilities_json)
                     OR (worktree_ref_json IS NOT NULL AND NOT json_valid(worktree_ref_json))
                     OR (desired_model_json IS NOT NULL AND NOT json_valid(desired_model_json))

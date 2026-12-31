@@ -105,6 +105,18 @@ fn staged_import_retries_and_does_not_replay_legacy_files() -> Result<()> {
 }
 
 #[test]
+fn plain_text_swarm_plan_survives_domain_check() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("host");
+    let db = open(&dir)?;
+    db.execute_batch("INSERT INTO swarms(swarm_id,logical_project_id,store_binding,parent_thread_id,title,status,plan_json,host_generation,created_at_ms,updated_at_ms) VALUES('s','p','b','t','review','open','Review files','g',1,1)")?;
+    assert!(check_domains(&dir)?.is_empty());
+    db.execute("UPDATE swarms SET plan_json=x'FF'", [])?;
+    assert_eq!(check_domains(&dir)?, ["swarm"]);
+    Ok(())
+}
+
+#[test]
 fn domain_failures_do_not_replace_the_database() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("host");
