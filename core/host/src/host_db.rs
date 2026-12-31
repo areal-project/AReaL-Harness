@@ -140,7 +140,9 @@ pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
         })();
         match probe {
             Ok(true) => {
-                migrate_schedules_v2(&connect(&path)?)?;
+                let db = connect(&path)?;
+                db.execute_batch(include_str!("host_db/worktrees.sql"))?;
+                migrate_schedules_v2(&db)?;
                 return Ok(false);
             }
             Ok(false) => (),
@@ -220,6 +222,7 @@ fn stage(dir: &Path, source: Option<&Path>, recovery: Option<(&Path, Option<&str
         db.execute_batch(include_str!("schedule_store/schema.sql"))?;
         db.execute_batch(include_str!("swarm/schema.sql"))?;
         db.execute_batch(include_str!("host_db/domains.sql"))?;
+        db.execute_batch(include_str!("host_db/worktrees.sql"))?;
         if let Some(src) = source {
             import::load(&db, src)?;
         }

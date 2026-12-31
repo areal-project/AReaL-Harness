@@ -12,6 +12,8 @@ use std::{
 };
 use tokio::io::AsyncReadExt;
 
+mod include;
+
 const LIMIT: usize = 8 * 1024 * 1024;
 fn text<'a>(input: &'a Value, key: &str) -> Result<&'a str> {
     input[key]
@@ -292,6 +294,88 @@ fn transition(value: &mut Value, state: &str, message: Option<String>) {
     events.push(event);
 }
 impl Engine {
+    pub async fn worktree_source(cwd: &Path) -> Result<(PathBuf, String)> {
+        let (root, _) = identity(cwd).await?;
+        let head = git(&root, &["rev-parse", "--verify", "HEAD^{commit}"], false).await?;
+        Ok((root, head.trim().to_owned()))
+    }
+
+    pub async fn worktree_gone(record: &Value) -> Result<bool> {
+        let path = absolute(text(record, "directory")?)?;
+        let target = absolute(text(record, "target")?)?;
+        let (root, common) = identity(&target).await?;
+        ensure!(
+            root == target && common == absolute(text(record, "commonDir")?)?,
+            "repository changed"
+        );
+        if !matches!(path.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound) {
+            return Ok(false);
+        }
+        if let Some(entry) = record["gitDir"].as_str() {
+            let entry = absolute(entry)?;
+            ensure!(
+                entry.parent() == Some(common.join("worktrees").as_path()),
+                "invalid worktree entry"
+            );
+            if !matches!(entry.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(!list(&root)
+            .await?
+            .iter()
+            .any(|t| t["root"] == record["directory"]))
+    }
+
+    pub async fn remove_merged_worktree_branch(
+        record: &Value,
+        base_ref: &str,
+        expected: &str,
+    ) -> Result<()> {
+        let branch = text(record, "branch")?;
+        ensure!(
+            branch.len() == 15
+                && branch.starts_with("wt-")
+                && branch[3..].bytes().all(|b| b.is_ascii_hexdigit()),
+            "not a managed branch"
+        );
+        let reference = format!("refs/heads/{branch}");
+        ensure!(
+            base_ref.starts_with("refs/heads/")
+                && base_ref != reference
+                && Self::worktree_gone(record).await?,
+            "invalid base or checkout"
+        );
+        let root = Path::new(text(record, "target")?);
+        ensure!(
+            !list(root).await?.iter().any(|t| t["branch"] == branch),
+            "branch checked out"
+        );
+        let base = git(root, &["show-ref", "--verify", "--hash", base_ref], false).await?;
+        ensure!(
+            expected.len() >= 40 && expected.bytes().all(|b| b.is_ascii_hexdigit()),
+            "invalid head"
+        );
+        git(
+            root,
+            &["merge-base", "--is-ancestor", expected, base.trim()],
+            false,
+        )
+        .await?;
+        ensure!(
+            git(root, &["show-ref", "--verify", "--hash", base_ref], false).await? == base,
+            "base changed"
+        );
+        git(
+            root,
+            &["update-ref", "--no-deref", "-d", &reference, expected],
+            false,
+        )
+        .await?;
+        Ok(())
+    }
+
     /// 目录读取不创建工作树或重试未结算的请求。
     pub async fn worktree_read(&self, params: Value) -> Result<Value> {
         let root = PathBuf::from(self.default_cwd()).canonicalize()?;
@@ -344,7 +428,19 @@ impl Engine {
                     .or_else(|| params.get("legacyOperation").cloned())
                     .context("worktree creation missing")?;
                 ensure!(value["requestId"] == id, "worktree identity mismatch");
-                Self::inspect_worktree(&root, &value, params["allowDirty"] == true).await?;
+                let (_, path) =
+                    Self::inspect_worktree(&root, &value, params["allowDirty"] == true).await?;
+                let mut value = value;
+                value["deleteHead"] = json!(
+                    git(&path, &["rev-parse", "--verify", "HEAD"], false)
+                        .await?
+                        .trim()
+                );
+                value["record"]["gitDir"] = json!(
+                    git(&path, &["rev-parse", "--absolute-git-dir"], false)
+                        .await?
+                        .trim()
+                );
                 Ok(value)
             }
             "worktreeRead" => {
@@ -551,8 +647,8 @@ impl Engine {
             for checkout in list(&target).await? {
                 ensure!(!worktree_root.starts_with(text(&checkout,"root")?),"worktree root is inside an existing checkout");
             }
-            let prefix=params["branchPrefix"].as_str().unwrap_or("areal/task");
-            let branch=params["branch"].as_str().map(str::to_owned).unwrap_or_else(||format!("{prefix}-{request}"));
+            let local_base = git(&target, &["symbolic-ref","-q","HEAD"],false).await.ok().map(|s|s.trim().to_owned());
+            let branch=params["branch"].as_str().map(str::to_owned).unwrap_or_else(||format!("wt-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]));
             ensure!(!branch.starts_with('-') && !branch.chars().any(char::is_control),"invalid branch");
             git(&target,&["check-ref-format","--branch",&branch],false).await?;
             if params["fetchBeforeCreate"]==true { git(&target,&["fetch","--all","--no-recurse-submodules","--no-auto-maintenance"],false).await?; }
@@ -567,15 +663,23 @@ impl Engine {
             ensure!(!destination.try_exists()?,"worktree destination already exists");
             let record=json!({"requestId":request,"target":target,"sourceCwd":target.join(relative),"relativeCwd":relative,"sourceHead":source_head,"source":source,"sourceRef":if source=="branch" {json!(reference)} else {Value::Null},"base":base,"branch":branch,"directory":destination,"cwd":destination.join(relative),"commonDir":common,"copied":[],"createdAt":value["createdAt"]});
             value["record"]=record.clone();
+            value["baseRef"]=if source=="head" || reference==source_head {json!(local_base)} else {
+                json!(git(&target,&["rev-parse","--symbolic-full-name","--verify","--end-of-options",reference],false).await.ok().map(|v|v.trim().to_owned()).filter(|s|s.starts_with("refs/heads/")))
+            };
             save(&path,&value,false)?;
             // 目录先登记后进入 Git；失去回复只能读原记录和 Git 身份，不再次运行 add。
             git(&target,&["worktree","add","--no-checkout","-b",&branch,destination.to_str().context("invalid destination")?,&base],false).await?;
             git(&destination,&["read-tree",&base],false).await?;
             git(&destination,&["checkout-index","--all"],true).await?;
             let (actual,actual_common)=identity(&destination).await?;
+            value["record"]["gitDir"]=json!(git(&destination,&["rev-parse","--absolute-git-dir"],false).await?.trim());
             ensure!(actual==destination && actual_common==common,"worktree identity changed");
             ensure!(destination.join(relative).is_dir(),"relative project directory unavailable in new worktree");
             ensure!(git(&destination,&["status","--porcelain=v1","--untracked-files=all","--ignored=matching"],true).await?.trim().is_empty(),"worktree checkout incomplete");
+            let (copied, skipped) = include::copy(&target,&destination).await?;
+            value["record"]["copied"] = Value::Array(copied.iter().map(|item|item["path"].clone()).collect());
+            value["copiedFiles"]=json!(copied);
+            value["skippedFiles"]=json!(skipped);
             Ok::<_,anyhow::Error>(())
         }.await;
         match result {
@@ -644,23 +748,25 @@ impl Engine {
             trees.first() != Some(tree) && tree["locked"] != true && tree["prunable"] != true,
             "worktree is primary, locked or prunable"
         );
-        ensure!(
-            allow_dirty
-                || git(
+        if !allow_dirty {
+            ensure!(
+                git(
                     &destination,
                     &[
                         "status",
                         "--porcelain=v1",
                         "--untracked-files=all",
-                        "--ignored=matching"
+                        "--ignored=no",
+                        "--ignore-submodules=none"
                     ],
                     true
                 )
                 .await?
-                .trim()
                 .is_empty(),
-            "worktree contains modified, untracked or ignored files"
-        );
+                "worktree contains modified or untracked files"
+            );
+            include::clean(&destination, value).await?;
+        }
         ensure!(
             !git(&destination, &["ls-files", "--stage"], false)
                 .await?
@@ -679,13 +785,6 @@ impl Engine {
         )
         .await
         .context("worktree creation base changed")?;
-        git(
-            &target,
-            &["merge-base", "--is-ancestor", &head, "HEAD"],
-            false,
-        )
-        .await
-        .context("worktree has unmerged commits")?;
         Ok((target, destination))
     }
     async fn remove_worktree(root: &Path, params: &Value, storage: &Path) -> Result<Value> {
@@ -710,11 +809,16 @@ impl Engine {
             &[
                 "worktree",
                 "remove",
+                "--force",
                 destination.to_str().context("invalid destination")?,
             ],
             false,
         )
         .await?;
+        ensure!(
+            Self::worktree_gone(&value["record"]).await?,
+            "SUBMISSION_UNKNOWN"
+        );
         value["deleted"] = json!(true);
         value["deletedAt"] = json!(now());
         value["deletion"] = json!({"requestId":request,"status":"succeeded","result":{"requestId":request,"creationId":creation,"directory":destination,"target":target,"branch":value["record"]["branch"],"removed":true}});
@@ -726,7 +830,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    async fn repository(root: &Path) {
+    pub(super) async fn repository(root: &Path) {
         std::fs::create_dir(root).unwrap();
         git(root, &["init", "-q"], false).await.unwrap();
         git(
@@ -853,3 +957,6 @@ mod tests {
         assert_eq!(rejected["state"], "failed");
     }
 }
+
+#[cfg(test)]
+mod archive_tests;
