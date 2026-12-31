@@ -28,12 +28,16 @@ pub(super) fn snapshot(dir: &Path) -> Result<Option<PathBuf>> {
             }
         }
     }
+    if dir.join("scheduling.json").try_exists()? {
+        files.push(dir.join("scheduling.json"));
+    }
     let mut roots = std::collections::BTreeSet::new();
     for kind in RECORDS {
         let folder = dir.join(kind);
         if !folder.try_exists()? {
             continue;
         }
+        storage::check_private_dir(&folder)?;
         for file in storage::json_records(&folder, false)? {
             if kind == "projects"
                 && let Ok(reg) = storage::read::<ProjectRegistration>(&file)
@@ -43,11 +47,9 @@ pub(super) fn snapshot(dir: &Path) -> Result<Option<PathBuf>> {
             files.push(file);
         }
     }
-    if let Some(map) =
-        storage::read_optional::<serde_json::Value>(&dir.join("workbench-identities-v2.json"))?
-    {
-        for route in map["routes"].as_array().context("invalid routes")? {
-            let r: ProjectRegistration = serde_json::from_value(route["new"].clone())?;
+    if dir.join("imports").try_exists()? || dir.join("cutover-v2.json").try_exists()? {
+        let owner = crate::workbench_owner::WorkbenchOwner::reader(dir.parent().unwrap());
+        for r in owner.published()? {
             roots.insert(r.data_dir);
         }
     }
@@ -125,6 +127,12 @@ pub(super) fn load(db: &Connection, src: &Path) -> Result<()> {
         }
     }
     let tx = db.unchecked_transaction()?;
+    if src.join("scheduling.json").try_exists()? {
+        tx.execute(
+            "INSERT OR IGNORE INTO meta VALUES('controls',?)",
+            [fs::read_to_string(src.join("scheduling.json"))?],
+        )?;
+    }
     for kind in RECORDS {
         let folder = src.join(kind);
         if !folder.try_exists()? {
@@ -202,6 +210,10 @@ fn load_sqlite(db: &Connection, path: &Path, domain: &str, schema: &str) -> Resu
                 &format!("INSERT INTO main.{table} SELECT * FROM legacy.{table}"),
                 [],
             )?;
+        }
+        if domain=="domains" && tx.query_row("SELECT EXISTS(SELECT 1 FROM legacy.sqlite_schema WHERE type='table' AND name='nsh_browser')",[],|r|r.get::<_,bool>(0))? {
+            // Historical metadata only. Live browser view and capture grants are connection scoped.
+            tx.execute_batch("CREATE TABLE main.nsh_browser AS SELECT * FROM legacy.nsh_browser")?;
         }
         tx.commit()?;
         Ok(())

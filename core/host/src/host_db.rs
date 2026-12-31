@@ -105,6 +105,7 @@ fn backup(dir: &Path, prefix: &str) -> Result<PathBuf> {
 
 pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
     storage::check_lock_identity(lock, &home.join("host.lock"))?;
+    fs2::FileExt::try_lock_exclusive(lock)?;
     let dir = home.join("host");
     storage::private_dir(&dir)?;
     let path = dir.join("host.db");
@@ -135,7 +136,9 @@ pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
         let dst = backup(&dir, if recovered { "corrupt" } else { "incomplete" })?;
         for file in family(&path) {
             if file.try_exists()? {
-                fs::rename(&file, dst.join(file.file_name().unwrap()))?;
+                // Keep the corrupt predecessor in place until publication. If killed while
+                // staging, restart still sees corruption and never reimports stale legacy jobs.
+                fs::copy(&file, dst.join(file.file_name().unwrap()))?;
             }
         }
     }
@@ -167,6 +170,7 @@ fn stage(dir: &Path, source: Option<&Path>, recovered: bool) -> Result<()> {
         if let Some(src) = source {
             import::load(&db, src)?;
         }
+        db.execute_batch("CREATE TABLE IF NOT EXISTS nsh_browser(key TEXT PRIMARY KEY,payload BLOB NOT NULL) STRICT")?;
         if recovered {
             db.execute(
                 "INSERT INTO degraded VALUES('schedules','recovered from corrupt database')",
@@ -192,6 +196,11 @@ fn stage(dir: &Path, source: Option<&Path>, recovered: bool) -> Result<()> {
         }
     }
     File::open(&path)?.sync_all()?;
+    for side in family(&dir.join("host.db")).iter().skip(1) {
+        if side.try_exists()? {
+            fs::remove_file(side)?;
+        }
+    }
     fs::rename(&path, dir.join("host.db"))?;
     File::open(dir)?.sync_all()?;
     Ok(())

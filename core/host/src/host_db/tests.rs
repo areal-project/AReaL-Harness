@@ -39,7 +39,7 @@ fn staged_import_retries_and_does_not_replay_legacy_files() -> Result<()> {
         let domains = Connection::open(dir.join("domains.db"))?;
         domains.execute_batch(include_str!("domains.sql"))?;
         domains.execute_batch(
-            "INSERT INTO domain_bookmarks VALUES('project','bm','src/lib.rs',1,'label','note',1,1)",
+            "CREATE TABLE nsh_browser(key TEXT, payload BLOB); INSERT INTO nsh_browser VALUES('view',x'00'); INSERT INTO domain_bookmarks VALUES('project','bm','src/lib.rs',1,'label','note',1,1)",
         )?;
         drop(domains);
         fs::write(dir.join("host.db.tmp"), b"interrupted")?;
@@ -59,6 +59,10 @@ fn staged_import_retries_and_does_not_replay_legacy_files() -> Result<()> {
         );
         assert!(!dir.join("host.db.tmp").exists());
         let db = open(&dir)?;
+        assert_eq!(
+            db.query_row("SELECT key FROM nsh_browser", [], |r| r.get::<_, String>(0))?,
+            "view"
+        );
         assert_eq!(
             db.query_row(
                 "SELECT suppressed FROM project_schedule_controls",
