@@ -1,4 +1,5 @@
 use super::*;
+mod tracking;
 use areal_engine::schedule::DueRange;
 
 pub(super) fn eligible(tx: &Transaction<'_>, task: &str) -> Result<bool> {
@@ -389,6 +390,7 @@ impl ScheduleStore {
             )?;
         }
         if terminal {
+            tracking::settle(&tx, &attempt.run, ms)?;
             finish_delete(&tx, &task, ms)?;
             prune(&tx, &task)?;
         }

@@ -380,6 +380,14 @@ impl Host {
         )?;
         let p = &request["params"];
         let op = field(request, "operation")?;
+        if op == "admitPostbacks" {
+            return self.schedules.store()?.borrow_mut().admit_postbacks(
+                &binding,
+                source,
+                field(p, "turnId")?,
+                now(),
+            );
+        }
         let store = self.schedules.store()?.borrow();
         let allowed = |id: &str| -> Result<bool> {
             Ok(store.db.query_row("SELECT EXISTS(SELECT 1 FROM scheduled_tasks WHERE task_id=? AND logical_project_id=? AND source_thread_id=? AND execution_registration_id=? AND owner_principal='desktop-owner')",[id,project,source,binding.as_str()],|r|r.get(0))?)

@@ -392,11 +392,6 @@ fn previous_core_exited(
 fn attempt_state(store: &ScheduleStore, attempt: &Attempt) -> Result<Option<(String, bool)>> {
     Ok(store.db.query_row("SELECT status,cancel_requested FROM active_runs WHERE run_id=? AND attempt_token=? AND host_generation=?",params![attempt.run,attempt.token,store.generation],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
 }
-fn attach_session(store: &mut ScheduleStore, attempt: &Attempt, value: &Value) -> Result<()> {
-    let tx = store.db.transaction()?;
-    if tx.execute("UPDATE scheduled_task_runs SET session_ref_json=? WHERE run_id=? AND attempt_token=? AND host_generation=? AND session_ref_json IS NULL",params![json!({"threadId":value["threadId"],"goalId":value["goalId"]}).to_string(),attempt.run,attempt.token,store.generation])?>0 {commit(tx)?;}
-    Ok(())
-}
 fn held_retry_at(ms: i64, deadline: i64) -> i64 {
     let elapsed = ms.saturating_sub(deadline.saturating_sub(900_000)).max(0);
     (ms + (5000 + elapsed).min(60_000)).min(deadline)
@@ -608,16 +603,7 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
     let usage = serde_json::from_value(value["usage"].clone())?;
     let state: DispatchState = serde_json::from_value(value["state"].clone())?;
     if value["threadId"].is_string() {
-        attach_session(&mut store.borrow_mut(), &attempt, &value)?;
-    }
-    if let Some(thread) = value["threadId"].as_str()
-        && matches!(
-            state,
-            DispatchState::Completed | DispatchState::Failed | DispatchState::Cancelled
-        )
-        && serde_json::from_str::<Value>(&attempt.frozen)?["thread"].is_null()
-    {
-        store.borrow().db.execute("INSERT INTO cleanup_refs(ref_id,task_id,run_id,registration_id,thread_id,eligible_after_ms,status) VALUES(?,?,?,?,?,?,'pending') ON CONFLICT(ref_id) DO NOTHING",params![run,task,run,binding,thread,now()+30*86400000])?;
+        store.borrow_mut().attach_session(&attempt, &value)?;
     }
     let event = match state {
         DispatchState::WindowClosed => Observation::WindowClosed,
