@@ -293,6 +293,11 @@ impl Snapshot {
             });
         };
         let header: Value = serde_json::from_slice(&bytes)?;
+        // Standalone engine imports have no Host cold snapshot. Archive the input once.
+        if matches!(header["version"].as_u64(), Some(1..=5)) && root.join("host/host.db").is_file()
+        {
+            crate::store::write_immutable(&root.join("host/backups/task-legacy"), &bytes)?;
+        }
         if matches!(header["version"].as_u64(), Some(4..=6)) {
             let upgrading = header["version"] != 6;
             let mut state = Self::read_current_catalog(root, &bytes, usize::MAX)?

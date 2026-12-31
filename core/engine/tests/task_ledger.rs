@@ -1,3 +1,4 @@
+use crate::ledger_fixture as ledger;
 use areal_engine::{Engine, Error, Limits, model::ChatModel};
 use areal_protocol::tasks::{ChannelRead, TaskControl};
 use serde_json::{Value, json};
@@ -38,11 +39,7 @@ fn legacy(root: &std::path::Path, receipts: usize, runs: usize, padding: usize) 
         "runs":(0..runs).map(|n|run(n,n+1<runs)).collect::<Vec<_>>(),"messages":messages
     }},"receipts":(0..receipts).map(|n|json!({"identity":"owner","method":"pause",
         "requestId":format!("old-{n}"),"digest":format!("{:x}",Sha256::digest(serde_json::to_vec(&control(&format!("old-{n}"),1,None)).unwrap())),"result":{"original":n}})).collect::<Vec<_>>()});
-    std::fs::write(
-        root.join("desktop/task-mode.json"),
-        serde_json::to_vec(&value).unwrap(),
-    )
-    .unwrap();
+    ledger::write(root, "head", serde_json::to_vec(&value).unwrap()).unwrap();
 }
 
 fn control(request_id: &str, revision: u64, run_id: Option<&str>) -> TaskControl {
@@ -146,8 +143,9 @@ async fn full_receipt_ledger_stops_cancels_and_replays_original_responses_after_
 async fn packed_receipts_split_by_rows_and_bytes_and_replay_after_restart() {
     let dir = tempfile::tempdir().unwrap();
     legacy(dir.path(), 0, 1, 0);
-    let path = dir.path().join("desktop/task-mode.json");
-    let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+
+    let mut snapshot: Value =
+        serde_json::from_slice(&ledger::read(dir.path(), "head").unwrap()).unwrap();
     let mut receipts = Vec::new();
     let mut requests = Vec::new();
     let mut counts = [0; 3];
@@ -179,7 +177,7 @@ async fn packed_receipts_split_by_rows_and_bytes_and_replay_after_restart() {
     assert_eq!(counts, [64, 3, 1]);
     snapshot["receipts"] = json!(receipts);
     let original = serde_json::to_vec(&snapshot).unwrap();
-    std::fs::write(&path, &original).unwrap();
+    ledger::write(dir.path(), "head", &original).unwrap();
     let engine = open(dir.path());
     let inserted_request = (0..100_000)
         .map(|n| format!("insert-packed-{n}"))
@@ -206,7 +204,7 @@ async fn packed_receipts_split_by_rows_and_bytes_and_replay_after_restart() {
     drop(engine);
     let backup = dir
         .path()
-        .join("desktop/task-legacy")
+        .join("host/backups/task-legacy")
         .join(format!("{:x}", Sha256::digest(&original)));
     assert_eq!(std::fs::read(backup).unwrap(), original);
     let reopened = open(dir.path());
@@ -263,8 +261,9 @@ async fn packed_receipt_corruption_fails_closed_before_publishing_a_new_root() {
     let engine = open(dir.path());
     engine.shutdown().await;
     drop(engine);
-    let path = dir.path().join("desktop/task-mode.json");
-    let catalog: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+
+    let catalog: Value =
+        serde_json::from_slice(&ledger::read(dir.path(), "head").unwrap()).unwrap();
     let key = format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&("owner", "pause", "packed-valid")).unwrap())
@@ -327,26 +326,30 @@ async fn packed_receipt_corruption_fails_closed_before_publishing_a_new_root() {
     for (case, node, leaf, message) in cases {
         let bytes = serde_json::to_vec(&node).unwrap();
         let digest = format!("{:x}", Sha256::digest(&bytes));
-        std::fs::write(dir.path().join("desktop/task-ledger").join(&digest), bytes).unwrap();
+        ledger::write(dir.path(), &digest, bytes).unwrap();
         let mut corrupt = catalog.clone();
         corrupt["receipts"][u8::from_str_radix(&key[..2], 16).unwrap().to_string()] =
             json!({"digest":digest,"leaf":leaf});
         let original = serde_json::to_vec(&corrupt).unwrap();
-        std::fs::write(&path, &original).unwrap();
+        ledger::write(dir.path(), "head", &original).unwrap();
         let model = ChatModel::new("http://127.0.0.1:9".into(), "unused".into(), None).unwrap();
         let error = Engine::open(dir.path(), Arc::new(model), Limits::default())
             .err()
             .unwrap_or_else(|| panic!("accepted corrupt leaf {case}"));
         assert!(format!("{error:#}").contains(message), "{case}: {error:#}");
-        assert_eq!(std::fs::read(&path).unwrap(), original, "{case}");
+        assert_eq!(
+            ledger::read(dir.path(), "head").unwrap(),
+            original,
+            "{case}"
+        );
     }
     let bytes = serde_json::to_vec(&valid).unwrap();
     let digest = format!("{:x}", Sha256::digest(&bytes));
-    std::fs::write(dir.path().join("desktop/task-ledger").join(&digest), bytes).unwrap();
+    ledger::write(dir.path(), &digest, bytes).unwrap();
     let mut restored = catalog;
     restored["receipts"][u8::from_str_radix(&key[..2], 16).unwrap().to_string()] =
         json!({"digest":digest,"leaf":true});
-    std::fs::write(&path, serde_json::to_vec(&restored).unwrap()).unwrap();
+    ledger::write(dir.path(), "head", serde_json::to_vec(&restored).unwrap()).unwrap();
     let reopened = open(dir.path());
     assert_eq!(
         reopened
@@ -369,25 +372,27 @@ async fn unsupported_experimental_index_preserves_the_committed_catalog() {
     let engine = open(dir.path());
     engine.shutdown().await;
     drop(engine);
-    let path = dir.path().join("desktop/task-mode.json");
-    let mut catalog: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+
+    let mut catalog: Value =
+        serde_json::from_slice(&ledger::read(dir.path(), "head").unwrap()).unwrap();
     catalog["index_version"] = json!(2);
     let bytes = serde_json::to_vec(&catalog).unwrap();
-    std::fs::write(&path, &bytes).unwrap();
+    ledger::write(dir.path(), "head", &bytes).unwrap();
     let model = ChatModel::new("http://127.0.0.1:9".into(), "unused".into(), None).unwrap();
     let error = Engine::open(dir.path(), Arc::new(model), Limits::default())
         .err()
         .expect("experimental index_version 2 must not be read as packed index_version 3");
     assert!(format!("{error:#}").contains("unsupported Task index version"));
-    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    assert_eq!(ledger::read(dir.path(), "head").unwrap(), bytes);
 }
 
 #[tokio::test]
 async fn legacy_near_32_mib_without_archivable_data_can_persist_control() {
     let dir = tempfile::tempdir().unwrap();
     legacy(dir.path(), 0, 1, 32 * 1024 * 1024 - 4096);
-    let path = dir.path().join("desktop/task-mode.json");
-    let mut seeded: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+
+    let mut seeded: Value =
+        serde_json::from_slice(&ledger::read(dir.path(), "head").unwrap()).unwrap();
     let overhead = serde_json::to_vec(&seeded).unwrap().len()
         - seeded["tasks"]["fixture"]["messages"][0]["text"]
             .as_str()
@@ -395,10 +400,8 @@ async fn legacy_near_32_mib_without_archivable_data_can_persist_control() {
             .len();
     seeded["tasks"]["fixture"]["messages"][0]["text"] =
         json!("x".repeat(32 * 1024 * 1024 - overhead - 16));
-    std::fs::write(path, serde_json::to_vec(&seeded).unwrap()).unwrap();
-    let bytes = std::fs::metadata(dir.path().join("desktop/task-mode.json"))
-        .unwrap()
-        .len();
+    ledger::write(dir.path(), "head", serde_json::to_vec(&seeded).unwrap()).unwrap();
+    let bytes = ledger::read(dir.path(), "head").unwrap().len();
     assert!(bytes > 32 * 1024 * 1024 - 32 && bytes < 32 * 1024 * 1024);
     let engine = open(dir.path());
     let result = engine
@@ -434,10 +437,11 @@ async fn legacy_near_32_mib_without_archivable_data_can_persist_control() {
 async fn two_thousand_settled_runs_retain_a_bounded_hot_window_and_exact_count() {
     let dir = tempfile::tempdir().unwrap();
     legacy(dir.path(), 0, 2000, 0);
-    let path = dir.path().join("desktop/task-mode.json");
-    let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+
+    let mut snapshot: Value =
+        serde_json::from_slice(&ledger::read(dir.path(), "head").unwrap()).unwrap();
     snapshot["preparations"]=json!((0..2000).map(|n|(format!("run-{n:05}"),json!({"requestId":format!("prepared-{n}"),"cwd":null,"agentProfile":null,"model":null}))).collect::<serde_json::Map<_,_>>());
-    std::fs::write(path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    ledger::write(dir.path(), "head", serde_json::to_vec(&snapshot).unwrap()).unwrap();
 
     let engine = open(dir.path());
     let result = engine
@@ -459,15 +463,9 @@ async fn two_thousand_settled_runs_retain_a_bounded_hot_window_and_exact_count()
     assert_eq!(refreshed["archivedRunCount"], 1872);
     assert_eq!(refreshed["runsComplete"], false);
     let catalog: Value =
-        serde_json::from_slice(&std::fs::read(dir.path().join("desktop/task-mode.json")).unwrap())
-            .unwrap();
+        serde_json::from_slice(&ledger::read(dir.path(), "head").unwrap()).unwrap();
     let preparations: Value = serde_json::from_slice(
-        &std::fs::read(
-            dir.path()
-                .join("desktop/task-ledger")
-                .join(catalog["preparations"].as_str().unwrap()),
-        )
-        .unwrap(),
+        &ledger::read(dir.path(), catalog["preparations"].as_str().unwrap()).unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -487,11 +485,12 @@ async fn two_thousand_settled_runs_retain_a_bounded_hot_window_and_exact_count()
 async fn channel_sequence_gaps_do_not_create_an_empty_page_that_claims_more() {
     let dir = tempfile::tempdir().unwrap();
     legacy(dir.path(), 0, 1, 1);
-    let path = dir.path().join("desktop/task-mode.json");
-    let mut value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+
+    let mut value: Value =
+        serde_json::from_slice(&ledger::read(dir.path(), "head").unwrap()).unwrap();
     value["tasks"]["fixture"]["channelSequence"] = json!(9);
     value["tasks"]["fixture"]["messages"][0]["sequence"] = json!(3);
-    std::fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+    ledger::write(dir.path(), "head", serde_json::to_vec(&value).unwrap()).unwrap();
     let engine = open(dir.path());
     let page = engine
         .channel_read(ChannelRead {
@@ -511,15 +510,16 @@ async fn channel_sequence_gaps_do_not_create_an_empty_page_that_claims_more() {
 async fn published_channel_history_remains_readable_after_compaction() {
     let dir = tempfile::tempdir().unwrap();
     legacy(dir.path(), 0, 1, 0);
-    let path = dir.path().join("desktop/task-mode.json");
-    let mut value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+
+    let mut value: Value =
+        serde_json::from_slice(&ledger::read(dir.path(), "head").unwrap()).unwrap();
     value["tasks"]["fixture"]["channelSequence"] = json!(1100);
     value["tasks"]["fixture"]["messages"] = json!((0..1100).map(|n| json!({
         "id":format!("message-{n}"),"sequence":n+1,"runId":"run-00000",
         "author":"core","kind":"report","status":"published","createdAt":0,
         "expiresAt":null,"questions":[],"required":false,"inReplyTo":null,"answers":null,"text":"closed"
     })).collect::<Vec<_>>());
-    std::fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+    ledger::write(dir.path(), "head", serde_json::to_vec(&value).unwrap()).unwrap();
     let engine = open(dir.path());
     engine
         .task_control(
@@ -567,7 +567,7 @@ async fn missing_committed_task_payload_fails_closed_on_restart() {
         .unwrap();
     engine.shutdown().await;
     drop(engine);
-    let catalog_bytes = std::fs::read(dir.path().join("desktop/task-mode.json")).unwrap();
+    let catalog_bytes = ledger::read(dir.path(), "head").unwrap();
     let catalog: Value = serde_json::from_slice(&catalog_bytes).unwrap();
     assert_eq!(catalog["version"], 6);
     let body = catalog["tasks"]
@@ -578,7 +578,7 @@ async fn missing_committed_task_payload_fails_closed_on_restart() {
         .unwrap()["body"]
         .as_str()
         .unwrap();
-    std::fs::remove_file(dir.path().join("desktop/task-ledger").join(body)).unwrap();
+    ledger::delete(dir.path(), body).unwrap();
     let model = ChatModel::new("http://127.0.0.1:9".into(), "unused".into(), None).unwrap();
     let reopened = Engine::open(dir.path(), Arc::new(model), Limits::default()).unwrap();
     // 健康会话在坏任务存在时仍可正常读取。
@@ -605,10 +605,7 @@ async fn missing_committed_task_payload_fails_closed_on_restart() {
             .await
             .is_err()
     );
-    assert_eq!(
-        std::fs::read(dir.path().join("desktop/task-mode.json")).unwrap(),
-        catalog_bytes
-    );
+    assert_eq!(ledger::read(dir.path(), "head").unwrap(), catalog_bytes);
     reopened.shutdown().await;
 }
 
@@ -830,7 +827,7 @@ async fn admitted_unknown_goal_and_questions_settle_at_legacy_byte_and_receipt_c
         json!("x".repeat(32 * 1024 * 1024 - overhead - 16));
     let bytes = serde_json::to_vec(&legacy).unwrap();
     assert_eq!(bytes.len(), 32 * 1024 * 1024 - 16);
-    std::fs::write(dir.path().join("desktop/task-mode.json"), bytes).unwrap();
+    ledger::write(dir.path(), "head", bytes).unwrap();
     let resumed_model = Arc::new(Held(tokio::sync::Semaphore::new(0)));
     let reopened = Engine::open(dir.path(), resumed_model.clone(), Limits::default()).unwrap();
     let task = reopened.task_read(&task_id).await.unwrap();
@@ -921,20 +918,18 @@ async fn published_directory_is_bounded_and_does_not_open_hot_task_bodies() {
     assert!(serde_json::to_vec(&page.data[0]).unwrap().len() < 4096);
     engine.shutdown().await;
     drop(engine);
-    let root: Value =
-        serde_json::from_slice(&std::fs::read(dir.path().join("desktop/task-mode.json")).unwrap())
-            .unwrap();
+    let root: Value = serde_json::from_slice(&ledger::read(dir.path(), "head").unwrap()).unwrap();
     let body = root["tasks"].as_object().unwrap().values().next().unwrap()["body"]
         .as_str()
         .unwrap();
-    std::fs::remove_file(dir.path().join("desktop/task-ledger").join(body)).unwrap();
+    ledger::delete(dir.path(), body).unwrap();
     let published = serde_json::to_value(
         areal_engine::read_published_task_catalog(dir.path(), None, 100).unwrap(),
     )
     .unwrap();
     assert_eq!(published["data"][0]["runCount"], 128);
     let pack = root["schedules"]["digest"].as_str().unwrap();
-    std::fs::write(dir.path().join("desktop/task-ledger").join(pack), b"{}").unwrap();
+    ledger::write(dir.path(), pack, b"{}").unwrap();
     assert!(areal_engine::read_published_task_catalog(dir.path(), None, 100).is_err());
 }
 
@@ -975,21 +970,8 @@ async fn published_detail_matches_live_pages_without_touching_the_ledger() {
     legacy(root, 0, 150, 1);
     assert!(detail().is_err());
     let engine = open(root);
-    let desktop = root.join("desktop");
-    let catalog = desktop.join("task-mode.json");
-    let ledger = desktop.join("task-ledger");
-    let files = || {
-        std::fs::read_dir(&ledger)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .chain([catalog.clone()])
-            .map(|p| {
-                let meta = std::fs::metadata(&p).unwrap();
-                let bytes = std::fs::read(&p).unwrap();
-                (p, (meta.modified().unwrap(), bytes))
-            })
-            .collect::<std::collections::BTreeMap<_, _>>()
-    };
+    assert!(!root.join("desktop/task-ledger").exists());
+    let files = || ledger::rows(root).unwrap();
     let before = files();
     assert!(read_published_task_detail(root, "unknown").is_err());
     assert_eq!(
@@ -1069,12 +1051,13 @@ async fn published_detail_matches_live_pages_without_touching_the_ledger() {
         ])
     };
     let expected = read_pages();
-    let mut published: Value = serde_json::from_slice(&std::fs::read(&catalog).unwrap()).unwrap();
+    let mut published: Value =
+        serde_json::from_slice(&ledger::read(root, "head").unwrap()).unwrap();
     published["version"] = json!(5);
-    std::fs::write(&catalog, serde_json::to_vec(&published).unwrap()).unwrap();
+    ledger::write(root, "head", serde_json::to_vec(&published).unwrap()).unwrap();
     assert!(detail().is_err());
     published.as_object_mut().unwrap().remove("schedules");
-    std::fs::write(&catalog, serde_json::to_vec(&published).unwrap()).unwrap();
+    ledger::write(root, "head", serde_json::to_vec(&published).unwrap()).unwrap();
     let before_v5 = files();
     assert_eq!(read_pages(), expected);
     assert_eq!(before_v5, files());
@@ -1084,10 +1067,10 @@ async fn published_detail_matches_live_pages_without_touching_the_ledger() {
         .values()
         .next()
         .unwrap();
-    let body = ledger.join(head["body"].as_str().unwrap());
-    std::fs::write(&body, b"{}").unwrap();
+    let body = head["body"].as_str().unwrap();
+    ledger::write(root, body, b"{}").unwrap();
     assert!(detail().is_err());
-    std::fs::remove_file(body).unwrap();
+    ledger::delete(root, body).unwrap();
     assert!(detail().is_err());
 }
 
@@ -1098,7 +1081,7 @@ fn empty_published_detail_needs_no_ledger_directory() {
     std::fs::create_dir(&desktop).unwrap();
     let catalog = json!({"version":6,"index_version":3,"tasks":{},"receipts":{},"bindings":{},
         "schedules":{"digest":"a".repeat(64),"bytes":1,"rows":0}});
-    std::fs::write(desktop.join("task-mode.json"), catalog.to_string()).unwrap();
+    ledger::write(dir.path(), "head", catalog.to_string()).unwrap();
     assert!(matches!(
         areal_engine::read_published_task_detail(dir.path(), "missing"),
         Err(areal_engine::Error::NotFound)
@@ -1107,55 +1090,49 @@ fn empty_published_detail_needs_no_ledger_directory() {
 
 #[tokio::test]
 async fn startup_ledger_gc_preserves_published_graph_and_recent_files() -> anyhow::Result<()> {
-    use std::fs;
     let dir = tempfile::tempdir()?;
     legacy(dir.path(), 24, 132, 0);
-    let path = dir.path().join("desktop/task-mode.json");
-    let mut legacy: Value = serde_json::from_slice(&fs::read(&path)?)?;
+
+    let mut legacy: Value = serde_json::from_slice(&ledger::read(dir.path(), "head")?)?;
     legacy["preparations"] = json!({"run-00131":{"requestId":"start"}});
-    fs::write(&path, serde_json::to_vec(&legacy)?)?;
+    ledger::write(dir.path(), "head", serde_json::to_vec(&legacy)?)?;
     let engine = open(dir.path());
-    let ledger = dir.path().join("desktop/task-ledger");
-    let catalog: Value = serde_json::from_slice(&fs::read(&path)?)?;
+
+    let catalog: Value = serde_json::from_slice(&ledger::read(dir.path(), "head")?)?;
     for key in ["tasks", "receipts", "bindings"] {
         assert!(!catalog[key].as_object().unwrap().is_empty());
     }
     assert!(catalog["preparations"].is_string());
     assert!(catalog["schedules"]["digest"].is_string());
-    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(100);
-    let mut live = Vec::new();
-    for entry in fs::read_dir(&ledger)? {
-        let path = entry?.path();
-        fs::File::open(&path)?.set_modified(old)?;
-        live.push((path.clone(), fs::read(path)?));
+    let live = ledger::rows(dir.path())?;
+    for key in live.keys() {
+        ledger::age(dir.path(), key)?;
     }
-    let mut orphans = Vec::new();
     let mut reclaimed = 0;
+    let mut orphans = Vec::new();
     for n in 0..50 {
-        let bytes = serde_json::to_vec(&json!({"superseded": n}))?;
-        let path = ledger.join(crate::store::write_immutable_staged(&ledger, &bytes)?);
+        let bytes = serde_json::to_vec(&json!({"superseded":n}))?;
+        let key = format!("{:x}", Sha256::digest(&bytes));
+        ledger::write(dir.path(), &key, &bytes)?;
         if n < 40 {
-            fs::File::open(&path)?.set_modified(old)?;
+            ledger::age(dir.path(), &key)?;
             reclaimed += bytes.len();
         }
-        orphans.push(path);
+        orphans.push(key);
     }
-    let extra = ledger.join(".staged");
-    fs::write(&extra, b"keep")?;
-    fs::File::open(&extra)?.set_modified(old)?;
-    let link = ledger.join("f".repeat(64));
-    std::os::unix::fs::symlink(&extra, &link)?;
+    ledger::write(dir.path(), ".staged", b"keep")?;
+    ledger::age(dir.path(), ".staged")?;
     let gc = engine.store.collect_blobs(&engine.task_modes).await?;
     assert_eq!(gc["deletedLedgerFiles"], 40);
     assert_eq!(gc["reclaimedLedgerBytes"], reclaimed);
     assert_eq!(gc["deletedBlobs"], 0);
-    for (i, orphan) in orphans.iter().enumerate() {
-        assert_eq!(orphan.exists(), i >= 40);
+    let remaining = ledger::rows(dir.path())?;
+    for (i, key) in orphans.iter().enumerate() {
+        assert_eq!(remaining.contains_key(key), i >= 40);
     }
-    assert!(link.is_symlink());
-    assert_eq!(fs::read(extra)?, b"keep");
-    for (path, bytes) in live {
-        assert_eq!(fs::read(path)?, bytes);
+    assert_eq!(remaining[".staged"].1, b"keep");
+    for (key, (_, bytes)) in live {
+        assert_eq!(remaining[&key].1, bytes);
     }
     engine.shutdown().await;
     drop(engine);
@@ -1183,27 +1160,28 @@ async fn startup_ledger_gc_preserves_published_graph_and_recent_files() -> anyho
 
 #[tokio::test]
 async fn startup_ledger_gc_fails_closed_and_runs_on_clean_idle_drain() -> anyhow::Result<()> {
-    use std::fs;
     let dir = tempfile::tempdir()?;
     legacy(dir.path(), 1, 0, 0);
     let engine = open(dir.path());
-    let ledger = dir.path().join("desktop/task-ledger");
-    let orphan = ledger.join(crate::store::write_immutable_staged(&ledger, b"stale")?);
-    fs::File::open(&orphan)?.set_modified(std::time::UNIX_EPOCH)?;
-    let root: Value =
-        serde_json::from_slice(&fs::read(dir.path().join("desktop/task-mode.json"))?)?;
-    let receipt = ledger.join(
-        root["receipts"]
-            .as_object()
-            .unwrap()
-            .values()
-            .next()
-            .unwrap()["digest"]
-            .as_str()
-            .unwrap(),
-    );
-    let bytes = fs::read(&receipt)?;
-    fs::write(&receipt, b"damaged")?;
+
+    let seed = |bytes: &[u8]| -> anyhow::Result<String> {
+        let id = format!("{:x}", Sha256::digest(bytes));
+        ledger::write(dir.path(), &id, bytes)?;
+        ledger::age(dir.path(), &id)?;
+        Ok(id)
+    };
+    let orphan = seed(b"stale")?;
+    let root: Value = serde_json::from_slice(&ledger::read(dir.path(), "head")?)?;
+    let receipt = root["receipts"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()["digest"]
+        .as_str()
+        .unwrap();
+    let bytes = ledger::read(dir.path(), receipt)?;
+    ledger::write(dir.path(), receipt, b"damaged")?;
     assert!(
         engine
             .store
@@ -1211,18 +1189,17 @@ async fn startup_ledger_gc_fails_closed_and_runs_on_clean_idle_drain() -> anyhow
             .await
             .is_err()
     );
-    assert!(orphan.exists());
-    fs::write(&receipt, bytes)?;
+    assert!(ledger::rows(dir.path())?.contains_key(&orphan));
+    ledger::write(dir.path(), receipt, bytes)?;
     let status = engine.drain("ifIdle".into(), 5000).await?;
     assert_eq!(status["restartSafe"], true);
-    assert!(!orphan.exists());
-    let manual = ledger.join(crate::store::write_immutable_staged(&ledger, b"manual")?);
-    fs::File::open(&manual)?.set_modified(std::time::UNIX_EPOCH)?;
+    assert!(!ledger::rows(dir.path())?.contains_key(&orphan));
+    let manual = seed(b"manual")?;
     let report = engine.garbage_collect().await?;
     assert_eq!(report["deletedLedgerFiles"], 1);
     assert_eq!(report["reclaimedLedgerBytes"], 6);
     assert_eq!(report["deletedBlobs"], 0);
-    assert!(!manual.exists());
+    assert!(!ledger::rows(dir.path())?.contains_key(&manual));
     engine.shutdown().await;
     Ok(())
 }

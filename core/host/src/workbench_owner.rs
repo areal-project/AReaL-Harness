@@ -309,12 +309,6 @@ impl WorkbenchOwner {
         }
         Ok(None)
     }
-    // V1 的最终回执独立落盘，已提交的记录仍可能保留 fencing 阶段。
-    pub(crate) fn cutover_ready(&self, request: &str, value: &Value) -> Result<bool> {
-        let record: Record = serde_json::from_value(value.clone())?;
-        ensure!(record.request_id == request, "import identity mismatch");
-        Ok(record.phase == Phase::Registered || self.committed(&record)?.is_some())
-    }
     pub fn published(&self) -> Result<Vec<ProjectRegistration>> {
         if self.committed_owner()?.is_some() {
             return Ok(crate::workbench_cutover::routes(&self.home)?
