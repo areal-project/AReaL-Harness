@@ -591,7 +591,7 @@ impl Store {
         } else {
             let path = self.record_path(project)?;
             self.assert_not_corrupt(&path)?;
-            ensure!(path.try_exists()?, "NOT_FOUND");
+            ensure!(crate::records::modified(&path)?.is_some(), "NOT_FOUND");
         }
         let (stamp, mut record) = self.take_record(project)?;
         if let Action::Dispatch(_, fence) = &action {

@@ -38,7 +38,8 @@ fn key(path: &Path) -> Result<(Connection, &'static str, &str)> {
 pub(crate) fn list(dir: &Path) -> Result<Vec<PathBuf>> {
     let (host, kind) = location(dir)?;
     if !host.join("host.db").try_exists()? {
-        return Ok(Vec::new());
+        // Offline recovery can run before the first Host starts and imports V1.
+        return storage::json_records(dir, false);
     }
     let db = crate::host_db::open(host)?;
     let mut stmt = db.prepare(if kind == "projects" {
@@ -60,7 +61,7 @@ pub(crate) fn list(dir: &Path) -> Result<Vec<PathBuf>> {
 pub(crate) fn optional<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     let (host, _) = location(path.parent().unwrap())?;
     if !host.join("host.db").try_exists()? {
-        return Ok(None);
+        return storage::read_optional(path);
     }
     let (db, kind, name) = key(path)?;
     let sql = if kind == "projects" {
