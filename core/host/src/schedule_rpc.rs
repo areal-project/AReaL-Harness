@@ -1,5 +1,5 @@
 use super::*;
-use crate::schedule_store::{Change, Scope};
+use crate::schedule_store::{Caller, Change, Scope, is_v1_manageable};
 use areal_protocol::host::*;
 use rusqlite::Connection;
 
@@ -60,9 +60,14 @@ impl Host {
         }
         cutover::execution(db, r)
     }
-    fn schedule_rows(&self, db: &Connection, task: Option<&str>) -> Result<Vec<Value>> {
+    fn schedule_rows(
+        &self,
+        db: &Connection,
+        task: Option<&str>,
+        caller: Caller,
+    ) -> Result<Vec<Value>> {
         let mut stmt=db.prepare("SELECT t.task_id,json_object(
- 'taskId',t.task_id,'projectId',logical_project_id,'scopeKind',scope_kind,'revision',revision,'title',title,'objective',objective,'schedule',json(schedule_json),'paused',json(iif(paused,'true','false')),'healthState',health_state,'healthReason',health_reason,'sourceThreadId',source_thread_id,'threadId',bound_thread_id,'nextRunAt',next_run_at_s,'importBlocked',json(iif(import_blocked,'true','false')),'tokenBudget',token_budget,'maxTurns',max_turns,'maxActiveSeconds',max_active_seconds,'remainingBudget',remaining_budget,'tokensUsed',tokens_used,'reservedTokens',reserved_tokens,'deleteRequested',json(iif(delete_requested_at_ms IS NULL,'false','true')))
+ 'taskId',t.task_id,'projectId',logical_project_id,'scopeKind',scope_kind,'revision',revision,'title',title,'objective',objective,'schedule',json(schedule_json),'paused',json(iif(paused,'true','false')),'healthState',health_state,'healthReason',health_reason,'sourceThreadId',source_thread_id,'threadId',bound_thread_id,'nextRunAt',next_run_at_s,'importBlocked',json(iif(import_blocked,'true','false')),'tokenBudget',token_budget,'maxTurns',max_turns,'maxActiveSeconds',max_active_seconds,'remainingBudget',remaining_budget,'tokensUsed',tokens_used,'reservedTokens',reserved_tokens,'deleteRequested',json(iif(delete_requested_at_ms IS NULL,'false','true'))),execution_policy,workspace_preference,completion_state,progress_seq
  FROM scheduled_tasks t JOIN task_usage_totals USING(task_id) JOIN task_budgets USING(task_id) LEFT JOIN project_schedule_controls c ON c.project_id=t.logical_project_id WHERE t.owner_principal='desktop-owner' AND t.source_id='local' AND t.deleted_at_ms IS NULL AND (?1 IS NULL OR t.task_id=?1) ORDER BY t.updated_at_ms DESC,t.task_id")?;
         let mut runs=db.prepare("SELECT json_object('runId',run_id,'status',status,'scheduledAt',scheduled_for_s,'trigger',trigger_kind,'threadId',json_extract(session_ref_json,'$.threadId'),'completedAt',completed_at_ms/1000,'cancelRequested',json(iif(cancel_requested,'true','false'))) FROM scheduled_task_runs WHERE task_id=? ORDER BY created_at_ms DESC,rowid DESC LIMIT ?")?;
         let mut rows = stmt.query([task])?;
@@ -70,6 +75,18 @@ impl Host {
         while let Some(r) = rows.next()? {
             let id: String = r.get(0)?;
             let mut value: Value = serde_json::from_str(&r.get::<_, String>(1)?)?;
+            if caller == Caller::V1 {
+                if !is_v1_manageable(
+                    &serde_json::from_value(value["schedule"].clone())?,
+                    &r.get::<_, String>(2)?,
+                    &r.get::<_, String>(3)?,
+                ) {
+                    continue;
+                }
+            } else {
+                value["completionState"] = json!(r.get::<_, String>(4)?);
+                value["progressSeq"] = json!(r.get::<_, i64>(5)?);
+            }
             let records = runs
                 .query_map(params![id, if task.is_some() { 200 } else { 1 }], |r| {
                     r.get::<_, String>(0)
@@ -94,7 +111,22 @@ impl Host {
     ) -> Result<Value> {
         self.admission()?;
         let m = name.strip_prefix("schedules.").context("INVALID_PARAMS")?;
-        validate(m, p)?;
+        if agent.is_none() {
+            validate(m, p)?;
+        } else if matches!(m, "create" | "edit" | "reopen") {
+            // Agent intents use Engine schedule types, not the frozen V1 wire enum.
+            if m != "reopen" {
+                field(p, "title")?;
+                ensure!(
+                    p["objective"]
+                        .as_str()
+                        .is_some_and(|s| s.chars().count() <= 4000),
+                    "INVALID_PARAMS"
+                );
+            }
+        } else {
+            validate(m, p)?;
+        }
         self.refresh_schedule_registrations()?;
         if matches!(m, "list" | "subscribe" | "read") {
             self.schedules.audit.notify_one();
@@ -102,7 +134,7 @@ impl Host {
         let mut store = self.schedules.store()?.borrow_mut();
         match m {
             "list" | "subscribe" => {
-                let tasks = self.schedule_rows(&store.db, None)?;
+                let tasks = self.schedule_rows(&store.db, None, Caller::V1)?;
                 let id = if m == "subscribe" {
                     let id = Uuid::new_v4().to_string();
                     let mut streams = self.schedules.streams.borrow_mut();
@@ -197,7 +229,7 @@ impl Host {
             }
             "read" => {
                 return Ok(
-                    json!({"task":self.schedule_rows(&store.db,Some(field(p,"taskId")?))?.pop().context("FORBIDDEN")?}),
+                    json!({"task":self.schedule_rows(&store.db,Some(field(p,"taskId")?),Caller::V1)?.pop().context("FORBIDDEN")?}),
                 );
             }
             "receipt" => {
@@ -285,11 +317,19 @@ impl Host {
             "stop" => Change::Stop {
                 expected_run: field(p, "expectedRunId")?,
             },
+            "reopen" => Change::Reopen,
             "delete" => Change::Delete,
             _ => anyhow::bail!("INVALID_PARAMS"),
         };
-        store.write(
-            &scope,
+        store.write_as(
+            (
+                &scope,
+                if agent.is_some() {
+                    Caller::Agent
+                } else {
+                    Caller::V1
+                },
+            ),
             &id,
             request,
             p["expectedRevision"].as_i64().context("INVALID_PARAMS")?,
@@ -346,7 +386,7 @@ impl Host {
         };
         if op == "list" {
             let mut tasks = vec![];
-            for mut row in self.schedule_rows(&store.db, p["taskId"].as_str())? {
+            for mut row in self.schedule_rows(&store.db, p["taskId"].as_str(), Caller::Agent)? {
                 if allowed(field(&row, "taskId")?)? {
                     row["id"] = row["taskId"].clone();
                     tasks.push(row);
@@ -357,7 +397,7 @@ impl Host {
         if op == "receipt" {
             let mut receipts = vec![];
             for m in [
-                "create", "edit", "pause", "resume", "delete", "runNow", "stop",
+                "create", "edit", "pause", "resume", "delete", "runNow", "stop", "reopen",
             ] {
                 if let Ok(value) = receipt(&store.db, m, field(p, "requestId")?)
                     && allowed(field(&value, "taskId")?)?
@@ -378,7 +418,7 @@ impl Host {
             ensure!(allowed(id)?, "FORBIDDEN");
             input["taskId"] = json!(id);
             previous = self
-                .schedule_rows(&store.db, Some(id))?
+                .schedule_rows(&store.db, Some(id), Caller::Agent)?
                 .pop()
                 .context("FORBIDDEN")?;
         }
@@ -402,7 +442,7 @@ impl Host {
         ensure!(
             matches!(
                 method,
-                "create" | "edit" | "runNow" | "pause" | "resume" | "delete" | "stop"
+                "create" | "edit" | "runNow" | "pause" | "resume" | "delete" | "stop" | "reopen"
             ),
             "FORBIDDEN"
         );
@@ -426,6 +466,7 @@ impl Host {
             .schedule_rows(
                 &self.schedules.store()?.borrow().db,
                 result["taskId"].as_str(),
+                Caller::Agent,
             )?
             .pop()
             .unwrap_or(previous);

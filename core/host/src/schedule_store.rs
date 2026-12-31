@@ -49,6 +49,7 @@ pub enum Change<'a> {
     },
     Pause(bool),
     RunNow,
+    Reopen,
     Stop {
         expected_run: &'a str,
     },
@@ -62,11 +63,81 @@ impl Change<'_> {
             Self::Edit { .. } => "edit",
             Self::Pause(true) => "pause",
             Self::Pause(false) => "resume",
+            Self::Reopen => "reopen",
             Self::RunNow => "runNow",
             Self::Stop { .. } => "stop",
             Self::Delete => "delete",
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Caller {
+    V1,
+    Agent,
+}
+
+pub(crate) fn is_v1_manageable(schedule: &ScheduleV2, policy: &str, workspace: &str) -> bool {
+    use areal_protocol::tasks::ScheduleRule;
+    policy == "read_only"
+        && workspace == "local"
+        && matches!(
+            schedule.rule,
+            ScheduleRule::Interval {
+                active_window: None,
+                ..
+            } | ScheduleRule::Once { .. }
+                | ScheduleRule::Calendar { .. }
+        )
+}
+
+fn guard(
+    tx: &Transaction<'_>,
+    task: &str,
+    caller: Caller,
+    change: &Change<'_>,
+) -> Result<Option<&'static str>> {
+    if matches!(change, Change::Pause(true) | Change::Stop { .. }) {
+        return Ok(None);
+    }
+    if caller == Caller::V1 {
+        if matches!(change, Change::Reopen) {
+            return Ok(Some("forbidden"));
+        }
+        if let Change::Create { schedule, .. }
+        | Change::Edit {
+            schedule: Some(schedule),
+            ..
+        } = change
+            && !is_v1_manageable(schedule, "read_only", "local")
+        {
+            return Ok(Some("forbidden"));
+        }
+    }
+    if matches!(change, Change::Create { .. }) {
+        return Ok(None);
+    }
+    let (plan,policy,workspace,completed,objective):(String,String,String,bool,String)=tx.query_row("SELECT schedule_json,execution_policy,workspace_preference,completion_state='completed',objective FROM scheduled_tasks WHERE task_id=?",[task],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+    let authorized = match caller {
+        Caller::V1 => is_v1_manageable(&serde_json::from_str(&plan)?, &policy, &workspace),
+        Caller::Agent => policy == "read_only" && workspace == "local",
+    };
+    if !authorized {
+        return Ok(Some("forbidden"));
+    }
+    if (matches!(change,Change::Edit{objective:new,..} if *new!=objective)
+        || matches!(change, Change::Reopen))
+        && runs::active(tx, task)?.is_some()
+    {
+        return Ok(Some("activeRunExists"));
+    }
+    if completed && matches!(change, Change::Pause(false) | Change::RunNow) {
+        return Ok(Some("completed"));
+    }
+    if !completed && matches!(change, Change::Reopen) {
+        return Ok(Some("notCompleted"));
+    }
+    Ok(None)
 }
 
 pub(crate) fn commit(tx: Transaction<'_>) -> Result<()> {
@@ -135,9 +206,21 @@ impl ScheduleStore {
         )?)
     }
 
+    #[cfg(test)]
     pub fn write(
         &mut self,
         scope: &Scope<'_>,
+        task: &str,
+        request: &str,
+        expected: i64,
+        change: Change<'_>,
+        now_ms: i64,
+    ) -> Result<Value> {
+        self.write_as((scope, Caller::V1), task, request, expected, change, now_ms)
+    }
+    pub(crate) fn write_as(
+        &mut self,
+        (scope, caller): (&Scope<'_>, Caller),
         task: &str,
         request: &str,
         expected: i64,
@@ -174,6 +257,8 @@ impl ScheduleStore {
             || (revision.is_some() && matches!(change, Change::Create { .. }))
         {
             json!({"error":"revisionConflict"})
+        } else if let Some(error) = guard(&tx, task, caller, &change)? {
+            json!({"error":error})
         } else {
             let mut result = json!({"revision":expected+1});
             match change {
@@ -201,9 +286,9 @@ impl ScheduleStore {
                         tx.execute("INSERT INTO project_schedule_controls(project_id,updated_at_ms) VALUES(?,?) ON CONFLICT(project_id) DO NOTHING",params![scope.project,now_ms])?;
                     }
                     tx.execute("INSERT INTO scheduled_tasks(task_id,owner_principal,source_id,scope_kind,logical_project_id,execution_registration_id,source_thread_id,
-                    title,objective,schedule_json,next_run_at_s,created_at_ms,updated_at_ms,delivery_mode,bound_thread_id,model_json)
-                    VALUES(?,?,?,?,nullif(?,''),?,?,?,?,?,?,?,?,?,?,?)",params![task,scope.principal,scope.source,if scope.project.is_empty(){"global_internal"}else{"project"},scope.project,scope.registration,scope.source_thread,
-                    title,objective,serde_json::to_string(schedule)?,next,now_ms,now_ms,if thread.is_some(){"thread"}else{"new_thread"},thread,model.map(Value::to_string)])?;
+                    title,objective,schedule_json,next_run_at_s,created_at_ms,updated_at_ms,delivery_mode,bound_thread_id,model_json,postback_thread_id)
+                    VALUES(?,?,?,?,nullif(?,''),?,?,?,?,?,?,?,?,?,?,?,?)",params![task,scope.principal,scope.source,if scope.project.is_empty(){"global_internal"}else{"project"},scope.project,scope.registration,scope.source_thread,
+                    title,objective,serde_json::to_string(schedule)?,next,now_ms,now_ms,if thread.is_some(){"thread"}else{"new_thread"},thread,model.map(Value::to_string),scope.source_thread])?;
                     tx.execute(
                         "INSERT INTO task_usage_totals(task_id,updated_at_ms) VALUES(?,?)",
                         params![task, now_ms],
@@ -218,9 +303,16 @@ impl ScheduleStore {
                     if let Some(schedule) = schedule {
                         let watermark=tx.query_row("SELECT last_decided_through_s FROM schedule_watermarks WHERE task_id=?",[task],|r|r.get(0)).optional()?.flatten();
                         let next = Plan::versioned(schedule)?.reschedule(now, watermark)?;
-                        tx.execute("UPDATE scheduled_tasks SET schedule_json=?,next_run_at_s=? WHERE task_id=?",params![serde_json::to_string(schedule)?,next,task])?;
+                        tx.execute("UPDATE scheduled_tasks SET schedule_json=?,next_run_at_s=CASE WHEN completion_state='active' THEN ? END WHERE task_id=?",params![serde_json::to_string(schedule)?,next,task])?;
                     }
-                    tx.execute("UPDATE scheduled_tasks SET title=?,objective=?,model_json=coalesce(?,model_json) WHERE task_id=?",params![title,objective,model.map(Value::to_string),task])?;
+                    tx.execute("UPDATE scheduled_tasks SET title=?1,objective=?2,model_json=coalesce(?3,model_json),
+                    tracking_generation=tracking_generation+(objective<>?2),tracking_state_json=CASE WHEN objective=?2 THEN tracking_state_json END,postback_thread_id=CASE WHEN ?5 THEN source_thread_id ELSE postback_thread_id END WHERE task_id=?4",params![title,objective,model.map(Value::to_string),task,caller==Caller::Agent])?;
+                }
+                Change::Reopen => {
+                    let (plan,watermark):(String,Option<i64>)=tx.query_row("SELECT schedule_json,last_decided_through_s FROM scheduled_tasks LEFT JOIN schedule_watermarks USING(task_id) WHERE task_id=?",[task],|r|Ok((r.get(0)?,r.get(1)?)))?;
+                    let next = Plan::versioned(&serde_json::from_str(&plan)?)?
+                        .reschedule(now, watermark)?;
+                    tx.execute("UPDATE scheduled_tasks SET completion_state='active',completion_summary=NULL,paused=0,next_run_at_s=?,tracking_generation=tracking_generation+1 WHERE task_id=?",params![next,task])?;
                 }
                 Change::Pause(paused) => {
                     tx.execute(

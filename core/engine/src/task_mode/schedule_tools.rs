@@ -20,6 +20,7 @@ struct Update {
 enum Action {
     Pause,
     Resume,
+    Reopen,
     RunNow,
     Delete,
     StopRun,
@@ -28,6 +29,7 @@ impl Action {
     fn method(&self) -> &'static str {
         match self {
             Self::Pause => "pause",
+            Self::Reopen => "reopen",
             Self::Resume => "resume",
             Self::RunNow => "runNow",
             Self::Delete => "delete",
@@ -98,8 +100,8 @@ pub(crate) fn definitions() -> Vec<ToolDefinition> {
         ),
         definition(
             "scheduled_task_control",
-            "Control a task created in this conversation at expectedRevision: pause, resume, runNow (one Run without enabling a paused schedule), stopRun (requires expectedRunId), or delete (permanent, stops unsettled Runs). On unknown outcome inspect requestId via scheduled_task_receipt instead of repeating.",
-            json!({"type":"object","properties":{"taskId":{"type":"string"},"expectedRevision":{"type":"integer","minimum":0},"action":{"type":"string","enum":["pause","resume","runNow","delete","stopRun"]},"expectedRunId":{"type":["string","null"]}},"required":["taskId","expectedRevision","action"],"additionalProperties":false}),
+            "Control a task created in this conversation at expectedRevision: pause, resume, reopen a completed task, runNow (one Run without enabling a paused schedule), stopRun (requires expectedRunId), or delete (permanent, stops unsettled Runs). On unknown outcome inspect requestId via scheduled_task_receipt instead of repeating.",
+            json!({"type":"object","properties":{"taskId":{"type":"string"},"expectedRevision":{"type":"integer","minimum":0},"action":{"type":"string","enum":["pause","resume","reopen","runNow","delete","stopRun"]},"expectedRunId":{"type":["string","null"]}},"required":["taskId","expectedRevision","action"],"additionalProperties":false}),
         ),
         definition(
             "scheduled_task_receipt",
