@@ -2749,12 +2749,11 @@ async fn diagnostics_collect_requires_local_manage_and_health_summary_is_scope_i
                 Some(("/var/tmp/secret-machine/core/host/src/server.rs", 123, 4)),
                 "   0: areal_host::server::run\n             at /var/tmp/secret-machine/core/host/src/server.rs:123:4\n",
             );
-            storage::private_dir(&host.home.join("host/projects")).unwrap();
-            std::fs::write(
-                host.home.join("host/projects/private-client-alpha.json"),
+            crate::records::fixture::seed(
+                &host.home.join("host/projects/private-client-alpha.json"),
                 b"{broken-project-body}",
-            )
-            .unwrap();
+                0,
+            );
 
             let reg_a = ProjectRegistration {
                 project_id: "proj-a".into(),
@@ -3195,7 +3194,7 @@ async fn desktop_owned_host_clears_stale_discovery_and_exits_past_prior_generati
                     }
                 }]
             });
-            crate::records::write(
+            storage::write(
                 &wire::operation_path(&home, &prior_stop_request),
                 &Operation {
                     digest: "fixture".into(),

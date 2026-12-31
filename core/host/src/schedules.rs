@@ -670,10 +670,11 @@ pub(super) mod tests {
             "blocked",
             "{result:?}"
         );
-        let rows = storage::json_records(&host.home.join("host/operations"), false).unwrap();
+        let rows = crate::records::list(&host.home.join("host/operations")).unwrap();
         assert!(
             rows.iter().any(
-                |path| storage::read::<Operation>(path).unwrap().evidence["origin"] == "schedule"
+                |path| crate::records::read::<Operation>(path).unwrap().evidence["origin"]
+                    == "schedule"
             ),
             "{result:?}"
         );
@@ -703,9 +704,9 @@ pub(super) mod tests {
             before
         );
         assert_eq!(
-            std::fs::read_dir(host.home.join("host/operations"))
+            crate::records::list(&host.home.join("host/operations"))
                 .unwrap()
-                .count(),
+                .len(),
             1
         );
     }

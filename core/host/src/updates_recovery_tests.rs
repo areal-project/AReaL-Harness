@@ -757,8 +757,7 @@ async fn apply_checks_verified_reader_before_admitting_any_stop() -> Result<()> 
             registration.data_dir = root.join("custom");
             storage::private_dir(&registration.data_dir)?;
             fs::write(registration.data_dir.join("owner.lock"), [])?;
-            storage::private_dir(&host.home.join("host/projects"))?;
-            storage::write(&host.home.join("host/projects/offline.json"), &registration)?;
+            crate::records::write(&host.record_path("offline"), &registration)?;
             registration.data_dir
         } else if case == "registered" {
             host.home.join("data")
@@ -787,7 +786,7 @@ async fn apply_checks_verified_reader_before_admitting_any_stop() -> Result<()> 
                 paths.each_ref().map(|p| fs::read(p).unwrap()),
                 listing(&inactive),
                 listing(&data),
-                listing(&host.home.join("host/operations")),
+                crate::records::list(&host.home.join("host/operations")).unwrap(),
             )
         };
         let before = snapshot();
