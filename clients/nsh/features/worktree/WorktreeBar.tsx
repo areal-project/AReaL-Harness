@@ -33,9 +33,9 @@ export function WorktreeBanner(props: { model: () => Workbench | undefined; onCo
   }}</View>;
 }
 
-function ReceiptButton({ model }: { model: Workbench }) {
-  return <Button size="sm" variant="outline" testID="worktree.receipt" disabled={model.pending()}
-    onPress={() => void model.recover()}>{tr("Check original receipt")}</Button>;
+function ReceiptButton(props: { model: Workbench }) {
+  return <Button size="sm" variant="outline" testID="worktree.receipt" disabled={props.model.pending()}
+    onPress={() => void props.model.recover()}>{tr("Check original receipt")}</Button>;
 }
 
 export function LandingBar(props: { model: Workbench }) {
