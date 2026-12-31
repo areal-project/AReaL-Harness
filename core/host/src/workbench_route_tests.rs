@@ -3650,6 +3650,27 @@ enum CliLaunch {
     ForeignDeployment,
 }
 
+async fn ensure_and_stop(host: &Rc<Host>, request: crate::server::Ensure) -> Value {
+    let worker = tokio::task::spawn_local(crate::server::schedule_connection::run(host.clone()));
+    let result = tokio::time::timeout(Duration::from_secs(5), host.ensure(request))
+        .await
+        .expect("explicit launch must not wait for an unrelated GUI attachment")
+        .unwrap();
+    assert_eq!(result["service"]["corePid"], std::process::id());
+    assert_eq!(result["service"]["hostPid"], std::process::id());
+    worker.abort();
+    let service = &result["service"];
+    areal_local_service::stop_with_generation(
+        &host.home,
+        service["serviceId"].as_str().unwrap(),
+        true,
+        service["generation"].as_str().unwrap(),
+    )
+    .await
+    .unwrap();
+    result
+}
+
 async fn check_cli_ensure(root: &Path, case: CliLaunch) {
     let (host, input, source) = resumable_host(root);
     storage::private_dir(&host.home.join("host/projects")).unwrap();
@@ -3768,16 +3789,7 @@ async fn check_cli_ensure(root: &Path, case: CliLaunch) {
         launch_inputs: Some(cli.clone()),
         credentials: Default::default(),
     };
-    // The old fixture failed at exec. Embedded activation now succeeds and
-    // needs the same readiness worker as a real Host.
-    let worker = tokio::task::spawn_local(crate::server::schedule_connection::run(host.clone()));
-    let result = tokio::time::timeout(Duration::from_secs(5), host.ensure(request))
-        .await
-        .expect("explicit launch must not wait for an unrelated GUI attachment")
-        .unwrap();
-    assert_eq!(result["service"]["corePid"], std::process::id());
-    assert_eq!(result["service"]["hostPid"], std::process::id());
-    worker.abort();
+    let result = ensure_and_stop(&host, request).await;
     let saved = super::super::schedule_connection::inputs(&host, id)
         .unwrap_or_else(|_| panic!("launch did not reach handoff: {result:#}"));
     assert_eq!(saved.options.model, cli.options.model, "{result:#}");
@@ -3886,12 +3898,12 @@ async fn gui_ensure_keeps_historical_managed_revisions_and_refreshes_saved_envir
         std::fs::remove_file(skill.join("SKILL.md")).unwrap();
         let current = json!({"hooks":[{"name":"audit","event":"PostToolUse","matcher":"*","argv":["echo","fixture"],"timeoutMs":1000}]});
         storage::write(&root.join("data/tool-extensions.json"),&current).unwrap();
-        let failure = host.ensure(crate::server::Ensure {
+        let result = ensure_and_stop(&host, crate::server::Ensure {
             request_id:uuid::Uuid::new_v4().to_string(), expected_generation:host.identity.generation.clone(), project_id:id.clone(),
             no_auto_restart:true,resume_scheduling:false,launch_inputs:None,credentials:Default::default()
-        }).await.unwrap_err();
+        }).await;
         let saved: crate::LaunchInputs = storage::read(&path).unwrap();
-        assert!(matches!(saved.schedule_preparation,Some(crate::SchedulePreparation::Managed {..})), "{failure:#}");
+        assert!(matches!(saved.schedule_preparation,Some(crate::SchedulePreparation::Managed {..})), "{result:#}");
         assert_eq!(std::fs::read(saved.deployment_path.as_ref().unwrap()).unwrap(),original);
         let hooks:Value = storage::read(Path::new(&saved.environment["AREAL_HARNESS_TOOL_EXTENSIONS"])).unwrap();
         assert_eq!(hooks,current);
@@ -4054,20 +4066,16 @@ async fn gui_ensure_recovers_missing_schedule_preparation_only_for_current_owner
                 );
                 assert!(foreign.schedule_preparation.is_none());
                 assert_eq!(std::fs::read(&path).unwrap(), before);
-                // 空的夹具可执行文件不能启动 Core，检查真正进入启动交接的持久输入。
-                let failure = host
-                    .ensure(ensure(host.identity.generation.clone()))
-                    .await
-                    .unwrap_err();
+                let result = ensure_and_stop(&host, ensure(host.identity.generation.clone())).await;
                 assert!(
                     host.slots.borrow()[id].last_prepared_inputs.is_some(),
-                    "launch preparation failed: {failure:#}"
+                    "launch preparation failed: {result:#}"
                 );
                 let saved: crate::LaunchInputs = storage::read(&path).unwrap();
                 assert_eq!(
                     serde_json::to_value(&saved.schedule_preparation).unwrap(),
                     serde_json::to_value(expected).unwrap(),
-                    "explicit={explicit}, launch failure: {failure:#}"
+                    "explicit={explicit}, launch: {result:#}"
                 );
                 assert!(!saved.options.allow_write);
                 assert_eq!(saved.options.model, old.options.model);
@@ -4078,8 +4086,8 @@ async fn gui_ensure_recovers_missing_schedule_preparation_only_for_current_owner
                 );
                 assert_eq!(
                     host.schedules.preparation_error(id).as_deref(),
-                    Some("configurationConflict"),
-                    "only the Core ready acknowledgement can clear the error"
+                    None,
+                    "the Core ready acknowledgement must clear the error"
                 );
             }
         })
@@ -4128,8 +4136,9 @@ async fn cold_native_gui_activation_applies_current_network_settings() {
             for name in ["areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"] {
                 std::fs::write(host.bin.join(name), b"fixture").unwrap();
             }
-            let attempt = host
-                .ensure(crate::server::Ensure {
+            ensure_and_stop(
+                &host,
+                crate::server::Ensure {
                     request_id: uuid::Uuid::new_v4().to_string(),
                     expected_generation: host.identity.generation.clone(),
                     project_id: registration.project_id,
@@ -4137,9 +4146,9 @@ async fn cold_native_gui_activation_applies_current_network_settings() {
                     resume_scheduling: false,
                     launch_inputs: None,
                     credentials: Default::default(),
-                })
-                .await;
-            assert!(attempt.is_err(), "fixture executables cannot start Core");
+                },
+            )
+            .await;
             let selected: crate::LaunchInputs = storage::read(&path).unwrap();
             assert_eq!(selected.environment["HTTPS_PROXY"], "http://127.0.0.1:9999");
             assert_eq!(selected.workspace, previous.workspace);
