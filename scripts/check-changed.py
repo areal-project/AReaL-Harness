@@ -1070,7 +1070,6 @@ RUST_ROOTS = (
     "runtime/",
     "clients/cli/",
     "clients/tui/",
-    "clients/client-core/",
     "clients/client-transport/",
 )
 RUST_EXTERNAL_ROOTS = (

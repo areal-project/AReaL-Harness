@@ -274,7 +274,6 @@ class JourneySelection(unittest.TestCase):
         for path in (
             "clients/cli/src/main.rs",
             "clients/tui/src/lib.rs",
-            "clients/client-core/src/lib.rs",
             "clients/client-transport/src/lib.rs",
         ):
             with self.subTest(rust_client=path):
@@ -495,12 +494,11 @@ class JourneySelection(unittest.TestCase):
 
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
 
-        # 1. Both Rust roots (`core/host/src/domains/**` and `clients/client-core/**`) select
+        # 1. Host domains and remote relay select
         #    renderer-free `domain-relay-contracts` AND retain legacy `relay-contracts` prior to GUI narrowing.
         for rust_path in (
             "core/host/src/domains/mod.rs",
             "core/host/src/domains/notes.rs",
-            "clients/client-core/src/recovery.rs",
             "services/remote-relay/src/relay.mjs",
         ):
             with self.subTest(rust_or_relay=rust_path):
