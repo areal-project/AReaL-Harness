@@ -225,3 +225,17 @@ test("empty assistant shells leave no spacing and promote when text arrives", ()
   expect(finished.at(1).turn?.status).toBe("completed");
   expect(finished.at(1).renderKey).toBe(started.at(1).renderKey);
 });
+
+test("upward wheel takes over native follow and streaming leaves the reader in control", async () => {
+  const app = await openReading();
+  await app.waitFor("id:chat.turn/17/local");
+  await app.wheel("id:chat.list", { y: -160 });
+  await app.waitFor(jump);
+  await app.press("id:burst");
+  await app.waitFor(pill);
+  const tail = app.layout("id:chat.turn/17/host")!, list = app.layout("id:chat.list")!;
+  expect(tail.y + tail.height).toBeGreaterThan(list.y + list.height);
+  await app.press(pill);
+  await app.waitFor(pill, { state: "gone" });
+  expect(app.count(jump)).toBe(0);
+});

@@ -79,6 +79,14 @@ mount(() => {
         if (id === 1) {
           if (await Storage.getItem("reject")) return;
           if (await Storage.getItem("unknown")) {
+            if (await Storage.getItem("retrySettle")) {
+              record("pending");
+              return async () => {
+                record("retry");
+                if (!await Storage.getItem("closed")) throw Error("Terminal cleanup unconfirmed");
+                cleanupState.set("settled");
+              };
+            }
             cleanupState.set("settled");
             return;
           }

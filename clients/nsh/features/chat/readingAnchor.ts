@@ -7,6 +7,7 @@ export const ANCHOR_DRIFT_BUDGET_PX = 4;
 
 /** 触底自动跟随判定阈值（逻辑 pt）。 */
 export const BOTTOM_STICK_THRESHOLD_PT = 12;
+const NATIVE_SETTLE_JITTER_PT = 2;
 
 export type AnchorMetrics = {
   logicalPt: number;
@@ -497,7 +498,9 @@ export class ReadingFollowController {
   private lastContentHeight = 0;
   private lastViewportHeight = 0;
   private lastDistanceFromEnd = 0;
-  private awaitingEnd = false;
+  // Native height updates can precede the offset correction. Bound the total reversal,
+  // even if more stream chunks request follow before the previous scroll settles.
+  private pendingEndPeak?: number;
   private stableAnchor: StampedAnchor | null = null;
 
   isScrollable(): boolean {
@@ -505,7 +508,11 @@ export class ReadingFollowController {
   }
 
   expectScrollToEnd(): void {
-    this.awaitingEnd = true;
+    this.pendingEndPeak ??= this.lastOffsetY ?? 0;
+  }
+
+  cancelPendingEnd(): void {
+    this.pendingEndPeak = undefined;
   }
 
   isAtEnd(): boolean {
@@ -555,7 +562,7 @@ export class ReadingFollowController {
   }
 
   setRestoredAtEnd(atEnd: boolean): void {
-    this.awaitingEnd = false;
+    this.cancelPendingEnd();
     this.atEnd = atEnd;
     this.userHolding = !atEnd;
   }
@@ -586,12 +593,15 @@ export class ReadingFollowController {
       return;
     }
     // Native layout can report the new height, the old offset, then several settle frames.
-    // Only accept motion towards the end. A wheel up or a drag always takes ownership.
-    if (this.shouldAutoFollow() && !movedUp && (grew || this.awaitingEnd)) {
-      this.awaitingEnd = distanceFromEnd > 0.5;
+    const peak = this.pendingEndPeak;
+    const settling = peak !== undefined && event.offsetY >= peak - NATIVE_SETTLE_JITTER_PT;
+    if (this.shouldAutoFollow() && (peak === undefined ? grew && !movedUp : settling)) {
+      this.pendingEndPeak = distanceFromEnd > 0.5
+        ? Math.max(peak ?? event.offsetY, event.offsetY)
+        : undefined;
       return;
     }
-    this.awaitingEnd = false;
+    this.cancelPendingEnd();
     if (!event.isProgrammatic) {
       const movedDown = previousY !== undefined && event.offsetY > previousY;
       if (previousY === undefined || Math.abs(event.offsetY - previousY) > 0.5 || movedUp) {

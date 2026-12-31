@@ -139,7 +139,7 @@ function swarmStatusSummary(snap: SwarmSnapshot): string {
     return tr("Ready");
 }
 
-export function EntryPill(props: { swarm: DesktopSwarm; expand: () => void }) {
+function EntryPill(props: { swarm: DesktopSwarm; expand: () => void }) {
     return () => {
         const snap = props.swarm.current();
         if (!snap) return null;
@@ -150,7 +150,7 @@ export function EntryPill(props: { swarm: DesktopSwarm; expand: () => void }) {
                 testID="swarm.entry"
                 onPress={props.expand}
                 accessibilityLabel={attention > 0 ? `${status} · ${attention}` : status}
-                class="absolute right-5 top-3 flex-row items-center gap-1.5 px-3 h-7 rounded-full bg-surface border border-border hover:bg-muted focus-visible:border-foreground"
+                class="shrink-0 flex-row items-center gap-1.5 px-3 h-7 rounded-full bg-surface border border-border hover:bg-muted focus-visible:border-foreground"
             >
                 <View class={swarmStatusDotClass(snap)} />
                 <Text class="text-xs font-medium text-foreground">{status}</Text>
@@ -165,14 +165,29 @@ export function EntryPill(props: { swarm: DesktopSwarm; expand: () => void }) {
     };
 }
 
-export function Breadcrumb(props: { swarm: DesktopSwarm }) {
+export function SwarmHeader(props: { swarm: DesktopSwarm; expand?: () => void }) {
+    return (
+        <View class="flex-row items-center px-3 gap-2">
+            <View class="flex-1 min-w-0 overflow-hidden">
+                <Breadcrumb swarm={props.swarm} />
+            </View>
+            {props.expand ? (
+                <View class="py-1">
+                    <EntryPill swarm={props.swarm} expand={props.expand} />
+                </View>
+            ) : null}
+        </View>
+    );
+}
+
+function Breadcrumb(props: { swarm: DesktopSwarm }) {
     const s = props.swarm;
     return () => {
         const m = s.member(),
             parent = s.current()?.members.find((m) => m.memberId === "coordinator");
         if (!parent || !m || (m === parent && !s.reply())) return null;
         return (
-            <View testID="swarm.breadcrumb" class="flex-row items-center gap-1 px-3">
+            <View testID="swarm.breadcrumb" class="flex-row items-center gap-1">
                 <Action
                     label={tr("Parent")}
                     testID="swarm.parent"

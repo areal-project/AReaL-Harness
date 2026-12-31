@@ -1,4 +1,5 @@
-import { mount, Storage } from "nsh";
+import { mount, signal, Storage } from "nsh";
+import { SurfaceButton } from "../../ui-kit/SurfacePrimitives";
 import { Window } from "nsh/desktop";
 import { AppShell } from "../../app-shell/AppShell";
 import { notify } from "../../ui-kit/Workbench";
@@ -186,6 +187,23 @@ let releaseRead: (() => void) | undefined;
 let eventSeq = 0;
 let push: (event: Push) => void;
 let live: OpenSessionResult["identity"] | undefined;
+const pendingMember = signal(false);
+const reads = signal<string[]>([]);
+let releaseMember: () => void;
+const request = host.request!.bind(host);
+host.request = async <T,>(method: string, params?: Record<string, unknown>) => {
+    const req = params?.request as { operation?: string; threadId?: string };
+    if ((await scenario) === "explorer" && params?.command === "workspace" && (req.operation === "list" || req.operation === "status")) {
+        if (req.threadId === "thread-review") {
+            reads.update(log => [...log, req.operation!]);
+            if (live?.threadId !== req.threadId) throw Error("Stale workspace target");
+        }
+        if (req.operation === "status") return { available: true, entries: [] } as T;
+        return { path: "", truncated: false, total: 1,
+            entries: [{ name: req.threadId + ".ts", hidden: false, dir: false, size: 1 }] } as T;
+    }
+    return request<T>(method, params);
+};
 const open = host.openThread;
 let staleOpens = 0;
 host.liveServiceGeneration = () => "svc-1";
@@ -194,7 +212,18 @@ host.openThread = async (...args) => {
     const activeScene = await scenario;
     if (args[1] === "thread-new-swarm" && activeScene === "stale" && staleOpens++ === 0)
         throw Object.assign(Error("Project serviceGeneration mismatch"), { code: "STALE_SERVICE_GENERATION" });
+    if (activeScene === "explorer" && args[1] === "thread-review") {
+        pendingMember.set(true);
+        await new Promise<void>(resolve => { releaseMember = resolve; });
+        pendingMember.set(false);
+    }
     const result = await open(...args);
+    if (activeScene === "explorer" || activeScene === "geometry") {
+        const thread = result.snapshot.thread as { turns: unknown[] };
+        thread.turns = [{ id: "first", status: "completed", items: [
+            { id: args[1], type: "userMessage", text: "Review the project and report your findings." },
+        ] }];
+    }
     if (activeScene === "stream" && args[1] === "thread-chrome") {
         const thread = result.snapshot.thread as { turns: unknown[]; desktop: unknown };
         host.workbenchRead = async <T,>(method: string) => {
@@ -503,6 +532,10 @@ const transport: SwarmTransport = {
 host.swarm = () => transport;
 mount(() => (
     <Window id="main" title="Swarm" defaultSize={{ width: 1440, height: 900 }}>
+        {() => pendingMember() || reads().length ? (
+            <SurfaceButton testID="probe.release" label={"Member reads: " + reads().join(",")}
+                onPress={() => releaseMember()} />
+        ) : null}
         <AppShell adapter={host} demo={false} />
     </Window>
 ));

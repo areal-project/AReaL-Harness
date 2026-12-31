@@ -1,4 +1,5 @@
 import type { ShellHostAdapter } from "../chat/types";
+import { isNotDispatchedError } from "../../shared/hostRpcError";
 import { registerAppTerminalDrain } from "../../shared/terminalDrain";
 
 // UI 的字节水位与 Core 的不透明游标分开保存。一次面板只允许启动一次。
@@ -26,6 +27,9 @@ export function windowChannel(
       : host.workbenchWrite!(_method, params, options);
   let closed = false;
   let started = false;
+  let historyOnly = false;
+  let settled = false;
+  let draining: Promise<void> | undefined;
   let id: string | undefined;
   let after: string | undefined;
   let seq = 0;
@@ -51,27 +55,52 @@ export function windowChannel(
     );
     return result.receipt;
   };
+  const settle = async () => {
+    const proof = await window?.settle();
+    if (proof && proof.cleanupConfirmed !== true) throw Error("Terminal cleanup unconfirmed");
+    settled = true;
+  };
   const drain = async () => {
-    if (closed) return;
     closed = true;
     unregisterDrain?.();
     unregisterDrain = null;
     try {
       if (id) await terminate();
     } finally {
-      await window?.settle();
+      await settle();
     }
   };
-  unregisterDrain = registerAppTerminalDrain(drain);
+  const close = () => draining ??= drain();
+  unregisterDrain = registerAppTerminalDrain(close);
   return {
-    close() {
-      return drain().catch(onError);
+    async close() {
+      try {
+        await close();
+      } catch (error) {
+        if (!started || !window || settled) return onError(error);
+        // The parent may have been replaced, or the last settle reply lost after sealing.
+        // Neither permits replay. Only closed history can release the request lock.
+        return async () => {
+          if (!current()) return;
+          try {
+            await settle();
+          } catch (failure) {
+            const code = (failure as { code?: string })?.code ??
+              (failure instanceof Error ? failure.message : failure);
+            if (!current() || isNotDispatchedError(failure) || code === "FORBIDDEN" || code === "RESYNC_REQUIRED")
+              return;
+            throw failure;
+          }
+        };
+      }
     },
     async call(op: string, raw: string): Promise<string> {
       if (closed || !current()) throw Error("Terminal disconnected");
       const p = JSON.parse(raw);
+      if (historyOnly && op !== "processSubmission") throw Error("Read-only terminal history");
       if (host.authority?.()?.nativeDesktop && !window) {
         if (!host.openTerminalWindow) throw Error("Missing terminal window");
+        historyOnly = op === "processSubmission";
         window = host.openTerminalWindow(p.projectId);
       }
       const target = {
