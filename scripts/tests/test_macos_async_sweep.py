@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
+import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -35,10 +38,14 @@ class MacOSAsyncSweepTests(unittest.TestCase):
         self.worktree_parent = self.tmp / "worktrees"
         self._init_repo()
 
+    def _isolated_env(self) -> dict[str, str]:
+        return {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull}
+
     def _git(self, *args: str) -> str:
         res = subprocess.run(
             ["git", *args],
             cwd=self.repo,
+            env=self._isolated_env(),
             capture_output=True,
             text=True,
             check=True,
@@ -68,6 +75,7 @@ class MacOSAsyncSweepTests(unittest.TestCase):
     def _run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SWEEP_SCRIPT), *args],
+            env=self._isolated_env(),
             capture_output=True,
             text=True,
             timeout=30,
@@ -332,6 +340,156 @@ class MacOSAsyncSweepTests(unittest.TestCase):
         self.assertEqual(res_timeout.returncode, 1, res_timeout.stderr)
         timeout_data = json.loads(res_timeout.stdout)
         self.assertIn("timed out", timeout_data["stderr_snippet"])
+        self.assertEqual(self._worktree_count(), 1)
+        self.assertEqual(list(self.worktree_parent.iterdir()), [])
+
+    def _cleanup_pid(self, pid: int) -> None:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def _cleanup_pidfile(self, pidfile: Path) -> None:
+        try:
+            raw = pidfile.read_text(encoding="utf-8").strip()
+        except OSError:
+            return
+        if raw.isdigit():
+            self._cleanup_pid(int(raw))
+
+    def test_run_probe_timeout_kills_descendant_process_group_and_cleans_worktree(self):
+        c0 = self._commit_file("health.txt", "green\n", "c0: baseline")
+        self._set_origin_main(c0)
+
+        pidfile = self.tmp / "timeout-descendant.pid"
+        self.addCleanup(self._cleanup_pidfile, pidfile)
+
+        probe_cmd = f"sleep 30 & echo $! > {shlex.quote(str(pidfile))}; wait"
+        res = self._run_cli(
+            "--run",
+            "--repo-root",
+            str(self.repo),
+            "--target-ref",
+            "origin/main",
+            "--state-file",
+            str(self.state_file),
+            "--worktree-parent",
+            str(self.worktree_parent),
+            "--probe-timeout-secs",
+            "0.2",
+            "--probe-cmd",
+            probe_cmd,
+        )
+        self.assertEqual(res.returncode, 1, res.stderr)
+        payload = json.loads(res.stdout)
+        self.assertIn("timed out", payload["stderr_snippet"])
+        self.assertTrue(payload["probes"][0]["timed_out"])
+
+        self.assertTrue(pidfile.exists(), "expected probe to record background child PID")
+        child_pid = int(pidfile.read_text(encoding="utf-8").strip())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child_pid, 0)
+
+        self.assertEqual(self._worktree_count(), 1)
+        self.assertEqual(list(self.worktree_parent.iterdir()), [])
+
+    def test_run_probe_timeout_escalates_to_sigkill_on_sigterm_ignoring_descendant(self):
+        c0 = self._commit_file("health.txt", "green\n", "c0: baseline")
+        self._set_origin_main(c0)
+
+        pidfile = self.tmp / "sigkill-descendant.pid"
+        self.addCleanup(self._cleanup_pidfile, pidfile)
+
+        probe_cmd = f'trap "" TERM; sleep 30 & echo $! > {shlex.quote(str(pidfile))}; wait'
+        res = self._run_cli(
+            "--run",
+            "--repo-root",
+            str(self.repo),
+            "--target-ref",
+            "origin/main",
+            "--state-file",
+            str(self.state_file),
+            "--worktree-parent",
+            str(self.worktree_parent),
+            "--probe-timeout-secs",
+            "0.2",
+            "--probe-cmd",
+            probe_cmd,
+        )
+        self.assertEqual(res.returncode, 1, res.stderr)
+        payload = json.loads(res.stdout)
+        self.assertTrue(payload["probes"][0]["timed_out"])
+
+        self.assertTrue(pidfile.exists(), "expected probe to record background child PID")
+        child_pid = int(pidfile.read_text(encoding="utf-8").strip())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child_pid, 0)
+
+        self.assertEqual(self._worktree_count(), 1)
+        self.assertEqual(list(self.worktree_parent.iterdir()), [])
+
+    def test_run_sigterm_kills_descendants_cleans_worktree_and_exits_143(self):
+        c0 = self._commit_file("health.txt", "green\n", "c0: baseline")
+        self._set_origin_main(c0)
+
+        pidfile = self.tmp / "sigterm-descendant.pid"
+        self.addCleanup(self._cleanup_pidfile, pidfile)
+
+        probe_cmd = f"sleep 30 & echo $! > {shlex.quote(str(pidfile))}; wait"
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                str(SWEEP_SCRIPT),
+                "--run",
+                "--repo-root",
+                str(self.repo),
+                "--target-ref",
+                "origin/main",
+                "--state-file",
+                str(self.state_file),
+                "--worktree-parent",
+                str(self.worktree_parent),
+                "--probe-timeout-secs",
+                "30",
+                "--probe-cmd",
+                probe_cmd,
+            ],
+            env=self._isolated_env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+        def _cleanup_proc() -> None:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+        self.addCleanup(_cleanup_proc)
+
+        deadline = time.monotonic() + 5.0
+        child_pid: int | None = None
+        while time.monotonic() < deadline:
+            if pidfile.exists():
+                raw = pidfile.read_text(encoding="utf-8")
+                if raw.endswith("\n") and raw.strip().isdigit():
+                    child_pid = int(raw.strip())
+                    break
+            time.sleep(0.02)
+
+        self.assertIsNotNone(child_pid, "probe did not write child PID before SIGTERM")
+        assert child_pid is not None
+        self.addCleanup(self._cleanup_pid, child_pid)
+        os.kill(child_pid, 0)
+        self.assertTrue(list(self.worktree_parent.iterdir()))
+
+        proc.send_signal(signal.SIGTERM)
+        _, stderr = proc.communicate(timeout=10)
+        self.assertEqual(proc.returncode, 128 + signal.SIGTERM, stderr)
+
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child_pid, 0)
+
         self.assertEqual(self._worktree_count(), 1)
         self.assertEqual(list(self.worktree_parent.iterdir()), [])
 

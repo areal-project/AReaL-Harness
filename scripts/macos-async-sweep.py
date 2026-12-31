@@ -25,8 +25,10 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
+import threading
 import time
 
 DEFAULT_TARGET_REF = "origin/main"
@@ -34,6 +36,7 @@ DEFAULT_STATE_FILE = Path.home() / ".cache/areal-harness/macos-async-sweep/state
 DEFAULT_MAX_LOAD = 18.0
 DEFAULT_MAX_BISECT_STEPS = 7
 DEFAULT_PROBE_TIMEOUT_SECS = 300.0
+PROBE_TERMINATE_GRACE_SECS = 0.75
 MAX_STDERR_SNIPPET_CHARS = 2000
 
 EXIT_READY = 0
@@ -281,6 +284,106 @@ def run_precheck(
     return EXIT_READY, {"status": "READY", **base_report}
 
 
+class _SignalTermination(SystemExit):
+    """Raised on SIGTERM/SIGINT so cleanup finally blocks run before exiting 128 + signum."""
+
+    def __init__(self, signum: int) -> None:
+        self.signum = signum
+        super().__init__(128 + signum)
+
+
+@contextmanager
+def _terminate_on_signal():
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = []
+
+    def _handle(signum: int, _frame: object) -> None:
+        raise _SignalTermination(signum)
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        previous.append((sig, signal.getsignal(sig)))
+        signal.signal(sig, _handle)
+    try:
+        yield
+    finally:
+        for sig, handler in previous:
+            signal.signal(sig, handler)
+
+
+def _decode_stream(data: str | bytes | None) -> str:
+    if data is None:
+        return ""
+    if isinstance(data, bytes):
+        return data.decode("utf-8", errors="replace")
+    return data
+
+
+def _kill_process_group(pgid: int, sig: int) -> None:
+    try:
+        os.killpg(pgid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _process_group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _terminate_process_group(
+    proc: subprocess.Popen[str],
+    *,
+    grace_secs: float = PROBE_TERMINATE_GRACE_SECS,
+) -> tuple[str, str]:
+    pgid = proc.pid
+    deadline = time.monotonic() + grace_secs
+    _kill_process_group(pgid, signal.SIGTERM)
+
+    out = ""
+    err = ""
+    escalated = False
+    try:
+        remaining = max(0.05, deadline - time.monotonic())
+        out, err = proc.communicate(timeout=remaining)
+    except subprocess.TimeoutExpired as exc:
+        out = _decode_stream(exc.output)
+        err = _decode_stream(exc.stderr)
+        _kill_process_group(pgid, signal.SIGKILL)
+        escalated = True
+        try:
+            tail_out, tail_err = proc.communicate(timeout=2.0)
+            if tail_out:
+                out = tail_out
+            if tail_err:
+                err = tail_err
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+
+    while not escalated and _process_group_alive(pgid) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    if _process_group_alive(pgid):
+        _kill_process_group(pgid, signal.SIGKILL)
+        kill_deadline = time.monotonic() + 1.0
+        while _process_group_alive(pgid) and time.monotonic() < kill_deadline:
+            time.sleep(0.02)
+
+    return out, err
+
+
 @contextmanager
 def disposable_worktree(
     repo_root: Path,
@@ -288,29 +391,31 @@ def disposable_worktree(
     *,
     parent_dir: Path | None = None,
 ):
-    if parent_dir is not None:
-        parent_dir.mkdir(parents=True, exist_ok=True)
-    tmp_dir = Path(
-        tempfile.mkdtemp(
-            prefix="areal-macos-sweep-",
-            dir=str(parent_dir) if parent_dir is not None else None,
+    with _terminate_on_signal():
+        if parent_dir is not None:
+            parent_dir.mkdir(parents=True, exist_ok=True)
+        tmp_dir = Path(
+            tempfile.mkdtemp(
+                prefix="areal-macos-sweep-",
+                dir=str(parent_dir) if parent_dir is not None else None,
+            )
         )
-    )
-    wt_dir = tmp_dir / "wt"
-    added = False
-    try:
-        _git(repo_root, "worktree", "add", "--detach", str(wt_dir), commit_sha)
-        added = True
-        yield wt_dir
-    finally:
-        if added:
-            rm_res = _git(repo_root, "worktree", "remove", "--force", str(wt_dir), check=False)
-            if rm_res.returncode != 0:
-                shutil.rmtree(wt_dir, ignore_errors=True)
+        wt_dir = tmp_dir / "wt"
+        added = False
+        try:
+            _git(repo_root, "worktree", "add", "--detach", str(wt_dir), commit_sha)
+            added = True
+            yield wt_dir
+        finally:
+            had_wt = added or wt_dir.exists()
+            if had_wt:
+                rm_res = _git(repo_root, "worktree", "remove", "--force", str(wt_dir), check=False)
+                if rm_res.returncode != 0:
+                    shutil.rmtree(wt_dir, ignore_errors=True)
+                    _git(repo_root, "worktree", "prune", check=False)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            if had_wt:
                 _git(repo_root, "worktree", "prune", check=False)
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        if added:
-            _git(repo_root, "worktree", "prune", check=False)
 
 
 def _checkout_commit(wt_dir: Path, commit_sha: str) -> None:
@@ -332,19 +437,20 @@ def run_probes(
     }
     for probe in probes:
         started = time.monotonic()
+        proc = subprocess.Popen(
+            ["/bin/sh", "-c", probe.command],
+            cwd=wt_dir,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
         try:
-            proc = subprocess.run(
-                ["/bin/sh", "-c", probe.command],
-                cwd=wt_dir,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_secs,
-                check=False,
-            )
+            stdout, stderr = proc.communicate(timeout=timeout_secs)
             elapsed = time.monotonic() - started
             passed = proc.returncode == 0
-            combined = proc.stderr if proc.stderr.strip() else proc.stdout
+            combined = stderr if stderr.strip() else stdout
             outcome = ProbeOutcome(
                 name=probe.name,
                 command=probe.command,
@@ -354,12 +460,10 @@ def run_probes(
                 stderr_snippet="" if passed else _tail_snippet(combined),
             )
         except subprocess.TimeoutExpired as exc:
+            pre_err = _decode_stream(exc.stderr)
+            _, post_err = _terminate_process_group(proc)
             elapsed = time.monotonic() - started
-            raw_err = exc.stderr
-            if isinstance(raw_err, bytes):
-                err_text = raw_err.decode("utf-8", errors="replace")
-            else:
-                err_text = raw_err or ""
+            err_text = post_err if post_err.strip() else pre_err
             msg = f"probe timed out after {timeout_secs:g}s"
             if err_text.strip():
                 msg = f"{msg}\n{err_text}"
@@ -372,6 +476,9 @@ def run_probes(
                 stderr_snippet=_tail_snippet(msg),
                 timed_out=True,
             )
+        except BaseException:
+            _terminate_process_group(proc)
+            raise
         outcomes.append(outcome)
         if not outcome.passed:
             return False, outcomes
@@ -621,25 +728,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        repo_root = args.repo_root.expanduser().resolve()
-        state_path = args.state_file.expanduser()
-        if args.precheck:
-            code, payload = run_precheck(
-                repo_root=repo_root,
-                target_ref=args.target_ref,
-                state_path=state_path,
-                max_load=args.max_load,
-            )
-        else:
-            code, payload = run_sweep(
-                repo_root=repo_root,
-                target_ref=args.target_ref,
-                state_path=state_path,
-                max_bisect_steps=args.max_bisect_steps,
-                probe_cmds=args.probe_cmds,
-                probe_timeout_secs=args.probe_timeout_secs,
-                worktree_parent=args.worktree_parent,
-            )
+        with _terminate_on_signal():
+            repo_root = args.repo_root.expanduser().resolve()
+            state_path = args.state_file.expanduser()
+            if args.precheck:
+                code, payload = run_precheck(
+                    repo_root=repo_root,
+                    target_ref=args.target_ref,
+                    state_path=state_path,
+                    max_load=args.max_load,
+                )
+            else:
+                code, payload = run_sweep(
+                    repo_root=repo_root,
+                    target_ref=args.target_ref,
+                    state_path=state_path,
+                    max_bisect_steps=args.max_bisect_steps,
+                    probe_cmds=args.probe_cmds,
+                    probe_timeout_secs=args.probe_timeout_secs,
+                    worktree_parent=args.worktree_parent,
+                )
+    except _SignalTermination as exc:
+        return 128 + exc.signum
+    except KeyboardInterrupt:
+        return 128 + signal.SIGINT
     except (subprocess.CalledProcessError, ValueError, OSError) as exc:
         err_payload = {
             "status": "ERROR",
