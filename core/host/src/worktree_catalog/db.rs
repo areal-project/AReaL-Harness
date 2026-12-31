@@ -142,7 +142,7 @@ fn write(
         Some("creating") => "pending",
         _ => "created",
     };
-    let revision = v["recordRevision"].as_u64().unwrap_or(0);
+    let revision = i64::try_from(v["recordRevision"].as_u64().unwrap_or(0))?;
     db.execute("INSERT INTO worktree_requests(source_scope_key,logical_project_id,external_request_id,params_digest,uses_source,status,revision,engine_receipt_json,result_json,created_at_ms,updated_at_ms)
         VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_scope_key,logical_project_id,external_request_id) DO UPDATE SET
         status=excluded.status,revision=excluded.revision,engine_receipt_json=coalesce(excluded.engine_receipt_json,engine_receipt_json),

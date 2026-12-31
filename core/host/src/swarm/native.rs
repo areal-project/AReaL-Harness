@@ -158,6 +158,30 @@ impl Bus {
         }
         self.member_changed(id, name)
     }
+    pub(super) async fn coordinator_checkout(&self, host: &Host, id: &str) -> Result<Value> {
+        let member = self.store.member(id, COORD)?;
+        let execution = text(&member["target"], "executionProjectId")?;
+        self.check_target(host, id, COORD, execution)?;
+        let registration = host
+            .slots
+            .borrow()
+            .get(execution)
+            .ok_or_else(|| err(UNAVAILABLE))?
+            .registration
+            .clone();
+        let (source_root, head) =
+            areal_engine::Engine::worktree_source(&registration.workspace).await?;
+        self.store.require_open(id)?;
+        self.check_target(host, id, COORD, execution)?;
+        ensure!(
+            host.slots
+                .borrow()
+                .get(execution)
+                .is_some_and(|slot| slot.registration == registration),
+            err("TARGET_CHANGED")
+        );
+        Ok(json!({"mode":"worktree","sourceRoot":source_root,"ref":head}))
+    }
     pub async fn spawn(&self, host: &Rc<Host>, id: &str, p: &Value) -> Result<Value> {
         let _guard = self.enter(id)?;
         let name = text(p, "name")?;
@@ -179,8 +203,9 @@ impl Bus {
                 "model":p["model"]
             }));
             let thread = if worktree {
+                let checkout=self.coordinator_checkout(host,id).await?;
                 let target = worktree_catalog::prepare_thread_target(
-                    host,"host",logical,json!({"requestId":request,"worktree":{"mode":"worktree"}})
+                    host,"host",logical,json!({"requestId":request,"worktree":checkout})
                 ).await?;
                 let project = text(&target,"projectId")?;
                 ensure!(project!=logical,err("TARGET_CHANGED"));
