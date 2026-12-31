@@ -874,3 +874,20 @@ test("AppShell returns to a persisted lock and a successful manual check does no
   await app.press("id:terminal.start");
   await app.waitUntil(() => app.texts().some(t => t.endsWith("start/proj-areal/thread-main")));
 });
+
+test("Check submission retries owner settlement before history and waits for explicit restart", async () => {
+  const app = await open("./TerminalTabsProbe.tsx", {
+    platform: "macos", width: 680, height: 580, storage: { unknown: "1", retrySettle: "1" },
+  });
+  await app.waitFor("start1,pending");
+  await app.press("id:terminal.check");
+  await app.waitFor("start1,pending,retry");
+  expect(app.count("id:terminal.start")).toBe(0);
+  await app.press("Confirm cleanup");
+  await app.press("id:terminal.check");
+  await app.waitFor("Cleanup confirmed");
+  expect(app.texts()).toContain("start1,pending,retry,retry,confirmed");
+  await app.press("id:terminal.start");
+  await app.waitFor("id:terminal.statusDot");
+  expect(app.texts()).toContain("start1,pending,retry,retry,confirmed,start2");
+});

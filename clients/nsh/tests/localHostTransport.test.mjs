@@ -27,7 +27,7 @@ const { commands } = await import("../app-shell/commands");
 const { nativeGateway } = await import("../transports/nativeDesktop");
 const { terminalWindow } = await import("../transports/windowTerminal");
 const { windowChannel } = await import("../features/terminal/windowChannel");
-const { Session } = await import("../features/terminal/session");
+const { Session, reconcile } = await import("../features/terminal/session");
 const { localizedStatus } = await import("../shared/i18n");
 const { SessionBridge } = await import("areal-nsh-native");
 const { DraftComposer } = await import("../features/chat/composer/draft");
@@ -518,6 +518,128 @@ function terminalFixture(stallWrite = false, failure) {
   });
   return { terminal, sockets, started: started.promise, params: { projectId: "project", guiOwned: true, requestId: crypto.randomUUID() } };
 }
+
+test("unknown terminal start retries only the original window settlement before closed history", async () => {
+  const target = { projectId: "project", threadId: "t" };
+  const windows = [], settlements = [], starts = [], lookups = [];
+  let pending = null, released = false, closed = false;
+  const store = {
+    async getItem() { return pending; },
+    async setItem(_, id) { pending = id; },
+    async removeItem() { pending = null; },
+  };
+  const host = {
+    connectionIdentity: () => ({ connectionId: "parent" }),
+    authority: () => ({ nativeDesktop: true }),
+    workbenchRead: assert.fail, workbenchWrite: assert.fail,
+    openTerminalWindow(project) {
+      const owner = windows.length === 0;
+      const parent = {
+        hostId: "host", generation: "gen", websocketUrl: "ws://fixture", current: () => true,
+        async localCall(method, key) {
+          if (method === "web.ticket") return { ...parent, ticket: "ticket", origin: "areal-nsh://app" };
+          assert.equal(method, "terminals.settle");
+          if (owner) {
+            settlements.push({ ...key });
+            released = settlements.length === 2;
+          }
+          return { ...key, cleanupConfirmed: !owner || released };
+        },
+      };
+      const window = terminalWindow(project, parent, async () => {
+        let frame;
+        return {
+          async close() {},
+          async write(raw) { frame = JSON.parse(raw); },
+          async read() {
+            const { id, method, params } = frame;
+            const reply = payload => JSON.stringify({ id, version: 1, ...payload });
+            if (method === "hello")
+              return reply({ result: { ...parent, scopes: ["manage"], writeMethods: ["manage.command"] } });
+            if (method === "manage.command") {
+              starts.push(params.requestId);
+              return reply({ error: { code: "SUBMISSION_UNKNOWN", submissionUnknown: true } });
+            }
+            lookups.push(params);
+            if (!owner && !released) return reply({ error: { code: "FORBIDDEN" } });
+            return reply({ result: { confirmed: true, result: { closed } } });
+          },
+        };
+      });
+      windows.push(window);
+      return window;
+    },
+  };
+  const connect = () => windowChannel(host, undefined, () => {});
+  const session = new Session(store, "owner", target, connect, () => {}, () => {});
+  await assert.rejects(session.start(), { code: "SUBMISSION_UNKNOWN" });
+  const requestId = session.requestId;
+  await session.stop();
+  assert.equal(settlements.length, 1);
+  await assert.rejects(windows[0].reconnect(), /Closed/);
+  const foreign = connect();
+  const params = { ...target, requestId };
+  await assert.rejects(foreign.call("processSubmission", JSON.stringify(params)), { code: "FORBIDDEN" });
+  await assert.rejects(foreign.call("processStart", JSON.stringify(params)), /Read-only/);
+  await foreign.close();
+  const check = () => reconcile(store, "owner", target, connect);
+  assert.equal(await check(), false);
+  assert.deepEqual(settlements, [settlements[0], settlements[0]]);
+  assert.equal(pending, requestId);
+  closed = true;
+  assert.equal(await check(), true);
+  assert.equal(pending, null);
+  assert.deepEqual(starts, [requestId]);
+  assert.equal(lookups.length, 3);
+  for (const lookup of lookups)
+    assert.deepEqual(lookup, { ...params, guiOwned: true, operation: "processSubmission" });
+});
+
+test("lost settlement blocks foreign reads until sealing or parent loss, then requires closed proof", async () => {
+  for (const sealed of [true, false]) {
+    let connectionId = "original", reads = 0, attempts = 0, pending = null;
+    const store = {
+      async getItem() { return pending; },
+      async setItem(_, id) { pending = id; },
+      async removeItem() { pending = null; },
+    };
+    const host = {
+      connectionIdentity: () => ({ connectionId }),
+      authority: () => ({ nativeDesktop: true }),
+      workbenchRead: assert.fail, workbenchWrite: assert.fail,
+      openTerminalWindow() {
+        if (attempts === 0) return {
+          async write() { throw Error("Lost start"); },
+          async settle() {
+            if (++attempts <= 2) throw Error("Lost settlement");
+            throw Error("FORBIDDEN");
+          },
+        };
+        return {
+          async read(params) {
+            assert.equal(params.requestId, pending);
+            return { confirmed: ++reads > 1, result: { closed: true } };
+          },
+          async settle() {},
+        };
+      },
+    };
+    const connect = () => windowChannel(host, undefined, () => {});
+    const target = { projectId: "p", threadId: "t" };
+    const session = new Session(store, "lost", target, connect, () => {}, () => {});
+    await assert.rejects(session.start(), { code: "SUBMISSION_UNKNOWN" });
+    await session.stop();
+    const check = () => reconcile(store, "lost", target, connect);
+    await assert.rejects(check(), /Lost settlement/);
+    assert.equal(reads, 0);
+    if (!sealed) connectionId = "replacement";
+    assert.equal(await check(), false);
+    assert.equal(attempts, sealed ? 3 : 2);
+    assert.equal(pending, session.requestId);
+    assert.equal(await check(), true);
+    assert.equal(pending, null);
+  }
+});
 
 test("terminal exchange gives Host more than 20 seconds to ensure the project", async t => {
   const timer = t.mock.method(globalThis, "setTimeout");

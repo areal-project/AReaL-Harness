@@ -368,3 +368,40 @@ test("assistant footer follows tools only on the final completed answer", async 
     expect(app.count("id:chat.feedback.up.answer")).toBe(1);
     expect(app.texts("id:chat.assistantFooter.chat.turn/completed/answer").join("")).toContain("2.4s");
 });
+
+test("Swarm entry reserves header space above the first user bubble on both coordinator and member", async () => {
+    const app = await open("./visual/SwarmApp.tsx", {
+        platform: "macos", width: 1440, height: 900, storage: { scene: "geometry" },
+    });
+    await app.waitFor("id:workbench.toggle");
+    await app.press("id:workbench.toggle");
+    await app.press("id:workbench.tab.swarm");
+    await app.press("id:swarm.start");
+    await app.waitFor("id:swarm.overview");
+    for (const thread of ["thread-chrome", "thread-review"]) {
+        if (thread === "thread-review") {
+            await app.press("id:swarm.tab.Members");
+            await app.press("id:swarm.open.reader");
+            await app.waitFor("id:swarm.breadcrumb");
+        }
+        expect(app.count("id:swarm.entry")).toBe(0);
+        await app.press("id:workbench.tab.files");
+        await app.waitFor("id:swarm.entry");
+        const first = "id:chat.user.bubble." + thread;
+        await app.waitFor(first);
+        for (const width of [1440, 900]) {
+            await app.setViewport(width, 900);
+            const pill = app.layout("id:swarm.entry")!, bubble = app.layout(first)!;
+            expect(pill.height > 0 && bubble.height > 0).toBe(true);
+            expect(pill.y + pill.height).toBeLessThanOrEqual(bubble.y);
+            expect(pill.y + pill.height).toBeLessThanOrEqual(app.layout("id:chat.list")!.y);
+            if (thread === "thread-review") {
+                const crumb = app.layout("id:swarm.breadcrumb")!;
+                expect(crumb.y < pill.y + pill.height && crumb.y + crumb.height > pill.y).toBe(true);
+            }
+        }
+        await app.setViewport(1440, 900);
+        await app.press("id:swarm.entry");
+        await app.waitFor("id:swarm.sidecar");
+    }
+});
