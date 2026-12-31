@@ -4,7 +4,7 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { connect } from "../../../scripts/core-ws-client.mjs";
+import { connectProject } from "../../../scripts/core-ws-client.mjs";
 import { respondToSessionName } from "../../../scripts/model-fixture.mjs";
 import { HostClient } from "@areal/client/node";
 import { trackedMkdtemp } from "./support/host-cleanup.cjs";
@@ -20,7 +20,6 @@ for (const path of [home, user, workspace, join(root, "scratch")])
 const host = new HostClient();
 const evidence = { passed: false, reached: [], cleanup: null, modelRequests: 0 };
 let core, hostPid, modelFailure, setup;
-const corePids = new Set();
 const model = createServer(async (request, response) => {
   try {
     let raw = "";
@@ -153,8 +152,8 @@ try {
       sandbox_profile: "native",
     },
   });
-  corePids.add(initial.service.corePid);
-  core = await connect(initial.service.endpoint, initial.service.authFile);
+  assert.equal(initial.service.corePid, hostPid);
+  core = await connectProject(home, initial);
   // 具名默认模型能与同名默认连接去重，未绑定的计划必须只有一个可用候选。
   const catalog = await core.call("areal/model/list", {});
   assert.ok(
@@ -204,7 +203,7 @@ try {
     "release must hibernate future schedule Core",
     20000,
   );
-  await waitExit(initial.service.corePid);
+  await assert.rejects(connectProject(home, initial));
   process.kill(hostPid, 0);
   assert.equal(evidence.modelRequests, 0);
   evidence.reached.push(
@@ -216,7 +215,7 @@ try {
       current.state === "ready" && current.generation !== initial.service.generation && current
     );
   }, "Host timer must wake the hibernated schedule");
-  corePids.add(awakened.corePid);
+  assert.equal(awakened.corePid, hostPid);
   assert.ok(Date.now() / 1000 >= due - 61, "future schedule woke too early");
   assert.ok(Date.now() / 1000 < due, "Host should prepare Core before the occurrence");
   assert.equal(evidence.modelRequests, 0);
@@ -227,7 +226,7 @@ try {
   );
   assert.equal(status.scheduleActivationSuppressed, false);
   assert.equal((await host.request("backend.status", {})).owned, false);
-  core = await connect(awakened.endpoint, awakened.authFile);
+  core = await connectProject(home, { service: awakened });
   const completed = await until(async () => {
     const current = await core.call("areal/task/read", { taskId: task.id });
     return current.runCount === 1 && current.runs[0]?.status === "completed" && current;
@@ -261,7 +260,6 @@ try {
     assert.equal(receipt.state, "completed");
     host.close();
     await waitExit(hostPid);
-    for (const pid of corePids) await waitExit(pid);
     evidence.cleanup = "original Host stop completed; owned Host and Core processes exited";
   } catch (error) {
     evidence.cleanup = error.message;

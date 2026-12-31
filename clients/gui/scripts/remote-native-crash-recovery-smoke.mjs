@@ -6,7 +6,7 @@ import { once } from "node:events";
 import { watch } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { connect } from "../../../scripts/core-ws-client.mjs";
+import { connectProject } from "../../../scripts/core-ws-client.mjs";
 import { nativeHostFixture, nativeCoreProject } from "./remote-native-host-fixture.mjs";
 import { pushRelay, phone, until, runWithIsolatedCA } from "./remote-native-push-fixture.mjs";
 import { errorDetails, lldbBarrier } from "./remote-native-lldb-test-helper.mjs";
@@ -286,7 +286,7 @@ if (!process.env.RC12_TLS_HOME) {
       assert.equal(ensured.project.state, "ready");
       assert.notEqual(ensured.service.generation, project.service.generation);
       proof.successor = ensured.service;
-      const core = await connect(ensured.service.endpoint, ensured.service.authFile);
+      const core = await connectProject(fixture.home, ensured);
       t.after(() => core.close());
       await until(async () => (await remote.refresh()).connected, "successor Relay connected");
       const successor = await phone(t, remote, project.alias, device.identity);

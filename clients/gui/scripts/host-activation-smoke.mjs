@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { connect } from "../../../scripts/core-ws-client.mjs";
+import { connectProject } from "../../../scripts/core-ws-client.mjs";
 import { HostClient } from "@areal/client/node";
 import { trackedMkdtemp } from "./support/host-cleanup.cjs";
 
@@ -157,7 +157,7 @@ try {
     "cold project wakes through Host with no desktop command",
     "ready activation reuses the same Core generation",
   );
-  const core = await connect(resumed.service.endpoint, resumed.service.authFile);
+  const core = await connectProject(home, resumed);
   let threadId;
   try {
     const parent = await core.call("areal/thread/start", {
