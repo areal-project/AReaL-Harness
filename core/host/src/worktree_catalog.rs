@@ -861,7 +861,13 @@ pub(super) fn validate_admission(host: &Host, source: &str, params: &Value) -> R
     Ok(())
 }
 
-pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) -> Result<Value> {
+pub(super) async fn command(host: &Rc<Host>, source: &str, params: Value) -> Result<Value> {
+    // Keep the multi-stage stop and checkout state out of every gateway
+    // request's stack frame, including ordinary thread creation.
+    Box::pin(run_command(host, source, params)).await
+}
+
+async fn run_command(host: &Rc<Host>, source: &str, mut params: Value) -> Result<Value> {
     host.admission()?;
     let home = super::library_store::source_home(host, source)?;
     let operation = required(&params, "operation")?.to_owned();
