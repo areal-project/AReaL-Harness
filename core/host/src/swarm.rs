@@ -110,6 +110,7 @@ pub(super) struct Live {
     refreshing: RefCell<BTreeMap<Key, Rc<Mutex<()>>>>,
     active: RefCell<BTreeMap<String, usize>>,
     closing: RefCell<BTreeSet<String>>,
+    graceful_close: RefCell<BTreeSet<String>>,
     queued: RefCell<BTreeMap<Key, BTreeSet<String>>>,
     interactions: RefCell<BTreeMap<Key, Vec<Value>>>,
     pending: RefCell<BTreeMap<Key, waits::Wake>>,
@@ -349,7 +350,7 @@ impl Bus {
                 self.subscriptions
                     .subscribe(feed, self.snapshot(id, false)?, &self.generation)
             }
-            "swarm.close" => self.close(host, id, p["reason"].as_str()),
+            "swarm.close" => self.close(host, id, p["reason"].as_str(), caller),
             "swarm.update" => {
                 ensure!(self.store.0.execute("UPDATE swarms SET title=coalesce(?1,title),brief_md=coalesce(?2,brief_md),plan_json=coalesce(?3,plan_json),meta_revision=meta_revision+1 WHERE swarm_id=?4 AND (?5 IS NULL OR meta_revision=?5)",params![p["title"].as_str(),p["brief"].as_str(),p["plan"].as_str(),id,p["expectedMetaRevision"].as_i64()])?==1,err("REVISION_CONFLICT"));
                 self.updated(id)?;

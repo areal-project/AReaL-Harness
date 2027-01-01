@@ -2249,6 +2249,9 @@ impl Session {
             let generation = text(&request["context"], "serviceGeneration")?;
             return self.task_command(&project, generation, request).await;
         }
+        if method == "review.read" {
+            return self.review(&project, request).await;
+        }
         let (_, generation) = self.project(&project)?;
         match method {
             "work.list" | "attention.list" => {
@@ -2267,7 +2270,6 @@ impl Session {
                 .await
             }
             "attention.read" => self.attention_read(&project, &generation, params).await,
-            "review.read" => self.review(&project, &generation, params).await,
             "artifact.read" => self.artifact(&project, &generation, params).await,
             _ => Err(fail("INVALID_PARAMS")),
         }

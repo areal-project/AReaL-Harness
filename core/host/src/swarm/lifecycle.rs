@@ -57,13 +57,27 @@ impl Bus {
         self.updated(id)?;
         Ok(())
     }
-    pub fn close(&self, host: &Rc<Host>, id: &str, reason: Option<&str>) -> Result<Value> {
+    pub fn close(
+        &self,
+        host: &Rc<Host>,
+        id: &str,
+        reason: Option<&str>,
+        caller: Option<&str>,
+    ) -> Result<Value> {
         let tx = self.store.0.unchecked_transaction()?;
         let changed=tx.execute("UPDATE swarms SET status='closing',close_reason=?,updated_at_ms=? WHERE swarm_id=? AND status='open'",params![reason,now(),id])?;
         tx.execute("UPDATE swarm_waits SET status='cancelled',updated_at_ms=? WHERE swarm_id=? AND status='armed'",params![now(),id])?;
         tx.commit()?;
         self.pending.borrow_mut().retain(|(s, _), _| s != id);
         self.timer.notify_one();
+        // 仅发起关闭的协调者可保留当前轮。外部关闭和恢复随时能接管清理。
+        if caller != Some(COORD) {
+            if self.graceful_close.borrow_mut().remove(id) {
+                self.changed.notify_waiters();
+            }
+        } else if changed == 1 {
+            self.graceful_close.borrow_mut().insert(id.into());
+        }
         if changed == 1 {
             self.updated(id)?;
         }
@@ -106,7 +120,14 @@ impl Bus {
         }
         let members = self.snapshot(id, false)?;
         let mut pending = false;
-        for m in members["members"].as_array().unwrap().iter().rev() {
+        let mut members: Vec<_> = members["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .collect();
+        members.sort_by_key(|m| m["memberId"] == COORD);
+        for m in members {
             pending |= self
                 .stop_member(host, id, text(m, "memberId")?, true)
                 .await
@@ -114,6 +135,7 @@ impl Bus {
         }
         ensure!(!pending, err("CLEANUP_PENDING"));
         self.store.0.execute("UPDATE swarms SET status='closed',closed_at_ms=? WHERE swarm_id=? AND status='closing'",params![now(),id])?;
+        self.graceful_close.borrow_mut().remove(id);
         self.updated(id)?;
         let used = self
             .store
@@ -149,12 +171,12 @@ impl Bus {
                 .query_map([], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             for id in closing {
-                self.close(host, &id, None)?;
+                self.close(host, &id, None, None)?;
             }
         }
         for (id, name, status) in self.tasks(project, None)? {
             if status == "closing" {
-                self.close(host, &id, None)?;
+                self.close(host, &id, None, None)?;
                 continue;
             }
             if self.store.require_open(&id).is_err() {
@@ -220,6 +242,9 @@ pub(in crate::server) fn disconnected(host: &Rc<Host>, c: &Rc<CoreSession>) {
     bus.cores.borrow_mut().remove(project);
     if bus.store.0.execute("UPDATE swarm_members SET state='blocked',blocked_reason='CORE_UNAVAILABLE',service_generation=NULL WHERE execution_project_id=? AND state!='retired' AND NOT (state='starting' AND member_id!='coordinator') AND blocked_reason IS NOT 'SETUP_FAILED'",[project]).is_ok() {
         for (id,name,_) in bus.tasks(Some(project),None).unwrap_or_default() {
+            if name == COORD {
+                bus.graceful_close.borrow_mut().remove(&id);
+            }
             let _=bus.member_changed(&id,&name);
         }
     }
@@ -280,21 +305,21 @@ pub(in crate::server) fn invalidate(host: &Rc<Host>, c: &Rc<CoreSession>, event:
         .tasks(Some(project), p["threadId"].as_str())
         .unwrap_or_default()
     {
-        if status != "open" {
-            continue;
-        }
         if method == "areal/task/updated" {
             if name == COORD
                 && bus
                     .parent_owner(&id)
                     .is_ok_and(|owner| parent_finished(&owner, &p["task"]))
             {
-                let _ = bus.close(host, &id, Some("parent completed"));
+                let _ = bus.close(host, &id, Some("parent completed"), None);
             }
             continue;
         }
         if method == "areal/thread/archived" && name == COORD && p["threadId"].is_string() {
-            let _ = bus.close(host, &id, Some("parent archived"));
+            let _ = bus.close(host, &id, Some("parent archived"), None);
+            continue;
+        }
+        if status != "open" {
             continue;
         }
         if method == "turn/started" {
