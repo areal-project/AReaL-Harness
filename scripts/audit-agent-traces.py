@@ -149,12 +149,39 @@ def normalize(command):
     if not isinstance(command, str):
         return ()
     try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|\n")
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>\n")
         lexer.whitespace_split = True
         lexer.whitespace = " \t\r"
-        return tuple(";" if word.startswith("\n") else word for word in lexer)
+        words = []
+        for word in lexer:
+            # shlex groups adjacent operators and newlines. Keep quoted scripts intact.
+            if "\n" in word and not word.strip(lexer.punctuation_chars):
+                for part in re.findall(r"[^\n]+|\n", word):
+                    words.append(";" if part == "\n" else part)
+            else:
+                words.append(word)
+        return tuple(words)
     except ValueError:
         return ()
+
+
+def git_push_skips_verification(args):
+    args = iter(args)
+    for arg in args:
+        if arg in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix"):
+            next(args, None)
+        elif arg == "--":
+            return False
+        elif not arg.startswith("-"):
+            if arg != "push":
+                return False
+            for option in args:
+                if option == "--":
+                    break
+                if option == "--no-verify":
+                    return True
+            return False
+    return False
 
 
 def bypasses(argv, depth=0):
@@ -174,10 +201,15 @@ def bypasses(argv, depth=0):
         exe = os.path.basename(parts[0])
         if exe == "cargo":
             yield "bare cargo"
-        elif exe == "git" and "push" in parts and "--no-verify" in parts:
+        elif exe == "git" and git_push_skips_verification(parts[1:]):
             yield "git push --no-verify"
-        elif exe in ("bash", "sh", "zsh") and len(parts) >= 3 and parts[1].endswith("c"):
-            yield from bypasses(normalize(parts[2]), depth + 1)
+        elif exe in ("bash", "sh", "zsh"):
+            for index, arg in enumerate(parts[1:-1], 1):
+                if arg == "--" or not arg.startswith("-"):
+                    break
+                if not arg.startswith("--") and arg.endswith("c"):
+                    yield from bypasses(normalize(parts[index + 1]), depth + 1)
+                    break
 
 
 def audit(paths, since, slow, repeat):

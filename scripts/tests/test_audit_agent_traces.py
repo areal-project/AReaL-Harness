@@ -11,6 +11,57 @@ import unittest
 from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "audit-agent-traces.py"
+spec = importlib.util.spec_from_file_location("audit", SCRIPT)
+audit = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(audit)
+
+
+class BypassTests(unittest.TestCase):
+    def test_multiline_separators_and_redirections(self):
+        for command, expected in [
+            ("echo ok;\ncargo test", ["bare cargo"]),
+            ("echo ok &&\ncargo check", ["bare cargo"]),
+            ("echo ok ||\ncargo check", ["bare cargo"]),
+            ("echo ok |\ncargo check", ["bare cargo"]),
+            ("git push origin main 2>&1 --no-verify", ["git push --no-verify"]),
+            ("echo hi >& cargo", []),
+            ("echo hi &> cargo", []),
+            ("echo hi <& cargo", []),
+            ("echo hi & cargo test", ["bare cargo"]),
+            ("echo 'ok;\ncargo test'", []),
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(list(audit.bypasses(audit.normalize(command))), expected)
+
+    def test_shell_script_requires_a_leading_command_flag(self):
+        for command, expected in [
+            (["/bin/bash", "-l", "-c", "cargo test"], ["bare cargo"]),
+            (["bash", "-e", "-c", "cargo test"], ["bare cargo"]),
+            ("bash --noprofile -lc 'echo ok;\ncargo test'", ["bare cargo"]),
+            ("sh -ec 'cargo test'", ["bare cargo"]),
+            ("zsh -l -c 'cargo test'", ["bare cargo"]),
+            ("bash sync cargo", []),
+            ("bash -- -c 'cargo test'", []),
+            ("bash script -c 'cargo test'", []),
+            ("bash --rc cargo", []),
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(list(audit.bypasses(audit.normalize(command))), expected)
+
+    def test_git_push_requires_subcommand_and_option_position(self):
+        for command, expected in [
+            ('git commit -m "push" --no-verify', []),
+            ("git -C push commit --no-verify", []),
+            ("git push origin -- --no-verify", []),
+            ("git -c key=value --no-pager push --no-verify -- main", ["git push --no-verify"]),
+            (
+                "git --git-dir repo --work-tree src --namespace ns --super-prefix p "
+                "--exec-path -p push --no-verify",
+                ["git push --no-verify"],
+            ),
+        ]:
+            with self.subTest(command=command):
+                self.assertEqual(list(audit.bypasses(audit.normalize(command))), expected)
 
 
 class AuditTests(unittest.TestCase):
@@ -202,9 +253,6 @@ class AuditTests(unittest.TestCase):
         self.assertFalse(list(dest.parent.glob("*.tmp")))
 
     def test_failed_replace_keeps_previous_report_and_cleans_tmp(self):
-        spec = importlib.util.spec_from_file_location("audit", SCRIPT)
-        audit = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(audit)
         dest = self.root / "existing.json"
         dest.write_text("previous")
         with patch.object(audit.os, "replace", side_effect=OSError) as replace:
