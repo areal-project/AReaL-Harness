@@ -1,9 +1,13 @@
-import { batch, effect, signal } from "nsh";
+import { computed, effect, signal } from "nsh";
 import { expect, open, test } from "nsh/test";
 import {
   assistantFooterActionsClass,
   isAssistantFooterActionsPinned,
 } from "../features/chat/assistantFooter";
+import {
+  commitOptimisticSendTransaction,
+  projectOptimisticTranscript,
+} from "../features/chat/composer/optimisticSend";
 import { ThreadOutbox } from "../features/chat/composer/outgoing";
 import {
   RAPID_ENTER_GUARD_MS,
@@ -52,9 +56,20 @@ test("assistant footer helper keeps calm hover-reveal at rest and pins immediate
       turnId: "t1",
       itemId: "a1",
       copiedKey: null,
+      usageOpen: false,
       advanced: null,
     }),
   ).toBe(false);
+  expect(
+    isAssistantFooterActionsPinned({
+      rowKey: "r1",
+      turnId: "t1",
+      itemId: "a1",
+      copiedKey: null,
+      usageOpen: true,
+      advanced: null,
+    }),
+  ).toBe(true);
   expect(
     isAssistantFooterActionsPinned({
       rowKey: "r1",
@@ -206,9 +221,10 @@ test("SendKey guard enforces Enter, Shift+Enter newline, IME guard, re-entry loc
   expect(submits).toBe(4);
 });
 
-test("single synchronous batch commits draft clear + optimistic bubble + Frame-0 Working with zero empty-input flicker frame", () => {
+test("production commitOptimisticSendTransaction commits draft clear + optimistic bubble + Frame-0 Working atomically with zero empty-input flicker frame", () => {
   const outbox = new ThreadOutbox();
   const draft = signal("Frame zero test");
+  const error = signal("stale error");
   const rows = signal(outbox.rows);
   const unsub = outbox.subscribe(() => rows.set([...outbox.rows]));
   const baseSnapshot: ReadingSnapshot = {
@@ -220,23 +236,41 @@ test("single synchronous batch commits draft clear + optimistic bubble + Frame-0
     canSend: true,
     turns: [],
   };
-
-  const frames: Array<{ draft: string; hasOptimistic: boolean; working: boolean }> = [];
-  effect(() => {
+  const transcript = computed(() => {
     rows();
-    const frame = outbox.frame(baseSnapshot);
-    const optimistic = frame.optimistic;
+    return projectOptimisticTranscript(baseSnapshot, outbox.frame(baseSnapshot).optimistic);
+  });
+
+  const frames: Array<{
+    draft: string;
+    hasOptimistic: boolean;
+    turnStatus?: string;
+    working: boolean;
+    error: string;
+  }> = [];
+  effect(() => {
+    const snap = transcript();
+    const optimisticTurn = snap.turns.find((turn) => turn.id.startsWith("local-"));
     frames.push({
       draft: draft(),
-      hasOptimistic: Boolean(optimistic),
-      working: Boolean(optimistic && showsWorking("starting")),
+      hasOptimistic: Boolean(optimisticTurn),
+      turnStatus: optimisticTurn?.status,
+      working: showsWorking(optimisticTurn?.status),
+      error: error(),
     });
   });
 
-  // Atomic batch matching ChatFeature.handleSend: enqueue + clear in ONE synchronous reactive transaction.
-  batch(() => {
-    outbox.enqueue({ text: draft(), attachments: [], draftRevision: 1 }, 1, false, undefined);
-    draft.set("");
+  let consumedQuotes = false;
+  commitOptimisticSendTransaction({
+    outgoing: outbox,
+    message: { text: draft(), attachments: [], draftRevision: 1 },
+    configRevision: 1,
+    steer: false,
+    consumeReferences: () => {
+      consumedQuotes = true;
+    },
+    clearDraft: () => draft.set(""),
+    clearError: () => error.set(""),
   });
 
   unsub();
@@ -244,10 +278,13 @@ test("single synchronous batch commits draft clear + optimistic bubble + Frame-0
   // Zero intermediate frames where draft is "" without optimistic bubble + Working…!
   const flickerFrames = frames.filter((f) => f.draft === "" && (!f.hasOptimistic || !f.working));
   expect(flickerFrames.length).toBe(0);
+  expect(consumedQuotes).toBe(true);
   expect(frames[frames.length - 1]).toEqual({
     draft: "",
     hasOptimistic: true,
+    turnStatus: "starting",
     working: true,
+    error: "",
   });
 });
 
@@ -325,12 +362,29 @@ for (const theme of ["dark", "light"] as const) {
       () => app.viewStyle("id:chat.assistantFooter.actions.chat.turn/turn-failed/a-failed")?.effectiveOpacity === 0,
     );
 
-    // 5. Direct press on Copy (without hovering first) immediately pins actions visible with copy feedback.
+    // 5. Opening Usage pins this row's actions visible even after pointer leaves the row, and returns to rest opacity after dismissal.
+    await app.press(completedUsage);
+    await app.waitFor("id:chat.usage.popover.turn-completed");
+    await app.hover("id:probe.away");
+    await app.waitUntil(() => app.viewStyle(completedActions)?.effectiveOpacity === 1);
+    expect(app.count("id:chat.usage.popover.turn-completed")).toBe(1);
+    expect(app.viewStyle(completedActions)?.effectiveOpacity).toBe(1);
+    expect(
+      app.viewStyle("id:chat.assistantFooter.actions.chat.turn/turn-failed/a-failed")?.effectiveOpacity,
+    ).toBe(0);
+
+    await app.press("id:chat.usage.close.turn-completed");
+    await app.waitUntil(() => app.count("id:chat.usage.popover.turn-completed") === 0);
+    await app.hover("id:probe.away");
+    await app.waitUntil(() => app.viewStyle(completedActions)?.effectiveOpacity === 0);
+    expect(app.viewStyle(completedActions)?.effectiveOpacity).toBe(0);
+
+    // 6. Direct press on Copy (without hovering first) immediately pins actions visible with copy feedback.
     await app.press("id:copy.chat.turn/turn-completed/a-completed");
     await app.waitUntil(() => app.viewStyle(completedActions)?.effectiveOpacity === 1);
     expect(app.viewStyle(completedActions)?.effectiveOpacity).toBe(1);
 
-    // 6. Selecting thumbs up pins actions visible even when pointer stays away.
+    // 7. Selecting thumbs up pins actions visible even when pointer stays away.
     await app.press("id:chat.feedback.up.a-completed");
     await app.waitFor("id:chat.feedback.panel.a-completed");
     await app.hover("id:probe.away");
@@ -349,7 +403,11 @@ test("SendKey headless UI regression: Shift+Enter newline, Enter clears input + 
   await liveApp.waitFor("id:composer.input");
   await liveApp.waitFor("id:composer.modelMenu");
 
-  const readCounts = () => JSON.parse(liveApp.texts("id:probe.counts").join("")) as { sends: number };
+  const readCounts = () =>
+    JSON.parse(liveApp.texts("id:probe.counts").join("")) as {
+      sends: number;
+      frames: Array<{ draft: string; hasOptimistic: boolean; working: boolean }>;
+    };
 
   // Shift+Enter inserts newline without dispatching send.
   await liveApp.type("id:composer.input", "Line one");
@@ -365,7 +423,23 @@ test("SendKey headless UI regression: Shift+Enter newline, Enter clears input + 
   await liveApp.waitUntil(() => liveApp.value("id:composer.input") === "");
   expect(liveApp.texts().some((t) => t.includes("Ship Slim P1 atomically"))).toBe(true);
   expect(liveApp.texts().some((t) => t.includes("Working…"))).toBe(true);
-  expect(readCounts().sends).toBe(1);
+  const afterSend = readCounts();
+  expect(afterSend.sends).toBe(1);
+
+  // Inspect every reactive signal publication across ChatFeature's live send path:
+  // from the moment the message is ready to send, zero intermediate frames may show an empty draft without optimistic bubble + Working….
+  const sendStartIdx = afterSend.frames.findIndex((f) => f.draft === "Ship Slim P1 atomically");
+  expect(sendStartIdx).toBeGreaterThanOrEqual(0);
+  const sendTransitionFrames = afterSend.frames.slice(sendStartIdx + 1);
+  expect(sendTransitionFrames.length).toBeGreaterThan(0);
+  expect(
+    sendTransitionFrames.filter((f) => f.draft === "" && (!f.hasOptimistic || !f.working)),
+  ).toEqual([]);
+  expect(sendTransitionFrames[sendTransitionFrames.length - 1]).toEqual({
+    draft: "",
+    hasOptimistic: true,
+    working: true,
+  });
 
   await liveApp.press("id:probe.releaseSend");
 

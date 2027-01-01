@@ -222,6 +222,7 @@ export function Transcript(props: {
   const lightbox = signal<LightboxImage | null>(null);
   const expandedReasoning = new KeyedStore<boolean>();
   const expandedFailures = new KeyedStore<boolean>();
+  const openUsagePopovers = new KeyedStore<boolean>();
   const deferredItems = new KeyedStore<LoadState<TimelineItem>>();
   const deferredMarkdownCache = new Map<string, { text: string; doc: TextViewDocument }>();
   const selectionOwner = {};
@@ -479,6 +480,7 @@ export function Transcript(props: {
         turnId: footerProps.turnId ?? "",
         itemId: footerProps.itemId ?? "",
         copiedKey: copyFeedback()?.key,
+        usageOpen: Boolean(openUsagePopovers.get(footerProps.rowKey)),
         advanced:
           footerProps.includeAdvanced && props.advanced && hasAdvanced()
             ? props.advanced.snapshot()
@@ -535,6 +537,7 @@ export function Transcript(props: {
     lightbox.set(null);
     expandedReasoning.clear();
     expandedFailures.clear();
+    openUsagePopovers.clear();
     deferredItems.clear();
     deferredMarkdownCache.clear();
   });
@@ -832,6 +835,7 @@ export function Transcript(props: {
         previewCache.clear();
         expandedPreviews.clear();
         lightbox.set(null);
+        openUsagePopovers.clear();
         deferredItems.clear();
       }
       const prevRows = source();
@@ -2131,6 +2135,10 @@ export function Transcript(props: {
                               }
                               session={() => adv.snapshot()?.session}
                               sessionReadState={() => adv.snapshot()?.reads.usage}
+                              onOpenChange={(isOpen) => {
+                                if (isOpen) openUsagePopovers.set(r.key, true);
+                                else openUsagePopovers.delete(r.key);
+                              }}
                               onReadSessionUsage={adv.onReadUsage}
                             />
                           ) : null}

@@ -1,5 +1,5 @@
 import { tr } from "../../shared/i18n";
-import { Overlay, Text, View, colorScheme, signal, type ViewRef } from "nsh";
+import { Overlay, Text, View, cleanup, colorScheme, effect, signal, untracked, type ViewRef } from "nsh";
 import { Icon } from "nsh-icon";
 import { Gauge, RefreshCw, X } from "nsh-icon-lucide";
 import { Badge, Button, Card, CardContent, Separator, Spinner } from "nsh-longbridge";
@@ -27,6 +27,7 @@ export type TurnUsagePopoverProps = {
   sessionReadState?: () => "loading" | "failed" | undefined;
   inherited?: boolean;
   defaultOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
   onReadSessionUsage?: () => void;
 };
 
@@ -41,9 +42,30 @@ export function TurnUsagePopover(props: TurnUsagePopoverProps) {
   const open = signal(Boolean(props.defaultOpen));
   const scope = signal<"turn" | "session">("turn");
 
-  const toggleOpen = () => {
-    const next = !open();
+  const setOpen = (next: boolean) => {
+    if (untracked(open) === next) return;
     open.set(next);
+    props.onOpenChange?.(next);
+  };
+
+  if (props.defaultOpen) {
+    props.onOpenChange?.(true);
+  }
+
+  effect(() => {
+    if (!props.usage() && untracked(open)) {
+      setOpen(false);
+    }
+  });
+
+  cleanup(() => {
+    open.set(false);
+    props.onOpenChange?.(false);
+  });
+
+  const toggleOpen = () => {
+    const next = !untracked(open);
+    setOpen(next);
     if (next && !props.inherited && scope() === "session") {
       props.onReadSessionUsage?.();
     }
@@ -94,7 +116,7 @@ export function TurnUsagePopover(props: TurnUsagePopoverProps) {
             {isOpen && anchor() ? (
               <Overlay anchor={anchor()!} placement="top" align="start" offset={6} margin={12}
                 class={SUBTLE_POPOVER_TRANSITION}
-                onCancel={() => open.set(false)} onPressOutside={() => open.set(false)}>
+                onCancel={() => setOpen(false)} onPressOutside={() => setOpen(false)}>
               <Card
                 testID={`chat.usage.popover.${props.turnId}`}
                 style={{
@@ -133,7 +155,7 @@ export function TurnUsagePopover(props: TurnUsagePopoverProps) {
                       iconOnly
                       testID={`chat.usage.close.${props.turnId}`}
                       accessibilityLabel={tr("Close usage details")}
-                      onPress={() => open.set(false)}
+                      onPress={() => setOpen(false)}
                     >
                       <Icon icon={X} size={12} class={iconClassFor(scheme, "muted")} />
                     </Button>

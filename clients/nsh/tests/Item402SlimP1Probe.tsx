@@ -1,6 +1,7 @@
-import { host, mount, signal, Text, View } from "nsh";
+import { effect, host, mount, signal, Text, View } from "nsh";
 import { Button } from "nsh-longbridge";
-import { ChatFeature } from "../features/chat/ChatFeature";
+import { showsWorking } from "../../client-ts/src/composer-session/index.ts";
+import { ChatFeature, type ChatComposerHandle } from "../features/chat/ChatFeature";
 import { RichComposer } from "../features/chat/RichComposer";
 import { Transcript } from "../features/chat/Transcript";
 import { advancedFixtures, fixtureFeedback } from "../features/chat/advancedFixtures";
@@ -209,6 +210,20 @@ function SendKeyLiveScene() {
     completedTurns: 1,
   });
   const sendCalls = signal(0);
+  const observerHandle = signal<ChatComposerHandle | null>(null);
+  const observedFrames: Array<{ draft: string; hasOptimistic: boolean; working: boolean }> = [];
+  effect(() => {
+    const h = observerHandle();
+    if (!h) return;
+    const draft = h.draft();
+    const snap = h.transcript();
+    const optimistic = snap.turns.find((t) => t.id.startsWith("local-"));
+    observedFrames.push({
+      draft,
+      hasOptimistic: Boolean(optimistic),
+      working: showsWorking(optimistic?.status),
+    });
+  });
   let releasePendingSend: (() => void) | null = null;
 
   const origSendTurn = fix.host.sendTurn;
@@ -231,9 +246,6 @@ function SendKeyLiveScene() {
   return (
     <View class="flex-1 bg-background">
       <View class="flex-row items-center gap-2 px-3 py-1.5 border-b border-border">
-        <Text testID="probe.counts" class="text-xs text-muted-foreground">
-          {() => JSON.stringify({ sends: sendCalls() })}
-        </Text>
         <Button
           size="xs"
           variant="outline"
@@ -246,6 +258,16 @@ function SendKeyLiveScene() {
         >
           Release Send
         </Button>
+        <Text testID="probe.counts" class="flex-1 min-w-0 text-xs text-muted-foreground">
+          {() => {
+            const h = observerHandle();
+            if (h) {
+              h.draft();
+              h.transcript();
+            }
+            return JSON.stringify({ sends: sendCalls(), frames: observedFrames });
+          }}
+        </Text>
       </View>
       <View class="flex-1 min-h-0">
         <ChatFeature
@@ -254,6 +276,7 @@ function SendKeyLiveScene() {
           host={fix.host}
           projectId={COMPOSER_PROJECT.projectId}
           threadId={threadId}
+          onComposerObserver={observerHandle.set}
           capabilities={{
             canSend: true,
             canInterrupt: true,

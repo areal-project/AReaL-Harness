@@ -81,6 +81,10 @@ import {
 import { FirstMessageBubble } from "./DraftComposerView";
 import { sentPreview } from "./composer/draft";
 import { ThreadOutbox, threadOutbox } from "./composer/outgoing";
+import {
+  commitOptimisticSendTransaction,
+  projectOptimisticTranscript,
+} from "./composer/optimisticSend";
 import { messageReceipt } from "./composer/controller";
 import { composerActions, configurationRevision, pendingMessage, previewMatches } from "../../../client-ts/src/composer-session/index.ts";
 import { promptText, type Selection, type TranscriptAnchor } from "./advancedProjection";
@@ -148,6 +152,8 @@ export type ChatComposerHandle = {
   checkReceipt: () => void;
   draftRevision: () => number;
   sending: () => boolean;
+  draft: () => string;
+  transcript: () => ReadingSnapshot;
 };
 
 export type ChatFeatureProps = {
@@ -369,15 +375,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     return turns.frame(reading());
   });
   // Only the transcript sees the local bubble. Turn controls always use the live snapshot.
-  const transcript = computed(() => {
-    const live = reading();
-    const row = frame().optimistic;
-    if (!row) return live;
-    const id = "local-" + row.id;
-    const content = [{ type: "text", text: row.text }, ...row.files];
-    const user = { id, type: "userMessage", text: row.text, content };
-    return { ...live, turns: [...live.turns, { id, status: "starting", items: [user] }] };
-  });
+  const transcript = computed(() => projectOptimisticTranscript(reading(), frame().optimistic));
   const stoppingTurn = () => {
     localRows();
     return turns.turnStoppingSnapshot() || !!outbox?.stopping;
@@ -2230,14 +2228,22 @@ export function ChatFeature(props: ChatFeatureProps) {
     if (outgoing && config && stageAComposer && !props.demo) {
       const steer = (overrideBusyMode ?? busyMode()) === "steer" && !/^\/[A-Za-z0-9_-]/.test(messageText.trimStart());
       // 单一同步响应式批次：清空输入框、消费引用并插入本地乐观轮次（含 Frame-0 Working…），消除中间空输入闪烁帧。
-      batch(() => {
-        outgoing.enqueue({
-          text: messageText, attachments: filesToSend, draftRevision: draftRev,
+      commitOptimisticSendTransaction({
+        outgoing,
+        message: {
+          text: messageText,
+          attachments: filesToSend,
+          draftRevision: draftRev,
           ...(hasQuotes && { conversationQuotes: capturedQuotes!.conversationQuotes }),
-        }, config.revision, steer, runningTurn()?.id);
-        if (hasQuotes) advancedChat?.consumeReferences(capturedQuotes!.ids);
-        clearSubmittedDraft(draftRev);
-        error.set("");
+        },
+        configRevision: config.revision,
+        steer,
+        runningTurnId: runningTurn()?.id,
+        consumeReferences: hasQuotes
+          ? () => advancedChat?.consumeReferences(capturedQuotes!.ids)
+          : undefined,
+        clearDraft: () => clearSubmittedDraft(draftRev),
+        clearError: () => error.set(""),
       });
       void drain();
       return;
@@ -2609,6 +2615,8 @@ export function ChatFeature(props: ChatFeatureProps) {
     checkReceipt: handleReconcile,
     draftRevision: () => workflow.currentDraftRevision(),
     sending: () => sending(),
+    draft: () => composerState().draft,
+    transcript: () => transcript(),
   });
 
   if (props.demo) {
