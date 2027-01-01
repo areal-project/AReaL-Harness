@@ -661,6 +661,7 @@ class JourneySelection(unittest.TestCase):
                 ".cargo/",
                 "tests/e2e/docker/",
                 "clients/gui/oxlint-plugin-areal/",
+                "packages/ui-tokens/scripts/",
             ),
         )
         self.assertNotIn("scripts/", scope.GATE_PREFIXES)
@@ -793,6 +794,33 @@ class JourneySelection(unittest.TestCase):
                     f"vite.config.mts {task_name} checker missing from GATE_FILES: {rel}",
                 )
 
+        # 5. Blocking check/build scripts invoked by packages/ui-tokens/package.json (via design-suite -> verify:ui)
+        #    must also be gated.
+        ui_tokens_pkg = json.loads((ROOT / "packages/ui-tokens/package.json").read_text())
+        ui_tokens_scripts = {
+            f"packages/ui-tokens/{rel}"
+            for script_key in ("check", "build")
+            for rel in re.findall(
+                r"scripts/[A-Za-z0-9_./-]+\.[cm]?[jt]s",
+                ui_tokens_pkg.get("scripts", {}).get(script_key, ""),
+            )
+            if ".test." not in Path(rel).name
+        }
+        self.assertTrue(
+            {
+                "packages/ui-tokens/scripts/foundations.mts",
+                "packages/ui-tokens/scripts/token-reference.mts",
+                "packages/ui-tokens/scripts/nsh-export.mts",
+            }
+            <= ui_tokens_scripts,
+            ui_tokens_scripts,
+        )
+        for rel in sorted(ui_tokens_scripts):
+            self.assertTrue(
+                is_gated(rel),
+                f"packages/ui-tokens/package.json checker missing from GATE_FILES/GATE_PREFIXES: {rel}",
+            )
+
         # Actual CI governance / gating files (direct and indirect) must fail closed with gate-change.
         self.assertIn(".cargo/", scope.GATE_PREFIXES)
         self.assertIsNotNone(
@@ -845,6 +873,9 @@ class JourneySelection(unittest.TestCase):
             "clients/gui/scripts/design-system-audit.mjs",
             "clients/gui/scripts/terms-lint.mjs",
             "clients/gui/scripts/verify-i18n.mjs",
+            "packages/ui-tokens/scripts/foundations.mts",
+            "packages/ui-tokens/scripts/token-reference.mts",
+            "packages/ui-tokens/scripts/nsh-export.mts",
         ):
             with self.subTest(gate_path=gate_path):
                 self.assertEqual(
@@ -887,13 +918,50 @@ class JourneySelection(unittest.TestCase):
         gate_spec.loader.exec_module(gate)
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
         governance = {
-            "verified": True,
-            "reason": "verified",
+            "repository": "owner/repo",
+            "baseRef": "main",
             "rulesetId": 29554267,
-            "groupingStrategy": "HEADGREEN",
-            "requiredChecks": sorted(scope.QUEUE_REQUIRED_CHECKS),
-            "bypassActorsKnown": False,
+            "exactMainRef": True,
+            "bypassVisibility": "unknown",
+            "bypassActorsPresent": None,
+            "trustedAdminBypassOnly": None,
+            "rulesHash": "a" * 64,
+            "reason": "bypass-not-visible",
         }
+        self.assertTrue(scope.verified_queue(governance, allow_unknown_bypass=True))
+
+        def forge_pr_linux(paths):
+            source = {
+                "baseRevision": "base",
+                "sourceRevision": "head",
+                "prComparison": {"sameRepoHead": True, "fallbackReason": None},
+            }
+            plan = scope.build_plan(paths, source, manifest, trusted_pr=True)
+            forged = copy.deepcopy(plan)
+            deferrable = [i for i in forged["items"] if scope.is_linux_deferred_item(i, paths)]
+            self.assertTrue(deferrable, paths)
+            for item in deferrable:
+                item["executionTier"] = "merge-queue"
+            deferred_groups = sorted({i["group"] for i in deferrable})
+            deferred_items = sorted(
+                i["id"] for i in deferrable if i["id"] in scope.DEFERRED_LINUX_ITEM_IDS
+            )
+            forged["tiering"] = {
+                "enabled": True,
+                "tier": "pr-linux",
+                "deferredGroups": deferred_groups,
+                **({"deferredItems": deferred_items} if deferred_items else {}),
+                "reason": "pr-linux",
+                "fallbackReason": None,
+                "governanceProof": governance,
+            }
+            return plan, forged
+
+        # Positive control: with the exact same valid governance proof, a non-gate path is accepted
+        # by tiering_permitted, proving rejections below trigger specifically on gate-change.
+        _, control_forged = forge_pr_linux(["packages/ui-tokens/tokens.json"])
+        self.assertTrue(gate.tiering_permitted(control_forged, event_name="pull_request"))
+
         cases = (
             ("standalone-workbench-boundary", ["clients/gui/scripts/workbench-boundary.mjs"]),
             (
@@ -901,6 +969,11 @@ class JourneySelection(unittest.TestCase):
                 ["clients/gui/scripts/workbench-boundary.mjs", "services/workbench/package.json"],
             ),
             ("standalone-ui-honesty-lint", ["clients/gui/scripts/ui-honesty-lint.mjs"]),
+            ("ui-tokens-foundations-script", ["packages/ui-tokens/scripts/foundations.mts"]),
+            (
+                "ui-tokens-foundations-with-tokens-json",
+                ["packages/ui-tokens/scripts/foundations.mts", "packages/ui-tokens/tokens.json"],
+            ),
             ("deferred-verification-helper", ["scripts/verification.py"]),
             (
                 "mixed-fault-isolation-and-host",
@@ -919,35 +992,11 @@ class JourneySelection(unittest.TestCase):
             with self.subTest(case=label):
                 affected = scope.impact(paths)
                 self.assertEqual(scope.linux_tiering_blocker(paths, affected), "gate-change")
-                source = {
-                    "baseRevision": "base",
-                    "sourceRevision": "head",
-                    "prComparison": {"sameRepoHead": True, "fallbackReason": None},
-                }
-                plan = scope.build_plan(paths, source, manifest, trusted_pr=True)
+                plan, forged = forge_pr_linux(paths)
                 self.assertEqual(
                     [i["id"] for i in plan["items"] if i.get("executionTier") == "merge-queue"],
                     [],
                 )
-                # Forged fast-tier plan attempting to defer Linux checks must be rejected by ci-gate.
-                forged = copy.deepcopy(plan)
-                deferrable = [i for i in forged["items"] if scope.is_linux_deferred_item(i, paths)]
-                self.assertTrue(deferrable, label)
-                for item in deferrable:
-                    item["executionTier"] = "merge-queue"
-                deferred_groups = sorted({i["group"] for i in deferrable})
-                deferred_items = sorted(
-                    i["id"] for i in deferrable if i["id"] in scope.DEFERRED_LINUX_ITEM_IDS
-                )
-                forged["tiering"] = {
-                    "enabled": True,
-                    "tier": "pr-linux",
-                    "deferredGroups": deferred_groups,
-                    **({"deferredItems": deferred_items} if deferred_items else {}),
-                    "reason": "pr-linux",
-                    "fallbackReason": None,
-                    "governanceProof": governance,
-                }
                 self.assertFalse(gate.tiering_permitted(forged, event_name="pull_request"))
 
     def test_pure_rust_pr_linux_defers_gui_groups_while_keeping_host_protocol_and_gui_prs_active(

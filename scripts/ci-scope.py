@@ -556,6 +556,7 @@ GATE_PREFIXES = (
     ".cargo/",
     "tests/e2e/docker/",
     "clients/gui/oxlint-plugin-areal/",
+    "packages/ui-tokens/scripts/",
 )
 GATE_FILES = frozenset(
     {
