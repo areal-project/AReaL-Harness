@@ -53,6 +53,7 @@ SCOPES = {
     ],
     "verify": [
         "clients/cli/**",
+        "skills/**",
         "tests/e2e/**",
         "tests/perf/**",
         "tests/support/**",
@@ -77,6 +78,7 @@ SCOPES = {
         "core/**",
         "runtime/**",
         "schemas/**",
+        "skills/**",
         "Cargo.*",
         "rust-toolchain.toml",
         "Makefile",
@@ -518,6 +520,21 @@ DEFERRED_LINUX_GROUPS = frozenset(
 )
 # gui-portable 组保留 static 契约分片在 PR 快速门禁执行，仅将便携测试运行器（tests 分片）推迟到 merge_group。
 DEFERRED_LINUX_ITEM_IDS = frozenset({"gui-portable"})
+# 未触及 GUI/设计工作区或根 npm 锁文件的纯 Rust/Core/脚本 PR 在 pr-linux 阶段将前端构建、单测、静态健康与便携契约一并推迟到 merge_group，
+# 同时在 PR 保留快速 host-protocol（若触及 core/host/ 或 core/protocol/）与 GUI gate 规则复核。
+GUI_PR_FAST_PREFIXES = (
+    *GUI_WORKSPACE_PREFIXES,
+    "design/",
+)
+GUI_PR_FAST_EXACT_PATHS = frozenset({"package-lock.json"})
+DEFERRED_LINUX_NON_GUI_GROUPS = frozenset(
+    {
+        "gui-health",
+        "gui-portable-build",
+        "gui-portable",
+        "gui-unit",
+    }
+)
 # push(main) 瘦身缓存预热模式：仅保留受影响的主干缓存写入生产者，跳过已在 merge_group 验过的全部消费测试。
 MAIN_CACHE_WARM_GROUPS = frozenset({"verify-build", "verify-doc-tests", "gui-portable-build"})
 MAIN_CACHE_WARM_ITEM_IDS = frozenset({"rust-lint"})
@@ -531,14 +548,15 @@ QUEUE_REQUIRED_CHECKS = frozenset(
         "Validate workflow definitions",
     }
 )
-# 规划、验收、门禁与工作流定义的改动必须先跑原生验证，不能用新策略给自己减项。
+# 规划、验收、门禁与工作流定义的改动必须先跑完整验证，不能用新策略给自己减项。
+# 仅精确枚举参与 CI 治理、规划、门禁校验与容器构建的文件，避免本地开发/macOS/NSH 脚本将 PR 逐出 pr-linux。
 GATE_PREFIXES = (
     ".github/",
     ".githooks/",
     ".cargo/",
-    "scripts/",
-    "clients/gui/scripts/",
     "tests/e2e/docker/",
+    "clients/gui/oxlint-plugin-areal/",
+    "packages/ui-tokens/scripts/",
 )
 GATE_FILES = frozenset(
     {
@@ -547,15 +565,96 @@ GATE_FILES = frozenset(
         "pyproject.toml",
         "uv.lock",
         "package.json",
-        "package-lock.json",
         "clients/gui/package.json",
-        "clients/gui/pnpm-lock.yaml",
         "clients/gui/vite.config.mts",
+        "clients/gui/oxlint.renderer-boundary.json",
         "clients/gui/bundle-budget.json",
         "clients/gui/health-baseline.json",
         "clients/gui/design-system-baseline.json",
+        "clients/gui/scripts/unknown-outcome-baseline.json",
+        "scripts/fault-isolation-gates-baseline.json",
+        "scripts/ci-scope.py",
+        "scripts/ci-gate.py",
+        "scripts/ci-preflight.py",
+        "scripts/ci-rust-tools.py",
+        "scripts/ci-fingerprint.py",
+        "scripts/ci-bwrap-install.sh",
+        "scripts/core-cache.py",
+        "scripts/package.py",
+        "scripts/verification.py",
+        "scripts/verification-evidence.py",
+        "scripts/check-workflows.py",
+        "scripts/check-gate-delta.py",
+        "scripts/check-oracle-escalation.py",
+        "scripts/check-public-hygiene.py",
+        "scripts/check-architecture.py",
+        "scripts/check-journeys.py",
+        "scripts/check-docs.py",
+        "scripts/check-fault-isolation-gates.py",
+        "scripts/check-integration-boundaries.py",
+        "scripts/check-nsh-version.py",
+        "scripts/check-references.py",
+        "scripts/check-references-baseline.json",
+        "scripts/check-transitional.py",
+        "scripts/check-transitional-baseline.json",
+        "scripts/cordis-pin.py",
+        "scripts/desktop-schemas.py",
+        "scripts/dependency-audit.py",
+        "scripts/generate-host-protocol.py",
+        "scripts/host-protocol-schema-registry.cjs",
+        "scripts/sync-nsh-types.py",
+        "scripts/sync-nsh-tokens.mjs",
+        "scripts/verify-domain-contract.mjs",
+        "scripts/classify-fast-lane.py",
+        "scripts/prepare-fast-container.py",
+        "scripts/prepare-runtime-shell.py",
+        "scripts/fault-matrix.mjs",
+        "scripts/fault-process.mjs",
+        "clients/nsh/scripts/check-ui-copy.mjs",
+        "clients/gui/scripts/test-manifest.json",
+        "clients/gui/scripts/test-manifest.mjs",
+        "clients/gui/scripts/run-portable-tests.mjs",
+        "clients/gui/scripts/gui-health.mjs",
+        "clients/gui/scripts/check.mjs",
+        "clients/gui/scripts/check-desktop-ipc-freeze.cjs",
+        "clients/gui/scripts/check-test-module-boundary.mts",
+        "clients/gui/scripts/workbench-boundary.mjs",
+        "clients/gui/scripts/bundle-budget.mjs",
+        "clients/gui/scripts/copy-budget.mjs",
+        "clients/gui/scripts/ui-honesty-lint.mjs",
+        "clients/gui/scripts/unknown-outcome-sources.test.mjs",
+        "clients/gui/scripts/build-snapshots.mjs",
+        "clients/gui/scripts/generate-management-contracts.py",
+        "clients/gui/scripts/host-protocol-schema-registry.cjs",
+        "clients/gui/scripts/verify-public.mjs",
+        "clients/gui/scripts/verify-i18n.mjs",
+        "clients/gui/scripts/ui-documents.mts",
+        "clients/gui/scripts/sync-nsh-tokens.mjs",
+        "clients/gui/scripts/design-system-audit.mjs",
+        "clients/gui/scripts/design-system-catalog.mjs",
+        "clients/gui/scripts/design-system-rules.mjs",
+        "clients/gui/scripts/design-system-changes.mjs",
+        "clients/gui/scripts/design-system-baseline.mjs",
+        "clients/gui/scripts/design-system-maturity.mjs",
+        "clients/gui/scripts/a11y-lint.mjs",
+        "clients/gui/scripts/restyle-lint.mjs",
+        "clients/gui/scripts/ui-guardrails-lint.mjs",
+        "clients/gui/scripts/popup-anchor-lint.mjs",
+        "clients/gui/scripts/motion-lint.mjs",
+        "clients/gui/scripts/layers-lint.mjs",
+        "clients/gui/scripts/terms-lint.mjs",
+        "clients/gui/scripts/design-rules.mjs",
+        "clients/gui/scripts/design-generated.mjs",
+        "clients/gui/scripts/design-verified.mjs",
     }
 )
+# 旧版 macOS 延期模式（默认关闭）仍保守阻断全部 scripts/ 与 clients/gui/scripts/ 路径及根 npm 锁文件；
+# pr-linux 仅由窄化的 GATE_PREFIXES + GATE_FILES 拦截，在 PR 保留 journey-registry / host-protocol / gui-linux-build / gui-unit 并在 merge_group 执行全量验证。
+MACOS_ONLY_GATE_PREFIXES = (
+    "scripts/",
+    "clients/gui/scripts/",
+)
+MACOS_ONLY_GATE_FILES = frozenset({"package-lock.json"})
 # 仅纯前端/设计系统/渲染基线路径可命中 pr-fast-renderer；其余任意改动（含 app/、非 ui 包、脚本、锁文件、Core 等）闭环回落 full-native。
 FAST_RENDERER_PREFIXES = (
     "clients/gui/renderer/",
@@ -1247,7 +1346,12 @@ def macos_blocker(paths, affected):
     for path in paths:
         if _normalize_posix_path(path) != path or path.startswith("/") or ".." in Path(path).parts:
             return "invalid-path"
-        if path.startswith(GATE_PREFIXES) or path in GATE_FILES:
+        if (
+            path.startswith(GATE_PREFIXES)
+            or path.startswith(MACOS_ONLY_GATE_PREFIXES)
+            or path in GATE_FILES
+            or path in MACOS_ONLY_GATE_FILES
+        ):
             return "gate-change"
         if requires_immediate_navigation(path):
             return "immediate-navigation"
@@ -1259,7 +1363,7 @@ def eligible_for_all_macos(paths, affected):
 
 
 def linux_tiering_blocker(paths, affected):
-    """判定 PR 是否允许启用 Linux 两层门禁；门禁/工作流/锁文件自改与未知路径一律闭环回落全量。"""
+    """判定 PR 是否允许启用 Linux 两层门禁；门禁/工作流自改与未知路径一律闭环回落全量。"""
     if not affected["code"]:
         return "no-code"
     if affected["unknown"]:
@@ -1272,8 +1376,24 @@ def linux_tiering_blocker(paths, affected):
     return None
 
 
-def is_linux_deferred_item(item):
-    return item["group"] in DEFERRED_LINUX_GROUPS or item["id"] in DEFERRED_LINUX_ITEM_IDS
+def paths_touch_gui_surface(paths):
+    """判断变更路径是否触及 GUI/设计工作区或根 npm 锁文件；未触及时纯 Rust PR 可将前端快检一并推迟到 merge_group。"""
+    return any(
+        normalized in GUI_PR_FAST_EXACT_PATHS or normalized.startswith(GUI_PR_FAST_PREFIXES)
+        for normalized in map(_normalize_posix_path, paths)
+    )
+
+
+def is_linux_deferred_item(item, paths=None):
+    if item["group"] in DEFERRED_LINUX_GROUPS or item["id"] in DEFERRED_LINUX_ITEM_IDS:
+        return True
+    if (
+        paths is not None
+        and not paths_touch_gui_surface(paths)
+        and item["group"] in DEFERRED_LINUX_NON_GUI_GROUPS
+    ):
+        return True
+    return False
 
 
 def is_main_cache_warm_item(item):
@@ -1728,7 +1848,7 @@ def repository_plan(
                 blocker = linux_tiering_blocker(paths, impact(paths))
             if not blocker and plan["fallbackPaths"]:
                 blocker = "unknown-path"
-            deferrable = [item for item in plan["items"] if is_linux_deferred_item(item)]
+            deferrable = [item for item in plan["items"] if is_linux_deferred_item(item, paths)]
             if not blocker and not deferrable:
                 blocker = "no-deferrable-linux-checks"
             if not blocker and not deferred_items_covered_by_merge_group(
@@ -3272,7 +3392,11 @@ if __name__ == "__main__":
                 "name": "Linux static and lint",
                 "target": ",".join(targets),
                 "items": ",".join(lint_items) if has_verify_lint or script_items else "",
-                "setup": "setup" if has_verify_lint else "early-docs",
+                "setup": (
+                    ("rust-lint" if has_early else "rust-lint-only")
+                    if has_verify_lint
+                    else "early-docs"
+                ),
                 "log": "lint" if has_verify_lint or script_items else "verify",
                 "rust_cache": has_verify_lint,
             }

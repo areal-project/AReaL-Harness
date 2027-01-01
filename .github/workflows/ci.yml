@@ -255,11 +255,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - if: matrix.setup != 'rust-lint-only'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24.22.1'
           package-manager-cache: false
-      - uses: ./.github/actions/shared-cache
+      - if: matrix.setup != 'rust-lint-only'
+        uses: ./.github/actions/shared-cache
         with:
           path: ~/.npm/_cacache
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'runtime/sdk-typescript/package-lock.json', 'core/sdk-typescript/package-lock.json') }}
@@ -312,8 +314,15 @@ jobs:
           fi
       - name: Install locked dependencies
         run: |
-          if [ "${{ matrix.rust_cache }}" = true ]; then
-            make "${{ matrix.setup }}"
+          if [ "${{ matrix.setup }}" = "rust-lint" ]; then
+            # Linux static and lint 不运行 sdk-test，跳过两套 SDK 的 npm ci，仅保留 cargo fetch、根格式工具与 ruff。
+            make fetch
+            npm ci --ignore-scripts
+            uv sync --locked --only-group dev
+          elif [ "${{ matrix.setup }}" = "rust-lint-only" ]; then
+            # main-cache-warm 仅执行 rust-lint（含 ruff check），无需安装任何 Node 依赖。
+            make fetch
+            uv sync --locked --only-group dev
           elif [ "${{ matrix.setup }}" = "setup-node" ]; then
             # 纯 SDK 与 Python 脚本单测不依赖 Rust 缓存、uv 或 cargo fetch。
             make setup-node
@@ -368,7 +377,7 @@ jobs:
   linux-rust-build:
     name: Linux Core build (v2 mold)
     needs: plan
-    if: ${{ needs.plan.outputs.verify_build == 'true' || needs.plan.outputs.gui_web_core_build == 'true' || (needs.plan.outputs.gui_portable == 'true' && needs.plan.outputs.web_core_matrix != '{"include":[]}') }}
+    if: ${{ needs.plan.outputs.verify_build == 'true' || needs.plan.outputs.gui_web_core_build == 'true' || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.plan.outputs.gui_portable == 'true' && needs.plan.outputs.web_core_matrix != '{"include":[]}') }}
     outputs:
       build_ready: ${{ steps.core-artifact.outputs.artifact-id != '' && steps.finalize-linux-core.outputs.manifest_sha256 != '' }}
       gui_core_ready: ${{ steps.core-artifact.outputs.artifact-id != '' && steps.finalize-linux-core.outputs.manifest_sha256 != '' && (needs.plan.outputs.gui_web_core_build != 'true' || steps.build-gui-core.outputs.linux_gui_core_ready == 'true') }}
@@ -1991,11 +2000,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # 非阻断 Linux 影子通道：复用同一 linux-core-build 产物收集尚未转正的零 Electron Web+Core 样本。
+  # 非阻断 Linux 影子通道：仅在定时与手动巡检时复用同一 linux-core-build 产物收集尚未转正的零 Electron Web+Core 样本，避免在 PR/MQ 高峰抢占 runner。
   gui-web-core-shadow:
     name: Linux Web+Core shadow (${{ matrix.scenario }})
     needs: [plan, gui-linux-build, linux-rust-build]
-    if: ${{ always() && !cancelled() && needs.plan.outputs.gui_portable_build == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.linux-rust-build.outputs.build_ready == 'true' && needs.plan.outputs.web_core_matrix != '{"include":[]}' }}
+    if: ${{ always() && !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.plan.outputs.gui_portable_build == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.linux-rust-build.outputs.build_ready == 'true' && needs.plan.outputs.web_core_matrix != '{"include":[]}' }}
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -2304,7 +2313,7 @@ jobs:
   advisories:
     name: Dependency advisories (non-blocking)
     needs: plan
-    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') && needs.plan.outputs.advisory_audit == 'true'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.advisory_audit == 'true'
     uses: ./.github/workflows/dependency-audit.yml
 
   dependencies:
