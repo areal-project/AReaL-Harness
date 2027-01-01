@@ -69,6 +69,22 @@ test("worktree starter, setup fence, branch chip and permanent discard", async (
   expect(app.texts("id:log").join(" ")).toContain("continue");
 });
 
+test("LandingBar shows authoritative landedState (Merged / Pushed) even without loaded diff or transient status", async () => {
+  for (const [landedState, expected] of [
+    ["merged_local", "Merged"],
+    ["pushed_branch", "Pushed"],
+  ] as const) {
+    const app = await open("./WorktreeProbe.tsx", {
+      platform: "macos",
+      width: 780,
+      height: 980,
+      storage: { landedState, failDiff: "1" },
+    });
+    await app.waitFor("id:worktree.precheckStatus");
+    expect(app.texts("id:worktree.precheckStatus").join(" ")).toBe(expected);
+  }
+});
+
 test("watchProjectWorktrees reconnects transport.watch after domain invalidation and disposes cleanly", async () => {
   interface WatchRecord {
     readonly spec: DomainSubscribeSpec<Record<string, unknown>, WorktreeList>;

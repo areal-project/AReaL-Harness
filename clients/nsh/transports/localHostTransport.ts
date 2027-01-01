@@ -1116,13 +1116,13 @@ export function createOrdinaryHostWsAdapter(
       resolveServiceGeneration(projectId, generation);
     }
     const history = ["session.history", "artifact.read"].includes(method);
+    const targetRead = method === "review.read";
     const mutation = write || method === "attachment.upload";
     const chat = [
       "turn.stop",
       "interaction.respond",
       "session.control",
       "attention.read",
-      "review.read",
       "attachment.read",
       "attachment.upload",
     ].includes(method);
@@ -1153,7 +1153,7 @@ export function createOrdinaryHostWsAdapter(
       !allowed.includes(method) ||
       !projectId ||
       !(history ? active.methods.includes(method) : active.permitted(method)) ||
-      ((chat || history) &&
+      ((chat || history || targetRead) &&
         (!target || projectId !== target.projectId || params.threadId !== target.threadId)) ||
       (chat && (!live || live !== target)) ||
       (!create &&

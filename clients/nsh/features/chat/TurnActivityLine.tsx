@@ -25,7 +25,7 @@ export type TurnActivityLineProps = {
 /**
  * 轮次活动与终态失败行：
  * - 接入 Stage A `turnActivity(turn)` 与 `turnFailure(turn)`；
- * - 展示 `retry` / `retries`、`compactions` / `liveCompaction`；
+ * - 展示实时 `retry`、`compactions` / `liveCompaction` 与 `interruption`（历史重试细节保留在模型轨迹面板）；
  * - 失败态支持展开 `failure(summary / code / detail / raw)`，保留可访问性标签与零静默隐藏。
  */
 export function TurnActivityLine(props: TurnActivityLineProps) {
@@ -43,9 +43,7 @@ export function TurnActivityLine(props: TurnActivityLineProps) {
           activity?.status === "inProgress" || activity?.liveCompaction || activity?.retry,
         );
         const hasMetaBadges = Boolean(
-          (activity?.retries.length ?? 0) > 0 ||
-            (activity?.compactions.length ?? 0) > 0 ||
-            activity?.interruption,
+          (activity?.compactions.length ?? 0) > 0 || activity?.interruption,
         );
 
         return (
@@ -106,7 +104,7 @@ export function TurnActivityLine(props: TurnActivityLineProps) {
               </View>
             ) : null}
 
-            {/* 轮次元信息条（retries / compactions / interruption） */}
+            {/* 轮次元信息条（compactions / interruption） */}
             {hasMetaBadges && activity ? (
               <View
                 testID={`turn.meta.${props.turn?.id ?? props.rowKey}`}
@@ -117,20 +115,6 @@ export function TurnActivityLine(props: TurnActivityLineProps) {
                   gap: 6,
                 }}
               >
-                {activity.retries.map((entry) => (
-                  <Badge
-                    variant={
-                      entry.state === "recovered"
-                        ? "secondary"
-                        : entry.state === "exhausted"
-                          ? "destructive"
-                          : "warning"
-                    }
-                  >
-                    {tr("Retry {0} ({1}{2})", statusText(entry.state), entry.attempts, entry.backoffMs ? ` · ${formatDurationMs(entry.backoffMs)}` : "")}
-                  </Badge>
-                ))}
-
                 {activity.compactions.length > 0 ? (
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                     <Icon icon={Minimize2} size={12} class={iconClassFor(scheme, "muted")} />

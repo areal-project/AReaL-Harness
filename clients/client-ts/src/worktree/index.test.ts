@@ -1,4 +1,4 @@
-import { currentCheckout, discardDecision, landingActions, landingTarget, receiptState, setupGate } from "./index.ts";
+import { currentCheckout, discardDecision, landingActions, landingStatusKey, landingTarget, receiptState, setupGate } from "./index.ts";
 
 function test(name: string, run: () => void) {
   try { run(); } catch (cause) { throw Error(name, { cause }); }
@@ -56,4 +56,20 @@ test("uncertain commands require original receipt and matching target", () => {
   equal(receiptState("d", "tree", r), "check");
   equal(receiptState("c", "tree", { ...r, submissionUnknown: true }), "check");
   equal(receiptState("c", "tree", { ...r, admissionState: "rejected", error: { noMutation: true } }), "rejected");
+});
+
+test("landingStatusKey prefers transient errors, then authoritative landedState, then diff state", () => {
+  equal(landingStatusKey({ landedState: "merged_local" }, "", undefined), "merged_local");
+  equal(landingStatusKey({ landedState: "pushed_branch" }, "", undefined), "pushed_branch");
+  equal(landingStatusKey({ landedState: "discarded" }, "", undefined), "discarded");
+  equal(landingStatusKey({ landedState: "merged_local" }, "push_rejected", diff), "push_rejected");
+  equal(landingStatusKey({ landedState: "merged_local" }, "blocked", diff), "blocked");
+  equal(landingStatusKey({ landedState: "unlanded" }, "merged_local", undefined), "merged_local");
+  equal(landingStatusKey({ landedState: "unlanded" }, "pushed_branch", undefined), "pushed_branch");
+  equal(landingStatusKey({ landedState: "unlanded" }, "", { dirty: true, precheck: "ready" }), "dirty");
+  equal(landingStatusKey({ landedState: "unlanded" }, "", { dirty: false, precheck: "conflict" }), "conflict");
+  equal(landingStatusKey({ landedState: "unlanded" }, "", { dirty: false, precheck: "self_branch" }), "self_branch");
+  equal(landingStatusKey({ landedState: "unlanded" }, "", { dirty: false, precheck: "ready" }), "ready");
+  equal(landingStatusKey({ landedState: "unlanded" }, "", { dirty: false, precheck: "other" }), "unavailable");
+  equal(landingStatusKey({ landedState: "unlanded" }, "", undefined), "check");
 });

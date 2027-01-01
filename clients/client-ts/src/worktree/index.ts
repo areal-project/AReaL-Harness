@@ -8,8 +8,39 @@ export type Checkout = {
   setupState: string;
   queued: boolean;
   lifecycleState: string;
+  landedState?: string;
   landedSourceHead: string | null;
 };
+
+export type LandingStatusKey =
+  | "push_rejected"
+  | "blocked"
+  | "merged_local"
+  | "pushed_branch"
+  | "discarded"
+  | "dirty"
+  | "conflict"
+  | "self_branch"
+  | "ready"
+  | "unavailable"
+  | "check";
+
+export function landingStatusKey(
+  tree: Pick<Checkout, "landedState">,
+  status: string,
+  diff?: { dirty: boolean; precheck: string },
+): LandingStatusKey {
+  if (status === "push_rejected") return "push_rejected";
+  if (status === "blocked") return "blocked";
+  if (status === "merged_local" || tree.landedState === "merged_local") return "merged_local";
+  if (status === "pushed_branch" || tree.landedState === "pushed_branch") return "pushed_branch";
+  if (tree.landedState === "discarded") return "discarded";
+  if (diff?.dirty) return "dirty";
+  if (diff?.precheck === "conflict") return "conflict";
+  if (diff?.precheck === "self_branch") return "self_branch";
+  if (diff?.precheck === "ready") return "ready";
+  return diff ? "unavailable" : "check";
+}
 
 export function currentCheckout<T extends Checkout>(rows: readonly T[], projectId: string, threadId: string) {
   const matching = rows.filter(row => row.threadId === threadId);

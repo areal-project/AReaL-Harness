@@ -1523,3 +1523,44 @@ test("trajectory does not convert failed reads into empty history", async t => {
   }
   await assert.rejects(host.readMedia({ projectId: "project" }), /unavailable/);
 });
+
+test("persisted sessions allow target-scoped review.read without requiring a live lease", async (t) => {
+  const reviewFrames = [];
+  const handshake = {
+    ...deferredHello,
+    writeMethods: [...deferredHello.writeMethods, "review.read"],
+    negotiatedCapabilities: [...deferredHello.negotiatedCapabilities, "persistedHistoryV1"],
+  };
+  const { host } = await transport(t, {}, undefined, handshake, undefined, undefined, (frame) => {
+    if (frame.method === "review.read") {
+      reviewFrames.push(frame);
+      return {
+        projectId: context.projectId,
+        threadId: "thread",
+        turnId: frame.params.turnId,
+        serviceGeneration: frame.context.serviceGeneration,
+        connectionId: connection.connectionId,
+        gatewayGeneration: connection.gatewayGeneration,
+        files: [{ path: "src/app.ts", additions: 3, deletions: 1 }],
+      };
+    }
+  });
+  const opened = await host.openThread(context.projectId, "thread");
+  assert.equal(opened.access.kind, "persisted");
+  const summary = await host.request("review.read", {
+    projectId: context.projectId,
+    threadId: "thread",
+    turnId: "turn-1",
+  });
+  assert.equal(summary.files.length, 1);
+  assert.equal(summary.files[0].path, "src/app.ts");
+  assert.equal(reviewFrames.length, 1);
+  await assert.rejects(
+    host.request("review.read", {
+      projectId: context.projectId,
+      threadId: "other-thread",
+      turnId: "turn-1",
+    }),
+    /Operation unavailable/,
+  );
+});

@@ -3396,8 +3396,16 @@ export function AppShell(props: AppShellProps) {
                 const target = active();
                 if (!target) return null;
                 const info = activeRowInfo();
-                const isCloud = Boolean(info?.group.project.alias);
-                const title = draftTarget() ? tr("New conversation") : info?.row.title?.trim() || tr("New conversation");
+                const member = !draftTarget() ? swarm.member(target) : undefined;
+                const projectGroup =
+                  info?.group ??
+                  (member
+                    ? groups().find((g) => g.project.projectId === member.target.logicalProjectId)
+                    : undefined);
+                const isCloud = Boolean(projectGroup?.project.alias);
+                const title = draftTarget()
+                  ? tr("New conversation")
+                  : info?.row.title?.trim() || member?.memberId || tr("New conversation");
                 return (
                   <View
                     style={{
@@ -3413,9 +3421,9 @@ export function AppShell(props: AppShellProps) {
                       size={15}
                       class={iconClassFor(colorScheme(), "muted")}
                     />
-                    {!(swarmVisible() && swarm.wide()) && (draftTarget()?.name || info?.group.name) ? (
+                    {!(swarmVisible() && swarm.wide()) && (draftTarget()?.name || projectGroup?.name) ? (
                       <Text testID="workspace.project" style={{fontSize: 13, color: surfacePalette(colorScheme()).muted, maxWidth: 150, numberOfLines: 1, textOverflow: "ellipsis"}}>
-                        {draftTarget()?.name ?? info?.group.name} /
+                        {draftTarget()?.name ?? projectGroup?.name} /
                       </Text>
                     ) : null}
                     <Text

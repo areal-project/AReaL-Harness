@@ -389,6 +389,8 @@ export function InheritedTurnsHeader(props: InheritedTurnsHeaderProps) {
                                   alignSelf: "flex-end",
                                   maxWidth: "85%",
                                   borderRadius: tokens.radius.md,
+                                  borderWidth: tokens.border.standard,
+                                  borderColor: palette.userBorder,
                                   backgroundColor: palette.userBubble,
                                   paddingLeft: tokens.spacing.sm,
                                   paddingRight: tokens.spacing.sm,

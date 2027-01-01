@@ -219,7 +219,12 @@ export function ReviewPane(
   let lastTargetRequestId = -1;
   let startedLoad = false;
 
-  async function load(turnId?: string, confirmation = "", preferredPath?: string) {
+  async function load(
+    turnId?: string,
+    confirmation = "",
+    preferredPath?: string,
+    autoFallbackToTurn = false,
+  ) {
     receipt.set(confirmation);
     const id = ++epoch;
     git.set(null);
@@ -234,7 +239,68 @@ export function ReviewPane(
     status.set("Loading changes…");
     try {
       const review = await readReview(props, turnId ? { turnId } : "detail", tree());
-      if (id !== epoch) return;
+      if (id !== epoch || disposed) return;
+      if (
+        !turnId &&
+        autoFallbackToTurn &&
+        tree() === "unstaged" &&
+        review.files.length === 0 &&
+        props.turns.length > 0
+      ) {
+        props.onWorkspaceSummary?.(summarizeReviewFiles(review.files));
+        const normalized = props.turns
+          .map((entry, i) => normalizeTurnEntry(entry, props.turns.length - i))
+          .filter((t) => t.hasChanges !== false);
+        const knownNonEmpty = normalized.find(
+          (t) => typeof t.fileCount === "number" && t.fileCount > 0,
+        );
+        const candidates = knownNonEmpty
+          ? [knownNonEmpty]
+          : normalized.filter((t) => typeof t.fileCount !== "number").slice(0, 5);
+        for (const candidate of candidates) {
+          if (id !== epoch || disposed) return;
+          try {
+            const turnReview = await readReview(props, { turnId: candidate.id }, tree());
+            if (id !== epoch || disposed) return;
+            const turnStats = summarizeReviewFiles(turnReview.files);
+            turnProbes.set({ ...turnProbes(), [candidate.id]: { kind: "ready", stats: turnStats } });
+            if (turnReview.files.length > 0) {
+              activeTurnId.set(candidate.id);
+              data.set(turnReview);
+              draft.set(readReviewComments(key()));
+              loading.set(false);
+              const first = preferredPath
+                ? matchReviewFile(
+                    turnReview.files,
+                    preferredPath,
+                    turnReview.root ?? props.project.workspace,
+                  )
+                : turnReview.files[0];
+              if (preferredPath && !first) {
+                status.set(tr("File unavailable in this review"));
+                return;
+              }
+              if (first) {
+                selected.set(first.path);
+                patch.set(first.binary ? "" : filePatch(turnReview, turnReview, first.path));
+              }
+              status.set(
+                first?.binary
+                  ? "Binary file · no text diff"
+                  : turnReview.truncated
+                    ? "Truncated diff"
+                    : turnReview.notice || (first ? "" : "No changes"),
+              );
+              return;
+            }
+          } catch (cause) {
+            if (id !== epoch || disposed) return;
+            const message = cause instanceof Error ? cause.message : String(cause);
+            turnProbes.set({ ...turnProbes(), [candidate.id]: { kind: "error", message } });
+          }
+        }
+        if (id !== epoch || disposed) return;
+      }
       data.set(review);
       const stats = summarizeReviewFiles(review.files);
       if (turnId) {
@@ -318,7 +384,7 @@ export function ReviewPane(
         lastTargetRequestId = pending.requestId;
         void load(pending.turnId, "", pending.path);
       } else {
-        void load();
+        void load(undefined, "", undefined, true);
       }
     });
   });
@@ -1102,26 +1168,20 @@ export function ReviewPane(
                   borderColor: palette.border,
                   backgroundColor: palette.surface,
                   flexDirection: "row",
-                  alignItems: "center",
+                  alignItems: "flex-start",
                   justifyContent: "space-between",
                   gap: 8,
                 }}
               >
                 <Text
                   accessibilityLiveRegion="polite"
-                  style={{
-                    flex: 1,
-                    fontSize: tokens.typography.micro,
-                    color: palette.muted,
-                    numberOfLines: 1,
-                    textOverflow: "ellipsis",
-                  }}
+                  class="flex-1 min-w-0 text-[11px] text-muted-foreground"
                 >
                   {(review?.truncated ? tr("Truncated · ") : "") +
                     (status() ? statusText(status()) : selected())}
                 </Text>
                 {review?.turnId && patch() ? (
-                  <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                  <Text class="shrink-0 text-[11px] text-muted-foreground">
                     {tr("Read only")}
                   </Text>
                 ) : null}

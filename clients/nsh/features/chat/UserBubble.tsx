@@ -7,9 +7,18 @@ import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { tr } from "../../shared/i18n";
 
 // Reserve identical padding and spacing while ownership moves from draft to live transcript.
-export function userBubbleStyle(backgroundColor: string) {
-  return { maxWidth: "76%", borderRadius: 18, paddingLeft: 14, paddingRight: 14,
-    paddingTop: 10, paddingBottom: 10, backgroundColor, gap: 8 } as const;
+export function userBubbleStyle(backgroundColor: string, borderColor?: string) {
+  return {
+    maxWidth: "76%",
+    borderRadius: 18,
+    paddingLeft: 14,
+    paddingRight: 14,
+    paddingTop: 10,
+    paddingBottom: 10,
+    backgroundColor,
+    ...(borderColor ? { borderWidth: tokens.border.standard, borderColor } : {}),
+    gap: 8,
+  } as const;
 }
 
 export function SwarmBadge(props: { itemId?: string }) {

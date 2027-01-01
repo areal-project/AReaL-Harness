@@ -295,6 +295,7 @@ host.subscribeShell = async (listener) => {
     if (resolvedScene === "worktree-isolation" || resolvedScene === "nested-worktree") {
         host.domainTransport = {
             getConnectionState: () => ({ domainsV1Negotiated: true }),
+            onConnectionStateChange: () => () => {},
             watch: async ({ method, scope }: { method: string; scope: { kind: string; projectId?: string } }) => {
                 if (method === "domain.worktree.watch" && scope.projectId) {
                     watchScopes.update((prev) => [...prev, scope.projectId!]);

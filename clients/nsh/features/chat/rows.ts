@@ -69,7 +69,6 @@ function turnActivitySearchText(activity: ReturnType<typeof turnActivity>): stri
   const parts: string[] = [];
   if (activity.liveCompaction) parts.push("Compacting");
   if (activity.retry) parts.push(`Retry ${activity.retry.attempt}`);
-  if (activity.retries.length) parts.push(`Retries ${activity.retries.length}`);
   if (activity.compactions.length) parts.push(`Compactions ${activity.compactions.length}`);
   if (activity.usage) {
     parts.push(`${activity.usage.inputTokens + activity.usage.outputTokens} tokens`);
