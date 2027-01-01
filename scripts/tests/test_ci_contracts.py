@@ -7700,6 +7700,68 @@ class CiContracts(unittest.TestCase):
             with patch.object(gate, "ROOT", repo):
                 self.assertFalse(gate.tiering_permitted(forged_gui, event_name="pull_request"))
 
+            # 6. Indirect blocking gate/policy/verification scripts (standalone or paired with Host code)
+            #    must fail closed with gate-change, defer zero IDs, and reject forced pr-linux plans.
+            for branch, files in (
+                (
+                    "gate-workbench-boundary",
+                    {"clients/gui/scripts/workbench-boundary.mjs": "// edited checker\n"},
+                ),
+                (
+                    "gate-verification-helper",
+                    {"scripts/verification.py": "# edited verification helper\n"},
+                ),
+                (
+                    "gate-fault-isolation-host",
+                    {
+                        "scripts/check-fault-isolation-gates.py": "# edited policy\n",
+                        "core/host/src/server.rs": "pub fn serve() {}\n",
+                    },
+                ),
+                (
+                    "gate-check-docs-host",
+                    {
+                        "scripts/check-docs.py": "# edited doc policy\n",
+                        "core/host/src/server.rs": "pub fn serve() {}\n",
+                    },
+                ),
+            ):
+                with self.subTest(indirect_gate=branch):
+                    pr_plan, _, _, _ = paired_pr_and_mq(branch, files)
+                    self.assertFalse(pr_plan["tiering"]["enabled"])
+                    self.assertEqual(pr_plan["tiering"]["tier"], "local-macos")
+                    self.assertEqual(pr_plan["tiering"]["fallbackReason"], "gate-change")
+                    self.assertEqual(pr_plan["tiering"]["deferredGroups"], [])
+                    self.assertEqual(
+                        [i["id"] for i in pr_plan["items"] if i["executionTier"] == "merge-queue"],
+                        [],
+                    )
+                    forged_gate = copy.deepcopy(pr_plan)
+                    deferrable = [
+                        i
+                        for i in forged_gate["items"]
+                        if scope.is_linux_deferred_item(i, forged_gate["paths"])
+                    ]
+                    self.assertTrue(deferrable)
+                    for item in deferrable:
+                        item["executionTier"] = "merge-queue"
+                    deferred_items = sorted(
+                        i["id"] for i in deferrable if i["id"] in scope.DEFERRED_LINUX_ITEM_IDS
+                    )
+                    forged_gate["tiering"] = {
+                        **forged_gate["tiering"],
+                        "enabled": True,
+                        "tier": "pr-linux",
+                        "deferredGroups": sorted({i["group"] for i in deferrable}),
+                        **({"deferredItems": deferred_items} if deferred_items else {}),
+                        "reason": "pr-linux",
+                        "fallbackReason": None,
+                    }
+                    with patch.object(gate, "ROOT", repo):
+                        self.assertFalse(
+                            gate.tiering_permitted(forged_gate, event_name="pull_request")
+                        )
+
 
 class PreflightExecution(unittest.TestCase):
     """Exercise Make recipes while replacing only heavyweight external tools."""

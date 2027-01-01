@@ -655,24 +655,145 @@ class JourneySelection(unittest.TestCase):
 
         self.assertEqual(
             scope.GATE_PREFIXES,
-            (".github/", ".githooks/", ".cargo/", "tests/e2e/docker/"),
+            (
+                ".github/",
+                ".githooks/",
+                ".cargo/",
+                "tests/e2e/docker/",
+                "clients/gui/oxlint-plugin-areal/",
+            ),
         )
+        self.assertNotIn("scripts/", scope.GATE_PREFIXES)
+        self.assertNotIn("clients/gui/scripts/", scope.GATE_PREFIXES)
+
         # Every enumerated script entry in GATE_FILES must exist in the repository.
         for rel in sorted(scope.GATE_FILES):
-            if rel.startswith(("scripts/", "clients/gui/scripts/")):
+            if rel.startswith(("scripts/", "clients/gui/scripts/", "clients/nsh/scripts/")):
                 self.assertTrue((ROOT / rel).is_file(), f"missing GATE_FILES entry: {rel}")
 
-        # Every script referenced in ci.yml must be covered by GATE_FILES or GATE_PREFIXES.
+        def is_gated(rel: str) -> bool:
+            return rel in scope.GATE_FILES or rel.startswith(scope.GATE_PREFIXES)
+
+        # 1. Every script referenced in ci.yml must be covered by GATE_FILES or GATE_PREFIXES.
         ci_text = (ROOT / ".github/workflows/ci.yml").read_text()
         ci_scripts = set(re.findall(r"(?:clients/gui/)?scripts/[A-Za-z0-9_./-]+", ci_text))
         self.assertTrue(ci_scripts)
         for rel in sorted(ci_scripts):
-            self.assertTrue(
-                rel in scope.GATE_FILES or rel.startswith(scope.GATE_PREFIXES),
-                f"ci.yml script missing from GATE_FILES: {rel}",
+            self.assertTrue(is_gated(rel), f"ci.yml script missing from GATE_FILES: {rel}")
+
+        # 2. Every script referenced directly in ci-preflight.py and core-cache.py must be gated.
+        for infra_rel in ("scripts/ci-preflight.py", "scripts/core-cache.py"):
+            infra_text = (ROOT / infra_rel).read_text()
+            infra_scripts = set(
+                re.findall(r"(?:clients/gui/)?scripts/[A-Za-z0-9_./-]+", infra_text)
+            )
+            self.assertTrue(infra_scripts, infra_rel)
+            for rel in sorted(infra_scripts):
+                self.assertTrue(is_gated(rel), f"{infra_rel} script missing from GATE_FILES: {rel}")
+
+        # 3. Every blocking checker referenced in Makefile's ci-gui-health and static gate targets
+        #    must be covered by GATE_FILES so future indirect omissions cannot recur.
+        makefile_lines = (ROOT / "Makefile").read_text().splitlines()
+
+        def makefile_recipe(target: str) -> list[str]:
+            prefix = f"{target}:"
+            for idx, line in enumerate(makefile_lines):
+                if line.startswith(prefix):
+                    body = []
+                    for recipe_line in makefile_lines[idx + 1 :]:
+                        if recipe_line.startswith("\t"):
+                            body.append(recipe_line)
+                        elif recipe_line.strip() == "" or recipe_line.startswith("#"):
+                            continue
+                        else:
+                            break
+                    return body
+            self.fail(f"Makefile target not found: {target}")
+
+        def is_unit_test_script(rel: str) -> bool:
+            if rel == "clients/gui/scripts/unknown-outcome-sources.test.mjs":
+                return False
+            return (
+                rel == "scripts/tests"
+                or rel.startswith("scripts/tests/")
+                or ".test." in Path(rel).name
             )
 
-        # Actual CI governance / gating files must still fail closed with gate-change.
+        gui_health_recipe = "\n".join(makefile_recipe("ci-gui-health"))
+        gui_health_scripts = {
+            rel
+            for rel in re.findall(r"(?:clients/gui/)?scripts/[A-Za-z0-9_./-]+", gui_health_recipe)
+            if not is_unit_test_script(rel)
+        }
+        self.assertTrue(
+            {
+                "clients/gui/scripts/test-manifest.mjs",
+                "clients/gui/scripts/check-test-module-boundary.mts",
+                "clients/gui/scripts/copy-budget.mjs",
+                "clients/gui/scripts/ui-honesty-lint.mjs",
+                "clients/gui/scripts/gui-health.mjs",
+                "clients/gui/scripts/unknown-outcome-sources.test.mjs",
+            }
+            <= gui_health_scripts,
+            gui_health_scripts,
+        )
+        for rel in sorted(gui_health_scripts):
+            self.assertTrue(
+                is_gated(rel), f"Makefile ci-gui-health checker missing from GATE_FILES: {rel}"
+            )
+
+        for target in (
+            "host-protocol-static",
+            "nsh-typecheck",
+            "desktop-schema-check",
+            "cordis-pin",
+            "workflow-lint",
+            "integration-boundaries",
+            "check-fault-isolation-gates",
+            "check-nsh-version",
+            "check-public-hygiene",
+            "check-gate-delta",
+            "fault-matrix",
+            "gui-manifest-fast",
+            "script-test",
+        ):
+            recipe = "\n".join(makefile_recipe(target))
+            scripts_in_target = {
+                rel
+                for rel in re.findall(r"(?:clients/gui/)?scripts/[A-Za-z0-9_./-]+", recipe)
+                if not is_unit_test_script(rel)
+            }
+            for rel in sorted(scripts_in_target):
+                self.assertTrue(
+                    is_gated(rel),
+                    f"Makefile {target} blocking script missing from GATE_FILES: {rel}",
+                )
+
+        # 4. Blocking static/lint/verify scripts invoked by clients/gui/vite.config.mts suites
+        #    (design-suite, verify-ci-suite, snapshots-build, ui-build) must also be gated.
+        vite_text = (ROOT / "clients/gui/vite.config.mts").read_text()
+        for task_name in ("ui-build", "snapshots-build", "verify-ci-suite", "design-suite"):
+            match = re.search(
+                rf'"{re.escape(task_name)}":\s*\{{(.*?)\n      \}},',
+                vite_text,
+                re.DOTALL,
+            )
+            self.assertIsNotNone(match, f"vite.config.mts task not found: {task_name}")
+            task_scripts = {
+                f"clients/gui/{rel}"
+                for rel in re.findall(
+                    r"scripts/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]s|py)", match.group(1)
+                )
+                if ".test." not in Path(rel).name
+            }
+            self.assertTrue(task_scripts, task_name)
+            for rel in sorted(task_scripts):
+                self.assertTrue(
+                    is_gated(rel),
+                    f"vite.config.mts {task_name} checker missing from GATE_FILES: {rel}",
+                )
+
+        # Actual CI governance / gating files (direct and indirect) must fail closed with gate-change.
         self.assertIn(".cargo/", scope.GATE_PREFIXES)
         self.assertIsNotNone(
             scope.linux_tiering_blocker(
@@ -683,11 +804,15 @@ class JourneySelection(unittest.TestCase):
             ".github/workflows/ci.yml",
             ".githooks/pre-push",
             "tests/e2e/docker/Dockerfile",
+            "clients/gui/oxlint.renderer-boundary.json",
+            "clients/gui/oxlint-plugin-areal/index.ts",
             "scripts/ci-scope.py",
             "scripts/ci-gate.py",
             "scripts/ci-preflight.py",
             "scripts/ci-rust-tools.py",
             "scripts/core-cache.py",
+            "scripts/package.py",
+            "scripts/verification.py",
             "scripts/verification-evidence.py",
             "scripts/check-workflows.py",
             "scripts/check-gate-delta.py",
@@ -695,14 +820,31 @@ class JourneySelection(unittest.TestCase):
             "scripts/check-public-hygiene.py",
             "scripts/check-architecture.py",
             "scripts/check-journeys.py",
+            "scripts/check-docs.py",
+            "scripts/check-fault-isolation-gates.py",
+            "scripts/check-integration-boundaries.py",
+            "scripts/check-nsh-version.py",
+            "scripts/cordis-pin.py",
             "scripts/desktop-schemas.py",
+            "scripts/generate-host-protocol.py",
+            "scripts/sync-nsh-types.py",
+            "scripts/verify-domain-contract.mjs",
             "scripts/prepare-fast-container.py",
             "clients/gui/scripts/test-manifest.json",
             "clients/gui/scripts/test-manifest.mjs",
             "clients/gui/scripts/run-portable-tests.mjs",
             "clients/gui/scripts/gui-health.mjs",
+            "clients/gui/scripts/check.mjs",
             "clients/gui/scripts/check-desktop-ipc-freeze.cjs",
+            "clients/gui/scripts/check-test-module-boundary.mts",
+            "clients/gui/scripts/workbench-boundary.mjs",
             "clients/gui/scripts/bundle-budget.mjs",
+            "clients/gui/scripts/copy-budget.mjs",
+            "clients/gui/scripts/ui-honesty-lint.mjs",
+            "clients/gui/scripts/popup-anchor-lint.mjs",
+            "clients/gui/scripts/design-system-audit.mjs",
+            "clients/gui/scripts/terms-lint.mjs",
+            "clients/gui/scripts/verify-i18n.mjs",
         ):
             with self.subTest(gate_path=gate_path):
                 self.assertEqual(
@@ -710,7 +852,8 @@ class JourneySelection(unittest.TestCase):
                     "gate-change",
                 )
 
-        # Local-only dev/macOS scripts, non-gate tests, journey-manifest, and lockfiles must NOT evict PRs from pr-linux.
+        # Local-only dev/macOS scripts, ordinary smokes/tests, journey-manifest, skills, and lockfiles
+        # must NOT evict PRs from pr-linux.
         for allowed_path in (
             "scripts/local-cargo.py",
             "scripts/cargo-shim/cargo",
@@ -720,8 +863,12 @@ class JourneySelection(unittest.TestCase):
             "scripts/tests/test_nsh_smoke_fast_path.py",
             "scripts/tests/test_nsh_verify_fast_env.py",
             "scripts/tests/test_release.py",
+            "clients/gui/scripts/migration-smoke.mjs",
+            "clients/gui/scripts/application-cleanup.mjs",
+            "clients/gui/scripts/update-smoke.mjs",
             "clients/gui/scripts/journey-manifest.json",
             "clients/gui/scripts/schedules-host.test.mjs",
+            "skills/native-swarm/SKILL.md",
             "package-lock.json",
             "clients/gui/pnpm-lock.yaml",
         ):
@@ -729,6 +876,79 @@ class JourneySelection(unittest.TestCase):
                 self.assertIsNone(
                     scope.linux_tiering_blocker([allowed_path], scope.impact([allowed_path]))
                 )
+
+    def test_indirect_blocking_gate_checkers_fail_closed_and_reject_forced_pr_linux_plan(self):
+        import copy
+
+        gate_spec = importlib.util.spec_from_file_location(
+            "ci_gate_r2", ROOT / "scripts/ci-gate.py"
+        )
+        gate = importlib.util.module_from_spec(gate_spec)
+        gate_spec.loader.exec_module(gate)
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        governance = {
+            "verified": True,
+            "reason": "verified",
+            "rulesetId": 29554267,
+            "groupingStrategy": "HEADGREEN",
+            "requiredChecks": sorted(scope.QUEUE_REQUIRED_CHECKS),
+            "bypassActorsKnown": False,
+        }
+        cases = (
+            ("standalone-workbench-boundary", ["clients/gui/scripts/workbench-boundary.mjs"]),
+            (
+                "workbench-boundary-with-retired-dir",
+                ["clients/gui/scripts/workbench-boundary.mjs", "services/workbench/package.json"],
+            ),
+            ("standalone-ui-honesty-lint", ["clients/gui/scripts/ui-honesty-lint.mjs"]),
+            ("deferred-verification-helper", ["scripts/verification.py"]),
+            (
+                "mixed-fault-isolation-and-host",
+                ["scripts/check-fault-isolation-gates.py", "core/host/src/server.rs"],
+            ),
+            (
+                "mixed-check-docs-and-host",
+                ["scripts/check-docs.py", "core/host/src/server.rs"],
+            ),
+            (
+                "mixed-integration-boundaries-and-host",
+                ["scripts/check-integration-boundaries.py", "core/host/src/server.rs"],
+            ),
+        )
+        for label, paths in cases:
+            with self.subTest(case=label):
+                affected = scope.impact(paths)
+                self.assertEqual(scope.linux_tiering_blocker(paths, affected), "gate-change")
+                source = {
+                    "baseRevision": "base",
+                    "sourceRevision": "head",
+                    "prComparison": {"sameRepoHead": True, "fallbackReason": None},
+                }
+                plan = scope.build_plan(paths, source, manifest, trusted_pr=True)
+                self.assertEqual(
+                    [i["id"] for i in plan["items"] if i.get("executionTier") == "merge-queue"],
+                    [],
+                )
+                # Forged fast-tier plan attempting to defer Linux checks must be rejected by ci-gate.
+                forged = copy.deepcopy(plan)
+                deferrable = [i for i in forged["items"] if scope.is_linux_deferred_item(i, paths)]
+                self.assertTrue(deferrable, label)
+                for item in deferrable:
+                    item["executionTier"] = "merge-queue"
+                deferred_groups = sorted({i["group"] for i in deferrable})
+                deferred_items = sorted(
+                    i["id"] for i in deferrable if i["id"] in scope.DEFERRED_LINUX_ITEM_IDS
+                )
+                forged["tiering"] = {
+                    "enabled": True,
+                    "tier": "pr-linux",
+                    "deferredGroups": deferred_groups,
+                    **({"deferredItems": deferred_items} if deferred_items else {}),
+                    "reason": "pr-linux",
+                    "fallbackReason": None,
+                    "governanceProof": governance,
+                }
+                self.assertFalse(gate.tiering_permitted(forged, event_name="pull_request"))
 
     def test_pure_rust_pr_linux_defers_gui_groups_while_keeping_host_protocol_and_gui_prs_active(
         self,
