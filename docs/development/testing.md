@@ -104,6 +104,10 @@ pnpm --dir clients/gui test:conversation-reading
 
 单回合快检使用 `python3 scripts/verify-turn.py [--base <ref>] [--files <paths...>] [--json <path|->] [--allow-test-pruning] [--base-fail-head-pass "<cmd>"] [--dry-run]`：按改动面自动路由轻量静态/单测（含 `clients/nsh/verification/style.mjs --files` 与 `clients/nsh/scripts/check-ui-copy.mjs --files` 的差异快路径）、执行跨语言 `assertion_deletion_guard`（默认拦截新增 `#[ignore]` / `.skip` / `@unittest.skip`、删除测试文件及既有测试净断言下降），并原子写入结构化 JSON 回执（默认 `target/ci/verify-turn/latest.json`）；需要复现修复因果时可附加 `--base-fail-head-pass "<cmd>"` 在隔离临时 worktree 对照基线失败与当前通过。
 
+运行 `node --test "clients/client-ts/src/**/*.test.ts"` 可重放工作树、侧聊和 Swarm 的固定种子测试。每组运行 500 步，失败时输出种子和步数。
+
+用 `python3 scripts/audit-agent-traces.py --inputs target/ci/verify-turn --since-hours 168 --json target/ci/audit.json --markdown -` 汇总一周内的回执。也可传入多个 JSONL 文件或目录，支持 `cmd` / `command`、`exit_code`、`duration_ms`、`stderr` 和配对的工具调用与结果。缺少时间戳时使用文件修改时间。同一运行中同一命令累计失败 3 次（`--repeat-threshold`，成功后清零）、命令或回合超过 600 秒（`--slow-step-sec`）、跨运行重复的环境或文档错误、绕过验证或断言守卫失败都会列入报告。未指定运行 ID 时每个文件视为一次运行。报告按路径排序后的文件序号和事件序号定位命令，省略路径、参数、环境值和原始输出。两个输出选项均支持文件或 `-`。
+
 Verify 和 GUI checks 只按 PR 编号取消旧运行。其他事件按 run ID 隔离，后续纯文档推送不会中断前一次原生构建或审计。Track red main 分别跟踪主干推送与定时运行的成功和失败结果。
 
 纯说明文档保留轻量格式、合同和链接门禁，不下载 Cargo 依赖或恢复 Rust 构建缓存，也不运行依赖审计；内置 Skill Markdown 等产品输入仍按代码处理。工作流本身不使用 paths 跳过必需检查，最终门禁继续验证明确的不适用结果。Linux GUI 安装使用 setup-node 的 pnpm store 缓存，Relay 使用独立 Node 版本和 npm 锁文件缓存；依赖审计下载固定版本与 SHA-256 校验的官方 cargo-audit 二进制。
