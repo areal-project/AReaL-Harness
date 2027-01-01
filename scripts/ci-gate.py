@@ -87,7 +87,9 @@ def tiering_permitted(plan, event_name=None):
             or scope.linux_tiering_blocker(paths, affected) is not None
         ):
             return False
-        expected_deferred = [item for item in plan["items"] if scope.is_linux_deferred_item(item)]
+        expected_deferred = [
+            item for item in plan["items"] if scope.is_linux_deferred_item(item, paths)
+        ]
         if not expected_deferred:
             return False
         manifest_path = ROOT / "clients/gui/scripts/test-manifest.json"
@@ -111,7 +113,7 @@ def tiering_permitted(plan, event_name=None):
             and recorded_item_ids == expected_item_ids
             and all(
                 item.get("executionTier")
-                == ("merge-queue" if scope.is_linux_deferred_item(item) else "pr-push")
+                == ("merge-queue" if scope.is_linux_deferred_item(item, paths) else "pr-push")
                 for item in plan["items"]
             )
         )

@@ -600,8 +600,15 @@ class CiContracts(unittest.TestCase):
         self.assertIn("- *container-node\n      - *container-npm-cache", ci)
         self.assertIn("name: Dependency advisories (non-blocking)", ci)
         self.assertIn(
-            "if: (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') && needs.plan.outputs.advisory_audit == 'true'",
+            "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.advisory_audit == 'true'",
             ci,
+        )
+        ci_shadow = ci.split("  gui-web-core-shadow:\n", 1)[1].split(
+            "  linux-core-contracts:\n", 1
+        )[0]
+        self.assertIn(
+            "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')",
+            ci_shadow,
         )
         self.assertIn("name: Linux checks and container Runtime", ci)
         self.assertIn("name: GUI gate", ci)
@@ -6216,8 +6223,9 @@ class CiContracts(unittest.TestCase):
                         self.assertEqual(
                             by_id[deferred_id]["executionTier"], "merge-queue", deferred_id
                         )
-                    # GUI 快门禁保留：gui-health / gui-portable-build / gui-unit / gui-portable(static)
-                    for active_gui in (
+                    # 纯 Rust PR 未触及 GUI/设计工作区或根 npm 锁文件：全部 GUI 项推迟至 merge-queue，
+                    # 避免在纯 Rust PR 上重复安装 pnpm 并构建/单测前端；GUI gate 仍独立核验实时规则并放行。
+                    for deferred_gui in (
                         "gui-health",
                         "portable:desktop",
                         "portable:ui",
@@ -6225,10 +6233,6 @@ class CiContracts(unittest.TestCase):
                         "gui-check",
                         "gui-types",
                         "gui-unit",
-                    ):
-                        self.assertEqual(by_id[active_gui]["executionTier"], "pr-push", active_gui)
-                    # GUI 重型项推迟至 merge-queue（含 gui-portable tests 分片）
-                    for deferred_gui in (
                         "gui-portable",
                         "gui-linux-core-build",
                         "linux-core-contracts",
@@ -6241,16 +6245,14 @@ class CiContracts(unittest.TestCase):
                         all(
                             item["executionTier"] == "merge-queue"
                             for item in plan["items"]
-                            if item["group"] in {"gui-browser", "gui-web-core"}
+                            if item["group"] in scope.WORKFLOW_GROUPS["gui"]
                         )
                     )
-                    # 矩阵生成器只输出活跃项：portable 仅剩 static，重型矩阵全空。
+                    # 矩阵生成器只输出活跃项：纯 Rust PR 下 portable 与全部重型矩阵均为空。
                     manifest = json.loads(
                         (repo / "clients/gui/scripts/test-manifest.json").read_text()
                     )
-                    self.assertEqual(
-                        [row["shard"] for row in scope.portable_matrix(plan)["include"]], ["static"]
-                    )
+                    self.assertEqual(scope.portable_matrix(plan)["include"], [])
                     self.assertEqual(scope.rust_test_matrix(plan)["include"], [])
                     self.assertEqual(scope.browser_matrix(plan)["include"], [])
                     self.assertEqual(scope.web_core_shards(plan, manifest)["include"], [])
@@ -6363,6 +6365,26 @@ class CiContracts(unittest.TestCase):
                     repo, local_macos=True, merge_queue_linux_tiering=True
                 )
             self.assertEqual(gui_plan["tiering"]["tier"], "pr-linux")
+            gui_by_id = {item["id"]: item for item in gui_plan["items"]}
+            for active_gui in (
+                "gui-health",
+                "portable:desktop",
+                "portable:ui",
+                "portable:renderer",
+                "gui-check",
+                "gui-types",
+                "gui-unit",
+            ):
+                self.assertEqual(gui_by_id[active_gui]["executionTier"], "pr-push", active_gui)
+            for deferred_gui in (
+                "gui-portable",
+                "gui-linux-core-build",
+                "linux-core-contracts",
+                "relay-contracts",
+            ):
+                self.assertEqual(
+                    gui_by_id[deferred_gui]["executionTier"], "merge-queue", deferred_gui
+                )
             self.assertEqual(
                 [row["shard"] for row in scope.portable_matrix(gui_plan)["include"]], ["static"]
             )
@@ -7437,6 +7459,246 @@ class CiContracts(unittest.TestCase):
                     "macos-verify-only" in err for err in json.loads(bad_out.getvalue())["failures"]
                 )
             )
+
+    def test_item404_pr1a_pr_mq_dedup_skills_narrow_gates_and_pure_rust_gui_deferral(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root_dir = Path(directory)
+            repo = self._init_temp_repo(root_dir / "repo")
+            base = scope.git(repo, "rev-parse", "HEAD").decode().strip()
+
+            headgreen_rules = copy.deepcopy(self.queue_rules())
+            headgreen_rules[3]["parameters"]["grouping_strategy"] = "HEADGREEN"
+            unknown_bypass_detail = {
+                k: v
+                for k, v in {
+                    **self.queue_detail(),
+                    "rules": [
+                        {k: v for k, v in r.items() if k in ("type", "parameters")}
+                        for r in headgreen_rules
+                    ],
+                }.items()
+                if k != "bypass_actors"
+            }
+
+            def paired_pr_and_mq(branch, files):
+                scope.git(repo, "checkout", "-qb", branch, base)
+                for rel, content in files.items():
+                    target = repo / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(content)
+                    scope.git(repo, "add", rel)
+                scope.git(repo, "commit", "-qm", branch)
+                head = scope.git(repo, "rev-parse", "HEAD").decode().strip()
+                merge = self.merge_checkout(repo, base, head)
+                pr_event = root_dir / f"pr-{branch}.json"
+                pr_event.write_text(
+                    json.dumps(
+                        {
+                            "pull_request": {
+                                "number": 42,
+                                "base": {
+                                    "sha": base,
+                                    "ref": "main",
+                                    "repo": {"full_name": "owner/repo", "id": 101},
+                                },
+                                "head": {
+                                    "sha": head,
+                                    "repo": {"full_name": "owner/repo", "id": 101, "fork": False},
+                                },
+                            }
+                        }
+                    )
+                )
+                pr_env = {
+                    **self.pr_environment(pr_event, merge),
+                    "MERGE_QUEUE_RULES": json.dumps(headgreen_rules),
+                    "MERGE_QUEUE_RULESET": json.dumps(unknown_bypass_detail),
+                }
+                with patch.dict(os.environ, pr_env):
+                    pr_plan = scope.repository_plan(
+                        repo, local_macos=True, merge_queue_linux_tiering=True
+                    )
+                mg_event = root_dir / f"mg-{branch}.json"
+                mg_event.write_text(
+                    json.dumps({"merge_group": {"base_sha": base, "head_sha": merge}})
+                )
+                mg_env = {
+                    **pr_env,
+                    "GITHUB_EVENT_PATH": str(mg_event),
+                    "GITHUB_EVENT_NAME": "merge_group",
+                    "GITHUB_REF": "refs/heads/gh-readonly-queue/main/pr-88",
+                }
+                with patch.dict(os.environ, mg_env):
+                    mg_plan = scope.repository_plan(
+                        repo, local_macos=True, merge_queue_linux_tiering=True
+                    )
+                return pr_plan, pr_env, mg_plan, mg_env
+
+            def run_unified_gui_gate(plan, pr_env, tag):
+                plan_file = root_dir / f"plan-{tag}.json"
+                plan_file.write_text(json.dumps(plan))
+                active_groups = {
+                    i["group"] for i in plan["items"] if i["executionTier"] == "pr-push"
+                }
+                _, reports = self.gate_fixture(workflow="gui", plan=plan)
+                reports_dir = root_dir / f"reports-{tag}"
+                reports_dir.mkdir()
+                for idx, report in enumerate(reports):
+                    slot = reports_dir / f"ci-checks-gui-run-2-slot{idx}"
+                    slot.mkdir()
+                    (slot / "report.json").write_text(json.dumps(report))
+                needs = {
+                    job: {
+                        "result": "success"
+                        if groups is None or (groups & active_groups)
+                        else "skipped"
+                    }
+                    for job, groups in scope.UNIFIED_GUI_JOB_GROUPS.items()
+                }
+                out = io.StringIO()
+                with (
+                    patch.dict(
+                        os.environ,
+                        {
+                            **pr_env,
+                            "GITHUB_RUN_ID": "run",
+                            "GITHUB_RUN_ATTEMPT": "2",
+                            "NEEDS_JSON": json.dumps(needs),
+                        },
+                    ),
+                    patch.object(gate, "ROOT", repo),
+                    patch.object(
+                        sys,
+                        "argv",
+                        [
+                            "ci-gate.py",
+                            "--local-macos",
+                            "--workflow",
+                            "gui",
+                            "--unified-ci",
+                            "--plan-file",
+                            str(plan_file),
+                            "--expected-plan-hash",
+                            plan["planHash"],
+                            "--merge-queue-linux-tiering",
+                            "--reports",
+                            str(reports_dir),
+                        ],
+                    ),
+                    contextlib.redirect_stdout(out),
+                ):
+                    rc = gate.main()
+                return rc, json.loads(out.getvalue()), needs, reports
+
+            # 1. skills/native-swarm/SKILL.md: hits pr-linux cleanly, zero unknown-path, container-full stays False on PR & MQ.
+            skill_pr, _, skill_mg, _ = paired_pr_and_mq(
+                "skills-swarm", {"skills/native-swarm/SKILL.md": "# Native Swarm\n"}
+            )
+            self.assertEqual(skill_pr["tiering"]["tier"], "pr-linux")
+            self.assertEqual(skill_pr["fallbackPaths"], [])
+            self.assertFalse(scope.plan_requires_full_container(skill_pr, "pull_request"))
+            self.assertFalse(scope.plan_requires_full_container(skill_mg, "merge_group"))
+            self.assertEqual(skill_mg["selectionMode"], "diff")
+            self.assertEqual(skill_mg["fallbackPaths"], [])
+            self.assertTrue(
+                {i["id"] for i in skill_pr["items"] if i["executionTier"] == "merge-queue"}
+                <= {i["id"] for i in skill_mg["items"] if i["executionTier"] == "pr-push"}
+            )
+
+            # 2. Local-only dev/macOS scripts and non-gate GUI test files stay on pr-linux instead of gate-change.
+            for branch, rel, body in (
+                ("local-cargo", "scripts/local-cargo.py", "# local helper\n"),
+                ("nsh-pack", "scripts/nsh-fast-pack.mjs", "// local pack\n"),
+                (
+                    "gui-sched-test",
+                    "clients/gui/scripts/schedules-host.test.mjs",
+                    "// test update\n",
+                ),
+            ):
+                with self.subTest(local_script=branch):
+                    pr_plan, _, mg_plan, _ = paired_pr_and_mq(branch, {rel: body})
+                    self.assertEqual(pr_plan["tiering"]["tier"], "pr-linux")
+                    self.assertIsNone(pr_plan["tiering"]["fallbackReason"])
+                    self.assertFalse(scope.plan_requires_full_container(mg_plan, "merge_group"))
+                    self.assertTrue(
+                        {i["id"] for i in pr_plan["items"] if i["executionTier"] == "merge-queue"}
+                        <= {i["id"] for i in mg_plan["items"] if i["executionTier"] == "pr-push"}
+                    )
+
+            # 3. Lockfile bumps stay on pr-linux while keeping host-protocol / gui-linux-build / gui-unit active on PR and full on MQ.
+            for branch, rel, body in (
+                ("root-lock", "package-lock.json", '{"lockfileVersion": 3}\n'),
+                ("gui-lock", "clients/gui/pnpm-lock.yaml", "lockfileVersion: '9.0'\n"),
+            ):
+                with self.subTest(lockfile=branch):
+                    pr_plan, _, mg_plan, _ = paired_pr_and_mq(branch, {rel: body})
+                    self.assertEqual(pr_plan["tiering"]["tier"], "pr-linux")
+                    pr_by_id = {i["id"]: i for i in pr_plan["items"]}
+                    for active_id in ("host-protocol", "portable:desktop", "gui-unit"):
+                        self.assertEqual(pr_by_id[active_id]["executionTier"], "pr-push", active_id)
+                    self.assertEqual(pr_by_id["gui-portable"]["executionTier"], "merge-queue")
+                    self.assertTrue(
+                        {i["id"] for i in pr_plan["items"] if i["executionTier"] == "merge-queue"}
+                        <= {i["id"] for i in mg_plan["items"] if i["executionTier"] == "pr-push"}
+                    )
+
+            # 4. Pure-Rust core/host PR: keeps fast host-protocol on PR, defers ALL GUI jobs to merge_group,
+            #    and emits green GUI gate with zero GUI job runs and complete deferredToMergeQueue evidence.
+            host_pr, host_env, host_mg, _ = paired_pr_and_mq(
+                "pure-rust-host", {"core/host/src/server.rs": "pub fn serve() {}\n"}
+            )
+            self.assertEqual(host_pr["tiering"]["tier"], "pr-linux")
+            host_by_id = {i["id"]: i for i in host_pr["items"]}
+            self.assertEqual(host_by_id["host-protocol"]["executionTier"], "pr-push")
+            self.assertEqual(host_by_id["rust-lint"]["executionTier"], "pr-push")
+            for gui_id in (
+                "gui-health",
+                "portable:desktop",
+                "portable:renderer",
+                "gui-check",
+                "gui-unit",
+                "gui-portable",
+                "linux-core-contracts",
+                "relay-contracts",
+            ):
+                self.assertEqual(host_by_id[gui_id]["executionTier"], "merge-queue", gui_id)
+            rc, payload, needs, reports = run_unified_gui_gate(host_pr, host_env, "pure-rust-host")
+            self.assertEqual(rc, 0, payload["failures"])
+            self.assertEqual(reports, [])
+            self.assertEqual(needs["plan"]["result"], "success")
+            for job in (
+                "gui-health",
+                "gui-linux-build",
+                "gui-portable",
+                "gui-unit",
+                "gui-browser",
+                "linux-rust-build",
+                "gui-web-core",
+                "linux-core-contracts",
+                "relay-contracts",
+            ):
+                self.assertEqual(needs[job]["result"], "skipped", job)
+            deferred_gui_ids = {entry["id"] for entry in payload["deferredToMergeQueue"]}
+            self.assertTrue(
+                {"gui-health", "portable:desktop", "gui-check", "gui-unit", "gui-portable"}
+                <= deferred_gui_ids
+            )
+            mg_active_ids = {i["id"] for i in host_mg["items"] if i["executionTier"] == "pr-push"}
+            self.assertLessEqual(deferred_gui_ids, mg_active_ids)
+
+            # 5. Forged plan attempting to defer GUI fast checks on a GUI-touching PR must fail closed in ci-gate.
+            gui_pr, _, _, _ = paired_pr_and_mq(
+                "gui-forged", {"clients/gui/renderer/src/Messages.tsx": "export const x = 3;\n"}
+            )
+            forged_gui = copy.deepcopy(gui_pr)
+            for item in forged_gui["items"]:
+                if item["group"] in scope.DEFERRED_LINUX_NON_GUI_GROUPS:
+                    item["executionTier"] = "merge-queue"
+            forged_gui["tiering"]["deferredGroups"] = sorted(
+                {i["group"] for i in forged_gui["items"] if i["executionTier"] == "merge-queue"}
+            )
+            with patch.object(gate, "ROOT", repo):
+                self.assertFalse(gate.tiering_permitted(forged_gui, event_name="pull_request"))
 
 
 class PreflightExecution(unittest.TestCase):

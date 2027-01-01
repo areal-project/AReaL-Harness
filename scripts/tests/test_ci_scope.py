@@ -624,3 +624,194 @@ class JourneySelection(unittest.TestCase):
                 item for item in mg_plan["items"] if item["id"] == "domain-relay-contracts"
             )
             self.assertEqual(mg_item["executionTier"], "pr-push")
+
+    def test_skills_scope_avoids_unknown_path_and_container_full_while_preserving_unknown_safety(
+        self,
+    ):
+        skill = "skills/native-swarm/SKILL.md"
+        imp = scope.impact([skill])
+        self.assertEqual(imp["unknown"], [])
+        self.assertTrue(imp["verify"])
+        self.assertFalse(imp["gui"])
+        self.assertFalse(imp["shared"])
+        self.assertTrue(scope.applicable("verify", [skill]))
+        self.assertTrue(scope.applicable("release", [skill]))
+        self.assertFalse(scope.applicable("gui", [skill]))
+        self.assertIsNone(scope.linux_tiering_blocker([skill], imp))
+        self.assertFalse(scope.full_container_required([skill], "pull_request"))
+        self.assertFalse(scope.full_container_required([skill], "merge_group"))
+
+        # Genuinely unmapped active code still fails closed into unknown-path + full container.
+        for unmapped in ("unmapped/new-tool.rs", "clients/mobile/App.tsx", "retired/deleted.rs"):
+            with self.subTest(unmapped=unmapped):
+                uimp = scope.impact([unmapped])
+                self.assertEqual(uimp["unknown"], [unmapped])
+                self.assertEqual(scope.linux_tiering_blocker([unmapped], uimp), "unknown-path")
+                self.assertTrue(uimp["verify"])
+                self.assertTrue(uimp["gui"])
+
+    def test_narrowed_gate_files_cover_ci_governance_and_allow_local_scripts_and_lockfiles(self):
+        import re
+
+        self.assertEqual(
+            scope.GATE_PREFIXES,
+            (".github/", ".githooks/", ".cargo/", "tests/e2e/docker/"),
+        )
+        # Every enumerated script entry in GATE_FILES must exist in the repository.
+        for rel in sorted(scope.GATE_FILES):
+            if rel.startswith(("scripts/", "clients/gui/scripts/")):
+                self.assertTrue((ROOT / rel).is_file(), f"missing GATE_FILES entry: {rel}")
+
+        # Every script referenced in ci.yml must be covered by GATE_FILES or GATE_PREFIXES.
+        ci_text = (ROOT / ".github/workflows/ci.yml").read_text()
+        ci_scripts = set(re.findall(r"(?:clients/gui/)?scripts/[A-Za-z0-9_./-]+", ci_text))
+        self.assertTrue(ci_scripts)
+        for rel in sorted(ci_scripts):
+            self.assertTrue(
+                rel in scope.GATE_FILES or rel.startswith(scope.GATE_PREFIXES),
+                f"ci.yml script missing from GATE_FILES: {rel}",
+            )
+
+        # Actual CI governance / gating files must still fail closed with gate-change.
+        self.assertIn(".cargo/", scope.GATE_PREFIXES)
+        self.assertIsNotNone(
+            scope.linux_tiering_blocker(
+                [".cargo/config.toml"], scope.impact([".cargo/config.toml"])
+            )
+        )
+        for gate_path in (
+            ".github/workflows/ci.yml",
+            ".githooks/pre-push",
+            "tests/e2e/docker/Dockerfile",
+            "scripts/ci-scope.py",
+            "scripts/ci-gate.py",
+            "scripts/ci-preflight.py",
+            "scripts/ci-rust-tools.py",
+            "scripts/core-cache.py",
+            "scripts/verification-evidence.py",
+            "scripts/check-workflows.py",
+            "scripts/check-gate-delta.py",
+            "scripts/check-oracle-escalation.py",
+            "scripts/check-public-hygiene.py",
+            "scripts/check-architecture.py",
+            "scripts/check-journeys.py",
+            "scripts/desktop-schemas.py",
+            "scripts/prepare-fast-container.py",
+            "clients/gui/scripts/test-manifest.json",
+            "clients/gui/scripts/test-manifest.mjs",
+            "clients/gui/scripts/run-portable-tests.mjs",
+            "clients/gui/scripts/gui-health.mjs",
+            "clients/gui/scripts/check-desktop-ipc-freeze.cjs",
+            "clients/gui/scripts/bundle-budget.mjs",
+        ):
+            with self.subTest(gate_path=gate_path):
+                self.assertEqual(
+                    scope.linux_tiering_blocker([gate_path], scope.impact([gate_path])),
+                    "gate-change",
+                )
+
+        # Local-only dev/macOS scripts, non-gate tests, journey-manifest, and lockfiles must NOT evict PRs from pr-linux.
+        for allowed_path in (
+            "scripts/local-cargo.py",
+            "scripts/cargo-shim/cargo",
+            "scripts/nsh-fast-pack.mjs",
+            "scripts/nsh-local-cache.mjs",
+            "scripts/check-nsh-macos.sh",
+            "scripts/tests/test_nsh_smoke_fast_path.py",
+            "scripts/tests/test_nsh_verify_fast_env.py",
+            "scripts/tests/test_release.py",
+            "clients/gui/scripts/journey-manifest.json",
+            "clients/gui/scripts/schedules-host.test.mjs",
+            "package-lock.json",
+            "clients/gui/pnpm-lock.yaml",
+        ):
+            with self.subTest(allowed_path=allowed_path):
+                self.assertIsNone(
+                    scope.linux_tiering_blocker([allowed_path], scope.impact([allowed_path]))
+                )
+
+    def test_pure_rust_pr_linux_defers_gui_groups_while_keeping_host_protocol_and_gui_prs_active(
+        self,
+    ):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        # Pure Rust Host change: no GUI surface touched -> GUI fast groups defer, host-protocol stays active.
+        rust_paths = ["core/host/src/server.rs"]
+        self.assertFalse(scope.paths_touch_gui_surface(rust_paths))
+        rust_plan = scope.build_plan(
+            rust_paths, {"baseRevision": "base"}, manifest, trusted_pr=True
+        )
+        rust_by_id = {item["id"]: item for item in rust_plan["items"]}
+        self.assertFalse(scope.is_linux_deferred_item(rust_by_id["host-protocol"], rust_paths))
+        self.assertFalse(scope.is_linux_deferred_item(rust_by_id["rust-lint"], rust_paths))
+        for gui_item_id in (
+            "gui-health",
+            "portable:desktop",
+            "portable:ui",
+            "portable:renderer",
+            "gui-check",
+            "gui-types",
+            "gui-unit",
+            "gui-portable",
+        ):
+            self.assertTrue(
+                scope.is_linux_deferred_item(rust_by_id[gui_item_id], rust_paths), gui_item_id
+            )
+
+        # GUI workspaces, design tokens, and lockfile bumps keep GUI fast groups active on PR.
+        for surface_path in (
+            "clients/gui/renderer/src/Messages.tsx",
+            "clients/client-ts/src/index.ts",
+            "packages/ui-tokens/tokens.json",
+            "packages/browser-automation/src/modeBBroker.ts",
+            "design/tokens/color.json",
+            "clients/gui/pnpm-lock.yaml",
+            "package-lock.json",
+        ):
+            with self.subTest(surface_path=surface_path):
+                self.assertTrue(scope.paths_touch_gui_surface([surface_path]))
+                plan = scope.build_plan(
+                    [surface_path], {"baseRevision": "base"}, manifest, trusted_pr=True
+                )
+                by_id = {item["id"]: item for item in plan["items"]}
+                for active_id in (
+                    "gui-health",
+                    "portable:desktop",
+                    "portable:ui",
+                    "portable:renderer",
+                    "gui-check",
+                    "gui-unit",
+                ):
+                    self.assertFalse(
+                        scope.is_linux_deferred_item(by_id[active_id], [surface_path]), active_id
+                    )
+                self.assertTrue(scope.is_linux_deferred_item(by_id["gui-portable"], [surface_path]))
+
+    def test_check_changed_push_stays_zero_cargo_for_gui_smoke_and_local_script_edits(self):
+        checks_spec = importlib.util.spec_from_file_location(
+            "check_changed_pr1a", ROOT / "scripts/check-changed.py"
+        )
+        checks = importlib.util.module_from_spec(checks_spec)
+        checks_spec.loader.exec_module(checks)
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        for paths in (
+            ["clients/gui/scripts/migration-smoke.mjs"],
+            [
+                "clients/gui/scripts/application-cleanup.mjs",
+                "clients/gui/scripts/migration-smoke.mjs",
+                "clients/gui/scripts/update-smoke.mjs",
+            ],
+            ["scripts/local-cargo.py"],
+        ):
+            with self.subTest(paths=paths):
+                self.assertIsNone(scope.linux_tiering_blocker(paths, scope.impact(paths)))
+                plan = scope.build_plan(paths, {"baseRevision": "base"}, manifest, trusted_pr=True)
+                checks.prepare_push(ROOT, plan)
+                selected = checks.select_checks(plan, "push", {})
+                selected_ids = {item["id"] for item in selected}
+                self.assertTrue({"push-public-hygiene", "push-references"} <= selected_ids)
+                self.assertNotIn("gui-core-build", selected_ids)
+                self.assertNotIn("verify-core-build", selected_ids)
+                self.assertFalse(
+                    any(item["command"] and item["command"][0] == "cargo" for item in selected),
+                    f"unexpected cargo invocation in --phase push: {selected}",
+                )
