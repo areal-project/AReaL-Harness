@@ -3,6 +3,7 @@ import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { AppShell } from "../app-shell/AppShell";
 import { createProductionAdapter } from "./visual/ProductionMatrixApp";
+import { makeComposerCatalog } from "./visual/composerFixtures";
 import type { ScheduleRecord, SwarmSnapshot } from "../../client-ts/generated/host-protocol.ts";
 import type { SwarmTransport } from "../../client-ts/src/swarm/index.ts";
 import type { ScheduleEvent } from "../features/chat/types";
@@ -463,6 +464,33 @@ host.schedules = {
   },
 };
 
+host.liveServiceGeneration = (projectId) => (projectId === "proj-design" ? "svc-2" : "svc-1");
+host.composerLive = () => true;
+host.composerModels = async (projectId, serviceGeneration) => ({
+  ...makeComposerCatalog(),
+  projectId,
+  serviceGeneration,
+});
+let createdThreadSeq = 0;
+let emitShellWithCreatedThread: ((projectId: string, threadId: string, name: string) => void) | null = null;
+host.command = async <T,>(method: string, params?: Record<string, unknown>): Promise<T> => {
+  if (method !== "session.create") throw Error(method);
+  const projectId = String(params?.projectId ?? "proj-design");
+  const threadId = `thread-created-${++createdThreadSeq}`;
+  const first = params?.firstMessage as { text?: string } | undefined;
+  emitShellWithCreatedThread?.(projectId, threadId, first?.text?.trim() || "New thread");
+  return {
+    method,
+    commandId: params?.commandId,
+    admissionState: "accepted",
+    turnId: `turn-created-${createdThreadSeq}`,
+    configRevision: 2,
+    submissionUnknown: false,
+    threadId,
+    target: { requestId: params?.commandId, projectId },
+  } as T;
+};
+
 host.subscribeShell = async (listener) => {
   activeScene = (await scenePromise) ?? "empty";
   if (activeScene === "populated") {
@@ -479,22 +507,40 @@ host.subscribeShell = async (listener) => {
     currentSchedules = [];
   }
   return baseSubscribeShell((frame) => {
-    if (activeScene === "populated" && frame.snapshot?.projects) {
-      const projects = (frame.snapshot.projects as Array<Record<string, unknown>>).map((proj) =>
-        proj.projectId === "proj-areal"
-          ? { ...proj, kind: "worktree" }
-          : proj,
+    let shellSeq = frame.sequence;
+    let projects = (frame.snapshot?.projects as Array<Record<string, unknown>> | undefined) ?? [];
+    if (activeScene === "populated") {
+      projects = projects.map((proj) =>
+        proj.projectId === "proj-areal" ? { ...proj, kind: "worktree" } : proj,
       );
+    }
+    emitShellWithCreatedThread = (projectId, threadId, name) => {
+      projects = projects.map((proj) => {
+        if (proj.projectId !== projectId) return proj;
+        const summaries = (proj.summaries as { items?: Array<Record<string, unknown>> } | undefined)?.items ?? [];
+        return {
+          ...proj,
+          summaries: {
+            items: [{ id: threadId, name, updatedAt: 5000 + createdThreadSeq }, ...summaries],
+          },
+        };
+      });
       listener({
         ...frame,
+        sequence: ++shellSeq,
         snapshot: {
           ...frame.snapshot,
           projects,
         },
       });
-      return;
-    }
-    listener(frame);
+    };
+    listener({
+      ...frame,
+      snapshot: {
+        ...frame.snapshot,
+        projects,
+      },
+    });
   });
 };
 

@@ -2465,15 +2465,16 @@ export function AppShell(props: AppShellProps) {
           sidebarVisible: sidebarVisible(),
         });
 
-  const overviewPillVisible = () => !props.demo && threadVisible() && !startupVisible();
+  const overviewAvailable = () => !props.demo && threadVisible() && !startupVisible();
+  const overviewPillVisible = () => overviewAvailable() && !inspectorVisible();
 
   const overviewPresentation = () =>
-    overviewPillVisible()
+    overviewAvailable()
       ? resolveOverviewPresentation({ overviewOpen: overviewOpen() })
       : "closed";
 
   const toggleOverview = () => {
-    if (!threadVisible() || startupVisible() || focusGuard.isComposing()) return;
+    if (!overviewAvailable() || focusGuard.isComposing()) return;
     const next = toggleOverviewState({ overviewOpen: overviewOpen() });
     overviewOpen.set(next.overviewOpen);
     if (next.overviewOpen) {
@@ -2537,6 +2538,24 @@ export function AppShell(props: AppShellProps) {
       requestComposerFocus(focusGuard.captureToken());
     }
   };
+
+  effect(() => {
+    if (
+      inspectorOpen() &&
+      inspectorMode() === "terminal" &&
+      threadVisible() &&
+      active() &&
+      !draftTarget() &&
+      host.authority?.() &&
+      !terminalDisabled()
+    ) {
+      untracked(() => {
+        if (!terminalMounted()) {
+          terminalMounted.set(true);
+        }
+      });
+    }
+  });
 
   const overviewLayer = useLayerEntry({
     id: "overview-popover",
@@ -2722,7 +2741,7 @@ export function AppShell(props: AppShellProps) {
     overviewReviewWasRunning = running;
   });
   effect(() => {
-    const pillVisible = overviewPillVisible();
+    const overviewActive = overviewPillVisible() || overviewPresentation() === "popover";
     const scopeKey = currentOverviewReviewScopeKey();
     const connScope = hostConnectionScope();
     const target = active();
@@ -2732,7 +2751,7 @@ export function AppShell(props: AppShellProps) {
     void overviewReviewRefreshSeq();
     if (
       props.demo ||
-      !pillVisible ||
+      !overviewActive ||
       !scopeKey ||
       !connScope ||
       !target ||
