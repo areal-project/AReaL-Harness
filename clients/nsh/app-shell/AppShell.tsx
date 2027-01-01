@@ -34,6 +34,7 @@ import {
   setFpsEnabled,
   setFpsMode,
   signal,
+  type ViewRef,
 } from "nsh";
 import { Button as BaseButton, Input, ResizablePanel, ResizablePanelGroup, TitleBar } from "nsh/base";
 import { Icon } from "nsh-icon";
@@ -583,12 +584,14 @@ export function AppShell(props: AppShellProps) {
   const browserOpen = () => inspectorMode() === "browser";
   const sideOpen = () => inspectorMode() === "side";
   const terminalMounted = signal(false);
+  const terminalFocusRequest = signal(0);
   const terminalSummary = signal<{ tabCount: number; runningCount: number }>({
     tabCount: 0,
     runningCount: 0,
   });
   const browserSummary = signal<{ tabCount: number }>({ tabCount: 0 });
   const overviewOpen = signal(false);
+  const overviewAnchorRef = signal<ViewRef | undefined>(undefined);
   const hostConnectionScope = signal("");
   const overviewSchedules = signal<NormalizedScheduleTask[]>([]);
   const overviewWorkspaceReview = signal<(ReviewFileStats & { scopeKey: string }) | null>(null);
@@ -772,6 +775,7 @@ export function AppShell(props: AppShellProps) {
   let activeChatInstanceId = 0;
   let composerMountGen = 0;
   function showBrowser() {
+    overviewOpen.set(false);
     inspectorMode.set("browser");
     inspectorOpen.set(true);
   }
@@ -836,6 +840,7 @@ export function AppShell(props: AppShellProps) {
     if (key) autoOpenedSwarms.add(key);
   };
   const expandSwarm = () => {
+    overviewOpen.set(false);
     markSwarmHandled();
     inspectorMode.set("swarm");
     inspectorOpen.set(true);
@@ -852,6 +857,7 @@ export function AppShell(props: AppShellProps) {
   const knownThread = (target: Target) => !!locate(groups(), target) || !!swarm.member(target);
   cleanup(swarm.stop);
   const select = async (target: Target, beforeSelect?: () => boolean): Promise<void> => {
+    overviewOpen.set(false);
     const myNav = ++navEpoch;
     cancelPendingCoreJump();
     if (!knownThread(target)) return;
@@ -1603,6 +1609,7 @@ export function AppShell(props: AppShellProps) {
   }
 
   async function openSurface(kind: ManageSurface) {
+    overviewOpen.set(false);
     if (kind === "trajectory") return openNativeTrajectory();
     if (kind === "settings") return openNativeSettingsWindow();
     return openNativeTasksView();
@@ -1645,7 +1652,29 @@ export function AppShell(props: AppShellProps) {
             turns.set([]);
             return;
           }
+          let shouldRefreshOverviewReview = false;
           for (const turn of event.patch?.turns ?? []) {
+            const turnStatus = turn.head?.status ?? turn.status;
+            if (
+              turnStatus === "completed" ||
+              turnStatus === "failed" ||
+              turnStatus === "interrupted" ||
+              turnStatus === "cancelled"
+            ) {
+              shouldRefreshOverviewReview = true;
+            }
+            if (
+              !shouldRefreshOverviewReview &&
+              Array.isArray(turn.items) &&
+              turn.items.some((item: TimelineItem) => {
+                if (item.status !== "completed") return false;
+                if (item.type === "fileChange") return true;
+                const cat = item.tool ? toolCategory(item.tool) : undefined;
+                return cat === "fileEdit" || cat === "command";
+              })
+            ) {
+              shouldRefreshOverviewReview = true;
+            }
             const list = turns();
             const existingIdx = list.findIndex((entry) => entry.id === turn.id);
             if (turn.head?.id === turn.id && existingIdx < 0) {
@@ -1672,6 +1701,9 @@ export function AppShell(props: AppShellProps) {
               copy[existingIdx] = merged;
               turns.set(copy);
             }
+          }
+          if (shouldRefreshOverviewReview) {
+            overviewReviewRefreshSeq.set(untracked(overviewReviewRefreshSeq) + 1);
           }
         });
       },
@@ -1991,6 +2023,7 @@ export function AppShell(props: AppShellProps) {
   });
 
   const closeWorkbench = () => {
+    overviewOpen.set(false);
     markSwarmHandled();
     inspectorOpen.set(false);
     inspectorExpanded.set(false);
@@ -2006,6 +2039,7 @@ export function AppShell(props: AppShellProps) {
   };
 
   const selectWorkbenchMode = (mode: RightWorkbenchMode) => {
+    overviewOpen.set(false);
     if (mode === "browser") {
       showBrowser();
       return;
@@ -2019,6 +2053,7 @@ export function AppShell(props: AppShellProps) {
   };
 
   const toggleWorkbench = () => {
+    overviewOpen.set(false);
     if (inspectorOpen()) {
       closeWorkbenchWithFocusReturn();
       return;
@@ -2430,8 +2465,10 @@ export function AppShell(props: AppShellProps) {
           sidebarVisible: sidebarVisible(),
         });
 
+  const overviewPillVisible = () => !props.demo && threadVisible() && !startupVisible();
+
   const overviewPresentation = () =>
-    !props.demo && threadVisible() && !startupVisible()
+    overviewPillVisible()
       ? resolveOverviewPresentation({ overviewOpen: overviewOpen() })
       : "closed";
 
@@ -2439,6 +2476,9 @@ export function AppShell(props: AppShellProps) {
     if (!threadVisible() || startupVisible() || focusGuard.isComposing()) return;
     const next = toggleOverviewState({ overviewOpen: overviewOpen() });
     overviewOpen.set(next.overviewOpen);
+    if (next.overviewOpen) {
+      overviewReviewRefreshSeq.set(untracked(overviewReviewRefreshSeq) + 1);
+    }
   };
   const dismissOverviewPopover = (restoreFocus = false) => {
     const next = dismissOverviewState({ overviewOpen: overviewOpen() });
@@ -2477,6 +2517,7 @@ export function AppShell(props: AppShellProps) {
       terminalMounted.set(true);
       inspectorMode.set("terminal");
       inspectorOpen.set(true);
+      terminalFocusRequest.set(untracked(terminalFocusRequest) + 1);
     });
   };
   const closeTerminalCompletely = () => {
@@ -2494,13 +2535,6 @@ export function AppShell(props: AppShellProps) {
     const currentResponder = focusGuard.getFirstResponder();
     if (!focusGuard.isComposing() && currentResponder !== "find" && currentResponder !== "palette") {
       requestComposerFocus(focusGuard.captureToken());
-    }
-  };
-  const toggleTerminal = () => {
-    if (inspectorOpen() && inspectorMode() === "terminal") {
-      closeWorkbenchWithFocusReturn();
-    } else {
-      openTerminal();
     }
   };
 
@@ -2547,7 +2581,7 @@ export function AppShell(props: AppShellProps) {
             if (!focusGuard.canDispatchAction("search", focusGuard.getWindowGeneration()).allowed) {
               return;
             }
-            toggleTerminal();
+            openTerminal();
           },
           { when: "always" },
         ),
@@ -2674,21 +2708,21 @@ export function AppShell(props: AppShellProps) {
       overviewWorkspaceReview.set(null);
     }
   });
-  let overviewReviewWasStreaming = false;
+  let overviewReviewWasRunning = false;
   effect(() => {
     const scopeKey = currentOverviewReviewScopeKey();
-    const streaming = Boolean(metrics().streaming);
+    const running = Boolean(metrics().streaming || activeRowInfo()?.row.running);
     if (!scopeKey) {
-      overviewReviewWasStreaming = false;
+      overviewReviewWasRunning = false;
       return;
     }
-    if (overviewReviewWasStreaming && !streaming) {
+    if (overviewReviewWasRunning && !running) {
       overviewReviewRefreshSeq.set(untracked(overviewReviewRefreshSeq) + 1);
     }
-    overviewReviewWasStreaming = streaming;
+    overviewReviewWasRunning = running;
   });
   effect(() => {
-    const presentation = overviewPresentation();
+    const pillVisible = overviewPillVisible();
     const scopeKey = currentOverviewReviewScopeKey();
     const connScope = hostConnectionScope();
     const target = active();
@@ -2698,7 +2732,7 @@ export function AppShell(props: AppShellProps) {
     void overviewReviewRefreshSeq();
     if (
       props.demo ||
-      presentation === "closed" ||
+      !pillVisible ||
       !scopeKey ||
       !connScope ||
       !target ||
@@ -2711,7 +2745,7 @@ export function AppShell(props: AppShellProps) {
     }
     const reqGen = ++overviewReviewGen;
     let currentFetch = true;
-    void readReview({ host, target, project }, "summary", "unstaged")
+    void untracked(() => readReview({ host, target, project }, "summary", "unstaged"))
       .then((review) => {
         if (
           !currentFetch ||
@@ -3160,7 +3194,14 @@ export function AppShell(props: AppShellProps) {
               !!host.command &&
               !!host.authority?.()?.capabilities.canManage
             }
-            onCollapseSidebar={props.demo ? undefined : () => sidebarCollapsed.set(true)}
+            onCollapseSidebar={
+              props.demo
+                ? undefined
+                : () => {
+                    overviewOpen.set(false);
+                    sidebarCollapsed.set(true);
+                  }
+            }
             onOpenPlugins={props.demo ? undefined : () => void openNativeSettingsWindow("plugins")}
             canGoBack={props.demo ? undefined : canGoBack}
             canGoForward={props.demo ? undefined : canGoForward}
@@ -3362,6 +3403,7 @@ export function AppShell(props: AppShellProps) {
                     accessibilityLabel={tr("Show sidebar")}
                     tooltip={<Tooltip>{tr("Show sidebar")}</Tooltip>}
                     onPress={() => {
+                      overviewOpen.set(false);
                       sidebarCollapsed.set(false);
                       if (inspectorVisible() && !sidebarFitsWithInspector()) {
                         inspectorOpen.set(false);
@@ -3490,6 +3532,7 @@ export function AppShell(props: AppShellProps) {
                   disabled={!active()}
                   labelStyle={{ color: surfacePalette(colorScheme()).text }}
                   onSelect={() => {
+                    overviewOpen.set(false);
                     preOverlayToken = focusGuard.captureToken();
                     focusGuard.setFirstResponder("find");
                     findOpen.set(true);
@@ -3733,7 +3776,12 @@ export function AppShell(props: AppShellProps) {
               onComposingChange={(composing, owner = "composer") =>
                 focusGuard.setComposing(composing, owner)
               }
-              onFocusAreaChange={(area) => focusGuard.setFirstResponder(area)}
+              onFocusAreaChange={(area) => {
+                focusGuard.setFirstResponder(area);
+                if (area === "composer") {
+                  overviewOpen.set(false);
+                }
+              }}
               onAnchorChange={(anchor) => {
                 if (active() === target) anchors.set(keyOf(target), anchor);
               }}
@@ -3879,12 +3927,13 @@ export function AppShell(props: AppShellProps) {
         {() => props.slots?.surfaces?.(slotProps()) ?? null}
         {props.demo ? <Notices /> : null}
         {() =>
-          !props.demo && threadVisible() && !startupVisible() ? (
+          overviewPillVisible() ? (
             <OverviewFloatingPill
               open={() => overviewPresentation() === "popover"}
               diffSummary={overviewDiffSummary}
               showAttentionDot={showOverviewAttentionDot}
               onToggle={toggleOverview}
+              anchorRef={(node) => overviewAnchorRef.set(node)}
             />
           ) : null
         }
@@ -3892,6 +3941,7 @@ export function AppShell(props: AppShellProps) {
           if (props.demo || overviewPresentation() !== "popover") return null;
           return (
             <OverviewPanel
+              anchor={overviewAnchorRef}
               worktree={overviewWorktree}
               diffSummary={overviewDiffSummary}
               terminalTabCount={() => terminalSummary().tabCount}
@@ -3926,7 +3976,14 @@ export function AppShell(props: AppShellProps) {
                 overviewOpen.set(false);
                 void openNativeTasksView();
               }}
-              onClose={() => dismissOverviewPopover(true)}
+              onClose={() => {
+                if (disposed || focusGuard.isComposing()) return;
+                if (layerStack.top()?.id === overviewLayer.id) {
+                  layerStack.dismissTop("escape-key");
+                } else {
+                  dismissOverviewPopover(true);
+                }
+              }}
               onDismissOverlay={() => dismissOverviewPopover(false)}
             />
           );
@@ -4106,8 +4163,14 @@ export function AppShell(props: AppShellProps) {
                   disabled: () => !canRunPluginSlot(tab),
                 }))}
                 onSelectMode={selectWorkbenchMode}
-                onTogglePin={() => rightPanePinned.set(!rightPanePinned())}
-                onToggleExpand={() => inspectorExpanded.set(!inspectorExpanded())}
+                onTogglePin={() => {
+                  overviewOpen.set(false);
+                  rightPanePinned.set(!rightPanePinned());
+                }}
+                onToggleExpand={() => {
+                  overviewOpen.set(false);
+                  inspectorExpanded.set(!inspectorExpanded());
+                }}
                 onClose={closeWorkbenchWithFocusReturn}
               />
               <View testID="workbench.body" class="flex-1 min-h-0">
@@ -4211,6 +4274,7 @@ export function AppShell(props: AppShellProps) {
                           threadVisible() &&
                           active() === target
                         }
+                        focusRequest={terminalFocusRequest}
                         focusGuard={focusGuard}
                         hostId={owner.hostId}
                         principal={owner.principal}
@@ -4306,7 +4370,12 @@ export function AppShell(props: AppShellProps) {
                         owner={parentOwner}
                         observer={props.sideObserver}
                         close={closeWorkbench}
-                        onFocusAreaChange={(area) => focusGuard.setFirstResponder(area)}
+                        onFocusAreaChange={(area) => {
+                          focusGuard.setFirstResponder(area);
+                          if (area === "side") {
+                            overviewOpen.set(false);
+                          }
+                        }}
                         onComposingChange={(composing) => focusGuard.setComposing(composing, "side")}
                         onCloseFocusReturn={() => {
                           const currentResponder = focusGuard.getFirstResponder();

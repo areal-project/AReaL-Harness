@@ -1,4 +1,4 @@
-import { mount, signal, Storage, Text, View } from "nsh";
+import { cleanup, keymap, mount, signal, Storage, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { AppShell } from "../app-shell/AppShell";
@@ -264,6 +264,12 @@ const terminalChannelFactory = (): TerminalChannelLike => {
           endRead = resolve;
         });
       }
+      if (operation === "processWrite") {
+        const parsed = JSON.parse(raw) as { dataBase64?: string };
+        const decoded = parsed.dataBase64 ? atob(parsed.dataBase64) : "";
+        record(`term.write:${id}:${decoded}`);
+        return JSON.stringify({ accepted: true });
+      }
       if (operation === "processTerminate") {
         record(`term.stop:${id}`);
       }
@@ -306,6 +312,41 @@ let scheduleSubSeq = 0;
 let currentSchedules: ScheduleRecord[] = [];
 const activeScheduleSubs = new Map<string, { viewEpoch: string; streamSeq: number }>();
 const scheduleListeners = new Set<(event: ScheduleEvent) => void>();
+const sessionListeners = new Set<(raw: string) => void>();
+
+host.onSessionEvent = (listener) => {
+  sessionListeners.add(listener);
+  return () => {
+    sessionListeners.delete(listener);
+  };
+};
+
+const emitCompletedTurnOnChrome = () => {
+  reviewVariant = "updated";
+  const payload = JSON.stringify({
+    event: "session.event",
+    subscriptionId: "sub-thread-chrome",
+    projectId: "proj-areal",
+    threadId: "thread-chrome",
+    patch: {
+      turns: [
+        {
+          id: "turn-2",
+          head: { id: "turn-2", status: "completed" },
+          items: [
+            {
+              id: "edit-2",
+              type: "fileChange",
+              status: "completed",
+              text: "Updated AppShell.tsx and address.ts",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  for (const listener of sessionListeners) listener(payload);
+};
 
 const pushScheduleChange = (next: ScheduleRecord[]) => {
   currentSchedules = next;
@@ -457,54 +498,55 @@ host.subscribeShell = async (listener) => {
   });
 };
 
-mount(() => (
+const pushScheduleFail = () => {
+  pushScheduleChange([
+    makeSchedule("sched-live", "Hourly Smoke", {
+      sourceThreadId: "thread-chrome",
+      healthState: "attention",
+    }),
+  ]);
+};
+
+const pushScheduleRecover = () => {
+  pushScheduleChange([
+    makeSchedule("sched-live", "Hourly Smoke", {
+      sourceThreadId: "thread-chrome",
+      healthState: "healthy",
+    }),
+  ]);
+};
+
+const pushScheduleRunning = () => {
+  pushScheduleChange([
+    makeSchedule("sched-live", "Hourly Smoke", {
+      sourceThreadId: "thread-chrome",
+      healthState: "healthy",
+      activeRunStatus: "running",
+    }),
+    makeSchedule("sched-added", "Nightly Audit", {
+      healthState: "attention",
+      paused: true,
+    }),
+  ]);
+};
+
+mount(() => {
+  // Push schedule updates without an outside pointer click (which dismisses the Overview Overlay).
+  cleanup(keymap.bind("mod+shift+1", pushScheduleRunning, { when: "always" }));
+  cleanup(keymap.bind("mod+shift+2", pushScheduleFail, { when: "always" }));
+  return (
   <Window id="main" title="OverviewHubProbe" defaultSize={{ width: 1440, height: 900 }}>
     <View class="flex-row items-center gap-1">
       <Text testID="probe.events" class="text-[1px] text-background">
         {() => events().join(",")}
       </Text>
-      <BaseButton
-        testID="probe.sched.fail"
-        onPress={() => {
-          pushScheduleChange([
-            makeSchedule("sched-live", "Hourly Smoke", {
-              sourceThreadId: "thread-chrome",
-              healthState: "attention",
-            }),
-          ]);
-        }}
-      >
+      <BaseButton testID="probe.sched.fail" onPress={pushScheduleFail}>
         <Text class="text-[1px] text-background">fail</Text>
       </BaseButton>
-      <BaseButton
-        testID="probe.sched.recover"
-        onPress={() => {
-          pushScheduleChange([
-            makeSchedule("sched-live", "Hourly Smoke", {
-              sourceThreadId: "thread-chrome",
-              healthState: "healthy",
-            }),
-          ]);
-        }}
-      >
+      <BaseButton testID="probe.sched.recover" onPress={pushScheduleRecover}>
         <Text class="text-[1px] text-background">recover</Text>
       </BaseButton>
-      <BaseButton
-        testID="probe.sched.running"
-        onPress={() => {
-          pushScheduleChange([
-            makeSchedule("sched-live", "Hourly Smoke", {
-              sourceThreadId: "thread-chrome",
-              healthState: "healthy",
-              activeRunStatus: "running",
-            }),
-            makeSchedule("sched-added", "Nightly Audit", {
-              healthState: "attention",
-              paused: true,
-            }),
-          ]);
-        }}
-      >
+      <BaseButton testID="probe.sched.running" onPress={pushScheduleRunning}>
         <Text class="text-[1px] text-background">running</Text>
       </BaseButton>
       <BaseButton
@@ -514,6 +556,14 @@ mount(() => (
         }}
       >
         <Text class="text-[1px] text-background">review</Text>
+      </BaseButton>
+      <BaseButton
+        testID="probe.turn.complete"
+        onPress={() => {
+          emitCompletedTurnOnChrome();
+        }}
+      >
+        <Text class="text-[1px] text-background">turn-complete</Text>
       </BaseButton>
     </View>
     <AppShell
@@ -527,4 +577,5 @@ mount(() => (
       }}
     />
   </Window>
-));
+  );
+});

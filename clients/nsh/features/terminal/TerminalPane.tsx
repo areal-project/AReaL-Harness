@@ -1,5 +1,5 @@
 import { statusText, tr, uiLocale } from "../../shared/i18n";
-import { Storage, Text, View, cleanup, colorScheme, effect, signal } from "nsh";
+import { Storage, Text, View, cleanup, colorScheme, effect, signal, untracked } from "nsh";
 import { Tab, Tabs, Terminal, type TerminalRef } from "nsh/base";
 import { Icon } from "nsh-icon";
 import { Eraser, Plus, Terminal as TerminalIcon, X } from "nsh-icon-lucide";
@@ -20,6 +20,7 @@ type TerminalProps = {
   threadId: string;
   focusGuard: WindowFocusGuard;
   visible?: () => boolean;
+  focusRequest?: () => number;
   close(): void;
   onStateChange?: (summary: { tabCount: number; runningCount: number }) => void;
   /** 由所属主窗口提供连接，预览不派发请求。 */
@@ -72,6 +73,7 @@ function ScopedTerminalPane(props: TerminalProps) {
   const active = signal(first);
   const closingSlots = new Map<number, ClosingSlot>();
   let wasVisible = Boolean(props.visible?.() ?? true);
+  let lastFocusRequest = untracked(() => props.focusRequest?.() ?? 0);
   effect(() => {
     const currentTabs = tabs();
     let runningCount = 0;
@@ -85,10 +87,14 @@ function ScopedTerminalPane(props: TerminalProps) {
   });
   effect(() => {
     const nowVisible = Boolean(props.visible?.() ?? true);
-    if (nowVisible && !wasVisible) {
+    const req = props.focusRequest?.() ?? 0;
+    const becameVisible = nowVisible && !wasVisible;
+    const requestedFocus = nowVisible && req !== lastFocusRequest;
+    wasVisible = nowVisible;
+    lastFocusRequest = req;
+    if (becameVisible || requestedFocus) {
       focusTerminalTab(active());
     }
-    wasVisible = nowVisible;
   });
   // 各标签独占请求和租约，只串行启动握手。切换标签不会取消前一个在途请求。
   let starts = Promise.resolve();

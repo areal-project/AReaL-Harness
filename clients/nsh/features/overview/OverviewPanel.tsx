@@ -1,4 +1,4 @@
-import { Text, View, colorScheme, signal } from "nsh";
+import { Overlay, Text, View, cleanup, colorScheme, signal, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {
@@ -51,6 +51,7 @@ export type OverviewFloatingPillProps = {
   diffSummary: () => OverviewDiffSummary;
   showAttentionDot: () => boolean;
   onToggle: () => void;
+  anchorRef?: (node: ViewRef | undefined) => void;
 };
 
 /**
@@ -60,8 +61,12 @@ export type OverviewFloatingPillProps = {
  * scheduled findings exist while closed.
  */
 export function OverviewFloatingPill(props: OverviewFloatingPillProps) {
+  cleanup(() => props.anchorRef?.(undefined));
   return (
-    <View class="absolute top-3 right-4 z-20">
+    <View
+      ref={(node) => props.anchorRef?.(node)}
+      class="absolute top-3 right-4 z-20"
+    >
       <BaseButton
         testID="overview.toggle"
         selected={props.open()}
@@ -115,6 +120,7 @@ export function OverviewFloatingPill(props: OverviewFloatingPillProps) {
 export type OverviewPanelProps = {
   /** Render as inline card without a full-canvas click-outside backdrop (e.g. unit probes). */
   inline?: boolean;
+  anchor?: () => ViewRef | undefined;
   worktree: () => OverviewWorktreeChip | null;
   diffSummary: () => OverviewDiffSummary;
   terminalTabCount: () => number;
@@ -515,15 +521,32 @@ export function OverviewPanel(props: OverviewPanelProps) {
     return renderPopoverCard();
   }
 
+  const anchorNode = props.anchor?.();
+  if (anchorNode) {
+    return (
+      <Overlay
+        testID="overview.overlay"
+        anchor={anchorNode}
+        placement="bottom"
+        align="end"
+        offset={8}
+        margin={12}
+        onPressOutside={props.onDismissOverlay}
+        onCancel={props.onClose}
+      >
+        {renderPopoverCard()}
+      </Overlay>
+    );
+  }
+
   return (
-    <View testID="overview.overlay" class="absolute inset-0 z-30">
-      <BaseButton
-        testID="overview.backdrop"
-        accessibilityLabel={t("Close overview")}
-        class="absolute inset-0"
-        onPress={props.onDismissOverlay}
-      />
-      <View class="absolute top-12 right-4">{renderPopoverCard()}</View>
-    </View>
+    <Overlay
+      testID="overview.overlay"
+      class="top-12 right-4"
+      onPressOutside={props.onDismissOverlay}
+      onCancel={props.onClose}
+    >
+      {renderPopoverCard()}
+    </Overlay>
   );
 }

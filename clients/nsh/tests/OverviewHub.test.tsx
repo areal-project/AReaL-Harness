@@ -36,7 +36,7 @@ test("Option A: calm 2-icon main top-right, floating in-conversation Overview po
   await app.keyboard.press("mod+alt+o");
   await app.waitFor("id:overview.popover");
   expect(app.count("id:overview.overlay")).toBe(1);
-  expect(app.count("id:overview.backdrop")).toBe(1);
+  expect(app.count("id:overview.backdrop")).toBe(0);
   const popoverFrame = app.layout("id:overview.popover")!;
   expect(popoverFrame.width).toBe(320);
   expect(popoverFrame.height).toBeLessThan(600);
@@ -106,11 +106,55 @@ test("Option A: calm 2-icon main top-right, floating in-conversation Overview po
   await app.keyboard.press("mod+shift+b");
   await app.waitFor("id:workbench.tabbar", { state: "gone" });
 
-  // Click-outside backdrop dismisses popover cleanly at narrow width too.
+  // Click-outside in the conversation canvas dismisses popover cleanly at narrow width too without swallowing the click.
   await app.setViewport(960, 900);
   await app.press("id:overview.toggle");
   await app.waitFor("id:overview.popover");
-  await app.press("id:overview.backdrop");
+  await app.type("id:composer.input", "ok");
+  await app.waitFor("id:overview.popover", { state: "gone" });
+  expect(app.value("id:composer.input")).toBe("ok");
+});
+
+test("R1 P1-2: clicking sibling Right Workbench Explorer tab or top/side chrome dismisses Overview popover without blocking the next Composer click", async () => {
+  const app = await open("./OverviewHubProbe.tsx", {
+    platform: "macos",
+    width: 1440,
+    height: 900,
+    storage: { scene: "empty" },
+  });
+  await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
+
+  // Open Changes in Right Workbench, then open floating Overview popover.
+  await app.press("id:overview.toggle");
+  await app.waitFor("id:overview.popover");
+  await app.press("id:overview.row.changes");
+  await app.waitFor("id:review.pane");
+  expect(app.accessibility("id:workbench.tab.changes")?.selected).toBe(true);
+
+  await app.press("id:overview.toggle");
+  await app.waitFor("id:overview.popover");
+
+  // Directly click the sibling Explorer tab inside Right Workbench -> Overview MUST dismiss AND Explorer MUST activate!
+  await app.press("id:workbench.tab.files");
+  await app.waitFor("id:overview.popover", { state: "gone" });
+  await app.waitFor("id:files.pane");
+  expect(app.accessibility("id:workbench.tab.files")?.selected).toBe(true);
+
+  // Next Composer interaction must NOT be blocked by any lingering backdrop.
+  await app.type("id:composer.input", "after-tab-click");
+  expect(app.value("id:composer.input")).toBe("after-tab-click");
+
+  // Clicking Pin inside Right Workbench while Overview is open also dismisses Overview and toggles Pin.
+  await app.press("id:overview.toggle");
+  await app.waitFor("id:overview.popover");
+  await app.press("id:workbench.action.pin");
+  await app.waitFor("id:overview.popover", { state: "gone" });
+  expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(true);
+
+  // Clicking the active Sidebar thread while Overview is open dismisses Overview cleanly too.
+  await app.press("id:overview.toggle");
+  await app.waitFor("id:overview.popover");
+  await app.press("id:sidebar.thread/proj-areal/thread-chrome");
   await app.waitFor("id:overview.popover", { state: "gone" });
 });
 
@@ -231,14 +275,38 @@ test("Right Workbench keep-alive TerminalPane survives tab switches and Workbenc
   await app.keyboard.press("mod+j");
   await app.waitFor("id:workbench.tabbar");
   await app.waitFor("id:terminal.pane");
+  await app.waitFor("id:terminal.statusDot");
   expect(app.accessibility("id:workbench.tab.terminal")?.selected).toBe(true);
   const startCountAfterReopen = firstText(app, "id:probe.events")
     .split(",")
     .filter((entry) => entry.startsWith("term.start:")).length;
   expect(startCountAfterReopen).toBe(1);
 
-  // Toggle closed via ⌘J, then switch thread -> hidden PTY cleans up cleanly and does NOT start on new thread!
+  // R1 P1-1: Pin dock, move focus to Composer, then press ⌘J -> dock stays open & pinned, Terminal receives focus, still 1 PTY start!
+  await app.press("id:workbench.action.pin");
+  expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(true);
+  await app.type("id:composer.input", "draft");
+  expect(app.value("id:composer.input")).toBe("draft");
+
   await app.keyboard.press("mod+j");
+  expect(app.count("id:workbench.tabbar")).toBe(1);
+  expect(app.count("id:terminal.pane")).toBe(1);
+  expect(app.accessibility("id:workbench.tab.terminal")?.selected).toBe(true);
+  expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(true);
+  expect(
+    firstText(app, "id:probe.events")
+      .split(",")
+      .filter((entry) => entry.startsWith("term.start:")).length,
+  ).toBe(1);
+  expect(firstText(app, "id:probe.events").includes("term.stop:1")).toBe(false);
+
+  // Verify keyboard focus actually returned to Terminal (not Composer): pressing 'x' writes to PTY 1 and leaves Composer untouched.
+  await app.keyboard.press("x");
+  await app.waitUntil(() => firstText(app, "id:probe.events").includes("term.write:1:x"));
+  expect(app.value("id:composer.input")).toBe("draft");
+
+  // Collapse Right Workbench cleanly via ⌘⇧B, then switch thread -> hidden PTY cleans up cleanly and does NOT start on new thread!
+  await app.keyboard.press("mod+shift+b");
   await app.waitFor("id:workbench.tabbar", { state: "gone" });
   await app.press("id:sidebar.thread/proj-areal/thread-review");
   await app.waitUntil(() => !flattenLayout(app.layoutTree()).some((node) => node.testID === "terminal.pane"));
@@ -291,20 +359,20 @@ test("P1-1: live schedules.subscribe updates closed-state attention dot without 
   expect(app.count("id:overview.schedule.sched-live.status.enabled")).toBe(1);
 
   // While Overview popover remains open (no close/reopen!), pushed transitions update rows & statuses live.
-  await app.press("id:probe.sched.running");
+  await app.keyboard.press("mod+shift+1");
   await app.waitFor("id:overview.schedule.sched-live.status.running");
   await app.waitFor("id:overview.schedule.sched-added");
   expect(firstText(app, "id:overview.schedules.count")).toBe("2");
   expect(app.count("id:overview.schedule.sched-added.status.attention")).toBe(1);
 
-  await app.press("id:probe.sched.fail");
+  await app.keyboard.press("mod+shift+2");
   await app.waitFor("id:overview.schedule.sched-live.status.attention");
   expect(app.count("id:overview.schedule.sched-added")).toBe(0);
   expect(firstText(app, "id:overview.schedules.count")).toBe("1");
   expect(app.count("id:overview.popover")).toBe(1);
 });
 
-test("P1-2: overview pill & row.changes render live +42 / -9 workspace diff badge, preserve/update across Changes open/close, and clear on clean target switch", async () => {
+test("R1 P1-3: closed Overview pill shows initial +42 / -9 workspace delta and refreshes to +55 / -12 on turn completion while both Overview and Changes remain closed", async () => {
   const app = await open("./OverviewHubProbe.tsx", {
     platform: "macos",
     width: 1440,
@@ -313,46 +381,38 @@ test("P1-2: overview pill & row.changes render live +42 / -9 workspace diff badg
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
 
-  // Open Overview popover on initial active conversation -> renders +42 / -9 badge on both pill and Changes row!
-  await app.press("id:overview.toggle");
-  await app.waitFor("id:overview.popover");
-  await app.waitFor("id:overview.row.changes.stats");
-  expect(firstText(app, "id:overview.row.changes.stats")).toContain("+42");
-  expect(firstText(app, "id:overview.row.changes.stats")).toContain("-9");
+  // Both Overview popover and Right Workbench Changes are closed -> closed pill MUST still display initial +42 / -9!
+  expect(app.count("id:overview.popover")).toBe(0);
+  expect(app.count("id:workbench.tabbar")).toBe(0);
+  expect(app.count("id:review.pane")).toBe(0);
   await app.waitFor("id:overview.toggle.diff");
   expect(firstText(app, "id:overview.toggle.diff")).toContain("+42");
   expect(firstText(app, "id:overview.toggle.diff")).toContain("-9");
 
-  // Open Changes -> close Changes -> pill preserves +42 / -9 badge!
-  await app.press("id:overview.row.changes");
-  await app.waitFor("id:review.pane");
-  await app.press("id:workbench.close");
-  await app.waitFor("id:workbench.tabbar", { state: "gone" });
-  expect(firstText(app, "id:overview.toggle.diff")).toContain("+42");
-  expect(firstText(app, "id:overview.toggle.diff")).toContain("-9");
-
-  // Open Changes, update workspace diff & refresh inside ReviewPane -> closing Changes reflects updated +55 / -12!
-  await app.press("id:overview.toggle");
-  await app.waitFor("id:overview.popover");
-  await app.press("id:overview.row.changes");
-  await app.waitFor("id:review.pane");
-  await app.press("id:probe.review.update");
-  await app.press("id:review.refresh");
-  await app.press("id:workbench.close");
+  // Simulate an edit/turn completion updating workspace diff to +55 / -12 while BOTH panels remain closed!
+  await app.press("id:probe.turn.complete");
+  expect(app.count("id:overview.popover")).toBe(0);
+  expect(app.count("id:workbench.tabbar")).toBe(0);
   await app.waitUntil(() => firstText(app, "id:overview.toggle.diff").includes("+55"));
   expect(firstText(app, "id:overview.toggle.diff")).toContain("-12");
 
-  // Switch to clean target thread -> badge clears cleanly without stale stats from previous conversation!
+  // Opening Overview now shows the matching +55 / -12 stats on row.changes too.
+  await app.press("id:overview.toggle");
+  await app.waitFor("id:overview.popover");
+  await app.waitFor("id:overview.row.changes.stats");
+  expect(firstText(app, "id:overview.row.changes.stats")).toContain("+55");
+  expect(firstText(app, "id:overview.row.changes.stats")).toContain("-12");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:overview.popover", { state: "gone" });
+
+  // Switch to clean target thread while both panels remain closed -> badge clears cleanly without stale stats!
   await app.press("id:sidebar.thread/proj-areal/thread-review");
   await app.waitFor("id:overview.toggle.diff", { state: "gone" });
-  await app.press("id:overview.toggle");
-  await app.waitFor("id:overview.popover");
-  expect(app.count("id:overview.row.changes.stats")).toBe(0);
+  expect(app.count("id:overview.popover")).toBe(0);
 
-  // Switch back to dirty thread -> re-opening Overview restores live badge cleanly.
+  // Switch back to dirty thread while both panels remain closed -> closed pill restores +55 / -12 BEFORE opening Overview!
   await app.press("id:sidebar.thread/proj-areal/thread-chrome");
-  await app.press("id:overview.toggle");
-  await app.waitFor("id:overview.popover");
-  await app.waitUntil(() => firstText(app, "id:overview.row.changes.stats").includes("+55"));
-  expect(firstText(app, "id:overview.row.changes.stats")).toContain("-12");
+  await app.waitUntil(() => firstText(app, "id:overview.toggle.diff").includes("+55"));
+  expect(firstText(app, "id:overview.toggle.diff")).toContain("-12");
+  expect(app.count("id:overview.popover")).toBe(0);
 });
