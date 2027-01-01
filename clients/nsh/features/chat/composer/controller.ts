@@ -2,12 +2,11 @@ import { allocate } from "../../worktree/model";
 import { recordUnknownReviewSubmission, reconcileReviewSubmission, reviewContextParts,
   type ReviewBatch } from "../../diff/reviewComments";
 import {
-  composerReceipt, continuedTurnId, creationMissing, isConfirmedDefiniteRejection, recoverableSendId, recoveredOutcome,
+  SubmissionLocks, modelChange, composerReceipt, continuedTurnId, creationMissing, isConfirmedDefiniteRejection, recoverableSendId, recoveredOutcome,
 } from "../../../../client-ts/src/composer-session/index.ts";
 import { Storage } from "nsh";
 import type {
   RemoteCommandResult,
-  RemoteSessionControlParams,
   RemoteConfiguration,
   WorkbenchExecutionCoreModelParameters,
   RemoteSessionSendParams,
@@ -15,10 +14,10 @@ import type {
 import type { ChatTurn } from "../advancedProjection";
 import type { ContextUsageResponse } from "../../../../client-ts/src/usage";
 import type {
+  ComposerControl as Control,
   ShellHostAdapter,
   OpenSessionResult,
   Permission,
-  Model,
   Attachment,
   ThreadPersistenceStore,
 } from "../types";
@@ -37,7 +36,6 @@ import {
 } from "./catalog";
 
 type Owner = OpenSessionResult["identity"];
-type Control = RemoteSessionControlParams;
 export type Config = RemoteConfiguration & {
   revision: number;
   parameters?: WorkbenchExecutionCoreModelParameters;
@@ -53,6 +51,7 @@ type Pending = {
   commandId: string;
   method: "session.control" | "session.send" | "session.create" | "desktop.command";
   threadId?: string;
+  targetQueueItemId?: string;
   operation?: Control["operation"];
   revision?: number;
   draftRevision?: number;
@@ -69,7 +68,7 @@ export type SubmissionEvent =
     };
 
 // 键不含连接或订阅，切回同一授权主体的同一线程时仍须先核对原命令。
-const locks = new Map<string, Pending>();
+const locks = new SubmissionLocks<Pending>();
 const submissionListeners = new Map<string, Set<(event: SubmissionEvent) => void>>();
 
 type SidePending = {
@@ -124,7 +123,7 @@ export function messageReceipt(result: RemoteCommandResult) {
 }
 
 function settle(key: string, p: Pending, r: RemoteCommandResult) {
-  if (locks.get(key) !== p) return;
+  if (!locks.current(key, p)) return;
   const result = composerReceipt(p, r);
   if (!result) return;
   if (p.firstMessage && result === "accepted") {
@@ -133,7 +132,7 @@ function settle(key: string, p: Pending, r: RemoteCommandResult) {
   }
   if (p.review) reconcileReviewSubmission(p.review.key, p.commandId, result === "accepted");
   if (result === "rejected") {
-    locks.delete(key);
+    locks.release(key, p);
     notifyKey(key);
     const errObj = ownProp(r, "error");
     const errCode = isPlainObject(errObj) && typeof ownProp(errObj, "code") === "string"
@@ -141,7 +140,7 @@ function settle(key: string, p: Pending, r: RemoteCommandResult) {
       : "Rejected";
     throw Object.assign(Error(errCode), { submissionUnknown: false, commandId: p.commandId, rpcError: true });
   }
-  locks.delete(key);
+  locks.release(key, p);
   notifyKey(key, {
     kind: "accepted",
     method: p.method,
@@ -152,15 +151,21 @@ function settle(key: string, p: Pending, r: RemoteCommandResult) {
 }
 export class Submissions {
   static busy(key: string) {
-    return locks.has(key) || sideLocks.has(key) || compactLocks.has(key);
+    return Boolean(locks.send(key)) || sideLocks.has(key) || compactLocks.has(key);
   }
   constructor(
     private host: ShellHostAdapter,
     private project: Project,
     readonly key: string,
   ) {}
-  get pending() {
-    const p = locks.get(this.key);
+  get queuePending() { return locks.queue(this.key).map(p => ({ ...p })); }
+  get pending(): Pending | undefined { return this.sendPending ?? this.queuePending[0]; }
+  reconcileQueue(threadId: string, queue: Queue) {
+    if (scopeKey(this.host, this.project, threadId) !== this.key) return;
+    if (locks.reconcile(this.key, queue)) notifyKey(this.key);
+  }
+  get sendPending() {
+    const p = locks.send(this.key);
     return p && { ...p };
   }
   /** 订阅共享待决锁状态与确认结算广播（旧实例在途请求结束/超时时实时通知重挂载后的新视图）。 */
@@ -185,15 +190,14 @@ export class Submissions {
   ) {
     if (scopeKey(this.host, this.project, input.threadId) !== this.key)
       throw Error("Authority changed");
-    if (locks.has(this.key)) throw Error("Submission pending");
     const p = {
       ...input,
       projectId: this.project.projectId,
       commandId: crypto.randomUUID(),
       sending: true,
     };
+    locks.acquire(this.key, p);
     if (p.review) recordUnknownReviewSubmission(p.review.key, p.commandId, p.review.comments);
-    locks.set(this.key, p);
     notifyKey(this.key);
     try {
       const r = await send(p.commandId);
@@ -201,11 +205,11 @@ export class Submissions {
       if (!confirmed) throw Error("UNKNOWN");
       return confirmed;
     } catch (error) {
-      if (locks.get(this.key) === p && (isConfirmedDefiniteRejection(error, p.commandId) ||
+      if (locks.current(this.key, p) && (isConfirmedDefiniteRejection(error, p.commandId) ||
           (p.method === "desktop.command" && error instanceof Error && "commandId" in error &&
            error.commandId === p.commandId && "submissionUnknown" in error && error.submissionUnknown === false))) {
         if (p.review) reconcileReviewSubmission(p.review.key, p.commandId, false);
-        locks.delete(this.key);
+        locks.release(this.key, p);
       }
       throw error;
     } finally {
@@ -214,15 +218,15 @@ export class Submissions {
     }
   }
   dismissCreation(commandId: string) {
-    const p = locks.get(this.key);
+    const p = locks.send(this.key);
     if (!p || p.method !== "session.create" || p.worktree || p.sending ||
         p.commandId !== commandId || scopeKey(this.host, this.project) !== this.key) return false;
-    locks.delete(this.key);
+    locks.release(this.key, p);
     notifyKey(this.key);
     return true;
   }
   async check(onMissing?: (commandId: string) => void) {
-    const p = locks.get(this.key);
+    const p = locks.send(this.key) ?? locks.queue(this.key).find(entry => !entry.sending);
     if (!p) return;
     const commandId = recoverableSendId(p);
     if (!commandId) return;
@@ -252,7 +256,7 @@ export class Submissions {
       this.project.projectId,
       commandId,
     )) as RemoteCommandResult;
-    if (locks.get(this.key) !== p || scopeKey(this.host, this.project, p.threadId) !== this.key ||
+    if (!locks.current(this.key, p) || scopeKey(this.host, this.project, p.threadId) !== this.key ||
         connection !== this.host.connectionIdentity?.()?.connectionId) return;
     if (p.method === "session.create" && !p.worktree && creationMissing(r, commandId, p.connectionId, connection)) {
       onMissing?.(commandId);
@@ -364,7 +368,7 @@ export class Composer {
       });
   }
   async check() {
-    const pending = this.submissions.pending;
+    const pending = this.submissions.sendPending;
     const receipt = await this.submissions.check();
     if (receipt) await this.clear(pending?.draftRevision);
     return receipt;
@@ -420,6 +424,7 @@ export class Composer {
           method: "session.control",
           threadId: this.owner.threadId,
           operation: params.operation,
+          targetQueueItemId: "queueItemId" in params.values ? params.values.queueItemId : undefined,
           outboxId,
           review,
           revision: params.expectedRevision,
@@ -468,36 +473,8 @@ export class Composer {
       (tier === "fast" && !row.fast)
     )
       throw Error("Unsupported model choice");
-    const model: Model = { providerId: row.providerId, modelId: row.modelId };
-    if (!tier && effort !== "default")
-      return this.configure(config.revision, {
-        model,
-        ...(effort && { parameters: { reasoningEffort: effort } }),
-      });
-    this.requireLive();
-    if (this.submissions.pending) throw Error("Submission pending");
-    const same =
-      config.model?.providerId === model.providerId && config.model.modelId === model.modelId;
-    const parameters = {
-      ...(same ? config.parameters : {}),
-      ...(effort && { reasoningEffort: effort }),
-      ...(tier && { serviceTier: tier }),
-    };
-    await this.host.composerConfigure!(
-      this.owner,
-      { expectedRevision: config.revision, model, parameters },
-      this.alias,
-    );
-    const after = await this.inspect();
-    if (
-      after.configuration.revision !== config.revision + 1 ||
-      after.configuration.model?.modelId !== model.modelId ||
-      after.configuration.model?.providerId !== model.providerId ||
-      (tier && after.configuration.parameters?.serviceTier !== tier) ||
-      (effort && effort !== "default" && after.configuration.parameters?.reasoningEffort !== effort)
-    )
-      throw Error("Configuration unconfirmed");
-    return after.configuration;
+    if (!this.host.composerControl) throw Error("Configuration unconfirmed");
+    return this.configure(config.revision, modelChange(row, effort, tier));
   }
   plan(config: Config, enabled: boolean) {
     if (config.profile?.readOnly || (config.options?.readOnly && !isPlan(config)))

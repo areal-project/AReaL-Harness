@@ -82,7 +82,7 @@ import { FirstMessageBubble } from "./DraftComposerView";
 import { sentPreview } from "./composer/draft";
 import { ThreadOutbox, threadOutbox } from "./composer/outgoing";
 import { messageReceipt } from "./composer/controller";
-import { previewMatches } from "../../../client-ts/src/composer-session/index.ts";
+import { composerActions, configurationRevision, pendingMessage, previewMatches } from "../../../client-ts/src/composer-session/index.ts";
 import { promptText, type Selection, type TranscriptAnchor } from "./advancedProjection";
 import { ForkErrorNotice, ForkUnknownNotice } from "./ForkActionAndInheritedHeader";
 import { ModelTrajectoryInspector } from "./ModelTrajectoryInspector";
@@ -414,6 +414,7 @@ export function ChatFeature(props: ChatFeatureProps) {
   const catalogState = signal<CatalogLoadState>({ kind: "idle" });
   const inspectedConfig = signal<Config | null>(null);
   const usageState = signal<UsageViewState>({ kind: "idle" });
+  const queuePending = signal<Composer["submissions"]["queuePending"]>([]);
   const submissionPending = signal<Composer["submissions"]["pending"]>(undefined);
   const sidePending = signal<Composer["pendingSide"]>(undefined);
   const compactPending = signal<Composer["pendingCompact"]>(undefined);
@@ -575,10 +576,20 @@ export function ChatFeature(props: ChatFeatureProps) {
     return true;
   };
   const syncSubmissionPending = () => {
-    submissionPending.set(stageAComposer?.submissions.pending);
+    submissionPending.set(stageAComposer?.submissions.sendPending);
+    queuePending.set(stageAComposer?.submissions.queuePending ?? []);
     sidePending.set(stageAComposer?.pendingSide);
     compactPending.set(stageAComposer?.pendingCompact);
   };
+
+  // A snapshot can win the race with the failed RPC, or arrive after remount.
+  effect(() => {
+    const live = snapshot();
+    if (queuePending().some(p => !p.sending) && live.freshness === "fresh" && live.desktop?.queue &&
+        shellHost?.authority?.() && stageAComposer && shellHost.composerLive?.(stageAComposer.owner)) {
+      stageAComposer.submissions.reconcileQueue(live.threadId, live.desktop.queue);
+    }
+  });
 
   const refreshCatalog = async () => {
     const owner = boundOwner;
@@ -1443,7 +1454,7 @@ export function ChatFeature(props: ChatFeatureProps) {
 
   const handleCheckSubmission = () => {
     const ctrl = stageAComposer;
-    const pendingBefore = ctrl?.submissions.pending;
+    const pendingBefore = ctrl?.submissions.sendPending ?? ctrl?.submissions.queuePending.find(p => !p.sending);
     if (!ctrl || !pendingBefore || checkingSubmission() || pendingBefore.sending) return;
     const pendingRev = pendingBefore.draftRevision;
     checkingSubmission.set(true);
@@ -1464,7 +1475,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         }
       })
       .catch((e) => {
-        if (pendingBefore.outboxId && !ctrl.submissions.pending)
+        if (pendingBefore.outboxId && !ctrl.submissions.sendPending)
           outgoing?.reject(pendingBefore.outboxId, String(e));
         if (!disposed) error.set(e instanceof Error ? e.message : String(e));
       })
@@ -1572,11 +1583,15 @@ export function ChatFeature(props: ChatFeatureProps) {
       }
       const result = await owner.model(cfg, row, effort, tier);
       if (disposed || stageAComposer !== owner) return;
-      if (result && "revision" in result) {
-        applyInspectedConfig(owner, result);
-      } else {
-        void refreshInspect();
+      const revision = configurationRevision(result);
+      if (revision !== undefined && revision > cfg.revision) {
+        const same = cfg.model?.providerId === row.providerId && cfg.model.modelId === row.modelId;
+        applyInspectedConfig(owner, {
+          ...cfg, revision, model: { providerId: row.providerId, modelId: row.modelId },
+          parameters: { ...(same && cfg.parameters), ...(effort && { reasoningEffort: effort }), ...(tier && { serviceTier: tier }) },
+        });
       }
+      await refreshInspect();
     };
     void select()
       .catch((e) => {
@@ -1720,19 +1735,19 @@ export function ChatFeature(props: ChatFeatureProps) {
     const ctrl = stageAComposer;
     const queue = snapshot().desktop?.queue;
     if (!ctrl || !queue || configuring() || submissionPending()) return false;
-    configuring.set(true);
     error.set("");
     try {
       await ctrl.edit(queue, edit, currentCatalog()?.features?.idleQueueSteer === true);
       return true;
     } catch (e) {
-      if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+      // An uncertain mutation already has an action-specific notice. Keep unrelated errors visible.
+      const pending = ctrl.submissions.queuePending.some(p => !p.sending && (
+        "id" in edit ? p.targetQueueItemId === edit.id :
+        edit.kind === "reorder" ? p.operation === "queueReorder" :
+        p.operation === (edit.kind === "pause" ? "queuePause" : "queueResume")
+      ));
+      if (!disposed && !pending && !ctrl.submissions.sendPending) error.set(e instanceof Error ? e.message : String(e));
       return false;
-    } finally {
-      if (!disposed) {
-        configuring.set(false);
-        syncSubmissionPending();
-      }
     }
   };
 
@@ -1927,7 +1942,7 @@ export function ChatFeature(props: ChatFeatureProps) {
       }
       if (!disposed) outgoing.project(snapshot());
     } catch (cause) {
-      const pending = current.submissions.pending;
+      const pending = current.submissions.sendPending;
       const unknown = pending?.outboxId === row.id ? pending.commandId :
         workflow.bridge.pendingUnknownCount ? ledgerId : undefined;
       outgoing.reject(row.id, cause instanceof Error ? cause.message : String(cause), unknown);
@@ -3156,13 +3171,13 @@ export function ChatFeature(props: ChatFeatureProps) {
 
         {/* 跨重挂载 Stage A UNKNOWN 提交锁（仅查原 commandId，严禁重发） */}
         {() => {
-          const pending = submissionPending();
+          const pending = submissionPending() ?? queuePending().find(p => !p.sending);
           if (!pending || pipelineActive() || (pending.method === "desktop.command" && pending.sending)) return null;
           return (
             <Alert variant="warning" icon="triangle-alert" testID="composer.submissionLock">
               <AlertTitle>{tr("Previous action status unconfirmed")}</AlertTitle>
               <AlertDescription>
-                {tr("Command {0}{1} is awaiting confirmation. Sending is locked until verified.", pending.method, pending.operation ? ` (${pending.operation})` : "")}
+                {tr(pendingMessage(pending))}
               </AlertDescription>
               <AlertAction>
                 <Button
@@ -3310,9 +3325,11 @@ export function ChatFeature(props: ChatFeatureProps) {
             model: pickerModel(),
             effort: pickerEffort(),
             tier: effectiveConfig()?.parameters?.serviceTier === "fast" ? "fast" : "default",
-            pending: Boolean(configuring() || submissionPending()),
+            pending: Boolean(runningTurn() || configuring() || submissionPending()),
           })}
-          onSelect={handleModelSelect}
+          onSelect={(row, effort, tier) => {
+            if (!runningTurn()) handleModelSelect(row, effort, tier);
+          }}
           onClose={() => openOverlay.set("none")}
         />
 
@@ -3454,6 +3471,8 @@ export function ChatFeature(props: ChatFeatureProps) {
             queue={() => snapshot().desktop?.queue}
             runningTurnId={() => runningTurn()?.id}
             disabled={() => Boolean(configuring() || submissionPending() || !composerReady())}
+            rowLocked={id => queuePending().some(p => p.targetQueueItemId === id)}
+            orderLocked={() => queuePending().some(p => p.operation === "queueReorder")}
             onEdit={handleQueueEdit}
           />
 
@@ -3676,6 +3695,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                     />
 
                     <ComposerEffortTrigger
+                      running={() => Boolean(runningTurn())}
                       cold={local}
                       catalog={displayCatalog}
                       selectedModel={() =>
@@ -3751,11 +3771,12 @@ export function ChatFeature(props: ChatFeatureProps) {
                       attachments().length > 0 ||
                       pastedBlocks().length > 0,
                   );
+                  const { showStop, showSend } = composerActions(Boolean(canStop()), hasDraft, Boolean(resume));
                   const sendVisuallyMuted = sendDisabled || (!hasDraft && !resume);
                   return (
                     <View class="flex-row items-center justify-end gap-1.5">
                       {/* 停止按钮仅在运行态挂载，空闲态不预留空位以免圆环与发送键之间出现 40pt 断层。 */}
-                      {canStop() ? (
+                      {showStop ? (
                         <BaseButton
                           testID="composer.interrupt"
                           accessibilityLabel={tr("Stop response")}
@@ -3777,7 +3798,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                         </BaseButton>
                       ) : null}
 
-                      <BaseButton
+                      {showSend ? <BaseButton
                         testID={resume ? "composer.continue" : "composer.send"}
                         accessibilityLabel={
                           resume ? tr("Continue") : turn
@@ -3803,7 +3824,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                           size={16}
                           class={iconClassFor(scheme, sendVisuallyMuted ? "muted" : "inverted")}
                         />
-                      </BaseButton>
+                      </BaseButton> : null}
                     </View>
                   );
                 }}

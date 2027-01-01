@@ -1,5 +1,5 @@
-import { tr } from "../../shared/i18n";
-import { Text, View, colorScheme, signal } from "nsh";
+import { statusText, tr } from "../../shared/i18n";
+import { Scroll, Text, View, colorScheme, signal } from "nsh";
 import { Icon } from "nsh-icon";
 import {
   ArrowDown,
@@ -14,7 +14,7 @@ import { Badge, Button, Card, CardContent, Input, Tooltip } from "nsh-longbridge
 import { iconClassFor } from "../../ui-kit/design";
 import { elevationLadder, hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import type { Edit, Queue } from "./composer/controller";
-import type { OutgoingDraft } from "../../../client-ts/src/composer-session/index.ts";
+import { projectUnifiedQueue, type OutgoingDraft } from "../../../client-ts/src/composer-session/index.ts";
 import {
   canInlineEditQueueItem,
   queueItemHasAttachments,
@@ -32,6 +32,8 @@ export function ComposerQueueBar(props: {
   queue: () => Queue | undefined;
   runningTurnId: () => string | undefined;
   disabled?: () => boolean;
+  rowLocked?: (id: string) => boolean;
+  orderLocked?: () => boolean;
   /** `#424` 融合模式：直接内嵌于 `composer.card` 顶部并由 0.5pt 细线分隔，避免双外框堆叠。 */
   fused?: boolean;
   onEdit: (edit: Edit) => Promise<boolean> | void;
@@ -57,21 +59,16 @@ export function ComposerQueueBar(props: {
 
   return () => {
     const q = props.queue();
-    const local = props.localRows?.() ?? [];
-    if (!q?.items.some(item => item.status === "pending")) {
-      if (!local.length) return null;
-      return <View testID="composer.queueBar" class="px-3 py-2 border-b border-border">
-        <LocalRows rows={local} onRetry={props.onRetry} onRemove={props.onRemove} />
-      </View>;
-    }
-    const pending = q.items.filter(item => item.status === "pending");
+    const rows = projectUnifiedQueue(q?.items ?? [], props.localRows?.() ?? []);
+    if (!rows.length) return null;
+    const pending = rows.flatMap(row => row.source === "server" ? [row.item] : []);
     const scheme = colorScheme();
     const palette = surfacePalette(scheme);
     const ladder = elevationLadder(scheme);
     const line = hairlineTokens(scheme);
     const turnId = props.runningTurnId();
-    const locked = Boolean(props.disabled?.());
-    const reorderDisabled = locked || q.complete === false || pending.length < 2;
+    const disabled = Boolean(props.disabled?.());
+    const reorderDisabled = disabled || props.orderLocked?.() || q?.complete === false || pending.length < 2;
     const currentEditing = editingId();
 
     const fused = Boolean(props.fused);
@@ -79,9 +76,40 @@ export function ComposerQueueBar(props: {
       <View
         class={fused ? "px-2.5 py-1.5 gap-0.5" : "p-1.5 gap-1"}
       >
-          <LocalRows rows={local} onRetry={props.onRetry} onRemove={props.onRemove} />
+        {rows.length > 3 ? <Text class="text-xs text-muted-foreground">{tr("Queued ({0})", rows.length)}</Text> : null}
+        <Scroll class="max-h-[180px]">
           <View class={fused ? "gap-0" : "gap-1"}>
-            {pending.map((item, idx) => {
+            {rows.map((entry, idx) => {
+              const number = fused ? (
+                <Text class="w-4 text-center text-[11px] text-muted-foreground shrink-0">{String(idx + 1)}</Text>
+              ) : <Badge variant="outline">{String(idx + 1)}</Badge>;
+              if (entry.source === "local") {
+                const row = entry.item;
+                const failed = row.status === "failed";
+                return (
+                  <View testID={"composer.local." + row.status} class="flex-row items-center gap-2 min-h-[26px] px-1.5 py-0.5">
+                    {number}
+                    <View class="flex-1 min-w-0">
+                      <Text class="truncate text-xs text-foreground">{row.text || tr("Attachment")}</Text>
+                      {failed && row.reason ? <Text class="text-xs text-muted-foreground">{statusText(row.reason)}</Text> : null}
+                    </View>
+                    {failed || row.status === "unknown" ? (
+                      <Badge variant="warning">{failed ? tr("Failed") : tr("Submission status unconfirmed")}</Badge>
+                    ) : row.status !== "queued" ? <Text class="text-xs text-muted-foreground">{tr("Syncing…")}</Text> : null}
+                    {failed ? (
+                      <View class="flex-row gap-1">
+                        <Button variant="ghost" size="xs" onPress={() => props.onRetry?.(row.id)}>{tr("Retry")}</Button>
+                        <Button variant="ghost" size="xs" onPress={() => props.onRemove?.(row.id)}>{tr("Remove")}</Button>
+                      </View>
+                    ) : row.creationCommandId && row.status === "waiting" && props.onRemove ? (
+                      <Button testID="composer.local.discard" variant="ghost" size="xs"
+                        onPress={() => props.onRemove?.(row.id)}>{tr("Remove")}</Button>
+                    ) : null}
+                  </View>
+                );
+              }
+              const item = entry.item;
+              const locked = disabled || Boolean(props.rowLocked?.(item.id));
               const preview = queueItemPreviewText(item);
               const editable = canInlineEditQueueItem(item);
               const isEditing = currentEditing === item.id;
@@ -161,15 +189,7 @@ export function ComposerQueueBar(props: {
               ) : (
                 <View class="flex-row items-center justify-between gap-2 min-h-[26px]">
                   <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                    {fused ? (
-                      <Text class="w-4 text-center text-[11px] text-muted-foreground shrink-0">
-                        {String(idx + 1)}
-                      </Text>
-                    ) : (
-                      <Badge variant="outline">
-                        {String(idx + 1)}
-                      </Badge>
-                    )}
+                    {number}
                     <Text class="flex-1 min-w-0 text-xs text-foreground truncate">
                       {preview}
                     </Text>
@@ -199,7 +219,7 @@ export function ComposerQueueBar(props: {
                       iconOnly
                       testID={`composer.queue.up.${item.id}`}
                       accessibilityLabel={tr("Move up")}
-                      disabled={reorderDisabled || idx === 0}
+                      disabled={locked || reorderDisabled || idx === 0}
                       onPress={() => swapWith(idx - 1)}
                     >
                       <Icon icon={ArrowUp} size={12} class={iconClassFor(scheme, "muted")} />
@@ -210,7 +230,7 @@ export function ComposerQueueBar(props: {
                       iconOnly
                       testID={`composer.queue.down.${item.id}`}
                       accessibilityLabel={tr("Move down")}
-                      disabled={reorderDisabled || idx === pending.length - 1}
+                      disabled={locked || reorderDisabled || idx === pending.length - 1}
                       onPress={() => swapWith(idx + 1)}
                     >
                       <Icon
@@ -235,7 +255,7 @@ export function ComposerQueueBar(props: {
                         </Tooltip>
                       }
                       disabled={locked || !editable}
-                      onPress={() => startEdit(item.id, queueItemEditText(item), q.revision)}
+                      onPress={() => startEdit(item.id, queueItemEditText(item), q!.revision)}
                     >
                       <Icon icon={Pencil} size={12} class={iconClassFor(scheme, "muted")} />
                     </Button>
@@ -313,6 +333,7 @@ export function ComposerQueueBar(props: {
               );
             })}
           </View>
+        </Scroll>
       </View>
     );
 
@@ -345,40 +366,4 @@ export function ComposerQueueBar(props: {
       </Card>
     );
   };
-}
-
-function LocalRows(props: {
-  rows: readonly OutgoingDraft[];
-  onRetry?: (id: string) => void;
-  onRemove?: (id: string) => void;
-}) {
-  if (!props.rows.length) return null;
-  const labels = {
-    failed: tr("Failed"), unknown: tr("Submission status unconfirmed"),
-    queued: tr("Queued"), waiting: tr("Waiting"), active: tr("Sending…"),
-  };
-  return (
-    <View testID="composer.localRows" class="gap-1">
-      {props.rows.map(row => (
-        <View testID={"composer.local." + row.status} class="flex-row items-center gap-2 px-2 py-1 rounded-sm bg-muted">
-          <Badge variant={row.status === "failed" ? "warning" : "outline"}>{labels[row.status]}</Badge>
-          <View class="flex-1">
-            <Text class="truncate text-xs text-foreground">{row.text || tr("Attachment")}</Text>
-            {row.status === "failed" && row.reason ? (
-              <Text class="text-xs text-muted-foreground">{row.reason}</Text>
-            ) : null}
-          </View>
-          {row.creationCommandId && row.status === "waiting" && props.onRemove ? (
-            <Button testID="composer.local.discard" variant="ghost" size="xs"
-              onPress={() => props.onRemove?.(row.id)}>{tr("Remove")}</Button>
-          ) : row.status === "failed" ? (
-            <View class="flex-row gap-1">
-              <Button variant="ghost" size="xs" onPress={() => props.onRetry?.(row.id)}>{tr("Retry")}</Button>
-              <Button variant="ghost" size="xs" onPress={() => props.onRemove?.(row.id)}>{tr("Remove")}</Button>
-            </View>
-          ) : null}
-        </View>
-      ))}
-    </View>
-  );
 }

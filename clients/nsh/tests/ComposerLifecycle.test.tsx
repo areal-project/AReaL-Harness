@@ -22,13 +22,16 @@ test("context reads on first snapshot and turn completion without opening the me
 test("new model revision supersedes an outstanding context read and closes lost effort capability", async () => {
   const app = await probe();
   await app.waitFor("id:composer.effortMenu");
+  expect(app.enabled("id:composer.effortMenu")).toBe(false);
+  await app.press("id:finish");
+  await app.waitUntil(() => app.enabled("id:composer.effortMenu"));
   await app.press("id:hold");
   await app.press("id:composer.effortMenu");
   await app.waitFor("id:composer.effortPopover");
   await app.keyboard.press("mod+1");
   await app.waitUntil(() => app.count("id:composer.effortPopover") === 0);
   expect(app.texts()).toContain("opens:1");
-  expect(app.texts()).toContain("reads:2");
+  expect(app.texts()).toContain("reads:3");
   expect(app.accessibility(meter)?.name.includes("42%")).toBe(false);
   await app.press("id:unlimited");
   await app.press("id:restore");
@@ -36,17 +39,20 @@ test("new model revision supersedes an outstanding context read and closes lost 
   await app.press("id:release");
   expect(app.count("id:composer.effortPopover")).toBe(0);
   expect(app.accessibility(meter)?.name).toContain("∞");
-  expect(app.texts()).toContain("reads:3");
+  expect(app.texts()).toContain("reads:4");
 });
 
 test("a Fast usage refresh between pointer down and up preserves the context press", async () => {
   const app = await probe();
   await app.waitFor("id:composer.effortMenu");
+  expect(app.enabled("id:composer.effortMenu")).toBe(false);
+  await app.press("id:finish");
+  await app.waitUntil(() => app.enabled("id:composer.effortMenu"));
   await app.press("id:hold");
   await app.press("id:composer.effortMenu");
   await app.press("id:composer.fastSwitch");
   await app.waitUntil(() => app.accessibility("id:composer.fastSwitch")?.selected === true);
-  expect(app.texts()).toContain("reads:2");
+  expect(app.texts()).toContain("reads:3");
   expect(app.accessibility(meter)?.name).toContain("…");
   // 用键盘放行回执，避免第二次指针操作干扰正在按下的用量按钮。
   await app.dragAndHold(meter, { x: 0, y: 0 });
@@ -55,7 +61,7 @@ test("a Fast usage refresh between pointer down and up preserves the context pre
   await app.drop();
   await app.waitFor(panel);
   expect(app.count("id:composer.effortPopover")).toBe(0);
-  expect(app.texts()).toContain("reads:3");
+  expect(app.texts()).toContain("reads:4");
   await app.waitFor("id:composer.context.ready");
 });
 
@@ -156,9 +162,12 @@ test("Escape during an unprojected send stops only its accepted turn", async () 
   await app.type("id:composer.input", "first");
   await app.keyboard.press("enter");
   await app.waitFor("sends-1");
+  expect(app.texts()).toContain("Working…");
   await app.keyboard.press("escape");
   await app.press("id:release.first");
   await app.waitFor("text:stop:turn-sent-1");
+  expect(app.count("id:composer.send")).toBe(0);
+  await app.type("id:composer.input", "next");
   expect(app.accessibility("id:composer.send")?.disabled).toBe(true);
 });
 
@@ -241,17 +250,20 @@ test("lost Stop unlocks Stop and Send only after a new connection confirms notFo
 test("transient Context changed error recovers automatically on next snapshot without manual retry", async () => {
   const app = await probe();
   await app.waitFor("id:composer.effortMenu");
+  expect(app.enabled("id:composer.effortMenu")).toBe(false);
+  await app.press("id:finish");
+  await app.waitUntil(() => app.enabled("id:composer.effortMenu"));
   expect(app.accessibility(meter)?.name).toContain("42%");
   // Trigger a revision change whose usage read fails once with "Context changed"
   await app.press("id:failOnce");
   await app.press("id:composer.effortMenu");
   await app.press("id:composer.fastSwitch");
   await app.waitUntil(() => app.accessibility("id:composer.fastSwitch")?.selected === true);
-  await app.waitUntil(() => app.texts().includes("reads:2"));
+  await app.waitUntil(() => app.texts().includes("reads:3"));
   // Wait for error state (no 42%)
   await app.waitUntil(() => !app.accessibility(meter)?.name.includes("42%"));
-  // Next snapshot arrives (turn finishes) — must auto-retry without clicking Retry or opening meter
+  // Next snapshot arrives — must auto-retry without clicking Retry or opening meter
   await app.press("id:finish");
-  await app.waitUntil(() => app.texts().includes("reads:3"));
+  await app.waitUntil(() => app.texts().includes("reads:4"));
   await app.waitUntil(() => app.accessibility(meter)?.name.includes("42%") === true);
 });

@@ -150,6 +150,7 @@ export function ComposerModelTrigger(props: {
 
 /** 独立推理强度触发器（位于模型按钮右侧，严格服从当前模型 `efforts` 能力位）。 */
 export function ComposerEffortTrigger(props: {
+  running?: () => boolean;
   cold?: () => boolean;
   catalog: () => Catalog | null;
   selectedModel: () => Model | undefined;
@@ -172,9 +173,9 @@ export function ComposerEffortTrigger(props: {
         const palette = surfacePalette(scheme);
         const opt = findActiveModelOption(props.catalog(), props.selectedModel());
         const effort = props.selectedEffort() ?? "default";
-        const hasEfforts = Boolean(opt?.available);
+        const hasEfforts = Boolean(opt?.available && (opt.efforts.length > 0 || opt.fast));
         const isPending = Boolean(props.pending?.());
-        const isDisabled = Boolean(props.disabled?.()) || (!hasEfforts && !props.cold?.());
+        const isDisabled = props.running?.() || Boolean(props.disabled?.()) || (!hasEfforts && !props.cold?.());
         const fast = props.selectedTier() === "fast" && opt?.available && opt.fast;
         const label = fast ? `Fast · ${effortLabel(effort)}` : effortLabel(effort);
         return (
@@ -183,6 +184,7 @@ export function ComposerEffortTrigger(props: {
             size="xs"
             style={{ height: 28 }}
             testID="composer.effortMenu"
+            tooltip={props.running?.() ? <Tooltip>{tr("Wait for the turn to finish before changing reasoning effort.")}</Tooltip> : undefined}
             disabled={isDisabled || isPending}
             accessibilityLabel={tr("Reasoning effort · {0}", label)}
             onPress={props.onToggle}

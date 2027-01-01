@@ -165,3 +165,19 @@ test("real clients/nsh source tree passes check-nsh-ui-copy with zero violations
   assert.ok(files.length > 20, `Expected >20 scanned files, got ${files.length}`);
   assert.deepEqual(findings, []);
 });
+
+test("Host identifiers are forbidden in translated strings, alerts and text, including JSX expressions", () => {
+  for (const word of ["session.control", "methodNotFound", "desktop.command", "TARGET_CHANGED", "CAPABILITY_UNAVAILABLE", "queueRemove"]) {
+    const file = "features/chat/Example.tsx";
+    for (const source of [
+      'tr("Failed: ' + word + '")',
+      'const x = <AlertDescription>' + word + '</AlertDescription>',
+      'const x = <Text>{ok ? "Done" : "' + word + '"}</Text>',
+      'const x = <AlertDescription>{`' + word + ' ${reason}`}</AlertDescription>',
+    ]) {
+      const findings = scanUiCopySource(file, source);
+      assert.deepEqual(findings.map(f => f.ruleId), ["host-wire-jargon"], source);
+    }
+    assert.deepEqual(scanUiCopySource(file, 'rpc("' + word + '"); const x = <Text testID="' + word + '">{error.code === "' + word + '" ? "Retry" : "Done"}</Text>'), []);
+  }
+});

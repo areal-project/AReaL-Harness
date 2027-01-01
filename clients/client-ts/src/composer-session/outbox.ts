@@ -230,3 +230,25 @@ export class CreationOutbox {
     return rows.map(row => ({ ...row, status: "waiting" as const, context: { revision } }));
   }
 }
+
+/** Host order is authoritative. A receipt can arrive before or after its queue snapshot. */
+export function projectUnifiedQueue<S extends { id: string; status: string }, L extends OutgoingDraft>(
+  serverPending: readonly S[], localOutbox: readonly L[],
+) {
+  const seen = new Set<string>();
+  const pending = serverPending.filter(item => {
+    if (item.status !== "pending" || seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
+  const local = localOutbox.filter(row => {
+    if (!row.queueItemId) return true;
+    if (seen.has(row.queueItemId)) return false;
+    seen.add(row.queueItemId);
+    return true;
+  });
+  return [
+    ...pending.map(item => ({ source: "server" as const, item })),
+    ...local.map(item => ({ source: "local" as const, item })),
+  ];
+}

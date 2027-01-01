@@ -80,6 +80,7 @@ export type ScheduleListPaneProps = {
   locale: SettingsLocale;
   connected: boolean;
   catalogSupported: boolean;
+  upgradeShown?: boolean;
   loading: boolean;
   loaded: boolean;
   readOnly: boolean;
@@ -379,7 +380,7 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
 
           return (
             <View class={props.split ? "flex-col gap-2 px-3 pb-6" : "flex-col gap-3 px-8 pb-8"}>
-              {props.readOnly ? (
+              {props.readOnly && !props.upgradeShown ? (
                 <View
                   testID="tasks.readonly.notice"
                   class="rounded-lg border border-border bg-surface px-3.5 py-2.5"
@@ -388,7 +389,7 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
                 </View>
               ) : null}
 
-              {props.connected && !props.catalogSupported ? (
+              {props.connected && !props.catalogSupported && !props.upgradeShown ? (
                 <Text testID="tasks.unsupported" class="text-[13px] text-muted-foreground py-2">
                   {c.backendUpdateRequired}
                 </Text>

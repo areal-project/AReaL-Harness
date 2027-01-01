@@ -14,7 +14,7 @@ const hooks = registerHooks({
   resolve(name, context, next) {
     if (name === "areal-nsh-native" || name === "websocket" || name === "nsh") {
       const source =
-        "export class SessionBridge { static confirmNativeParent() { return true; } static releaseNativeParent() {} static async localSettings() { throw Error(this.failure); } } export const Storage = {}, connect = undefined, signal = value => Object.assign(() => value, { set: next => { value = next; } })";
+        "export class SessionBridge { static confirmNativeParent() { return true; } static releaseNativeParent() {} static async localSettings() { throw Error(this.failure); } } export const Storage = { getItem: async () => null }, connect = undefined, signal = value => Object.assign(() => value, { set: next => { value = next; } })";
       return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(source) };
     }
     return next(name.startsWith(".") && !name.endsWith(".ts") ? name + ".ts" : name, context);
@@ -31,6 +31,7 @@ const { Session, reconcile } = await import("../features/terminal/session");
 const { localizedStatus } = await import("../shared/i18n");
 const { SessionBridge } = await import("areal-nsh-native");
 const { DraftComposer } = await import("../features/chat/composer/draft");
+const { Composer } = await import("../features/chat/composer/controller");
 const { createSchedulesStore } = await import("../features/tasks/schedulesStore");
 const { resolveNativeTaskRunJump } = await import("../features/tasks/tasksController");
 hooks.deregister();
@@ -1563,4 +1564,71 @@ test("persisted sessions allow target-scoped review.read without requiring a liv
     }),
     /Operation unavailable/,
   );
+});
+
+test("a newer packaged Host is advisory only on a restartable desktop", async t => {
+  for (const [extra, available] of [[{}, true], [{ shutdownBlocked: true }, false],
+    [{ ownerKind: "managed_service" }, false], [{ ownerKind: "external_desktop_owner" }, false]]) {
+    const { host } = await transport(t, { ...desktopTicket, executableDigest: "old", packagedDigest: "new", ...extra }, {
+      lifecycle: { async observeHostStop() { return "globalStopPending"; } },
+    });
+    const state = host.domainTransport.getConnectionState();
+    assert.equal(state.hostDigestMismatch, true);
+    assert.equal(state.hostUpdateAvailable, available);
+    assert.equal(host.authority().capabilities.hostUpdateAvailable, available);
+    if (available) assert.equal(host.authority().capabilities.canSend, true);
+  }
+});
+
+test("Automations honors explicit domains and maps older domainsV1 list and watch errors to upgrade guidance", async t => {
+  for (const advertised of [undefined, ["worktrees"], ["schedules"]]) {
+    const requests = [];
+    const { host } = await transport(t, { ...desktopTicket, nativeParent: "parent" }, undefined, {
+      ...hello, negotiatedCapabilities: [...hello.negotiatedCapabilities, "domainsV1"], negotiatedDomains: advertised,
+    }, frame => {
+      if (frame.method.startsWith("domain.schedules.")) {
+        requests.push(frame.method);
+        return { code: "methodNotFound" };
+      }
+    });
+    assert.deepEqual(host.domainTransport.getConnectionState().negotiatedDomains, advertised);
+    const store = createSchedulesStore({ host, initialSelectedTaskId: "task", getProjects: () => [], getNativeProject: () => undefined });
+    t.after(() => store.dispose());
+    store.start();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(store.needsUpgrade(), true);
+    assert.equal(store.loading(), false);
+    assert.equal(store.detailLoading(), false);
+    assert.doesNotMatch(store.failure(), /methodNotFound/);
+    await store.refresh();
+    assert.match(store.failure(), /Update.*Host/);
+    assert.deepEqual(requests, advertised?.includes("schedules") === false ? [] : ["domain.schedules.hostWatch", "domain.schedules.hostOverview"]);
+  }
+});
+
+test("standalone model, effort reset and tier changes serialize as revision-bound session controls", async t => {
+  const { host, frames } = await transport(t, desktopTicket, undefined, hello, undefined, undefined, frame => {
+    if (frame.method === "shell.subscribe") return { ...connection, subscriptionId: "shell", snapshot: { projects: [context] } };
+    if (frame.method !== "session.control") return;
+    const { threadId, operation, expectedRevision } = frame.params;
+    return {
+      commandId: frame.commandId, method: frame.method, target: { threadId, operation, expectedRevision },
+      admissionState: "accepted", submissionUnknown: false, configRevision: expectedRevision + 1,
+    };
+  });
+  const { identity } = await host.openThread(context.projectId, "thread");
+  const composer = new Composer(host, identity);
+  const model = { providerId: "provider", modelId: "m" };
+  const option = { ...model, label: "M", available: true, efforts: ["high"], fast: true };
+  let revision = 3;
+  const selections = [undefined, { reasoningEffort: "high" }, { reasoningEffort: "default", serviceTier: "fast" }, { serviceTier: "default" }];
+  for (const parameters of selections) {
+    const result = await composer.model({ revision }, option, parameters?.reasoningEffort, parameters?.serviceTier);
+    assert.equal(result.configRevision, revision + 1);
+    revision = result.configRevision;
+  }
+  assert.deepEqual(frames.map(({ method, params }) => ({ method, params })), selections.map((parameters, i) => ({
+    method: "session.control",
+    params: { operation: "configure", threadId: "thread", expectedRevision: 3 + i, values: { model, ...(parameters && { parameters }) } },
+  })));
 });

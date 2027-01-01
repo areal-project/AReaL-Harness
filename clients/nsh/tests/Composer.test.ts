@@ -1351,7 +1351,8 @@ for (const removeUploading of [false, true]) {
 }
 
 test("Project read and model errors do not leak transport terminology", () => {
-  for (const raw of ["Host write failed", "Catalog changed", "Permission unavailable"]) {
+  for (const raw of ["Host write failed", "Catalog changed", "Permission unavailable",
+    "session.control", "desktop.command", "methodNotFound", "queueRemove", "TARGET_CHANGED", "CAPABILITY_UNAVAILABLE"]) {
     expect(localizedStatus(raw, "zh-CN") === raw).toBe(false);
     expect(localizedStatus(raw, "en") === raw).toBe(false);
   }
@@ -1726,4 +1727,40 @@ test("accepted Stop survives a pre-dispatch disconnect until the created thread 
   expect(turns).toEqual(["original"]);
   draft.completeHandoff();
   draft.dispose();
+});
+
+test("unconfirmed queue rows survive remount independently and never hold sends or configuration", async () => {
+  const writes: string[] = [];
+  const identity = { ...owner, threadId: "scope-split" };
+  const host = adapter({
+    composerControl: async (_: unknown, commandId: string, params: { operation: string; expectedRevision: number; values: object }) => {
+      writes.push(params.operation);
+      if (params.operation !== "configure") throw Error("UNKNOWN");
+      expect(params.values).toEqual({ model: { providerId: "p", modelId: "m" }, parameters: { reasoningEffort: "default", serviceTier: "fast" } });
+      return { commandId, method: "session.control", target: { threadId: identity.threadId, operation: params.operation, expectedRevision: 3 },
+        admissionState: "accepted", submissionUnknown: false, receipt: { configRevision: 4 } };
+    },
+    composerSend: async (_: unknown, commandId: string) => {
+      writes.push("send");
+      return { commandId, method: "session.send", target: { threadId: identity.threadId, expectedConfigRevision: 4 },
+        admissionState: "accepted", submissionUnknown: false, turnId: "new-turn" };
+    },
+  });
+  const first = new Composer(host, identity);
+  await fails(() => first.edit(queue, { kind: "delete", id: "a" }), "UNKNOWN");
+  const second = new Composer(host, { ...identity, subscriptionId: "new" });
+  await fails(() => second.edit(queue, { kind: "edit", id: "a", text: "again" }), "pending");
+  await fails(() => second.edit(queue, { kind: "edit", id: "b", text: "second" }), "UNKNOWN");
+  expect(second.submissions.sendPending).toBe(undefined);
+  await second.model({ revision: 3 }, { providerId: "p", modelId: "m", label: "M", available: true, efforts: [], fast: true }, "default", "fast");
+  await second.send(4, { text: "next", draftRevision: 1 });
+  expect(writes).toEqual(["queueRemove", "queueUpdate", "configure", "send"]);
+  for (const stale of [{ revision: 2 }, { revision: 4, complete: false }]) {
+    second.submissions.reconcileQueue(identity.threadId, { ...queue, ...stale, items: [] });
+    expect(first.submissions.queuePending.length).toBe(2);
+  }
+  second.submissions.reconcileQueue(identity.threadId, { ...queue, revision: 4, items: queue.items.slice(1) });
+  expect(first.submissions.queuePending.map(p => p.targetQueueItemId)).toEqual(["b"]);
+  second.submissions.reconcileQueue(identity.threadId, { ...queue, revision: 5, items: [] });
+  expect(first.submissions.pending).toBe(undefined);
 });

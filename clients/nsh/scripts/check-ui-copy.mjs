@@ -27,6 +27,11 @@ const repoRoot = resolve(nshRoot, "../..");
  */
 export const FORBIDDEN_UI_COPY_PATTERNS = Object.freeze([
   {
+    id: "host-wire-jargon",
+    pattern: /\b(?:session\.control|methodNotFound|desktop\.command|TARGET_CHANGED|CAPABILITY_UNAVAILABLE|queueRemove)\b/,
+    reason: "Describe the action or recovery step in user language, without Host method names or error codes.",
+  },
+  {
     id: "internal-codename-nsh",
     pattern: /\bNSH\b/,
     reason: "Internal codename 'NSH' must not appear in user-facing UI copy; use 'AReaL' or neutral copy.",
@@ -711,11 +716,16 @@ const TS_UTILITY_TYPE_NAMES = new Set([
     return false;
   }
 
+  const jsxTags = [];
   function recordMatches(token, text) {
     if (!text || !text.trim()) return;
     const { line, column, lineIdx } = offsetToLineCol(lineStarts, token.start);
     if (hasAllowPromptMarker(source, lineStarts, lineIdx)) return;
     for (const rule of patterns) {
+      // Protocol constants also occur in dispatch tables, outside user-facing text.
+      if (rule.id === "host-wire-jargon" && !i18nFile && token.kind !== "jsx_text" &&
+          !jsxTags.some(name => name === "Text" || name === "AlertDescription") &&
+          !callStack.some(c => c.kind === "tr" || c.kind === "createFeatureI18n")) continue;
       if (
         diagnosticFile &&
         (rule.id === "internal-protocol-sqlite" ||
@@ -743,6 +753,8 @@ const TS_UTILITY_TYPE_NAMES = new Set([
     const tok = tokens[idx];
     const prev = tokens[idx - 1];
     const next = tokens[idx + 1];
+    if (tok.kind === "jsx_open_start") jsxTags.push(next?.text);
+    if (tok.kind === "jsx_close" || tok.kind === "jsx_self_close") jsxTags.pop();
 
     // Track `type Foo = ...;` and `interface Foo { ... }` declarations
     if (
@@ -819,6 +831,8 @@ const TS_UTILITY_TYPE_NAMES = new Set([
           kind = "debugLog";
         } else if (prev.text === "debugLog" || prev.text === "traceLog") {
           kind = "debugLog";
+        } else if (prev.text === "tr") {
+          kind = "tr";
         } else if (prev.text === "createFeatureI18n") {
           kind = "createFeatureI18n";
         } else if (prev.text === "require" || prev.text === "import") {

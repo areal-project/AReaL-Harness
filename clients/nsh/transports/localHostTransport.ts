@@ -10,6 +10,7 @@ import { hostRpcError, isPlainRecord, localSettingsError, preDispatchError, sett
 export { hostRpcError, isNotDispatchedError, preDispatchError, type PreDispatchRejectionError } from "../shared/hostRpcError";
 import {
   LoopbackWsTransport,
+  type DomainConnectionState,
   type DomainTransport,
   type DomainWireContext,
   type LoopbackDomainActiveSession,
@@ -143,7 +144,21 @@ export type LocalTicket = {
   principal: string;
 };
 
-// 判断是否需要升级只取决于聊天写入和回执能力。包摘要仅供诊断，可选功能在相应入口说明。
+type HostMetadata = { negotiatedDomains?: string[]; hostDigestMismatch?: boolean; hostUpdateAvailable?: boolean };
+
+// LoopbackWsTransport freezes a fixed set of fields. Scope optional hello data to this connection.
+class LocalDomainTransport extends LoopbackWsTransport {
+  metadata?: HostMetadata;
+  override getConnectionState(): DomainConnectionState & HostMetadata {
+    const state = super.getConnectionState();
+    return state.phase === "connected" ? Object.freeze({ ...state, ...this.metadata }) : state;
+  }
+  override onConnectionStateChange(listener: (state: DomainConnectionState & HostMetadata) => void) {
+    return super.onConnectionStateChange(() => listener(this.getConnectionState()));
+  }
+}
+
+// A digest mismatch is advisory. Only missing chat writes require an upgrade to send.
 export function chatWriteCapabilities(
   ticket: Pick<LocalTicket, "principal" | "shutdownBlocked">,
   submit: boolean,
@@ -223,7 +238,7 @@ export function createOrdinaryHostWsAdapter(
     requireNativeParent?: boolean;
   },
 ): ShellHostAdapter & SettingsTransport & {
-  domainTransport: LoopbackWsTransport;
+  domainTransport: LocalDomainTransport;
   readFrozenReceipt(projectId: string, commandId: string): Promise<unknown>;
 } {
   const lifecycle = options?.lifecycle ?? SessionBridge;
@@ -382,7 +397,7 @@ export function createOrdinaryHostWsAdapter(
   const selectSession = switchGeneration();
   let swarm: SwarmTransport | undefined;
   let shell: ShellFrame | undefined;
-  const domainTransport = new LoopbackWsTransport({
+  const domainTransport = new LocalDomainTransport({
     ensureConnected: async () => (await ready()).domainSession,
   });
   function receipt(
@@ -807,6 +822,7 @@ export function createOrdinaryHostWsAdapter(
         connectionId: string;
         methods: string[];
         negotiatedCapabilities: string[];
+        negotiatedDomains?: string[];
         writeMethods?: string[];
         scopedSettingsCapabilities?: { pages: string[]; writableOps: string[] };
       }>("hello", {
@@ -856,6 +872,10 @@ export function createOrdinaryHostWsAdapter(
       const missing = unavailableFeatures(local, hello.writeMethods ?? [], manage);
       const localDesktop = ticket.principal === "local-desktop";
       const hostOwner = ticket.ownerKind;
+      const hostDigestMismatch = Boolean(ticket.packagedDigest && ticket.executableDigest &&
+        ticket.packagedDigest !== ticket.executableDigest);
+      const hostUpdateAvailable = hostDigestMismatch && localDesktop && !blocked &&
+        (hostOwner === "standalone_or_nsh_owned" || hostOwner === undefined);
       const { canSend, canCreate, hostRestartRequired: incompatible } = chatWriteCapabilities(ticket, submit, permitted);
       const guidance = hostOwner === "external_desktop_owner"
         ? "Desktop app owns this Host. Restart it from that app when idle. AReaL will reconnect automatically."
@@ -950,6 +970,8 @@ export function createOrdinaryHostWsAdapter(
           canRestartHostWhenIdle: localDesktop && ticket.restartAvailable === true &&
             hostOwner === "standalone_or_nsh_owned" && !blocked,
           hostRestartRequired: incompatible,
+          hostDigestMismatch,
+          hostUpdateAvailable,
           // 聊天可以正常连接时，缺失的管理接口只影响管理页面。限域连接仍按授权解释。
           managementRestartRequired,
           scopedSettingsCapabilities,
@@ -1038,6 +1060,12 @@ export function createOrdinaryHostWsAdapter(
         },
         resolveServiceGeneration: (projectId, explicit) =>
           resolveServiceGeneration(projectId, explicit),
+      };
+      domainTransport.metadata = {
+        hostDigestMismatch, hostUpdateAvailable,
+        ...(Array.isArray(hello.negotiatedDomains) && {
+          negotiatedDomains: hello.negotiatedDomains.filter(name => typeof name === "string"),
+        }),
       };
       domainTransport.notifyConnected(domainSession);
       return {
@@ -2116,26 +2144,6 @@ export function createOrdinaryHostWsAdapter(
     },
     composerControl: (identity, commandId, params) =>
       scoped(true, "session.control", { ...params, commandId }, identity),
-    async composerConfigure(identity, selection, alias) {
-      const active = current && await current;
-      if (!active || closed || socket !== active.ws || live !== identity ||
-          !active.permitted("desktop.command") || !active.scopes.includes("manage"))
-        throw preDispatchError("Session changed");
-      // 桌面 configure 不回显请求号，只在 submit_shared 完成后返回快照。调用方还须复读配置。
-      const raw = await active.rpc<unknown>("desktop.command", {
-        sourceId: alias?.sourceId,
-        command: "configure",
-        request: {
-          projectId: alias?.projectId ?? identity.projectId,
-          threadId: identity.threadId,
-          requestId: crypto.randomUUID(),
-          ...selection,
-        },
-      });
-      if (live !== identity || closed || socket !== active.ws || !isPlainRecord(raw) ||
-          !Array.isArray(raw.projects) || !isPlainRecord(raw.library))
-        throw Error("Configuration unconfirmed");
-    },
     async composerModels(projectId, serviceGeneration) {
       const active = current && await current;
       if (!active || closed || socket !== active.ws || !active.permitted("project.models"))

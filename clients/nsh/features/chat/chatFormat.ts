@@ -1,8 +1,9 @@
+export { hasTurnActivityData } from "../../../client-ts/src/composer-session/index.ts";
 import { tr } from "../../shared/i18n";
 import { signal } from "nsh";
 import type { BadgeVariant } from "nsh-longbridge";
 import type { ExecutionGroup, ToolEvent } from "./projection";
-import type { ChangedFile, Preview, TimelineItem, TimelineTurn } from "./types";
+import type { ChangedFile, Preview, TimelineItem } from "./types";
 
 /** 按稳定业务键隔离的细粒度响应式存储，防止 List 单元格复用串态或整表重绘。 */
 export class KeyedStore<T> {
@@ -412,17 +413,6 @@ export function findToolAtSearchOffset(
 ): ToolEvent | undefined {
   const { segments } = executionGroupSearchLayout(group);
   return segments.find((seg) => startUtf16 >= seg.startUtf16 && startUtf16 < seg.endUtf16)?.tool;
-}
-
-export function hasTurnActivityData(turn: TimelineTurn): boolean {
-  return (
-    turn.status === "inProgress" ||
-    Boolean(turn.modelRetry) ||
-    Boolean(turn.usage) ||
-    turn.durationMs !== undefined ||
-    Boolean(turn.interruption) ||
-    Boolean(turn.trace?.activities?.length)
-  );
 }
 
 export function formatToolResultText(tool: ToolEvent): string {

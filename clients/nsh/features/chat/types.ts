@@ -18,8 +18,16 @@ import type {
   WorkbenchManagedExecutionsResult,
   WorkbenchExecutionCoreModelParameters,
 } from "../../../client-ts/generated/host-protocol";
-import type { Catalog, Project } from "./composer/catalog";
+import type { Catalog, Project, Effort } from "./composer/catalog";
 import type { Queue } from "./composer/controller";
+
+// Newer Hosts accept explicit resets and tier-only updates on the existing configure operation.
+type Configure = Extract<RemoteSessionControlParams, { operation: "configure" }>;
+export type ComposerControl = Exclude<RemoteSessionControlParams, Configure> | (Omit<Configure, "values"> & {
+  values: Omit<Configure["values"], "parameters"> & {
+    parameters?: { reasoningEffort?: Effort | "default"; serviceTier?: "default" | "fast" };
+  };
+});
 
 /**
  * `features/chat` 的公共领域契约：
@@ -48,6 +56,8 @@ export type SessionCapabilities = {
   hostOwner?: "external_desktop_owner" | "managed_service" | "standalone_or_nsh_owned";
   canRestartHostWhenIdle?: boolean;
   hostRestartRequired?: boolean;
+  hostDigestMismatch?: boolean;
+  hostUpdateAvailable?: boolean;
   managementRestartRequired?: boolean;
   scopedSettingsCapabilities?: { pages: readonly string[]; writableOps: readonly string[] };
   writeMethods?: readonly string[];
@@ -500,7 +510,7 @@ export type ShellHostAdapter = ChatHostAdapter & Partial<TrajectoryReads> & {
   composerControl?(
     identity: OpenSessionResult["identity"],
     commandId: string,
-    params: RemoteSessionControlParams,
+    params: ComposerControl,
   ): Promise<RemoteCommandResult>;
   composerConfigure?(
     identity: OpenSessionResult["identity"],

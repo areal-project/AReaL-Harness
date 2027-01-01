@@ -32,6 +32,8 @@ export type SchedulesCopy = {
   noMatches: string;
   readingCatalog: string;
   reading: string;
+  upgradeHost: string;
+  restartHost: string;
   disconnectedCatalog: string;
   backendUpdateRequired: string;
   readOnlyNotice: string;
@@ -174,6 +176,8 @@ const ZH_COPY: SchedulesCopy = {
   noMatches: "没有符合筛选条件的定时任务。",
   readingCatalog: "正在读取任务…",
   reading: "正在读取…",
+  upgradeHost: "当前后台服务版本较旧，请更新后使用自动化任务。",
+  restartHost: "空闲时重启后台服务",
   disconnectedCatalog: "连接后台后可更新任务。",
   backendUpdateRequired: "当前连接不支持定时任务。请在桌面应用中管理。",
   readOnlyNotice: "当前会话为只读权限，任务变更已禁用。",
@@ -334,6 +338,8 @@ const EN_COPY: SchedulesCopy = {
   noMatches: "No scheduled tasks match the filters.",
   readingCatalog: "Reading tasks…",
   reading: "Reading…",
+  upgradeHost: "This Host is too old for Automations. Update the Host to continue.",
+  restartHost: "Restart Host when idle",
   disconnectedCatalog: "Connect to the backend to update tasks.",
   backendUpdateRequired: "Scheduled tasks are unavailable on this connection. Manage them in the desktop app.",
   readOnlyNotice: "This session is read-only. Task mutations are disabled.",

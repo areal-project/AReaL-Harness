@@ -198,7 +198,7 @@ export function ScheduleInspectorPane(props: ScheduleInspectorPaneProps) {
                     testID="tasks.inspector.title"
                     class="text-[15px] font-semibold text-foreground truncate"
                   >
-                    {task ? displayTaskTitle(task) : copy.reading}
+                    {task ? displayTaskTitle(task) : props.loading === true ? copy.reading : copy.unavailable}
                   </Text>
                   {subtitleParts.length > 0 ? (
                     <Text
@@ -319,7 +319,7 @@ export function ScheduleInspectorPane(props: ScheduleInspectorPaneProps) {
                 />
 
                 {!task ? (
-                  <Text class="text-[13px] text-muted-foreground">{copy.reading}</Text>
+                  <Text class="text-[13px] text-muted-foreground">{props.loading === true ? copy.reading : copy.unavailable}</Text>
                 ) : (
                   <>
                     {task.latestFinding || task.completionSummary ? (

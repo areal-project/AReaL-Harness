@@ -1,3 +1,4 @@
+import { showsWorking } from "../../../client-ts/src/composer-session/index.ts";
 import { interruptionLabel, statusText, tr } from "../../shared/i18n";
 import { Scroll, Text, View, colorScheme } from "nsh";
 import { Icon } from "nsh-icon";
@@ -40,7 +41,7 @@ export function TurnActivityLine(props: TurnActivityLineProps) {
         const failureExpanded = Boolean(props.expandedFailures.get(props.rowKey));
 
         const hasLiveRow = Boolean(
-          activity?.status === "inProgress" || activity?.liveCompaction || activity?.retry,
+          showsWorking(activity?.status) || activity?.liveCompaction || activity?.retry,
         );
         const hasMetaBadges = Boolean(
           (activity?.compactions.length ?? 0) > 0 || activity?.interruption,
