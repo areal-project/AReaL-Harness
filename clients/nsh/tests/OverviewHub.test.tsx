@@ -48,15 +48,16 @@ test("Option A: calm 2-icon main top-right, floating in-conversation Overview po
   expect(app.count("id:overview.section.schedules")).toBe(0);
   expect(app.count("id:overview.section.background")).toBe(0);
 
-  // Launching Changes from Overview opens Right Workbench on Changes tab and dismisses popover.
+  // Launching Changes from Overview opens Right Workbench on Changes tab, dismisses popover, and hides floating Overview pill.
   await app.press("id:overview.row.changes");
   await app.waitFor("id:workbench.tabbar");
   await app.waitFor("id:review.pane");
   expect(app.count("id:overview.popover")).toBe(0);
+  expect(app.count("id:overview.toggle")).toBe(0);
 
-  // While Right Workbench is open, pressing overview.toggle opens floating popover with ZERO layout shift!
+  // While Right Workbench is open, ⌘⌥O still opens floating popover via anchor fallback with ZERO layout shift!
   const chatWidthWithWorkbench = app.layout("id:chat.list")!.width;
-  await app.press("id:overview.toggle");
+  await app.keyboard.press("mod+alt+o");
   await app.waitFor("id:overview.popover");
   expect(app.layout("id:overview.popover")!.width).toBe(320);
   expect(app.layout("id:chat.list")!.width).toBe(chatWidthWithWorkbench);
@@ -65,26 +66,28 @@ test("Option A: calm 2-icon main top-right, floating in-conversation Overview po
   await app.keyboard.press("escape");
   await app.waitFor("id:overview.popover", { state: "gone" });
   expect(app.count("id:workbench.tabbar")).toBe(1);
+  expect(app.count("id:overview.toggle")).toBe(0);
 
-  // Opening popover again and launching Explorer auto-dismisses popover and switches Workbench to Explorer.
-  await app.press("id:overview.toggle");
+  // Opening popover via ⌘⌥O and launching Explorer auto-dismisses popover and switches Workbench to Explorer.
+  await app.keyboard.press("mod+alt+o");
   await app.waitFor("id:overview.popover");
   await app.press("id:overview.row.files");
   await app.waitFor("id:overview.popover", { state: "gone" });
   await app.waitFor("id:files.pane");
 
-  // Opening popover again and launching Browser mounts BrowserSlot once and opens Browser tab.
-  await app.press("id:overview.toggle");
+  // Opening popover via ⌘⌥O and launching Browser mounts BrowserSlot once and opens Browser tab.
+  await app.keyboard.press("mod+alt+o");
   await app.waitFor("id:overview.popover");
   await app.press("id:overview.row.browser");
   await app.waitFor("id:overview.popover", { state: "gone" });
   await app.waitFor("id:browser.pane");
   await app.waitUntil(() => firstText(app, "id:probe.events").includes("browser.mount"));
 
-  // Closing Right Workbench keeps Overview closed (never steals width with a docked column).
+  // Closing Right Workbench keeps Overview closed and restores the floating Overview pill immediately.
   await app.press("id:workbench.close");
   await app.waitFor("id:workbench.tabbar", { state: "gone" });
   expect(app.count("id:overview.popover")).toBe(0);
+  expect(app.count("id:overview.toggle")).toBe(1);
 
   // Re-opening Browser from Overview popover and closing again must NOT remount BrowserSlot (still 1 mount!).
   await app.press("id:overview.toggle");
@@ -124,14 +127,15 @@ test("R1 P1-2: clicking sibling Right Workbench Explorer tab or top/side chrome 
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
 
-  // Open Changes in Right Workbench, then open floating Overview popover.
+  // Open Changes in Right Workbench (hides floating pill), then open floating Overview popover via ⌘⌥O.
   await app.press("id:overview.toggle");
   await app.waitFor("id:overview.popover");
   await app.press("id:overview.row.changes");
   await app.waitFor("id:review.pane");
   expect(app.accessibility("id:workbench.tab.changes")?.selected).toBe(true);
+  expect(app.count("id:overview.toggle")).toBe(0);
 
-  await app.press("id:overview.toggle");
+  await app.keyboard.press("mod+alt+o");
   await app.waitFor("id:overview.popover");
 
   // Directly click the sibling Explorer tab inside Right Workbench -> Overview MUST dismiss AND Explorer MUST activate!
@@ -145,14 +149,14 @@ test("R1 P1-2: clicking sibling Right Workbench Explorer tab or top/side chrome 
   expect(app.value("id:composer.input")).toBe("after-tab-click");
 
   // Clicking Pin inside Right Workbench while Overview is open also dismisses Overview and toggles Pin.
-  await app.press("id:overview.toggle");
+  await app.keyboard.press("mod+alt+o");
   await app.waitFor("id:overview.popover");
   await app.press("id:workbench.action.pin");
   await app.waitFor("id:overview.popover", { state: "gone" });
   expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(true);
 
   // Clicking the active Sidebar thread while Overview is open dismisses Overview cleanly too.
-  await app.press("id:overview.toggle");
+  await app.keyboard.press("mod+alt+o");
   await app.waitFor("id:overview.popover");
   await app.press("id:sidebar.thread/proj-areal/thread-chrome");
   await app.waitFor("id:overview.popover", { state: "gone" });
@@ -220,8 +224,9 @@ test("Overview popover populated sections cap at 4 + See all, show worktree badg
   expect(app.count("id:overview.popover")).toBe(0);
   expect(app.accessibility("id:workbench.tab.swarm")?.selected).toBe(true);
 
-  // Re-open Overview popover and click All Automations -> opens ScheduledTasksWorkspace and hides Overview pill on non-chat view!
-  await app.press("id:overview.toggle");
+  // Re-open Overview popover via ⌘⌥O while Right Workbench is open and click All Automations -> opens ScheduledTasksWorkspace and hides Overview pill on non-chat view!
+  expect(app.count("id:overview.toggle")).toBe(0);
+  await app.keyboard.press("mod+alt+o");
   await app.waitFor("id:overview.schedules.all");
   await app.press("id:overview.schedules.all");
   await app.waitFor("id:native.tasks.root");
@@ -252,8 +257,9 @@ test("Right Workbench keep-alive TerminalPane survives tab switches and Workbenc
   const terminalFrame = app.layout("id:terminal.pane")!;
   expect(terminalFrame.x).toBeGreaterThanOrEqual(inspector.x - 1);
 
-  // Overview Terminal row displays live tab count badge once mounted.
-  await app.press("id:overview.toggle");
+  // Overview Terminal row displays live tab count badge once mounted (opened via ⌘⌥O while pill is hidden).
+  expect(app.count("id:overview.toggle")).toBe(0);
+  await app.keyboard.press("mod+alt+o");
   await app.waitFor("id:overview.row.terminal.badge");
   expect(firstText(app, "id:overview.row.terminal.badge")).toContain("1");
   await app.keyboard.press("escape");
@@ -415,4 +421,111 @@ test("R1 P1-3: closed Overview pill shows initial +42 / -9 workspace delta and r
   await app.waitUntil(() => firstText(app, "id:overview.toggle.diff").includes("+55"));
   expect(firstText(app, "id:overview.toggle.diff")).toContain("-12");
   expect(app.count("id:overview.popover")).toBe(0);
+});
+
+test("Stage 3B P1-1: pinned Terminal mounts & renders immediately after cross-project draft graduation (zero blank pane)", async () => {
+  const app = await open("./OverviewHubProbe.tsx", {
+    platform: "macos",
+    width: 1440,
+    height: 900,
+    storage: { scene: "empty" },
+  });
+  await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
+
+  // Open Terminal in Right Dock on proj-areal and pin the dock.
+  await app.keyboard.press("mod+j");
+  await app.waitFor("id:workbench.tabbar");
+  await app.waitFor("id:terminal.pane");
+  await app.waitUntil(() => firstText(app, "id:probe.events").includes("term.start:1:thread-chrome"));
+  await app.press("id:workbench.action.pin");
+  expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(true);
+
+  // Enter cross-project draft in proj-design -> old project PTY unmounts cleanly while dock pin stays armed.
+  await app.press("id:sidebar.projectNew/proj-design");
+  await app.waitFor("id:draft.composer.view");
+  await app.waitFor("id:draft.composer.input");
+  expect(app.count("id:workbench.tabbar")).toBe(0);
+  await app.waitUntil(() => !flattenLayout(app.layoutTree()).some((node) => node.testID === "terminal.pane"));
+  await app.waitUntil(() => firstText(app, "id:probe.events").includes("term.stop:1"));
+
+  // Graduate draft into a live thread -> TerminalPane MUST mount & render immediately without tab switching!
+  await app.type("id:draft.composer.input", "Graduate into live thread");
+  await app.waitUntil(() => app.accessibility("id:draft.composer.send")?.disabled === false);
+  await app.press("id:draft.composer.send");
+  await app.waitFor("id:draft.composer.view", { state: "gone" });
+
+  await app.waitFor("id:workbench.tabbar");
+  await app.waitFor("id:terminal.pane");
+  await app.waitFor("id:terminal.statusDot");
+  expect(app.accessibility("id:workbench.tab.terminal")?.selected).toBe(true);
+  expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(true);
+  const paneFrame = app.layout("id:terminal.pane")!;
+  expect(paneFrame.width).toBeGreaterThan(100);
+  expect(paneFrame.height).toBeGreaterThan(100);
+  await app.waitUntil(() => firstText(app, "id:probe.events").includes("term.start:2:thread-created-1"));
+
+  // Keep-alive still holds after graduation: switching Terminal -> Explorer -> Terminal does not stop/restart PTY 2!
+  await app.press("id:workbench.tab.files");
+  await app.waitFor("id:files.pane");
+  expect(flattenLayout(app.layoutTree()).some((node) => node.testID === "terminal.pane")).toBe(true);
+  expect(firstText(app, "id:probe.events").includes("term.stop:2")).toBe(false);
+  await app.press("id:workbench.tab.terminal");
+  await app.waitFor("id:terminal.pane");
+  expect(
+    firstText(app, "id:probe.events")
+      .split(",")
+      .filter((entry) => entry.startsWith("term.start:")).length,
+  ).toBe(2);
+});
+
+test("Stage 3B P1-2: floating Overview pill is visible when Right Dock is closed, hides cleanly when Right Dock opens, and reappears immediately on close", async () => {
+  const app = await open("./OverviewHubProbe.tsx", {
+    platform: "macos",
+    width: 1440,
+    height: 900,
+    storage: { scene: "empty" },
+  });
+  await app.waitUntil(() => app.count("id:chat.turn/turn-1/u1") === 1);
+
+  // Right Dock closed -> floating Overview pill is visible with live workspace diff badge.
+  expect(app.count("id:workbench.tabbar")).toBe(0);
+  expect(app.count("id:overview.toggle")).toBe(1);
+  await app.waitFor("id:overview.toggle.diff");
+
+  // Open Right Dock -> floating Overview pill hides cleanly so it never overlaps the top-right user bubble.
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:workbench.tabbar");
+  expect(app.count("id:overview.toggle")).toBe(0);
+  expect(flattenLayout(app.layoutTree()).some((node) => node.testID === "overview.toggle")).toBe(false);
+
+  // Pill stays hidden across Right Dock tabs (Changes, Terminal, Explorer).
+  await app.press("id:workbench.tab.changes");
+  await app.waitFor("id:review.pane");
+  expect(app.count("id:overview.toggle")).toBe(0);
+  await app.press("id:workbench.tab.terminal");
+  await app.waitFor("id:terminal.pane");
+  expect(app.count("id:overview.toggle")).toBe(0);
+
+  // ⌘⌥O still opens/toggles Overview popover gracefully while Right Dock is open and pill is hidden.
+  const chatWidth = app.layout("id:chat.list")!.width;
+  await app.keyboard.press("mod+alt+o");
+  await app.waitFor("id:overview.popover");
+  await app.waitFor("id:overview.row.changes.stats");
+  const popover = app.layout("id:overview.popover")!;
+  expect(popover.width).toBe(320);
+  expect(popover.clipped).toBe(false);
+  expect(app.layout("id:chat.list")!.width).toBe(chatWidth);
+  await app.keyboard.press("mod+alt+o");
+  await app.waitFor("id:overview.popover", { state: "gone" });
+  expect(app.count("id:overview.toggle")).toBe(0);
+
+  // Close Right Dock -> floating Overview pill reappears immediately!
+  await app.press("id:workbench.close");
+  await app.waitFor("id:workbench.tabbar", { state: "gone" });
+  await app.waitFor("id:overview.toggle");
+  expect(app.count("id:overview.toggle")).toBe(1);
+  const pill = app.layout("id:overview.toggle")!;
+  await app.press("id:overview.toggle");
+  await app.waitFor("id:overview.popover");
+  expect(app.layout("id:overview.popover")!.y).toBeGreaterThanOrEqual(pill.y + pill.height);
 });

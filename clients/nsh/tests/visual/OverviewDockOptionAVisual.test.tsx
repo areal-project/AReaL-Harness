@@ -41,16 +41,20 @@ for (const theme of ["dark", "light"] as const) {
       expect(tab.x).toBeGreaterThanOrEqual(tabBar.x);
     }
 
-    // Open floating in-conversation Overview popover while Right Workbench is open on Terminal -> ZERO layout shift!
+    // When Right Workbench is open on Terminal, the floating Overview pill MUST be hidden (zero overlap with top-right user bubble).
+    expect(app.count("id:overview.toggle")).toBe(0);
+    await app.screenshot(`${OUT}/item403-stage3b-dock-open-no-pill-${theme}.png`);
+
+    // Open floating Overview popover via ⌘⌥O while Right Workbench is open on Terminal -> ZERO layout shift!
+    const titleBar = app.layout("id:workspace.titlebar")!;
     const chatWidthBefore = app.layout("id:chat.list")!.width;
-    await app.press("id:overview.toggle");
+    await app.keyboard.press("mod+alt+o");
     await app.waitFor("id:overview.popover");
     await app.waitFor("id:overview.row.changes.stats");
     const popover = app.layout("id:overview.popover")!;
-    const pill = app.layout("id:overview.toggle")!;
     expect(popover.width).toBe(320);
     expect(popover.clipped).toBe(false);
-    expect(popover.y).toBeGreaterThanOrEqual(pill.y + pill.height);
+    expect(popover.y).toBeGreaterThanOrEqual(titleBar.y + titleBar.height);
     expect(app.layout("id:chat.list")!.width).toBe(chatWidthBefore);
 
     await app.screenshot(`${OUT}/item403-pr2b-option-a-popover-and-terminal-${theme}.png`);
