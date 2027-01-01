@@ -13,7 +13,11 @@ import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 import { makeTempDir } from "./support/temp.mjs";
 import { applicationFixture } from "./application-fixture.mjs";
-import { assertApplicationStopped, closeSmokeApplication } from "./application-cleanup.mjs";
+import {
+  assertApplicationStopped,
+  closeSmokeApplication,
+  readHostOperations,
+} from "./application-cleanup.mjs";
 import {
   digest,
   sampleSummary,
@@ -311,13 +315,11 @@ async function stopFixture() {
     await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
     assert.equal(host.hostId, metadata.hostId);
     assert.equal(host.generation, metadata.generation);
-    const directory = join(env.AREAL_HARNESS_SERVICE_HOME, "host/operations");
     const unresolved = (receipt) =>
       ["acceptedPending", "admissionUnknown", "settlementIncomplete"].includes(receipt.state) ||
       receipt.migration?.phase === "draining" ||
       receipt.projects?.some((target) => !["completed", "blocked"].includes(target.receipt?.state));
-    for (const name of await readdir(directory)) {
-      const { receipt: original } = JSON.parse(await readFile(join(directory, name), "utf8"));
+    for (const { receipt: original } of await readHostOperations(env.AREAL_HARNESS_SERVICE_HOME)) {
       if (!unresolved(original)) continue;
       const observation = { kind: "prior lifecycle reconciliation", original };
       cleanup.push(observation);

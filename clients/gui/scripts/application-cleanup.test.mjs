@@ -5,14 +5,189 @@ import { EventEmitter } from "node:events";
 import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
   assertApplicationStopped,
   closeRecordedSmokeApplication,
   closeSmokeApplication,
   makeFixtureDirectoriesWritable,
+  readHostOperations,
   stopAndAssertFixtureHost,
 } from "./application-cleanup.mjs";
+
+function createHostDb(serviceHome, rows) {
+  const dbPath = join(serviceHome, "host", "host.db");
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE host_journal(
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL,
+        payload BLOB NOT NULL,
+        modified INTEGER NOT NULL,
+        principal_id TEXT,
+        command_id TEXT,
+        payload_digest TEXT,
+        PRIMARY KEY(kind, name),
+        UNIQUE(principal_id, command_id)
+      ) STRICT;
+    `);
+    const insert = db.prepare(
+      "INSERT INTO host_journal(kind, name, payload, modified) VALUES(?, ?, ?, ?)",
+    );
+    for (const [index, row] of rows.entries()) {
+      const bytes = Buffer.isBuffer(row.payload)
+        ? row.payload
+        : Buffer.from(
+            typeof row.payload === "string" ? row.payload : JSON.stringify(row.payload),
+            "utf8",
+          );
+      insert.run(row.kind, row.name, bytes, row.modified ?? index + 1);
+    }
+  } finally {
+    db.close();
+  }
+  return dbPath;
+}
+
+test("readHostOperations reads kind='operations' records from SQLite host/host.db sorted by name", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "areal-host-ops-db-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(join(home, "host", "operations"), { recursive: true });
+  // Legacy on-disk files are ignored once host.db exists (matching core/host/src/records.rs).
+  await writeFile(
+    join(home, "host", "operations", "legacy.json"),
+    JSON.stringify({ receipt: { requestId: "legacy-ignored" } }),
+  );
+  createHostDb(home, [
+    {
+      kind: "operations",
+      name: "b-stop.json",
+      payload: {
+        digest: "d2",
+        receipt: {
+          requestId: "22222222-2222-4222-8222-222222222222",
+          hostId: "host-1",
+          generation: "gen-1",
+          state: "completed",
+          strategy: "ifIdle",
+          projects: [],
+        },
+        evidence: {
+          cleanExit: {
+            hostId: "host-1",
+            generation: "gen-1",
+            requestId: "22222222-2222-4222-8222-222222222222",
+          },
+        },
+      },
+    },
+    {
+      kind: "operations",
+      name: "a-release.json",
+      payload: {
+        digest: "d1",
+        receipt: {
+          requestId: "11111111-1111-4111-8111-111111111111",
+          hostId: "host-1",
+          generation: "gen-1",
+          method: "host.release",
+          state: "completed",
+        },
+      },
+    },
+    {
+      kind: "journals/records",
+      name: "project.json",
+      payload: { projectId: "workbench-1", snapshot: {} },
+    },
+    {
+      kind: "command",
+      name: "workbench-1/cmd-1",
+      payload: Buffer.alloc(0),
+    },
+  ]);
+
+  const records = await readHostOperations(home);
+  assert.deepEqual(
+    records.map((entry) => entry.name),
+    ["a-release.json", "b-stop.json"],
+  );
+  assert.equal(records[0].receipt.method, "host.release");
+  assert.equal(records[0].receipt.requestId, "11111111-1111-4111-8111-111111111111");
+  assert.equal(records[1].receipt.strategy, "ifIdle");
+  assert.deepEqual(records[1].evidence.cleanExit, {
+    hostId: "host-1",
+    generation: "gen-1",
+    requestId: "22222222-2222-4222-8222-222222222222",
+  });
+});
+
+test("readHostOperations falls back to legacy host/operations/*.json when host.db is absent", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "areal-host-ops-legacy-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const dir = join(home, "host", "operations");
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    join(dir, "02-stop.json"),
+    JSON.stringify({ receipt: { requestId: "req-2", state: "completed" } }),
+  );
+  await writeFile(
+    join(dir, "01-pending.json"),
+    JSON.stringify({ receipt: { requestId: "req-1", state: "acceptedPending" } }),
+  );
+  await writeFile(join(dir, "ignore.tmp"), "not json");
+
+  const records = await readHostOperations(home);
+  assert.deepEqual(
+    records.map((entry) => [entry.name, entry.receipt.requestId, entry.receipt.state]),
+    [
+      ["01-pending.json", "req-1", "acceptedPending"],
+      ["02-stop.json", "req-2", "completed"],
+    ],
+  );
+});
+
+test("readHostOperations returns [] cleanly when neither host.db nor host/operations exists", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "areal-host-ops-empty-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  assert.deepEqual(await readHostOperations(home), []);
+  assert.deepEqual(await readHostOperations(join(home, "nonexistent")), []);
+});
+
+test("readHostOperations reports corrupt JSON or non-object payloads from host.db and legacy files", async (t) => {
+  const dbCorruptHome = await mkdtemp(join(tmpdir(), "areal-host-ops-corrupt-db-"));
+  t.after(() => rm(dbCorruptHome, { recursive: true, force: true }));
+  await mkdir(join(dbCorruptHome, "host"), { recursive: true });
+  createHostDb(dbCorruptHome, [
+    { kind: "operations", name: "corrupt-db.json", payload: "{broken-json" },
+  ]);
+  await assert.rejects(
+    () => readHostOperations(dbCorruptHome),
+    /Invalid Host operation record corrupt-db\.json:/,
+  );
+
+  const dbArrayHome = await mkdtemp(join(tmpdir(), "areal-host-ops-array-db-"));
+  t.after(() => rm(dbArrayHome, { recursive: true, force: true }));
+  await mkdir(join(dbArrayHome, "host"), { recursive: true });
+  createHostDb(dbArrayHome, [{ kind: "operations", name: "array-db.json", payload: "[]" }]);
+  await assert.rejects(
+    () => readHostOperations(dbArrayHome),
+    /Invalid Host operation record array-db\.json: expected JSON object/,
+  );
+
+  const legacyCorruptHome = await mkdtemp(join(tmpdir(), "areal-host-ops-corrupt-legacy-"));
+  t.after(() => rm(legacyCorruptHome, { recursive: true, force: true }));
+  const dir = join(legacyCorruptHome, "host", "operations");
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "corrupt-legacy.json"), "{not-valid");
+  await assert.rejects(
+    () => readHostOperations(legacyCorruptHome),
+    /Invalid Host operation record corrupt-legacy\.json:/,
+  );
+});
 
 test("cleanup removes immutable fixture directories without traversing symlinks", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "areal-fixture-permissions-"));
