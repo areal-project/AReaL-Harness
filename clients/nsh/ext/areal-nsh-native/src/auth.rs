@@ -104,7 +104,7 @@ fn control_query(observe: Option<&str>, managed: Option<bool>) -> Result<Value> 
     ep["appRunId"] = hello["appRunId"].clone();
     ep["executableVersion"] = hello["executableVersion"].clone();
     ep["executableDigest"] = hello["executableDigest"].clone();
-    ep["ownerKind"] = json!(lifecycle::owner_kind(&hello, managed));
+    lifecycle::identify_owner(&mut ep, &hello, managed);
     let origin = field(&ep, "origin")?;
     let port = origin
         .strip_prefix("http://127.0.0.1:")
@@ -371,6 +371,7 @@ fn ticket() -> std::result::Result<String, String> {
             "executableVersion",
             "executableDigest",
             "packagedDigest",
+            "digestMismatch",
         ] {
             ticket[k] = ep[k].clone();
         }

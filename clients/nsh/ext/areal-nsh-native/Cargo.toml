@@ -19,6 +19,7 @@ serde = { version = "1", features = ["derive"] }
 base64 = "0.22"
 png = "0.18"
 sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
 core-foundation = "0.10"
 futures-channel = "0.3"
 

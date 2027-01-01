@@ -12,6 +12,9 @@ mod artifact_tests;
 #[path = "deferred_tests.rs"]
 mod deferred_tests;
 
+#[path = "composer_controls_tests.rs"]
+mod composer_controls_tests;
+
 #[path = "queue_tests.rs"]
 mod queue_tests;
 
@@ -157,6 +160,13 @@ impl Fixture {
         hook: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
         blob_http: Option<mpsc::UnboundedSender<tokio::net::TcpStream>>,
     ) -> Self {
+        Self::with_server(hook, blob_http, None).await
+    }
+    async fn with_server(
+        hook: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+        blob_http: Option<mpsc::UnboundedSender<tokio::net::TcpStream>>,
+        engine: Option<std::sync::Arc<areal_engine::Engine>>,
+    ) -> Self {
         let root = tempfile::tempdir().unwrap();
         let mut host = crate::server::schedules::tests::fixture(root.path());
         Rc::get_mut(&mut host.registry).unwrap().vault =
@@ -229,6 +239,10 @@ impl Fixture {
         let endpoint = format!("ws://{}/", listener.local_addr().unwrap());
         let (incoming, calls) = mpsc::unbounded_channel();
         let server = tokio::task::spawn_local(async move {
+            if let Some(engine) = engine {
+                areal_app_server::serve(listener, engine, tokio_util::sync::CancellationToken::new()).await.unwrap();
+                return;
+            }
             let mut connections = tokio::task::JoinSet::new();
             let mut connected = false;
             loop {

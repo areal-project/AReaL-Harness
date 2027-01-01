@@ -176,13 +176,28 @@ fn validate(params: &Message, text_bytes: usize, gui_write: bool) -> Result<()> 
     }
     if let Some(parameters) = values.get("parameters") {
         ensure!(
-            exact(parameters, &["reasoningEffort"])
-                && matches!(
-                    parameters["reasoningEffort"].as_str(),
-                    Some(
-                        "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
-                    )
-                ),
+            exact(parameters, &["reasoningEffort", "serviceTier"])
+                && (parameters.get("reasoningEffort").is_some()
+                    || parameters.get("serviceTier").is_some())
+                && parameters
+                    .get("reasoningEffort")
+                    .is_none_or(|value| matches!(
+                        value.as_str(),
+                        Some(
+                            "default"
+                                | "none"
+                                | "minimal"
+                                | "low"
+                                | "medium"
+                                | "high"
+                                | "xhigh"
+                                | "max"
+                                | "ultra"
+                        )
+                    ))
+                && parameters
+                    .get("serviceTier")
+                    .is_none_or(|value| matches!(value.as_str(), Some("default" | "fast"))),
             "INVALID_PARAMS"
         );
     }
@@ -292,6 +307,27 @@ impl Session {
             params: &params,
         })?);
         self.authorize_control(project, &params)?;
+        // Concurrent windows can remove the same item. Let Core decide the
+        // second request after the first settles, without bypassing a durable
+        // pending entry left behind by a disconnected caller.
+        let gate = if params.operation == "queueRemove" {
+            let key = (self.project_id(project)?, params.thread_id.clone());
+            let mut gates = self.host.gateway.queue_removals.borrow_mut();
+            gates.retain(|_, gate| gate.strong_count() > 0);
+            let slot = gates.entry(key).or_default();
+            let gate = slot.upgrade().unwrap_or_default();
+            *slot = Rc::downgrade(&gate);
+            Some(gate)
+        } else {
+            None
+        };
+        let _removal = if let Some(gate) = &gate {
+            let guard = gate.lock().await;
+            self.authorize_control(project, &params)?;
+            Some(guard)
+        } else {
+            None
+        };
         if let Some(record) = self.command_record(project, &command).await? {
             ensure!(
                 record["remote"]["semanticDigest"] == digest,
@@ -302,7 +338,7 @@ impl Session {
         let result = self
             .admit_control(project, generation, request, &params, &command, &digest)
             .await;
-        if result.is_err() {
+        if let Err(error) = &result {
             self.authorize_control(project, &params)?;
             if let Some(record) = self.command_record(project, &command).await? {
                 ensure!(
@@ -310,6 +346,9 @@ impl Session {
                     "COMMAND_CONFLICT"
                 );
                 return self.command_result(project, Some(&record), &command).await;
+            }
+            if error.to_string() == "TARGET_CHANGED" {
+                return result.context(gateway_owner::ControlTargetChanged);
             }
         }
         result
