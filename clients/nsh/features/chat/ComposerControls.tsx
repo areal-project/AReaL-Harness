@@ -53,7 +53,7 @@ import {
   Spinner,
   Tooltip,
 } from "nsh-longbridge";
-import { calmNoticeColors, iconClassFor, navSelectedFill } from "../../ui-kit/design";
+import { SUBTLE_POPOVER_TRANSITION, calmNoticeColors, iconClassFor, navSelectedFill } from "../../ui-kit/design";
 import { floatingMaterialStyle } from "../../ui-kit/material";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import type { Model, Permission } from "./types";
@@ -361,6 +361,7 @@ export function ComposerEffortPopoverPanel(props: {
             align="end"
             offset={8}
             margin={12}
+            class={SUBTLE_POPOVER_TRANSITION}
             onPressOutside={props.onClose}
             onCancel={props.onClose}
           >
@@ -659,6 +660,7 @@ export function ComposerModelPopoverPanel(props: {
             align="end"
             offset={8}
             margin={12}
+            class={SUBTLE_POPOVER_TRANSITION}
             onPressOutside={props.onClose}
             onCancel={props.onClose}
           >
@@ -882,6 +884,7 @@ export function ComposerPermissionPanel(props: {
             align="start"
             offset={8}
             margin={12}
+            class={SUBTLE_POPOVER_TRANSITION}
             onPressOutside={props.onClose}
             onCancel={props.onClose}
           >
@@ -1160,6 +1163,7 @@ export function ComposerModeMenuPanel(props: {
             align="start"
             offset={8}
             margin={12}
+            class={SUBTLE_POPOVER_TRANSITION}
             onPressOutside={props.onClose}
             onCancel={props.onClose}
           >
@@ -1724,6 +1728,7 @@ export function ContextMeterPopoverPanel(props: {
             align="end"
             offset={props.offset ?? 8}
             margin={12}
+            class={SUBTLE_POPOVER_TRANSITION}
             onPressOutside={props.onClose}
             onCancel={props.onClose}
           >

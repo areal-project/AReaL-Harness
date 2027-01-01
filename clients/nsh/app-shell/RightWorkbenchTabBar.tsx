@@ -18,7 +18,7 @@ import {
 } from "nsh-icon-lucide";
 import { Button, Tooltip } from "nsh-longbridge";
 import { tr } from "../shared/i18n";
-import { iconClassFor } from "../ui-kit/design";
+import { SUBTLE_COLOR_TRANSITION, iconClassFor } from "../ui-kit/design";
 
 export type BuiltinRightWorkbenchMode = "files" | "changes" | "terminal" | "browser" | "side" | "swarm";
 export type RightWorkbenchMode = BuiltinRightWorkbenchMode | `plugin:${string}`;
@@ -206,7 +206,7 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
         accessibilityLabel={label()}
         tooltip={<Tooltip>{tooltipText ? tooltipText() : label()}</Tooltip>}
         class={
-          "flex-row items-center justify-center shrink-0 rounded-(--radius-nav) hover:bg-nav-hover selected:hover:bg-nav-selected-hover disabled:opacity-45 focus-visible:border focus-visible:border-foreground " +
+          `flex-row items-center justify-center shrink-0 rounded-(--radius-nav) hover:bg-nav-hover selected:hover:bg-nav-selected-hover disabled:opacity-45 focus-visible:border focus-visible:border-foreground ${SUBTLE_COLOR_TRANSITION} ` +
           sizeClass()
         }
         onPress={() => props.onSelectMode(id)}
@@ -263,7 +263,7 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
           orientation="horizontal"
           accessibilityLabel={tr("Right workbench")}
           class={isNarrow() ? "flex-row items-center gap-0.5" : "flex-row items-center gap-1"}
-          indicatorClass="inset-y-0 rounded-(--radius-nav) bg-nav-selected"
+          indicatorClass={`inset-y-0 rounded-(--radius-nav) bg-nav-selected ${SUBTLE_COLOR_TRANSITION}`}
         >
           {CORE_TABS.map((item) =>
             renderTab(
@@ -305,7 +305,11 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
           variant="ghost"
           size="xs"
           iconOnly
-          class={props.pinned() ? "w-6 h-6 bg-nav-selected hover:bg-nav-selected-hover" : "w-6 h-6"}
+          class={
+            props.pinned()
+              ? `w-6 h-6 bg-nav-selected hover:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`
+              : `w-6 h-6 ${SUBTLE_COLOR_TRANSITION}`
+          }
           testID="workbench.action.pin"
           selected={props.pinned()}
           accessibilityLabel={props.pinned() ? tr("Unpin panel") : tr("Pin panel")}
@@ -325,7 +329,7 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
             variant="ghost"
             size="xs"
             iconOnly
-            class="w-6 h-6"
+            class={`w-6 h-6 ${SUBTLE_COLOR_TRANSITION}`}
             testID="workbench.expand"
             selected={props.expanded()}
             accessibilityLabel={
@@ -349,7 +353,7 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
           variant="ghost"
           size="xs"
           iconOnly
-          class="w-6 h-6"
+          class={`w-6 h-6 ${SUBTLE_COLOR_TRANSITION}`}
           testID="workbench.close"
           accessibilityLabel={tr("Close workbench")}
           tooltip={<Tooltip>{tr("Close workbench")}</Tooltip>}
