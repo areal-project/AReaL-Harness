@@ -13,7 +13,7 @@
  * (testID/id/key/class/role/data-*), and explicit internal prompt payload framing constants.
  */
 
-import { existsSync, globSync, lstatSync, readFileSync } from "node:fs";
+import { globSync, lstatSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -939,23 +939,32 @@ export function resolveScopedUiCopyFiles(rawFiles, rootDir = nshRoot) {
   const resolvedRoot = resolve(rootDir);
   const selected = new Set();
   for (const raw of rawFiles) {
-    if (!raw) continue;
+    if (typeof raw !== "string" || !raw.trim()) {
+      throw Error("Invalid empty path in --files");
+    }
+    const normRaw = raw.trim().replaceAll("\\", "/");
     let abs;
-    if (isAbsolute(raw)) {
-      abs = resolve(raw);
+    if (isAbsolute(normRaw)) {
+      abs = resolve(normRaw);
     } else {
-      const direct = resolve(resolvedRoot, raw);
-      if (existsSync(direct)) {
-        abs = direct;
-      } else {
-        const fromRepo = resolve(repoRoot, raw);
-        abs = existsSync(fromRepo) ? fromRepo : direct;
-      }
+      const withoutDotSlash = normRaw.replace(/^(?:\.\/)+/, "");
+      const candidate = withoutDotSlash.startsWith("clients/nsh/")
+        ? withoutDotSlash.slice("clients/nsh/".length)
+        : withoutDotSlash;
+      abs = resolve(resolvedRoot, candidate);
     }
     const rel = normalizeRelPath(relative(resolvedRoot, abs));
-    if (!isTargetUiCopyFile(rel)) continue;
+    if (!rel || rel === "." || rel === ".." || rel.startsWith("../") || isAbsolute(rel)) {
+      throw Error(`Scoped file escapes root (${resolvedRoot}): ${raw}`);
+    }
     const stat = lstatSync(abs, { throwIfNoEntry: false });
-    if (!stat || !stat.isFile()) continue;
+    if (!stat) {
+      throw Error(`Scoped file does not exist: ${raw}`);
+    }
+    if (!stat.isFile()) {
+      throw Error(`Scoped path is not a regular file: ${raw}`);
+    }
+    if (!isTargetUiCopyFile(rel)) continue;
     selected.add(rel);
   }
   return [...selected].sort();

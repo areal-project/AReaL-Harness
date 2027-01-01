@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import argparse
 import ast
+from collections import Counter
+import io
 import json
 import os
 from pathlib import Path
@@ -15,7 +17,6 @@ import sys
 import tempfile
 import time
 import tokenize
-import io
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,13 +24,23 @@ DEFAULT_RECEIPT_REL = Path("target/ci/verify-turn/latest.json")
 TAIL_LINES = 40
 
 CARGO_PKG_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"', re.MULTILINE)
-HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
-RUST_IGNORE_RE = re.compile(r"#\s*\[\s*ignore\b")
+RUST_IGNORE_RE = re.compile(r"#\s*\[\s*ignore\b", re.DOTALL)
+RUST_FN_AFTER_RE = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
 RUST_ASSERT_RE = re.compile(r"(?<!\bfn\s)\b(?:debug_)?assert\w*!?\s*\(")
 
 TS_EXTS = frozenset({".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"})
-TS_SKIP_RE = re.compile(r"(?:\b(?:test|it|describe)\s*\.\s*skip\b|\.skip\s*\(|\bskip\s*:\s*true\b)")
+TS_SKIP_RE = re.compile(
+    r"(?:"
+    r"\b(?P<callee>test|it|describe|suite|context)\s*\.\s*skip\b"
+    r"|\.\s*skip\s*\("
+    r"|(?:\{|\,)\s*skip\s*:\s*true\b"
+    r")",
+    re.DOTALL,
+)
+TS_TEST_CALL_BEFORE_PAREN_RE = re.compile(
+    r"\b(?:test|it|describe|suite|context)(?:\s*\.\s*[A-Za-z_$][\w$]*)?\s*$"
+)
 TS_ASSERT_RE = re.compile(r"(?<!\bfunction\s)(?:\bassert(?:\.\w+|[A-Z]\w*)?\s*\(|\bexpect\s*\()")
 PY_SKIP_DECORATOR_SUFFIXES = frozenset(
     {
@@ -55,12 +66,35 @@ def _tail_lines(text: str, limit: int = TAIL_LINES) -> list[str]:
     return lines[-limit:] if len(lines) > limit else lines
 
 
+def _git_run_bytes(
+    root: Path, *args: str, check: bool = True
+) -> subprocess.CompletedProcess[bytes]:
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=root,
+        env=_verification_env(),
+        text=False,
+        capture_output=True,
+        check=False,
+    )
+    if check and proc.returncode != 0:
+        detail = (
+            proc.stderr.decode("utf-8", errors="replace").strip()
+            or proc.stdout.decode("utf-8", errors="replace").strip()
+            or f"exit {proc.returncode}"
+        )
+        raise RuntimeError(f"git {' '.join(args)} failed: {detail}")
+    return proc
+
+
 def _git_run(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     proc = subprocess.run(
         ["git", *args],
         cwd=root,
         env=_verification_env(),
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
         check=False,
     )
@@ -68,6 +102,20 @@ def _git_run(root: Path, *args: str, check: bool = True) -> subprocess.Completed
         detail = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
         raise RuntimeError(f"git {' '.join(args)} failed: {detail}")
     return proc
+
+
+def _git_object_exists(root: Path, rev: str, path: str) -> bool:
+    proc = _git_run_bytes(root, "cat-file", "-e", f"{rev}:{path}", check=False)
+    return proc.returncode == 0
+
+
+def _decode_source_bytes(data: bytes) -> tuple[str | None, str | None]:
+    if b"\x00" in data:
+        return None, "binary content (NUL byte)"
+    try:
+        return data.decode("utf-8"), None
+    except UnicodeDecodeError as exc:
+        return None, f"invalid UTF-8 ({exc.reason} at byte {exc.start})"
 
 
 def _git_lines(root: Path, *args: str) -> list[str]:
@@ -131,43 +179,54 @@ def collect_changed_files(root: Path, base_ref: str) -> list[str]:
     return sorted(changed)
 
 
-def normalize_explicit_files(root: Path, raw_files: list[str]) -> list[str]:
+def normalize_explicit_files(
+    root: Path,
+    raw_files: list[str],
+    *,
+    existing_revs: tuple[str, ...] = (),
+) -> list[str]:
     resolved_root = root.resolve()
     normalized: set[str] = set()
     for raw in raw_files:
         text = raw.strip()
         if not text:
             raise RuntimeError("--files requires non-empty relative paths")
-        candidate = Path(text)
-        if candidate.is_absolute():
-            rel = candidate.resolve().relative_to(resolved_root).as_posix()
-        else:
-            rel = Path(text.replace("\\", "/")).as_posix().lstrip("./")
-            if rel.startswith(".."):
-                raise RuntimeError(f"path escapes repository root: {text}")
-        if not rel:
-            raise RuntimeError("--files requires non-empty relative paths")
+        candidate = Path(text.replace("\\", "/"))
+        try:
+            abs_path = (
+                candidate.resolve()
+                if candidate.is_absolute()
+                else (resolved_root / candidate).resolve()
+            )
+            rel = abs_path.relative_to(resolved_root).as_posix()
+        except ValueError as exc:
+            raise RuntimeError(f"path escapes repository root: {raw}") from exc
+        if not rel or rel == ".":
+            raise RuntimeError(f"--files requires file paths, got repository root: {raw}")
+        if abs_path.exists():
+            if not abs_path.is_file():
+                raise RuntimeError(f"--files path is not a regular file: {raw}")
+        elif not any(_git_object_exists(resolved_root, rev, rel) for rev in existing_revs if rev):
+            raise RuntimeError(f"--files path does not exist: {raw}")
         normalized.add(rel)
     return sorted(normalized)
 
 
 def crate_name_for_path(root: Path, rel_path: str) -> str | None:
-    current = (root / rel_path).parent
     root_resolved = root.resolve()
+    current = (root_resolved / rel_path).parent
     while True:
         manifest = current / "Cargo.toml"
         if manifest.is_file():
             text = manifest.read_text(encoding="utf-8", errors="ignore")
-            if current.resolve() != root_resolved and re.search(
-                r"^\s*\[workspace\]", text, re.MULTILINE
-            ):
+            if current != root_resolved and re.search(r"^\s*\[workspace\]", text, re.MULTILINE):
                 return None
             if "[package]" in text:
                 section = text.split("[package]", 1)[1].split("\n[", 1)[0]
                 match = CARGO_PKG_NAME_RE.search(section)
                 if match:
                     return match.group(1)
-        if current.resolve() == root_resolved or current.parent == current:
+        if current == root_resolved or current.parent == current:
             break
         current = current.parent
     return None
@@ -365,15 +424,15 @@ def _dotted_name(node: ast.AST) -> str | None:
     return None
 
 
-def _python_skip_lines(source: str) -> dict[int, list[str]]:
-    hits: dict[int, list[str]] = {}
+def _python_skip_sites(source: str) -> list[tuple[str, int, str]]:
+    sites: list[tuple[str, int, str]] = []
     try:
         tree = ast.parse(source)
     except SyntaxError:
         try:
             tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
         except tokenize.TokenError:
-            return hits
+            return sites
         lines = source.splitlines()
         code_lines = {
             tok.start[0] for tok in tokens if tok.type == tokenize.OP and tok.string == "@"
@@ -384,19 +443,159 @@ def _python_skip_lines(source: str) -> dict[int, list[str]]:
                 if re.search(
                     r"@\s*(?:unittest\.skip(?:If|Unless)?|pytest\.mark\.skip(?:if)?)\b", text
                 ):
-                    hits.setdefault(lineno, []).append(text.strip())
-        return hits
+                    target_name = None
+                    for follow in lines[lineno:]:
+                        m = re.match(r"^\s*(?:async\s+def|def|class)\s+([A-Za-z_]\w*)", follow)
+                        if m:
+                            target_name = m.group(1)
+                            break
+                    sig = f"py:{target_name}" if target_name else f"py:raw:{text.strip()}"
+                    sites.append((sig, lineno, text.strip()))
+        return sites
 
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            for dec in node.decorator_list:
-                name = _dotted_name(dec)
-                if name and any(
-                    name == suffix or name.endswith("." + suffix)
-                    for suffix in PY_SKIP_DECORATOR_SUFFIXES
-                ):
-                    hits.setdefault(dec.lineno, []).append(f"@{name}")
-    return hits
+    def visit(body: list[ast.stmt], scope: list[str]) -> None:
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                qualname = ".".join([*scope, node.name])
+                for dec in node.decorator_list:
+                    name = _dotted_name(dec)
+                    if name and any(
+                        name == suffix or name.endswith("." + suffix)
+                        for suffix in PY_SKIP_DECORATOR_SUFFIXES
+                    ):
+                        sites.append((f"py:{qualname}", dec.lineno, f"@{name}"))
+                visit(node.body, [*scope, node.name])
+            else:
+                for child in ast.iter_child_nodes(node):
+                    if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        visit([child], scope)
+
+    visit(tree.body, [])
+    sites.sort(key=lambda item: item[1])
+    return sites
+
+
+def _extract_first_js_arg(source: str, open_paren_idx: int) -> str | None:
+    n = len(source)
+    i = open_paren_idx + 1
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+        if ch.isspace():
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            nl = source.find("\n", i + 2)
+            i = n if nl == -1 else nl + 1
+            continue
+        if ch == "/" and nxt == "*":
+            end = source.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+            continue
+        break
+    if i >= n or source[i] == ")":
+        return None
+    if source[i] in ('"', "'", "`"):
+        quote = source[i]
+        i += 1
+        chars: list[str] = []
+        while i < n:
+            c = source[i]
+            if c == "\\" and i + 1 < n:
+                chars.append(source[i + 1])
+                i += 2
+                continue
+            if c == quote:
+                return "".join(chars).strip() or None
+            chars.append(c)
+            i += 1
+        return None
+    start = i
+    depth_paren = 0
+    depth_bracket = 0
+    depth_brace = 0
+    while i < n:
+        c = source[i]
+        if c == "(":
+            depth_paren += 1
+        elif c == ")":
+            if depth_paren == 0 and depth_bracket == 0 and depth_brace == 0:
+                break
+            depth_paren = max(0, depth_paren - 1)
+        elif c == "[":
+            depth_bracket += 1
+        elif c == "]":
+            depth_bracket = max(0, depth_bracket - 1)
+        elif c == "{":
+            depth_brace += 1
+        elif c == "}":
+            depth_brace = max(0, depth_brace - 1)
+        elif c == "," and depth_paren == 0 and depth_bracket == 0 and depth_brace == 0:
+            break
+        i += 1
+    expr = " ".join(source[start:i].split())
+    return expr or None
+
+
+def _find_enclosing_js_call_arg(source: str, stripped: str, pos: int) -> str | None:
+    depth = 0
+    i = pos - 1
+    while i >= 0:
+        ch = stripped[i]
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            if depth == 0:
+                if TS_TEST_CALL_BEFORE_PAREN_RE.search(stripped[:i]):
+                    return _extract_first_js_arg(source, i)
+            else:
+                depth -= 1
+        i -= 1
+    return None
+
+
+def _match_snippet(source: str, start: int, end: int) -> str:
+    line_start = source.rfind("\n", 0, start) + 1
+    line_end = source.find("\n", end)
+    if line_end == -1:
+        line_end = len(source)
+    return " ".join(source[line_start:line_end].split())
+
+
+def _rust_skip_sites(source: str) -> list[tuple[str, int, str]]:
+    stripped = strip_rust_non_code(source)
+    sites: list[tuple[str, int, str]] = []
+    for match in RUST_IGNORE_RE.finditer(stripped):
+        lineno = source.count("\n", 0, match.start()) + 1
+        snippet = _match_snippet(source, match.start(), match.end())
+        fn_match = RUST_FN_AFTER_RE.search(stripped, match.end())
+        sig = f"rust:{fn_match.group(1)}" if fn_match else f"rust:raw:{snippet}"
+        sites.append((sig, lineno, snippet))
+    return sites
+
+
+def _js_skip_sites(source: str) -> list[tuple[str, int, str]]:
+    stripped = strip_js_non_code(source)
+    sites: list[tuple[str, int, str]] = []
+    for match in TS_SKIP_RE.finditer(stripped):
+        lineno = source.count("\n", 0, match.start()) + 1
+        snippet = _match_snippet(source, match.start(), match.end())
+        arg: str | None = None
+        if match.group("callee"):
+            open_match = re.match(r"\s*\(", stripped[match.end() :])
+            if open_match:
+                arg = _extract_first_js_arg(source, match.end() + open_match.end() - 1)
+            if arg is None:
+                arg = _find_enclosing_js_call_arg(source, stripped, match.start())
+        elif stripped[match.start()] == ".":
+            arg = _find_enclosing_js_call_arg(source, stripped, match.start())
+            if arg is None:
+                arg = _extract_first_js_arg(source, match.end() - 1)
+        else:
+            arg = _find_enclosing_js_call_arg(source, stripped, match.start())
+        sig = f"ts:{arg}" if arg else f"ts:raw:{snippet}"
+        sites.append((sig, lineno, snippet))
+    return sites
 
 
 def count_assertions(lang: str, source: str) -> int:
@@ -427,39 +626,18 @@ def count_assertions(lang: str, source: str) -> int:
     return 0
 
 
-def _skip_lines_by_lang(lang: str, source: str) -> dict[int, list[str]]:
+def _skip_sites_by_lang(lang: str, source: str) -> list[tuple[str, int, str]]:
     if not source:
-        return {}
+        return []
     if lang == "python":
-        return _python_skip_lines(source)
-    stripped = strip_rust_non_code(source) if lang == "rust" else strip_js_non_code(source)
-    pattern = RUST_IGNORE_RE if lang == "rust" else TS_SKIP_RE
-    raw_lines = source.splitlines()
-    hits: dict[int, list[str]] = {}
-    for lineno, line in enumerate(stripped.splitlines(), start=1):
-        matches = pattern.findall(line)
-        if matches:
-            snippet = raw_lines[lineno - 1].strip() if lineno <= len(raw_lines) else line.strip()
-            hits[lineno] = [snippet] * len(matches)
-    return hits
+        return _python_skip_sites(source)
+    if lang == "rust":
+        return _rust_skip_sites(source)
+    return _js_skip_sites(source)
 
 
-def _parse_diff_hunks(diff_text: str) -> list[tuple[int, int, int, int]]:
-    hunks: list[tuple[int, int, int, int]] = []
-    for line in diff_text.splitlines():
-        match = HUNK_RE.match(line)
-        if not match:
-            continue
-        old_start = int(match.group(1))
-        old_count = int(match.group(2)) if match.group(2) is not None else 1
-        new_start = int(match.group(3))
-        new_count = int(match.group(4)) if match.group(4) is not None else 1
-        hunks.append((old_start, old_count, new_start, new_count))
-    return hunks
-
-
-def _git_show_optional(root: Path, rev: str, path: str) -> str | None:
-    proc = _git_run(root, "show", f"{rev}:{path}", check=False)
+def _git_show_bytes_optional(root: Path, rev: str, path: str) -> bytes | None:
+    proc = _git_run_bytes(root, "show", f"{rev}:{path}", check=False)
     if proc.returncode != 0:
         return None
     return proc.stdout
@@ -509,10 +687,13 @@ def run_assertion_deletion_guard(
     ts_skipped_added: list[str] = []
     py_skipped_added: list[str] = []
     deleted_test_files: list[str] = []
+    renamed_out_of_discovery: list[str] = []
+    unreadable_test_files: list[str] = []
     assertions_net_delta_by_file: dict[str, int] = {}
     violations: list[str] = []
 
-    seen_paths: set[str] = set()
+    seen_entries: set[tuple[str, str, str]] = set()
+    seen_new_paths: set[str] = set()
     work_items: list[tuple[str, str, str]] = list(entries)
     for path in sorted(untracked):
         work_items.append(("A", path, path))
@@ -525,65 +706,70 @@ def run_assertion_deletion_guard(
             and old_path not in scoped_files
         ):
             continue
-        if target_path in seen_paths:
+        dedup_key = (status, old_path, new_path)
+        if dedup_key in seen_entries:
             continue
-        seen_paths.add(target_path)
+        if status == "A" and new_path in seen_new_paths:
+            continue
+        seen_entries.add(dedup_key)
+        if status != "D":
+            seen_new_paths.add(new_path)
 
-        test_lang = classify_test_file(target_path)
-        is_rust_file = target_path.endswith(".rs")
+        old_test_lang = classify_test_file(old_path)
+        new_test_lang = classify_test_file(new_path)
+        is_rust_file = new_path.endswith(".rs")
 
         if status == "D":
-            if test_lang is not None:
+            if old_test_lang is not None:
                 deleted_test_files.append(old_path)
                 violations.append(f"{old_path}: deleted test file")
             continue
 
+        if status == "R" and old_test_lang is not None and new_test_lang is None:
+            renamed_out_of_discovery.append(f"{old_path} -> {new_path}")
+            violations.append(f"{old_path} -> {new_path}: test file renamed out of test discovery")
+            if not is_rust_file:
+                continue
+
+        test_lang = new_test_lang
         if test_lang is None and not is_rust_file:
             continue
 
         file_path = root / new_path
         if not file_path.is_file() or file_path.is_symlink():
             continue
-        current_source = file_path.read_text(encoding="utf-8", errors="ignore")
-        base_source = None if status == "A" else _git_show_optional(root, base_rev, old_path)
+
+        current_source, current_err = _decode_source_bytes(file_path.read_bytes())
+        base_bytes = None if status == "A" else _git_show_bytes_optional(root, base_rev, old_path)
+        base_source: str | None = None
+        base_err: str | None = None
+        if base_bytes is not None:
+            base_source, base_err = _decode_source_bytes(base_bytes)
+
+        if base_err is not None or current_err is not None:
+            unreadable_test_files.append(new_path)
+            if base_err is not None:
+                violations.append(f"{old_path}: unreadable base test blob ({base_err})")
+            if current_err is not None:
+                violations.append(f"{new_path}: unreadable current test file ({current_err})")
+            continue
+        assert current_source is not None
 
         skip_lang = test_lang if test_lang is not None else "rust"
-        new_skips_map = _skip_lines_by_lang(skip_lang, current_source)
+        new_sites = _skip_sites_by_lang(skip_lang, current_source)
 
         added_skip_entries: list[str] = []
         if base_source is None:
-            for lineno in sorted(new_skips_map):
-                for snippet in new_skips_map[lineno]:
-                    added_skip_entries.append(f"{new_path}:{lineno}: {snippet}")
+            for _sig, lineno, snippet in new_sites:
+                added_skip_entries.append(f"{new_path}:{lineno}: {snippet}")
         else:
-            old_skips_map = _skip_lines_by_lang(skip_lang, base_source)
-            diff_args = [
-                "-c",
-                "core.quotePath=false",
-                "diff",
-                "-M",
-                "--no-color",
-                "--no-ext-diff",
-                "-U0",
-                base_rev,
-                "--",
-            ]
-            if old_path != new_path:
-                diff_args.extend([old_path, new_path])
-            else:
-                diff_args.append(new_path)
-            diff_text = _git_run(root, *diff_args, check=False).stdout
-            for old_start, old_count, new_start, new_count in _parse_diff_hunks(diff_text):
-                old_lines = range(old_start, old_start + old_count) if old_count > 0 else ()
-                new_lines = range(new_start, new_start + new_count) if new_count > 0 else ()
-                old_count_in_hunk = sum(len(old_skips_map.get(ln, ())) for ln in old_lines)
-                new_hits = [
-                    (ln, snippet) for ln in new_lines for snippet in new_skips_map.get(ln, ())
-                ]
-                if len(new_hits) > old_count_in_hunk:
-                    excess = len(new_hits) - old_count_in_hunk
-                    for ln, snippet in new_hits[-excess:]:
-                        added_skip_entries.append(f"{new_path}:{ln}: {snippet}")
+            old_sites = _skip_sites_by_lang(skip_lang, base_source)
+            old_counts = Counter(sig for sig, _ln, _snip in old_sites)
+            seen_new_counts: Counter[str] = Counter()
+            for sig, lineno, snippet in new_sites:
+                seen_new_counts[sig] += 1
+                if seen_new_counts[sig] > old_counts[sig]:
+                    added_skip_entries.append(f"{new_path}:{lineno}: {snippet}")
 
         if added_skip_entries:
             if skip_lang == "rust":
@@ -614,6 +800,8 @@ def run_assertion_deletion_guard(
         "ts_skipped_added": ts_skipped_added,
         "py_skipped_added": py_skipped_added,
         "deleted_test_files": sorted(deleted_test_files),
+        "renamed_out_of_discovery": sorted(renamed_out_of_discovery),
+        "unreadable_test_files": sorted(set(unreadable_test_files)),
         "assertions_net_delta_by_file": dict(sorted(assertions_net_delta_by_file.items())),
         "violations": violations,
     }
@@ -793,8 +981,9 @@ def plan_commands(
                 "cwd": ".",
             }
         )
+    if rust_files:
         crates = sorted(
-            {name for p in existing_rs if (name := crate_name_for_path(root, p)) is not None}
+            {name for p in rust_files if (name := crate_name_for_path(root, p)) is not None}
         )
         if crates and not dry_run:
             cargo_cmd = [sys.executable, "scripts/local-cargo.py", "check"]
@@ -835,6 +1024,8 @@ def execute_commands(
                 cwd=run_cwd,
                 env=_verification_env(env_overrides if isinstance(env_overrides, dict) else None),
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 capture_output=True,
                 check=False,
             )
@@ -861,7 +1052,12 @@ def execute_commands(
 
 
 def run_base_fail_head_pass(
-    root: Path, base_sha: str, command: str | None, *, dry_run: bool = False
+    root: Path,
+    base_sha: str,
+    command: str | None,
+    *,
+    head_sha: str | None = None,
+    dry_run: bool = False,
 ) -> dict[str, object]:
     if not command:
         return {
@@ -890,33 +1086,98 @@ def run_base_fail_head_pass(
             "head_stderr_tail": [],
         }
 
-    tmp_parent = Path(tempfile.mkdtemp(prefix="verify-turn-base-"))
-    wt_dir = tmp_parent / "worktree"
-    worktree_added = False
+    resolved_head_sha = (
+        head_sha if head_sha is not None else _git_run(root, "rev-parse", "HEAD").stdout.strip()
+    )
+    tracked_patch = _git_run_bytes(
+        root,
+        "diff",
+        "--no-ext-diff",
+        "--no-color",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--binary",
+        "HEAD",
+    ).stdout
+
+    if base_sha == resolved_head_sha and not tracked_patch:
+        return {
+            "enabled": True,
+            "command": command,
+            "base_exit_code": None,
+            "head_exit_code": None,
+            "reproduced_base_failure": False,
+            "passed": False,
+            "base_stdout_tail": [],
+            "base_stderr_tail": [
+                "base_sha equals head_sha with no tracked working-tree diff; cannot certify fix"
+            ],
+            "head_stdout_tail": [],
+            "head_stderr_tail": [],
+        }
+
+    tmp_parent = Path(tempfile.mkdtemp(prefix="verify-turn-bfhp-"))
+    wt_base = tmp_parent / "base"
+    wt_head = tmp_parent / "head"
+    base_added = False
+    head_added = False
     try:
-        _git_run(root, "worktree", "add", "--detach", str(wt_dir), base_sha)
-        worktree_added = True
+        _git_run(root, "worktree", "add", "--detach", str(wt_base), base_sha)
+        base_added = True
+        _git_run(root, "worktree", "add", "--detach", str(wt_head), resolved_head_sha)
+        head_added = True
+        if tracked_patch:
+            apply_proc = subprocess.run(
+                ["git", "apply", "--binary", "--whitespace=nowarn", "-"],
+                cwd=wt_head,
+                env=_verification_env(),
+                input=tracked_patch,
+                capture_output=True,
+                check=False,
+            )
+            if apply_proc.returncode != 0:
+                detail = apply_proc.stderr.decode("utf-8", errors="replace").strip()
+                return {
+                    "enabled": True,
+                    "command": command,
+                    "base_exit_code": None,
+                    "head_exit_code": apply_proc.returncode,
+                    "reproduced_base_failure": False,
+                    "passed": False,
+                    "base_stdout_tail": [],
+                    "base_stderr_tail": [],
+                    "head_stdout_tail": [],
+                    "head_stderr_tail": _tail_lines(
+                        f"failed to apply tracked diff to isolated HEAD worktree: {detail}"
+                    ),
+                }
         base_proc = subprocess.run(
             command,
-            cwd=wt_dir,
+            cwd=wt_base,
             env=_verification_env(),
             shell=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             capture_output=True,
             check=False,
         )
         head_proc = subprocess.run(
             command,
-            cwd=root,
+            cwd=wt_head,
             env=_verification_env(),
             shell=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             capture_output=True,
             check=False,
         )
     finally:
-        if worktree_added:
-            _git_run(root, "worktree", "remove", "--force", str(wt_dir), check=False)
+        if base_added:
+            _git_run(root, "worktree", "remove", "--force", str(wt_base), check=False)
+        if head_added:
+            _git_run(root, "worktree", "remove", "--force", str(wt_head), check=False)
         shutil.rmtree(tmp_parent, ignore_errors=True)
         _git_run(root, "worktree", "prune", check=False)
 
@@ -1002,7 +1263,11 @@ def run_verify_turn(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
     dirty = bool(git_state["dirty"])
 
     if args.files is not None:
-        changed_files = normalize_explicit_files(root, args.files)
+        changed_files = normalize_explicit_files(
+            root,
+            args.files,
+            existing_revs=(merge_base_sha, base_sha, head_sha),
+        )
         guard_scope = set(changed_files)
     else:
         changed_files = collect_changed_files(root, base_ref)
@@ -1026,6 +1291,7 @@ def run_verify_turn(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
         root,
         base_sha,
         args.base_fail_head_pass,
+        head_sha=head_sha,
         dry_run=args.dry_run,
     )
 

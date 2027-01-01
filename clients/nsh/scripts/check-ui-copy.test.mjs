@@ -216,18 +216,45 @@ test("diff-scoped --files fast path scans only matching target files and preserv
     `export const x = "AReaL NSH";\n`,
   );
 
-  // Scoped scan on clean target + non-target + test + missing file scans only the clean target.
+  // Scoped scan on clean target + intentionally-excluded non-target & test files scans only the clean target.
   const cleanRes = scanUiCopyTree({
     rootDir,
     files: [
       "features/chat/Clean.tsx",
       "shared/nonTarget.ts",
       "tests/Ignored.test.tsx",
-      "features/chat/Deleted.tsx",
     ],
   });
   assert.deepEqual(cleanRes.files, ["features/chat/Clean.tsx"]);
   assert.deepEqual(cleanRes.findings, []);
+
+  // Scoped scan fails closed on nonexistent and outside-root paths (never silently skipping them).
+  assert.throws(
+    () => scanUiCopyTree({ rootDir, files: ["features/chat/Deleted.tsx"] }),
+    /does not exist/,
+  );
+  assert.throws(
+    () => scanUiCopyTree({ rootDir, files: ["../outside.tsx"] }),
+    /escapes root/,
+  );
+  assert.throws(
+    () => scanUiCopyTree({ rootDir, files: ["/etc/passwd"] }),
+    /escapes root/,
+  );
+
+  // Repo-relative `clients/nsh/...` prefix strips one leading prefix unambiguously and never prefers a nested decoy.
+  mkdirSync(join(rootDir, "clients/nsh/features/chat"), { recursive: true });
+  writeFileSync(
+    join(rootDir, "clients/nsh/features/chat/Bad.tsx"),
+    `export function Decoy() { return <Text>AReaL</Text>; }\n`,
+  );
+  const prefixedBad = scanUiCopyTree({
+    rootDir,
+    files: ["clients/nsh/features/chat/Bad.tsx"],
+  });
+  assert.deepEqual(prefixedBad.files, ["features/chat/Bad.tsx"]);
+  assert.equal(prefixedBad.findings.length, 1);
+  assert.equal(prefixedBad.findings[0].ruleId, "internal-codename-nsh");
 
   // Scoped scan on Bad.tsx catches the violation without scanning other files.
   const badRes = scanUiCopyTree({
@@ -276,4 +303,21 @@ test("diff-scoped --files fast path scans only matching target files and preserv
   );
   assert.equal(emptyRun.status, 0, emptyRun.stderr);
   assert.match(emptyRun.stdout, /check-nsh-ui-copy: OK \(0 files,/);
+
+  // Missing or escaping --files targets fail closed with nonzero exit code.
+  const missingRun = spawnSync(
+    process.execPath,
+    [scriptPath, "--root", rootDir, "--files", "features/chat/DoesNotExist.tsx"],
+    { encoding: "utf8" },
+  );
+  assert.notEqual(missingRun.status, 0);
+  assert.match(missingRun.stderr, /does not exist/);
+
+  const outsideRun = spawnSync(
+    process.execPath,
+    [scriptPath, "--root", rootDir, "--files", "../outside.tsx"],
+    { encoding: "utf8" },
+  );
+  assert.notEqual(outsideRun.status, 0);
+  assert.match(outsideRun.stderr, /escapes root/);
 });

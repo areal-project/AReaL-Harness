@@ -1,7 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-  existsSync,
   globSync,
   lstatSync,
   readFileSync,
@@ -14,7 +13,6 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { fileURLToPath } from "node:url";
 
 const root = resolve(import.meta.dirname, "..");
-const repoRoot = resolve(root, "../..");
 const require = createRequire(import.meta.url);
 const ts = require("typescript");
 const oxlintCommand = {
@@ -208,34 +206,93 @@ export function isStyleTargetFile(relPath) {
   return true;
 }
 
+const STYLE_EXCLUDE_GLOBS = [
+  "**/target/**",
+  "**/node_modules/**",
+  "types/**",
+  "**/tests/**",
+  "**/*.test.*",
+  "**/*.d.ts",
+];
+
+export function discoverStyleFiles(cwd = root, pattern = "**/*.{ts,tsx}") {
+  return globSync(pattern, {
+    cwd,
+    exclude: STYLE_EXCLUDE_GLOBS,
+  })
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => isStyleTargetFile(file))
+    .sort();
+}
+
 export function resolveScopedFiles(rawFiles, cwd = root) {
   const resolvedCwd = resolve(cwd);
   const selected = new Set();
   for (const raw of rawFiles) {
-    if (!raw) continue;
+    if (typeof raw !== "string" || !raw.trim()) {
+      throw Error("Invalid empty path in --files");
+    }
+    const normRaw = raw.trim().replaceAll("\\", "/");
     let abs;
-    if (isAbsolute(raw)) {
-      abs = resolve(raw);
+    if (isAbsolute(normRaw)) {
+      abs = resolve(normRaw);
     } else {
-      const direct = resolve(resolvedCwd, raw);
-      if (existsSync(direct)) {
-        abs = direct;
-      } else {
-        const fromRepo = resolve(repoRoot, raw);
-        abs = existsSync(fromRepo) ? fromRepo : direct;
-      }
+      const withoutDotSlash = normRaw.replace(/^(?:\.\/)+/, "");
+      const candidate = withoutDotSlash.startsWith("clients/nsh/")
+        ? withoutDotSlash.slice("clients/nsh/".length)
+        : withoutDotSlash;
+      abs = resolve(resolvedCwd, candidate);
     }
     const rel = relative(resolvedCwd, abs).replaceAll("\\", "/");
-    if (!isStyleTargetFile(rel)) continue;
+    if (!rel || rel === "." || rel === ".." || rel.startsWith("../") || isAbsolute(rel)) {
+      throw Error(`Scoped file escapes root (${resolvedCwd}): ${raw}`);
+    }
     const stat = lstatSync(abs, { throwIfNoEntry: false });
-    if (!stat || !stat.isFile()) continue;
+    if (!stat) {
+      throw Error(`Scoped file does not exist: ${raw}`);
+    }
+    if (!stat.isFile()) {
+      throw Error(`Scoped path is not a regular file: ${raw}`);
+    }
+    if (!isStyleTargetFile(rel)) continue;
     selected.add(rel);
   }
   return [...selected].sort();
 }
 
+export function collectScopedBudgetFiles(scopedFiles, cwd = root, budget = null) {
+  const hasFeatureBudgets =
+    budget && typeof budget.features === "object" && budget.features !== null;
+  const affectedFeatures = new Set();
+  let hasNonFeatureFile = false;
+  for (const file of scopedFiles) {
+    const feat = attributeFeature(file);
+    if (feat) {
+      affectedFeatures.add(feat);
+    } else {
+      hasNonFeatureFile = true;
+    }
+  }
+  if (!hasFeatureBudgets || hasNonFeatureFile) {
+    return {
+      files: discoverStyleFiles(cwd),
+      affectedFeatures: [...affectedFeatures].sort(),
+    };
+  }
+  const bucketFiles = new Set();
+  for (const feat of [...affectedFeatures].sort()) {
+    for (const file of discoverStyleFiles(cwd, `features/${feat}/**/*.{ts,tsx}`)) {
+      bucketFiles.add(file);
+    }
+  }
+  return {
+    files: [...bucketFiles].sort(),
+    affectedFeatures: [...affectedFeatures].sort(),
+  };
+}
+
 export function checkScopedBudget(counts, budget, options = {}) {
-  const { featureCounts } = options;
+  const { featureCounts, affectedFeatures } = options;
   for (const metric of METRIC_KEYS) {
     const value = counts[metric];
     if (!(value <= budget[metric])) {
@@ -245,8 +302,11 @@ export function checkScopedBudget(counts, budget, options = {}) {
   const hasFeatureBudgets =
     budget && typeof budget.features === "object" && budget.features !== null;
   if (hasFeatureBudgets && featureCounts) {
-    for (const feat of Object.keys(featureCounts).sort()) {
-      const actual = featureCounts[feat];
+    const featuresToCheck = Array.isArray(affectedFeatures)
+      ? [...new Set(affectedFeatures)].sort()
+      : Object.keys(featureCounts).sort();
+    for (const feat of featuresToCheck) {
+      const actual = featureCounts[feat] ?? ZERO_COUNTS;
       const ceiling = budget.features[feat] ?? ZERO_COUNTS;
       for (const metric of METRIC_KEYS) {
         if (!(actual[metric] <= ceiling[metric])) {
@@ -318,7 +378,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         console.error(d.filename + ":" + line + ":" + column, d.code, d.message);
       }
       if (diagnostics.length) process.exitCode = 1;
-      const { counts, features } = measureTree(files, (file) =>
+      const budget = JSON.parse(readFileSync(budgetPath, "utf8"));
+      const { files: budgetFiles, affectedFeatures } = collectScopedBudgetFiles(files, cwd, budget);
+      const { counts, features } = measureTree(budgetFiles, (file) =>
         readFileSync(join(cwd, file), "utf8"),
       );
       console.log(
@@ -331,8 +393,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         "features:",
         Object.keys(features).length,
       );
-      const budget = JSON.parse(readFileSync(budgetPath, "utf8"));
-      checkScopedBudget(counts, budget, { featureCounts: features });
+      checkScopedBudget(counts, budget, { featureCounts: features, affectedFeatures });
     }
   } else {
     const files = globSync("**/*.{ts,tsx}", {
