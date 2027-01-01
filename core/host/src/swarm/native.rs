@@ -109,7 +109,7 @@ impl Bus {
         ensure!(view["thread"]["id"] == thread, err("THREAD_UNAVAILABLE"));
         if view["thread"]["desktop"]["archived"] == true {
             if name == COORD {
-                self.close(host, id, Some("parent archived"))?;
+                self.close(host, id, Some("parent archived"), None)?;
             }
             return Err(err("THREAD_UNAVAILABLE"));
         }
@@ -127,7 +127,7 @@ impl Bus {
                     .call(host, "areal/task/subscribe", json!({"taskId": task_id}))
                     .await?;
                 if lifecycle::parent_finished(&owner, &task) {
-                    self.close(host, id, Some("parent completed"))?;
+                    self.close(host, id, Some("parent completed"), None)?;
                     return Err(err("SWARM_CLOSING"));
                 }
             }
@@ -520,7 +520,22 @@ impl Bus {
                     c.call(host,"areal/queue/remove",json!({"threadId":thread,"requestId":uid(),"queueItemId":item["id"],"expectedRevision":queue["revision"]})).await?;
                 }
             }
-            let s = c.inspect(host, thread).await?;
+            let s = loop {
+                // 先订阅再查询，避免漏掉查询期间的完成、断线或强制关闭通知。
+                let changed = self.changed.notified();
+                let state = c.inspect(host, thread).await?;
+                if state["activeTurnId"].is_null()
+                    || name != COORD
+                    || !self.graceful_close.borrow().contains(id)
+                {
+                    break state;
+                }
+                // 订阅可能丢事件，定期复核原连接和轮次，不限制正常总结的时长。
+                tokio::select! {
+                    _ = changed => {},
+                    _ = tokio::time::sleep(Duration::from_secs(2)) => {},
+                }
+            };
             if let Some(turn) = s["activeTurnId"].as_str() {
                 c.call(
                     host,

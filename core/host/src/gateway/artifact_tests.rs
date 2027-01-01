@@ -329,3 +329,140 @@ async fn check_review_blobs() {
         }
     }
 }
+
+#[tokio::test]
+async fn review_read_verifies_stopped_project_generation_and_file_before_without_core() {
+    tokio::task::LocalSet::new()
+        .run_until(check_persisted_review())
+        .await;
+}
+
+async fn check_persisted_review() {
+    let mut f = Fixture::new().await;
+    let host = &f.host;
+    let (registration, mut service) = {
+        let mut slots = host.slots.borrow_mut();
+        let slot = slots.get_mut("project").unwrap();
+        slot.state = "stopped".into();
+        (slot.registration.clone(), slot.service.take().unwrap())
+    };
+    service.state = State::Stopped;
+    service.identity.service_id = Host::service_id(&registration);
+    let registry = storage::registry(&host.home, &service.identity.service_id).unwrap();
+    let data = &registration.data_dir;
+    for dir in [&registry, data, &data.join("blobs")] {
+        storage::private_dir(dir).unwrap();
+    }
+    for lock in [
+        registry.join("start.lock"),
+        data.join("service.lock"),
+        data.join("owner.lock"),
+    ] {
+        storage::open_private(&lock, true).unwrap();
+    }
+    storage::write(&registry.join("service.json"), &service).unwrap();
+    storage::write(&data.join("service-workspace"), &registration.workspace).unwrap();
+    let before = "Before\n";
+    let after = "After\n";
+    let sha = format!("{:x}", Sha256::digest(before));
+    let blob = data.join("blobs").join(&sha);
+    std::fs::write(&blob, before).unwrap();
+    std::fs::set_permissions(&blob, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::write(
+        registration.workspace.join("native.txt"),
+        "Later disk edit\n",
+    )
+    .unwrap();
+    let thread = uuid::Uuid::new_v4().to_string();
+    let path = "workspace://repo/native.txt";
+    let item = json!({
+        "id":"write","callId":"call","type":"dynamicToolCall","tool":"fs_write","status":"completed","success":true,
+        "arguments":{"path":path,"text":after,"expectedSha256":sha},
+        "execution":{"backend":"runtime","runtimeEpoch":"epoch","scopeId":"scope","operationId":"op","outcome":"succeeded",
+            "fileBefore":{"uri":format!("areal://blob/{sha}"),"mimeType":"application/octet-stream","sizeBytes":before.len()}},
+        "contentItems":[{"type":"text","text":json!({"path":path,"size":after.len(),"sha256":format!("{:x}",Sha256::digest(after))}).to_string()}]
+    });
+    let record = json!({"version":17,"thread":{
+        "id":thread,"sessionId":thread,"parentThreadId":null,"preview":"review","modelProvider":"fixture",
+        "createdAt":1,"updatedAt":2,"status":{"type":"idle"},"cwd":registration.workspace,"cliVersion":"fixture",
+        "source":"cli","ephemeral":false,"turns":[{"id":"turn","status":"completed","items":[item]}]
+    }});
+    let record_path = data.join(format!("{thread}.json"));
+    storage::write(&record_path, &record).unwrap();
+    let original = std::fs::read(&record_path).unwrap();
+    let (_reader, opened) = crate::server::conversation_read::ConversationReader::open_persisted(
+        host, "project", None, &thread,
+    )
+    .await
+    .unwrap();
+    assert_eq!(opened["access"]["kind"], "persisted");
+    let mut session = Session::local(host.clone(), "desktop".into()).unwrap();
+    let params = json!({"threadId":thread,"turnId":"turn"});
+    let mut request = f.native_read_request("review.read", params.clone());
+    request["context"]["serviceGeneration"] = opened["serviceGeneration"].clone();
+    for selected in [false, true] {
+        if selected {
+            request["params"]["itemId"] = json!("write");
+        }
+        let response = session.local_request(&request).await.unwrap();
+        assert_eq!(response["serviceGeneration"], opened["serviceGeneration"]);
+        assert_eq!(response["connectionId"], "desktop");
+        assert_eq!(response["gatewayGeneration"], host.identity.generation);
+        assert_eq!(response["projectId"], "project");
+        assert_eq!(response["threadId"], thread);
+        let review: Value =
+            serde_json::from_str(response["review"]["chunk"].as_str().unwrap()).unwrap();
+        let diff = &review["diff"];
+        assert_eq!(diff["state"], "available", "{diff}");
+        assert_eq!(diff["scope"], if selected { "tool" } else { "last-turn" });
+        let lines = &diff["files"][0]["hunks"][0]["lines"];
+        assert_eq!(lines[0]["text"], "Before");
+        assert_eq!(lines[1]["text"], "After");
+    }
+    let mut stale = request.clone();
+    stale["context"]["serviceGeneration"] = json!("stale");
+    assert_eq!(
+        session.local_request(&stale).await.unwrap_err().to_string(),
+        "RESYNC_REQUIRED"
+    );
+    let mut denied = f.request("review.read", params, None);
+    denied["context"]["serviceGeneration"] = opened["serviceGeneration"].clone();
+    assert_eq!(
+        f.session("a")
+            .request(&denied)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "FORBIDDEN"
+    );
+    std::fs::write(&blob, "Broken\n").unwrap();
+    assert_eq!(
+        session
+            .local_request(&request)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "RESOURCE_UNAVAILABLE"
+    );
+    std::fs::remove_file(&blob).unwrap();
+    assert_eq!(
+        session
+            .local_request(&request)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "RESOURCE_UNAVAILABLE"
+    );
+    assert_eq!(std::fs::read(&record_path).unwrap(), original);
+    assert_eq!(host.slots.borrow()["project"].state, "stopped");
+    assert!(
+        host.schedules
+            .connections
+            .shared_identity(host, "project")
+            .is_err()
+    );
+    assert!(matches!(
+        f.calls.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+}

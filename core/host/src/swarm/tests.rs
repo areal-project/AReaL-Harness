@@ -134,7 +134,7 @@ async fn close_stops_pending_wakes_before_waiting_for_in_flight_admission() -> R
             b.post(&id, &json!({"text":"wake","mentions":[COORD]}), None)?;
             b.fire(&host, &id, None)?;
             assert_eq!(b.pending.borrow().len(), 1);
-            assert_eq!(b.close(&host, &id, None)?["status"], "closing");
+            assert_eq!(b.close(&host, &id, None, None)?["status"], "closing");
             assert!(b.pending.borrow().is_empty());
             assert!(b.enter(&id).is_err());
             assert!(b.post(&id, &json!({"text":"late"}), None).is_err());
@@ -333,7 +333,7 @@ async fn check_wake_barrier() -> Result<()> {
     b.fire(&host, &id, None)?;
     assert_eq!(b.active.borrow().get(&id), Some(&1));
     let guard = b.enter(&id)?;
-    b.close(&host, &id, None)?;
+    b.close(&host, &id, None, None)?;
     tokio::task::yield_now().await;
     assert_eq!(b.active.borrow().get(&id), Some(&1));
     assert_eq!(b.store.member(&id, COORD)?["state"], "waiting");

@@ -151,34 +151,68 @@ async fn historical_diff(
 }
 
 impl Session {
-    pub(super) async fn review(
-        &mut self,
-        project: &str,
-        generation: &str,
-        params: &Value,
-    ) -> Result<Value> {
+    pub(super) async fn review(&mut self, project: &str, request: &Value) -> Result<Value> {
+        let id = self.project_id(project)?;
         self.authorize(Some(project), "review")?;
+        let params = &request["params"];
         ensure!(
             exact(params, &["threadId", "turnId", "itemId", "cursor", "limit"]),
             "INVALID_PARAMS"
         );
         let thread_id = text(params, "threadId")?;
         let turn_id = text(params, "turnId")?;
-        let (id, _) = self.project(project)?;
-        let identity = self
+        let item_id = params.get("itemId").and_then(Value::as_str);
+        let registration = self
             .host
-            .schedules
-            .connections
-            .shared_identity(&self.host, &id)?;
-        let response = self
-            .rpc(
-                project,
-                generation,
-                "thread/read",
-                json!({"threadId":thread_id,"includeTurns":true}),
+            .slots
+            .borrow()
+            .get(&id)
+            .filter(|slot| self.local && slot.state != "ready")
+            .map(|slot| slot.registration.clone());
+        let response;
+        let mut persisted_thread;
+        let (generation, identity, thread, persisted_befores) = if registration.is_some() {
+            // 本机查询通道使用独立 Session，不持有打开会话的 reader。代际取自锁内复核的服务描述。
+            let expected = text(&request["context"], "serviceGeneration")?;
+            let workspace_ops::PersistedTurnLookup::Found {
+                service_generation,
+                turn,
+                file_befores,
+            } = workspace_ops::read_persisted_turn_for_review(
+                &self.host, &id, thread_id, turn_id, item_id,
             )
-            .await?;
-        let thread = &response["thread"];
+            .await
+            .map_err(|_| fail("RESOURCE_UNAVAILABLE"))?
+            else {
+                return Err(fail("RESOURCE_UNAVAILABLE"));
+            };
+            ensure!(service_generation == expected, "RESYNC_REQUIRED");
+            persisted_thread = json!({"id":thread_id});
+            persisted_thread["turns"] = Value::Array(vec![turn]);
+            (
+                service_generation,
+                None,
+                &persisted_thread,
+                Some(file_befores),
+            )
+        } else {
+            let (_, generation) = self.project(project)?;
+            let identity = self
+                .host
+                .schedules
+                .connections
+                .shared_identity(&self.host, &id)?;
+            response = self
+                .rpc(
+                    project,
+                    &generation,
+                    "thread/read",
+                    json!({"threadId":thread_id,"includeTurns":true}),
+                )
+                .await?;
+            (generation, Some(identity), &response["thread"], None)
+        };
+        let generation = generation.as_str();
         ensure!(thread["id"] == thread_id, "RESOURCE_UNAVAILABLE");
         let turn = thread["turns"]
             .as_array()
@@ -196,24 +230,41 @@ impl Session {
             json!({"itemId":i["id"],"type":i["type"],"phase":i["phase"],"status":i["status"],"success":i["success"],"executionOutcome":i["execution"]["outcome"],"text":text})
         }).collect();
         self.authorize(Some(project), "review")?;
-        let item_id = params.get("itemId").and_then(Value::as_str);
         let diff = async {
-            let befores = workspace_ops::fetch_live_file_befores(
-                &self.host, &id, thread_id, turn, item_id,
-            ).await?;
+            let befores = match persisted_befores {
+                Some(befores) => befores,
+                None => workspace_ops::fetch_live_file_befores(
+                    &self.host, &id, thread_id, turn, item_id,
+                ).await?,
+            };
             historical_diff(&self.host.home, turn, item_id, &befores).await
         }.await.unwrap_or_else(|_|json!({"state":"unavailable","notice":"此 Turn/Item 无法重建完整历史版本；不会使用当前工作区替代。"}));
         self.authorize(Some(project), "review")?;
-        ensure!(
-            self.project(project)?.1 == generation
-                && self
-                    .host
-                    .schedules
-                    .connections
-                    .shared_identity(&self.host, &id)?
-                    == identity,
-            "RESYNC_REQUIRED"
-        );
+        if let Some(identity) = identity {
+            ensure!(
+                self.project(project)?.1 == generation
+                    && self
+                        .host
+                        .schedules
+                        .connections
+                        .shared_identity(&self.host, &id)?
+                        == identity,
+                "RESYNC_REQUIRED"
+            );
+        } else {
+            ensure!(
+                self.project_id(project)? == id
+                    && self.host.slots.borrow().get(&id).is_some_and(|slot| {
+                        slot.state != "ready"
+                            && Some(&slot.registration) == registration.as_ref()
+                            && slot
+                                .service
+                                .as_ref()
+                                .is_none_or(|service| service.identity.generation == generation)
+                    }),
+                "RESYNC_REQUIRED"
+            );
+        }
         let body = serde_json::to_string(
             &json!({"threadId":thread["id"],"turnId":turn["id"],"itemId":params["itemId"],"turnStatus":turn["status"],"error":turn["error"],"partial":turn["status"]!="completed","taskRunStatus":null,"notice":"原 Turn 输出；文本可读不代表成功。Task Run 状态需单独查看 Task，不能由此 Turn 推断。","result":result,"diff":diff,"artifactNotice":"最多列出 16 个具有原 Turn/Item 原生归属且不超过 16 MiB 的 PNG/JPEG/GIF/WebP；超出列表、动画或其他制品请在桌面查看。"}),
         )?;

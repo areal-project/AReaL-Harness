@@ -2348,8 +2348,9 @@ struct InheritedHistoryPage {
     next_cursor: Option<String>,
 }
 
-enum PersistedTurnLookup {
+pub(super) enum PersistedTurnLookup {
     Found {
+        service_generation: String,
         turn: Value,
         file_befores: BTreeMap<String, Vec<u8>>,
     },
@@ -2435,7 +2436,7 @@ fn needed_file_before_items(turn: &Value, item_id: Option<&str>) -> Result<Vec<(
     Ok(out)
 }
 
-async fn read_persisted_turn_for_review(
+pub(super) async fn read_persisted_turn_for_review(
     host: &Host,
     canonical_id: &str,
     thread_id: &str,
@@ -2526,7 +2527,11 @@ async fn read_persisted_turn_for_review(
                     }
                     file_befores.insert(item_id_key, bytes);
                 }
-                PersistedTurnLookup::Found { turn, file_befores }
+                PersistedTurnLookup::Found {
+                    service_generation: service.identity.generation.clone(),
+                    turn,
+                    file_befores,
+                }
             }
             None => {
                 if thread_json["conversation"]["kind"] == "fork" {
@@ -3028,7 +3033,9 @@ async fn turn_review(
         match read_persisted_turn_for_review(host, &scope.canonical_id, thread_id, turn_id, item_id)
             .await?
         {
-            PersistedTurnLookup::Found { turn, file_befores } => (turn, file_befores),
+            PersistedTurnLookup::Found {
+                turn, file_befores, ..
+            } => (turn, file_befores),
             PersistedTurnLookup::TurnMissingNonFork => {
                 return Err(cmd_err("轮次不属于当前任务"));
             }

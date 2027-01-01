@@ -362,3 +362,149 @@ async fn check_task_parent() {
     remove.reply(json!({"removed":true}));
     while next(&feed).await["status"] != "closed" {}
 }
+
+async fn start_closing_turn(f: &mut Fixture, peer: &Peer) {
+    let reply = f
+        .swarm_callback(peer, "swarm_manage", json!({"action":"close"}))
+        .await;
+    assert_eq!(reply["success"], true);
+    assert_eq!(reply["structuredContent"]["status"], "closing");
+}
+
+async fn check_closing_turn(f: &mut Fixture, peer: &Peer) {
+    f.swarm_observe().await;
+    f.call("areal/thread/inspect")
+        .await
+        .reply(inspection(Some("summary"), false));
+    // 同一连接再走一次回调，确保前一条 inspect 已处理且工具仍绑定，关闭后不能再发消息。
+    let rejected = f
+        .swarm_callback(peer, "board_post", json!({"text":"late"}))
+        .await;
+    assert_eq!(rejected["success"], false);
+    assert_eq!(
+        rejected["structuredContent"]["error"]["code"],
+        "SWARM_CLOSING"
+    );
+}
+
+async fn finish_closing_turn(f: &mut Fixture, feed: &swarm::Feed) {
+    f.call("areal/thread/inspect")
+        .await
+        .reply(inspection(None, false));
+    let detach = f.call("areal/thread/swarm/detach").await;
+    assert_eq!(detach.request["params"]["threadId"], "thread");
+    detach.reply(json!({}));
+    assert_eq!(next(feed).await["state"], "retired");
+    assert_eq!(next(feed).await["status"], "closing");
+    assert_eq!(next(feed).await["status"], "closed");
+    assert!(!f.host.swarm_demand(None).unwrap());
+}
+
+#[tokio::test]
+async fn swarm_coordinator_close_retires_worker_before_summary_completes() {
+    tokio::task::LocalSet::new().run_until(async {
+        let mut f = Fixture::new().await;
+        let (id, peer) = f.open_swarm(false).await;
+        let host = f.host.clone();
+        let args = json!({"swarmId":id,"name":"worker","role":"reviewer","brief":"verify","readOnly":true,"workspaceMode":"inherit","contextMode":"fresh"});
+        let spawn = tokio::task::spawn_local(async move {
+            host.swarm_request(&swarm::Feed::default(), "swarm.member.spawn", &args).await.unwrap()
+        });
+        f.call("areal/thread/start").await.reply(json!({"thread":{"id":"child"}}));
+        f.call("areal/thread/observe").await.reply(json!({"thread":{"id":"child"}}));
+        let child = |turn: Option<&str>| json!({"threadId":"child","configuration":{"options":{"readOnly":true},"revision":1},"activeTurnId":turn,"hasLiveManagedProcesses":false});
+        f.call("areal/thread/inspect").await.reply(child(None));
+        f.call("areal/thread/swarm/attach").await.reply(json!({"hostGeneration":"worker-binding"}));
+        f.call("areal/thread/inspect").await.reply(child(None));
+        f.call("areal/turn/submit").await.reply(json!({"turn":{"id":"work"}}));
+        f.call("areal/thread/inspect").await.reply(child(Some("work")));
+        f.call("areal/interaction/list").await.reply(json!({"data":[]}));
+        assert_eq!(spawn.await.unwrap()["state"], "working");
+        let feed = f.swarm_feed(&id).await;
+        start_closing_turn(&mut f, &peer).await;
+        assert_eq!(next(&feed).await["status"], "closing");
+        f.call("areal/thread/observe").await.reply(json!({"thread":{"id":"child"}}));
+        f.call("areal/queue/list").await.reply(json!({"items":[]}));
+        f.call("areal/thread/inspect").await.reply(child(Some("work")));
+        let interrupt = f.call("turn/interrupt").await;
+        assert_eq!(interrupt.request["params"], json!({"threadId":"child","turnId":"work"}));
+        interrupt.reply(json!({}));
+        f.call("areal/thread/inspect").await.reply(child(None));
+        f.call("areal/thread/closeResources").await.reply(json!({}));
+        f.call("areal/thread/inspect").await.reply(child(None));
+        let detach = f.call("areal/thread/swarm/detach").await;
+        assert_eq!(detach.request["params"]["threadId"], "child");
+        detach.reply(json!({}));
+        let retired = next(&feed).await;
+        assert_eq!(retired["memberId"], "worker");
+        assert_eq!(retired["state"], "retired");
+        assert_eq!(next(&feed).await["status"], "closing");
+        check_closing_turn(&mut f, &peer).await;
+        notify(&peer, "turn/completed");
+        finish_closing_turn(&mut f, &feed).await;
+    }).await;
+}
+
+#[tokio::test]
+async fn swarm_user_close_interrupts_graceful_coordinator_close() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let (id, peer) = f.open_swarm(false).await;
+            let feed = f.swarm_feed(&id).await;
+            start_closing_turn(&mut f, &peer).await;
+            assert_eq!(next(&feed).await["status"], "closing");
+            check_closing_turn(&mut f, &peer).await;
+            f.host
+                .swarm_request(&feed, "swarm.close", &json!({"swarmId":id}))
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(1), async {
+                f.call("areal/thread/inspect")
+                    .await
+                    .reply(inspection(Some("summary"), false));
+                let interrupt = f.call("turn/interrupt").await;
+                assert_eq!(
+                    interrupt.request["params"],
+                    json!({"threadId":"thread","turnId":"summary"})
+                );
+                interrupt.reply(json!({}));
+            })
+            .await
+            .expect("user close must wake the drain before the periodic check");
+            finish_closing_turn(&mut f, &feed).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn swarm_graceful_close_recovers_after_coordinator_disconnect() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let (id, peer) = f.open_swarm(false).await;
+            let feed = f.swarm_feed(&id).await;
+            start_closing_turn(&mut f, &peer).await;
+            assert_eq!(next(&feed).await["status"], "closing");
+            check_closing_turn(&mut f, &peer).await;
+            peer.send(CoreResponse::Disconnect).unwrap();
+            assert_eq!(next(&feed).await["blockedReason"], "CORE_UNAVAILABLE");
+            let recovery = f.swarm_observe().await;
+            assert!(!peer.same_channel(&recovery));
+            f.call("areal/thread/inspect")
+                .await
+                .reply(inspection(Some("summary"), false));
+            let interrupt = f.call("turn/interrupt").await;
+            assert_eq!(interrupt.request["params"]["turnId"], "summary");
+            interrupt.reply(json!({}));
+            f.call("areal/thread/inspect")
+                .await
+                .reply(inspection(None, false));
+            // 原连接已失效，新连接未绑定工具，不能跨连接 detach。
+            assert_eq!(next(&feed).await["state"], "retired");
+            assert_eq!(next(&feed).await["status"], "closing");
+            assert_eq!(next(&feed).await["status"], "closed");
+            assert!(!f.host.swarm_demand(None).unwrap());
+        })
+        .await;
+}
