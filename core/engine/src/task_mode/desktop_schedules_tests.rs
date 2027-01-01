@@ -1565,6 +1565,27 @@ async fn elapsed_time_updates_publish_without_invalidating_current_run_control()
 mod preparation;
 mod resume_admission;
 
+struct Capture(tokio::sync::mpsc::UnboundedSender<Vec<Message>>);
+#[async_trait::async_trait]
+impl Model for Capture {
+    fn name(&self) -> &str {
+        "capture"
+    }
+    async fn stream(&self, m: Vec<Message>) -> anyhow::Result<ModelStream> {
+        self.0.send(m)?;
+        Ok(Box::pin(futures_util::stream::pending()))
+    }
+    async fn chat_limited(
+        &self,
+        m: Vec<Message>,
+        _: Vec<Value>,
+        _: RequestPurpose,
+        _: Option<u64>,
+    ) -> anyhow::Result<ModelStream> {
+        self.stream(m).await
+    }
+}
+
 mod dispatch_tests {
     use super::*;
     use crate::dispatch::*;
@@ -1776,9 +1797,25 @@ mod dispatch_tests {
     async fn cleanup_checks_persistent_child_closure_before_removing_root() -> anyhow::Result<()> {
         for ephemeral in [true, false] {
             let dir = tempfile::tempdir()?;
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let engine = Engine::open(dir.path(), Arc::new(Capture(tx)), Limits::default())?;
             let open = || Engine::open(dir.path(), Arc::new(Pending), Limits::default());
-            let engine = open()?;
-            let (key, frozen) = request(None, 500);
+            // All three pending requests reserve input and output against the same goal.
+            // Wait for each reservation so spawning cannot race a budget failure.
+            let (key, frozen) = request(None, 200_000);
+            let mut wait_for_request = async |thread_id: &str| -> anyhow::Result<()> {
+                tokio::select! {
+                    request = tokio::time::timeout(Duration::from_secs(10), rx.recv()) => {
+                        anyhow::ensure!(request?.is_some(), "model channel closed");
+                    }
+                    settled = engine.wait(thread_id) => {
+                        let thread = settled?;
+                        let error = thread.turns.last().and_then(|turn| turn.error.as_ref());
+                        anyhow::bail!("thread {thread_id} settled before model request: {error:?}");
+                    }
+                }
+                Ok(())
+            };
             assert_eq!(
                 engine
                     .dispatch_schedule(key.clone(), id(), frozen, "/workspace".into())
@@ -1787,12 +1824,15 @@ mod dispatch_tests {
             );
             let root_id = engine.task_read(&key.goal_id()).await?.thread_id.unwrap();
             let root = engine.read(&root_id, true).await?;
+            wait_for_request(&root.id).await?;
             let (child, _) = engine
                 .spawn_child(&root.id, vec![Input::text("child")])
                 .await?;
+            wait_for_request(&child.id).await?;
             let (leaf, _) = engine
                 .spawn_child(&child.id, vec![Input::text("leaf")])
                 .await?;
+            wait_for_request(&leaf.id).await?;
             assert!(child.ephemeral && leaf.ephemeral);
             engine.cancel_dispatch(key.clone(), id()).await?;
             wait_run(&engine, &key, RunStatus::Cancelled).await?;
@@ -2223,26 +2263,6 @@ async fn postbacks_reach_the_model_as_attributed_data_without_persisting_user_in
             _: CancellationToken,
         ) -> anyhow::Result<areal_protocol::DynamicToolResponse> {
             anyhow::bail!("unexpected tool")
-        }
-    }
-    struct Capture(tokio::sync::mpsc::UnboundedSender<Vec<Message>>);
-    #[async_trait::async_trait]
-    impl Model for Capture {
-        fn name(&self) -> &str {
-            "capture"
-        }
-        async fn stream(&self, m: Vec<Message>) -> anyhow::Result<ModelStream> {
-            self.0.send(m)?;
-            Ok(Box::pin(futures_util::stream::pending()))
-        }
-        async fn chat_limited(
-            &self,
-            m: Vec<Message>,
-            _: Vec<Value>,
-            _: RequestPurpose,
-            _: Option<u64>,
-        ) -> anyhow::Result<ModelStream> {
-            self.stream(m).await
         }
     }
     for restart in [false, true] {
