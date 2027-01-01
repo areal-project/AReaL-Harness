@@ -13,11 +13,11 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { glob, mkdir, writeFile, readFile, realpath, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { createReadStream, createWriteStream, existsSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, realpathSync } from "node:fs";
 import { signLocalMacOSApp } from "../../../scripts/macos-signing-paths.mjs";
 
 // 真实 IPC 验证按钮反馈；可选的已签名旧包验证公开下载与原生安装准备。
@@ -1173,6 +1173,15 @@ trap 'kill "$reader" 2>/dev/null || true' EXIT
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+}
+
+if (isMainModule()) {
   await runUpdateSmoke();
 }
