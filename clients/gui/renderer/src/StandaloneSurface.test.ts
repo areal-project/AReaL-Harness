@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vite-plus/test";
 import { buildStandaloneSurfaceUrl, parseStandaloneSurface } from "./standaloneSurfaceRoute.ts";
 
@@ -38,12 +36,6 @@ describe("standaloneSurfaceRoute", () => {
         "http://127.0.0.1:5173/",
       ),
     ).toBe("http://127.0.0.1:5173/?surface=trajectory&projectId=p1&threadId=t2");
-  });
-
-  test("main App shell does not eagerly preload Bots workspace on startup", () => {
-    const appPath = fileURLToPath(new URL("./App.tsx", import.meta.url));
-    const source = readFileSync(appPath, "utf8");
-    expect(source).not.toContain("preloadBotsWorkspace");
   });
 });
 

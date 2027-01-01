@@ -3,8 +3,10 @@ import { once } from "node:events";
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { execFile, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { chmod, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import { join, relative, isAbsolute } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { withSmokeDeadline } from "./smoke-deadline.mjs";
 const executeFile = promisify(execFile);
@@ -17,6 +19,51 @@ function readOptionalJson(path) {
       if (error.code === "ENOENT") return null;
       throw error;
     });
+}
+
+function parseHostOperationRecord(name, raw) {
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new Error(`Invalid Host operation record ${name}: ${error.message}`, { cause: error });
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`Invalid Host operation record ${name}: expected JSON object`);
+  }
+  return { name, ...parsed };
+}
+
+export async function readHostOperations(serviceHome) {
+  const dbPath = join(serviceHome, "host", "host.db");
+  if (existsSync(dbPath)) {
+    const db = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 });
+    try {
+      const rows = db
+        .prepare("SELECT name, payload FROM host_journal WHERE kind = 'operations' ORDER BY name")
+        .all();
+      return rows.map((row) => {
+        const text =
+          typeof row.payload === "string" ? row.payload : Buffer.from(row.payload).toString("utf8");
+        return parseHostOperationRecord(String(row.name), text);
+      });
+    } finally {
+      db.close();
+    }
+  }
+  const directory = join(serviceHome, "host", "operations");
+  let entries;
+  try {
+    entries = await readdir(directory);
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+  const records = [];
+  for (const name of entries.filter((entry) => entry.endsWith(".json")).sort()) {
+    records.push(parseHostOperationRecord(name, await readFile(join(directory, name), "utf8")));
+  }
+  return records;
 }
 
 export async function readFixtureHost(env) {

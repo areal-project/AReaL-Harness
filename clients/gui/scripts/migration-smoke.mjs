@@ -17,6 +17,7 @@ import {
   cleanupSyntheticHostKeychain,
   closeSmokeApplication,
   readFixtureHost,
+  readHostOperations,
 } from "./application-cleanup.mjs";
 import { withSmokeDeadline } from "./smoke-deadline.mjs";
 import assert from "node:assert/strict";
@@ -24,7 +25,7 @@ import { readCoreThread } from "./support/core-observation.mjs";
 import { sendReady } from "./support/journey-fixture.mjs";
 
 import { createRequire } from "node:module";
-import { mkdir, readdir, writeFile, readFile } from "node:fs/promises";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { existsSync, watch } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -446,10 +447,8 @@ async function withHost(read) {
 const hostIdentity = () => withHost(({ hostId, generation }) => ({ hostId, generation }));
 // V2 的 release 和 ifIdle 停机各有独立回执，退出后短期的 stop.json 已移除。
 async function verifyIdleExit({ hostId, generation }) {
-  const directory = join(env.AREAL_HARNESS_SERVICE_HOME, "host/operations");
   let release, stop;
-  for (const name of await readdir(directory)) {
-    const { receipt, evidence } = JSON.parse(await readFile(join(directory, name), "utf8"));
+  for (const { receipt, evidence } of await readHostOperations(env.AREAL_HARNESS_SERVICE_HOME)) {
     if (receipt.hostId !== hostId || receipt.generation !== generation) continue;
     if (receipt.state !== "completed") continue;
     if (receipt.method === "host.release") release = receipt.requestId;

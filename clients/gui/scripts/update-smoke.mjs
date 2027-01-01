@@ -14,10 +14,11 @@ import { createRequire } from "node:module";
 import { glob, mkdir, writeFile, readFile, realpath, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { createReadStream } from "node:fs";
+import { createReadStream, createWriteStream, existsSync } from "node:fs";
+import { signLocalMacOSApp } from "../../../scripts/macos-signing-paths.mjs";
 
 // 真实 IPC 验证按钮反馈；可选的已签名旧包验证公开下载与原生安装准备。
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -90,11 +91,43 @@ trap 'kill "$reader" 2>/dev/null || true' EXIT
   }
   const app = await electron.launch({
     executablePath,
-    args: testBrowserArgs(executable ? [] : [join(gui, "app")]),
+    args: testBrowserArgs([
+      ...(executable ? [] : [join(gui, "app")]),
+      ...(process.platform === "darwin" ? ["-ApplePersistenceIgnoreState", "YES"] : []),
+    ]),
     env,
+    timeout: 120000,
   });
   instance = { app };
-  const page = await app.firstWindow();
+  const stderrLog = join(scratch, `${name}-stderr.log`);
+  const stderrStream = createWriteStream(stderrLog, { flags: reopen ? "a" : "w" });
+  let stderrTail = "";
+  const child = app.process();
+  child?.stderr?.on("data", (chunk) => {
+    stderrStream.write(chunk);
+    stderrTail = (stderrTail + chunk.toString("utf8")).slice(-8192);
+  });
+  if (child && (child.exitCode !== null || child.signalCode !== null)) {
+    stderrStream.end();
+  } else {
+    child?.once("exit", () => {
+      stderrStream.end();
+    });
+  }
+  let page;
+  try {
+    page = await app.firstWindow({ timeout: 60000 });
+  } catch (error) {
+    const tail = stderrTail.trim().slice(-4000);
+    const exitInfo = child ? ` (exitCode=${child.exitCode}, signal=${child.signalCode})` : "";
+    const detail = tail
+      ? `\nstderr log: ${stderrLog}\nstderr tail:\n${tail}`
+      : `\nstderr log: ${stderrLog} (empty)`;
+    throw new Error(
+      `update-smoke launch(${name}) firstWindow failed${exitInfo}: ${error.message}${detail}`,
+      { cause: error },
+    );
+  }
   await page.waitForLoadState();
   await page.getByRole("button", { name: "设置", exact: true }).waitFor();
   await app.evaluate(({ dialog }) => {
@@ -244,6 +277,38 @@ try {
     if (executable) {
       const copy = join(scratch, "active.app");
       execFileSync("/usr/bin/ditto", [resolve(dirname(executable), "../.."), copy]);
+      const sigInspect = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=4", copy], {
+        encoding: "utf8",
+      });
+      if (sigInspect.status !== 0) {
+        throw new Error(
+          `codesign inspection failed for isolated active.app copy: ${(sigInspect.stderr || sigInspect.stdout || "").trim()}`,
+        );
+      }
+      const signatureInfo = `${sigInspect.stdout ?? ""}\n${sigInspect.stderr ?? ""}`;
+      if (signatureInfo.includes("Signature=adhoc")) {
+        spawnSync("/usr/bin/xattr", ["-dr", "com.apple.quarantine", copy], { stdio: "ignore" });
+        const updateConfigPath = join(copy, "Contents/Resources/areal-update.json");
+        let injectedConfig = false;
+        if (!existsSync(updateConfigPath)) {
+          const { githubFeedUrl } = read("./src/update/config.cjs");
+          await writeFile(
+            updateConfigPath,
+            JSON.stringify({ engine: "electron", feedUrl: githubFeedUrl }) + "\n",
+          );
+          injectedConfig = true;
+        }
+        const verified =
+          !injectedConfig &&
+          spawnSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", copy], {
+            stdio: "pipe",
+          }).status === 0;
+        if (!verified) {
+          await signLocalMacOSApp(copy, (command, args) =>
+            execFileSync(command, args, { stdio: "pipe" }),
+          );
+        }
+      }
       executable = join(copy, "Contents/MacOS", executable.split("/").at(-1));
     }
     const marker =

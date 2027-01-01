@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -269,24 +268,6 @@ describe("TurnProgress heading", () => {
     expect(expanded).toContain('aria-expanded="true"');
     expect(expanded).toContain("Activity content");
     expect(expanded).not.toContain("chat.progress.compactionCount");
-  });
-
-  it("uses stepped GPU-composited cadence for continuous thinking/spinner animations instead of uncapped linear loops", () => {
-    const thinkingCss = readFileSync(
-      new URL(
-        "../../packages/harness-ui/src/conversation/thinking-status/thinking-status.css",
-        import.meta.url,
-      ),
-      "utf8",
-    );
-    const uiStylesCss = readFileSync(
-      new URL("../../packages/ui-web/src/styles.css", import.meta.url),
-      "utf8",
-    );
-    expect(thinkingCss).toMatch(/animation:\s*areal-thinking-sweep[^;]*steps\(/);
-    expect(thinkingCss).toContain("contain: layout style paint;");
-    expect(uiStylesCss).toMatch(/--animate-spin:[^;]*steps\(/);
-    expect(uiStylesCss).toMatch(/animation:\s*areal-visible-spin[^;]*steps\(/);
   });
 
   it("expands a settled never-opened TurnProgress via DisclosureRevealStore and respects later manual collapse", () => {

@@ -1,4 +1,5 @@
 import { desktopBridge } from "./support/desktop-fixture.mjs";
+import { readHostOperations } from "./application-cleanup.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { applicationFixture } from "./application-fixture.mjs";
@@ -1072,7 +1073,6 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
         const client = new HostClient();
         try {
           await client.connect(env.AREAL_HARNESS_SERVICE_HOME);
-          const directory = join(env.AREAL_HARNESS_SERVICE_HOME, "host/operations");
           const unresolved = (receipt) =>
             ["acceptedPending", "admissionUnknown", "settlementIncomplete"].includes(
               receipt.state,
@@ -1081,8 +1081,9 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
             receipt.projects?.some(
               (target) => !["completed", "blocked"].includes(target.receipt?.state),
             );
-          for (const name of await readdir(directory)) {
-            const { receipt: original } = await json(join(directory, name));
+          for (const { receipt: original } of await readHostOperations(
+            env.AREAL_HARNESS_SERVICE_HOME,
+          )) {
             if (!unresolved(original)) continue;
             await until(async () => {
               const { operation } = await client.operation(original.requestId);
