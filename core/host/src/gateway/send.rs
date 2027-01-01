@@ -724,7 +724,7 @@ impl NativeSession<'_> {
         if record["coreScope"]["serviceId"] != scope.0 {
             return Ok(record.clone());
         }
-        let result: Result<Value> = async {
+        let receipt: Result<Value> = async {
             let caps = self
                 .rpc(project, &scope.1, "areal/capabilities", json!({}))
                 .await?;
@@ -790,26 +790,34 @@ impl NativeSession<'_> {
                 ),
                 strict: true,
             };
-            let receipt = areal_protocol::submissions::reconcile(
+            areal_protocol::submissions::reconcile(
                 &expected,
                 &read,
                 &Value::Null,
                 thread.and_then(Value::as_str),
             )
-            .context("RESOURCE_UNAVAILABLE")?;
-            ensure!(receipt["status"] == "completed", "RESOURCE_UNAVAILABLE");
-            Ok(receipt["result"].clone())
+            .context("RESOURCE_UNAVAILABLE")
         }
         .await;
         self.authorize(
             Some(project),
             record["remote"]["capability"].as_str().unwrap_or("submit"),
         )?;
-        let Ok(result) = result else {
+        let Ok(receipt) = receipt else {
             return Ok(record.clone());
         };
         let mut settled = record.clone();
-        if !Session::submission_receipt(&mut settled, &result) {
+        if receipt["status"] == "failed"
+            && matches!(
+                receipt["error"]["data"]["outcome"]["kind"].as_str(),
+                Some("rejected" | "noMutation")
+            )
+        {
+            settled["admissionState"] = json!("rejected");
+            settled["error"] = receipt["error"].clone();
+        } else if receipt["status"] != "completed"
+            || !Session::submission_receipt(&mut settled, &receipt["result"])
+        {
             return Ok(record.clone());
         }
         let settled = self.settle_command(&id, settled).await?;
