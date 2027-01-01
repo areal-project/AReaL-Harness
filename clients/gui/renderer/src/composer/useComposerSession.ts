@@ -59,6 +59,8 @@ export function useComposerSession({
   const key = `areal-gui:draft:${project.id}:${thread.id}`;
   const activeKeyRef = useRef(key);
   activeKeyRef.current = key;
+  const projectRef = useRef(project);
+  projectRef.current = project;
   const threadRef = useRef(thread);
   threadRef.current = thread;
   const busy = useSyncExternalStore(subscribeSending, () => sending.has(key));
@@ -396,6 +398,7 @@ export function useComposerSession({
     readOnly,
     prefs,
     activeKeyRef,
+    projectRef,
     threadRef,
     busy,
     outbox,

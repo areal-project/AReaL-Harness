@@ -1,6 +1,7 @@
 import { isValidElement, type ComponentProps, type ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
-import { ComposerQueue } from "./ComposerQueue.js";
+import { ComposerQueue, visibleOutboxRows } from "./ComposerQueue.js";
+import type { OutgoingDraft } from "./composer/outbox.js";
 import type { Action } from "./services.js";
 
 const hooks = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0 }));
@@ -159,4 +160,118 @@ it("wraps the reorder grip button inside .composer-queue-grip so index numbers d
   const gripWrappers = findByClass(tree, "composer-queue-grip");
   expect(gripWrappers).toHaveLength(2);
   expect(grips(gripWrappers)).toHaveLength(2);
+});
+
+const emptyContext = { comments: [], references: [], skills: [], plugins: [] };
+
+function activeDraft(overrides: Partial<OutgoingDraft> = {}): OutgoingDraft {
+  return {
+    id: "draft-1",
+    text: "QUEUE_SECOND",
+    files: [],
+    steer: false,
+    status: "active",
+    requestId: "req-1",
+    previousQueueIds: ["q-1"],
+    context: emptyContext,
+    ...overrides,
+  };
+}
+
+function serverItem(id: string, text: string) {
+  return { id, status: "pending", input: [{ type: "text", text }] };
+}
+
+it("folds an active plain-text outbox row when a new server queue row arrives before the send receipt", () => {
+  const server = [serverItem("q-1", "QUEUE_FIRST"), serverItem("q-2", "QUEUE_SECOND")];
+  const draft = activeDraft({ text: "QUEUE_SECOND", previousQueueIds: ["q-1"] });
+
+  expect(visibleOutboxRows([draft], server)).toEqual([]);
+
+  const project = {
+    id: crypto.randomUUID(),
+    state: {
+      connected: true,
+      queues: { thread: { revision: 2, paused: false, items: server } },
+    },
+  };
+  hooks.cursor = 0;
+  const tree = ComposerQueue({
+    project,
+    thread: { id: "thread", turns: [] },
+    disabled: false,
+    outbox: [draft],
+    action: vi.fn<Action>() as Action,
+    onEdit: vi.fn(),
+  });
+  const rows = (node: ReactNode): Array<Record<string, unknown>> => {
+    if (Array.isArray(node)) return node.flatMap(rows);
+    if (!isValidElement<Record<string, unknown>>(node)) return [];
+    const own =
+      typeof node.props.className === "string" &&
+      node.props.className.split(" ").includes("composer-queue-row")
+        ? [node.props]
+        : [];
+    return [...own, ...rows(node.props.children as ReactNode)];
+  };
+  const rendered = rows(tree);
+  expect(rendered).toHaveLength(2);
+  expect(rendered.map((props) => props["data-queue-id"])).toEqual(["q-1", "q-2"]);
+  expect(rendered.some((props) => props["data-delivery"] === "active")).toBe(false);
+});
+
+it("keeps an active outbox row visible when identical text already existed in previousQueueIds", () => {
+  const server = [serverItem("q-1", "repeat me")];
+  const second = activeDraft({ id: "draft-2", text: "repeat me", previousQueueIds: ["q-1"] });
+
+  expect(visibleOutboxRows([second], server)).toEqual([second]);
+
+  const withSecondServer = [...server, serverItem("q-2", "repeat me")];
+  expect(visibleOutboxRows([second], withSecondServer)).toEqual([]);
+});
+
+it("claims each newly arrived server queue row at most once and respects queued row ownership", () => {
+  const serverOne = [serverItem("q-1", "same")];
+  const firstActive = activeDraft({ id: "d-1", text: "same", previousQueueIds: [] });
+  const secondActive = activeDraft({
+    id: "d-2",
+    text: "same",
+    requestId: "req-2",
+    previousQueueIds: [],
+  });
+  expect(visibleOutboxRows([firstActive, secondActive], serverOne)).toEqual([secondActive]);
+
+  const queuedOwner = activeDraft({
+    id: "d-queued",
+    text: "same",
+    status: "queued",
+    queueItemId: "q-1",
+    previousQueueIds: [],
+  });
+  expect(visibleOutboxRows([queuedOwner, secondActive], serverOne)).toEqual([secondActive]);
+});
+
+it("never folds non-active, undispatched, deferred, or rich-context outbox rows", () => {
+  const server = [serverItem("q-2", "QUEUE_SECOND")];
+  const cases: OutgoingDraft[] = [
+    activeDraft({ id: "w", status: "waiting", previousQueueIds: [] }),
+    activeDraft({ id: "f", status: "failed", reason: "err", previousQueueIds: [] }),
+    activeDraft({ id: "u", status: "unknown", previousQueueIds: [] }),
+    activeDraft({ id: "no-req", requestId: undefined, previousQueueIds: [] }),
+    activeDraft({ id: "no-snap", previousQueueIds: undefined }),
+    activeDraft({
+      id: "with-file",
+      files: [{ kind: "pasted-text", text: "extra" }],
+      previousQueueIds: [],
+    }),
+    activeDraft({
+      id: "with-skill",
+      context: {
+        ...emptyContext,
+        skills: [{ id: "s1", name: "S", revision: "1", source: "test", description: "" }],
+      },
+      previousQueueIds: [],
+    }),
+  ];
+  expect(visibleOutboxRows(cases, server)).toEqual(cases);
 });

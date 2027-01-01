@@ -15,6 +15,8 @@ export type OutgoingDraft = outbox.OutgoingDraft<
   preparation?: Preparation;
   retryDeferred?: boolean;
   recoverableText?: boolean;
+  /** 派发前已存在的服务端队列项与本地已知 queueItemId 快照，仅用于显示层折叠早于回执到达的新同文队列行。 */
+  previousQueueIds?: readonly string[];
 };
 
 // 仅存放本窗口尚未交给服务的输入。每个会话只有队首能登记持久请求身份。
@@ -115,6 +117,7 @@ export function updateDraft(
     | "requestId"
     | "reason"
     | "queueItemId"
+    | "previousQueueIds"
     | "stopOnAcceptance"
     | "preparation"
     | "deferred"
@@ -132,7 +135,11 @@ export function updateDraft(
 export function retryDraft(key: string, id: string) {
   const items = read(key);
   const next = outbox.retryFailedDraft(items, id);
-  if (next) write(key, next);
+  if (next)
+    write(
+      key,
+      next.map((row) => (row.id === id ? { ...row, previousQueueIds: undefined } : row)),
+    );
 }
 
 // 建会失败/取消时，仅结算归属该次 creationCommandId 的依赖行，防止残留 waiting 串入下一次新建会话。

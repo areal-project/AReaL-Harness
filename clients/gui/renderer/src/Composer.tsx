@@ -53,6 +53,7 @@ import {
   type ComposerDraftAttachment,
 } from "./ComposerAttachments.js";
 import type { Data } from "./services.js";
+import { dataItems } from "./data-shapes.js";
 import { recoveryMessage, type RecoveryFailure } from "./recoveryPresentation.js";
 import { attachmentDrafts, sending } from "./composerDraftAttachments.js";
 import type { ComposerContext, ComposerProps } from "./composer/types.js";
@@ -470,6 +471,16 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         const preview = getPendingMessage(key);
         if (job) {
           const stopRequested = Boolean(preview?.stopRequested);
+          const previousQueueIds = Array.from(
+            new Set([
+              ...dataItems(session.projectRef.current.state?.queues?.[thread.id]?.items)
+                .map((item: Data) => item.id)
+                .filter((id: unknown): id is string => typeof id === "string" && id.length > 0),
+              ...readOutbox(key)
+                .map((row) => row.queueItemId)
+                .filter((id): id is string => typeof id === "string" && id.length > 0),
+            ]),
+          );
           savePendingDraft(
             key,
             sendRequestId,
@@ -478,6 +489,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
           updateDraft(key, job.id, {
             status: "active",
             requestId: sendRequestId,
+            previousQueueIds,
             ...(stopRequested ? { stopOnAcceptance: true } : {}),
           });
         }

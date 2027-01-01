@@ -1401,9 +1401,17 @@ try {
     );
   }
   await page
-    .locator(".composer-queue-row")
+    .locator(".composer-queue-row[data-queue-id]")
     .filter({ hasText: `QUEUE_SECOND_${marker}` })
     .waitFor();
+  assert.equal(
+    await page
+      .locator(".composer-queue-row")
+      .filter({ hasText: `QUEUE_SECOND_${marker}` })
+      .count(),
+    1,
+    "server-confirmed queued row must not duplicate active local outbox row",
+  );
   await pause();
   const anchor = (await turns()).at(-1).id;
   assert.ok(

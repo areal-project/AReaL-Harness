@@ -26,6 +26,7 @@ import {
   ArrowDown,
 } from "lucide-react";
 import { queueText, type QueueEditInput } from "./Queue.js";
+import { queueInput } from "./data-shapes.js";
 import { imageAnnotationTitle } from "./imageAnnotations.js";
 import type { Action, Data } from "./services.js";
 import { useI18n } from "./i18n/IntlProvider.js";
@@ -40,6 +41,68 @@ import { wasReported } from "./errors/reported.js";
 import { recoveredOutcome } from "./recoveryPresentation.js";
 
 const queueLabel = (item: Data) => imageAnnotationTitle(queueText(item));
+
+function isPlainTextActiveDraft(item: OutgoingDraft): boolean {
+  if (item.status !== "active" || item.deferred || !item.requestId) return false;
+  if (!Array.isArray(item.previousQueueIds)) return false;
+  if (!item.text || item.files.length > 0) return false;
+  const ctx = item.context;
+  if (
+    ctx &&
+    (ctx.comments.length > 0 ||
+      ctx.references.length > 0 ||
+      ctx.skills.length > 0 ||
+      ctx.plugins.length > 0)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isExactTextQueueItem(item: Data, text: string): boolean {
+  const input = queueInput(item);
+  return input.length === 1 && input[0]?.type === "text" && input[0].text === text;
+}
+
+/** 仅在显示层过滤已被服务端待处理队列承接的本地行；不修改 outbox 状态、发送锁或恢复身份。 */
+export function visibleOutboxRows(
+  outbox: readonly OutgoingDraft[],
+  serverPendingItems: readonly Data[],
+  previewId?: string,
+): OutgoingDraft[] {
+  const serverIds = new Set(
+    serverPendingItems
+      .map((item) => item.id)
+      .filter((id): id is string => typeof id === "string" && id.length > 0),
+  );
+  const claimedServerIds = new Set<string>();
+  for (const item of outbox) {
+    if (item.status === "queued" && item.queueItemId && serverIds.has(item.queueItemId)) {
+      claimedServerIds.add(item.queueItemId);
+    }
+  }
+  const local: OutgoingDraft[] = [];
+  for (const item of outbox) {
+    if (item.id === previewId) continue;
+    if (item.status === "queued" && item.queueItemId && serverIds.has(item.queueItemId)) continue;
+    if (isPlainTextActiveDraft(item)) {
+      const previous = new Set(item.previousQueueIds);
+      const matched = serverPendingItems.find(
+        (serverItem) =>
+          typeof serverItem.id === "string" &&
+          !previous.has(serverItem.id) &&
+          !claimedServerIds.has(serverItem.id) &&
+          isExactTextQueueItem(serverItem, item.text),
+      );
+      if (matched) {
+        claimedServerIds.add(matched.id);
+        continue;
+      }
+    }
+    local.push(item);
+  }
+  return local;
+}
 
 /** 排序、删除和引导只对已确认的服务队列生效。本地待发与失败行单独呈现。 */
 export function ComposerQueue({
@@ -252,12 +315,7 @@ export function ComposerQueue({
   );
   const draftKey = "areal-gui:draft:" + project.id + ":" + thread.id;
   const previewId = getPendingMessage(draftKey)?.draftId;
-  const serverIds = new Set(items.map((item) => item.id));
-  const local = outbox.filter(
-    (item) =>
-      item.id !== previewId &&
-      !(item.status === "queued" && item.queueItemId && serverIds.has(item.queueItemId)),
-  );
+  const local = visibleOutboxRows(outbox, items, previewId);
   if (!items.length && !local.length && !error && !unresolved && !unknown && !corruptOperation)
     return null;
   if (!items.length && !local.length)
