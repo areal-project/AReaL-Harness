@@ -10,22 +10,36 @@ import type { DomainTransport } from "../shared/domainTransport";
 import type { WorktreeItem } from "../generated/domains/worktree";
 
 let failDiff = false;
+let diffHeadCommit = "oid";
+let diffDirty = false;
+let diffPrecheck = "ready";
 const item: WorktreeItem = {
   worktreeId: "opaque", executionProjectId: "child", threadId: "t", branchName: "wt-0123456789ab",
   baseRef: "refs/heads/main", baseCommit: "base", setupState: "failed", setupOutputTail: "setup error",
   lifecycleState: "active", queued: true, landedState: "unlanded", landedSourceHead: null, continuedFrom: null,
 };
-const ready = Promise.all([Storage.getItem("landedState"), Storage.getItem("failDiff")]).then(
-  ([landed, fail]) => {
+const ready = Promise.all([
+  Storage.getItem("landedState"),
+  Storage.getItem("failDiff"),
+  Storage.getItem("landedSourceHead"),
+  Storage.getItem("diffHeadCommit"),
+  Storage.getItem("diffDirty"),
+  Storage.getItem("diffPrecheck"),
+]).then(
+  ([landed, fail, sourceHead, headCommit, dirty, precheck]) => {
     if (landed && landed !== "unlanded") {
       Object.assign(item, {
         setupState: "succeeded",
         setupOutputTail: null,
         queued: false,
         landedState: landed,
+        landedSourceHead: sourceHead || null,
       });
     }
     failDiff = fail === "1";
+    if (headCommit) diffHeadCommit = headCommit;
+    diffDirty = dirty === "1";
+    if (precheck) diffPrecheck = precheck;
   },
 );
 const log = signal("");
@@ -40,7 +54,11 @@ const transport = {
     if (method === "domain.worktree.options") return { defaultBranch: "main", branches: ["main", "other"], environments: [] };
     if (method === "domain.worktree.list") return { revision: 2, worktrees: [{ ...item }] };
     if (failDiff) throw Error("diff unavailable");
-    return { headCommit: "oid", dirty: false, precheck: params.targetBranch === item.branchName ? "self_branch" : "ready" };
+    return {
+      headCommit: diffHeadCommit,
+      dirty: diffDirty,
+      precheck: params.targetBranch === item.branchName ? "self_branch" : diffPrecheck,
+    };
   },
   mutate: async ({ method, params }: { method: string; params: Record<string, unknown> }) => {
     log.set(method + " " + JSON.stringify(params));

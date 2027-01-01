@@ -78,11 +78,80 @@ test("LandingBar shows authoritative landedState (Merged / Pushed) even without 
       platform: "macos",
       width: 780,
       height: 980,
-      storage: { landedState, failDiff: "1" },
+      storage: { landedState, landedSourceHead: "commit-a", failDiff: "1" },
     });
     await app.waitFor("id:worktree.precheckStatus");
     expect(app.texts("id:worktree.precheckStatus").join(" ")).toBe(expected);
   }
+});
+
+test("LandingBar surfaces fresh diff status when HEAD advances or becomes dirty after landing, while preserving Merged at matching HEAD", async () => {
+  // 1. merged_local at A + fresh diff at B with conflict -> conflict message, Merge disabled, Push enabled.
+  const conflictApp = await open("./WorktreeProbe.tsx", {
+    platform: "macos",
+    width: 780,
+    height: 980,
+    storage: {
+      landedState: "merged_local",
+      landedSourceHead: "commit-a",
+      diffHeadCommit: "commit-b",
+      diffPrecheck: "conflict",
+    },
+  });
+  await conflictApp.waitUntil(() => conflictApp.accessibility("id:worktree.push")?.disabled === false);
+  expect(conflictApp.texts("id:worktree.precheckStatus").join(" ")).toBe("Merge conflict. Resolve it before merging.");
+  expect(conflictApp.accessibility("id:worktree.merge")?.disabled).toBe(true);
+  expect(conflictApp.accessibility("id:worktree.push")?.disabled).toBe(false);
+
+  // 2. pushed_branch at A + fresh diff at B with ready -> Ready to merge, Merge and Push both enabled.
+  const readyApp = await open("./WorktreeProbe.tsx", {
+    platform: "macos",
+    width: 780,
+    height: 980,
+    storage: {
+      landedState: "pushed_branch",
+      landedSourceHead: "commit-a",
+      diffHeadCommit: "commit-b",
+      diffPrecheck: "ready",
+    },
+  });
+  await readyApp.waitUntil(() => readyApp.accessibility("id:worktree.merge")?.disabled === false);
+  expect(readyApp.texts("id:worktree.precheckStatus").join(" ")).toBe("Ready to merge");
+  expect(readyApp.accessibility("id:worktree.merge")?.disabled).toBe(false);
+  expect(readyApp.accessibility("id:worktree.push")?.disabled).toBe(false);
+
+  // 3. merged_local at A + fresh diff at A with dirty: true -> dirty commit-first message (not Merged).
+  const dirtyApp = await open("./WorktreeProbe.tsx", {
+    platform: "macos",
+    width: 780,
+    height: 980,
+    storage: {
+      landedState: "merged_local",
+      landedSourceHead: "commit-a",
+      diffHeadCommit: "commit-a",
+      diffDirty: "1",
+      diffPrecheck: "ready",
+    },
+  });
+  await dirtyApp.waitUntil(() =>
+    dirtyApp.texts("id:worktree.precheckStatus").join(" ") === "Commit your changes before landing.");
+  expect(dirtyApp.accessibility("id:worktree.merge")?.disabled).toBe(true);
+  expect(dirtyApp.accessibility("id:worktree.push")?.disabled).toBe(true);
+
+  // 4. merged_local at A + fresh clean diff at matching commit A -> still renders Merged.
+  const sameHeadApp = await open("./WorktreeProbe.tsx", {
+    platform: "macos",
+    width: 780,
+    height: 980,
+    storage: {
+      landedState: "merged_local",
+      landedSourceHead: "commit-a",
+      diffHeadCommit: "commit-a",
+      diffPrecheck: "ready",
+    },
+  });
+  await sameHeadApp.waitUntil(() => sameHeadApp.accessibility("id:worktree.merge")?.disabled === false);
+  expect(sameHeadApp.texts("id:worktree.precheckStatus").join(" ")).toBe("Merged");
 });
 
 test("watchProjectWorktrees reconnects transport.watch after domain invalidation and disposes cleanly", async () => {

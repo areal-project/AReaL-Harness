@@ -9,7 +9,7 @@ export type Checkout = {
   queued: boolean;
   lifecycleState: string;
   landedState?: string;
-  landedSourceHead: string | null;
+  landedSourceHead?: string | null;
 };
 
 export type LandingStatusKey =
@@ -26,14 +26,19 @@ export type LandingStatusKey =
   | "check";
 
 export function landingStatusKey(
-  tree: Pick<Checkout, "landedState">,
+  tree: Pick<Checkout, "landedState" | "landedSourceHead">,
   status: string,
-  diff?: { dirty: boolean; precheck: string },
+  diff?: { dirty: boolean; precheck: string; headCommit?: string | null },
 ): LandingStatusKey {
   if (status === "push_rejected") return "push_rejected";
   if (status === "blocked") return "blocked";
-  if (status === "merged_local" || tree.landedState === "merged_local") return "merged_local";
-  if (status === "pushed_branch" || tree.landedState === "pushed_branch") return "pushed_branch";
+  const advanced = Boolean(
+    diff && (diff.dirty || (tree.landedSourceHead && diff.headCommit && diff.headCommit !== tree.landedSourceHead)),
+  );
+  if (!advanced) {
+    if (status === "merged_local" || tree.landedState === "merged_local") return "merged_local";
+    if (status === "pushed_branch" || tree.landedState === "pushed_branch") return "pushed_branch";
+  }
   if (tree.landedState === "discarded") return "discarded";
   if (diff?.dirty) return "dirty";
   if (diff?.precheck === "conflict") return "conflict";
