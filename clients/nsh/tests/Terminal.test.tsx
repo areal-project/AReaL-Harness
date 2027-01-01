@@ -858,7 +858,9 @@ test("AppShell returns to a persisted lock and a successful manual check does no
     platform: "macos", width: 1120, height: 860, storage: { scene: "terminal", [key]: "prior" },
   });
   await app.waitFor("Loaded thread thread-main");
-  await app.press("id:terminal.toggle");
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:workbench.tab.terminal");
+  await app.press("id:workbench.tab.terminal");
   await app.waitFor("id:terminal.check");
   await app.press("id:sidebar.thread/B/thread-beta");
   const check = "check/prior/proj-areal/thread-main";

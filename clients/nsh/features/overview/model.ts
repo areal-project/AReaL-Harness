@@ -1,80 +1,32 @@
 import { hasUnreadProgress, type ScheduleTracking } from "../../../client-ts/src/schedules/index.ts";
-export const OVERVIEW_PANEL_WIDTH = 308;
-export const OVERVIEW_MIN_CHAT_WIDTH = 524;
+export const OVERVIEW_POPOVER_WIDTH = 320;
 export const OVERVIEW_DEFAULT_VISIBLE_LIMIT = 4;
 
-export type OverviewPresentation = "closed" | "gutter" | "overlay";
+export type OverviewPresentation = "closed" | "popover";
 
 export type OverviewToggleState = {
   overviewOpen: boolean;
-  overviewOverlayOpen: boolean;
 };
-
-export type OverviewLayoutContext = {
-  inspectorVisible: boolean;
-  availableChatAndOverviewWidth: number;
-  minChatWidth?: number;
-  overviewWidth?: number;
-};
-
-export function canDockOverviewGutter(options: OverviewLayoutContext): boolean {
-  const minChatWidth = options.minChatWidth ?? OVERVIEW_MIN_CHAT_WIDTH;
-  const overviewWidth = options.overviewWidth ?? OVERVIEW_PANEL_WIDTH;
-  return (
-    !options.inspectorVisible &&
-    options.availableChatAndOverviewWidth >= minChatWidth + overviewWidth
-  );
-}
 
 /**
- * Resolves how the Overview card should be presented:
- * - Wide viewport (`>= minChatWidth + overviewWidth`, default `832pt`) with Right Workbench closed:
- *   driven by resident `overviewOpen` (`"gutter"` or `"closed"`).
- * - Narrow viewport or Right Workbench open:
- *   driven by transient `overviewOverlayOpen` when supplied (keeping resident `overviewOpen`
- *   intact so closing Right Workbench restores `"gutter"` automatically), or falling back to
- *   `overviewOpen` for single-boolean callers.
+ * Option A AGY floating popover presentation:
+ * Overview is ALWAYS a floating in-conversation popover (`"popover"` or `"closed"`),
+ * NEVER a full-height flat right-gutter column stealing width from the conversation stream.
+ * Works identically whether the Right Workbench is open or closed.
  */
-export function resolveOverviewPresentation(
-  options: OverviewLayoutContext & {
-    overviewOpen: boolean;
-    overviewOverlayOpen?: boolean;
-  },
-): OverviewPresentation {
-  if (canDockOverviewGutter(options)) {
-    return options.overviewOpen ? "gutter" : "closed";
-  }
-  const overlayActive =
-    options.overviewOverlayOpen !== undefined
-      ? options.overviewOverlayOpen
-      : options.overviewOpen;
-  return overlayActive ? "overlay" : "closed";
+export function resolveOverviewPresentation(options: {
+  overviewOpen: boolean;
+}): OverviewPresentation {
+  return options.overviewOpen ? "popover" : "closed";
 }
 
-export function toggleOverviewState(
-  state: OverviewToggleState,
-  context: OverviewLayoutContext,
-): OverviewToggleState {
-  if (canDockOverviewGutter(context)) {
-    return {
-      overviewOpen: !state.overviewOpen,
-      overviewOverlayOpen: false,
-    };
-  }
-  return {
-    overviewOpen: state.overviewOpen,
-    overviewOverlayOpen: !state.overviewOverlayOpen,
-  };
+export function toggleOverviewState(state: OverviewToggleState): OverviewToggleState {
+  return { overviewOpen: !state.overviewOpen };
 }
 
-export function dismissOverviewOverlayState(
-  state: OverviewToggleState,
-): OverviewToggleState {
-  if (!state.overviewOverlayOpen) return state;
-  return {
-    overviewOpen: state.overviewOpen,
-    overviewOverlayOpen: false,
-  };
+export function dismissOverviewState(state: OverviewToggleState): OverviewToggleState {
+  if (!state.overviewOpen) return state;
+  return { overviewOpen: false };
 }
 
 export type OverviewScheduleInput = ScheduleTracking & {

@@ -67,10 +67,12 @@ test("Files clears a failed listing after collapsing and successfully expanding 
 test("switching to a different project draft unmounts the previous workspace and terminals", async () => {
   const app = await open("./StandaloneShellProbe.tsx", { platform: "macos", width: 1300, height: 820 });
   await app.waitFor("Loaded thread thread-main");
-  await app.press("id:terminal.toggle");
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:workbench.tab.terminal");
+  await app.press("id:workbench.tab.terminal");
   await app.press("id:terminal.add");
   await app.waitFor("id:terminal.tab.2");
-  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.files");
   await app.waitFor("src");
   await app.press("src");
   await app.press("hello.ts");

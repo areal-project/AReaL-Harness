@@ -33,8 +33,10 @@ test("P1-1 (Owner #6): Terminal failure uses quiet inline message + Retry starti
     ...desktop,
     storage: { scene: "seeded" },
   });
-  await app.waitFor("id:terminal.toggle");
-  await app.press("id:terminal.toggle");
+  await app.waitFor("id:workbench.toggle");
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:workbench.tab.terminal");
+  await app.press("id:workbench.tab.terminal");
   await app.waitFor("id:terminal.pane");
   await app.waitFor("id:terminal.diagnostic");
   await app.waitFor("id:terminal.failure");

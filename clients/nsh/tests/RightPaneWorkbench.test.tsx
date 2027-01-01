@@ -62,9 +62,9 @@ test("unified right-pane tab bar switches modes, opens files at ~620px, expands,
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
 
-  // TitleBar exposes single workbench toggle without redundant per-pane toggles.
+  // TitleBar exposes single workbench toggle without redundant per-pane toggles (Terminal lives inside Right Workbench).
   expect(app.count("id:workbench.toggle")).toBe(1);
-  expect(app.count("id:terminal.toggle")).toBe(1);
+  expect(app.count("id:terminal.toggle")).toBe(0);
   expect(app.count("id:files.toggle")).toBe(0);
   expect(app.count("id:changes.toggle")).toBe(0);
   expect(app.count("id:browser.toggle")).toBe(0);
@@ -75,9 +75,10 @@ test("unified right-pane tab bar switches modes, opens files at ~620px, expands,
   await app.waitFor("id:workbench.tabbar");
   await app.waitFor("id:files.pane");
 
-  // Default files mode opens wide (~620px) and Swarm tab is absent when not negotiated.
+  // Default files mode opens wide (~620px), includes Terminal tab, and Swarm tab is absent when not negotiated.
   expect(app.count("id:workbench.tab.files")).toBe(1);
   expect(app.count("id:workbench.tab.changes")).toBe(1);
+  expect(app.count("id:workbench.tab.terminal")).toBe(1);
   expect(app.count("id:workbench.tab.browser")).toBe(1);
   expect(app.count("id:workbench.tab.side")).toBe(1);
   expect(app.count("id:workbench.tab.swarm")).toBe(0);

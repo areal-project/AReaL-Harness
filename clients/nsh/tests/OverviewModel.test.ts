@@ -1,9 +1,7 @@
 import { expect, test } from "nsh/test";
 import {
-  OVERVIEW_MIN_CHAT_WIDTH,
-  OVERVIEW_PANEL_WIDTH,
-  canDockOverviewGutter,
-  dismissOverviewOverlayState,
+  OVERVIEW_POPOVER_WIDTH,
+  dismissOverviewState,
   filterContextualSchedules,
   projectContextualBackgroundTasks,
   resolveOverviewPresentation,
@@ -13,91 +11,26 @@ import {
   toggleOverviewState,
 } from "../features/overview/model";
 
-test("resolveOverviewPresentation switches between closed, gutter, and overlay across breakpoints and workbench state", () => {
-  expect(OVERVIEW_MIN_CHAT_WIDTH + OVERVIEW_PANEL_WIDTH).toBe(832);
+test("resolveOverviewPresentation uses floating popover mode regardless of viewport or Right Workbench state", () => {
+  expect(OVERVIEW_POPOVER_WIDTH).toBe(320);
 
-  // Single-boolean callers
-  expect(
-    resolveOverviewPresentation({
-      overviewOpen: false,
-      inspectorVisible: false,
-      availableChatAndOverviewWidth: 1000,
-    }),
-  ).toBe("closed");
+  expect(resolveOverviewPresentation({ overviewOpen: false })).toBe("closed");
+  expect(resolveOverviewPresentation({ overviewOpen: true })).toBe("popover");
 
-  expect(
-    resolveOverviewPresentation({
-      overviewOpen: true,
-      inspectorVisible: false,
-      availableChatAndOverviewWidth: 832,
-    }),
-  ).toBe("gutter");
+  let state = { overviewOpen: false };
+  state = toggleOverviewState(state);
+  expect(state).toEqual({ overviewOpen: true });
+  expect(resolveOverviewPresentation(state)).toBe("popover");
 
-  expect(
-    resolveOverviewPresentation({
-      overviewOpen: true,
-      inspectorVisible: false,
-      availableChatAndOverviewWidth: 831,
-    }),
-  ).toBe("overlay");
+  state = toggleOverviewState(state);
+  expect(state).toEqual({ overviewOpen: false });
+  expect(resolveOverviewPresentation(state)).toBe("closed");
 
-  expect(
-    resolveOverviewPresentation({
-      overviewOpen: true,
-      inspectorVisible: true,
-      availableChatAndOverviewWidth: 1200,
-    }),
-  ).toBe("overlay");
-
-  expect(
-    canDockOverviewGutter({
-      inspectorVisible: false,
-      availableChatAndOverviewWidth: 832,
-    }),
-  ).toBe(true);
-  expect(
-    canDockOverviewGutter({
-      inspectorVisible: true,
-      availableChatAndOverviewWidth: 1200,
-    }),
-  ).toBe(false);
-});
-
-test("two-boolean resident vs transient overlay state preserves resident overviewOpen across Workbench open/close", () => {
-  const wideIdle = { inspectorVisible: false, availableChatAndOverviewWidth: 1000 };
-  const wideWithWorkbench = { inspectorVisible: true, availableChatAndOverviewWidth: 1000 };
-  const narrowIdle = { inspectorVisible: false, availableChatAndOverviewWidth: 700 };
-
-  let state = { overviewOpen: false, overviewOverlayOpen: false };
-
-  // Toggle open in wide idle -> resident overviewOpen = true, gutter docked
-  state = toggleOverviewState(state, wideIdle);
-  expect(state).toEqual({ overviewOpen: true, overviewOverlayOpen: false });
-  expect(resolveOverviewPresentation({ ...state, ...wideIdle })).toBe("gutter");
-
-  // Open Right Workbench -> presentation collapses without mutating resident overviewOpen
-  expect(resolveOverviewPresentation({ ...state, ...wideWithWorkbench })).toBe("closed");
-
-  // Toggle overview while Right Workbench is open -> opens transient overlay only
-  state = toggleOverviewState(state, wideWithWorkbench);
-  expect(state).toEqual({ overviewOpen: true, overviewOverlayOpen: true });
-  expect(resolveOverviewPresentation({ ...state, ...wideWithWorkbench })).toBe("overlay");
-
-  // Escape / backdrop / tool launch dismisses transient overlay without clearing resident overviewOpen
-  state = dismissOverviewOverlayState(state);
-  expect(state).toEqual({ overviewOpen: true, overviewOverlayOpen: false });
-  expect(resolveOverviewPresentation({ ...state, ...wideWithWorkbench })).toBe("closed");
-
-  // Closing Right Workbench restores docked gutter Overview automatically
-  expect(resolveOverviewPresentation({ ...state, ...wideIdle })).toBe("gutter");
-
-  // Narrow viewport toggles transient overlay without clearing resident overviewOpen
-  state = toggleOverviewState(state, narrowIdle);
-  expect(state).toEqual({ overviewOpen: true, overviewOverlayOpen: true });
-  expect(resolveOverviewPresentation({ ...state, ...narrowIdle })).toBe("overlay");
-  state = dismissOverviewOverlayState(state);
-  expect(state).toEqual({ overviewOpen: true, overviewOverlayOpen: false });
-  expect(resolveOverviewPresentation({ ...state, ...wideIdle })).toBe("gutter");
+  state = toggleOverviewState(state);
+  expect(resolveOverviewPresentation(state)).toBe("popover");
+  state = dismissOverviewState(state);
+  expect(state).toEqual({ overviewOpen: false });
+  expect(dismissOverviewState(state)).toBe(state);
 });
 
 test("filterContextualSchedules hides when empty, prioritizes thread-bound, filters project relevance, and caps at 4", () => {

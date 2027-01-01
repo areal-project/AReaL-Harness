@@ -151,7 +151,6 @@ function assertProdChromeGeometry(
 
   // 所有预期顶栏工具节点必须全部存在、可见且单行互不重叠（禁止静默过滤缺失节点）。
   const toolIds = [
-    "terminal.toggle",
     "workbench.toggle",
     "workspace.more",
   ] as const;
@@ -399,7 +398,7 @@ test("production prod-inspector-side-light", async () => {
   await app.press("id:workbench.toggle");
   await app.press("id:workbench.tab.side");
   await app.waitFor("id:side.pane");
-  await app.press("id:terminal.toggle");
+  await app.press("id:workbench.tab.terminal");
   await app.waitFor("id:terminal.pane");
   const texts = app.texts();
   assertNoDebugLeak(texts, name);
@@ -413,7 +412,10 @@ test("production prod-inspector-side-light", async () => {
   const inspector = app.layout("id:inspector.root")!;
   const terminal = app.layout("id:terminal.pane")!;
   expect(intersectArea(sidebar, inspector)).toBe(0);
-  expect(intersectArea(terminal, inspector)).toBe(0);
+  expect(terminal.x).toBeGreaterThanOrEqual(inspector.x - 1);
+  expect(terminal.x + terminal.width).toBeLessThanOrEqual(inspector.x + inspector.width + 1);
+  await app.press("id:workbench.tab.side");
+  await app.waitFor("id:side.pane");
   await app.screenshot(".nsh/visual/capture/" + name + ".png");
   // 主栏保留工具栏宽度后，消息列表仍有内边距。用无内缩的标题栏边界核对侧栏让位与恢复。
   await app.setViewport(839, 900);
@@ -787,7 +789,9 @@ test("production prod-terminal-running-light", async () => {
     colorScheme: "light",
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
-  await app.press("id:terminal.toggle");
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:workbench.tab.terminal");
+  await app.press("id:workbench.tab.terminal");
   await app.waitFor("id:terminal.pane");
   await app.waitFor("id:terminal.statusDot");
   assertNoDebugLeak(app.texts(), name);
@@ -804,7 +808,9 @@ test("production prod-terminal-error-dark", async () => {
     colorScheme: "dark",
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
-  await app.press("id:terminal.toggle");
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:workbench.tab.terminal");
+  await app.press("id:workbench.tab.terminal");
   await app.waitFor("id:terminal.pane");
   await app.waitFor("id:terminal.diagnostic");
   const texts = app.texts();
@@ -879,7 +885,7 @@ test("production prod-combined-side-terminal-light", async () => {
   await app.press("id:workbench.toggle");
   await app.press("id:workbench.tab.side");
   await app.waitFor("id:side.pane");
-  await app.press("id:terminal.toggle");
+  await app.press("id:workbench.tab.terminal");
   await app.waitFor("id:terminal.pane");
   const expandFrame = app.layout("id:sidebar.expand")!;
   const titleFrame = app.layout("id:workspace.title")!;
@@ -887,7 +893,8 @@ test("production prod-combined-side-terminal-light", async () => {
   expect(titleFrame.x > expandFrame.x + expandFrame.width).toBe(true);
   const inspector = app.layout("id:inspector.root")!;
   const terminal = app.layout("id:terminal.pane")!;
-  expect(intersectArea(terminal, inspector)).toBe(0);
+  expect(terminal.x).toBeGreaterThanOrEqual(inspector.x - 1);
+  expect(terminal.x + terminal.width).toBeLessThanOrEqual(inspector.x + inspector.width + 1);
   assertNoDebugLeak(app.texts(), name);
   assertProdChromeGeometry(app, flatten(app.layoutTree()), 1440, 900, name);
   await app.screenshot(".nsh/visual/capture/" + name + ".png");

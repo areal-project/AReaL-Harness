@@ -22,7 +22,7 @@ test("P1-1: right workbench 5-tab strip fits Swarm cleanly at 1440pt and keeps a
   expect(pin1440.clipped).toBe(false);
   expect(pin1440.x + pin1440.width).toBeLessThanOrEqual(expand1440.x + 1);
   expect(expand1440.x + expand1440.width).toBeLessThanOrEqual(close1440.x + 1);
-  for (const id of ["files", "changes", "browser", "side", "swarm"]) {
+  for (const id of ["files", "changes", "terminal", "browser", "side", "swarm"]) {
     const tab = app.layout(`id:workbench.tab.${id}`)!;
     expect(tab.hidden).toBe(false);
     expect(tab.clipped).toBe(false);
@@ -47,7 +47,7 @@ test("P1-1: right workbench 5-tab strip fits Swarm cleanly at 1440pt and keeps a
   const pin840 = app.layout("id:workbench.action.pin")!;
   const expand840 = app.layout("id:workbench.expand")!;
   expect(pin840.x + pin840.width).toBeLessThanOrEqual(expand840.x + 1);
-  for (const id of ["files", "changes", "browser", "side", "swarm"]) {
+  for (const id of ["files", "changes", "terminal", "browser", "side", "swarm"]) {
     const tab = app.layout(`id:workbench.tab.${id}`)!;
     expect(tab.hidden).toBe(false);
     expect(tab.clipped).toBe(false);
@@ -77,7 +77,7 @@ test("P1-1: right workbench 5-tab strip fits Swarm cleanly at 1440pt and keeps a
   const pin1044 = app.layout("id:workbench.action.pin")!;
   const expand1044 = app.layout("id:workbench.expand")!;
   expect(pin1044.x + pin1044.width).toBeLessThanOrEqual(expand1044.x + 1);
-  for (const id of ["files", "changes", "browser", "side", "swarm"]) {
+  for (const id of ["files", "changes", "terminal", "browser", "side", "swarm"]) {
     const tab = app.layout(`id:workbench.tab.${id}`)!;
     expect(tab.hidden).toBe(false);
     expect(tab.clipped).toBe(false);

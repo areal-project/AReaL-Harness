@@ -1,22 +1,23 @@
-import { Scroll, Text, View, colorScheme, signal } from "nsh";
+import { Text, View, colorScheme, signal } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {
   Activity,
   ArrowRight,
   CalendarClock,
-  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  FileText,
   Folder,
   GitBranch,
   GitCompareArrows,
   Globe,
   MessageSquare,
-  Plug,
   Terminal,
   Users,
   X,
 } from "nsh-icon-lucide";
-import { Button, Tooltip } from "nsh-longbridge";
+import { Button, ScrollArea, Tooltip } from "nsh-longbridge";
 import { createFeatureI18n } from "../../shared/featureI18n";
 import { tr } from "../../shared/i18n";
 import { iconClassFor } from "../../ui-kit/design";
@@ -24,7 +25,6 @@ import type {
   OverviewBackgroundItem,
   OverviewBackgroundSection,
   OverviewDiffSummary,
-  OverviewPresentation,
   OverviewScheduleItem,
   OverviewScheduledSection,
   OverviewWorktreeChip,
@@ -40,14 +40,81 @@ const { t } = createFeatureI18n("overview", {
     "Background Tasks": "后台任务",
     "See all": "查看全部",
     "Show less": "收起",
-    "{count} files": "{count} 个文件",
-    "{count} open": "{count} 个已开",
+    "{0} files": "{0} 个文件",
+    "{0} active": "{0} 个运行中",
     "Worktree": "工作树",
   },
 });
 
+export type OverviewFloatingPillProps = {
+  open: () => boolean;
+  diffSummary: () => OverviewDiffSummary;
+  showAttentionDot: () => boolean;
+  onToggle: () => void;
+};
+
+/**
+ * Compact, unobtrusive in-conversation floating trigger pill anchored at the top-right
+ * of the conversation canvas (`absolute top-3 right-4 z-20`). Shows subtle icon + "Overview",
+ * live `+N -M` diff delta when non-zero, and a subtle attention dot when active Swarm or
+ * scheduled findings exist while closed.
+ */
+export function OverviewFloatingPill(props: OverviewFloatingPillProps) {
+  return (
+    <View class="absolute top-3 right-4 z-20">
+      <BaseButton
+        testID="overview.toggle"
+        selected={props.open()}
+        accessibilityLabel={tr("Overview")}
+        tooltip={<Tooltip>{`${tr("Overview")} (⌘⌥O)`}</Tooltip>}
+        onPress={props.onToggle}
+        class={
+          props.open()
+            ? "h-7 px-2.5 flex-row items-center gap-1.5 rounded-full border border-border bg-popover hover:bg-nav-hover focus-visible:border-foreground"
+            : "h-7 px-2.5 flex-row items-center gap-1.5 rounded-full border border-border bg-surface-elevated hover:bg-nav-hover focus-visible:border-foreground"
+        }
+      >
+        {() =>
+          props.showAttentionDot() ? (
+            <View
+              testID="overview.toggle.attention"
+              class="size-1.5 rounded-full bg-warning shrink-0"
+            />
+          ) : null
+        }
+        <Icon
+          icon={FileText}
+          size={13}
+          class={iconClassFor(colorScheme(), props.open() ? "default" : "muted")}
+        />
+        <Text class="text-[12px] font-medium text-foreground">{tr("Overview")}</Text>
+        {() => {
+          const stats = props.diffSummary();
+          if (stats.additions <= 0 && stats.deletions <= 0) return null;
+          return (
+            <View testID="overview.toggle.diff" class="flex-row items-center gap-1">
+              <Text class="text-[11px] font-semibold text-success tabular-nums">
+                {`+${stats.additions}`}
+              </Text>
+              <Text class="text-[11px] font-semibold text-destructive tabular-nums">
+                {`-${stats.deletions}`}
+              </Text>
+            </View>
+          );
+        }}
+        <Icon
+          icon={props.open() ? ChevronUp : ChevronDown}
+          size={12}
+          class={iconClassFor(colorScheme(), "muted")}
+        />
+      </BaseButton>
+    </View>
+  );
+}
+
 export type OverviewPanelProps = {
-  presentation: () => Exclude<OverviewPresentation, "closed">;
+  /** Render as inline card without a full-canvas click-outside backdrop (e.g. unit probes). */
+  inline?: boolean;
   worktree: () => OverviewWorktreeChip | null;
   diffSummary: () => OverviewDiffSummary;
   terminalTabCount: () => number;
@@ -56,7 +123,9 @@ export type OverviewPanelProps = {
   browserTabCount: () => number;
   browserDisabled: () => boolean;
   sideDisabled: () => boolean;
-  pluginsDisabled: () => boolean;
+  swarmAvailable?: () => boolean;
+  swarmActiveCount?: () => number;
+  swarmRunning?: () => boolean;
   scheduledSection: () => OverviewScheduledSection;
   backgroundSection: (expanded: boolean) => OverviewBackgroundSection;
   onOpenChanges: () => void;
@@ -64,7 +133,6 @@ export type OverviewPanelProps = {
   onOpenTerminal: () => void;
   onOpenBrowser: () => void;
   onOpenSide: () => void;
-  onOpenPlugins: () => void;
   onOpenSwarm: () => void;
   onInspectSchedule: (taskId: string) => void;
   onOpenAllSchedules: () => void;
@@ -105,69 +173,67 @@ export function OverviewPanel(props: OverviewPanelProps) {
     >
       <View class="flex-1 min-w-0 flex-row items-center gap-2">
         <Icon icon={opts.icon} size={14} class={iconClassFor(colorScheme(), "muted")} />
-        <Text class="text-[13px] font-medium text-foreground truncate">{opts.label}</Text>
+        <Text class="text-[12.5px] font-medium text-foreground truncate">{opts.label}</Text>
       </View>
-      {opts.trailing ? <View class="flex-row items-center gap-1.5 shrink-0">{opts.trailing}</View> : null}
+      {opts.trailing ? (
+        <View class="flex-row items-center gap-1.5 shrink-0">{opts.trailing}</View>
+      ) : null}
     </BaseButton>
   );
 
-  const renderCardBody = () => (
+  const renderPopoverCard = () => (
     <View
-      testID="overview.panel"
+      testID="overview.popover"
       accessibilityLabel={tr("Overview")}
-      class={
-        props.presentation() === "overlay"
-          ? "w-[308px] shrink-0 h-full border-l border-border bg-surface-elevated flex-col min-h-0"
-          : "w-[308px] shrink-0 h-full border-l border-border bg-surface flex-col min-h-0"
-      }
+      class="w-[320px] rounded-xl border border-border bg-popover flex-col overflow-hidden"
     >
       <View
         testID="overview.header"
         class="h-10 px-3 flex-row items-center justify-between gap-2 border-b border-border shrink-0"
       >
-        <Text class="text-[13px] font-semibold text-foreground">{tr("Overview")}</Text>
+        <View class="flex-1 min-w-0 flex-row items-center gap-2">
+          <Text class="text-[12.5px] font-semibold text-foreground shrink-0">
+            {tr("Overview")}
+          </Text>
+          {() => {
+            const wt = props.worktree();
+            if (!wt) return null;
+            return (
+              <BaseButton
+                testID="overview.worktree"
+                accessibilityLabel={`${t("Worktree")}: ${wt.branchLabel}`}
+                onPress={props.onOpenChanges}
+                class="min-w-0 max-w-[172px] flex-row items-center gap-1 px-2 py-0.5 rounded-md bg-muted hover:bg-nav-hover focus-visible:border focus-visible:border-foreground"
+              >
+                <Icon icon={GitBranch} size={11} class={iconClassFor(colorScheme(), "muted")} />
+                <Text class="text-[11px] font-medium text-muted-foreground truncate">
+                  {wt.branchLabel}
+                </Text>
+              </BaseButton>
+            );
+          }}
+        </View>
         <Button
           variant="ghost"
           size="xs"
           iconOnly
-          class="w-6 h-6"
+          class="w-6 h-6 shrink-0"
           testID="overview.close"
           accessibilityLabel={t("Close overview")}
           tooltip={<Tooltip>{t("Close overview")}</Tooltip>}
           onPress={props.onClose}
         >
-          <Icon icon={X} size={14} class={iconClassFor(colorScheme(), "muted")} />
+          <Icon icon={X} size={13} class={iconClassFor(colorScheme(), "muted")} />
         </Button>
       </View>
 
-      <Scroll class="flex-1 min-h-0">
-        <View class="flex-col gap-3 p-3">
-          {/* Upper Launcher Card */}
+      <ScrollArea class="max-h-[460px]">
+        <View class="flex-col gap-2.5 p-2.5">
+          {/* Quick 1-click Right Workbench Launchers */}
           <View
             testID="overview.launcher"
-            class="flex-col gap-1 rounded-lg border border-border bg-card p-1.5"
+            class="flex-col gap-0.5 rounded-lg border border-border bg-card p-1"
           >
-            {() => {
-              const wt = props.worktree();
-              if (!wt) return null;
-              return (
-                <BaseButton
-                  testID="overview.worktree"
-                  accessibilityLabel={`${t("Worktree")}: ${wt.branchLabel}`}
-                  onPress={props.onOpenChanges}
-                  class="w-full flex-row items-center justify-between gap-2 px-2.5 py-1.5 mb-0.5 rounded-(--radius-nav) bg-muted hover:bg-nav-hover focus-visible:border focus-visible:border-foreground"
-                >
-                  <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
-                    <Icon icon={GitBranch} size={13} class={iconClassFor(colorScheme(), "default")} />
-                    <Text class="text-[12px] font-medium text-foreground truncate">
-                      {wt.branchLabel}
-                    </Text>
-                  </View>
-                  <Icon icon={ChevronRight} size={12} class={iconClassFor(colorScheme(), "muted")} />
-                </BaseButton>
-              );
-            }}
-
             {renderLauncherRow({
               testID: "overview.row.changes",
               icon: GitCompareArrows,
@@ -178,10 +244,10 @@ export function OverviewPanel(props: OverviewPanelProps) {
                 if (stats.additions > 0 || stats.deletions > 0) {
                   return (
                     <View testID="overview.row.changes.stats" class="flex-row items-center gap-1">
-                      <Text class="text-[11px] font-medium text-success tabular-nums">
+                      <Text class="text-[11px] font-semibold text-success tabular-nums">
                         {`+${stats.additions}`}
                       </Text>
-                      <Text class="text-[11px] font-medium text-destructive tabular-nums">
+                      <Text class="text-[11px] font-semibold text-destructive tabular-nums">
                         {`-${stats.deletions}`}
                       </Text>
                     </View>
@@ -194,7 +260,7 @@ export function OverviewPanel(props: OverviewPanelProps) {
                       class="px-1.5 py-0.5 rounded-full bg-muted"
                     >
                       <Text class="text-[11px] text-muted-foreground tabular-nums">
-                        {t("{count} files", { count: stats.changedFiles })}
+                        {t("{0} files", stats.changedFiles)}
                       </Text>
                     </View>
                   );
@@ -206,7 +272,7 @@ export function OverviewPanel(props: OverviewPanelProps) {
             {renderLauncherRow({
               testID: "overview.row.files",
               icon: Folder,
-              label: tr("Files"),
+              label: tr("Explorer"),
               onPress: props.onOpenFiles,
             })}
 
@@ -273,33 +339,45 @@ export function OverviewPanel(props: OverviewPanelProps) {
               })
             }
 
-            {() =>
-              renderLauncherRow({
-                testID: "overview.row.plugins",
-                icon: Plug,
-                label: tr("Plugins"),
-                disabled: props.pluginsDisabled(),
-                onPress: props.onOpenPlugins,
-                trailing: () => (
-                  <Icon icon={ChevronRight} size={13} class={iconClassFor(colorScheme(), "muted")} />
-                ),
-              })
-            }
+            {() => {
+              if (!props.swarmAvailable?.()) return null;
+              const activeCount = props.swarmActiveCount?.() ?? 0;
+              const running = Boolean(props.swarmRunning?.());
+              return renderLauncherRow({
+                testID: "overview.row.swarm",
+                icon: Users,
+                label: "Swarm",
+                onPress: props.onOpenSwarm,
+                trailing: () => {
+                  if (!running && activeCount <= 0) return null;
+                  return (
+                    <View testID="overview.row.swarm.badge" class="flex-row items-center gap-1.5">
+                      {running ? <View class="size-1.5 rounded-full bg-success" /> : null}
+                      {activeCount > 0 ? (
+                        <Text class="text-[11px] text-muted-foreground tabular-nums">
+                          {t("{0} active", activeCount)}
+                        </Text>
+                      ) : null}
+                    </View>
+                  );
+                },
+              });
+            }}
           </View>
 
-          {/* Lower Dynamic Section: Scheduled Tracking (Empty = Completely Hidden) */}
+          {/* Dynamic Section: Scheduled Tracking (Empty = Completely Hidden) */}
           {() => {
             const section = props.scheduledSection();
             if (!section.visible) return null;
             return (
               <View
                 testID="overview.section.schedules"
-                class="flex-col gap-1.5 pt-2 border-t border-border"
+                class="flex-col gap-1 pt-2 border-t border-border"
               >
                 <View class="flex-row items-center justify-between gap-2 px-1">
                   <View class="flex-row items-center gap-1.5">
-                    <Icon icon={CalendarClock} size={13} class={iconClassFor(colorScheme(), "muted")} />
-                    <Text class="text-[12px] font-semibold text-muted-foreground">
+                    <Icon icon={CalendarClock} size={12} class={iconClassFor(colorScheme(), "muted")} />
+                    <Text class="text-[11px] font-semibold text-muted-foreground">
                       {t("Scheduled Tracking")}
                     </Text>
                   </View>
@@ -317,18 +395,20 @@ export function OverviewPanel(props: OverviewPanelProps) {
                       testID={`overview.schedule.${item.id}`}
                       accessibilityLabel={item.title}
                       onPress={() => props.onInspectSchedule(item.id)}
-                      class="w-full flex-col gap-0.5 px-2.5 py-1.5 rounded-(--radius-nav) hover:bg-nav-hover focus-visible:border focus-visible:border-foreground"
+                      class="w-full flex-col gap-0.5 px-2 py-1.5 rounded-(--radius-nav) hover:bg-nav-hover focus-visible:border focus-visible:border-foreground"
                     >
                       <View class="w-full flex-row items-center gap-2">
                         <View
                           testID={`overview.schedule.${item.id}.status.${item.statusKind}`}
                           class={scheduleDotClass(item.statusKind)}
                         />
-                        <Text class="flex-1 min-w-0 text-[12.5px] font-medium text-foreground truncate">
+                        <Text class="flex-1 min-w-0 text-[12px] font-medium text-foreground truncate">
                           {item.title}
                         </Text>
                         {item.unread ? <Text class="text-xs text-foreground">{t("Unread")}</Text> : null}
-                        {item.completed ? <Text class="text-xs text-muted-foreground">{t("Completed")}</Text> : null}
+                        {item.completed ? (
+                          <Text class="text-xs text-muted-foreground">{t("Completed")}</Text>
+                        ) : null}
                       </View>
                       {item.cadenceLabel ? (
                         <Text class="pl-3.5 text-[11px] text-muted-foreground truncate tabular-nums">
@@ -343,10 +423,10 @@ export function OverviewPanel(props: OverviewPanelProps) {
                   testID="overview.schedules.all"
                   accessibilityLabel={t("All Automations")}
                   onPress={props.onOpenAllSchedules}
-                  class="w-full flex-row items-center justify-between px-2.5 py-1.5 rounded-(--radius-nav) hover:bg-nav-hover focus-visible:border focus-visible:border-foreground"
+                  class="w-full flex-row items-center justify-between px-2 py-1 rounded-(--radius-nav) hover:bg-nav-hover focus-visible:border focus-visible:border-foreground"
                 >
-                  <Text class="text-[12px] font-medium text-muted-foreground">
-                    {`${t("All Automations")} →`}
+                  <Text class="text-[11.5px] font-medium text-muted-foreground">
+                    {t("All Automations")}
                   </Text>
                   <Icon icon={ArrowRight} size={12} class={iconClassFor(colorScheme(), "muted")} />
                 </BaseButton>
@@ -354,19 +434,19 @@ export function OverviewPanel(props: OverviewPanelProps) {
             );
           }}
 
-          {/* Lower Dynamic Section: Background Tasks & Swarm (Empty = Completely Hidden) */}
+          {/* Dynamic Section: Background Tasks & Swarm (Empty = Completely Hidden) */}
           {() => {
             const section = props.backgroundSection(bgExpanded());
             if (!section.visible) return null;
             return (
               <View
                 testID="overview.section.background"
-                class="flex-col gap-1.5 pt-2 border-t border-border"
+                class="flex-col gap-1 pt-2 border-t border-border"
               >
                 <View class="flex-row items-center justify-between gap-2 px-1">
                   <View class="flex-row items-center gap-1.5">
-                    <Icon icon={Activity} size={13} class={iconClassFor(colorScheme(), "muted")} />
-                    <Text class="text-[12px] font-semibold text-muted-foreground">
+                    <Icon icon={Activity} size={12} class={iconClassFor(colorScheme(), "muted")} />
+                    <Text class="text-[11px] font-semibold text-muted-foreground">
                       {t("Background Tasks")}
                     </Text>
                   </View>
@@ -390,14 +470,14 @@ export function OverviewPanel(props: OverviewPanelProps) {
                           if (isSwarm) props.onOpenSwarm();
                           else if (isTerminal) props.onOpenTerminal();
                         }}
-                        class="w-full flex-row items-center justify-between gap-2 px-2.5 py-1.5 rounded-(--radius-nav) hover:bg-nav-hover focus-visible:border focus-visible:border-foreground"
+                        class="w-full flex-row items-center justify-between gap-2 px-2 py-1.5 rounded-(--radius-nav) hover:bg-nav-hover focus-visible:border focus-visible:border-foreground"
                       >
                         <View class="flex-1 min-w-0 flex-row items-center gap-2">
                           <View class={backgroundDotClass(item)} />
                           {isSwarm ? (
                             <Icon icon={Users} size={12} class={iconClassFor(colorScheme(), "muted")} />
                           ) : null}
-                          <Text class="flex-1 min-w-0 text-[12.5px] font-medium text-foreground truncate">
+                          <Text class="flex-1 min-w-0 text-[12px] font-medium text-foreground truncate">
                             {item.title}
                           </Text>
                         </View>
@@ -414,9 +494,9 @@ export function OverviewPanel(props: OverviewPanelProps) {
                     testID={bgExpanded() ? "overview.bg.showLess" : "overview.bg.seeAll"}
                     accessibilityLabel={bgExpanded() ? t("Show less") : t("See all")}
                     onPress={() => bgExpanded.set(!bgExpanded())}
-                    class="w-full flex-row items-center justify-between px-2.5 py-1.5 rounded-(--radius-nav) hover:bg-nav-hover focus-visible:border focus-visible:border-foreground"
+                    class="w-full flex-row items-center justify-between px-2 py-1 rounded-(--radius-nav) hover:bg-nav-hover focus-visible:border focus-visible:border-foreground"
                   >
-                    <Text class="text-[12px] font-medium text-muted-foreground">
+                    <Text class="text-[11.5px] font-medium text-muted-foreground">
                       {bgExpanded()
                         ? t("Show less")
                         : `${t("See all")} (${section.totalCount})`}
@@ -427,30 +507,23 @@ export function OverviewPanel(props: OverviewPanelProps) {
             );
           }}
         </View>
-      </Scroll>
+      </ScrollArea>
     </View>
   );
 
+  if (props.inline) {
+    return renderPopoverCard();
+  }
+
   return (
-    <>
-      {() =>
-        props.presentation() === "overlay" ? (
-          <View
-            testID="overview.overlay"
-            class="absolute inset-0 z-30 flex-row justify-end"
-          >
-            <BaseButton
-              testID="overview.backdrop"
-              accessibilityLabel={t("Close overview")}
-              class="flex-1 h-full bg-dialog-overlay"
-              onPress={props.onDismissOverlay}
-            />
-            {renderCardBody()}
-          </View>
-        ) : (
-          renderCardBody()
-        )
-      }
-    </>
+    <View testID="overview.overlay" class="absolute inset-0 z-30">
+      <BaseButton
+        testID="overview.backdrop"
+        accessibilityLabel={t("Close overview")}
+        class="absolute inset-0"
+        onPress={props.onDismissOverlay}
+      />
+      <View class="absolute top-12 right-4">{renderPopoverCard()}</View>
+    </View>
   );
 }

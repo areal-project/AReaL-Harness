@@ -61,6 +61,7 @@ export function resolveDesktopFeatureModules(options: {
 const CANONICAL_BUILTIN_TAB_IDS: Readonly<Record<BuiltinRightWorkbenchMode, string>> = {
   files: "explorer",
   changes: "changes",
+  terminal: "terminal",
   browser: "browser",
   side: "side-chat",
   swarm: "swarm",
@@ -85,8 +86,8 @@ export function resolveDefaultProductionWorkbenchTabManifest(options?: {
   try {
     const builtins: BuiltinRightWorkbenchMode[] =
       options?.swarmAvailable === false
-        ? ["files", "changes", "browser", "side"]
-        : ["files", "changes", "browser", "side", "swarm"];
+        ? ["files", "changes", "terminal", "browser", "side"]
+        : ["files", "changes", "terminal", "browser", "side", "swarm"];
     return [
       ...builtins.map((id) => CANONICAL_BUILTIN_TAB_IDS[id]),
       ...resolved.rightPaneTabs.map((tab) => tab.id),

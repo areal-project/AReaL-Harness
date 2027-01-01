@@ -12,6 +12,7 @@ import {
   Pin,
   PinOff,
   Plug,
+  Terminal,
   Users,
   X,
 } from "nsh-icon-lucide";
@@ -19,7 +20,7 @@ import { Button, Tooltip } from "nsh-longbridge";
 import { tr } from "../shared/i18n";
 import { iconClassFor } from "../ui-kit/design";
 
-export type BuiltinRightWorkbenchMode = "files" | "changes" | "browser" | "side" | "swarm";
+export type BuiltinRightWorkbenchMode = "files" | "changes" | "terminal" | "browser" | "side" | "swarm";
 export type RightWorkbenchMode = BuiltinRightWorkbenchMode | `plugin:${string}`;
 
 // The tab can stay mounted while another tab is selected. Commands need the live selection.
@@ -32,6 +33,7 @@ const PLUGIN_TAB_ICONS: Readonly<Record<string, string>> = {
   Globe,
   MessageSquare,
   Plug,
+  Terminal,
   Users,
 };
 
@@ -40,6 +42,7 @@ export const RIGHT_WORKBENCH_WIDTHS = {
   minChat: 524,
   files: 620,
   changes: 460,
+  terminal: 460,
   browser: 460,
   side: 460,
   swarm: 520,
@@ -102,6 +105,8 @@ export type RightWorkbenchTabBarProps = {
   activeMode: () => RightWorkbenchMode;
   threadVisible: () => boolean;
   hasActiveThread: () => boolean;
+  terminalDisabled?: () => boolean;
+  terminalRunning?: () => boolean;
   browserDisabled: () => boolean;
   swarmAvailable: () => boolean;
   swarmOpenAskCount: () => number;
@@ -121,7 +126,9 @@ type TabSpec = {
   id: Exclude<BuiltinRightWorkbenchMode, "swarm">;
   icon: string;
   label: () => string;
+  tooltip?: () => string;
   disabled: (props: RightWorkbenchTabBarProps) => boolean;
+  runningDot?: (props: RightWorkbenchTabBarProps) => boolean;
 };
 
 const CORE_TABS: readonly TabSpec[] = [
@@ -136,6 +143,15 @@ const CORE_TABS: readonly TabSpec[] = [
     icon: GitCompareArrows,
     label: () => tr("Changes"),
     disabled: (props) => !props.threadVisible(),
+  },
+  {
+    id: "terminal",
+    icon: Terminal,
+    label: () => tr("Terminal"),
+    tooltip: () => `${tr("Terminal")} (⌘J)`,
+    disabled: (props) =>
+      props.terminalDisabled ? props.terminalDisabled() : !props.threadVisible(),
+    runningDot: (props) => Boolean(props.terminalRunning?.()),
   },
   {
     id: "browser",
@@ -153,8 +169,8 @@ const CORE_TABS: readonly TabSpec[] = [
 
 /**
  * 右侧统一工作台顶部单行紧凑图标栏（46pt，与主工作区 TitleBar 底线对齐）：
- * 默认采用 Alma 风格紧凑图标页签（Explorer / Changes / Browser / Side Chat / Swarm 及插件页签），
- * 配完整 Tooltip、Swarm 运行绿点与待处理徽标，以及右上角 Pin / Expand / Close 三联控制。
+ * 默认采用 Alma 风格紧凑图标页签（Explorer / Changes / Terminal / Browser / Side Chat / Swarm 及插件页签），
+ * 配完整 Tooltip、Terminal / Swarm 运行绿点与待处理徽标，以及右上角 Pin / Expand / Close 三联控制。
  */
 export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
   ObserveWorkbenchMode()?.(() => props.activeMode());
@@ -163,7 +179,7 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
     const measured = measuredWidth();
     return measured > 0 ? measured : (props.panelWidth?.() ?? RIGHT_WORKBENCH_WIDTHS.browser);
   };
-  const isNarrow = () => availableWidth() < 296;
+  const isNarrow = () => availableWidth() < 304;
 
   const renderTab = (
     id: RightWorkbenchMode,
@@ -172,20 +188,26 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
     disabled: () => boolean,
     badge?: () => number,
     runningDot?: () => boolean,
+    tooltipText?: () => string,
   ) => {
     const selected = () => props.activeMode() === id;
     const hasBadge = () => (badge ? badge() > 0 : false);
+    const sizeClass = () =>
+      hasBadge()
+        ? "h-7 px-1 gap-0.5"
+        : isNarrow()
+          ? "h-7 w-6"
+          : "h-7 w-7";
     return (
       <Tab
         testID={"workbench.tab." + id}
         selected={selected()}
         disabled={disabled()}
         accessibilityLabel={label()}
-        tooltip={<Tooltip>{label()}</Tooltip>}
+        tooltip={<Tooltip>{tooltipText ? tooltipText() : label()}</Tooltip>}
         class={
-          hasBadge()
-            ? "flex-row items-center justify-center h-7 px-1 gap-0.5 shrink-0 rounded-(--radius-nav) hover:bg-nav-hover selected:hover:bg-nav-selected-hover disabled:opacity-45 focus-visible:border focus-visible:border-foreground"
-            : "flex-row items-center justify-center h-7 w-7 shrink-0 rounded-(--radius-nav) hover:bg-nav-hover selected:hover:bg-nav-selected-hover disabled:opacity-45 focus-visible:border focus-visible:border-foreground"
+          "flex-row items-center justify-center shrink-0 rounded-(--radius-nav) hover:bg-nav-hover selected:hover:bg-nav-selected-hover disabled:opacity-45 focus-visible:border focus-visible:border-foreground " +
+          sizeClass()
         }
         onPress={() => props.onSelectMode(id)}
       >
@@ -244,7 +266,15 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
           indicatorClass="inset-y-0 rounded-(--radius-nav) bg-nav-selected"
         >
           {CORE_TABS.map((item) =>
-            renderTab(item.id, item.icon, item.label, () => item.disabled(props)),
+            renderTab(
+              item.id,
+              item.icon,
+              item.label,
+              () => item.disabled(props),
+              undefined,
+              item.runningDot ? () => item.runningDot!(props) : undefined,
+              item.tooltip,
+            ),
           )}
           {() =>
             props.swarmAvailable()

@@ -14,6 +14,7 @@ import {
 const EXPECTED_PRODUCTION_WORKBENCH_TABS = [
   "explorer",
   "changes",
+  "terminal",
   "browser",
   "side-chat",
   "swarm",
@@ -22,6 +23,7 @@ const EXPECTED_PRODUCTION_WORKBENCH_TABS = [
 const RENDERED_TEST_ID_TO_CANONICAL_TAB: Readonly<Record<string, string>> = {
   "workbench.tab.files": "explorer",
   "workbench.tab.changes": "changes",
+  "workbench.tab.terminal": "terminal",
   "workbench.tab.browser": "browser",
   "workbench.tab.side": "side-chat",
   "workbench.tab.swarm": "swarm",
@@ -66,7 +68,7 @@ test("Pinned production Workbench tab manifest excludes demo/unapproved plugins 
   ).toEqual([...EXPECTED_PRODUCTION_WORKBENCH_TABS, "bookmarks"]);
 });
 
-test("Default production DesktopShell renders ONLY the 5 pinned Workbench tabs with full labels", async () => {
+test("Default production DesktopShell renders ONLY the 6 pinned Workbench tabs (incl. Terminal) with full labels", async () => {
   const app = await open("./ProductionWorkbenchTabManifestProbe.tsx", {
     platform: "macos",
     width: 1440,
@@ -100,15 +102,16 @@ test("Default production DesktopShell renders ONLY the 5 pinned Workbench tabs w
   const tabBarText = app.texts("id:workbench.tabbar").join("");
   expect(tabBarText.includes("Bookmarks")).toBe(false);
 
-  // Without an uninvited 6th plugin tab squeezing the bar, all 5 canonical tab labels render visibly.
+  // All 6 canonical builtin icon-only tabs (Explorer / Changes / Terminal / Browser / Side Chat / Swarm) expose full accessible names.
   const expectedTabLabels: ReadonlyArray<readonly [string, string]> = [
     ["workbench.tab.files", "Explorer"],
     ["workbench.tab.changes", "Changes"],
+    ["workbench.tab.terminal", "Terminal"],
     ["workbench.tab.browser", "Browser"],
     ["workbench.tab.side", "Side Chat"],
     ["workbench.tab.swarm", "Swarm"],
   ];
   for (const [testId, label] of expectedTabLabels) {
-    expect(app.texts(`id:${testId}`).join("")).toBe(label);
+    expect(app.accessibility(`id:${testId}`)?.name).toBe(label);
   }
 });
