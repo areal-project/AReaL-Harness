@@ -9,16 +9,16 @@ import {
   until,
 } from "./support/desktop-fixture.mjs";
 import { selectCreatedConversation } from "./smoke-navigation.mjs";
+import { prepareIsolatedActiveAppCopy } from "./support/update-smoke-copy.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { glob, mkdir, writeFile, readFile, realpath, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { createReadStream, createWriteStream, existsSync } from "node:fs";
-import { signLocalMacOSApp } from "../../../scripts/macos-signing-paths.mjs";
+import { createReadStream, createWriteStream } from "node:fs";
 
 // 真实 IPC 验证按钮反馈；可选的已签名旧包验证公开下载与原生安装准备。
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -277,38 +277,7 @@ try {
     if (executable) {
       const copy = join(scratch, "active.app");
       execFileSync("/usr/bin/ditto", [resolve(dirname(executable), "../.."), copy]);
-      const sigInspect = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=4", copy], {
-        encoding: "utf8",
-      });
-      if (sigInspect.status !== 0) {
-        throw new Error(
-          `codesign inspection failed for isolated active.app copy: ${(sigInspect.stderr || sigInspect.stdout || "").trim()}`,
-        );
-      }
-      const signatureInfo = `${sigInspect.stdout ?? ""}\n${sigInspect.stderr ?? ""}`;
-      if (signatureInfo.includes("Signature=adhoc")) {
-        spawnSync("/usr/bin/xattr", ["-dr", "com.apple.quarantine", copy], { stdio: "ignore" });
-        const updateConfigPath = join(copy, "Contents/Resources/areal-update.json");
-        let injectedConfig = false;
-        if (!existsSync(updateConfigPath)) {
-          const { githubFeedUrl } = read("./src/update/config.cjs");
-          await writeFile(
-            updateConfigPath,
-            JSON.stringify({ engine: "electron", feedUrl: githubFeedUrl }) + "\n",
-          );
-          injectedConfig = true;
-        }
-        const verified =
-          !injectedConfig &&
-          spawnSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", copy], {
-            stdio: "pipe",
-          }).status === 0;
-        if (!verified) {
-          await signLocalMacOSApp(copy, (command, args) =>
-            execFileSync(command, args, { stdio: "pipe" }),
-          );
-        }
-      }
+      await prepareIsolatedActiveAppCopy(copy);
       executable = join(copy, "Contents/MacOS", executable.split("/").at(-1));
     }
     const marker =
