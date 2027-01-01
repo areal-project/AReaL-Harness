@@ -87,13 +87,13 @@ mount(() => {
     <LandingBar model={m} />
     <Text testID="log">{log()}</Text>
     <Button testID="check.conflict" onPress={() => { const d = m.diff(); if (d) m.diff.set({ ...d, precheck: "conflict" }); }}>Conflict</Button>
-    <OverviewPanel presentation={() => "gutter"} worktree={() => ({ branchLabel: m.tree()?.branchName ?? "" })}
+    <OverviewPanel inline worktree={() => ({ branchLabel: m.tree()?.branchName ?? "" })}
       diffSummary={() => ({ additions: 0, deletions: 0, changedFiles: 0, changedTurns: 0 })}
       terminalTabCount={() => 0} terminalRunningCount={() => 0} terminalDisabled={() => false}
-      browserTabCount={() => 0} browserDisabled={() => false} sideDisabled={() => false} pluginsDisabled={() => false}
+      browserTabCount={() => 0} browserDisabled={() => false} sideDisabled={() => false}
       scheduledSection={() => empty} backgroundSection={() => empty}
       onOpenChanges={noop} onOpenFiles={noop} onOpenTerminal={noop} onOpenBrowser={noop} onOpenSide={noop}
-      onOpenPlugins={noop} onOpenSwarm={noop} onInspectSchedule={noop} onOpenAllSchedules={noop}
+      onOpenSwarm={noop} onInspectSchedule={noop} onOpenAllSchedules={noop}
       onClose={noop} onDismissOverlay={noop} />
   </View>;
 });

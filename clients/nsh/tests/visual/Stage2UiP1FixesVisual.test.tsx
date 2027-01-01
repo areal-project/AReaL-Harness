@@ -37,7 +37,7 @@ for (const theme of ["dark", "light"] as const) {
     const pin840 = app.layout("id:workbench.action.pin")!;
     const expand840 = app.layout("id:workbench.expand")!;
     expect(pin840.x + pin840.width).toBeLessThanOrEqual(expand840.x + 1);
-    for (const id of ["files", "changes", "browser", "side", "swarm"]) {
+    for (const id of ["files", "changes", "terminal", "browser", "side", "swarm"]) {
       const tab = app.layout(`id:workbench.tab.${id}`)!;
       expect(tab.hidden).toBe(false);
       expect(tab.clipped).toBe(false);
@@ -65,7 +65,7 @@ for (const theme of ["dark", "light"] as const) {
     const pin1044 = app.layout("id:workbench.action.pin")!;
     const expand1044 = app.layout("id:workbench.expand")!;
     expect(pin1044.x + pin1044.width).toBeLessThanOrEqual(expand1044.x + 1);
-    for (const id of ["files", "changes", "browser", "side", "swarm"]) {
+    for (const id of ["files", "changes", "terminal", "browser", "side", "swarm"]) {
       const tab = app.layout(`id:workbench.tab.${id}`)!;
       expect(tab.hidden).toBe(false);
       expect(tab.clipped).toBe(false);

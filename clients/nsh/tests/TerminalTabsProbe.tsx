@@ -1,4 +1,5 @@
 import { Storage, mount, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
 import { Button } from "nsh-longbridge";
 import { Window } from "nsh/desktop";
 import { TerminalPane } from "../features/terminal/TerminalPane";
@@ -8,6 +9,9 @@ mount(() => {
   const project = signal("p");
   let releaseCheck: () => void;
   const shown = signal(true);
+  const focusReq = signal(0);
+  const siblingDraft = signal("");
+  const focusGuard = new WindowFocusGuard("main", { keyWindowId: () => "main", isAppActive: () => true });
   const events = signal<string[]>([]);
   const cleanupState = signal("running");
   let firstReady!: () => void;
@@ -68,6 +72,11 @@ mount(() => {
         if (operation === "processRead" && id === 1 && await Storage.getItem("exit"))
           return JSON.stringify({ streamGeneration: "g", seq: 1, byteCursor: 0, closed: true, dataBase64: "", exitCode: 0 });
         if (operation === "processRead") await new Promise<void>(done => { end = done; });
+        if (operation === "processWrite" && await Storage.getItem("recordWrite")) {
+          const decoded = JSON.parse(raw).dataBase64 ? atob(JSON.parse(raw).dataBase64) : "";
+          record("write" + id + ":" + decoded);
+          return '{"accepted":true}';
+        }
         if (operation === "processTerminate") {
           record("stop" + id);
           if (id === 1) await new Promise<void>(resolve => { releaseTerminate = resolve; });
@@ -111,9 +120,27 @@ mount(() => {
         <Button onPress={() => releaseTerminate()}>Terminate</Button>
         <Button onPress={() => releaseSettle()}>Settle</Button>
         <Button onPress={() => shown.set(false)}>Unmount</Button>
+        <View class="flex-row items-center gap-1">
+          <Input
+            testID="probe.siblingInput"
+            value={siblingDraft()}
+            onChange={(e) => siblingDraft.set(e.value)}
+            onFocus={() => focusGuard.setFirstResponder("composer")}
+          />
+          <Button
+            testID="probe.refocusTerminal"
+            onPress={() => {
+              focusGuard.setFirstResponder("other");
+              focusReq.set(focusReq() + 1);
+            }}
+          >
+            Refocus
+          </Button>
+        </View>
         {() => shown() ? (
           <TerminalPane hostId="h" principal="u" projectId={project()} threadId="t"
-            focusGuard={new WindowFocusGuard("main", { keyWindowId: () => "main", isAppActive: () => true })}
+            focusRequest={focusReq}
+            focusGuard={focusGuard}
             connectChannel={connect} close={() => shown.set(false)} />
         ) : null}
       </View>

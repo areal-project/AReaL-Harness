@@ -18,7 +18,9 @@ for (const colorScheme of ["light", "dark"] as const) {
 
     const terminal = await open("./ProdTerminalRunningApp.tsx", { width: 1000, height: 740, colorScheme });
     await terminal.waitFor("id:chat.turn/turn-1/a1");
-    await terminal.press("id:terminal.toggle");
+    await terminal.press("id:workbench.toggle");
+    await terminal.waitFor("id:workbench.tab.terminal");
+    await terminal.press("id:workbench.tab.terminal");
     await terminal.press("id:terminal.add");
     await terminal.press("id:terminal.tab.1");
     const first = terminal.layout("id:terminal.tab.1")!;

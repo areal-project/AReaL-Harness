@@ -7,11 +7,7 @@ function flattenLayout(nodes: LayoutTreeNode[]): LayoutTreeNode[] {
   return nodes.flatMap((node) => [node, ...flattenLayout(node.children)]);
 }
 
-function findLayoutFrame(app: { layoutTree(): LayoutTreeNode[] }, testID: string) {
-  return flattenLayout(app.layoutTree()).find((node) => node.testID === testID)?.frame ?? null;
-}
-
-test("Overview empty-hidden progressive disclosure, gutter vs overlay switching, resident restore on Workbench close, and BrowserSlot keep-alive", async () => {
+test("Option A: calm 2-icon main top-right, floating in-conversation Overview popover (zero layout shift), Esc & click-outside dismiss, and unconditional BrowserSlot keep-alive", async () => {
   const app = await open("./OverviewHubProbe.tsx", {
     platform: "macos",
     width: 1440,
@@ -20,66 +16,83 @@ test("Overview empty-hidden progressive disclosure, gutter vs overlay switching,
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
 
-  expect(app.count("id:overview.toggle")).toBe(1);
+  // Main title bar stays ultra-calm: only Workbench toggle + More (no terminal.toggle, Overview is inside conversation canvas).
   expect(app.count("id:workbench.toggle")).toBe(1);
-  expect(app.count("id:overview.panel")).toBe(0);
+  expect(app.count("id:workspace.more")).toBe(1);
+  expect(app.count("id:terminal.toggle")).toBe(0);
+  expect(app.count("id:overview.toggle")).toBe(1);
+  expect(app.count("id:overview.popover")).toBe(0);
   expect(app.count("id:overview.toggle.attention")).toBe(0);
 
-  // Toggle Overview via keyboard shortcut ⌘⌥O -> opens docked 308pt gutter alongside Left Sidebar!
+  // Floating Overview pill sits inside the conversation canvas below the 46pt title bar.
+  const titleBar = app.layout("id:workspace.titlebar")!;
+  const pill = app.layout("id:overview.toggle")!;
+  expect(pill.y).toBeGreaterThanOrEqual(titleBar.y + titleBar.height);
+
+  // Capture chat width before opening popover to assert ZERO layout shift.
+  const chatWidthBefore = app.layout("id:chat.list")!.width;
+
+  // Toggle Overview via keyboard shortcut ⌘⌥O -> opens 320px floating AGY popover card with ZERO layout shift!
   await app.keyboard.press("mod+alt+o");
-  await app.waitFor("id:overview.panel");
-  expect(app.count("id:overview.overlay")).toBe(0);
-  expect(app.layout("id:overview.panel")!.width).toBe(308);
+  await app.waitFor("id:overview.popover");
+  expect(app.count("id:overview.overlay")).toBe(1);
+  expect(app.count("id:overview.backdrop")).toBe(0);
+  const popoverFrame = app.layout("id:overview.popover")!;
+  expect(popoverFrame.width).toBe(320);
+  expect(popoverFrame.height).toBeLessThan(600);
+  expect(app.layout("id:chat.list")!.width).toBe(chatWidthBefore);
   expect(app.layout("id:sidebar.root")!.width).toBeGreaterThan(0);
 
-  // Empty = Hidden: 0 schedules and 0 background tasks -> lower sections completely absent.
+  // Empty = Hidden: 0 schedules, 0 background tasks, no worktree -> lower sections completely absent.
   expect(app.count("id:overview.worktree")).toBe(0);
   expect(app.count("id:overview.section.schedules")).toBe(0);
   expect(app.count("id:overview.section.background")).toBe(0);
 
-  // Launching Changes from Overview opens Right Workbench on Changes tab without clearing resident overviewOpen.
+  // Launching Changes from Overview opens Right Workbench on Changes tab and dismisses popover.
   await app.press("id:overview.row.changes");
   await app.waitFor("id:workbench.tabbar");
   await app.waitFor("id:review.pane");
-  expect(app.count("id:overview.panel")).toBe(0);
+  expect(app.count("id:overview.popover")).toBe(0);
 
-  // While Workbench is open, pressing overview.toggle opens transient overlay mode.
+  // While Right Workbench is open, pressing overview.toggle opens floating popover with ZERO layout shift!
+  const chatWidthWithWorkbench = app.layout("id:chat.list")!.width;
   await app.press("id:overview.toggle");
-  await app.waitFor("id:overview.overlay");
-  expect(app.count("id:overview.backdrop")).toBe(1);
+  await app.waitFor("id:overview.popover");
+  expect(app.layout("id:overview.popover")!.width).toBe(320);
+  expect(app.layout("id:chat.list")!.width).toBe(chatWidthWithWorkbench);
 
-  // Escape dismisses transient overlay cleanly without mutating resident overviewOpen.
+  // Escape dismisses popover cleanly while keeping Right Workbench open.
   await app.keyboard.press("escape");
-  await app.waitFor("id:overview.overlay", { state: "gone" });
+  await app.waitFor("id:overview.popover", { state: "gone" });
   expect(app.count("id:workbench.tabbar")).toBe(1);
 
-  // Opening overlay again and launching Files auto-dismisses overlay and switches Workbench to Files.
+  // Opening popover again and launching Explorer auto-dismisses popover and switches Workbench to Explorer.
   await app.press("id:overview.toggle");
-  await app.waitFor("id:overview.overlay");
+  await app.waitFor("id:overview.popover");
   await app.press("id:overview.row.files");
-  await app.waitFor("id:overview.overlay", { state: "gone" });
+  await app.waitFor("id:overview.popover", { state: "gone" });
   await app.waitFor("id:files.pane");
 
-  // Opening overlay again and launching Browser mounts BrowserSlot once and opens Browser tab.
+  // Opening popover again and launching Browser mounts BrowserSlot once and opens Browser tab.
   await app.press("id:overview.toggle");
-  await app.waitFor("id:overview.overlay");
+  await app.waitFor("id:overview.popover");
   await app.press("id:overview.row.browser");
-  await app.waitFor("id:overview.overlay", { state: "gone" });
+  await app.waitFor("id:overview.popover", { state: "gone" });
   await app.waitFor("id:browser.pane");
   await app.waitUntil(() => firstText(app, "id:probe.events").includes("browser.mount"));
 
-  // Closing Right Workbench automatically restores resident docked gutter Overview!
+  // Closing Right Workbench keeps Overview closed (never steals width with a docked column).
   await app.press("id:workbench.close");
   await app.waitFor("id:workbench.tabbar", { state: "gone" });
-  await app.waitFor("id:overview.panel");
-  expect(app.count("id:overview.overlay")).toBe(0);
-  expect(app.layout("id:overview.panel")!.width).toBe(308);
+  expect(app.count("id:overview.popover")).toBe(0);
 
-  // Re-opening Browser from docked Overview and closing again must NOT remount BrowserSlot (still 1 mount!).
+  // Re-opening Browser from Overview popover and closing again must NOT remount BrowserSlot (still 1 mount!).
+  await app.press("id:overview.toggle");
+  await app.waitFor("id:overview.popover");
   await app.press("id:overview.row.browser");
   await app.waitFor("id:browser.pane");
   await app.press("id:workbench.close");
-  await app.waitFor("id:overview.panel");
+  await app.waitFor("id:workbench.tabbar", { state: "gone" });
 
   // Verify BrowserSlot remained mounted with exactly 1 mount across all Overview + Workbench transitions.
   const browserMounts = firstText(app, "id:probe.events")
@@ -87,18 +100,65 @@ test("Overview empty-hidden progressive disclosure, gutter vs overlay switching,
     .filter((entry) => entry === "browser.mount").length;
   expect(browserMounts).toBe(1);
 
-  // Narrow viewport (< 832pt available after sidebar) transitions Overview to overlay mode on toggle.
-  await app.press("id:overview.toggle");
-  await app.waitFor("id:overview.panel", { state: "gone" });
+  // ⌘⇧B toggles Right Workbench cleanly.
+  await app.keyboard.press("mod+shift+b");
+  await app.waitFor("id:workbench.tabbar");
+  await app.keyboard.press("mod+shift+b");
+  await app.waitFor("id:workbench.tabbar", { state: "gone" });
+
+  // Click-outside in the conversation canvas dismisses popover cleanly at narrow width too without swallowing the click.
   await app.setViewport(960, 900);
   await app.press("id:overview.toggle");
-  await app.waitFor("id:overview.overlay");
-  // Click-outside backdrop dismisses overlay cleanly.
-  await app.press("id:overview.backdrop");
-  await app.waitFor("id:overview.overlay", { state: "gone" });
+  await app.waitFor("id:overview.popover");
+  await app.type("id:composer.input", "ok");
+  await app.waitFor("id:overview.popover", { state: "gone" });
+  expect(app.value("id:composer.input")).toBe("ok");
 });
 
-test("Overview populated sections cap at 4 + See all, show worktree chip, attention dot, and route to Tasks & Swarm", async () => {
+test("R1 P1-2: clicking sibling Right Workbench Explorer tab or top/side chrome dismisses Overview popover without blocking the next Composer click", async () => {
+  const app = await open("./OverviewHubProbe.tsx", {
+    platform: "macos",
+    width: 1440,
+    height: 900,
+    storage: { scene: "empty" },
+  });
+  await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
+
+  // Open Changes in Right Workbench, then open floating Overview popover.
+  await app.press("id:overview.toggle");
+  await app.waitFor("id:overview.popover");
+  await app.press("id:overview.row.changes");
+  await app.waitFor("id:review.pane");
+  expect(app.accessibility("id:workbench.tab.changes")?.selected).toBe(true);
+
+  await app.press("id:overview.toggle");
+  await app.waitFor("id:overview.popover");
+
+  // Directly click the sibling Explorer tab inside Right Workbench -> Overview MUST dismiss AND Explorer MUST activate!
+  await app.press("id:workbench.tab.files");
+  await app.waitFor("id:overview.popover", { state: "gone" });
+  await app.waitFor("id:files.pane");
+  expect(app.accessibility("id:workbench.tab.files")?.selected).toBe(true);
+
+  // Next Composer interaction must NOT be blocked by any lingering backdrop.
+  await app.type("id:composer.input", "after-tab-click");
+  expect(app.value("id:composer.input")).toBe("after-tab-click");
+
+  // Clicking Pin inside Right Workbench while Overview is open also dismisses Overview and toggles Pin.
+  await app.press("id:overview.toggle");
+  await app.waitFor("id:overview.popover");
+  await app.press("id:workbench.action.pin");
+  await app.waitFor("id:overview.popover", { state: "gone" });
+  expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(true);
+
+  // Clicking the active Sidebar thread while Overview is open dismisses Overview cleanly too.
+  await app.press("id:overview.toggle");
+  await app.waitFor("id:overview.popover");
+  await app.press("id:sidebar.thread/proj-areal/thread-chrome");
+  await app.waitFor("id:overview.popover", { state: "gone" });
+});
+
+test("Overview popover populated sections cap at 4 + See all, show worktree badge, attention dot, Swarm launcher, and route to Tasks & Swarm", async () => {
   const app = await open("./OverviewHubProbe.tsx", {
     platform: "macos",
     width: 1440,
@@ -117,18 +177,19 @@ test("Overview populated sections cap at 4 + See all, show worktree chip, attent
   await app.press("id:workbench.close");
   await app.waitFor("id:workbench.tabbar", { state: "gone" });
 
-  // Attention dot shows on overview.toggle while Overview is closed and Swarm is active!
+  // Attention dot shows on floating overview.toggle pill while Overview is closed and Swarm is active!
   await app.waitFor("id:overview.toggle.attention");
 
-  // Open Overview in gutter mode -> attention dot hides; Worktree, Schedules, and Background Tasks appear.
+  // Open Overview popover -> attention dot hides; Worktree, Swarm launcher, Schedules, and Background Tasks appear.
   await app.press("id:overview.toggle");
-  await app.waitFor("id:overview.panel");
+  await app.waitFor("id:overview.popover");
   await app.waitFor("id:overview.section.schedules");
   await app.waitFor("id:overview.section.background");
   await app.waitFor("id:overview.worktree");
+  await app.waitFor("id:overview.row.swarm");
   expect(app.count("id:overview.toggle.attention")).toBe(0);
 
-  // Worktree chip is visible for non-primary worktree checkout.
+  // Worktree badge is visible for non-primary worktree checkout.
   expect(firstText(app, "id:overview.worktree")).toContain("feat/overview-hub");
 
   // Scheduled Tracking: 6 tasks -> capped at 4 visible + All Automations link.
@@ -153,19 +214,21 @@ test("Overview populated sections cap at 4 + See all, show worktree chip, attent
   await app.waitFor("id:overview.bg.seeAll");
   expect(app.count("id:overview.bg.swarm-member:worker-3")).toBe(0);
 
-  // Clicking a Swarm background row opens Right Workbench Swarm tab.
+  // Clicking a Swarm background row opens Right Workbench Swarm tab and dismisses popover.
   await app.press("id:overview.bg.swarm-member:worker-1");
   await app.waitFor("id:workbench.tabbar");
+  expect(app.count("id:overview.popover")).toBe(0);
   expect(app.accessibility("id:workbench.tab.swarm")?.selected).toBe(true);
 
-  // Closing Workbench restores resident Overview; clicking All Automations opens ScheduledTasksWorkspace.
-  await app.press("id:workbench.close");
+  // Re-open Overview popover and click All Automations -> opens ScheduledTasksWorkspace and hides Overview pill on non-chat view!
+  await app.press("id:overview.toggle");
   await app.waitFor("id:overview.schedules.all");
   await app.press("id:overview.schedules.all");
   await app.waitFor("id:native.tasks.root");
+  expect(app.count("id:overview.toggle")).toBe(0);
 });
 
-test("Bottom TerminalPane stays mounted at height 0 across hide/show and cleans up on thread switch or last-tab close", async () => {
+test("Right Workbench keep-alive TerminalPane survives tab switches and Workbench collapse, supports ⌘J, and cleans up on thread switch or last-tab close", async () => {
   const app = await open("./OverviewHubProbe.tsx", {
     platform: "macos",
     width: 1440,
@@ -174,36 +237,77 @@ test("Bottom TerminalPane stays mounted at height 0 across hide/show and cleans 
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
 
-  // Open Overview and launch Terminal from Overview row.
+  // Open Overview and launch Terminal -> opens Right Workbench directly to Terminal tab!
   await app.press("id:overview.toggle");
-  await app.waitFor("id:overview.panel");
+  await app.waitFor("id:overview.popover");
   await app.press("id:overview.row.terminal");
+  await app.waitFor("id:workbench.tabbar");
   await app.waitFor("id:terminal.pane");
+  expect(app.accessibility("id:workbench.tab.terminal")?.selected).toBe(true);
   await app.waitUntil(() => firstText(app, "id:probe.events").includes("term.start:1:thread-chrome"));
-  expect(findLayoutFrame(app, "terminal.dock")?.height).toBe(224);
+
+  // Terminal pane lives inside inspector.root (no separate bottom terminal.dock).
+  expect(app.count("id:terminal.dock")).toBe(0);
+  const inspector = app.layout("id:inspector.root")!;
+  const terminalFrame = app.layout("id:terminal.pane")!;
+  expect(terminalFrame.x).toBeGreaterThanOrEqual(inspector.x - 1);
 
   // Overview Terminal row displays live tab count badge once mounted.
+  await app.press("id:overview.toggle");
   await app.waitFor("id:overview.row.terminal.badge");
   expect(firstText(app, "id:overview.row.terminal.badge")).toContain("1");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:overview.popover", { state: "gone" });
 
-  // Hide terminal dock via terminal.toggle -> TerminalPane stays mounted at height 0 with live session and ZERO PTY stop!
-  await app.press("id:terminal.toggle");
-  await app.waitUntil(() => findLayoutFrame(app, "terminal.dock")?.height === 0);
+  // Switch Right Workbench tab Terminal -> Explorer -> Terminal: PTY stays mounted with ZERO stop or second start!
+  await app.press("id:workbench.tab.files");
+  await app.waitFor("id:files.pane");
   expect(flattenLayout(app.layoutTree()).some((node) => node.testID === "terminal.pane")).toBe(true);
   expect(firstText(app, "id:probe.events").includes("term.stop:1")).toBe(false);
-  expect(app.count("id:overview.row.terminal.badge")).toBe(1);
 
-  // Re-open from Overview -> Terminal: instant show at 224pt with the EXACT same PTY (no second start!).
-  await app.press("id:overview.row.terminal");
-  await app.waitUntil(() => findLayoutFrame(app, "terminal.dock")?.height === 224);
+  // Collapse Right Workbench -> TerminalPane STILL stays mounted with ZERO PTY stop!
+  await app.press("id:workbench.close");
+  await app.waitFor("id:workbench.tabbar", { state: "gone" });
+  expect(flattenLayout(app.layoutTree()).some((node) => node.testID === "terminal.pane")).toBe(true);
+  expect(firstText(app, "id:probe.events").includes("term.stop:1")).toBe(false);
+
+  // Re-open directly via ⌘J -> Right Workbench opens to Terminal tab with the EXACT same PTY (still 1 start!).
+  await app.keyboard.press("mod+j");
+  await app.waitFor("id:workbench.tabbar");
+  await app.waitFor("id:terminal.pane");
+  await app.waitFor("id:terminal.statusDot");
+  expect(app.accessibility("id:workbench.tab.terminal")?.selected).toBe(true);
   const startCountAfterReopen = firstText(app, "id:probe.events")
     .split(",")
     .filter((entry) => entry.startsWith("term.start:")).length;
   expect(startCountAfterReopen).toBe(1);
 
-  // Hide terminal again, then switch thread -> hidden PTY cleans up cleanly and does NOT start on new thread!
-  await app.press("id:terminal.toggle");
-  await app.waitUntil(() => findLayoutFrame(app, "terminal.dock")?.height === 0);
+  // R1 P1-1: Pin dock, move focus to Composer, then press ⌘J -> dock stays open & pinned, Terminal receives focus, still 1 PTY start!
+  await app.press("id:workbench.action.pin");
+  expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(true);
+  await app.type("id:composer.input", "draft");
+  expect(app.value("id:composer.input")).toBe("draft");
+
+  await app.keyboard.press("mod+j");
+  expect(app.count("id:workbench.tabbar")).toBe(1);
+  expect(app.count("id:terminal.pane")).toBe(1);
+  expect(app.accessibility("id:workbench.tab.terminal")?.selected).toBe(true);
+  expect(app.accessibility("id:workbench.action.pin")?.selected).toBe(true);
+  expect(
+    firstText(app, "id:probe.events")
+      .split(",")
+      .filter((entry) => entry.startsWith("term.start:")).length,
+  ).toBe(1);
+  expect(firstText(app, "id:probe.events").includes("term.stop:1")).toBe(false);
+
+  // Verify keyboard focus actually returned to Terminal (not Composer): pressing 'x' writes to PTY 1 and leaves Composer untouched.
+  await app.keyboard.press("x");
+  await app.waitUntil(() => firstText(app, "id:probe.events").includes("term.write:1:x"));
+  expect(app.value("id:composer.input")).toBe("draft");
+
+  // Collapse Right Workbench cleanly via ⌘⇧B, then switch thread -> hidden PTY cleans up cleanly and does NOT start on new thread!
+  await app.keyboard.press("mod+shift+b");
+  await app.waitFor("id:workbench.tabbar", { state: "gone" });
   await app.press("id:sidebar.thread/proj-areal/thread-review");
   await app.waitUntil(() => !flattenLayout(app.layoutTree()).some((node) => node.testID === "terminal.pane"));
   await app.waitUntil(() => firstText(app, "id:probe.events").includes("term.stop:1"));
@@ -212,16 +316,17 @@ test("Bottom TerminalPane stays mounted at height 0 across hide/show and cleans 
     .filter((entry) => entry.startsWith("term.start:")).length;
   expect(startsAfterThreadSwitch).toBe(1);
 
-  // Re-open terminal on new thread, then close last tab inside TerminalPane -> unmounts & stops PTY cleanly!
-  await app.press("id:terminal.toggle");
+  // Re-open terminal on new thread via ⌘J, then close last tab inside TerminalPane -> unmounts & stops PTY cleanly!
+  await app.keyboard.press("mod+j");
   await app.waitFor("id:terminal.pane");
   await app.waitUntil(() => firstText(app, "id:probe.events").includes("term.start:2:thread-review"));
   await app.press("id:terminal.close");
   await app.waitUntil(() => !flattenLayout(app.layoutTree()).some((node) => node.testID === "terminal.pane"));
   await app.waitUntil(() => firstText(app, "id:probe.events").includes("term.stop:2"));
+  expect(app.count("id:workbench.tabbar")).toBe(0);
 });
 
-test("P1-1: live schedules.subscribe updates closed-state attention dot without Swarm/Tasks and updates open OverviewPanel rows live", async () => {
+test("P1-1: live schedules.subscribe updates closed-state attention dot without Swarm/Tasks and updates open Overview popover rows live", async () => {
   const app = await open("./OverviewHubProbe.tsx", {
     platform: "macos",
     width: 1440,
@@ -232,42 +337,42 @@ test("P1-1: live schedules.subscribe updates closed-state attention dot without 
 
   // schedules.subscribe must be active immediately on connected session even while Overview is closed and Tasks was never opened!
   await app.waitUntil(() => firstText(app, "id:probe.events").includes("sched.sub:sub-ov-1"));
-  expect(app.count("id:overview.panel")).toBe(0);
+  expect(app.count("id:overview.popover")).toBe(0);
   expect(app.count("id:native.tasks.root")).toBe(0);
   expect(app.count("id:overview.toggle.attention")).toBe(0);
 
   // Pushed schedule failure (delivered ONLY because schedules.subscribe is active) lights closed-state attention dot without Swarm!
   await app.press("id:probe.sched.fail");
   await app.waitFor("id:overview.toggle.attention");
-  expect(app.count("id:overview.panel")).toBe(0);
+  expect(app.count("id:overview.popover")).toBe(0);
 
   // Pushed recovery clears closed-state attention dot cleanly while Overview stays closed.
   await app.press("id:probe.sched.recover");
   await app.waitFor("id:overview.toggle.attention", { state: "gone" });
-  expect(app.count("id:overview.panel")).toBe(0);
+  expect(app.count("id:overview.popover")).toBe(0);
 
-  // Open OverviewPanel -> shows initial healthy schedule row.
+  // Open Overview popover -> shows initial healthy schedule row.
   await app.press("id:overview.toggle");
-  await app.waitFor("id:overview.panel");
+  await app.waitFor("id:overview.popover");
   await app.waitFor("id:overview.section.schedules");
   expect(firstText(app, "id:overview.schedules.count")).toBe("1");
   expect(app.count("id:overview.schedule.sched-live.status.enabled")).toBe(1);
 
-  // While OverviewPanel remains open (no close/reopen!), pushed transitions update rows & statuses live.
-  await app.press("id:probe.sched.running");
+  // While Overview popover remains open (no close/reopen!), pushed transitions update rows & statuses live.
+  await app.keyboard.press("mod+shift+1");
   await app.waitFor("id:overview.schedule.sched-live.status.running");
   await app.waitFor("id:overview.schedule.sched-added");
   expect(firstText(app, "id:overview.schedules.count")).toBe("2");
   expect(app.count("id:overview.schedule.sched-added.status.attention")).toBe(1);
 
-  await app.press("id:probe.sched.fail");
+  await app.keyboard.press("mod+shift+2");
   await app.waitFor("id:overview.schedule.sched-live.status.attention");
   expect(app.count("id:overview.schedule.sched-added")).toBe(0);
   expect(firstText(app, "id:overview.schedules.count")).toBe("1");
-  expect(app.count("id:overview.panel")).toBe(1);
+  expect(app.count("id:overview.popover")).toBe(1);
 });
 
-test("P1-2: overview.row.changes renders live +42 / -9 workspace diff badge, preserves/updates across Changes open/close, and clears on clean target switch", async () => {
+test("R1 P1-3: closed Overview pill shows initial +42 / -9 workspace delta and refreshes to +55 / -12 on turn completion while both Overview and Changes remain closed", async () => {
   const app = await open("./OverviewHubProbe.tsx", {
     platform: "macos",
     width: 1440,
@@ -276,38 +381,38 @@ test("P1-2: overview.row.changes renders live +42 / -9 workspace diff badge, pre
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
 
-  // Open Overview on initial active conversation (without ever opening Changes) -> renders +42 / -9 badge!
+  // Both Overview popover and Right Workbench Changes are closed -> closed pill MUST still display initial +42 / -9!
+  expect(app.count("id:overview.popover")).toBe(0);
+  expect(app.count("id:workbench.tabbar")).toBe(0);
+  expect(app.count("id:review.pane")).toBe(0);
+  await app.waitFor("id:overview.toggle.diff");
+  expect(firstText(app, "id:overview.toggle.diff")).toContain("+42");
+  expect(firstText(app, "id:overview.toggle.diff")).toContain("-9");
+
+  // Simulate an edit/turn completion updating workspace diff to +55 / -12 while BOTH panels remain closed!
+  await app.press("id:probe.turn.complete");
+  expect(app.count("id:overview.popover")).toBe(0);
+  expect(app.count("id:workbench.tabbar")).toBe(0);
+  await app.waitUntil(() => firstText(app, "id:overview.toggle.diff").includes("+55"));
+  expect(firstText(app, "id:overview.toggle.diff")).toContain("-12");
+
+  // Opening Overview now shows the matching +55 / -12 stats on row.changes too.
   await app.press("id:overview.toggle");
-  await app.waitFor("id:overview.panel");
+  await app.waitFor("id:overview.popover");
   await app.waitFor("id:overview.row.changes.stats");
-  expect(firstText(app, "id:overview.row.changes.stats")).toContain("+42");
-  expect(firstText(app, "id:overview.row.changes.stats")).toContain("-9");
-
-  // Open Changes -> close Changes -> resident Overview restores and preserves +42 / -9 badge!
-  await app.press("id:overview.row.changes");
-  await app.waitFor("id:review.pane");
-  await app.press("id:workbench.close");
-  await app.waitFor("id:overview.panel");
-  await app.waitFor("id:overview.row.changes.stats");
-  expect(firstText(app, "id:overview.row.changes.stats")).toContain("+42");
-  expect(firstText(app, "id:overview.row.changes.stats")).toContain("-9");
-
-  // Open Changes, update workspace diff & refresh inside ReviewPane -> closing Changes reflects updated +55 / -12!
-  await app.press("id:overview.row.changes");
-  await app.waitFor("id:review.pane");
-  await app.press("id:probe.review.update");
-  await app.press("id:review.refresh");
-  await app.press("id:workbench.close");
-  await app.waitFor("id:overview.panel");
-  await app.waitUntil(() => firstText(app, "id:overview.row.changes.stats").includes("+55"));
+  expect(firstText(app, "id:overview.row.changes.stats")).toContain("+55");
   expect(firstText(app, "id:overview.row.changes.stats")).toContain("-12");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:overview.popover", { state: "gone" });
 
-  // Switch to clean target thread -> badge clears cleanly without stale stats from previous conversation!
+  // Switch to clean target thread while both panels remain closed -> badge clears cleanly without stale stats!
   await app.press("id:sidebar.thread/proj-areal/thread-review");
-  await app.waitFor("id:overview.row.changes.stats", { state: "gone" });
+  await app.waitFor("id:overview.toggle.diff", { state: "gone" });
+  expect(app.count("id:overview.popover")).toBe(0);
 
-  // Switch back to dirty thread -> live badge restores cleanly.
+  // Switch back to dirty thread while both panels remain closed -> closed pill restores +55 / -12 BEFORE opening Overview!
   await app.press("id:sidebar.thread/proj-areal/thread-chrome");
-  await app.waitUntil(() => firstText(app, "id:overview.row.changes.stats").includes("+55"));
-  expect(firstText(app, "id:overview.row.changes.stats")).toContain("-12");
+  await app.waitUntil(() => firstText(app, "id:overview.toggle.diff").includes("+55"));
+  expect(firstText(app, "id:overview.toggle.diff")).toContain("-12");
+  expect(app.count("id:overview.popover")).toBe(0);
 });

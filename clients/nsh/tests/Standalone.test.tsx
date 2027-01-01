@@ -72,15 +72,17 @@ test("a shell snapshot arriving before session.create preserves the owner throug
   await app.press("id:chat.trajectory.close");
   await app.press("id:sidebar.projectNew/B");
   await app.waitFor("id:draft.composer.input");
-  for (const toggle of ["terminal.toggle", "workbench.toggle"]) expect(app.enabled("id:" + toggle)).toBe(false);
+  expect(app.count("id:terminal.toggle")).toBe(0);
+  expect(app.enabled("id:workbench.toggle")).toBe(false);
   await app.type("id:draft.composer.input", "Hello");
   await app.waitUntil(() => app.accessibility("id:draft.composer.send")?.disabled === false);
   await app.press("id:draft.composer.send");
   await app.waitFor("text:thread-new/Hello");
   await app.waitFor("id:draft.composer.view", { state: "gone" });
   expect(app.count("id:chat.error")).toBe(0);
-  await app.press("id:terminal.toggle");
   await app.press("id:workbench.toggle");
+  await app.waitFor("id:workbench.tab.terminal");
+  await app.press("id:workbench.tab.terminal");
   await app.press("id:workbench.tab.changes");
   await app.waitFor("thread-new/Hello,start/B/thread-new,review/B/thread-new");
 });
@@ -98,7 +100,9 @@ test("terminal cleanup respects hidden and unmounted owners", async () => {
   for (const close of [false, true]) {
     const app = await open("./StandaloneShellProbe.tsx", { ...desktop, storage: { [key]: "prior" } });
     await app.waitFor("Loaded thread thread-main");
-    await app.press("id:terminal.toggle");
+    await app.press("id:workbench.toggle");
+    await app.waitFor("id:workbench.tab.terminal");
+    await app.press("id:workbench.tab.terminal");
     await app.waitFor("checking");
     await app.press(close ? "id:terminal.close" : "id:surface.tasks");
     await app.press("id:release");
@@ -106,6 +110,10 @@ test("terminal cleanup respects hidden and unmounted owners", async () => {
     if (!close) {
       await app.waitFor("id:native.tasks.root");
       await app.press("id:sidebar.nav.back");
+      await app.waitFor("id:terminal.start");
+      expect(app.texts()).toContain("Cleanup confirmed");
+      expect(app.texts()).toContain("checking");
+      await app.press("id:terminal.start");
       await app.waitFor("checking,start/proj-areal/thread-main");
     }
   }

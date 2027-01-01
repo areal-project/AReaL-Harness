@@ -887,8 +887,10 @@ test("headless UI: AppShell toggles Chat <-> native Tasks without unmounting or 
   });
   await app.waitFor("id:workspace.titlebar");
 
-  // Start terminal pane and confirm it mounts.
-  await app.press("id:terminal.toggle");
+  // Start terminal pane inside Right Workbench and confirm it mounts.
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:workbench.tab.terminal");
+  await app.press("id:workbench.tab.terminal");
   await app.waitFor("id:terminal.pane");
 
   // Toggle Chat -> native Tasks -> open split inspector -> jump to coreThread run: TerminalPane stays mounted & alive!

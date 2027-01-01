@@ -858,7 +858,9 @@ test("AppShell returns to a persisted lock and a successful manual check does no
     platform: "macos", width: 1120, height: 860, storage: { scene: "terminal", [key]: "prior" },
   });
   await app.waitFor("Loaded thread thread-main");
-  await app.press("id:terminal.toggle");
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:workbench.tab.terminal");
+  await app.press("id:workbench.tab.terminal");
   await app.waitFor("id:terminal.check");
   await app.press("id:sidebar.thread/B/thread-beta");
   const check = "check/prior/proj-areal/thread-main";
@@ -890,4 +892,24 @@ test("Check submission retries owner settlement before history and waits for exp
   await app.press("id:terminal.start");
   await app.waitFor("id:terminal.statusDot");
   expect(app.texts()).toContain("start1,pending,retry,retry,confirmed,start2");
+});
+
+test("focusRequest refocuses an already-visible running TerminalPane without restarting PTY", async () => {
+  const app = await open("./TerminalTabsProbe.tsx", {
+    platform: "macos", width: 680, height: 520, storage: { recordWrite: "1" },
+  });
+  await app.waitFor("start1");
+  await app.waitFor("id:terminal.statusDot");
+
+  // Move focus to sibling input and type into it.
+  await app.type("id:probe.siblingInput", "abc");
+  expect(app.value("id:probe.siblingInput")).toBe("abc");
+
+  // Increment focusRequest while TerminalPane is already visible -> focuses terminal without restarting PTY.
+  await app.press("id:probe.refocusTerminal");
+  await app.keyboard.press("z");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("write1:z")));
+  expect(app.value("id:probe.siblingInput")).toBe("abc");
+  const events = app.texts().find((t) => t.startsWith("start1"))!.split(",");
+  expect(events.filter((e) => e.startsWith("start")).length).toBe(1);
 });

@@ -1,2 +1,7 @@
 export * from "./model";
-export { OverviewPanel, type OverviewPanelProps } from "./OverviewPanel";
+export {
+  OverviewFloatingPill,
+  OverviewPanel,
+  type OverviewFloatingPillProps,
+  type OverviewPanelProps,
+} from "./OverviewPanel";
