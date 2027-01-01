@@ -994,7 +994,14 @@ export function DraftComposer(props: DraftComposerProps) {
           inFlight.targetKeyRef.current ||
           listPipelinedPendingDrafts(key).some((saved) => saved.requestId === followReqId);
         inFlight.dispatchedFollowUpIds.add(followUp.id);
-        updateDraft(outboxKey, followUp.id, { status: "active", requestId: followReqId });
+        const previousQueueIds = readOutbox(outboxKey)
+          .map((row) => row.queueItemId)
+          .filter((id): id is string => typeof id === "string" && id.length > 0);
+        updateDraft(outboxKey, followUp.id, {
+          status: "active",
+          requestId: followReqId,
+          previousQueueIds,
+        });
         void props
           .action("send", {
             projectId: inFlight.ownerId,

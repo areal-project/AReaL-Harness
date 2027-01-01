@@ -3041,6 +3041,75 @@ test("pinned expectedTurnId degrades steer to queue across T1->T2 and keeps loca
   );
 });
 
+test("server queue push arriving before send receipt folds duplicate active outbox row without hiding repeated identical sends", async () => {
+  const { host, draftKey, render, action, input } = mount();
+  const initialQueue = {
+    revision: 1,
+    paused: false,
+    items: [{ id: "q-1", status: "pending", input: [{ type: "text", text: "QUEUE_FIRST" }] }],
+  };
+  render("T1", "inProgress", [], false, { followUp: "queue", queue: initialQueue });
+  const sendGate = deferredReceipt();
+  action.mockImplementationOnce(() => sendGate.promise);
+
+  await userEvent.click(input());
+  await userEvent.keyboard("QUEUE_SECOND{Enter}");
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  expect(host.querySelectorAll(".composer-queue-row")).toHaveLength(2);
+  expect(host.querySelector('[data-delivery="active"] .composer-queue-copy')?.textContent).toBe(
+    "QUEUE_SECOND",
+  );
+
+  // Host state push delivers the new server-confirmed row before the send RPC receipt resolves.
+  const secondQueue = {
+    revision: 2,
+    paused: false,
+    items: [
+      ...initialQueue.items,
+      { id: "q-2", status: "pending", input: [{ type: "text", text: "QUEUE_SECOND" }] },
+    ],
+  };
+  render("T1", "inProgress", [], false, { followUp: "queue", queue: secondQueue });
+  expect(host.querySelectorAll(".composer-queue-row")).toHaveLength(2);
+  expect(host.querySelector('[data-queue-id="q-2"] .composer-queue-copy')?.textContent).toBe(
+    "QUEUE_SECOND",
+  );
+  expect(host.querySelector('[data-delivery="active"]')).toBeNull();
+  // Display-layer folding must not clear the in-flight outbox entry before receipt settles.
+  expect(readOutbox(draftKey)[0]?.status).toBe("active");
+
+  sendGate.resolve({ queued: true, queueItemId: "q-2" });
+  await vi.waitFor(() => expect(readOutbox(draftKey)).toHaveLength(0));
+  expect(host.querySelectorAll(".composer-queue-row")).toHaveLength(2);
+
+  // Sending identical text again must keep the new active row visible until a brand-new server ID arrives.
+  const repeatGate = deferredReceipt();
+  action.mockImplementationOnce(() => repeatGate.promise);
+  await userEvent.click(input());
+  await userEvent.keyboard("QUEUE_SECOND{Enter}");
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+  expect(host.querySelectorAll(".composer-queue-row")).toHaveLength(3);
+  expect(host.querySelector('[data-delivery="active"] .composer-queue-copy')?.textContent).toBe(
+    "QUEUE_SECOND",
+  );
+
+  render("T1", "inProgress", [], false, {
+    followUp: "queue",
+    queue: {
+      revision: 3,
+      paused: false,
+      items: [
+        ...secondQueue.items,
+        { id: "q-3", status: "pending", input: [{ type: "text", text: "QUEUE_SECOND" }] },
+      ],
+    },
+  });
+  expect(host.querySelectorAll(".composer-queue-row")).toHaveLength(3);
+  expect(host.querySelector('[data-delivery="active"]')).toBeNull();
+  repeatGate.resolve({ queued: true, queueItemId: "q-3" });
+  await vi.waitFor(() => expect(readOutbox(draftKey)).toHaveLength(0));
+});
+
 test("ArrowUp prefers newest local waiting outbox item over older server queue and restores full snapshot", async () => {
   const { host, projectId, draftKey, render, action, input } = mount();
   const gate = deferredReceipt();
