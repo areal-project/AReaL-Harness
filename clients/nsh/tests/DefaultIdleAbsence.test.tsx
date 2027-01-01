@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { modelTrajectory } from "../features/chat/advancedProjection";
 
 const desktop = {platform: "macos" as const, width: 1280, height: 900};
 
@@ -19,6 +20,21 @@ test("completed turns show one token trigger and details only while expanded", a
   const app = await open("./DefaultIdleProbe.tsx", desktop);
   await app.waitFor("id:chat.usage.trigger.sample");
   expect(app.count("id:turn.meta.sample")).toBe(0);
+  expect(app.count("id:turn.meta.recovered")).toBe(0);
+  expect(app.texts().some((t) => t.includes("Retry recovered"))).toBe(false);
+  const trajectory = modelTrajectory({
+    id: "recovered",
+    status: "completed",
+    items: [],
+    trace: {
+      activities: [
+        { id: "m1", kind: "model", status: "failed", logicalId: "req-1", error: "busy" },
+        { id: "w1", kind: "retryWait", status: "completed", logicalId: "req-1", retryDelayMs: 300 },
+        { id: "m2", kind: "model", status: "completed", logicalId: "req-1" },
+      ],
+    },
+  });
+  expect(trajectory.steps.some((step) => step.activity?.kind === "retryWait")).toBe(true);
   expect(app.texts().filter(t => t.includes("19.4k"))).toEqual(["19.4k tok"]);
   expect(app.count("id:chat.usage.popover.sample")).toBe(0);
   await app.press("id:chat.usage.trigger.sample");

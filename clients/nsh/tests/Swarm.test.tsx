@@ -546,8 +546,11 @@ test("Worktree member cards show branch badges, suppress empty sidebar worktree 
     // Review & land drills into the member and opens the right-pane Changes tab with Track A2 LandingBar.
     await app.waitFor("id:swarm.breadcrumb");
     expect(app.texts("id:swarm.breadcrumb").join(" ")).toContain("builder");
+    expect(app.texts("id:workspace.title").join(" ")).toBe("builder");
+    expect(app.texts("id:workspace.project").join(" ")).toContain("AReaL-Harness");
     await app.waitFor("id:worktree.landing");
     expect(app.texts("id:worktree.landing").join(" ")).toContain("wt-111122223333");
+    expect(app.texts("id:worktree.precheckStatus").join(" ")).toBe("Merged");
     expect(app.accessibility("id:workbench.tab.changes")?.selected).toBe(true);
 });
 

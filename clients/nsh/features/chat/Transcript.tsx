@@ -1655,7 +1655,7 @@ export function Transcript(props: {
                         <View style={{ alignItems: "flex-end", width: "100%", gap: 4 }}>
                           <View
                             testID={`deferred.loaded.${r.key}`}
-                            style={userBubbleStyle(palette.userBubble)}
+                            style={userBubbleStyle(palette.userBubble, palette.userBorder)}
                           >
                             {loadedView.swarm ? <SwarmBadge itemId={r.itemId} /> : null}
                             {hasText ? promptText(loadedView.copyText) : null}
@@ -1926,7 +1926,10 @@ export function Transcript(props: {
                       ) : null}
                       <View
                         testID={attachmentMatch ? "chat.match" : r.turnId === props.optimisticId?.() ? "chat.user.bubble.optimistic" : `chat.user.bubble.${r.itemId}`}
-                        style={userBubbleStyle(attachmentMatch ? palette.accent : palette.userBubble)}
+                        style={userBubbleStyle(
+                          attachmentMatch ? palette.accent : palette.userBubble,
+                          attachmentMatch ? palette.accent : palette.userBorder,
+                        )}
                       >
                         {view.swarm ? <SwarmBadge itemId={r.itemId} /> : null}
                         {hasText ? promptText(view.copyText, textMatches, attachmentMatch ? null : currentIndex) : null}

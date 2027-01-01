@@ -25,7 +25,7 @@
 | 细分隔线 (`border` / `borderStrong`) | `#ededee` / `#e4e4e5` | `#2b2b30` / `#38383f` | 1pt 分栏线与控件描边，避免粗黑框线 |
 | 主/次文字 (`text` / `muted`) | `#1a1c1f` / `#535557` | `#f5f5f7` / `#b9b9c0` | 正文与元信息分层，亮暗模式均满足高对比度 |
 | 主权重强调 (`accent` / `accentText`) | `#1a1c1f` / `#ffffff` | `#ffffff` / `#141416` | 单屏仅允许 1 个主权重按钮（如 `Send`） |
-| 用户消息底色 (`userBubble` / `userBorder`) | `#e8f1ff` / `#d6e4fa` | `#20447a` / `#2b3e5c` | 柔和区分用户提问与助手长文回复 |
+| 用户消息底色 (`userBubble` / `userBorder`) | `#e8f1ff` / `#d6e4fa` | `#26262b` / `#34343b` | 柔和区分用户提问与助手长文回复 |
 | 状态色 (`warningText` / `successText`) | `#b45309` / `#1e813c` | `#ff8a30` / `#46bf72` | 仅用于冷静内联状态与状态胶囊，禁止高饱和告警横幅 |
 | 查找高亮 (`searchMatch` / `currentSearchMatch`) | `rgba(245,158,11,0.26)` / `rgba(245,158,11,0.58)` | `rgba(251,191,36,0.28)` / `rgba(251,191,36,0.62)` | 传入 `<TextView searchMatches currentSearchMatch>` 原生绘制，不破坏 Markdown 与选区 |
 

@@ -124,3 +124,20 @@ test("Changes can grow past the split threshold without losing a line draft at 1
     expect(app.value("id:review.comment.draft")).toBe("still editing");
   }
 });
+
+test("clean working tree auto-opens latest non-empty turn and Back to Unstaged stays on empty Unstaged", async () => {
+  const app = await open("./ShellReview.tsx", {
+    platform: "macos",
+    width: 350,
+    height: 740,
+    storage: { scene: "cleanCommitted" },
+  });
+  await app.waitFor("committed.ts +2 −1");
+  await app.waitFor("id:review.scope.backToUnstaged");
+  expect(app.texts().join(" ")).toContain(
+    "Verified file-tool edits only (shell/external edits excluded).",
+  );
+  await app.press("id:review.scope.backToUnstaged");
+  await app.waitFor("id:review.empty");
+  expect(app.count("id:review.scope.backToUnstaged")).toBe(0);
+});

@@ -7,6 +7,7 @@ import {
     GitBranch,
     Hash,
     MessageSquare,
+    PanelRightClose,
     Play,
     Plus,
     Search,
@@ -26,6 +27,7 @@ import {
     InputGroupAddon,
     InputGroupButton,
     Textarea,
+    Tooltip,
 } from "nsh-longbridge";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { iconClassFor } from "../../ui-kit/design";
@@ -1170,16 +1172,36 @@ function Members(props: {
     );
 }
 
-function Changes(props: { swarm: DesktopSwarm }) {
+function CollapseButton(props: { onPress: () => void }) {
+    return (
+        <LongbridgeButton
+            variant="ghost"
+            size="xs"
+            iconOnly
+            class="w-6 h-6 shrink-0"
+            testID="swarm.collapse"
+            accessibilityLabel={tr("Collapse")}
+            tooltip={<Tooltip>{tr("Collapse")}</Tooltip>}
+            onPress={props.onPress}
+        >
+            <Icon icon={PanelRightClose} size={13} class={iconClassFor(colorScheme(), "muted")} />
+        </LongbridgeButton>
+    );
+}
+
+function Changes(props: { swarm: DesktopSwarm; collapse: () => void }) {
     const s = props.swarm,
         diff = () => s.state().diff!;
     return (
-        <View class="flex-1 gap-2" testID="swarm.changes">
-            <View class="flex-row items-center gap-1.5">
-                <Action label={tr("Back to members")} onPress={() => s.wide.set(false)} />
-                <Text class="text-[13px] font-semibold text-foreground">
-                    {diff().memberId} · {tr("Changes")}
-                </Text>
+        <View class="flex-1 gap-2 p-3" testID="swarm.changes">
+            <View class="flex-row items-center justify-between gap-1.5">
+                <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
+                    <Action label={tr("Back to members")} onPress={() => s.wide.set(false)} />
+                    <Text class="text-[13px] font-semibold text-foreground truncate">
+                        {diff().memberId} · {tr("Changes")}
+                    </Text>
+                </View>
+                <CollapseButton onPress={props.collapse} />
             </View>
             {() => (diff().truncated ? <Text class="text-xs text-muted-foreground">{tr("Partial diff")}</Text> : null)}
             {() =>
@@ -1227,48 +1249,20 @@ export function Sidecar(props: {
     };
 
     return (
-        <View testID="swarm.sidecar" class="flex-1 gap-2 p-3 bg-background">
-            {() => {
-                const snap = s.current();
-                if (!snap) {
-                    return (
-                        <View class="flex-row items-center justify-end">
-                            <Action testID="swarm.collapse" label={tr("Collapse")} onPress={props.collapse} />
-                        </View>
-                    );
-                }
-                const attention = snap.status === "open" && swarmAttentionCount(snap) > 0;
-                return (
-                    <View class="flex-row items-center gap-2">
-                        <Text class="flex-1 min-w-0 text-[13px] font-semibold text-foreground truncate">
-                            {snap.title || "Swarm"}
-                        </Text>
-                        <View class="flex-row items-center gap-1.5 shrink-0">
-                            <View class={swarmStatusDotClass(snap)} />
-                            <Text
-                                class={
-                                    attention
-                                        ? "text-[11px] font-medium text-warning"
-                                        : "text-[11px] font-medium text-muted-foreground"
-                                }
-                            >
-                                {swarmStatusSummary(snap)}
-                            </Text>
-                        </View>
-                        <Action testID="swarm.collapse" label={tr("Collapse")} onPress={props.collapse} />
-                    </View>
-                );
-            }}
+        <View testID="swarm.sidecar" class="flex-1 bg-background">
             {() =>
                 s.error() || s.state().error ? (
-                    <Text testID="swarm.error" class="text-xs text-muted-foreground">
+                    <Text testID="swarm.error" class="px-3 pt-2 text-xs text-muted-foreground">
                         {s.error() || s.state().error?.code}
                     </Text>
                 ) : null
             }
             {() =>
                 !s.visibleId() ? (
-                    <View class="gap-2">
+                    <View class="gap-2 p-3">
+                        <View class="flex-row items-center justify-end">
+                            <CollapseButton onPress={props.collapse} />
+                        </View>
                         {s.api()?.allows("swarm.open") ? (
                             <Action
                                 testID="swarm.start"
@@ -1308,58 +1302,88 @@ export function Sidecar(props: {
                         </View>
                     </View>
                 ) : s.wide() ? (
-                    <Changes swarm={s} />
+                    <Changes swarm={s} collapse={props.collapse} />
                 ) : (
                     <>
-                        <Tabs
-                            orientation="horizontal"
-                            accessibilityLabel="Swarm"
-                            class="flex-row items-center gap-1 border-b border-border"
-                            indicatorStyle={{
-                                height: 2,
-                                bottom: 0,
-                                backgroundColor: palette().text,
-                            }}
-                        >
-                            {tabs.map((tab) => {
-                                const count = () => tabCount(tab);
-                                return (
-                                    <Tab
-                                        testID={"swarm.tab." + tab}
-                                        selected={s.tab() === tab}
-                                        accessibilityLabel={
-                                            count() !== undefined ? `${tr(tab)} ${count()}` : tr(tab)
-                                        }
-                                        class="flex-row items-center justify-center gap-1 h-8 px-1.5 hover:bg-muted focus-visible:border-foreground focus-visible:border"
-                                        onPress={() => {
-                                            s.tab.set(tab);
-                                            if ((tab === "Board" || tab === "Graph") && !s.state().loadingBoard &&
-                                                (!s.state().board || (tab === "Graph" && s.state().board?.topic))) void s.board();
-                                        }}
-                                    >
-                                        <Text
-                                            class={
-                                                s.tab() === tab
-                                                    ? "text-xs font-medium text-foreground"
-                                                    : "text-xs text-muted-foreground"
+                        <View class="flex-row items-center justify-between gap-2 px-2 border-b border-border">
+                            <Tabs
+                                orientation="horizontal"
+                                accessibilityLabel="Swarm"
+                                class="flex-row items-center gap-0.5 flex-1 min-w-0"
+                                indicatorStyle={{
+                                    height: 2,
+                                    bottom: 0,
+                                    backgroundColor: palette().text,
+                                }}
+                            >
+                                {tabs.map((tab) => {
+                                    const count = () => tabCount(tab);
+                                    return (
+                                        <Tab
+                                            testID={"swarm.tab." + tab}
+                                            selected={s.tab() === tab}
+                                            accessibilityLabel={
+                                                count() !== undefined ? `${tr(tab)} ${count()}` : tr(tab)
                                             }
+                                            class="flex-row items-center justify-center gap-1 h-8 px-1.5 hover:bg-muted focus-visible:border-foreground focus-visible:border"
+                                            onPress={() => {
+                                                s.tab.set(tab);
+                                                if ((tab === "Board" || tab === "Graph") && !s.state().loadingBoard &&
+                                                    (!s.state().board || (tab === "Graph" && s.state().board?.topic))) void s.board();
+                                            }}
                                         >
-                                            {tr(tab)}
-                                        </Text>
-                                        {() => {
-                                            const n = count();
-                                            if (n === undefined) return null;
-                                            return (
-                                                <Text class="text-[11px] text-muted-foreground">
-                                                    {String(n)}
-                                                </Text>
-                                            );
-                                        }}
-                                    </Tab>
-                                );
-                            })}
-                        </Tabs>
-                        <Scroll class="flex-1">
+                                            <Text
+                                                class={
+                                                    s.tab() === tab
+                                                        ? "text-xs font-medium text-foreground"
+                                                        : "text-xs text-muted-foreground"
+                                                }
+                                            >
+                                                {tr(tab)}
+                                            </Text>
+                                            {() => {
+                                                const n = count();
+                                                if (n === undefined) return null;
+                                                return (
+                                                    <Text class="text-[11px] text-muted-foreground">
+                                                        {String(n)}
+                                                    </Text>
+                                                );
+                                            }}
+                                        </Tab>
+                                    );
+                                })}
+                            </Tabs>
+                            <View class="flex-row items-center gap-1.5 shrink-0">
+                                {() => {
+                                    const snap = s.current();
+                                    if (!snap) return null;
+                                    const attention = snap.status === "open" && swarmAttentionCount(snap) > 0;
+                                    const title = snap.title?.trim();
+                                    const customTitle = title && title !== "Swarm" ? title : undefined;
+                                    return (
+                                        <View
+                                            testID="swarm.status"
+                                            tooltip={customTitle ? <Tooltip>{customTitle}</Tooltip> : undefined}
+                                            class="flex-row items-center gap-1 shrink-0"
+                                        >
+                                            <View class={swarmStatusDotClass(snap)} />
+                                            <Text
+                                                class={
+                                                    attention
+                                                        ? "text-[11px] font-medium text-warning"
+                                                        : "text-[11px] font-medium text-muted-foreground"
+                                                }
+                                            >
+                                                {swarmStatusSummary(snap)}
+                                            </Text>
+                                        </View>
+                                    );
+                                }}
+                                <CollapseButton onPress={props.collapse} />
+                            </View>
+                        </View>
+                        <Scroll class="flex-1 px-3 pb-3">
                             {() =>
                                 s.tab() === "Overview" ? (
                                     <Overview swarm={s} />

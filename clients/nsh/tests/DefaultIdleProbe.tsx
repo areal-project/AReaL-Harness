@@ -15,6 +15,18 @@ const turn = {
   id: "sample", status: "completed" as const, items: [], durationMs: 2300,
   usage: { inputTokens: 12000, outputTokens: 7400 },
 };
+const recoveredTurn = {
+  id: "recovered",
+  status: "completed" as const,
+  items: [],
+  trace: {
+    activities: [
+      { id: "m1", kind: "model" as const, status: "failed" as const, logicalId: "req-1", error: "busy" },
+      { id: "w1", kind: "retryWait" as const, status: "completed" as const, logicalId: "req-1", retryDelayMs: 300 },
+      { id: "m2", kind: "model" as const, status: "completed" as const, logicalId: "req-1" },
+    ],
+  },
+};
 mount(() => (
   <Window id="main" title="Idle" defaultSize={{width: 900, height: 800}}>
     <View>
@@ -27,6 +39,7 @@ mount(() => (
           ? [{id: "sample", status: "pending", input: [{type: "text", text: "pending"}]}] : [] })}
         runningTurnId={() => undefined} onEdit={() => {}} />
       <TurnActivityLine rowKey="sample" turn={turn} expandedFailures={new KeyedStore<boolean>()} />
+      <TurnActivityLine rowKey="recovered" turn={recoveredTurn} expandedFailures={new KeyedStore<boolean>()} />
       <TurnUsagePopover turnId="sample" usage={() => turnUsage(turn)} />
       <RestartNotice demo={false} busy={false} message="Host stopped · d38a50dc-847 · 27303dff" />
     </View>

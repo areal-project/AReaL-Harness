@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { surfacePalette } from "../ui-kit/desktopTokens";
+import { contrastRatio, surfacePalette } from "../ui-kit/desktopTokens";
 
 const desktop = { platform: "macos" as const, colorScheme: "light" as const, width: 1280, height: 900 };
 
@@ -35,4 +35,14 @@ test("Settings child shares the application theme across appearance changes", as
       surfacePalette(scheme).bg,
     );
   }
+});
+
+test("Dark user bubble uses calm neutral surface with subtle border and high text contrast", () => {
+  const dark = surfacePalette("dark");
+  const light = surfacePalette("light");
+  expect(dark.userBubble).toBe("#26262b");
+  expect(dark.userBorder).toBe("#34343b");
+  expect(contrastRatio(dark.text, dark.userBubble)).toBeGreaterThan(13);
+  expect(light.userBubble).toBe("#e8f1ff");
+  expect(light.userBorder).toBe("#d6e4fa");
 });

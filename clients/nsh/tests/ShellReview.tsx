@@ -1,12 +1,14 @@
-import { mount, signal, Text } from "nsh";
+import { mount, signal, Storage, Text } from "nsh";
 import { Window } from "nsh/desktop";
 import type { WorkbenchHost } from "../app-shell/contracts";
 import { ReviewPane } from "../features/diff/Review";
 import { createDeterministicTestAdapter } from "../transports/localHostTransport";
 
+const scene = signal<string | null>(null);
 const sent = signal("");
 let revision = 0;
 let head = "head-0";
+void Storage.getItem("scene").then((v) => scene.set(v ?? "default"));
 const host: WorkbenchHost = {
   ...createDeterministicTestAdapter(),
   async command<T>(_method: string, fields?: Record<string, unknown>) {
@@ -40,8 +42,8 @@ const host: WorkbenchHost = {
         branch: "topic",
         head,
         token: "state-" + revision,
-        staged: ["staged.ts"],
-        unstaged: ["sample.ts"],
+        staged: scene() === "cleanCommitted" ? [] : ["staged.ts"],
+        unstaged: scene() === "cleanCommitted" ? [] : ["sample.ts"],
         remotes: ["origin"],
       } as T;
     const hunk = {
@@ -54,6 +56,34 @@ const host: WorkbenchHost = {
         { kind: "add", text: "new" },
       ],
     };
+    if (scene() === "cleanCommitted") {
+      if (!request.turnId) {
+        return {
+          token: request.scope + "-" + revision,
+          root: "/repo",
+          head,
+          base: "base",
+          scope: request.scope,
+          files: [],
+        } as T;
+      }
+      return {
+        token: request.turnId + "-" + revision,
+        root: "/repo",
+        head,
+        base: "base",
+        turnId: request.turnId,
+        notice: "仅显示本轮可验证的文件工具修改；Shell 或外部编辑不计入。",
+        files: [
+          {
+            path: "committed.ts",
+            additions: 2,
+            deletions: 1,
+            hunks: request.summaryOnly ? [] : [hunk],
+          },
+        ],
+      } as T;
+    }
     return {
       token: (request.turnId ?? request.scope) + "-" + revision,
       root: "/repo",
@@ -80,17 +110,21 @@ const host: WorkbenchHost = {
 };
 mount(() => (
   <Window id="main" title="Changes">
-    <ReviewPane
-      host={host}
-      project={{ projectId: "p", alias: { projectId: "p", sourceId: "source" } }}
-      target={{ projectId: "p", threadId: "t" }}
-      turns={["original"]}
-      onSendComments={(batch) => {
-        sent.set(batch.comments.map((c) => [c.path, c.start, c.body].join("/")).join(","));
-        return true;
-      }}
-      close={() => {}}
-    />
+    {() =>
+      scene() ? (
+        <ReviewPane
+          host={host}
+          project={{ projectId: "p", alias: { projectId: "p", sourceId: "source" } }}
+          target={{ projectId: "p", threadId: "t" }}
+          turns={scene() === "cleanCommitted" ? [{ id: "turn-1", number: 1 }] : ["original"]}
+          onSendComments={(batch) => {
+            sent.set(batch.comments.map((c) => [c.path, c.start, c.body].join("/")).join(","));
+            return true;
+          }}
+          close={() => {}}
+        />
+      ) : null
+    }
     <Text>{sent()}</Text>
   </Window>
 ));

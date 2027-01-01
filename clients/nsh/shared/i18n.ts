@@ -1163,7 +1163,7 @@ const zhCN = {
   "Open task for details": "打开任务查看详情",
   "Full historical file versions cannot be reconstructed for this turn; the current workspace will not be substituted.": "此 Turn/Item 无法重建完整历史版本；不会使用当前工作区替代。",
   "Showing only verified file tool edits from this action; current disk versions are not substituted.": "仅显示该次可验证的文件工具修改，不使用当前磁盘版本。",
-  "Showing only verified file tool edits from this turn; shell or external edits are not included.": "仅显示本轮可验证的文件工具修改；Shell 或外部编辑不计入。",
+  "Verified file-tool edits only (shell/external edits excluded).": "仅显示本轮文件工具修改（不含 Shell/外部编辑）。",
   "Terminal sessions are disabled by this conversation's execution profile. Changing permissions here does not override the profile. Start a new conversation in a managed project or update the project's profile to use the terminal.": "当前会话的执行配置不允许启动终端会话，修改此处权限预设不会覆盖该配置。请在受管项目中新建会话或更新项目配置后再使用终端。",
   "Turn failed · {0}": "本轮失败 · {0}",
   "Hide details": "隐藏详情",
@@ -2076,7 +2076,7 @@ const zhOriginNotices: Record<string, keyof typeof zhCN> = {
   "仅显示该次可验证的文件工具修改，不使用当前磁盘版本。":
     "Showing only verified file tool edits from this action; current disk versions are not substituted.",
   "仅显示本轮可验证的文件工具修改；Shell 或外部编辑不计入。":
-    "Showing only verified file tool edits from this turn; shell or external edits are not included.",
+    "Verified file-tool edits only (shell/external edits excluded).",
 };
 
 export function displayThreadTitle(title: string, locale: SettingsLocale = uiLocale()): string {

@@ -1,6 +1,6 @@
 import { Text, View, effect, untracked } from "nsh";
 import { Button, Input, ScrollArea, Switch } from "nsh-longbridge";
-import { discardDecision, landingActions, setupGate } from "../../../client-ts/src/worktree/index.ts";
+import { discardDecision, landingActions, landingStatusKey, setupGate } from "../../../client-ts/src/worktree/index.ts";
 import { tr } from "../../shared/i18n";
 import type { Workbench } from "./model";
 
@@ -58,15 +58,17 @@ export function LandingBar(props: { model: Workbench }) {
         worktreeId, strategy, targetBranch: m.branch(), expectedOid: diff.headCommit,
       } });
     };
-    const text = m.status() === "merged_local" ? tr("Merged locally")
-      : m.status() === "pushed_branch" ? tr("Branch pushed")
-      : m.status() === "push_rejected" ? tr("Push failed. Check the remote and target branch.")
-      : m.status() === "blocked" ? tr("Worktree unavailable")
-      : diff?.dirty ? tr("Commit your changes before landing.")
-      : diff?.precheck === "conflict" ? tr("Merge conflict. Resolve it before merging.")
-      : diff?.precheck === "self_branch" ? tr("Ready to push")
-      : diff?.precheck === "ready" ? tr("Ready to merge")
-      : diff ? tr("Local merge unavailable. Check the target branch.") : tr("Check target branch");
+    const statusKey = landingStatusKey(tree, m.status(), diff);
+    const text = statusKey === "push_rejected" ? tr("Push failed. Check the remote and target branch.")
+      : statusKey === "blocked" ? tr("Worktree unavailable")
+      : statusKey === "merged_local" ? tr("Merged")
+      : statusKey === "pushed_branch" ? tr("Pushed")
+      : statusKey === "discarded" ? tr("Archived")
+      : statusKey === "dirty" ? tr("Commit your changes before landing.")
+      : statusKey === "conflict" ? tr("Merge conflict. Resolve it before merging.")
+      : statusKey === "self_branch" ? tr("Ready to push")
+      : statusKey === "ready" ? tr("Ready to merge")
+      : statusKey === "unavailable" ? tr("Local merge unavailable. Check the target branch.") : tr("Check target branch");
     return <View testID="worktree.landing" class="gap-2 p-3 border-b border-border">
       <Text class="text-sm font-medium text-foreground">{tree.branchName}</Text>
       <View class="flex-row items-center gap-2">

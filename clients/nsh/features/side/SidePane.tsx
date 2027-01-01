@@ -766,6 +766,8 @@ export function SidePane(props: SidePaneProps) {
                               alignSelf: "flex-end",
                               maxWidth: "82%",
                               borderRadius: 16,
+                              borderWidth: tokens.border.standard,
+                              borderColor: palette.userBorder,
                               paddingLeft: 12,
                               paddingRight: 12,
                               paddingTop: 8,
