@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { prepareIsolatedActiveAppCopy } from "./update-smoke-copy.mjs";
+import { prepareIsolatedActiveAppCopy } from "../update-smoke.mjs";
 
 async function createAppCopy(t, files = {}) {
   const root = await mkdtemp(join(tmpdir(), "areal-update-smoke-copy-"));
