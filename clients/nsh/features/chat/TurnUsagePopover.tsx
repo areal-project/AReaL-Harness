@@ -3,7 +3,7 @@ import { Overlay, Text, View, colorScheme, signal, type ViewRef } from "nsh";
 import { Icon } from "nsh-icon";
 import { Gauge, RefreshCw, X } from "nsh-icon-lucide";
 import { Badge, Button, Card, CardContent, Separator, Spinner } from "nsh-longbridge";
-import { calmNoticeColors, iconClassFor } from "../../ui-kit/design";
+import { SUBTLE_POPOVER_TRANSITION, calmNoticeColors, iconClassFor } from "../../ui-kit/design";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import type { AdvancedSnapshot } from "./advancedController";
 import type { turnUsage } from "./advancedProjection";
@@ -93,6 +93,7 @@ export function TurnUsagePopover(props: TurnUsagePopoverProps) {
 
             {isOpen && anchor() ? (
               <Overlay anchor={anchor()!} placement="top" align="start" offset={6} margin={12}
+                class={SUBTLE_POPOVER_TRANSITION}
                 onCancel={() => open.set(false)} onPressOutside={() => open.set(false)}>
               <Card
                 testID={`chat.usage.popover.${props.turnId}`}

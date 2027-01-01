@@ -6,10 +6,12 @@ import {
 import { tr } from "../../shared/i18n";
 import { layerStack } from "../../ui-kit/layerStack";
 import { paste } from "./composer/catalog";
-import { enterAction } from "./composer/controller";
 import type { ComposerFiles } from "./composer/fileInput";
+import { createSendKeyGuard, imeGuard } from "./composer/sendKeyGuard";
 import { MAX_ATTACHMENT_BYTES } from "./composer/uiHelpers";
 import { selectionMade, shownSelection } from "./shownSelection";
+
+export { createSendKeyGuard, imeGuard };
 
 export type ComposerRef = {
   focus(): void;
@@ -44,21 +46,6 @@ export function shouldFoldRichPaste(text: string) {
   return paste(text).kind === "pasted-text";
 }
 
-// 组合结束和同一次确认键可能分两次到达。吞掉尾随 Enter，也不把它回交给默认换行命令。
-export function imeGuard(now = () => performance.now()) {
-  let marked = false;
-  let ended = -Infinity;
-  return {
-    update(active: boolean) {
-      if (marked && !active) ended = now();
-      marked = active;
-    },
-    blocked(native: boolean, enter = false) {
-      return native || marked || (enter && now() - ended < 30);
-    },
-  };
-}
-
 // 纯文本的每个换行在文档里对应前后两个段落边界。
 function position(text: string, offset: number) {
   const prefix = text.slice(0, Math.max(0, offset));
@@ -66,7 +53,7 @@ function position(text: string, offset: number) {
 }
 
 export function RichComposer(props: RichComposerProps) {
-  const ime = imeGuard();
+  const sendKey = createSendKeyGuard();
   const editable = () => props.editable !== false && !props.disabled;
   const ownSelection = signal(0);
   const copyAround = new RichEditorPlugin("eta-copy-around").captureKeys(["Mod-c"], () => {
@@ -80,7 +67,7 @@ export function RichComposer(props: RichComposerProps) {
     copyAround.capturing = Boolean(shown && shown.made > ownSelection());
   });
   const fold = new RichEditorPlugin("areal-paste").handlePaste((_slice, clipboard) => {
-    if (!editable() || ime.blocked(editor.composing)) return true;
+    if (!editable() || sendKey.blocked(editor.composing)) return true;
     const text = clipboard.text ?? "";
     return shouldFoldRichPaste(text) && Boolean(props.onFoldPaste?.(text));
   });
@@ -98,14 +85,15 @@ export function RichComposer(props: RichComposerProps) {
   });
   const cursor = () => editor.textBetween(0, editor.selection.head, "\n").length;
   function publish() {
-    if (ime.blocked(editor.composing)) return;
+    if (sendKey.blocked(editor.composing)) return;
     const text = editor.getText();
     if (text === synced) return;
     synced = text;
+    sendKey.noteEdit();
     props.change(text, cursor());
   }
   keys.captureKeys(["Enter", "Mod-Enter", "Tab", "Escape", "ArrowUp", "ArrowDown"], key => {
-    if (!editable() || ime.blocked(editor.composing, key.endsWith("Enter"))) return true;
+    if (!editable() || sendKey.blocked(editor.composing, key.endsWith("Enter"))) return true;
     if (key === "Escape" && layerStack.top()) {
       layerStack.dismissTop("escape-key");
       return true;
@@ -123,11 +111,24 @@ export function RichComposer(props: RichComposerProps) {
       return true;
     }
     if (key === "Tab") return false;
-    const action = enterAction({ key: "Enter", metaKey: key === "Mod-Enter" },
-      props.sendShortcut === "mod+enter" ? "modifier" : props.sendShortcut ?? "enter", props.busy);
-    if (action === "newline") return editor.run(command("splitBlock"));
     publish();
-    if (action !== "ignore") props.submit(action === "send" ? undefined : action);
+    sendKey.dispatch(
+      {
+        key,
+        nativeComposing: editor.composing,
+        editable: editable(),
+        shortcut: props.sendShortcut === "mod+enter" ? "modifier" : props.sendShortcut ?? "enter",
+        busy: props.busy,
+      },
+      {
+        onNewline: () => {
+          editor.run(command("splitBlock"));
+        },
+        onSubmit: (busyMode) => {
+          props.submit(busyMode);
+        },
+      },
+    );
     return true;
   });
   keys.capturing = true;
@@ -144,8 +145,9 @@ export function RichComposer(props: RichComposerProps) {
   props.ref?.(ref);
   effect(() => {
     const value = props.value();
-    if (value === synced || ime.blocked(editor.composing)) return;
+    if (value === synced || sendKey.blocked(editor.composing)) return;
     synced = value;
+    sendKey.noteEdit();
     if (value !== editor.getText()) {
       editor.setContent(value, "text");
       ref.setSelection(props.suggestions?.cursor() ?? value.length);
@@ -171,20 +173,20 @@ export function RichComposer(props: RichComposerProps) {
       class="w-full min-h-[40px] max-h-[168px] py-1"
       pasteMaxSize={MAX_ATTACHMENT_BYTES}
       onPasteFiles={({ paste }) => {
-        if (editable() && !ime.blocked(editor.composing)) props.onFiles?.(paste);
+        if (editable() && !sendKey.blocked(editor.composing)) props.onFiles?.(paste);
       }}
       onFocus={() => props.onFocusChange?.(true)}
       onBlur={() => props.onFocusChange?.(false)}
       onSelectionChange={() => {
         const sel = editor.selection;
         if (sel.anchor !== sel.head) ownSelection.set(selectionMade());
-        if (!ime.blocked(editor.composing)) {
+        if (!sendKey.blocked(editor.composing)) {
           const end = cursor();
           props.onSelection?.({ start: sel.anchor === sel.head ? end : -1, end });
         }
       }}
       onCompositionChange={({ composing }) => {
-        ime.update(composing);
+        sendKey.noteComposition(composing);
         props.composing(composing);
         if (!composing) publish();
       }}

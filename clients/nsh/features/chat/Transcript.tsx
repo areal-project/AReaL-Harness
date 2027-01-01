@@ -20,6 +20,7 @@ import {
   signal,
   untracked,
   type ListRef,
+  type ViewProps,
   type ViewRef,
 } from "nsh";
 import { windowState } from "nsh/desktop";
@@ -77,6 +78,7 @@ import { fetchHostWorkspaceMedia, inferHostMediaOperation } from "./hostMedia";
 import { StreamImageModal, type LightboxImage } from "./StreamImageModal";
 import { TurnUsagePopover } from "./TurnUsagePopover";
 import { UserFeedbackBar } from "./UserFeedbackBar";
+import { assistantFooterActionsClass, isAssistantFooterActionsPinned } from "./assistantFooter";
 import { UserPromptEditPanel, UserPromptEditTrigger } from "./UserPromptEditPanel";
 import {
   KeyedStore,
@@ -460,6 +462,35 @@ export function Transcript(props: {
         <Icon icon={feedback()?.ok ? Check : Copy} size={13} class={iconClassFor(colorScheme(), "muted")} />
         {() => label()}
       </Button>
+    );
+  }
+
+  // 独立子组件订阅复制/高级操作状态以切换 hover-reveal 常显态，避免外层单元格重建 TextView。
+  function AssistantFooterActions(footerProps: {
+    rowKey: string;
+    turnId?: string;
+    itemId?: string;
+    includeAdvanced?: boolean;
+    children: ViewProps["children"];
+  }) {
+    const pinned = () =>
+      isAssistantFooterActionsPinned({
+        rowKey: footerProps.rowKey,
+        turnId: footerProps.turnId ?? "",
+        itemId: footerProps.itemId ?? "",
+        copiedKey: copyFeedback()?.key,
+        advanced:
+          footerProps.includeAdvanced && props.advanced && hasAdvanced()
+            ? props.advanced.snapshot()
+            : null,
+      });
+    return (
+      <View
+        testID={`chat.assistantFooter.actions.${footerProps.rowKey}`}
+        class={assistantFooterActionsClass(pinned())}
+      >
+        {footerProps.children}
+      </View>
     );
   }
 
@@ -1724,7 +1755,9 @@ export function Transcript(props: {
                           />
                           {r.isTurnSettled && r.isFinalAssistantInTurn ? (
                             <View class="flex-row items-center gap-1 pt-0.5">
-                              {() => messageCopyButton(r.key, () => void handleCopyText(r.key, loadedView.text))}
+                              <AssistantFooterActions rowKey={r.key}>
+                                {() => messageCopyButton(r.key, () => void handleCopyText(r.key, loadedView.text))}
+                              </AssistantFooterActions>
                             </View>
                           ) : null}
                         </View>
@@ -2075,32 +2108,21 @@ export function Transcript(props: {
                         }}
                         onLinkPress={(event) => handleStreamLinkPress(event.url)}
                       />
-                      {r.isTurnSettled && r.isFinalAssistantInTurn ? <View
-                        testID={`chat.assistantFooter.${r.key}`}
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          flexWrap: "wrap",
-                          gap: 4,
-                          paddingTop: 2,
-                        }}
-                      >
-                        {() => messageCopyButton(r.key, () => void handleCopyRow(row()))}
-                        {durationLabel ? (
-                          <Text
-                            style={{
-                              fontSize: tokens.typography.micro,
-                              color: palette.muted,
-                              paddingLeft: 2,
-                              paddingRight: 4,
-                            }}
-                          >
-                            {durationLabel}
-                          </Text>
-                        ) : null}
+                      {r.isTurnSettled && r.isFinalAssistantInTurn ? (
+                        <View
+                          testID={`chat.assistantFooter.${r.key}`}
+                          class="flex-row items-center flex-wrap gap-1 pt-0.5"
+                        >
+                          {durationLabel ? (
+                            <Text
+                              testID={`chat.assistantFooter.duration.${r.key}`}
+                              class="text-[11px] text-muted-foreground pl-0.5 pr-1"
+                            >
+                              {durationLabel}
+                            </Text>
+                          ) : null}
 
-                        {adv && hasAdvanced() ? (
-                          <>
+                          {adv && hasAdvanced() ? (
                             <TurnUsagePopover
                               providerName={adv.providerName}
                               turnId={r.turnId}
@@ -2111,38 +2133,58 @@ export function Transcript(props: {
                               sessionReadState={() => adv.snapshot()?.reads.usage}
                               onReadSessionUsage={adv.onReadUsage}
                             />
-                            <ForkActionButton
-                              turnId={r.turnId}
-                              snapshot={() => adv.snapshot()!}
-                              onFork={adv.onFork}
-                            />
-                            {adv.snapshot()?.trajectoryTurns?.has(r.turnId) ? <Button
-                              variant="ghost"
-                              size="xs"
-                              testID={`chat.trajectory.trigger.${r.turnId}`}
-                              accessible={true}
-                              role="button"
-                              accessibilityLabel={tr("Inspect model trajectory")}
-                              onPress={() => adv.onInspectTrajectory(r.turnId)}
-                            >
-                              <Icon
-                                icon={Activity}
-                                size={13}
-                                class={iconClassFor(scheme, "muted")}
-                              />
-                            </Button> : null}
-                            {r.isTurnCompleted ? <UserFeedbackBar quiet
-                              target={{ turnId: r.turnId, itemId: r.itemId }}
-                              snapshot={() => adv.snapshot()!}
-                              onRate={adv.onRate}
-                              onReasonChange={adv.onReasonChange}
-                              onSubmit={adv.onSubmitFeedback}
-                              onCheckStatus={adv.onCheckFeedbackStatus}
-                              onRetryAvailability={adv.onRetryAvailability}
-                            /> : null}
-                          </>
-                        ) : null}
-                      </View> : null}
+                          ) : null}
+
+                          <AssistantFooterActions
+                            rowKey={r.key}
+                            turnId={r.turnId}
+                            itemId={r.itemId}
+                            includeAdvanced={Boolean(adv)}
+                          >
+                            {() => messageCopyButton(r.key, () => void handleCopyRow(row()))}
+                            {adv && hasAdvanced() ? (
+                              <>
+                                <ForkActionButton
+                                  turnId={r.turnId}
+                                  snapshot={() => adv.snapshot()!}
+                                  onFork={adv.onFork}
+                                />
+                                {() =>
+                                  adv.snapshot()?.trajectoryTurns?.has(r.turnId) ? (
+                                    <Button
+                                      variant="ghost"
+                                      size="xs"
+                                      testID={`chat.trajectory.trigger.${r.turnId}`}
+                                      accessible={true}
+                                      role="button"
+                                      accessibilityLabel={tr("Inspect model trajectory")}
+                                      onPress={() => adv.onInspectTrajectory(r.turnId)}
+                                    >
+                                      <Icon
+                                        icon={Activity}
+                                        size={13}
+                                        class={iconClassFor(scheme, "muted")}
+                                      />
+                                    </Button>
+                                  ) : null
+                                }
+                                {r.isTurnCompleted ? (
+                                  <UserFeedbackBar
+                                    quiet
+                                    target={{ turnId: r.turnId, itemId: r.itemId }}
+                                    snapshot={() => adv.snapshot()!}
+                                    onRate={adv.onRate}
+                                    onReasonChange={adv.onReasonChange}
+                                    onSubmit={adv.onSubmitFeedback}
+                                    onCheckStatus={adv.onCheckFeedbackStatus}
+                                    onRetryAvailability={adv.onRetryAvailability}
+                                  />
+                                ) : null}
+                              </>
+                            ) : null}
+                          </AssistantFooterActions>
+                        </View>
+                      ) : null}
                     </View>
                   );
                 }

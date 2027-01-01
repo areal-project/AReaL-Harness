@@ -43,6 +43,18 @@ export function workspaceHeaderPaddingLeft(options: {
 /** 滚动容器上下边缘的原生渐隐长度（pt），对应 nsh v0.11 Scroll/List `fadingEdgeLength`。 */
 export const EDGE_FADE = { start: 18, end: 18 } as const;
 
+/**
+ * 80–120ms 轻克制过渡语义类（100ms ease-out），用于侧栏条目、助手页脚浮现与右侧工作台页签/弹层；
+ * 严格遵循系统 Reduce Motion（`motion-reduce:transition-none`），零弹性/滞重动效。
+ */
+export const SUBTLE_TRANSITION_MS = 100 as const;
+export const SUBTLE_COLOR_TRANSITION =
+  "transition-colors duration-100 ease-out motion-reduce:transition-none";
+export const SUBTLE_OPACITY_TRANSITION =
+  "transition-opacity duration-100 ease-out motion-reduce:transition-none";
+export const SUBTLE_POPOVER_TRANSITION =
+  "transition-opacity duration-100 ease-out motion-reduce:transition-none";
+
 /** 响应式窗口断点与阅读区约束（pt）。 */
 export const BREAKPOINTS = {
   compactWidth: 840,

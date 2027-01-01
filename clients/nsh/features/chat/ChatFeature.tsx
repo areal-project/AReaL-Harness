@@ -933,10 +933,12 @@ export function ChatFeature(props: ChatFeatureProps) {
       first.clear();
       preview.set(undefined);
     }
-    reading.set(next);
-    turns.project(next);
-    const stopError = turns.takeStopError();
-    if (stopError) error.set(stopError);
+    batch(() => {
+      reading.set(next);
+      turns.project(next);
+      const stopError = turns.takeStopError();
+      if (stopError) error.set(stopError);
+    });
     dispatchStop();
     if (next.freshness === "stale" && openOverlay() !== activatingPanel) openOverlay.set("none");
     void refreshUsage(false);
@@ -991,13 +993,15 @@ export function ChatFeature(props: ChatFeatureProps) {
     if (expectedRevision !== undefined && workflow.currentDraftRevision() !== expectedRevision) {
       return;
     }
-    composerState.set(composer.setDraft(""));
-    attachments.set([]);
-    pendingUploads.set([]);
-    pastedBlocks.set([]);
-    chips.set([]);
-    cursorPos.set(0);
-    goalMode.set(false);
+    batch(() => {
+      composerState.set(composer.setDraft(""));
+      attachments.set([]);
+      pendingUploads.set([]);
+      pastedBlocks.set([]);
+      chips.set([]);
+      cursorPos.set(0);
+      goalMode.set(false);
+    });
     commitDraftMutation(
       expectedRevision !== undefined ? { kind: "clear", expectedRevision } : { kind: "clear" },
       "",
@@ -1992,7 +1996,9 @@ export function ChatFeature(props: ChatFeatureProps) {
     if (openingCreation()) {
       const revision = workflow.currentDraftRevision();
       const text = composeFinalMessageText(state.draft, pastedBlocks(), chips());
-      if (outgoing?.enqueueOpening(text)) clearSubmittedDraft(revision);
+      batch(() => {
+        if (outgoing?.enqueueOpening(text)) clearSubmittedDraft(revision);
+      });
       return;
     }
     if (canContinue()) return continueExecution();
@@ -2223,13 +2229,16 @@ export function ChatFeature(props: ChatFeatureProps) {
     const config = effectiveConfig();
     if (outgoing && config && stageAComposer && !props.demo) {
       const steer = (overrideBusyMode ?? busyMode()) === "steer" && !/^\/[A-Za-z0-9_-]/.test(messageText.trimStart());
-      outgoing.enqueue({
-        text: messageText, attachments: filesToSend, draftRevision: draftRev,
-        ...(hasQuotes && { conversationQuotes: capturedQuotes!.conversationQuotes }),
-      }, config.revision, steer, runningTurn()?.id);
-      if (hasQuotes) advancedChat?.consumeReferences(capturedQuotes!.ids);
-      clearSubmittedDraft(draftRev);
-      error.set("");
+      // 单一同步响应式批次：清空输入框、消费引用并插入本地乐观轮次（含 Frame-0 Working…），消除中间空输入闪烁帧。
+      batch(() => {
+        outgoing.enqueue({
+          text: messageText, attachments: filesToSend, draftRevision: draftRev,
+          ...(hasQuotes && { conversationQuotes: capturedQuotes!.conversationQuotes }),
+        }, config.revision, steer, runningTurn()?.id);
+        if (hasQuotes) advancedChat?.consumeReferences(capturedQuotes!.ids);
+        clearSubmittedDraft(draftRev);
+        error.set("");
+      });
       void drain();
       return;
     }
@@ -2259,41 +2268,43 @@ export function ChatFeature(props: ChatFeatureProps) {
         requestId,
         messageText,
         () => {
-          clearSubmittedDraft(draftRev);
-          if (props.demo) {
-            demoReplySeq += 1;
-            const turnId = `demo-sent-${demoReplySeq}`;
-            workflow.applySyntheticPatch(
-              {
-                turns: [
-                  {
-                    id: turnId,
-                    head: { id: turnId, status: "completed" },
-                    order: [`${turnId}-u`, `${turnId}-a`],
-                    items: [
-                      {
-                        id: `${turnId}-u`,
-                        value: {
+          batch(() => {
+            clearSubmittedDraft(draftRev);
+            if (props.demo) {
+              demoReplySeq += 1;
+              const turnId = `demo-sent-${demoReplySeq}`;
+              workflow.applySyntheticPatch(
+                {
+                  turns: [
+                    {
+                      id: turnId,
+                      head: { id: turnId, status: "completed" },
+                      order: [`${turnId}-u`, `${turnId}-a`],
+                      items: [
+                        {
                           id: `${turnId}-u`,
-                          type: "userMessage",
-                          text: messageText,
+                          value: {
+                            id: `${turnId}-u`,
+                            type: "userMessage",
+                            text: messageText,
+                          },
                         },
-                      },
-                      {
-                        id: `${turnId}-a`,
-                        value: {
+                        {
                           id: `${turnId}-a`,
-                          type: "agentMessage",
-                          text: tr("Offline demo received {0} characters: {1}. Connect to Host with {2}.", text.length, text, "node clients/nsh/scripts/dev-with-isolated-host.mjs"),
+                          value: {
+                            id: `${turnId}-a`,
+                            type: "agentMessage",
+                            text: tr("Offline demo received {0} characters: {1}. Connect to Host with {2}.", text.length, text, "node clients/nsh/scripts/dev-with-isolated-host.mjs"),
+                          },
                         },
-                      },
-                    ],
-                  },
-                ],
-              },
-              syncSnapshot,
-            );
-          }
+                      ],
+                    },
+                  ],
+                },
+                syncSnapshot,
+              );
+            }
+          });
         },
         syncSnapshot,
         filesToSend,

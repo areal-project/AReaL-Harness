@@ -11,7 +11,7 @@ import {
   X,
 } from "nsh-icon-lucide";
 import { Badge, Button, Card, CardContent, Input, Tooltip } from "nsh-longbridge";
-import { iconClassFor } from "../../ui-kit/design";
+import { SUBTLE_COLOR_TRANSITION, SUBTLE_OPACITY_TRANSITION, iconClassFor } from "../../ui-kit/design";
 import { elevationLadder, hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import type { Edit, Queue } from "./composer/controller";
 import { projectUnifiedQueue, type OutgoingDraft } from "../../../client-ts/src/composer-session/index.ts";
@@ -209,7 +209,7 @@ export function ComposerQueueBar(props: {
                     testID={`composer.queue.actions.${item.id}`}
                     class={
                       fused
-                        ? "flex-row items-center gap-0.5 shrink-0 opacity-40 hover:opacity-100 group-hover:opacity-100 focus-within:opacity-100"
+                        ? `flex-row items-center gap-0.5 shrink-0 opacity-40 hover:opacity-100 group-hover:opacity-100 focus-within:opacity-100 ${SUBTLE_OPACITY_TRANSITION}`
                         : "flex-row items-center gap-0.5 shrink-0"
                     }
                   >
@@ -304,7 +304,7 @@ export function ComposerQueueBar(props: {
                     ) : null}
                     <View
                       testID={`composer.queue.item.${item.id}`}
-                      class="group rounded-md px-1.5 py-0.5 hover:bg-nav-hover"
+                      class={`group rounded-md px-1.5 py-0.5 hover:bg-nav-hover ${SUBTLE_COLOR_TRANSITION}`}
                     >
                       {rowBody}
                     </View>

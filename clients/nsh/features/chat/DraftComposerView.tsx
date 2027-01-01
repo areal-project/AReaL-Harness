@@ -8,7 +8,7 @@ import type { DesktopSwarm } from "../swarm/desktop";
 import { composerSuggestions } from "./composer/suggestions";
 import { statusText, tr } from "../../shared/i18n";
 import { SessionBridge } from "../../shared/sessionStateRuntime";
-import { Text, View, cleanup, colorScheme, computed, effect, signal, untracked, type ViewRef } from "nsh";
+import { Text, View, batch, cleanup, colorScheme, computed, effect, signal, untracked, type ViewRef } from "nsh";
 import { windowState } from "nsh/desktop";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "nsh-icon";
@@ -562,11 +562,13 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     if (ctrl.canQueue && (ctrl.editor.text.trim() || pastedBlocks().length)) {
       const revision = ctrl.revision;
       const text = composeFinalMessageText(ctrl.editor.text, pastedBlocks(), chips());
-      if (ctrl.enqueueFollowUp(text, revision)) {
-        cursorPos.set(0);
-        chips.set([]);
-        error.set("");
-      }
+      batch(() => {
+        if (ctrl.enqueueFollowUp(text, revision)) {
+          cursorPos.set(0);
+          chips.set([]);
+          error.set("");
+        }
+      });
       return;
     }
     if (ctrl.phase === "creating" || ctrl.phase === "sending") return;

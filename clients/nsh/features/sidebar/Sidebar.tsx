@@ -38,6 +38,8 @@ import { SurfaceButton } from "../../ui-kit/SurfacePrimitives";
 import { Palette, RowMenu } from "../../ui-kit/Workbench";
 import {
   EDGE_FADE,
+  SUBTLE_COLOR_TRANSITION,
+  SUBTLE_OPACITY_TRANSITION,
   TITLE_BAR_HEIGHT,
   workspaceHeaderPaddingLeft,
   iconClassFor,
@@ -266,14 +268,14 @@ export function Sidebar(props: {
           onMouseLeave={() => {
             if (hoveredProject() === id) hoveredProject.set(null);
           }}
-          class="group flex-row items-center gap-0.5 h-7 rounded-(--radius-nav) hover:bg-nav-hover pr-0.5"
+          class={`group flex-row items-center gap-0.5 h-7 rounded-(--radius-nav) hover:bg-nav-hover pr-0.5 ${SUBTLE_COLOR_TRANSITION}`}
         >
           <BaseButton
             accessibilityLabel={g.name}
             onPress={() => collapse(id, !closed)}
             class="flex-row items-center gap-1.5 pl-1.5 pr-1 flex-1 h-7 min-w-0"
           >
-            <View class="opacity-55 group-hover:opacity-100 shrink-0">
+            <View class={`opacity-55 group-hover:opacity-100 shrink-0 ${SUBTLE_OPACITY_TRANSITION}`}>
               <Icon
                 icon={closed ? ChevronRight : ChevronDown}
                 size={12}
@@ -353,8 +355,8 @@ export function Sidebar(props: {
                 onPress={() => props.select(row.target)}
                 class={
                   windowFocused
-                    ? `flex-row items-center gap-2 h-[30px] ml-2.5 ${rowPadClass} rounded-(--radius-sm) corner-squircle hover:bg-nav-hover selected:bg-nav-selected selected:hover:bg-nav-selected-hover`
-                    : `flex-row items-center gap-2 h-[30px] ml-2.5 ${rowPadClass} rounded-(--radius-sm) corner-squircle selected:bg-nav-selected`
+                    ? `flex-row items-center gap-2 h-[30px] ml-2.5 ${rowPadClass} rounded-(--radius-sm) corner-squircle hover:bg-nav-hover selected:bg-nav-selected selected:hover:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`
+                    : `flex-row items-center gap-2 h-[30px] ml-2.5 ${rowPadClass} rounded-(--radius-sm) corner-squircle selected:bg-nav-selected ${SUBTLE_COLOR_TRANSITION}`
                 }
               >
                 {dotColor ? (
@@ -414,7 +416,7 @@ export function Sidebar(props: {
             testID={"sidebar.more/" + encodeURIComponent(id)}
             accessibilityLabel={tr("Show more")}
             onPress={() => expand(id, limit + batch)}
-            class="flex-row items-center rounded-(--radius-nav) px-2 hover:bg-nav-hover h-[26px] ml-3"
+            class={`flex-row items-center rounded-(--radius-nav) px-2 hover:bg-nav-hover h-[26px] ml-3 ${SUBTLE_COLOR_TRANSITION}`}
           >
             <Text style={{ fontSize: 12, color: palette.muted }}>{tr("Show more")}</Text>
           </BaseButton>
@@ -685,7 +687,7 @@ export function Sidebar(props: {
           accessibilityLabel={tr("New conversation")}
           disabled={!!props.busy}
           onPress={props.newConversation ?? props.actions[1].onSelect}
-          class="flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-8 hover:bg-nav-hover disabled:opacity-50"
+          class={`flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-8 hover:bg-nav-hover disabled:opacity-50 ${SUBTLE_COLOR_TRANSITION}`}
         >
           <Icon icon={SquarePen} size={15} class={iconClassFor(colorScheme(), "muted")} />
           <Text
@@ -707,7 +709,7 @@ export function Sidebar(props: {
             selected={props.activeSurface === "tasks"}
             accessibilityLabel={uiLocale() === "zh-CN" ? "自动化" : "Automations"}
             onPress={() => props.onOpenSurface?.("tasks")}
-            class="flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-[30px] hover:bg-nav-hover selected:bg-nav-selected selected:hover:bg-nav-selected-hover"
+            class={`flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-[30px] hover:bg-nav-hover selected:bg-nav-selected selected:hover:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
             classList={{
               "opacity-65": props.tasksUnavailable,
             }}
@@ -744,7 +746,7 @@ export function Sidebar(props: {
             testID="surface.plugins"
             accessibilityLabel={tr("Plugins")}
             onPress={props.onOpenPlugins}
-            class="flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-[30px] hover:bg-nav-hover"
+            class={`flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-[30px] hover:bg-nav-hover ${SUBTLE_COLOR_TRANSITION}`}
           >
             <Icon icon={Plug} size={15} class={iconClassFor(colorScheme(), "muted")} />
             <Text
@@ -833,7 +835,7 @@ export function Sidebar(props: {
                   accessibilityLabel={tr("Open a project (optional)")}
                   disabled={props.canAddProject === false || !!props.busy}
                   onPress={props.onAddProject}
-                  class="flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-[30px] hover:bg-nav-hover disabled:opacity-50"
+                  class={`flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-[30px] hover:bg-nav-hover disabled:opacity-50 ${SUBTLE_COLOR_TRANSITION}`}
                 >
                   <Text
                     style={{
@@ -897,7 +899,7 @@ export function RestartNotice(props: {
       <View testID="host.upgrade" class="shrink-0 px-3 py-1">
         {props.retry ? (
           <BaseButton testID="host.upgrade.restart-when-idle" disabled={props.busy}
-            class="h-7 justify-center px-2 rounded-(--radius-nav) hover:bg-nav-hover focus-visible:bg-nav-hover"
+            class={`h-7 justify-center px-2 rounded-(--radius-nav) hover:bg-nav-hover focus-visible:bg-nav-hover ${SUBTLE_COLOR_TRANSITION}`}
             onPress={props.retry}>
             <Text testID="host.upgrade.message" class="text-xs text-muted-foreground">
               {props.busy ? tr("Checking…") : label()}
@@ -929,7 +931,7 @@ export function RestartNotice(props: {
           testID="host.upgrade.restart-when-idle"
           disabled={props.busy}
           onPress={props.retry}
-          class="h-[30px] w-full justify-center rounded-(--radius-nav) px-2.5 bg-border hover:bg-nav-hover"
+          class={`h-[30px] w-full justify-center rounded-(--radius-nav) px-2.5 bg-border hover:bg-nav-hover ${SUBTLE_COLOR_TRANSITION}`}
         >
           <Text style={{ fontSize: tokens.typography.micro, color: surfacePalette(colorScheme()).text }}>
             {props.busy ? tr("Checking…") : detail?.category === "globalStopPending" ? tr("Check stop status") : detail ? tr("Retry if idle") : tr("Restart Host if idle")}
