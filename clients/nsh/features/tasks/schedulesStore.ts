@@ -1,4 +1,4 @@
-import { getSchedule, listSchedules, scheduleDomain, watchScheduleDomain } from "./scheduleDomain";
+import { getSchedule, listSchedules, scheduleDomain, unsupportedScheduleMethod, watchScheduleDomain } from "./scheduleDomain";
 import { Storage, signal } from "nsh";
 import type {
   ScheduleRecord,
@@ -22,6 +22,7 @@ import {
   subscribePendingTaskCreate,
 } from "./tasksController";
 import { connectProjectScheduling } from "./catalog";
+import { schedulesCopy } from "./schedulesCopy";
 
 export const RECOVERY_DISMISSAL_STORAGE_KEY = "areal-dismissed-schedules-recovery";
 
@@ -39,7 +40,16 @@ export type ScheduleMutationOutcome =
   | { status: "rejected"; error: string }
   | { status: "unknown"; requestId: string; error: string };
 
+function missingScheduleDomain(host: ShellHostAdapter) {
+  const state = host.domainTransport?.getConnectionState();
+  if (!state || state.phase !== "connected" || scheduleDomain(host)) return false;
+  if ("negotiatedDomains" in state && Array.isArray(state.negotiatedDomains)) return true;
+  const caps = host.authority?.()?.capabilities;
+  return !host.schedules || !(caps?.writeMethods?.includes("schedules.list") || caps?.readMethods?.includes("schedules.list"));
+}
+
 export function hasHostSchedules(host: ShellHostAdapter): boolean {
+  if (missingScheduleDomain(host)) return false;
   if (scheduleDomain(host)) return true;
   const caps = host.authority?.()?.capabilities;
   return Boolean(
@@ -51,7 +61,7 @@ export function hasHostSchedules(host: ShellHostAdapter): boolean {
 }
 
 export function canWriteHostSchedules(host: ShellHostAdapter, readOnly?: boolean): boolean {
-  if (readOnly) return false;
+  if (readOnly || missingScheduleDomain(host)) return false;
   const state = scheduleDomain(host)?.getConnectionState();
   if (state) return state.nativeParent && !state.readOnly;
   const caps = host.authority?.()?.capabilities;
@@ -90,7 +100,10 @@ function interpretMutationReply(
   return null;
 }
 
+const upgradeRequired = schedulesCopy("en").upgradeHost;
+
 function errorMessageOf(cause: unknown): string {
+  if (unsupportedScheduleMethod(cause)) return upgradeRequired;
   if (cause instanceof Error && cause.message) return cause.message;
   if (typeof cause === "string" && cause) return cause;
   return "Schedule request failed";
@@ -261,6 +274,11 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
       return;
     }
     const api = options.host.schedules;
+    if (missingScheduleDomain(options.host)) {
+      failure.set(upgradeRequired);
+      loading.set(false);
+      return;
+    }
     if (!api && !domain) {
       loading.set(false);
       return;
@@ -355,6 +373,7 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
       void refreshListAndDetail();
       return;
     }
+    if (missingScheduleDomain(options.host)) return void refreshListAndDetail();
     if (domain) {
       unsubscribeEvents = watchScheduleDomain(domain, () => void refreshListAndDetail(), (cause) => {
         loading.set(false);
@@ -467,6 +486,10 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
       if (deleting) selectTask("");
       else if (!base) selectedTaskId.set(receipt.taskId);
       await refreshListAndDetail();
+    } catch (cause) {
+      if (errorMessageOf(cause) !== upgradeRequired) throw cause;
+      if (!disposed) failure.set(upgradeRequired);
+      throw Error(upgradeRequired);
     } finally {
       if (!disposed) busyTaskId.set("");
     }
@@ -479,7 +502,7 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
       selectedTaskId.set(result.taskId);
       await refreshListAndDetail();
     } else if (result.status === "rejected") {
-      failure.set(result.error);
+      failure.set(errorMessageOf(result.error));
     }
   };
 
@@ -533,6 +556,7 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
     loaded,
     detailLoading,
     failure,
+    needsUpgrade: () => failure() === upgradeRequired,
     busyTaskId,
     pendingCreate,
     checkCreate,
@@ -547,7 +571,7 @@ export function createSchedulesStore(options: SchedulesStoreOptions) {
     readLatestTask,
     resumeProjectScheduling,
     readInternalRunHistory,
-    setFailure: (msg: string) => failure.set(msg),
+    setFailure: (msg: string) => failure.set(errorMessageOf(msg)),
     clearFailure: () => failure.set(""),
   };
 }

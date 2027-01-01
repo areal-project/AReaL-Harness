@@ -7,9 +7,18 @@ import { scheduleRow, type NormalizedScheduleTask, type ScheduleProjectRef } fro
 import type { DomainScope, DomainSubscriptionHandle, DomainTransport } from "../../shared/domainTransport";
 import type { ShellHostAdapter } from "../chat/types";
 
+export function unsupportedScheduleMethod(cause: unknown) {
+  const error = cause as { code?: string; reason?: string; message?: string } | undefined;
+  return [error?.code, error?.reason, error?.message, cause].some(value =>
+    typeof value === "string" && /\bmethod_?not_?found\b/i.test(value));
+}
+
 export function scheduleDomain(host: ShellHostAdapter) {
   const transport = host.domainTransport;
-  return transport?.getConnectionState().domainsV1Negotiated ? transport : undefined;
+  if (!transport) return;
+  const state = transport.getConnectionState();
+  const domains = "negotiatedDomains" in state ? state.negotiatedDomains : undefined;
+  return (Array.isArray(domains) ? domains.includes("schedules") : state.domainsV1Negotiated) ? transport : undefined;
 }
 
 function scheduleScope(transport: DomainTransport, projectId?: string | null): DomainScope | undefined {
@@ -121,7 +130,7 @@ export async function writeSchedule(
       reply = await transport.mutate<typeof params, ScheduleReceipt>({ domain, method, scope, commandId, params });
     } catch (cause) {
       const failure = cause as {notDispatched?:boolean; submissionUnknown?:boolean};
-      if (failure?.notDispatched || failure?.submissionUnknown === false) throw cause;
+      if (unsupportedScheduleMethod(cause) || failure?.notDispatched || failure?.submissionUnknown === false) throw cause;
       unresolved.set(key, binding);
     }
   }

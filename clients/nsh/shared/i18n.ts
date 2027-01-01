@@ -801,7 +801,18 @@ const zhCN = {
   "Dismiss notice": "关闭提示",
   "Dismiss status": "关闭状态",
   "Previous action status unconfirmed": "上次操作状态未确认",
-  "Command {0}{1} is awaiting confirmation. Sending is locked until verified.": "命令 {0}{1} 待确认，核实前不能发送。",
+  "Checking whether a queued message was removed.": "正在确认排队消息是否已移除。",
+  "Checking whether a queued message was edited.": "正在确认排队消息是否已修改。",
+  "Checking whether the queue order changed.": "正在确认消息顺序是否已调整。",
+  "Checking whether the queue was paused.": "正在确认消息队列是否已暂停。",
+  "Checking whether the queue was resumed.": "正在确认消息队列是否已恢复。",
+  "Checking whether model settings were saved.": "正在确认模型设置是否已保存。",
+  "Checking whether the conversation was created.": "正在确认会话是否已创建。",
+  "Checking whether your previous message was delivered.": "正在确认上一条消息是否已送达。",
+  "Checking whether the goal was created.": "正在确认目标是否已创建。",
+  "Checking the status of your previous action.": "正在确认上一次操作的结果。",
+  "Wait for the turn to finish before changing reasoning effort.": "请在本轮结束后调整推理强度。",
+  "Syncing…": "同步中…",
   "Check status": "检查状态",
   "Previous message status unconfirmed": "上条消息状态未确认",
   "Your draft is safely kept and was not sent again automatically.": "草稿已保留，未自动重发。",
@@ -2117,6 +2128,9 @@ export function isGenerationDiagnostic(value: string) {
 
 export function localizedStatus(value: string, locale: SettingsLocale): string {
   const localize = (key: keyof typeof zhCN) => locale === "zh-CN" ? zhCN[key] : key;
+  if (/\bmethodNotFound\b/i.test(value)) return localize(hostErrors.METHOD_NOT_FOUND);
+  if (/\b(?:session\.(?:control|send|create)|desktop\.command|queueRemove)\b/.test(value))
+    return localize("Could not complete this operation.");
   if (Object.hasOwn(zhOriginNotices, value)) return localize(zhOriginNotices[value]);
   if (value === "Operation unavailable") return localize("Service or method is currently unavailable.");
   if (value === "stopInProgress") return localize("Host is stopping. Try again when it reconnects.");

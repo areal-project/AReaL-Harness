@@ -310,7 +310,8 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
             currentRecoveryKey &&
             store.dismissedRecoveryKey() !== currentRecoveryKey,
         );
-        const currentFailure = store.failure();
+        const needsUpgrade = store.needsUpgrade() || (connected() && !catalogSupported() && Boolean(props.onRestartHostWhenIdle));
+        const currentFailure = needsUpgrade ? copy.upgradeHost : store.failure();
         const pendingCreate = store.pendingCreate();
         const selectedId = store.selectedTaskId();
         const isSplit = Boolean(selectedId);
@@ -368,9 +369,15 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
             {/* Schedule Failure Alert */}
             {currentFailure ? (
               <View class="px-6 pt-3 shrink-0">
-                <Alert variant="destructive" testID="tasks.failure.banner">
+                <Alert variant={needsUpgrade ? "warning" : "destructive"} testID="tasks.failure.banner">
                   <AlertDescription>{currentFailure}</AlertDescription>
-                  <AlertAction>
+                  {needsUpgrade ? props.onRestartHostWhenIdle ? (
+                    <AlertAction>
+                      <Button variant="outline" size="xs" testID="tasks.failure.restart" onPress={props.onRestartHostWhenIdle}>
+                        {copy.restartHost}
+                      </Button>
+                    </AlertAction>
+                  ) : null : <AlertAction>
                     <Button
                       variant="outline"
                       size="xs"
@@ -382,7 +389,7 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
                     >
                       {copy.retry}
                     </Button>
-                  </AlertAction>
+                  </AlertAction>}
                 </Alert>
               </View>
             ) : null}
@@ -411,11 +418,12 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
                     selectedTaskId={selectedId}
                     locale={locale()}
                     connected={connected()}
-                    catalogSupported={catalogSupported()}
+                    catalogSupported={!needsUpgrade && catalogSupported()}
+                    upgradeShown={needsUpgrade}
                     createPending={Boolean(pendingCreate)}
                     loading={store.loading()}
                     loaded={store.loaded()}
-                    readOnly={readOnly()}
+                    readOnly={needsUpgrade || readOnly()}
                     resumingProjectId={store.resumingProjectId()}
                     nowMs={props.nowMs}
                     onSelectTask={(taskId) => store.selectTask(taskId)}
@@ -437,7 +445,7 @@ export function ScheduledTasksWorkspace(props: ScheduledTasksWorkspaceProps) {
                   warnings={store.warnings()}
                   locale={locale()}
                   connected={connected()}
-                  readOnly={readOnly()}
+                  readOnly={needsUpgrade || readOnly()}
                   busy={Boolean(store.busyTaskId())}
                   resumingProjectId={store.resumingProjectId()}
                   initialPromptExpanded={props.initial?.promptExpanded}

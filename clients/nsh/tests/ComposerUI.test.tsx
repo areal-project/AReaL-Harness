@@ -160,7 +160,7 @@ test("Composer active controls: model/effort/fast, empty-models jump, permission
   await app.waitUntil(() => app.texts().some((t) => t.includes("opened:models-settings")));
 });
 
-test("Composer busy queue, dual Stop+Send, @ trigger, pasted-text expand, and cross-remount UNKNOWN lock", async () => {
+test("Composer busy queue, draft-dependent Stop and Send, @ trigger, pasted-text expand, and cross-remount UNKNOWN lock", async () => {
   const app = await open("./ComposerUIProbe.tsx", {
     platform: "macos",
     width: 1120,
@@ -170,9 +170,13 @@ test("Composer busy queue, dual Stop+Send, @ trigger, pasted-text expand, and cr
   await app.press("id:probe.mode.busy");
   await app.waitFor("id:composer.queueBar");
 
-  // 运行中同时保留 Stop 与 Send 双按钮（绝不替换掉 Send）
+  // 运行中空输入只显示停止按钮，有草稿时允许继续排队。
   await app.waitFor("id:composer.interrupt");
-  await app.waitFor("id:composer.send");
+  expect(app.count("id:composer.send")).toBe(0);
+  await app.type("id:composer.input", "next");
+  expect(app.enabled("id:composer.send")).toBe(true);
+  expect(app.count("id:composer.interrupt")).toBe(1);
+  await app.clear("id:composer.input");
   expect(app.count("id:composer.busyMode")).toBe(0);
 
   // Shift-Left Anti Box-in-Box Invariant (Option 4A): fused queue tray has no 4-sided box border and zero per-row borders.
@@ -188,7 +192,7 @@ test("Composer busy queue, dual Stop+Send, @ trigger, pasted-text expand, and cr
   expect(app.count("id:composer.queue.divider.q-1")).toBe(0);
   expect(app.count("id:composer.queue.divider.q-2")).toBe(1);
 
-  // 队列操作：不展示 "Queued (N)" 标题栏与 Pause 按钮；带附件项 q-2 禁止行内编辑；文本项 q-1 可重排/编辑
+  // 短队列不展示 "Queued (N)" 标题栏与 Pause 按钮；带附件项 q-2 禁止行内编辑；文本项 q-1 可重排/编辑
   expect(app.count("id:composer.queue.pauseToggle")).toBe(0);
   expect(app.count("id:composer.queue.pausedBadge")).toBe(0);
   expect(app.texts().some((t) => t.startsWith("Queued ("))).toBe(false);
@@ -230,10 +234,16 @@ test("Composer busy queue, dual Stop+Send, @ trigger, pasted-text expand, and cr
   // 发送触发 UNKNOWN 锁 -> 重挂载 ChatFeature 仍保留锁定并禁止发送 -> 点 Check status 查原 commandId 解锁
   await app.press("id:composer.send");
   await app.waitFor("id:composer.submissionLock");
+  expect(app.count("id:composer.send")).toBe(0);
+  await app.type("id:composer.input", "next");
   expect(app.accessibility("id:composer.send")?.disabled).toBe(true);
+  await app.clear("id:composer.input");
   await app.press("id:probe.remount");
   await app.waitFor("id:composer.submissionLock");
+  expect(app.count("id:composer.send")).toBe(0);
+  await app.type("id:composer.input", "next");
   expect(app.accessibility("id:composer.send")?.disabled).toBe(true);
+  await app.clear("id:composer.input");
   await app.press("id:composer.submissionCheck");
   await app.waitUntil(() => app.count("id:composer.submissionLock") === 0);
 
@@ -370,7 +380,8 @@ for (const edit of [false, true]) {
     await app.waitFor("id:composer.interrupt");
     expect(app.value("id:composer.input") ?? "").toBe(edit ? " newer" : "");
     if (!edit) {
-      await app.press("id:composer.send");
+      expect(app.count("id:composer.send")).toBe(0);
+      await app.keyboard.press("enter");
       expect(app.texts().join("|").split("queue-send").length).toBe(2);
     }
   });
