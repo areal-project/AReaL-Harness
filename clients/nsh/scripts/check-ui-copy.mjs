@@ -13,7 +13,7 @@
  * (testID/id/key/class/role/data-*), and explicit internal prompt payload framing constants.
  */
 
-import { globSync, lstatSync, readFileSync } from "node:fs";
+import { globSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -937,6 +937,7 @@ export function isTargetUiCopyFile(relPath) {
 
 export function resolveScopedUiCopyFiles(rawFiles, rootDir = nshRoot) {
   const resolvedRoot = resolve(rootDir);
+  const realRoot = realpathSync(resolvedRoot);
   const selected = new Set();
   for (const raw of rawFiles) {
     if (typeof raw !== "string" || !raw.trim()) {
@@ -963,6 +964,17 @@ export function resolveScopedUiCopyFiles(rawFiles, rootDir = nshRoot) {
     }
     if (!stat.isFile()) {
       throw Error(`Scoped path is not a regular file: ${raw}`);
+    }
+    const realAbs = realpathSync(abs);
+    const realRel = normalizeRelPath(relative(realRoot, realAbs));
+    if (
+      !realRel ||
+      realRel === "." ||
+      realRel === ".." ||
+      realRel.startsWith("../") ||
+      isAbsolute(realRel)
+    ) {
+      throw Error(`Scoped file escapes root via symlink (${realRoot}): ${raw}`);
     }
     if (!isTargetUiCopyFile(rel)) continue;
     selected.add(rel);

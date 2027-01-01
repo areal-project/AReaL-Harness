@@ -537,7 +537,9 @@ def _extract_first_js_arg(source: str, open_paren_idx: int) -> str | None:
     return expr or None
 
 
-def _find_enclosing_js_call_arg(source: str, stripped: str, pos: int) -> str | None:
+def _find_enclosing_js_call_chain(source: str, stripped: str, pos: int) -> list[str]:
+    """Collect enclosing describe/suite/context/test/it call titles from outermost to innermost."""
+    chain: list[str] = []
     depth = 0
     i = pos - 1
     while i >= 0:
@@ -547,11 +549,14 @@ def _find_enclosing_js_call_arg(source: str, stripped: str, pos: int) -> str | N
         elif ch == "(":
             if depth == 0:
                 if TS_TEST_CALL_BEFORE_PAREN_RE.search(stripped[:i]):
-                    return _extract_first_js_arg(source, i)
+                    arg = _extract_first_js_arg(source, i)
+                    if arg:
+                        chain.append(arg)
             else:
                 depth -= 1
         i -= 1
-    return None
+    chain.reverse()
+    return chain
 
 
 def _match_snippet(source: str, start: int, end: int) -> str:
@@ -580,20 +585,23 @@ def _js_skip_sites(source: str) -> list[tuple[str, int, str]]:
     for match in TS_SKIP_RE.finditer(stripped):
         lineno = source.count("\n", 0, match.start()) + 1
         snippet = _match_snippet(source, match.start(), match.end())
-        arg: str | None = None
+        enclosing = _find_enclosing_js_call_chain(source, stripped, match.start())
+        parts: list[str] = list(enclosing)
         if match.group("callee"):
             open_match = re.match(r"\s*\(", stripped[match.end() :])
-            if open_match:
-                arg = _extract_first_js_arg(source, match.end() + open_match.end() - 1)
-            if arg is None:
-                arg = _find_enclosing_js_call_arg(source, stripped, match.start())
+            own_arg = (
+                _extract_first_js_arg(source, match.end() + open_match.end() - 1)
+                if open_match
+                else None
+            )
+            if own_arg:
+                parts.append(own_arg)
         elif stripped[match.start()] == ".":
-            arg = _find_enclosing_js_call_arg(source, stripped, match.start())
-            if arg is None:
-                arg = _extract_first_js_arg(source, match.end() - 1)
-        else:
-            arg = _find_enclosing_js_call_arg(source, stripped, match.start())
-        sig = f"ts:{arg}" if arg else f"ts:raw:{snippet}"
+            if not parts:
+                own_arg = _extract_first_js_arg(source, match.end() - 1)
+                if own_arg:
+                    parts.append(own_arg)
+        sig = f"ts:{' > '.join(parts)}" if parts else f"ts:raw:{snippet}"
         sites.append((sig, lineno, snippet))
     return sites
 

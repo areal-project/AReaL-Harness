@@ -4,6 +4,7 @@ import {
   globSync,
   lstatSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -227,6 +228,7 @@ export function discoverStyleFiles(cwd = root, pattern = "**/*.{ts,tsx}") {
 
 export function resolveScopedFiles(rawFiles, cwd = root) {
   const resolvedCwd = resolve(cwd);
+  const realRoot = realpathSync(resolvedCwd);
   const selected = new Set();
   for (const raw of rawFiles) {
     if (typeof raw !== "string" || !raw.trim()) {
@@ -253,6 +255,17 @@ export function resolveScopedFiles(rawFiles, cwd = root) {
     }
     if (!stat.isFile()) {
       throw Error(`Scoped path is not a regular file: ${raw}`);
+    }
+    const realAbs = realpathSync(abs);
+    const realRel = relative(realRoot, realAbs).replaceAll("\\", "/");
+    if (
+      !realRel ||
+      realRel === "." ||
+      realRel === ".." ||
+      realRel.startsWith("../") ||
+      isAbsolute(realRel)
+    ) {
+      throw Error(`Scoped file escapes root via symlink (${realRoot}): ${raw}`);
     }
     if (!isStyleTargetFile(rel)) continue;
     selected.add(rel);

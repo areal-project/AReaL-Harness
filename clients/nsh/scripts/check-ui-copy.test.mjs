@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -320,4 +320,24 @@ test("diff-scoped --files fast path scans only matching target files and preserv
   );
   assert.notEqual(outsideRun.status, 0);
   assert.match(outsideRun.stderr, /escapes root/);
+
+  // Parent-directory symlink escaping rootDir fails closed (both API and CLI).
+  const outsideDir = realpathSync(mkdtempSync(join(tmpdir(), "nsh-ui-copy-outside-")));
+  t.after(() => rmSync(outsideDir, { recursive: true, force: true }));
+  writeFileSync(
+    join(outsideDir, "Escaped.tsx"),
+    `export function Escaped() { return <Text>AReaL</Text>; }\n`,
+  );
+  symlinkSync(outsideDir, join(rootDir, "features/escaped-link"), "dir");
+  assert.throws(
+    () => scanUiCopyTree({ rootDir, files: ["features/escaped-link/Escaped.tsx"] }),
+    /escapes root via symlink/,
+  );
+  const symlinkRun = spawnSync(
+    process.execPath,
+    [scriptPath, "--root", rootDir, "--files", "features/escaped-link/Escaped.tsx"],
+    { encoding: "utf8" },
+  );
+  assert.notEqual(symlinkRun.status, 0);
+  assert.match(symlinkRun.stderr, /escapes root via symlink/);
 });

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -29,8 +30,9 @@ vt = _load_verify_turn()
 
 def _git(repo: Path, *args: str) -> str:
     proc = subprocess.run(
-        ["git", *args],
+        ["git", "-c", "core.fsmonitor=false", "-c", "maintenance.auto=0", *args],
         cwd=repo,
+        env={**os.environ, "GIT_TRACE2_EVENT": "0"},
         text=True,
         capture_output=True,
         check=True,
@@ -46,6 +48,7 @@ def _init_temp_repo(tmp_dir: Path) -> Path:
     _git(repo, "config", "user.name", "Verify Turn Test")
     _git(repo, "config", "core.fsmonitor", "false")
     _git(repo, "config", "gc.auto", "0")
+    _git(repo, "config", "maintenance.auto", "false")
     (repo / "README.md").write_text("# temp repo\n", encoding="utf-8")
     _git(repo, "add", "README.md")
     _git(repo, "commit", "-m", "init")
@@ -683,6 +686,56 @@ class AssertionDeletionGuardTests(unittest.TestCase):
             self.assertEqual(len(res["rust_ignored_added"]), 1, res["rust_ignored_added"])
             self.assertEqual(len(res["py_skipped_added"]), 1, res["py_skipped_added"])
 
+    def test_cross_suite_same_title_skip_swap_is_caught(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _init_temp_repo(Path(tmp))
+            _write(
+                repo,
+                "clients/client-ts/src/suites.test.ts",
+                (
+                    'import { describe, test } from "node:test";\n'
+                    'import assert from "node:assert/strict";\n'
+                    'describe("A", () => {\n'
+                    '  test.skip("works", () => {\n'
+                    "    assert.equal(1, 1);\n"
+                    "  });\n"
+                    "});\n"
+                    'describe("B", () => {\n'
+                    '  test("works", () => {\n'
+                    "    assert.equal(2, 2);\n"
+                    "  });\n"
+                    "});\n"
+                ),
+            )
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "base cross-suite tests")
+            base_sha = _git(repo, "rev-parse", "HEAD")
+
+            # Move `test.skip("works")` from describe("A") to describe("B") with identical title.
+            _write(
+                repo,
+                "clients/client-ts/src/suites.test.ts",
+                (
+                    'import { describe, test } from "node:test";\n'
+                    'import assert from "node:assert/strict";\n'
+                    'describe("A", () => {\n'
+                    '  test("works", () => {\n'
+                    "    assert.equal(1, 1);\n"
+                    "  });\n"
+                    "});\n"
+                    'describe("B", () => {\n'
+                    '  test.skip("works", () => {\n'
+                    "    assert.equal(2, 2);\n"
+                    "  });\n"
+                    "});\n"
+                ),
+            )
+
+            res = vt.run_assertion_deletion_guard(repo, base_sha)
+            self.assertFalse(res["passed"])
+            self.assertEqual(len(res["ts_skipped_added"]), 1, res["ts_skipped_added"])
+            self.assertIn('"works"', res["ts_skipped_added"][0])
+
 
 class BaseFailHeadPassTests(unittest.TestCase):
     def test_base_fail_head_pass_proves_fix_and_cleans_worktree(self) -> None:
@@ -979,6 +1032,15 @@ class NshStyleScopedFastPathTests(unittest.TestCase):
             outside = run_style("--files", "../outside.tsx")
             self.assertNotEqual(outside.returncode, 0)
             self.assertIn("escapes root", outside.stderr)
+
+            # 9. Parent-directory symlink escaping NSH root fails closed.
+            with tempfile.TemporaryDirectory() as outside_tmp:
+                outside_dir = Path(outside_tmp)
+                _write(outside_dir, "Escaped.tsx", '<View class="bg-surface" />;\n')
+                (cwd / "features/escaped-link").symlink_to(outside_dir, target_is_directory=True)
+                symlink_escape = run_style("--files", "features/escaped-link/Escaped.tsx")
+                self.assertNotEqual(symlink_escape.returncode, 0)
+                self.assertIn("escapes root via symlink", symlink_escape.stderr)
 
 
 if __name__ == "__main__":
