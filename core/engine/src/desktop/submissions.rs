@@ -174,10 +174,12 @@ impl Engine {
                     "message":"mutation completed; response exceeds receipt budget; inspect authoritative state",
                     "data":{"reason":"RESPONSE_TOO_LARGE"}}});
             }
-            // 队列引导的拒绝也要记账，防止同一请求再次运行 UserPromptSubmit hook。
-            let rejected_steer = operation.method == "areal/queue/steer"
-                && result.pointer("/error/data/outcome/kind").and_then(Value::as_str) == Some("rejected");
-            if !rejected_steer && let Some(error) = result.get_mut("error").and_then(Value::as_object_mut) {
+            // Management admission reserves the request ID, not the queue mutation.
+            // Persist the queue owner's definite refusal verbatim, including on replay.
+            let rejected_queue_edit = matches!(operation.method.as_str(),
+                "areal/queue/steer" | "areal/queue/update" | "areal/queue/remove" | "areal/queue/reorder"
+            ) && matches!(result.pointer("/error/data/outcome/kind").and_then(Value::as_str), Some("rejected" | "noMutation"));
+            if !rejected_queue_edit && let Some(error) = result.get_mut("error").and_then(Value::as_object_mut) {
                 let reason = error.get("data").and_then(|data| data.get("reason"))
                     .and_then(Value::as_str).filter(|value| valid_id(value))
                     .unwrap_or("OPERATION_FAILED").to_owned();

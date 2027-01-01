@@ -28,6 +28,16 @@ pub(crate) fn settled_failure(code: &str) -> bool {
         )
 }
 
+/// The original control has no journal entry after the target check failed.
+#[derive(Debug)]
+pub(super) struct ControlTargetChanged;
+
+impl std::fmt::Display for ControlTargetChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TARGET_CHANGED")
+    }
+}
+
 /// 本机桌面写入口，包装 Gateway 会话的本机主体。
 pub(crate) struct LocalSession(session::Session);
 impl LocalSession {
@@ -103,8 +113,11 @@ impl LocalSession {
     }
 }
 
+type QueueRemovalGates = RefCell<BTreeMap<(String, String), std::rc::Weak<tokio::sync::Mutex<()>>>>;
+
 #[derive(Default)]
 pub(super) struct Gateway {
+    queue_removals: QueueRemovalGates,
     pub(crate) domains: crate::domains::DomainRuntime,
     pub(super) swarm: std::cell::OnceCell<super::swarm::Bus>,
     pub(super) deferred_host: std::cell::OnceCell<std::rc::Weak<Host>>,

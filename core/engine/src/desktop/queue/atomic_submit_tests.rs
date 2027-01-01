@@ -104,6 +104,44 @@ fn delta(thread: &str, key: &str) -> Value {
 }
 
 #[tokio::test]
+async fn queue_edit_journal_preserves_only_proven_rejections() {
+    let root = tempfile::tempdir().unwrap();
+    let (engine, thread) = fixture(root.path(), "http://127.0.0.1:9/").await;
+    let params = json!({"threadId":thread, "expectedRevision":0, "queueItemId":"gone"});
+    for (action, kind, expected) in [
+        ("remove", "rejected", "rejected"),
+        ("update", "rejected", "rejected"),
+        ("steer", "rejected", "rejected"),
+        ("reorder", "noMutation", "noMutation"),
+        ("remove", "unknown", "admitted"),
+    ] {
+        let method = format!("areal/queue/{action}");
+        let id = format!("{action}-{kind}");
+        let response = engine
+            .management_submission(
+                "owner".into(),
+                id.clone(),
+                method.clone(),
+                params.clone(),
+                move |_| async move {
+                    json!({"error":{"code":-32009,"data":{"outcome":{"kind":kind}}}})
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(response["error"]["data"]["outcome"]["kind"], expected);
+        assert_eq!(
+            engine
+                .management_submission_result("owner", &id, &method, &params)
+                .await
+                .unwrap(),
+            Some(response)
+        );
+    }
+    engine.shutdown().await;
+}
+
+#[tokio::test]
 async fn atomic_submit_clears_provider_reasoning_default_on_plain_model_switch() {
     let root = tempfile::tempdir().unwrap();
     let (engine, thread) = fixture(root.path(), "http://127.0.0.1:9/").await;

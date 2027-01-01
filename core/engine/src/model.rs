@@ -647,7 +647,7 @@ pub trait Model: Send + Sync {
     fn uses_unset_summary_reasoning_fallback(&self) -> bool {
         false
     }
-    /// 高档位静默推理（high/xhigh/max）在服务端生成万级加密思考 token 时，首帧实质输出等待下限。
+    /// 高档位静默推理（high/xhigh/max/ultra）在服务端生成万级加密思考 token 时，首帧实质输出等待下限。
     fn minimum_silent_reasoning_timeout(&self, _purpose: RequestPurpose) -> Option<Duration> {
         None
     }
@@ -958,6 +958,10 @@ impl HttpModel {
         self
     }
 
+    const EFFORTS: [&'static str; 8] = [
+        "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+    ];
+
     pub fn with_options(mut self, mut options: ModelOptions) -> Result<Self> {
         anyhow::ensure!(
             options
@@ -969,16 +973,15 @@ impl HttpModel {
         if let Some(capabilities) = &options.capabilities {
             if let Some(efforts) = &capabilities.reasoning_effort_options {
                 anyhow::ensure!(
-                    efforts.len() <= 7
+                    efforts.len() <= Self::EFFORTS.len()
                         && efforts
                             .iter()
                             .collect::<std::collections::BTreeSet<_>>()
                             .len()
                             == efforts.len()
-                        && efforts.iter().all(|effort| matches!(
-                            effort.as_str(),
-                            "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
-                        ))
+                        && efforts
+                            .iter()
+                            .all(|effort| Self::EFFORTS.contains(&effort.as_str()))
                         && (capabilities.reasoning || efforts.is_empty()),
                     "invalid model reasoning effort options"
                 );
@@ -1021,17 +1024,10 @@ impl HttpModel {
             "output token limit must be positive"
         );
         anyhow::ensure!(
-            options
-                .summary_reasoning_effort
-                .as_deref()
-                .is_none_or(|v| matches!(
-                    v,
-                    "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
-                ))
-                && options.reasoning_effort.as_deref().is_none_or(|v| matches!(
-                    v,
-                    "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
-                )),
+            [&options.reasoning_effort, &options.summary_reasoning_effort]
+                .into_iter()
+                .flatten()
+                .all(|v| v == "default" || Self::EFFORTS.contains(&v.as_str())),
             "invalid reasoning effort"
         );
         anyhow::ensure!(
@@ -1220,7 +1216,7 @@ impl Model for HttpModel {
                 .or(self.options.reasoning_effort.as_deref()),
         };
         match effort {
-            Some("xhigh" | "max") => Some(Duration::from_secs(1200)),
+            Some("xhigh" | "max" | "ultra") => Some(Duration::from_secs(1200)),
             Some("high") => Some(Duration::from_secs(900)),
             _ => None,
         }
@@ -1429,7 +1425,7 @@ impl Model for HttpModel {
                         Some(SummaryReasoningFallback::LowWhenUnset)
                             if matches!(
                                 solve_effort,
-                                Some("medium" | "high" | "xhigh" | "max")
+                                Some("medium" | "high" | "xhigh" | "max" | "ultra")
                             ) =>
                         {
                             let capabilities = resolved_capabilities(
@@ -1490,7 +1486,7 @@ impl Model for HttpModel {
         let configured_output = if purpose == RequestPurpose::Solve
             && self.protocol == ModelProtocol::Responses
             && self.options.max_output_tokens == Some(16 * 1024)
-            && matches!(solve_effort, Some("high" | "xhigh" | "max"))
+            && matches!(solve_effort, Some("high" | "xhigh" | "max" | "ultra"))
             && let Ok(escalated_floor) = SOLVE_OUTPUT_FLOOR.try_with(|v| *v)
             && let Some(window) = self
                 .capabilities()
@@ -2267,6 +2263,35 @@ impl Model for CredentialUnavailableModel {
 #[cfg(test)]
 mod reasoning_parameter_tests {
     use super::*;
+
+    #[test]
+    fn model_efforts_validate_solve_summary_and_declared_options() {
+        let model = HttpModel::new("http://127.0.0.1:9/".into(), "fixture".into(), None).unwrap();
+        let capabilities: areal_protocol::desktop::ModelCapabilityConfig = serde_json::from_value(json!({"tools":true,"vision":false,"reasoning":true,"reasoningEffortOptions":HttpModel::EFFORTS})).unwrap();
+        for effort in ["default", "high", "ultra", "invalid"] {
+            for tier in ["default", "fast", "invalid"] {
+                let configured = model.clone().with_options(ModelOptions {
+                    reasoning_effort: Some(effort.into()),
+                    summary_reasoning_effort: Some(effort.into()),
+                    service_tier: Some(tier.into()),
+                    capabilities: Some(capabilities.clone()),
+                    ..Default::default()
+                });
+                if effort == "invalid" || tier == "invalid" {
+                    assert!(configured.is_err());
+                } else {
+                    let configured = configured.unwrap();
+                    configured.check_work().unwrap();
+                    if effort == "ultra" {
+                        assert_eq!(
+                            configured.minimum_silent_reasoning_timeout(RequestPurpose::Solve),
+                            Some(Duration::from_secs(1200))
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[tokio::test]
     async fn responses_solve_output_floor_and_summary_reasoning_fallback_respect_explicit_caps() {

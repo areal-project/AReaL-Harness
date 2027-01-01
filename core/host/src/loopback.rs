@@ -2668,7 +2668,7 @@ fn known_loopback_method(method: &str) -> bool {
 }
 
 #[cfg(test)]
-fn loopback_error(request: &Value, error: &anyhow::Error) -> Value {
+pub(super) fn loopback_error(request: &Value, error: &anyhow::Error) -> Value {
     loopback_error_with_host(None, request, error)
 }
 
@@ -2716,6 +2716,11 @@ fn loopback_error_with_host(host: Option<&Host>, request: &Value, error: &anyhow
         if let Some(native) = error.downcast_ref::<super::schedule_connection::RpcFailure>() {
             value["coreError"] = native.0.clone();
         }
+    }
+    if request["method"] == "session.control"
+        && error.is::<super::gateway_owner::ControlTargetChanged>()
+    {
+        mark_rejected(&mut value, request.get("commandId"));
     }
     if request["method"] == "desktop.command"
         && let Some(rejection) = error.downcast_ref::<super::workbench_submissions::CoreRejection>()
