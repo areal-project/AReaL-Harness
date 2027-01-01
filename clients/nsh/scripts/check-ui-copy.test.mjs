@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import {
   FORBIDDEN_UI_COPY_PATTERNS,
+  parseUiCopyCliArgs,
   scanUiCopySource,
   scanUiCopyTree,
 } from "./check-ui-copy.mjs";
@@ -180,4 +185,95 @@ test("Host identifiers are forbidden in translated strings, alerts and text, inc
     }
     assert.deepEqual(scanUiCopySource(file, 'rpc("' + word + '"); const x = <Text testID="' + word + '">{error.code === "' + word + '" ? "Retry" : "Done"}</Text>'), []);
   }
+});
+
+test("diff-scoped --files fast path scans only matching target files and preserves CLI exit codes", (t) => {
+  const rootDir = realpathSync(mkdtempSync(join(tmpdir(), "nsh-ui-copy-scoped-")));
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }));
+  mkdirSync(join(rootDir, "features/chat"), { recursive: true });
+  mkdirSync(join(rootDir, "app-shell"), { recursive: true });
+  mkdirSync(join(rootDir, "shared"), { recursive: true });
+  mkdirSync(join(rootDir, "tests"), { recursive: true });
+
+  writeFileSync(
+    join(rootDir, "features/chat/Clean.tsx"),
+    `export function Clean() { return <Text>AReaL</Text>; }\n`,
+  );
+  writeFileSync(
+    join(rootDir, "features/chat/Bad.tsx"),
+    `export function Bad() { return <Text>AReaL NSH</Text>; }\n`,
+  );
+  writeFileSync(
+    join(rootDir, "shared/i18n.ts"),
+    `export const zhCN = { "AReaL": "AReaL" };\n`,
+  );
+  writeFileSync(
+    join(rootDir, "shared/nonTarget.ts"),
+    `export const x = "AReaL NSH";\n`,
+  );
+  writeFileSync(
+    join(rootDir, "tests/Ignored.test.tsx"),
+    `export const x = "AReaL NSH";\n`,
+  );
+
+  // Scoped scan on clean target + non-target + test + missing file scans only the clean target.
+  const cleanRes = scanUiCopyTree({
+    rootDir,
+    files: [
+      "features/chat/Clean.tsx",
+      "shared/nonTarget.ts",
+      "tests/Ignored.test.tsx",
+      "features/chat/Deleted.tsx",
+    ],
+  });
+  assert.deepEqual(cleanRes.files, ["features/chat/Clean.tsx"]);
+  assert.deepEqual(cleanRes.findings, []);
+
+  // Scoped scan on Bad.tsx catches the violation without scanning other files.
+  const badRes = scanUiCopyTree({
+    rootDir,
+    files: ["features/chat/Bad.tsx"],
+  });
+  assert.deepEqual(badRes.files, ["features/chat/Bad.tsx"]);
+  assert.equal(badRes.findings.length, 1);
+  assert.equal(badRes.findings[0].ruleId, "internal-codename-nsh");
+
+  // CLI argument parsing handles --files and rejects missing values.
+  const parsed = parseUiCopyCliArgs([
+    "--root",
+    rootDir,
+    "--files",
+    "features/chat/Clean.tsx",
+    "shared/i18n.ts",
+  ]);
+  assert.equal(parsed.rootDir, rootDir);
+  assert.deepEqual(parsed.files, ["features/chat/Clean.tsx", "shared/i18n.ts"]);
+  assert.throws(() => parseUiCopyCliArgs(["--files"]), /Missing value for --files/);
+
+  // CLI subprocess fast path exits 0 on clean subset and 1 on bad subset.
+  const scriptPath = join(import.meta.dirname, "check-ui-copy.mjs");
+  const okRun = spawnSync(
+    process.execPath,
+    [scriptPath, "--root", rootDir, "--files", "features/chat/Clean.tsx", "shared/i18n.ts"],
+    { encoding: "utf8" },
+  );
+  assert.equal(okRun.status, 0, okRun.stderr);
+  assert.match(okRun.stdout, /check-nsh-ui-copy: OK \(2 files,/);
+
+  const failRun = spawnSync(
+    process.execPath,
+    [scriptPath, "--root", rootDir, "--files", "features/chat/Bad.tsx"],
+    { encoding: "utf8" },
+  );
+  assert.equal(failRun.status, 1);
+  assert.match(failRun.stderr, /internal-codename-nsh/);
+
+  // Non-target files only -> 0 files scanned, exit 0.
+  const emptyRun = spawnSync(
+    process.execPath,
+    [scriptPath, "--root", rootDir, "--files", "shared/nonTarget.ts", "tests/Ignored.test.tsx"],
+    { encoding: "utf8" },
+  );
+  assert.equal(emptyRun.status, 0, emptyRun.stderr);
+  assert.match(emptyRun.stdout, /check-nsh-ui-copy: OK \(0 files,/);
 });

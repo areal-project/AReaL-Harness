@@ -88,6 +88,7 @@ Cargo 1.100 将测试宿主放在 `target/<profile>/build/<package>/<hash>/out/`
 从仓库根选择与改动相关的入口：
 
 ```sh
+python3 scripts/verify-turn.py --base origin/main --json -
 make check-changed CI_BASE=<actual-comparison-ref> ARGS=--plan
 make check-changed CI_BASE=<actual-comparison-ref>
 python3 -m unittest scripts.tests.test_check_changed
@@ -100,6 +101,8 @@ pnpm --dir clients/gui test:navigation-cache
 pnpm --dir clients/gui test:unit renderer/src/readingViews.test.ts
 pnpm --dir clients/gui test:conversation-reading
 ```
+
+单回合快检使用 `python3 scripts/verify-turn.py [--base <ref>] [--files <paths...>] [--json <path|->] [--allow-test-pruning] [--base-fail-head-pass "<cmd>"] [--dry-run]`：按改动面自动路由轻量静态/单测（含 `clients/nsh/verification/style.mjs --files` 与 `clients/nsh/scripts/check-ui-copy.mjs --files` 的差异快路径）、执行跨语言 `assertion_deletion_guard`（默认拦截新增 `#[ignore]` / `.skip` / `@unittest.skip`、删除测试文件及既有测试净断言下降），并原子写入结构化 JSON 回执（默认 `target/ci/verify-turn/latest.json`）；需要复现修复因果时可附加 `--base-fail-head-pass "<cmd>"` 在隔离临时 worktree 对照基线失败与当前通过。
 
 Verify 和 GUI checks 只按 PR 编号取消旧运行。其他事件按 run ID 隔离，后续纯文档推送不会中断前一次原生构建或审计。Track red main 分别跟踪主干推送与定时运行的成功和失败结果。
 

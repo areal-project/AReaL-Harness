@@ -13,8 +13,8 @@
  * (testID/id/key/class/role/data-*), and explicit internal prompt payload framing constants.
  */
 
-import { globSync, readFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { existsSync, globSync, lstatSync, readFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -923,22 +923,89 @@ const TS_UTILITY_TYPE_NAMES = new Set([
   return findings;
 }
 
+export function isTargetUiCopyFile(relPath) {
+  const norm = normalizeRelPath(relPath);
+  if (!norm || norm.startsWith("..") || isAbsolute(norm) || isExcludedFile(norm)) {
+    return false;
+  }
+  if (norm === "shared/i18n.ts") return true;
+  return (
+    (norm.startsWith("features/") || norm.startsWith("app-shell/")) &&
+    /\.(?:ts|tsx)$/i.test(norm)
+  );
+}
+
+export function resolveScopedUiCopyFiles(rawFiles, rootDir = nshRoot) {
+  const resolvedRoot = resolve(rootDir);
+  const selected = new Set();
+  for (const raw of rawFiles) {
+    if (!raw) continue;
+    let abs;
+    if (isAbsolute(raw)) {
+      abs = resolve(raw);
+    } else {
+      const direct = resolve(resolvedRoot, raw);
+      if (existsSync(direct)) {
+        abs = direct;
+      } else {
+        const fromRepo = resolve(repoRoot, raw);
+        abs = existsSync(fromRepo) ? fromRepo : direct;
+      }
+    }
+    const rel = normalizeRelPath(relative(resolvedRoot, abs));
+    if (!isTargetUiCopyFile(rel)) continue;
+    const stat = lstatSync(abs, { throwIfNoEntry: false });
+    if (!stat || !stat.isFile()) continue;
+    selected.add(rel);
+  }
+  return [...selected].sort();
+}
+
+export function parseUiCopyCliArgs(argv) {
+  let rootDir = nshRoot;
+  let files = null;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--root") {
+      const value = argv[++i];
+      if (!value) throw Error("Missing value for --root");
+      rootDir = resolve(value);
+    } else if (arg === "--files") {
+      const collected = [];
+      while (i + 1 < argv.length && !argv[i + 1].startsWith("--")) {
+        collected.push(argv[++i]);
+      }
+      if (collected.length === 0) throw Error("Missing value for --files");
+      files = files ? [...files, ...collected] : collected;
+    } else {
+      throw Error("Unknown argument: " + arg);
+    }
+  }
+  return { rootDir, files };
+}
+
 /**
- * Discovers and scans all target files under `rootDir` (defaults to `clients/nsh`).
+ * Discovers and scans target files under `rootDir` (defaults to `clients/nsh`).
+ * When `options.files` is provided, restricts scanning to those existing target files.
  */
 export function scanUiCopyTree(options = {}) {
   const rootDir = resolve(options.rootDir ?? nshRoot);
   const patterns = options.patterns ?? FORBIDDEN_UI_COPY_PATTERNS;
-  const discovered = new Set();
-  for (const globPattern of DEFAULT_SCAN_GLOBS) {
-    for (const file of globSync(globPattern, {
-      cwd: rootDir,
-      exclude: DEFAULT_EXCLUDE_GLOBS,
-    })) {
-      discovered.add(normalizeRelPath(file));
+  let files;
+  if (Array.isArray(options.files)) {
+    files = resolveScopedUiCopyFiles(options.files, rootDir);
+  } else {
+    const discovered = new Set();
+    for (const globPattern of DEFAULT_SCAN_GLOBS) {
+      for (const file of globSync(globPattern, {
+        cwd: rootDir,
+        exclude: DEFAULT_EXCLUDE_GLOBS,
+      })) {
+        discovered.add(normalizeRelPath(file));
+      }
     }
+    files = [...discovered].sort();
   }
-  const files = [...discovered].sort();
   const findings = [];
   for (const rel of files) {
     const abs = join(rootDir, rel);
@@ -950,12 +1017,11 @@ export function scanUiCopyTree(options = {}) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const startedAt = performance.now();
-  const rootArgIdx = process.argv.indexOf("--root");
-  const rootDir =
-    rootArgIdx >= 0 && process.argv[rootArgIdx + 1]
-      ? resolve(process.argv[rootArgIdx + 1])
-      : nshRoot;
-  const { files, findings } = scanUiCopyTree({ rootDir });
+  const { rootDir, files: scopedFiles } = parseUiCopyCliArgs(process.argv.slice(2));
+  const { files, findings } = scanUiCopyTree({
+    rootDir,
+    ...(scopedFiles !== null ? { files: scopedFiles } : {}),
+  });
   const elapsedMs = Math.round(performance.now() - startedAt);
   if (findings.length > 0) {
     for (const item of findings) {

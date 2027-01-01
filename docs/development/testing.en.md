@@ -90,6 +90,7 @@ Diagram file previews dynamically import the shared message diagram component, k
 Select relevant entry points from the repository root:
 
 ```sh
+python3 scripts/verify-turn.py --base origin/main --json -
 make check-changed CI_BASE=<actual-comparison-ref> ARGS=--plan
 make check-changed CI_BASE=<actual-comparison-ref>
 python3 -m unittest scripts.tests.test_check_changed
@@ -102,6 +103,8 @@ pnpm --dir clients/gui test:navigation-cache
 pnpm --dir clients/gui test:unit renderer/src/readingViews.test.ts
 pnpm --dir clients/gui test:conversation-reading
 ```
+
+For fast per-turn verification with deterministic receipts, run `python3 scripts/verify-turn.py [--base <ref>] [--files <paths...>] [--json <path|->] [--allow-test-pruning] [--base-fail-head-pass "<cmd>"] [--dry-run]`. It routes only lightweight diff-scoped checks (including `--files` fast paths in `clients/nsh/verification/style.mjs` and `clients/nsh/scripts/check-ui-copy.mjs`), enforces the cross-language `assertion_deletion_guard` (blocking added `#[ignore]` / `.skip` / `@unittest.skip`, deleted test files, and net assertion drops in edited test files unless `--allow-test-pruning` is passed), writes an atomic JSON receipt (default `target/ci/verify-turn/latest.json`), and optionally verifies bugfix causality against an isolated detached `<base>` worktree via `--base-fail-head-pass "<cmd>"`.
 
 Verify and GUI checks cancel superseded runs by PR number. Every other event uses its own run ID so a later docs-only push cannot interrupt an earlier native build or audit. Track red main handles completed successes and failures separately for pushes and schedules.
 

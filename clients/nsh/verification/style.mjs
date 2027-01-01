@@ -1,17 +1,20 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+  existsSync,
   globSync,
+  lstatSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(import.meta.dirname, "..");
+const repoRoot = resolve(root, "../..");
 const require = createRequire(import.meta.url);
 const ts = require("typescript");
 const oxlintCommand = {
@@ -193,11 +196,75 @@ function writeBudgetAtomic(budgetPath, payload) {
   }
 }
 
+export function isStyleTargetFile(relPath) {
+  const norm = relPath.replaceAll("\\", "/").replace(/^\.\//, "");
+  if (!norm || norm.startsWith("..") || isAbsolute(norm)) return false;
+  if (!/\.(?:ts|tsx)$/i.test(norm)) return false;
+  if (/\.d\.ts$/i.test(norm) || /\.test\.[^/]+$/i.test(norm)) return false;
+  if (norm.startsWith("types/")) return false;
+  if (norm.startsWith("tests/") || norm.includes("/tests/")) return false;
+  if (norm.startsWith("target/") || norm.includes("/target/")) return false;
+  if (norm.startsWith("node_modules/") || norm.includes("/node_modules/")) return false;
+  return true;
+}
+
+export function resolveScopedFiles(rawFiles, cwd = root) {
+  const resolvedCwd = resolve(cwd);
+  const selected = new Set();
+  for (const raw of rawFiles) {
+    if (!raw) continue;
+    let abs;
+    if (isAbsolute(raw)) {
+      abs = resolve(raw);
+    } else {
+      const direct = resolve(resolvedCwd, raw);
+      if (existsSync(direct)) {
+        abs = direct;
+      } else {
+        const fromRepo = resolve(repoRoot, raw);
+        abs = existsSync(fromRepo) ? fromRepo : direct;
+      }
+    }
+    const rel = relative(resolvedCwd, abs).replaceAll("\\", "/");
+    if (!isStyleTargetFile(rel)) continue;
+    const stat = lstatSync(abs, { throwIfNoEntry: false });
+    if (!stat || !stat.isFile()) continue;
+    selected.add(rel);
+  }
+  return [...selected].sort();
+}
+
+export function checkScopedBudget(counts, budget, options = {}) {
+  const { featureCounts } = options;
+  for (const metric of METRIC_KEYS) {
+    const value = counts[metric];
+    if (!(value <= budget[metric])) {
+      throw Error(metric + " increased: " + value + " > " + budget[metric]);
+    }
+  }
+  const hasFeatureBudgets =
+    budget && typeof budget.features === "object" && budget.features !== null;
+  if (hasFeatureBudgets && featureCounts) {
+    for (const feat of Object.keys(featureCounts).sort()) {
+      const actual = featureCounts[feat];
+      const ceiling = budget.features[feat] ?? ZERO_COUNTS;
+      for (const metric of METRIC_KEYS) {
+        if (!(actual[metric] <= ceiling[metric])) {
+          throw Error(
+            `feature "${feat}" ${metric} increased: ${actual[metric]} > ${ceiling[metric]}`,
+          );
+        }
+      }
+    }
+  }
+}
+
 export function parseStyleCliArgs(argv) {
   let strictRatchet = false;
   let writeRatchet = false;
   let cwd = root;
   let budgetPath = join(import.meta.dirname, "style-budget.json");
+  let files = null;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--strict-ratchet") {
@@ -212,6 +279,13 @@ export function parseStyleCliArgs(argv) {
       const value = argv[++i];
       if (!value) throw Error("Missing value for --budget");
       budgetPath = resolve(value);
+    } else if (arg === "--files") {
+      const collected = [];
+      while (i + 1 < argv.length && !argv[i + 1].startsWith("--")) {
+        collected.push(argv[++i]);
+      }
+      if (collected.length === 0) throw Error("Missing value for --files");
+      files = files ? [...files, ...collected] : collected;
     } else {
       throw Error("Unknown argument: " + arg);
     }
@@ -219,63 +293,101 @@ export function parseStyleCliArgs(argv) {
   if (strictRatchet && writeRatchet) {
     throw Error("Cannot combine --strict-ratchet with --write-ratchet/--ratchet");
   }
-  return { strictRatchet, writeRatchet, cwd, budgetPath };
+  if (files && (strictRatchet || writeRatchet)) {
+    throw Error("Cannot combine --files with --strict-ratchet or --write-ratchet/--ratchet");
+  }
+  return { strictRatchet, writeRatchet, cwd, budgetPath, files };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { strictRatchet, writeRatchet, cwd, budgetPath } = parseStyleCliArgs(process.argv.slice(2));
-  const files = globSync("**/*.{ts,tsx}", {
-    cwd,
-    exclude: [
-      "**/target/**",
-      "**/node_modules/**",
-      "types/**",
-      "**/tests/**",
-      "**/*.test.*",
-      "**/*.d.ts",
-    ],
-  }).sort();
-  const diagnostics = lint(files, cwd);
-  for (const d of diagnostics) {
-    const { line, column } = d.labels[0].span;
-    console.error(d.filename + ":" + line + ":" + column, d.code, d.message);
-  }
-  if (diagnostics.length) process.exitCode = 1;
-  const { counts, features } = measureTree(files, (file) =>
-    readFileSync(join(cwd, file), "utf8"),
+  const { strictRatchet, writeRatchet, cwd, budgetPath, files: scopedFiles } = parseStyleCliArgs(
+    process.argv.slice(2),
   );
-  console.log(
-    "NSH style:",
-    files.length,
-    "files,",
-    diagnostics.length,
-    "errors",
-    counts,
-    "features:",
-    Object.keys(features).length,
-  );
-  const budget = JSON.parse(readFileSync(budgetPath, "utf8"));
-  const includeFeatures =
-    (budget && typeof budget.features === "object" && budget.features !== null) ||
-    Object.keys(features).length > 0;
-  const { lowered, message } = checkBudget(counts, budget, {
-    strictRatchet,
-    featureCounts: features,
-  });
-  if (lowered.length) {
-    if (writeRatchet) {
-      if (!diagnostics.length) {
-        const nextBudget = buildBudgetSnapshot(counts, features, includeFeatures);
-        writeBudgetAtomic(budgetPath, nextBudget);
-        console.log("Updated style budget:", budgetPath, JSON.stringify(nextBudget));
-      }
-    } else {
-      // 默认仅告警不阻断，避免各 PR 同时改 style-budget.json 制造合并冲突；由周期任务用 --write-ratchet 统一收紧。
-      console.warn(
-        "WARN:",
-        message,
-        "(warning-only by default; run with --write-ratchet to update or --strict-ratchet to fail)",
+  if (scopedFiles !== null) {
+    const files = resolveScopedFiles(scopedFiles, cwd);
+    if (files.length === 0) {
+      console.log(
+        "NSH style (diff-scoped): 0 files, 0 errors",
+        { styles: 0, layoutNumbers: 0, overlaps: 0 },
+        "features: 0",
       );
+    } else {
+      const diagnostics = lint(files, cwd);
+      for (const d of diagnostics) {
+        const { line, column } = d.labels[0].span;
+        console.error(d.filename + ":" + line + ":" + column, d.code, d.message);
+      }
+      if (diagnostics.length) process.exitCode = 1;
+      const { counts, features } = measureTree(files, (file) =>
+        readFileSync(join(cwd, file), "utf8"),
+      );
+      console.log(
+        "NSH style (diff-scoped):",
+        files.length,
+        "files,",
+        diagnostics.length,
+        "errors",
+        counts,
+        "features:",
+        Object.keys(features).length,
+      );
+      const budget = JSON.parse(readFileSync(budgetPath, "utf8"));
+      checkScopedBudget(counts, budget, { featureCounts: features });
+    }
+  } else {
+    const files = globSync("**/*.{ts,tsx}", {
+      cwd,
+      exclude: [
+        "**/target/**",
+        "**/node_modules/**",
+        "types/**",
+        "**/tests/**",
+        "**/*.test.*",
+        "**/*.d.ts",
+      ],
+    }).sort();
+    const diagnostics = lint(files, cwd);
+    for (const d of diagnostics) {
+      const { line, column } = d.labels[0].span;
+      console.error(d.filename + ":" + line + ":" + column, d.code, d.message);
+    }
+    if (diagnostics.length) process.exitCode = 1;
+    const { counts, features } = measureTree(files, (file) =>
+      readFileSync(join(cwd, file), "utf8"),
+    );
+    console.log(
+      "NSH style:",
+      files.length,
+      "files,",
+      diagnostics.length,
+      "errors",
+      counts,
+      "features:",
+      Object.keys(features).length,
+    );
+    const budget = JSON.parse(readFileSync(budgetPath, "utf8"));
+    const includeFeatures =
+      (budget && typeof budget.features === "object" && budget.features !== null) ||
+      Object.keys(features).length > 0;
+    const { lowered, message } = checkBudget(counts, budget, {
+      strictRatchet,
+      featureCounts: features,
+    });
+    if (lowered.length) {
+      if (writeRatchet) {
+        if (!diagnostics.length) {
+          const nextBudget = buildBudgetSnapshot(counts, features, includeFeatures);
+          writeBudgetAtomic(budgetPath, nextBudget);
+          console.log("Updated style budget:", budgetPath, JSON.stringify(nextBudget));
+        }
+      } else {
+        // 默认仅告警不阻断，避免各 PR 同时改 style-budget.json 制造合并冲突；由周期任务用 --write-ratchet 统一收紧。
+        console.warn(
+          "WARN:",
+          message,
+          "(warning-only by default; run with --write-ratchet to update or --strict-ratchet to fail)",
+        );
+      }
     }
   }
 }
