@@ -14,6 +14,52 @@ fn fixture() -> Result<(tempfile::TempDir, Rc<Host>, String)> {
     )?;
     Ok((root, host, id))
 }
+
+#[tokio::test]
+async fn if_idle_preserves_dirty_profile_swarms_across_restart() -> Result<()> {
+    let (root, host, open) = fixture()?;
+    let b = host.swarm_bus()?;
+    let closing = b.store.create(
+        &json!({"logicalProjectId":"project","parentThreadId":"other"}),
+        &binding_key(&host, "project")?,
+        &b.generation,
+        false,
+    )?;
+    b.post(&open, &json!({"text":"saved message"}), None)?;
+    b.store
+        .0
+        .execute("UPDATE swarm_members SET state='waiting'", [])?;
+    b.store.0.execute(
+        "UPDATE swarms SET status='closing' WHERE swarm_id=?",
+        [&closing],
+    )?;
+    let before = [b.snapshot(&open, true)?, b.snapshot(&closing, true)?];
+    drop(host);
+
+    let host = super::super::schedules::tests::fixture(root.path());
+    host.gateway.enable_swarm.set(true);
+    assert!(host.swarm_demand(None)?);
+    assert!(crate::activity::idle_allowed(
+        &host.activity().await.projects[0]
+    ));
+    let receipt = crate::server::tests::stop_if_idle(&host).await;
+    assert!(crate::server::completed_stop(&receipt), "{receipt}");
+    drop(host);
+
+    let restarted = super::super::schedules::tests::fixture(root.path());
+    restarted.gateway.enable_swarm.set(true);
+    let b = restarted.swarm_bus()?;
+    assert_eq!(
+        [b.snapshot(&open, true)?, b.snapshot(&closing, true)?],
+        before
+    );
+    assert_eq!(
+        b.store.list(&open, &json!({}), None)?["messages"][0]["text"],
+        "saved message"
+    );
+    Ok(())
+}
+
 #[test]
 fn wal_recovers_posts_and_a_single_replaced_wait() -> Result<()> {
     let (root, host, id) = fixture()?;
@@ -142,6 +188,7 @@ async fn close_stops_pending_wakes_before_waiting_for_in_flight_admission() -> R
             assert_eq!(b.snapshot(&id, false)?["status"], "closing");
             assert!(host.swarm_demand(None)?);
             drop(guard);
+            assert!(host.swarm_blocks_host_stop()?);
             Ok(())
         })
         .await
@@ -755,6 +802,46 @@ async fn unconfirmed_worktree_brief_fires_parked_coordinator_wait() -> Result<()
             wait["waitId"]
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn if_idle_blocks_only_current_generation_swarm_setup() -> Result<()> {
+    use super::super::worktree_catalog;
+    let (_root, host, id) = fixture()?;
+    let b = host.swarm_bus()?;
+    let request = uid();
+    let home = host.home.join("workbench/native");
+    b.store
+        .0
+        .execute("UPDATE swarm_members SET state='waiting'", [])?;
+    b.store.0.execute(
+        "INSERT INTO swarm_members(swarm_id,member_id,role,logical_project_id,execution_project_id,
+         store_binding,thread_id,workspace_mode,context_mode,read_only,state,created_at_ms,updated_at_ms,worktree_request_id)
+         VALUES(?,'writer','test','project','worker','key','thread','worktree','fresh',0,'starting',1,1,?)",
+        params![id,request],
+    )?;
+    let mut v = json!({
+        "requestId":request,"projectId":"project","executionProjectId":"worker","threadId":"thread",
+        "state":"settingUp","setup":{"status":"running","generation":host.identity.generation,
+            "requestId":uid(),"processId":uid()},
+        "record":{"directory":home.join("worker"),"target":home,"base":"head","branch":"wt-test"}
+    });
+    worktree_catalog::persist(&host.home, &home, &mut v)?;
+    for retry in [false, true] {
+        if retry {
+            b.block(&id, "writer", "SETUP_FAILED")?;
+        }
+        let receipt = crate::server::tests::stop_if_idle(&host).await;
+        assert_eq!(receipt["state"], "blocked", "{receipt}");
+        assert_eq!(receipt["message"], "Host has active Swarm work");
+        assert_eq!(receipt["projects"], json!([]));
+        host.admission()?;
+    }
+    v["setup"]["generation"] = json!("previous");
+    worktree_catalog::persist(&host.home, &home, &mut v)?;
+    let receipt = crate::server::tests::stop_if_idle(&host).await;
+    assert!(crate::server::completed_stop(&receipt), "{receipt}");
     Ok(())
 }
 

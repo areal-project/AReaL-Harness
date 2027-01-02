@@ -50,6 +50,7 @@ impl Bus {
         self.cancel_wait(id, name)?;
         tx.commit()?;
         let key = (id.into(), name.into());
+        self.observing_working.borrow_mut().remove(&key);
         self.interactions.borrow_mut().remove(&key);
         self.queued.borrow_mut().remove(&key);
         self.refreshing.borrow_mut().remove(&key);
@@ -240,6 +241,9 @@ pub(in crate::server) fn disconnected(host: &Rc<Host>, c: &Rc<CoreSession>) {
         return;
     }
     bus.cores.borrow_mut().remove(project);
+    bus.observing_working
+        .borrow_mut()
+        .retain(|_, p| p != project);
     if bus.store.0.execute("UPDATE swarm_members SET state='blocked',blocked_reason='CORE_UNAVAILABLE',service_generation=NULL WHERE execution_project_id=? AND state!='retired' AND NOT (state='starting' AND member_id!='coordinator') AND blocked_reason IS NOT 'SETUP_FAILED'",[project]).is_ok() {
         for (id,name,_) in bus.tasks(Some(project),None).unwrap_or_default() {
             if name == COORD {

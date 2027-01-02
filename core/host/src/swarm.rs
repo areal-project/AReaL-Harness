@@ -109,6 +109,7 @@ pub(super) struct Live {
     deliveries: RefCell<BTreeMap<Key, Rc<Mutex<()>>>>,
     refreshing: RefCell<BTreeMap<Key, Rc<Mutex<()>>>>,
     active: RefCell<BTreeMap<String, usize>>,
+    observing_working: RefCell<BTreeMap<Key, String>>,
     closing: RefCell<BTreeSet<String>>,
     graceful_close: RefCell<BTreeSet<String>>,
     queued: RefCell<BTreeMap<Key, BTreeSet<String>>>,
@@ -197,6 +198,40 @@ impl Host {
         } else {
             Ok(None)
         }
+    }
+    // 与后台保活不同，Host 停机可以跨代恢复持久化的等待和关闭意图。
+    pub(super) fn swarm_blocks_host_stop(&self) -> Result<bool> {
+        let Some(b) = self.enabled_swarm()? else {
+            return Ok(false);
+        };
+        if !b.active.borrow().is_empty()
+            || !b.pending.borrow().is_empty()
+            || !b.closing.borrow().is_empty()
+            || !b.observing_working.borrow().is_empty()
+        {
+            return Ok(true);
+        }
+        // 首次 setup 和 retrySetup 均由 Host 异步执行，只有本代运行中的 Swarm 工作树阻止停机。
+        let setting_up: bool = b.store.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM worktrees w JOIN worktree_requests r USING(worktree_id,logical_project_id)
+             JOIN swarm_members m ON m.worktree_request_id=w.external_request_id
+                AND m.execution_project_id=w.execution_project_id
+             WHERE w.setup_state='running' AND w.setup_request_id IS NOT NULL AND w.setup_process_id IS NOT NULL
+             AND json_extract(r.result_json,'$.setup.generation')=?)",
+            [&self.identity.generation],
+            |r| r.get(0),
+        )?;
+        if setting_up {
+            return Ok(true);
+        }
+        // 换代时清空绑定，未绑定的活动回合只采信本代连接的实际观察。
+        Ok(b.store.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM swarm_members
+             WHERE service_generation IS NOT NULL AND state!='retired'
+             AND (state='working' OR active_turn_id IS NOT NULL OR blocked_reason='permission_pending'))",
+            [],
+            |r| r.get(0),
+        )?)
     }
     pub(super) fn swarm_demand(&self, project: Option<&str>) -> Result<bool> {
         let Some(b) = self.enabled_swarm()? else {
