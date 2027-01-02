@@ -1,0 +1,29 @@
+clients/nsh/features/chat/UserPromptEditPanel.tsx
+  s_8072da5681a0e5::t_cc6f860ac4f56a 122
+clients/nsh/tests/MicroPacingAndPopoverPolish.test.tsx
+  s_8072da5681a0e5::t_806f6b542bfacd 266,275-276,278
+clients/nsh/features/chat/advancedController.ts
+  s_8072da5681a0e5::t_0ee873d79f3d54 482,491
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "b486382e1574f57836a713d2fbb4d729b4ab8087",
+  "prompts": {},
+  "sessions": {
+    "s_8072da5681a0e5": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "fef52293-fd12-43e3-b089-666df8c8ff1b",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0ee873d79f3d54": 1,
+    "t_806f6b542bfacd": 1,
+    "t_cc6f860ac4f56a": 1,
+    "t_dda2b28ba18ecd": 1
+  }
+}
