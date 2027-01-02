@@ -29,6 +29,7 @@ import {
 } from "nsh-longbridge";
 import { calmNoticeColors, iconClassFor } from "../../ui-kit/design";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
+import { floatingMaterialStyle } from "../../ui-kit/material";
 import type { WorktreeStarter } from "./composer/draft";
 import { worktreePhaseMeta } from "./composer/uiHelpers";
 
@@ -40,7 +41,7 @@ export function WorktreeStarterTrigger(props: {
   onToggle: () => void;
 }) {
   return (
-    <View style={{ alignSelf: "flex-start" }}>
+    <View class="self-start">
       {() => {
         void props.tick();
         const scheme = colorScheme();
@@ -120,7 +121,6 @@ export function WorktreeStarterPanel(props: {
         if (!panel.open) return null;
         void props.tick();
         const scheme = colorScheme();
-        const palette = surfacePalette(scheme);
         const nonGit = props.tree.options && nonGitFolder(props.tree.options);
         const options = nonGit ? undefined : props.tree.options;
         const selection = props.tree.selection;
@@ -143,9 +143,7 @@ export function WorktreeStarterPanel(props: {
           <Card
             testID="draft.worktreePopover"
             style={{
-              backgroundColor: palette.surfaceElevated,
-              borderColor: palette.borderStrong,
-              borderWidth: 1,
+              ...floatingMaterialStyle(scheme, "elevated"),
               borderRadius: tokens.radius.md,
             }}
           >
@@ -368,22 +366,9 @@ export function WorktreeStarterPanel(props: {
                     backgroundColor: calmNoticeColors(scheme).bg,
                   }}
                 >
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 6,
-                    }}
-                  >
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                      <Text
-                        style={{
-                          fontSize: tokens.typography.meta,
-                          fontWeight: "600",
-                          color: palette.text,
-                        }}
-                      >
+                  <View class="flex-row items-center justify-between gap-1.5">
+                    <View class="flex-row items-center gap-1.5">
+                      <Text class="text-[12px] font-semibold text-foreground">
                         {tr("Worktree status")}
                       </Text>
                       {phase ? (
@@ -410,12 +395,12 @@ export function WorktreeStarterPanel(props: {
                   </View>
 
                   {record?.path ? (
-                    <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                    <Text class="text-[11px] text-muted-foreground">
                       {tr("Path: {0}", record.path)}
                     </Text>
                   ) : null}
 
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  <View class="flex-row flex-wrap gap-1.5">
                     {panel.hasPendingCancel && props.actions.onCheckCancel ? (
                       <Button
                         variant="outline"
@@ -439,11 +424,11 @@ export function WorktreeStarterPanel(props: {
                     ) : null}
 
                     {panel.canCancel && confirmingCancel() ? (
-                      <View style={{ gap: 4, width: "100%" }}>
-                        <Text style={{ fontSize: tokens.typography.micro, color: palette.warningText }}>
+                      <View class="gap-1 w-full">
+                        <Text class="text-[11px] text-warning">
                           {tr("Cancelling stops setup, though a partially created worktree folder may remain on disk.")}
                         </Text>
-                        <View style={{ flexDirection: "row", gap: 6 }}>
+                        <View class="flex-row gap-1.5">
                           <Button
                             variant="destructive"
                             size="xs"

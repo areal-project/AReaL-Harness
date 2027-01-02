@@ -4,7 +4,8 @@ import { Icon } from "nsh-icon";
 import { Gauge, RefreshCw, X } from "nsh-icon-lucide";
 import { Badge, Button, Card, CardContent, Separator, Spinner } from "nsh-longbridge";
 import { SUBTLE_POPOVER_TRANSITION, calmNoticeColors, iconClassFor } from "../../ui-kit/design";
-import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
+import { tokens } from "../../ui-kit/desktopTokens";
+import { floatingMaterialStyle } from "../../ui-kit/material";
 import type { AdvancedSnapshot } from "./advancedController";
 import type { turnUsage } from "./advancedProjection";
 import { formatDurationMs, formatTokenCount, modelUsageLabel } from "./chatFormat";
@@ -78,7 +79,6 @@ export function TurnUsagePopover(props: TurnUsagePopoverProps) {
         if (!usage) return null;
 
         const scheme = colorScheme();
-        const palette = surfacePalette(scheme);
         const notice = calmNoticeColors(scheme);
         const isOpen = open();
         const isSession = !props.inherited && scope() === "session";
@@ -98,7 +98,7 @@ export function TurnUsagePopover(props: TurnUsagePopoverProps) {
         const incomplete = isSession ? !session || session.partial : usage.partial;
 
         return (
-          <View style={{ gap: 6 }}>
+          <View class="gap-1.5">
             <Button
               variant={isOpen ? "secondary" : "ghost"}
               size="xs"
@@ -123,29 +123,14 @@ export function TurnUsagePopover(props: TurnUsagePopoverProps) {
                 style={{
                   minWidth: 272,
                   maxWidth: 340,
-                  backgroundColor: palette.surfaceElevated,
-                  borderColor: palette.borderStrong,
-                  borderWidth: 1,
+                  ...floatingMaterialStyle(scheme, "elevated"),
                   borderRadius: tokens.radius.md,
                 }}
               >
                 <CardContent style={{ padding: tokens.spacing.sm, gap: tokens.spacing.sm }}>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: tokens.spacing.xs,
-                    }}
-                  >
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                      <Text
-                        style={{
-                          fontSize: tokens.typography.meta,
-                          fontWeight: "600",
-                          color: palette.text,
-                        }}
-                      >
+                  <View class="flex-row items-center justify-between gap-1">
+                    <View class="flex-row items-center gap-1.5">
+                      <Text class="text-[12px] font-semibold text-foreground">
                         {tr("Usage")}
                       </Text>
                       {props.inherited ? <Badge variant="secondary">{tr("Inherited")}</Badge> : null}
@@ -163,7 +148,7 @@ export function TurnUsagePopover(props: TurnUsagePopoverProps) {
                   </View>
 
                   {!props.inherited ? (
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                    <View class="flex-row items-center gap-1">
                       <Button
                         variant={!isSession ? "secondary" : "ghost"}
                         size="xs"
@@ -187,14 +172,14 @@ export function TurnUsagePopover(props: TurnUsagePopoverProps) {
                       </Button>
                     </View>
                   ) : (
-                    <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                    <Text class="text-[11px] text-muted-foreground">
                       {tr("Frozen read-only usage snapshot from the source thread.")}
                     </Text>
                   )}
 
                   <Separator />
 
-                  <View style={{ gap: 5 }}>
+                  <View class="gap-[5px]">
                     <UsageMetricLine label={tr("Model")} value={modelUsageLabel(usage.model, props.providerName) || "—"} />
                     <UsageMetricLine
                       label={incomplete ? tr("Confirmed tokens") : tr("Total tokens")}
@@ -208,9 +193,9 @@ export function TurnUsagePopover(props: TurnUsagePopoverProps) {
                   </View>
 
                   {isSession && sessionState === "loading" ? (
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <View class="flex-row items-center gap-1.5">
                       <Spinner size="xs" />
-                      <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                      <Text class="text-[11px] text-muted-foreground">
                         {tr("Reading session usage…")}
                       </Text>
                     </View>
@@ -250,7 +235,7 @@ export function TurnUsagePopover(props: TurnUsagePopoverProps) {
                   ) : incomplete ? (
                     <Text
                       testID={`chat.usage.partial.${props.turnId}`}
-                      style={{ fontSize: tokens.typography.micro, color: palette.muted }}
+                      class="text-[11px] text-muted-foreground"
                     >
                       {tr("Partial measurement — some requests omitted usage statistics.")}
                     </Text>
@@ -268,25 +253,11 @@ export function TurnUsagePopover(props: TurnUsagePopoverProps) {
 
 function UsageMetricLine(props: { label: string; value: string }) {
   return (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: tokens.spacing.sm,
-      }}
-    >
-      <Text style={{ fontSize: tokens.typography.micro, color: surfacePalette(colorScheme()).muted }}>
+    <View class="flex-row items-center justify-between gap-2">
+      <Text class="text-[11px] text-muted-foreground">
         {props.label}
       </Text>
-      <Text
-        style={{
-          fontSize: tokens.typography.micro,
-          fontWeight: "600",
-          flexShrink: 1, numberOfLines: 1, textOverflow: "ellipsis",
-          color: surfacePalette(colorScheme()).text,
-        }}
-      >
+      <Text class="text-[11px] font-semibold shrink line-clamp-1 text-ellipsis text-foreground">
         {props.value}
       </Text>
     </View>

@@ -21,6 +21,7 @@ import {
   transcriptHorizontalPadding,
 } from "../../ui-kit/design";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
+import { floatingMaterialStyle } from "../../ui-kit/material";
 import { ContextMeterTrigger } from "./ComposerControls";
 import { SessionBridge } from "../../shared/sessionStateRuntime";
 import { effortLabel, MAX_ATTACHMENTS } from "./composer/uiHelpers";
@@ -199,11 +200,7 @@ export function ProjectlessEmptyComposer(props: {
   return (
     <View
       testID="workspace.empty"
-      style={{
-        flex: 1,
-        backgroundColor: surfacePalette(colorScheme()).bg,
-        justifyContent: "space-between",
-      }}
+      class="flex-1 bg-background justify-between"
     >
       {/* 居中欢迎标题 */}
       <View
@@ -215,14 +212,7 @@ export function ProjectlessEmptyComposer(props: {
           paddingRight: horizontalPadding(),
         }}
       >
-        <Text
-          style={{
-            fontSize: 26,
-            fontWeight: "500",
-            color: surfacePalette(colorScheme()).text,
-            textAlign: "center",
-          }}
-        >
+        <Text class="text-[26px] font-medium text-foreground text-center">
           {tr("What would you like to build?")}
         </Text>
       </View>
@@ -242,18 +232,11 @@ export function ProjectlessEmptyComposer(props: {
       >
         {() =>
           error() ? (
-            <View
-              style={{
-                paddingBottom: tokens.spacing.xs,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: tokens.spacing.sm,
-              }}
-            >
+            <View class="pb-1 flex-row items-center gap-2">
               <Text
                 testID="projectless.error"
                 role="alert"
-                style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).warningText }}
+                class="text-[12px] text-warning"
               >
                 {statusText(error())}
               </Text>
@@ -344,11 +327,7 @@ export function ProjectlessEmptyComposer(props: {
           <DropdownMenu
             placement="top"
             align="start"
-            contentStyle={{
-              backgroundColor: surfacePalette(colorScheme()).surfaceElevated,
-              borderColor: surfacePalette(colorScheme()).borderStrong,
-              borderWidth: 1,
-            }}
+            contentStyle={floatingMaterialStyle(colorScheme(), "elevated")}
             trigger={
               <Button
                 variant="ghost"
@@ -382,9 +361,9 @@ export function ProjectlessEmptyComposer(props: {
           </DropdownMenu>
           {() =>
             preparing() ? (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <View class="flex-row items-center gap-1.5">
                 <Spinner size="sm" />
-                <Text style={{ fontSize: tokens.typography.micro, color: surfacePalette(colorScheme()).muted }}>
+                <Text class="text-[11px] text-muted-foreground">
                   {tr("Preparing workspace…")}
                 </Text>
               </View>
@@ -441,8 +420,8 @@ export function ProjectlessEmptyComposer(props: {
             }}
           />
 
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <View class="flex-row items-center gap-1.5">
+            <View class="flex-1 flex-row items-center gap-1">
               <Button
                 variant="ghost"
                 size="xs"
@@ -456,6 +435,7 @@ export function ProjectlessEmptyComposer(props: {
                 <Icon icon={Plus} size={15} class="text-muted-foreground group-hover:text-foreground" />
               </Button>
               <DropdownMenu
+                contentStyle={floatingMaterialStyle(colorScheme(), "native")}
                 placement="top"
                 align="start"
                 trigger={
@@ -484,10 +464,11 @@ export function ProjectlessEmptyComposer(props: {
               </DropdownMenu>
             </View>
 
-            <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, gap: 2 }}>
+            <View class="flex-row items-center shrink-0 gap-0.5">
               {() =>
                 models().length ? (
                   <DropdownMenu
+                    contentStyle={floatingMaterialStyle(colorScheme(), "native")}
                     placement="top"
                     align="end"
                     trigger={
@@ -525,17 +506,8 @@ export function ProjectlessEmptyComposer(props: {
                   </DropdownMenu>
                 ) : null
               }
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 3,
-                  paddingLeft: 6,
-                  paddingRight: 6,
-                  height: 26,
-                }}
-              >
-                <Text style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}>
+              <View class="flex-row items-center gap-[3px] px-1.5 h-6.5">
+                <Text class="text-[12px] text-muted-foreground">
                   {effortLabel(value().effort)}
                 </Text>
                 <Icon icon={ChevronDown} size={12} class={iconClassFor(colorScheme(), "muted")} />
