@@ -1168,7 +1168,7 @@ async fn refresh_drains_and_waits_for_original_maintenance_stop_before_activatio
                                 json!({"strategy":"wait","timeoutMs":5000})
                             );
                             assert!(!marker.exists());
-                            assert!(observed_host.pending_operations("project").unwrap().is_empty());
+                            assert!(crate::records::list(&observed_host.home.join("host/operations")).unwrap().is_empty());
                             json!({"restartSafe":true})
                         }
                         _ => json!({}),
@@ -1696,9 +1696,9 @@ async fn refresh_stop_lost_response_reports_failure_without_retry() {
                 "stopping",
                 "{result:?}"
             );
-            let pending = host.pending_operations("project").unwrap();
-            assert_eq!(pending.len(), 1);
-            assert_eq!(pending[0].1.receipt["state"], "admissionUnknown");
+            let original=fixture.stops.borrow()[0].clone();
+            let pending=host.receipt(&original).unwrap().unwrap().receipt;
+            assert_eq!(pending["state"],"admissionUnknown");
             // 只有 WorkerExit::Failed 才会让连接管理器保存准备错误并唤醒刷新调用方。
             assert_eq!(
                 result
@@ -1717,8 +1717,8 @@ async fn refresh_stop_lost_response_reports_failure_without_retry() {
                 tokio::task::yield_now().await;
             }
             assert_eq!(fixture.initialized.get(), 1);
-            assert_eq!(fixture.stops.borrow().as_slice(), &[pending[0].1.receipt["requestId"].as_str().unwrap()]);
-            assert_eq!(host.pending_operations("project").unwrap().len(), 1);
+            assert_eq!(fixture.stops.borrow().as_slice(),std::slice::from_ref(&original));
+            assert_eq!(host.receipt(&original).unwrap().unwrap().receipt,pending);
             worker.abort();
         })
         .await;

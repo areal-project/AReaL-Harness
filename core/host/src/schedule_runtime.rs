@@ -370,24 +370,6 @@ async fn clock(host: Rc<Host>) {
         let mut delay = None;
         if host.admission().is_ok() {
             let before = host.schedules.demand().ok();
-            let pending: Vec<_> = host
-                .schedules
-                .state
-                .borrow()
-                .projects
-                .iter()
-                .filter_map(|(id, p)| p.request_id.clone().map(|req| (id.clone(), req)))
-                .collect();
-            for (id, req) in pending {
-                delay = Some(1000);
-                if let Ok(Some(receipt)) = host.reconcile(&req).await
-                    && matches!(receipt["state"].as_str(), Some("completed" | "blocked"))
-                    && host.schedules.pending_request(&id, &req)
-                    && host.schedules.settled(&id).is_err()
-                {
-                    eprintln!("schedule activation settlement pending");
-                }
-            }
             match cycle(&host) {
                 Ok((mut runs, next)) => {
                     last_poll.retain(|id, _| runs.contains(id));
@@ -561,9 +543,6 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
                     }
                     return s.observe(&attempt, Observation::LeasesExitedWithoutResult, now());
                 }
-                return Ok(());
-            }
-            if !host.schedule_recovery_due(id, std::time::Instant::now())? {
                 return Ok(());
             }
             if fresh && store.borrow_mut().expire_window(run, now())? {

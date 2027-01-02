@@ -136,8 +136,21 @@ impl Schedules {
             None => State::default(),
         };
         let value = Self::new(Some(store), state);
-        if saved.is_none() {
-            value.update(|_| {})?;
+        // This is only the scheduler's wake-up claim. Durable run attempts and
+        // original ensure receipts have independent IDs and survive restart.
+        if saved.is_none()
+            || value
+                .state
+                .borrow()
+                .projects
+                .values()
+                .any(|p| p.request_id.is_some())
+        {
+            value.update(|state| {
+                for project in state.projects.values_mut() {
+                    project.request_id = None;
+                }
+            })?;
         }
         Ok(value)
     }
@@ -418,41 +431,12 @@ impl Schedules {
     }
 }
 async fn activate(host: &Host, id: &str) -> Result<()> {
-    host.admission()?;
+    let _execution = host.execution()?;
     if host.registry.unpublished_reserved(id)? {
         return Err(error("migrationBlocked", "unpublished schedule owner"));
     }
     let registration = host.slots.borrow()[id].registration.clone();
     host.registry.assert_scheduling_available(&registration)?;
-    let pending = host
-        .schedules
-        .state
-        .borrow()
-        .projects
-        .get(id)
-        .and_then(|p| p.request_id.clone());
-    if let Some(request) = pending
-        && let Some(receipt) = host.reconcile(&request).await?
-    {
-        match receipt["state"].as_str() {
-            Some("completed") => {
-                host.schedules.settled(id)?;
-            }
-            Some("blocked") => {
-                host.schedules.settled(id)?;
-                return Err(error(
-                    "scheduleActivationBlocked",
-                    "original activation was blocked",
-                ));
-            }
-            _ => {
-                return Err(error(
-                    "scheduleAdmissionUnknown",
-                    "reconcile original scheduled activation",
-                ));
-            }
-        }
-    }
     let status = host.project_status(id).await;
     if status.state == "ready" && status.service.is_some() {
         return Ok(());
@@ -472,8 +456,13 @@ async fn activate(host: &Host, id: &str) -> Result<()> {
     let request = {
         let _gate = host.gate(id)?.write_owned().await;
         host.admission()?;
-        host.reconcile_pending_blockers_locked(id, "").await?;
-        host.check_pending(id, "", PendingIntent::Activate).await?;
+        ensure!(
+            !host.schedules.has_request(id),
+            error(
+                "scheduleAdmissionUnknown",
+                "scheduled activation is running"
+            )
+        );
         host.schedules.request(id)?
     };
     let result = host
@@ -490,19 +479,8 @@ async fn activate(host: &Host, id: &str) -> Result<()> {
             true,
         )
         .await;
-    match host.receipt(&request)? {
-        Some(record)
-            if matches!(
-                record.receipt["state"].as_str(),
-                Some("completed" | "blocked")
-            ) =>
-        {
-            host.schedules.settled(id)?;
-        }
-        None => {
-            host.schedules.settled(id)?;
-        }
-        _ => {}
+    if host.schedules.pending_request(id, &request) {
+        host.schedules.settled(id)?;
     }
     result?;
     Ok(())
@@ -669,7 +647,7 @@ pub(super) mod tests {
             .await;
     }
     #[tokio::test(flavor = "current_thread")]
-    async fn schedule_reconciles_late_cleanup_of_interactive_dispatch_before_admission() {
+    async fn schedule_does_not_reconcile_an_unrelated_interactive_dispatch() {
         let root = tempfile::tempdir().unwrap();
         let host = fixture(root.path());
         let reg = host.slots.borrow()["project"].registration.clone();
@@ -730,7 +708,7 @@ pub(super) mod tests {
         let result = activate(&host, "project").await;
         assert_eq!(
             host.receipt(&original).unwrap().unwrap().receipt["state"],
-            "blocked",
+            "admissionUnknown",
             "{result:?}"
         );
         let rows = crate::records::list(&host.home.join("host/operations")).unwrap();
@@ -744,18 +722,13 @@ pub(super) mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn unknown_scheduled_admission_keeps_original_request_across_restart() {
+    async fn scheduled_wakeup_claim_expires_but_unknown_receipt_survives_restart() {
         let directory = tempfile::tempdir().unwrap();
         let host = fixture(directory.path());
         let request = host.schedules.request("project").unwrap();
         crate::records::write(&wire::operation_path(&host.home,&request),&Operation {digest:"fixture".into(),receipt:json!({"requestId":request,"projectId":"project","method":"project.ensure","state":"admissionUnknown"}),evidence:Value::Null}).unwrap();
         let before = crate::records::fixture::read(&wire::operation_path(&host.home, &request));
-        let error = activate(&host, "project").await.unwrap_err();
-        assert_eq!(
-            error.downcast_ref::<wire::Error>().unwrap().code,
-            "scheduleAdmissionUnknown"
-        );
-        assert_eq!(
+        assert_ne!(
             Schedules::load(&host.home)
                 .unwrap()
                 .request("project")
