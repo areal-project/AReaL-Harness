@@ -1088,6 +1088,9 @@ async fn run_local_mode_inner(
         &lock,
         &host.token,
     )?)?;
+    host.registry
+        .vault
+        .start_credential_migration(&host.registry);
     host.stop_admission.published.set(true);
     host.settle_update_start(transition.as_ref())?;
     if controlled {

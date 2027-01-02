@@ -1258,10 +1258,17 @@ fn read_batch_with_key(
                     )))
                 }
             },
-            // 重置预检不能在归档清单落盘前迁移或删除旧钥匙串项。
-            // 过渡：到 0.2.0 删；仅检查旧项是否可读。
+            // SQLite 导入和重置预检只读，不重封或删除旧钥匙串项。
             Ok(None) if inspect_only => {
-                credential_reply(legacy_secret(home, entry).map(|v| v.map(|_| Value::Bool(true))))
+                credential_reply(legacy_secret(home, entry).and_then(|value| {
+                    value
+                        .map(|bytes| {
+                            serde_json::from_slice(&bytes).map_err(|_| {
+                                error("envelopeCorrupted", "invalid stored credential")
+                            })
+                        })
+                        .transpose()
+                }))
             }
             Ok(None) => credential_reply(read_sealed(home, service, entry)),
         };

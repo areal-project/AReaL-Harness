@@ -225,6 +225,8 @@ pub(crate) struct ProviderStorage {
     pub(crate) setup_entries: BTreeSet<String>,
 }
 
+#[path = "credential_migration.rs"]
+mod migration;
 #[path = "provider_vault.rs"]
 mod provider;
 #[path = "vault_reset.rs"]
@@ -849,6 +851,9 @@ impl Vault {
         registry: &WorkbenchOwner,
     ) -> Result<()> {
         wire::request_id(source)?;
+        if self.sqlite_credentials() {
+            return self.import_pending_credentials(true).await;
+        }
         let mut slots = Vec::with_capacity(targets.references.len());
         let mut seeds = Vec::with_capacity(targets.references.len());
         for reference in targets.references {
