@@ -270,7 +270,7 @@ async fn completed_stop_relaunch_rechecks_history_and_activation() -> Result<()>
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn remapped_stop_rechecks_each_owner_before_releasing_admission() -> Result<()> {
+async fn dead_host_stop_needs_no_access_to_former_project_directory() -> Result<()> {
     use crate::server::{PendingIntent, Slot, schedules};
     use fs2::FileExt;
 
@@ -297,29 +297,18 @@ async fn remapped_stop_rechecks_each_owner_before_releasing_admission() -> Resul
         host.check_pending(project, &current, PendingIntent::Activate)
             .await
     };
-    let mut damaged = prior.clone();
-    damaged["receipt"]["projects"][0]["serviceGeneration"] = json!("invalid");
-    crate::records::write(&path, &damaged)?;
-    assert!(
-        check("first")
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains(original)
-    );
-    check("second").await?;
-    assert_eq!(crate::records::read::<Value>(&path)?, damaged);
-    crate::records::write(&path, &prior)?;
     let (old, new) = &routes["first"];
-    for owner in [old, new] {
-        let held = storage::open_private(&owner.data_dir.join("service.lock"), false)?;
-        held.try_lock_exclusive()?;
-        let blocked = check("first").await.unwrap_err();
-        assert!(blocked.to_string().contains(original), "{blocked}");
-        check("second").await?;
-        drop(held);
-        check("first").await?;
-    }
+    let lock = storage::open_private(&old.data_dir.join("service.lock"), false)?;
+    lock.try_lock_exclusive()?;
+    check("first").await?;
+    check("second").await?;
+    assert!(!storage::available(&old.data_dir.join("service.lock"))?);
+    assert!(storage::available(&new.data_dir.join("service.lock"))?);
+    drop(lock);
+    fs::rename(&old.data_dir, home.join("archived"))?;
+    host.rebuild_recovery()?;
+    check("first").await?;
+    assert!(!old.data_dir.exists());
     assert_eq!(crate::records::read::<Value>(&path)?, prior);
     Ok(())
 }

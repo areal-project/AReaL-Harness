@@ -316,8 +316,6 @@ struct Slot {
     active_overrides: BTreeMap<String, String>,
     live_ensure: Option<LiveEnsure>,
     live_idle_stop: Option<LiveIdleStop>,
-    // 只在本代、当前登记内解除历史停机对子项目的准入阻塞，原回执仍为 UNKNOWN。
-    retired_stop_targets: BTreeSet<String>,
     probe_failures: u8,
     /// 去重连续相同的活动观察失败日志，避免轮询刷屏；恢复成功或状态变化时重置。
     last_activity_unavailable: Option<(&'static str, &'static str)>,
@@ -381,6 +379,30 @@ pub(crate) struct Host {
     loopback: loopback::Loopback,
     read_models: shell_subscription::ReadModels,
 }
+impl HostIdentity {
+    fn previous_generation_stop(&self, receipt: &Value) -> bool {
+        receipt["version"] == VERSION
+            && receipt
+                .get("method")
+                .is_none_or(|method| method == "host.stop")
+            && receipt.get("localRelay").is_none_or(Value::is_object)
+            && receipt["hostId"] == self.host_id
+            && receipt["generation"]
+                .as_str()
+                .and_then(|g| uuid::Uuid::parse_str(g).ok())
+                .is_some_and(|old| {
+                    uuid::Uuid::parse_str(&self.generation).is_ok_and(|live| old != live)
+                })
+            && receipt["requestId"]
+                .as_str()
+                .is_some_and(|id| wire::request_id(id).is_ok())
+            && (receipt["method"] == "host.stop" && receipt.get("projects").is_none()
+                || receipt["projects"].is_array()
+                    && matches!(receipt["strategy"].as_str(), Some("ifIdle" | "cancel")))
+            && ReceiptState::of(receipt).is_some()
+    }
+}
+
 impl Slot {
     fn imported(registration: ProjectRegistration) -> Self {
         Self {
@@ -398,7 +420,6 @@ impl Slot {
             active_overrides: BTreeMap::new(),
             live_ensure: None,
             live_idle_stop: None,
-            retired_stop_targets: BTreeSet::new(),
             probe_failures: 0,
             last_activity_unavailable: None,
             #[cfg(test)]
@@ -927,11 +948,11 @@ async fn run_local_mode_inner(
             Ok(Some(record)) => {
                 // 本代已独占 host.lock。只有原操作与旧代指针一致时才能解除全局准入限制。
                 let stale = host.stop.borrow().as_ref().is_some_and(|stop| {
-                    host.previous_generation_stop(stop)
+                    host.identity.previous_generation_stop(stop)
                         && record.receipt["requestId"] == request_id
                         && record.receipt["generation"] == stop["generation"]
                         && record.receipt["strategy"] == stop["strategy"]
-                        && host.previous_generation_stop(&record.receipt)
+                        && host.identity.previous_generation_stop(&record.receipt)
                 });
                 if stale {
                     // receipt 可能从指针恢复了原操作缺少的目标。先持久化，再解除引用。
@@ -4503,24 +4524,6 @@ impl Host {
             "original generation has no confirmed Runtime cleanup receipt",
         ))
     }
-    fn previous_generation_stop(&self, receipt: &Value) -> bool {
-        receipt["version"] == VERSION
-            && receipt
-                .get("method")
-                .is_none_or(|method| method == "host.stop")
-            && receipt.get("localRelay").is_none_or(Value::is_object)
-            && receipt["hostId"] == self.identity.host_id
-            && receipt["generation"].as_str().is_some_and(|generation| {
-                generation != self.identity.generation && uuid::Uuid::parse_str(generation).is_ok()
-            })
-            && receipt["requestId"]
-                .as_str()
-                .is_some_and(|id| wire::request_id(id).is_ok())
-            && receipt["projects"].is_array()
-            && matches!(receipt["strategy"].as_str(), Some("ifIdle" | "cancel"))
-            && ReceiptState::of(receipt).is_some()
-    }
-
     async fn stop_target_superseded(
         &self,
         project_id: &str,
@@ -4585,23 +4588,13 @@ impl Host {
                         json!({"projectId":project_id,"requestId":record.receipt["requestId"],"reason":"unresolved composite operation"}),
                     ));
                 }
-                let prior_host_generation = record.receipt["generation"]
-                    .as_str()
-                    .is_some_and(|generation| generation != self.identity.generation);
-                // 仅在目标服务已停止或被替换时放行后继，保留原代未结算回执。
-                let allow_superseded = matches!(intent, PendingIntent::Activate)
-                    || self.previous_generation_stop(&record.receipt)
-                    || (prior_host_generation && self.stop_admission.app_run_id.is_some());
                 for target in targets {
                     if !self.related_target(project_id, target)
                         || ReceiptState::settled(ReceiptState::of(&target["receipt"]))
                     {
                         continue;
                     }
-                    if self.remapped_stop_retired(&record, target)? {
-                        continue;
-                    }
-                    if allow_superseded
+                    if matches!(intent, PendingIntent::Activate)
                         && self
                             .stop_target_superseded(
                                 project_id,
@@ -4780,56 +4773,11 @@ impl Host {
         project_id: &str,
         current: &str,
     ) -> Result<()> {
-        self.reconcile_pending_under_gates(project_id, current, false)
-            .await
-    }
-
-    pub(super) async fn reconcile_pending_under_gates(
-        &self,
-        project_id: &str,
-        current: &str,
-        all_locked: bool,
-    ) -> Result<()> {
         for (path, mut record) in self.pending_operations(project_id)? {
             if record.settled() || record.receipt["requestId"] == current {
                 continue;
             }
-            if let Some(targets) = record.receipt["projects"].as_array() {
-                for target in targets {
-                    if !self.related_target(project_id, target)
-                        || ReceiptState::settled(ReceiptState::of(&target["receipt"]))
-                    {
-                        continue;
-                    }
-                    // 证据不全时保留阻塞，交给 check_pending 返回原请求编号。
-                    if let Err(cause) = self.retire_remapped_stop(
-                        (!all_locked).then_some(project_id),
-                        current,
-                        &record,
-                        target,
-                    ) {
-                        // 错误链可能含原始路径和记录内容，只报告类别和脱敏目标。
-                        let code = match cause.downcast_ref::<std::io::Error>().map(|e| e.kind()) {
-                            Some(std::io::ErrorKind::WouldBlock) => "remappedStopLockBusy",
-                            Some(_) => "remappedStopIoError",
-                            None => "remappedStopUnverified",
-                        };
-                        let reason = cause
-                            .downcast_ref::<lifecycle_v2::RemapCheck>()
-                            .map_or("registration", |check| check.0);
-                        let scope = "host.retireRemappedStop";
-                        let resource = target["projectId"].as_str().unwrap_or(project_id);
-                        let diag =
-                            crate::fault_events::record(code, scope, "project", resource, false);
-                        let line = crate::fault_events::format_diagnostic_line(
-                            code, scope, "project", resource, &diag,
-                        );
-                        eprintln!("{line} reason={reason}");
-                    }
-                }
-                continue;
-            }
-            if record.receipt["projectId"] != project_id {
+            if record.receipt["projects"].is_array() || record.receipt["projectId"] != project_id {
                 continue;
             }
             if record.receipt["method"] == "project.runtimeDrain" {
@@ -5639,23 +5587,32 @@ impl Host {
             {
                 return Ok(Some(record.receipt));
             }
+            let historical = self.identity.previous_generation_stop(&record.receipt);
             for target in record.receipt["projects"].as_array_mut().unwrap() {
                 if target["dispatch"] == "started"
                     && !ReceiptState::settled(ReceiptState::of(&target["receipt"]))
                 {
-                    let operation = areal_local_service::operation(
-                        &self.home,
-                        target["serviceId"]
-                            .as_str()
-                            .context("missing stop service ID")?,
-                        target["serviceGeneration"]
-                            .as_str()
-                            .context("missing stop service generation")?,
-                        target["requestId"]
-                            .as_str()
-                            .context("missing stop request ID")?,
-                    )
-                    .await?;
+                    let service = target["serviceId"]
+                        .as_str()
+                        .context("missing stop service ID")?;
+                    // An archived registry has no child receipt to consult. Keep the outcome
+                    // unknown without trying to create its start.lock during host.operation.
+                    let operation =
+                        if historical && !storage::registry(&self.home, service)?.try_exists()? {
+                            None
+                        } else {
+                            areal_local_service::operation(
+                                &self.home,
+                                service,
+                                target["serviceGeneration"]
+                                    .as_str()
+                                    .context("missing stop service generation")?,
+                                target["requestId"]
+                                    .as_str()
+                                    .context("missing stop request ID")?,
+                            )
+                            .await?
+                        };
                     if let Some(operation) = operation.filter(|op| {
                         op.cancel == strategy.cancel()
                             && target["serviceId"] == op.service_id

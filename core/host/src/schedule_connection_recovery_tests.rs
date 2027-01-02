@@ -240,6 +240,7 @@ async fn if_idle_host_stop_respects_regular_turn_refusal() {
         .run_until(async {
             let fixture = boundary_with_launch(Duration::ZERO, Some("running"), |_| None).await;
             let host = &fixture.host;
+            crate::server::tests::activation_recovery::seed_dead_host_stop(host).unwrap();
             assert!(matches!(
                 host.activity().await.projects.as_slice(),
                 [ProjectActivity::Observed {
