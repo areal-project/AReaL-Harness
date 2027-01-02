@@ -1116,6 +1116,129 @@ class NshStyleScopedFastPathTests(unittest.TestCase):
             green = vt.execute_commands(repo, [token_sync_cmd], dry_run=False)[0]
             self.assertEqual(green["exit_code"], 0, green["stderr_tail"])
 
+    def test_host_unknown_outcome_files_plan_and_enforce_red_to_green_with_receipt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _init_temp_repo(Path(tmp))
+            for scope_dir in (
+                "clients/gui/renderer/src",
+                "clients/gui/packages/runtime-client",
+                "clients/gui/packages/client/src",
+                "core/host/src/gateway",
+                "core/app-server/src",
+            ):
+                (repo / scope_dir).mkdir(parents=True, exist_ok=True)
+
+            guard_dst = repo / "clients/gui/scripts/unknown-outcome-sources.test.mjs"
+            guard_dst.parent.mkdir(parents=True, exist_ok=True)
+            guard_dst.write_bytes(
+                (ROOT / "clients/gui/scripts/unknown-outcome-sources.test.mjs").read_bytes()
+            )
+            (repo / "clients/gui/scripts/unknown-outcome-baseline.json").write_text(
+                "{}\n", encoding="utf-8"
+            )
+
+            for trigger_path in (
+                "core/host/src/gateway/session.rs",
+                "core/app-server/src/lib.rs",
+                "clients/gui/scripts/unknown-outcome-sources.test.mjs",
+                "clients/gui/scripts/unknown-outcome-baseline.json",
+            ):
+                with self.subTest(trigger_path=trigger_path):
+                    planned = vt.plan_commands(
+                        repo, [trigger_path], base_ref="main", base_sha="0" * 40, dry_run=False
+                    )
+                    ids = [item["id"] for item in planned]
+                    self.assertEqual(ids.count("host-unknown-outcome-sources"), 1)
+                    by_id = {item["id"]: item for item in planned}
+                    self.assertEqual(
+                        by_id["host-unknown-outcome-sources"]["cmd"],
+                        ["node", "clients/gui/scripts/unknown-outcome-sources.test.mjs"],
+                    )
+
+            # Multiple matching files plan the guard once without duplicates.
+            multi = vt.plan_commands(
+                repo,
+                [
+                    "core/host/src/gateway/session.rs",
+                    "clients/gui/scripts/unknown-outcome-sources.test.mjs",
+                ],
+                base_ref="main",
+                base_sha="0" * 40,
+                dry_run=False,
+            )
+            self.assertEqual(
+                [item["id"] for item in multi].count("host-unknown-outcome-sources"), 1
+            )
+
+            for unrelated in (
+                "core/engine/src/lib.rs",
+                "core/host/Cargo.toml",
+                "docs/development/testing.md",
+                "clients/nsh/README.md",
+            ):
+                with self.subTest(unrelated=unrelated):
+                    planned = vt.plan_commands(
+                        repo, [unrelated], base_ref="main", base_sha="0" * 40, dry_run=False
+                    )
+                    self.assertNotIn(
+                        "host-unknown-outcome-sources", {item["id"] for item in planned}
+                    )
+
+            # Red-to-green proof (<1s, zero Cargo builds):
+            # 1. Unbaselined `submissionUnknown` in core/host/src/gateway/session.rs fails fast.
+            session_file = _write(
+                repo,
+                "core/host/src/gateway/session.rs",
+                'pub fn send_outcome() -> &\'static str {\n    "submissionUnknown"\n}\n',
+            )
+            guard_cmd = next(
+                item
+                for item in vt.plan_commands(
+                    repo,
+                    ["core/host/src/gateway/session.rs"],
+                    base_ref="main",
+                    base_sha="0" * 40,
+                    dry_run=False,
+                )
+                if item["id"] == "host-unknown-outcome-sources"
+            )
+            red = vt.execute_commands(repo, [guard_cmd], dry_run=False)[0]
+            self.assertNotEqual(red["exit_code"], 0)
+            self.assertLess(red["duration_ms"], 5000)
+            red_output = "\n".join([*red["stdout_tail"], *red["stderr_tail"]])
+            self.assertIn("core/host/src/gateway/session.rs: 0 -> 1", red_output)
+
+            # 2. Replacing with an explicit error code turns the guard green and appears in receipt.
+            session_file.write_text(
+                'pub fn send_outcome() -> &\'static str {\n    "explicit_error"\n}\n',
+                encoding="utf-8",
+            )
+            green = vt.execute_commands(repo, [guard_cmd], dry_run=False)[0]
+            self.assertEqual(green["exit_code"], 0, green["stderr_tail"])
+            self.assertLess(green["duration_ms"], 5000)
+
+            receipt_path = repo / "target/ci/verify-turn/test-receipt.json"
+            rc = vt.main(
+                [
+                    "--root",
+                    str(repo),
+                    "--base",
+                    "main",
+                    "--files",
+                    "core/host/src/gateway/session.rs",
+                    "--dry-run",
+                    "--json",
+                    str(receipt_path),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            self.assertEqual(receipt["exit_code"], 0)
+            self.assertIn(
+                "host-unknown-outcome-sources",
+                [entry["id"] for entry in receipt["commands_run"]],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

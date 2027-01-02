@@ -41,6 +41,13 @@ NSH_TOKEN_SYNC_EXACT = frozenset(
         "clients/gui/scripts/sync-nsh-tokens.mjs",
     }
 )
+HOST_UNKNOWN_OUTCOME_PREFIXES = ("core/host/src/", "core/app-server/src/")
+HOST_UNKNOWN_OUTCOME_EXACT = frozenset(
+    {
+        "clients/gui/scripts/unknown-outcome-sources.test.mjs",
+        "clients/gui/scripts/unknown-outcome-baseline.json",
+    }
+)
 TS_SKIP_RE = re.compile(
     r"(?:"
     r"\b(?P<callee>test|it|describe|suite|context)\s*\.\s*skip\b"
@@ -957,6 +964,18 @@ def plan_commands(
             {
                 "id": "nsh-token-sync",
                 "cmd": ["node", "scripts/sync-nsh-tokens.mjs", "--check"],
+                "cwd": ".",
+            }
+        )
+
+    if any(
+        p in HOST_UNKNOWN_OUTCOME_EXACT or p.startswith(HOST_UNKNOWN_OUTCOME_PREFIXES)
+        for p in changed_files
+    ):
+        commands.append(
+            {
+                "id": "host-unknown-outcome-sources",
+                "cmd": ["node", "clients/gui/scripts/unknown-outcome-sources.test.mjs"],
                 "cwd": ".",
             }
         )
