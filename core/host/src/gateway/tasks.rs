@@ -271,6 +271,7 @@ impl Session {
         generation: &str,
         request: &Value,
     ) -> Result<Value> {
+        let _execution = self.host.execution()?;
         ensure!(
             exact(
                 &request["context"],
@@ -506,6 +507,7 @@ impl Session {
         );
         let record = json!({"method":method,"operationId":operation,"params":native,"nativeDigest":native_digest(method,&native)?,"coreScope":{"serviceId":scope.0,"generation":scope.1,"connectionId":scope.2,"storeBinding":binding},"remote":{"hostId":self.host_peer,"devicePeerId":self.peer,"projectId":project,"commandId":command,"method":request["method"],"capability":capability,"admittedGrantRevision":self.grant["revision"],"semanticDigest":digest,"target":target}});
         self.authorize(Some(project), capability)?;
+        self.host.admission()?;
         self.host
             .journal
             .native_admit(&id, record.clone(), false)

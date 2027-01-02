@@ -83,7 +83,7 @@ fn submission(
 
 impl Host {
     pub(in crate::server) fn resume_deferred(self: &Rc<Self>, project: Option<&str>) {
-        if !self.gateway.deferred_enabled() || !self.journal.deferred_demand(project) {
+        if !self.gateway.deferred_enabled() {
             return;
         }
         for key in self.journal.deferred_heads(project) {
@@ -473,7 +473,7 @@ impl Host {
         let key = &row.key;
         let id = &key.execution_project_id;
         // 冷恢复只唤醒原项目读取原请求，不重放提交。
-        if self.ready_generation(id).is_none() && self.journal.deferred_demand(Some(id)) {
+        if self.ready_generation(id).is_none() {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
             let Ok(ActivationOutcome::Ready { .. }) =
                 self.activate_project_normal(id, deadline).await
@@ -515,9 +515,13 @@ impl Host {
         }
     }
     pub(super) fn forward_deferred_cancel(self: &Rc<Self>, row: &Row) {
+        let Ok(execution) = self.execution() else {
+            return;
+        };
         let host = self.clone();
         let row = row.clone();
         tokio::task::spawn_local(async move {
+            let _execution = execution;
             let _ = host.cancel_target(&row).await;
         });
     }

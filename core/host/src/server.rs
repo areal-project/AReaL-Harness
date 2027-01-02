@@ -3175,7 +3175,7 @@ impl Host {
         let (done, _) = watch::channel(false);
         let entry = LiveEnsure {
             request_id: request_id.to_owned(),
-            admitted: Rc::new(std::cell::Cell::new(true)),
+            admitted: Rc::new(std::cell::Cell::new(false)),
             done: Rc::new(done),
         };
         slot.live_ensure = Some(entry.clone());
@@ -3483,13 +3483,20 @@ impl Host {
         service_generation: Option<&str>,
     ) -> Result<Value> {
         let _execution = self.execution()?;
+        self.generation(&input.expected_generation)?;
+        // Queue on the project gate before publishing a live ensure. Claim it
+        // before checking other aliases or awaiting the service startup lock.
+        let guard = self.gate(&input.project_id)?.write_owned().await;
+        let live = self.install_scoped_live_ensure(&input.project_id, &input.request_id);
         let (_guard, digest, previous) = self
-            .admit_ensure(&input, scheduled, service_generation, None)
+            .admit_ensure_locked(&input, scheduled, service_generation, None, guard)
             .await?;
         if let Some(previous) = previous {
             return previous_result(previous);
         }
-        let _live = self.install_scoped_live_ensure(&input.project_id, &input.request_id);
+        if let Some(guard) = &live {
+            guard.entry.admitted.set(true);
+        }
         self.finish_ensure(&input, scheduled, &digest).await
     }
     async fn admit_ensure(
@@ -3502,18 +3509,34 @@ impl Host {
         self.generation(&input.expected_generation)?;
         self.admission()?;
         let guard = self.gate(&input.project_id)?.write_owned().await;
+        self.admit_ensure_locked(input, scheduled, service_generation, live, guard)
+            .await
+    }
+    async fn admit_ensure_locked(
+        &self,
+        input: &Ensure,
+        scheduled: bool,
+        service_generation: Option<&str>,
+        live: Option<&LiveEnsure>,
+        guard: OwnedRwLockWriteGuard<()>,
+    ) -> Result<(OwnedRwLockWriteGuard<()>, String, Option<Value>)> {
         self.admission()?;
         worktree_catalog::lifecycle::allow_activation(self, &input.project_id)?;
         {
             let slots = self.slots.borrow();
             let target = &slots[&input.project_id].registration;
+            let canonical = storage::canonical_pending(&target.data_dir)?;
+            let service = Self::data_service_id(&canonical);
             ensure!(
                 !slots.iter().any(|(id, s)| id != &input.project_id
-                    && s.registration.data_dir == target.data_dir
                     && (s.live_ensure.is_some()
                         || s.live_idle_stop.is_some()
                         || s.writer.is_some()
-                        || s.migration.is_some())),
+                        || s.migration.is_some())
+                    && (Self::service_id(&s.registration) == service
+                        || s.registration.data_dir == target.data_dir
+                        || storage::canonical_pending(&s.registration.data_dir)
+                            .is_ok_and(|dir| dir == canonical))),
                 error("admissionUnknown", "project alias has a live owner")
             );
         }
@@ -4831,6 +4854,8 @@ impl Host {
                 .await;
                 if !matches!(observed, Ok(Ok(ref activity)) if crate::activity::idle_allowed(activity))
                 {
+                    let evidence =
+                        json!({"projectId":id, "activeWork": matches!(observed, Ok(Ok(_)))});
                     receipt["state"] = json!(ReceiptState::Blocked);
                     for target in receipt["projects"].as_array_mut().unwrap() {
                         target["receipt"] = json!({"version":VERSION,"requestId":target["requestId"],
@@ -4838,7 +4863,7 @@ impl Host {
                             "serviceGeneration":target["serviceGeneration"],"strategy":input.strategy,
                             "state":"blocked","message":"Host could not confirm all projects were idle"});
                     }
-                    self.save_host_refusal(&input.request_id, &digest, &receipt, Value::Null)?;
+                    self.save_host_refusal(&input.request_id, &digest, &receipt, evidence)?;
                     return Ok(receipt);
                 }
             }

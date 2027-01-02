@@ -918,7 +918,7 @@ async fn deferred_demand_protects_release_activity_and_stop() -> Result<()> {
 
 #[cfg(test)]
 #[tokio::test]
-async fn r2_cancel_stops_with_recovered_unknown_but_fences_live_dispatch() -> Result<()> {
+async fn if_idle_pauses_recovered_unknown_and_its_tail_but_fences_live_dispatch() -> Result<()> {
     use crate::journal::deferred::{
         Action::*,
         tests::{fence, key, submit},
@@ -946,14 +946,49 @@ async fn r2_cancel_stops_with_recovered_unknown_but_fences_live_dispatch() -> Re
         host.stop_host(stop(StopStrategy::Cancel)).await?["state"],
         "blocked"
     );
-    host.journal = crate::journal::Journal::new(&host.home)?;
     assert_eq!(
         host.stop_host(stop(StopStrategy::IfIdle)).await?["state"],
         "blocked"
     );
-    host.stop_after_owner_exit().await?;
-    assert_eq!(host.stop.borrow().as_ref().unwrap()["state"], "completed");
-    assert!(host.journal.deferred_demand(None));
+    let tail = key();
+    let seq = host
+        .journal
+        .deferred(&tail, submit("second"))
+        .await?
+        .receipt_sequence;
+    host.journal = crate::journal::Journal::new(&host.home)?;
+    assert!(!host.journal.deferred_demand(None));
+    assert_eq!(
+        host.stop_host(stop(StopStrategy::IfIdle)).await?["state"],
+        "completed"
+    );
+    drop(host);
+    let owner_exit = schedules::tests::fixture(root.path());
+    owner_exit.stop_after_owner_exit().await?;
+    assert_eq!(
+        owner_exit.stop.borrow().as_ref().unwrap()["state"],
+        "completed"
+    );
+    let restarted = &owner_exit.journal;
+    assert!(restarted.deferred_heads(None).as_slice() == std::slice::from_ref(&k));
+    assert!(restarted.deferred(&tail, Claim(seq)).await.is_err());
+    assert!(!restarted.deferred_demand(None));
+    let head = restarted.deferred(&k, Read).await?;
+    let token = head.fence.unwrap().ownership_token;
+    use crate::journal::deferred::{Completion, Phase, Target};
+    restarted
+        .deferred(
+            &k,
+            Finish(
+                Completion::Dispatched(token),
+                Phase::Accepted {
+                    target: Target::TurnId("confirmed".into()),
+                },
+            ),
+        )
+        .await?;
+    assert!(restarted.deferred_heads(None) == [tail]);
+    assert!(restarted.deferred_demand(None));
     Ok(())
 }
 

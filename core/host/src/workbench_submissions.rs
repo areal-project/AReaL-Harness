@@ -986,6 +986,7 @@ async fn submit_channel(
         }
         Channel::Shared => None,
     };
+    let _execution = host.execution()?;
     let id = request_id(&params)?.to_owned();
     let semantic = semantic(method, &params)?;
     if let Some(entry) = find(host, project, &id).await? {
@@ -1157,7 +1158,7 @@ pub(crate) mod domain_journal {
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub(crate) enum DomainAdmissionOutcome {
         /// Newly admitted in `Host.journal` as `unknown` prior to handler side effects.
-        Admitted,
+        Admitted(Rc<()>),
         /// Existing key had a different `(domain, method, target, canonical_payload_sha256)` -> `CONFLICT` (0 execution).
         Conflict,
         /// Existing key had identical `(domain, method, target, canonical_payload_sha256)` -> `reject_known` (0 execution).
@@ -1250,7 +1251,7 @@ pub(crate) mod domain_journal {
                 false,
             ));
         }
-        host.admission()?;
+        let execution = host.execution()?;
         let pending_entry = json!({
             "requestId": key.request_id,
             "operationId": key.request_id,
@@ -1274,7 +1275,7 @@ pub(crate) mod domain_journal {
             .await?;
         let Some(existing) = existing else {
             host.changed();
-            return Ok(DomainAdmissionOutcome::Admitted);
+            return Ok(DomainAdmissionOutcome::Admitted(execution));
         };
         let Some((ex_domain, ex_method, _, ex_target, ex_sha)) = has_complete_binding(&existing)
         else {

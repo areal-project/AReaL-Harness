@@ -183,8 +183,13 @@ impl Bus {
             if self.store.require_open(&id).is_err() {
                 continue;
             }
-            let _guard = self.enter(&id)?;
             let member = self.store.member(&id, &name)?;
+            // Opening the catalog must not activate a historical project. Its
+            // normal shared-connection callback will rebind it when ready.
+            let execution = text(&member["target"], "executionProjectId")?;
+            if host.admission().is_err() || host.ready_generation(execution).is_none() {
+                continue;
+            }
             let starting = member["state"] == "starting";
             if member["blockedReason"] == "SETUP_FAILED"
                 || (starting && name != COORD && project.is_some())
@@ -193,7 +198,7 @@ impl Bus {
             }
             if starting && name != COORD {
                 self.block(&id, &name, "START_UNCONFIRMED")?;
-            } else if self.bind(host, &id, &name).await.is_err() {
+            } else if self.bind(host, &id, &name).await.is_err() && host.admission().is_ok() {
                 self.block(&id, &name, "CORE_UNAVAILABLE")?;
             }
         }
@@ -241,11 +246,17 @@ pub(in crate::server) fn disconnected(host: &Rc<Host>, c: &Rc<CoreSession>) {
         return;
     }
     bus.cores.borrow_mut().remove(project);
-    bus.observing_working
-        .borrow_mut()
-        .retain(|_, p| p != project);
-    if bus.store.0.execute("UPDATE swarm_members SET state='blocked',blocked_reason='CORE_UNAVAILABLE',service_generation=NULL WHERE execution_project_id=? AND state!='retired' AND NOT (state='starting' AND member_id!='coordinator') AND blocked_reason IS NOT 'SETUP_FAILED'",[project]).is_ok() {
-        for (id,name,_) in bus.tasks(Some(project),None).unwrap_or_default() {
+    for (id, name, _) in bus.tasks(Some(project), None).unwrap_or_default() {
+        let observed = bus
+            .observing_working
+            .borrow_mut()
+            .remove(&(id.clone(), name.clone()))
+            .is_some();
+        if bus.store.0.execute(
+            "UPDATE swarm_members SET state='blocked',blocked_reason='CORE_UNAVAILABLE',service_generation=NULL
+             WHERE swarm_id=?1 AND member_id=?2 AND state!='retired' AND blocked_reason IS NOT 'SETUP_FAILED'
+             AND (?3 OR EXISTS(SELECT 1 FROM current_swarm_members WHERE swarm_id=?1 AND member_id=?2 AND live_generation IS NOT NULL))",
+            params![id,name,observed]).is_ok_and(|n| n == 1) {
             if name == COORD {
                 bus.graceful_close.borrow_mut().remove(&id);
             }

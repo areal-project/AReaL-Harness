@@ -265,6 +265,12 @@ async fn internal_global_stop_refuses_if_idle_and_drains_cancel() -> Result<()> 
         InternalGlobal {
             source: crate::ProjectSource::InternalGlobal { task_id: id },
             engine: e.clone(),
+            dispatch: Some(DispatchKey {
+                owner: "desktop-owner".into(),
+                registration: "internal-global:busy".into(),
+                run_id: Uuid::new_v4().to_string(),
+                digest: storage::digest(b"active"),
+            }),
             locks: vec![],
         },
     );
@@ -674,6 +680,65 @@ fn schedule_rpc_v1_does_not_project_privileged_or_windowed_tasks() -> Result<()>
             host.schedule_rpc("local", method, &json!({}))?["tasks"],
             json!([])
         );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn schedule_idle_global_engine_is_released_on_miss_historical_receipt_and_error() -> Result<()>
+{
+    for outcome in ["missed", "unknown_historical", "sandboxUnavailable"] {
+        let dir = tempfile::tempdir()?;
+        let host = fixture(dir.path());
+        let id = add(&host)?;
+        let result = action(&host, "runNow", &id, 1)?;
+        let run = result["runId"].as_str().unwrap();
+        let root = host.sandbox(&id)?;
+        let e = engine(&root.join("data"))?;
+        host.schedules.engines.borrow_mut().insert(
+            id.clone(),
+            InternalGlobal {
+                source: crate::ProjectSource::InternalGlobal {
+                    task_id: id.clone(),
+                },
+                engine: e.clone(),
+                locks: vec![],
+                dispatch: None,
+            },
+        );
+        let store = host.schedules.store()?;
+        if outcome == "missed" {
+            store.borrow().db.execute(
+                "UPDATE scheduled_task_runs SET window_closes_at_s=1 WHERE run_id=?",
+                [run],
+            )?;
+        } else {
+            let mut store = store.borrow_mut();
+            let attempt = store.dispatch(run, now())?.unwrap();
+            store.observe(&attempt, Observation::Running, now())?;
+            if outcome == "sandboxUnavailable" {
+                std::fs::rename(root.join("work"), root.join("old-work"))?;
+            }
+        }
+        assert!(!host.global_schedule_busy()?);
+        let result = tick(&host, run).await;
+        let expected = if outcome == "sandboxUnavailable" {
+            assert!(result.is_err());
+            "running"
+        } else {
+            result?;
+            outcome
+        };
+        let status: String = store.borrow().db.query_row(
+            "SELECT status FROM scheduled_task_runs WHERE run_id=?",
+            [run],
+            |r| r.get(0),
+        )?;
+        assert_eq!(status, expected);
+        assert!(host.schedules.engines.borrow().is_empty() && e.is_closed());
+        assert!(!host.global_schedule_busy()?);
+        let stopped = crate::server::tests::stop_if_idle(&host).await;
+        assert!(crate::server::completed_stop(&stopped), "{stopped}");
     }
     Ok(())
 }

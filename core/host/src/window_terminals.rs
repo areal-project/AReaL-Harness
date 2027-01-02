@@ -402,9 +402,11 @@ impl Window {
         let connection = connection.to_owned();
         // 启动不能随 WS 请求任务被取消，否则已派发的原操作无法加入结算屏障。
         if params["operation"] == "processStart" || params["operation"] == "processSubmission" {
-            return tokio::task::spawn_local(
-                async move { self.run(&host, &connection, &params).await },
-            )
+            let execution = host.execution()?;
+            return tokio::task::spawn_local(async move {
+                let _execution = execution;
+                self.run(&host, &connection, &params).await
+            })
             .await?;
         }
         self.run(&host, &connection, &params).await

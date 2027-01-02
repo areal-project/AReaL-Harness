@@ -218,7 +218,11 @@ pub(crate) fn pause_next_write() -> (
     (entered, release)
 }
 
-fn write_record_with_stamp<T: Serialize>(path: &Path, value: &T) -> Result<Option<RecordStamp>> {
+fn write_record_with_stamp(
+    path: &Path,
+    value: &Record,
+    changes: &[deferred::Protection],
+) -> Result<Option<RecordStamp>> {
     #[cfg(test)]
     if FAIL_RECORD_WRITES.with(std::cell::Cell::get) {
         return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into());
@@ -229,7 +233,9 @@ fn write_record_with_stamp<T: Serialize>(path: &Path, value: &T) -> Result<Optio
         wait.recv_timeout(std::time::Duration::from_secs(5))
             .expect("LocalSet stalled during journal write");
     }
-    Ok(Some(crate::records::put(path, value)?))
+    Ok(Some(crate::records::put_with(path, value, |tx| {
+        deferred::protect(tx, changes)
+    })?))
 }
 type RecordStamp = i64;
 fn record_stamp(path: &Path) -> Result<RecordStamp> {
@@ -994,15 +1000,23 @@ impl Store {
     fn store_record_cold(&self, path: &Path, record: &Record) -> Result<()> {
         self.records.borrow_mut().remove(&record.project_id);
         self.pending_cache.borrow_mut().remove(&record.project_id);
-        let _ = write_record_with_stamp(path, record)?;
+        let _ = write_record_with_stamp(path, record, &[])?;
         Ok(())
     }
     /// 受保护写穿落盘：I/O 前先失效缓存，写失败保持未缓存；仅在无 `last_operation` 且取得已落盘句柄印记时
     /// 将所有权直接移回内存缓存，避免下一次读写重新解析整个文件。
     fn store_record_owned(&self, path: &Path, record: Record) -> Result<()> {
+        self.store_record_with(path, record, &[])
+    }
+    fn store_record_with(
+        &self,
+        path: &Path,
+        record: Record,
+        changes: &[deferred::Protection],
+    ) -> Result<()> {
         self.records.borrow_mut().remove(&record.project_id);
         self.pending_cache.borrow_mut().remove(&record.project_id);
-        let stamp = write_record_with_stamp(path, &record)?;
+        let stamp = write_record_with_stamp(path, &record, changes)?;
         if record.last_operation.is_none()
             && let Some(stamp) = stamp
         {
@@ -1277,6 +1291,18 @@ fn check_admission(snapshot: &Value, entry: &Value, block_target: bool) -> Resul
     check_target_admission(snapshot, &[], entry, block_target)
 }
 
+// The window owns the process on its dedicated Core connection. The
+// canonical project journal still enforces the original request ID above
+// the thread gate, including concurrent starts and duplicate submissions.
+fn window_process_start(entry: &Value) -> bool {
+    entry["rustOwner"] == true
+        && entry["method"] == "areal/process/start"
+        && entry["params"]["lifetime"] == "connection"
+        && entry["coreScope"]["connectionId"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty())
+}
+
 fn check_target_admission(
     snapshot: &Value,
     deferred: &[deferred::Row],
@@ -1311,7 +1337,7 @@ fn check_target_admission(
         // 相同命令已经获准，调用方只需查询原回执。
         anyhow::bail!("SUBMISSION_PENDING");
     }
-    if block_target {
+    if block_target && !window_process_start(entry) {
         let params = &entry["params"];
         let target = params
             .get("taskId")
@@ -1346,7 +1372,10 @@ fn check_target_admission(
                             .get(id)
                             .is_some_and(|outcome| outcome["remote"].is_object())
                     });
-                if settled || areal_protocol::submissions::remote_control(row) {
+                if settled
+                    || window_process_start(row)
+                    || areal_protocol::submissions::remote_control(row)
+                {
                     return false;
                 }
                 // 工具准备和直接启动由 Core 锁内核实空闲。原子消息也可能排队，

@@ -49,7 +49,26 @@ impl WorkbenchOwner {
         Ok(owner)
     }
     pub fn assert_scheduling_available(&self, project: &ProjectRegistration) -> Result<()> {
-        let Some((home, alias)) = self.scheduling_metadata(project)? else {
+        let metadata = self.scheduling_metadata(project)?;
+        // Once imported, only the SQL checkout for this registration and
+        // workspace can decide deletion. Legacy files are migration evidence.
+        if self.home.join("host/host.db").try_exists()?
+            && let Some(state) =
+                crate::server::worktree_catalog::registration_state_at(&self.home, project)?
+        {
+            ensure!(
+                !matches!(state.as_str(), "removed" | "deleting") && project.workspace.is_dir(),
+                error(
+                    "scheduleWorktreeUnavailable",
+                    "scheduled worktree unavailable"
+                )
+            );
+            return Ok(());
+        }
+        if self.committed_owner()?.is_some() {
+            return Ok(());
+        }
+        let Some((home, alias)) = metadata else {
             return Ok(());
         };
         let directory = home.join("worktree-requests");

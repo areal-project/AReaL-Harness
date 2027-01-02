@@ -3442,7 +3442,7 @@ impl Session {
                                 .await;
                         // A duplicate or conflict reveals prior journal activity just like a receipt.
                         // Newly admitted requests also need a durable rejection if authority changed.
-                        if !matches!(admission, Ok(DomainAdmissionOutcome::Admitted))
+                        if !matches!(admission, Ok(DomainAdmissionOutcome::Admitted(_)))
                             && let Err(err) = self.recheck_domain_fence(
                                 &fence,
                                 surface,
@@ -3454,7 +3454,7 @@ impl Session {
                             let (code, msg, reason) = Self::map_domain_auth_error(&err);
                             return err_reply(code, msg, reason.as_deref(), cmd_id, Some(true));
                         }
-                        match admission {
+                        let _execution = match admission {
                             Ok(DomainAdmissionOutcome::Conflict) => {
                                 return err_reply(
                                     "CONFLICT",
@@ -3478,7 +3478,7 @@ impl Session {
                                     Some(true),
                                 );
                             }
-                            Ok(DomainAdmissionOutcome::Admitted) => {}
+                            Ok(DomainAdmissionOutcome::Admitted(execution)) => execution,
                             Err(err) => {
                                 let (code, msg, reason) = Self::map_domain_auth_error(&err);
                                 let unknown = !gateway_owner::settled_failure(code);
@@ -3490,7 +3490,7 @@ impl Session {
                                     Some(unknown),
                                 );
                             }
-                        }
+                        };
 
                         // Post-await recheck after journal write and BEFORE executing domain side effects (`B1`).
                         self.host.gateway.domains.yield_point().await;
