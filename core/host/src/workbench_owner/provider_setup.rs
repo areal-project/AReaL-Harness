@@ -151,11 +151,7 @@ impl Binding {
         let entry = self.entry_id.clone().context("no provider slot")?;
         vault
             .run(json!({"entryId":entry}), move |worker| {
-                let value = if interaction_allowed {
-                    worker.read(&entry)?
-                } else {
-                    worker.read_without_interaction(&entry)?
-                };
+                let value = worker.read_credential(&entry, interaction_allowed)?;
                 value
                     .filter(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
                     .ok_or_else(|| error("storageMissing", "provider credential is missing"))
@@ -415,7 +411,7 @@ impl WorkbenchOwner {
             return record.reject(home, vault, "hostStopping");
         }
         if let (Some(entry), Some(secret)) = (entry, input.api_key)
-            && let Err(cause) = vault.write(&entry, &Value::String(secret))
+            && let Err(cause) = vault.write_setup(&entry, &Value::String(secret))
         {
             let active = vault.check_setup_owner(&record.generation)?;
             let code = cause

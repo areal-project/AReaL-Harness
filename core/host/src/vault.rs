@@ -229,6 +229,8 @@ pub(crate) struct ProviderStorage {
 mod provider;
 #[path = "vault_reset.rs"]
 mod reset;
+#[path = "sqlite_credentials.rs"]
+mod sqlite;
 
 impl Vault {
     pub(crate) fn hold_owner(
@@ -299,6 +301,15 @@ impl Vault {
 
     pub(crate) fn setup_entry_exists(&self, entry: &str) -> Result<bool> {
         crate::wire::request_id(entry)?;
+        if self.sqlite_credentials()
+            && self.credential_db()?.query_row(
+                "SELECT EXISTS(SELECT 1 FROM credentials WHERE entry_id=?)",
+                [entry],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            return Ok(true);
+        }
         let (dir, extension) = self.reset_files();
         let directory = self.home.join("host").join(dir);
         if !directory.try_exists()? {
@@ -330,6 +341,11 @@ impl Vault {
 
     pub(crate) fn discard_setup_entry(&self, entry: &str) -> Result<()> {
         crate::wire::request_id(entry)?;
+        if self.sqlite_credentials() {
+            self.credential_db()?
+                .execute("DELETE FROM credentials WHERE entry_id=?", [entry])?;
+            return Ok(());
+        }
         let (dir, extension) = self.reset_files();
         let directory = self.home.join("host").join(dir);
         if directory.try_exists()? {
@@ -608,8 +624,10 @@ impl Vault {
     }
     pub(crate) async fn read_async(&self, entry: &str) -> Result<Option<Value>> {
         let entry = entry.to_owned();
-        self.run(json!({"entryId":entry}), move |worker| worker.read(&entry))
-            .await
+        self.run(json!({"entryId":entry}), move |worker| {
+            worker.read_credential(&entry, false)
+        })
+        .await
     }
     pub(crate) async fn operation_async(
         &self,
@@ -763,7 +781,17 @@ impl Vault {
                     .iter()
                     .map(|(_, _, _, entry_id)| entry_id.clone())
                     .collect();
-                match vault.read_entries_batch(&entry_ids, false) {
+                let batch = if vault.sqlite_credentials() {
+                    vault.credential_db().map(|db| {
+                        entry_ids
+                            .iter()
+                            .map(|entry| (entry.clone(), sqlite::read(&db, entry)))
+                            .collect()
+                    })
+                } else {
+                    vault.read_entries_batch(&entry_ids, false)
+                };
+                match batch {
                     Ok(mut batch) => {
                         for (reference, key, revision, entry_id) in pending {
                             match batch.remove(&entry_id) {
@@ -1227,7 +1255,7 @@ impl Vault {
     }
 
     fn recover_pending(&self, state: &mut SlotState, mut receipt: Value, id: String) -> Result<()> {
-        let value = self.read(&id)?;
+        let value = self.read_slot(&state.slot, &id)?;
         let failure = if receipt["previousRevision"] != state.revision {
             Some(("revisionConflict", "vault revision changed before recovery"))
         } else if value.is_none() {
@@ -1326,7 +1354,7 @@ impl Vault {
                 }
                 let value = match &state.entry_id {
                     Some(id) => vault
-                        .read(id)?
+                        .read_slot(&input.slot, id)?
                         .ok_or_else(|| error("storageMissing", "current vault entry is missing"))?,
                     None => Value::Null,
                 };
@@ -1403,7 +1431,7 @@ impl Vault {
             let entry = previous["entryId"]
                 .as_str()
                 .ok_or_else(|| error("invalidRequest", "missing vault operation entryId"))?;
-            let value = self.read(entry)?;
+            let value = self.read_slot(&input.slot, entry)?;
             if value.is_none() && previous["state"] == "completed" {
                 return Err(error(
                     "storageMissing",
@@ -1462,7 +1490,7 @@ impl Vault {
         }
         self.save_operation(&receipt)?;
         let apply = || -> Result<Value> {
-            if let Err(cause) = self.write(&entry_id, &input.value) {
+            if let Err(cause) = self.write_slot(&input.slot, &entry_id, &input.value) {
                 if provider.is_some() && self.provider_write_rejected(&entry_id, &cause) {
                     let code = cause
                         .downcast_ref::<wire::Error>()
@@ -1513,7 +1541,7 @@ impl Vault {
         self.recover(&mut state)?;
         let value = match state.entry_id {
             Some(id) => self
-                .read(&id)?
+                .read_slot(slot, &id)?
                 .ok_or_else(|| error("storageMissing", "current vault entry is missing"))?,
             None => Value::Null,
         };
