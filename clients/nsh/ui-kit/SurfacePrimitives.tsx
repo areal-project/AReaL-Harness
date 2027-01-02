@@ -1,7 +1,8 @@
 import { Text, View, colorScheme, type ViewProps } from "nsh";
 import { Icon } from "nsh-icon";
-import { floatingMaterialStyle } from "./material";
 import { Button } from "nsh/base";
+import { Popover, type PopoverProps } from "nsh-longbridge";
+import { floatingMaterialStyle } from "./material";
 import { SUBTLE_COLOR_TRANSITION } from "./design";
 import { hairlineTokens, surfacePalette, surfaceShadows, tokens } from "./desktopTokens";
 
@@ -151,6 +152,11 @@ export function IconButton(props: {
       />
     </Button>
   );
+}
+
+/** Keep Longbridge's trigger, focus handling and default panel decoration. */
+export function FloatingPopover(props: Omit<PopoverProps, "style">) {
+  return <Popover {...props} style={floatingMaterialStyle(colorScheme(), "native")} />;
 }
 
 /** A clipped floating card. Positioning, dismissal and focus stay with the overlay owner. */

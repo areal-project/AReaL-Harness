@@ -21,11 +21,11 @@ import {
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-  Popover,
   Tooltip,
 } from "nsh-longbridge";
 
 import { TITLE_BAR_HEIGHT, iconClassFor, navSelectedFill } from "../../ui-kit/design";
+import { FloatingPopover } from "../../ui-kit/SurfacePrimitives";
 import {
   elevationLadder,
   hairlineTokens,
@@ -679,7 +679,7 @@ export function ReviewPane(
           return (
             <>
               <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
-                <Popover
+                <FloatingPopover
                   open={scopeMenuOpen()}
                   onOpenChange={handleScopeMenuOpenChange}
                   placement="bottom"
@@ -913,7 +913,7 @@ export function ReviewPane(
                       ) : null}
                     </View>
                   </Scroll>
-                </Popover>
+                </FloatingPopover>
 
                 {currentTurnId ? (
                   <Button
