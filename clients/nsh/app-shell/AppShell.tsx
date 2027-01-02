@@ -2,7 +2,7 @@ import { watchProjectWorktrees, workbench, type Workbench } from "../features/wo
 import type { WorktreeItem } from "../generated/domains/worktree";
 import { NativeTrajectoryWorkspace } from "../features/trajectory/NativeTrajectoryWorkspace";
 import { createStandaloneUpdater } from "./updater";
-import { createNativeSettings } from "./nativeSettings";
+import { OverlayLayer, WindowOverlays, WorkspaceWithNotices, overviewContent } from "./OverlayLayer";
 import { hostDiagnosticText, statusText, tr, uiLocale } from "../shared/i18n";
 import { restartConnectedHost } from "./hostRestart";
 import type { StopDiagnostic } from "../shared/stopDiagnostic";
@@ -12,7 +12,6 @@ import { LOWERCASE_UUID_PATTERN } from "../shared/commandIdentity";
 import { isPlainRecord } from "../shared/hostRpcError";
 import type { BrowserProviderEffective } from "../../client-ts/generated/host-protocol";
 import { Application, FileDialog, Window, titleBar, windowState } from "nsh/desktop";
-import { SessionBridge } from "areal-nsh-native";
 import { ShellProjection } from "../../client-ts/src/session/navigation.ts";
 import {
   Notifications,
@@ -48,9 +47,7 @@ import {
 } from "./notifications";
 import type { HostNotice } from "../transports/nativeDesktop";
 import { Sidebar, RestartNotice } from "../features/sidebar/Sidebar";
-import {
-  SidebarShell, clampSidebarWidth,
-} from "./SidebarShell";
+import { SidebarShell, clampSidebarWidth } from "./SidebarShell";
 import {
   locate,
   ordered,
@@ -130,12 +127,11 @@ import {
   type SideChatStore,
   type SideParentOwner,
 } from "../features/side/sideController";
-import { ManageUnavailableCard, type ManageSurface } from "./ManageUnavailableCard";
+import type { ManageSurface } from "./ManageUnavailableCard";
 import type { ScopedAppearancePreference } from "../features/settings/settingsController";
 type WorkspaceSurfaceOwner = "chat" | "tasks" | "trajectory";
 import {
   NATIVE_SETTINGS_WINDOW_ID,
-  NativeSettingsWindow,
   type ActiveSettingsPageId,
   type NativeSettingsSnapshot,
   type SkillDraftBinding,
@@ -143,23 +139,15 @@ import {
 import type { SettingsPageId } from "../features/settings/copy";
 import {
   ScheduledTasksWorkspace,
-  formatScheduleLabel,
   hasHostSchedules,
   watchSchedules,
 } from "../features/tasks";
 import { listSchedules, scheduleDomain, watchScheduleDomain } from "../features/tasks/scheduleDomain";
 import { projectAutomations, scheduleRow, type NormalizedScheduleTask } from "../../client-ts/src/schedules/index.ts";
 import {
-  OverviewPanel,
   dismissOverviewState,
-  filterContextualSchedules,
-  projectContextualBackgroundTasks,
   resolveOverviewPresentation,
-  resolveOverviewWorktreeChip,
-  shouldShowOverviewAttentionDot,
-  summarizeOverviewDiff,
   toggleOverviewState,
-  type OverviewDiffSummary,
 } from "../features/overview";
 import { layerStack, useLayerEntry } from "../ui-kit/layerStack";
 import { keymap } from "nsh";
@@ -176,9 +164,9 @@ import {
 } from "../shared/slotRegistry";
 import { createProjectlessDraft, ProjectlessEmptyComposer } from "../features/chat/ProjectlessEmptyComposer";
 import type { SettingsLocale } from "../components/settings-kit/types";
-import { createWorktreeController, type SettingsContext } from "../features/settings/controls";
+import { createWorktreeController } from "../features/settings/controls";
 import { buildSettingsContext } from "../features/settings/pages/slice5aSupport";
-import { Notices, notify } from "../ui-kit/Workbench";
+import { notify } from "../ui-kit/Workbench";
 import { createDesktopSwarm, resolveSwarmLogicalProjectId } from "../features/swarm/desktop";
 import { SwarmHeader } from "../features/swarm/Sidecar";
 import { threadDrafts } from "../../client-ts/src/swarm/index.ts";
@@ -193,13 +181,8 @@ import { loadCatalog, type Catalog, type Project as ComposerProject } from "../f
 import type { BenchmarkMetrics } from "../features/chat/benchmarkFixtures";
 import type { SessionCapabilities, ShellHostAdapter, ThreadPersistenceStore } from "../features/chat/types";
 import { SurfaceButton } from "../ui-kit/SurfacePrimitives";
-import {
-  shouldAutoCollapseRightWorkbench, type RightWorkbenchMode,
-} from "./RightWorkbenchTabBar";
-import {
-  BREAKPOINTS,
-  workspaceHeaderPaddingLeft,
-} from "../ui-kit/design";
+import { shouldAutoCollapseRightWorkbench, type RightWorkbenchMode } from "./RightWorkbenchTabBar";
+import { BREAKPOINTS, workspaceHeaderPaddingLeft } from "../ui-kit/design";
 import { surfacePalette, tokens } from "../ui-kit/desktopTokens";
 
 export type ShellSlotProps = {
@@ -2471,6 +2454,15 @@ export function AppShell(props: AppShellProps) {
     },
   });
 
+  const closeOverviewFromEscape = () => {
+    if (disposed || focusGuard.isComposing()) return;
+    if (layerStack.top()?.id === overviewLayer.id) {
+      layerStack.dismissTop("escape-key");
+    } else {
+      dismissOverviewPopover(true);
+    }
+  };
+
   const unbindOverviewShortcuts: Array<() => void> = [];
   if (!props.demo) {
     try {
@@ -2519,14 +2511,7 @@ export function AppShell(props: AppShellProps) {
     try {
       stopEscape = keymap.bind(
         "escape",
-        () => {
-          if (disposed || focusGuard.isComposing()) return;
-          if (layerStack.top()?.id === overviewLayer.id) {
-            layerStack.dismissTop("escape-key");
-          } else {
-            dismissOverviewPopover(true);
-          }
-        },
+        closeOverviewFromEscape,
         { when: "always" },
       );
     } catch {
@@ -2696,80 +2681,23 @@ export function AppShell(props: AppShellProps) {
     });
   });
 
-  const overviewWorktree = () =>
-    resolveOverviewWorktreeChip(
-      workspaceProject(),
-      worktreeModel()?.tree()?.branchName ?? swarm.member()?.target.worktreeRef,
-    );
-  const overviewDiffSummary = (): OverviewDiffSummary => {
-    const scopeKey = currentOverviewReviewScopeKey();
-    const ws = overviewWorkspaceReview();
-    if (ws && scopeKey && ws.scopeKey === scopeKey) {
-      return {
-        additions: ws.additions,
-        deletions: ws.deletions,
-        changedFiles: ws.fileCount,
-        changedTurns: 0,
-      };
-    }
-    return summarizeOverviewDiff(turns());
-  };
-  const overviewScheduledSection = () => {
-    const target = active();
-    const locale = settingsLocale();
-    return filterContextualSchedules({
-      scheduledTasks: overviewSchedules().map((task) => ({
-        id: task.id,
-        title: task.title,
-        projectId: task.projectId,
-        sourceThreadId: task.sourceThreadId,
-        boundThreadId: task.threadId,
-        paused: task.paused,
-        healthState: task.healthState,
-        cancelled: task.cancelled,
-        deleteRequested: task.deleteRequested,
-        completionState: task.completionState,
-        progressSeq: task.progressSeq,
-        readProgressSeq: task.readProgressSeq,
-        cadenceLabel: formatScheduleLabel(task, locale),
-        activeRunStatus: task.activeRun?.status ?? null,
-      })),
-      currentProjectId: target?.projectId ?? null,
-      currentThreadId: target?.threadId ?? null,
-    });
-  };
-  const overviewBackgroundSection = (expanded: boolean) => {
-    const snap = swarm.current();
-    const term = terminalSummary();
-    return projectContextualBackgroundTasks({
-      swarmState: snap
-        ? {
-            status: snap.status,
-            members: snap.members.map((m) => ({
-              memberId: m.memberId,
-              role: m.role,
-              state: m.state,
-            })),
-            openAsks: snap.openAsks.map((a) => ({
-              askId: a.source === "board_ask" ? a.askId : a.interactionId,
-              summary: a.summary,
-              targetMemberId: a.source === "board_ask" ? a.targetMemberId : a.memberId,
-            })),
-          }
-        : null,
-      turnActive: Boolean(metrics().streaming || activeRowInfo()?.row.running),
-      terminalRunningCount: term.runningCount,
-      expanded,
-    });
-  };
-  const showOverviewAttentionDot = () =>
-    shouldShowOverviewAttentionDot({
-      overviewOpen: overviewOpen(),
-      overviewPresentation: overviewPresentation(),
-      swarmOpenAsks: swarm.current()?.openAsks.length ?? 0,
-      swarmRunning: swarmRunning(),
-      contextualSchedulesAttention: overviewScheduledSection().attentionCount,
-    });
+  const overview = overviewContent({
+    active, workspaceProject, branchName: () => worktreeModel()?.tree()?.branchName,
+    currentOverviewReviewScopeKey, overviewWorkspaceReview, turns, overviewSchedules, settingsLocale,
+    swarm, swarmRunning, swarmAvailable, turnActive: () => Boolean(metrics().streaming || activeRowInfo()?.row.running),
+    terminalSummary, terminalDisabled, browserSummary, overviewOpen, overviewPresentation,
+    anchor: overviewAnchorRef, openOverviewTool, openTerminal,
+    openSwarm: () => {
+      overviewOpen.set(false);
+      expandSwarm();
+    },
+    openTasks: (taskId) => {
+      overviewOpen.set(false);
+      void openNativeTasksView(taskId);
+    },
+    onClose: closeOverviewFromEscape,
+    onDismissOverlay: () => dismissOverviewPopover(false),
+  });
 
   const activeRowInfo = () => {
     const target = active();
@@ -3396,7 +3324,7 @@ export function AppShell(props: AppShellProps) {
                   overviewAvailable={overviewAvailable}
                   overview={{
                     open: () => overviewPresentation() === "popover",
-                    showAttentionDot: showOverviewAttentionDot,
+                    showAttentionDot: overview.showOverviewAttentionDot,
                     onToggle: toggleOverview,
                     anchorRef: (node) => overviewAnchorRef.set(node),
                   }}
@@ -3411,189 +3339,83 @@ export function AppShell(props: AppShellProps) {
                   }}
                 />
               ) : null}
-        <View class={props.demo ? "flex-1 relative" : "flex-1 relative flex-col min-h-0"}>
-        {() => threadVisible() && swarm.current() ? (
-          <SwarmHeader swarm={swarm} expand={swarmVisible() ? undefined : expandSwarm} />
-        ) : null}
-        <View class="flex-1 min-w-0 min-h-0 relative">
-        <ChatSlots
-          demo={props.demo} renderChatSlot={renderChatSlot}
-          startupVisible={startupVisible} draftTarget={draftTarget} active={active}
-          startupText={startupText} startupComposing={startupComposing}
-          setStartupComposing={setStartupComposing} startupEditing={startupEditing}
-          connectionPhase={connectionPhase} groups={groups} newConversation={newConversation}
-        />
-        {() => props.slots?.surfaces?.(slotProps()) ?? null}
-        {props.demo ? <Notices /> : null}
-        {() => {
-          if (props.demo || overviewPresentation() !== "popover") return null;
-          return (
-            <OverviewPanel
-              anchor={overviewAnchorRef}
-              worktree={overviewWorktree}
-              diffSummary={overviewDiffSummary}
-              terminalTabCount={() => terminalSummary().tabCount}
-              terminalRunningCount={() => terminalSummary().runningCount}
-              terminalDisabled={terminalDisabled}
-              browserTabCount={() => browserSummary().tabCount}
-              browserDisabled={() => !active()?.projectId}
-              sideDisabled={() => !active()}
-              swarmAvailable={swarmAvailable}
-              swarmActiveCount={() =>
-                (swarm.current()?.members ?? []).filter(
-                  (m) => m.state === "working" || m.state === "starting",
-                ).length
-              }
-              swarmRunning={swarmRunning}
-              scheduledSection={overviewScheduledSection}
-              backgroundSection={overviewBackgroundSection}
-              onOpenChanges={() => openOverviewTool("changes")}
-              onOpenFiles={() => openOverviewTool("files")}
-              onOpenTerminal={openTerminal}
-              onOpenBrowser={() => openOverviewTool("browser")}
-              onOpenSide={() => openOverviewTool("side")}
-              onOpenSwarm={() => {
-                overviewOpen.set(false);
-                expandSwarm();
-              }}
-              onInspectSchedule={(taskId) => {
-                overviewOpen.set(false);
-                void openNativeTasksView(taskId);
-              }}
-              onOpenAllSchedules={() => {
-                overviewOpen.set(false);
-                void openNativeTasksView();
-              }}
-              onClose={() => {
-                if (disposed || focusGuard.isComposing()) return;
-                if (layerStack.top()?.id === overviewLayer.id) {
-                  layerStack.dismissTop("escape-key");
-                } else {
-                  dismissOverviewPopover(true);
-                }
-              }}
-              onDismissOverlay={() => dismissOverviewPopover(false)}
-            />
-          );
-        }}
-        </View>
-        </View>
+              <View class={props.demo ? "flex-1 relative" : "flex-1 relative flex-col min-h-0"}>
+                {() => threadVisible() && swarm.current() ? (
+                  <SwarmHeader swarm={swarm} expand={swarmVisible() ? undefined : expandSwarm} />
+                ) : null}
+                <View class="flex-1 min-w-0 min-h-0 relative">
+                  <ChatSlots
+                    demo={props.demo} renderChatSlot={renderChatSlot}
+                    startupVisible={startupVisible} draftTarget={draftTarget} active={active}
+                    startupText={startupText} startupComposing={startupComposing}
+                    setStartupComposing={setStartupComposing} startupEditing={startupEditing}
+                    connectionPhase={connectionPhase} groups={groups} newConversation={newConversation}
+                  />
+                  <OverlayLayer demo={props.demo} overview={overview} surfaces={() => props.slots?.surfaces?.(slotProps()) ?? null} />
+                </View>
+              </View>
             </View>
           );
         }}
-        {() =>
-          nativeSettingsOpen() ? (() => {
-            const canRestart = Boolean(
-              host.authority?.()?.capabilities.canRestartHostWhenIdle && host.restartHostWhenIdle,
-            );
-            const readPerms = () => {
-              try {
-                const parsed = JSON.parse(SessionBridge.checkMacosPermissions()) as {
-                  screenAccess?: boolean;
-                  accessibility?: boolean;
-                };
-                return {
-                  screenAccess: parsed.screenAccess === true,
-                  accessibility: parsed.accessibility === true,
-                };
-              } catch {
-                return { screenAccess: false, accessibility: false };
+        <WindowOverlays
+          settings={{
+            open: nativeSettingsOpen, host: () => ({ ...host, swarmReadOnly: swarm.readOnly }),
+            canRestart: () => Boolean(host.authority?.()?.capabilities.canRestartHostWhenIdle && host.restartHostWhenIdle),
+            restartHostWhenIdle, appUpdates, snapshot: buildNativeSettingsSnapshot, appearance: settingsAppearance,
+            locale: settingsLocale, initialPage: nativeSettingsInitialPage, readOnly: nativeSettingsReadOnly,
+            pluginSections: resolvedPluginSlots.settingsSections, createSettingsSlotContext: createSettingsPluginSlotContext,
+            onAppearanceChange: (pref) => applySettingsAppearance(pref), onLocaleChange: applySettingsLocale,
+            onPickFolder: props.pickProjectlessDirectory ?? (() => FileDialog.openFolder({ title: tr("Choose Folder") })),
+            onRefreshShell: host.refreshShell, onModelsChanged: () => modelsCatalogRevision.set(modelsCatalogRevision() + 1),
+            onTrySkillInDraft: (binding) => {
+              if (disposed) return;
+              const createNav = ++navEpoch;
+              const wantedProjectId = binding.targetProjectId ?? binding.standalone?.projectId;
+              const group = wantedProjectId
+                ? groups().find(
+                    (g) =>
+                      (g.project.projectId === wantedProjectId ||
+                        g.project.alias?.projectId === wantedProjectId) &&
+                      (!g.project.alias?.sourceId ||
+                        g.project.alias.sourceId === binding.sourceId),
+                  )
+                : groups().find((g) => g.project.projectId === active()?.projectId) ??
+                  groups()[0];
+              if (!group || !group.project.serviceGeneration) {
+                notify(() =>
+                  wantedProjectId
+                    ? tr("Target project is unavailable for this skill. Re-open the project and try again.")
+                    : tr("Select an active project before starting a conversation."),
+                  NATIVE_SETTINGS_WINDOW_ID,
+                );
+                return;
               }
-            };
-            const settingsNative: SettingsContext["native"] = {
-              ...createNativeSettings(),
-              ...(canRestart
-                ? {
-                    relaunch: async () => {
-                      await restartHostWhenIdle();
-                      return { restarted: true };
-                    },
-                  }
-                : {}),
-              screenAccess: async () => ({ granted: readPerms().screenAccess }),
-              accessibility: async () => ({ granted: readPerms().accessibility }),
-            };
-            return (
-            <NativeSettingsWindow
-              host={{...host, swarmReadOnly: swarm.readOnly}}
-              native={settingsNative}
-              appUpdates={appUpdates}
-              onRestartHostWhenIdle={canRestart ? () => void restartHostWhenIdle() : undefined}
-              snapshot={buildNativeSettingsSnapshot()}
-              appearance={settingsAppearance()}
-              locale={settingsLocale()}
-              initialPage={nativeSettingsInitialPage()}
-              readOnly={nativeSettingsReadOnly()}
-              pluginSections={resolvedPluginSlots.settingsSections}
-              createSettingsSlotContext={createSettingsPluginSlotContext}
-              onAppearanceChange={(pref) => applySettingsAppearance(pref)}
-              onLocaleChange={applySettingsLocale}
-              onPickFolder={
-                props.pickProjectlessDirectory ??
-                (() => FileDialog.openFolder({ title: tr("Choose Folder") }))
+              closeNativeSettings(false);
+              if (surfaceOwner() !== "chat") {
+                leaveWorkspaceSlot(false, createNav);
               }
-              onRefreshShell={host.refreshShell}
-              onModelsChanged={() => modelsCatalogRevision.set(modelsCatalogRevision() + 1)}
-              onTrySkillInDraft={(binding) => {
-                if (disposed) return;
-                const createNav = ++navEpoch;
-                const wantedProjectId = binding.targetProjectId ?? binding.standalone?.projectId;
-                const group = wantedProjectId
-                  ? groups().find(
-                      (g) =>
-                        (g.project.projectId === wantedProjectId ||
-                          g.project.alias?.projectId === wantedProjectId) &&
-                        (!g.project.alias?.sourceId ||
-                          g.project.alias.sourceId === binding.sourceId),
-                    )
-                  : groups().find((g) => g.project.projectId === active()?.projectId) ??
-                    groups()[0];
-                if (!group || !group.project.serviceGeneration) {
-                  notify(() =>
-                    wantedProjectId
-                      ? tr("Target project is unavailable for this skill. Re-open the project and try again.")
-                      : tr("Select an active project before starting a conversation."),
-                    NATIVE_SETTINGS_WINDOW_ID,
-                  );
-                  return;
-                }
-                closeNativeSettings(false);
-                if (surfaceOwner() !== "chat") {
-                  leaveWorkspaceSlot(false, createNav);
-                }
-                enterDraft({
-                  project: {
-                    projectId: group.project.projectId,
-                    serviceGeneration: group.project.serviceGeneration,
-                    alias: group.project.alias,
-                  },
-                  name: group.name,
-                  sourceRoot: group.project.workspace ?? "",
-                  navEpoch: createNav,
-                  initialText: binding.text,
-                  initialSkillBinding: binding,
-                });
-              }}
-              onClose={() => closeNativeSettings(true)}
-            />
-            );
-          })() : null
-        }
-        {() => {
-          const unavailable = manageUnavailable();
-          if (!unavailable) return null;
-          return (
-            <ManageUnavailableCard
-              surface={unavailable}
-              onRetry={() => {
-
-                manageUnavailable.set(null);
-                void openSurface(unavailable);
-              }}
-              onDismiss={() => manageUnavailable.set(null)}
-            />
-          );
-        }}
+              enterDraft({
+                project: {
+                  projectId: group.project.projectId,
+                  serviceGeneration: group.project.serviceGeneration,
+                  alias: group.project.alias,
+                },
+                name: group.name,
+                sourceRoot: group.project.workspace ?? "",
+                navEpoch: createNav,
+                initialText: binding.text,
+                initialSkillBinding: binding,
+              });
+            },
+            onClose: () => closeNativeSettings(true),
+          }}
+          unavailable={manageUnavailable}
+          onRetry={(surface) => {
+            manageUnavailable.set(null);
+            void openSurface(surface);
+          }}
+          onDismiss={() => manageUnavailable.set(null)}
+        />
       </ResizablePanel>
 
       <RightWorkbenchShell
@@ -3746,10 +3568,5 @@ export function AppShell(props: AppShellProps) {
 
   if (props.demo) return panelGroup;
 
-  return (
-    <View class="flex-1">
-      {panelGroup}
-      <Notices topOffset={116} rightOffset={noticeRightOffset} />
-    </View>
-  );
+  return <WorkspaceWithNotices panels={panelGroup} rightOffset={noticeRightOffset} />;
 }
