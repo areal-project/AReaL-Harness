@@ -313,3 +313,157 @@ async fn dead_host_stop_needs_no_access_to_former_project_directory() -> Result<
     assert_eq!(crate::records::read::<Value>(&path)?, prior);
     Ok(())
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn dirty_restart_keeps_three_dispatches_and_dead_stop_without_holding_admission() -> Result<()>
+{
+    tokio::task::LocalSet::new()
+        .run_until(dirty_restart(false))
+        .await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn dirty_restart_isolates_corrupt_and_projectless_operations() -> Result<()> {
+    tokio::task::LocalSet::new()
+        .run_until(dirty_restart(true))
+        .await
+}
+
+async fn dirty_restart(mixed: bool) -> Result<()> {
+    let temp = tempfile::tempdir_in("/tmp")?;
+    let root = temp.path().canonicalize()?;
+    let home = root.join("h");
+    storage::private_dir(&home)?;
+    let prior = migrated_projects(&home)?;
+    let host_id = &prior["receipt"]["hostId"];
+    let old = &prior["receipt"]["generation"];
+    let mut rows = vec![prior.clone()];
+    for project in ["first", "second", "third"] {
+        rows.push(json!({"digest":id(),"evidence":{"stage":"dispatchStarted","origin":"local"},"receipt":{"version":1,"hostId":host_id,"generation":old,"requestId":id(),"method":"project.ensure","projectId":project,"state":"admissionUnknown"}}));
+    }
+    if mixed {
+        rows.push(json!({"digest":id(),"evidence":null,"receipt":{"version":1,"requestId":id(),"strategy":"ifIdle","projectId":"first","state":"admissionUnknown"}}));
+        rows.push(json!({"digest":id(),"evidence":null,"receipt":{"version":1,"hostId":host_id,"generation":old,"requestId":id(),"method":"project.runtimeDrain","projectId":"second","serviceId":prior["receipt"]["projects"][1]["serviceId"],"serviceGeneration":id(),"strategy":"ifIdle","previousRuntimeEpoch":id(),"state":"admissionUnknown"}}));
+        for (method, project) in [
+            ("browser.runtime.install", ""),
+            ("projects.register", "orphan"),
+            ("host.release", ""),
+        ] {
+            rows.push(json!({"digest":id(),"evidence":null,"receipt":{"version":1,"hostId":host_id,"generation":old,"requestId":id(),"method":method,"projectId":project,"state":"admissionUnknown"}}));
+        }
+    }
+    let mut originals = Vec::new();
+    for row in rows {
+        let request = row["receipt"]["requestId"].as_str().unwrap().to_owned();
+        let path = wire::operation_path(&home, &request);
+        crate::records::write(&path, &row)?;
+        originals.push((request, crate::records::fixture::read(&path)));
+    }
+    let corrupt = id();
+    let bad = wire::operation_path(&home, &corrupt);
+    if mixed {
+        crate::records::fixture::seed(&bad, b"{broken", 90000);
+    }
+    // The embedded Engine only needs the deployment identities for idle startup.
+    // No Runtime tool invocation is part of this test.
+    let bin = root.join("bin");
+    storage::private_dir(&bin)?;
+    for name in [
+        "areal",
+        "areal-runtime",
+        "areal-runtime-fs",
+        "areal-runtime-reaper",
+    ] {
+        fs::write(bin.join(name), b"fixture")?;
+    }
+    let options = RunOptions {
+        home: home.clone(),
+        bin_dir: bin,
+    };
+    let task = tokio::task::spawn_local(SETUP_VAULT.scope(home.clone(), run_local(options)));
+    let client = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Ok(client) = Client::connect_at(home.clone()).await {
+                return Ok::<_, anyhow::Error>(client);
+            }
+            ensure!(!task.is_finished(), "Host exited during startup");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await??;
+    assert_eq!(&client.identity().host_id, host_id);
+    assert_ne!(&client.identity().generation, old);
+    let ticket = client.web_ticket(ELECTRON_ORIGIN).await?;
+    let mut socket = connect(&ticket, ELECTRON_ORIGIN).await;
+    let mut greeting = hello(&ticket);
+    greeting["params"]["capabilities"] =
+        json!(["gui-read-v1", "gui-write-v1", "activationErrorV1"]);
+    rpc(&mut socket, greeting).await?;
+    let request = id();
+    let cold = client
+        .ensure(&request, "first", None, BTreeMap::new())
+        .await?
+        .service
+        .unwrap();
+    for key in [&request, &id()] {
+        let warm = client
+            .ensure(key, "first", None, BTreeMap::new())
+            .await?
+            .service
+            .unwrap();
+        assert_eq!(cold.identity, warm.identity);
+    }
+    let conflict = client
+        .ensure(&request, "second", None, BTreeMap::new())
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{conflict:#}").contains("requestConflict"),
+        "{conflict:#}"
+    );
+    for project in ["first", "second"] {
+        let activated = rpc(
+            &mut socket,
+            json!({"method":"project.activate","params":{},"context":{"projectId":project}}),
+        )
+        .await?;
+        assert_eq!(activated["state"], "ready", "{activated}");
+    }
+    if mixed {
+        let miss=rpc(&mut socket,json!({"method":"command.read","params":{"commandId":id()},"context":{"projectId":"first"}})).await?;
+        assert_eq!(miss["admissionState"], "notFound", "{miss}");
+        let err = client.operation(&corrupt).await.unwrap_err();
+        assert!(format!("{err:#}").contains("readError"), "{err:#}");
+    }
+    for (original, _) in &originals {
+        assert_eq!(
+            client.operation(original).await?.unwrap()["state"],
+            "admissionUnknown"
+        );
+    }
+    drop(socket);
+    let stopped = client
+        .stop(
+            &id(),
+            &client.identity().generation,
+            crate::StopStrategy::IfIdle,
+        )
+        .await?;
+    assert_eq!(stopped["state"], "completed", "{stopped}");
+    assert!(matches!(task.await??, HostExit::Stopped));
+    assert!(storage::available(&home.join("host.lock"))?);
+    for (original, bytes) in originals {
+        assert_eq!(
+            crate::records::fixture::read(&wire::operation_path(&home, &original)),
+            bytes
+        );
+        assert_eq!(
+            crate::operation_offline(&home, &original)?.unwrap()["state"],
+            "admissionUnknown"
+        );
+    }
+    if mixed {
+        assert_eq!(crate::records::fixture::read(&bad), b"{broken");
+    }
+    Ok(())
+}

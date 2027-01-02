@@ -86,6 +86,25 @@ impl Host {
 
     pub(super) fn preflight_fences(&self) -> Result<()> {
         let Some(inv) = self.inventory()? else {
+            // Pre-cutover homes have no inventory pins. Probe the named locks
+            // without creating a registry for a project that has never run.
+            for slot in self
+                .slots
+                .borrow()
+                .values()
+                .filter(|s| s.writer.is_none() && s.live_ensure.is_none())
+            {
+                let reg = &slot.registration;
+                let start =
+                    storage::registry(&self.home, &Self::service_id(reg))?.join("start.lock");
+                ensure!(
+                    matches!(
+                        storage::project_locks(&reg.data_dir)?,
+                        storage::ProjectLocks::Free
+                    ) && (!start.try_exists()? || storage::available(&start)?),
+                    "unidentified project owner"
+                );
+            }
             return Ok(());
         };
         self.registry.vault.idle()?;

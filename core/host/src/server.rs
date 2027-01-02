@@ -3476,6 +3476,19 @@ impl Host {
         let guard = self.gate(&input.project_id)?.write_owned().await;
         self.admission()?;
         worktree_catalog::lifecycle::allow_activation(self, &input.project_id)?;
+        {
+            let slots = self.slots.borrow();
+            let target = &slots[&input.project_id].registration;
+            ensure!(
+                !slots.iter().any(|(id, s)| id != &input.project_id
+                    && s.registration.data_dir == target.data_dir
+                    && (s.live_ensure.is_some()
+                        || s.live_idle_stop.is_some()
+                        || s.writer.is_some()
+                        || s.migration.is_some())),
+                error("admissionUnknown", "project alias has a live owner")
+            );
+        }
         if let Some(generation) = service_generation {
             let instance = Self::service_id(&self.slots.borrow()[&input.project_id].registration);
             let service = areal_local_service::status(&self.home, &instance).await?;
@@ -4639,8 +4652,11 @@ impl Host {
         let deferred_busy = self
             .journal
             .deferred_blocks_stop(None, input.strategy.cancel());
-        let executing =
-            matches!(input.strategy, StopStrategy::IfIdle) && self.stop_admission.busy();
+        let executing = matches!(input.strategy, StopStrategy::IfIdle)
+            && (self.stop_admission.busy()
+                || self.slots.borrow().values().any(|s| {
+                    s.live_ensure.is_some() || s.live_idle_stop.is_some() || s.migration.is_some()
+                }));
         if swarm_busy || schedule_busy || deferred_busy || executing {
             receipt["state"] = json!(ReceiptState::Blocked);
             receipt["hostBlocked"] = json!(true);
