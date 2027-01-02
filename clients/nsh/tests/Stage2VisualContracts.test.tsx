@@ -210,16 +210,20 @@ test("editable user message exposes discoverable action bar and multi-turn rail 
     width: 1120,
     height: 860,
   });
-  // 退出只读 Plan 模式后，普通单轮可编辑用户消息立即可见且非 0 透明
+  // 静止时保留操作区布局，悬停消息后显示编辑与复制。
   await app.waitFor("id:composer.planApprove.exit");
   await app.press("id:composer.planApprove.exit");
   await app.waitFor("id:chat.user.actions.u-c-1");
   await app.waitFor("id:chat.edit.trigger.u-c-1");
   const actionRow = app.layout("id:chat.user.actions.u-c-1")!;
-  const actionStyle = app.viewStyle("id:chat.user.actions.u-c-1");
   expect(actionRow.width).toBeGreaterThan(0);
   expect(actionRow.height).toBeGreaterThan(0);
-  expect((actionStyle?.effectiveOpacity ?? 0) > 0).toBe(true);
+  expect(app.viewStyle("id:chat.user.actions.u-c-1")?.effectiveOpacity).toBe(0);
+  await app.hover("id:chat.user.bubble.u-c-1");
+  await app.waitUntil(() => app.viewStyle("id:chat.user.actions.u-c-1")?.effectiveOpacity === 1);
+  expect(app.layout("id:chat.user.actions.u-c-1")!.y).toBe(actionRow.y);
+  await app.hover("id:probe.mode.busy");
+  await app.waitUntil(() => app.viewStyle("id:chat.user.actions.u-c-1")?.effectiveOpacity === 0);
   // 单轮会话保持极简，不显示轮次导轨
   expect(app.count("id:chat.rail")).toBe(0);
 

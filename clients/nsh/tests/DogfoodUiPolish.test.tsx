@@ -23,6 +23,17 @@ for (const status of ["inProgress", "interrupted", "failed", "completed"]) {
     expect(app.count("id:chat.trajectory.trigger.turn")).toBe(settled ? 1 : 0);
     expect(app.count("id:chat.feedback.root.answer")).toBe(status === "completed" ? 1 : 0);
     expect(app.texts().includes("2.5s")).toBe(settled);
+    if (status === "completed") {
+      const thought = app.layout("id:chat.turn/turn/thought")!;
+      expect(thought.y + thought.height).toBeLessThanOrEqual(app.layout(footer)!.y);
+      const duration = app.spanStyle(footer + " >> text:2.5s");
+      const trigger = "id:chat.usage.trigger.turn";
+      const usage = app.spanStyle(trigger + " >> text:360 tok");
+      expect(usage.fontSize).toBe(duration.fontSize);
+      expect(usage.fontWeight).toBe(duration.fontWeight);
+      expect(usage.color).toBe(duration.color);
+      expect(app.accessibility(trigger)?.name).toBe("Inspect turn usage");
+    }
   });
 }
 

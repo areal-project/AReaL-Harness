@@ -31,6 +31,22 @@ test("message promotion keeps both list keys while actions follow persisted ids"
   expect(new Rows({ ...live("other", "Hi"), generation: 2 }, a).at(1).renderKey === a.at(1).renderKey).toBe(false);
 });
 
+test("late reasoning precedes the completed answer and receipt without changing live order or row identity", () => {
+  const snapshot = live("answer", "Done");
+  const turn = snapshot.turns[0];
+  for (const id of ["first", "second"]) {
+    turn.items.push({ id, type: "reasoning", text: "", summary: [id] });
+  }
+  const active = new Rows(snapshot);
+  const done = new Rows({ ...snapshot, turns: [{ ...turn, status: "completed" }] }, active);
+  expect(turn.items.map(item => item.id)).toEqual(["answer-u", "answer", "first", "second"]);
+  expect(active.at(1).itemId).toBe("answer");
+  expect(done.rows.map(row => row.itemId)).toEqual(["answer-u", "first", "second", "answer"]);
+  expect(done.at(3).isFinalAssistantInTurn).toBe(true);
+  expect(done.at(3).renderKey).toBe(active.at(1).renderKey);
+  for (const [index, row] of done.rows.entries()) expect(done.index.get(row.rowKey)).toBe(index);
+});
+
 test("native list promotes user and assistant without remounting either cell", async () => {
   const app = await open("./ChatKeyProbe.tsx", { platform: "macos", width: 640, height: 420 });
   await app.waitFor("local-agentMessage");

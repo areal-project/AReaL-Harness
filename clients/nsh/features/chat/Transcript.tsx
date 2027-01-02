@@ -1686,13 +1686,12 @@ export function Transcript(props: {
                     if (loadedView.kind === "userMessage") {
                       const feedback = copyFeedback();
                       const isThis = feedback?.key === r.key;
-                      const copied = isThis && feedback.ok;
                       const hasText = loadedView.copyText.trim().length > 0;
                       return (
                         <View style={{ alignItems: "flex-end", width: "100%", gap: 4 }}>
                           <View
                             testID={`deferred.loaded.${r.key}`}
-                            style={userBubbleStyle(palette.userBubble, palette.userBorder)}
+                            style={userBubbleStyle(scheme)}
                           >
                             {loadedView.swarm ? <SwarmBadge itemId={r.itemId} /> : null}
                             {hasText ? promptText(loadedView.copyText) : null}
@@ -1716,21 +1715,9 @@ export function Transcript(props: {
                             ) : null}
                           </View>
                           {hasText ? (
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              iconOnly={!isThis}
-                              testID={`copy.${r.key}`}
-                              accessibilityLabel={isThis ? statusText(feedback.label) : tr("Copy message")}
-                              onPress={() => void handleCopyText(r.key, loadedView.copyText)}
-                            >
-                              <Icon
-                                icon={copied ? Check : Copy}
-                                size={13}
-                                class={iconClassFor(scheme, "muted")}
-                              />
-                              {isThis ? statusText(feedback.label) : null}
-                            </Button>
+                            <View testID={`chat.user.actions.${r.itemId}`} class={assistantFooterActionsClass(isThis)}>
+                              {() => messageCopyButton(r.key, () => void handleCopyText(r.key, loadedView.copyText))}
+                            </View>
                           ) : null}
                         </View>
                       );
@@ -1886,7 +1873,6 @@ export function Transcript(props: {
                   const { matches, currentIndex } = rowMatchesFor(r);
                   const feedback = copyFeedback();
                   const isThis = feedback?.key === r.key;
-                  const copied = isThis && feedback.ok;
                   const hasText = view.copyText.trim().length > 0;
                   const attachmentMatch = currentIndex !== null && (!hasText || matches[currentIndex].end > view.copyText.length);
                   const textMatches = matches.filter(match => match.end <= view.copyText.length);
@@ -1965,10 +1951,7 @@ export function Transcript(props: {
                       ) : null}
                       <View
                         testID={attachmentMatch ? "chat.match" : r.turnId === props.optimisticId?.() ? "chat.user.bubble.optimistic" : `chat.user.bubble.${r.itemId}`}
-                        style={userBubbleStyle(
-                          attachmentMatch ? palette.accent : palette.userBubble,
-                          attachmentMatch ? palette.accent : palette.userBorder,
-                        )}
+                        style={userBubbleStyle(scheme, attachmentMatch)}
                       >
                         {view.swarm ? <SwarmBadge itemId={r.itemId} /> : null}
                         {hasText ? promptText(view.copyText, textMatches, attachmentMatch ? null : currentIndex) : null}
@@ -1997,8 +1980,7 @@ export function Transcript(props: {
                       {hasText || canTriggerEdit ? (
                         <View
                           testID={`chat.user.actions.${r.itemId}`}
-                          class={isThis ? "opacity-100" : "opacity-55 hover:opacity-100 group-hover:opacity-100"}
-                          style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+                          class={assistantFooterActionsClass(isThis)}
                         >
                           {canTriggerEdit && adv ? (
                             <UserPromptEditTrigger
@@ -2007,23 +1989,7 @@ export function Transcript(props: {
                               onBeginEdit={adv.onBeginEdit}
                             />
                           ) : null}
-                          {hasText ? (
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              iconOnly={!isThis}
-                              testID={`copy.${r.key}`}
-                              accessibilityLabel={isThis ? statusText(feedback.label) : tr("Copy message")}
-                              onPress={() => void handleCopyText(r.key, view.copyText)}
-                            >
-                              <Icon
-                                icon={copied ? Check : Copy}
-                                size={13}
-                                class={iconClassFor(scheme, "muted")}
-                              />
-                              {isThis ? statusText(feedback.label) : null}
-                            </Button>
-                          ) : null}
+                          {hasText ? messageCopyButton(r.key, () => void handleCopyText(r.key, view.copyText)) : null}
                         </View>
                       ) : null}
                     </View>
