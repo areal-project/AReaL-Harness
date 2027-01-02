@@ -1,7 +1,7 @@
 //! First boot records the old immutable entry IDs before admitting SQLite writes.
 //! No Keychain I/O, long-lived DB transaction or interactive prompt on the startup path.
 use super::*;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 type Entries = BTreeMap<String, (String, &'static str)>;
 
@@ -12,6 +12,27 @@ fn remember(entries: &mut Entries, slot: &Slot, entry: String) -> Result<()> {
         entries.insert(entry, (slot.database_id()?, kind));
     }
     Ok(())
+}
+
+// Inventory keeps every readable sibling. Reset collects the same results fail-closed.
+fn inventory_files<T>(
+    scan: Result<impl Iterator<Item = Result<T>>>,
+    mut visit: impl FnMut(T) -> Result<()>,
+) -> bool {
+    let Ok(files) = scan else { return false };
+    let mut complete = true;
+    for file in files {
+        complete &= file.and_then(&mut visit).is_ok();
+    }
+    complete
+}
+
+fn has_pending(db: &rusqlite::Connection) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM credential_migrations WHERE status='pending')",
+        [],
+        |r| r.get(0),
+    )?)
 }
 
 fn diagnostic() {
@@ -25,7 +46,7 @@ fn diagnostic() {
 }
 
 impl Vault {
-    fn inventory_legacy(&self, registry: &WorkbenchOwner) -> Result<bool> {
+    pub(super) fn inventory_legacy(&self, registry: &WorkbenchOwner) -> Result<bool> {
         let mut db = self.credential_db()?;
         if !db.query_row(
             "SELECT EXISTS(SELECT 1 FROM meta WHERE key='credential_inventory_v1')",
@@ -63,26 +84,20 @@ impl Vault {
                     }
                 }
             }
-            match registry.reset_seeds() {
-                Ok(seeds) => {
-                    for seed in seeds {
-                        if seed.state == "completed"
-                            && !self.state_path(&seed.slot)?.try_exists()?
-                        {
-                            complete &= remember(&mut entries, &seed.slot, seed.entry_id).is_ok();
-                        }
-                    }
+            complete &= inventory_files(registry.inventory_seeds(), |seed| {
+                ensure!(seed.state == "completed", "credential import pending");
+                if !self.state_path(&seed.slot)?.try_exists()? {
+                    remember(&mut entries, &seed.slot, seed.entry_id)?;
                 }
-                Err(_) => complete = false,
-            }
-            match crate::workbench_owner::setup::reset_candidates(&self.home) {
-                Ok(setups) => {
-                    for entry in setups.into_values() {
-                        entries.insert(entry.clone(), (entry, "provider_api_key"));
-                    }
-                }
-                Err(_) => complete = false,
-            }
+                Ok(())
+            });
+            complete &= inventory_files(
+                crate::workbench_owner::setup::inventory_candidates(&self.home),
+                |(_, entry)| {
+                    entries.insert(entry.clone(), (entry, "provider_api_key"));
+                    Ok(())
+                },
+            );
             let tx = db.transaction()?;
             for (entry, (slot, kind)) in entries {
                 tx.execute("INSERT OR IGNORE INTO credential_migrations(entry_id,slot_id,kind,status)
@@ -102,19 +117,18 @@ impl Vault {
             }
             tx.commit()?;
         }
-        Ok(db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM credential_migrations WHERE status='pending')",
-            [],
-            |r| r.get(0),
-        )?)
+        has_pending(&db)
     }
 
-    pub(crate) fn start_credential_migration(&self, registry: &WorkbenchOwner) {
+    pub(crate) fn start_credential_migration(
+        &self,
+        registry: &WorkbenchOwner,
+    ) -> Option<impl Future<Output = ()> + '_> {
         if !self.sqlite_credentials() {
-            return;
+            return None;
         }
         match self.inventory_legacy(registry) {
-            Ok(false) => (),
+            Ok(false) => None,
             Err(_) => {
                 crate::fault_events::record_and_log(
                     "credentialInventoryIncomplete",
@@ -123,15 +137,13 @@ impl Vault {
                     "legacyStorage",
                     false,
                 );
+                None
             }
-            Ok(true) => {
-                let vault = self.clone();
-                tokio::task::spawn_local(async move {
-                    if vault.import_pending_credentials(false).await.is_err() {
-                        diagnostic();
-                    }
-                });
-            }
+            Ok(true) => Some(async {
+                if self.import_pending_credentials(false).await.is_err() {
+                    diagnostic();
+                }
+            }),
         }
     }
 
@@ -154,29 +166,41 @@ impl Vault {
         let mut db = self.credential_db()?;
         let pending = db.prepare("SELECT entry_id FROM credential_migrations WHERE status='pending' ORDER BY entry_id")?
             .query_map([],|r| r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut failed = false;
         for batch in pending.chunks(32) {
             let Ok(mut values) = load(batch) else {
-                failed = true;
                 continue;
             };
             for entry in batch {
-                let Some(Ok(Some(value))) = values.remove(entry) else {
-                    failed = true;
-                    continue;
+                let value = match values.remove(entry) {
+                    Some(Ok(Some(value))) => value,
+                    Some(Ok(None)) => {
+                        db.execute(
+                            "UPDATE credential_migrations SET status='discarded' WHERE entry_id=? AND status='pending'",
+                            [entry],
+                        )?;
+                        continue;
+                    }
+                    _ => continue,
                 };
                 // Never keep a transaction open across Keychain I/O. A retry cannot overwrite a new save.
                 let tx = db.transaction()?;
-                let (slot,kind): (String,String) = tx.query_row(
-                    "UPDATE credential_migrations SET status='completed' WHERE entry_id=? AND status='pending' RETURNING slot_id,kind",
-                    [entry],|r|Ok((r.get(0)?,r.get(1)?)))?;
+                let row: Option<(String, String)> = tx
+                    .query_row(
+                        "UPDATE credential_migrations SET status='completed'
+                     WHERE entry_id=? AND status='pending' RETURNING slot_id,kind",
+                        [entry],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                // A save can supersede the entry while the helper is reading it.
+                let Some((slot, kind)) = row else { continue };
                 sqlite::insert(&tx, entry, &slot, &kind, &value)?;
                 tx.commit()?;
             }
         }
         self.invalidate_provider_reads();
         ensure!(
-            !failed,
+            !has_pending(&db)?,
             error(
                 "storageAuthorizationRequired",
                 "some previous credentials still require authorization"
@@ -190,7 +214,9 @@ impl Vault {
 mod tests {
     use super::*;
 
-    fn seed(vault: &Vault, slot: Slot, value: &Value) -> Result<(String, Vec<(PathBuf, Vec<u8>)>)> {
+    type Backup = Vec<(PathBuf, Vec<u8>)>;
+
+    fn seed(vault: &Vault, slot: Slot, value: &Value) -> Result<(String, Backup)> {
         let entry = uuid::Uuid::new_v4().to_string();
         let sealed = crate::credential_io::seed_sealed(&vault.home, &[19; 32], &entry, value)?;
         let path = vault.state_path(&slot)?;
@@ -206,6 +232,158 @@ mod tests {
             .map(|p| Ok((p.clone(), std::fs::read(p)?)))
             .collect::<Result<_>>()?;
         Ok((entry, backup))
+    }
+
+    impl Vault {
+        pub(crate) fn seed_legacy_subscription(&mut self, source: &str) -> Result<()> {
+            self.legacy_fixture_key = Some([19; 32]);
+            seed(
+                self,
+                Slot::SubscriptionTransport {
+                    source_id: source.into(),
+                },
+                &json!({"token":"fixture-token","port":0,"network":{}}),
+            )?;
+            seed(
+                self,
+                Slot::SubscriptionAccount {
+                    source_id: source.into(),
+                    provider_id: "openai".into(),
+                },
+                &json!({"kind":"registration","payload":{"hostId":"urn:uuid:fixture"}}),
+            )?;
+            let owners = self.home.join("host/subscription-owners");
+            storage::private_dir(&owners)?;
+            storage::write(
+                &owners.join(format!("{source}.json")),
+                &json!({"owner":"nativeV1","sourceId":source,"accountRevision":3,"transportRevision":3}),
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn incomplete_inventory_preserves_healthy_files_and_retries_on_authorization()
+    -> Result<()> {
+        use crate::workbench_owner::setup;
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let owner = WorkbenchOwner::new(home)?;
+        let mut vault = Vault::new(home);
+        vault.legacy_fixture_key = Some([19; 32]);
+        let source = uuid::Uuid::new_v4().to_string();
+        let (setup_entry, _) = setup::migration_fixture(home, false)?;
+        let (pending, path) = setup::migration_fixture(home, true)?;
+        let import = uuid::Uuid::new_v4().to_string();
+        let repaired = uuid::Uuid::new_v4().to_string();
+        let record = |entry: &str| {
+            json!({
+                "requestId":entry,"sourceId":source,"phase":"committed","manifestDigest":"",
+                "source":{"profile":home,"coreHome":home,"legacyServiceHome":home},
+                "bindings":[],"originals":[],"secrets":[],"fences":[],"blockers":[],
+                "vaultReceipts":[{"requestId":entry,"revision":1,"entryId":entry,
+                  "slot":Slot::model(&source,&format!("AREAL_CREDENTIAL_{}",entry.replace('-', ""))),
+                  "sourceDigest":"","state":"completed"}]
+            })
+        };
+        let imports = home.join("host/imports");
+        for entry in [&import, &repaired] {
+            storage::private_dir(&imports.join(entry))?;
+        }
+        let broken = imports.join(&repaired).join("record.json");
+        storage::write(&imports.join(&import).join("record.json"), &record(&import))?;
+        storage::write_bytes(&broken, b"{")?;
+        for entry in [&setup_entry, &pending, &import, &repaired] {
+            crate::credential_io::seed_sealed(home, &[19; 32], entry, &json!(entry))?;
+        }
+        assert!(setup::reset_candidates(home).is_err());
+        assert!(owner.reset_seeds().is_err());
+        assert!(vault.inventory_legacy(&owner)?);
+        vault.import_pending_credentials(false).await?;
+        for entry in [&setup_entry, &import] {
+            assert_eq!(vault.read_credential(entry, false)?, Some(json!(entry)));
+        }
+        for entry in [&pending, &repaired] {
+            assert_eq!(vault.read_credential(entry, false)?, None);
+        }
+        let mut binding: Value = storage::read(&path)?;
+        binding["state"] = json!("completed");
+        storage::write(&path, &binding)?;
+        storage::write(&broken, &record(&repaired))?;
+        vault
+            .authorize_provider_storage(&source, ProviderStorage::default(), &owner)
+            .await?;
+        for entry in [&pending, &repaired] {
+            assert_eq!(vault.read_credential(entry, false)?, Some(json!(entry)));
+        }
+        assert_eq!(vault.backend_read_count(), 2);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn missing_pending_write_settles_without_authorization() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let owner = WorkbenchOwner::new(temp.path())?;
+        let vault = Vault::new(temp.path());
+        let source = uuid::Uuid::new_v4().to_string();
+        storage::write(&temp.path().join("host/identity.json"), &source)?;
+        let slot = Slot::model(&source, "AREAL_CREDENTIAL_missing");
+        let id = uuid::Uuid::new_v4().to_string();
+        let entry = uuid::Uuid::new_v4().to_string();
+        vault.save_operation(&json!({"requestId":id,"method":"vault.replace","slot":slot,
+            "previousRevision":0,"entryId":entry,"state":"acceptedPending"}))?;
+        assert!(vault.inventory_legacy(&owner)?);
+        vault.copy_legacy(|_| Ok(BTreeMap::from([(entry.clone(), Ok(None))])))?;
+        assert_eq!(vault.read_slot(&slot, &entry)?, None);
+        let receipt = vault.operation(&id, &owner)?.unwrap();
+        assert_eq!(receipt["state"], "blocked");
+        assert_eq!(receipt["error"]["code"], "storageWriteNotApplied");
+        vault
+            .authorize_provider_storage(&source, ProviderStorage::default(), &owner)
+            .await?;
+        assert!(!vault.inventory_legacy(&owner)?);
+        assert_eq!(vault.backend_read_count(), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn replacing_locked_slot_does_not_block_sibling_after_receipt_gc() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let owner = WorkbenchOwner::new(temp.path())?;
+        let mut vault = Vault::new(temp.path());
+        vault.legacy_fixture_key = Some([19; 32]);
+        vault.locked.set(true);
+        let source = uuid::Uuid::new_v4().to_string();
+        storage::write(&temp.path().join("host/identity.json"), &source)?;
+        let slot = Slot::model(&source, "AREAL_CREDENTIAL_replace");
+        let sibling = Slot::model(&source, "AREAL_CREDENTIAL_keep");
+        let (old, _) = seed(&vault, slot.clone(), &json!("old"))?;
+        let (keep, _) = seed(&vault, sibling.clone(), &json!("keep"))?;
+        let id = uuid::Uuid::new_v4().to_string();
+        vault.save_operation(&json!({"requestId":id,"method":"vault.replace","slot":slot,
+            "previousRevision":2,"revision":3,"entryId":old,"state":"completed"}))?;
+        assert!(vault.inventory_legacy(&owner)?);
+        assert!(vault.import_pending_credentials(false).await.is_err());
+        let saved = vault.dispatch(
+            "vault.replace",
+            json!({"slot":slot,"value":"new",
+            "requestId":uuid::Uuid::new_v4().to_string(),"expectedRevision":3,
+            "expectedGeneration":"fixture"}),
+            "fixture",
+            &owner,
+        )?;
+        std::fs::remove_file(vault.operation_path(&id))?;
+        assert!(!crate::credential_io::entry_is_owned(temp.path(), &old)?);
+        vault
+            .authorize_provider_storage(&source, ProviderStorage::default(), &owner)
+            .await?;
+        assert_eq!(vault.read_slot(&slot, &old)?, None);
+        assert_eq!(
+            vault.read_slot(&slot, saved["entryId"].as_str().unwrap())?,
+            Some(json!("new"))
+        );
+        assert_eq!(vault.read_slot(&sibling, &keep)?, Some(json!("keep")));
+        assert!(!vault.inventory_legacy(&owner)?);
+        Ok(())
     }
 
     #[tokio::test]
@@ -296,7 +474,8 @@ mod tests {
             "storageAuthorizationRequired"
         );
         let fresh = uuid::Uuid::new_v4().to_string();
-        vault.write_slot(&slot, &fresh, &json!("new"))?;
+        let other = Slot::model(&source, "AREAL_CREDENTIAL_other");
+        vault.write_slot(&other, &fresh, &json!("new"))?;
         let db = vault.credential_db()?;
         db.execute_batch("CREATE TRIGGER interrupt_copy BEFORE INSERT ON credentials BEGIN SELECT RAISE(ABORT,'interrupted'); END;")?;
         assert!(
@@ -310,7 +489,7 @@ mod tests {
         vault
             .authorize_provider_storage(&source, ProviderStorage::default(), &owner)
             .await?;
-        assert_eq!(vault.read_slot(&slot, &fresh)?, Some(json!("new")));
+        assert_eq!(vault.read_slot(&other, &fresh)?, Some(json!("new")));
         assert_eq!(vault.read_slot(&slot, &old)?, Some(json!("previous")));
         vault
             .authorize_provider_storage(&source, ProviderStorage::default(), &owner)

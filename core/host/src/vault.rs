@@ -854,6 +854,7 @@ impl Vault {
     ) -> Result<()> {
         wire::request_id(source)?;
         if self.sqlite_credentials() {
+            self.inventory_legacy(registry)?;
             return self.import_pending_credentials(true).await;
         }
         let mut slots = Vec::with_capacity(targets.references.len());

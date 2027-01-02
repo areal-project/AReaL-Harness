@@ -176,24 +176,60 @@ pub(crate) fn setup_owns_entry(home: &Path, id: &str, entry: &str) -> bool {
 
 // 调用方已取得 Vault 重置独占权。只接纳可按请求和 home 复核的发布记录。
 pub(crate) fn reset_candidates(home: &Path) -> Result<BTreeMap<String, String>> {
-    let mut candidates = BTreeMap::new();
-    for file in storage::json_records(&directory(home), false)? {
-        let id = file
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .context("invalid setup record")?;
-        let record = Binding::load(home, id)?.context("missing setup record")?;
-        ensure!(
-            !matches!(record.state, State::Preparing | State::Prepared),
-            error("operationPending", "provider setup pending")
-        );
-        if record.state == State::Completed
-            && let Some(entry) = record.entry_id
-        {
-            candidates.insert(record.request_id, entry);
-        }
+    inventory_candidates(home)?.collect()
+}
+
+pub(crate) fn inventory_candidates(
+    home: &Path,
+) -> Result<impl Iterator<Item = Result<(String, String)>>> {
+    Ok(storage::json_records(&directory(home), false)?
+        .into_iter()
+        .filter_map(move |file| inventory_candidate(home, &file).transpose()))
+}
+
+fn inventory_candidate(home: &Path, file: &Path) -> Result<Option<(String, String)>> {
+    let id = file
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .context("invalid setup record")?;
+    let record = Binding::load(home, id)?.context("missing setup record")?;
+    ensure!(
+        !matches!(record.state, State::Preparing | State::Prepared),
+        error("operationPending", "provider setup pending")
+    );
+    if record.state == State::Completed
+        && let Some(entry) = record.entry_id
+    {
+        return Ok(Some((record.request_id, entry)));
     }
-    Ok(candidates)
+    Ok(None)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn migration_fixture(home: &Path, pending: bool) -> Result<(String, PathBuf)> {
+    storage::private_dir(&directory(home))?;
+    let id = Uuid::new_v4().to_string();
+    let entry = entry_id(home, &id);
+    Binding {
+        request_id: id.clone(),
+        generation: "fixture".into(),
+        config_id: domain(home),
+        provider_id: "fixture".into(),
+        endpoint_digest: String::new(),
+        source_id: None,
+        reference: reference(&id)?,
+        slot_revision: 1,
+        entry_id: Some(entry.clone()),
+        previous_revision: storage::digest(b"before"),
+        config_revision: storage::digest(b"after"),
+        state: if pending {
+            State::Prepared
+        } else {
+            State::Completed
+        },
+    }
+    .save(home)?;
+    Ok((entry, path(home, &id)?))
 }
 
 pub(crate) fn revoke_for_reset(home: &Path, id: &str, entry: &str) -> Result<()> {

@@ -239,18 +239,24 @@ impl WorkbenchOwner {
     }
     /// 尚未物化的迁移槽也持有密文；全库恢复必须核对这些引用。
     pub(crate) fn reset_seeds(&self) -> Result<Vec<vault::Receipt>> {
-        let mut seeds = Vec::new();
-        for record in self.records()? {
-            for receipt in record.vault_receipts {
-                // 旧导入写者已移除。全库重置只归档未决条目，不把回执提升为已完成。
-                ensure!(
-                    matches!(receipt.state.as_str(), "completed" | "acceptedPending"),
-                    error("operationPending", "unrecognized credential import state")
-                );
-                seeds.push(receipt);
-            }
-        }
-        Ok(seeds)
+        self.inventory_seeds()?.collect()
+    }
+    pub(crate) fn inventory_seeds(&self) -> Result<impl Iterator<Item = Result<vault::Receipt>>> {
+        Ok(self.scan_records()?.flat_map(|record| match record {
+            Ok(record) => record
+                .vault_receipts
+                .into_iter()
+                .map(|receipt| {
+                    // 旧导入写者已移除。全库重置只归档未决条目，不把回执提升为已完成。
+                    ensure!(
+                        matches!(receipt.state.as_str(), "completed" | "acceptedPending"),
+                        error("operationPending", "unrecognized credential import state")
+                    );
+                    Ok(receipt)
+                })
+                .collect::<Vec<_>>(),
+            Err(cause) => vec![Err(cause)],
+        }))
     }
     pub fn vault_seed(&self, slot: &vault::Slot) -> Result<Option<vault::Receipt>> {
         let source = slot.source_id()?;

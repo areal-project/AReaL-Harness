@@ -127,6 +127,10 @@ impl Vault {
         let mut db = self.credential_db()?;
         let tx = db.transaction()?;
         insert(&tx, entry, slot, kind, value)?;
+        tx.execute(
+            "UPDATE credential_migrations SET status='discarded' WHERE slot_id=? AND status='pending'",
+            [slot],
+        )?;
         tx.commit()?;
         Ok(())
     }

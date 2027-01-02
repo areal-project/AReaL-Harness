@@ -1062,8 +1062,6 @@ async fn run_local_mode_inner(
         }
     }
     host.subscriptions.restoring.set(true);
-    let restoring_subscriptions = host.restore_subscriptions();
-    tokio::pin!(restoring_subscriptions);
     let mut restoring = true;
     lifecycle_v2::isolate_endpoint(&host)?;
     let mut loopback = loopback::bind(
@@ -1088,9 +1086,8 @@ async fn run_local_mode_inner(
         &lock,
         &host.token,
     )?)?;
-    host.registry
-        .vault
-        .start_credential_migration(&host.registry);
+    let restoring_subscriptions = host.restore_after_credential_migration();
+    tokio::pin!(restoring_subscriptions);
     host.stop_admission.published.set(true);
     host.settle_update_start(transition.as_ref())?;
     if controlled {
@@ -2242,6 +2239,21 @@ impl Host {
         self.schedules.suppress(project, suppressed)?;
         record.evidence["schedulingIntentPending"] = json!(false);
         self.write_operation(id, &record)
+    }
+    fn restore_after_credential_migration(&self) -> impl Future<Output = Result<()>> + '_ {
+        // Capture the old IDs before admission. Only poll storage I/O in the published Host loop.
+        let migration = self
+            .registry
+            .vault
+            .start_credential_migration(&self.registry);
+        async move {
+            if let Some(migration) = migration {
+                migration.await;
+                self.gateway.workbench.providers.credentials_migrated();
+                self.changed();
+            }
+            self.restore_subscriptions().await
+        }
     }
     fn changed(&self) {
         self.changes.send_modify(|sequence| *sequence += 1);

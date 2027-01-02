@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use areal_local_service::storage;
 use serde_json::{Value, json};
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::BTreeMap,
     rc::Rc,
     time::{Duration, Instant},
@@ -14,7 +14,7 @@ use std::{
 pub(super) struct Providers {
     checked: RefCell<Option<Checked>>,
     revision: RefCell<Option<CatalogRevision>>,
-    checking: Cell<bool>,
+    checking: RefCell<Option<String>>,
     pending_recheck: RefCell<Option<String>>,
     writing: tokio::sync::Mutex<()>,
 }
@@ -635,8 +635,17 @@ impl Providers {
         });
         Ok(revision)
     }
+    pub(super) fn credentials_migrated(&self) {
+        self.checked.borrow_mut().take();
+        // A check that started before migration must not publish stale storage errors.
+        if let Some(source) = self.checking.borrow().as_ref() {
+            self.pending_recheck
+                .borrow_mut()
+                .get_or_insert_with(|| source.clone());
+        }
+    }
     pub(super) fn recheck(self: &Rc<Self>, host: &Rc<Host>, source: &str) -> Result<Value> {
-        if self.checking.get() {
+        if self.checking.borrow().is_some() {
             *self.pending_recheck.borrow_mut() = Some(source.to_owned());
         }
         host.registry.vault.invalidate_provider_reads();
@@ -730,7 +739,8 @@ impl Providers {
         let refresh =
             proof_current.is_none_or(|checked| checked.at.elapsed() >= Duration::from_secs(30));
         drop(checked);
-        if refresh && !self.checking.replace(true) {
+        if refresh && self.checking.borrow().is_none() {
+            *self.checking.borrow_mut() = Some(source.to_owned());
             let this = self.clone();
             let host = host.clone();
             let source = source.to_owned();
@@ -740,7 +750,7 @@ impl Providers {
                     check(&host, &source, &targets, stamp.clone()),
                 )
                 .await;
-                this.checking.set(false);
+                this.checking.borrow_mut().take();
                 let pending = this.pending_recheck.borrow_mut().take();
                 if let Some(source) = pending {
                     // 旧批次可能在点击后回填 Vault 缓存，新一轮须重新读取凭据。
@@ -948,4 +958,43 @@ fn provider_revision_publishes_same_proof_when_it_becomes_current() {
         unknown, applied,
         "restoring the same proof must notify clients after an unknown projection"
     );
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[tokio::test]
+async fn first_boot_migration_restores_chatgpt_and_invalidates_provider_checks() -> Result<()> {
+    tokio::task::LocalSet::new()
+        .run_until(Box::pin(async {
+            let root = tempfile::tempdir()?;
+            let mut host = super::schedules::tests::fixture(root.path());
+            let source = host.identity.host_id.clone();
+            storage::write(&host.home.join("host/identity.json"), &source)?;
+            Rc::get_mut(&mut host.registry)
+                .unwrap()
+                .vault
+                .seed_legacy_subscription(&source)?;
+            let restore = host.restore_after_credential_migration();
+            assert_eq!(host.registry.vault.backend_read_count(), 0);
+            let providers = &host.gateway.workbench.providers;
+            *providers.checked.borrow_mut() = Some(Checked {
+                stamp: Value::Null,
+                execution: Value::Null,
+                project_executions: BTreeMap::new(),
+                snapshot: Value::Null,
+                errors: json!({"openai":"storageAuthorizationRequired"}),
+                proofs: BTreeMap::new(),
+                at: Instant::now(),
+            });
+            *providers.checking.borrow_mut() = Some(source.clone());
+            let changes = host.changes.subscribe();
+            restore.await?;
+            assert!(changes.has_changed()?);
+            assert!(providers.checked.borrow().is_none());
+            assert_eq!(providers.pending_recheck.borrow().as_ref(), Some(&source));
+            assert!(host.subscriptions.sources.borrow().contains_key(&source));
+            assert_eq!(host.registry.vault.backend_read_count(), 1);
+            host.close_subscriptions().await;
+            Ok(())
+        }))
+        .await
 }
