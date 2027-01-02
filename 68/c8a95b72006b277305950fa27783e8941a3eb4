@@ -1,0 +1,27 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_07e6f242cdfd6a::t_91f04f8fdb787c 5,50,130,167,169,184-185,2457-2465,2514,2684-2700,3327,3342-3356,3360-3391,3393-3395,3397-3415,3571
+  s_07e6f242cdfd6a::t_2971a9fd56fcae 3416-3418
+clients/nsh/app-shell/nativeSettings.ts
+  s_07e6f242cdfd6a::t_91f04f8fdb787c 78-107
+clients/nsh/app-shell/OverlayLayer.tsx
+  s_07e6f242cdfd6a::t_91f04f8fdb787c 1-244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "68c8a95b72006b277305950fa27783e8941a3eb4",
+  "prompts": {},
+  "sessions": {
+    "s_07e6f242cdfd6a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d718-32e9-7271-aa59-c61fee001217",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_91f04f8fdb787c": 1
+  }
+}
