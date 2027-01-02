@@ -82,6 +82,85 @@ finally:
         env.update(extra)
         return env
 
+    def _cleanup_proc(
+        self,
+        proc: subprocess.Popen[str] | subprocess.Popen[bytes],
+        *,
+        grace_s: float = 3.0,
+    ) -> None:
+        """Gracefully terminate a test subprocess via SIGTERM first so local-cargo.py can
+        forward SIGTERM to its child PGID, falling back to PGID/process SIGKILL only if alive.
+        """
+        if proc.poll() is None:
+            pgid: int | None = None
+            if os.name == "posix":
+                try:
+                    candidate_pgid = os.getpgid(proc.pid)
+                    if candidate_pgid == proc.pid and candidate_pgid != os.getpgrp():
+                        pgid = candidate_pgid
+                except OSError:
+                    pgid = None
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=grace_s)
+            except subprocess.TimeoutExpired:
+                if os.name == "posix":
+                    lock_path = Path(self.lock_prefix)
+                    for meta_path in lock_path.parent.glob(f"{lock_path.name}.*.meta.json"):
+                        try:
+                            record = json.loads(meta_path.read_text(encoding="utf-8"))
+                        except (OSError, ValueError):
+                            continue
+                        child_pgid = record.get("child_pgid")
+                        if (
+                            record.get("pid") == proc.pid
+                            and isinstance(child_pgid, int)
+                            and child_pgid > 0
+                            and child_pgid != os.getpgrp()
+                        ):
+                            try:
+                                os.killpg(child_pgid, signal.SIGKILL)
+                            except OSError:
+                                pass
+                if pgid is not None:
+                    try:
+                        os.killpg(pgid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                try:
+                    proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    pass
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+
+    def _cleanup_pid(self, pid: int) -> None:
+        if pid <= 0:
+            return
+        if os.name == "posix":
+            try:
+                pgid = os.getpgid(pid)
+                if pgid == pid and pgid != os.getpgrp():
+                    os.killpg(pgid, signal.SIGKILL)
+                    return
+            except OSError:
+                pass
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
     def _wait_for_active(self, expected: int, timeout_s: float = 5.0) -> None:
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
@@ -140,6 +219,8 @@ finally:
             for i in range(5)
         ]
         for proc in procs:
+            self.addCleanup(self._cleanup_proc, proc)
+        for proc in procs:
             _, stderr = proc.communicate(timeout=15)
             self.assertEqual(proc.returncode, 0, stderr)
 
@@ -159,7 +240,8 @@ finally:
             )
             for i in range(2)
         ]
-        self.addCleanup(lambda: [p.kill() for p in holders if p.poll() is None])
+        for proc in holders:
+            self.addCleanup(self._cleanup_proc, proc)
         self._wait_for_active(2)
 
         waiter_stderr_file = self.tmp / "sigkill-waiter.stderr"
@@ -171,11 +253,13 @@ finally:
                 stderr=waiter_err_fh,
                 text=True,
             )
-        self.addCleanup(lambda: waiter.kill() if waiter.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, waiter)
         self._wait_for_file_contains(waiter_stderr_file, "waiting for build slot")
         self.assertIsNone(waiter.poll(), "3rd build must wait while both slots are held")
 
         # SIGKILL 杀死其中一个包装进程，内核必须立即回收 flock 槽位让等待者通过。
+        for marker in self.active_dir.glob("hold-0.*"):
+            self.addCleanup(self._cleanup_pid, int(marker.name.split(".", 1)[1]))
         os.kill(holders[0].pid, signal.SIGKILL)
         holders[0].wait(timeout=5)
 
@@ -194,7 +278,8 @@ finally:
             )
             for i in range(2)
         ]
-        self.addCleanup(lambda: [p.kill() for p in holders if p.poll() is None])
+        for proc in holders:
+            self.addCleanup(self._cleanup_proc, proc)
         self._wait_for_active(2)
 
         for label, extra in (
@@ -422,10 +507,14 @@ time.sleep(30)
         holder_script = _write_executable(
             self.tmp / "holder.py",
             f"""#!{sys.executable}
-import pathlib, time
+import os, pathlib, time
 pathlib.Path({str(ready_file)!r}).write_text("ready", encoding="utf-8")
 release = pathlib.Path({str(release_file)!r})
+release_parent = str(release.parent)
+deadline = time.monotonic() + 30.0
 while not release.exists():
+    if time.monotonic() >= deadline or not os.path.isdir(release_parent):
+        raise SystemExit(1)
     time.sleep(0.02)
 """,
         )
@@ -448,7 +537,7 @@ while not release.exists():
             stderr=subprocess.PIPE,
             text=True,
         )
-        self.addCleanup(lambda: holder.kill() if holder.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, holder)
         self._wait_for_file(ready_file)
 
         slot_path = Path(f"{self.lock_prefix}.0")
@@ -486,7 +575,7 @@ while not release.exists():
                 stderr=waiter_err_fh,
                 text=True,
             )
-        self.addCleanup(lambda: waiter.kill() if waiter.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, waiter)
         self._wait_for_file_contains(waiter_stderr_file, "waiting for build slot")
         self.assertIsNone(waiter.poll(), "waiter should block while single slot is held")
 
@@ -538,7 +627,7 @@ while not release.exists():
                     stderr=subprocess.PIPE,
                     text=True,
                 )
-                self.addCleanup(lambda p=wrapper: p.kill() if p.poll() is None else None)
+                self.addCleanup(self._cleanup_proc, wrapper)
                 child_pid, grandchild_pid = (
                     int(tok) for tok in self._wait_for_file(pids_file).split()
                 )
@@ -601,7 +690,7 @@ while not release.exists():
             stderr=subprocess.PIPE,
             text=True,
         )
-        self.addCleanup(lambda: wrapper.kill() if wrapper.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, wrapper)
         child_pid, grandchild_pid = (int(tok) for tok in self._wait_for_file(pids_file).split())
         self.addCleanup(
             lambda: (
@@ -678,7 +767,7 @@ with open({str(wrapper_stderr_file)!r}, "w", encoding="utf-8") as err_fh:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        self.addCleanup(lambda: launcher.kill() if launcher.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, launcher)
         wrapper_pid = int(self._wait_for_file(wrapper_pid_file))
         child_pid, grandchild_pid = (int(tok) for tok in self._wait_for_file(pids_file).split())
         self.addCleanup(
@@ -768,7 +857,7 @@ with open({str(wrapper_stderr_file)!r}, "w", encoding="utf-8") as err_fh:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
         )
-        self.addCleanup(lambda: wrapper_sig.kill() if wrapper_sig.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, wrapper_sig)
         child_pid, grandchild_pid = (int(tok) for tok in self._wait_for_file(pids_sig).split())
         self.addCleanup(
             lambda: [
@@ -804,7 +893,7 @@ with open({str(wrapper_stderr_file)!r}, "w", encoding="utf-8") as err_fh:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
         )
-        self.addCleanup(lambda: wrapper_to.kill() if wrapper_to.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, wrapper_to)
         to_child, to_grandchild = (int(tok) for tok in self._wait_for_file(pids_to).split())
         self.addCleanup(
             lambda: [
@@ -851,7 +940,7 @@ time.sleep(30)
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        self.addCleanup(lambda: launcher.kill() if launcher.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, launcher)
         orphan_wrapper_pid = int(self._wait_for_file(wrapper_pid_file))
         orphan_child, orphan_grandchild = (
             int(tok) for tok in self._wait_for_file(pids_orphan).split()
@@ -970,7 +1059,7 @@ time.sleep(30)
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        self.addCleanup(lambda: launcher.kill() if launcher.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, launcher)
         wrapper_pid = int(self._wait_for_file(eof_wrapper_pid_file))
         child_pid, gc_pid = (int(tok) for tok in self._wait_for_file(eof_pids_file).split())
         self.addCleanup(
@@ -1253,7 +1342,7 @@ time.sleep(30)
                     stderr=w_fd,
                 )
                 os.close(w_fd)
-                self.addCleanup(lambda p=wrapper: p.kill() if p.poll() is None else None)
+                self.addCleanup(self._cleanup_proc, wrapper)
                 child_pid, grandchild_pid = (
                     int(tok) for tok in self._wait_for_file(pids_file).split()
                 )
@@ -1355,15 +1444,7 @@ time.sleep(30)
                     text=True,
                 )
 
-                def _cleanup_proc(proc: subprocess.Popen[str]) -> None:
-                    if proc.poll() is None:
-                        proc.kill()
-                        proc.wait(timeout=5)
-                    for stream in (proc.stdout, proc.stderr):
-                        if stream is not None:
-                            stream.close()
-
-                self.addCleanup(_cleanup_proc, holder)
+                self.addCleanup(self._cleanup_proc, holder)
                 self._wait_for_file(ready_file, timeout_s=8.0)
 
                 slot_path = Path(f"{self.lock_prefix}.0")
@@ -1390,7 +1471,7 @@ time.sleep(30)
                         stderr=err_fh,
                         text=True,
                     )
-                self.addCleanup(_cleanup_proc, waiter)
+                self.addCleanup(self._cleanup_proc, waiter)
                 self._wait_for_file_contains(waiter_stderr_file, "waiting for build slot")
 
                 # 终止持有者以触发持有者 teardown stderr，验证持有者与等待者 stderr 均无泄漏。
@@ -1469,10 +1550,14 @@ time.sleep(30)
         holder_script = _write_executable(
             self.tmp / "stampede_holder.py",
             f"""#!{sys.executable}
-import pathlib, time
+import os, pathlib, time
 pathlib.Path({str(ready_file)!r}).write_text("ready", encoding="utf-8")
 release = pathlib.Path({str(release_file)!r})
+release_parent = str(release.parent)
+deadline = time.monotonic() + 30.0
 while not release.exists():
+    if time.monotonic() >= deadline or not os.path.isdir(release_parent):
+        raise SystemExit(1)
     time.sleep(0.02)
 """,
         )
@@ -1491,7 +1576,7 @@ while not release.exists():
             text=True,
             start_new_session=True,
         )
-        self.addCleanup(lambda: holder.kill() if holder.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, holder)
         self._wait_for_file(ready_file)
         holder_meta = json.loads(
             Path(f"{self.lock_prefix}.0.meta.json").read_text(encoding="utf-8")
@@ -1513,7 +1598,7 @@ while not release.exists():
                 text=True,
                 start_new_session=True,
             )
-        self.addCleanup(lambda: unauth.kill() if unauth.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, unauth)
         self._wait_for_file_contains(unauth_stderr, "ignoring unauthorized AREAL_BUILD_LOCK=0")
         self.assertIsNone(unauth.poll(), "unauthorized AREAL_BUILD_LOCK=0 must still wait for slot")
 
@@ -1536,7 +1621,7 @@ while not release.exists():
                 text=True,
                 start_new_session=True,
             )
-        self.addCleanup(lambda: spoof.kill() if spoof.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, spoof)
         self._wait_for_file_contains(spoof_stderr, "ignoring unverified re-entrant lock token")
         self.assertIsNone(spoof.poll(), "spoofed re-entrant token must still wait for slot")
 
@@ -1555,8 +1640,8 @@ while not release.exists():
         holder_script = _write_executable(
             self.tmp / "status_holder.py",
             f"""#!{sys.executable}
-import pathlib, time
-pathlib.Path({str(ready_file)!r}).write_text("ready", encoding="utf-8")
+import os, pathlib, time
+pathlib.Path({str(ready_file)!r}).write_text(str(os.getpid()), encoding="utf-8")
 time.sleep(30)
 """,
         )
@@ -1574,8 +1659,9 @@ time.sleep(30)
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        self.addCleanup(lambda: holder.kill() if holder.poll() is None else None)
-        self._wait_for_file(ready_file)
+        self.addCleanup(self._cleanup_proc, holder)
+        status_child_pid = int(self._wait_for_file(ready_file))
+        self.addCleanup(self._cleanup_pid, status_child_pid)
 
         # 活跃持有期间 --status --json 应报告 slot 0 held、slot 1 free。
         active_res = subprocess.run(
@@ -1751,10 +1837,14 @@ time.sleep(30)
         holder_script = _write_executable(
             self.tmp / "non_compiling_holder.py",
             f"""#!{sys.executable}
-import pathlib, time
+import os, pathlib, time
 pathlib.Path({str(ready_file)!r}).write_text("ready", encoding="utf-8")
 release = pathlib.Path({str(release_file)!r})
+release_parent = str(release.parent)
+deadline = time.monotonic() + 30.0
 while not release.exists():
+    if time.monotonic() >= deadline or not os.path.isdir(release_parent):
+        raise SystemExit(1)
     time.sleep(0.02)
 """,
         )
@@ -1771,7 +1861,7 @@ while not release.exists():
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        self.addCleanup(lambda: holder.kill() if holder.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, holder)
         self._wait_for_file(ready_file)
 
         # 所有槽位被占满时，非编译命令必须立即穿透不阻塞。
@@ -1827,7 +1917,7 @@ while not release.exists():
                     stderr=err_fh,
                     text=True,
                 )
-            self.addCleanup(lambda p=proc: p.kill() if p.poll() is None else None)
+            self.addCleanup(self._cleanup_proc, proc)
             waiters.append((args, proc, stderr_path))
 
         # 确认队头等待者确实阻塞在槽位上，且全部需持锁子命令尚未退出。
@@ -1958,6 +2048,8 @@ while not release.exists():
             for i in range(4)
         ]
         for proc in procs:
+            self.addCleanup(self._cleanup_proc, proc)
+        for proc in procs:
             _, stderr = proc.communicate(timeout=15)
             self.assertEqual(proc.returncode, 0, stderr)
 
@@ -2031,10 +2123,14 @@ print(f"INNER_ARGS={{' '.join(args)}} HELD={{os.environ.get('_AREAL_BUILD_LOCK_H
         holder_script = _write_executable(
             self.tmp / "shim_holder.py",
             f"""#!{sys.executable}
-import pathlib, time
+import os, pathlib, time
 pathlib.Path({str(ready_file)!r}).write_text("ready", encoding="utf-8")
 release = pathlib.Path({str(release_file)!r})
+release_parent = str(release.parent)
+deadline = time.monotonic() + 30.0
 while not release.exists():
+    if time.monotonic() >= deadline or not os.path.isdir(release_parent):
+        raise SystemExit(1)
     time.sleep(0.02)
 """,
         )
@@ -2051,7 +2147,7 @@ while not release.exists():
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        self.addCleanup(lambda: holder.kill() if holder.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, holder)
         self._wait_for_file(ready_file)
 
         shim_path = f"{shim_dir}:{self.bin_dir}:{Path(sys.executable).parent}:/usr/bin:/bin"
@@ -2371,9 +2467,14 @@ os.execv({sys.executable!r}, [{sys.executable!r}, *args])
         holder_script = _write_executable(
             self.tmp / "fifo_holder.py",
             f"""#!{sys.executable}
-import pathlib, time
+import os, pathlib, time
 pathlib.Path({str(holder_ready)!r}).write_text("1", encoding="utf-8")
-while not pathlib.Path({str(holder_release)!r}).exists():
+release = pathlib.Path({str(holder_release)!r})
+release_parent = str(release.parent)
+deadline = time.monotonic() + 30.0
+while not release.exists():
+    if time.monotonic() >= deadline or not os.path.isdir(release_parent):
+        raise SystemExit(1)
     time.sleep(0.02)
 """,
         )
@@ -2403,7 +2504,7 @@ time.sleep(0.06)
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        self.addCleanup(lambda: holder.kill() if holder.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, holder)
         self._wait_for_file(holder_ready)
 
         waiters: list[subprocess.Popen[str]] = []
@@ -2423,7 +2524,7 @@ time.sleep(0.06)
                 stderr=subprocess.PIPE,
                 text=True,
             )
-            self.addCleanup(lambda p=proc: p.kill() if p.poll() is None else None)
+            self.addCleanup(self._cleanup_proc, proc)
             waiters.append(proc)
             self._wait_for_ticket_count(tickets_dir, idx)
 
@@ -2471,10 +2572,11 @@ time.sleep(0.06)
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        self.addCleanup(lambda: holder2.kill() if holder2.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, holder2)
         self._wait_for_file(holder_ready)
 
         waiters2: list[subprocess.Popen[str]] = []
+        tickets_before: list[Path] = []
         for idx in range(1, 4):
             proc = subprocess.Popen(
                 [
@@ -2491,18 +2593,29 @@ time.sleep(0.06)
                 stderr=subprocess.PIPE,
                 text=True,
             )
-            self.addCleanup(lambda p=proc: p.kill() if p.poll() is None else None)
+            self.addCleanup(self._cleanup_proc, proc)
             waiters2.append(proc)
-            self._wait_for_ticket_count(tickets_dir, idx)
+            tickets_before = self._wait_for_ticket_count(tickets_dir, idx)
 
-        # SIGKILL head waiter K1; its ticket file remains on disk without flock.
+        self.assertEqual(len(tickets_before), 3)
+        k1_ticket, k2_ticket, k3_ticket = tickets_before
+        self.assertIn(f"-{waiters2[0].pid}-", k1_ticket.name)
+
+        # SIGKILL head waiter K1; K2's poll loop reaps K1's unlocked ticket while
+        # K2 and K3 remain queued behind holder2.
         os.kill(waiters2[0].pid, signal.SIGKILL)
-        waiters2[0].wait(timeout=5)
+        self.assertEqual(waiters2[0].wait(timeout=5), -signal.SIGKILL)
         if waiters2[0].stdout is not None:
             waiters2[0].stdout.close()
         if waiters2[0].stderr is not None:
             waiters2[0].stderr.close()
-        self.assertEqual(len(list(tickets_dir.glob("*.ticket"))), 3)
+
+        reap_deadline = time.monotonic() + 5.0
+        while k1_ticket.exists() and time.monotonic() < reap_deadline:
+            time.sleep(0.02)
+        self.assertFalse(k1_ticket.exists(), f"stale ticket {k1_ticket} was not reaped")
+        self.assertEqual(sorted(tickets_dir.glob("*.ticket")), [k2_ticket, k3_ticket])
+        self.assertEqual(mod._count_live_tickets(self.lock_prefix), 2)
 
         holder_release.write_text("go", encoding="utf-8")
         holder2.wait(timeout=5)
@@ -2783,11 +2896,19 @@ os.execv(sys.argv[1], sys.argv[1:])
             self.tmp / "fake_test_bin.py",
             f"""#!{sys.executable}
 import os, pathlib, subprocess, sys, time
+gc = None
 if os.environ.get("TEST_SPAWN_GRANDCHILD") == "1":
     gc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     pathlib.Path({str(grandchild_pid_file)!r}).write_text(str(gc.pid), encoding="utf-8")
 pathlib.Path({str(test_started)!r}).write_text("1", encoding="utf-8")
-while not pathlib.Path({str(test_release)!r}).exists():
+release = pathlib.Path({str(test_release)!r})
+release_parent = str(release.parent)
+deadline = time.monotonic() + 30.0
+while not release.exists():
+    if time.monotonic() >= deadline or not os.path.isdir(release_parent):
+        if gc is not None and gc.poll() is None:
+            gc.kill()
+        raise SystemExit(1)
     time.sleep(0.02)
 """,
         )
@@ -2805,7 +2926,12 @@ if args[:1] == ["test"]:
     pathlib.Path({str(compile_started)!r}).write_text(
         os.environ.get("AREAL_BUILD_LOCK_RELEASE_FILE", ""), encoding="utf-8"
     )
-    while not pathlib.Path({str(compile_done)!r}).exists():
+    release = pathlib.Path({str(compile_done)!r})
+    release_parent = str(release.parent)
+    deadline = time.monotonic() + 30.0
+    while not release.exists():
+        if time.monotonic() >= deadline or not os.path.isdir(release_parent):
+            raise SystemExit(1)
         time.sleep(0.02)
     if "--no-run" in args or "--doc" in args:
         raise SystemExit(0)
@@ -2837,7 +2963,7 @@ raise SystemExit(0)
             stderr=subprocess.PIPE,
             text=True,
         )
-        self.addCleanup(lambda: test_proc.kill() if test_proc.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, test_proc)
         self._wait_for_file(compile_started)
         release_file_path = Path(compile_started.read_text(encoding="utf-8").strip())
         self.assertTrue(release_file_path.parent.is_dir())
@@ -2850,7 +2976,7 @@ raise SystemExit(0)
             stderr=subprocess.PIPE,
             text=True,
         )
-        self.addCleanup(lambda: check_proc.kill() if check_proc.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, check_proc)
         time.sleep(0.2)
         self.assertIsNone(check_proc.poll(), "cargo check must wait while cargo test is compiling")
         self.assertFalse(check_entered.exists())
@@ -2900,7 +3026,7 @@ raise SystemExit(0)
             stderr=subprocess.PIPE,
             text=True,
         )
-        self.addCleanup(lambda: hung_test.kill() if hung_test.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, hung_test)
         self._wait_for_file(test_started)
         self._wait_for_file(grandchild_pid_file)
         gc_pid = int(grandchild_pid_file.read_text(encoding="utf-8").strip())
@@ -2940,7 +3066,7 @@ raise SystemExit(0)
             stderr=subprocess.PIPE,
             text=True,
         )
-        self.addCleanup(lambda: sig_test.kill() if sig_test.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, sig_test)
         self._wait_for_file(test_started)
         self._wait_for_file(grandchild_pid_file)
         sig_gc_pid = int(grandchild_pid_file.read_text(encoding="utf-8").strip())
@@ -3043,7 +3169,7 @@ raise SystemExit(0)
         )
         traced_driver = self.tmp / "p1_1_traced_waiter.py"
         traced_driver.write_text(
-            f"""import importlib.util, linecache, pathlib, sys, time
+            f"""import importlib.util, linecache, os, pathlib, sys, time
 
 spec = importlib.util.spec_from_file_location("local_cargo_traced", {str(LOCAL_CARGO)!r})
 mod = importlib.util.module_from_spec(spec)
@@ -3051,6 +3177,7 @@ spec.loader.exec_module(mod)
 
 paused = pathlib.Path({str(paused_marker)!r})
 resume = pathlib.Path({str(resume_marker)!r})
+resume_parent = str(resume.parent)
 did_pause = False
 
 def tracer(frame, event, arg):
@@ -3064,7 +3191,10 @@ def tracer(frame, event, arg):
         if "fcntl.flock(ticket_fd" in src:
             did_pause = True
             paused.write_text(str(frame.f_lineno), encoding="utf-8")
+            deadline = time.monotonic() + 30.0
             while not resume.exists():
+                if time.monotonic() >= deadline or not os.path.isdir(resume_parent):
+                    raise SystemExit(1)
                 time.sleep(0.01)
     return tracer
 
@@ -3091,7 +3221,7 @@ raise SystemExit(rc)
             stderr=subprocess.PIPE,
             text=True,
         )
-        self.addCleanup(lambda: waiter.kill() if waiter.poll() is None else None)
+        self.addCleanup(self._cleanup_proc, waiter)
         self._wait_for_file(paused_marker, timeout_s=5.0)
 
         # 票据已创建但尚未 flock/rename：目录内只有扫描器忽略的临时文件，--status 不可见也不抢锁。
