@@ -219,6 +219,32 @@ test("an accepted creation follow-up cannot clear a matching thread draft revisi
   expect(counts(app).sends).toBe(1);
 });
 
+for (const mode of ["collision", "lost-bridge"]) {
+  test("a pending bridge receipt holds dispatch but keeps accepting later revisions on " + mode, async () => {
+    const app = await probe(mode);
+    await startOne(app);
+    await queueTwo(app);
+    await app.press("id:release");
+    await app.waitFor("id:composer.input");
+    await app.press("id:release");
+    await app.waitFor("id:composer.unknownAlert");
+    for (const text of ["3", "4", "5"]) {
+      await app.type("id:composer.input", text);
+      expect(app.enabled("id:composer.send")).toBe(true);
+      await app.keyboard.press("enter");
+      expect(app.value("id:composer.input") ?? "").toBe("");
+    }
+    expect(app.count("id:composer.local.waiting")).toBe(3);
+    expect(counts(app).sends).toBe(1);
+    await app.type("id:composer.input", "not submitted");
+    await app.press("id:composer.checkReceipt");
+    if (mode === "lost-bridge") await app.press("id:release");
+    await app.waitUntil(() => counts(app).sends === 4);
+    expect(counts(app).checks).toBe(1);
+    expect(app.value("id:composer.input")).toBe("not submitted");
+  });
+}
+
 test("cold session.open cannot queue through pending model and permission edits", async () => {
   const app = await probe("cold");
   await startOne(app);

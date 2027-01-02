@@ -926,8 +926,8 @@ export function ChatFeature(props: ChatFeatureProps) {
   let checkedTurnCount = 0;
   let requestedSchedules = false;
   const syncSnapshot = (next: ReadingSnapshot) => {
-    if (next.freshness === "fresh" && next.threadId === props.threadId && !onlyReplyText(snapshot(), next))
-      recovery?.wake();
+    if (recovery && next.freshness === "fresh" && next.threadId === props.threadId && !onlyReplyText(snapshot(), next))
+      recovery.wake();
     if (props.loadScheduledTasks && next.threadId === props.threadId && next.freshness === "fresh") {
       if (next.generation !== scheduleGeneration) {
         scheduleGeneration = next.generation;
@@ -1907,20 +1907,23 @@ export function ChatFeature(props: ChatFeatureProps) {
     return !!tree && setupGate(tree) !== "ready";
   };
   const threadCapture = () => Boolean(composerReady() && outgoing && effectiveConfig() && !props.demo &&
-    shellHost?.authority?.() && stageAComposer?.submissions.key === threadScope &&
-    scopeKey(shellHost, props, props.threadId) === threadScope);
-  const available = () => {
+    stageAComposer?.submissions.key === threadScope &&
+    (shellHost?.authority?.() ? scopeKey(shellHost, props, props.threadId) === threadScope : snapshot().freshness === "stale"));
+  const available = (localCapture = false) => {
     const snap = snapshot(), state = cold(), config = effectiveConfig();
     if (threadScope && shellHost?.authority?.() && scopeKey(shellHost, props, props.threadId) !== threadScope) return false;
     if (worktreeBlocked() || deferredBusy() || snap.desktop?.archived || snap.writable === false ||
         (config && !isPlan(config) && (config.readOnly || config.profile?.readOnly || config.options?.readOnly))) return false;
+    // An interrupted connection can keep a previously writable editor. Dispatch still needs a fresh lease.
+    if (localCapture && snap.freshness === "stale" && snap.writable === true && dispatchBlocked())
+      return !outbox?.delta && !props.coldProject?.summary?.desktop?.archived;
     if (state?.readOnly || (state && !threadCapture() && shellHost?.authority?.() &&
         Submissions.busy(scopeKey(shellHost, props, props.threadId)))) return false;
     if (!composerReady() && outgoing?.opening) return openingCreation();
     return snap.canSend || state?.local === true;
   };
-  const inputBlocked = () => disposed || stoppingTurn() || !props.capabilities.canSend ||
-    !available() || sending() || picking() || configuring() || sidePending() || compactPending();
+  const inputBlocked = (localCapture = false) => disposed || stoppingTurn() || !props.capabilities.canSend ||
+    !available(localCapture) || sending() || picking() || configuring() || sidePending() || compactPending();
   const dispatchBlocked = () => !canDispatch(localRows(), Boolean(submissionPending()), snapshot().pendingUnknownCount);
   const sendBlocked = () => inputBlocked() || dispatchBlocked();
   const captureAllowed = () => {
@@ -1932,7 +1935,7 @@ export function ChatFeature(props: ChatFeatureProps) {
       composing: state.isComposing,
       invalidAttachment: !!missingAttachments(attachments()).length,
       archived: snapshot().desktop?.archived,
-      writable: !inputBlocked(),
+      writable: !inputBlocked(ordinary),
       permitted: props.capabilities.canSend,
       localOutbox: ordinary,
       dispatchReady: !dispatchBlocked(),
@@ -1940,7 +1943,7 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
 
   const drain = async () => {
-    if (!outgoing || !stageAComposer || sendBlocked() || !threadCapture()) return;
+    if (!outgoing || !stageAComposer || sendBlocked() || !threadCapture() || !shellHost?.authority?.()) return;
     outgoing.project(snapshot());
     const job = outgoing.take(runningTurn()?.id);
     if (!job) return;
@@ -2608,7 +2611,7 @@ export function ChatFeature(props: ChatFeatureProps) {
   props.onComposerObserver?.({
     async attachBrowserPick(png, browserCitation, current) {
       const actions = workflow.actions();
-      const live = () => !disposed && current() && !sendBlocked() && !composer.snapshot().isComposing && fileCount() < MAX_ATTACHMENTS;
+      const live = () => !disposed && current() && !inputBlocked(threadCapture()) && !composer.snapshot().isComposing && fileCount() < MAX_ATTACHMENTS;
       if (!actions || !live() || !png.startsWith("iVBOR") || png.length > 4*1024*1024) return false;
       const chunks: string[] = [];
       for (let i=0; i<png.length; i+=131072) chunks.push(png.slice(i,i+131072));
@@ -2621,7 +2624,7 @@ export function ChatFeature(props: ChatFeatureProps) {
       return !disposed && current();
     },
     attachBrowserElement: (url, browserCitation) => {
-      if (sendBlocked() || composer.snapshot().isComposing || !/^areal:\/\/blob\/[0-9a-f]{64}$/.test(url))
+      if (inputBlocked(threadCapture()) || composer.snapshot().isComposing || !/^areal:\/\/blob\/[0-9a-f]{64}$/.test(url))
         return false;
       if (fileCount() >= MAX_ATTACHMENTS) throw Error(tr("Select up to 16 files"));
       saveFiles([...attachments(), {
