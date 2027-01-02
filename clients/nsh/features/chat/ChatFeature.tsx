@@ -1923,7 +1923,8 @@ export function ChatFeature(props: ChatFeatureProps) {
     return snap.canSend || state?.local === true;
   };
   const inputBlocked = (localCapture = false) => disposed || stoppingTurn() || !props.capabilities.canSend ||
-    !available(localCapture) || sending() || picking() || configuring() || sidePending() || compactPending();
+    !available(localCapture) || sending() || picking() || configuring() ||
+    submissionPending()?.operation === "configure" || sidePending() || compactPending();
   const dispatchBlocked = () => !canDispatch(localRows(), Boolean(submissionPending()), snapshot().pendingUnknownCount);
   const sendBlocked = () => inputBlocked() || dispatchBlocked();
   const captureAllowed = () => {

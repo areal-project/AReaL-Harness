@@ -19,9 +19,11 @@ const mounted = signal(true);
 const log = signal<string[]>([]);
 const pushLog = (entry: string) => log.set([...log(), entry]);
 
+const rejectConfigureOnRead = host.params?.rejectConfigureOnRead === true;
 const activeFix = createActiveComposerFixture({
   threadId: "thread-ui-active",
-  planMode: true,
+  planMode: !rejectConfigureOnRead,
+  rejectConfigureOnRead,
   usageMode: "unavailable",
 });
 

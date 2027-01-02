@@ -277,6 +277,33 @@ test("Composer busy queue, draft-dependent Stop and Send, @ trigger, pasted-text
   await app.waitUntil(() => (app.value("id:composer.input") ?? "") === "");
 });
 
+test("unconfirmed Plan Mode keeps the draft and rejection never sends it with write access", async () => {
+  const app = await open("./ComposerUIProbe.tsx", {
+    platform: "macos", width: 1120, height: 860, host: { params: { rejectConfigureOnRead: true } },
+  });
+  await app.waitFor("id:composer.modeMenu");
+  await app.press("id:composer.modeMenu");
+  await app.press("id:composer.mode.planToggle");
+  await app.waitUntil(() => app.enabled("id:composer.submissionCheck"));
+  await app.type("id:composer.input", "Plan the migration");
+  const sendEnabled = app.enabled("id:composer.send");
+  await app.keyboard.press("enter");
+  const waiting = app.count("id:composer.local.waiting");
+  await app.press("id:composer.submissionCheck");
+  await app.waitUntil(() => app.count("id:composer.submissionLock") === 0);
+  expect(app.texts()).toContain("Rejected");
+  await app.press("id:probe.dumpCalls");
+  const calls = app.texts("id:probe.log").join("");
+  expect(calls).toContain("session.control:configure");
+  expect(calls).toContain("command.read");
+  expect(calls.includes("sendTurn")).toBe(false);
+  expect(calls.includes("session.send")).toBe(false);
+  expect(sendEnabled).toBe(false);
+  expect(waiting).toBe(0);
+  expect(app.value("id:composer.input")).toBe("Plan the migration");
+  expect(app.enabled("id:composer.send")).toBe(true);
+});
+
 for (const receipt of ["accepted", "rejected"]) {
   test("busy send automatically drains after original receipt is " + receipt, async () => {
     const app = await open("./ComposerUIProbe.tsx", {
