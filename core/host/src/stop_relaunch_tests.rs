@@ -271,7 +271,7 @@ async fn completed_stop_relaunch_rechecks_history_and_activation() -> Result<()>
 
 #[tokio::test(flavor = "current_thread")]
 async fn dead_host_stop_needs_no_access_to_former_project_directory() -> Result<()> {
-    use crate::server::{PendingIntent, Slot, schedules};
+    use crate::server::{Slot, schedules};
     use fs2::FileExt;
 
     let temp = tempfile::tempdir()?;
@@ -291,11 +291,13 @@ async fn dead_host_stop_needs_no_access_to_former_project_directory() -> Result<
     crate::server::lifecycle_v2::bootstrap(&home, &host.slots.borrow())?;
     let check = async |project: &str| -> Result<()> {
         let _gate = host.gate(project)?.write_owned().await;
-        let current = id();
-        host.reconcile_pending_blockers_locked(project, &current)
-            .await?;
-        host.check_pending(project, &current, PendingIntent::Activate)
-            .await
+        host.admission()?;
+        assert!(host.offline_project(project).is_some());
+        assert_eq!(
+            host.reconcile(original).await?,
+            Some(prior["receipt"].clone())
+        );
+        Ok(())
     };
     let (old, new) = &routes["first"];
     let lock = storage::open_private(&old.data_dir.join("service.lock"), false)?;
@@ -306,7 +308,6 @@ async fn dead_host_stop_needs_no_access_to_former_project_directory() -> Result<
     assert!(storage::available(&new.data_dir.join("service.lock"))?);
     drop(lock);
     fs::rename(&old.data_dir, home.join("archived"))?;
-    host.rebuild_recovery()?;
     check("first").await?;
     assert!(!old.data_dir.exists());
     assert_eq!(crate::records::read::<Value>(&path)?, prior);

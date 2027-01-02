@@ -676,9 +676,7 @@ pub(crate) fn prepare_stop_pointer(
             "stop.json",
             false,
         );
-        if managed {
-            return Err(cause);
-        }
+        return Err(cause);
     }
     Ok(())
 }
@@ -921,6 +919,12 @@ async fn run_local_mode_inner(
                 continue;
             }
         };
+        if !record.settled()
+            && let Some(id) = record.receipt["requestId"].as_str()
+            && path == wire::operation_path(&host.home, id)
+        {
+            host.recovery.remember(id);
+        }
         if host.schedules.store().is_err()
             && (record.evidence["schedulingIntentPending"] == true
                 || record.evidence["origin"] == "schedule")
@@ -2249,6 +2253,7 @@ impl Host {
                 suppressed,
                 &op,
             )?;
+            self.recovery.remember(id);
         } else {
             self.write_operation(id, &op)?;
         }

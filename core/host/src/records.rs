@@ -91,18 +91,6 @@ pub(crate) fn modified(path: &Path) -> Result<Option<i64>> {
     };
     Ok(db.query_row(sql, [kind, name], |r| r.get(0)).optional()?)
 }
-pub(crate) fn time(ns: i64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_nanos(ns.max(0) as u64)
-}
-pub(crate) fn revision(dir: &Path) -> Result<(i64, i64)> {
-    let (host, kind) = location(dir)?;
-    let db = crate::host_db::open(host)?;
-    Ok(db.query_row(
-        "SELECT count(*),coalesce(max(modified),0) FROM host_journal WHERE kind=?",
-        [kind],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?)
-}
 pub(crate) fn purge(path: &Path) -> Result<()> {
     let (db, kind, name) = key(path)?;
     db.execute(
