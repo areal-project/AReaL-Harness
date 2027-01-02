@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -202,6 +203,21 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("[nsh-types] standalone declaration check OK (.nsh/ absent)")
     if args.typecheck:
+        sync_tokens_script = root / "scripts/sync-nsh-tokens.mjs"
+        if (
+            args.project is None
+            and sync_tokens_script.is_file()
+            and os.environ.get("AREAL_SKIP_DUP_TOKEN_SYNC") != "1"
+        ):
+            node_bin = shutil.which("node")
+            if node_bin is None:
+                print("[nsh-typecheck] ERROR: node not found for sync-nsh-tokens", file=sys.stderr)
+                return 1
+            tokens_rc = subprocess.run(
+                [node_bin, str(sync_tokens_script), "--check"], cwd=root, check=False
+            ).returncode
+            if tokens_rc != 0:
+                return tokens_rc
         tsc = resolve_tsc(root, args.tsc)
         cfg = args.project or (nsh_dir / "tsconfig.typecheck.json")
         if tsc is None or not tsc.is_file():
@@ -236,17 +252,6 @@ def main(argv: list[str] | None = None) -> int:
             ).returncode
             if copy_rc != 0:
                 return copy_rc
-        sync_tokens_script = root / "scripts/sync-nsh-tokens.mjs"
-        if args.project is None and sync_tokens_script.is_file():
-            node_bin = shutil.which("node")
-            if node_bin is None:
-                print("[nsh-typecheck] ERROR: node not found for sync-nsh-tokens", file=sys.stderr)
-                return 1
-            tokens_rc = subprocess.run(
-                [node_bin, str(sync_tokens_script), "--check"], cwd=root, check=False
-            ).returncode
-            if tokens_rc != 0:
-                return tokens_rc
     return 0
 
 

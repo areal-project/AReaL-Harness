@@ -2,10 +2,12 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -170,24 +172,49 @@ class NshTypecheckRoutingTests(unittest.TestCase):
             shutil.copytree(
                 ROOT / "clients/nsh/types/generated", stage / "clients/nsh/types/generated"
             )
+            tsc_marker = stage / "tsc-invoked.marker"
+            copy_marker = stage / "copy-invoked.marker"
             fake_tsc = stage / "fake-tsc"
-            fake_tsc.write_text("#!/bin/sh\nexit 0\n")
+            fake_tsc.write_text(f'#!/bin/sh\necho ran > "{tsc_marker}"\nexit 0\n')
             fake_tsc.chmod(0o755)
-
-            self.assertEqual(
-                sync_nsh.main(["--typecheck", "--root", str(stage), "--tsc", str(fake_tsc)]),
-                0,
+            fake_copy = stage / "clients/nsh/scripts/check-ui-copy.mjs"
+            fake_copy.parent.mkdir(parents=True, exist_ok=True)
+            fake_copy.write_text(
+                'import { writeFileSync } from "node:fs";\n'
+                f'writeFileSync({json.dumps(str(copy_marker))}, "ran\\n");\n'
             )
+
+            with patch.dict(os.environ, {"AREAL_SKIP_DUP_TOKEN_SYNC": ""}):
+                self.assertEqual(
+                    sync_nsh.main(["--typecheck", "--root", str(stage), "--tsc", str(fake_tsc)]),
+                    0,
+                )
+            self.assertTrue(tsc_marker.is_file())
+            self.assertTrue(copy_marker.is_file())
+            tsc_marker.unlink()
+            copy_marker.unlink()
 
             theme = stage / "clients/nsh/theme.json"
             original = theme.read_text(encoding="utf-8")
             drifted = json.loads(original)
             drifted["cssVars"]["theme"]["shimmer-duration"] = "9999"
             theme.write_text(json.dumps(drifted, indent=2) + "\n", encoding="utf-8")
-            self.assertNotEqual(
-                sync_nsh.main(["--typecheck", "--root", str(stage), "--tsc", str(fake_tsc)]),
-                0,
-            )
+            with patch.dict(os.environ, {"AREAL_SKIP_DUP_TOKEN_SYNC": ""}):
+                self.assertNotEqual(
+                    sync_nsh.main(["--typecheck", "--root", str(stage), "--tsc", str(fake_tsc)]),
+                    0,
+                )
+            # Fail-fast: token drift must reject before spawning tsc or check-ui-copy.
+            self.assertFalse(tsc_marker.exists())
+            self.assertFalse(copy_marker.exists())
+
+            # Dedup env is respected only when explicitly set by check-changed after push-nsh-token-sync.
+            with patch.dict(os.environ, {"AREAL_SKIP_DUP_TOKEN_SYNC": "1"}):
+                self.assertEqual(
+                    sync_nsh.main(["--typecheck", "--root", str(stage), "--tsc", str(fake_tsc)]),
+                    0,
+                )
+            self.assertTrue(tsc_marker.is_file())
 
 
 if __name__ == "__main__":

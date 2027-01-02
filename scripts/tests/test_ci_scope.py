@@ -2,7 +2,11 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -1145,3 +1149,170 @@ class JourneySelection(unittest.TestCase):
         doc_selected = {item["id"] for item in checks.select_checks(doc_plan, "push", {})}
         self.assertNotIn("push-nsh-token-sync", doc_selected)
         self.assertFalse(checks.check_input("push-nsh-token-sync", "clients/nsh/README.md", None))
+
+    def test_nsh_token_sync_fail_fast_ordering_and_zero_duplicate_invocation(self):
+        checks_spec = importlib.util.spec_from_file_location(
+            "check_changed_nsh_tokens_order", ROOT / "scripts/check-changed.py"
+        )
+        checks = importlib.util.module_from_spec(checks_spec)
+        checks_spec.loader.exec_module(checks)
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+
+        # 1. clients/nsh lint must invoke sync-nsh-tokens --check FIRST before slower checks.
+        lint_script = json.loads((ROOT / "clients/nsh/package.json").read_text())["scripts"]["lint"]
+        token_pos = lint_script.index("sync-nsh-tokens.mjs --check")
+        for slower in (
+            "oxlint-plugin-nsh/rules.test.mjs",
+            "verification/style.mjs",
+            "scripts/check-ui-copy.mjs",
+        ):
+            self.assertLess(token_pos, lint_script.index(slower), slower)
+
+        # 2. --phase push must schedule push-nsh-token-sync FIRST before script-unit/typecheck/lint.
+        for changed in (
+            ["clients/nsh/theme.json"],
+            ["clients/nsh/ui-kit/tokens.ts"],
+            ["scripts/check-changed.py", "clients/nsh/ui-kit/tokens.ts"],
+        ):
+            plan = scope.build_plan(changed, {"baseRevision": "base"}, manifest, trusted_pr=True)
+            checks.prepare_push(ROOT, plan)
+            selected_list = checks.select_checks(plan, "push", {})
+            self.assertEqual(selected_list[0]["id"], "push-nsh-token-sync", changed)
+
+        tokens_plan = scope.build_plan(
+            ["clients/nsh/ui-kit/tokens.ts"],
+            {"baseRevision": "base", "sourceRevision": "head", "inputHash": "h"},
+            manifest,
+            trusted_pr=True,
+        )
+        checks.prepare_push(ROOT, tokens_plan)
+        tokens_selected = checks.select_checks(tokens_plan, "push", {})
+        by_id = {item["id"]: item for item in tokens_selected}
+        self.assertEqual(tokens_selected[0]["id"], "push-nsh-token-sync")
+        self.assertEqual(by_id["push-nsh-typecheck"]["dependsOn"], ["push-nsh-token-sync"])
+        self.assertEqual(by_id["push-nsh-lint"]["dependsOn"], ["push-nsh-token-sync"])
+        self.assertEqual(by_id["push-nsh-typecheck"].get("env"), {"AREAL_SKIP_DUP_TOKEN_SYNC": "1"})
+        self.assertEqual(by_id["push-nsh-lint"].get("env"), {"AREAL_SKIP_DUP_TOKEN_SYNC": "1"})
+
+        # Non-token NSH .ts edits still run token sync once via push-nsh-typecheck and skip duplicate in lint.
+        app_plan = scope.build_plan(
+            ["clients/nsh/app-shell/AppShell.tsx"],
+            {"baseRevision": "base"},
+            manifest,
+            trusted_pr=True,
+        )
+        checks.prepare_push(ROOT, app_plan)
+        app_by_id = {item["id"]: item for item in checks.select_checks(app_plan, "push", {})}
+        self.assertNotIn("push-nsh-token-sync", app_by_id)
+        self.assertNotIn("env", app_by_id["push-nsh-typecheck"])
+        self.assertEqual(app_by_id["push-nsh-lint"].get("env"), {"AREAL_SKIP_DUP_TOKEN_SYNC": "1"})
+
+        # 3. End-to-end execution proves 1x token-sync on green, fail-fast on drift, and standalone lint fail-fast.
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "repo"
+            token_log = stage / "token-sync.log"
+            slow_log = stage / "slow.log"
+            drift_flag = stage / "drift.flag"
+
+            (stage / "scripts").mkdir(parents=True)
+            (stage / "clients/nsh/oxlint-plugin-nsh").mkdir(parents=True)
+            (stage / "clients/nsh/scripts").mkdir(parents=True)
+            (stage / "clients/nsh/verification").mkdir(parents=True)
+            (stage / "clients/nsh/node_modules/.bin").mkdir(parents=True)
+
+            shutil.copy2(ROOT / "scripts/sync-nsh-types.py", stage / "scripts/sync-nsh-types.py")
+            shutil.copy2(ROOT / "clients/nsh/package.json", stage / "clients/nsh/package.json")
+            shutil.copy2(
+                ROOT / "clients/nsh/tsconfig.typecheck.json",
+                stage / "clients/nsh/tsconfig.typecheck.json",
+            )
+            shutil.copytree(
+                ROOT / "clients/nsh/types/generated", stage / "clients/nsh/types/generated"
+            )
+
+            (stage / "scripts/sync-nsh-tokens.mjs").write_text(
+                'import { appendFileSync, existsSync } from "node:fs";\n'
+                f'appendFileSync({json.dumps(str(token_log))}, process.argv.slice(2).join(" ") + "\\n");\n'
+                f"if (existsSync({json.dumps(str(drift_flag))})) {{ process.exit(1); }}\n",
+                encoding="utf-8",
+            )
+            fake_tsc = stage / "clients/nsh/node_modules/.bin/tsc"
+            fake_tsc.write_text(f'#!/bin/sh\necho tsc >> "{slow_log}"\nexit 0\n')
+            fake_tsc.chmod(0o755)
+            for rel, label in (
+                ("clients/nsh/oxlint-plugin-nsh/rules.test.mjs", "rules-test"),
+                ("clients/nsh/scripts/check-ui-copy.test.mjs", "copy-test"),
+                ("clients/nsh/verification/style.mjs", "style"),
+                ("clients/nsh/scripts/check-ui-copy.mjs", "copy"),
+            ):
+                entry = json.dumps(label + "\n")
+                (stage / rel).write_text(
+                    'import { appendFileSync } from "node:fs";\n'
+                    f"appendFileSync({json.dumps(str(slow_log))}, {entry});\n",
+                    encoding="utf-8",
+                )
+
+            nsh_items = [
+                item
+                for item in tokens_selected
+                if item["id"] in {"push-nsh-token-sync", "push-nsh-typecheck", "push-nsh-lint"}
+            ]
+            self.assertEqual(
+                [item["id"] for item in nsh_items],
+                ["push-nsh-token-sync", "push-nsh-typecheck", "push-nsh-lint"],
+            )
+
+            # Even if caller ambient env sets AREAL_SKIP_DUP_TOKEN_SYNC=1, preflight clears it for push-nsh-token-sync.
+            with patch.dict(os.environ, {"AREAL_SKIP_DUP_TOKEN_SYNC": "1"}):
+                green = checks.preflight.run_plan(
+                    tokens_plan,
+                    stage,
+                    nsh_items,
+                    stage / "out-green",
+                    runner=checks.run_check,
+                    capability_probe=lambda *_: {"python3", "node-24.22.1"},
+                    input_probe=lambda: "h",
+                )
+            self.assertEqual(green["status"], "passed")
+            self.assertEqual([r["id"] for r in green["results"]], [i["id"] for i in nsh_items])
+            self.assertEqual(token_log.read_text(encoding="utf-8").splitlines(), ["--check"])
+            self.assertTrue(slow_log.is_file())
+
+            token_log.unlink()
+            slow_log.unlink()
+            drift_flag.write_text("drift\n", encoding="utf-8")
+
+            with patch.dict(os.environ, {"AREAL_SKIP_DUP_TOKEN_SYNC": "1"}):
+                red = checks.preflight.run_plan(
+                    tokens_plan,
+                    stage,
+                    nsh_items,
+                    stage / "out-red",
+                    runner=checks.run_check,
+                    capability_probe=lambda *_: {"python3", "node-24.22.1"},
+                    input_probe=lambda: "h",
+                )
+            self.assertEqual(red["status"], "failed")
+            red_by_id = {r["id"]: r for r in red["results"]}
+            self.assertEqual(red_by_id["push-nsh-token-sync"]["status"], "failed")
+            self.assertEqual(
+                red_by_id["push-nsh-typecheck"].get("blockedBy"), ["push-nsh-token-sync"]
+            )
+            self.assertEqual(red_by_id["push-nsh-lint"].get("blockedBy"), ["push-nsh-token-sync"])
+            self.assertEqual(token_log.read_text(encoding="utf-8").splitlines(), ["--check"])
+            self.assertFalse(slow_log.exists())
+
+            # Standalone npm --prefix clients/nsh run lint fails fast before slower checks on drift.
+            token_log.unlink()
+            clean_env = {k: v for k, v in os.environ.items() if k != "AREAL_SKIP_DUP_TOKEN_SYNC"}
+            lint_res = subprocess.run(
+                ["npm", "--prefix", "clients/nsh", "run", "lint"],
+                cwd=stage,
+                env=clean_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(lint_res.returncode, 0)
+            self.assertEqual(token_log.read_text(encoding="utf-8").splitlines(), ["--check"])
+            self.assertFalse(slow_log.exists())
