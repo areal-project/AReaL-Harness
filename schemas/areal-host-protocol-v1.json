@@ -26828,6 +26828,17 @@
         },
         "parameters": {
           "$ref": "#/$defs/WorkbenchProviderParameters"
+        },
+        "apiKeyHeader": {
+          "type": "string",
+          "enum": [
+            "api-key"
+          ]
+        },
+        "apiVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
         }
       },
       "required": [
@@ -26907,6 +26918,17 @@
               "additionalProperties": false
             }
           ]
+        },
+        "apiKeyHeader": {
+          "type": "string",
+          "enum": [
+            "api-key"
+          ]
+        },
+        "apiVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
         }
       },
       "required": [
@@ -27136,6 +27158,17 @@
         },
         "connection": {
           "$ref": "#/$defs/WorkbenchProviderConnection"
+        },
+        "apiKeyHeader": {
+          "type": "string",
+          "enum": [
+            "api-key"
+          ]
+        },
+        "apiVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
         }
       },
       "required": [
@@ -27247,6 +27280,35 @@
             ],
             "additionalProperties": false
           }
+        },
+        "apiKeyHeader": {
+          "type": "string",
+          "enum": [
+            "api-key"
+          ]
+        },
+        "apiVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "subtitle": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "iconId": {
+          "type": "string"
+        },
+        "getKeyUrl": {
+          "type": "string"
+        },
+        "keyless": {
+          "type": "boolean"
+        },
+        "supportsMultiInstance": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -27382,6 +27444,49 @@
         },
         "refreshing": {
           "type": "boolean"
+        },
+        "localSources": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "providerId": {
+                    "type": "string"
+                  },
+                  "envVar": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "providerId",
+                  "envVar"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "providerId": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "server",
+                      "codex-cli"
+                    ]
+                  }
+                },
+                "required": [
+                  "providerId",
+                  "source"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
         }
       },
       "required": [
@@ -27412,7 +27517,8 @@
         "operation": {
           "type": "string",
           "enum": [
-            "list"
+            "list",
+            "detectLocal"
           ]
         }
       },
@@ -27665,6 +27771,70 @@
             "expectedRevision"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sourceId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "operation": {
+              "type": "string",
+              "enum": [
+                "probe"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "modelId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "operation",
+            "id",
+            "modelId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sourceId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "operation": {
+              "type": "string",
+              "enum": [
+                "importLocalSource"
+              ]
+            },
+            "expectedRevision": {
+              "type": "string"
+            },
+            "localSource": {
+              "type": "string",
+              "enum": [
+                "codex-cli",
+                "OPENAI_API_KEY",
+                "DEEPSEEK_API_KEY",
+                "OPENROUTER_API_KEY",
+                "GEMINI_API_KEY",
+                "XAI_API_KEY",
+                "MOONSHOT_API_KEY",
+                "DASHSCOPE_API_KEY"
+              ]
+            }
+          },
+          "required": [
+            "operation",
+            "expectedRevision",
+            "localSource"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -27688,6 +27858,10 @@
                 "proxy",
                 "direct"
               ]
+            },
+            "latencyMs": {
+              "type": "integer",
+              "minimum": 0
             }
           },
           "required": [
@@ -64776,7 +64950,8 @@
         "operation": {
           "type": "string",
           "enum": [
-            "list"
+            "list",
+            "detectLocal"
           ]
         },
         "expectedGeneration": {
