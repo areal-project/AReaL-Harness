@@ -1316,3 +1316,79 @@ class JourneySelection(unittest.TestCase):
             self.assertNotEqual(lint_res.returncode, 0)
             self.assertEqual(token_log.read_text(encoding="utf-8").splitlines(), ["--check"])
             self.assertFalse(slow_log.exists())
+
+    def test_host_unknown_outcome_sources_push_guard_fast_deduped_and_scoped(self):
+        checks_spec = importlib.util.spec_from_file_location(
+            "check_changed_host_unknown_outcome", ROOT / "scripts/check-changed.py"
+        )
+        checks = importlib.util.module_from_spec(checks_spec)
+        checks_spec.loader.exec_module(checks)
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+
+        for path in (
+            "core/host/src/gateway/session.rs",
+            "core/app-server/src/lib.rs",
+            "clients/gui/scripts/unknown-outcome-sources.test.mjs",
+            "clients/gui/scripts/unknown-outcome-baseline.json",
+        ):
+            with self.subTest(host_unknown_path=path):
+                plan = scope.build_plan([path], {"baseRevision": "base"}, manifest, trusted_pr=True)
+                checks.prepare_push(ROOT, plan)
+                selected_list = checks.select_checks(plan, "push", {})
+                selected = {item["id"]: item for item in selected_list}
+                self.assertIn("push-host-unknown-outcome-sources", selected)
+                self.assertEqual(selected_list[0]["id"], "push-host-unknown-outcome-sources", path)
+                self.assertEqual(
+                    selected["push-host-unknown-outcome-sources"]["command"],
+                    ["node", "clients/gui/scripts/unknown-outcome-sources.test.mjs"],
+                )
+                self.assertTrue(checks.check_input("push-host-unknown-outcome-sources", path, None))
+                self.assertFalse(
+                    any(
+                        item["command"]
+                        and (
+                            item["command"][0] in {"cargo", "pnpm"}
+                            or item["command"] in (["make", "build"], ["make", "lint"])
+                            or "clients/nsh/scripts/smoke.sh" in item["command"]
+                        )
+                        for item in selected_list
+                    ),
+                    f"unexpected heavy command in --phase push for {path}: {selected_list}",
+                )
+
+        # Multiple matching files and repeated prepare_push must schedule the guard exactly once.
+        multi_plan = scope.build_plan(
+            [
+                "core/host/src/gateway/session.rs",
+                "core/host/src/loopback.rs",
+                "clients/gui/scripts/unknown-outcome-sources.test.mjs",
+            ],
+            {"baseRevision": "base"},
+            manifest,
+            trusted_pr=True,
+        )
+        checks.prepare_push(ROOT, multi_plan)
+        checks.prepare_push(ROOT, multi_plan)
+        multi_selected = checks.select_checks(multi_plan, "push", {})
+        self.assertEqual(
+            [item["id"] for item in multi_selected].count("push-host-unknown-outcome-sources"), 1
+        )
+        self.assertEqual(multi_selected[0]["id"], "push-host-unknown-outcome-sources")
+
+        # Unrelated files must not trigger push-host-unknown-outcome-sources.
+        for unrelated in (
+            "core/engine/src/lib.rs",
+            "core/host/Cargo.toml",
+            "docs/development/testing.md",
+            "clients/nsh/README.md",
+        ):
+            with self.subTest(unrelated=unrelated):
+                plan = scope.build_plan(
+                    [unrelated], {"baseRevision": "base"}, manifest, trusted_pr=True
+                )
+                checks.prepare_push(ROOT, plan)
+                selected_ids = {item["id"] for item in checks.select_checks(plan, "push", {})}
+                self.assertNotIn("push-host-unknown-outcome-sources", selected_ids)
+                self.assertFalse(
+                    checks.check_input("push-host-unknown-outcome-sources", unrelated, None)
+                )

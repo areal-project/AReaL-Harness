@@ -444,6 +444,13 @@ PUSH_NSH_TOKEN_SYNC_EXACT = frozenset(
         "clients/gui/scripts/sync-nsh-tokens.mjs",
     }
 )
+PUSH_HOST_UNKNOWN_OUTCOME_PREFIXES = ("core/host/src/", "core/app-server/src/")
+PUSH_HOST_UNKNOWN_OUTCOME_EXACT = frozenset(
+    {
+        "clients/gui/scripts/unknown-outcome-sources.test.mjs",
+        "clients/gui/scripts/unknown-outcome-baseline.json",
+    }
+)
 PUSH_STATIC_CHECK_IDS = frozenset(
     {
         "push-public-hygiene",
@@ -455,6 +462,7 @@ PUSH_STATIC_CHECK_IDS = frozenset(
         "push-nsh-typecheck",
         "push-nsh-lint",
         "push-nsh-token-sync",
+        "push-host-unknown-outcome-sources",
         "workflow",
         "architecture-boundary",
         "nsh-version",
@@ -666,6 +674,12 @@ def _is_nsh_token_sync_path(path):
     return path in PUSH_NSH_TOKEN_SYNC_EXACT or path.startswith(PUSH_NSH_TOKEN_SYNC_PREFIXES)
 
 
+def _is_host_unknown_outcome_path(path):
+    return path in PUSH_HOST_UNKNOWN_OUTCOME_EXACT or path.startswith(
+        PUSH_HOST_UNKNOWN_OUTCOME_PREFIXES
+    )
+
+
 def _push_script_unit_targets(root, paths, fallback):
     if fallback:
         return [], []
@@ -773,6 +787,14 @@ def add_push_tests(root, plan):
             "push-nsh-token-sync",
             ["node", "scripts/sync-nsh-tokens.mjs", "--check"],
             nsh_token_reasons or paths,
+            requires=("node-24.22.1",),
+        )
+    host_unknown_outcome_reasons = [path for path in paths if _is_host_unknown_outcome_path(path)]
+    if fallback or host_unknown_outcome_reasons:
+        append_local(
+            "push-host-unknown-outcome-sources",
+            ["node", "clients/gui/scripts/unknown-outcome-sources.test.mjs"],
+            host_unknown_outcome_reasons or paths,
             requires=("node-24.22.1",),
         )
     append_local("push-public-hygiene", _push_public_hygiene_command(paths, fallback), paths)
@@ -991,6 +1013,7 @@ def _push_item_selected(item, paths, fallback):
         "push-nsh-typecheck",
         "push-nsh-lint",
         "push-nsh-token-sync",
+        "push-host-unknown-outcome-sources",
         "gate-delta",
         "oracle-escalation",
     }:
@@ -1033,7 +1056,12 @@ def select_checks(plan, phase, failures):
         if expanded == names:
             items = [item for item in plan["items"] if item["id"] in names]
             if phase == "push":
-                items.sort(key=lambda item: item["id"] != "push-nsh-token-sync")
+                items.sort(
+                    key=lambda item: (
+                        item["id"] != "push-nsh-token-sync",
+                        item["id"] != "push-host-unknown-outcome-sources",
+                    )
+                )
             return items
         names = expanded
 
@@ -1263,6 +1291,8 @@ def check_input(name, path, crates):
         return path.startswith("clients/nsh/")
     if name == "push-nsh-token-sync":
         return _is_nsh_token_sync_path(path)
+    if name == "push-host-unknown-outcome-sources":
+        return _is_host_unknown_outcome_path(path)
     if name == "architecture-boundary":
         return (
             cargo
@@ -1756,11 +1786,12 @@ def main(argv=None):
     failures = failure_checks(plan, ROOT, args.failure_report)
     selected = select_checks(plan, args.phase, failures)
     if args.phase == "push":
-        # 保持依赖顺序，让 <0.2s 的 token 同步与快速合同先于较慢检查执行。
+        # 保持依赖顺序，让 <0.2s 的 token 同步、未知结果来源守卫与快速合同先于较慢检查执行。
         early = FAST_CONTRACTS | {"portable:desktop", "portable:ui"}
         selected.sort(
             key=lambda item: (
                 item["id"] != "push-nsh-token-sync",
+                item["id"] != "push-host-unknown-outcome-sources",
                 item["id"] != "desktop-ipc-freeze",
                 item["id"] not in early,
             )
