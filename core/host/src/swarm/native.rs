@@ -136,10 +136,17 @@ impl Bus {
         let s = c.inspect(host, thread).await?;
         let ro = t["readOnly"] == true || read_only(&s);
         // Core 只允许在两轮之间绑定。保留 observe 订阅，完成事件会从同一连接重新检查。
+        let key = (id.to_owned(), name.to_owned());
         if let Some(turn) = s["activeTurnId"].as_str() {
-            self.store.0.execute("UPDATE swarm_members SET state='working',active_turn_id=?,service_generation=NULL,blocked_reason=NULL,read_only=? WHERE swarm_id=? AND member_id=? AND state!='retired'",params![turn,ro,id,name])?;
+            let changed = self.store.0.execute("UPDATE swarm_members SET state='working',active_turn_id=?,service_generation=NULL,blocked_reason=NULL,read_only=? WHERE swarm_id=? AND member_id=? AND state!='retired'",params![turn,ro,id,name])?;
+            if changed == 1 {
+                self.observing_working
+                    .borrow_mut()
+                    .insert(key, project.to_owned());
+            }
             return self.member_changed(id, name);
         }
+        self.observing_working.borrow_mut().remove(&key);
         if ro && s["configuration"]["options"]["readOnly"] != true {
             c.configure(host, &s, true, &Value::Null).await?;
         }

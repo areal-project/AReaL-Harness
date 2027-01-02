@@ -149,12 +149,18 @@ async fn swarm_reconnect_observes_active_turn_then_reattaches_after_completion()
             let busy = next(&feed).await;
             assert_eq!(busy["state"], "working");
             assert_eq!(busy["target"]["bound"], false);
+            let receipt = crate::server::tests::stop_if_idle(&f.host).await;
+            assert_eq!(receipt["state"], "blocked", "{receipt}");
+            assert_eq!(receipt["message"], "Host has active Swarm work");
+            assert_eq!(receipt["projects"], json!([]));
+            f.host.admission().unwrap();
             notify(&current, "turn/completed");
             f.swarm_observe().await;
             f.swarm_attach(false).await;
             let rebound = next(&feed).await;
             assert_eq!(rebound["state"], "waiting");
             assert_eq!(rebound["target"]["bound"], true);
+            assert!(!f.host.swarm_blocks_host_stop().unwrap());
             let rejection = f
                 .swarm_callback(
                     &current,
@@ -172,6 +178,10 @@ async fn swarm_reconnect_observes_active_turn_then_reattaches_after_completion()
                     .await["success"],
                 true
             );
+            // connect_test_core 只模拟了写者，没有可供停机结算的 service.json。
+            f.host.slots.borrow_mut().get_mut("project").unwrap().writer = None;
+            let receipt = crate::server::tests::stop_if_idle(&f.host).await;
+            assert!(crate::server::completed_stop(&receipt), "{receipt}");
         })
         .await;
 }
