@@ -275,7 +275,14 @@ fn connection(provider: &Value, sources: &Value, definitions: &[Value]) -> Resul
         .iter()
         .find(|item| {
             item["kind"] == "api"
-                && item["baseUrl"] == base
+                && (if item["id"] == "azure-openai" {
+                    provider["apiKeyHeader"] == "api-key"
+                } else {
+                    item["baseUrl"] == base
+                        || item["regions"]
+                            .as_array()
+                            .is_some_and(|rows| rows.iter().any(|row| row["baseUrl"] == base))
+                })
                 && item["protocols"]
                     .as_array()
                     .is_some_and(|values| values.iter().any(|value| value == protocol))

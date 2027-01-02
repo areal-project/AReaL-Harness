@@ -3,7 +3,7 @@ import definitions from "./definitions.json" with { type: "json" };
 /** @param {string} id */
 const definition = (id) => definitions.find((item) => item.id === id);
 // Core 保存的连接不增加私有 schema 字段；服务定义与连接元信息只作为客户端投影。
-/** @param {{id:string,protocol:string,endpoint?:string,baseUrl?:string,apiKeyEnv?:string}} provider @param {Record<string,string>} [credentialSources] */
+/** @param {{id:string,protocol:string,endpoint?:string,baseUrl?:string,apiKeyEnv?:string,apiKeyHeader?:string}} provider @param {Record<string,string>} [credentialSources] */
 function connectionMetadata(provider, credentialSources = {}) {
   const protocol = provider.protocol === "chat-completions" ? "chatCompletions" : provider.protocol;
   const baseUrl =
@@ -11,7 +11,9 @@ function connectionMetadata(provider, credentialSources = {}) {
   const preset =
     definitions.find(
       (item) =>
-        item.kind === "api" && item.baseUrl === baseUrl && item.protocols.includes(protocol),
+        item.kind === "api" && item.protocols.includes(protocol) &&
+        (item.id === "azure-openai" ? provider.apiKeyHeader === "api-key" :
+          item.baseUrl === baseUrl || item.regions.some((region) => region.baseUrl === baseUrl)),
     ) ?? definition("custom-compatible");
   if (!preset) throw new Error("Missing custom-compatible provider definition");
   return {
