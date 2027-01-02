@@ -189,7 +189,7 @@ impl Engine {
         change: impl FnOnce(&mut areal_protocol::ToolExecution),
     ) -> rt::Result<()> {
         let mut state = cell.state.lock().await;
-        let mut candidate = state.thread.clone();
+        let mut candidate = state.tool_progress_candidate();
         let execution = candidate
             .turns
             .last_mut()
