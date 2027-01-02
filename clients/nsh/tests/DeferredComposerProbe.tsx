@@ -1,4 +1,4 @@
-import { mount, signal, View, Text } from "nsh";
+import { host as launch, mount, signal, View, Text } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "nsh-longbridge";
 import { ChatFeature, type ChatComposerHandle } from "../features/chat/ChatFeature";
@@ -10,6 +10,8 @@ import {
 } from "./visual/composerFixtures";
 import type { RemoteDeferredReceipt } from "../../client-ts/generated/host-protocol";
 
+const race = launch.params?.race;
+let resume: (() => void) | undefined;
 const disk = new Map<string, string>();
 const createStore = () =>
     createThreadPersistenceStore("probe", {
@@ -17,6 +19,12 @@ const createStore = () =>
             return disk.get(key) ?? null;
         },
         async setItem(key, value) {
+            const draft = JSON.parse(value);
+            if (!resume && ((race === "fail" && draft.deferredSends?.[0]?.message.text === "first") ||
+                (race === "reject" && command && !draft.deferredSends))) {
+                await new Promise<void>(resolve => { resume = resolve; record("saving"); });
+                if (race === "fail") throw Error("full");
+            }
             disk.set(key, value);
         },
     });
@@ -49,6 +57,9 @@ let connectionId = "original";
 let ownerThread = "A";
 let connected = true;
 let warm = false;
+const burst = launch.params?.burst;
+const stored = new Map<string, RemoteDeferredReceipt>();
+const submitted = signal<string[]>([]);
 const receipt = () => ({
     commandId: command,
     threadId: ownerThread,
@@ -57,7 +68,7 @@ const receipt = () => ({
     receiptSequence: 3,
 });
 function chat(id: string) {
-    const { host } = createActiveComposerFixture({ threadId: id });
+    const { host } = createActiveComposerFixture({ threadId: id, running: burst === "busy" || !!race });
     const open = host.openThread;
     const enabled = id !== "unnegotiated";
     const catalog = makeComposerCatalog({ fullAccessAvailable: true });
@@ -103,6 +114,15 @@ function chat(id: string) {
                   },
                   async send(project, request, params) {
                       ownerThread = params.threadId;
+                      if (burst) {
+                          const value: RemoteDeferredReceipt = {
+                              ...receipt(), commandId: request, storedAtMs: 100 + stored.size,
+                              preparationPhase: burst === "unknown" && !stored.size ? "unknown" : "stored",
+                          };
+                          stored.set(request, value);
+                          submitted.set([...submitted(), params.text]);
+                          return value;
+                      }
                       if (params.attachments?.length) record("name/" + ("name" in params.attachments[0]));
                       if (params.model) record("parameters/" + ("parameters" in params));
                       if (command) record("retry/" + connectionId + "/" + (command !== request));
@@ -123,6 +143,7 @@ function chat(id: string) {
                       return { ...receipt(), preparationPhase: "stored" };
                   },
                   async read(project, request) {
+                      if (burst) return stored.get(request)!;
                       record("read/" + project + "/" + (request === command));
                       return { ...receipt(), preparationPhase: "preparing" };
                   },
@@ -142,12 +163,26 @@ function chat(id: string) {
         record("live-send");
         return { outcome: "accepted" };
     };
-    host.composerSend = async () => {
+    if (race === "unknown") host.readFrozenReceipt = async (_project, commandId) =>
+        ({ commandId, admissionState: "notFound", submissionUnknown: false });
+    const live = host.composerSend!;
+    host.composerSend = async (...args) => {
+        if (race === "active" || race === "unknown") {
+            const text = args[2].text;
+            record("live/" + text);
+            const result = await live(...args);
+            if (text === "first") {
+                if (race === "unknown") throw Error("Transport closed");
+                await new Promise<void>(resolve => { resume = resolve; });
+            }
+            return result;
+        }
         record("quoted-send");
         throw Error("unexpected");
     };
     return (
         <ChatFeature
+            busyEnter={race === "steer" ? "steer" : "queue"}
             adapter={host}
             host={host}
             projectId={projectId}
@@ -203,6 +238,7 @@ mount(() => (
                         {id}
                     </Button>
                 ))}
+                {race ? <Button testID="resume" onPress={() => resume?.()}>Release</Button> : null}
                 <Button testID="drop" onPress={() => {
                     connected = false;
                     for (const fn of lost) fn();
@@ -226,7 +262,7 @@ mount(() => (
                             ...receipt(),
                             receiptSequence: 4,
                             preparationPhase: "accepted",
-                            turnId: "turn",
+                            ...(race === "lateCancel" ? { queueItemId: "q1", cancelRequested: true } : { turnId: "turn" }),
                         })
                     }
                 >
@@ -318,6 +354,7 @@ mount(() => (
                 </Button>
             </View>
             <Text class="text-foreground">{log().join(" ")}</Text>
+            {burst ? <Text testID="submitted">{() => submitted().join(",") + "/" + stored.size}</Text> : null}
             {() => chat(thread())}
         </View>
     </Window>

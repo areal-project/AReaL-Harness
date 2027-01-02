@@ -53,26 +53,33 @@ export function applyThreadDraftMutation(
   const prevPastedBlocks = Array.isArray(base?.pastedBlocks) ? [...base.pastedBlocks] : [];
   const nextRevision = prevRevision + 1;
 
+  const sends = base?.deferredSends ?? (base?.deferred ? [base.deferred] : []);
   const metadata = {
-    ...(base?.deferred && { deferred: base.deferred }),
+    ...(sends.length && { deferredSends: sends }),
     ...(base?.recalled && { recalled: base.recalled }),
   };
   const pending = { ...metadata, ...(base?.files?.length && { files: base.files }) };
   switch (mutation.kind) {
     case "defer":
-      if (base?.deferred || prevRevision !== mutation.pending.draftRevision || base?.files?.length)
+      if (prevRevision !== mutation.pending.draftRevision || base?.files?.length ||
+          sends.some(row => row.commandId === mutation.pending.commandId))
         throw Error("Draft changed");
-      return { ...metadata, text: "", revision: nextRevision, deferred: mutation.pending };
+      return { ...metadata, text: "", revision: nextRevision, deferredSends: [...sends, mutation.pending] };
     case "progress":
-      if (!base || base.deferred?.commandId !== mutation.pending.commandId)
+      if (!base || !sends.some(row => row.commandId === mutation.pending.commandId))
         throw Error("Command changed");
-      return { ...base, deferred: mutation.pending };
+      return { ...base, deferred: undefined, deferredSends: sends.map(row =>
+        row.commandId === mutation.pending.commandId ? mutation.pending : row) };
     case "settle": {
-      if (!base || base.deferred?.commandId !== mutation.commandId) throw Error("Command changed");
-      const { deferred, ...current } = base;
+      const deferred = sends.find(row => row.commandId === mutation.commandId);
+      if (!base || !deferred) throw Error("Command changed");
+      const { deferred: _legacy, deferredSends: _sends, ...draft } = base;
+      const remaining = sends.filter(row => row !== deferred);
+      const current = remaining.length ? { ...draft, deferredSends: remaining } : draft;
       if (mutation.accepted) return current;
       // 后续编辑有自己的修订。先保留原消息供用户取回，不能直接替换新稿。
       if (
+        (deferred.presentation && (mutation.edited || prevRevision !== deferred.draftRevision + 1)) ||
         current.text ||
         current.files?.length ||
         current.attachments?.length ||

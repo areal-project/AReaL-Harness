@@ -1,92 +1,76 @@
-import type {
-  RemoteDeferredReceipt,
-  RemoteSessionSendDeferredParams,
-} from "../../../../client-ts/generated/host-protocol";
+import type { RemoteDeferredReceipt, RemoteSessionSendDeferredParams } from "../../../../client-ts/generated/host-protocol";
+import {
+  deferredRow, nextReceiptDelay, reduceDeferred, type DeferredIdentity, type DeferredOutcome, type DeferredRow,
+} from "../../../../client-ts/src/composer-session/index.ts";
 import type { DeferredCommands } from "../types";
 
-export type DeferredIdentity = {
-  commandId: string;
-  projectId: string;
-  executionProjectId: string;
-  threadId: string;
-  connectionId: string;
-  storedAtMs?: number;
-  receiptSequence?: number;
-  cancelRequested?: boolean;
-};
+export type { DeferredIdentity };
 export type Preparation = {
   unknown: boolean;
   cancelling: boolean;
   storedAtMs?: number;
   receiptSequence: number;
   cancelRequested: boolean;
+  slow: boolean;
 };
-export type Outcome = { kind: "accepted"; turnId?: string } | { kind: "cancelled" } | { kind: "rejected"; code: string };
 
-// 命令只在新提交时写一次。推送、查询和取消共享同一个落盘时间与序号，重启只查原命令。
-export function trackDeferred(
+export function preparation(row: DeferredRow): Preparation {
+  const { storedAtMs, receiptSequence = -1, cancelRequested = false } = row.original;
+  return { unknown: row.phase === "unknown", slow: row.slow, storedAtMs, receiptSequence,
+    cancelRequested, cancelling: row.cancelling || cancelRequested };
+}
+
+// The only write is the initial submission. Every subsequent wake reads its original command.
+export function trackDeferred<T extends DeferredIdentity>(
   commands: DeferredCommands,
-  original: DeferredIdentity,
-  publish: (state: Preparation) => void,
-  settle: (result: Outcome) => void,
+  original: T,
+  publish: (state: Preparation, row: DeferredRow<T>) => void,
+  settle: (result: DeferredOutcome, row: DeferredRow<T>) => void,
   send?: RemoteSessionSendDeferredParams,
+  initial = deferredRow(original, 0, !send),
 ) {
   const { projectId, commandId, threadId, executionProjectId } = original;
   const target = { threadId, executionProjectId };
-  let sequence = original.receiptSequence ?? -1,
-    storedAtMs = original.storedAtMs;
-  let cancelRequested = !!original.cancelRequested,
-    cancelling = false,
-    unknown = !send;
-  let done = false,
-    reading = false,
-    readQueued = false,
-    delay = 350;
+  let row = initial;
+  let done = false, reading = false, readQueued = false, delay = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let warning: ReturnType<typeof setTimeout> | undefined;
   const unwatch = commands.watch(commandId, target, receive);
   function stop() {
     if (done) return;
     done = true;
     clearTimeout(timer);
+    clearTimeout(warning);
     unwatch();
-  }
-  function finish(outcome: Outcome) {
-    if (done) return;
-    stop();
-    settle(outcome);
   }
   function poll() {
     if (!done && !reading && timer === undefined) timer = setTimeout(() => void read(), delay);
   }
-  function pending(unconfirmed: boolean) {
+  function apply(event: Parameters<typeof reduceDeferred>[1]) {
     if (done) return;
-    unknown = unconfirmed;
-    publish({
-      unknown,
-      storedAtMs,
-      receiptSequence: sequence,
-      cancelling: cancelling || cancelRequested,
-      cancelRequested,
-    });
-    poll();
-  }
-  function receive(r: RemoteDeferredReceipt) {
-    if (done) return;
-    if (storedAtMs !== undefined && storedAtMs !== r.storedAtMs) return pending(true);
-    if (r.receiptSequence < sequence) return poll();
-    storedAtMs = r.storedAtMs;
-    sequence = r.receiptSequence;
-    cancelRequested ||= !!r.cancelRequested;
-    switch (r.preparationPhase) {
-      case "accepted":
-        return finish({ kind: "accepted", turnId: "turnId" in r ? r.turnId : undefined });
-      case "cancelled":
-        return finish({ kind: r.preparationPhase });
-      case "rejected":
-        return finish({ kind: "rejected", code: r.error.code });
-      default:
-        pending(r.preparationPhase === "unknown");
+    const previous = row;
+    row = reduceDeferred(row, event);
+    if (row.outcome) {
+      stop();
+      settle(row.outcome, row);
+      return;
     }
+    if (row.phase !== "unknown") {
+      clearTimeout(warning);
+      warning = undefined;
+    } else if (warning === undefined && !row.slow) {
+      warning = setTimeout(() => apply({ kind: "slow" }), 1001);
+      if (previous.phase !== "unknown") {
+        clearTimeout(timer);
+        timer = undefined;
+        delay = 0;
+      }
+    }
+    if (row !== previous) publish(preparation(row), row);
+    if (event.kind !== "send") poll();
+  }
+  function receive(receipt: RemoteDeferredReceipt) {
+    apply({ kind: "receipt", receipt });
   }
   async function read() {
     if (done) return;
@@ -100,22 +84,18 @@ export function trackDeferred(
     try {
       const r = await commands.read(projectId, commandId, target);
       if (done) return;
-      delay = Math.min(delay * 2, 3000);
       if ("admissionState" in r) {
-        if (
-          storedAtMs === undefined &&
-          r.admissionState === "notFound" &&
-          r.submissionUnknown === false &&
-          commands.connectionId !== original.connectionId
-        )
-          finish({ kind: "rejected", code: "LOCAL_NOT_SENT" });
-        else pending(true);
+        if (row.original.storedAtMs === undefined && r.commandId === commandId &&
+            r.admissionState === "notFound" && r.submissionUnknown === false &&
+            commands.connectionId !== original.connectionId)
+          apply({ kind: "rejected", code: "LOCAL_NOT_SENT" });
+        else apply({ kind: "uncertain" });
       } else receive(r);
     } catch {
-      delay = Math.min(delay * 2, 10000);
-      pending(true);
+      apply({ kind: "uncertain" });
     } finally {
       reading = false;
+      delay = nextReceiptDelay(delay);
       if (readQueued) {
         readQueued = false;
         void read();
@@ -123,49 +103,31 @@ export function trackDeferred(
     }
   }
   async function cancel() {
-    if (done || cancelling || cancelRequested || storedAtMs === undefined) return;
-    cancelling = true;
-    pending(unknown);
+    if (done || preparation(row).cancelling || row.original.storedAtMs === undefined) return;
+    apply({ kind: "cancel" });
     try {
       const r = await commands.cancel(projectId, commandId, target);
       if (done) return;
-      cancelling = false;
-      if (r.receiptSequence >= sequence) {
-        sequence = r.receiptSequence;
-        if (r.outcome === "cancelled") return finish({ kind: "cancelled" });
-        cancelRequested = true;
-        pending(r.outcome === "unknown");
-      } else pending(unknown);
+      apply({ kind: "cancelResult", sequence: r.receiptSequence, outcome: r.outcome });
       void read();
     } catch {
-      cancelling = false;
-      pending(true);
+      apply({ kind: "uncertain" });
     }
   }
   if (send) {
+    apply({ kind: "send" });
     void commands.send(projectId, commandId, send).then(receive, (error: unknown) => {
-      if (done || storedAtMs !== undefined) return;
-      const e = error as
-        { submissionUnknown?: boolean; code?: string; commandId?: string } | undefined;
-      if (
-        (e?.commandId === undefined || e.commandId === commandId) &&
-        (e?.submissionUnknown === false ||
-          (e?.submissionUnknown !== true &&
-            [
-              "LOCAL_NOT_SENT",
-              "TARGET_CHANGED",
-              "CORE_INCOMPATIBLE",
-              "EXPIRED",
-              "FORBIDDEN",
-              "CAPABILITY_UNAVAILABLE",
-              "INVALID_PARAMS",
-            ].includes(e?.code ?? "")))
-      )
-        finish({ kind: "rejected", code: e?.code ?? "LOCAL_NOT_SENT" });
-      else pending(true);
+      if (done || row.original.storedAtMs !== undefined) return;
+      const e = error as { submissionUnknown?: boolean; code?: string; commandId?: string } | undefined;
+      if ((e?.commandId === undefined || e.commandId === commandId) &&
+          (e?.submissionUnknown === false || (e?.submissionUnknown !== true &&
+            ["LOCAL_NOT_SENT", "TARGET_CHANGED", "CORE_INCOMPATIBLE", "EXPIRED", "FORBIDDEN",
+              "CAPABILITY_UNAVAILABLE", "INVALID_PARAMS"].includes(e?.code ?? ""))))
+        apply({ kind: "rejected", code: e?.code ?? "LOCAL_NOT_SENT" });
+      else apply({ kind: "uncertain" });
     });
   } else {
-    pending(true);
+    if (row.phase === "unknown") apply({ kind: "uncertain" });
     void read();
   }
   return { read, cancel, stop };
