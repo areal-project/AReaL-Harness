@@ -251,12 +251,19 @@ impl Demand {
     }
 
     fn summary(record: &Record) -> Option<bool> {
-        record.deferred_send_v1.iter().any(Row::pending).then(|| {
-            record
-                .deferred_send_v1
-                .iter()
-                .any(|row| matches!(row.phase, Phase::Dispatching))
-        })
+        // Unknown keeps its FIFO position, but neither it nor the tail
+        // waiting behind it needs a running Host until reconciliation.
+        let mut threads = std::collections::BTreeSet::new();
+        let mut ready = false;
+        for row in record.deferred_send_v1.iter().filter(|r| r.pending()) {
+            if matches!(row.phase, Phase::Dispatching) {
+                return Some(true);
+            }
+            if threads.insert(&row.key.thread_id) && !matches!(row.phase, Phase::Unknown) {
+                ready = true;
+            }
+        }
+        ready.then_some(false)
     }
     fn publish(&self, project: &str, demand: Option<bool>, routes: Vec<Route>) {
         if !routes.is_empty() {

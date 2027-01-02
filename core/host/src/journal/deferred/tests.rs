@@ -763,7 +763,7 @@ async fn deferred_private_original_survives_crash_and_atomic_write_failure() -> 
         unreachable!()
     };
     input.params.attachments = Some(serde_json::from_value(json!([
-        {"url":"areal://blob/keep-me","name":"original.txt","mimeType":"text/plain"}
+        {"type":"file","url":"areal://blob/keep-me","name":"original.txt","mimeType":"text/plain"}
     ]))?);
     let stored = journal.deferred(&k, Submit(input)).await?;
     let claim = journal.deferred(&k, Claim(stored.receipt_sequence)).await?;
