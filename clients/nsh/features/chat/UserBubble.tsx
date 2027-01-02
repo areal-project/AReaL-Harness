@@ -21,7 +21,7 @@ export function userBubbleStyle(scheme: "light" | "dark", matched = false) {
     backgroundColor: matched ? palette.accent : fill,
     borderWidth: tokens.border.standard,
     borderColor: matched ? palette.accent : palette.userBorder,
-    gap: 8,
+    gap: tokens.spacing.sm,
   } as const;
 }
 

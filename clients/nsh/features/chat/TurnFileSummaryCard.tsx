@@ -55,7 +55,7 @@ export function TurnFileSummaryCard(props: TurnFileSummaryCardProps) {
   });
 
   return (
-    <View testID={`turn.files.${props.turnId}`} style={{ width: "100%" }}>
+    <View testID={`turn.files.${props.turnId}`} class="w-full">
       {() => {
         const scheme = colorScheme();
         const palette = surfacePalette(scheme);
@@ -66,21 +66,11 @@ export function TurnFileSummaryCard(props: TurnFileSummaryCardProps) {
           return (
             <View
               testID={`turn.files.loading.${props.turnId}`}
-              style={{
-                borderRadius: tokens.radius.md,
-                borderWidth: 1,
-                borderColor: palette.border,
-                backgroundColor: palette.surface,
-                padding: tokens.spacing.sm,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: tokens.spacing.xs,
-              }}
+              class="rounded-(--radius-md) border border-border bg-surface p-2 flex-row items-center justify-between gap-1"
             >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <View class="flex-row items-center gap-1.5">
                 <Spinner size="xs" />
-                <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
+                <Text class="text-[12px] text-muted-foreground">
                   {props.filesEditedHint
                     ? tr("Loading {0} changed file{1}…", props.filesEditedHint, props.filesEditedHint === 1 ? "" : "s")
                     : tr("Loading changed files…")}
@@ -98,9 +88,9 @@ export function TurnFileSummaryCard(props: TurnFileSummaryCardProps) {
         if (state.kind === "error") {
           return (
             <View testID={`turn.files.error.${props.turnId}`} role="status"
-              style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              class="flex-row items-center gap-1.5">
               <Icon icon={FileDiff} size={14} class={iconClassFor(scheme, "muted")} />
-              <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
+              <Text class="text-[12px] text-muted-foreground">
                 {tr("Changed files")}
               </Text>
               <Button variant="ghost" size="xs" onPress={loadSummary}
@@ -130,7 +120,7 @@ export function TurnFileSummaryCard(props: TurnFileSummaryCardProps) {
                 gap: tokens.spacing.sm,
               }}
             >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+              <View class="flex-row items-center gap-1.5 flex-1">
                 <Icon icon={FileDiff} size={14} class={iconClassFor(scheme, "muted")} />
                 <Text style={{ flex: 1, fontSize: tokens.typography.meta, color: notice.text }}>
                   {statusText(summary.notice || "") || tr("File change summary is unavailable for this turn.")}
@@ -150,13 +140,7 @@ export function TurnFileSummaryCard(props: TurnFileSummaryCardProps) {
         return (
           <View
             testID={`turn.files.available.${props.turnId}`}
-            style={{
-              borderRadius: tokens.radius.md,
-              borderWidth: 1,
-              borderColor: palette.border,
-              backgroundColor: palette.surface,
-              overflow: "hidden",
-            }}
+            class="rounded-(--radius-md) border border-border bg-surface overflow-hidden"
           >
             {/* 顶部汇总头 */}
             <View
@@ -174,17 +158,17 @@ export function TurnFileSummaryCard(props: TurnFileSummaryCardProps) {
                 flexWrap: "wrap",
               }}
             >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+              <View class="flex-row items-center gap-1.5 flex-1">
                 <Icon icon={FileDiff} size={14} class={iconClassFor(scheme, "default")} />
-                <Text style={{ fontSize: tokens.typography.meta, fontWeight: "600", color: palette.text }}>
+                <Text class="text-[12px] font-semibold text-foreground">
                   {summary.files.length === 1
                     ? tr("1 file changed")
                     : tr("{0} files changed", summary.files.length)}
                 </Text>
-                <Text style={{ fontSize: tokens.typography.meta, fontWeight: "500", color: palette.successText }}>
+                <Text class="text-[12px] font-medium text-success">
                   {`+${totalAdditions}`}
                 </Text>
-                <Text style={{ fontSize: tokens.typography.meta, fontWeight: "500", color: palette.warningText }}>
+                <Text class="text-[12px] font-medium text-warning">
                   {`−${totalDeletions}`}
                 </Text>
                 {summary.partial ? <Badge variant="warning">{tr("Partial")}</Badge> : null}
@@ -228,8 +212,8 @@ export function TurnFileSummaryCard(props: TurnFileSummaryCardProps) {
 
             {/* 逐文件清单 + 可展开内联 DiffView */}
             {summary.files.length === 0 ? (
-              <View style={{ padding: tokens.spacing.sm }}>
-                <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
+              <View class="p-2">
+                <Text class="text-[12px] text-muted-foreground">
                   {tr("No changed files recorded for this turn.")}
                 </Text>
               </View>
@@ -246,18 +230,7 @@ export function TurnFileSummaryCard(props: TurnFileSummaryCardProps) {
                         borderColor: palette.border,
                       }}
                     >
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          paddingLeft: tokens.spacing.sm,
-                          paddingRight: tokens.spacing.xs,
-                          paddingTop: 6,
-                          paddingBottom: 6,
-                          gap: tokens.spacing.xs,
-                        }}
-                      >
+                      <View class="flex-row items-center justify-between pl-2 pr-1 py-1.5 gap-1">
                         {props.onOpenFile ? (
                           <BaseButton
                             testID={`turn.file.open.${props.turnId}.${idx}`}
@@ -271,40 +244,20 @@ export function TurnFileSummaryCard(props: TurnFileSummaryCardProps) {
                             </Text>
                           </BaseButton>
                         ) : (
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+                          <View class="flex-row items-center gap-1.5 flex-1">
                             <Icon icon={FileText} size={13} class={iconClassFor(scheme, "muted")} />
-                            <Text
-                              style={{
-                                flex: 1,
-                                fontSize: tokens.typography.meta,
-                                color: palette.text,
-                                numberOfLines: 1,
-                                textOverflow: "ellipsis",
-                              }}
-                            >
+                            <Text class="flex-1 text-[12px] text-foreground line-clamp-1 text-ellipsis">
                               {file.path}
                             </Text>
                           </View>
                         )}
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <View class="flex-row items-center gap-1.5">
                           {/* Host 协议仅确认 status="changed"，严格展示 changed，禁止推断新增或删除。 */}
                           <Badge variant="outline">{file.status}</Badge>
-                          <Text
-                            style={{
-                              fontSize: tokens.typography.micro,
-                              fontWeight: "500",
-                              color: palette.successText,
-                            }}
-                          >
+                          <Text class="text-[11px] font-medium text-success">
                             {`+${file.additions}`}
                           </Text>
-                          <Text
-                            style={{
-                              fontSize: tokens.typography.micro,
-                              fontWeight: "500",
-                              color: palette.warningText,
-                            }}
-                          >
+                          <Text class="text-[11px] font-medium text-warning">
                             {`−${file.deletions}`}
                           </Text>
                           {props.onOpenReview ? (
@@ -336,13 +289,7 @@ export function TurnFileSummaryCard(props: TurnFileSummaryCardProps) {
                       </View>
                       {expanded ? (
                         patch ? (
-                          <View
-                            style={{
-                              borderTopWidth: 1,
-                              borderColor: palette.border,
-                              backgroundColor: palette.bg,
-                            }}
-                          >
+                          <View class="border-t border-border bg-background">
                             <DiffView
                               testID={`turn.file.diff.${props.turnId}.${idx}`}
                               accessibilityLabel={tr("Diff for {0}", file.path)}
@@ -353,14 +300,8 @@ export function TurnFileSummaryCard(props: TurnFileSummaryCardProps) {
                             />
                           </View>
                         ) : (
-                          <View
-                            style={{
-                              borderTopWidth: 1,
-                              borderColor: palette.border,
-                              padding: tokens.spacing.sm,
-                            }}
-                          >
-                            <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                          <View class="border-t border-border p-2">
+                            <Text class="text-[11px] text-muted-foreground">
                               {tr("No text hunks available for this file.")}
                             </Text>
                           </View>

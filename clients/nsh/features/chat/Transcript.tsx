@@ -431,9 +431,9 @@ export function Transcript(props: {
     const palette = () => surfacePalette(colorScheme());
     return (
       <View style={{ width: "100%", backgroundColor: palette().codeBlockBg, borderRadius: tokens.radius.md }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 10, paddingRight: 10, paddingTop: 4 }}>
+        <View class="flex-row items-center gap-1.5 px-2.5 pt-1">
           <Icon icon={CodeXml} size={14} class={iconClassFor(colorScheme(), "muted")} />
-          <Text style={{ flex: 1, fontSize: tokens.typography.meta, color: palette().muted, numberOfLines: 1 }}>
+          <Text class="flex-1 text-[12px] text-muted-foreground line-clamp-1">
             {block.language || tr("Code")}
           </Text>
           <Button size="xs" variant="ghost" testID="chat.code.copy"
@@ -971,29 +971,9 @@ export function Transcript(props: {
     <View style={{ flex: 1, position: "relative" }}>
       {chat.demo ? (
         <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: tokens.spacing.xs,
-            flexWrap: "wrap",
-            paddingLeft: tokens.spacing.lg,
-            paddingRight: tokens.spacing.lg,
-            paddingTop: 3,
-            paddingBottom: 3,
-            borderBottomWidth: 1,
-            borderColor: surfacePalette(colorScheme()).border,
-            backgroundColor: surfacePalette(colorScheme()).surface,
-          }}
+          class="flex-row items-center justify-between gap-1 flex-wrap px-4 py-[3px] border-b border-border bg-surface"
         >
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: tokens.spacing.xs,
-              flexWrap: "wrap",
-            }}
-          >
+          <View class="flex-row items-center gap-1 flex-wrap">
             <SurfaceButton
               variant="ghost"
               compact
@@ -1012,7 +992,7 @@ export function Transcript(props: {
               finding() ? (
                 <View
                   testID="chat.findbar"
-                  style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}
+                  class="flex-row items-center gap-1.5 flex-wrap"
                 >
                   <Input
                     testID="chat.find"
@@ -1024,8 +1004,8 @@ export function Transcript(props: {
                       width: 168,
                       paddingLeft: tokens.spacing.sm,
                       paddingRight: tokens.spacing.sm,
-                      paddingTop: 4,
-                      paddingBottom: 4,
+                      paddingTop: tokens.spacing.xs,
+                      paddingBottom: tokens.spacing.xs,
                       borderRadius: tokens.radius.sm,
                       borderWidth: 1,
                       borderColor: surfacePalette(colorScheme()).borderStrong,
@@ -1055,10 +1035,7 @@ export function Transcript(props: {
                   />
                   <Text
                     testID="chat.find.count"
-                    style={{
-                      fontSize: tokens.typography.meta,
-                      color: surfacePalette(colorScheme()).muted,
-                    }}
+                    class="text-[12px] text-muted-foreground"
                   >
                     {hits().length ? `${active() + 1} / ${hits().length}` : query() ? "0 / 0" : ""}
                   </Text>
@@ -1066,10 +1043,7 @@ export function Transcript(props: {
                   <SurfaceButton variant="ghost" label={tr("Next")} onPress={() => void step(1)} />
                   <Text
                     testID="chat.find.scope"
-                    style={{
-                      fontSize: tokens.typography.micro,
-                      color: surfacePalette(colorScheme()).muted,
-                    }}
+                    class="text-[11px] text-muted-foreground"
                   >
                     {tr("Searches loaded messages only")}
                   </Text>
@@ -1079,14 +1053,9 @@ export function Transcript(props: {
           </View>
           {() =>
             props.snapshot().freshness === "fresh" && !props.snapshot().historyComplete ? (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.xs }}>
+              <View class="flex-row items-center gap-1">
                 {!finding() ? (
-                  <Text
-                    style={{
-                      fontSize: tokens.typography.micro,
-                      color: surfacePalette(colorScheme()).muted,
-                    }}
-                  >
+                  <Text class="text-[11px] text-muted-foreground">
                     {tr("Searches loaded messages only")}
                   </Text>
                 ) : null}
@@ -1108,19 +1077,7 @@ export function Transcript(props: {
             finding() ? (
               <View
                 testID="chat.findbar"
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "flex-end",
-                  gap: 6,
-                  paddingLeft: tokens.spacing.lg,
-                  paddingRight: tokens.spacing.md,
-                  paddingTop: 6,
-                  paddingBottom: 6,
-                  borderBottomWidth: 1,
-                  borderColor: surfacePalette(colorScheme()).border,
-                  backgroundColor: surfacePalette(colorScheme()).surface,
-                }}
+                class="flex-row items-center justify-end gap-1.5 pl-4 pr-3 py-1.5 border-b border-border bg-surface"
               >
                 <Input
                   testID="chat.find"
@@ -1132,8 +1089,8 @@ export function Transcript(props: {
                     width: 210,
                     paddingLeft: tokens.spacing.sm,
                     paddingRight: tokens.spacing.sm,
-                    paddingTop: 4,
-                    paddingBottom: 4,
+                    paddingTop: tokens.spacing.xs,
+                    paddingBottom: tokens.spacing.xs,
                     borderRadius: 8,
                     borderWidth: 1,
                     borderColor: surfacePalette(colorScheme()).borderStrong,
@@ -1164,11 +1121,7 @@ export function Transcript(props: {
                 />
                 <Text
                   testID="chat.find.count"
-                  style={{
-                    fontSize: tokens.typography.meta,
-                    color: surfacePalette(colorScheme()).muted,
-                    minWidth: 36,
-                  }}
+                  class="text-[12px] text-muted-foreground min-w-9"
                 >
                   {hits().length ? `${active() + 1} / ${hits().length}` : query() ? "0 / 0" : ""}
                 </Text>
@@ -1193,10 +1146,7 @@ export function Transcript(props: {
                 {!props.snapshot().historyComplete ? (
                   <Text
                     testID="chat.find.scope"
-                    style={{
-                      fontSize: tokens.typography.micro,
-                      color: surfacePalette(colorScheme()).muted,
-                    }}
+                    class="text-[11px] text-muted-foreground"
                   >
                     {tr("Loaded only")}
                   </Text>
@@ -1216,13 +1166,7 @@ export function Transcript(props: {
           }
           {() =>
             props.snapshot().freshness === "fresh" && !props.snapshot().historyComplete ? (
-              <View
-                style={{
-                  alignItems: "center",
-                  paddingTop: 6,
-                  paddingBottom: 2,
-                }}
-              >
+              <View class="items-center pt-1.5 pb-0.5">
                 <Button
                   variant="ghost"
                   size="xs"
@@ -1416,14 +1360,7 @@ export function Transcript(props: {
                   gap: tokens.spacing.xs,
                 }}
               >
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: tokens.spacing.sm,
-                  }}
-                >
+                <View class="flex-row items-center justify-between gap-2">
                   <Text
                     style={{
                       fontSize: tokens.typography.micro,
@@ -1688,7 +1625,7 @@ export function Transcript(props: {
                       const isThis = feedback?.key === r.key;
                       const hasText = loadedView.copyText.trim().length > 0;
                       return (
-                        <View style={{ alignItems: "flex-end", width: "100%", gap: 4 }}>
+                        <View class="items-end w-full gap-1">
                           <View
                             testID={`deferred.loaded.${r.key}`}
                             style={userBubbleStyle(scheme)}
@@ -1726,7 +1663,7 @@ export function Transcript(props: {
                       const hasLoadedText = loadedView.text.trim().length > 0;
                       if (!hasLoadedText) return null;
                       return (
-                        <View testID={`deferred.loaded.${r.key}`} style={{ width: "100%", gap: 4 }}>
+                        <View testID={`deferred.loaded.${r.key}`} class="w-full gap-1">
                           <TextView
                             testID={`deferred.markdown.${r.key}`}
                             document={deferredDocumentFor(r.key, loadedView.text)}
@@ -1758,7 +1695,7 @@ export function Transcript(props: {
                     }
                     if (loadedView.kind === "agentMedia") {
                       return (
-                        <View testID={`deferred.loaded.${r.key}`} style={{ width: "100%", gap: 6 }}>
+                        <View testID={`deferred.loaded.${r.key}`} class="w-full gap-1.5">
                           <AttachmentPreviewList
                             rowKey={r.key}
                             items={loadedView.attachments}
@@ -1780,7 +1717,7 @@ export function Transcript(props: {
                     return (
                       <Text
                         testID={`deferred.loaded.${r.key}`}
-                        style={{ fontSize: tokens.typography.body, color: palette.text }}
+                        class="text-[14px] text-foreground"
                       >
                         {loadedView.text}
                       </Text>
@@ -1808,18 +1745,10 @@ export function Transcript(props: {
                         gap: 6,
                       }}
                     >
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: tokens.spacing.xs,
-                          flexWrap: "wrap",
-                        }}
-                      >
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+                      <View class="flex-row items-center justify-between gap-1 flex-wrap">
+                        <View class="flex-row items-center gap-1.5 flex-1">
                           <Badge variant="outline">{view.originalType}</Badge>
-                          <Text style={{ fontSize: tokens.typography.meta, color: palette.text }}>
+                          <Text class="text-[12px] text-foreground">
                             {view.overLimit
                               ? tr("Archived message exceeds the 4 MiB inline load limit{0}.", sizeLabel ? ` (${sizeLabel})` : "")
                               : tr("Archived message omitted from initial page{0}", sizeLabel ? ` · ${sizeLabel}` : "")}
@@ -1850,9 +1779,9 @@ export function Transcript(props: {
                         </Text>
                       ) : null}
                       {loadState?.kind === "loading" ? (
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <View class="flex-row items-center gap-1.5">
                           <Spinner size="xs" />
-                          <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                          <Text class="text-[11px] text-muted-foreground">
                             {tr("Loading full archived content…")}
                           </Text>
                         </View>
@@ -1942,7 +1871,7 @@ export function Transcript(props: {
                       ? resolveScheduledTurnTaskName(r.turn, transport ? liveTasks() : props.scheduledTasks?.(), chat.threadId)
                       : undefined;
                   return (
-                    <View style={{ alignItems: "flex-end", width: "100%", gap: 4 }}>
+                    <View class="items-end w-full gap-1">
                       {scheduledTriggerName ? (
                         <ScheduledTriggerNotice
                           name={scheduledTriggerName}
@@ -1998,7 +1927,7 @@ export function Transcript(props: {
 
                 if (view.kind === "agentMedia") {
                   return (
-                    <View style={{ width: "100%", gap: 6 }}>
+                    <View class="w-full gap-1.5">
                       {view.attachments.length > 0 ? (
                         <AttachmentPreviewList
                           rowKey={r.key}
@@ -2016,7 +1945,7 @@ export function Transcript(props: {
                           externalFileOps={chat.externalFileOps}
                         />
                       ) : (
-                        <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
+                        <Text class="text-[12px] text-muted-foreground">
                           {view.text}
                         </Text>
                       )}
@@ -2034,7 +1963,7 @@ export function Transcript(props: {
                         : undefined),
                   );
                   return (
-                    <View style={{ width: "100%", gap: 4, paddingBottom: 2 }}>
+                    <View class="w-full gap-1 pb-0.5">
                       <TextView
                         ref={(node) => {
                           textView = node;
@@ -2195,22 +2124,10 @@ export function Transcript(props: {
                   return (
                     <View
                       role="status"
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 6,
-                        borderRadius: tokens.radius.sm,
-                        borderWidth: 1,
-                        borderColor: palette.border,
-                        backgroundColor: palette.surface,
-                        paddingLeft: tokens.spacing.sm,
-                        paddingRight: tokens.spacing.sm,
-                        paddingTop: 5,
-                        paddingBottom: 5,
-                      }}
+                      class="flex-row items-center gap-1.5 rounded-(--radius-sm) border border-border bg-surface px-2 py-[5px]"
                     >
                       <Icon icon={Minimize2} size={13} class={iconClassFor(scheme, "muted")} />
-                      <Text style={{ flex: 1, fontSize: tokens.typography.meta, color: palette.muted }}>
+                      <Text class="flex-1 text-[12px] text-muted-foreground">
                         {view.text || tr("Context compacted")}
                       </Text>
                       {view.status ? <Badge variant="outline">{view.status}</Badge> : null}
@@ -2219,12 +2136,7 @@ export function Transcript(props: {
                 }
 
                 return (
-                  <Text
-                    style={{
-                      fontSize: tokens.typography.meta,
-                      color: palette.muted,
-                    }}
-                  >
+                  <Text class="text-[12px] text-muted-foreground">
                     {view.text}
                   </Text>
                 );
