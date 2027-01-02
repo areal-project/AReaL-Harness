@@ -30,6 +30,17 @@ RUST_FN_AFTER_RE = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
 RUST_ASSERT_RE = re.compile(r"(?<!\bfn\s)\b(?:debug_)?assert\w*!?\s*\(")
 
 TS_EXTS = frozenset({".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"})
+NSH_TOKEN_SYNC_PREFIXES = ("packages/ui-tokens/",)
+NSH_TOKEN_SYNC_EXACT = frozenset(
+    {
+        "clients/nsh/theme.json",
+        "clients/nsh/ui-kit/tokens.ts",
+        "clients/nsh/ui-kit/desktopTokens.ts",
+        "clients/nsh/nsh.json",
+        "scripts/sync-nsh-tokens.mjs",
+        "clients/gui/scripts/sync-nsh-tokens.mjs",
+    }
+)
 TS_SKIP_RE = re.compile(
     r"(?:"
     r"\b(?P<callee>test|it|describe|suite|context)\s*\.\s*skip\b"
@@ -938,6 +949,17 @@ def plan_commands(
                     "cwd": ".",
                 }
             )
+
+    if any(
+        p in NSH_TOKEN_SYNC_EXACT or p.startswith(NSH_TOKEN_SYNC_PREFIXES) for p in changed_files
+    ):
+        commands.append(
+            {
+                "id": "nsh-token-sync",
+                "cmd": ["node", "scripts/sync-nsh-tokens.mjs", "--check"],
+                "cwd": ".",
+            }
+        )
 
     if any(p.startswith("clients/gui/") for p in changed_files):
         commands.append(

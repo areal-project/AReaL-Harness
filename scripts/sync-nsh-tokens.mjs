@@ -5,12 +5,21 @@ import { fileURLToPath } from "node:url";
 
 const DEFAULT_REPO_ROOT = new URL("../", import.meta.url);
 
+const UI_TOKENS_SOURCE_FILES = [
+  "tokens.json",
+  "src/theme.ts",
+  "src/generated/theme-defaults.ts",
+  "src/generated/palette.ts",
+];
+
 export function resolveTokenPaths(repoRoot = DEFAULT_REPO_ROOT) {
   const rootUrl = repoRoot instanceof URL ? repoRoot : new URL(repoRoot);
   return {
     repoRoot: rootUrl,
     nshRoot: new URL("clients/nsh/", rootUrl),
+    uiTokensRoot: new URL("packages/ui-tokens/", rootUrl),
     uiTokensExport: new URL("packages/ui-tokens/dist/nsh-export.js", rootUrl),
+    uiTokensExportScript: new URL("packages/ui-tokens/scripts/nsh-export.mts", rootUrl),
     desktopTokens: new URL("clients/nsh/ui-kit/desktopTokens.ts", rootUrl),
   };
 }
@@ -77,12 +86,20 @@ export async function syncNshTokens({
   const paths = resolveTokenPaths(repoRoot);
   let exportNshTokens = providedExportNshTokens;
   if (!exportNshTokens) {
-    if (!existsSync(paths.uiTokensExport)) {
+    const hasLiveSource =
+      existsSync(paths.uiTokensExportScript) &&
+      UI_TOKENS_SOURCE_FILES.every((rel) => existsSync(new URL(rel, paths.uiTokensRoot)));
+    if (hasLiveSource) {
+      const { computeNshTokens } = await import(paths.uiTokensExportScript.href);
+      const computed = await computeNshTokens(fileURLToPath(paths.uiTokensRoot));
+      exportNshTokens = () => computed;
+    } else if (existsSync(paths.uiTokensExport)) {
+      ({ exportNshTokens } = await import(paths.uiTokensExport.href));
+    } else {
       throw new Error(
         `Missing ${fileURLToPath(paths.uiTokensExport)}; run "npm --prefix packages/ui-tokens run build" first`,
       );
     }
-    ({ exportNshTokens } = await import(paths.uiTokensExport.href));
   }
 
   async function sync(file, content) {

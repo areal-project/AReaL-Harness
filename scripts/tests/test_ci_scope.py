@@ -1084,3 +1084,64 @@ class JourneySelection(unittest.TestCase):
                     any(item["command"] and item["command"][0] == "cargo" for item in selected),
                     f"unexpected cargo invocation in --phase push: {selected}",
                 )
+
+    def test_nsh_token_drift_triggers_push_guard_without_cargo_and_routes_ci_nsh_typecheck(self):
+        checks_spec = importlib.util.spec_from_file_location(
+            "check_changed_nsh_tokens", ROOT / "scripts/check-changed.py"
+        )
+        checks = importlib.util.module_from_spec(checks_spec)
+        checks_spec.loader.exec_module(checks)
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+
+        # PR #753 escape guard: editing clients/nsh/theme.json alone must stay off GUI/root verify,
+        # route CI nsh-typecheck, and select <1s push-nsh-token-sync with zero Cargo builds.
+        theme_imp = scope.impact(["clients/nsh/theme.json"])
+        self.assertTrue(theme_imp["nsh_typecheck"])
+        self.assertFalse(theme_imp["gui"])
+        self.assertFalse(theme_imp["verify"])
+
+        nsh_pkg = json.loads((ROOT / "clients/nsh/package.json").read_text())
+        self.assertIn("sync-nsh-tokens.mjs --check", nsh_pkg["scripts"]["lint"])
+
+        for path in (
+            "clients/nsh/theme.json",
+            "clients/nsh/ui-kit/tokens.ts",
+            "clients/nsh/ui-kit/desktopTokens.ts",
+            "clients/nsh/nsh.json",
+            "scripts/sync-nsh-tokens.mjs",
+            "clients/gui/scripts/sync-nsh-tokens.mjs",
+            "packages/ui-tokens/tokens.json",
+        ):
+            with self.subTest(token_path=path):
+                self.assertTrue(scope.impact([path])["nsh_typecheck"], path)
+                plan = scope.build_plan([path], {"baseRevision": "base"}, manifest, trusted_pr=True)
+                self.assertIn("nsh-typecheck", {item["id"] for item in plan["items"]})
+                checks.prepare_push(ROOT, plan)
+                selected = {item["id"]: item for item in checks.select_checks(plan, "push", {})}
+                self.assertIn("push-nsh-token-sync", selected)
+                self.assertEqual(
+                    selected["push-nsh-token-sync"]["command"],
+                    ["node", "scripts/sync-nsh-tokens.mjs", "--check"],
+                )
+                self.assertTrue(checks.check_input("push-nsh-token-sync", path, None))
+                self.assertFalse(
+                    any(
+                        item["command"]
+                        and (
+                            item["command"][0] == "cargo"
+                            or item["command"] in (["make", "build"], ["make", "lint"])
+                            or "clients/nsh/scripts/smoke.sh" in item["command"]
+                        )
+                        for item in selected.values()
+                    ),
+                    f"unexpected heavy command in --phase push for {path}: {selected}",
+                )
+
+        # Unrelated NSH docs must not trigger push-nsh-token-sync.
+        doc_plan = scope.build_plan(
+            ["clients/nsh/README.md"], {"baseRevision": "base"}, manifest, trusted_pr=True
+        )
+        checks.prepare_push(ROOT, doc_plan)
+        doc_selected = {item["id"] for item in checks.select_checks(doc_plan, "push", {})}
+        self.assertNotIn("push-nsh-token-sync", doc_selected)
+        self.assertFalse(checks.check_input("push-nsh-token-sync", "clients/nsh/README.md", None))

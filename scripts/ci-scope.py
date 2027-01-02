@@ -474,6 +474,8 @@ NSH_TYPECHECK_EXACT_PATHS = frozenset(
         "schemas/areal-host-protocol-v1.json",
         "schemas/surface-v2-contract-vectors.json",
         "scripts/sync-nsh-types.py",
+        "scripts/sync-nsh-tokens.mjs",
+        "clients/gui/scripts/sync-nsh-tokens.mjs",
         "clients/gui/package.json",
         "clients/gui/pnpm-lock.yaml",
         ".node-version",

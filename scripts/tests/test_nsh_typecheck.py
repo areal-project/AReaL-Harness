@@ -148,6 +148,47 @@ class NshTypecheckRoutingTests(unittest.TestCase):
             self.assertNotIn("nsh-typecheck", {i["id"] for i in plan["items"]})
             self.assertFalse(checks.check_input("nsh-typecheck", p, None), p)
 
+    def test_sync_nsh_types_typecheck_rejects_theme_json_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "repo"
+            for rel in (
+                "scripts/sync-nsh-tokens.mjs",
+                "packages/ui-tokens/tokens.json",
+                "packages/ui-tokens/scripts/nsh-export.mts",
+                "packages/ui-tokens/src/theme.ts",
+                "packages/ui-tokens/src/generated/theme-defaults.ts",
+                "packages/ui-tokens/src/generated/palette.ts",
+                "clients/nsh/tsconfig.typecheck.json",
+                "clients/nsh/nsh.json",
+                "clients/nsh/theme.json",
+                "clients/nsh/ui-kit/tokens.ts",
+                "clients/nsh/ui-kit/desktopTokens.ts",
+            ):
+                dst = stage / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes((ROOT / rel).read_bytes())
+            shutil.copytree(
+                ROOT / "clients/nsh/types/generated", stage / "clients/nsh/types/generated"
+            )
+            fake_tsc = stage / "fake-tsc"
+            fake_tsc.write_text("#!/bin/sh\nexit 0\n")
+            fake_tsc.chmod(0o755)
+
+            self.assertEqual(
+                sync_nsh.main(["--typecheck", "--root", str(stage), "--tsc", str(fake_tsc)]),
+                0,
+            )
+
+            theme = stage / "clients/nsh/theme.json"
+            original = theme.read_text(encoding="utf-8")
+            drifted = json.loads(original)
+            drifted["cssVars"]["theme"]["shimmer-duration"] = "9999"
+            theme.write_text(json.dumps(drifted, indent=2) + "\n", encoding="utf-8")
+            self.assertNotEqual(
+                sync_nsh.main(["--typecheck", "--root", str(stage), "--tsc", str(fake_tsc)]),
+                0,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

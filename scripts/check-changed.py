@@ -433,6 +433,17 @@ PUSH_MANAGEMENT_CONTRACTS_GEN_EXACT = frozenset(
         "clients/gui/scripts/generate-management-contracts.py",
     }
 )
+PUSH_NSH_TOKEN_SYNC_PREFIXES = ("packages/ui-tokens/",)
+PUSH_NSH_TOKEN_SYNC_EXACT = frozenset(
+    {
+        "clients/nsh/theme.json",
+        "clients/nsh/ui-kit/tokens.ts",
+        "clients/nsh/ui-kit/desktopTokens.ts",
+        "clients/nsh/nsh.json",
+        "scripts/sync-nsh-tokens.mjs",
+        "clients/gui/scripts/sync-nsh-tokens.mjs",
+    }
+)
 PUSH_STATIC_CHECK_IDS = frozenset(
     {
         "push-public-hygiene",
@@ -443,6 +454,7 @@ PUSH_STATIC_CHECK_IDS = frozenset(
         "push-management-contracts-gen",
         "push-nsh-typecheck",
         "push-nsh-lint",
+        "push-nsh-token-sync",
         "workflow",
         "architecture-boundary",
         "nsh-version",
@@ -650,6 +662,10 @@ def _is_nsh_ts_path(path):
     return path.startswith("clients/nsh/") and path.endswith((".ts", ".tsx"))
 
 
+def _is_nsh_token_sync_path(path):
+    return path in PUSH_NSH_TOKEN_SYNC_EXACT or path.startswith(PUSH_NSH_TOKEN_SYNC_PREFIXES)
+
+
 def _push_script_unit_targets(root, paths, fallback):
     if fallback:
         return [], []
@@ -781,6 +797,14 @@ def add_push_tests(root, plan):
             "push-nsh-lint",
             ["npm", "--prefix", "clients/nsh", "run", "lint"],
             nsh_ts_reasons,
+            requires=("node-24.22.1",),
+        )
+    nsh_token_reasons = [path for path in paths if _is_nsh_token_sync_path(path)]
+    if fallback or nsh_token_reasons:
+        append_local(
+            "push-nsh-token-sync",
+            ["node", "scripts/sync-nsh-tokens.mjs", "--check"],
+            nsh_token_reasons or paths,
             requires=("node-24.22.1",),
         )
     host_proto_reasons = [
@@ -956,6 +980,7 @@ def _push_item_selected(item, paths, fallback):
         "push-management-contracts-gen",
         "push-nsh-typecheck",
         "push-nsh-lint",
+        "push-nsh-token-sync",
         "gate-delta",
         "oracle-escalation",
     }:
@@ -1223,6 +1248,8 @@ def check_input(name, path, crates):
         )
     if name == "push-nsh-lint":
         return path.startswith("clients/nsh/")
+    if name == "push-nsh-token-sync":
+        return _is_nsh_token_sync_path(path)
     if name == "architecture-boundary":
         return (
             cargo

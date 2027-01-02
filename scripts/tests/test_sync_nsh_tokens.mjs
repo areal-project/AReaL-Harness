@@ -65,11 +65,17 @@ test("syncNshTokens detects drift, regenerates identically, and fails closed if 
   const originalTheme = readFileSync(themePath, "utf8");
 
   writeFileSync(tokensPath, originalTokens + "\n// drift\n");
-  await assert.rejects(() => syncNshTokens({ check: true, repoRoot: rootUrl }), /Regenerate ui-kit\/tokens\.ts/);
+  await assert.rejects(
+    () => syncNshTokens({ check: true, repoRoot: rootUrl }),
+    /Regenerate ui-kit\/tokens\.ts/,
+  );
 
   writeFileSync(tokensPath, originalTokens);
   writeFileSync(themePath, originalTheme + " ");
-  await assert.rejects(() => syncNshTokens({ check: true, repoRoot: rootUrl }), /Regenerate theme\.json/);
+  await assert.rejects(
+    () => syncNshTokens({ check: true, repoRoot: rootUrl }),
+    /Regenerate theme\.json/,
+  );
 
   await syncNshTokens({ check: false, repoRoot: rootUrl });
   assert.equal(readFileSync(tokensPath, "utf8"), originalTokens);
@@ -79,6 +85,51 @@ test("syncNshTokens detects drift, regenerates identically, and fails closed if 
   await assert.rejects(
     () => syncNshTokens({ check: true, repoRoot: rootUrl }),
     /packages\/ui-tokens\/dist\/nsh-export\.js/,
+  );
+});
+
+test("syncNshTokens enforces theme.json and tokens.ts drift directly from ui-tokens source without dist build", async (t) => {
+  const fixtureRoot = mkdtempSync(join(tmpdir(), "sync-nsh-tokens-source-"));
+  t.after(() => rmSync(fixtureRoot, { recursive: true, force: true }));
+
+  for (const rel of [
+    "packages/ui-tokens/tokens.json",
+    "packages/ui-tokens/scripts/nsh-export.mts",
+    "packages/ui-tokens/src/theme.ts",
+    "packages/ui-tokens/src/generated/theme-defaults.ts",
+    "packages/ui-tokens/src/generated/palette.ts",
+    "clients/nsh/nsh.json",
+    "clients/nsh/theme.json",
+    "clients/nsh/ui-kit/tokens.ts",
+    "clients/nsh/ui-kit/desktopTokens.ts",
+  ]) {
+    const dest = join(fixtureRoot, rel);
+    mkdirSync(join(dest, ".."), { recursive: true });
+    copyFileSync(join(repoRoot, rel), dest);
+  }
+  const rootUrl = pathToFileURL(fixtureRoot + "/");
+
+  await syncNshTokens({ check: true, repoRoot: rootUrl });
+
+  const themePath = join(fixtureRoot, "clients/nsh/theme.json");
+  const originalTheme = readFileSync(themePath, "utf8");
+  const driftedTheme = JSON.parse(originalTheme);
+  driftedTheme.cssVars.theme["shimmer-duration"] = "9999";
+  writeFileSync(themePath, JSON.stringify(driftedTheme, null, 2) + "\n");
+  await assert.rejects(
+    () => syncNshTokens({ check: true, repoRoot: rootUrl }),
+    /Regenerate theme\.json/,
+  );
+
+  writeFileSync(themePath, originalTheme);
+  await syncNshTokens({ check: true, repoRoot: rootUrl });
+
+  const tokensPath = join(fixtureRoot, "clients/nsh/ui-kit/tokens.ts");
+  const originalTokens = readFileSync(tokensPath, "utf8");
+  writeFileSync(tokensPath, originalTokens + "\n// rogue edit\n");
+  await assert.rejects(
+    () => syncNshTokens({ check: true, repoRoot: rootUrl }),
+    /Regenerate ui-kit\/tokens\.ts/,
   );
 });
 
@@ -93,7 +144,9 @@ test("relocated B4 shared scripts and GUI forwarding shims expose identical expo
     req(join(repoRoot, "scripts/support/host-cleanup.cjs")),
   );
   const canonicalUx = await import(pathToFileURL(join(repoRoot, "scripts/ux-checks.mjs")).href);
-  const shimUx = await import(pathToFileURL(join(repoRoot, "clients/gui/scripts/ux-checks.mjs")).href);
+  const shimUx = await import(
+    pathToFileURL(join(repoRoot, "clients/gui/scripts/ux-checks.mjs")).href
+  );
   assert.deepEqual(Object.keys(shimUx).sort(), Object.keys(canonicalUx).sort());
   for (const key of Object.keys(canonicalUx)) {
     assert.strictEqual(shimUx[key], canonicalUx[key], `ux-checks export mismatch for ${key}`);
