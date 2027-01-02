@@ -329,6 +329,9 @@ struct Slot {
 }
 #[derive(Default)]
 struct StopAdmission {
+    // Only the current Host owns this root. Executors keep a clone across yields,
+    // including work detached from the connection awaiting its response.
+    executions: Rc<()>,
     release: RefCell<Option<String>>,
     reconnect_until: Cell<Option<tokio::time::Instant>>,
     #[cfg(test)]
@@ -352,6 +355,9 @@ impl Drop for ActiveStop<'_> {
     }
 }
 impl StopAdmission {
+    fn busy(&self) -> bool {
+        Rc::strong_count(&self.executions) > 1
+    }
     fn begin(&self) -> ActiveStop<'_> {
         self.stopping.set(true);
         ActiveStop(&self.stopping)
@@ -2263,6 +2269,10 @@ impl Host {
         }
         Ok(())
     }
+    fn execution(&self) -> Result<Rc<()>> {
+        self.admission()?;
+        Ok(self.stop_admission.executions.clone())
+    }
     fn admission(&self) -> Result<()> {
         if self.stop_admission.stopping.get()
             || self.stop_admission.exiting.get()
@@ -3062,8 +3072,8 @@ impl Host {
     }
 
     async fn register(&self, mut input: Register) -> Result<Value> {
+        let _execution = self.execution()?;
         self.generation(&input.expected_generation)?;
-        self.admission()?;
         wire::request_id(&input.request_id)?;
         let r = &mut input.registration;
         ensure!(
@@ -3217,6 +3227,7 @@ impl Host {
         }
     }
     async fn ensure(&self, input: Ensure) -> Result<Value> {
+        let _execution = self.execution()?;
         let id = input.project_id.clone();
         let explicit = input.launch_inputs.is_some();
         let result = self.ensure_cause(input, false).await?;
@@ -3426,6 +3437,7 @@ impl Host {
         id: &str,
         deadline: tokio::time::Instant,
     ) -> Result<ActivationOutcome> {
+        let _execution = self.execution()?;
         worktree_catalog::lifecycle::allow_activation(self, id)?;
         const MAX_ROUNDS: usize = 4;
         for _ in 0..MAX_ROUNDS {
@@ -3567,6 +3579,7 @@ impl Host {
         input: Ensure,
         live: Option<LiveEnsureGuard>,
     ) -> Result<Value> {
+        let execution = self.execution()?;
         let live = match live {
             Some(guard) => Some(guard),
             None => self
@@ -3583,6 +3596,7 @@ impl Host {
         let host = self.clone();
         tokio::task::spawn_local(async move {
             let _guard = guard;
+            let _execution = execution;
             let _live = live;
             host.finish_ensure(&input, false, &digest).await
         })
@@ -3595,6 +3609,7 @@ impl Host {
         scheduled: bool,
         service_generation: Option<&str>,
     ) -> Result<Value> {
+        let _execution = self.execution()?;
         let (_guard, digest, previous) = self
             .admit_ensure(&input, scheduled, service_generation, None)
             .await?;
@@ -4957,6 +4972,7 @@ impl Host {
             .project_id
             .as_deref()
             .ok_or_else(|| error("invalidRequest", "projectId required"))?;
+        let _execution = self.execution()?;
         let gate = self.gate(id)?;
         let _guard = gate.write().await;
         if self.receipt(&input.request_id)?.is_some() {
@@ -5145,13 +5161,17 @@ impl Host {
         let deferred_busy = self
             .journal
             .deferred_blocks_stop(None, input.strategy.cancel());
-        if swarm_busy || schedule_busy || deferred_busy {
+        let executing =
+            matches!(input.strategy, StopStrategy::IfIdle) && self.stop_admission.busy();
+        if swarm_busy || schedule_busy || deferred_busy || executing {
             receipt["state"] = json!(ReceiptState::Blocked);
             receipt["hostBlocked"] = json!(true);
             receipt["message"] = json!(if swarm_busy {
                 "Host has active Swarm work"
             } else if deferred_busy {
                 "Host has pending deferred sends"
+            } else if executing {
+                "Host has in-flight work"
             } else if self.schedules.store().is_err() {
                 "Host cannot verify idle state while schedules are unavailable"
             } else {

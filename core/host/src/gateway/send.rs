@@ -54,6 +54,7 @@ impl NativeSession<'_> {
         generation: &str,
         request: &Value,
     ) -> Result<Value> {
+        let _execution = self.host.execution()?;
         ensure!(
             exact(
                 &request["context"],
@@ -603,7 +604,6 @@ impl NativeSession<'_> {
             );
             return self.command_result(project, Some(&prior), command).await;
         }
-        self.host.check_send_recovery(&id).await?;
         self.authorize(Some(project), "submit")?;
         self.revalidate(project)?;
         self.host

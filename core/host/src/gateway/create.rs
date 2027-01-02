@@ -293,6 +293,7 @@ impl NativeSession<'_> {
         generation: &str,
         request: &Value,
     ) -> Result<Value> {
+        let _execution = self.host.execution()?;
         let params = &request["params"];
         let first = parse_first_message(params, self.gui_write, self.command_text_bytes())?;
         ensure!(
@@ -501,7 +502,6 @@ impl NativeSession<'_> {
                 serde_json::to_vec(&record)?.len() <= self.command_pending_bytes(),
                 "LIMIT_EXCEEDED"
             );
-            self.host.check_send_recovery(&id).await?;
             let command_scope = self.creation_command_scope(&id);
             self.revalidate(project)?;
             self.host
@@ -725,7 +725,6 @@ impl NativeSession<'_> {
             serde_json::to_vec(&record)?.len() <= self.command_pending_bytes(),
             "LIMIT_EXCEEDED"
         );
-        self.host.check_send_recovery(&id).await?;
         self.authorize(Some(project), "submit")?;
         ensure!(
             self.host
