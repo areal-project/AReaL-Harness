@@ -1,0 +1,23 @@
+core/host/src/swarm/tests.rs
+  s_c286f3e70a7864::t_c240a167eb158a 378-381,872-902
+  s_c286f3e70a7864::t_9cae1c00aa8e9e 903-904
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "fa56cc04656cd67abd8275696ea66930154b0c6a",
+  "prompts": {},
+  "sessions": {
+    "s_c286f3e70a7864": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d74f-d55e-79e0-8aa9-c429c8b87e90",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_c240a167eb158a": 1
+  }
+}
