@@ -1,33 +1,24 @@
-<!-- Write the pull request title and entire description in English. Do not include internal repository links, internal pull request references, or other non-public information. -->
+<!-- Write the pull request title and description in plain English. Do not include internal links, internal tracking references, or other non-public information. -->
 
-## Problem and behavior
+## What problem this solves
 
-Describe the trigger, resulting behavior and compatibility impact.
+Describe the user-visible or developer-facing issue, failure mode, or goal in plain language.
 
-## Validation
+## Why it happened
 
-List checks actually run and their results, including omissions and reasons. For concurrency changes, cover waits, cancellation, failure and cleanup.
+Explain the root cause or current gap behind the problem.
 
-## Documentation
+## What changed
 
-Link updated Chinese and English contracts, examples or guides, or explain why documentation is unaffected.
+Summarize the concrete code, configuration, or documentation changes (or note why documentation is unaffected).
 
-## UI design evidence
+## Why this approach
 
-For user-visible GUI changes, follow the [design delivery criteria](../clients/gui/design-system/governance.md#完成条件). Include:
+Explain the key design choice, trade-offs, and why simpler or alternative options were not chosen.
 
-- User intent, interaction families and applicable rules.
-- Reused production components and their owners.
-- Exceptions with scope, rationale and evidence, or explicitly none.
-- States and theme/font/window conditions actually checked; skipped checks and reasons.
-- Reviewable evidence references and remaining gaps; distinguish preview, source Electron and package validation.
+## How it was verified
 
-Reuse the existing page contract or report where applicable. For changes without GUI impact, state not applicable. Passing static checks does not constitute visual approval.
+List the checks, tests, or manual steps actually run and their results. Explicitly state what remains unverified and why.
 
-## Generalization evidence
-
-For agent behavior changes, describe the problem class, causal evidence, shared repair boundary and valid counterexamples. Disclose changes to prompts, tools, defaults, budgets, adapters or continuation; exclude task identity and hidden grading information from product decisions.
-
-Distinguish contract checks, development comparisons and unseen source-separated confirmation. Report regressions and missing evidence, and state whether default promotion is supported. Correctness fixes may rely on invariants and focused regressions without claiming task-level gains. For changes without agent behavior effects, briefly explain why this section does not apply.
-
-For policy comparisons, link the preregistered plan and report suites, independent source groups, domains, distinct tasks, repetitions per arm, uncertainty intervals and stopping rules. Meet the [evaluation workload floors](../docs/benchmarks/methodology.en.md#repetitions-coverage-and-evidence-size); exploratory or incomplete coverage cannot promote a default. State planned versus completed attempts and the limits of any superiority claim.
+- **GUI changes (if applicable):** note the states and visual conditions checked per the [design delivery criteria](../clients/gui/design-system/governance.md#完成条件).
+- **Agent behavior changes (if applicable):** note the problem class, shared repair boundary, and evaluation scope per [agent improvement guidelines](../docs/development/agent-improvement.en.md) and [benchmark methodology](../docs/benchmarks/methodology.en.md#repetitions-coverage-and-evidence-size).
