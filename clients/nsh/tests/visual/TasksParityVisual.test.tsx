@@ -15,7 +15,8 @@ for (const theme of ["light", "dark"] as const) {
 
     await app.waitFor("id:tasks.table");
     await app.waitFor("id:tasks.search");
-    await app.waitFor("id:tasks.list.filter");
+    await app.waitFor("id:tasks.filterBar");
+    expect(app.count("id:tasks.list.filter")).toBe(0);
     await app.waitFor("id:tasks.row.task-active");
     await app.waitFor("id:tasks.row.task-review");
     await app.waitFor("id:tasks.row.task-running-live");

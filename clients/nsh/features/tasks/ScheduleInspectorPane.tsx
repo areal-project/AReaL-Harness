@@ -31,6 +31,7 @@ import {
   findActiveScheduleRun,
   formatCompactTokens,
   formatRunTimestamp,
+  hasUnreadProgress,
   isOverBudgetTask,
   scheduleTimeZone,
   tokenizeInstructionProse,
@@ -88,6 +89,7 @@ export function ScheduleInspectorPane(props: ScheduleInspectorPaneProps) {
   const copyFeedback = signal<CopyFeedbackState | null>(null);
   const copyController = new CopyFeedbackController((state) => copyFeedback.set(state));
   let lastTaskId = props.task?.id ?? "";
+  let openedUnreadTaskId = props.task && hasUnreadProgress(props.task) ? props.task.id : "";
 
   cleanup(() => {
     copyController.dispose();
@@ -103,10 +105,14 @@ export function ScheduleInspectorPane(props: ScheduleInspectorPaneProps) {
         const currentId = task?.id ?? "";
         if (currentId !== lastTaskId) {
           lastTaskId = currentId;
+          openedUnreadTaskId = task && hasUnreadProgress(task) ? task.id : "";
           promptExpanded.set(Boolean(props.initialPromptExpanded));
           menuOpen.set(Boolean(props.initialMenuOpen));
           copyFeedback.set(null);
         }
+        const highlightUnread = Boolean(
+          task && (hasUnreadProgress(task) || openedUnreadTaskId === task.id),
+        );
 
         const copy = schedulesCopy(props.locale);
         const scheme = colorScheme();
@@ -323,10 +329,27 @@ export function ScheduleInspectorPane(props: ScheduleInspectorPaneProps) {
                 ) : (
                   <>
                     {task.latestFinding || task.completionSummary ? (
-                      <View class="flex-col gap-1 rounded-lg border border-border bg-surface px-3.5 py-2.5">
-                        <Text class="text-xs font-medium text-muted-foreground">
-                          {task.completionState === "completed" ? copy.finishedGroup : props.locale === "zh-CN" ? "最新进展" : "Latest progress"}
-                        </Text>
+                      <View
+                        testID="tasks.inspector.findingCard"
+                        class={
+                          highlightUnread
+                            ? "flex-col gap-1 rounded-lg border border-ring bg-surface px-3.5 py-2.5"
+                            : "flex-col gap-1 rounded-lg border border-border bg-surface px-3.5 py-2.5"
+                        }
+                      >
+                        <View class="flex-row items-center gap-1.5">
+                          {highlightUnread ? (
+                            <View
+                              testID="tasks.inspector.findingUnreadDot"
+                              class="size-1.5 rounded-full bg-ring shrink-0"
+                            />
+                          ) : null}
+                          <Text class="text-xs font-medium text-muted-foreground">
+                            {task.completionState === "completed"
+                              ? copy.finishedGroup
+                              : copy.latestProgress}
+                          </Text>
+                        </View>
                         <Text testID="tasks.inspector.finding" class="text-sm text-foreground">
                           {task.latestFinding || task.completionSummary}
                         </Text>
@@ -442,6 +465,7 @@ export function ScheduleInspectorPane(props: ScheduleInspectorPaneProps) {
                             task={task}
                             locale={props.locale}
                             connected={props.connected}
+                            highlightUnread={highlightUnread}
                             onOpenThread={props.onOpenThread}
                             canResolveRun={props.canResolveRun}
                             onReadInternalHistory={props.onReadInternalHistory}

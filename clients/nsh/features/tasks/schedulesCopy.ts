@@ -20,10 +20,14 @@ export type SchedulesCopy = {
   searchPlaceholder: string;
   searchLabel: string;
   clearSearch: string;
-  filterTasks: string;
-  filterAll: string;
-  filterEnabled: string;
-  filterPaused: string;
+  tabActive: string;
+  tabCompleted: string;
+  scopeThisProject: string;
+  unreadUpdates: (count: number) => string;
+  latestProgress: string;
+  emptyActive: string;
+  emptyCompleted: string;
+  resetFilters: string;
   colTask: string;
   colNextRun: string;
   colSchedule: string;
@@ -156,18 +160,22 @@ export type SchedulesCopy = {
 };
 
 const ZH_COPY: SchedulesCopy = {
-  title: "定时任务",
+  title: "自动化",
   backToChat: "对话",
   newShort: "新建",
   newLabel: "新建定时任务",
   editTitle: "编辑任务",
-  searchPlaceholder: "搜索",
-  searchLabel: "搜索定时任务",
+  searchPlaceholder: "搜索自动化",
+  searchLabel: "搜索自动化",
   clearSearch: "清除搜索",
-  filterTasks: "筛选任务",
-  filterAll: "全部任务",
-  filterEnabled: "已启用",
-  filterPaused: "已暂停",
+  tabActive: "进行中",
+  tabCompleted: "已完成",
+  scopeThisProject: "当前项目",
+  unreadUpdates: (count) => `${count} 条未读更新`,
+  latestProgress: "最新进展",
+  emptyActive: "暂无进行中的自动化任务。",
+  emptyCompleted: "暂无已完成的自动化任务。",
+  resetFilters: "重置筛选",
   colTask: "任务",
   colNextRun: "下次运行",
   colSchedule: "计划",
@@ -318,18 +326,22 @@ const ZH_COPY: SchedulesCopy = {
 };
 
 const EN_COPY: SchedulesCopy = {
-  title: "Scheduled tasks",
+  title: "Automations",
   backToChat: "Chat",
   newShort: "Add",
   newLabel: "New scheduled task",
   editTitle: "Edit task",
-  searchPlaceholder: "Search",
-  searchLabel: "Search scheduled tasks",
+  searchPlaceholder: "Search automations",
+  searchLabel: "Search automations",
   clearSearch: "Clear search",
-  filterTasks: "Filter tasks",
-  filterAll: "All tasks",
-  filterEnabled: "Enabled",
-  filterPaused: "Paused",
+  tabActive: "Active",
+  tabCompleted: "Completed",
+  scopeThisProject: "This project",
+  unreadUpdates: (count) => (count === 1 ? "1 unread update" : `${count} unread updates`),
+  latestProgress: "Latest progress",
+  emptyActive: "No active automations.",
+  emptyCompleted: "No completed automations.",
+  resetFilters: "Reset filters",
   colTask: "Task",
   colNextRun: "Next run",
   colSchedule: "Scheduled",

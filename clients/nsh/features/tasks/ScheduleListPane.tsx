@@ -7,7 +7,6 @@ import {
   FileSearch,
   GitPullRequest,
   ListChecks,
-  ListFilter,
   Newspaper,
   Plus,
   Search,
@@ -21,9 +20,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DropdownMenu,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   Empty,
   EmptyDescription,
   EmptyHeader,
@@ -36,8 +32,10 @@ import {
   ScrollArea,
 } from "nsh-longbridge";
 import {
-  displayTaskTitle, projectAutomations, hasUnreadProgress,
+  displayTaskTitle,
+  hasUnreadProgress,
   isOverBudgetTask,
+  projectAutomations,
   scheduleTimeZone,
   type NormalizedScheduleTask,
   type ScheduleProjectRef,
@@ -47,9 +45,7 @@ import {
   filterActionableScheduleWarnings,
   isFinishedScheduledTask,
   matchesTaskSearchQuery,
-  matchesTaskStatusFilter,
   projectHasActiveSchedules,
-  type TaskStatusFilter,
 } from "../../../client-ts/src/task-center-filter/index.ts";
 import type { SettingsLocale } from "../../components/settings-kit/types";
 import { iconClassFor } from "../../ui-kit/design";
@@ -96,10 +92,36 @@ export type ScheduleListPaneProps = {
 
 type RowSummary = {
   title: string;
+  preview: string;
   cadence: string;
   nextRunDisplay: string;
+  unread: boolean;
+  dotClass: string;
   mutedNext: boolean;
 };
+
+function rowPreviewText(row: NormalizedScheduleTask): string {
+  return (row.latestFinding || row.completionSummary || row.latestRun?.summary || "").trim();
+}
+
+function rowStatusDotClass(
+  row: NormalizedScheduleTask,
+  unread: boolean,
+  finished: boolean,
+): string {
+  if (unread) return "size-2 rounded-full bg-ring shrink-0 mt-1.5";
+  if (row.completionState === "completed" || finished || row.deletedAt != null) {
+    return "size-2 rounded-full bg-muted-foreground shrink-0 mt-1.5";
+  }
+  if (
+    row.paused ||
+    row.importBlocked ||
+    (Boolean(row.healthState) && row.healthState !== "healthy")
+  ) {
+    return "size-2 rounded-full bg-warning shrink-0 mt-1.5";
+  }
+  return "size-2 rounded-full bg-success shrink-0 mt-1.5";
+}
 
 function computeRowSummary(
   row: NormalizedScheduleTask,
@@ -107,7 +129,11 @@ function computeRowSummary(
   nowMs?: number,
 ): RowSummary {
   const copy = schedulesCopy(locale);
-  const finished = Boolean(row.cancelled) || isFinishedScheduledTask(row);
+  const unread = hasUnreadProgress(row);
+  const finished =
+    Boolean(row.cancelled) ||
+    row.completionState === "completed" ||
+    isFinishedScheduledTask(row);
   const overBudget = isOverBudgetTask(row);
   const cadence = formatScheduleLabel(row, locale);
   const nextMoment =
@@ -128,73 +154,37 @@ function computeRowSummary(
           : nextMoment || copy.waitingToStart;
   const mutedNext = Boolean(row.paused || finished || row.deletedAt != null);
   return {
-    title: (hasUnreadProgress(row) ? "● " : "") + displayTaskTitle(row),
+    title: displayTaskTitle(row),
+    preview: rowPreviewText(row),
     cadence,
-    nextRunDisplay: row.completionState === "completed" ? copy.finishedGroup : nextRunDisplay,
+    nextRunDisplay,
+    unread,
+    dotClass: rowStatusDotClass(row, unread, finished),
     mutedNext,
   };
 }
 
-/** 左侧定时任务列表面板：全宽 3 列无框表 vs 分栏 2 行紧凑轨道 + 空态 2×3 模板网格，1:1 对齐 Electron TaskList。 */
+function sortUnreadFirst(rows: readonly NormalizedScheduleTask[]): NormalizedScheduleTask[] {
+  const unreadRows: NormalizedScheduleTask[] = [];
+  const readRows: NormalizedScheduleTask[] = [];
+  for (const row of rows) {
+    if (hasUnreadProgress(row)) unreadRows.push(row);
+    else readRows.push(row);
+  }
+  return [...unreadRows, ...readRows];
+}
+
+/** 自动化列表面板（Option A 单排极简 Master-Detail）：统一标题、单排筛选、行内未读收敛。 */
 export function ScheduleListPane(props: ScheduleListPaneProps) {
   const search = signal("");
-  const inbox = signal(false);
   const completed = signal(false);
   const local = signal(false);
-  const zh = props.locale === "zh-CN";
-  const groups = () => projectAutomations(props.tasks, local() ? props.currentProjectId : undefined);
-  const statusFilter = signal<TaskStatusFilter>("all");
+  const groups = () =>
+    projectAutomations(props.tasks, local() ? props.currentProjectId : undefined);
   const previewTemplate = signal<{ title: string; objective: string; index: number } | null>(null);
 
   const copy = () => schedulesCopy(props.locale);
   const hasTasks = () => props.tasks.length > 0;
-
-  const filterControl = () => {
-    if (!hasTasks()) return null;
-    const c = copy();
-    return (
-      <View class="relative shrink-0">
-        <DropdownMenu
-          align={props.split ? "start" : "end"}
-          size="sm"
-          trigger={
-            <Button
-              variant="ghost"
-              size="sm"
-              iconOnly
-              testID="tasks.list.filter"
-              accessibilityLabel={c.filterTasks}
-            >
-              <Icon icon={ListFilter} size={15} class={iconClassFor(colorScheme(), "muted")} />
-            </Button>
-          }
-        >
-          <DropdownMenuRadioGroup
-            value={statusFilter()}
-            onChange={(ev) => statusFilter.set(ev.value as TaskStatusFilter)}
-          >
-            <DropdownMenuRadioItem testID="tasks.filter.all" value="all">
-              {c.filterAll}
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem testID="tasks.filter.enabled" value="enabled">
-              {c.filterEnabled}
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem testID="tasks.filter.paused" value="paused">
-              {c.filterPaused}
-            </DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
-        </DropdownMenu>
-        {() =>
-          statusFilter() !== "all" ? (
-            <View
-              testID="tasks.list.filter.activeDot"
-              class="absolute top-1 right-1 size-1.5 rounded-full bg-ring pointer-events-none"
-            />
-          ) : null
-        }
-      </View>
-    );
-  };
 
   // 搜索输入框独立于列表重绘闭包之外，键入任意字符均不失焦、不重建节点。
   const searchControl = () => {
@@ -256,6 +246,33 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
     );
   };
 
+  const headingBlock = () => {
+    const c = copy();
+    const unreadCount = groups().unread;
+    return (
+      <View class="flex-row items-baseline gap-2.5 min-w-0">
+        <Text
+          testID="tasks.list.title"
+          class={
+            props.split
+              ? "text-[19px] font-semibold text-foreground truncate"
+              : "text-[20px] font-semibold text-foreground truncate"
+          }
+        >
+          {c.title}
+        </Text>
+        {unreadCount > 0 ? (
+          <Text
+            testID="tasks.list.unreadSummary"
+            class="text-[12.5px] text-muted-foreground tabular-nums shrink-0"
+          >
+            {c.unreadUpdates(unreadCount)}
+          </Text>
+        ) : null}
+      </View>
+    );
+  };
+
   return (
     <View testID="tasks.list.pane" class="flex-1 min-w-0 h-full flex-col bg-background">
       {/* Header: full-width inline vs split stacked (mounted stably outside search/filter body) */}
@@ -263,12 +280,11 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
         props.split ? (
           <View testID="tasks.list.header" class="flex-col gap-2.5 px-4 pt-4 pb-3 shrink-0">
             <View class="flex-row items-center justify-between gap-2">
-              <Text class="text-[19px] font-semibold text-foreground">{copy().title}</Text>
+              {headingBlock()}
               {addButton()}
             </View>
             {hasTasks() ? (
               <View class="flex-row items-center gap-2">
-                {filterControl()}
                 {searchControl()}
               </View>
             ) : null}
@@ -278,9 +294,8 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
             testID="tasks.list.header"
             class="flex-row items-center justify-between gap-3 px-8 pt-6 pb-3 shrink-0"
           >
-            <Text class="text-[20px] font-semibold text-foreground">{copy().title}</Text>
-            <View class="flex-row items-center gap-2.5">
-              {filterControl()}
+            {headingBlock()}
+            <View class="flex-row items-center gap-2.5 shrink-0">
               {searchControl()}
               {addButton()}
             </View>
@@ -307,44 +322,114 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
         );
       }}
 
-      {() => props.tracking ? (
-        <View class="flex-col gap-2 px-4 pb-3">
-          <View class="flex-row items-center gap-1">
-            <Button size="xs" variant="ghost" selected={inbox()} testID="tasks.inbox" onPress={() => inbox.set(true)}>
-              {(zh ? "待阅进展" : "Inbox") + " " + groups().inbox.length}
-            </Button>
-            <Button size="xs" variant="ghost" selected={!inbox()} testID="tasks.rules" onPress={() => inbox.set(false)}>
-              {zh ? "规则库" : "Rules"}
-            </Button>
-          </View>
-          <View class="flex-row items-center gap-1">
-            {!inbox() ? <>
-              <Button size="xs" variant="ghost" selected={!completed()} testID="tasks.active" onPress={() => completed.set(false)}>
-                {zh ? "进行中" : "Active"}
+      {/* Single Filter Row (strictly <= 1 row: Active | Completed on left, This project toggle pill on right) */}
+      {() => {
+        if (!hasTasks()) return null;
+        const c = copy();
+        const model = groups();
+        const activeUnread = model.active.some(hasUnreadProgress);
+        const completedUnread = model.completed.some(hasUnreadProgress);
+        return (
+          <View
+            testID="tasks.filterBar"
+            class={
+              props.split
+                ? "flex-row items-center justify-between gap-2 px-4 pb-2.5 border-b border-border shrink-0"
+                : "flex-row items-center justify-between gap-3 px-8 pb-2.5 border-b border-border shrink-0"
+            }
+          >
+            <View class="flex-row items-center gap-1">
+              <Button
+                size="xs"
+                variant="ghost"
+                selected={!completed()}
+                testID="tasks.active"
+                class={!completed() ? "bg-nav-selected" : ""}
+                onPress={() => completed.set(false)}
+              >
+                <View class="flex-row items-center gap-1.5">
+                  {activeUnread ? (
+                    <View
+                      testID="tasks.active.unreadDot"
+                      class="size-1.5 rounded-full bg-ring shrink-0"
+                    />
+                  ) : null}
+                  <Text class="text-[12.5px] font-medium text-foreground">{c.tabActive}</Text>
+                  <Text class="text-[11.5px] text-muted-foreground tabular-nums">
+                    {String(model.active.length)}
+                  </Text>
+                </View>
               </Button>
-              <Button size="xs" variant="ghost" selected={completed()} testID="tasks.completed" onPress={() => completed.set(true)}>
-                {zh ? "已完成" : "Completed"}
+              <Button
+                size="xs"
+                variant="ghost"
+                selected={completed()}
+                testID="tasks.completed"
+                class={completed() ? "bg-nav-selected" : ""}
+                onPress={() => completed.set(true)}
+              >
+                <View class="flex-row items-center gap-1.5">
+                  {completedUnread ? (
+                    <View
+                      testID="tasks.completed.unreadDot"
+                      class="size-1.5 rounded-full bg-ring shrink-0"
+                    />
+                  ) : null}
+                  <Text class="text-[12.5px] font-medium text-foreground">{c.tabCompleted}</Text>
+                  <Text class="text-[11.5px] text-muted-foreground tabular-nums">
+                    {String(model.completed.length)}
+                  </Text>
+                </View>
               </Button>
-            </> : null}
-            {props.currentProjectId ? <Button size="xs" variant="ghost" selected={local()} testID="tasks.currentProject" onPress={() => local.set(!local())}>
-              {zh ? "当前项目" : "This project"}
-            </Button> : null}
+            </View>
+            {props.currentProjectId ? (
+              <Button
+                size="xs"
+                variant={local() ? "secondary" : "outline"}
+                selected={local()}
+                testID="tasks.currentProject"
+                class={
+                  local()
+                    ? "rounded-full px-2.5 border-ring bg-nav-selected shrink-0"
+                    : "rounded-full px-2.5 border-border shrink-0"
+                }
+                onPress={() => local.set(!local())}
+              >
+                <View class="flex-row items-center gap-1.5">
+                  <View
+                    class={
+                      local()
+                        ? "size-1.5 rounded-full bg-ring shrink-0"
+                        : "size-1.5 rounded-full border border-muted-foreground shrink-0"
+                    }
+                  />
+                  <Text
+                    class={
+                      local()
+                        ? "text-[12px] font-medium text-foreground"
+                        : "text-[12px] text-muted-foreground"
+                    }
+                  >
+                    {c.scopeThisProject}
+                  </Text>
+                </View>
+              </Button>
+            ) : null}
           </View>
-        </View>
-      ) : null}
+        );
+      }}
+
       {/* Scrollable Body */}
       <ScrollArea class="flex-1 min-h-0">
         {() => {
           const c = copy();
           const scheme = colorScheme();
           const query = search().trim().toLowerCase();
-          const filter = statusFilter();
           const allTasks = props.tasks;
 
           const model = groups();
-          const segment = !props.tracking ? allTasks : inbox() ? model.inbox : completed() ? model.completed : model.active;
-          const visibleRows = segment.filter((row) => {
-            if (!matchesTaskStatusFilter(row, filter)) return false;
+          const segment = completed() ? model.completed : model.active;
+          const filteredRows = segment.filter((row) => {
             if (!query) return true;
             const scopeName =
               row.scopeKind === "global_internal"
@@ -354,12 +439,14 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
               [
                 row.title,
                 row.objectivePreview ?? row.objective,
+                rowPreviewText(row),
                 scopeName,
                 formatScheduleLabel(row, props.locale),
               ],
               query,
             );
           });
+          const visibleRows = sortUnreadFirst(filteredRows);
 
           const pausedOwners = props.projects.filter(
             (owner) =>
@@ -372,14 +459,13 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
             props.connected &&
             props.catalogSupported &&
             !props.loading &&
-            !inbox() && allTasks.length === 0 &&
-            !query &&
-            filter === "all";
+            allTasks.length === 0 &&
+            !query;
 
           const templates = localizedTaskTemplates(props.locale);
 
           return (
-            <View class={props.split ? "flex-col gap-2 px-3 pb-6" : "flex-col gap-3 px-8 pb-8"}>
+            <View class={props.split ? "flex-col gap-2 px-3 pt-2 pb-6" : "flex-col gap-3 px-8 pt-2 pb-8"}>
               {props.readOnly && !props.upgradeShown ? (
                 <View
                   testID="tasks.readonly.notice"
@@ -454,7 +540,7 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
                       {c.colNextRun}
                     </Text>
                     <Text class="flex-[0.85] text-[12px] font-medium text-muted-foreground">
-                      {inbox() ? (zh ? "最新进展" : "Latest progress") : c.colSchedule}
+                      {c.colSchedule}
                     </Text>
                   </View>
                   <View class="flex-col w-full">
@@ -470,18 +556,42 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
                             disabled={!props.connected}
                             testID={`tasks.row.${row.id}`}
                             accessibilityLabel={facts.title}
-                            class="w-full rounded-none px-2 py-3.5 h-auto justify-start"
+                            class="w-full rounded-none px-2 py-3 h-auto justify-start"
                             onPress={() => props.onSelectTask(row.id)}
                           >
                             <View class="w-full flex-row items-center gap-4">
-                              <Text class="flex-[1.85] min-w-0 text-[13.5px] font-medium text-foreground truncate">
-                                {facts.title}
-                              </Text>
+                              <View class="flex-[1.85] min-w-0 flex-row items-start gap-2.5">
+                                <View
+                                  testID={
+                                    facts.unread
+                                      ? `tasks.row.unreadDot.${row.id}`
+                                      : `tasks.row.statusDot.${row.id}`
+                                  }
+                                  class={facts.dotClass}
+                                />
+                                <View class="flex-1 min-w-0 flex-col gap-0.5">
+                                  <Text class="text-[13.5px] font-medium text-foreground truncate">
+                                    {facts.title}
+                                  </Text>
+                                  {facts.preview ? (
+                                    <Text
+                                      testID={`tasks.row.preview.${row.id}`}
+                                      class={
+                                        facts.unread
+                                          ? "text-[12px] text-ring truncate"
+                                          : "text-[12px] text-muted-foreground truncate"
+                                      }
+                                    >
+                                      {facts.preview}
+                                    </Text>
+                                  ) : null}
+                                </View>
+                              </View>
                               <Text class="flex-[0.95] min-w-0 text-[13px] text-muted-foreground truncate tabular-nums">
                                 {facts.nextRunDisplay}
                               </Text>
                               <Text class="flex-[0.85] min-w-0 text-[13px] text-muted-foreground truncate">
-                                {inbox() ? row.latestFinding || row.completionSummary || row.healthReason || facts.cadence : facts.cadence}
+                                {facts.cadence}
                               </Text>
                             </View>
                           </Button>
@@ -513,13 +623,32 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
                         }
                         onPress={() => props.onSelectTask(row.id)}
                       >
-                        <View class="w-full flex-col gap-0.5 min-w-0">
-                          <Text class="text-[13.5px] font-medium text-foreground truncate">
-                            {facts.title}
-                          </Text>
-                          <Text class="text-[12px] text-muted-foreground truncate tabular-nums">
-                            {inbox() ? row.latestFinding || row.completionSummary || row.healthReason || facts.nextRunDisplay : `${facts.nextRunDisplay} · ${facts.cadence}`}
-                          </Text>
+                        <View class="w-full flex-row items-start gap-2.5 min-w-0">
+                          <View
+                            testID={
+                              facts.unread
+                                ? `tasks.row.unreadDot.${row.id}`
+                                : `tasks.row.statusDot.${row.id}`
+                            }
+                            class={facts.dotClass}
+                          />
+                          <View class="flex-1 min-w-0 flex-col gap-0.5">
+                            <Text class="text-[13.5px] font-medium text-foreground truncate">
+                              {facts.title}
+                            </Text>
+                            {facts.unread && facts.preview ? (
+                              <Text
+                                testID={`tasks.row.preview.${row.id}`}
+                                class="text-[12px] text-ring truncate"
+                              >
+                                {facts.preview}
+                              </Text>
+                            ) : (
+                              <Text class="text-[12px] text-muted-foreground truncate tabular-nums">
+                                {`${facts.nextRunDisplay} · ${facts.cadence}`}
+                              </Text>
+                            )}
+                          </View>
                         </View>
                       </Button>
                     );
@@ -584,16 +713,22 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
                   </View>
                 </View>
               ) : !visibleRows.length &&
-                (props.loaded || ((query || filter !== "all") && !props.loading)) ? (
+                (props.loaded || ((query || local()) && !props.loading)) ? (
                 <Empty testID="tasks.noMatches" class="py-12">
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
                       <Icon icon={Search} size={20} class={iconClassFor(scheme, "muted")} />
                     </EmptyMedia>
                     <EmptyTitle>
-                      {allTasks.length || query || filter !== "all" ? c.noMatches : c.emptyTitle}
+                      {query || local()
+                        ? c.noMatches
+                        : allTasks.length
+                          ? completed()
+                            ? c.emptyCompleted
+                            : c.emptyActive
+                          : c.emptyTitle}
                     </EmptyTitle>
-                    {query || filter !== "all" ? (
+                    {query || local() ? (
                       <EmptyDescription>
                         <Button
                           variant="outline"
@@ -601,10 +736,10 @@ export function ScheduleListPane(props: ScheduleListPaneProps) {
                           testID="tasks.filter.reset"
                           onPress={() => {
                             search.set("");
-                            statusFilter.set("all");
+                            local.set(false);
                           }}
                         >
-                          {c.clearSearch}
+                          {query ? c.clearSearch : c.resetFilters}
                         </Button>
                       </EmptyDescription>
                     ) : null}
