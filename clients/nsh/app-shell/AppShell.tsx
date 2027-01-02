@@ -184,6 +184,7 @@ import { SurfaceButton } from "../ui-kit/SurfacePrimitives";
 import { shouldAutoCollapseRightWorkbench, type RightWorkbenchMode } from "./RightWorkbenchTabBar";
 import { BREAKPOINTS, workspaceHeaderPaddingLeft } from "../ui-kit/design";
 import { surfacePalette, tokens } from "../ui-kit/desktopTokens";
+import { transparentNavigation } from "../ui-kit/material";
 
 export type ShellSlotProps = {
   adapter: ShellHostAdapter;
@@ -3162,7 +3163,9 @@ export function AppShell(props: AppShellProps) {
       }}
       style={{
         flex: 1,
-        backgroundColor: surfacePalette(colorScheme()).bg,
+        backgroundColor: transparentNavigation()
+          ? "transparent"
+          : surfacePalette(colorScheme()).bg,
       }}
     >
       <SidebarShell
@@ -3246,7 +3249,7 @@ export function AppShell(props: AppShellProps) {
         }
       />
 
-      <ResizablePanel class="flex-1 relative">
+      <ResizablePanel class="flex-1 relative bg-background">
         {() => {
           const trace = nativeTrace();
           if (trace) {

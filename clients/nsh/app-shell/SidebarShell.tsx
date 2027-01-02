@@ -9,7 +9,7 @@ import { StatusPill, SurfaceButton } from "../ui-kit/SurfacePrimitives";
 import {
   BREAKPOINTS, SIDEBAR_BACKDROP, SUBTLE_COLOR_TRANSITION, iconClassFor, sidebarSurfaceTint,
 } from "../ui-kit/design";
-import { surfacePalette, tokens } from "../ui-kit/desktopTokens";
+import { tokens } from "../ui-kit/desktopTokens";
 import { RIGHT_WORKBENCH_WIDTHS, type RightWorkbenchMode } from "./RightWorkbenchTabBar";
 
 const MIN_SIDEBAR_WIDTH = 180;
@@ -117,7 +117,7 @@ export function SidebarShell(props: SidebarShellProps) {
             }
           : {
               padding: 0,
-              backgroundColor: colorScheme() === "light" ? surfacePalette("light").sidebarPanel : sidebarSurfaceTint(colorScheme(), windowState()?.focused ?? true),
+              backgroundColor: sidebarSurfaceTint(colorScheme(), windowState()?.focused ?? true),
             }
       }
     >
