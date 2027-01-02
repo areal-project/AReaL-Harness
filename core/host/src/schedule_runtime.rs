@@ -2,7 +2,7 @@ use super::*;
 use crate::schedule_store::{Attempt, Observation};
 use areal_engine::{
     Engine, Limits,
-    dispatch::{DispatchState, ReclaimOutcome},
+    dispatch::{DispatchKey, DispatchState, ReclaimOutcome},
     model::{HttpModel, ModelProtocol},
 };
 use futures_util::{StreamExt, stream};
@@ -11,6 +11,7 @@ use std::{os::unix::fs::MetadataExt, sync::Arc};
 pub(super) struct InternalGlobal {
     source: crate::ProjectSource,
     engine: Arc<Engine>,
+    dispatch: Option<DispatchKey>,
     locks: Vec<(PathBuf, std::fs::File)>,
 }
 impl InternalGlobal {
@@ -96,6 +97,7 @@ impl Host {
             InternalGlobal {
                 source: crate::ProjectSource::InternalGlobal { task_id: id.into() },
                 engine: engine.clone(),
+                dispatch: None,
                 locks,
             },
         );
@@ -127,10 +129,36 @@ impl Host {
     }
 
     pub(in crate::server) fn global_schedule_busy(&self) -> Result<bool> {
-        let Some(store) = &self.schedules.store else {
-            return Ok(true);
-        };
-        Ok(!self.schedules.engines.borrow().is_empty() || store.borrow().db.query_row("SELECT EXISTS(SELECT 1 FROM active_runs JOIN scheduled_tasks USING(task_id) WHERE scope_kind='global_internal')",[],|r|r.get::<_,bool>(0))?)
+        Ok(self
+            .schedules
+            .engines
+            .borrow()
+            .values()
+            .any(|e| e.dispatch.is_some()))
+    }
+
+    async fn release_idle_global(&self, task: &str) -> Result<()> {
+        let pending = self
+            .schedules
+            .engines
+            .borrow()
+            .get(task)
+            .and_then(|e| e.dispatch.clone().map(|key| (e.engine.clone(), key)));
+        // Even an error response can follow a successful launch. Keep this
+        // Engine's locks until its own exact dispatch can be ruled out.
+        if let Some((engine, key)) = pending
+            && matches!(
+                engine.dispatch_receipt(&key).await?,
+                DispatchState::Running | DispatchState::Accepted
+            )
+        {
+            return Ok(());
+        }
+        let removed = self.schedules.engines.borrow_mut().remove(task);
+        if let Some(slot) = removed {
+            slot.engine.shutdown().await;
+        }
+        Ok(())
     }
 
     pub(in crate::server) async fn drain_global_engines(&self) {
@@ -464,6 +492,28 @@ fn held_retry_at(ms: i64, deadline: i64) -> i64 {
     (ms + (5000 + elapsed).min(60_000)).min(deadline)
 }
 async fn tick(host: &Host, run: &str) -> Result<()> {
+    let global = host
+        .schedules
+        .store()?
+        .borrow()
+        .db
+        .query_row(
+            "SELECT task_id FROM scheduled_task_runs JOIN scheduled_tasks USING(task_id)
+         WHERE run_id=? AND scope_kind='global_internal'",
+            [run],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?;
+    let Some(task) = global else {
+        return tick_run(host, run).await;
+    };
+    let _execution = host.execution()?;
+    let result = tick_run(host, run).await;
+    host.release_idle_global(&task).await?;
+    result
+}
+
+async fn tick_run(host: &Host, run: &str) -> Result<()> {
     let store = host.schedules.store()?;
     if host.admission().is_err() {
         return Ok(());
@@ -584,7 +634,12 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
         connection = Some(identity);
     } else {
         ensure!(binding == format!("internal-global:{task}"));
-        previous_exited = !host.schedules.engines.borrow().contains_key(&task);
+        previous_exited = host
+            .schedules
+            .engines
+            .borrow()
+            .get(&task)
+            .is_none_or(|e| e.dispatch.is_none());
         let result = host
             .sandbox(&task)
             .and_then(|root| Ok((host.global_engine(&task, &root)?, root.join("work"))));
@@ -628,8 +683,25 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
     } else {
         "areal/task/dispatch/receipt"
     };
-    let payload = json!({"key":{"owner":"desktop-owner","registration":binding,"run_id":run,"digest":attempt.digest},"attempt":attempt.token,"frozen":attempt.frozen,"cancel":cancel});
+    let key = DispatchKey {
+        owner: "desktop-owner".into(),
+        registration: binding,
+        run_id: run.into(),
+        digest: attempt.digest.clone(),
+    };
+    let payload =
+        json!({"key":key,"attempt":attempt.token,"frozen":attempt.frozen,"cancel":cancel});
     let result = if let Some((engine, root)) = global {
+        // Only this process's dispatch can start work. Historical receipt
+        // reads never acquire a background lease, even if their store fails.
+        if fresh {
+            host.schedules
+                .engines
+                .borrow_mut()
+                .get_mut(&task)
+                .context("global engine unavailable")?
+                .dispatch = Some(key);
+        }
         engine
             .schedule_command(method, payload, Some(&root))
             .await
@@ -715,17 +787,6 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
     }
     if state == DispatchState::Completed && reap_checks(host, Some(run)).await.is_err() {
         eprintln!("schedule cleanup pending");
-    }
-    if project.is_none()
-        && matches!(
-            state,
-            DispatchState::Completed | DispatchState::Failed | DispatchState::Cancelled
-        )
-    {
-        let engine = host.schedules.engines.borrow_mut().remove(&task);
-        if let Some(e) = engine {
-            e.engine.shutdown().await;
-        }
     }
     Ok(())
 }
