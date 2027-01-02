@@ -202,10 +202,70 @@ impl gateway_owner::LocalSession {
     }
 }
 
+const UNKNOWN_SUBMISSION_CODE: &str = "SUBMISSION_UNKNOWN";
+
+fn reply_submission_unknown(reply: &Value) -> bool {
+    reply["submissionUnknown"] == true
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ComposerDisposition {
+    Rejected,
+    Unknown,
+}
+
+impl ComposerDisposition {
+    fn attach(self, reply: &mut Value) {
+        reply["submissionUnknown"] = json!(self == Self::Unknown);
+    }
+}
+
+impl Composer<'_> {
+    async fn classify(
+        &self,
+        session: &Session,
+        error: Option<&anyhow::Error>,
+        reply: &mut Value,
+        duplicate: bool,
+    ) -> (ComposerDisposition, &'static str) {
+        let pending = error.is_some_and(|e| e.is::<crate::journal::PendingTarget>());
+        let uncertain = !pending
+            && matches!(
+                reply["code"].as_str(),
+                Some(
+                    UNKNOWN_SUBMISSION_CODE | "admissionUnknown" | "readError" | "COMMAND_CONFLICT"
+                )
+            );
+        let unknown = duplicate || uncertain || !matches!(self.absent(session).await, Ok(true));
+        if pending && !unknown {
+            reply["code"] = json!("SUBMISSION_PENDING");
+            reply["retryable"] = json!(true);
+        }
+
+        let stage = if reply["reason"] == "commandQueueFull" {
+            "queue_full"
+        } else if pending || reply["code"] == "SUBMISSION_PENDING" {
+            "admit_pending"
+        } else if unknown {
+            "reconcile"
+        } else {
+            "pre_admit"
+        };
+        (
+            if unknown {
+                ComposerDisposition::Unknown
+            } else {
+                ComposerDisposition::Rejected
+            },
+            stage,
+        )
+    }
+}
+
 fn submission_unknown(code: &str, error: &anyhow::Error) -> bool {
     matches!(
         code,
-        "CORE_UNAVAILABLE" | "SUBMISSION_UNKNOWN" | "admissionUnknown" | "readError"
+        "CORE_UNAVAILABLE" | UNKNOWN_SUBMISSION_CODE | "admissionUnknown" | "readError"
     ) && !error.is::<ProjectUnavailableBeforeAdmission>()
 }
 
@@ -379,7 +439,7 @@ pub(crate) fn error_code(message: &str) -> &str {
         | "REMOTE_CREDENTIAL_UNSUPPORTED"
         | "BOT_MODEL_AUTH_REQUIRED"
         | "PROVIDER_MANAGED"
-        | "SUBMISSION_UNKNOWN" => message,
+        | UNKNOWN_SUBMISSION_CODE => message,
         _ => "CORE_UNAVAILABLE",
     }
 }
@@ -2363,7 +2423,7 @@ impl Session {
     async fn resync_rejection(&self, request: &Value) -> Result<Value> {
         let composer = Composer::parse(request).context("INVALID_PARAMS")?;
         if !matches!(composer.absent(self).await, Ok(true)) {
-            return Err(fail("SUBMISSION_UNKNOWN"));
+            return Err(fail(UNKNOWN_SUBMISSION_CODE));
         }
         Ok(composer
             .rejected(json!({"code":"RESYNC_REQUIRED","message":"项目状态已变化，请刷新后重试"})))

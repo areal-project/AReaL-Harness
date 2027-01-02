@@ -2,12 +2,6 @@
 //! Resolve the same principal/project as admission before declaring it unsent.
 use super::*;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Disposition {
-    Rejected,
-    Unknown,
-}
-
 pub(in crate::server) struct Composer<'a> {
     request: &'a Value,
     method: &'a str,
@@ -62,16 +56,16 @@ impl<'a> Composer<'a> {
 
     pub(super) fn rejected(&self, error: Value) -> Value {
         let mut reply = json!({"admissionState":"rejected", "error":error, "target":self.target()});
-        self.attach(&mut reply, Disposition::Rejected);
+        self.attach(&mut reply, ComposerDisposition::Rejected);
         reply
     }
 
-    fn attach(&self, reply: &mut Value, disposition: Disposition) {
+    fn attach(&self, reply: &mut Value, disposition: ComposerDisposition) {
         if let Some(command) = self.command {
             reply["commandId"] = json!(command);
         }
         reply["method"] = json!(self.method);
-        reply["submissionUnknown"] = json!(disposition == Disposition::Unknown);
+        disposition.attach(reply);
     }
 
     pub(super) async fn absent(&self, session: &Session) -> Result<bool> {
@@ -154,44 +148,6 @@ impl<'a> Composer<'a> {
         self.warn(session, reply, stage);
     }
 
-    async fn classify(
-        &self,
-        session: &Session,
-        error: Option<&anyhow::Error>,
-        reply: &mut Value,
-        duplicate: bool,
-    ) -> (Disposition, &'static str) {
-        let pending = error.is_some_and(|e| e.is::<crate::journal::PendingTarget>());
-        let uncertain = !pending
-            && matches!(
-                reply["code"].as_str(),
-                Some("SUBMISSION_UNKNOWN" | "admissionUnknown" | "readError" | "COMMAND_CONFLICT")
-            );
-        let unknown = duplicate || uncertain || !matches!(self.absent(session).await, Ok(true));
-        if pending && !unknown {
-            reply["code"] = json!("SUBMISSION_PENDING");
-            reply["retryable"] = json!(true);
-        }
-
-        let stage = if reply["reason"] == "commandQueueFull" {
-            "queue_full"
-        } else if pending || reply["code"] == "SUBMISSION_PENDING" {
-            "admit_pending"
-        } else if unknown {
-            "reconcile"
-        } else {
-            "pre_admit"
-        };
-        (
-            if unknown {
-                Disposition::Unknown
-            } else {
-                Disposition::Rejected
-            },
-            stage,
-        )
-    }
-
     fn warn(&self, session: &Session, reply: &Value, stage: &str) {
         eprintln!("WARN composer {}", self.diagnostic(session, reply, stage));
     }
@@ -207,6 +163,7 @@ impl<'a> Composer<'a> {
             .as_str()
             .or_else(|| self.request["params"]["threadId"].as_str())
             .and_then(|id| uuid::Uuid::parse_str(id).ok());
+        let unknown = reply_submission_unknown(reply);
         let code = reply["code"]
             .as_str()
             .or_else(|| reply["error"]["code"].as_str())
@@ -218,14 +175,14 @@ impl<'a> Composer<'a> {
                 | "unsupportedVersion" => code,
                 _ => error_code(code),
             })
-            .unwrap_or(if reply["submissionUnknown"] == true {
-                "SUBMISSION_UNKNOWN"
+            .unwrap_or(if unknown {
+                UNKNOWN_SUBMISSION_CODE
             } else {
                 "REJECTED"
             });
         json!({
             "command_id":self.command, "method":self.method, "project_id":project, "thread_id":thread,
-            "stage":stage,"code":code,"submission_unknown":reply["submissionUnknown"] == true,
+            "stage":stage,"code":code,"submission_unknown":unknown,
             "has_target":reply["target"].is_object()
         })
     }
@@ -252,7 +209,7 @@ impl Session {
                 result["target"]["requestId"] = result["commandId"].clone();
             }
         }
-        if result["admissionState"] != "rejected" && result["submissionUnknown"] != true {
+        if result["admissionState"] != "rejected" && !reply_submission_unknown(result) {
             return;
         }
         let Some(composer) = Composer::parse(if read { result } else { request }) else {
@@ -279,7 +236,7 @@ impl Session {
         };
         let details = &mut response["error"];
         let (disposition, stage) = composer.classify(self, Some(error), details, false).await;
-        details["submissionUnknown"] = json!(disposition == Disposition::Unknown);
+        disposition.attach(details);
         composer.warn(self, details, stage);
         response
     }
