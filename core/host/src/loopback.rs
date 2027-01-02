@@ -2,7 +2,7 @@
 mod http;
 #[path = "scoped_surface.rs"]
 pub(super) mod scoped;
-use super::{Host, swarm};
+use super::{Host, gateway_owner::session::Composer, swarm};
 use crate::{VERSION, wire};
 use anyhow::{Context, Result, ensure};
 use areal_local_service::storage;
@@ -1407,6 +1407,7 @@ async fn connection(
     let writable = writer.is_some();
     let upload_admissions = writer.as_ref().map(|local| local.upload_admissions());
     let mut inflight_upload = None;
+    let mut inflight_command = None;
     let mut bot_events = host.bots.subscribe_events();
     let mut commands = VecDeque::<Value>::new();
     let mut queries = JoinSet::new();
@@ -1448,6 +1449,7 @@ async fn connection(
             && let Some(raw) = commands.pop_front()
         {
             inflight_upload = super::gateway_owner::UploadAdmissions::request_id(&raw);
+            inflight_command = raw["commandId"].as_str().map(str::to_owned);
             // 激活不消费上传或观察状态，独立会话仍绑定同一主体、连接和令牌密钥。
             let (slot, mut local) = if raw["method"] == "project.activate" {
                 (&mut activation, new_session()?)
@@ -1579,6 +1581,7 @@ async fn connection(
                 let (local, response) = completed.context("Host command task failed")?;
                 command = None;
                 inflight_upload = None;
+                inflight_command = None;
                 writer = Some(local);
                 ensure!(alive(), "authentication failed");
                 send(&mut socket, &response).await?;
@@ -2064,11 +2067,19 @@ async fn connection(
                                 // 同一 code 可能来自命令、查询或核对队列，写明哪一队满了才能在详情里定位。
                                 error["reason"] = json!(reason);
                                 error["method"] = json!(raw["method"]);
-                                error["submissionUnknown"] = json!(queued_upload_outcome_unknown(
-                                    &raw, inflight_upload.as_deref(), &commands,
-                                    |id| upload_admissions.as_ref().is_some_and(|ledger| ledger.never_dispatched(id)),
-                                ));
-                                eprintln!("Host request not admitted: method={} reason={reason}", raw["method"].as_str().filter(|m|known_loopback_method(m)).unwrap_or("<unknown>"));
+                                if let Some(composer) = Composer::parse(&raw) {
+                                    let duplicate = raw["commandId"].as_str().is_some_and(|id| {
+                                        inflight_command.as_deref().is_some_and(|active| active.eq_ignore_ascii_case(id))
+                                        || commands.iter().any(|queued| queued["commandId"].as_str().is_some_and(|other| other.eq_ignore_ascii_case(id)))
+                                    });
+                                    composer.refuse_local(&new_session()?, &mut error, duplicate).await;
+                                } else {
+                                    error["submissionUnknown"] = json!(queued_upload_outcome_unknown(
+                                        &raw, inflight_upload.as_deref(), &commands,
+                                        |id| upload_admissions.as_ref().is_some_and(|ledger| ledger.never_dispatched(id)),
+                                    ));
+                                    eprintln!("Host request not admitted: method={} reason={reason}", raw["method"].as_str().filter(|m|known_loopback_method(m)).unwrap_or("<unknown>"));
+                                }
                                 send(&mut socket, &json!({"version":VERSION,"id":id,
                                     "error":error
                                 })).await?;
@@ -2121,7 +2132,11 @@ async fn connection(
                             continue;
                         }
                         if let (false, Some(id)) = (writable, raw["method"].as_str().filter(|method| WRITE_METHODS.contains(method) || CATALOG_METHODS.contains(method) || DEFERRED_METHODS.contains(method) || BROWSER_WRITES.contains(method)).and(raw["id"].as_str())) {
-                            send(&mut socket,&json!({"version":VERSION,"id":id,"error":read_error(&wire::error("methodNotFound","method is not available on this connection"))})).await?;
+                            let mut error = read_error(&wire::error("methodNotFound","method is not available on this connection"));
+                            if let Some(composer) = Composer::parse(&raw) {
+                                composer.refuse_local(&new_session()?, &mut error, false).await;
+                            }
+                            send(&mut socket,&json!({"version":VERSION,"id":id,"error":error})).await?;
                             continue;
                         }
                         let input: ReadRequest = serde_json::from_value(raw)?;
@@ -2743,19 +2758,21 @@ fn loopback_error_with_host(host: Option<&Host>, request: &Value, error: &anyhow
     {
         value["reason"] = json!("connectionProcessesDisabled");
     }
-    let log_cause = loopback_log_cause(error, wire_err, code, &message);
-    let log_method = request["method"]
-        .as_str()
-        .filter(|name| known_loopback_method(name))
-        .unwrap_or("<unknown>");
-    let log_project = request["context"]["projectId"]
-        .as_str()
-        .filter(|supplied| host.is_some_and(|h| verified_loopback_project(h, supplied)))
-        .unwrap_or("-");
-    eprintln!(
-        "Host command failed: diagnosticId={diag_id} method={log_method} project={log_project} code={code} stage={} cause={log_cause}",
-        value["stage"].as_str().unwrap_or("-"),
-    );
+    if Composer::parse(request).is_none() {
+        let log_cause = loopback_log_cause(error, wire_err, code, &message);
+        let log_method = request["method"]
+            .as_str()
+            .filter(|name| known_loopback_method(name))
+            .unwrap_or("<unknown>");
+        let log_project = request["context"]["projectId"]
+            .as_str()
+            .filter(|supplied| host.is_some_and(|h| verified_loopback_project(h, supplied)))
+            .unwrap_or("-");
+        eprintln!(
+            "Host command failed: diagnosticId={diag_id} method={log_method} project={log_project} code={code} stage={} cause={log_cause}",
+            value["stage"].as_str().unwrap_or("-"),
+        );
+    }
     if matches!(
         request["method"].as_str(),
         Some(

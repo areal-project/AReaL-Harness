@@ -508,20 +508,26 @@ impl NativeSession<'_> {
                 .journal
                 .native_admit(&command_scope, record.clone(), false)
                 .await?;
-            self.authorize(Some(project), "submit")?;
-            self.revalidate(project)?;
-            let dispatched = execution.dispatch().await;
-            let settled = if let Some(failure) = dispatched
-                .as_ref()
-                .err()
-                .and_then(|error| {
-                    error.downcast_ref::<crate::server::schedule_connection::RpcFailure>()
-                })
-                .filter(|failure| failure.0["data"]["outcome"]["kind"] == "noMutation")
+            // A worktree binding can recover a previous start. Only our own
+            // pre-call checks or explicit noMutation prove a rejection here.
+            let refused = match self
+                .authorize(Some(project), "submit")
+                .and_then(|()| self.revalidate(project))
             {
+                Err(error) => {
+                    Some(json!({"code":error_code(&error.to_string()),"stage":"pre_dispatch"}))
+                }
+                Ok(()) => execution.dispatch().await.err().and_then(|error| {
+                    let failure =
+                        error.downcast_ref::<crate::server::schedule_connection::RpcFailure>()?;
+                    (failure.0["data"]["outcome"]["kind"] == "noMutation")
+                        .then(|| failure.0.clone())
+                }),
+            };
+            let settled = if let Some(error) = refused {
                 let mut rejected = record.clone();
                 rejected["admissionState"] = json!("rejected");
-                rejected["error"] = failure.0.clone();
+                rejected["error"] = error;
                 self.settle_command(&id, rejected).await?
             } else {
                 self.reconcile_creation(project, &record).await?
@@ -734,9 +740,14 @@ impl NativeSession<'_> {
             .journal
             .native_admit(&id, record.clone(), false)
             .await?;
-        self.authorize(Some(project), "submit")?;
-        self.revalidate(project)?;
-        let result = if let Some(prepared) = &mut execution {
+        let result = if let Err(error) = self
+            .authorize(Some(project), "submit")
+            .and_then(|()| self.revalidate(project))
+        {
+            Err(crate::server::schedule_connection::PreDispatchError::wrap(
+                error, false,
+            ))
+        } else if let Some(prepared) = &mut execution {
             prepared.dispatch().await
         } else {
             self.host
@@ -780,28 +791,12 @@ impl NativeSession<'_> {
                 settled["admissionState"] = json!("accepted");
             }
             Err(error) => {
-                let rejected = error
-                    .downcast_ref::<crate::server::schedule_connection::RpcFailure>()
-                    .filter(|failure| {
-                        matches!(
-                            failure.0["data"]["outcome"]["kind"].as_str(),
-                            Some("rejected" | "noMutation")
-                        )
-                    });
-                let Some(rejected) = rejected else {
+                let Some(rejection) = composer_envelope::rejection(&error) else {
                     self.authorize(Some(project), "submit")?;
                     return Ok(Session::command_view(Some(&record), command));
                 };
                 settled["admissionState"] = json!("rejected");
-                settled["error"] = if rejected.0["code"] == -32602
-                    && rejected.0["message"]
-                        .as_str()
-                        .is_some_and(|message| message.contains("UNSUPPORTED_PROFILE:"))
-                {
-                    json!({"code":"UNSUPPORTED_PROFILE","coreCode":-32602})
-                } else {
-                    rejected.0.clone()
-                };
+                settled["error"] = rejection;
             }
         }
         let settled = match self.settle_command(&id, settled).await {

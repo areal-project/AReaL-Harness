@@ -665,8 +665,11 @@ impl Session {
             .journal
             .native_admit(&id, record.clone(), true)
             .await?;
-        self.authorize_control(project, params)?;
-        let response = if let Some(prepared) = &mut execution {
+        let response = if let Err(error) = self.authorize_control(project, params) {
+            Err(crate::server::schedule_connection::PreDispatchError::wrap(
+                error, false,
+            ))
+        } else if let Some(prepared) = &mut execution {
             prepared.dispatch().await
         } else {
             self.host
@@ -689,19 +692,11 @@ impl Session {
                 }
             }
             Err(error) => {
-                let Some(failure) = error
-                    .downcast_ref::<crate::server::schedule_connection::RpcFailure>()
-                    .filter(|failure| {
-                        matches!(
-                            failure.0["data"]["outcome"]["kind"].as_str(),
-                            Some("rejected" | "noMutation")
-                        )
-                    })
-                else {
+                let Some(rejection) = composer_envelope::rejection(&error) else {
                     return self.command_result(project, Some(&record), command).await;
                 };
                 settled["admissionState"] = json!("rejected");
-                settled["error"] = failure.0.clone();
+                settled["error"] = rejection;
             }
         }
         let settled = self.settle_command(&id, settled).await?;

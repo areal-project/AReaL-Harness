@@ -431,13 +431,13 @@ impl Connections {
             .borrow()
             .get(id)
             .cloned()
-            .ok_or_else(unavailable)?;
+            .ok_or_else(|| PreDispatchError::wrap(unavailable(), true))?;
         ensure!(
             session.shared_current(host)
                 && session.service.identity.service_id == service_id
                 && session.service.identity.generation == generation
                 && session.connection_id == connection_id,
-            unavailable()
+            PreDispatchError::wrap(unavailable(), true)
         );
         let result = session.request(method, params).await?;
         ensure!(session.shared_current(host), unavailable());
